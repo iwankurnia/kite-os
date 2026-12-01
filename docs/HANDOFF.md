@@ -882,9 +882,14 @@ touch screen, ELAN touchpad, WD SN740 NVMe, Secure Boot on).
   no, and the tester's own session bus): face yes = sudo runs with no
   password in 2 s and the card ticks; face no = the card shakes, a wrong
   password is refused and the right one accepted; `kite-signin face all off`
-  left sudo, sudo-i and common-auth byte for byte as before. Not proved:
-  the polkit password prompt (no agent on the rig), real Howdy, a real
-  reader.
+  left sudo, sudo-i and common-auth byte for byte as before. Later the same
+  day the **polkit password prompt** too: a real `pkexec` (polkit 126,
+  setuid `polkit-agent-helper-1`) through the polkit-1 file kite-signin
+  writes: face yes = authorised without a password and the card ticks; face
+  no = the card shakes and the password works. Under polkit 126 the notice
+  also runs as the person (lock file in /run/user/1000); the root path
+  (setpriv to the person's bus) was proved by running it as root with
+  polkit's variables. Not proved: real Howdy, a real reader.
 - **Fast screens at 60 Hz in Battery saver** (`kite-refresh`, kite-desktop;
   `kite-power` runs it as the person at the screen through setpriv, and the
   session runs `kite-refresh auto` once at login). Built-in screens above
@@ -969,9 +974,14 @@ The detail is in [notes/graphics.md](notes/graphics.md). In short:
   apps" and "NVIDIA's driver". Seen on the noVNC rig with a made-up
   two-chip laptop.
 - `tests/test-graphics.sh` (161 checks) is in `tests/run-all.sh`.
+- **The taskbar uses the person's copy too** (checked in docklike 0.4.3's
+  source, 2026-12-01): pins are stored as desktop IDs (`Dock.cpp`
+  `savePinned()`), looked up through the XDG folders with the person's own
+  first (`AppInfos.cpp` `findXDGDirectories()`, first match kept in
+  `loadDesktopEntry()`), launched from that file's path, and re-read on
+  GLib's "changed" signal, so `kite-gpu apps add` takes effect at once.
 - **Not proved:** anything on real NVIDIA or two-chip hardware, the watts,
-  the Secure Boot enrolment screen, and whether the taskbar (docklike)
-  launches the person's copy of a menu entry for a pinned app.
+  the Secure Boot enrolment screen.
 
 ## Face sign-in on the ISO: kite-howdy (2026-12-01, written by a sub-agent, merged uncommitted)
 
@@ -997,21 +1007,24 @@ In short:
   `kite-signin face ... on/off` restoring them, and the trim. Found on the
   way: apt's autoremove keeps what something Recommends or Suggests
   (iso-codes, 23 MB), so `only_for()` switches both off.
-- **OPEN DECISION, the owner's: the size.** The ISO grows by about
-  **161 MB** (29 MB kite-howdy + 132 MB for its dependencies; 656 MB
-  installed in the live system and on a laptop that has the camera). Almost
-  all of it is python3-opencv, which pulls in every OpenCV module (VTK,
-  LLVM, gdal); Debian 13 has no smaller Python OpenCV. The lighter way,
-  proposed and NOT built: build a small cv2 (core, imgproc, imgcodecs,
-  videoio with V4L only) into kite-howdy and depend on python3-numpy alone:
-  an estimated 40 to 45 MB on the ISO and about 80 MB installed, a few more
-  minutes of build, and `howdy test` (the camera preview) stops working. It
-  cannot be checked without an infrared camera, so it should follow a first
-  trial of the present build on the Lenovo.
+- **The size: its own small OpenCV** (the owner chose "Build it smaller").
+  The first build depended on python3-opencv, which pulls in every OpenCV
+  module (VTK, LLVM, gdal): the ISO grew by about 161 MB and a laptop with
+  the camera kept 656 MB. kite-howdy now carries its own cv2 4.10.0 built
+  from Debian's source (core, imgproc, imgcodecs, videoio with V4L2 only)
+  in `/usr/lib/security/howdy`, where only Howdy's programs find it, and
+  depends on python3-numpy: a 32 MB package and 7 small dependencies
+  (8.3 MB), so the ISO grows by **about 40 MB** and a laptop with the camera
+  keeps about 90 MB; the trim still leaves nothing. The build's self-test
+  fails if a future Howdy calls a cv2 name the small build lacks (40
+  checked) or if any camera back end other than V4L2 is in it. Proved
+  offline in a container; **a real V4L2 camera was not tried** (none in a
+  container). `howdy test` (Howdy's camera preview) no longer works;
+  nothing in KiteOS calls it, and "Add my face" reports darkness instead.
 - A computer installed from an older stick, or one where it was taken off,
   still gets Howdy the old way ("Install" in the window: the maker's
   package, the internet, about 1 GB).
-- `tests/test-howdy.sh` (30 checks) is in `tests/run-all.sh`.
+- `tests/test-howdy.sh` (32 checks) is in `tests/run-all.sh`.
 - **Not proved:** an ISO build with it (the next GitHub build: about nine
   minutes longer), the installer step on a real install, a real infrared
   camera, adding and recognising a face.

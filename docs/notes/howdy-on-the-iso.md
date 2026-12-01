@@ -1,94 +1,115 @@
 # Face sign-in on the ISO: the kite-howdy package
 
 Written 2026-12-01 on the Windows laptop, in Debian 13 containers. The
-package has been built by the script and installed and removed offline;
-read "State (2026-12-01)" first. **Open decision for the owner: the ISO
-grows by about 161 MB**, almost all of it python3-opencv's dependencies
-(see "Size on the ISO").
+package is built by `scripts/build-howdy.sh` with its own small OpenCV (the
+owner's choice over Debian's python3-opencv) and has been installed and
+removed offline on a KiteOS-like base. It adds about **40 MB** to the ISO.
 
 ## State (2026-12-01)
 
 Proved, and how:
 - `scripts/build-howdy.sh /out` ran to the end in a fresh `debian:trixie`
-  container, first time, unchanged: **8 min 50 s** in all (apt, downloads,
-  dlib build, try-out, packing; 4 cores). The try-out said "dlib 19.24.9, 24
-  faces, 128 numbers each, two faces 0.46 apart". Result:
-  `kite-howdy_3.0.2+kite1_amd64.deb`, **29 MB** (30,173,744 bytes),
-  Installed-Size 41,888 KB: Howdy's Python and `pam_howdy.so`, the 10 MB
-  dlib module, the three models (32 MB), the copyright file, the profile with
-  `Default: no`. Depends: libc6, libevdev2, libgcc-s1, libinireader0,
-  libjpeg62-turbo, libpam0g, libpng16-16t64, libstdc++6, python3 (>= 3.13~,
-  << 3.14), python3-numpy, python3-opencv. lintian: only the Maintainer
-  address (the same for every KiteOS package), no changelog, and Howdy's own
-  `cli.py` being executable: nothing to fix.
+  container: **8 min 0 s** in all (apt, downloads, the dlib and OpenCV
+  builds, the try-out, packing; 4 cores). The try-out said: "dlib 19.24.9,
+  cv2 4.10.0 with all 40 names Howdy uses, V4L2 there; faces 24 (imread),
+  24 (image sequence), 24 (MJPEG film); 128 numbers each, two faces 0.46
+  apart". Result: `kite-howdy_3.0.2+kite1_amd64.deb`, **32 MB** (33,557,312
+  bytes), Installed-Size 53,492 KB: Howdy's Python and `pam_howdy.so`, the
+  10 MB dlib module, the 11.9 MB cv2 module, the three models (32 MB), the
+  copyright file, the profile with `Default: no`. Depends: libc6,
+  libevdev2, libgcc-s1, libinireader0, libjpeg62-turbo, libpam0g,
+  libpng16-16t64, libstdc++6, zlib1g, python3 (>= 3.13~, << 3.14),
+  python3-numpy, python3-numpy2-abi0. (lintian, on the build before OpenCV:
+  only the Maintainer address, shared by every KiteOS package, no changelog,
+  and Howdy's own executable `cli.py`.)
 - Offline install test: a KiteOS-like base (every package in the ISO's lists
   that is in Debian, firmware list and vendor packages left out, no
-  Recommends: 970 packages), the 109 dependency .debs downloaded there with
-  `apt-get install --download-only`, then a second container from it with
-  `--network none`. `dpkg -i` of the pool and kite-howdy: fine in 167 s,
-  then `apt-mark auto` on the dependencies (as apt leaves them in the ISO),
-  `apt-get check` fine. `import dlib` says 19.24.9; the three models load;
-  cv2 4.10.0; `howdy -U <user> version` says "Howdy 3.0.2"; postinst made
-  Howdy's cache files. Every file in `/etc/pam.d` byte for byte as before
-  installing (common-auth names no howdy). `kite-signin face lock|login|admin
-  on` put the block in xfce4-screensaver (Debian's own file, copied in: the
+  Recommends: 970 packages), the 7 dependency .debs downloaded there with
+  `apt-get install --download-only`, then the container's network taken
+  away. `dpkg -i` of the pool and kite-howdy, then `apt-mark auto` on the
+  dependencies (as apt leaves them in the ISO), `apt-get check` fine.
+  `import dlib` says 19.24.9; the three models load; `import cv2` fails for
+  any other program; a script in Howdy's folder gets Howdy's cv2 4.10.0 with
+  numpy 2.2.4 and the camera back ends `['V4L2']`; `howdy -U <user> version`
+  says "Howdy 3.0.2"; `howdy test` fails (rc 14: no window system, as
+  intended); postinst made Howdy's cache files. Every file in `/etc/pam.d`
+  byte for byte as before installing. `kite-signin face lock|login|admin on`
+  put the block in xfce4-screensaver (Debian's own file, copied in: the
   base has no kite-screensaver), lightdm, sudo, sudo-i and a copy of
   polkit-1; common-auth still without howdy; `face lock off` restored
   xfce4-screensaver byte for byte; `face all off` restored every file and
   removed the polkit-1 copy. `kite-face trim` (no video devices): "removed,
-  with 109 packages only it needed" in 33 s; afterwards the package list is
-  the 970 of before, nothing in dpkg's "rc" state, no file on the root file
-  system that was not there before, `/etc/pam.d` as before.
-- Fixed on the way: the first trim left **iso-codes** (23 MB) behind, because
-  apt keeps a package that something installed Recommends or Suggests
-  (libgtk-4-1, libxklavier16, network-manager-applet name it). `only_for()`
-  in kite-face now asks apt with `APT::AutoRemove::RecommendsImportant=false`
-  and `SuggestsImportant=false`; the second run left nothing.
-- `tests/test-howdy.sh` 30 passed; `tests/run-all.sh` with it added: system
-  419, hardware 110, howdy 30, storage 42, all passed, 64 shell scripts
-  shellcheck clean (system shows 419, not 427, because the container skips
-  checks that need plymouth-themes and xfce4-settings).
+  with 7 packages only it needed" in 4 s; afterwards the package list is the
+  970 of before, nothing in dpkg's "rc" state, no file left behind (the only
+  new files were the test user's), `/etc/pam.d` as before.
+- Fixed on the way: a first trim (with python3-opencv) left **iso-codes**
+  behind, because apt keeps a package that something installed Recommends or
+  Suggests. `only_for()` in kite-face asks apt with
+  `APT::AutoRemove::RecommendsImportant=false` and `SuggestsImportant=false`.
+  A first small-OpenCV build also offered GStreamer, uEye and Orbbec camera
+  back ends through OpenCV's plugin loader; they are switched off and the
+  try-out now insists on V4L2 alone.
+- `tests/test-howdy.sh` 32 passed; `tests/run-all.sh`: system 419, hardware
+  110, howdy 32, storage 42, all passed, 64 shell scripts shellcheck clean
+  (system shows 419, not 427, because the container skips checks that need
+  plymouth-themes and xfce4-settings).
 - Earlier, by hand: speed on the Core Ultra 7 155H, one 481x320 frame: no
   AVX 105 ms to find faces + 105 ms face to numbers; AVX 73 + 113; AVX with
-  OpenBLAS 76 + 457. So: no AVX (runs on every processor), no BLAS. Licences
-  read (table below).
+  OpenBLAS 76 + 457. So: no AVX in dlib (runs on every processor), no BLAS.
+- Not possible here: a real V4L2 camera (the container has none), so
+  VideoCapture was proved on an image sequence and an MJPEG film only.
 
 ## Size on the ISO
 
-On the KiteOS-like base above (970 packages):
+Measured on the KiteOS-like base above (970 packages); download size stands
+in for squashfs growth.
 
-| | packages | download (stand-in for squashfs growth) | installed |
-| --- | --- | --- | --- |
-| kite-howdy itself | 1 | 29 MB | 41 MB |
-| its dependencies | 109 | 132 MB | 615 MB |
-| **the ISO grows by** | 110 | **about 161 MB** | 656 MB in the live system |
-| after `trim` on a computer without an infrared camera | 0 | | nothing left |
+| | with Debian's python3-opencv | with the small OpenCV (built) |
+| --- | --- | --- |
+| kite-howdy itself | 29 MB, 41 MB installed | 32 MB, 52 MB installed |
+| its dependencies | 109 packages, 132 MB, 615 MB installed | 7 packages, 8.3 MB, 38 MB installed |
+| **the ISO grows by** | **about 161 MB** | **about 40 MB** |
+| kept on a laptop with the camera | 656 MB | about 90 MB (`du` grew by 105 MB, with Python's cache files) |
+| left after `trim` without the camera | nothing | nothing |
+| build time added to the ISO | 8 min 50 s | 8 min 0 s (the earlier run shared the machine; OpenCV adds a few minutes at most) |
 
-Biggest (installed): libvtk9.3 146 MB, libllvm17t64 121 MB, libamd-comgr2
-62 MB, libgdal36 30 MB, python3-numpy 28 MB, libamdhip64-5 25 MB, proj-data
-24 MB, iso-codes 23 MB: all there because python3-opencv depends on every
-OpenCV module (viz, dnn, contrib...). Debian 13 has no headless or split
-Python OpenCV package.
+The 7 dependencies: python3-numpy (28 MB installed), liblapack3, libgfortran5,
+python3-numpy-dev, libblas3, libinireader0, libinih1.
 
-What Howdy calls in cv2 (counted in its source): `VideoCapture` and its
-`CAP_PROP_*`, `cvtColor`, `createCLAHE`, `calcHist`, `resize`, `rotate`,
-`copyMakeBorder`, `addWeighted`, `imwrite`/`imread`, drawing (`putText`,
-`rectangle`, `circle`), and window calls (`imshow`, `namedWindow`...) only in
-`howdy test`. That is OpenCV's core, imgproc, imgcodecs, videoio and highgui.
+**The small OpenCV.** Debian 13's own source package, `opencv
+4.10.0+dfsg-5` (the version its python3-opencv is built from), is fetched
+with `apt-get source` through a private source list signed by the Debian
+archive keyring, so apt checks it against the signed index and the build
+container's apt setup is left alone. Built static into one Python module
+with only core, imgproc, imgcodecs (Debian's libjpeg, libpng, zlib),
+videoio (V4L2 only: no FFmpeg, GStreamer, plugins, uEye or Orbbec) and
+highgui with no window system; no IPP or ADE (they would be downloaded), no
+OpenCL, TIFF, WebP, JPEG 2000 or OpenEXR, no tests, examples, docs or
+contrib. The default processor baseline (SSE3) with run-time dispatch, so it
+runs on every 64-bit processor.
 
-The lighter way, **not done, for the owner to decide**: build a small OpenCV
-with its Python module in `build-howdy.sh` next to dlib (only those five
-modules, V4L only, no FFmpeg or GStreamer, no GUI), put it in kite-howdy, and
-depend on python3-numpy instead of python3-opencv. Measured reference
-points: python3-numpy alone adds 5 packages, 8 MB download, 38 MB installed;
-Debian's core + imgproc libraries 11 packages, 11 MB, 48 MB; core +
-imgproc + imgcodecs + videoio 61 packages, 45 MB, 193 MB (videoio pulls in
-FFmpeg and GStreamer: why using Debian's split libraries is not the answer).
-Reasoned, not run: a self-built cv2 of that kind is some 10 to 20 MB
-installed, so the ISO would grow by roughly 40 to 45 MB instead of 161, at
-the cost of a few more minutes of build time and `howdy test` (the live
-camera window) not working. The second option, Howdy without opencv, means
-patching Howdy and is not proposed.
+**How Howdy gets it, and nothing else does.** The module is
+`/usr/lib/security/howdy/cv2.cpython-313-x86_64-linux-gnu.so`. Howdy's
+programs are all started as `python3 /lib/security/howdy/<file>.py` (the
+sign-in module runs `compare.py`, `/usr/bin/howdy` runs `cli.py`), so Python
+looks in that folder first and finds this cv2. No other program has that
+folder on its path, so `import cv2` elsewhere fails, and a python3-opencv
+installed later shares no file with it and serves every other program.
+
+**What the try-out checks** (`scripts/kite-howdy/selftest.py`, before
+packing): every `cv2.<name>` found in Howdy's code with a regular expression
+(40 names, from `VideoCapture` and `CAP_PROP_*` to `createCLAHE`,
+`putText` and the window calls) exists in the built module, so a Howdy that
+needs more of OpenCV stops the build, not a sign-in; the camera back ends
+are exactly V4L2; frames read through cv2 as a picture, an image sequence
+and an MJPEG film each give 24 faces with dlib.
+
+**`howdy test` no longer works** (Howdy's live camera window: highgui has no
+window system). Nothing in KiteOS calls it; KiteOS's tools use `howdy add`
+and `howdy clear` only. To check the camera, use Settings > Face Sign-in >
+Add your face: Settings says so after adding a face when the camera saw only darkness
+(its infrared light did not come on), and `kite-face` (status) names the
+camera Howdy uses.
 
 ## Shared files still to change (not touched here)
 
@@ -122,8 +143,9 @@ Now the ISO carries **kite-howdy**, KiteOS's own package of the same Howdy:
 - the three models in `/usr/share/howdy/dlib-data`, with links from
   `/etc/howdy/dlib-data`, where Howdy looks;
 - Depends on what it runs with and nothing else:
-  the libraries its two binaries link to (worked out by dpkg-shlibdeps),
-  python3 (3.13), python3-numpy and python3-opencv;
+  the libraries its three binaries link to (worked out by dpkg-shlibdeps),
+  python3 (3.13), python3-numpy and its ABI (a small OpenCV is inside, see
+  "Size on the ISO");
 - `Provides`, `Conflicts` and `Replaces: howdy`;
 - maintainer scripts that download nothing and compile nothing.
 
@@ -172,18 +194,19 @@ step decides (below).
 4. **The models:** from github.com/davisking/dlib-models at a fixed revision
    (`MODELS_REV`, 2025-05-28), each .bz2 checked against a SHA-256 in the
    script.
-5. **Depends** are worked out by `dpkg-shlibdeps` from the two binaries
-   (Howdy's `pam_howdy.so`, taken as its maker built it, and the dlib
-   module), plus Python in the version dlib was built for, python3-numpy and
-   python3-opencv (what `compare.py` and the command line import; the
+5. **Depends** are worked out by `dpkg-shlibdeps` from the three binaries
+   (Howdy's `pam_howdy.so`, taken as its maker built it, the dlib module and
+   the cv2 module), plus Python in the version both were built for,
+   python3-numpy and the numpy ABI cv2 was built against (Howdy also imports
+   cv2, which is inside the package; the
    optional recorders `ffmpeg` and `pyv4l2` and the `keyboard` module of an
    optional extra check are not installed by Howdy's own package either).
    The script refuses to pack if the list names a compiler, a -dev package,
    pip, X11, BLAS or CUDA.
 
-Build time: the whole script took 8 min 50 s in a fresh container (the dlib
-build alone 5 min 33 s with 4 jobs, by hand). It adds that to every ISO
-build.
+Build time: the whole script, with OpenCV, took 8 min 0 s in a fresh
+container (the dlib build alone 5 min 33 s with 4 jobs, by hand). It adds
+that to every ISO build.
 
 ## Never in a password prompt by itself
 
@@ -225,7 +248,7 @@ failing the install) now runs two commands:
    in a second; without one it stops at once.
 
 So the Chromebook (an ordinary camera, 32 GB) loses the package and
-python3-opencv's long tail during the install, and the Lenovo keeps it.
+python3-numpy's few packages during the install, and the Lenovo keeps them.
 Nothing is ticked by the installer.
 
 The **live session** has kite-howdy too and no installer step: `kite-face
@@ -253,6 +276,7 @@ can be used to try the Lenovo's infrared camera before installing anything.
 | `recorders/v4l2.py` inside Howdy | GPL-2+ or BSD (the file says so) | Yes; unchanged, source is the file |
 | dlib 19.24.9 | Boost Software License 1.0 | Yes; the notice is not even required for binaries, it is included |
 | pybind11 (compiled into the dlib module) | BSD 3-clause (c) 2016 Wenzel Jakob | Yes, with the notice |
+| OpenCV 4.10.0 (Debian's source, the small cv2 module) | Apache License 2.0 | Yes, with the licence text (in the copyright file) |
 | `dlib_face_recognition_resnet_model_v1.dat` | CC0 1.0 / public domain | Yes |
 | `mmod_human_face_detector.dat` | CC0 1.0 / public domain | Yes |
 | `shape_predictor_5_face_landmarks.dat` | CC0 1.0 / public domain | Yes |
@@ -271,18 +295,19 @@ ImageNet, AFLW, Pascal VOC, VGG, WIDER and face scrub, the landmark model
 from pictures "downloaded from the internet". That is why Debian itself would
 not carry them in main; it is not a limit on passing the files on.
 
-All four licence texts are in `/usr/share/doc/kite-howdy/copyright`, the one
+All five licence texts are in `/usr/share/doc/kite-howdy/copyright`, the one
 file under `/usr/share/doc` that a KiteOS system keeps, with the versions
 and checksums of the build.
 
 ## Sizes, speed, decisions
 
 See "State" and "Size on the ISO" for the numbers. Open decisions for the
-owner: the 161 MB on the ISO (the lighter way is under "Size on the ISO"); no AVX and no BLAS (measured above); models in `/usr/share/howdy`
-with links from `/etc/howdy`; `trim` removes on "no infrared camera found"
-(a camera switched off by a laptop's kill switch during the install looks
-the same); removing kite-howdy later means the long way back; python3-opencv
-costs 615 MB on the computers that keep it.
+owner: no AVX and no BLAS in dlib (measured above); models in
+`/usr/share/howdy` with links from `/etc/howdy`; `trim` removes on "no
+infrared camera found" (a camera switched off by a laptop's kill switch
+during the install looks the same); removing kite-howdy later means the long
+way back; no `howdy test`. Decided by the owner: the small OpenCV (about
+40 MB on the ISO instead of 161 MB).
 
 ## Battery
 
@@ -296,4 +321,5 @@ energy can only be measured on the Lenovo.
 Nothing here has seen an infrared camera, a real PAM prompt (only the files
 were checked), Calamares or an ISO build (`build.sh` with kite-howdy in it
 has not run). Not done: `howdy add`/compare end to end with a film as the
-camera; the size against a bare Debian; the lighter OpenCV.
+camera; the size against a bare Debian; the small cv2 with a real V4L2
+camera (a container has none).

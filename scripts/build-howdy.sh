@@ -71,6 +71,10 @@ MODELS=(
 "shape_predictor_5_face_landmarks.dat|6e787bbebf5c9efdb793f6cd1f023230c4413306605f24f299f12869f95aa472"
 )
 MODELS_LICENSE_SUM=6a1ee543e5282cd9061881edf462e6fdab181f328da71fc2c9a6950a80e94d01
+# OpenCV: Debian 13's own source package, the version its python3-opencv is
+# built from, fetched with apt (checked against the signed Sources index)
+CV_VERSION=4.10.0+dfsg-5
+CV_MIRROR="http://deb.debian.org/debian trixie main"
 
 started=$(date +%s)
 export DEBIAN_FRONTEND=noninteractive
@@ -78,9 +82,11 @@ apt-get update -q
 # libpng-dev and libjpeg-dev: so dlib uses Debian's libraries whatever else is
 # in the container, instead of compiling its own old copies in. libinireader0,
 # libevdev2 and libpam0g: what Howdy's sign-in module is linked to, for
-# dpkg-shlibdeps. python3-numpy: for the try-out only.
+# dpkg-shlibdeps. python3-numpy: OpenCV's Python module is built against it.
+# zlib1g-dev and debian-archive-keyring: OpenCV, and its source from Debian.
 apt-get install -y -q --no-install-recommends build-essential cmake python3 python3-dev python3-setuptools \
-    python3-numpy libpng-dev libjpeg-dev libinireader0 libevdev2 libpam0g dpkg-dev binutils bzip2 curl ca-certificates
+    python3-numpy libpng-dev libjpeg-dev zlib1g-dev libinireader0 libevdev2 libpam0g dpkg-dev binutils bzip2 \
+    curl ca-certificates debian-archive-keyring
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -132,6 +138,50 @@ echo "==> building dlib $dlib for $(python3 --version) (several minutes)"
 wheel=$(find "$WORK/dlib/dist" -name "dlib-$dlib-*.whl" | head -n1)
 [ -n "$wheel" ] || { echo "build-howdy: dlib built, but there is no wheel" >&2; exit 1; }
 
+# --- 2b. a small OpenCV, only what Howdy calls ------------------------------------------
+# Debian's python3-opencv depends on every OpenCV module (3D viewer, neural
+# networks, GDAL...): 109 packages and 132 MB on the ISO. Howdy calls the
+# core, picture processing, JPEG/PNG reading and writing, and the camera
+# (V4L2); scripts/kite-howdy/selftest.py checks every cv2 name Howdy's code
+# uses. The source is Debian's, fetched with a private apt list so the
+# container's own apt setup is left as it was.
+apt=$WORK/apt
+mkdir -p "$apt/lists/partial" "$apt/parts" "$WORK/cvsrc"
+echo "deb-src [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $CV_MIRROR" > "$apt/sources.list"
+aptsrc=(-o "Dir::Etc::SourceList=$apt/sources.list" -o "Dir::Etc::SourceParts=$apt/parts" -o "Dir::State::Lists=$apt/lists"
+        -o "APT::Sandbox::User=root")      # the private folders are root's; apt checks the files as before
+apt-get "${aptsrc[@]}" update -q >/dev/null
+(cd "$WORK/cvsrc" && apt-get "${aptsrc[@]}" source -q --download-only "opencv=$CV_VERSION" >/dev/null) \
+    || { echo "build-howdy: Debian's opencv $CV_VERSION source is not to be had; change CV_VERSION to what python3-opencv is built from" >&2; exit 1; }
+dpkg-source -q -x "$WORK/cvsrc/opencv_${CV_VERSION#*:}.dsc" "$WORK/opencv" >/dev/null
+echo "==> building OpenCV $CV_VERSION, small: core, imgproc, imgcodecs, videoio (V4L2), highgui without windows"
+# Static inside one Python module, nothing downloaded by the build (IPP and
+# ADE off), Debian's libjpeg, libpng and zlib, no FFmpeg, GStreamer, GTK, Qt,
+# OpenCL, TIFF, WebP, JPEG 2000, OpenEXR or threads libraries. The default
+# processor baseline (SSE3) with run-time dispatch to newer instructions, so
+# it runs on every 64-bit processor.
+cmake -S "$WORK/opencv" -B "$WORK/opencv/kite-build" -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_LIST=core,imgproc,imgcodecs,videoio,highgui,python3 -DBUILD_SHARED_LIBS=OFF \
+    -DBUILD_opencv_python3=ON -DBUILD_opencv_python2=OFF -DPYTHON3_EXECUTABLE=/usr/bin/python3 \
+    -DOPENCV_SKIP_PYTHON_LOADER=ON -DBUILD_TESTS=OFF -DBUILD_PERF_TESTS=OFF -DBUILD_EXAMPLES=OFF \
+    -DBUILD_DOCS=OFF -DBUILD_opencv_apps=OFF -DBUILD_JAVA=OFF -DOPENCV_GENERATE_PKGCONFIG=OFF \
+    -DWITH_V4L=ON -DWITH_FFMPEG=OFF -DWITH_GSTREAMER=OFF -DWITH_1394=OFF -DWITH_GPHOTO2=OFF \
+    -DVIDEOIO_ENABLE_PLUGINS=OFF -DWITH_OBSENSOR=OFF -DWITH_UEYE=OFF -DWITH_ARAVIS=OFF \
+    -DWITH_GTK=OFF -DWITH_QT=OFF -DWITH_OPENGL=OFF -DWITH_VTK=OFF -DWITH_WAYLAND=OFF -DWITH_FRAMEBUFFER=OFF \
+    -DWITH_OPENCL=OFF -DWITH_IPP=OFF -DWITH_ADE=OFF -DWITH_PROTOBUF=OFF -DWITH_ITT=OFF \
+    -DWITH_TBB=OFF -DWITH_OPENMP=OFF -DWITH_LAPACK=OFF -DWITH_EIGEN=OFF -DWITH_VA=OFF -DWITH_VA_INTEL=OFF \
+    -DWITH_JPEG=ON -DBUILD_JPEG=OFF -DWITH_PNG=ON -DBUILD_PNG=OFF -DBUILD_ZLIB=OFF \
+    -DWITH_TIFF=OFF -DWITH_WEBP=OFF -DWITH_OPENJPEG=OFF -DWITH_JASPER=OFF -DWITH_OPENEXR=OFF \
+    -DWITH_AVIF=OFF -DWITH_IMGCODEC_HDR=OFF -DWITH_IMGCODEC_SUNRASTER=OFF -DWITH_IMGCODEC_PXM=OFF \
+    -DWITH_IMGCODEC_PFM=OFF > "$WORK/opencv.log" 2>&1 \
+    && cmake --build "$WORK/opencv/kite-build" --target opencv_python3 -j "$(nproc)" >> "$WORK/opencv.log" 2>&1 \
+    || { tail -n 40 "$WORK/opencv.log" >&2; exit 1; }
+cv2so=$(find "$WORK/opencv/kite-build/lib" -name 'cv2.cpython-*.so' | head -n1)
+[ -n "$cv2so" ] || { echo "build-howdy: OpenCV built, but there is no cv2 module" >&2; exit 1; }
+if grep -qE 'FFMPEG: +YES|GStreamer: +YES|GTK[^:]*: +YES' "$WORK/opencv.log"; then
+    echo "build-howdy: OpenCV picked up FFmpeg, GStreamer or GTK; it must not" >&2; exit 1
+fi
+
 # --- 3. the recognition models ------------------------------------------------------------
 mkdir "$WORK/models"
 for row in "${MODELS[@]}"; do
@@ -177,9 +227,18 @@ echo debian > "$info/INSTALLER"         # as Debian's own Python packages say: p
 so=$(find "$site" -maxdepth 1 -name '_dlib_pybind11*.so' | head -n1)
 [ -n "$so" ] || { echo "build-howdy: the dlib library is missing from the wheel" >&2; exit 1; }
 strip --strip-unneeded "$so"
+# The small OpenCV goes into Howdy's own folder, not into Python's: Howdy's
+# programs are started as "python3 /lib/security/howdy/<file>.py", so Python
+# looks in that folder first and Howdy gets this cv2, while every other
+# program never sees it. A python3-opencv installed later shares no file
+# with it and is left to everything else.
+cv2dir=$root/usr/lib/security/howdy
+install -m 644 "$cv2so" "$cv2dir/"
+cv2so=$cv2dir/$(basename "$cv2so")
+strip --strip-unneeded "$cv2so"
 
-echo "==> trying the build: can it tell faces apart?"
-python3 -I "$PARTS/selftest.py" "$site" "$WORK/models" "$WORK/dlib/examples/faces/bald_guys.jpg"
+echo "==> trying the build: every cv2 name Howdy uses, frames through cv2, faces through dlib"
+python3 -I "$PARTS/selftest.py" "$site" "$cv2dir" "$WORK/models" "$WORK/dlib/examples/faces/bald_guys.jpg"
 find "$root" -name __pycache__ -prune -exec rm -rf {} +
 
 # who made what, and under which terms (the one file under /usr/share/doc a KiteOS system keeps)
@@ -193,18 +252,23 @@ find "$root" -name __pycache__ -prune -exec rm -rf {} +
     cat "$WORK/dlib/LICENSE.txt"
     printf '\n\n---- pybind11: BSD 3-clause licence ----\n\n'
     cat "$WORK/dlib/dlib/external/pybind11/LICENSE"
+    printf '\n---- OpenCV %s (Debian source package): Apache License 2.0 ----\n\n' "$CV_VERSION"
+    cat "$WORK/opencv/LICENSE"
     printf '\n---- the recognition models: CC0 1.0 Universal ----\n\n'
     cat "$WORK/models.LICENSE"
 } > "$root/usr/share/doc/kite-howdy/copyright"
 
-# what it needs to run: the libraries the two binaries are linked to, Python
-# in the version dlib was built for, and the two Python libraries Howdy imports
+# what it needs to run: the libraries the three binaries are linked to, Python
+# in the version dlib and cv2 were built for, and numpy in the ABI cv2 was
+# built against (Howdy's other import, cv2, is inside the package)
 mkdir -p "$WORK/shlibs/debian"
 printf 'Source: kite-howdy\n\nPackage: kite-howdy\nArchitecture: amd64\n' > "$WORK/shlibs/debian/control"
-libs=$(cd "$WORK/shlibs" && dpkg-shlibdeps -O -e"$root/usr/lib/security/howdy/pam_howdy.so" -e"$so" 2>"$WORK/shlibs.log" | sed -n 's/^shlibs:Depends=//p')
+libs=$(cd "$WORK/shlibs" && dpkg-shlibdeps -O -e"$root/usr/lib/security/howdy/pam_howdy.so" -e"$so" -e"$cv2so" 2>"$WORK/shlibs.log" | sed -n 's/^shlibs:Depends=//p')
 [ -n "$libs" ] || { cat "$WORK/shlibs.log" >&2; echo "build-howdy: could not work out the libraries kite-howdy needs" >&2; exit 1; }
 py=$(python3 -c 'import sys; print("python3 (>= %d.%d~), python3 (<< %d.%d)" % (sys.version_info[0], sys.version_info[1], sys.version_info[0], sys.version_info[1] + 1))')
-depends="$libs, $py, python3-numpy, python3-opencv"
+abi=$(dpkg-query -W -f '${Provides}' python3-numpy | tr ',' '\n' | sed -n 's/^ *\(python3-numpy[0-9]*-abi[0-9]*\).*/\1/p' | head -n1)
+[ -n "$abi" ] || { echo "build-howdy: python3-numpy names no ABI to depend on" >&2; exit 1; }
+depends="$libs, $py, python3-numpy, $abi"
 for want in libinireader0 libevdev2 libpam0g libstdc++6; do
     case ", $depends" in *", $want"*) ;; *) echo "build-howdy: $want is missing from Depends ($depends)" >&2; exit 1 ;; esac
 done
@@ -237,9 +301,11 @@ Conflicts: howdy
 Replaces: howdy
 Homepage: https://github.com/boltgolt/howdy
 Description: face sign-in with an infrared camera (Howdy, KiteOS build)
- Howdy $version from its maker, with the dlib $dlib library built for
- Debian 13 and the three recognition models inside the package, so nothing
- is downloaded or compiled on the computer it is installed on.
+ Howdy $version from its maker, with the dlib $dlib library and a small
+ OpenCV (only what Howdy calls; Howdy's own copy, which no other program
+ sees) built for Debian 13, and the three recognition models inside the
+ package, so nothing is downloaded or compiled on the computer it is
+ installed on. Howdy's live camera window ("howdy test") is not included.
  .
  Installing it switches nothing on: its sign-in profile says "Default: no".
  KiteOS uses a face only in the places ticked in Settings > Face Sign-in,
