@@ -130,7 +130,7 @@ class Osd:
             obj.step(arg)
         self.show(what, obj)
 
-    # ---- the pop-up (CSS class .pill, now a rounded rectangle) ----
+    # ---- the pop-up (CSS class .pill: a capsule, as in Windows 11) ----
     def build(self):
         import cairo
         gi.require_version("GtkLayerShell", "0.1")

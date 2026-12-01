@@ -8,7 +8,7 @@
 .kite-settings list.kite-sidebar { padding: 4px 8px 8px 8px; }
 .kite-settings list.kite-sidebar > row { padding: 0 14px; min-height: 38px; }
 .kite-settings list.kite-sidebar > row:selected { background-image: none; box-shadow: none; border: none; }
-.kite-settings list.kite-sidebar > row.kite-search-hit { border-radius: 4px; padding: 5px 14px; }
+.kite-settings list.kite-sidebar > row.kite-search-hit { border-radius: 5px; padding: 5px 14px; }
 .kite-settings list.kite-sidebar > row.kite-search-hit image { color: @kite_muted; }
 
 /* ---- rows ---- */
@@ -23,7 +23,7 @@
 .kite-big-value { font-size: 15pt; font-weight: 700; }
 .kite-check image, image.kite-check { color: @kite_accent; }
 
-/* ---- drop-downs are rounded rectangles, like the buttons ---- */
+/* ---- drop-downs are rounded rectangles, like the buttons (34 px: 4 px) ---- */
 combobox.kite-drop button.combo {
     min-height: 34px;
     border-radius: 4px;
@@ -37,12 +37,17 @@ combobox.kite-drop button.combo {
 }
 combobox.kite-drop button.combo:hover { background-color: @kite_fill_hover; }
 combobox.kite-drop button.combo:checked { background-color: @kite_fill_active; }
-combobox.kite-drop button.combo:disabled { opacity: 0.45; }
+/* A drop-down with nothing to choose (one device) is switched off, but its
+ * value is still information: it reads as plain text, no field, no arrow. */
+combobox.kite-drop button.combo:disabled { opacity: 1; background-color: transparent; }
+combobox.kite-drop button.combo:disabled cellview,
+combobox.kite-drop button.combo:disabled label { color: @theme_fg_color; }
+combobox.kite-drop button.combo:disabled arrow { opacity: 0; min-width: 0; -gtk-icon-source: none; }
 
 /* ---- lists in chooser dialogs ---- */
 .kite-list-frame { border-radius: 8px; }
 list.kite-choices { background-color: transparent; }
-list.kite-choices > row { border-radius: 4px; margin: 1px 4px; }
+list.kite-choices > row { border-radius: 5px; margin: 1px 4px; }
 list.kite-choices > row:hover { background-color: @kite_fill; }
 list.kite-choices > row:selected { background-color: @kite_accent_soft; color: @theme_fg_color; font-weight: 600; }
 
@@ -50,7 +55,7 @@ list.kite-choices > row:selected { background-color: @kite_accent_soft; color: @
 flowbox.kite-pictures { padding: 10px; }
 flowbox.kite-pictures > flowboxchild {
     padding: 4px;
-    border-radius: 8px;
+    border-radius: 10px;             /* 6 px picture + 4 px padding: concentric */
     border: 2px solid transparent;
     outline-offset: -2px;
     transition: border-color 120ms ease-out, background-color 120ms ease-out;
@@ -69,7 +74,7 @@ flowbox.kite-pictures.round > flowboxchild { border-radius: 999px; }  /* account
 
 /* ---- shortcut keys ---- */
 .kite-keys {
-    border-radius: 4px;
+    border-radius: 3px;              /* a 22 px key cap: a rectangle, not a tag */
     padding: 2px 10px;
     background-color: @kite_fill;
     font-size: 9pt;

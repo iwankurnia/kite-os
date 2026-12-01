@@ -88,6 +88,19 @@ def test_decor_defaults_match_the_gtk_title_bars():
     assert "shared_module('kite-decor'" in meson and "metadata/kite-decor.xml" in meson
 
 
+@pytest.mark.parametrize("name", ["kite-place", "kite-scale-titles"])
+def test_other_plugins_declare_what_they_read(name):
+    plugin = ET.parse(os.path.join(SRC, "metadata", name + ".xml")).getroot().find("plugin")
+    assert plugin.get("name") == name
+    options = {o.get("name") for o in plugin.iter("option")}
+    code = read(os.path.join(SRC, "src", name + ".cpp"))
+    read_by_code = set(re.findall(r'"%s/([a-z_]+)"' % re.escape(name), code))
+    assert read_by_code == options, sorted(read_by_code ^ options)
+    meson = read(os.path.join(SRC, "meson.build"))
+    assert "shared_module('%s'" % name in meson and "metadata/%s.xml" % name in meson
+    assert "DECLARE_WAYFIRE_PLUGIN" in code
+
+
 def test_unix_line_endings():
     for root, _, files in os.walk(SRC):
         for name in files:

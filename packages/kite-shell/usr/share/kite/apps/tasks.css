@@ -31,7 +31,7 @@ treeview.kite-tasks-list header button:last-child { border-top-right-radius: 7px
 /* ---- Performance: tiles on the left, the chosen one's card on the right ---- */
 list.kite-tasks-tiles { background-color: transparent; }
 list.kite-tasks-tiles > row {
-    border-radius: 4px;
+    border-radius: 6px;              /* two-line tiles, about 48 px */
     margin: 1px 0;
     padding: 6px 10px;
     transition: background-color 120ms ease-out;

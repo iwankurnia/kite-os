@@ -1,8 +1,10 @@
-"""The folder view: one list of entries shown as an icon grid or a detailed
-list (both read the same Gtk.ListStore through a filter for type-to-filter).
-Folders load asynchronously in batches through Gio, the store fills in
-chunks on idle, pictures get thumbnails from one short-lived worker thread,
-and a Gio.FileMonitor watches the shown folder only (none for the others)."""
+"""The folder view: one list of entries shown in one of Windows Explorer's
+layouts: Large icons and Icons (an icon grid at two sizes), List (small icons
+with the name beside them, in rows) and Details (columns: name, size, type,
+modified). All read the same Gtk.ListStore through a filter for
+type-to-filter. Folders load asynchronously in batches through Gio, the store
+fills in chunks on idle, pictures get thumbnails from one short-lived worker
+thread, and a Gio.FileMonitor watches the view's folder only."""
 import os
 import threading
 
@@ -18,9 +20,20 @@ from . import names, search, thumbs  # noqa: E402
 
 (COL_NAME, COL_SHORT, COL_PATH, COL_PIX, COL_SMALL, COL_SIZE, COL_TYPE, COL_DATE, COL_IS_DIR,
  COL_DIM) = range(10)
-GRID_ICON = 64
-GRID_THUMB = 88
+MODES = ("large", "icons", "list", "details")
+LEGACY_MODES = {"grid": "icons"}          # round one saved "grid" and "list" (= details)
+# Grid sizes per layout: (icon, thumbnail, item width).
+GRID_SIZES = {"large": (96, 128, 136), "icons": (64, 88, 100)}
+GRID_ICON, GRID_THUMB = GRID_SIZES["icons"][:2]
 LIST_ICON = 24
+
+
+def mode_from_setting(value, legacy_list="details"):
+    """A saved layout name (round one wrote "grid" or "list") as one of MODES."""
+    if value == "list" and legacy_list:
+        return legacy_list
+    value = LEGACY_MODES.get(value, value)
+    return value if value in MODES else "icons"
 BATCH = 400
 ATTRS = ",".join((
     "standard::name", "standard::display-name", "standard::type", "standard::size",
@@ -120,6 +133,31 @@ def icons():
     return ICONS
 
 
+def drop_operation(paths, target, mods):
+    """What a drop of PATHS on the folder TARGET does, as other file managers
+    do it: Shift moves, Ctrl copies, a plain drop moves on the same drive and
+    copies across drives."""
+    if mods & Gdk.ModifierType.SHIFT_MASK and not mods & Gdk.ModifierType.CONTROL_MASK:
+        return "move"
+    if mods & Gdk.ModifierType.CONTROL_MASK:
+        return "copy"
+    try:
+        same = os.lstat(paths[0]).st_dev == os.stat(target).st_dev
+    except OSError:
+        same = False
+    return "move" if same else "copy"
+
+
+def pointer_mods(widget):
+    """The modifier keys held now (for a drop)."""
+    win = widget.get_window()
+    seat = Gdk.Display.get_default().get_default_seat() if win else None
+    if seat is None:
+        return 0
+    _w, _x, _y, mask = win.get_device_position(seat.get_pointer())
+    return mask
+
+
 def short_name(name, limit=42):
     if len(name) <= limit:
         return name
@@ -146,10 +184,11 @@ class FolderView(Gtk.Box):
         "failed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
     }
 
-    def __init__(self, mode="grid"):
+    def __init__(self, mode="icons"):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         kiteui.add_class(self, "kite-files-view")
-        self.mode = mode
+        self.mode = mode_from_setting(mode, legacy_list=None)
+        self.grid_icon, self.grid_thumb, _w = GRID_SIZES["large" if self.mode == "large" else "icons"]
         self.sort_key, self.sort_desc, self.show_hidden = "name", False, False
         self.folder = None
         self.entries = {}          # path -> Entry
@@ -180,6 +219,7 @@ class FolderView(Gtk.Box):
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=100)
         self.pack_start(self.stack, True, True, 0)
         self._build_grid()
+        self._build_compact()
         self._build_list()
         self.empty = kiteui.empty_state("folder-symbolic", "This folder is empty",
                                         "Drop files here, or paste with Ctrl+V.")
@@ -206,36 +246,72 @@ class FolderView(Gtk.Box):
         grid = Gtk.IconView(model=self.filter)
         kiteui.add_class(grid, "kite-files-grid")
         grid.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
-        grid.set_item_width(100)
         grid.set_item_padding(6)
         grid.set_row_spacing(4)
         grid.set_column_spacing(4)
         grid.set_margin(12)
         grid.set_activate_on_single_click(False)
         pix = Gtk.CellRendererPixbuf()
-        pix.set_fixed_size(-1, GRID_THUMB)
         pix.set_property("yalign", 1.0)
         grid.pack_start(pix, False)
         grid.add_attribute(pix, "pixbuf", COL_PIX)
         text = Gtk.CellRendererText()
         text.set_property("wrap-mode", Pango.WrapMode.WORD_CHAR)
-        text.set_property("wrap-width", 96)
         text.set_property("xalign", 0.5)
         text.set_property("alignment", Pango.Alignment.CENTER)
         text.set_property("yalign", 0.0)
         grid.pack_start(text, False)
         grid.add_attribute(text, "text", COL_SHORT)
         grid.set_cell_data_func(pix, self._dim_cell, None)
-        grid.set_tooltip_column(COL_NAME)
-        grid.connect("item-activated", lambda v, p: self._activate(p))
-        grid.connect("selection-changed", lambda *_: self.emit("selection-changed"))
-        grid.connect("button-press-event", self._pressed)
-        grid.connect("key-press-event", self._key)
-        self._dnd(grid)
+        self._grid_pix, self._grid_text = pix, text
         self.grid = grid
+        self._size_grid()
+        self._hook_iconview(grid)
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         scroller.add(grid)
         self.stack.add_named(scroller, "grid")
+
+    def _size_grid(self):
+        icon, thumb, width = GRID_SIZES["large" if self.mode == "large" else "icons"]
+        self.grid_icon, self.grid_thumb = icon, thumb
+        self.grid.set_item_width(width)
+        self._grid_pix.set_fixed_size(-1, thumb)
+        self._grid_text.set_property("wrap-width", width - 4)
+
+    def _hook_iconview(self, view):
+        view.set_tooltip_column(COL_NAME)
+        view.connect("item-activated", lambda v, p: self._activate(p))
+        view.connect("selection-changed", lambda *_: self.emit("selection-changed"))
+        view.connect("button-press-event", self._pressed)
+        view.connect("key-press-event", self._key)
+        self._dnd(view)
+
+    def _build_compact(self):
+        """Explorer's List: small icons with the name beside them."""
+        view = Gtk.IconView(model=self.filter)
+        kiteui.add_class(view, "kite-files-grid", "kite-files-compact")
+        view.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
+        view.set_item_orientation(Gtk.Orientation.HORIZONTAL)
+        view.set_item_width(232)
+        view.set_item_padding(3)
+        view.set_row_spacing(0)
+        view.set_column_spacing(4)
+        view.set_spacing(8)
+        view.set_margin(10)
+        view.set_activate_on_single_click(False)
+        pix = Gtk.CellRendererPixbuf()
+        pix.set_fixed_size(LIST_ICON, LIST_ICON)
+        view.pack_start(pix, False)
+        view.add_attribute(pix, "pixbuf", COL_SMALL)
+        view.set_cell_data_func(pix, self._dim_cell, None)
+        text = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, xalign=0.0)
+        view.pack_start(text, True)
+        view.add_attribute(text, "text", COL_NAME)
+        self._hook_iconview(view)
+        self.compact = view
+        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroller.add(view)
+        self.stack.add_named(scroller, "compact")
 
     def _build_list(self):
         tree = Gtk.TreeView(model=self.filter)
@@ -283,7 +359,7 @@ class FolderView(Gtk.Box):
         self.tree = tree
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         scroller.add(tree)
-        self.stack.add_named(scroller, "list")
+        self.stack.add_named(scroller, "details")
 
     def _add_column(self, tree, col, key):
         col.set_clickable(True)
@@ -304,11 +380,24 @@ class FolderView(Gtk.Box):
 
     @property
     def widget(self):
-        return self.grid if self.mode == "grid" else self.tree
+        return {"details": self.tree, "list": self.compact}.get(self.mode, self.grid)
+
+    def _page_name(self):
+        return {"details": "details", "list": "compact"}.get(self.mode, "grid")
 
     def set_mode(self, mode):
+        mode = mode_from_setting(mode, legacy_list=None)
+        if mode == self.mode:
+            return
         keep = self.selected_paths()
+        old_size = self.grid_thumb
         self.mode = mode
+        if mode in GRID_SIZES:
+            self._size_grid()
+        if self.grid_thumb != old_size:
+            # The grid's pictures are made for one size: make them again.
+            self._select_after = keep
+            self.set_entries([], keep_loading=self.loading)
         self._show_page()
         self.select_paths(keep)
         self.widget.grab_focus()
@@ -322,7 +411,7 @@ class FolderView(Gtk.Box):
         if len(self.filter) == 0 and not self.loading:
             self.stack.set_visible_child_name("empty")
         else:
-            self.stack.set_visible_child_name(self.mode)
+            self.stack.set_visible_child_name(self._page_name())
         for key, col in self.columns.items():
             col.set_sort_indicator(key == self.sort_key)
             col.set_sort_order(Gtk.SortType.DESCENDING if self.sort_desc else Gtk.SortType.ASCENDING)
@@ -366,8 +455,7 @@ class FolderView(Gtk.Box):
         self.store = self._new_store()
         self.filter = self.store.filter_new()
         self.filter.set_visible_func(self._visible)
-        self.grid.set_model(self.filter)
-        self.tree.set_model(self.filter)
+        self._set_models()
 
     def load(self, folder, select=None):
         """Show FOLDER (a local path). SELECT: paths to select once loaded."""
@@ -422,9 +510,16 @@ class FolderView(Gtk.Box):
         self.set_entries(self._pending)
         self._pending = []
 
+    def _set_models(self):
+        for view in (self.grid, self.compact, self.tree):
+            view.set_model(self.filter)
+
     def set_entries(self, entries, keep_loading=False):
         """Show ENTRIES (sorted here) in chunks."""
         gen = self.generation
+        if self._fill_source:                 # a fill still running would fill the new store twice
+            GLib.source_remove(self._fill_source)
+            self._fill_source = 0
         for e in entries:
             self.entries[e.path] = e
         self.order = names.sort_entries([e for e in self.entries.values() if self._shown(e)],
@@ -434,8 +529,7 @@ class FolderView(Gtk.Box):
         self.rows = {}
         self.filter = store.filter_new()
         self.filter.set_visible_func(self._visible)
-        self.grid.set_model(self.filter)
-        self.tree.set_model(self.filter)
+        self._set_models()
         todo = list(self.order)
 
         def fill():
@@ -468,7 +562,7 @@ class FolderView(Gtk.Box):
         ic = icons()
         size = "" if e.is_dir else names.format_size(e.size)
         type_text = e.subtitle if e.subtitle is not None else e.type_name
-        return [e.name, short_name(e.name), e.path, ic.get(e.gicon, GRID_ICON), ic.get(e.gicon, LIST_ICON),
+        return [e.name, short_name(e.name), e.path, ic.get(e.gicon, self.grid_icon), ic.get(e.gicon, LIST_ICON),
                 size, type_text, names.format_date(e.mtime), e.is_dir, e.path in self.cut_paths]
 
     def _append(self, e, position=None):
@@ -573,7 +667,7 @@ class FolderView(Gtk.Box):
             return
         gen = self.generation
         with self._thumb_lock:
-            self._thumb_queue.extend((gen, e.path, e.content_type) for e in todo)
+            self._thumb_queue.extend((gen, e.path, e.content_type, self.grid_thumb) for e in todo)
             if self._thumb_running:
                 return
             self._thumb_running = True
@@ -585,15 +679,15 @@ class FolderView(Gtk.Box):
                 if not self._thumb_queue:
                     self._thumb_running = False
                     return
-                gen, path, ct = self._thumb_queue.pop(0)
-            if gen != self.generation or not thumbs.wanted(path, ct, GRID_THUMB):
+                gen, path, ct, size = self._thumb_queue.pop(0)
+            if gen != self.generation or size != self.grid_thumb or not thumbs.wanted(path, ct, size):
                 continue
-            pix = thumbs.load(path, GRID_THUMB)
+            pix = thumbs.load(path, size)
             if pix is not None:
-                GLib.idle_add(self._thumb_done, gen, path, pix)
+                GLib.idle_add(self._thumb_done, gen, path, pix, size)
 
-    def _thumb_done(self, gen, path, pix):
-        if gen != self.generation:
+    def _thumb_done(self, gen, path, pix, size=None):
+        if gen != self.generation or (size is not None and size != self.grid_thumb):
             return False
         it = self._iter_for(path)
         if it is not None:
@@ -675,9 +769,9 @@ class FolderView(Gtk.Box):
         return out
 
     def selected_paths(self):
-        if self.mode == "grid":
-            items = self.grid.get_selected_items()
-            items = sorted(items, key=lambda p: p.get_indices())
+        w = self.widget
+        if isinstance(w, Gtk.IconView):
+            items = sorted(w.get_selected_items(), key=lambda p: p.get_indices())
             return self._model_paths(items)
         _model, rows = self.tree.get_selection().get_selected_rows()
         return self._model_paths(rows)
@@ -687,44 +781,53 @@ class FolderView(Gtk.Box):
 
     def select_paths(self, paths, scroll=True):
         wanted = set(paths)
-        grid_sel, tree_sel = self.grid, self.tree.get_selection()
-        grid_sel.unselect_all()
+        w = self.widget
+        for view in (self.grid, self.compact):
+            view.unselect_all()
+        tree_sel = self.tree.get_selection()
         tree_sel.unselect_all()
         first = None
         for row in self.filter:
             if row[COL_PATH] in wanted:
-                if self.mode == "grid":
-                    self.grid.select_path(row.path)
+                if isinstance(w, Gtk.IconView):
+                    w.select_path(row.path)
                 else:
                     tree_sel.select_path(row.path)
                 first = first or row.path
         if first is not None and scroll:
-            if self.mode == "grid":
-                self.grid.set_cursor(first, None, False)
-                self.grid.scroll_to_path(first, False, 0, 0)
+            if isinstance(w, Gtk.IconView):
+                w.set_cursor(first, None, False)
+                w.scroll_to_path(first, False, 0, 0)
             else:
                 self.tree.set_cursor(first, None, False)
                 self.tree.scroll_to_cell(first, None, False, 0, 0)
 
     def select_all(self):
-        if self.mode == "grid":
-            self.grid.select_all()
+        w = self.widget
+        if isinstance(w, Gtk.IconView):
+            w.select_all()
         else:
             self.tree.get_selection().select_all()
+
+    def unselect_all(self):
+        self._unselect(self.widget)
+
+    def invert_selection(self):
+        chosen = set(self.selected_paths())
+        self.select_paths([row[COL_PATH] for row in self.filter if row[COL_PATH] not in chosen], scroll=False)
 
     def count(self):
         return len(self.filter)
 
     def path_at(self, widget, x, y):
-        if widget is self.grid:
-            p = self.grid.get_path_at_pos(int(x), int(y))
-            return p
+        if isinstance(widget, Gtk.IconView):
+            return widget.get_path_at_pos(int(x), int(y))
         hit = self.tree.get_path_at_pos(int(x), int(y))
         return hit[0] if hit else None
 
     def _is_selected(self, widget, tree_path):
-        if widget is self.grid:
-            return self.grid.path_is_selected(tree_path)
+        if isinstance(widget, Gtk.IconView):
+            return widget.path_is_selected(tree_path)
         return self.tree.get_selection().path_is_selected(tree_path)
 
     # ------------------------------------------------------------- mouse --
@@ -745,9 +848,9 @@ class FolderView(Gtk.Box):
             else:
                 if not self._is_selected(widget, tree_path):
                     self._unselect(widget)
-                    if widget is self.grid:
-                        self.grid.select_path(tree_path)
-                        self.grid.set_cursor(tree_path, None, False)
+                    if isinstance(widget, Gtk.IconView):
+                        widget.select_path(tree_path)
+                        widget.set_cursor(tree_path, None, False)
                     else:
                         self.tree.get_selection().select_path(tree_path)
                 self.emit("menu", self._model_paths([tree_path])[0], event)
@@ -774,8 +877,8 @@ class FolderView(Gtk.Box):
         return False
 
     def _unselect(self, widget):
-        if widget is self.grid:
-            self.grid.unselect_all()
+        if isinstance(widget, Gtk.IconView):
+            widget.unselect_all()
         else:
             self.tree.get_selection().unselect_all()
 
@@ -830,7 +933,7 @@ class FolderView(Gtk.Box):
         target = self.folder
         if isinstance(widget, (Gtk.IconView, Gtk.TreeView)):
             tree_path = None
-            if widget is self.grid:
+            if isinstance(widget, Gtk.IconView):
                 item = widget.get_dest_item_at_pos(x, y)
                 tree_path = item[1] if item and item[0] else None
             else:
@@ -843,20 +946,7 @@ class FolderView(Gtk.Box):
         if not paths or not target:
             Gtk.drag_finish(ctx, False, False, time)
             return
-        action = ctx.get_selected_action()
-        op = "move" if action == Gdk.DragAction.MOVE else "copy"
-        # Like other file managers: a plain drag moves on the same drive, copies across drives.
-        mods = self._pointer_mods(widget)
-        if not mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK):
-            try:
-                same = os.lstat(paths[0]).st_dev == os.stat(target).st_dev
-            except OSError:
-                same = False
-            op = "move" if same else "copy"
-        elif mods & Gdk.ModifierType.SHIFT_MASK:
-            op = "move"
-        else:
-            op = "copy"
+        op = drop_operation(paths, target, self._pointer_mods(widget))
         Gtk.drag_finish(ctx, True, False, time)
         if all(os.path.dirname(p) == target for p in paths) and op == "move":
             return

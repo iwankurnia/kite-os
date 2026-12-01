@@ -137,10 +137,9 @@ class SettingsWindow(kiteui.Window):
         self.no_hits.set_margin_bottom(12)
         side.pack_start(self.no_hits, False, False, 0)
         body.pack_start(side, False, False, 0)
-
-        line = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
-        kiteui.add_class(line, "kite-separator")
-        body.pack_start(line, False, False, 0)
+        # No line between the side bar and the page, as in Windows 11's
+        # Settings: space separates them (a line would also stop short of the
+        # top now that the title bar has no line under it).
 
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)

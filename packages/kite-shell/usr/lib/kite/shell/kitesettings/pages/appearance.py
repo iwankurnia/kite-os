@@ -134,7 +134,7 @@ class Page(BasePage):
         self.mark_current()
 
     def add_thumbnail(self, path, name, pixbuf):
-        picture = widgets.Picture(THUMB[0], THUMB[1], radius=4)
+        picture = widgets.Picture(THUMB[0], THUMB[1], radius=6)
         picture.set_pixbuf(pixbuf)
         child = Gtk.FlowBoxChild()
         child.add(picture)

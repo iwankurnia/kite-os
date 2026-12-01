@@ -2,11 +2,26 @@
  *
  * The design language is in docs/DESKTOP2.md: accent and greys from the
  * theme (kite-accent recolours Fluent-Light from the wallpaper), every button,
- * field and highlight a rounded rectangle with Windows 11's subtle corners
- * (4 px controls, 8 px menus, cards and dialogs; no pill ends but the toggle
- * switch), cards with a 1 px line, large bold page titles, short calm motion.
- * No colour is fixed here: everything is derived from the theme's named
- * colours, so a dark theme needs no new rules.
+ * field, tile, row and highlight a rounded rectangle with subtle corners,
+ * pills only where Windows 11 has them, cards with a 1 px line, large bold
+ * page titles, short calm motion. No colour is fixed here: everything is
+ * derived from the theme's named colours, so a dark theme needs no new rules.
+ *
+ * Corner radius follows the element's size (docs/DESKTOP2.md, "Refinement:
+ * radius by size, pills where they fit"): about an eighth of the height,
+ * never under 3 px. The named steps, used in every KiteOS stylesheet:
+ *
+ *   xs       3 px   up to 27 px high: small icon buttons, 24 px segments
+ *   s        4 px   28 to 35 px: compact and header buttons, menu items
+ *   m        5 px   36 to 43 px: buttons, text fields, side-bar rows
+ *   l        6 px   44 to 59 px: tall rows, keys, banners, thumbnails
+ *   panel    8 px   cards, menus, pop-ups, dialogs, windows, tooltips
+ *   surface 12 px   large surfaces: Start, quick settings, the lock card
+ *   pill   999 px   switches, badges and status tags, standalone search
+ *                   fields, slider tracks and round thumbs, progress bars
+ *
+ * A filled thing inside a padded one keeps the corners concentric: outer
+ * radius = inner radius + padding (the segmented control: 4 + 3 -> 7 px).
  */
 
 @define-color kite_surface @theme_base_color;
@@ -41,11 +56,11 @@ headerbar.kite-header:backdrop {
 headerbar.kite-header .title { font-weight: 600; font-size: 10pt; }
 headerbar.kite-header button.kite-pill,
 headerbar.kite-header button.kite-round,
-headerbar.kite-header entry.kite-pill { min-height: 28px; margin-top: 3px; margin-bottom: 3px; }
+headerbar.kite-header entry.kite-pill { min-height: 28px; margin-top: 3px; margin-bottom: 3px; border-radius: 4px; }
 headerbar.kite-header button.kite-round { min-width: 28px; }
 headerbar.kite-header button.kite-pill { padding: 0 12px; }
-headerbar.kite-header .kite-pill-group { padding: 2px; }
-headerbar.kite-header .kite-pill-group > button { min-height: 24px; padding: 0 12px; }
+headerbar.kite-header .kite-pill-group { padding: 2px; border-radius: 5px; }
+headerbar.kite-header .kite-pill-group > button { min-height: 24px; padding: 0 12px; border-radius: 3px; }
 /* Caption buttons as in Windows 11: 46 px wide, the bar's full height, flat,
  * a square hover fill; close turns red with a white glyph and runs to the
  * window's edge. No theme line before them (gtk-apps.css does the same for
@@ -72,10 +87,11 @@ headerbar.kite-header .subtitle { color: @kite_muted; }
 .kite-window:backdrop headerbar.kite-header { background-color: @kite_page; border: none; box-shadow: none; }
 
 /* ---- buttons: rounded rectangles (the class names kite-pill and kite-round
- * are kept for the code; neither draws a pill or a circle any more) ---- */
+ * are kept for the code; neither draws a pill or a circle any more). 36 px
+ * high: 5 px corners; compact (32 px) and header (28 px) ones: 4 px. ---- */
 button.kite-pill, button.kite-round, .kite-pill-group > button {
     min-height: 36px;
-    border-radius: 4px;
+    border-radius: 5px;
     border: none;
     box-shadow: none;
     outline-offset: -3px;
@@ -86,9 +102,9 @@ button.kite-pill, button.kite-round, .kite-pill-group > button {
     transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 button.kite-pill { padding: 0 16px; }
-button.kite-pill.compact { min-height: 32px; padding: 0 12px; }
+button.kite-pill.compact { min-height: 32px; padding: 0 12px; border-radius: 4px; }
 button.kite-round { min-width: 36px; padding: 0; }
-button.kite-round.compact { min-height: 32px; min-width: 32px; }
+button.kite-round.compact { min-height: 32px; min-width: 32px; border-radius: 4px; }
 button.kite-pill:hover, button.kite-round:hover, .kite-pill-group > button:hover { background-color: @kite_fill_hover; }
 button.kite-pill:active, button.kite-round:active,
 button.kite-pill:checked, button.kite-round:checked { background-color: @kite_fill_active; }
@@ -116,18 +132,23 @@ button.kite-pill:focus, button.kite-round:focus, .kite-pill-group > button:focus
     outline-style: solid;
     outline-width: 2px;
     outline-offset: 1px;
-    -gtk-outline-radius: 6px;
+    -gtk-outline-radius: 7px;
 }
+button.kite-pill.compact:focus, button.kite-round.compact:focus,
+.kite-pill-group > button:focus { -gtk-outline-radius: 6px; }
 
-/* A group of tabs or buttons (segmented control): one 4 px track, the chosen
- * one filled as a 4 px rounded rectangle. */
+/* A group of tabs or buttons (segmented control): a 36 px track with 7 px
+ * corners, the chosen one a 30 px rounded rectangle with 4 px corners inside
+ * it, concentric with the track (4 + 3 px padding). A rounded rectangle, not
+ * a pill: its parts are buttons. */
 .kite-pill-group {
-    border-radius: 4px;
+    border-radius: 7px;
     background-color: @kite_fill;
     padding: 3px;
 }
 .kite-pill-group > button {
     min-height: 30px;
+    border-radius: 4px;
     padding: 0 14px;
     background-color: transparent;
     color: @kite_muted;
@@ -138,10 +159,13 @@ button.kite-pill:focus, button.kite-round:focus, .kite-pill-group > button:focus
     box-shadow: 0 1px 2px alpha(black, 0.12);
 }
 
-/* ---- text fields: rounded rectangles like the buttons ---- */
+/* ---- text fields: rounded rectangles like the buttons (36 px: 5 px). The
+ * search field of a page or a find bar is a field like any other, as in
+ * Windows 11's Settings and Notepad; only a search field that stands alone
+ * in a bar (Start's, a taskbar search) is a pill: entry.kite-search-bar. ---- */
 entry.kite-pill {
     min-height: 36px;
-    border-radius: 4px;
+    border-radius: 5px;
     padding: 0 14px;
     border: 1px solid transparent;
     box-shadow: none;
@@ -151,7 +175,7 @@ entry.kite-pill {
 entry.kite-pill:focus { border-color: @kite_accent; background-color: @kite_surface; }
 entry.kite-field {
     min-height: 36px;
-    border-radius: 4px;
+    border-radius: 5px;
     padding: 0 12px;
     border: 1px solid @kite_line;
     box-shadow: none;
@@ -159,6 +183,10 @@ entry.kite-field {
     background-color: @kite_surface;
 }
 entry.kite-field:focus { border-color: @kite_accent; }
+entry.kite-pill.kite-search-bar, entry.kite-search-bar {
+    border-radius: 999px;
+    padding: 0 16px;
+}
 
 /* ---- titles and labels ---- */
 .kite-title { font-size: 20pt; font-weight: 700; letter-spacing: -0.3px; }
@@ -190,7 +218,7 @@ list.kite-card > row:selected { background-color: @kite_accent_soft; color: @the
 .kite-sidebar { background-color: transparent; padding: 8px; }
 list.kite-sidebar { background-color: transparent; }
 list.kite-sidebar > row {
-    border-radius: 4px;
+    border-radius: 5px;
     padding: 0 12px;
     min-height: 36px;
     margin: 1px 0;
@@ -208,21 +236,36 @@ list.kite-card > row:selected, list.kite-card > row:selected:focus {
 }
 list.kite-sidebar > row:selected image { color: @kite_accent; }
 
-/* ---- chips (filters, tags, paths) ---- */
-.kite-chip {
-    border-radius: 4px;
+/* ---- small labels: pills, as Windows 11 draws its tags and counters ----
+ * kite-chip / kite-tag: a status tag or small label that is read, not
+ * clicked ("Connected", "Needed", "100 %"). kite-badge: a counter or a
+ * short accent label ("3 new"), filled with the accent. Something that is
+ * clicked is a button (kite-pill, compact), not one of these. */
+.kite-chip, .kite-tag {
+    border-radius: 999px;
     padding: 2px 10px;
     min-height: 24px;
     background-color: @kite_fill;
     font-size: 9pt;
 }
-.kite-chip.accent { background-color: @kite_accent_soft; color: @kite_accent; font-weight: 600; }
+.kite-chip.accent, .kite-tag.accent { background-color: @kite_accent_soft; color: @kite_accent; font-weight: 600; }
+.kite-chip.warning, .kite-tag.warning { background-color: alpha(@kite_danger, 0.12); color: @kite_danger; font-weight: 600; }
+.kite-badge {
+    border-radius: 999px;
+    padding: 0 6px;
+    min-height: 18px;
+    min-width: 6px;
+    background-color: @kite_accent;
+    color: @kite_on_accent;
+    font-size: 8pt;
+    font-weight: 600;
+}
 
 /* ---- empty states, banners ---- */
 .kite-empty image { color: @kite_muted; opacity: 0.7; }
 .kite-empty .kite-empty-title { font-size: 13pt; font-weight: 600; }
 .kite-banner {
-    border-radius: 8px;
+    border-radius: 6px;
     padding: 10px 14px;
     background-color: @kite_accent_soft;
 }
@@ -230,29 +273,52 @@ list.kite-sidebar > row:selected image { color: @kite_accent; }
 .kite-banner.error { background-color: alpha(@kite_danger, 0.14); }
 
 /* ---- small things ---- */
-/* Toggle switches alone stay pill-shaped, with a round thumb, as in Windows 11
- * (owner, 2026-12-01: "for the switch keep it pills"). Sliders and bars are
- * rounded rectangles like everything else: a 4 px or 6 px bar keeps only a
- * softened corner. */
+/* Pills, as in Windows 11: toggle switches (a rounded track with a round
+ * thumb; owner, 2026-12-01: "for the switch keep it pills"), slider tracks
+ * with a round thumb, and progress bars. */
 switch { border-radius: 999px; }
 switch slider { border-radius: 999px; }
-scale trough { border-radius: 1px; min-height: 4px; }
-scale highlight { border-radius: 1px; background-color: @kite_accent; }
-/* The slider's thumb: a rounded square in the accent with a white rim, not
- * the theme's round picture. */
-scale slider {
-    min-width: 18px;
-    min-height: 18px;
-    margin: -8px;
-    border-radius: 4px;
-    border: 4px solid @theme_base_color;
-    box-shadow: 0 0 0 1px @kite_line;
+/* A slider as in Windows 11: a thin 4 px track with round ends, the accent
+ * on the filled side and a neutral grey on the other. */
+scale trough {
+    border-radius: 999px;
+    border: none;
+    box-shadow: none;
+    background-image: none;
+    background-color: alpha(@theme_fg_color, 0.22);
+}
+scale.horizontal trough { min-height: 4px; }
+scale.vertical trough { min-width: 4px; }
+scale highlight {
+    border-radius: 999px;
+    border: none;
     background-image: none;
     background-color: @kite_accent;
 }
-scale slider:hover { border-width: 3px; }
+scale.horizontal highlight { min-height: 4px; }
+scale.vertical highlight { min-width: 4px; }
+scale:disabled highlight { background-color: alpha(@theme_fg_color, 0.30); }
+/* The thumb: Windows 11's round one, 20 px across: a white disc with a hair
+ * line round it and an accent dot in the centre. The dot grows a little
+ * under the pointer and when pressed; the disc stays 20 px (the white rim
+ * gets thinner), so nothing moves. */
+scale slider {
+    min-width: 12px;
+    min-height: 12px;
+    margin: -8px;
+    border-radius: 999px;
+    border: 4px solid @theme_base_color;
+    outline: none;
+    box-shadow: 0 0 0 1px alpha(@theme_fg_color, 0.16), 0 1px 2px alpha(black, 0.10);
+    background-image: none;
+    background-color: @kite_accent;
+}
+scale slider:hover { min-width: 14px; min-height: 14px; border-width: 3px; }
+scale slider:active { min-width: 16px; min-height: 16px; border-width: 2px; }
 scale slider:disabled { background-color: alpha(@theme_fg_color, 0.30); }
-progressbar trough, progressbar progress { border-radius: 2px; min-height: 6px; }
+/* A scale with marks keeps the same thumb (the theme draws an arrow there). */
+scale.marks-before slider, scale.marks-after slider { border-radius: 999px; }
+progressbar trough, progressbar progress { border-radius: 999px; min-height: 6px; }
 progressbar progress { background-color: @kite_accent; background-image: none; border: none; }
 .kite-separator { background-color: @kite_line; min-height: 1px; min-width: 1px; }
 popover.kite-menu { border-radius: 8px; padding: 6px; }

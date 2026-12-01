@@ -119,6 +119,45 @@ a soft one would have to be drawn and blended around every window on each
 repaint of that area, and a cheap ring of rectangles did not fit the rounded
 corners.
 
+## kite-place
+
+Keeps every window's title bar on screen (the Wayland version of the X11
+desktop's kite-window-guard). A separate plug-in, not part of kite-decor,
+because it must also guard windows that draw their own title bar.
+
+- When a window opens taller or wider than the work area, it is resized to
+  fit (each side clamped, never below the app's minimum size plus the
+  frame) and centred; when even the minimum does not fit, its top-left goes
+  to the work area's top-left. Runs on the idle after the map, so after
+  Wayfire's `place` has centred it.
+- For every floating window, on map, on any geometry change (the app resizes
+  itself or asks to move), on an output change and on a work area change:
+  the top never above the work area, the top 32 px never below it, and
+  `keep_visible` (100) px of the width inside it.
+- During a drag with `move`, only the top rule applies; during an
+  interactive resize nothing is corrected. Maximised, tiled, full screen and
+  minimised windows are left alone.
+
+Found in the rig: Wayfire 0.9 with GTK already fits an app that only asks
+for a big default size; what kite-place adds is the case of a minimum size
+bigger than the screen (a GTK window with a 1000 x 900 minimum opened at
+y = -101 without it, y = 0 with it), and every later move or resize that
+would lift the title bar off the screen.
+
+## kite-scale-titles
+
+Task view's window labels, through the signals scale emits for plug-ins
+that extend it (`scale_transformer_added` / `removed`), with
+`[scale] title_overlay = never`. Chosen over a copy of scale: 400 lines of
+our own instead of 1 500 copied, and scale keeps its own updates. A white
+pill (radius = half its height), 16 px padding at the sides, Inter 10
+regular in #1b1b1b, ellipsised at the picture's width, a soft shadow (2 px
+down, about 8 px, black at 18 %), across the bottom edge of the picture.
+Each label is drawn once when Task view opens, again on a title change or
+when the picture's width changes by more than a tenth; damage is pushed only
+when it moves. No hover look (yet). Options: `font`, `bg_color`,
+`text_color`.
+
 ## Not done
 
 - The startup fade of `animate` (`startup_duration`) is not reproduced.

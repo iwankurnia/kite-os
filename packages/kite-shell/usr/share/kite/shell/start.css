@@ -1,9 +1,11 @@
 /* KiteOS shell: Start (kiteshell/start.py).
  *
  * The design language is in docs/DESKTOP2.md: greys and accent from the theme
- * (kite-accent recolours it from the wallpaper), cards with an 8 px radius
- * and a 1 px line, every button and text field a 4 px rounded rectangle, section
- * labels small and muted. No colour is fixed here except the shadows' black.
+ * (kite-accent recolours it from the wallpaper), a 1 px line round floating
+ * things, section labels small and muted. Corners by size (kite-ui.css lists
+ * the steps): the drawer 12 px, the open folder and the menus 8 px, a tile
+ * 8 px, buttons and rows 4 px; the search box a pill, as in Windows 11's
+ * Start. No colour is fixed here except the shadows' black.
  */
 
 window.kite-start-window {
@@ -15,18 +17,18 @@ window.kite-start-window {
     background-color: @theme_bg_color;
     color: @theme_fg_color;
     border: 1px solid @borders;
-    border-radius: 8px;
+    border-radius: 12px;
     box-shadow: 0 4px 16px alpha(black, 0.12);
     font-family: Inter, sans-serif;
     font-size: 10pt;
 }
 
-/* The search box: a rounded rectangle on the drawer. */
+/* The search box: a pill standing alone at the top, as in Windows 11. */
 .kite-start entry.search {
     min-height: 36px;
-    padding: 0 14px;
+    padding: 0 16px;
     border: 1px solid @borders;
-    border-radius: 4px;
+    border-radius: 999px;
     box-shadow: none;
     background-image: none;
     background-color: @theme_base_color;
@@ -55,9 +57,10 @@ window.kite-start-window {
     border: none;
     box-shadow: none;
 }
+/* About 90 px high: 8 px corners. */
 .kite-start .tile {
     padding: 10px 4px 8px;
-    border-radius: 4px;
+    border-radius: 8px;
     transition: background-color 100ms ease-out;
 }
 .kite-start .tile label { font-size: 9pt; color: @theme_fg_color; }
@@ -67,9 +70,10 @@ window.kite-start-window {
 .kite-start .tile.dragged { opacity: 0.25; }
 .kite-start .tile.ghost { opacity: 0.45; }
 .kite-start .tile.drop-into { background-color: alpha(@theme_selected_bg_color, 0.20); }
+/* A folder's 2 x 2 icons in a 47 px square: 6 px corners. */
 .kite-start .folder-icon {
     padding: 5px;
-    border-radius: 4px;
+    border-radius: 6px;
     background-color: alpha(@theme_fg_color, 0.07);
 }
 
@@ -96,7 +100,7 @@ window.kite-start-window {
 .kite-start entry.folder-title:hover { background-color: alpha(@theme_fg_color, 0.05); }
 .kite-start entry.folder-title:focus { background-color: alpha(@theme_fg_color, 0.07); }
 
-/* Thin scroll bars: a 4 px slider with softened corners on a clear track. */
+/* Thin scroll bars: a 4 px pill on a clear track, as in Windows 11. */
 .kite-start scrollbar,
 .kite-start scrollbar trough { background: none; border: none; }
 .kite-start scrollbar slider {
@@ -104,7 +108,7 @@ window.kite-start-window {
     min-height: 24px;
     margin: 2px;
     border: none;
-    border-radius: 2px;
+    border-radius: 999px;
     background-color: alpha(@theme_fg_color, 0.25);
 }
 .kite-start scrollbar slider:hover { background-color: alpha(@theme_fg_color, 0.40); }
@@ -113,7 +117,7 @@ window.kite-start-window {
 .kite-start .footer {
     padding: 10px 14px 10px 18px;
     border-top: 1px solid @borders;
-    border-radius: 0 0 8px 8px;
+    border-radius: 0 0 11px 11px;     /* the drawer's 12 px inside its 1 px line */
     background-color: alpha(@theme_fg_color, 0.03);
 }
 .kite-start .footer .name { font-weight: 500; }

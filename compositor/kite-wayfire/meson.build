@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.2.0',
+    version: '0.4.0',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -27,7 +27,19 @@ shared_module('kite-decor', 'src/kite-decor.cpp',
     install: true,
     install_dir: plugin_dir)
 
-install_data('metadata/kite-animate.xml', 'metadata/kite-decor.xml', install_dir: metadata_dir)
+shared_module('kite-place', 'src/kite-place.cpp',
+    dependencies: [wayfire, wlroots, wfconfig],
+    install: true,
+    install_dir: plugin_dir)
+
+shared_module('kite-scale-titles', 'src/kite-scale-titles.cpp',
+    dependencies: [wayfire, wlroots, wfconfig, cairo, pango],
+    install: true,
+    install_dir: plugin_dir)
+
+install_data('metadata/kite-animate.xml', 'metadata/kite-decor.xml', 'metadata/kite-place.xml',
+    'metadata/kite-scale-titles.xml',
+    install_dir: metadata_dir)
 
 # The easing table check (meson test).
 easing_table = executable('easing-table', 'tests/easing-table.cpp',

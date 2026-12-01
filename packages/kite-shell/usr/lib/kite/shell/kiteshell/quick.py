@@ -347,7 +347,7 @@ class Status:
 
     def unwatch(self, obj):
         for handler in self.nm_handlers.pop(obj, []):
-            obj.disconnect(handler)
+            obj.handler_disconnect(handler)      # NM.Device has its own disconnect()
 
     def update_network(self):
         from gi.repository import NM
@@ -675,15 +675,20 @@ def sign_out():
 _card = None
 TILE_COLUMNS = 3
 MODE_SETTLE_MS = 700            # clicks on the power tile settle before kite-power runs
+SLIDE_MS = 150
+LIST_HEIGHT = 300               # the choosers' lists scroll beyond this
+SHELL_ICONS = os.path.join(os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell"), "icons")
 
 
 def _make_card(app):
-    """The card, laid out like Windows 11's quick settings: a grid of tiles,
-    the brightness and volume sliders, and a footer strip with the battery
-    on the left and Settings, Lock and Power on the right."""
+    """The card, after Windows 11's quick settings. Main page: a grid of
+    tiles (three a row, the label under each), the brightness and volume
+    sliders. The ">" of the Wi-Fi and Bluetooth tiles slides to a chooser
+    page inside the card. Under every page a strip with the battery on the
+    left and Settings, Lock and Power on the right."""
     import gi
     gi.require_version("Gtk", "3.0")
-    from gi.repository import Gio, GLib, Gtk, Pango
+    from gi.repository import Gdk, Gio, GLib, Gtk, Pango
     from . import popup
 
     def image(name, size=16):
@@ -692,47 +697,459 @@ def _make_card(app):
         img.set_property("use-fallback", True)
         return img
 
+    def css(widget, *names):
+        for name in names:
+            widget.get_style_context().add_class(name)
+        return widget
+
+    def label(text="", *classes, **props):
+        lab = Gtk.Label(label=text, **props)
+        css(lab, *classes)
+        return lab
+
+    # ------------------------------------------------------------ main page parts
     class Tile(Gtk.Box):
-        """A pill with the icon (a click switches) and, for Wi-Fi and
-        Bluetooth, a chevron into Settings; the name under it."""
+        """96 x 48: the icon (a click switches) and, for Wi-Fi and Bluetooth,
+        a ">" part that opens the chooser; the name under it."""
 
         def __init__(self, title, on_toggle, on_more=None):
             super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            self.get_style_context().add_class("tile")
-            self.title = title
-            self.pill = Gtk.Box()
-            self.pill.get_style_context().add_class("tile-pill")
-            self.main = Gtk.Button()
-            self.main.get_style_context().add_class("tile-main")
+            css(self, "tile")
+            self.face = css(Gtk.Box(), "tile-face")
+            self.main = css(Gtk.Button(), "tile-main")
             self.icon = image("image-missing")
             self.main.add(self.icon)
             self.main.connect("clicked", lambda _b: on_toggle())
-            self.pill.pack_start(self.main, True, True, 0)
+            self.face.pack_start(self.main, True, True, 0)
             if on_more is not None:
-                self.pill.get_style_context().add_class("split")
-                more = Gtk.Button()
-                more.get_style_context().add_class("tile-more")
-                more.add(image("pan-end-symbolic", 12))
-                more.set_tooltip_text("%s settings" % title)
+                css(self.face, "split")
+                more = css(Gtk.Button(), "tile-more")
+                more.add(image("pan-end-symbolic"))
+                more.set_tooltip_text("Choose a %s" % ("network" if title == "Wi-Fi" else "device"))
                 more.connect("clicked", lambda _b: on_more())
-                self.pill.pack_start(more, False, False, 0)
-            self.label = Gtk.Label(label=title, ellipsize=Pango.EllipsizeMode.END,
-                                   max_width_chars=12, width_chars=12, justify=Gtk.Justification.CENTER)
-            self.label.get_style_context().add_class("tile-title")
-            self.pack_start(self.pill, False, False, 0)
+                self.face.pack_start(more, False, False, 0)
+            self.label = label(title, "tile-title", ellipsize=Pango.EllipsizeMode.END,
+                               max_width_chars=11, justify=Gtk.Justification.CENTER)
+            self.pack_start(self.face, False, False, 0)
             self.pack_start(self.label, False, False, 0)
 
-        def set(self, icon, label, on, tip=None):
+        def set(self, icon, text, on, tip=None):
             self.icon.set_from_icon_name(icon, Gtk.IconSize.MENU)
             self.icon.set_pixel_size(16)
-            self.label.set_text(label)
-            self.main.set_tooltip_text(tip or label)
-            context = self.pill.get_style_context()
+            self.label.set_text(text)
+            self.main.set_tooltip_text(tip or text)
+            ctx = self.face.get_style_context()
             if on:
-                context.add_class("on")
+                ctx.add_class("on")
             else:
-                context.remove_class("on")
+                ctx.remove_class("on")
 
+    # ------------------------------------------------------------ chooser parts
+    class Row(Gtk.Box):
+        """One network or device: a button-like line that expands to show
+        what can be done with it."""
+
+        def __init__(self, page):
+            super().__init__(orientation=Gtk.Orientation.VERTICAL)
+            css(self, "chooser-row")
+            self.page = page
+            self.head = css(Gtk.Button(), "row-head")
+            line = Gtk.Box(spacing=12)
+            self.icon = image("image-missing")
+            self.icon.set_valign(Gtk.Align.CENTER)
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+            self.name = label("", "row-name", xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            self.sub = label("", "row-sub", xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            text.pack_start(self.name, False, False, 0)
+            text.pack_start(self.sub, False, False, 0)
+            self.badge = image("locked-symbolic", 12)
+            self.badge.set_no_show_all(True)
+            self.badge.set_valign(Gtk.Align.CENTER)
+            line.pack_start(self.icon, False, False, 0)
+            line.pack_start(text, True, True, 0)
+            line.pack_end(self.badge, False, False, 0)
+            self.head.add(line)
+            self.head.connect("clicked", lambda _b: page.toggle_row(self))
+            self.pack_start(self.head, False, False, 0)
+            self.revealer = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN,
+                                         transition_duration=SLIDE_MS)
+            self.body = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "row-body")
+            self.revealer.add(self.body)
+            self.pack_start(self.revealer, False, False, 0)
+
+        def expanded(self):
+            return self.revealer.get_reveal_child()
+
+        def expand(self, on):
+            self.revealer.set_reveal_child(on)
+            ctx = self.get_style_context()
+            if on:
+                ctx.add_class("expanded")
+            else:
+                ctx.remove_class("expanded")
+
+    class Page(Gtk.Box):
+        """A chooser page: back arrow, title, switch; a list; a link into
+        Settings at the bottom."""
+
+        def __init__(self, card, title, settings_page, settings_text):
+            super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            css(self, "chooser")
+            self.card = card
+            self.rows = {}
+            head = css(Gtk.Box(spacing=8), "chooser-head")
+            back = css(Gtk.Button(), "round", "flat-round")
+            back.add(image("go-previous-symbolic"))
+            back.set_tooltip_text("Back")
+            back.connect("clicked", lambda _b: card.show_page("main"))
+            head.pack_start(back, False, False, 0)
+            head.pack_start(label(title, "chooser-title", xalign=0), True, True, 0)
+            self.switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+            self.switch_busy = False
+            self.switch.connect("notify::active", self.on_switch)
+            head.pack_end(self.switch, False, False, 0)
+            self.pack_start(head, False, False, 0)
+            self.scroller = Gtk.ScrolledWindow()
+            self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            self.scroller.set_propagate_natural_height(True)
+            self.scroller.set_max_content_height(LIST_HEIGHT)
+            self.list = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2), "chooser-list")
+            self.scroller.add(self.list)
+            self.pack_start(self.scroller, True, True, 0)
+            self.empty = label("", "chooser-empty", xalign=0, wrap=True, max_width_chars=36)
+            self.empty.set_no_show_all(True)
+            self.pack_start(self.empty, False, False, 0)
+            more = css(Gtk.Button(), "link-row")
+            more.add(label(settings_text, xalign=0))
+            more.connect("clicked", lambda _b: card.launch(["kite-settings", settings_page]))
+            self.pack_end(more, False, False, 0)
+
+        def set_switch(self, on):
+            self.switch_busy = True
+            self.switch.set_active(on)
+            self.switch_busy = False
+
+        def on_switch(self, switch, _pspec):
+            if not self.switch_busy:
+                self.switched(switch.get_active())
+
+        def toggle_row(self, row):
+            opening = not row.expanded()
+            for other in self.rows.values():
+                if other is not row and other.expanded():
+                    other.expand(False)
+            row.expand(opening)
+            if opening:
+                self.fill_body(row)
+
+        def show_rows(self, keys):
+            """Keep one Row per key, in this order; drop the others."""
+            for key in [k for k in self.rows if k not in keys]:
+                self.rows.pop(key).destroy()
+            for position, key in enumerate(keys):
+                row = self.rows.get(key)
+                if row is None:
+                    row = self.rows[key] = Row(self)
+                    row.key = key
+                    self.list.pack_start(row, False, False, 0)
+                    row.show_all()
+                    row.revealer.set_reveal_child(False)
+                self.list.reorder_child(row, position)
+            return [self.rows[k] for k in keys]
+
+        def clear(self):
+            for row in self.rows.values():
+                row.destroy()
+            self.rows = {}
+
+        def message(self, text):
+            self.empty.set_text(text or "")
+            self.empty.set_visible(bool(text))
+
+    class WifiPage(Page):
+        def __init__(self, card):
+            super().__init__(card, "Wi-Fi", "network", "More Wi-Fi settings")
+            self.device = None
+            self.handlers = []
+            self.nets = {}
+            self.busy = {}                      # ssid -> "Connecting…"
+            self.errors = {}                    # ssid -> what went wrong
+            self.due = 0
+
+        # ---- while shown ----
+        def entered(self):
+            client = self.card.status.client
+            self.device = None
+            if client is not None and client.get_nm_running():
+                for device in client.get_devices():
+                    if device.get_device_type() == self.card.NM.DeviceType.WIFI:
+                        self.device = device
+                        break
+            if self.device is not None:
+                for signal in ("access-point-added", "access-point-removed", "notify::active-access-point",
+                               "notify::state"):
+                    self.handlers.append(self.device.connect(signal, lambda *_a: self.refresh_soon()))
+                try:
+                    self.device.request_scan_async(None, self.on_scanned)
+                except (AttributeError, TypeError):
+                    pass
+            self.card.status.listen(self.refresh_soon)
+            self.refresh()
+
+        def left(self):
+            for handler in self.handlers:
+                self.device.handler_disconnect(handler)   # NM.Device has its own disconnect()
+            self.handlers = []
+            self.card.status.unlisten(self.refresh_soon)
+            if self.due:
+                GLib.source_remove(self.due)
+                self.due = 0
+            self.device = None
+            self.busy, self.errors = {}, {}
+            self.clear()
+
+        @staticmethod
+        def on_scanned(device, result):
+            try:
+                device.request_scan_finish(result)
+            except GLib.Error:
+                pass                            # scanned a moment ago: the list is fresh
+
+        def refresh_soon(self):
+            if not self.due:
+                self.due = GLib.timeout_add(200, self.on_due)
+
+        def on_due(self):
+            self.due = 0
+            self.refresh()
+            return False
+
+        # ---- the list ----
+        def refresh(self):
+            network = self.card.status.network
+            on = bool(network and network["wifi_on"])
+            self.set_switch(on)
+            if self.device is None or not on:
+                self.show_rows([])
+                self.message("Wi-Fi is off." if self.device is not None else "There is no Wi-Fi here.")
+                return
+            active = self.device.get_active_access_point()
+            active_ssid = self.ssid_of(active) if active is not None else None
+            aps = []
+            for ap in self.device.get_access_points() or []:
+                aps.append({"ssid": self.ssid_of(ap), "strength": ap.get_strength(), "path": ap.get_path(),
+                            "secured": ap_secured(int(ap.get_flags()), int(ap.get_wpa_flags()),
+                                                  int(ap.get_rsn_flags()))})
+            nets = merge_networks(aps, active_ssid)
+            self.nets = {n["ssid"]: n for n in nets}
+            for ssid in [s for s in self.busy if self.nets.get(s, {}).get("active")]:
+                del self.busy[ssid]
+            self.message("" if nets else "Looking for networks…")
+            for row, net in zip(self.show_rows([n["ssid"] for n in nets]), nets):
+                row.icon.set_from_icon_name(net["icon"], Gtk.IconSize.MENU)
+                row.name.set_text(net["ssid"])
+                row.sub.set_text(self.errors.get(net["ssid"]) or
+                                 network_subtitle(net, bool(self.busy.get(net["ssid"]))))
+                row.badge.set_visible(net["secured"])
+                if row.expanded():
+                    self.fill_body(row)
+
+        @staticmethod
+        def ssid_of(ap):
+            from gi.repository import NM
+            raw = ap.get_ssid()
+            return NM.utils_ssid_to_utf8(raw.get_data()) if raw is not None else ""
+
+        def saved(self, ssid):
+            client = self.card.status.client
+            out = []
+            for conn in (client.get_connections() if client is not None else []) or []:
+                wifi = conn.get_setting_wireless()
+                if wifi is not None and wifi.get_ssid() is not None:
+                    from gi.repository import NM
+                    if NM.utils_ssid_to_utf8(wifi.get_ssid().get_data()) == ssid:
+                        out.append(conn)
+            return out
+
+        def fill_body(self, row):
+            net = self.nets.get(row.key)
+            body = row.body
+            for child in body.get_children():
+                child.destroy()
+            if net is None:
+                return
+            buttons = Gtk.Box(spacing=8)
+            if net["active"]:
+                disconnect = css(Gtk.Button(label="Disconnect"), "action")
+                disconnect.connect("clicked", lambda _b: self.disconnect())
+                buttons.pack_end(disconnect, False, False, 0)
+            else:
+                known = bool(self.saved(net["ssid"]))
+                entry = None
+                if net["secured"] and not known:
+                    entry = css(Gtk.Entry(visibility=False, placeholder_text="Network password"), "field")
+                    entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+                    body.pack_start(entry, False, False, 0)
+                auto = css(Gtk.CheckButton(label="Connect automatically", active=True), "check")
+                if not known:
+                    body.pack_start(auto, False, False, 0)
+                go = css(Gtk.Button(label="Connect"), "action", "suggested")
+                go.connect("clicked", lambda _b: self.connect_to(net, entry, auto))
+                if entry is not None:
+                    go.set_sensitive(False)
+                    entry.connect("changed", lambda e: go.set_sensitive(password_ok(e.get_text(), True)))
+                    entry.connect("activate", lambda e: go.get_sensitive() and self.connect_to(net, e, auto))
+                buttons.pack_end(go, False, False, 0)
+                if entry is not None:
+                    GLib.idle_add(lambda: entry.grab_focus() and False)
+            body.pack_start(buttons, False, False, 0)
+            body.show_all()
+
+        def connect_to(self, net, entry, auto):
+            from gi.repository import NM
+            client = self.card.status.client
+            if client is None or self.device is None:
+                return
+            ssid = net["ssid"]
+            self.busy[ssid] = "Connecting…"
+            self.errors.pop(ssid, None)
+            known = self.saved(ssid)
+            try:
+                if known:
+                    client.activate_connection_async(known[0], self.device, net["path"], None,
+                                                     self.on_connected, ssid)
+                else:
+                    conn = NM.SimpleConnection.new()
+                    s_con = NM.SettingConnection.new()
+                    s_con.set_property(NM.SETTING_CONNECTION_ID, ssid)
+                    s_con.set_property(NM.SETTING_CONNECTION_TYPE, "802-11-wireless")
+                    s_con.set_property(NM.SETTING_CONNECTION_AUTOCONNECT, auto.get_active())
+                    conn.add_setting(s_con)
+                    s_wifi = NM.SettingWireless.new()
+                    s_wifi.set_property(NM.SETTING_WIRELESS_SSID, GLib.Bytes.new(ssid.encode("utf-8")))
+                    conn.add_setting(s_wifi)
+                    if net["secured"] and entry is not None:
+                        s_sec = NM.SettingWirelessSecurity.new()
+                        s_sec.set_property(NM.SETTING_WIRELESS_SECURITY_KEY_MGMT, "wpa-psk")
+                        s_sec.set_property(NM.SETTING_WIRELESS_SECURITY_PSK, entry.get_text())
+                        conn.add_setting(s_sec)
+                    client.add_and_activate_connection_async(conn, self.device, net["path"], None,
+                                                             self.on_added, ssid)
+            except (GLib.Error, TypeError) as e:
+                self.failed(ssid, str(e))
+                return
+            for row in self.rows.values():
+                row.expand(False)
+            self.refresh()
+
+        def on_connected(self, client, result, ssid):
+            try:
+                client.activate_connection_finish(result)
+            except GLib.Error as e:
+                self.failed(ssid, e.message)
+
+        def on_added(self, client, result, ssid):
+            try:
+                client.add_and_activate_connection_finish(result)
+            except GLib.Error as e:
+                self.failed(ssid, e.message)
+
+        def failed(self, ssid, text):
+            print("kiteshell.quick: Wi-Fi %s: %s" % (ssid, text))
+            self.busy.pop(ssid, None)
+            self.errors[ssid] = "Could not connect"
+            if self.card.is_open:
+                self.refresh()
+
+        def disconnect(self):
+            if self.device is None:
+                return
+            try:
+                self.device.disconnect_async(None, self.on_disconnected)
+            except (AttributeError, TypeError):
+                pass
+
+        def on_disconnected(self, device, result):
+            try:
+                device.disconnect_finish(result)
+            except GLib.Error as e:
+                print("kiteshell.quick: Wi-Fi: %s" % e.message)
+            self.refresh_soon()
+
+        def switched(self, on):
+            self.card.status.set_wifi(on)
+
+    class BluetoothPage(Page):
+        def __init__(self, card):
+            super().__init__(card, "Bluetooth", "bluetooth", "More Bluetooth settings")
+            self.busy = {}                      # path -> "Connecting…"
+            self.errors = {}
+
+        def entered(self):
+            self.card.bluetooth.discover(True)
+            self.refresh()
+
+        def left(self):
+            self.card.bluetooth.discover(False)
+            self.busy, self.errors = {}, {}
+            self.clear()
+
+        def refresh(self):
+            bt = self.card.bluetooth
+            on = bt.state["powered"]
+            self.set_switch(on)
+            if not on:
+                self.show_rows([])
+                self.message("Bluetooth is off.")
+                return
+            bt.discover(True)
+            devices = bt.devices
+            self.devs = {d["path"]: d for d in devices}
+            self.message("" if devices else "Looking for devices…")
+            for row, dev in zip(self.show_rows([d["path"] for d in devices]), devices):
+                row.icon.set_from_icon_name(dev["icon"], Gtk.IconSize.MENU)
+                row.name.set_text(dev["name"])
+                row.sub.set_text(self.errors.get(dev["path"]) or device_state_text(dev, self.busy.get(dev["path"])))
+                if row.expanded():
+                    self.fill_body(row)
+
+        def fill_body(self, row):
+            dev = self.devs.get(row.key)
+            for child in row.body.get_children():
+                child.destroy()
+            if dev is None:
+                return
+            buttons = Gtk.Box(spacing=8)
+            word = device_action(dev)
+            act = css(Gtk.Button(label=word), "action")
+            if word != "Disconnect":
+                css(act, "suggested")
+            act.set_sensitive(not self.busy.get(dev["path"]))
+            act.connect("clicked", lambda _b: self.act(dev, word))
+            buttons.pack_end(act, False, False, 0)
+            row.body.pack_start(buttons, False, False, 0)
+            row.body.show_all()
+
+        def act(self, dev, word):
+            path = dev["path"]
+            self.busy[path] = {"Connect": "Connecting…", "Disconnect": "Disconnecting…",
+                               "Pair": "Pairing…"}[word]
+            self.errors.pop(path, None)
+            self.card.bluetooth.device_call(path, word, lambda error: self.done(path, error))
+            self.refresh()
+
+        def done(self, path, error):
+            self.busy.pop(path, None)
+            if error:
+                print("kiteshell.quick: Bluetooth: %s" % error)
+                self.errors[path] = "Could not connect"
+            if self.card.is_open:
+                self.refresh()
+
+        def switched(self, on):
+            self.card.bluetooth.set_powered(on)
+
+    # ------------------------------------------------------------ the card
     class Card(popup.Popup):
         name = "quick"
 
@@ -745,36 +1162,48 @@ def _make_card(app):
             self.brightness_handler = 0
             self.power_monitor = None
             self.dnd_handler = 0
-            self.mode_wanted = None         # the stop the power tile shows before kite-power ran
+            self.mode_wanted = None
             self.mode_timer = 0
             self.switching = False
             self.laid_out = None
+            self.page = "main"
+            try:
+                gi.require_version("NM", "1.0")
+                from gi.repository import NM
+                self.NM = NM
+            except (ImportError, ValueError):
+                self.NM = None
 
         # ---- the card ----
         def build(self):
+            # The shell's own few symbolic icons (an outline gear that matches
+            # the lock and power glyphs of the KiteOS set).
+            theme = Gtk.IconTheme.get_default()
+            if os.path.isdir(SHELL_ICONS) and SHELL_ICONS not in theme.get_search_path():
+                theme.append_search_path(SHELL_ICONS)
             card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-            body.get_style_context().add_class("quick-body")
-            self.tiles = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
-            self.wifi = Tile("Wi-Fi", self.toggle_wifi, lambda: self.launch(["kite-settings", "network"]))
-            self.bt = Tile("Bluetooth", self.toggle_bluetooth,
-                           lambda: self.launch(["kite-settings", "bluetooth"]))
+            self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
+                                   transition_duration=SLIDE_MS, hhomogeneous=True, vhomogeneous=False,
+                                   interpolate_size=True)
+            card.pack_start(self.stack, False, False, 0)
+
+            body = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16), "quick-body")
+            self.tiles = Gtk.Grid(column_spacing=16, row_spacing=12, column_homogeneous=True)
+            self.wifi = Tile("Wi-Fi", self.toggle_wifi, lambda: self.show_page("wifi"))
+            self.bt = Tile("Bluetooth", self.toggle_bluetooth, lambda: self.show_page("bluetooth"))
             self.dnd = Tile("Do not disturb", self.toggle_dnd)
             self.mode = Tile("Power mode", self.step_mode)
             body.pack_start(self.tiles, False, False, 0)
 
-            self.sliders = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            sun = Gtk.Box()
-            sun.get_style_context().add_class("round-space")
+            self.sliders = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            sun = css(Gtk.Box(), "slider-icon")
             sun.pack_start(image("display-brightness-symbolic"), True, True, 0)
             sun.set_tooltip_text("Brightness")
             self.bright = self.scale(1, 100, 5)
             self.bright.connect("value-changed", self.on_brightness)
             self.bright_row = self.slider_row(sun, self.bright)
             self.sliders.pack_start(self.bright_row, False, False, 0)
-            self.mute = Gtk.Button()
-            self.mute.get_style_context().add_class("round")
-            self.mute.get_style_context().add_class("flat-round")
+            self.mute = css(Gtk.Button(), "slider-icon", "slider-button")
             self.mute_icon = image("audio-volume-high-symbolic")
             self.mute.add(self.mute_icon)
             self.mute.set_tooltip_text("Mute")
@@ -784,14 +1213,17 @@ def _make_card(app):
             self.volume_row = self.slider_row(self.mute, self.volume)
             self.sliders.pack_start(self.volume_row, False, False, 0)
             body.pack_start(self.sliders, False, False, 0)
-            card.pack_start(body, False, False, 0)
+            self.stack.add_named(body, "main")
 
-            foot = Gtk.Box(spacing=6)
-            foot.get_style_context().add_class("quick-foot")
-            self.battery_box = Gtk.Box(spacing=8)
+            self.wifi_page = WifiPage(self)
+            self.bt_page = BluetoothPage(self)
+            self.stack.add_named(self.wifi_page, "wifi")
+            self.stack.add_named(self.bt_page, "bluetooth")
+
+            foot = css(Gtk.Box(spacing=4), "quick-foot")
+            self.battery_box = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
             self.battery_icon = image("battery-level-100-symbolic")
-            self.battery_label = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
-            self.battery_label.get_style_context().add_class("quick-value")
+            self.battery_label = label("", "quick-value", xalign=0, ellipsize=Pango.EllipsizeMode.END)
             self.battery_box.pack_start(self.battery_icon, False, False, 0)
             self.battery_box.pack_start(self.battery_label, True, True, 0)
             self.battery_box.set_no_show_all(True)
@@ -799,9 +1231,9 @@ def _make_card(app):
             # packed from the right: Settings, Lock, Power from left to right
             for icon, tip, handler in (("system-shutdown-symbolic", "Power", self.on_power_menu),
                                        ("system-lock-screen-symbolic", "Lock", lambda _b: self.launch(["kite-lock"])),
-                                       ("emblem-system-symbolic", "Settings", lambda _b: self.launch(["kite-settings"]))):
-                button = Gtk.Button()
-                button.get_style_context().add_class("round")
+                                       ("kite-shell-settings-symbolic", "Settings",
+                                        lambda _b: self.launch(["kite-settings"]))):
+                button = css(Gtk.Button(valign=Gtk.Align.CENTER), "foot-button")
                 button.add(image(icon))
                 button.set_tooltip_text(tip)
                 button.connect("clicked", handler)
@@ -810,17 +1242,15 @@ def _make_card(app):
                     self.power_button = button
             card.pack_start(foot, False, False, 0)
 
-            self.menu = Gtk.Popover.new(self.power_button)
-            self.menu.get_style_context().add_class("kite-popover")
+            self.menu = css(Gtk.Popover.new(self.power_button), "kite-popover")
             self.menu.set_position(Gtk.PositionType.TOP)
             rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             for icon, text, action in (
-                    ("weather-clear-night-symbolic", "Sleep", lambda: run(["systemctl", "suspend"])),
+                    ("system-suspend-symbolic", "Sleep", lambda: run(["systemctl", "suspend"])),
                     ("system-reboot-symbolic", "Restart", lambda: run(["systemctl", "reboot"])),
                     ("system-shutdown-symbolic", "Shut down", lambda: run(["systemctl", "poweroff"])),
                     ("system-log-out-symbolic", "Sign out", sign_out)):
-                item = Gtk.Button()
-                item.get_style_context().add_class("menu-row")
+                item = css(Gtk.Button(), "menu-row")
                 inner = Gtk.Box(spacing=10)
                 inner.pack_start(image(icon), False, False, 0)
                 inner.pack_start(Gtk.Label(label=text, xalign=0), True, True, 0)
@@ -846,8 +1276,35 @@ def _make_card(app):
             row.pack_start(scale, True, True, 0)
             return row
 
+        # ---- pages ----
+        def show_page(self, name, animate=True):
+            if name == self.page:
+                return
+            old = self.page
+            self.page = name
+            if old == "wifi":
+                self.wifi_page.left()
+            elif old == "bluetooth":
+                self.bt_page.left()
+            T = Gtk.StackTransitionType
+            how = (T.SLIDE_LEFT if name != "main" else T.SLIDE_RIGHT) if animate else T.NONE
+            self.stack.set_visible_child_full(name, how)
+            if name == "wifi":
+                self.wifi_page.entered()
+            elif name == "bluetooth":
+                self.bt_page.entered()
+            else:
+                self.refresh()
+
+        def on_key(self, window, event):
+            if event.keyval == Gdk.KEY_Escape and self.page != "main":
+                self.show_page("main")
+                return True
+            return popup.Popup.on_key(self, window, event)
+
         # ---- opening and closing ----
         def shown(self):
+            self.show_page("main", animate=False)
             self.status.listen(self.refresh)
             self.bluetooth.start()
             try:
@@ -869,6 +1326,7 @@ def _make_card(app):
             self.refresh()
 
         def hidden(self):
+            self.show_page("main", animate=False)          # closing resets the card
             self.status.unlisten(self.refresh)
             self.bluetooth.stop()
             if self.brightness is not None and self.brightness_handler:
@@ -897,9 +1355,13 @@ def _make_card(app):
                 self.battery_label.set_text(battery["text"])
                 self.battery_icon.show()
                 self.battery_label.show()
+            if self.page == "wifi":
+                self.wifi_page.refresh_soon()
 
         def refresh_bluetooth(self):
             self.refresh_tiles()
+            if self.page == "bluetooth":
+                self.bt_page.refresh()
 
         def dnd_state(self):
             """None when the shell has no do-not-disturb, else whether it is on."""
@@ -916,20 +1378,20 @@ def _make_card(app):
             network = self.status.network
             if network and network["wifi"]:
                 on = network["wifi_on"]
-                label = network["detail"] if on and network["detail"] not in ("On", "Not connected") else "Wi-Fi"
-                self.wifi.set(network["icon"] if on else "network-wireless-disabled-symbolic", label, on,
+                text = network["detail"] if on and network["detail"] not in ("On", "Not connected") else "Wi-Fi"
+                self.wifi.set(network["icon"] if on else "network-wireless-disabled-symbolic", text, on,
                               "Wi-Fi: %s" % network["detail"])
                 wanted.append(self.wifi)
             bluetooth = self.bluetooth.state
             if bluetooth["adapters"]:
                 on = bluetooth["powered"]
-                label = bluetooth_detail(bluetooth) if on and bluetooth["connected"] else "Bluetooth"
-                self.bt.set("bluetooth-active-symbolic" if on else "bluetooth-disabled-symbolic", label, on,
+                text = bluetooth_detail(bluetooth) if on and bluetooth["connected"] else "Bluetooth"
+                self.bt.set("bluetooth-active-symbolic" if on else "bluetooth-disabled-symbolic", text, on,
                             "Bluetooth: %s" % bluetooth_detail(bluetooth))
                 wanted.append(self.bt)
             dnd = self.dnd_state()
             if dnd is not None:
-                self.dnd.set("notifications-disabled-symbolic" if dnd else "preferences-system-notifications-symbolic",
+                self.dnd.set("notifications-disabled-symbolic" if dnd else "notifications-symbolic",
                              "Do not disturb", dnd, "Do not disturb: %s" % ("on" if dnd else "off"))
                 wanted.append(self.dnd)
             if self.mode_usable():
@@ -944,7 +1406,7 @@ def _make_card(app):
                 for i, tile in enumerate(wanted):
                     self.tiles.attach(tile, i % TILE_COLUMNS, i // TILE_COLUMNS, 1, 1)
                     tile.show_all()
-                # fewer tiles than columns keep a column's width
+                # The grid keeps three columns: a lone tile sits in the first.
                 for i in range(len(wanted), TILE_COLUMNS):
                     filler = Gtk.Box()
                     self.tiles.attach(filler, i, 0, 1, 1)

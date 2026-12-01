@@ -132,6 +132,10 @@ def keyboard_layer():
 # neither (animations: yes; a missing decoration was the user's choice: no).
 OWN_PLUGINS = (("kite-animate", "animate", True),
                ("kite-decor", "decoration", False))
+# KiteOS's own plug-ins that work beside a stock one (they replace nothing):
+# added right after it when installed, taken out when not.
+OWN_ADDONS = (("kite-place", "place"),             # title bars never off screen
+              ("kite-scale-titles", "scale"))      # Task view's window labels
 
 
 def own_plugins(config):
@@ -151,6 +155,14 @@ def own_plugins(config):
         plugins = [want if p == drop else p for p in plugins]
         if not present and add:
             plugins.insert(0, want)
+    for ours, after in OWN_ADDONS:
+        have = any(os.path.isfile(os.path.join(d, "lib%s.so" % ours)) for d in folders)
+        plugins = [p for p in plugins if p != ours]
+        if have:
+            where = plugins.index(after) + 1 if after in plugins else len(plugins)
+            plugins.insert(where, ours)
+            if ours == "kite-scale-titles":            # ours draw the labels, not scale's
+                config.setdefault("scale", {})["title_overlay"] = "never"
     seen, unique = set(), []
     for p in plugins:
         if p not in seen:

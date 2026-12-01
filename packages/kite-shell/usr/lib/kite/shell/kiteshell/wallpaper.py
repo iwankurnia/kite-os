@@ -7,6 +7,12 @@ desktop.json brings a new picture in at once; after such a change
 /usr/lib/kite/desktop/kite-accent is run so the accent colour follows the
 picture.
 
+Each monitor's surface holds a Gtk.Overlay: the picture is its child, and
+the desktop icons (kiteshell.desktop) put their layer over it on the first
+monitor. `hooks` are called as HOOK(monitor, overlay, window, added) when a
+monitor's surface comes or goes. A press on the bare wallpaper (any
+monitor) closes the shell's pop-ups and Start.
+
 Costs nothing while idle: the picture is decoded once per monitor size, kept
 as one surface, and drawn only when the compositor asks for the background.
 One inotify watch on ~/.config/kite.
@@ -70,7 +76,9 @@ class Wallpaper:
         self.path = wallpaper_path(self.config)
         self.stamp = stamp(self.path)
         self.listeners = []                     # called when desktop.json changes
+        self.hooks = []                         # HOOK(monitor, overlay, window, added)
         self.windows = {}                       # monitor -> window
+        self.overlays = {}                      # monitor -> Gtk.Overlay
         self.cache = {}                         # (width, height, scale) -> surface
         self.display = Gdk.Display.get_default()
         self.display.connect("monitor-added", lambda _d, m: self.add(m))
@@ -102,24 +110,47 @@ class Wallpaper:
             GtkLayerShell.set_anchor(win, edge, True)
         GtkLayerShell.set_exclusive_zone(win, -1)       # under the bar as well
         GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
+        from gi.repository import Gdk
         area = Gtk.DrawingArea()
         area.connect("draw", self.on_draw)
-        win.add(area)
+        area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        area.connect("button-press-event", lambda *_a: close_popups(self.app) and False)
+        overlay = Gtk.Overlay()
+        overlay.add(area)
+        win.add(overlay)
         win.connect("delete-event", lambda *_a: True)
         self.windows[monitor] = win
+        self.overlays[monitor] = overlay
         win.show_all()
+        self.run_hooks(monitor, True)
 
     def remove(self, monitor):
         win = self.windows.pop(monitor, None)
+        overlay = self.overlays.pop(monitor, None)
         if win is not None:
+            self.run_hooks(monitor, False, overlay, win)
             win.destroy()
         self.trim_cache()
+
+    def run_hooks(self, monitor, added, overlay=None, win=None):
+        overlay = overlay or self.overlays.get(monitor)
+        win = win or self.windows.get(monitor)
+        for hook in list(self.hooks):
+            try:
+                hook(monitor, overlay, win, added)
+            except Exception as e:
+                print("kiteshell.wallpaper: %s" % e)
+
+    @staticmethod
+    def picture_area(win):
+        overlay = win.get_child()
+        return overlay.get_child() if overlay is not None else None
 
     def trim_cache(self):
         """Forget pictures in sizes no monitor has any more."""
         sizes = set()
         for win in self.windows.values():
-            child = win.get_child()
+            child = self.picture_area(win)
             if child is not None:
                 sizes.add((child.get_allocated_width(), child.get_allocated_height(),
                            child.get_scale_factor()))
@@ -192,6 +223,24 @@ class Wallpaper:
                                Gio.SubprocessFlags.STDERR_SILENCE)
         except GLib.Error:
             pass
+
+
+def close_popups(app):
+    """A press on the bare wallpaper: the panel's pop-ups and Start close
+    (they also have their own click catchers; this covers other monitors
+    and anything that slips past them)."""
+    try:
+        from . import popup
+        popup.close_all()
+    except Exception as e:
+        print("kiteshell.wallpaper: %s" % e)
+    start = getattr(app, "parts", {}).get("start")
+    if start is not None and getattr(start, "is_open", False):
+        try:
+            start.close()
+        except Exception as e:
+            print("kiteshell.wallpaper: %s" % e)
+    return True
 
 
 def start(app):

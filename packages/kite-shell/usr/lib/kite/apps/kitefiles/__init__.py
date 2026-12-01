@@ -9,7 +9,11 @@ GTK-free modules (tested by tests/shell/test_files_*.py without a screen):
   search    the recursive name search
   archive   bsdtar commands (list, extract, compress)
   thumbs    the freedesktop thumbnail cache (GdkPixbuf, no GTK)
+  tabs      the tabs of a window and each tab's history
+  openwith  which apps open a folder (the Open with submenu, the chooser)
 
-GTK modules: app (the Gtk.Application), window, sidebar, view, jobs (progress
-card and the questions a copy asks), dialogs.
+GTK modules: app (the Gtk.Application), window, tabstrip (the tabs in the
+title bar), toolbar (the address and command rows), sidebar, view, preview
+(the preview pane), jobs (progress card and the questions a copy asks),
+dialogs.
 """

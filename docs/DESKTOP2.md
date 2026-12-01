@@ -208,6 +208,19 @@ Start's canvas, and the current KiteOS desktop.
   rounded track with a round thumb, as in Windows 11 (owner: "for the switch
   keep it pills"). A group of tabs or buttons still sits in the true centre
   of its bar; a lone button still hangs on the edge.
+- **Refinement: radius by size, pills where they fit** (owner, later the
+  same evening: "use pill shape where it fits and squircle size should be as
+  it fit as well"). The radius follows the element's size, so a small thing
+  and a large thing look equally rounded: about **one eighth of the height**
+  (a 24 px chip 3 px, a 32 px button 4 px, a 48 px tile 6 px, a 64 px card
+  header 8 px, a 320 px panel 8 to 12 px), never under 3 px, panels and
+  windows 8 px, large surfaces (Start, quick settings, lock card) up to 12 px.
+  **Pills where they fit**, as Windows 11 uses them: toggle switches; small
+  labels, badges, counters and status tags ("Connected", "3 new"); the
+  Task view window labels; search fields that stand alone in a bar (the
+  taskbar search if it ever exists, Start's search); slider tracks and
+  thumbs (round); progress bars. Everything that is clicked as a button, a
+  tile, a list row or a text field in a form stays a rounded rectangle.
 - **Type**: Inter. Page titles large and bold (the family's "expressive"
   headline: 24 to 28 px), section labels small and muted, body 10 pt.
 - **Tone: professional** (owner, 2026-12-01, on the first icon sheets: "we

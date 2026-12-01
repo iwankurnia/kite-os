@@ -861,7 +861,7 @@ def main_ui(gtk_settings=None):
         def on_draw(self, _w, cr):
             w, h = self.get_allocated_width(), self.get_allocated_height()
             r, g, b = self.colour or theme_rgb(self, "theme_selected_bg_color", (0.0, 0.40, 0.75))
-            radius = 4 if self.small else 6
+            radius = max(3, min(8, round(min(w, h) / 8)))     # an eighth of the height, 3 to 8 px
             rounded(cr, 0.5, 0.5, w - 1, h - 1, radius)
             cr.set_source_rgb(*theme_rgb(self, "theme_base_color", (1.0, 1.0, 1.0)))
             cr.fill_preserve()

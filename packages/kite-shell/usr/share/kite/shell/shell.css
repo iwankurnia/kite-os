@@ -180,58 +180,169 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 
 /* ---------------------------------------------------------------- quick settings */
 
-/* After Windows 11's: tiles, sliders, then a footer strip. The card has no
- * padding of its own; the body and the strip have theirs. */
-.kite-popup-card.kite-quick { padding: 0; min-width: 344px; }
-.kite-quick .quick-body { padding: 16px 16px 10px; }
+/* After Windows 11's: 360 px wide, 20 px inside; tiles 96 x 48 three a row
+ * with the label under them; thin sliders with a round thumb; a footer
+ * strip. The Wi-Fi and Bluetooth choosers slide in inside the same card. */
+.kite-popup-card.kite-quick { padding: 0; min-width: 360px; }
+.kite-quick .quick-body { padding: 20px 20px 16px; }
 .kite-quick .quick-foot {
-    padding: 8px 12px 8px 16px;
+    padding: 10px 14px 10px 20px;
     border-top: 1px solid @borders;
     border-radius: 0 0 8px 8px;
-    background-color: @shell_fill;
+    background-color: alpha(@theme_fg_color, 0.03);
 }
 
-.kite-quick .tile-pill {
-    min-height: 44px;
+/* Tiles: off = light neutral fill with a hairline; on = the accent. */
+.kite-quick .tile-face {
+    min-height: 48px;
     border-radius: 4px;
-    background-color: @shell_fill;
-    transition: background-color 120ms ease-out;
+    border: 1px solid alpha(@theme_fg_color, 0.10);
+    background-color: alpha(@theme_fg_color, 0.04);
+    transition: background-color 120ms ease-out, border-color 120ms ease-out;
 }
-.kite-quick .tile-pill button { min-height: 44px; padding: 0; background-color: transparent; }
-.kite-quick .tile-pill button.tile-more { min-width: 30px; border-radius: 0 4px 4px 0; }
-.kite-quick .tile-pill.split button.tile-main { border-radius: 4px 0 0 4px; }
-.kite-quick .tile-pill button:hover { background-color: @shell_fill_hover; }
-.kite-quick .tile-pill button:active { background-color: @shell_fill_active; }
-.kite-quick .tile-pill.on { background-color: @shell_accent; }
-.kite-quick .tile-pill.on button { color: @shell_on_accent; }
-.kite-quick .tile-pill.on button:hover { background-color: alpha(@shell_on_accent, 0.14); }
-.kite-quick .tile-pill.on button:active { background-color: alpha(@shell_on_accent, 0.24); }
-.kite-quick .tile-pill.on image { color: @shell_on_accent; }
-.kite-quick .tile-pill.split.on button.tile-more { border-left: 1px solid alpha(@shell_on_accent, 0.3); }
-.kite-quick .tile-pill.split button.tile-more { border-left: 1px solid @borders; }
+.kite-quick .tile-face button {
+    min-height: 46px;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    border-radius: 3px;
+    box-shadow: none;
+    background-image: none;
+    background-color: transparent;
+    color: @theme_fg_color;
+}
+.kite-quick .tile-face.split button.tile-main { border-radius: 3px 0 0 3px; }
+.kite-quick .tile-face button.tile-more {
+    min-width: 28px;
+    border-radius: 0 3px 3px 0;
+    border-left: 1px solid alpha(@theme_fg_color, 0.10);
+}
+.kite-quick .tile-face button:hover { background-color: alpha(@theme_fg_color, 0.05); }
+.kite-quick .tile-face button:active { background-color: alpha(@theme_fg_color, 0.09); }
+.kite-quick .tile-face.on { background-color: @shell_accent; border-color: @shell_accent; }
+.kite-quick .tile-face.on button,
+.kite-quick .tile-face.on image { color: @shell_on_accent; }
+.kite-quick .tile-face.on button:hover { background-color: alpha(@shell_on_accent, 0.12); }
+.kite-quick .tile-face.on button:active { background-color: alpha(@shell_on_accent, 0.20); }
+.kite-quick .tile-face.on button.tile-more { border-left-color: alpha(@shell_on_accent, 0.35); }
 .kite-quick .tile .tile-title { font-size: 8.5pt; }
 
-.kite-quick .quick-label { font-size: 9pt; font-weight: 600; color: @shell_muted; }
-.kite-quick .quick-value { font-size: 9pt; }
-.kite-popup-card button.round.flat-round { background-color: transparent; }
-.kite-popup-card button.round.flat-round:hover { background-color: @shell_fill_hover; }
-.kite-quick .quick-foot button.round { background-color: transparent; }
-.kite-quick .quick-foot button.round:hover { background-color: @shell_fill_hover; }
-
-.kite-quick scale { padding: 8px 6px; }
-.kite-quick scale trough { min-height: 4px; border-radius: 1px; background-color: @shell_fill_active; }
-.kite-quick scale highlight { border-radius: 1px; background-color: @shell_accent; }
-.kite-quick scale slider {
-    min-width: 18px;
-    min-height: 18px;
-    margin: -8px;
+/* Sliders: a 4 px track, accent on the left; a 20 px round thumb, a white
+ * ring round an accent centre that grows a little under the pointer. */
+.kite-quick .slider-icon { min-width: 32px; min-height: 32px; }
+.kite-quick button.slider-button {
+    padding: 0;
+    border: none;
     border-radius: 4px;
-    border: 4px solid @theme_base_color;
-    box-shadow: 0 0 0 1px @borders;
+    box-shadow: none;
+    background-image: none;
+    background-color: transparent;
+    color: @theme_fg_color;
+}
+.kite-quick button.slider-button:hover { background-color: alpha(@theme_fg_color, 0.06); }
+.kite-quick scale { padding: 6px 10px; }
+.kite-quick scale.horizontal trough {
+    min-height: 4px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 2px;
+    background-image: none;
+    background-color: alpha(@theme_fg_color, 0.30);
+}
+.kite-quick scale.horizontal highlight {
+    min-height: 4px;
+    margin: 0;
+    border: none;
+    border-radius: 2px;
     background-image: none;
     background-color: @shell_accent;
 }
-.kite-quick scale slider:hover { border-width: 3px; }
+.kite-quick scale.horizontal slider {
+    min-width: 10px;
+    min-height: 10px;
+    margin: -8px;
+    border-radius: 50%;
+    border: 5px solid @theme_base_color;
+    box-shadow: 0 0 0 1px alpha(@theme_fg_color, 0.16), 0 1px 2px alpha(black, 0.12);
+    background-image: none;
+    background-color: @shell_accent;
+    transition: border-width 100ms ease-out;
+}
+.kite-quick scale.horizontal slider:hover { min-width: 12px; min-height: 12px; border-width: 4px; }
+.kite-quick scale.horizontal slider:active { min-width: 8px; min-height: 8px; border-width: 6px; }
+
+/* The footer: battery left, three 32 x 32 buttons right. */
+.kite-quick .quick-value { font-size: 9pt; }
+.kite-quick button.foot-button {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    box-shadow: none;
+    background-image: none;
+    background-color: transparent;
+    color: @theme_fg_color;
+    transition: background-color 120ms ease-out;
+}
+.kite-quick button.foot-button:hover { background-color: alpha(@theme_fg_color, 0.06); }
+.kite-quick button.foot-button:active { background-color: alpha(@theme_fg_color, 0.10); }
+
+/* The choosers (Wi-Fi, Bluetooth). */
+.kite-quick .chooser { padding: 12px 12px 8px; }
+.kite-quick .chooser-head { padding: 0 4px 4px 0; }
+.kite-quick .chooser-title { font-size: 11pt; font-weight: 600; }
+.kite-popup-card button.round.flat-round { background-color: transparent; }
+.kite-popup-card button.round.flat-round:hover { background-color: alpha(@theme_fg_color, 0.06); }
+.kite-quick .chooser-row { border-radius: 4px; }
+.kite-quick .chooser-row.expanded { background-color: alpha(@theme_fg_color, 0.04); }
+.kite-quick .chooser-row button.row-head {
+    min-height: 44px;
+    padding: 4px 12px;
+    border: none;
+    border-radius: 4px;
+    box-shadow: none;
+    background-image: none;
+    background-color: transparent;
+    color: @theme_fg_color;
+}
+.kite-quick .chooser-row button.row-head:hover { background-color: alpha(@theme_fg_color, 0.05); }
+.kite-quick .chooser-row .row-name { font-size: 10pt; }
+.kite-quick .chooser-row .row-sub { font-size: 8.5pt; color: @shell_muted; }
+.kite-quick .chooser-row .row-body { padding: 2px 12px 12px 40px; }
+.kite-quick .chooser-empty { padding: 12px; color: @shell_muted; }
+.kite-quick .chooser button.action {
+    min-height: 30px;
+    padding: 0 16px;
+    border-radius: 4px;
+    border: 1px solid alpha(@theme_fg_color, 0.14);
+    box-shadow: none;
+    background-image: none;
+    background-color: @theme_base_color;
+    color: @theme_fg_color;
+}
+.kite-quick .chooser button.action:hover { background-color: alpha(@theme_fg_color, 0.04); }
+.kite-quick .chooser button.action.suggested {
+    border-color: @shell_accent;
+    background-color: @shell_accent;
+    color: @shell_on_accent;
+}
+.kite-quick .chooser button.action.suggested:hover { background-color: shade(@shell_accent, 1.08); }
+.kite-quick .chooser button.action:disabled { opacity: 0.5; }
+.kite-quick .chooser entry.field { min-height: 32px; border-radius: 4px; }
+.kite-quick .chooser button.link-row {
+    min-height: 36px;
+    padding: 0 12px;
+    border: none;
+    border-top: 1px solid alpha(@theme_fg_color, 0.08);
+    border-radius: 0;
+    box-shadow: none;
+    background-image: none;
+    background-color: transparent;
+    color: @theme_fg_color;
+}
+.kite-quick .chooser button.link-row:hover { background-color: alpha(@theme_fg_color, 0.05); border-radius: 4px; }
 
 /* ---------------------------------------------------------------- calendar */
 
