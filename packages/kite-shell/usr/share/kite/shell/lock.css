@@ -101,6 +101,28 @@ button.kl-go image, button.kl-pill.accent label { color: #ffffff; }
 .kl-card .kl-message.error { color: @kl_danger; }
 .kl-card .kl-caps { font-size: 12px; color: alpha(@kl_ink, 0.70); }
 
+/* A finger or a face: its picture in a small circle beside the message.
+   Waiting: an accent ring, the picture breathes (only while the reader or
+   the camera looks, ten seconds at most). Failed: a plain circle that tries
+   again when clicked. */
+button.kl-signin {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+    border-radius: 999px;
+    border: 1px solid @kl_line;
+    background-image: none;
+    background-color: rgba(255, 255, 255, 0.90);
+    box-shadow: none;
+    -gtk-icon-shadow: none;
+    transition: background-color 120ms ease-out;
+}
+button.kl-signin image { color: @kl_ink; }
+button.kl-signin.waiting { border-color: @theme_selected_bg_color; box-shadow: 0 0 0 1px @theme_selected_bg_color; }
+button.kl-signin.waiting image { color: @theme_selected_bg_color; animation: kl-breathe 1400ms ease-in-out infinite; }
+button.kl-signin.failed:hover { background-color: #ffffff; }
+@keyframes kl-breathe { 0% { opacity: 1; } 50% { opacity: 0.45; } 100% { opacity: 1; } }
+
 /* ---- the corners: round buttons and pills on the picture ---- */
 .kl-corner { margin: 22px; }
 button.kl-round,

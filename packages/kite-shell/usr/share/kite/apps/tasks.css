@@ -39,6 +39,8 @@ list.kite-tasks-tiles > row {
 list.kite-tasks-tiles > row:hover { background-color: @kite_fill; }
 list.kite-tasks-tiles > row:selected,
 list.kite-tasks-tiles > row:selected:focus { background-color: @kite_accent_soft; color: @theme_fg_color; }
+/* the soft fill only, no theme marker (as in Settings) */
+list.kite-tasks-tiles > row:selected { background-image: none; box-shadow: none; border: none; }
 list.kite-tasks-tiles > row:selected label { color: @theme_fg_color; }
 list.kite-tasks-tiles > row:selected .kite-row-subtitle { color: @kite_muted; }
 .kite-tasks-tiles .kite-row-title { font-weight: 600; }
@@ -48,10 +50,9 @@ list.kite-tasks-tiles > row:selected .kite-row-subtitle { color: @kite_muted; }
 .kite-tasks-stat-value { font-size: 11pt; font-weight: 500; }
 flowbox.kite-tasks-stats flowboxchild { padding: 0; }
 
-/* ---- the search field above the list (opened by the round button, Ctrl+F or typing) ---- */
-searchbar.kite-tasks-search > revealer > box {
-    background-color: transparent;
-    border: none;
-    box-shadow: none;
-    padding: 10px 12px 0 12px;
-}
+/* ---- the navigation rail (Windows 11's Task Manager) and page titles ---- */
+.kite-tasks-rail { padding: 0 0 8px 0; }
+.kite-tasks-rail list.kite-sidebar { padding: 4px 6px; }
+.kite-tasks-rail list.kite-sidebar > row { padding: 0 12px; min-height: 38px; }
+.kite-tasks-rail list.kite-sidebar > row:selected { background-image: none; box-shadow: none; border: none; }
+.kite-tasks-page-title { font-size: 15pt; font-weight: 700; }

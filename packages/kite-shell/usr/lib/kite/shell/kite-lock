@@ -13,7 +13,11 @@ ext-session-lock-v1 protocol).
 The screen is covered through that protocol on every monitor, also ones
 plugged in later. It shows the softened wallpaper with a large clock; a key,
 a click or a touch brings the card with the password box. Only the right
-password unlocks. If this program dies, the compositor keeps the screen
+password unlocks, or a finger or a face where Settings > Sign-in options
+switched one on for the lock screen: then the card also tries that (PAM
+service kite-lock-signin, in a thread of its own, so the password box never
+waits for it) and says "Touch the fingerprint reader" or "Look at the
+camera" beside the box. If this program dies, the compositor keeps the screen
 covered; a small watcher then starts the lock screen again so that the
 password can still be typed. After unlocking nothing stays in memory.
 
@@ -185,7 +189,7 @@ def screen(notify_fd):
     except (ValueError, ImportError) as e:
         print("kite-lock: gtk-session-lock is missing: %s" % e, file=sys.stderr)
         return CANNOT
-    from kitelock import auth, clock, people, system, ui, wallpaper
+    from kitelock import auth, clock, pamconv, people, signin, system, ui, wallpaper
 
     if not Gtk.init_check(sys.argv)[0]:
         print("kite-lock: no display", file=sys.stderr)
@@ -251,6 +255,11 @@ def screen(notify_fd):
             self.display = Gdk.Display.get_default()
             self.keymap = Gdk.Keymap.get_for_display(self.display)
             self.lock = GtkSessionLock.prepare_lock()
+            # a finger or a face, where Settings > Sign-in options switched it on
+            self.methods = signin.lock_methods()
+            self.trying = False         # a finger-or-face attempt is under way
+            self.kind = None            # what it is about, once PAM has said
+            self.unlocked = False
 
         # -- start and end --
         def start(self):
@@ -296,6 +305,9 @@ def screen(notify_fd):
             return GLib.SOURCE_REMOVE
 
         def unlock(self):
+            if self.unlocked:           # the password and a finger can both say yes
+                return
+            self.unlocked = True
             self.lock.unlock_and_destroy()
             for window, _view in list(self.views.values()):
                 window.destroy()
@@ -328,6 +340,7 @@ def screen(notify_fd):
                              hint="Start typing to unlock", twelve_hour=self.twelve)
             view.card.set_person(self.me.full_name, self.face)
             view.card.go.set_tooltip_text("Unlock")
+            view.card.on_retry = self.retry_signin
             view.set_battery(self.battery_state)
             if self.can_sleep:
                 view.add_corner_button("weather-clear-night-symbolic", "Sleep", self.sleep)
@@ -359,6 +372,7 @@ def screen(notify_fd):
                 # Enter, arrows and the like only bring the card.
                 view.tick()
                 view.show_stage("card")
+                self.try_signin()
                 char = Gdk.keyval_to_unicode(event.keyval)
                 typed = char > 32 and char != 127 and not (
                     event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK))
@@ -379,6 +393,7 @@ def screen(notify_fd):
             if view.stage == "clock":
                 view.tick()
                 view.show_stage("card")
+                self.try_signin()
             return False
 
         def back_to_clock(self, view):
@@ -391,6 +406,63 @@ def screen(notify_fd):
             for view in self.each():
                 view.card.set_caps(on)
 
+        # -- a finger or a face --
+        # A second way in beside the password box, never in its way: the
+        # password is checked through PAM service kite-lock as always, and a
+        # finger or a face through kite-lock-signin at the same time, in
+        # its own thread. Whichever lets you in first unlocks. One attempt
+        # each time the card is brought up (the reader or the camera is
+        # only on while you are at the card); after a miss, the picture
+        # beside the message tries once more.
+        def try_signin(self):
+            if not self.methods or self.trying or self.unlocked:
+                return
+            self.trying = True
+            self.kind = next(iter(self.methods)) if len(self.methods) == 1 else None
+            threading.Thread(target=self.signin_worker, daemon=True).start()
+
+        def signin_worker(self):
+            def on_message(kind, text):
+                GLib.idle_add(self.signin_note, kind, text)
+            ok, _code = pamconv.authenticate(signin.LOCK_SERVICE, self.me.name, on_message)
+            GLib.idle_add(self.signin_done, ok)
+
+        def signin_note(self, kind, text):
+            found = signin.kind_of(text, self.methods)
+            if found:
+                self.kind = found
+            if self.unlocked or self.checking or not self.trying or signin.is_failure(text):
+                return GLib.SOURCE_REMOVE
+            self.shown_signin = True
+            for view in self.each():
+                view.card.set_signin(signin.ICONS.get(self.kind), "waiting", signin.waiting_words(self.kind))
+            return GLib.SOURCE_REMOVE
+
+        def signin_done(self, ok):
+            self.trying = False
+            if ok:
+                self.unlock()
+                return GLib.SOURCE_REMOVE
+            if self.unlocked:
+                return GLib.SOURCE_REMOVE
+            # No word from the reader or the camera at all (none plugged
+            # in, or it is busy): say nothing; the password box is there.
+            seen = getattr(self, "shown_signin", False)
+            self.shown_signin = False
+            if not seen:
+                return GLib.SOURCE_REMOVE
+            for view in self.each():
+                if self.checking:
+                    view.card.set_signin(None, text=None)
+                else:
+                    view.card.set_signin(signin.ICONS.get(self.kind), "failed", signin.failed_words(self.kind),
+                                         signin.retry_words(self.kind))
+            return GLib.SOURCE_REMOVE
+
+        def retry_signin(self):
+            self.last_input = time.monotonic()
+            self.try_signin()
+
         # -- the password --
         def submit(self, monitor, password):
             if self.checking or password is None or monitor not in self.views:
@@ -400,6 +472,7 @@ def screen(notify_fd):
             self.last_input = time.monotonic()
             view.card.clear()           # the box is emptied after every try
             view.card.set_busy(True)
+            view.card.set_signin(None, text=None)
             view.card.say("Checking…")
             threading.Thread(target=self.check, args=(view, password), daemon=True).start()
 

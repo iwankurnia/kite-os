@@ -1,0 +1,52 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    command -v glib-compile-schemas >/dev/null && glib-compile-schemas /usr/share/glib-2.0/schemas || true
+    # Every icon theme gets its cache (KiteOS's own, hicolor, and Papirus and
+    # Adwaita, which the ISO build sets up before the cache tool is there).
+    # Without one, every GTK app scans Papirus's 43,000 files when it starts.
+    if command -v gtk-update-icon-cache >/dev/null; then
+        for t in /usr/share/icons/*/; do
+            [ -f "$t/index.theme" ] && gtk-update-icon-cache -q -f "$t" || true
+        done
+    fi
+    # A login screen background chosen for LightDM's greeter (KiteOS 1.x)
+    # becomes the KiteOS login screen's choice.
+    legacy=/etc/lightdm/lightdm-gtk-greeter.conf.d/90-kite-login-background.conf
+    if [ ! -e /etc/kite/login.conf ] && [ -f "$legacy" ]; then
+        bg=$(sed -n 's/^background=//p' "$legacy" | tail -n1)
+        if [ -n "$bg" ]; then
+            mkdir -p /etc/kite
+            printf '# Written by kite-login-theme (removed when kite-shell is purged)\nbackground=%s\n' "$bg" > /etc/kite/login.conf
+        fi
+    fi
+    # The login screen's accent colour, from its current background.
+    if [ ! -s /var/lib/kite/login-accent.css ] || [ -n "${2:-}" ]; then
+        kite-login-theme accent >/dev/null 2>&1 || true
+    fi
+    # /usr/bin/brave-browser-stable is our wrapper and always exists; look
+    # for Brave itself (its launcher, diverted by preinst, or the binary).
+    if [ -x /usr/bin/brave-browser-stable.distrib ] || [ -x /opt/brave.com/brave/brave ]; then
+        update-alternatives --set x-www-browser /usr/bin/brave-browser-stable >/dev/null 2>&1 || true
+    fi
+    # KiteOS Terminal answers x-terminal-emulator (apps that open a terminal,
+    # "-e COMMAND" included).
+    update-alternatives --install /usr/bin/x-terminal-emulator x-terminal-emulator /usr/bin/kite-terminal 40 >/dev/null 2>&1 || true
+    systemctl set-default graphical.target >/dev/null 2>&1 || true
+    # three-finger touchpad gestures (Task view, switching windows)
+    systemctl enable kite-gestures.service >/dev/null 2>&1 || true
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload >/dev/null 2>&1 || true
+        systemctl try-restart kite-gestures.service >/dev/null 2>&1 || true
+    fi
+    # The login screen: greetd with the KiteOS one, once, when KiteOS 2.0
+    # arrives (a new system, or one coming from the XFCE desktop and LightDM).
+    # Later upgrades leave the choice alone. Seen from the next start.
+    if [ -z "${2:-}" ] || dpkg --compare-versions "$2" lt 2.0~; then
+        if [ -x /usr/sbin/kite-session-switch ]; then
+            /usr/sbin/kite-session-switch wayland || \
+                echo "kite-shell: the login screen was not switched to greetd; run: sudo kite-session-switch wayland" >&2
+        fi
+    fi
+fi
+exit 0

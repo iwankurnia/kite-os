@@ -32,7 +32,9 @@ rm -rf out/debs
 mkdir -p out/debs
 echo "==> KiteOS packages"
 scripts/build-packages.sh out/debs
-echo "==> Debian packages with KiteOS patches (patches/)"
+echo "==> KiteOS's own Wayfire plug-ins (compositor/kite-wayfire)"
+scripts/build-compositor.sh out/debs
+echo "==> Debian packages with KiteOS patches (patches/, none at the moment)"
 scripts/build-patched.sh out/debs
 echo "==> face sign-in (Howdy and dlib, built once here so no computer has to)"
 scripts/build-howdy.sh out/debs

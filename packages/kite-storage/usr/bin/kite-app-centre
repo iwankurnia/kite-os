@@ -34,10 +34,23 @@ if os.environ.get("KITE_NO_GTK") != "1":
     except (ImportError, ValueError):
         Gtk = Gdk = GLib = Gio = GdkPixbuf = None
 
+# The KiteOS app look (kite-shell's toolkit). kite-storage does not depend on
+# kite-shell, so App Centre also starts without it, in plain GTK.
+kiteui = None
+if Gtk is not None:
+    _ui = os.environ.get("KITE_UI_LIB", "/usr/lib/kite/ui")
+    if _ui not in sys.path:
+        sys.path.insert(0, _ui)
+    try:
+        import kiteui  # noqa: F811
+    except Exception:              # not installed or broken: the plain look
+        kiteui = None
+
 TITLE = "App Centre"
 APP_ID = "org.kiteos.AppCentre"
 WM_CLASS = "kite-apps"           # taskbar pins and the .desktop file group by this
-ICON = "system-software-install"
+ICON = "kite-apps"               # the KiteOS icon theme's; ICON_FALLBACK where it is missing
+ICON_FALLBACK = "system-software-install"
 KS = "/usr/sbin/kite-storage"
 KITE_UPDATE = "/usr/bin/kite-update"
 CONF = os.environ.get("KITE_STORAGE_CONF", "/etc/kite/storage.conf")
@@ -579,29 +592,48 @@ def find_partitions():
 CSS = b"""
 @define-color kite_violet #7c4dff;
 @define-color kite_red #e01b24;
-.kite-sidebar { background-color: shade(@theme_bg_color, 0.95);
-                border-right: 1px solid alpha(@theme_fg_color, 0.08); }
-.kite-sidebar stacksidebar, .kite-sidebar stacksidebar scrolledwindow,
-.kite-sidebar stacksidebar list { background-color: transparent; border: none; }
-.kite-sidebar stacksidebar row { padding: 8px 14px; margin: 1px 10px; border-radius: 8px; }
-.kite-content { background-color: @theme_bg_color; }
+/* The side bar: one rounded row per page, the disk figures at the bottom. With
+   kite-shell's toolkit the rows are its kite-sidebar pills; without it, these
+   rules give the same shape in plain GTK. */
+.kite-ac-sidebar { background-color: transparent; border-right: 1px solid alpha(@theme_fg_color, 0.08); }
+list.kite-ac-nav { background-color: transparent; padding: 0 10px; }
+list.kite-ac-nav > row { padding: 0 14px; min-height: 38px; margin: 1px 0; border-radius: 999px; }
+list.kite-ac-nav > row:selected { background-color: alpha(@theme_selected_bg_color, 0.14);
+                                  color: @theme_fg_color; font-weight: bold; }
+list.kite-ac-nav > row:selected image { color: @theme_selected_bg_color; }
+.kite-ac-usage-title { font-size: 9pt; font-weight: 600; color: alpha(@theme_fg_color, 0.62); }
+.kite-ac-usage-note { font-size: 9pt; }
+.kite-content { background-color: transparent; }
 .kite-card { background-color: @theme_base_color; border-radius: 12px;
-             border: 1px solid alpha(@theme_fg_color, 0.08); padding: 12px 16px; }
-.kite-badge { border-radius: 12px; padding: 2px 10px; font-weight: bold; font-size: smaller; }
+             border: 1px solid alpha(@theme_fg_color, 0.12); padding: 12px 16px; }
+.kite-ac-title { font-size: 20pt; font-weight: bold; }
+.kite-ac-heading { font-size: 12pt; font-weight: bold; }
+.kite-badge { border-radius: 999px; padding: 2px 10px; font-weight: 600; font-size: 9pt; }
 .kite-badge-internal { color: @theme_selected_bg_color;
                        background-color: alpha(@theme_selected_bg_color, 0.14); }
 .kite-badge-external { color: @kite_violet; background-color: alpha(@kite_violet, 0.14); }
 .kite-badge-installed { color: @theme_fg_color; background-color: alpha(@theme_fg_color, 0.08); }
+button.kite-ac-button { border-radius: 999px; padding: 0 14px; min-height: 32px; }
 button.kite-remove { color: @kite_red; background-image: none; box-shadow: none;
                      background-color: alpha(@kite_red, 0.08); border-color: alpha(@kite_red, 0.25); }
 button.kite-remove:hover { background-color: alpha(@kite_red, 0.16); }
-progressbar.kite-bar trough, progressbar.kite-bar progress { min-height: 6px; border-radius: 3px; }
+entry.kite-ac-search { border-radius: 999px; padding: 0 12px; min-height: 32px; }
+progressbar.kite-bar trough, progressbar.kite-bar progress { min-height: 6px; border-radius: 999px; }
 progressbar.kite-internal progress { background-image: none; background-color: @theme_selected_bg_color;
                                      border-color: @theme_selected_bg_color; }
 progressbar.kite-external progress { background-image: none; background-color: @kite_violet;
                                      border-color: @kite_violet; }
 .kite-progress { background-color: @theme_base_color; padding: 10px 24px;
                  border-top: 1px solid alpha(@theme_fg_color, 0.10); }
+expander title { padding: 2px 0; }
+/* Lists: one card, a row per app, hair lines between (Settings' rows) */
+.kite-card.kite-ac-list { padding: 0; }
+.kite-ac-row { padding: 10px 14px; min-height: 36px; border-bottom: 1px solid alpha(@theme_fg_color, 0.12); }
+.kite-ac-row.last { border-bottom: none; }
+.kite-ac-row-title { font-weight: 500; }
+.kite-ac-row-sub { font-size: 9pt; color: alpha(@theme_fg_color, 0.62); }
+/* the selected page: the soft fill only, no theme marker (as in Settings) */
+list.kite-ac-nav > row:selected { background-image: none; box-shadow: none; border: none; }
 """
 
 
@@ -630,11 +662,11 @@ def label(text="", markup=None, dim=False, wrap=False, xalign=0.0, ellipsize=Fal
 
 
 def title_label(text):
-    return label(markup='<span size="xx-large" weight="bold">%s</span>' % esc(text))
+    return label(text, cls="kite-title" if kiteui else "kite-ac-title")
 
 
 def heading(text):
-    return label(markup='<span size="large" weight="bold">%s</span>' % esc(text))
+    return label(text, cls="kite-ac-heading")
 
 
 def badge(text, kind):
@@ -647,8 +679,9 @@ def badge(text, kind):
 def button(text, callback, *args, cls=None):
     b = Gtk.Button(label=text)
     b.set_valign(Gtk.Align.CENTER)
-    if cls:
-        b.get_style_context().add_class(cls)
+    # a pill: kite-shell's (kite-pill, compact) or the plain look's own
+    for c in (("kite-pill", "compact") if kiteui else ("kite-ac-button",)) + ((cls,) if cls else ()):
+        b.get_style_context().add_class(c)
     b.connect("clicked", lambda _b: callback(*args))
     return b
 
@@ -660,10 +693,38 @@ def card(spacing=12, vertical=False):
     return box
 
 
+def list_card():
+    """One card holding rows (installed apps, search results), as Settings
+    lists things; hidden while empty."""
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    for c in ("kite-card", "kite-ac-list"):
+        box.get_style_context().add_class(c)
+    box.set_no_show_all(True)
+    return box
+
+
+def list_row():
+    """A row in a list_card: icon, text, badges and buttons side by side."""
+    box = Gtk.Box(spacing=12)
+    box.get_style_context().add_class("kite-ac-row")
+    return box
+
+
+def mark_last(box):
+    """Only the last shown row loses its line (CSS cannot skip hidden rows)."""
+    shown = [c for c in box.get_children() if c.get_visible()]
+    for c in box.get_children():
+        ctx = c.get_style_context()
+        (ctx.add_class if shown and c is shown[-1] else ctx.remove_class)("last")
+    box.set_visible(bool(shown))
+
+
 def clear(box):
     for child in box.get_children():
         box.remove(child)
         child.destroy()
+    if box.get_style_context().has_class("kite-ac-list"):
+        box.hide()
 
 
 def app_image(icon, size, fallback="application-x-executable"):
@@ -690,6 +751,12 @@ def usage_bar(kind):
     return bar
 
 
+def app_icon():
+    """kite-apps from the KiteOS icon theme, or a stock icon without it."""
+    theme = Gtk.IconTheme.get_default()
+    return ICON if theme is not None and theme.has_icon(ICON) else ICON_FALLBACK
+
+
 def page_box():
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     for side in ("top", "bottom"):
@@ -709,6 +776,7 @@ def header(title, search_placeholder=None):
     entry = None
     if search_placeholder:
         entry = Gtk.SearchEntry(placeholder_text=search_placeholder)
+        entry.get_style_context().add_class("kite-pill" if kiteui else "kite-ac-search")
         entry.set_width_chars(28)
         entry.set_valign(Gtk.Align.CENTER)
         row.pack_end(entry, False, False, 0)
@@ -724,9 +792,13 @@ class AppCentre:
         self.last_search = ""
         self.self_path = os.path.realpath(__file__)
 
-        self.win = Gtk.ApplicationWindow(application=app, title=TITLE)
-        self.win.set_default_size(1000, 640)
-        self.win.set_icon_name(ICON)
+        if kiteui:
+            # KiteOS header bar (36 px): more of a 768 px screen for the lists
+            self.win = kiteui.Window(application=app, title=TITLE, default_size=(980, 620))
+        else:
+            self.win = Gtk.ApplicationWindow(application=app, title=TITLE)
+            self.win.set_default_size(980, 620)
+        self.win.set_icon_name(app_icon())
         self.win.connect("delete-event", self.on_delete)
 
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
@@ -747,34 +819,60 @@ class AppCentre:
         self.win.add(outer)
         self.win.show_all()
         self.stack.set_visible_child_name(page)
+        for row in self.nav.get_children():
+            if row.page == page:
+                self.nav.select_row(row)
         self.refresh()
 
     # ----------------------------------------------------------- layout --
     def build_sidebar(self):
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        side.set_size_request(260, -1)
-        side.get_style_context().add_class("kite-sidebar")
-        t = label(markup='<span size="x-large" weight="bold">%s</span>' % TITLE)
-        t.set_margin_start(24)
-        t.set_margin_top(20)
-        t.set_margin_bottom(8)
-        side.pack_start(t, False, False, 0)
-        nav = Gtk.StackSidebar()
-        nav.set_stack(self.stack)
+        side.set_size_request(220, -1)
+        side.get_style_context().add_class("kite-ac-sidebar")
+        if not kiteui:                    # with the toolkit the header bar carries the name
+            t = label(markup='<span size="x-large" weight="bold">%s</span>' % TITLE)
+            t.set_margin_start(24)
+            t.set_margin_top(20)
+            t.set_margin_bottom(8)
+            side.pack_start(t, False, False, 0)
+        # The pages: one rounded row each (as in Settings).
+        nav = Gtk.ListBox(selection_mode=Gtk.SelectionMode.BROWSE)
+        nav.set_margin_top(10)
+        for c in ("kite-ac-nav",) + (("kite-sidebar",) if kiteui else ()):
+            nav.get_style_context().add_class(c)
+        icons = {"discover": "system-search-symbolic", "installed": "view-app-grid-symbolic",
+                 "storage": "drive-harddisk-symbolic", "updates": "software-update-available-symbolic"}
+        rows = {}
+        for child in self.stack.get_children():
+            name = self.stack.child_get_property(child, "name")
+            row = Gtk.ListBoxRow()
+            box = Gtk.Box(spacing=12)
+            img = Gtk.Image.new_from_icon_name(icons.get(name, "application-x-executable-symbolic"),
+                                               Gtk.IconSize.BUTTON)
+            box.pack_start(img, False, False, 0)
+            box.pack_start(label(self.stack.child_get_property(child, "title")), False, False, 0)
+            row.add(box)
+            row.page = name
+            rows[name] = row
+            nav.add(row)
+        nav.connect("row-selected", lambda _l, r: r is not None and self.stack.set_visible_child_name(r.page))
+        self.stack.connect("notify::visible-child-name",
+                           lambda s, _p: nav.select_row(rows.get(s.get_visible_child_name())))
+        self.nav = nav
         side.pack_start(nav, True, True, 0)
 
         usage = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         for s in ("start", "end"):
-            getattr(usage, "set_margin_" + s)(24)
-        usage.set_margin_bottom(20)
-        usage.pack_start(label("Internal disk", dim=True), False, False, 0)
+            getattr(usage, "set_margin_" + s)(22)
+        usage.set_margin_bottom(18)
+        usage.pack_start(label("Internal disk", cls="kite-ac-usage-title"), False, False, 0)
         self.side_int = usage_bar("internal")
         usage.pack_start(self.side_int, False, False, 2)
-        self.side_int_note = label("")
+        self.side_int_note = label("", cls="kite-ac-usage-note")
         usage.pack_start(self.side_int_note, False, False, 0)
-        usage.pack_start(label("External disk", dim=True), False, False, 8)
+        usage.pack_start(label("External disk", cls="kite-ac-usage-title"), False, False, 8)
         self.side_ext = usage_bar("external")
-        self.side_ext_note = label("Not set up")
+        self.side_ext_note = label("Not set up", cls="kite-ac-usage-note")
         usage.pack_start(self.side_ext, False, False, 2)
         usage.pack_start(self.side_ext_note, False, False, 0)
         side.pack_end(usage, False, False, 0)
@@ -787,7 +885,8 @@ class AppCentre:
         box.pack_start(row, False, False, 0)
         self.inst_summary = label("Looking for installed apps…", dim=True)
         box.pack_start(self.inst_summary, False, False, 0)
-        self.inst_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        # one card, a row per app (as Settings lists things)
+        self.inst_list = list_card()
         box.pack_start(self.inst_list, False, False, 4)
         self.inst_empty = label("", dim=True)
         self.inst_empty.set_no_show_all(True)
@@ -804,7 +903,7 @@ class AppCentre:
                                  "gimp, vlc, inkscape or “video editor”, then press Enter.",
                                  dim=True, wrap=True)
         box.pack_start(self.disc_status, False, False, 0)
-        self.disc_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.disc_list = list_card()
         box.pack_start(self.disc_list, False, False, 4)
         return scroller
 
@@ -1088,12 +1187,12 @@ class AppCentre:
         for app in ov["apps"]:
             kinds = moved.get(app["pkg"])
             n_ext += bool(kinds)
-            c = card()
-            c.pack_start(app_image(app["icon"], 48), False, False, 0)
+            c = list_row()
+            c.pack_start(app_image(app["icon"], 32), False, False, 0)
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             text.set_valign(Gtk.Align.CENTER)
-            text.pack_start(label(markup="<b>%s</b>" % esc(app["name"]), ellipsize=True), False, False, 0)
-            text.pack_start(label(app["summary"] or app["pkg"], dim=True, ellipsize=True), False, False, 0)
+            text.pack_start(label(app["name"], ellipsize=True, cls="kite-ac-row-title"), False, False, 0)
+            text.pack_start(label(app["summary"] or app["pkg"], ellipsize=True, cls="kite-ac-row-sub"), False, False, 0)
             c.pack_start(text, True, True, 0)
             if kinds:
                 b = badge("External", "external")
@@ -1122,6 +1221,7 @@ class AppCentre:
             visible = all(w in text for w in words)
             c.set_visible(visible)
             shown += visible
+        mark_last(self.inst_list)
         if self.inst_cards and not shown:
             self.inst_empty.set_text("No installed app matches “%s”." % self.inst_search.get_text())
             self.inst_empty.show()
@@ -1217,7 +1317,7 @@ class AppCentre:
             if len(apps) + len(tech) >= SEARCH_LIMIT else ""
         self.disc_status.set_text("%s for “%s”%s." % (plural(len(results), "result"), term, more))
         if tech and not show_all:
-            c = card()
+            c = list_row()
             c.pack_start(label("%s hidden: translations, help, libraries and other parts "
                                "apps use." % plural(len(tech), "more package"), dim=True, wrap=True),
                          True, True, 0)
@@ -1225,11 +1325,11 @@ class AppCentre:
                          False, False, 0)
             self.disc_list.pack_end(c, False, False, 0)
         for r in results:
-            c = card()
+            c = list_row()
             c.pack_start(app_image(r["name"], 32, "applications-other"), False, False, 0)
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            text.pack_start(label(markup="<b>%s</b>" % esc(r["name"]), ellipsize=True), False, False, 0)
-            text.pack_start(label(r["summary"], dim=True, ellipsize=True), False, False, 0)
+            text.pack_start(label(r["name"], ellipsize=True, cls="kite-ac-row-title"), False, False, 0)
+            text.pack_start(label(r["summary"], ellipsize=True, cls="kite-ac-row-sub"), False, False, 0)
             c.pack_start(text, True, True, 0)
             if r["installed"]:
                 c.pack_start(badge("Installed", "installed"), False, False, 0)
@@ -1238,6 +1338,7 @@ class AppCentre:
                              False, False, 0)
             self.disc_list.pack_start(c, False, False, 0)
         self.disc_list.show_all()
+        mark_last(self.disc_list)
         return False
 
     def install(self, pkg):
@@ -1637,7 +1738,6 @@ def main(argv):
     GLib.set_prgname(WM_CLASS)
     Gdk.set_program_class(WM_CLASS)
     GLib.set_application_name(TITLE)
-    Gtk.Window.set_default_icon_name(ICON)
 
     # HANDLES_OPEN: a .deb opened while App Centre is already running goes to
     # that window (one App Centre, one task at a time).
@@ -1648,6 +1748,9 @@ def main(argv):
         if "ui" in state:
             state["ui"].win.present()
             return
+        if kiteui:
+            kiteui.init(WM_CLASS)              # the shared look first; ours goes on top
+        Gtk.Window.set_default_icon_name(app_icon())
         provider = Gtk.CssProvider()
         try:
             provider.load_from_data(CSS)

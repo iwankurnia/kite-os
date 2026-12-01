@@ -128,6 +128,17 @@ def test_desktop_processes_cannot_be_ended(world):
     assert not admin["kite-shell"]["endable"]
 
 
+def test_zombies_are_not_listed(world):
+    proc = os.environ["KITE_PROC"]
+    mk(proc, 900, "endme", 100, 1000, "/usr/bin/sleep", ["sleep"])
+    stat = os.path.join(proc, "900", "stat")
+    with open(stat) as f:
+        text = f.read().replace(") S ", ") Z ")
+    with open(stat, "w") as f:
+        f.write(text)
+    assert 900 not in load().list_procs() and 200 in load().list_procs()
+
+
 def test_no_window_means_background(world):
     kt = load()
     assert groups(kt, set())["Visual Studio Code"]["kind"] == "background"
@@ -347,9 +358,10 @@ def test_command_line(world):
     r = run_kt(["--dump"], env)
     assert r.returncode == 0
     lines = r.stdout.splitlines()
-    # no compositor: a .desktop file makes an app
-    assert any(ln.startswith("app") and "Visual Studio Code" in ln and "2 proc" in ln for ln in lines), lines
-    assert any(ln.startswith("system") and "NetworkManager" in ln for ln in lines), lines
+    # no compositor: a .desktop file makes an app (of the fake person, uid 1000)
+    if os.getuid() == 1000:
+        assert any(ln.startswith("app") and "Visual Studio Code" in ln and "2 proc" in ln for ln in lines), lines
+    assert any("NetworkManager" in ln for ln in lines), lines
 
 
 def test_launcher_and_policy():

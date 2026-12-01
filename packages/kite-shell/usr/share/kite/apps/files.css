@@ -11,7 +11,10 @@
 @define-color kf_accent_line alpha(@theme_selected_bg_color, 0.55);
 
 /* The side bar sits on the page colour; the files on a white sheet with
- * one rounded corner, so the two read as places and contents. */
+ * one rounded corner, so the two read as places and contents. The sheet has
+ * no edge line (owner, 2026-12-01: "i dont like the line below title bar"):
+ * its white against the page colour is the edge, as in Windows 11's
+ * Explorer. */
 .kite-files-side { padding: 4px 4px 8px 8px; }
 .kite-files-side scrolledwindow, .kite-files-side viewport { background: transparent; border: none; }
 .kite-files-side list.kite-sidebar > row { min-height: 34px; }
@@ -20,8 +23,7 @@ button.kite-files-eject { min-height: 26px; min-width: 26px; margin: 0 -6px 0 0;
 
 .kite-files-content {
     background-color: @kf_surface;
-    border-left: 1px solid @kf_line;
-    border-top: 1px solid @kf_line;
+    border: none;
     border-radius: 12px 0 0 0;
 }
 .kite-files-content scrolledwindow, .kite-files-content viewport { background: transparent; border: none; }

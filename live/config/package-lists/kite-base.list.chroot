@@ -48,13 +48,12 @@ mokutil
 network-manager
 wpasupplicant
 bluez
-blueman
 pipewire
 pipewire-pulse
 pipewire-alsa
 wireplumber
 # PipeWire's Bluetooth audio (libspa-0.2-bluetooth) is a dependency of
-# kite-desktop, so kite-update brings it to installed systems too.
+# kite-shell, so kite-update brings it to installed systems too.
 alsa-utils
 alsa-ucm-conf
 upower

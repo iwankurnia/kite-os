@@ -313,66 +313,275 @@ def trim(dry_run=False):
                           env=dict(os.environ, DEBIAN_FRONTEND="noninteractive")).returncode
 
 
+def survey_rows(s):
+    """The survey as rows for the window: [{name, package, state, kind}],
+    the same states `kite-drivers` prints (kind: ok, missing, idle, absent)."""
+    rows = []
+    for p in s.managed:
+        if p in s.need:
+            state, kind = ("In use", "ok") if p in s.have else ("Missing", "missing")
+        elif p in s.have:
+            state, kind = ("Installed, not used here", "idle") if os.geteuid() == 0 else ("Installed", "idle")
+        else:
+            state, kind = "Not installed", "absent"
+        rows.append({"name": NAMES.get(p, p), "package": p, "state": state, "kind": kind})
+    return rows
+
+
+def window_data():
+    """What the window shows, read off the main loop: {rows, missing, notes, no_list}."""
+    s = Survey()
+    if not s.index:
+        return {"rows": [], "missing": False, "notes": [], "no_list": True}
+    notes = ["The kernel looked for %s: no package on the list has it." % n for n in s.unknown]
+    if s.pool:
+        notes.append("The list comes from the KiteOS USB stick.")
+    return {"rows": survey_rows(s), "missing": bool(s.missing), "notes": notes, "no_list": False}
+
+
+# The same status icons as Settings > Drivers
+KIND_ICONS = {"ok": "emblem-ok-symbolic", "missing": "dialog-warning-symbolic", "idle": "emblem-default-symbolic",
+              "absent": "window-close-symbolic"}
+
+WINDOW_CSS = b"""
+.kite-drivers-head { font-size: 13pt; font-weight: bold; }
+.kite-drivers-chip { border-radius: 999px; padding: 2px 10px; font-size: 9pt;
+                     background-color: alpha(@theme_fg_color, 0.06); }
+.kite-drivers-chip.ok { color: @theme_selected_bg_color; background-color: alpha(@theme_selected_bg_color, 0.14);
+                        font-weight: 600; }
+.kite-drivers-chip.missing { color: #c42b1c; background-color: alpha(#c42b1c, 0.12); font-weight: 600; }
+.kite-drivers-plain-card { background-color: @theme_base_color; border: 1px solid alpha(@theme_fg_color, 0.12);
+                           border-radius: 12px; }
+.kite-drivers-plain-card > row { border-bottom: 1px solid alpha(@theme_fg_color, 0.12); padding: 8px 14px; }
+.kite-drivers-plain-card > row:last-child { border-bottom: none; }
+button.kite-drivers-pill { border-radius: 999px; padding: 0 14px; min-height: 32px; }
+.kite-drivers-muted { color: alpha(@theme_fg_color, 0.62); }
+"""
+
+
 def window():
+    """The Drivers window: the same rows as Settings > Drivers (kite-shell),
+    small. Uses the KiteOS toolkit when kite-shell is installed, plain GTK
+    otherwise (kite-system does not depend on kite-shell). The survey runs
+    once when the window opens and again on "Check again"; nothing runs
+    while it sits open."""
+    import threading
     import gi
     gi.require_version("Gtk", "3.0")
-    from gi.repository import GLib, Gtk
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, GLib, Gtk, Pango
 
-    win = Gtk.Window(title="Drivers")
-    win.set_icon_name("preferences-system")
-    win.set_default_size(560, 420)
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=16)
-    win.add(box)
-    head = Gtk.Label(xalign=0, wrap=True, max_width_chars=70)
-    box.pack_start(head, False, False, 0)
-    scroll = Gtk.ScrolledWindow(vexpand=True)
-    text = Gtk.TextView(editable=False, monospace=True, left_margin=8, top_margin=8, cursor_visible=False)
-    scroll.add(text)
-    box.pack_start(scroll, True, True, 0)
-    note = Gtk.Label(xalign=0, wrap=True, max_width_chars=70,
-                     label="New Wi-Fi card or adapter? Plug in the KiteOS USB stick (or go online), "
-                           "then press the button. Your password is asked for.")
-    note.get_style_context().add_class("dim-label")
-    box.pack_start(note, False, False, 0)
-    button = Gtk.Button(label="Install what is missing", halign=Gtk.Align.END)
-    box.pack_start(button, False, False, 0)
+    ui_lib = os.environ.get("KITE_UI_LIB", "/usr/lib/kite/ui")
+    if ui_lib not in sys.path:
+        sys.path.insert(0, ui_lib)
+    try:
+        import kiteui
+    except Exception:                        # kite-shell not installed: the plain look
+        kiteui = None
+
+    if kiteui:
+        kiteui.init("kite-drivers")
+    else:
+        GLib.set_prgname("kite-drivers")
+    provider = Gtk.CssProvider()
+    provider.load_from_data(WINDOW_CSS)
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
+                                             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    theme = Gtk.IconTheme.get_default()
+    Gtk.Window.set_default_icon_name("kite-drivers" if theme.has_icon("kite-drivers") else "preferences-system")
+
+    def classes(widget, *names):
+        for n in names:
+            if n:
+                widget.get_style_context().add_class(n)
+        return widget
+
+    def text(value="", *cls, wrap=False):
+        lab = Gtk.Label(label=value, xalign=0)
+        if wrap:
+            lab.set_line_wrap(True)
+            lab.set_max_width_chars(60)
+        return classes(lab, *cls)
+
+    def pill(value, suggested=False):
+        if kiteui:
+            return kiteui.pill_button(value, suggested=suggested, compact=True)
+        b = Gtk.Button(label=value, valign=Gtk.Align.CENTER)
+        return classes(b, "kite-drivers-pill", "suggested-action" if suggested else None)
+
+    def card_list():
+        if kiteui:
+            return kiteui.Card()
+        box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        return classes(box, "kite-drivers-plain-card")
+
+    def row(title, subtitle, control, icon=None):
+        if kiteui:
+            return kiteui.Row(title, subtitle, icon=icon, control=control)
+        r = Gtk.ListBoxRow(activatable=False)
+        h = Gtk.Box(spacing=12)
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        t = text(title)
+        t.set_ellipsize(Pango.EllipsizeMode.END)
+        v.pack_start(t, False, False, 0)
+        v.pack_start(text(subtitle, "kite-drivers-muted"), False, False, 0)
+        h.pack_start(v, True, True, 0)
+        control.set_valign(Gtk.Align.CENTER)
+        h.pack_end(control, False, False, 0)
+        r.add(h)
+        return r
+
+    if kiteui:
+        win = kiteui.Window(title="Drivers", default_size=(560, 480))
+    else:
+        win = Gtk.Window(title="Drivers")
+        win.set_default_size(560, 480)
+    column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=16)
+    scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+    scroller.add(column)
+    win.add(scroller)
+
+    # Summary: what is wrong (or not), with the buttons beside it
+    head = text("Looking at this computer…", "kite-drivers-head", wrap=True)
+    line = text("", "kite-muted" if kiteui else "kite-drivers-muted", wrap=True)
+    spinner = Gtk.Spinner()
+    check = pill("Check again")
+    install = pill("Install what is missing", suggested=True)
+    words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    words.pack_start(head, False, False, 0)
+    words.pack_start(line, False, False, 0)
+    buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+    buttons.pack_start(spinner, False, False, 0)
+    buttons.pack_start(check, False, False, 0)
+    buttons.pack_start(install, False, False, 0)
+    summary = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    summary.pack_start(words, False, False, 0)
+    summary.pack_start(buttons, False, False, 0)
+    if kiteui:
+        column.pack_start(kiteui.card_box(summary, padding=16), False, False, 0)
+    else:
+        frame = classes(Gtk.Box(), "kite-drivers-plain-card")
+        summary.set_margin_top(14)
+        summary.set_margin_bottom(14)
+        summary.set_margin_start(16)
+        summary.set_margin_end(16)
+        frame.pack_start(summary, True, True, 0)
+        column.pack_start(frame, False, False, 0)
+    section = text("Firmware", "kite-section" if kiteui else "kite-drivers-muted")
+    column.pack_start(section, False, False, 0)
+    cards = card_list()
+    column.pack_start(cards, False, False, 0)
+    notes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    column.pack_start(notes, False, False, 0)
+    column.pack_start(text("New Wi-Fi card or adapter? Plug in the KiteOS USB stick (or go online) and press "
+                           "“Install what is missing”. Your password is asked for.",
+                           *(("kite-muted", "kite-small") if kiteui else ("kite-drivers-muted",)), wrap=True),
+                       False, False, 0)
     me = os.path.realpath(sys.argv[0])
+    state = {"working": False}
 
-    def show(output, finished=True):
-        text.get_buffer().set_text(output)
-        missing = "MISSING" in output
-        head.set_markup("<span size='large' weight='600'>%s</span>" % (
-            "Some firmware is missing" if missing else "This computer has the firmware it needs"))
-        button.set_sensitive(finished)
+    def fill(data, after=""):
+        spinner.stop()
+        check.set_sensitive(True)
+        if isinstance(data, Exception):
+            head.set_text("The hardware could not be read")
+            line.set_text(str(data))
+            line.show()
+            install.hide()
+            return False
+        if data["no_list"]:
+            head.set_text("The firmware list is missing")
+            line.set_text("Plug in the KiteOS USB stick and press “Check again”.")
+        elif data["missing"]:
+            head.set_text("Some firmware is missing")
+            line.set_text("Parts marked Missing do not work fully until it is installed.")
+        else:
+            head.set_text("This computer has the firmware it needs")
+            line.set_text(after)
+        line.set_visible(bool(line.get_text()))
+        install.set_visible(data["missing"])
+        install.set_sensitive(True)
+        for child in cards.get_children():
+            cards.remove(child)
+        for r in data["rows"]:
+            # the toolkit's chip as in Settings (accent when in use); the plain look's own otherwise
+            chip = classes(Gtk.Label(label=r["state"]), *((("kite-chip", "accent" if r["kind"] == "ok" else None))
+                                                          if kiteui else ("kite-drivers-chip", r["kind"])))
+            cards.add(row(r["name"], r["package"], chip, KIND_ICONS.get(r["kind"])))
+        cards.show_all()
+        cards.set_visible(bool(data["rows"]))
+        section.set_visible(bool(data["rows"]))
+        for child in notes.get_children():
+            notes.remove(child)
+        for n in data["notes"]:
+            notes.pack_start(text(n, *(("kite-muted", "kite-small") if kiteui else ("kite-drivers-muted",)), wrap=True),
+                             False, False, 0)
+        notes.show_all()
+        notes.set_visible(bool(data["notes"]))
         return False
 
-    def run(argv):
-        try:
-            r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
-            return r.stdout.decode("utf-8", "replace")
-        except (OSError, subprocess.SubprocessError) as e:
-            return str(e)
+    def later(work, done):
+        def run():
+            try:
+                result = work()
+            except Exception as e:          # shown in the window, never lost
+                result = e
+            GLib.idle_add(done, result)
+        threading.Thread(target=run, daemon=True).start()
 
     def refresh(*_):
-        show(run([me]))
+        if state["working"]:
+            return
+        head.set_text("Looking at this computer…")
+        line.hide()
+        check.set_sensitive(False)
+        spinner.start()
+        later(window_data, fill)
 
     def on_install(*_):
-        button.set_sensitive(False)
-        text.get_buffer().set_text("Installing...")
+        if state["working"]:
+            return
+        state["working"] = True
+        install.set_sensitive(False)
+        check.set_sensitive(False)
+        head.set_text("Installing…")
+        line.set_text("This can take a few minutes. Your password is asked for first.")
+        line.show()
+        spinner.start()
 
         def work():
-            log = run(["pkexec", me, "install"])
-            now = run([me])
-            # the list as it is now; what the installing said only if something is still missing
-            GLib.idle_add(lambda: show(now + ("\n\n" + log if "MISSING" in now else
-                                              "\nInstalled. Restart, or unplug the device and plug it in again.")))
-        import threading
-        threading.Thread(target=work, daemon=True).start()
+            try:
+                r = subprocess.run(["pkexec", me, "install"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   timeout=1800)
+                rc, log = r.returncode, r.stdout.decode("utf-8", "replace")
+            except (OSError, subprocess.SubprocessError) as e:
+                rc, log = 1, str(e)
+            return rc, log, window_data()
 
-    button.connect("clicked", on_install)
+        def done(result):
+            state["working"] = False
+            if isinstance(result, Exception):
+                return fill(result)
+            rc, log, data = result
+            if not data["missing"] and rc == 0:
+                fill(data, "Installed. Restart, or unplug the device and plug it in again.")
+            else:
+                fill(data)
+                if rc != 0:
+                    tail = [ln for ln in log.strip().splitlines() if ln.strip()][-3:]
+                    line.set_text("Installing did not finish. %s" % " ".join(tail))
+                    line.show()
+            return False
+        later(work, done)
+
+    check.connect("clicked", refresh)
+    install.connect("clicked", on_install)
     win.connect("destroy", Gtk.main_quit)
-    refresh()
     win.show_all()
+    install.hide()
+    line.hide()
+    refresh()
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, lambda: (win.destroy(), False)[1])     # SIGTERM
     Gtk.main()
     return 0
 

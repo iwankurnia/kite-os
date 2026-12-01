@@ -1,39 +1,61 @@
-# Display server and the ChromeOS-style XFCE desktop
-xserver-xorg-core
-xserver-xorg-input-libinput
-x11-xserver-utils
-# polkit agent first in the list on purpose: it satisfies network-manager-applet's
-# "polkit-1-auth-agent" dependency (otherwise apt may pick a heavy one)
-mate-polkit
-network-manager-applet
-xfce4-session
-xfwm4
-# Compositor with animations (start-compositor); xfwm4's is the fallback
-picom
-xfce4-panel
-xfdesktop4
-xfce4-settings
-xfconf
-xfce4-terminal
-xfce4-power-manager
-# the battery plugin with the power mode slider (patches/xfce4-power-manager)
-kite-power-manager-plugins
-xfce4-pulseaudio-plugin
-xfce4-notifyd
-kite-screensaver
-xfce4-screenshooter
-# Taskbar: KiteOS's patched docklike (scripts/build-patched.sh, in place of
-# Debian's xfce4-docklike-plugin, which it replaces)
-kite-docklike
-exo-utils
-thunar
-thunar-volman
+# The KiteOS desktop (kite-shell): Wayfire, KiteOS's own shell, lock and login
+# screens, Settings and apps. No X server of its own and no XFCE: X11 apps
+# run in XWayland. kite-shell depends on all of this; it is listed here too so
+# that what the ISO carries is readable in one place.
+
+# Compositor, XWayland for X11 apps, KiteOS's plug-ins (window animations)
+wayfire
+xwayland
+kite-wayfire-plugins
+# Login screen: greetd shows KiteOS's login screen in cage
+greetd
+cage
+# Idle: lock after a while, before sleep
+swayidle
+# Screens, brightness, screenshots, clipboard
+wlr-randr
+brightnessctl
+grim
+slurp
+wl-clipboard
+# What KiteOS's shell, lock screen, Settings and apps are written with
+python3
+python3-gi
+python3-gi-cairo
+python3-pampy
+libgtk-session-lock0
+gir1.2-gtk-3.0
+gir1.2-gdkpixbuf-2.0
+gir1.2-gtklayershell-0.1
+gir1.2-gtksessionlock-0.1
+gir1.2-libxfce4windowing-0.0
+gir1.2-nm-1.0
+gir1.2-upowerglib-1.0
+gir1.2-dbusmenu-gtk3-0.4
+gir1.2-accountsservice-1.0
+gir1.2-vte-2.91
+gir1.2-gtksource-4
+gsettings-desktop-schemas
+dconf-gsettings-backend
+libglib2.0-bin
+# Files: drives, the trash, archives
 gvfs
+gvfs-fuse
 udisks2
+libarchive-tools
+# Touchpad gestures (kite-gestures reads libinput)
+libinput-tools
+# polkit agent first on purpose: it satisfies network-manager-applet's
+# "polkit-1-auth-agent" dependency (otherwise apt may pick a heavy one). A
+# GTK 3 program, so it shows its password prompts on Wayland too.
+mate-polkit
+# NetworkManager's connection editor (VPNs, advanced settings; its tray
+# icon is not started in KiteOS's session: the quick settings show the network)
+network-manager-applet
 pavucontrol
-xfce4-appfinder
-lightdm
-lightdm-gtk-greeter
+accountsservice
+gnome-keyring
+libpam-gnome-keyring
 papirus-icon-theme
 adwaita-icon-theme
 fonts-dejavu-core
@@ -41,18 +63,14 @@ fonts-roboto
 fonts-inter
 fonts-jetbrains-mono
 fonts-noto-color-emoji
-ristretto
-mousepad
-xarchiver
 yad
 libnotify-bin
 xdg-user-dirs
 xdg-utils
-python3
 keyd
 
 # KiteOS packages (built locally, see scripts/build-packages.sh)
 kite-system
 kite-chromebook
-kite-desktop
+kite-shell
 kite-storage

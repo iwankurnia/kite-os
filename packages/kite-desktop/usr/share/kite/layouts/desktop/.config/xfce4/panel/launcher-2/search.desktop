@@ -1,7 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Search
-Comment=Find and launch applications (Super+R)
-Exec=xfce4-appfinder --collapsed
-Icon=kite-search-symbolic
-NoDisplay=true

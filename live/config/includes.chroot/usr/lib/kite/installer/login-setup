@@ -1,0 +1,26 @@
+#!/bin/sh
+# Calamares step shellprocess@kite-login, inside the new system (see
+# /etc/calamares/modules/shellprocess-kite-login.conf). Also usable with a
+# folder: login-setup --root DIR (tests).
+set -eu
+root=
+if [ "${1:-}" = --root ]; then root=${2%/}; fi
+conf=$root/etc/kite/greetd.toml
+# The live system's own greetd.toml (automatic login of the live account)
+# and the drop-in naming it.
+rm -f "$conf" "$root/etc/systemd/system/greetd.service.d/kite.conf"
+user=$(sed -n 's/^autologin:[^:]*:[^:]*:\([^,]*\).*/\1/p' "$root/etc/group" 2>/dev/null | head -n1)
+if [ -n "$user" ]; then
+    mkdir -p "$root/etc/kite"
+    {
+        printf '# Written by the KiteOS installer: %s is logged in at start-up without a\n' "$user"
+        printf '# password ("Log in automatically"). Delete this file to always ask.\n'
+        cat "$root/usr/share/kite/shell/greetd.toml"
+        printf '\n[initial_session]\ncommand = "/usr/lib/kite/shell/kite-session"\nuser = "%s"\n' "$user"
+    } > "$conf"
+fi
+if [ -n "$root" ]; then
+    kite-session-switch --root "$root" wayland
+else
+    kite-session-switch wayland
+fi

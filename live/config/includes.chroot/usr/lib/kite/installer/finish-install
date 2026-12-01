@@ -5,6 +5,13 @@ set -e
 if [ -z "${KITE_EFI_DIR:-}" ]; then
     rm -f /usr/share/applications/kite-install.desktop /usr/bin/kite-install /etc/xdg/autostart/kite-live-nolock.desktop
     rm -f /etc/fstab.orig.calamares
+    # The live session's "never lock for being idle" (hook 0500), in the
+    # skeleton and in the account the installer just made from it.
+    for f in /etc/skel/.config/kite/idle.conf /home/*/.config/kite/idle.conf; do
+        if [ -f "$f" ] && head -n1 "$f" | grep -q '^# KiteOS live session'; then
+            rm -f "$f"
+        fi
+    done
     # The BIOS boot loader package the image carries for the installer
     # (bios-grub): installed by now where it was needed.
     rm -rf /usr/share/kite/bios

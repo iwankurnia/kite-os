@@ -167,6 +167,12 @@ Start's canvas, and the current KiteOS desktop.
 - **Layout stays the KiteOS one**: a Windows-11-like taskbar and Start (Start
   and the apps centred on the bar, quick settings beside the clock,
   notifications above the calendar). The family look goes inside it.
+- **The reference: Windows 11, with enhancements** (owner, 2026-12-01: "our
+  ui reference is windows 11 with enhancement"). When in doubt about layout,
+  spacing, motion, wording or behaviour, do what Windows 11 does (Fluent:
+  Mica-like calm surfaces, rounded corners, no lines where spacing can
+  separate, Segoe-like type ramp in Inter, Fluent colour icons), then improve
+  on it where it clearly helps, and say so.
 - **Windows is the reference, not the ceiling** (owner, 2026-12-01: "I know I
   say anything like windows, but if you have any initiative to make better ui
   please go ahead"). Where something can clearly be better than Windows
@@ -231,6 +237,19 @@ who did not build it, each walking the real thing in the rig:
 
 Findings are ranked, fixed, and the fixed screens looked at again; what is
 left open is listed for the owner with screenshots.
+
+**And an end-to-end test before it** (owner, 2026-12-01 evening: "on end to
+end test later make sure everything work, audit ui/ux make sure everything
+fluid and unidesign"). From the installed packages, not the source tree:
+start the session as a new user, then work through every app and every
+Settings page, the bar, Start, Task view, Alt+Tab, notifications, lock and
+unlock, the login screen, files copied, a screenshot taken, the wallpaper
+and accent changed, apps opened from Files, and log out. Every step must
+work; any failure is a finding. The audit then judges two things above all:
+**fluid** (no stutter, flicker, jump, slow open or blank frame; animations
+smooth and consistent; nothing waits on the main loop) and **one design**
+(every surface looks like it came from the same hand: shapes, spacing, type,
+icons, colours, motion, wording).
 
 ## Rules for an agent working on a package
 
@@ -381,6 +400,20 @@ orchestrates, owner's instruction):
    (`tests/test-system.sh` checks many XFCE things), `tests/test-shell.sh`
    in `tests/run-all.sh`, kite-wayfire-plugins in `build.sh`, kite-update's
    replacement list, `kite-login-theme` writing `/etc/kite/login.conf`.
+2b. **I, one look for every app** (owner, 2026-12-01: "all apps should look
+   similar design"). Our own apps already share `kiteui`; this package covers
+   the rest. GTK apps (Brave's dialogs, file pickers, polkit prompts, any GTK
+   app from App Centre) follow Fluent with the accent: check them. **Qt apps**
+   (VLC, the installer Calamares, ONLYOFFICE where it uses Qt dialogs) follow
+   the same look through a Qt platform theme that takes GTK's colours and
+   fonts (`qt5-gtk-platformtheme` / `qt6-gtk-platformtheme` or `qt5ct`/`qt6ct`
+   with a palette written from the accent; pick the lightest that works,
+   prove it with screenshots). Apps that draw their own frame (Brave, VS Code,
+   ONLYOFFICE): set them to the light theme, system title bar or one that
+   matches, Inter where they allow, our accent where they take one; record
+   each setting and where it lives (policy file, skel default). Electron and
+   Chromium apps get Wayland native flags where that is stable. Starts after
+   H1 (it shares the package lists and kite-shell's control file).
 3. **Integration pass**: the whole session in the main rig, every flow, the
    cross-package leftovers (two "Settings" entries in Start; a notification
    arriving over an open card; `hide_cards()` in notify; Escape in the tray

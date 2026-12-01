@@ -8,7 +8,7 @@
 #
 # What this does, as root on Debian 13 (build.sh runs it in its container):
 #   1. downloads Howdy's own package, the one kite-face names: its version,
-#      address and checksum are read from packages/kite-desktop/usr/lib/kite/
+#      address and checksum are read from packages/kite-shell/usr/lib/kite/
 #      kite-face, the one place they are written down;
 #   2. builds dlib, in the version Howdy's own installer asks for, once, for
 #      Debian 13's Python, and tries it on a picture (scripts/kite-howdy/
@@ -31,7 +31,7 @@
 # until that version's checksum is added below.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-KF=$REPO/packages/kite-desktop/usr/lib/kite/kite-face
+KF=$REPO/packages/kite-shell/usr/lib/kite/kite-face
 PARTS=$REPO/scripts/kite-howdy
 
 # KiteOS revision of the package: raise it when the package changes while

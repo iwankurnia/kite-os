@@ -10,3 +10,17 @@ headerbar.default-decoration { min-height: 30px; padding: 0 6px; }
 headerbar.default-decoration .title { font-size: 10pt; }
 headerbar button.titlebutton { min-height: 24px; min-width: 24px; padding: 2px; margin: 0 1px; }
 headerbar entry, headerbar button:not(.titlebutton) { min-height: 26px; margin-top: 3px; margin-bottom: 3px; }
+
+/* No line under the title bar (owner, 2026-12-01: "i dont like the line
+ * below title bar"): the header runs straight into the window, as in
+ * Windows 11. Fluent-Light draws the line as `.titlebar { box-shadow: inset
+ * 0 -1px ... }` on every header bar set as a window's title bar; the rest
+ * are cleared in case another theme draws it as a border. */
+.titlebar, .titlebar:backdrop,
+headerbar, headerbar:backdrop,
+headerbar.titlebar, headerbar.titlebar:backdrop,
+headerbar.default-decoration, headerbar.default-decoration:backdrop,
+.titlebar .titlebar, .titlebar .titlebar:backdrop {
+    border-bottom: none;
+    box-shadow: none;
+}

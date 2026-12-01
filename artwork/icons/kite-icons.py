@@ -321,6 +321,9 @@ DIRS = {
     "scalable/places": ("Places", 64, 16),
     "scalable/devices": ("Devices", 64, 16),
     "scalable/mimetypes": ("MimeTypes", 64, 16),
+    "scalable/categories": ("Categories", 64, 16),
+    "scalable/emblems": ("Emblems", 64, 16),
+    "scalable/status": ("Status", 64, 16),
     "symbolic/actions": ("Actions", 16, 8),
     "symbolic/apps": ("Applications", 16, 8),
     "symbolic/categories": ("Categories", 16, 8),
@@ -992,6 +995,25 @@ salias("mimetypes/package-x-generic", "application-x-archive", "application-zip"
 # into the 64-unit box; file types are drawn straight in the 64-unit box.
 GRID = False
 
+# VIVIDNESS turns the whole coloured set up from calm (0) towards lively (3):
+# richer hues, a stronger two-tone gradient, a light edge along the top and left
+# of each object, a stronger contact shadow and more contrast between layers.
+# Try a level without touching the default: KITE_ICONS_VIVIDNESS=2 kite-icons.py DIR
+VIVIDNESS = int(os.environ.get("KITE_ICONS_VIVIDNESS", "0"))
+
+
+def vivid(c):
+    """A colour with the VIVIDNESS boost: more saturated and a touch deeper."""
+    if not VIVIDNESS or not (isinstance(c, str) and c.startswith("#") and len(c) == 7):
+        return c
+    import colorsys
+    h, l, s = colorsys.rgb_to_hls(*(int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+    if s < 0.22:                           # greys: mid and dark ones lean towards the accent blue
+        return mix(c, "#3D6FD0", 0.07 * VIVIDNESS) if 0.18 < l < 0.75 else c
+    s, l = min(1.0, s * (1 + 0.3 * VIVIDNESS)), max(0.0, l - 0.02 * VIVIDNESS)
+    return "#" + "".join(f"{round(v * 255):02X}" for v in colorsys.hls_to_rgb(h, l, s))
+
+
 def lg(x1, y1, x2, y2, c1, c2):
     """A top-left to bottom-right gradient (or any direction) in user units."""
     return ("lg", x1, y1, x2, y2, c1, c2)
@@ -1004,13 +1026,19 @@ def shp(d, fill, opacity=1.0, transform=None, clip=None, stroke=None, sw=0.0, ev
 
 def _paint(fill, defs):
     if not isinstance(fill, tuple):
-        return fill
+        return vivid(fill)
     for gid, key in defs["grads"]:
         if key == fill:
             return f"url(#{gid})"
     gid = f"g{len(defs['grads'])}"
     defs["grads"].append((gid, fill))
+    if fill[0] == "hl":                    # the light edge: white fading out from the top left
+        defs["out"].append(f'<linearGradient id="{gid}" x1="0" y1="0" x2=".35" y2="1">'
+                           f'<stop offset="0" stop-color="#FFFFFF" stop-opacity="{f(fill[1])}"/>'
+                           '<stop offset=".6" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>')
+        return f"url(#{gid})"
     _, x1, y1, x2, y2, c1, c2 = fill
+    c1, c2 = vivid(c1), vivid(c2)
     defs["out"].append(f'<linearGradient id="{gid}" gradientUnits="userSpaceOnUse" x1="{f(x1)}" y1="{f(y1)}" '
                        f'x2="{f(x2)}" y2="{f(y2)}"><stop offset="0" stop-color="{c1}"/>'
                        f'<stop offset="1" stop-color="{c2}"/></linearGradient>')
@@ -1052,22 +1080,33 @@ def coloured(directory, name, shapes, tint=SHADOW_TINT, frame=BIG_FRAME, offset=
              shadow=None):
     """Write one coloured icon. The shapes with cast=True (by default those with a
     gradient fill) also cast the contact shadow."""
+    _add(directory, name, coloured_svg(shapes, tint, frame, offset, dy, shadow))
+
+
+def coloured_svg(shapes, tint=SHADOW_TINT, frame=BIG_FRAME, offset=(0, 0), dy=SHADOW_DY, shadow=None):
+    """The SVG text of a coloured icon, without adding it to the theme."""
     defs = {"out": [], "grads": [], "clips": 0}
     if shadow is None:
         shadow = [s for s in shapes
                   if s["cast"] or (s["cast"] is None and (isinstance(s["fill"], tuple) or isinstance(s["stroke"], tuple)))]
     body = ""
     if shadow:
-        body += (f'<g opacity="{f(SHADOW_ALPHA)}" transform="translate(0 {f(dy)})">'
+        body += (f'<g opacity="{f(SHADOW_ALPHA + 0.05 * VIVIDNESS)}" '
+                 f'transform="translate(0 {f(dy * (1 + 0.3 * VIVIDNESS))})">'
                  + "".join(_shape_el(s, defs, tint) for s in shadow) + "</g>")
-    body += "".join(_shape_el(s, defs) for s in shapes)
+    for s in shapes:
+        body += _shape_el(s, defs)
+        if VIVIDNESS and s in shadow and not s["clip"] and s["fill"] != "none":
+            edge = dict(s, fill="none", stroke=("hl", (0, 0.45, 0.6, 0.75)[VIVIDNESS]), sw=3.4 if frame else 2.6,
+                        clip=s["d"], opacity=1)
+            body += _shape_el(edge, defs)
     if offset != (0, 0):
         body = f'<g transform="translate({f(offset[0])} {f(offset[1])})">{body}</g>'
     if frame:
         body = f'<g transform="{frame}">{body}</g>'
     head = f'<defs>{"".join(defs["out"])}</defs>' if defs["out"] else ""
-    _add(directory, name, '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">'
-         f"{head}{body}</svg>\n")
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">'
+            f"{head}{body}</svg>\n")
 
 
 def app(name, shapes, offset=(0, 0)):
@@ -1113,7 +1152,7 @@ def mix(c1, c2, t):
 
 def hue(c, y1, y2):
     """One calm hue as a subtle vertical gradient: a little lighter at the top."""
-    return lg(0, y1, 0, y2, mix(c, "#FFFFFF", 0.14), mix(c, "#000000", 0.06))
+    return lg(0, y1, 0, y2, mix(c, "#FFFFFF", 0.14 + 0.09 * VIVIDNESS), mix(c, "#000000", 0.06 + 0.07 * VIVIDNESS))
 
 
 W_ = "#FFFFFF"
@@ -1142,7 +1181,7 @@ FOLDER_FRONT = rrect(30, 47.5, 48, 26.5, 3)
 
 
 def folder_shapes(front=FOLDER_FRONT, papers=True):
-    out = [shp(FOLDER_BACK, hue(mix(AMBER, "#000000", 0.08), 33, 74))]
+    out = [shp(FOLDER_BACK, hue(mix(AMBER, "#000000", 0.08 + 0.05 * VIVIDNESS), 33, 74))]
     if papers:
         out.append(shp(rrect(35.5, 41.5, 37, 14, 1.5), PAPER, cast=False))
     out.append(shp(front, hue(AMBER_FRONT, 47.5, 74)))
@@ -1153,7 +1192,7 @@ app("kite-files", folder_shapes())
 _win = rrect(27, 31, 54, 46, 4)
 app("kite-terminal", [
     shp(_win, hue(SLATE, 31, 77)),
-    shp(rrect(27, 31, 54, 8, 0), "#4D5568", clip=_win, cast=False),
+    shp(rrect(27, 31, 54, 8, 0), mix("#4D5568", "#FFFFFF", 0.06 * VIVIDNESS), clip=_win, cast=False),
     shp(circle(32.5, 35, 1.4) + circle(37, 35, 1.4) + circle(41.5, 35, 1.4), "#8A93A6", cast=False),
     shp(pline([(36, 50), (42.5, 56.5), (36, 63)], 3.6) + line(47, 63, 60, 63, 3.6), "#E6EAF0", cast=False)])
 _page = rpoly([(34, 27), (63, 27), (75, 39), (75, 81), (34, 81)], [3, 1, 1, 3, 3])
@@ -1251,12 +1290,57 @@ app("kiteos", kite_mark(54, 54, 56))
 app("kiteos-install", kite_mark(54, 43, 38)
     + [shp(rline([(33, 62), (33, 76), (75, 76), (75, 62)], 3, 5), hue(SLATE, 60, 79))])
 
+# Candidates for the taskbar's Start button (owner, 2026-12-01: not the faceted
+# kite). Each returns shapes in the 108-unit frame. The owner chose D, "App
+# grid", on 2026-12-01; A, B, C and E are kept unused for a later rethink.
+def _kite_pts(top=28, height=52, widen=1.0):
+    """The logo's kite outline as a plain diamond: nose, spar ends, tail point."""
+    k = height / 384
+    cross, half = top + 150 * k, 148 * k * widen
+    return [(54, top), (54 + half, cross), (54, top + height), (54 - half, cross)], cross, half
+
+
+def start_four_panes():                            # A
+    return [shp("".join(rrect(x, y, 23, 23, 3) for x in (29, 56) for y in (29, 56)), hue(BLUE, 29, 79))]
+
+
+def start_kite_tile():                             # B
+    pts, cross, half = _kite_pts(35, 38, 1.12)
+    return [shp(rrect(29, 29, 50, 50, 5), hue(BLUE, 29, 79)),
+            shp(rpoly(pts, 1.6), W_, cast=False),
+            shp(line(54 - half + 3, cross, 54 + half - 3, cross, 1.5) + line(54, 39, 54, 69, 1.5),
+                mix(BLUE, "#FFFFFF", 0.45), cast=False)]
+
+
+def start_kite_outline():                          # C
+    pts, cross, half = _kite_pts(27, 54, 1.2)
+    return [shp(rpoly(pts, 2.2), hue(SLATE, 27, 81)),
+            shp(line(54 - half + 4, cross, 54 + half - 4, cross, 2.2) + line(54, 32, 54, 76, 2.2), "#9AA3B2",
+                cast=False)]
+
+
+def start_app_grid():                              # D
+    dots = "".join(circle(x, y, 6) for x in (34, 54, 74) for y in (34, 54, 74))
+    if VIVIDNESS >= 3:                             # livelier levels: the accent blue, then blue to violet
+        return [shp(dots, lg(28, 28, 80, 80, mix(BLUE, "#FFFFFF", 0.1), VIOLET))]
+    return [shp(dots, hue(BLUE if VIVIDNESS >= 2 else SLATE, 28, 80))]
+
+
+def start_kite_duotone():                          # E
+    (n, r, t, l), cross, _half = _kite_pts(27, 54, 1.2)
+    return [shp(rpoly([n, t, l], [1.5, 1.5, 2.2]), hue(mix(BLUE, "#FFFFFF", 0.3), 27, 81), cast=True),
+            shp(rpoly([n, r, t], [1.5, 2.2, 1.5]), hue(mix(BLUE, "#000000", 0.08), 27, 81), cast=True)]
+
+
+START_OPTIONS = {"A": ("Four panes", start_four_panes), "B": ("Kite tile", start_kite_tile),
+                 "C": ("Kite outline", start_kite_outline), "D": ("App grid", start_app_grid),
+                 "E": ("Kite duotone", start_kite_duotone)}
+
+
 # The taskbar's Start and Task view buttons, shown at 24 px beside the app icons:
-# the kite without its tail (its body fills the box like the folder does), and
-# two window cards, a slate one behind a calm blue one.
-_k = 50 / 384                                      # body height 50 units (60 px of 64); the tail would only blur at 24 px
-app("kite-start", [shp(poly(pts), c, transform=f"translate(54 54) scale({f(_k)}) translate(-256 -228)",
-                       stroke=c, sw=12, cast=True) for pts, c in KITE_FACETS])
+# the app grid (candidate D, the owner's choice), and two window cards, a slate
+# one behind a calm blue one.
+app("kite-start", start_app_grid())
 _front = rrect(38, 42, 44, 36, 3.5)
 app("kite-taskview", [
     shp(rrect(26, 30, 44, 36, 3.5), hue("#8A93A6", 30, 66)),
@@ -1460,7 +1544,7 @@ MIME_FOLD = rpoly([(39, 4), (52, 17), (42, 17), (39, 14)], [0.4, 0.4, 2, 2])
 def mime(name, colour, sign):
     coloured("scalable/mimetypes", name, [
         shp(MIME_PAGE, lg(0, 4, 0, 60, PAPER, PAPER2), stroke=LINE, sw=1, cast=True),
-        shp(MIME_FOLD, LIGHT, stroke=LINE, sw=1),
+        shp(MIME_FOLD, mix(colour, "#FFFFFF", 0.78 - 0.12 * VIVIDNESS) if VIVIDNESS else LIGHT, stroke=LINE, sw=1),
         shp(sign, colour)], frame="", dy=1)
 
 

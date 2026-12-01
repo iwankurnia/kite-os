@@ -1,9 +1,9 @@
 #!/bin/sh
 # Live-session-only tweaks. Undone in the installed system by
-# /usr/lib/kite/installer/finish-install.
+# /usr/lib/kite/installer/finish-install and the installer's kite-login step.
 set -e
-# "Install KiteOS" is pinned first on the taskbar by kite-layout whenever
-# its launcher exists, i.e. only in the live session.
+# "Install KiteOS" is pinned first on the taskbar whenever its launcher
+# exists, i.e. only in the live session (kiteshell/taskbar.py).
 # Debian's own installer entry would duplicate "Install KiteOS".
 rm -f /usr/share/applications/calamares-install-debian.desktop
 # Debian's autostart that copies its installer icon to the desktop: KiteOS has
@@ -16,12 +16,23 @@ grep -l 'add-calamares-desktop-icon' /etc/xdg/autostart/*.desktop 2>/dev/null | 
 for t in /usr/share/icons/*/; do
     [ -f "$t/index.theme" ] && gtk-update-icon-cache -f -q "$t" 2>/dev/null || true
 done
-# No automatic screen lock in the live session (nobody knows its password).
-cat > /etc/xdg/autostart/kite-live-nolock.desktop <<'DESKTOP'
-[Desktop Entry]
-Type=Application
-Name=KiteOS live session: no screen lock
-Exec=sh -c 'xfconf-query -c xfce4-screensaver -p /lock/enabled -n -t bool -s false; xfconf-query -c xfce4-screensaver -p /saver/enabled -n -t bool -s false'
-NoDisplay=true
-OnlyShowIn=XFCE;
-DESKTOP
+# No screen lock for being idle in the live session (nobody knows its
+# password): the live account is made from /etc/skel at every start.
+mkdir -p /etc/skel/.config/kite
+printf '# KiteOS live session: never lock for being idle (removed by the installer)\nLOCK_AFTER=0\n' \
+    > /etc/skel/.config/kite/idle.conf
+# The login screen: greetd logs the live account (username=kite on the boot
+# line, made by live-config) straight in, without a password, once at
+# start-up; after logging out the KiteOS login screen is shown. Its own copy
+# of greetd.toml, which kite-session-switch prefers to the packaged one.
+mkdir -p /etc/kite
+{
+    printf '# KiteOS live session (written by the ISO build, removed by the installer)\n'
+    cat /usr/share/kite/shell/greetd.toml
+    printf '\n[initial_session]\ncommand = "/usr/lib/kite/shell/kite-session"\nuser = "kite"\n'
+} > /etc/kite/greetd.toml
+# kite-shell's postinst made greetd the login screen with the packaged file:
+# write the drop-in again so that it names this one.
+rm -f /etc/systemd/system/greetd.service.d/kite.conf
+kite-session-switch wayland
+grep -q '/etc/kite/greetd.toml' /etc/systemd/system/greetd.service.d/kite.conf

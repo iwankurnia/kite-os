@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Update the KiteOS packages (kite-system, kite-desktop, ...) from the latest
+"""Update the KiteOS packages (kite-system, kite-shell, ...) from the latest
 KiteOS release on GitHub.
 
   kite-update            install the newer kite-* packages (asks for sudo)
@@ -27,9 +27,16 @@ DEFAULT_REPO = "iwankurnia/kite-os"
 DEB = re.compile(r"^(kite-[a-z0-9-]+)_([^_]+)_(all|amd64)\.deb$")
 # KiteOS packages that take the place of a Debian one (scripts/build-patched.sh
 # builds them patched under a kite-* name): offered when the Debian one is
-# installed, so a system installed before the switch gets them too.
-TAKES_PLACE_OF = {"kite-docklike": "xfce4-docklike-plugin", "kite-screensaver": "xfce4-screensaver",
-                  "kite-power-manager-plugins": "xfce4-power-manager-plugins"}
+# installed, so a system installed before the switch gets them too. None at
+# the moment: the three XFCE ones (kite-docklike, kite-screensaver,
+# kite-power-manager-plugins) left with the XFCE desktop in KiteOS 2.0, and
+# the release no longer carries them.
+TAKES_PLACE_OF = {}
+# New KiteOS packages that an installed one now needs (only the release has
+# them, not apt): offered when the package that needs them is installed or
+# is being updated. KiteOS 2.0: kite-desktop became an empty package that
+# depends on kite-shell, which depends on kite-wayfire-plugins.
+NEEDED_BY = {"kite-shell": "kite-desktop", "kite-wayfire-plugins": "kite-shell"}
 SUMS = "kite-packages.sha256"
 # A dropped or refused connection while downloading. URLError, TimeoutError
 # and ssl.SSLError are all OSErrors; a body cut short is an HTTPException.
@@ -74,7 +81,7 @@ def newer(a, b):
 def plan(release, installed=installed_version, is_newer=newer):
     """[(package, installed version, new version, asset)] for installed kite-*
     packages that the release has in a newer version."""
-    out = []
+    out, new = [], []
     for asset in release.get("assets", []):
         m = DEB.match(asset.get("name", ""))
         if not m:
@@ -85,6 +92,20 @@ def plan(release, installed=installed_version, is_newer=newer):
             out.append((pkg, "%s %s" % (TAKES_PLACE_OF[pkg], installed(TAKES_PLACE_OF[pkg])), version, asset))
         elif have is not None and is_newer(version, have):
             out.append((pkg, have, version, asset))
+        elif have is None and pkg in NEEDED_BY:
+            new.append((pkg, version, asset))
+    # New packages, needed by one installed or in the update (chains too:
+    # kite-desktop -> kite-shell -> kite-wayfire-plugins).
+    added = True
+    while added:
+        added = False
+        names = {x[0] for x in out}
+        for pkg, version, asset in list(new):
+            needer = NEEDED_BY[pkg]
+            if needer in names or installed(needer) is not None:
+                out.append((pkg, "new, for %s" % needer, version, asset))
+                new.remove((pkg, version, asset))
+                added = True
     return sorted(out, key=lambda x: x[0])
 
 

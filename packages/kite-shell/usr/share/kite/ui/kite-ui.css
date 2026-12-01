@@ -21,17 +21,19 @@
 
 .kite-window { background-color: @kite_page; }
 
-/* ---- header bar: flat, the page colour, a hair line under it ---- */
+/* ---- header bar: flat, the page colour, flowing into the window ---- */
 /* Compact (owner, 2026-12-01: "soo big title bar"): most laptops are 1366 x
  * 768, so the bar is 36 px, the height of an ordinary title bar, and what
- * sits in it is 28 px. */
-headerbar.kite-header {
+ * sits in it is 28 px. No line under it (owner, 2026-12-01: "i dont like the
+ * line below title bar"): the header is the page colour and runs straight
+ * into the window, as in Windows 11. */
+headerbar.kite-header,
+headerbar.kite-header:backdrop {
     min-height: 36px;
     padding: 0 6px;
     background-image: none;
     background-color: @kite_page;
     border: none;
-    border-bottom: 1px solid @kite_line;
     box-shadow: none;
 }
 headerbar.kite-header .title { font-weight: 600; font-size: 10pt; }
@@ -44,7 +46,7 @@ headerbar.kite-header .kite-pill-group { padding: 2px; }
 headerbar.kite-header .kite-pill-group > button { min-height: 24px; padding: 0 12px; }
 headerbar.kite-header button.titlebutton { min-height: 24px; min-width: 24px; padding: 2px; margin: 0 1px; }
 headerbar.kite-header .subtitle { color: @kite_muted; }
-.kite-window:backdrop headerbar.kite-header { background-color: @kite_page; }
+.kite-window:backdrop headerbar.kite-header { background-color: @kite_page; border: none; box-shadow: none; }
 
 /* ---- pills and round buttons ---- */
 button.kite-pill, button.kite-round, .kite-pill-group > button {

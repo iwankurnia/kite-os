@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=KiteOS screen rate
-Comment=A fast screen at 60 Hz while the battery is being saved (once at login; nothing stays running)
-Exec=/usr/lib/kite/desktop/kite-refresh auto
-OnlyShowIn=XFCE;
-NoDisplay=true
-X-GNOME-Autostart-enabled=true

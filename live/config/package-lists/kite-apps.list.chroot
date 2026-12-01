@@ -4,12 +4,12 @@ brave-browser
 onlyoffice-desktopeditors
 code
 # ONLYOFFICE needs it but does not depend on it ("libxcb-shape.so.0: cannot
-# open shared object file"); kite-desktop depends on it too, for kite-update.
+# open shared object file"); kite-shell depends on it too, for kite-update.
 libxcb-shape0
 # Version control (Debian)
 git
 # Media player (Debian). No Recommends, so no skins, visualisations or
 # Samba/extra access plugins; hardware decoding through VA-API
 # (intel-media-va-driver, in kite-base). Default for audio and video files
-# (kite-desktop's mimeapps.list).
+# (kite-shell's mimeapps.list).
 vlc

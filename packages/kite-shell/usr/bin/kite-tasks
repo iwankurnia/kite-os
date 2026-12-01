@@ -308,7 +308,7 @@ def battery():
 
 # --------------------------------------------------------------- processes --
 class Proc:
-    __slots__ = ("pid", "ppid", "uid", "comm", "exe", "argv", "ticks", "start", "mem", "threads")
+    __slots__ = ("pid", "ppid", "uid", "comm", "exe", "argv", "ticks", "start", "mem", "threads", "state")
 
 
 def read_proc(pid):
@@ -321,6 +321,7 @@ def read_proc(pid):
     lp, rp = stat.find("("), stat.rfind(")")
     p.comm = stat[lp + 1:rp]
     f = stat[rp + 2:].split()
+    p.state = f[0] if f else "?"
     p.ppid = int(f[1])
     p.ticks = int(f[11]) + int(f[12])          # utime + stime
     p.threads = int(f[17])
@@ -349,7 +350,8 @@ def list_procs():
     for d in names:
         if d.isdigit():
             p = read_proc(int(d))
-            if p and p.ppid != 2 and p.pid != 2:            # no kernel threads
+            # no kernel threads; no zombies (ended, waiting for their parent: they use nothing)
+            if p and p.ppid != 2 and p.pid != 2 and p.state != "Z":
                 out[p.pid] = p
     return out
 
@@ -942,41 +944,41 @@ def main_ui(gtk_settings=None):
             self.connect("style-updated", lambda *_: self.on_style())
             self.on_style()
 
-            self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
-            self.add(self.stack)
+            # Windows 11's Task Manager is the reference (owner, 2026-12-01):
+            # the search in the title bar's centre, a navigation rail on the
+            # left (icons; the menu button shows the names), and each page
+            # with its title and its own commands at the top.
+            self.search = kiteui.search_entry("Type a name to search")
+            self.search.set_width_chars(26)
+            self.search.connect("search-changed", self.on_search)
+            self.search.connect("stop-search", lambda e: (e.set_text(""), self.tree.grab_focus()))
+            self.set_centre(self.search)
 
-            # Header bar: actions on the left, the pages as one pill in the
-            # true centre, search on the right (Processes only).
-            self.end_btn = kiteui.pill_button("End task", tooltip="End task: quit the selected app or process (Delete)")
+            self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
+            body = Gtk.Box()
+            body.pack_start(self.build_rail(), False, False, 0)
+            body.pack_start(self.stack, True, True, 0)
+            self.add(body)
+
+            self.end_btn = kiteui.pill_button("End task", icon="window-close-symbolic",
+                                              tooltip="Quit the selected app or process (Delete)", compact=True)
             self.end_btn.set_sensitive(False)
             self.end_btn.connect("clicked", self.on_end_task)
-            self.header.pack_start(self.end_btn)
             self.admin_btn = None
             if self.admin:
-                badge = kiteui.label("Administrator", "kite-chip", "accent")
-                badge.set_valign(Gtk.Align.CENTER)
-                badge.set_tooltip_text("This window can end any process, also other people's and the system's")
-                self.header.pack_start(badge)
+                admin = kiteui.label("Administrator", "kite-chip", "accent")
+                admin.set_valign(Gtk.Align.CENTER)
+                admin.set_tooltip_text("This window can end any process, also other people's and the system's")
             else:
-                self.admin_btn = kiteui.round_button("security-high-symbolic",
-                                                     "Run as administrator: see and end system processes too")
+                admin = self.admin_btn = kiteui.pill_button(
+                    "Run as administrator", icon="security-high-symbolic", compact=True, flat=True,
+                    tooltip="See and end system processes too (asks for your password)")
                 self.admin_btn.connect("clicked", self.on_run_as_admin)
-                self.header.pack_start(self.admin_btn)
-            self.tabs = kiteui.pill_group([("processes", "Processes"), ("performance", "Performance"),
-                                           ("startup", "Start-up")],
-                                          on_change=lambda page: self.stack.set_visible_child_name(page))
-            self.set_centre(self.tabs)
-            # Search: a lone round button (a field in the bar would push the
-            # pill off-centre at 720 px); the field opens above the list, also
-            # with Ctrl+F or by typing.
-            self.search = kiteui.search_entry("Search apps and processes")
-            self.search.connect("search-changed", self.on_search)
-            self.search_btn = kiteui.round_button("system-search-symbolic", "Search (Ctrl+F)", toggle=True)
-            self.header.pack_end(self.search_btn)
 
-            for name, label, widget in (("processes", "Processes", self.build_processes()),
-                                        ("performance", "Performance", self.build_performance()),
-                                        ("startup", "Start-up", self.build_startup())):
+            for name, label, widget in (
+                    ("processes", "Processes", self.page("Processes", self.build_processes(), admin, self.end_btn)),
+                    ("performance", "Performance", self.page("Performance", self.build_performance())),
+                    ("startup", "Start-up apps", self.page("Start-up apps", self.build_startup()))):
                 self.stack.add_titled(widget, name, label)
             self.stack.connect("notify::visible-child-name", lambda *_: self.on_page())
             self.stack.set_visible_child_name("processes")
@@ -989,6 +991,53 @@ def main_ui(gtk_settings=None):
             self.timers = [GLib.timeout_add(1000, self.tick), GLib.timeout_add(2000, self.refresh_processes)]
             self.connect("destroy", lambda *_: [GLib.source_remove(t) for t in self.timers])
 
+        def build_rail(self):
+            """The navigation rail: a menu button, then a rounded row per page
+            (an icon; the name too when opened)."""
+            rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            kiteui.add_class(rail, "kite-tasks-rail")
+            menu = kiteui.round_button("open-menu-symbolic", "Show the page names", toggle=True)
+            menu.set_halign(Gtk.Align.START)
+            menu.set_margin_start(10)
+            menu.set_margin_top(8)
+            rail.pack_start(menu, False, False, 0)
+            self.nav = Gtk.ListBox(selection_mode=Gtk.SelectionMode.BROWSE)
+            kiteui.add_class(self.nav, "kite-sidebar")
+            names = []
+            for key, label, icon in (("processes", "Processes", "view-list-symbolic"),
+                                     ("performance", "Performance", "utilities-system-monitor-symbolic"),
+                                     ("startup", "Start-up apps", "system-run-symbolic")):
+                row = Gtk.ListBoxRow()
+                row.key = key
+                row.set_tooltip_text(label)
+                box = Gtk.Box(spacing=12)
+                box.pack_start(kiteui.icon_image(icon), False, False, 0)
+                name = kiteui.label(label)
+                name.set_no_show_all(True)
+                names.append(name)
+                box.pack_start(name, False, False, 0)
+                row.add(box)
+                self.nav.add(row)
+            self.nav.connect("row-selected", lambda _l, r: r is not None and self.stack.set_visible_child_name(r.key))
+            rail.pack_start(self.nav, True, True, 0)
+
+            def toggled(button):
+                for n in names:
+                    n.set_visible(button.get_active())
+            menu.connect("toggled", toggled)
+            return rail
+
+        def page(self, title, body, *commands):
+            """A page: its title and commands in a row, then its body."""
+            top = Gtk.Box(spacing=8, margin_start=12, margin_end=12, margin_top=10)
+            top.pack_start(kiteui.label(title, "kite-tasks-page-title"), False, False, 0)
+            for w in reversed(commands):
+                top.pack_end(w, False, False, 0)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            box.pack_start(top, False, False, 0)
+            box.pack_start(body, True, True, 0)
+            return box
+
         def on_style(self):
             self.base_rgb = theme_rgb(self, "theme_base_color", (1.0, 1.0, 1.0))
 
@@ -997,20 +1046,20 @@ def main_ui(gtk_settings=None):
 
         def on_key(self, _w, ev):
             ctrl = ev.state & Gdk.ModifierType.CONTROL_MASK
-            on_proc = self.stack.get_visible_child_name() == "processes"
-            if not on_proc:
-                return False
             if ctrl and ev.keyval in (Gdk.KEY_f, Gdk.KEY_F):
-                self.search_bar.set_search_mode(True)
                 self.search.grab_focus()
                 return True
-            if ev.keyval == Gdk.KEY_Delete and self.tree.has_focus():
+            on_proc = self.stack.get_visible_child_name() == "processes"
+            if ev.keyval == Gdk.KEY_Delete and on_proc and self.tree.has_focus():
                 self.on_end_task()
                 return True
-            if ev.keyval == Gdk.KEY_Escape and self.search_bar.get_search_mode():
-                self.search_bar.set_search_mode(False)
+            if self.search.has_focus():
+                return False
+            if self.search.handle_event(ev):              # typing starts a search
+                self.search.grab_focus_without_selecting()
+                self.search.set_position(-1)
                 return True
-            return self.search_bar.handle_event(ev)       # typing starts a search
+            return False
 
         def on_run_as_admin(self, _btn):
             """Start again through pkexec; come back if that is cancelled."""
@@ -1032,16 +1081,13 @@ def main_ui(gtk_settings=None):
                     self.destroy()
             proc.wait_async(None, done)
 
-        # --------------------------------------------------------- tabs --
+        # --------------------------------------------------------- pages --
         def on_page(self):
             name = self.stack.get_visible_child_name()
-            self.tabs.set_active_id(name)
-            on_proc = name == "processes"
-            # The pill stays in the true centre whatever is beside it.
-            for w in (self.search_btn, self.end_btn, self.admin_btn):
-                if w is not None:
-                    w.set_visible(on_proc)
-            if on_proc:
+            for row in self.nav.get_children():
+                if row.key == name and self.nav.get_selected_row() is not row:
+                    self.nav.select_row(row)
+            if name == "processes":
                 self.on_select(None)
             if name == "startup":
                 self.load_startup()
@@ -1094,25 +1140,7 @@ def main_ui(gtk_settings=None):
             for side in ("start", "end", "bottom"):
                 getattr(card, "set_margin_" + side)(12)
             card.set_margin_top(10)
-            self.search_bar = Gtk.SearchBar(show_close_button=False)
-            kiteui.add_class(self.search_bar, "kite-tasks-search")
-            self.search.set_size_request(320, -1)
-            self.search_bar.add(self.search)
-            self.search_bar.connect_entry(self.search)
-            self.search_bar.bind_property("search-mode-enabled", self.search_btn, "active",
-                                          GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)
-            self.search_bar.connect("notify::search-mode-enabled", self.on_search_mode)
-            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            page.pack_start(self.search_bar, False, False, 0)
-            page.pack_start(card, True, True, 0)
-            return page
-
-        def on_search_mode(self, bar, _p):
-            if bar.get_search_mode():
-                self.search.grab_focus_without_selecting()
-            else:
-                self.search.set_text("")
-                self.tree.grab_focus()
+            return card
 
         def sort_func(self, model, a, b, col):
             # One list, no Apps / Background / System sections (owner's
@@ -1348,7 +1376,7 @@ def main_ui(gtk_settings=None):
 
         # ------------------------------------------------- performance --
         def build_performance(self):
-            box = Gtk.Box(spacing=10, margin_start=8, margin_end=12, margin_bottom=12, margin_top=10)
+            box = Gtk.Box(spacing=10, margin_start=12, margin_end=12, margin_bottom=12, margin_top=10)
             self.tiles = Gtk.ListBox(selection_mode=Gtk.SelectionMode.BROWSE)
             kiteui.add_class(self.tiles, "kite-tasks-tiles")
             tiles = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, width_request=200)

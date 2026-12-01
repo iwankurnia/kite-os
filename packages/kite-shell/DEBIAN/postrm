@@ -1,0 +1,20 @@
+#!/bin/sh
+set -e
+# Give Brave its own launcher back (see preinst).
+case "$1" in
+    remove|abort-install|disappear) undivert=1 ;;
+esac
+if [ -n "${undivert:-}" ] && [ "$(dpkg-divert --listpackage /usr/bin/brave-browser-stable 2>/dev/null || true)" = kite-shell ]; then
+    dpkg-divert --package kite-shell --remove --rename \
+        --divert /usr/bin/brave-browser-stable.distrib /usr/bin/brave-browser-stable >/dev/null
+fi
+if [ "$1" = purge ]; then
+    # What kite-login-theme wrote: the login screen's choice, your own
+    # picture and the accent colour.
+    if [ -f /etc/kite/login.conf ] && head -n1 /etc/kite/login.conf | grep -q '^# Written by kite-login-theme'; then
+        rm -f /etc/kite/login.conf
+    fi
+    rm -f /var/lib/kite/login-background.jpg /var/lib/kite/login-background.png /var/lib/kite/login-accent.css
+    rmdir /var/lib/kite 2>/dev/null || true
+fi
+exit 0

@@ -193,7 +193,25 @@ class Card(Gtk.Box):
         self.message.set_max_width_chars(34)
         self.message.set_justify(Gtk.Justification.CENTER)
         self.caps = add_class(Gtk.Label(), "kl-caps")
-        status.pack_start(self.message, False, False, 0)
+        # A finger or a face (kitelock/signin.py): its picture in a round
+        # button beside the message. While the reader or the camera looks,
+        # the picture breathes; when it did not let you in, the button tries
+        # once more. Hidden on computers where nothing is switched on.
+        line = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+        self.signin = add_class(Gtk.Button(), "kl-signin")
+        self.signin_icon = Gtk.Image()
+        self.signin.add(self.signin_icon)
+        self.signin.set_can_focus(False)
+        self.signin.set_valign(Gtk.Align.CENTER)
+        self.signin.set_no_show_all(True)
+        self.signin.connect("clicked", lambda _b: self.on_retry and self.signin_state == "failed"
+                            and self.on_retry())
+        self.signin_state = None
+        self.on_retry = None
+        self.signin_icon.show()
+        line.pack_start(self.signin, False, False, 0)
+        line.pack_start(self.message, False, False, 0)
+        status.pack_start(line, False, False, 0)
         status.pack_start(self.caps, False, False, 0)
         self.pack_start(status, False, False, 0)
 
@@ -232,6 +250,25 @@ class Card(Gtk.Box):
             context.add_class("error")
         else:
             context.remove_class("error")
+
+    def set_signin(self, icon=None, state=None, text="", retry_tip=""):
+        """The finger-or-face line: state "waiting" (the picture breathes),
+        "failed" (the picture is a button that tries again) or None (gone)."""
+        context = self.signin.get_style_context()
+        for name in ("waiting", "failed"):
+            context.remove_class(name)
+        self.signin_state = state
+        if state is None or not icon:
+            self.signin.hide()
+            if text is not None:
+                self.say(text)
+            return
+        self.signin_icon.set_from_icon_name(icon, Gtk.IconSize.LARGE_TOOLBAR)
+        context.add_class(state)
+        self.signin.set_tooltip_text(retry_tip if state == "failed" else None)
+        self.signin.get_accessible().set_name(retry_tip or text)
+        self.signin.show()
+        self.say(text)
 
     def set_caps(self, on):
         self.caps.set_text("Caps Lock is on" if on else "")

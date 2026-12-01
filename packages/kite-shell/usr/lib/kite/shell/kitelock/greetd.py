@@ -118,8 +118,13 @@ class Login:
     """One person logging in. Every method returns a Step; none raises for
     an answer greetd may give (GreetdError is for a broken connection)."""
 
-    def __init__(self, client):
+    def __init__(self, client, on_note=None):
         self.client = client
+        # on_note(text, is_error) as each note arrives, from the thread that
+        # talks to greetd: a fingerprint reader or a camera keeps PAM busy
+        # for seconds after saying "Touch the reader", and the screen must
+        # show that while it waits.
+        self.on_note = on_note
         self.open = False      # a session is being set up at greetd
         self.asked = False     # PAM asked for something in this attempt
 
@@ -168,6 +173,8 @@ class Login:
                     # PAM only tells us something: note it and go on.
                     if text:
                         notes.append((text, what == "error"))
+                        if self.on_note is not None:
+                            self.on_note(text, what == "error")
                     reply = self.client.call("post_auth_message_response")
                     continue
                 self.asked = True
