@@ -181,15 +181,23 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 
 /* ---------------------------------------------------------------- quick settings */
 
-/* After Windows 11's: 360 px wide, 20 px inside; tiles 96 x 48 three a row
- * with the label under them; thin sliders with a round thumb; a footer
- * strip. The Wi-Fi and Bluetooth choosers slide in inside the same card. */
+/* After Windows 11's (owner, 2026-12-02): 326 px wide with the border
+ * (QUICK_WIDTH in quick.py); one 12 px step everywhere: tiles 92 x 48 three
+ * a row, 12 px apart and 12 px in from the edges, the label under them (two
+ * centred lines when needed); thin sliders with a round thumb, both tracks
+ * the same length; a footer strip. The slider and footer glyphs line up on
+ * the same 12 px edges as the tiles. The Wi-Fi and Bluetooth choosers slide
+ * in inside the same card. */
 .kite-popup-card.kite-quick { padding: 0; border-radius: 12px; }
-.kite-quick .quick-tiles { padding: 16px 16px 14px; }
+.kite-quick .quick-tiles { padding: 12px; }
 .kite-quick .quick-line { min-height: 1px; background-color: alpha(@theme_fg_color, 0.08); }
-.kite-quick .quick-sliders { padding: 14px 16px 14px 12px; }
+/* 6 px on the left (the 32 px icon cell puts its glyph 12 px in), 12 px on
+ * the right (the output button has no padding of its own). */
+.kite-quick .quick-sliders { padding: 12px 12px 12px 6px; }
 .kite-quick .quick-foot {
-    padding: 8px 10px 8px 8px;
+    /* the battery button's 6 px and the 32 px buttons' 7 px round an 18 px
+     * glyph put the glyphs 12 px in */
+    padding: 6px 5px 6px 6px;
     border-top: 1px solid @borders;
     border-radius: 0 0 12px 12px;
     background-color: alpha(@theme_fg_color, 0.045);
@@ -198,7 +206,7 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 /* Tiles: off = light neutral fill with a hairline; on = the accent. */
 .kite-quick .tile-face {
     min-height: 48px;
-    min-width: 100px;
+    min-width: 90px;            /* 92 with the border */
     border-radius: 6px;
     border: 1px solid alpha(@theme_fg_color, 0.12);
     /* a little depth, never glossy: white to about #F7F7F7 */
@@ -468,7 +476,7 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 
 /* The battery line in the quick-settings footer is a button (to Settings >
  * Battery): the footer buttons' hover, room round its icon and text. */
-.kite-quick button.battery-button { padding: 0 8px; }
+.kite-quick button.battery-button { padding: 0 6px; }
 
 /* A soft shadow under every card the shell opens, as Windows 11's flyouts
  * (drawn once per opening, never animated). The pop-up's surface already

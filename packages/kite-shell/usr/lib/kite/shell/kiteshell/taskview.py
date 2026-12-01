@@ -19,8 +19,16 @@ surfaces (namespace `kite-taskview`, layer OVERLAY):
 scale cannot open on a desktop without windows; Task view then shows the
 strip alone over a dimmed screen with "No windows on this desktop".
 
-Switching desktops with the keys (Ctrl+Super+Left/Right, vswitch) shows the
-desktop's name for a moment in the middle of the screen.
+A click on empty space closes Task view, as in Windows (scale itself
+ignores it): a clear surface (layer TOP) lies over the screen and takes
+clicks everywhere but where scale shows a window, worked out from the
+windows' bounding boxes once scale has laid them out.
+
+The desktop keys (Ctrl+Super+Left/Right/D/F4) are the shell's actions, not
+vswitch's: inside Task view they switch through Task view's own steps
+(scale off, slide, scale on) and Task view stays open. Switching with them
+while Task view is closed shows the desktop's name for a moment in the
+middle of the screen.
 
 Actions of org.kiteos.Shell (`kite-shell-action NAME`): `task-view`
 (open/close, also on a desktop without windows), `desktop-new` (add one and
@@ -50,6 +58,8 @@ SHADOW = 20              # px round a floating card for its shadow
 OSD_MS = 900
 BOUNCE_S = 0.3           # scale on and off this fast: it found no windows
 WATCHDOG_MS = 1200       # a step of a switch that never reports back
+HOLES_MS = 240           # scale has laid the windows out (its duration is 180 ms)
+LABEL_BELOW = 16         # px of the window label (kite-scale-titles) below the window
 EVENTS = ["plugin-activation-state-changed", "wset-workspace-changed"]
 
 
@@ -76,6 +86,41 @@ def is_close_key(keyval, state):
     """Super+W, Task view's own key, pressed while it is open."""
     return (keyval in (Gdk.KEY_w, Gdk.KEY_W)
             and bool(state & (Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.MOD4_MASK)))
+
+
+def desktop_keys(keyval, state):
+    """Ctrl+Super+Left/Right/D/F4 seen by Task view itself: "left",
+    "right", "new", "close" or None."""
+    mods = Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.MOD4_MASK
+    if not (state & Gdk.ModifierType.CONTROL_MASK and state & mods):
+        return None
+    return {Gdk.KEY_Left: "left", Gdk.KEY_Right: "right", Gdk.KEY_d: "new", Gdk.KEY_D: "new",
+            Gdk.KEY_F4: "close"}.get(keyval)
+
+
+def window_holes(views, ox=0, oy=0):
+    """Where scale shows windows, as (x, y, width, height) on the output.
+    "bbox" follows scale's transform but holds the app's shadow too
+    (client-side decorations); "base-geometry" is the same box untransformed
+    and "geometry" the window itself, so the window's part of the box is
+    taken at bbox's scale. A click on a shadow is a click on empty space."""
+    out = []
+    for v in views:
+        if v.get("role") != "toplevel" or not v.get("mapped", True):
+            continue
+        b = v.get("bbox") or {}
+        if b.get("width", 0) <= 0 or b.get("height", 0) <= 0:
+            continue
+        x, y, w, h = b.get("x", 0), b.get("y", 0), b["width"], b["height"]
+        base, g = v.get("base-geometry") or {}, v.get("geometry") or {}
+        if base.get("width", 0) > 0 and base.get("height", 0) > 0 and g.get("width", 0) > 0:
+            sx, sy = w / float(base["width"]), h / float(base["height"])
+            x += (g.get("x", 0) - base.get("x", 0)) * sx
+            y += (g.get("y", 0) - base.get("y", 0)) * sy
+            w, h = g["width"] * sx, g.get("height", 0) * sy
+        # the title pill hangs half below the window: a click on it opens it
+        out.append((int(round(x)) - ox, int(round(y)) - oy, int(round(w)), int(round(h)) + LABEL_BELOW))
+    return out
 
 
 def typed(keyval, state):
@@ -140,6 +185,21 @@ def set_keyboard(win, mode):
     from gi.repository import GtkLayerShell as L
     if L.is_supported() and L.is_layer_window(win):
         L.set_keyboard_mode(win, getattr(L.KeyboardMode, mode))
+
+
+def input_to_card(widget, alloc, win):
+    """Only the card takes clicks, not the clear margin round it for its
+    shadow: a click there is a click on empty space (it closes Task view)."""
+    import cairo
+    rect = (alloc.x, alloc.y, alloc.width, alloc.height)
+
+    def apply():
+        # After GTK's own allocation of the window, which sets the window's
+        # input region itself; the region goes out with the next commit.
+        win.input_shape_combine_region(cairo.Region(cairo.RectangleInt(*rect)))
+        win.queue_draw()
+        return False
+    GLib.idle_add(apply)
 
 
 def accent(widget):
@@ -340,6 +400,8 @@ class TaskView:
         self.thumb = (160, 90)
         self.pictures = {}                # (path, w, h) -> pixbuf
         self.osd_timer = 0
+        self.holes_timer = 0
+        self.dim = True
         for name, handler in (("task-view", lambda *_a: self.toggle()),
                               ("desktop-new", lambda *_a: self.key_new()),
                               ("desktop-close", lambda *_a: self.key_close()),
@@ -441,27 +503,75 @@ class TaskView:
 
     def show(self, mode):
         self.build()
+        if not self.open:
+            self.model.reload()            # another program may have changed the desktops
         self.open, self.mode = True, mode
         self.set_text("")
         self.refresh()
+        self.backdrop_mode(mode)
         if mode == "scale":
-            if self.backdrop.get_visible():
-                self.backdrop.hide()
             set_keyboard(self.search, "EXCLUSIVE")
             self.search.show()
         else:
             self.search.hide()
-            self.backdrop.show_all()
         self.strip.show()
 
     def hide(self):
         self.open, self.mode = False, None
         if self.renaming is not None:
             self.renaming.finish(save=True)
+        if self.holes_timer:
+            GLib.source_remove(self.holes_timer)
+            self.holes_timer = 0
         for win in (self.search, self.strip, self.backdrop):
             if win is not None:
                 win.hide()
         self.text = ""
+
+    # ---- the surface under the strip: a click on empty space closes ----
+    def backdrop_mode(self, mode):
+        """"alone": the screen dimmed, "No windows on this desktop", the
+        keyboard. "scale": clear and without the keyboard, taking clicks only
+        where scale shows no window (scale itself ignores a click on empty
+        space; Windows closes Task view on it)."""
+        import cairo
+        b = self.backdrop
+        self.dim = mode != "scale"
+        self.empty.set_visible(mode == "alone")
+        set_keyboard(b, "NONE" if mode == "scale" else "EXCLUSIVE")
+        if mode == "scale":
+            b.input_shape_combine_region(cairo.Region())   # the windows' places come later
+            self.schedule_holes()
+        else:
+            b.input_shape_combine_region(None)
+        b.queue_draw()
+        b.show()
+
+    def schedule_holes(self, ms=HOLES_MS):
+        """After scale has laid the windows out (and again after each
+        letter typed: it lays them out anew), let clicks on them through."""
+        if self.holes_timer:
+            GLib.source_remove(self.holes_timer)
+        self.holes_timer = GLib.timeout_add(ms, self.update_holes)
+
+    def update_holes(self):
+        import cairo
+        self.holes_timer = 0
+        if not (self.open and self.mode == "scale") or self.backdrop is None:
+            return False
+        geo = self.model.focused_output().get("geometry") or {}
+        ox, oy = geo.get("x", 0), geo.get("y", 0)
+        try:
+            views = wf.call("window-rules/list-views")
+        except wf.Error:
+            return False
+        a = self.backdrop.get_allocation()
+        region = cairo.Region(cairo.RectangleInt(0, 0, max(a.width, 1), max(a.height, 1)))
+        for rect in window_holes(views, ox, oy):
+            region.subtract(cairo.RectangleInt(*rect))
+        self.backdrop.input_shape_combine_region(region)
+        self.backdrop.queue_draw()          # the new input region goes with the next commit
+        return False
 
     # ---- switching desktops from the strip, step by step ----
     def start_chain(self, kind, **data):
@@ -498,8 +608,8 @@ class TaskView:
                 self.watchdog = 0
             self.mode = "alone"
             self.search.hide()
+            self.backdrop_mode("alone")
             self.empty.hide()
-            self.backdrop.show()
             self.cards[chain["target"]].start_rename()
         elif kind == "restart":
             self.reopen()
@@ -581,13 +691,19 @@ class TaskView:
         views = [v for v, d in self.placed if d in (self.current, -1)] if text else []
         none = bool(text) and not any(desktops.match(v, text) for v in views)
         self.note.set_visible(none)
+        if self.open and self.mode == "scale" and self.backdrop is not None:
+            self.schedule_holes()
 
     def on_search_key(self, _w, event):
         key = event.keyval
+        desktop_key = desktop_keys(key, event.state)
         if is_close_key(key, event.state):
             # Super+W: the compositor's own keys do not fire while scale
             # holds the keyboard, so Task view's key closes it from here.
             self.close()
+        elif desktop_key is not None:
+            # Ctrl+Super+Left/Right/D/F4: the same, for the desktop keys
+            self.on_desktop_key(desktop_key)
         elif key == Gdk.KEY_Escape:
             if self.text:
                 # scale-title-filter forgets its text only when scale ends
@@ -659,6 +775,7 @@ class TaskView:
         pill.pack_end(self.note, False, False, 0)
         pill.set_size_request(360, -1)
         self.search.add(pill)
+        pill.connect("size-allocate", input_to_card, self.search)
         pill.show_all()
         self.search.connect("key-press-event", self.on_search_key)
 
@@ -667,6 +784,7 @@ class TaskView:
         self.row = Gtk.Box(spacing=12, margin=SHADOW)
         self.row.get_style_context().add_class("tv-strip")
         self.strip.add(self.row)
+        self.row.connect("size-allocate", input_to_card, self.strip)
         self.row.show()
 
         self.backdrop = layer_window("KiteOS Task view", "kite-taskview-backdrop", layer="TOP",
@@ -681,20 +799,27 @@ class TaskView:
         self.backdrop.connect("button-press-event", lambda *_a: self.close() or True)
         self.backdrop.connect("key-press-event", self.on_backdrop_key)
 
-    @staticmethod
-    def draw_backdrop(win, cr):
-        """The screen dimmed a little, as behind scale's windows."""
+    def draw_backdrop(self, win, cr):
+        """The screen dimmed a little on a desktop without windows; clear
+        over scale's windows."""
         import cairo
         cr.set_operator(cairo.OPERATOR_SOURCE)
-        cr.set_source_rgba(0, 0, 0, 0.14)
+        cr.set_source_rgba(0, 0, 0, 0.14 if self.dim else 0)
         cr.paint()
         cr.set_operator(cairo.OPERATOR_OVER)
         return False
 
     def on_backdrop_key(self, _w, event):
+        desktop_key = desktop_keys(event.keyval, event.state)
         if event.keyval == Gdk.KEY_Escape or is_close_key(event.keyval, event.state):
             self.close()
+        elif desktop_key is not None:
+            self.on_desktop_key(desktop_key)
         return True
+
+    def on_desktop_key(self, what):
+        {"left": lambda: self.key_step(-1), "right": lambda: self.key_step(1),
+         "new": self.key_new, "close": self.key_close}[what]()
 
     def refresh(self):
         """Read where the windows are (one list-views) and redraw the strip."""

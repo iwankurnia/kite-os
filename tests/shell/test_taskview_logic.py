@@ -60,3 +60,31 @@ def test_first_match_is_the_most_recent():
     assert taskview.first_match(views, "report")["id"] == 3
     assert taskview.first_match(views, "")["id"] == 2
     assert taskview.first_match(views, "nothing") is None
+
+
+def test_desktop_keys():
+    cs = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SUPER_MASK
+    assert taskview.desktop_keys(Gdk.KEY_Left, cs) == "left"
+    assert taskview.desktop_keys(Gdk.KEY_Right, cs | Gdk.ModifierType.MOD4_MASK) == "right"
+    assert taskview.desktop_keys(Gdk.KEY_d, cs) == "new"
+    assert taskview.desktop_keys(Gdk.KEY_F4, cs) == "close"
+    assert taskview.desktop_keys(Gdk.KEY_Left, Gdk.ModifierType.CONTROL_MASK) is None
+    assert taskview.desktop_keys(Gdk.KEY_Left, Gdk.ModifierType.SUPER_MASK) is None
+
+
+def test_window_holes_leave_out_the_shadow():
+    # an app with client-side shadows, shown by scale at half size
+    view = {"role": "toplevel", "mapped": True,
+            "base-geometry": {"x": 148, "y": -34, "width": 1070, "height": 826},
+            "geometry": {"x": 233, "y": 36, "width": 900, "height": 656},
+            "bbox": {"x": 100, "y": 100, "width": 535, "height": 413}}
+    (x, y, w, h), = taskview.window_holes([view])
+    assert (x, y, w) == (100 + 42, 100 + 35, 450)
+    assert h == 328 + taskview.LABEL_BELOW
+
+
+def test_window_holes_skip_layers_and_follow_the_output():
+    views = [{"role": "desktop-environment", "bbox": {"x": 0, "y": 0, "width": 9, "height": 9}},
+             {"role": "toplevel", "mapped": False, "bbox": {"x": 0, "y": 0, "width": 9, "height": 9}},
+             {"role": "toplevel", "bbox": {"x": 1400, "y": 10, "width": 100, "height": 50}}]
+    assert taskview.window_holes(views, ox=1366) == [(34, 10, 100, 50 + taskview.LABEL_BELOW)]

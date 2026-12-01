@@ -16,8 +16,10 @@ The look is a calm work-desktop set (owner, 2026-12-01: "more professional than
 playful"), keeping the hues and objects of his Android app family (files-android,
 docs/design/icon-2026-11/icons.py) but not its white-circle badges: every app
 icon is the object itself (folder, terminal window, page, calculator, gear ...)
-in two or three flat layers, each a subtle vertical gradient of one muted hue,
-small corner radii and a faint contact shadow about 1 px deep. Places are the
+in two or three flat layers, each a gentle vertical gradient of one hue with the
+Files folder's pop (pop(): lighter and warmer at the top, richer at the bottom,
+never brown; a soft white band along the top of each main surface; owner,
+2026-12-02), small corner radii and a faint contact shadow about 1 px deep. Places are the
 Files folder with a sign in a darker amber; file types are a white page with a
 thin outline, a folded corner and ONE coloured sign; devices are slate objects.
 Bars and buttons use the symbolic set: 16 x 16, one colour, 1 px lines with
@@ -1238,14 +1240,111 @@ def lg(x1, y1, x2, y2, c1, c2):
     return ("lg", x1, y1, x2, y2, c1, c2)
 
 
-def shp(d, fill, opacity=1.0, transform=None, clip=None, stroke=None, sw=0.0, evenodd=False, cast=None):
+def shp(d, fill, opacity=1.0, transform=None, clip=None, stroke=None, sw=0.0, evenodd=False, cast=None,
+        band=None):
+    """One shape. band: the soft white highlight along the top of a pop() surface;
+    None leaves it to coloured_svg() (main layers get it), False keeps it off."""
     return {"d": d, "fill": fill, "opacity": opacity, "transform": transform, "clip": clip,
-            "stroke": stroke, "sw": sw, "evenodd": evenodd, "cast": cast}
+            "stroke": stroke, "sw": sw, "evenodd": evenodd, "cast": cast, "band": band}
+
+
+# ── The folder's pop, for every colour (owner, 2026-12-02: "I want all icon in
+# same pop as folder icon"). What the folder does, made general:
+#   * a gentle two-stop vertical gradient per surface: a little lighter and
+#     warmer at the top, a little deeper and richer at the bottom. The bottom
+#     keeps its saturation and, for orange to yellow, a floor under its
+#     lightness, so it never goes brown or muddy (mixing with black did);
+#   * a back layer slightly darker and calmer than the front layer;
+#   * a soft white band (35 %) along the top edge of each main surface;
+#   * the existing caps on blue-violet and red, and a new one on green to cyan,
+#     so a lighter gradient never turns neon.
+# The stops are final colours: _paint does not boost them again.
+POP_TOP_L, POP_BOTTOM_L = 0.07, 0.06       # lighter at the top, deeper at the bottom
+POP_TOP_TURN, POP_BOTTOM_TURN = 4.0, 2.0   # degrees of hue towards / away from the light
+POP_BACK_L, POP_BACK_S = 0.08, 0.88        # a back layer: darker, a touch calmer
+POP_LIGHTS = (55.0, 195.0)                 # the "light" hues a top turns towards: yellow, sky
+BAND_ALPHA, BAND_UNITS = 0.35, 2.2         # the highlight along the top, as on the folder
+BAND_MIN = 14                              # surfaces lower than this get no band
+
+
+def _hls(c):
+    import colorsys
+    h, l, s = colorsys.rgb_to_hls(*(int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+    return h * 360, l, s
+
+
+def _hex(h, l, s):
+    import colorsys
+    r = colorsys.hls_to_rgb((h % 360) / 360, max(0.0, min(1.0, l)), max(0.0, min(1.0, s)))
+    return "#" + "".join(f"{round(v * 255):02X}" for v in r)
+
+
+def _turn(h, deg):
+    """The hue moved deg degrees towards the nearest light hue (away when negative)."""
+    def dist(a):
+        return (a - h + 180) % 360 - 180
+    to = min((dist(a) for a in POP_LIGHTS), key=abs)
+    if abs(to) < 1e-6:
+        return h
+    if deg > 0:                            # towards the light, never past it
+        return h + math.copysign(min(deg, abs(to)), to)
+    return h - math.copysign(-deg, to)
+
+
+def _pop_cap(h, s):
+    if 210 < h < 290:                      # blue to violet: vivid()'s cap
+        return min(s, 0.62)
+    if h < 16 or h > 349:                  # red and coral: vivid()'s cap
+        return min(s, 0.72)
+    if 80 < h < 200:                       # green to cyan goes neon when lighter
+        return min(s, 0.70)
+    if 16 <= h < 34:                       # so does orange (amber and yellow may stay full, as the folder)
+        return min(s, 0.88)
+    return s
+
+
+def pop_stops(c, back=False):
+    """The top and bottom colours of a surface of colour c, the folder's way."""
+    h, l, s = _hls(c)
+    vh, _vl, vs = _hls(vivid(c))
+    if s < 0.22:                           # greys: vivid()'s lean to the accent blue, own lightness
+        top, bot = (vh, min(l + POP_TOP_L + 0.01, 0.97), vs), (vh, l - POP_BOTTOM_L, vs)
+    else:
+        s = _pop_cap(h, min(1.0, vs + 0.04))
+        floor = 0.47 if 15 < h < 75 else 0.0          # orange to yellow: never brown
+        top = (_turn(h, POP_TOP_TURN), min(l + POP_TOP_L, 0.95), s)
+        bot = (_turn(h, -POP_BOTTOM_TURN), max(l - POP_BOTTOM_L, floor), s)
+    if back:
+        top, bot = [(a, b - POP_BACK_L, cc * POP_BACK_S) for a, b, cc in (top, bot)]
+    return _hex(*top), _hex(*bot)
+
+
+def pop(c, y1, y2, back=False):
+    """A surface of colour c from y1 to y2 (its top and bottom), the folder's way."""
+    return ("pop", y1, y2) + pop_stops(c, back)
 
 
 def _paint(fill, defs):
     if not isinstance(fill, tuple):
         return vivid(fill)
+    if fill[0] == "pop":                   # final colours; a fifth item is the band's depth
+        _, y1, y2, c1, c2, *band = fill
+        key = fill
+        for gid, k in defs["grads"]:
+            if k == key:
+                return f"url(#{gid})"
+        gid = f"g{len(defs['grads'])}"
+        defs["grads"].append((gid, key))
+        stops = f'<stop offset="0" stop-color="{c1}"/><stop offset="1" stop-color="{c2}"/>'
+        if band and y2 - y1 > 0:
+            t = min(band[0] / (y2 - y1), 0.3)
+            under = mix(c1, c2, t)
+            stops = (f'<stop offset="0" stop-color="{mix(c1, "#FFFFFF", BAND_ALPHA)}"/>'
+                     f'<stop offset="{f(t)}" stop-color="{mix(under, "#FFFFFF", BAND_ALPHA)}"/>'
+                     f'<stop offset="{f(t)}" stop-color="{under}"/><stop offset="1" stop-color="{c2}"/>')
+        defs["out"].append(f'<linearGradient id="{gid}" gradientUnits="userSpaceOnUse" x1="0" y1="{f(y1)}" '
+                           f'x2="0" y2="{f(y2)}">{stops}</linearGradient>')
+        return f"url(#{gid})"
     for gid, key in defs["grads"]:
         if key == fill:
             return f"url(#{gid})"
@@ -1308,6 +1407,19 @@ def coloured_svg(shapes, tint=SHADOW_TINT, frame=BIG_FRAME, offset=(0, 0), dy=SH
     if shadow is None:
         shadow = [s for s in shapes
                   if s["cast"] or (s["cast"] is None and (isinstance(s["fill"], tuple) or isinstance(s["stroke"], tuple)))]
+    casting = [any(s is t for t in shadow) for s in shapes]
+    # The folder's highlight: every main surface (one that casts the shadow, in a
+    # pop() fill, at least BAND_MIN units high) gets the soft white band along its
+    # top. Small parts and inner details do not: at 16 px they would be noise.
+    def banded(s, cast):
+        fill = s["fill"]
+        if not (isinstance(fill, tuple) and fill[0] == "pop" and len(fill) == 5) or s["band"] is False:
+            return s
+        if s["band"] or (cast and fill[2] - fill[1] >= BAND_MIN):
+            return dict(s, fill=fill + (BAND_UNITS * (1 if frame else 0.6),))
+        return s
+    shapes = [banded(s, c) for s, c in zip(shapes, casting)]
+    shadow = [s for s, c in zip(shapes, casting) if c]
     body = ""
     if shadow:
         body += (f'<g opacity="{f(SHADOW_ALPHA + 0.05 * VIVIDNESS)}" '
@@ -1369,9 +1481,11 @@ def mix(c1, c2, t):
     return "#" + "".join(f"{round(x + (y - x) * t):02X}" for x, y in zip(a, b))
 
 
-def hue(c, y1, y2):
-    """One calm hue as a subtle vertical gradient: a little lighter at the top."""
-    return lg(0, y1, 0, y2, mix(c, "#FFFFFF", 0.14 + 0.09 * VIVIDNESS), mix(c, "#000000", 0.06 + 0.07 * VIVIDNESS))
+def hue(c, y1, y2, back=False):
+    """One hue as a surface from y1 (its top) to y2 (its bottom): the folder's pop
+    (pop() above). It used to mix towards white and black by VIVIDNESS, which made
+    warm colours brown at the bottom."""
+    return pop(c, y1, y2, back)
 
 
 W_ = "#FFFFFF"
@@ -1382,7 +1496,7 @@ LIGHT = "#E4E8EE"
 
 AMBER = "#E9A23B"
 AMBER_FRONT = "#F2B54E"
-AMBER_SIGN = "#B8741A"
+AMBER_SIGN = "#B5700F"
 SLATE = "#3B4252"
 GREY = "#7C8799"
 BLUE = "#3D7BD9"
@@ -1395,15 +1509,24 @@ ORANGE = "#D9762E"
 INDIGO = "#4F5BD5"
 
 # Apps -------------------------------------------------------------------
-FOLDER_BACK = rpoly([(30, 33), (48.5, 33), (53.5, 38.5), (78, 38.5), (78, 74), (30, 74)], [3, 1.5, 1.5, 3, 3, 3])
-FOLDER_FRONT = rrect(30, 47.5, 48, 26.5, 3)
+# The folder, drawn the Fluent way (owner, 2026-12-02: the flat box with a brown
+# base read as weird): a back panel with a clear tab, a sheet of paper peeking out,
+# and a lighter front panel over it with a soft highlight along its top edge. Its
+# gradients are fixed and gentle (they do not follow VIVIDNESS), so the front never
+# turns brown at the bottom.
+FOLDER_BACK = rpoly([(29, 30), (47, 30), (52.5, 35.5), (79, 35.5), (79, 76), (29, 76)], [3, 2, 2, 3, 3.5, 3.5])
+FOLDER_FRONT = rrect(29, 44, 50, 32, 3.5)
+FOLDER_BACK_FILL = lg(0, 30, 0, 76, "#ECA83C", "#D98E22")
+FOLDER_FRONT_FILL = lg(0, 44, 0, 76, "#FFCD57", "#F3AC2C")
 
 
 def folder_shapes(front=FOLDER_FRONT, papers=True):
-    out = [shp(FOLDER_BACK, hue(mix(AMBER, "#000000", 0.08 + 0.05 * VIVIDNESS), 33, 74))]
+    out = [shp(FOLDER_BACK, FOLDER_BACK_FILL, cast=True)]
     if papers:
-        out.append(shp(rrect(35.5, 41.5, 37, 14, 1.5), PAPER, cast=False))
-    out.append(shp(front, hue(AMBER_FRONT, 47.5, 74)))
+        out += [shp(rrect(34, 37.5, 40, 16, 1.5), "#E6ECF3", cast=False),
+                shp(rrect(32.5, 40, 43, 14, 1.5), PAPER, cast=False)]
+    out += [shp(front, FOLDER_FRONT_FILL, cast=True),
+            shp(rrect(20, 40, 70, 6.2, 0), "#FFFFFF", 0.35, clip=front, cast=False)]
     return out
 
 
@@ -1439,7 +1562,7 @@ app("kite-tasks", [
     shp(rrect(29.5, 31.5, 49, 33, 1.5), W_, cast=False),
     shp(pline([(34, 50), (42, 50), (46.5, 40.5), (54, 59.5), (58.5, 47), (64, 50), (74, 50)], 3), RED, cast=False)])
 app("kite-apps", [
-    shp(arc(54, 44.5, 9.5, -90, 90, 4), hue(mix(INDIGO, "#000000", 0.15), 34, 46)),
+    shp(arc(54, 44.5, 9.5, -90, 90, 4), hue(INDIGO, 33, 46, back=True)),
     shp(rpoly([(31, 44), (77, 44), (74, 80), (34, 80)], [2.5, 2.5, 3.5, 3.5]), hue(INDIGO, 44, 80)),
     shp(line(54, 53, 54, 70, 4) + pline([(47.5, 63.5), (54, 70), (60.5, 63.5)], 4), W_, cast=False)])
 app("kite-drivers", [
@@ -1590,12 +1713,12 @@ alias("scalable/apps/kiteos-install", "calamares", "system-installer")
 def place(name, sign=None, shapes=None):
     shapes = shapes or folder_shapes()
     if sign:
-        shapes = shapes + [shp(sign, AMBER_SIGN, 0.85, cast=False)]
+        shapes = shapes + [shp(sign, AMBER_SIGN, 0.78, cast=False)]
     coloured("scalable/places", name, shapes)
 
 
 SW = 2.6                         # weight of the signs on a folder
-SY = 61                          # middle of the folder's front
+SY = 60.5                        # middle of the folder's front
 place("folder")
 place("folder-documents", line(46.5, SY - 5.5, 61.5, SY - 5.5, SW) + line(46.5, SY, 61.5, SY, SW)
       + line(46.5, SY + 5.5, 56, SY + 5.5, SW))
@@ -1617,7 +1740,7 @@ place("user-home", rpoly([(54, SY - 8.5), (62.8, SY - 1), (62.8, SY + 7.5), (45.
       + rrect(52, SY + 1.8, 4, 5.7, 1, hole=True))
 place("user-desktop", box(44.5, SY - 8, 19, 12.5, 2.2, 2.2) + line(49.5, SY + 7.5, 58.5, SY + 7.5, 2.2))
 place("folder-open", shapes=folder_shapes(
-    front=rpoly([(35.5, 50), (80, 50), (75.5, 74), (30, 74)], [2.5, 2.5, 3, 3])))
+    front=rpoly([(35, 47), (80.5, 47), (76, 76), (29, 76)], [3, 3, 3.5, 3.5])))
 
 _bin = hue("#8A93A6", 30, 81)
 _bin_body = rpoly([(35.5, 45), (72.5, 45), (69.5, 80.5), (38.5, 80.5)], [1.5, 1.5, 3, 3])
@@ -1648,9 +1771,10 @@ GOLD = "#D3A445"
 LED = GREEN
 
 
-def g(cols, box_):
+def g(cols, box_, back=False):
+    """A device surface: the pair's middle tone as a pop() surface over the box's height."""
     _x1, y1, _x2, y2 = box_
-    return lg(0, y1, 0, y2, *cols)
+    return pop(mix(cols[0], cols[1], 0.5), y1, y2, back)
 
 
 def device(name, shapes, directory="scalable/devices"):

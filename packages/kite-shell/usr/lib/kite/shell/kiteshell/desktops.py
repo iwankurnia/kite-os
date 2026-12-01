@@ -246,13 +246,20 @@ class Desktops:
 
     # ---- start-up ----
     def sync_grid(self):
-        """At start: desktop.json says how many desktops there are; the
-        compositor's grid follows. Without the key, the grid says."""
+        """desktop.json says how many desktops there are and what they are
+        called; the compositor's grid follows. Without the key, the grid
+        says. Read again before every change and when Task view opens, so a
+        change made by another program (Settings, a second shell) is never
+        overwritten with an old list."""
+        if self.busy:
+            return
+        entries = load(self.path)
         grid = self.grid()
-        if self.entries is None:
-            self.entries = normalise([None] * max(1, grid))
+        self.entries = entries if entries is not None else normalise([None] * max(1, grid))
         if grid != self.count:
             self.set_grid(self.count)
+
+    reload = sync_grid
 
     @staticmethod
     def set_grid(count):
@@ -292,6 +299,7 @@ class Desktops:
         self.switch(self.current() + delta)
 
     def add(self, then_switch=False):
+        self.reload()
         if self.count >= MAX_DESKTOPS:
             return None
         self.entries = (self.entries or [None]) + [None]
@@ -304,6 +312,7 @@ class Desktops:
         return index
 
     def rename(self, index, name):
+        self.reload()
         if 0 <= index < self.count:
             self.entries = list(self.entries)
             self.entries[index] = entry_for(index, name)
@@ -332,6 +341,7 @@ class Desktops:
     def close(self, index, done=None):
         """Close desktop INDEX: its windows go to its neighbour, the ones
         after it move one place left, then the grid shrinks."""
+        self.reload()
         if self.count <= 1 or not 0 <= index < self.count or self.busy:
             if done:
                 done()
@@ -406,6 +416,7 @@ class Desktops:
     def targets(self, app_ids, title):
         """[(index, name)] for a window's "Move to" menu: every other
         desktop, then "New desktop" (index == count) while there is room."""
+        self.reload()
         view = self.find_view(app_ids, title)
         mine = None
         if view is not None:

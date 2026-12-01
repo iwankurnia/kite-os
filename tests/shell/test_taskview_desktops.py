@@ -280,3 +280,14 @@ def test_switch_retries_until_the_grid_grows(tmp_path, monkeypatch):
     fake.grid = 3
     later.pop()()
     assert fake.current == 2
+
+
+def test_changes_reread_the_file_first(tmp_path, monkeypatch):
+    # another program (or a second shell) added a desktop and named one
+    fake = FakeWf(grid=2)
+    m = model(tmp_path, monkeypatch, fake, [None, None])
+    m.sync_grid()
+    (tmp_path / "desktop.json").write_text(json.dumps({"desktops": [None, "Mail", None]}))
+    assert m.add() == 3
+    assert json.loads((tmp_path / "desktop.json").read_text())["desktops"] == [None, "Mail", None, None]
+    assert m.grids[-1] == 4

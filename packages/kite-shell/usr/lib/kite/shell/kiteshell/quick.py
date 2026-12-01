@@ -706,6 +706,10 @@ SLIDE_MS = 150
 GLYPH = 20                      # tile, slider and chooser-row icons
 FOOT_ICON = 18                  # the bottom strip's icons
 LIST_HEIGHT = 300               # the choosers' lists scroll beyond this
+# The card's width inside its 1 px border, whatever page it shows: three
+# 92 px tiles, 12 px apart and 12 px in from each side (shell.css). A long
+# network or device name ellipsizes instead of widening the card.
+QUICK_WIDTH = 324
 
 
 def _make_card(app):
@@ -737,8 +741,9 @@ def _make_card(app):
 
     # ------------------------------------------------------------ main page parts
     class Tile(Gtk.Box):
-        """96 x 48: the icon (a click switches) and, for Wi-Fi and Bluetooth,
-        a ">" part that opens the chooser; the name under it."""
+        """92 x 48: the icon (a click switches) and, for Wi-Fi and Bluetooth,
+        a ">" part that opens the chooser; the name under it, on two centred
+        lines when it needs them."""
 
         def __init__(self, title, on_toggle, on_more=None):
             super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -756,8 +761,11 @@ def _make_card(app):
                 more.set_tooltip_text("Choose a %s" % ("network" if title == "Wi-Fi" else "device"))
                 more.connect("clicked", lambda _b: on_more())
                 self.face.pack_start(more, False, False, 0)    # the › at the right, no line before it
-            self.label = label(title, "tile-title", ellipsize=Pango.EllipsizeMode.END,
-                               max_width_chars=11, justify=Gtk.Justification.CENTER)
+            # Wrapped to the tile's width (a small natural width, so a name
+            # never widens its column); "…" only past the second line.
+            self.label = label(title, "tile-title", wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                               lines=2, ellipsize=Pango.EllipsizeMode.END, max_width_chars=8,
+                               justify=Gtk.Justification.CENTER)
             self.pack_start(self.face, False, False, 0)
             self.pack_start(self.label, False, False, 0)
 
@@ -1234,6 +1242,27 @@ def _make_card(app):
             except GLib.Error as e:
                 print("kiteshell.quick: sound output: %s" % e.message)
 
+    class Body(Gtk.Box):
+        """The card's contents at QUICK_WIDTH (wider only if what is inside
+        cannot shrink to it), so every page is the same width."""
+
+        def do_get_preferred_width(self):
+            least, _natural = Gtk.Box.do_get_preferred_width(self)
+            return least, max(least, QUICK_WIDTH)
+
+    class SliderRow:
+        """One line of the sliders grid (icon | track | trailing button), shown
+        and hidden together."""
+
+        def __init__(self, grid, line, first, scale, last):
+            self.parts = (first, scale, last)
+            for column, part in enumerate(self.parts):
+                grid.attach(part, column, line, 1, 1)
+
+        def set_visible(self, on):
+            for part in self.parts:
+                part.set_visible(on)
+
     # ------------------------------------------------------------ the card
     class Card(popup.Popup):
         name = "quick"
@@ -1261,7 +1290,7 @@ def _make_card(app):
 
         # ---- the card ----
         def build(self):
-            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            card = Body(orientation=Gtk.Orientation.VERTICAL)
             self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
                                    transition_duration=SLIDE_MS, hhomogeneous=True, vhomogeneous=False,
                                    interpolate_size=True)
@@ -1269,7 +1298,7 @@ def _make_card(app):
 
             # Main page: tiles | line | sliders (the lines run the card's width).
             body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            self.tiles = css(Gtk.Grid(column_spacing=8, row_spacing=16, column_homogeneous=True), "quick-tiles")
+            self.tiles = css(Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True), "quick-tiles")
             self.wifi = Tile("Wi-Fi", self.toggle_wifi, lambda: self.show_page("wifi"))
             self.bt = Tile("Bluetooth", self.toggle_bluetooth, lambda: self.show_page("bluetooth"))
             self.dnd = Tile("Do not disturb", self.toggle_dnd)
@@ -1278,14 +1307,16 @@ def _make_card(app):
             self.tiles_line = css(Gtk.Box(), "quick-line")
             body.pack_start(self.tiles_line, False, False, 0)
 
-            self.sliders = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), "quick-sliders")
+            # One grid, icon | track | trailing button, so both tracks start
+            # and end at the same x: the brightness line's trailing cell is
+            # empty and as wide as the volume line's sound-output button.
+            self.sliders = css(Gtk.Grid(column_spacing=8, row_spacing=12), "quick-sliders")
             sun = css(Gtk.Box(), "slider-icon")
             sun.pack_start(image("display-brightness-symbolic", GLYPH), True, True, 0)
             sun.set_tooltip_text("Brightness")
             self.bright = self.scale(1, 100, 5)
             self.bright.connect("value-changed", self.on_brightness)
-            self.bright_row = self.slider_row(sun, self.bright)
-            self.sliders.pack_start(self.bright_row, False, False, 0)
+            self.bright_row = SliderRow(self.sliders, 0, sun, self.bright, Gtk.Box())
             self.mute = css(Gtk.Button(), "slider-icon", "slider-button")
             self.mute_icon = image("audio-volume-high-symbolic", GLYPH)
             self.mute.add(self.mute_icon)
@@ -1293,7 +1324,6 @@ def _make_card(app):
             self.mute.connect("clicked", self.on_mute)
             self.volume = self.scale(0, 100, 5)
             self.volume.connect("value-changed", self.on_volume)
-            self.volume_row = self.slider_row(self.mute, self.volume)
             # The sound output chooser, as Windows has it at the volume's end.
             self.output = css(Gtk.Button(), "slider-button", "output-button")
             out = Gtk.Box(spacing=2)
@@ -1302,8 +1332,7 @@ def _make_card(app):
             self.output.add(out)
             self.output.set_tooltip_text("Choose a sound output")
             self.output.connect("clicked", lambda _b: self.show_page("output"))
-            self.volume_row.pack_end(self.output, False, False, 0)
-            self.sliders.pack_start(self.volume_row, False, False, 0)
+            self.volume_row = SliderRow(self.sliders, 1, self.mute, self.volume, self.output)
             body.pack_start(self.sliders, False, False, 0)
             self.stack.add_named(body, "main")
 
@@ -1314,8 +1343,8 @@ def _make_card(app):
             self.stack.add_named(self.bt_page, "bluetooth")
             self.stack.add_named(self.out_page, "output")
 
-            foot = css(Gtk.Box(spacing=4), "quick-foot")
-            self.battery_box = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
+            foot = css(Gtk.Box(spacing=0), "quick-foot")
+            self.battery_box = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
             self.battery_icon = image("battery-level-100-symbolic", FOOT_ICON)
             self.battery_label = label("", "quick-value", xalign=0, ellipsize=Pango.EllipsizeMode.END)
             self.battery_box.pack_start(self.battery_icon, False, False, 0)
@@ -1370,13 +1399,6 @@ def _make_card(app):
             scale.set_increments(step, step * 2)
             scale.set_hexpand(True)
             return scale
-
-        @staticmethod
-        def slider_row(first, scale):
-            row = Gtk.Box(spacing=8)
-            row.pack_start(first, False, False, 0)
-            row.pack_start(scale, True, True, 0)
-            return row
 
         # ---- pages ----
         def show_page(self, name, animate=True):

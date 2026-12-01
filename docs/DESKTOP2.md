@@ -488,6 +488,16 @@ drivers (`kite-drivers`), about. Mock services with python3-dbusmock.
 
 ## State and open points
 
+**2026-12-02, 00:30 (checkpoint 34).** All build packages done, integrated
+and committed. Running: the full audit (five Opus reviewers writing
+`docs/audit/1-install-e2e-regressions.md`, `2-shell.md`,
+`3-windows-fluid.md`, `4-settings-apps.md`, `5-lock-login-one-design.md`);
+fixes from the owner: Task view closes on a click on empty space, switching
+desktops "gets weird" (to reproduce), folder icons redrawn (Fluent style),
+desktop icon labels look smeared (text shadow; not yet assigned). Next:
+merge the audit files into `docs/AUDIT-desktop2.md`, fix rounds by file
+owner, re-look, short list for the owner.
+
 **2026-12-02, 00:05 (checkpoint 31 and later).** Since 20:45 also done:
 Files round two (tabs, Explorer rows, Open with, `computer:///`, `trash:`,
 `--properties`), quick settings to the reference (narrow, 20 px icons,
