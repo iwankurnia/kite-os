@@ -844,6 +844,64 @@ touch screen, ELAN touchpad, WD SN740 NVMe, Secure Boot on).
     update on the buttons). fwupd's daemon does not start in a container
     without systemd, so only the "service did not answer" state has been seen.
 
+## The sign-in card, and three more battery items (2026-12-01, kite-system 1.3.2, kite-desktop 1.4.12)
+
+- **The sign-in card** (`/usr/lib/kite/desktop/kite-auth-overlay`; he asked
+  for a notice "like the one in macOS", then to see the animation). A GTK
+  pop-up at the top centre, drawn with cairo: a ring turns round a face or a
+  fingerprint, then a green tick ("It's you") or a red cross and a shake
+  ("Not recognised, type your password"), then it fades. It takes no input
+  (empty input shape), is started by the session's D-Bus on request
+  (`org.kiteos.AuthOverlay`, service file in `/usr/share/dbus-1/services`),
+  takes its orders as the actions `show (ssi)`, `ok` and `fail`, and leaves 4 s
+  after the card has gone. The card's window must NOT be one of the
+  Gtk.Application's windows (a hidden one keeps the program alive for
+  ever: seen on the rig); `demo` holds the application itself.
+  **Battery:** it draws at 60 pictures a second only while the card is on
+  screen (a few seconds per sign-in) and nothing runs between sign-ins.
+- **`kite-signin`** now writes four lines per method for administrator
+  tasks (sudo, sudo-i, polkit-1): notice "a try starts", the method as
+  `[success=ok default=1]`, `[success=done default=ignore] pam_exec ...
+  face-ok`, and `optional pam_exec ... face-failed`. A match ends the
+  sign-in on the "ok" line; anything else skips it and goes on to the
+  password; if the "ok" script is missing the password is asked for (more,
+  never less). Lock and login keep the one `sufficient` line.
+  `methods_in()` now recognises a method by its module, not by "sufficient".
+- **`kite-auth-notice`** sends the three events to the card and falls back
+  to the plain notification when the card cannot be reached. **Found by the
+  live test, not by the unit tests:** under sudo, pam_exec's shell runs as
+  the person, not as root (dash gives up a set-user-ID program's root), so
+  the old `setpriv --init-groups` failed and the notification committed in
+  0fc74d5 never appeared for sudo. The script now sends directly when it
+  already is that person and uses setpriv only as root. Events are put in
+  order with `flock` (a try that fails at once must not say "failed" before
+  "come down"). It needs `gdbus`: kite-desktop now depends on
+  `libglib2.0-bin` (xfce4-session only recommends it).
+- **Proved on the rig with a real sudo** (`scratchpad rig-signin-live.sh`:
+  a compiled stand-in `pam_howdy.so` that looks for 2 s, then says yes or
+  no, and the tester's own session bus): face yes = sudo runs with no
+  password in 2 s and the card ticks; face no = the card shakes, a wrong
+  password is refused and the right one accepted; `kite-signin face all off`
+  left sudo, sudo-i and common-auth byte for byte as before. Not proved:
+  the polkit password prompt (no agent on the rig), real Howdy, a real
+  reader.
+- **Fast screens at 60 Hz in Battery saver** (`kite-refresh`, kite-desktop;
+  `kite-power` runs it as the person at the screen through setpriv, and the
+  session runs `kite-refresh auto` once at login). Built-in screens above
+  65 Hz only, Battery saver only (Balanced keeps the rate), the old rate is
+  kept in `~/.cache/kite/refresh-rate`. `REFRESH_RATE_SAVER=0` in
+  `/etc/kite/display.conf`. The Chromebook's screen is 60 Hz: nothing
+  happens there. Only tested with a stand-in xrandr; the Lenovo's 120 Hz
+  OLED will tell whether the switch blinks.
+- **Keyboard backlight** off at the change to Battery saver or Balanced,
+  back afterwards if still as KiteOS left it (`tune_keyboard`,
+  `/sys/class/leds/*kbd_backlight*`, `KEYBOARD_BACKLIGHT=0` in
+  `/etc/kite/power.conf`).
+- **thermald** is on the ISO and starts only where the firmware has Intel's
+  tables (`ConditionPathExistsGlob=/sys/bus/platform/devices/*/data_vault`
+  in a drop-in). Cost where it runs: it reads temperatures every few
+  seconds. Not on the Chromebook, not on AMD.
+
 ## Open to-do list
 
 0. **Next session:** nothing is waiting to be released. **v1.5.16**

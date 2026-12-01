@@ -165,6 +165,15 @@ In Battery saver:
   is still, the panel shows it from its own memory and the graphics chip
   rests. If the screen flickers or the pointer lags, set
   `PANEL_SELF_REFRESH=0` in `/etc/kite/display.conf`.
+- **Fast screens** (a built-in screen above 65 Hz, such as 90 or 120 Hz)
+  run at 60 Hz in Battery saver, and go back to their own rate in every other
+  mode: drawing fewer pictures a second is one of the larger savings on such
+  a laptop. Monitors you plug in are left alone. To keep the fast rate, set
+  `REFRESH_RATE_SAVER=0` in `/etc/kite/display.conf`.
+- **The keyboard's backlight** goes off when Battery saver or Balanced comes
+  on, and back to the level it had afterwards. Its own key still switches it
+  on, and then it stays on. `KEYBOARD_BACKLIGHT=0` in `/etc/kite/power.conf`
+  leaves it alone.
 - **Brave's energy saver** throttles background tabs and frame rates.
   Window animations stay on.
 - Changed files are written to storage every 60 s instead of 15 s.
@@ -175,6 +184,12 @@ tlp-stat` shows what is in force; on low-end processors kite-power adds
 `/etc/tlp.d/62-kite-balanced.conf`). `kite-power` shows KiteOS's part; `sudo
 kite-power` also shows the screen's power features (self refresh,
 frame-buffer compression, the display's idle states).
+
+**Heat and speed limits on Intel laptops.** Most Intel laptops since 2019
+carry their maker's own table of power and temperature limits. On those,
+Intel's thermal daemon (`thermald`) applies it, so the laptop behaves as its
+maker meant, on battery too. On every other computer (AMD, the Chromebook)
+it does not start at all.
 
 **Battery health: a charge limit.** A battery kept at 100 % all day wears
 out faster. Where the laptop's own controller can stop charging early,
@@ -235,9 +250,18 @@ switched on until you add a finger or your face and tick where to use it:
 |---|---|---|
 | **Lock screen** | Unlocks the screen when you come back | The safest place: you are already signed in |
 | **Login screen** | Signs you in after a start | Your password is asked for once afterwards, to open your saved Wi-Fi and browser passwords (a finger or face cannot) |
-| **Administrator tasks** | `sudo` in a terminal and the password prompts | A notice on the desktop says what is asking; whoever your finger or face lets in can change the whole computer |
+| **Administrator tasks** | `sudo` in a terminal and the password prompts | A card on the desktop shows what is asking; whoever your finger or face lets in can change the whole computer |
 
 Changing a tick asks for an administrator's password.
+
+**The sign-in card.** When an administrator task tries your face or your
+finger, a small card comes down at the top of the screen: a ring turns round
+a face or a fingerprint while KiteOS looks, then it closes into a green tick
+("It's you") or turns red and shakes ("Not recognised: type your
+password"), and the card goes away. It takes no clicks and no keys, so the
+password prompt under it always works. `/usr/lib/kite/desktop/kite-auth-overlay
+demo` plays it. The lock screen and the login screen have no card: there
+the screen itself says what it is waiting for.
 
 **Fingerprint** (**Settings → Fingerprint**): on every KiteOS install; the
 window names the reader, adds and removes your fingers, and has the three

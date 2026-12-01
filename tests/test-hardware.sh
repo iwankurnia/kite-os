@@ -487,17 +487,19 @@ check "login screen: after the no-login check and before the password; off again
     'installed("face"); si.switch("face", "login", True); rows = text("lightdm").split("\n")
 assert rows[1] == "auth      requisite pam_nologin.so" and rows[3:7] == [si.BEGIN, FACE, si.END, "@include common-auth"], rows
 si.switch("face", "login", False); assert text("lightdm") == FILES["lightdm"]'
-check "administrator tasks: sudo, sudo -i and the password prompts, each with a notice line that can never fail a sign-in" si_py \
+check "administrator tasks: sudo, sudo -i and the password prompts, with the lines that tell the sign-in card how it went" si_py \
     'installed("fingerprint"); assert si.switch("fingerprint", "admin", True) == 0
-for n in ("sudo", "sudo-i"): assert text(n).split("\n")[2:6] == [si.BEGIN, "auth\toptional\tpam_exec.so quiet /usr/lib/kite/kite-auth-notice fingerprint", FP, si.END], text(n)
-p = text("polkit-1").split("\n"); assert p[:2] == ["#%PAM-1.0", si.COPY % os.path.join(si.VENDOR, "polkit-1")] and p[2:6] == [si.BEGIN, "auth\toptional\tpam_exec.so quiet /usr/lib/kite/kite-auth-notice fingerprint", FP, si.END] and p[6] == "@include common-auth", p
+N = "pam_exec.so quiet /usr/lib/kite/kite-auth-notice fingerprint"
+CARD = [si.BEGIN, "auth\toptional\t" + N, "auth\t[success=ok default=1]\tpam_fprintd.so max-tries=1 timeout=10", "auth\t[success=done default=ignore]\t" + N + "-ok", "auth\toptional\t" + N + "-failed", si.END]
+for n in ("sudo", "sudo-i"): assert text(n).split("\n")[2:8] == CARD and text(n).split("\n")[8] == "@include common-auth", text(n)
+p = text("polkit-1").split("\n"); assert p[:2] == ["#%PAM-1.0", si.COPY % os.path.join(si.VENDOR, "polkit-1")] and p[2:8] == CARD and p[8] == "@include common-auth", p
 assert open(os.path.join(si.VENDOR, "polkit-1")).read() == POLKIT and si.state()[("fingerprint", "admin")]'
 check "administrator tasks off: sudo as shipped, and the password prompts back on the vendor file (KiteOS copy removed)" si_py \
     'installed("fingerprint"); si.switch("fingerprint", "admin", True); si.switch("fingerprint", "admin", False)
 assert text("sudo") == FILES["sudo"] and text("sudo-i") == FILES["sudo-i"] and not os.path.exists(os.path.join(si.PAM, "polkit-1")) and not si.state()[("fingerprint", "admin")]'
 check "a second method in the copied file keeps the copy; the last one off removes it" si_py \
     'installed("fingerprint", "face"); si.switch("fingerprint", "admin", True); si.switch("face", "admin", True); si.switch("fingerprint", "admin", False)
-p = text("polkit-1"); assert p.count(si.COPY.split("%s")[0]) == 1 and FACE in p and FP not in p; si.switch("face", "admin", False); assert not os.path.exists(os.path.join(si.PAM, "polkit-1"))'
+p = text("polkit-1"); assert p.count(si.COPY.split("%s")[0]) == 1 and "pam_howdy.so" in p and "pam_fprintd.so" not in p and si.methods_in(p) == {"face"}; si.switch("face", "admin", False); assert not os.path.exists(os.path.join(si.PAM, "polkit-1"))'
 check "a method that is not installed cannot be switched on, and no file is touched" si_py \
     'installed("fingerprint"); assert si.switch("face", "lock", True) == 1 and text("xfce4-screensaver") == FILES["xfce4-screensaver"] and calls() == []'
 check "all off: out of every place at once (what removing face sign-in runs)" si_py \
@@ -511,14 +513,37 @@ open(os.path.join(si.PAM, "xfce4-screensaver"), "w").write("session required pam
 check "kite-signin: only known methods, places and words; \"all\" only for off; changing needs root and always a password" bash -c \
     "python3 '$SI' face moon on 2>/dev/null; [ \$? = 2 ] && python3 '$SI' voice lock on 2>/dev/null; [ \$? = 2 ] && python3 '$SI' face all on 2>/dev/null; [ \$? = 2 ] && python3 '$SI' face lock maybe 2>/dev/null; [ \$? = 2 ] && grep -q '<allow_active>auth_admin</allow_active>' '$REPO/packages/kite-desktop/usr/share/polkit-1/actions/org.kiteos.signin.policy' && grep -q 'exec.path\">/usr/lib/kite/kite-signin<' '$REPO/packages/kite-desktop/usr/share/polkit-1/actions/org.kiteos.signin.policy'"
 AN=$REPO/packages/kite-desktop/usr/lib/kite/kite-auth-notice
-printf '#!/bin/sh\necho "notice: $*" >> "%s/notices"\n' "$H" > "$H/bin/setpriv"; chmod 755 "$H/bin/setpriv"
-rm -rf "$H/rt" "$H/notices"; mkdir -p "$H/rt"; python3 -c "import socket, sys; s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])" "$H/rt/bus"
-PAM_USER=$(id -un) PAM_SERVICE=sudo PAM_TTY=/dev/pts/0 KITE_RUNTIME_DIR="$H/rt" PATH="$H/bin:$PATH" sh "$AN" face; rc=$?
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$H/notices" ] && break; python3 -c "import time; time.sleep(0.2)"; done
-check "the notice for administrator tasks: who is asking and what to do, sent to the asker's own desktop, never failing" bash -c \
-    "[ $rc = 0 ] && grep -q 'sudo in a terminal wants to check it is you' '$H/notices' && grep -q 'Look at the camera, or type your password.' '$H/notices' && grep -q 'org.freedesktop.Notifications.Notify' '$H/notices'"
+# stand-ins: gdbus writes down what it was asked; setpriv writes down who it became and goes on
+printf '#!/bin/sh\necho "notice: $*" >> "%s/notices"\ncase "$*" in *AuthOverlay*) [ ! -e "%s/no-card" ] ;; esac\n' "$H" "$H" > "$H/bin/gdbus"; chmod 755 "$H/bin/gdbus"
+printf '#!/bin/sh\necho "became: $2" >> "%s/notices"\nshift 5; exec "$@"\n' "$H" > "$H/bin/setpriv"; chmod 755 "$H/bin/setpriv"
+rm -rf "$H/rt" "$H/notices" "$H/no-card"; mkdir -p "$H/rt"; python3 -c "import socket, sys; s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])" "$H/rt/bus"
+printf '[video]\ntimeout = 7\n' > "$H/howdy.ini"
+notice() { PAM_USER=${ASKED:-$(id -un)} PAM_SERVICE=${SERVICE:-sudo} PAM_TTY=/dev/pts/0 KITE_RUNTIME_DIR="$H/rt" KITE_AUTH_LOCK="$H/notice.lock" KITE_HOWDY_CONFIG="$H/howdy.ini" PATH="$H/bin:$PATH" sh "$AN" "$@"; }
+said() { for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do grep -q -- "$1" "$H/notices" 2>/dev/null && return 0; python3 -c "import time; time.sleep(0.2)"; done; return 1; }
+notice face; rc=$?
+check "a try starts: the sign-in card is told who is asking, what with and for how long (Howdy's own time)" bash -c \
+    "$(declare -f said); H='$H'; [ $rc = 0 ] && said \"org.kiteos.AuthOverlay.*Activate show.*('face', 'sudo in a terminal', 7)\""
+check "run as the person themselves (sudo, the password prompts): sent as they are, with no change of user" bash -c \
+    "$(declare -f said); H='$H'; said 'Activate show' && ! grep -q '^became:' '$H/notices'"
+if [ "$(id -u)" = 0 ] && id nobody >/dev/null 2>&1; then
+    rm -f "$H/notices"; ASKED=nobody notice fingerprint
+    check "run as root for somebody else: sent as that person, to their own desktop" bash -c \
+        "$(declare -f said); H='$H'; said 'Activate show.*fingerprint' && grep -qx 'became: $(id -u nobody)' '$H/notices'"
+fi
+rm -f "$H/notices"; SERVICE=polkit-1 notice fingerprint-ok; SERVICE=polkit-1 notice face-failed
+check "how it went: \"ok\" and \"fail\" reach the card" bash -c "$(declare -f said); H='$H'; said 'Activate ok ' && said 'Activate fail '"
+rm -f "$H/notices"; notice face; notice face-failed
+check "a try that is over at once: the card still hears \"come down\" before \"failed\"" bash -c \
+    "$(declare -f said); H='$H'; said 'Activate fail ' && [ \"\$(grep -c Activate '$H/notices')\" = 2 ] && grep Activate '$H/notices' | head -n1 | grep -q 'Activate show'"
+rm -f "$H/notices"; : > "$H/no-card"; SERVICE=polkit-1 notice fingerprint
+check "no card on this desktop: a plain notification says the same" bash -c \
+    "$(declare -f said); H='$H'; said 'Notifications.Notify.*An administrator task wants to check it is you.*Touch the fingerprint reader, or type your password.'"
+rm -f "$H/no-card"
 check "no desktop session, an unknown method or nobody named: nothing is sent, and it still succeeds" bash -c \
-    "rm -f '$H/notices'; PAM_USER=\$(id -un) KITE_RUNTIME_DIR='$H/none' PATH='$H/bin':\$PATH sh '$AN' fingerprint && PAM_USER=\$(id -un) KITE_RUNTIME_DIR='$H/rt' PATH='$H/bin':\$PATH sh '$AN' voice && KITE_RUNTIME_DIR='$H/rt' PATH='$H/bin':\$PATH sh '$AN' face && [ ! -e '$H/notices' ]"
+    "rm -f '$H/notices'; PAM_USER=\$(id -un) KITE_RUNTIME_DIR='$H/none' PATH='$H/bin':\$PATH sh '$AN' fingerprint && PAM_USER=\$(id -un) KITE_RUNTIME_DIR='$H/rt' PATH='$H/bin':\$PATH sh '$AN' voice && KITE_RUNTIME_DIR='$H/rt' PATH='$H/bin':\$PATH sh '$AN' face && python3 -c 'import time; time.sleep(0.6)' && [ ! -e '$H/notices' ]"
+OVL=$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-auth-overlay
+check "the card: started by the session's D-Bus on request, takes no clicks or keys, and does not stay running" bash -c \
+    "grep -qx 'Exec=/usr/lib/kite/desktop/kite-auth-overlay --gapplication-service' '$REPO/packages/kite-desktop/usr/share/dbus-1/services/org.kiteos.AuthOverlay.service' && grep -q 'input_shape_combine_region(cairo.Region())' '$OVL' && grep -q 'set_inactivity_timeout' '$OVL' && grep -q 'Gio.SimpleAction.new(\"show\", GLib.VariantType.new(\"(ssi)\"))' '$OVL' && grep -q 'libglib2.0-bin' '$REPO/packages/kite-desktop/DEBIAN/control'"
 check "Firmware updates: fwupdmgr's answers in one plain line" mod_py "$FW" \
     'assert m.verdict(0, "Dell XPS:\n  New version 1.2") == "Updates are available" and m.verdict(2, "No updates available") == "Everything is up to date"
 assert m.verdict(2, "") == "Everything is up to date" and m.verdict(1, "No updatable devices") == "Everything is up to date" and m.verdict(1, "Failed to connect to daemon") == "Could not check" and m.verdict(127, "x") == "Not available"'
@@ -605,6 +630,75 @@ PY
 grep -qx v4l-utils '$LISTS/kite-peripherals.list.chroot' && grep -B3 'apt-get\", \"update' '$KF' | grep -q 'shutil.which(\"v4l2-ctl\") and not infrared()'"
 check "Howdy itself is not on the ISO (it is fetched for a computer that has the camera): not in the lists or a package's Depends" bash -c \
     "! grep -v '^#' '$LISTS'/*.chroot | grep -qi 'howdy\|dlib' && ! grep -qi 'howdy\|dlib' '$REPO'/packages/*/DEBIAN/control"
+
+echo "== the last battery items: keyboard backlight, fast screens, Intel's thermal daemon"
+printf '#!/bin/sh\ncase "$1" in list-sessions) echo "3 1000 someone seat0 tty7"; echo "7 1001 other - pts/1" ;; show-session) if [ "$2" = 3 ]; then printf "Type=x11\\nActive=yes\\nRemote=no\\nDisplay=:0\\nName=someone\\nUser=%%s\\n" "$(id -u)"; else printf "Type=tty\\nActive=yes\\nRemote=yes\\nDisplay=\\nUser=%%s\\n" "$(id -u)"; fi ;; esac\n' > "$H/bin/loginctl"; chmod 755 "$H/bin/loginctl"
+printf '#!/bin/sh\necho "refresh $*" >> "%s/refresh-calls"\n' "$H" > "$H/bin/kite-refresh-stub"; chmod 755 "$H/bin/kite-refresh-stub"
+printf '#!/bin/sh\necho "setpriv $*" >> "%s/refresh-calls"\n' "$H" > "$H/bin/setpriv"; chmod 755 "$H/bin/setpriv"
+K='led = S + "/class/leds/platform::kbd_backlight/brightness"
+def val(path): return open(path).read().strip()
+def battery_on(): put(S + "/class/power_supply/BAT0/type", "Battery\n"); put(S + "/class/power_supply/AC/type", "Mains\n"); put(S + "/class/power_supply/AC/online", "0\n")
+def plug(): put(S + "/class/power_supply/AC/online", "1\n")
+'
+check "keyboard backlight: off when Battery saver comes on, back to its level when plugged in" kp_py \
+    "$K"'battery_on(); put(led, "2\n"); assert kp.tune_keyboard("saving") == "keyboard backlight off" and val(led) == "0" and val(kp.KBD_MARK) == led + "\t2"
+plug(); assert kp.tune_keyboard("ac") == "keyboard backlight back" and val(led) == "2" and not os.path.exists(kp.KBD_MARK)'
+check "only at the change of mode: switched on again with its key, it stays on, and is not turned up on plugging in" kp_py \
+    "$K"'put(led, "2\n"); kp.tune_keyboard("saving"); put(led, "1\n"); assert kp.tune_keyboard("saving") is None and val(led) == "1"; assert kp.tune_keyboard("ac") is None and val(led) == "1" and not os.path.exists(kp.KBD_MARK)'
+check "Balanced switches it off too; already off, no backlight at all, or KEYBOARD_BACKLIGHT=0: nothing is written" kp_py \
+    "$K"'put(led, "3\n"); assert kp.tune_keyboard("balanced") == "keyboard backlight off"; kp.tune_keyboard("full"); assert val(led) == "3"
+put(led, "0\n"); assert kp.tune_keyboard("saving") is None and kp.tune_keyboard("ac") is None and val(led) == "0"
+os.remove(led); assert kp.tune_keyboard("saving") is None; kp.tune_keyboard("ac")
+put(led, "2\n"); put(os.environ["KITE_ETC"] + "/power.conf", "KEYBOARD_BACKLIGHT=0\n"); assert kp.tune_keyboard("saving") is None and val(led) == "2"'
+check "who is at the screen: the active local X11 session, not a remote or text one" kp_py \
+    'import pwd; me = pwd.getpwuid(os.getuid()); assert kp.desktops() == [(me.pw_name, me.pw_uid, me.pw_gid, ":0", me.pw_dir)], kp.desktops()'
+R="import pwd; kp.REFRESH = '$H/bin/kite-refresh-stub'; log = '$H/refresh-calls'
+if os.path.exists(log): os.remove(log)
+def calls(): return open(log).read().splitlines() if os.path.exists(log) else []
+"
+check "fast screens: the helper is run as the person at the screen when Battery saver comes on, and again when it ends" kp_py \
+    "$R"'assert kp.tune_refresh("saving") == "fast screens at 60 Hz" and len(calls()) == 1 and calls()[0].endswith("kite-refresh-stub saver") and "DISPLAY=:0" in calls()[0] and "--reuid %d" % os.getuid() in calls()[0], calls()
+assert kp.tune_refresh("saving") is None and len(calls()) == 1
+assert kp.tune_refresh("ac") == "screens back to their own rate" and calls()[1].endswith("kite-refresh-stub normal")'
+check "not in Balanced or Best performance; nothing is run at a start plugged in; REFRESH_RATE_SAVER=0 keeps the rate" kp_py \
+    "$R"'assert kp.tune_refresh("ac") is None and calls() == []; assert kp.tune_refresh("balanced") is None and kp.tune_refresh("full") is None and calls() == []
+put(os.environ["KITE_ETC"] + "/display.conf", "REFRESH_RATE_SAVER=0\n"); assert kp.tune_refresh("saving") is None and calls() == []
+kp.REFRESH = os.environ["KITE_ETC"] + "/no-such-helper"; os.remove(os.environ["KITE_ETC"] + "/display.conf"); assert kp.tune_refresh("saving") is None'
+KR=$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-refresh
+printf '#!/bin/sh\nif [ "$1" = --query ]; then cat "%s/xrandr.out"; else echo "xrandr $*" >> "%s/xrandr-calls"; fi\n' "$H" "$H" > "$H/bin/xrandr"; chmod 755 "$H/bin/xrandr"
+kr_py() { XDG_CACHE_HOME="$H/rcache" KITE_POWER_STATE="$H/rstate" PATH="$H/bin:$PATH" python3 - "$KR" <<KREOF
+import importlib.machinery, importlib.util, os, shutil, sys
+loader = importlib.machinery.SourceFileLoader("kr", sys.argv[1])
+spec = importlib.util.spec_from_loader("kr", loader); kr = importlib.util.module_from_spec(spec); loader.exec_module(kr)
+shutil.rmtree("$H/rcache", ignore_errors=True)
+for f in ("$H/xrandr-calls", "$H/rstate"):
+    if os.path.exists(f): os.remove(f)
+def screen(text): open("$H/xrandr.out", "w").write(text)
+def calls(): return open("$H/xrandr-calls").read().splitlines() if os.path.exists("$H/xrandr-calls") else []
+def mode(text): open("$H/rstate", "w").write(text + "\n")
+FAST = "Screen 0: minimum 320 x 200\neDP-1 connected primary 2880x1800+0+0 (normal left) 302mm x 189mm\n   2880x1800    120.00*+  60.00  \n   1920x1200    120.00    60.00  \nHDMI-1 connected 1920x1080+2880+0\n   1920x1080    144.00*   60.00  \nDP-1 disconnected\n"
+SLOWED = FAST.replace("120.00*+  60.00  ", "120.00 +  60.00* ")
+PLAIN = "eDP-1 connected primary 1366x768+0+0\n   1366x768      60.00*+  40.00  \n"
+$1
+KREOF
+}
+check "kite-refresh reads xrandr: the built-in screen's mode, its rate now and the rates it has; monitors left out" kr_py \
+    'assert kr.screens(FAST) == {"eDP-1": ("2880x1800", 120.0, [120.0, 60.0])}, kr.screens(FAST); assert kr.screens(PLAIN) == {"eDP-1": ("1366x768", 60.0, [60.0, 40.0])}
+assert kr.slow_rate([120.0, 60.0, 48.0]) == 60.0 and kr.slow_rate([144.0, 59.94]) == 59.94 and kr.slow_rate([165.0, 90.0]) is None'
+check "saver: a 120 Hz laptop screen goes to 60 Hz and the rate to return to is remembered; normal puts it back" kr_py \
+    'screen(FAST); assert kr.main(["saver"]) == 0 and calls() == ["xrandr --output eDP-1 --mode 2880x1800 --rate 60.00"], calls(); assert kr.remembered() == {"eDP-1": "120.00"}
+screen(SLOWED); assert kr.main(["normal"]) == 0 and calls()[1] == "xrandr --output eDP-1 --mode 2880x1800 --rate 120.00" and not os.path.exists(kr.CACHE)'
+check "a 60 Hz screen (the Chromebook), or one with no 60 Hz mode, is never touched; saving twice keeps the first rate" kr_py \
+    'screen(PLAIN); kr.main(["saver"]); kr.main(["normal"]); assert calls() == [] and not os.path.exists(kr.CACHE)
+screen(FAST.replace("120.00*+  60.00  ", "165.00*+  90.00  ")); kr.main(["saver"]); assert calls() == []
+screen(FAST); kr.main(["saver"]); screen(SLOWED); kr.main(["saver"]); assert kr.remembered() == {"eDP-1": "120.00"} and len(calls()) == 1'
+check "at login: follows the power mode KiteOS is in" kr_py \
+    'screen(FAST); mode("saving"); kr.main(["auto"]); assert calls() == ["xrandr --output eDP-1 --mode 2880x1800 --rate 60.00"]
+screen(SLOWED); mode("balanced"); kr.main(["auto"]); assert calls()[-1].endswith("--rate 120.00"); assert kr.main(["fast"]) == 2'
+check "nothing stays running for the screen rate: one run at login, the rest from kite-power" bash -c \
+    "grep -qx 'Exec=/usr/lib/kite/desktop/kite-refresh auto' '$REPO/packages/kite-desktop/etc/xdg/autostart/kite-refresh.desktop' && ! grep -q 'while True\|timeout_add\|sleep' '$KR' && grep -qx 'REFRESH_RATE_SAVER=1' '$REPO/packages/kite-desktop/etc/kite/display.conf'"
+check "Intel's thermal daemon is on the ISO but starts only where the firmware has Intel's tables for it" bash -c \
+    "grep -qx thermald '$LISTS/kite-base.list.chroot' && grep -qx 'ConditionPathExistsGlob=/sys/bus/platform/devices/\*/data_vault' '$REPO/packages/kite-system/usr/lib/systemd/system/thermald.service.d/kite.conf' && grep -qx 'KEYBOARD_BACKLIGHT=1' '$REPO/packages/kite-system/etc/kite/power.conf'"
 
 echo
 echo "hardware tests: $pass passed, $fail failed"

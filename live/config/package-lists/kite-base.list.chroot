@@ -57,6 +57,9 @@ upower
 # Saving power on battery (KiteOS settings in /etc/tlp.d/60-kite.conf; also a
 # kite-system dependency, so kite-update brings it)
 tlp
+# Intel's thermal daemon: starts only where the firmware has Intel's tables
+# for it (/usr/lib/systemd/system/thermald.service.d/kite.conf)
+thermald
 earlyoom
 plymouth
 plymouth-themes

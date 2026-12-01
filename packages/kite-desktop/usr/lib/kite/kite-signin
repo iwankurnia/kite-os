@@ -22,9 +22,19 @@ goes on to the password. Taking the last method off removes the block, and
 the file is as Debian shipped it. Nothing else in /etc/pam.d is touched, and
 the methods' own all-or-nothing switch (pam-auth-update) is kept off.
 
-For administrator tasks a line before the method shows a notice on the
-desktop (kite-auth-notice): something is asking, look at the camera or touch
-the reader. It can never fail a sign-in.
+For administrator tasks, where a desktop is there to show it, lines round
+the method tell the sign-in card (kite-auth-notice, kite-auth-overlay) that
+a try starts, that it let you in, or that it did not:
+
+    auth optional                        pam_exec.so quiet NOTICE face
+    auth [success=ok default=1]          the method
+    auth [success=done default=ignore]   pam_exec.so quiet NOTICE face-ok
+    auth optional                        pam_exec.so quiet NOTICE face-failed
+
+A match goes on to the "ok" line, which ends the sign-in with success;
+anything else skips that line, tells the card, and goes on to the password.
+Should the "ok" line itself fail (the script gone), the password is asked
+for: it can make a sign-in ask more, never less.
 """
 import os
 import re
@@ -74,8 +84,12 @@ def methods_in(text):
     block = re.search(re.escape(BEGIN) + r"\n(.*?)" + re.escape(END), text or "", re.S)
     on = set()
     for line in (block.group(1).split("\n") if block else []):
-        if re.match(r"auth\s+sufficient\s", line):
-            on.add("fingerprint" if "pam_fprintd.so" in line else "face")
+        if "pam_exec.so" in line:
+            continue                        # the lines for the sign-in card
+        if "pam_fprintd.so" in line:
+            on.add("fingerprint")
+        elif "pam_howdy.so" in line:
+            on.add("face")
     return on
 
 
@@ -90,8 +104,12 @@ def with_block(text, service, on):
     for m in METHODS:
         if m in on and module(m):
             if service in NOTICED:
-                lines.append("auth\toptional\tpam_exec.so quiet %s %s" % (NOTICE, m))
-            lines.append("auth\tsufficient\t%s" % module(m))
+                lines += ["auth\toptional\tpam_exec.so quiet %s %s" % (NOTICE, m),
+                          "auth\t[success=ok default=1]\t%s" % module(m),
+                          "auth\t[success=done default=ignore]\tpam_exec.so quiet %s %s-ok" % (NOTICE, m),
+                          "auth\toptional\tpam_exec.so quiet %s %s-failed" % (NOTICE, m)]
+            else:
+                lines.append("auth\tsufficient\t%s" % module(m))
     if not lines:
         return text
     rows = text.split("\n")
