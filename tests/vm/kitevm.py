@@ -3,7 +3,11 @@
 
   kitevm.py start NAME --iso X.iso [--disk D.qcow2] [--usb U.img] [--mem 4096] [--smp 2]
                       [--kernel K --initrd I --append "..."] [--boot-disk]
-  kitevm.py shot NAME out.png          screenshot of the VM display
+                      [--secure-boot | --bios] [--stick]
+                                       --secure-boot: UEFI that enforces Secure Boot
+                                       --bios: a computer without UEFI (SeaBIOS)
+                                       --stick: the ISO as a USB stick, not a CD
+  kitevm.py shot NAME out.png         screenshot of the VM display
   kitevm.py keys NAME ctrl-alt-t ret   press key combos (QEMU qcodes joined by '-')
   kitevm.py type NAME "text"           type text
   kitevm.py click NAME X Y [left|right|middle] [--double]
@@ -35,6 +39,10 @@ import time
 RUN = os.environ.get("KITEVM_DIR", "/tmp/kitevm")
 OVMF_CODE = "/usr/share/OVMF/OVMF_CODE_4M.fd"
 OVMF_VARS = "/usr/share/OVMF/OVMF_VARS_4M.fd"
+# The same firmware built to enforce Secure Boot, and variables with
+# Microsoft's keys enrolled, as a new laptop has them (--secure-boot).
+OVMF_CODE_SB = "/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"
+OVMF_VARS_SB = "/usr/share/OVMF/OVMF_VARS_4M.ms.fd"
 W, H = (int(v) for v in os.environ.get("KITEVM_RES", "1366x768").split("x"))
 
 
@@ -70,21 +78,39 @@ def start(name, argv):
     ap.add_argument("--mem", default="4096"); ap.add_argument("--smp", default="2")
     ap.add_argument("--kernel"); ap.add_argument("--initrd"); ap.add_argument("--append")
     ap.add_argument("--boot-disk", action="store_true")
+    ap.add_argument("--secure-boot", action="store_true")
+    # A computer without UEFI: no firmware flash at all, so QEMU starts its
+    # own legacy BIOS (SeaBIOS, a dependency of qemu-system-x86).
+    ap.add_argument("--bios", action="store_true")
+    # The ISO as the USB stick it is written to. A stick is started through
+    # its partition table (the boot sector on BIOS, the EFI partition on
+    # UEFI), a CD through its El Torito record: two different ways in.
+    ap.add_argument("--stick", action="store_true")
     a = ap.parse_args(argv)
+    if a.bios and a.secure_boot:
+        sys.exit("--bios and --secure-boot do not go together: Secure Boot is a UEFI feature")
     os.makedirs(RUN, exist_ok=True)
-    vars_file = p(name, "vars")
-    if not os.path.exists(vars_file):
-        shutil.copy(OVMF_VARS, vars_file)
+    firmware = []
+    if not a.bios:
+        code, vars_from = (OVMF_CODE_SB, OVMF_VARS_SB) if a.secure_boot else (OVMF_CODE, OVMF_VARS)
+        if not (os.path.exists(code) and os.path.exists(vars_from)):
+            sys.exit(f"firmware not found: {code} / {vars_from} (package ovmf)")
+        vars_file = p(name, "vars")
+        if not os.path.exists(vars_file):
+            shutil.copy(vars_from, vars_file)
+        firmware = ["-drive", f"if=pflash,format=raw,readonly=on,file={code}",
+                    "-drive", f"if=pflash,format=raw,file={vars_file}"]
     cmd = [
         "qemu-system-x86_64", "-name", name,
-        "-machine", "q35",
+        # Secure Boot's variables are only safe from the guest with SMM
+        *(["-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on"]
+          if a.secure_boot else ["-machine", "q35"]),
         *(["-accel", "kvm"] if os.access("/dev/kvm", os.W_OK) else []),
         "-accel", "tcg,thread=multi,tb-size=1024",   # fallback when there is no KVM
         # Denverton = Goldmont, the closest QEMU model to the N4020 (Goldmont Plus)
         "-cpu", os.environ.get("KITEVM_CPU", "Denverton"),
         "-smp", a.smp, "-m", a.mem,
-        "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
-        "-drive", f"if=pflash,format=raw,file={vars_file}",
+        *firmware,
         "-device", f"VGA,xres={W},yres={H},edid=on",
         "-device", "qemu-xhci,id=xhci", "-device", "usb-tablet,bus=xhci.0",
         "-device", "ahci,id=ahci",
@@ -96,9 +122,13 @@ def start(name, argv):
         "-display", "none", "-daemonize", "-pidfile", p(name, "pid"),
     ]
     if a.iso:
-        cmd += ["-drive", f"id=cd0,if=none,media=cdrom,readonly=on,file={a.iso}",
-                "-device", "ide-cd,drive=cd0,bus=ahci.0" + (
-                    "" if a.kernel else ",bootindex=2" if a.boot_disk else ",bootindex=0")]
+        order = "" if a.kernel else ",bootindex=2" if a.boot_disk else ",bootindex=0"
+        if a.stick:
+            cmd += ["-drive", f"id=stick0,if=none,format=raw,readonly=on,file={a.iso}",
+                    "-device", "usb-storage,id=stick,drive=stick0,bus=xhci.0,removable=on" + order]
+        else:
+            cmd += ["-drive", f"id=cd0,if=none,media=cdrom,readonly=on,file={a.iso}",
+                    "-device", "ide-cd,drive=cd0,bus=ahci.0" + order]
     if a.disk:
         # The Chromebook's eMMC shows up as mmcblk0; emulate it with an SD/MMC host.
         cmd += ["-drive", f"id=d0,if=none,format=qcow2,file={a.disk},cache=unsafe,discard=unmap"]

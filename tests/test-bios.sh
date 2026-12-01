@@ -1,0 +1,274 @@
+#!/bin/bash
+# shellcheck disable=SC2016  # the tests match literal $... text
+# Tests for computers without UEFI (legacy BIOS): how the ISO is built to
+# start on them, the stick's boot menu on both kinds of firmware, the
+# installer's partition table and boot loader package, what the installed
+# system assumes, and the VM driver's BIOS options. Safe: works only inside a
+# temp directory, with stand-ins for dpkg, dpkg-query, apt-get, grub-probe,
+# debconf-set-selections, findmnt, lsblk and qemu.
+# What only a VM or a real computer can show is in docs/notes/bios-boot.md.
+set -uo pipefail
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+pass=0; fail=0
+ok()   { echo "  ok   $*"; pass=$((pass + 1)); }
+bad()  { echo "  FAIL $*"; fail=$((fail + 1)); }
+check() { local msg=$1; shift; if "$@"; then ok "$msg"; else bad "$msg"; fi; }
+
+LISTS=$REPO/live/config/package-lists
+CAL=$REPO/live/config/includes.chroot/etc/calamares
+INST=$REPO/live/config/includes.chroot/usr/lib/kite/installer
+GRUBDIR=$REPO/live/config/bootloaders/grub-pc
+B=$T/b; mkdir -p "$B/bin"
+
+echo "== the ISO: one stick for UEFI and BIOS"
+check "live-build makes both boot loaders: GRUB for BIOS beside GRUB for UEFI" \
+    grep -q -- '--bootloaders "grub-pc,grub-efi"' "$REPO/live/auto/config"
+check "the UEFI side is as before: Secure Boot files, a hybrid image for USB sticks" bash -c \
+    "grep -q -- '--uefi-secure-boot enable' '$REPO/live/auto/config' && grep -q -- '--binary-images iso-hybrid' '$REPO/live/auto/config'"
+check "GRUB's BIOS files are in the image (grub-pc-bin), beside the UEFI packages" bash -c \
+    "grep -qx grub-pc-bin '$LISTS/kite-base.list.chroot' && grep -qx grub-efi-amd64 '$LISTS/kite-base.list.chroot' && grep -qx shim-signed '$LISTS/kite-base.list.chroot' && grep -qx grub-efi-amd64-signed '$LISTS/kite-base.list.chroot'"
+check "grub-pc itself is on no package list (it cannot be installed together with grub-efi-amd64)" bash -c \
+    "! grep -qx 'grub-pc' '$LISTS'/*.chroot"
+
+echo "== the stick's boot menu: one configuration, graphics by firmware"
+CFG=$GRUBDIR/config.cfg
+# GRUB's script language is close enough to the shell's for this file: run it
+# with stand-ins for GRUB's commands and note the modules it loads.
+modules() {  # modules PLATFORM [nofont]
+    NOFONT=${2:-} bash -c '
+        insmod() { printf "%s " "$1"; }
+        loadfont() { [ -z "$NOFONT" ]; }
+        source() { :; }
+        terminal_output() { :; }
+        play() { :; }
+        grub_platform=$1; prefix=/boot/grub
+        . "$2"' _ "$1" "$CFG"
+}
+check "BIOS: the menu draws through the video BIOS (vbe, vga), no UEFI graphics modules asked for" bash -c \
+    "[ '$(modules pc)' = 'vbe vga video_bochs video_cirrus gfxterm png play ' ]"
+check "UEFI: the same modules in the same order as before BIOS support" bash -c \
+    "[ '$(modules efi)' = 'efi_gop efi_uga video_bochs video_cirrus gfxterm png play ' ]"
+check "no font found: every graphics driver GRUB has, on both" bash -c \
+    "[ '$(modules pc nofont)' = 'all_video gfxterm png play ' ] && [ '$(modules efi nofont)' = 'all_video gfxterm png play ' ]"
+check "the firmware settings entry is offered on UEFI only" bash -c \
+    "grep -B1 -A3 'UEFI Firmware Settings' '$GRUBDIR/grub.cfg' | grep -q 'if \[ \"\${grub_platform}\" = \"efi\" \]'"
+if command -v grub-script-check >/dev/null 2>&1; then
+    check "GRUB accepts the menu files (grub-script-check)" bash -c "grub-script-check '$CFG' && grub-script-check '$GRUBDIR/theme.cfg'"
+else
+    echo "  skip grub-script-check is not installed here (package grub-common)"
+fi
+mkdir -p "$B/iso/boot/grub"
+printf 'menuentry "Live system (amd64)" --hotkey=l {\n}\nmenuentry "Live system (amd64 fail-safe mode)" {\n}\n' > "$B/iso/boot/grub/grub.cfg"
+(cd "$B/iso" && sh "$REPO/live/config/hooks/normal/0950-kite-boot-menu.hook.binary")
+check "one grub.cfg serves both: the KiteOS entry names are in it" bash -c \
+    "grep -q 'menuentry \"Try or install KiteOS\"' '$B/iso/boot/grub/grub.cfg' && grep -q 'menuentry \"Try KiteOS (safe graphics)\"' '$B/iso/boot/grub/grub.cfg' && ! grep -q 'Live system' '$B/iso/boot/grub/grub.cfg'"
+
+echo "== the installer: partition table and boot loader steps"
+check "partition table by firmware: the type is not forced, so Calamares makes GPT on UEFI and MBR on BIOS" python3 - "$CAL" <<'PY'
+import sys, yaml
+c = yaml.safe_load(open(sys.argv[1] + '/modules/partition.conf'))
+assert 'defaultPartitionTableType' not in c and 'requiredPartitionTableType' not in c, c
+# the UEFI layout itself is untouched
+assert c['efi'] == {'mountPoint': '/boot/efi', 'recommendedSize': '300MiB', 'minimumSize': '32MiB', 'label': 'EFI'}, c['efi']
+assert c['initialPartitioningChoice'] == 'erase' and c['defaultFileSystemType'] == 'ext4' and c['userSwapChoices'] == ['none'], c
+PY
+check "the BIOS step runs in the new system, after the hibernation set-up and before Debian's boot loader steps" python3 - "$CAL" <<'PY'
+import sys, yaml
+d = sys.argv[1]
+s = yaml.safe_load(open(d + '/settings.conf'))
+inst = {i['id']: i for i in s['instances']}
+assert inst['kite-bios'] == {'id': 'kite-bios', 'module': 'shellprocess', 'config': 'shellprocess-kite-bios.conf'}, inst
+seq = [x for step in s['sequence'] for x in step.get('exec', [])]
+order = [seq.index(x) for x in ('shellprocess@kite-hibernate', 'shellprocess@kite-bios', 'bootloader-config', 'grubcfg', 'bootloader', 'initramfs', 'shellprocess@kite-finish')]
+assert order == sorted(order), seq
+c = yaml.safe_load(open(d + '/modules/shellprocess-kite-bios.conf'))
+# the leading "-": a failure there does not abort the install
+assert c['script'] == ['-/usr/lib/kite/installer/bios-grub'] and c['dontChroot'] is False and c['timeout'] >= 120, c
+PY
+check "no boot loader settings of KiteOS's own: Debian's bootloader.conf (GRUB, EFI fallback) stays in charge on UEFI" \
+    test ! -e "$CAL/modules/bootloader.conf"
+
+echo "== the installer on a computer without UEFI: grub-pc in place of grub-efi-amd64"
+BG=$INST/bios-grub
+check "the script is there and can be run" test -x "$BG"
+# Stand-ins, driven by files under $B
+cat > "$B/bin/dpkg-query" <<EOF
+#!/bin/sh
+# only "-W -f=\\\${db:Status-Abbrev} PACKAGE" is asked
+for p in "\$@"; do :; done
+if grep -qx "\$p" "$B/installed" 2>/dev/null; then printf 'ii '; exit 0; fi
+exit 1
+EOF
+cat > "$B/bin/dpkg" <<EOF
+#!/bin/sh
+echo "dpkg \$* [frontend=\${DEBIAN_FRONTEND:-}]" >> "$B/calls"
+[ -e "$B/dpkg-fails" ] && exit 1
+echo grub-pc >> "$B/installed"
+EOF
+cat > "$B/bin/grub-probe" <<EOF
+#!/bin/sh
+echo "grub-probe \$*" >> "$B/calls"
+cat "$B/probe" 2>/dev/null
+EOF
+cat > "$B/bin/debconf-set-selections" <<EOF
+#!/bin/sh
+cat > "$B/selections"
+EOF
+cat > "$B/bin/findmnt" <<EOF
+#!/bin/sh
+cat "$B/findmnt" 2>/dev/null
+EOF
+cat > "$B/bin/lsblk" <<EOF
+#!/bin/sh
+cat "$B/lsblk" 2>/dev/null
+EOF
+chmod 755 "$B"/bin/*
+reset() {
+    rm -rf "$B/sys" "$B/debs" "$B/byid" "${B:?}/dev" "$B/calls" "$B/selections" "$B/installed" "$B/dpkg-fails" "$B/probe" "$B/findmnt" "$B/lsblk" "$B/out"
+    mkdir -p "$B/sys/firmware" "$B/debs" "$B/byid" "$B/dev"
+    : > "$B/installed"; : > "$B/dev/sda"; : > "$B/dev/sda1"
+    echo "$B/dev/sda" > "$B/probe"
+}
+bg() { KITE_SYS="$B/sys" KITE_BIOS_DEBS="$B/debs" KITE_BYID="$B/byid" PATH="$B/bin:$PATH" sh "$BG" > "$B/out" 2>&1; }
+deb() { : > "$B/debs/grub-pc_2.12-9+deb13u4_amd64.deb"; }
+
+reset; mkdir -p "$B/sys/firmware/efi/efivars"; deb; bg; rc=$?
+check "UEFI computer: the script ends at once and touches nothing (no dpkg, no question to GRUB)" bash -c \
+    "[ $rc -eq 0 ] && [ ! -e '$B/calls' ] && [ ! -e '$B/selections' ] && grep -q 'UEFI firmware: nothing to do' '$B/out'"
+
+reset; deb
+ln -s "$B/dev/sda1" "$B/byid/ata-DISK_123-part1"; ln -s "$B/dev/sda" "$B/byid/ata-DISK_123"; ln -s "$B/dev/sda" "$B/byid/wwn-0x5000"
+bg; rc=$?
+check "BIOS computer: grub-pc is installed from the image's copy, without questions" bash -c \
+    "[ $rc -eq 0 ] && grep -qxF 'dpkg -i $B/debs/grub-pc_2.12-9+deb13u4_amd64.deb [frontend=noninteractive]' '$B/calls'"
+check "and is told its disk, by a name that survives a changed disk order (not a partition's)" bash -c \
+    "[ \"\$(cat '$B/selections')\" = 'grub-pc grub-pc/install_devices multiselect $B/byid/ata-DISK_123' ]"
+check "the disk is the one /boot is on, as GRUB sees it" grep -qx 'grub-probe --target=disk /boot' "$B/calls"
+
+reset; deb; bg
+check "a disk without such a name (some virtual disks): its plain device" bash -c \
+    "[ \"\$(cat '$B/selections')\" = 'grub-pc grub-pc/install_devices multiselect $B/dev/sda' ]"
+
+reset; deb; echo grub-pc > "$B/installed"; bg; rc=$?
+check "grub-pc already there (Debian's own step fetched it): not installed twice, the disk is still recorded" bash -c \
+    "[ $rc -eq 0 ] && ! grep -q '^dpkg -i' '$B/calls' && grep -q 'install_devices multiselect $B/dev/sda' '$B/selections'"
+
+reset; bg; rc=$?
+check "no copy in the image: nothing is changed and the install goes on (GRUB still installs from grub-pc-bin)" bash -c \
+    "[ $rc -eq 0 ] && [ ! -e '$B/calls' ] && [ ! -e '$B/selections' ] && grep -q 'no grub-pc package' '$B/out'"
+
+reset; deb; : > "$B/dpkg-fails"; bg; rc=$?
+check "dpkg fails: said, no disk recorded for a package that is not there, the install goes on" bash -c \
+    "[ $rc -eq 0 ] && [ ! -e '$B/selections' ] && grep -q 'could not be installed' '$B/out'"
+
+reset; deb; : > "$B/probe"; echo "$B/dev/sda1" > "$B/findmnt"; printf '%s part\n%s disk\n' "$B/dev/sda1" "$B/dev/sda" > "$B/lsblk"; bg
+check "GRUB cannot name the disk: the disk under the mounted /boot is taken" bash -c \
+    "[ \"\$(cat '$B/selections')\" = 'grub-pc grub-pc/install_devices multiselect $B/dev/sda' ]"
+reset; deb; : > "$B/probe"; bg; rc=$?
+check "no disk found at all: nothing is recorded rather than a guess, and it is said" bash -c \
+    "[ $rc -eq 0 ] && [ ! -e '$B/selections' ] && grep -q 'could not tell which disk' '$B/out'"
+
+echo "== the image carries grub-pc (hook 0750)"
+HK=$REPO/live/config/hooks/normal/0750-kite-bios-grub.hook.chroot
+H2=$T/h; mkdir -p "$H2/bin"
+cat > "$H2/bin/dpkg-query" <<EOF
+#!/bin/sh
+printf '%s' "\$(cat "$H2/version" 2>/dev/null)"
+EOF
+cat > "$H2/bin/apt-get" <<EOF
+#!/bin/sh
+echo "apt-get \$*" >> "$H2/calls"
+[ -e "$H2/offline" ] && exit 100
+v=\${2#grub-pc=}
+: > "grub-pc_\${v}_amd64.deb"
+EOF
+chmod 755 "$H2"/bin/*
+hook() { KITE_BIOS_DEBS="$H2/debs" PATH="$H2/bin:$PATH" sh "$HK" > "$H2/out" 2>&1; }
+echo '2.12-9+deb13u4' > "$H2/version"; mkdir -p "$H2/debs"; : > "$H2/debs/grub-pc_OLD_amd64.deb"; hook; rc=$?
+check "the build downloads grub-pc in exactly the version of the installed GRUB files, and only that one" bash -c \
+    "[ $rc -eq 0 ] && grep -qx 'apt-get download grub-pc=2.12-9+deb13u4' '$H2/calls' && [ \"\$(ls '$H2/debs')\" = 'grub-pc_2.12-9+deb13u4_amd64.deb' ]"
+rm -rf "$H2/debs" "$H2/calls"; : > "$H2/offline"; hook; rc=$?
+check "a failed download stops the build (no ISO that quietly lacks the package)" test "$rc" -ne 0
+rm -f "$H2/offline" "$H2/calls"; : > "$H2/version"; hook; rc=$?
+check "GRUB's BIOS files missing from the image: the build stops and says which list" bash -c \
+    "[ $rc -ne 0 ] && [ ! -e '$H2/calls' ] && grep -q 'kite-base.list.chroot' '$H2/out'"
+check "the hook runs while the build still has its package sources (before the clean-up hook)" bash -c \
+    "[ -x '$HK' ] && ls '$REPO/live/config/hooks/normal' | sort | awk '/kite-bios-grub/ { seen = 1 } /kite-cleanup/ { exit !seen }'"
+check "the installed system does not keep the copy: the last installer step removes it" \
+    grep -qx '    rm -rf /usr/share/kite/bios' "$INST/finish-install"
+
+echo "== the installed system on BIOS: nothing assumes UEFI"
+FI=$INST/finish-install
+printf '#!/bin/sh\necho "systemctl $*" >> "%s/calls"\n' "$B" > "$B/bin/systemctl"; chmod 755 "$B/bin/systemctl"
+rm -rf "$B/noefi" "$B/calls"
+KITE_EFI_DIR="$B/noefi" PATH="$B/bin:$PATH" sh "$FI"; rc=$?
+check "no EFI partition (a BIOS install): the boot-file step does nothing, and does not fail" bash -c \
+    "[ $rc -eq 0 ] && [ ! -e '$B/noefi' ] && [ ! -e '$B/calls' ]"
+check "resume settings and boot defaults go through /etc/default/grub.d, the same for either GRUB: no word of EFI in them" bash -c \
+    "! grep -qi 'efi' '$REPO/packages/kite-system/usr/sbin/kite-hibernate-setup' '$REPO/packages/kite-system/etc/default/grub.d/kite.cfg'"
+KP=$REPO/packages/kite-system/usr/sbin/kite-power
+kp_py() { KITE_SYS="$B/psys" KITE_RUN="$B/prun" KITE_ETC="$B/petc" KITE_VAR="$B/pvar" KITE_TLP_BOOST="$B/61.conf" KITE_HIBERNATE_CONF="$B/70-kite-hibernate.conf" KITE_LID_SLEEP="$B/logind/90-kite-no-hibernate.conf" PATH="$B/bin:$PATH" python3 - "$KP" <<KPEOF
+import importlib.machinery, importlib.util, os, shutil, sys
+loader = importlib.machinery.SourceFileLoader("kp", sys.argv[1])
+spec = importlib.util.spec_from_loader("kp", loader); kp = importlib.util.module_from_spec(spec); loader.exec_module(kp)
+S = os.environ["KITE_SYS"]
+for d in (S, os.path.dirname(kp.LID_SLEEP), os.environ["KITE_RUN"], os.environ["KITE_ETC"], os.environ["KITE_VAR"]): shutil.rmtree(d, ignore_errors=True)
+for f in (kp.HIBERNATE_CONF, "$B/calls"):
+    if os.path.exists(f): os.remove(f)
+def put(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True); open(path, "w").write(data)
+$1
+KPEOF
+}
+check "kite-power on BIOS: no firmware variables and no lockdown file, or lockdown [none]: hibernation is not refused" kp_py \
+    'os.makedirs(S + "/firmware"); assert not os.path.exists(S + "/firmware/efi") and not kp.locked_down()
+put(S + "/kernel/security/lockdown", "[none] integrity confidentiality\n"); assert not kp.locked_down()'
+check "kite-power on BIOS, hibernation set up: the lid setting is left alone, nothing mentions Secure Boot" kp_py \
+    'put(kp.HIBERNATE_CONF, "x"); put(S + "/kernel/security/lockdown", "[none] integrity confidentiality\n")
+assert not kp.no_hibernation() and kp.tune_lid() is None and not os.path.exists(kp.LID_SLEEP) and not os.path.exists("'"$B"'/calls")
+assert not any("Secure Boot" in line for line in kp.sleep_report()), kp.sleep_report()'
+
+echo "== VM test: a computer without UEFI"
+KV=$REPO/tests/vm/kitevm.py
+V=$T/vm; mkdir -p "$V/bin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/args"\n' "$V" > "$V/bin/qemu-system-x86_64"; chmod 755 "$V/bin/qemu-system-x86_64"
+kv() { rm -f "$V/args"; KITEVM_DIR="$V/run" PATH="$V/bin:$PATH" python3 "$KV" start t "$@" > "$V/out" 2>&1; }
+kv --bios --iso /x/kite.iso --disk /x/disk.qcow2; rc=$?
+check "--bios: QEMU gets no firmware flash (so it starts SeaBIOS), and no OVMF is needed for it" bash -c \
+    "[ $rc -eq 0 ] && ! grep -q pflash '$V/args' && [ ! -e '$V/run/t.vars' ] && grep -qx q35 '$V/args'"
+check "--bios: the ISO is a CD and starts first, the disk second" bash -c \
+    "grep -qx 'ide-cd,drive=cd0,bus=ahci.0,bootindex=0' '$V/args' && grep -qx 'nvme,serial=kite-emmc,drive=d0,bootindex=1' '$V/args'"
+kv --bios --stick --iso /x/kite.iso; rc=$?
+check "--stick: the ISO is a USB stick (read-only, started first), not a CD" bash -c \
+    "[ $rc -eq 0 ] && grep -qx 'usb-storage,id=stick,drive=stick0,bus=xhci.0,removable=on,bootindex=0' '$V/args' && grep -qx 'id=stick0,if=none,format=raw,readonly=on,file=/x/kite.iso' '$V/args' && ! grep -q 'ide-cd' '$V/args'"
+kv --bios --stick --iso /x/kite.iso --kernel /x/vmlinuz --initrd /x/initrd --append "boot=live"; rc=$?
+check "--stick with QEMU's own kernel loader: the stick is there for the live system, no boot order" bash -c \
+    "[ $rc -eq 0 ] && grep -qx 'usb-storage,id=stick,drive=stick0,bus=xhci.0,removable=on' '$V/args' && grep -qx -- '-kernel' '$V/args'"
+kv --bios --secure-boot --iso /x/kite.iso; rc=$?
+check "--bios with --secure-boot is refused (Secure Boot is a UEFI feature), QEMU is not started" bash -c \
+    "[ $rc -ne 0 ] && [ ! -e '$V/args' ] && grep -q 'do not go together' '$V/out'"
+kv --iso /x/kite.iso; rc=$?
+if [ -f /usr/share/OVMF/OVMF_CODE_4M.fd ] && [ -f /usr/share/OVMF/OVMF_VARS_4M.fd ]; then
+    check "without --bios nothing changed: UEFI firmware flash and its variables, the ISO a CD" bash -c \
+        "[ $rc -eq 0 ] && [ \"\$(grep -c pflash '$V/args')\" = 2 ] && [ -e '$V/run/t.vars' ] && grep -qx 'ide-cd,drive=cd0,bus=ahci.0,bootindex=0' '$V/args'"
+else
+    check "without --bios nothing changed: UEFI firmware is asked for (none installed here, so it stops)" bash -c \
+        "[ $rc -ne 0 ] && [ ! -e '$V/args' ] && grep -q 'firmware not found' '$V/out'"
+fi
+CI=$REPO/tests/vm/ci-vm-test.sh
+check "the VM test script is valid shell" bash -n "$CI"
+check "the VM test has the BIOS part: stick menu, GRUB starting Linux, install, installed system; and it can be left out" bash -c \
+    "grep -q -- '--bios --stick --iso' '$CI' && grep -q 'BIOS: the stick.s boot menu' '$CI' && grep -q 'BIOS: the stick.s GRUB starts Linux' '$CI' && grep -q 'run_installer \"BIOS: \" \"bios-\"' '$CI' && grep -q 'BIOS: the installed system starts without UEFI' '$CI' && grep -q 'KITE_VM_BIOS:-1' '$CI' && grep -q 'KITE_VM_BIOS_INSTALL:-1' '$CI'"
+check "a missing SeaBIOS or an ISO from before BIOS support is an INFO row, not a failure" bash -c \
+    "grep -q 'row INFO \"BIOS (no UEFI)\" \"not tested: this ISO has no BIOS boot loader' '$CI' && grep -q 'this runner has no SeaBIOS' '$CI'"
+check "the BIOS part cannot break the run: stopping early there is one failed check (exit status = failed checks)" bash -c \
+    "grep -A3 'if \[ \"\$PHASE\" = bios \]; then' '$CI' | grep -q 'finish\$' && grep -q '^PHASE=bios; VM=kitebios\$' '$CI'"
+check "the stick is also started as a stick on UEFI, with and without Secure Boot (its partition table changed)" bash -c \
+    "grep -q '^stick_menu kitestick ' '$CI' && grep -q 'stick_menu kitesticksb .* --secure-boot' '$CI'"
+
+echo
+echo "bios tests: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

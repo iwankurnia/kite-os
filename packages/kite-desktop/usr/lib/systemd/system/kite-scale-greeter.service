@@ -1,0 +1,14 @@
+[Unit]
+Description=KiteOS: the login screen's text sized for this screen
+# The screen is known once the graphics driver has loaded; the login screen
+# reads its settings when it starts.
+After=systemd-udev-settle.service systemd-modules-load.service
+Before=display-manager.service lightdm.service
+ConditionPathExists=/usr/bin/kite-scale
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/kite-scale --greeter
+
+[Install]
+WantedBy=graphical.target

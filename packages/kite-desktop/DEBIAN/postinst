@@ -42,6 +42,8 @@ if [ "$1" = configure ]; then
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload >/dev/null 2>&1 || true
     fi
+    # the login screen's text sized for the screen, worked out at every start
+    systemctl enable kite-scale-greeter.service >/dev/null 2>&1 || true
     # three-finger touchpad gestures (overview, switching windows)
     systemctl enable kite-gestures.service >/dev/null 2>&1 || true
     if [ -d /run/systemd/system ]; then

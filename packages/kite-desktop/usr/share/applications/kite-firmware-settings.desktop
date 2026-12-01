@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Firmware Updates
+Comment=Updates from the computer's maker for its BIOS, SSD and docks
+Exec=kite-firmware-settings
+Icon=firmware-manager
+Categories=Settings;HardwareSettings;X-XFCE-SettingsDialog;X-XFCE-HardwareSettings;
+Keywords=firmware;bios;uefi;update;fwupd;lvfs;dock;
+OnlyShowIn=XFCE;
+Terminal=false
+StartupNotify=true

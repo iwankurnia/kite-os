@@ -10,6 +10,11 @@ if [ -n "${undivert:-}" ]; then
     dpkg-divert --package kite-desktop --remove --rename \
         --divert /usr/bin/brave-browser-stable.distrib /usr/bin/brave-browser-stable >/dev/null
 fi
+# The login screen's scale for this screen (kite-scale --greeter writes it at
+# every start; without the package nothing would ever remove it).
+case "$1" in
+    remove|purge) rm -f /etc/lightdm/lightdm-gtk-greeter.conf.d/85-kite-scale.conf ;;
+esac
 # Login screen files kite-login-theme wrote (they point at backgrounds that go
 # with the package): its lightdm-gtk-greeter file, your own picture, and the
 # slick-greeter file of kite-desktop before 1.3.0 if it is ours.

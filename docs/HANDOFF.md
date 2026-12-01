@@ -806,10 +806,228 @@ touch screen, ELAN touchpad, WD SN740 NVMe, Secure Boot on).
   Howdy (GitHub, PAM module, dlib models). It is its own piece of work and a
   security decision (weaker than Windows Hello; third-party code in the login
   path), so it waits for the owner's word.
-- **Not covered:** computers without UEFI (the ISO is UEFI-only), NVIDIA's
-  own driver (the open nouveau driver only), Broadcom chips that need the
-  closed `wl` driver, fingerprint enrolment and firmware updates have no
-  window yet (command line only).
+- **Not covered** (when this was written; see the later sections for
+  computers without UEFI and NVIDIA's own driver): Broadcom chips that need
+  the closed `wl` driver.
+- **Later the same day (kite-desktop 1.4.11, container and noVNC rig only):**
+  - **VM test with Secure Boot on.** `kitevm.py start --secure-boot` uses
+    OVMF's enforcing build with Microsoft's keys enrolled
+    (`OVMF_CODE_4M.secboot.fd`, `OVMF_VARS_4M.ms.fd`, q35 with SMM). The test
+    boots the stick to its menu that way, and after the install boots the
+    disk on fresh variables (no boot entry, so the fallback path with the
+    shim), then checks `mokutil --sb-state`, the lid drop-in and
+    `kite-power sleep`'s words. Not run yet when written.
+  - **Screen scale** (`kite-scale`, kite-desktop): the scale comes from the
+    screen's EDID in /sys (best mode and physical size; the built-in screen
+    decides), steps 1, 1.25, 1.5, 1.75, 2, against 125 dots per inch for a
+    laptop and 100 for a monitor. Up to 1.75 it is font resolution
+    (`/Xft/DPI`) with the panel, its icons, the tray and the pointer sized to
+    match; 2 is `WindowScalingFactor`. Set once per account by kite-user-init
+    before XFCE starts (file `~/.config/kite/scale`); at scale 1 the files
+    are not opened at all, so the Chromebook is untouched. `kite-layout`
+    puts the scale back after rewriting the files. The login screen:
+    `kite-scale-greeter.service` writes
+    `/etc/lightdm/lightdm-gtk-greeter.conf.d/85-kite-scale.conf` (xft-dpi) at
+    every start, or removes it. The Lenovo gets 1.25, which is also what the
+    owner uses on it in Windows. Title bars keep their height (Fluent's
+    window theme has one size), and KiteOS Start's icons do not grow: look
+    at both on the real screen.
+  - **Settings > Fingerprint** (`kite-fingerprint-settings`) drives
+    fprintd's own tools and reads their output; **the fprintd PAM profile is
+    off by default in Debian**, so its switch runs
+    `/usr/lib/kite/kite-signin fingerprint on|off` through pkexec
+    (`pam-auth-update --enable|--disable fprintd`, polkit
+    `org.kiteos.signin`, always a password). Neither of the owner's laptops
+    has a reader: only the "no reader" state has been seen.
+  - **Settings > Firmware Updates** (`kite-firmware-settings`) shows
+    fwupdmgr's own words (get-devices at opening, refresh + get-updates and
+    update on the buttons). fwupd's daemon does not start in a container
+    without systemd, so only the "service did not answer" state has been seen.
+
+## The sign-in card, and three more battery items (2026-12-01, kite-system 1.3.2, kite-desktop 1.4.12)
+
+- **The sign-in card** (`/usr/lib/kite/desktop/kite-auth-overlay`; he asked
+  for a notice "like the one in macOS", then to see the animation). A GTK
+  pop-up at the top centre, drawn with cairo: a ring turns round a face or a
+  fingerprint, then a green tick ("It's you") or a red cross and a shake
+  ("Not recognised, type your password"), then it fades. It takes no input
+  (empty input shape), is started by the session's D-Bus on request
+  (`org.kiteos.AuthOverlay`, service file in `/usr/share/dbus-1/services`),
+  takes its orders as the actions `show (ssi)`, `ok` and `fail`, and leaves 4 s
+  after the card has gone. The card's window must NOT be one of the
+  Gtk.Application's windows (a hidden one keeps the program alive for
+  ever: seen on the rig); `demo` holds the application itself.
+  **Battery:** it draws at 60 pictures a second only while the card is on
+  screen (a few seconds per sign-in) and nothing runs between sign-ins.
+- **`kite-signin`** now writes four lines per method for administrator
+  tasks (sudo, sudo-i, polkit-1): notice "a try starts", the method as
+  `[success=ok default=1]`, `[success=done default=ignore] pam_exec ...
+  face-ok`, and `optional pam_exec ... face-failed`. A match ends the
+  sign-in on the "ok" line; anything else skips it and goes on to the
+  password; if the "ok" script is missing the password is asked for (more,
+  never less). Lock and login keep the one `sufficient` line.
+  `methods_in()` now recognises a method by its module, not by "sufficient".
+- **`kite-auth-notice`** sends the three events to the card and falls back
+  to the plain notification when the card cannot be reached. **Found by the
+  live test, not by the unit tests:** under sudo, pam_exec's shell runs as
+  the person, not as root (dash gives up a set-user-ID program's root), so
+  the old `setpriv --init-groups` failed and the notification committed in
+  0fc74d5 never appeared for sudo. The script now sends directly when it
+  already is that person and uses setpriv only as root. Events are put in
+  order with `flock` (a try that fails at once must not say "failed" before
+  "come down"). It needs `gdbus`: kite-desktop now depends on
+  `libglib2.0-bin` (xfce4-session only recommends it).
+- **Proved on the rig with a real sudo** (`scratchpad rig-signin-live.sh`:
+  a compiled stand-in `pam_howdy.so` that looks for 2 s, then says yes or
+  no, and the tester's own session bus): face yes = sudo runs with no
+  password in 2 s and the card ticks; face no = the card shakes, a wrong
+  password is refused and the right one accepted; `kite-signin face all off`
+  left sudo, sudo-i and common-auth byte for byte as before. Later the same
+  day the **polkit password prompt** too: a real `pkexec` (polkit 126,
+  setuid `polkit-agent-helper-1`) through the polkit-1 file kite-signin
+  writes: face yes = authorised without a password and the card ticks; face
+  no = the card shakes and the password works. Under polkit 126 the notice
+  also runs as the person (lock file in /run/user/1000); the root path
+  (setpriv to the person's bus) was proved by running it as root with
+  polkit's variables. Not proved: real Howdy, a real reader.
+- **Fast screens at 60 Hz in Battery saver** (`kite-refresh`, kite-desktop;
+  `kite-power` runs it as the person at the screen through setpriv, and the
+  session runs `kite-refresh auto` once at login). Built-in screens above
+  65 Hz only, Battery saver only (Balanced keeps the rate), the old rate is
+  kept in `~/.cache/kite/refresh-rate`. `REFRESH_RATE_SAVER=0` in
+  `/etc/kite/display.conf`. The Chromebook's screen is 60 Hz: nothing
+  happens there. Only tested with a stand-in xrandr; the Lenovo's 120 Hz
+  OLED will tell whether the switch blinks.
+- **Keyboard backlight** off at the change to Battery saver or Balanced,
+  back afterwards if still as KiteOS left it (`tune_keyboard`,
+  `/sys/class/leds/*kbd_backlight*`, `KEYBOARD_BACKLIGHT=0` in
+  `/etc/kite/power.conf`).
+- **thermald** is on the ISO and starts only where the firmware has Intel's
+  tables (`ConditionPathExistsGlob=/sys/bus/platform/devices/*/data_vault`
+  in a drop-in). Cost where it runs: it reads temperatures every few
+  seconds. Not on the Chromebook, not on AMD.
+
+## Computers without UEFI: legacy BIOS boot (2026-12-01, written by a sub-agent, merged uncommitted)
+
+The detail, the boot matrix and what is unproved are in
+[notes/bios-boot.md](notes/bios-boot.md). In short:
+
+- The ISO is a hybrid: `--bootloaders "grub-pc,grub-efi"`. **The stick's
+  layout changes for UEFI computers too** (a protective MBR and a GPT with an
+  EFI partition, where the old ISO had no partition table). Proved on a
+  stand-in ISO built with live-build's own boot stages and Debian's signed
+  loaders: it starts as a CD and as a USB stick under Secure Boot, under UEFI
+  without it, and under SeaBIOS (7 cases, QEMU in software).
+- The installer: `partition.conf` no longer forces GPT, so Calamares makes
+  GPT on UEFI and MBR on a BIOS computer; step `shellprocess@kite-bios`
+  (`installer/bios-grub`, before Debian's `bootloader-config`) swaps
+  grub-efi-amd64 for grub-pc from a copy the image carries (hook 0750,
+  about 130 kB, no internet needed) and records the disk for GRUB updates;
+  on UEFI it ends at once. `finish-install` removes the copy.
+- The VM test gained the ISO as a USB stick (UEFI and Secure Boot menus) and
+  a whole BIOS part at the end (stick menu, GRUB starts Linux, a second
+  install, the installed system); `KITE_VM_BIOS=0` leaves it out. A failure
+  there is a failed check, not an aborted run. Expect the run to take about
+  ten minutes longer.
+- `tests/test-bios.sh` (44 checks) is in `tests/run-all.sh`.
+- **Not proved:** no full ISO has been built with this, so the installer's
+  BIOS part (hook 0750, `bios-grub` against the real debconf, the unattended
+  GRUB update) has never run; the next GitHub build's VM test is that proof.
+  Nothing tried on real hardware. Battery: no cost (nothing runs after the
+  install).
+
+## Two graphics chips and NVIDIA's own driver (2026-12-01, written by a sub-agent, merged uncommitted)
+
+The detail is in [notes/graphics.md](notes/graphics.md). In short:
+
+- **`kite-gpu`** (kite-desktop, no root): reads the chips from `/sys`; the
+  default chip is the one the firmware started the screen on (`boot_vga`), a
+  different chip that is not part of the processor is the dedicated one.
+  `kite-gpu run CMD` adds `DRI_PRIME=<PCI path>` for Mesa's drivers or
+  NVIDIA's three offload variables; `apps add ID` writes a marked copy of
+  the app's menu entry into the person's own applications folder with the
+  command wrapped in `kite-gpu run` (neither KiteOS Start nor the taskbar
+  knows about chips). In Battery saver the listed apps stay on the
+  integrated chip. Nothing runs in the background.
+- **`kite-nvidia`** (root through pkexec, polkit `org.kiteos.graphics`):
+  NVIDIA's own driver on request, from Debian's non-free section, chosen by
+  Debian's `nvidia-detect`, built by DKMS; Secure Boot enrolment through
+  `mokutil --import`; `remove` purges exactly what `install` brought.
+  Proved in a fresh Debian 13 container: 142 packages before, install
+  (143 brought, 476 s), remove (96 s), 142 after, the lists identical; only
+  DKMS's key pair stays, on purpose. Found on the way: apt's autoremove
+  keeps recommended packages (`patch`, through git), so the simulation runs
+  with `APT::AutoRemove::RecommendsImportant=false`.
+- **`kite-power`: `tune_gpu_sleep()`** writes `/etc/tlp.d/63-kite-gpu.conf`
+  with `RUNTIME_PM_ENABLE` naming every function of the dedicated chip's
+  slot, and removes it where there is no second chip (the Chromebook, the
+  Lenovo: no file, one more read-out line "Second GPU"). Why: checked
+  against TLP 1.8.0's own `set_runtime_pm()` on a made-up `/sys`: with
+  KiteOS's plugged-in settings TLP holds nvidia and amdgpu chips, and the
+  sound function of every dedicated chip, awake, and one function held
+  awake keeps the whole chip on. **Battery:** nothing changes in Battery
+  saver or Balanced (TLP sets everything to "auto" there already); plugged
+  in and in Best performance the chip can switch off instead of idling,
+  commonly a few watts. Reasoned from TLP's code and the kernel's rules,
+  **not measured**: no two-chip computer was at hand.
+- **Settings > Graphics** (`kite-graphics-settings`): two pages, "Chips and
+  apps" and "NVIDIA's driver". Seen on the noVNC rig with a made-up
+  two-chip laptop.
+- `tests/test-graphics.sh` (161 checks) is in `tests/run-all.sh`.
+- **The taskbar uses the person's copy too** (checked in docklike 0.4.3's
+  source, 2026-12-01): pins are stored as desktop IDs (`Dock.cpp`
+  `savePinned()`), looked up through the XDG folders with the person's own
+  first (`AppInfos.cpp` `findXDGDirectories()`, first match kept in
+  `loadDesktopEntry()`), launched from that file's path, and re-read on
+  GLib's "changed" signal, so `kite-gpu apps add` takes effect at once.
+- **Not proved:** anything on real NVIDIA or two-chip hardware, the watts,
+  the Secure Boot enrolment screen.
+
+## Face sign-in on the ISO: kite-howdy (2026-12-01, written by a sub-agent, merged uncommitted)
+
+The detail is in [notes/howdy-on-the-iso.md](notes/howdy-on-the-iso.md).
+In short:
+
+- **`scripts/build-howdy.sh`** (run by `build.sh`, 8 min 50 s in a fresh
+  trixie container) builds the package **kite-howdy** 3.0.2+kite1: Howdy
+  from its maker's .deb (the version, URL and SHA-256 are read from
+  `kite-face`, the only place they are written), dlib 19.24.9 compiled for
+  Python 3.13 (no AVX, no BLAS: measured, see the note), the three models
+  (all CC0), a PAM profile with "Default: no". 29 MB. It is on the ISO
+  through `kite-peripherals.list.chroot`.
+- **The installer** (`shellprocess@kite-signin`) now runs `kite-face trim`,
+  then `kite-face install`: on a computer without an infrared camera the
+  package and the 109 packages only it needed are purged (33 s, nothing
+  left, `/etc/pam.d` untouched); with one, Howdy is pointed at the camera.
+  Both offline. Where it cannot read the hardware, or cannot tell what kind
+  of camera there is, it stays. Nothing is ticked, as before.
+- **Proved offline** (a container with no network, on a base of the ISO's
+  970 Debian packages): the build's self-test, dlib and cv2 import, `howdy
+  version`, every `/etc/pam.d` file byte-identical after the install,
+  `kite-signin face ... on/off` restoring them, and the trim. Found on the
+  way: apt's autoremove keeps what something Recommends or Suggests
+  (iso-codes, 23 MB), so `only_for()` switches both off.
+- **The size: its own small OpenCV** (the owner chose "Build it smaller").
+  The first build depended on python3-opencv, which pulls in every OpenCV
+  module (VTK, LLVM, gdal): the ISO grew by about 161 MB and a laptop with
+  the camera kept 656 MB. kite-howdy now carries its own cv2 4.10.0 built
+  from Debian's source (core, imgproc, imgcodecs, videoio with V4L2 only)
+  in `/usr/lib/security/howdy`, where only Howdy's programs find it, and
+  depends on python3-numpy: a 32 MB package and 7 small dependencies
+  (8.3 MB), so the ISO grows by **about 40 MB** and a laptop with the camera
+  keeps about 90 MB; the trim still leaves nothing. The build's self-test
+  fails if a future Howdy calls a cv2 name the small build lacks (40
+  checked) or if any camera back end other than V4L2 is in it. Proved
+  offline in a container; **a real V4L2 camera was not tried** (none in a
+  container). `howdy test` (Howdy's camera preview) no longer works;
+  nothing in KiteOS calls it, and "Add my face" reports darkness instead.
+- A computer installed from an older stick, or one where it was taken off,
+  still gets Howdy the old way ("Install" in the window: the maker's
+  package, the internet, about 1 GB).
+- `tests/test-howdy.sh` (32 checks) is in `tests/run-all.sh`.
+- **Not proved:** an ISO build with it (the next GitHub build: about nine
+  minutes longer), the installer step on a real install, a real infrared
+  camera, adding and recognising a face.
 
 ## Open to-do list
 
@@ -922,7 +1140,66 @@ touch screen, ELAN touchpad, WD SN740 NVMe, Secure Boot on).
       the session to hear about the mode without polling; neither of the
       owner's laptops has such a screen), thermald on Intel (a daemon: wants
       a measured reason), keyboard backlight, and every real-hardware check.
-11. **First ISO with step 1:** build it on GitHub (`gh workflow run
+11. **Signing in with a finger or a face** (owner, 2026-12-01, in four
+    one-line requests: face sign-in "like Windows Hello"; ticks for where
+    biometrics are used and where the password; a setting for Howdy giving
+    up too soon and a macOS-like notice; both "automatically there when
+    install if the device support").
+    - **`/usr/lib/kite/kite-signin METHOD PLACE on|off`** (root, pkexec,
+      polkit `org.kiteos.signin`, always a password) is the only thing that
+      edits PAM. Methods face, fingerprint; places login (`lightdm`), lock
+      (`xfce4-screensaver`), admin (`sudo`, `sudo-i`, `polkit-1`). It keeps one
+      marked block per file, just before the `common-auth` include, with an
+      `auth sufficient` line per method (face first); removing the last one
+      leaves the file as shipped. `polkit-1` lives in `/usr/lib/pam.d`, so it
+      is copied to `/etc/pam.d` with a marker line and the copy is removed
+      again. The methods' own all-or-nothing profiles are kept disabled
+      (`pam-auth-update --disable`): Debian's fprintd profile is off by
+      default, Howdy's is on by default and would cover every prompt.
+      Proved on a real Debian 13 in the container: with fingerprint ticked
+      for admin and no reader, `sudo` still takes the right password and
+      refuses a wrong one, and unticking restores the files exactly.
+    - **The notice** (`kite-auth-notice`, a `pam_exec` `optional` line before
+      the method, admin places only): a desktop notification to the asker's
+      session, "sudo in a terminal wants to check it is you / Look at the
+      camera, or type your password." It returns at once and cannot fail a
+      sign-in. At the lock and login screens the dialogs show the modules'
+      own messages (Howdy's `detection_notice` is switched on).
+    - **Settings > Fingerprint** (`kite-fingerprint-settings`): fprintd's own
+      tools for adding and removing, three ticks through kite-signin.
+    - **Settings > Face Sign-in** (`kite-face-settings`) and
+      `/usr/lib/kite/kite-face` (polkit `org.kiteos.face`): `install` first
+      looks for an infrared camera (v4l-utils is on the ISO: grey-only
+      formats, or "IR" in the name) and stops at once without one; then it
+      downloads Howdy 3.0.2's own .deb from its GitHub release (SHA-256
+      fixed in the script, from the release's asset list), installs it
+      without Recommends (howdy-gtk breaks sign-in where there is no
+      DISPLAY, Howdy issue 1176), which makes Howdy's installer compile dlib
+      19.24.9 with pip outside apt, fetches three models (28 MB), disables
+      Howdy's profile again, and sets the camera, `detection_notice` and
+      `no_confirmation`. Measured in a bare Debian 13 container: 231
+      packages, 1,042 MB, 310 s; dlib builds against Python 3.13; `remove`
+      takes all of it out again. `set scan-time= dark= strictness=` writes
+      Howdy's `timeout`, `dark_threshold` and `certainty` (the window's
+      "If it gives up too soon").
+    - **At install:** Calamares step `shellprocess@kite-signin` runs
+      `kite-face install` in the target after the initramfs step. No
+      infrared camera: it ends at once, offline. With one and the internet:
+      several minutes more and the 1 GB. Offline: it fails quietly and
+      Settings can do it later. Fingerprint needs nothing (fprintd is on
+      every install). Nothing is ever ticked by the installer.
+    - **Unknown until tried on the Lenovo** (camera 04f2:b7f5, no report of
+      it anywhere): whether the infrared light comes on under uvcvideo (a
+      Yoga 9 of the same generation needed linux-enable-ir-emitter, which
+      KiteOS deliberately does not run: firmware warning, a camera-wedge
+      report), whether xfce4-screensaver's dialog (PAM as the user) and
+      lightdm-gtk-greeter complete a face sign-in, whether polkit 126's
+      sandbox lets a password prompt reach the camera, behaviour after
+      sleep, how well it recognises, and whether the installer's chroot has
+      working DNS for the download. A cleaner later step: build Howdy and
+      dlib once when the ISO is made, so the installed system needs no
+      compiler and no internet (about 1 GB less on disk).
+12. **First ISO with step 1:** build it on GitHub (`gh workflow run
     build-iso.yml`, or a tag), read the VM test (boot through the shim,
     firmware trim, peripherals hook), then try the stick on the Lenovo with
     Secure Boot on (live session only: Windows stays) and on the Chromebook.

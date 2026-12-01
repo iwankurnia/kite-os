@@ -165,6 +165,15 @@ In Battery saver:
   is still, the panel shows it from its own memory and the graphics chip
   rests. If the screen flickers or the pointer lags, set
   `PANEL_SELF_REFRESH=0` in `/etc/kite/display.conf`.
+- **Fast screens** (a built-in screen above 65 Hz, such as 90 or 120 Hz)
+  run at 60 Hz in Battery saver, and go back to their own rate in every other
+  mode: drawing fewer pictures a second is one of the larger savings on such
+  a laptop. Monitors you plug in are left alone. To keep the fast rate, set
+  `REFRESH_RATE_SAVER=0` in `/etc/kite/display.conf`.
+- **The keyboard's backlight** goes off when Battery saver or Balanced comes
+  on, and back to the level it had afterwards. Its own key still switches it
+  on, and then it stays on. `KEYBOARD_BACKLIGHT=0` in `/etc/kite/power.conf`
+  leaves it alone.
 - **Brave's energy saver** throttles background tabs and frame rates.
   Window animations stay on.
 - Changed files are written to storage every 60 s instead of 15 s.
@@ -175,6 +184,12 @@ tlp-stat` shows what is in force; on low-end processors kite-power adds
 `/etc/tlp.d/62-kite-balanced.conf`). `kite-power` shows KiteOS's part; `sudo
 kite-power` also shows the screen's power features (self refresh,
 frame-buffer compression, the display's idle states).
+
+**Heat and speed limits on Intel laptops.** Most Intel laptops since 2019
+carry their maker's own table of power and temperature limits. On those,
+Intel's thermal daemon (`thermald`) applies it, so the laptop behaves as its
+maker meant, on battery too. On every other computer (AMD, the Chromebook)
+it does not start at all.
 
 **Battery health: a charge limit.** A battery kept at 100 % all day wears
 out faster. Where the laptop's own controller can stop charging early,
@@ -220,10 +235,106 @@ just works).
 - **Thunderbolt / USB4 docks** work when plugged in, on computers whose
   firmware protects memory from such devices; on older ones use
   `boltctl enroll`.
-- **Fingerprint reader:** `fprintd-enroll`, then the login screen, the lock
-  screen and `sudo` take a finger.
-- **Firmware updates from the maker** (BIOS, SSD, dock): `fwupdmgr refresh`,
-  then `fwupdmgr update`. KiteOS does not check in the background.
+- **Fingerprint reader and face sign-in:** see "Signing in with a finger or
+  your face" below.
+- **Firmware updates from the maker** (BIOS, SSD, dock): **Settings →
+  Firmware Updates** lists the devices, checks when you press the button and
+  installs what the maker offers. KiteOS does not check in the background.
+
+## Two graphics chips, and NVIDIA's own driver
+
+Many laptops have a graphics chip inside the processor and a second,
+stronger one (NVIDIA, AMD or an Intel Arc card). The strong one can use more
+power idle than the rest of the laptop together, so KiteOS keeps the desktop
+and ordinary apps on the chip in the processor and lets the other one sleep.
+**Settings → Graphics** shows both chips, which one is awake, and a list of
+the apps that should start on the strong one (*Add an app...*; a game, a 3D
+program). On a computer with one chip the window says so and there is
+nothing to set.
+
+- In **Battery saver** the listed apps stay on the chip in the processor, and
+  a notice says so; in Balanced, plugged in and Best performance they use the
+  strong chip.
+- `kite-gpu run COMMAND` starts one command on the strong chip from a
+  terminal; `kite-gpu` alone shows the chips and whether the strong one is
+  asleep.
+- The strong chip may sleep while nothing uses it in every power mode,
+  plugged in too (`kite-power` shows the line "Second GPU").
+
+**NVIDIA's own driver.** KiteOS drives NVIDIA chips with the open driver. On
+the **NVIDIA's driver** page of the same window you can install NVIDIA's own,
+which is faster in games and 3D programs and is not free software. It comes
+from Debian's packages, needs the internet, about 200 MB of download and
+0.7 GB of disk, and several minutes; *Remove* takes all of it off again.
+Chips older than the GeForce GTX 745 and chips newer than the RTX 40 series
+stay on the open driver (Debian 13 has no driver for them).
+
+- **With Secure Boot on** the driver must be signed with a key your
+  computer's firmware accepts. The window asks you to choose a password; at
+  the next start a blue screen (MOK management) waits ten seconds for a key:
+  choose *Enroll MOK*, *Continue*, *Yes*, and type that password. Until that
+  is done, neither NVIDIA's driver nor the open one drives the chip.
+- Every kernel update builds the driver again (about a minute).
+
+## Signing in with a finger or your face
+
+Both are extra ways in: **your password always works everywhere**. Nothing is
+switched on until you add a finger or your face and tick where to use it:
+
+| Tick | What it does | Worth knowing |
+|---|---|---|
+| **Lock screen** | Unlocks the screen when you come back | The safest place: you are already signed in |
+| **Login screen** | Signs you in after a start | Your password is asked for once afterwards, to open your saved Wi-Fi and browser passwords (a finger or face cannot) |
+| **Administrator tasks** | `sudo` in a terminal and the password prompts | A card on the desktop shows what is asking; whoever your finger or face lets in can change the whole computer |
+
+Changing a tick asks for an administrator's password.
+
+**The sign-in card.** When an administrator task tries your face or your
+finger, a small card comes down at the top of the screen: a ring turns round
+a face or a fingerprint while KiteOS looks, then it closes into a green tick
+("It's you") or turns red and shakes ("Not recognised: type your
+password"), and the card goes away. It takes no clicks and no keys, so the
+password prompt under it always works. `/usr/lib/kite/desktop/kite-auth-overlay
+demo` plays it. The lock screen and the login screen have no card: there
+the screen itself says what it is waiting for.
+
+**Fingerprint** (**Settings → Fingerprint**): on every KiteOS install; the
+window names the reader, adds and removes your fingers, and has the three
+ticks. On a computer without a reader it says so.
+
+**Face** (**Settings → Face Sign-in**) needs a laptop with an **infrared
+camera** (the kind Windows Hello uses). Debian has no package for it, so the
+KiteOS stick carries its own build of Howdy, made when the ISO was made.
+**The installer keeps it where it finds such a camera and takes it off every
+other computer**, with the libraries only it needed: nothing is downloaded or
+compiled, and it works offline. Then **Add my face** and tick the places. If
+it was taken off (a camera added later), **Install** in the window fetches
+Howdy from its maker instead: that needs the internet, several minutes and
+about 1 GB of disk.
+
+- Its own makers say a face is **not as secure as a password**: someone who
+  looks like you, or a well-made photo, could be enough. It is a convenience;
+  think twice before ticking Administrator tasks.
+- **If it gives up too soon** (the infrared light goes out before it knows
+  you), raise *Keep looking for* in the window; in a dim room raise *Skip
+  frames darker than*. *Strictness* says how alike a face must be.
+- If adding your face says the camera saw only darkness, the infrared light
+  did not come on at all. Some cameras need a separate tool
+  (linux-enable-ir-emitter); KiteOS does not run it for you because its
+  makers warn it can upset a camera's firmware.
+- **Remove face sign-in** in the same window takes it off again, out of every
+  place first.
+
+## Screen scale
+
+The desktop is laid out for a plain screen such as the Chromebook's. On a
+sharper screen a new account gets bigger text, taskbar and pointer by
+itself, worked out from the screen's real size and resolution (for example
+1.25 on a 14-inch 1920 × 1200 laptop); the login screen follows too. On a
+plain screen nothing is changed. `kite-scale` shows the screen and the scale
+in use; `kite-scale 1.5` (1, 1.25, 1.5, 1.75 or 2) sets your own, and
+`kite-scale auto` goes back to the one that suits the screen. Log out and in
+for every app to follow.
 
 ## Apps on an external disk
 

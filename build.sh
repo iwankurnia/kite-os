@@ -34,6 +34,8 @@ echo "==> KiteOS packages"
 scripts/build-packages.sh out/debs
 echo "==> Debian packages with KiteOS patches (patches/)"
 scripts/build-patched.sh out/debs
+echo "==> face sign-in (Howdy and dlib, built once here so no computer has to)"
+scripts/build-howdy.sh out/debs
 echo "==> Brave, ONLYOFFICE and VS Code repositories"
 scripts/fetch-vendor-keys.sh live/config
 echo "==> firmware packages for the stick (kite/firmware) and their index"

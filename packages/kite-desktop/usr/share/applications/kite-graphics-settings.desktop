@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Graphics
+Comment=The graphics chips, which apps use the dedicated one, and NVIDIA's own driver
+Exec=kite-graphics-settings
+Icon=GPU_Viewer
+Categories=Settings;HardwareSettings;X-XFCE-SettingsDialog;X-XFCE-HardwareSettings;
+Keywords=graphics;gpu;nvidia;amd;radeon;intel;video card;dedicated;discrete;driver;games;
+OnlyShowIn=XFCE;
+Terminal=false
+StartupNotify=true

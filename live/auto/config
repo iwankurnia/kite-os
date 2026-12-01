@@ -17,7 +17,7 @@ lb config noauto \
     --firmware-binary false \
     --firmware-chroot false \
     --binary-images iso-hybrid \
-    --bootloaders "grub-efi" \
+    --bootloaders "grub-pc,grub-efi" \
     --uefi-secure-boot enable \
     --memtest none \
     --image-name kiteos \

@@ -490,7 +490,7 @@ check "Settings > Battery: the three-stop Battery saver / Balanced / Best perfor
     "grep -q 'Battery saver' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && grep -q 'WANT = {SAVER: \"saver\", BALANCED: \"balanced\", PERFORMANCE: \"full\"}' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && grep -q 'add_mark(BALANCED, Gtk.PositionType.BOTTOM, \"Bal\")' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && ! grep -q 'Full speed on battery' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings'"
 check "Settings > Battery waits for a drag to end before switching (it passes the middle stop)" bash -c \
     "grep -q 'self.settle = GLib.timeout_add(SETTLE_MS, self.switch)' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings'"
-check "kite-desktop needs the kite-system that knows Balanced and the charge limit" grep -q 'kite-system (>= 1.3.1)' "$REPO/packages/kite-desktop/DEBIAN/control"
+check "kite-desktop needs the kite-system that knows Balanced and the charge limit" grep -q 'kite-system (>= 1.3.2)' "$REPO/packages/kite-desktop/DEBIAN/control"
 check "P/E cores found from the hybrid PMUs; none on the N4020" kp_py \
     'assert kp.e_cores() is None; d = os.environ["KITE_SYS"] + "/devices"; os.makedirs(d + "/cpu_atom"); os.makedirs(d + "/cpu_core"); open(d + "/cpu_atom/cpus", "w").write("12-19\n"); open(d + "/cpu_core/cpus", "w").write("0-11\n"); assert kp.e_cores() == "12-19" and kp.cpu_list("0-3,8") == [0, 1, 2, 3, 8]'
 check "Intel GPU capped at 60 % of its range on battery (UHD 600: 200-650 MHz -> 470)" kp_py \

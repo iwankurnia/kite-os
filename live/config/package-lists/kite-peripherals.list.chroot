@@ -25,3 +25,14 @@ fwupd
 # the lock screen and sudo take a finger
 fprintd
 libpam-fprintd
+
+# Cameras: tells an infrared camera (face sign-in) from an ordinary one
+v4l-utils
+
+# Face sign-in with an infrared camera: Howdy, which Debian does not have,
+# as KiteOS's own package (scripts/build-howdy.sh builds it with the ISO; it
+# comes from config/packages.chroot). The installer takes it off a computer
+# without such a camera ("kite-face trim"), with what only it needs
+# (python3-numpy; its small OpenCV is inside it). Switched on nowhere until the owner
+# ticks a place in Settings > Face Sign-in.
+kite-howdy
