@@ -13,6 +13,8 @@ esac
 if [ "$1" = purge ]; then
     # kite-power's record of what each sleep cost
     rm -f /var/lib/kite/sleep-log /var/lib/kite/sleep-pre
+    # and the chosen charge limit (the laptop keeps its last setting)
+    rm -f /var/lib/kite/charge-limit /var/lib/kite/charge-type-before
     grub_dropin=/etc/default/grub.d/kite-resume.cfg
     had_dropin=
     [ -e "$grub_dropin" ] && had_dropin=1

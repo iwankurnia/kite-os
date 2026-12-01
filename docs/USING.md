@@ -144,7 +144,10 @@ In Battery saver:
   every core, and the energy setting makes the processor prefer the
   efficiency cores anyway.
 - **Graphics:** the Intel graphics chip's top speed is lowered to 60 % of its
-  range; video decoding has its own hardware and still plays smoothly.
+  range (older and newer Intel chips alike); video decoding has its own
+  hardware and still plays smoothly. On **AMD** laptops the panel's backlight
+  is lowered a little with the contrast raised to match (`AMDGPU_ABM_LEVEL_ON_BAT`
+  in `/etc/tlp.d/60-kite.conf`: 3, less if the picture looks washed out).
 - **Drivers and devices:** PCI Express links use their deepest power states,
   every device's driver may power it down when idle (Wi-Fi, storage
   controllers, audio, USB controllers), idle USB devices (webcam, card
@@ -172,6 +175,17 @@ tlp-stat` shows what is in force; on low-end processors kite-power adds
 `/etc/tlp.d/62-kite-balanced.conf`). `kite-power` shows KiteOS's part; `sudo
 kite-power` also shows the screen's power features (self refresh,
 frame-buffer compression, the display's idle states).
+
+**Battery health: a charge limit.** A battery kept at 100 % all day wears
+out faster. Where the laptop's own controller can stop charging early,
+**Settings → Battery** has a switch, *Stop charging at about 80 %*
+(`sudo kite-power charge-limit on` / `off`; `kite-power` says whether this
+laptop offers it). It works on ThinkPad, ASUS, Dell, Huawei, LG, MSI,
+Toshiba, System76 and Fujitsu laptops and on Chromebooks whose controller
+allows it (80 %, or `CHARGE_LIMIT_PERCENT` in `/etc/kite/power.conf`), and
+on other Lenovo laptops and Samsung laptops at the level their maker fixed.
+KiteOS sets it again at every start, as some laptops forget. Switch it off
+the evening before a day away from the charger.
 
 **What sleep costs.** Each time the laptop sleeps and wakes, KiteOS notes how
 long it slept and how much of the battery that used. `kite-power sleep` and

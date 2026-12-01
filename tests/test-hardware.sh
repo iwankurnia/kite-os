@@ -262,7 +262,7 @@ import importlib.machinery, importlib.util, os, shutil, sys
 loader = importlib.machinery.SourceFileLoader("kp", sys.argv[1])
 spec = importlib.util.spec_from_loader("kp", loader); kp = importlib.util.module_from_spec(spec); loader.exec_module(kp)
 S = os.environ["KITE_SYS"]
-for d in (S, os.path.dirname(kp.LID_SLEEP), os.environ["KITE_RUN"]): shutil.rmtree(d, ignore_errors=True)
+for d in (S, os.path.dirname(kp.LID_SLEEP), os.environ["KITE_RUN"], os.environ["KITE_ETC"], os.environ["KITE_VAR"]): shutil.rmtree(d, ignore_errors=True)
 for f in (kp.HIBERNATE_CONF, "$H/calls"):
     if os.path.exists(f): os.remove(f)
 def put(path, data):
@@ -288,6 +288,67 @@ check "hibernation never set up, or no Secure Boot: nothing is touched (the Chro
     'lockdown("none [integrity] confidentiality"); assert kp.tune_lid() is None; put(kp.HIBERNATE_CONF, "x"); lockdown("[none] integrity confidentiality"); assert kp.tune_lid() is None and not os.path.exists(kp.LID_SLEEP) and calls() == [] and not kp.sleep_report()[0].startswith("Hibernation is off")'
 check "apply at start sets the lid too" kp_py \
     'put(kp.HIBERNATE_CONF, "x"); lockdown("none [integrity] confidentiality"); kp.apply(); assert os.path.exists(kp.LID_SLEEP)'
+
+echo "== battery tuning per driver: charge limit, newer Intel graphics, AMD panel"
+B='b = S + "/class/power_supply/BAT0"
+def battery(**files):
+    put(b + "/type", "Battery\n")
+    for k, v in files.items(): put(b + "/" + k, v + "\n")
+def val(path): return open(path).read().strip()
+root = os.geteuid() == 0
+'
+check "ThinkPad, ASUS, Dell, LG and the like: the kernel's charge threshold is set to 80 %, and back to 100 %" kp_py \
+    "$B"'battery(charge_control_end_threshold="100"); assert kp.charge_controls() == [("percent", b + "/charge_control_end_threshold")]
+assert kp.charge_words().startswith("off; this laptop can stop charging at 80 %"), kp.charge_words()
+assert kp.set_charge_limit(True) and val(b + "/charge_control_end_threshold") == "80"; assert not kp.set_charge_limit(True)
+assert kp.set_charge_limit(False) and val(b + "/charge_control_end_threshold") == "100"'
+check "Lenovo (conservation mode) and Samsung (battery life extender): the maker's own switch" kp_py \
+    "$B"'battery(); c = S + "/bus/platform/drivers/ideapad_acpi/VPC2004:00/conservation_mode"; put(c, "0\n"); assert kp.charge_controls() == [("switch", c)]
+assert "the level its maker set" in kp.charge_words(); kp.set_charge_limit(True); assert val(c) == "1"; kp.set_charge_limit(False); assert val(c) == "0"
+e = S + "/devices/platform/samsung/battery_life_extender"; put(e, "0\n"); kp.set_charge_limit(True); assert val(e) == "1" and val(c) == "1"'
+check "a laptop with no such control (or a wireless mouse with one): not offered, exit status 3" kp_py \
+    "$B"'battery(); assert kp.charge_controls() == [] and kp.charge_words() == "not offered by this laptop" and kp.charge_limit([]) == 3 and kp.charge_limit(["on"]) == 3
+put(S + "/class/power_supply/hidpp_battery_0/type", "Battery\n"); put(S + "/class/power_supply/hidpp_battery_0/scope", "Device\n"); put(S + "/class/power_supply/hidpp_battery_0/charge_control_end_threshold", "100\n"); assert kp.charge_controls() == []'
+check "kite-power charge-limit on / off: chosen, remembered, and set again at a start when the laptop forgot it" kp_py \
+    "$B"'battery(charge_control_end_threshold="100"); t = b + "/charge_control_end_threshold"
+if root:
+    assert kp.charge_limit(["on"]) == 0 and val(t) == "80" and val(kp.CHARGE_STATE) == "80" and kp.charge_words() == "on, charging stops at 80 %"
+    put(t, "100\n"); assert kp.tune_charge() == "charge limit set again" and val(t) == "80" and kp.tune_charge() is None
+    put(t, "100\n"); kp.apply(); assert val(t) == "80"
+    assert kp.charge_limit(["off"]) == 0 and val(t) == "100" and not os.path.exists(kp.CHARGE_STATE) and kp.tune_charge() is None
+assert kp.main(["charge-limit", "maybe"]) == 2'
+check "the level can be changed in power.conf (50 to 95)" kp_py \
+    "$B"'battery(charge_control_end_threshold="100"); put(os.environ["KITE_ETC"] + "/power.conf", "CHARGE_LIMIT_PERCENT=60\n"); kp.set_charge_limit(True); assert val(b + "/charge_control_end_threshold") == "60"
+put(os.environ["KITE_ETC"] + "/power.conf", "CHARGE_LIMIT_PERCENT=5\n"); assert kp.charge_percent() == 50; put(os.environ["KITE_ETC"] + "/power.conf", "CHARGE_LIMIT_PERCENT=lots\n"); assert kp.charge_percent() == 80'
+check "Dell: the percentage counts only in the Custom charge type, and the old type comes back" kp_py \
+    "$B"'battery(charge_control_end_threshold="100", charge_types="Fast [Standard] Adaptive Custom"); kp.set_charge_limit(True)
+assert val(b + "/charge_types") == "Custom" and val(b + "/charge_control_end_threshold") == "80" and val(kp.CHARGE_BEFORE) == "Standard"
+put(b + "/charge_types", "Fast Standard Adaptive [Custom]\n"); kp.set_charge_limit(False); assert val(b + "/charge_types") == "Standard" and val(b + "/charge_control_end_threshold") == "100" and not os.path.exists(kp.CHARGE_BEFORE)'
+check "the newer Intel graphics driver (xe): each graphics engine is capped at 60 % of its range in Battery saver" kp_py \
+    'f = S + "/class/drm/card0/device/tile0/gt0/freq0"; [put(f + "/" + n, v) for n, v in (("rpn_freq", "300"), ("rp0_freq", "2000"), ("max_freq", "2000"))]
+m = S + "/class/drm/card0/device/tile0/gt1/freq0"; [put(m + "/" + n, v) for n, v in (("rpn_freq", "300"), ("rp0_freq", "1200"), ("max_freq", "1200"))]
+assert [(g[0], g[1], g[2]) for g in kp.gpus()] == [("card0 gt0", 300, 2000), ("card0 gt1", 300, 1200)], kp.gpus()
+put(S + "/class/power_supply/BAT0/type", "Battery\n"); put(S + "/class/power_supply/AC/type", "Mains\n"); put(S + "/class/power_supply/AC/online", "0\n"); kp.apply()
+assert open(f + "/max_freq").read() == "1320" and open(m + "/max_freq").read() == "840"
+put(S + "/class/power_supply/AC/online", "1\n"); kp.apply(); assert open(f + "/max_freq").read() == "2000" and open(m + "/max_freq").read() == "1200"'
+check "the older driver (i915) is capped as before: boost speed first, then the top speed" kp_py \
+    'g = S + "/class/drm/card0"; [put(g + "/" + n, v) for n, v in (("gt_RPn_freq_mhz", "200"), ("gt_RP0_freq_mhz", "650"), ("gt_max_freq_mhz", "650"), ("gt_boost_freq_mhz", "650"))]
+assert kp.gpus()[0][4] == [g + "/gt_boost_freq_mhz", g + "/gt_max_freq_mhz"] and kp.gpus()[0][3] == g + "/gt_max_freq_mhz"'
+check "the read-out names the drivers: processor, graphics (and whether a chip is asleep), Wi-Fi" kp_py \
+    'p = S + "/devices/system/cpu/cpufreq/policy0"; put(p + "/scaling_driver", "amd-pstate-epp\n"); put(p + "/energy_performance_preference", "balance_power\n")
+for card, drv, state in (("card0", "amdgpu", "active"), ("card1", "nouveau", "suspended")):
+    d = S + "/class/drm/" + card + "/device"; os.makedirs(S + "/drivers/" + drv, exist_ok=True); os.makedirs(d); os.symlink(S + "/drivers/" + drv, d + "/driver"); put(d + "/power/runtime_status", state + "\n")
+n = S + "/class/net/wlan0"; os.makedirs(n + "/wireless"); os.makedirs(n + "/device"); os.makedirs(S + "/drivers/mt7921e"); os.symlink(S + "/drivers/mt7921e", n + "/device/driver"); os.makedirs(S + "/class/net/lo")
+lines = kp.driver_lines(); assert lines[0].split() == "Processor: amd-pstate-epp, energy setting balance_power".split(), lines
+assert lines[1].split() == "Graphics: amdgpu, nouveau (asleep)".split() and lines[2].startswith("Wi-Fi:") and "mt7921e" in lines[2], lines
+p2 = S + "/devices/system/cpu/cpufreq/policy0"; os.remove(p2 + "/energy_performance_preference"); put(p2 + "/scaling_driver", "acpi-cpufreq\n"); put(p2 + "/scaling_governor", "schedutil\n"); assert "acpi-cpufreq, governor schedutil" in kp.driver_lines()[0]'
+TC=$REPO/packages/kite-system/etc/tlp.d/60-kite.conf
+check "AMD laptops: adaptive backlight on battery (TLP), off plugged in" bash -c "grep -qx 'AMDGPU_ABM_LEVEL_ON_BAT=3' '$TC' && grep -qx 'AMDGPU_ABM_LEVEL_ON_AC=0' '$TC'"
+check "disks stay at TLP's saving defaults (nothing in KiteOS's file overrides them)" bash -c "! grep -qE '^(SATA_LINKPWR|AHCI_RUNTIME_PM|DISK_APM_LEVEL)' '$TC'"
+check "Settings > Battery: a charge limit switch, only where the laptop offers it, through kite-power" bash -c \
+    "grep -q '\[KP, \"charge-limit\"\]' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && grep -q 'r.returncode == 0, r.stdout' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && grep -q '\"pkexec\", KP, \"charge-limit\", \"on\" if state else \"off\"' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && grep -q 'if offered:' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings'"
+check "the level is documented in power.conf, and removing kite-system forgets the choice" bash -c \
+    "grep -qx 'CHARGE_LIMIT_PERCENT=80' '$REPO/packages/kite-system/etc/kite/power.conf' && grep -q 'rm -f /var/lib/kite/charge-limit' '$REPO/packages/kite-system/DEBIAN/postrm'"
 
 echo
 echo "hardware tests: $pass passed, $fail failed"

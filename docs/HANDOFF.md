@@ -886,14 +886,42 @@ touch screen, ELAN touchpad, WD SN740 NVMe, Secure Boot on).
    OCR matched (GRUB boots after 5 s, so a fresh shot was black); `03-splash`
    usually shows the desktop already under KVM.
 9. ~~Installer Summary cannot show the Desktop choice~~: the Desktop page is gone.
-10. **Many computers, step 2: battery tuning per driver** (owner, 2026-12-01),
-    after step 1 is built and tried. Candidates: charge limit where the
-    laptop offers one (the Lenovo: ideapad conservation mode; ThinkPads and
-    others through TLP), AMD panel power saving and GPU, Intel's newer `xe`
-    graphics driver (kite-power's GPU cap knows only i915's files), thermald
-    on Intel (its unit skips VMs), SATA link power, a second graphics chip
-    kept off when idle, 60 Hz on battery for fast screens, Wi-Fi power
-    schemes per driver. Everything through `kite-power`, by detection.
+10. **Many computers, step 2: battery tuning per driver** (owner,
+    2026-12-01). First part done the same day (kite-system 1.3.1,
+    kite-desktop 1.4.10; container and noVNC rig only, no hardware):
+    - **Charge limit** (`kite-power charge-limit on|off`, a switch in
+      Settings > Battery shown only where offered): the kernel's
+      `charge_control_end_threshold` (in Debian's 6.12 kernel: thinkpad_acpi,
+      asus-wmi, dell-laptop, huawei-wmi, lg-laptop, msi-ec, toshiba_acpi,
+      system76_acpi, fujitsu-laptop, cros_charge-control) gets 80 (or
+      `CHARGE_LIMIT_PERCENT`), Lenovo's `conservation_mode` and Samsung's
+      `battery_life_extender` get 1; Dell's `charge_types` is put on Custom
+      and back. The choice is `/var/lib/kite/charge-limit`; `apply` sets it
+      again at every start. Written straight to the kernel's files, not
+      through TLP's battery plugins (three cases instead of sixteen, and TLP
+      leaves thresholds alone while none are configured). Only the 80 was
+      checked to be a value every one of those drivers accepts.
+    - **Newer Intel graphics (xe driver):** the GPU cap also knows
+      `card*/device/tile*/gt*/freq0/{rpn_freq,rp0_freq,max_freq}`, one cap
+      per graphics engine. Debian's 6.12 still drives Meteor Lake (the
+      Lenovo) with i915, so this is for Lunar Lake and later.
+    - **AMD panel:** TLP 1.8 already lowers the backlight with adaptive
+      contrast (`amdgpu/panel_power_savings`); 60-kite.conf sets level 3 on
+      battery, 0 plugged in (power-profiles-daemon's power-saver value).
+    - `kite-power` names the drivers (processor, graphics and whether a chip
+      is asleep, Wi-Fi). Settings > Battery folds "what the modes do" away:
+      with the new switch the window was taller than 768 px.
+    - Looked at and left alone, with the reason: disks (TLP's defaults
+      already save: SATA med_power_with_dipm, controller sleep, APM 128), a
+      second graphics chip (nouveau and radeon switch themselves off; TLP
+      keeps its hands off them), AMD processors (TLP's energy policy works on
+      amd-pstate as on Intel), Wi-Fi beyond on/off (driver options such as
+      iwlmvm's power_scheme are fixed when the driver loads, so they cannot
+      follow the power mode without dropping the connection).
+    - Still open: 60 Hz in Battery saver on fast screens (needs something in
+      the session to hear about the mode without polling; neither of the
+      owner's laptops has such a screen), thermald on Intel (a daemon: wants
+      a measured reason), keyboard backlight, and every real-hardware check.
 11. **First ISO with step 1:** build it on GitHub (`gh workflow run
     build-iso.yml`, or a tag), read the VM test (boot through the shim,
     firmware trim, peripherals hook), then try the stick on the Lenovo with

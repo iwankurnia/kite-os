@@ -17,6 +17,8 @@ the charger never selects it.
   kite-power saver        Battery saver, even when plugged in
   kite-power auto         back to following the charger
   kite-power sleep        what sleeping with the lid closed costs
+  kite-power charge-limit [on|off]   stop charging at about 80 %, where the
+                          laptop can (kinder to the battery over the years)
 
 TLP (/etc/tlp.d/60-kite.conf) does the CPU energy policy and turbo, PCI
 Express link power, runtime power management of the drivers, USB autosuspend,
@@ -24,8 +26,9 @@ Wi-Fi and audio power saving. kite-power does what TLP does not:
 
   * P/E cores (Intel 12th gen and later): in Battery saver, system services
     (system.slice) run on the E-cores only; apps may use every core.
-  * Intel graphics (i915): the GPU's top speed is capped at 60 % of its range
-    in Battery saver.
+  * Intel graphics (the i915 driver, and the newer xe driver): the GPU's top
+    speed is capped at 60 % of its range in Battery saver. (AMD: TLP lowers
+    the panel's backlight with adaptive contrast; nothing to do here.)
   * Low-end CPUs (no P/E cores, 4 logical CPUs or fewer: the N4020 has 2)
     keep their boost on battery: at a 1.1 GHz base speed the web is too slow.
     kite-power writes /etc/tlp.d/61-kite-boost.conf for TLP (turbo and HWP
@@ -44,6 +47,11 @@ Wi-Fi and audio power saving. kite-power does what TLP does not:
     (/etc/kite/power.conf).
   * Sleep: a systemd-sleep hook runs "kite-power sleep pre|post", which
     notes how long each sleep was and how much battery it used.
+  * Charge limit: where the laptop's own controller can stop charging early
+    (the kernel's charge_control_end_threshold on ThinkPad, ASUS, Dell,
+    Huawei, LG, MSI, Toshiba, System76, Fujitsu and Chromebook controllers;
+    Lenovo's conservation mode; Samsung's battery life extender), kite-power
+    switches it and sets it again at every start, as some forget.
   * /run/kite/power says "ac", "saving", "balanced" or "full" for the
     desktop (Settings > Battery, the battery pop-up; start-compositor if
     ANIMATIONS_ON_BATTERY=0): "saving" whenever Battery saver is on, on
@@ -104,6 +112,11 @@ SLEEP_LOG = os.path.join(VAR, "sleep-log")
 SLEEP_KEEP = 30                 # sleeps remembered
 SLEEP_COUNT = 10                # the newest this many make the average
 SLEEP_MIN = 600                 # shorter sleeps say little about the drain
+# Charge limit: this file is there while the limit is chosen (it holds the
+# percentage); CHARGE_BEFORE remembers a charge type kite-power replaced.
+CHARGE_STATE = os.path.join(VAR, "charge-limit")
+CHARGE_BEFORE = os.path.join(VAR, "charge-type-before")
+CHARGE_PERCENT = 80
 # Hibernation and Secure Boot: Debian's kernel refuses to hibernate while
 # Secure Boot is on (lockdown). The lid is set to sleep-then-hibernate once
 # hibernation is configured (kite-hibernate-setup's file below); where the
@@ -268,12 +281,23 @@ def tune_balanced(m):
 
 
 def gpus():
-    """[(card dir, lowest MHz, highest MHz)] for Intel i915 GPUs."""
+    """Intel GPUs whose top speed can be set: [(name, lowest MHz, highest
+    MHz, file with the top speed now, files to write when capping)]. The
+    i915 driver has the files on the card (the boost speed is written first:
+    the driver may refuse a top speed below it); the newer xe driver has
+    them per graphics engine (card0/device/tile0/gt0/freq0)."""
     out = []
     for d in sorted(glob.glob(os.path.join(SYS, "class/drm/card[0-9]"))):
+        card = os.path.basename(d)
         rpn, rp0 = read(os.path.join(d, "gt_RPn_freq_mhz")), read(os.path.join(d, "gt_RP0_freq_mhz"))
         if rpn.isdigit() and rp0.isdigit() and int(rp0) > int(rpn):
-            out.append((d, int(rpn), int(rp0)))
+            out.append((card, int(rpn), int(rp0), os.path.join(d, "gt_max_freq_mhz"),
+                        [os.path.join(d, "gt_boost_freq_mhz"), os.path.join(d, "gt_max_freq_mhz")]))
+        for f in sorted(glob.glob(os.path.join(d, "device/tile*/gt*/freq0"))):
+            rpn, rp0 = read(os.path.join(f, "rpn_freq")), read(os.path.join(f, "rp0_freq"))
+            if rpn.isdigit() and rp0.isdigit() and int(rp0) > int(rpn):
+                name = "%s %s" % (card, os.path.basename(os.path.dirname(f)))
+                out.append((name, int(rpn), int(rp0), os.path.join(f, "max_freq"), [os.path.join(f, "max_freq")]))
     return out
 
 
@@ -630,6 +654,120 @@ def sleep_report():
     return out
 
 
+# --- the battery's charge limit ----------------------------------------------------------
+
+def charge_controls():
+    """How this laptop can stop charging early: [(kind, file)], kind
+    "percent" (the kernel's charge_control_end_threshold: a percentage) or
+    "switch" (the maker's own mode: 1 or 0; its level is the maker's)."""
+    out = []
+    for d in sorted(glob.glob(os.path.join(SYS, "class/power_supply/*"))):
+        f = os.path.join(d, "charge_control_end_threshold")
+        if read(os.path.join(d, "type")) == "Battery" and read(os.path.join(d, "scope")) != "Device" \
+                and os.path.exists(f):
+            out.append(("percent", f))
+    for pattern in ("bus/platform/drivers/ideapad_acpi/*/conservation_mode",      # Lenovo (not ThinkPad)
+                    "devices/platform/samsung/battery_life_extender"):            # Samsung
+        out += [("switch", f) for f in sorted(glob.glob(os.path.join(SYS, pattern)))]
+    return out
+
+
+def charge_percent():
+    text = config("CHARGE_LIMIT_PERCENT", str(CHARGE_PERCENT))
+    return min(95, max(50, int(text))) if text.isdigit() else CHARGE_PERCENT
+
+
+def set_charge_limit(on):
+    """Switch every control this laptop has. Only files that differ are
+    written. True if anything was written."""
+    wrote = False
+    for kind, f in charge_controls():
+        want = (str(charge_percent()) if on else "100") if kind == "percent" else ("1" if on else "0")
+        # Dell: the percentage only counts in the "Custom" charge type
+        types = os.path.join(os.path.dirname(f), "charge_types")
+        chosen = re.search(r"\[([^\]]+)\]", read(types))
+        if kind == "percent" and "Custom" in read(types) and chosen:
+            if on and chosen.group(1) != "Custom":
+                os.makedirs(VAR, exist_ok=True)
+                write(CHARGE_BEFORE, chosen.group(1) + "\n")
+                wrote = write(types, "Custom") or wrote
+            elif not on and chosen.group(1) == "Custom" and read(CHARGE_BEFORE):
+                wrote = write(types, read(CHARGE_BEFORE)) or wrote
+                remove(CHARGE_BEFORE)
+        if read(f) != want:
+            wrote = write(f, want) or wrote
+    return wrote
+
+
+def tune_charge():
+    """At every start and charger change: a chosen limit is set again where
+    the laptop forgot it. Returns what was done."""
+    if os.path.exists(CHARGE_STATE) and set_charge_limit(True):
+        return "charge limit set again"
+    return None
+
+
+def charge_words():
+    controls = charge_controls()
+    if not controls:
+        return "not offered by this laptop"
+    level = "%d %%" % charge_percent() if any(k == "percent" for k, _ in controls) else \
+        "the level its maker set (about 80 %, 60 % on some models)"
+    if os.path.exists(CHARGE_STATE):
+        return "on, charging stops at %s" % level
+    return "off; this laptop can stop charging at %s (sudo kite-power charge-limit on)" % level
+
+
+def charge_limit(args):
+    """kite-power charge-limit [on|off]. Exit status 3: not offered here."""
+    if not charge_controls():
+        print("Charge limit: not offered by this laptop")
+        return 3
+    if args:
+        if os.geteuid() != 0:
+            print("kite-power: run it as root (sudo kite-power charge-limit %s)" % args[0], file=sys.stderr)
+            return 1
+        if args[0] == "on":
+            os.makedirs(VAR, exist_ok=True)
+            write(CHARGE_STATE, "%d\n" % charge_percent())
+        else:
+            remove(CHARGE_STATE)
+        set_charge_limit(args[0] == "on")
+    print("Charge limit: %s" % charge_words())
+    return 0
+
+
+# --- what drives what (for the read-out) ---------------------------------------------------
+
+def driver_of(device):
+    return os.path.basename(os.path.realpath(os.path.join(device, "driver"))) \
+        if os.path.exists(os.path.join(device, "driver")) else ""
+
+
+def driver_lines():
+    """The drivers whose power saving matters, as "kite-power" lines."""
+    out = []
+    policy = os.path.join(SYS, "devices/system/cpu/cpufreq/policy0")
+    cpu = read(os.path.join(policy, "scaling_driver"))
+    if cpu:
+        epp = read(os.path.join(policy, "energy_performance_preference"))
+        out.append("%-14s%s%s" % ("Processor:", cpu, ", energy setting %s" % epp if epp else
+                                  ", governor %s" % read(os.path.join(policy, "scaling_governor"), "?")))
+    cards = []
+    for d in sorted(glob.glob(os.path.join(SYS, "class/drm/card[0-9]"))):
+        drv = driver_of(os.path.join(d, "device"))
+        if drv:
+            state = read(os.path.join(d, "device/power/runtime_status"))
+            cards.append("%s%s" % (drv, " (asleep)" if state == "suspended" else ""))
+    if cards:
+        out.append("%-14s%s" % ("Graphics:", ", ".join(cards)))
+    wifi = sorted({driver_of(os.path.join(n, "device")) for n in glob.glob(os.path.join(SYS, "class/net/*"))
+                   if os.path.isdir(os.path.join(n, "wireless")) or os.path.isdir(os.path.join(n, "phy80211"))} - {""})
+    if wifi:
+        out.append("%-14s%s (TLP switches its power saving with the charger)" % ("Wi-Fi:", ", ".join(wifi)))
+    return out
+
+
 # --- the mode --------------------------------------------------------------------------
 
 def apply(rerun=False):
@@ -656,14 +794,14 @@ def apply(rerun=False):
         # AllowedCPUs= (empty) puts the services back on every core.
         run("systemctl", "set-property", "--runtime", "system.slice", "AllowedCPUs=" + (ec if saving else ""))
         done.append("services on %s" % ("E-cores " + ec if saving else "all cores"))
-    for d, rpn, rp0 in gpus():
+    for name, rpn, rp0, _now, files in gpus():
         top = gpu_cap(rpn, rp0) if saving else rp0
-        # boost first: the driver may refuse a top speed below the boost speed
-        for name in (("gt_boost_freq_mhz", "gt_max_freq_mhz") if saving else
-                     ("gt_max_freq_mhz", "gt_boost_freq_mhz")):
-            write(os.path.join(d, name), top)
-        done.append("GPU %s up to %d MHz" % (os.path.basename(d), top))
-    done += [x for x in (tune_panel(m), tune_devices(m), tune_lid()) if x]
+        # capping: boost first; back to full speed: the other way round
+        for f in (files if saving else reversed(files)):
+            if os.path.exists(f):
+                write(f, top)
+        done.append("GPU %s up to %d MHz" % (name, top))
+    done += [x for x in (tune_panel(m), tune_devices(m), tune_lid(), tune_charge()) if x]
     print("kite-power: " + ", ".join(done))
     return 0
 
@@ -680,9 +818,12 @@ def status():
     print("P/E cores:    %s" % ("E-cores %s (services there in Battery saver)" % ec if ec else "no (all cores alike)"))
     print("CPU boost:    %s" % ("kept on battery (low-end CPU, %d logical CPUs)" % cpu_count() if low_end()
                                 else "off in Battery saver"))
-    for d, rpn, rp0 in gpus():
-        print("GPU %s:     %d-%d MHz, up to %d MHz in Battery saver, now up to %s MHz"
-              % (os.path.basename(d), rpn, rp0, gpu_cap(rpn, rp0), read(os.path.join(d, "gt_max_freq_mhz"), "?")))
+    for line in driver_lines():
+        print(line)
+    for name, rpn, rp0, now, _files in gpus():
+        print("%-14s%d-%d MHz, up to %d MHz in Battery saver, now up to %s MHz"
+              % ("GPU %s:" % name, rpn, rp0, gpu_cap(rpn, rp0), read(now, "?")))
+    print("Charge limit: %s" % charge_words())
     screen = panel_lines()
     if not screen and os.geteuid() != 0 and gpus():
         screen = ["its power features are shown to root (sudo kite-power)"]
@@ -710,6 +851,8 @@ def main(args):
     if args == ["sleep"]:
         print("\n".join(sleep_report()))
         return 0
+    if cmd == "charge-limit" and args[1:] in ([], ["on"], ["off"]):
+        return charge_limit(args[1:])
     hook = cmd == "sleep" and len(args) in (2, 3) and args[1] in ("pre", "post")
     if not hook and (cmd not in ("apply", "full", "balanced", "saver", "auto") or len(args) > 1):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
