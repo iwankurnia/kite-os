@@ -2,7 +2,7 @@
 Windows 11.
 
 The files and folders in the desktop folder (~/Desktop, or what
-user-dirs.dirs says; made when it is missing) plus "This computer" (Files at
+user-dirs.dirs says; made when it is missing) plus "Home" (Files at
 the file system) and "Trash" (full or empty) are drawn over the wallpaper of
 the first monitor, in a grid from the top left, down the columns, above the
 taskbar. Pictures show a thumbnail (KiteOS Files' thumbnail code and the
@@ -102,7 +102,7 @@ def rounded(cr, x, y, w, h, r):
 
 
 class Item:
-    """An icon: a desktop entry, This computer or Trash."""
+    """An icon: a desktop entry, Home or Trash."""
 
     def __init__(self, entry, kind="file"):
         self.id = entry.id
@@ -345,9 +345,9 @@ class Desktop:
     def rescan(self):
         old = self.items
         items = {}
-        computer = Item(data.Special(data.COMPUTER, "This computer"), "computer")
-        computer.gicon = Gio.ThemedIcon.new_from_names(["computer", "computer-laptop"])
-        items[computer.id] = computer
+        home = Item(data.Special(data.HOME, "Home"), "home")
+        home.gicon = Gio.ThemedIcon.new_from_names(["user-home", "folder-home"])
+        items[home.id] = home
         try:
             self.trash_full = not trash.is_empty()
         except Exception:
@@ -923,8 +923,8 @@ class Desktop:
                 continue
             if item.path:
                 uris.append(names.path_to_uri(item.path))
-            elif item.kind == "computer":
-                uris.append("file:///")
+            elif item.kind == "home":
+                uris.append(names.path_to_uri(os.path.expanduser("~")))
         return uris
 
     def on_drag_data_get(self, _area, _context, selection, info, _time):
@@ -1179,8 +1179,8 @@ class Desktop:
             self.tell("Could not open “%s”" % os.path.basename(path), e.message)
 
     def open_item(self, item):
-        if item.kind == "computer":
-            self.open_folder("/")
+        if item.kind == "home":
+            self.open_folder(os.path.expanduser("~"))
         elif item.kind == "trash":
             self.open_trash()
         elif item.app is not None:
@@ -1248,8 +1248,10 @@ class Desktop:
         item = self.items.get(ident)
         if item is None:
             return
-        if item.kind == "computer":
-            spawn(["kite-settings", "about"])
+        if item.kind == "home":
+            # Files at the folder that holds the home folder (it has no
+            # command for its Properties yet).
+            self.open_folder(os.path.dirname(os.path.expanduser("~").rstrip("/")) or "/")
         elif item.kind == "trash":
             self.open_trash()
         else:
@@ -1685,6 +1687,10 @@ class Desktop:
         one = items[0] if len(items) == 1 else None
         files = [i for i in items if i.kind == "file"]
         self.item(menu, "Open", "document-open-symbolic", lambda: self.open_ids(ids))
+        if one is not None and one.kind == "home":
+            home = os.path.expanduser("~")
+            self.item(menu, "Open in new window", "window-new-symbolic", lambda: self.open_folder(home))
+            self.item(menu, "Open in Terminal", "utilities-terminal-symbolic", lambda: self.terminal_here(home))
         if one is not None and one.kind == "file" and not one.is_dir and one.app is None:
             self.item(menu, "Open with", "view-app-grid-symbolic", submenu=self.open_with_menu(one))
         if one is not None and one.kind == "trash":
@@ -1739,10 +1745,10 @@ class Desktop:
         if picture:
             self.set_background(picture)
 
-    def terminal_here(self):
+    def terminal_here(self, folder=None):
         command = shutil.which("kite-terminal")
         if command:
-            spawn([command, "--working-directory", self.dir])
+            spawn([command, "--working-directory", folder or self.dir])
         elif shutil.which("x-terminal-emulator"):
             try:
                 Gio.Subprocess.new(["x-terminal-emulator"], Gio.SubprocessFlags.NONE)

@@ -7,7 +7,7 @@ tests/shell/test_desktop_data.py without a screen).
   free cell from the top left, down the columns, as in Windows);
 * moving icons by dragging (a taken or off-screen cell gives the nearest
   free one), the arrow keys, the rubber band;
-* sorting (This computer and Trash first, then folders, then files);
+* sorting (Home and Trash first, then folders, then files);
 * names for new items ("New folder (2)");
 * ~/.config/kite/desktop.json: the key "icons" is ours, every other key
   (the wallpaper, the taskbar's alignment, removable drives ...) is kept as
@@ -34,9 +34,10 @@ for _fallback in ("/usr/lib/kite/apps",):
 
 from kitefiles import names  # noqa: E402
 
-COMPUTER = "::computer"
+HOME = "::home"
+COMPUTER = "::computer"     # the old "This computer" icon, now Home (owner, 2026-12-01)
 TRASH = "::trash"
-SPECIALS = (COMPUTER, TRASH)
+SPECIALS = (HOME, TRASH)
 
 # icon px, cell width, cell height (the highlight fills the cell less 1 px
 # on each side; the name is two lines of 9 pt under the icon).
@@ -140,6 +141,10 @@ def icon_settings(data):
                     and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
                             and v >= 0 for v in value)):
                 out["positions"][key] = [value[0], value[1]]
+        # "This computer" became Home: its place carries over.
+        if COMPUTER in out["positions"]:
+            old = out["positions"].pop(COMPUTER)
+            out["positions"].setdefault(HOME, old)
     return out
 
 
@@ -381,7 +386,7 @@ def select_range(positions, anchor, target):
 # --------------------------------------------------------------- sorting --
 
 def sort_ids(entries, key="name"):
-    """Ids in the order of a sort: This computer, Trash, then folders, then
+    """Ids in the order of a sort: Home, Trash, then folders, then
     files (names.sort_entries: numbers as numbers, ties by name). Size and
     date sort largest and newest first, as Windows does."""
     specials = [e for e in entries if e.id in SPECIALS]

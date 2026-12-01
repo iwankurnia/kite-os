@@ -46,9 +46,9 @@ def test_column_major_order():
 
 # ---------------------------------------------------------------- layout --
 def test_layout_fills_down_the_columns():
-    ids = ["::computer", "::trash", "a", "b", "c"]
+    ids = ["::home", "::trash", "a", "b", "c"]
     out = d.layout(ids, {}, 3, 2)
-    assert out == {"::computer": (0, 0), "::trash": (0, 1), "a": (1, 0), "b": (1, 1), "c": (2, 0)}
+    assert out == {"::home": (0, 0), "::trash": (0, 1), "a": (1, 0), "b": (1, 1), "c": (2, 0)}
 
 
 def test_layout_keeps_remembered_places_and_fills_around_them():
@@ -156,8 +156,8 @@ def entry(ident, is_dir=False, size=0, mtime=0, type_name=""):
 
 def test_sort_specials_then_folders_then_files():
     entries = [entry("zeta.txt"), entry("::trash"), entry("Alpha", True), entry("file 10.txt"),
-               entry("file 2.txt"), entry("::computer")]
-    assert d.sort_ids(entries, "name") == ["::computer", "::trash", "Alpha", "file 2.txt", "file 10.txt",
+               entry("file 2.txt"), entry("::home")]
+    assert d.sort_ids(entries, "name") == ["::home", "::trash", "Alpha", "file 2.txt", "file 10.txt",
                                            "zeta.txt"]
 
 
@@ -228,6 +228,15 @@ def test_save_keeps_the_other_keys(tmp_path):
     assert json.load(open(path))["icons"]["size"] == "large"
     d.write_config(path, taskbar_align=None)
     assert "taskbar_align" not in json.load(open(path))
+
+
+def test_this_computer_becomes_home():
+    s = d.icon_settings({"icons": {"positions": {"::computer": [3, 2], "a": [0, 0]}}})
+    assert s["positions"] == {"::home": [3, 2], "a": [0, 0]}
+    # A Home place already kept wins over the old one.
+    s = d.icon_settings({"icons": {"positions": {"::computer": [3, 2], "::home": [1, 1]}}})
+    assert s["positions"] == {"::home": [1, 1]}
+    assert d.SPECIALS == ("::home", "::trash")
 
 
 def test_broken_config_reads_empty(tmp_path):
