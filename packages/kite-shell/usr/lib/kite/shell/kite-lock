@@ -339,7 +339,7 @@ def screen(notify_fd):
             view = ui.Screen(self.picture, lambda text, m=monitor: self.submit(m, text),
                              hint="Start typing to unlock", twelve_hour=self.twelve)
             view.card.set_person(self.me.full_name, self.face)
-            view.card.go.set_tooltip_text("Unlock")
+            # No tooltips here: a lock surface cannot show them (no parent for a pop-up).
             view.card.on_retry = self.retry_signin
             view.set_battery(self.battery_state)
             if self.can_sleep:
@@ -364,7 +364,7 @@ def screen(notify_fd):
             return [view for _window, view in self.views.values()]
 
         # -- input --
-        def on_key(self, _window, event, view):
+        def on_key(self, window, event, view):
             self.last_input = time.monotonic()
             if view.stage == "clock":
                 # The first key brings the card. A letter or digit is also
@@ -380,10 +380,15 @@ def screen(notify_fd):
             if event.keyval == Gdk.KEY_Escape and not self.checking:
                 self.back_to_clock(view)
                 return True
+            view.card.take_typing(window, event)
             if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
                 # Sent here rather than through the box's "activate", which
                 # depends on the keymap of the moment (virtual keyboards
-                # change it with every key).
+                # change it with every key). A button or the "Try again"
+                # link reached with Tab takes its own Enter.
+                focus = window.get_focus()
+                if focus is not None and focus is not view.card.entry:
+                    return False
                 view.card.submit()
                 return True
             return False
@@ -435,7 +440,8 @@ def screen(notify_fd):
                 return GLib.SOURCE_REMOVE
             self.shown_signin = True
             for view in self.each():
-                view.card.set_signin(signin.ICONS.get(self.kind), "waiting", signin.prompt_words(self.kind))
+                view.card.set_signin(signin.ICONS.get(self.kind), "waiting", signin.prompt_words(self.kind),
+                                      signin.waiting_hint())
             return GLib.SOURCE_REMOVE
 
         def signin_done(self, ok):
@@ -456,7 +462,7 @@ def screen(notify_fd):
                     view.card.set_signin(None, text=None)
                 else:
                     view.card.set_signin(signin.ICONS.get(self.kind), "failed", signin.failed_words(self.kind),
-                                         signin.retry_words(self.kind))
+                                         signin.retry_hint())
             return GLib.SOURCE_REMOVE
 
         def retry_signin(self):
@@ -522,8 +528,9 @@ def screen(notify_fd):
         def sleep(self):
             def done(error):
                 if error:
+                    print("kite-lock: sleep: %s" % error, file=sys.stderr)
                     for view in self.each():
-                        view.card.say("The computer could not go to sleep: %s" % error, error=True)
+                        view.card.say("The computer could not go to sleep.", error=True)
             system.do("sleep", done)
 
         def find_face(self):

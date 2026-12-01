@@ -115,7 +115,11 @@ class SettingsWindow(kiteui.Window):
 
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         kiteui.add_class(side, "kite-settings-side")
-        side.set_size_request(232, -1)
+        side.set_size_request(self.side_width(), -1)
+        self.side = side
+        # a new text size (Appearance) widens or narrows the side bar with it
+        Gtk.Settings.get_default().connect("notify::gtk-xft-dpi",
+                                           lambda *_: GLib.idle_add(self.on_text_size))
         self.search = kiteui.search_entry("Search settings")
         self.search.set_margin_top(12)
         self.search.set_margin_start(12)
@@ -123,19 +127,24 @@ class SettingsWindow(kiteui.Window):
         self.search.connect("search-changed", self.on_search)
         self.search.connect("activate", self.on_search_enter)
         self.search.connect("stop-search", lambda *_: self.search.set_text(""))
+        self.search.connect("key-press-event", self.on_search_key)
         side.pack_start(self.search, False, False, 0)
+        # "Nothing found" sits right under the field, where the eye is (A4-19)
+        self.no_hits = kiteui.label("Nothing found", "kite-muted", xalign=0.5)
+        self.no_hits.set_no_show_all(True)
+        self.no_hits.set_margin_top(12)
+        side.pack_start(self.no_hits, False, False, 0)
         self.sidebar = Gtk.ListBox()
         kiteui.add_class(self.sidebar, "kite-sidebar")
         self.sidebar.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.sidebar.connect("row-selected", self.on_row_selected)
         self.sidebar.connect("row-activated", self.on_row_activated)
-        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        scroller.add(self.sidebar)
-        side.pack_start(scroller, True, True, 0)
-        self.no_hits = kiteui.label("Nothing found", "kite-muted", xalign=0.5)
-        self.no_hits.set_no_show_all(True)
-        self.no_hits.set_margin_bottom(12)
-        side.pack_start(self.no_hits, False, False, 0)
+        self.sidebar.connect("key-press-event", self.on_sidebar_key)
+        self.side_scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.side_scroller.add(self.sidebar)
+        # keyboard focus moving down the list scrolls it along
+        self.sidebar.set_focus_vadjustment(self.side_scroller.get_vadjustment())
+        side.pack_start(self.side_scroller, True, True, 0)
         body.pack_start(side, False, False, 0)
         # No line between the side bar and the page, as in Windows 11's
         # Settings: space separates them (a line would also stop short of the
@@ -154,6 +163,20 @@ class SettingsWindow(kiteui.Window):
         self.header.show_all()
 
     # -------------------------------------------------------------- side bar --
+    def side_width(self):
+        """Wide enough for the longest page name at the text size in use
+        ("Mouse and touchpad" at 1.25), never under 232 px."""
+        widest = 0
+        for page_id in self.order:
+            layout = self.create_pango_layout(self.pages[page_id].title)
+            widest = max(widest, layout.get_pixel_size()[0])
+        # list padding 8 + row padding 14 + icon 16 + gap 12 ... and the same on the right
+        return max(232, widest + 8 + 14 + 16 + 12 + 14 + 8 + 12)
+
+    def on_text_size(self):
+        self.side.set_size_request(self.side_width(), -1)
+        return False
+
     def fill_sidebar(self, hits):
         """The side bar's rows for HITS: pages, then the rows found in them."""
         self.filling = True
@@ -199,9 +222,60 @@ class SettingsWindow(kiteui.Window):
             self.show_page(row.page_id, row.row_key)
 
     def on_row_activated(self, _listbox, row):
-        # a click on the row that is already selected: jump again
-        if row is not None and not self.filling and row.row_key:
+        # Enter on a row, or a click on the row that is already selected
+        if row is not None and not self.filling and (row.row_key or row.page_id != self.current):
             self.show_page(row.page_id, row.row_key)
+
+    def on_sidebar_key(self, _listbox, event):
+        """As in Windows 11 (A4-3): the arrow keys walk the side bar without
+        opening every page on the way (Bluetooth would make the computer
+        visible, Network would scan), Enter or Space opens the one with the
+        focus, Tab goes to the page and Shift+Tab back to the search field."""
+        keys = event.keyval
+        rows = [r for r in self.sidebar.get_children() if r.get_visible()]
+        focus = self.get_focus()
+        here = rows.index(focus) if focus in rows else -1
+        step = {Gdk.KEY_Up: -1, Gdk.KEY_KP_Up: -1, Gdk.KEY_Down: 1, Gdk.KEY_KP_Down: 1,
+                Gdk.KEY_Home: -len(rows), Gdk.KEY_End: len(rows)}.get(keys)
+        if step is not None and rows:
+            target = rows[max(0, min(len(rows) - 1, (here if here >= 0 else 0) + step))]
+            target.grab_focus()
+            return True
+        if keys in (Gdk.KEY_Tab, Gdk.KEY_KP_Tab) and not event.state & Gdk.ModifierType.SHIFT_MASK:
+            return self.focus_page()
+        if keys == Gdk.KEY_ISO_Left_Tab or (keys == Gdk.KEY_Tab and event.state & Gdk.ModifierType.SHIFT_MASK):
+            self.search.grab_focus()
+            return True
+        return False
+
+    def on_search_key(self, _entry, event):
+        """Down or Tab from the search field goes to the side bar's chosen row."""
+        if event.keyval in (Gdk.KEY_Down, Gdk.KEY_Tab) and not event.state & Gdk.ModifierType.SHIFT_MASK:
+            rows = [r for r in self.sidebar.get_children() if r.get_visible()]
+            if rows:
+                target = self.sidebar.get_selected_row() or rows[0]
+                target.grab_focus()
+                return True
+        return False
+
+    def focus_page(self):
+        """The first control of the page on screen takes the focus."""
+        scroller = self.built.get(self.current)
+        if scroller is not None and scroller.child_focus(Gtk.DirectionType.TAB_FORWARD):
+            return True
+        return False
+
+    def scroll_sidebar_to(self, row):
+        """Keep the chosen row in view (kite-settings about at 768 px)."""
+        if row is None or not row.get_mapped():
+            return False
+        alloc = row.get_allocation()
+        adj = self.side_scroller.get_vadjustment()
+        if alloc.y < adj.get_value():
+            adj.set_value(alloc.y)
+        elif alloc.y + alloc.height > adj.get_value() + adj.get_page_size():
+            adj.set_value(alloc.y + alloc.height - adj.get_page_size())
+        return False
 
     def select_in_sidebar(self, page_id):
         self.filling = True
@@ -211,6 +285,7 @@ class SettingsWindow(kiteui.Window):
                 chosen = row
         if chosen is not None:
             self.sidebar.select_row(chosen)
+            GLib.idle_add(self.scroll_sidebar_to, chosen)
         elif self.sidebar.get_selected_row() is not None and \
                 self.sidebar.get_selected_row().page_id != page_id:
             self.sidebar.unselect_all()
@@ -276,6 +351,9 @@ class SettingsWindow(kiteui.Window):
             if page_id not in self.built:
                 self.build_page(page)
             self.current = page_id
+            if not row_key:                     # a page opens at its top (A4-34)
+                adj = self.built[page_id].get_vadjustment()
+                adj.set_value(adj.get_lower())
             self.stack.set_visible_child_name(page_id)
             self.call(page, "shown")
         self.select_in_sidebar(page_id)

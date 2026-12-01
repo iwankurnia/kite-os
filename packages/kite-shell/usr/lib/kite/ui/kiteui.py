@@ -252,6 +252,9 @@ class Row(Gtk.ListBoxRow):
         self.on_activate = on_activate
         self.set_activatable(on_activate is not None)
         self.set_selectable(False)
+        # Tab stops only where something happens: a row that does nothing
+        # itself is skipped (its control, if any, still takes the focus).
+        self.set_can_focus(on_activate is not None)
         box = Gtk.Box(spacing=12)
         add_class(box, "kite-row")
         if icon is not None:
@@ -261,6 +264,8 @@ class Row(Gtk.ListBoxRow):
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         text.set_valign(Gtk.Align.CENTER)
         self.title = label(title, "kite-row-title", ellipsize=True)
+        # a control beside it may shrink the title, but never to a bare "..."
+        self.title.set_width_chars(min(len(title or ""), 14))
         text.pack_start(self.title, False, False, 0)
         self.subtitle = label(subtitle or "", "kite-row-subtitle", wrap=True)
         self.subtitle.set_no_show_all(not subtitle)

@@ -28,7 +28,9 @@ window.kite-panel {
 }
 window.kite-panel .panel-bar {
     border-top: 1px solid @borders;
-    padding: 0 10px 0 8px;
+    /* none: the bar's middle is the screen's (the centred group), the
+     * Show desktop sliver ends it, left alignment adds its own 8 px */
+    padding: 0;
 }
 
 /* Every button on the bar: no frame, a soft rounded rectangle under the pointer. */
@@ -72,10 +74,45 @@ window.kite-panel button.task .mark {
 }
 window.kite-panel button.task.running .mark { min-width: 16px; background-color: alpha(@theme_fg_color, 0.45); }
 window.kite-panel button.task.focused .mark { min-width: 20px; background-color: @shell_accent; }
+/* "…" (Windows 11's taskbar overflow): the same 40 x 36 button; its mark
+ * shows that apps in its card are running. It is never the focused one
+ * (the focused app always has a place on the bar), so no fill of its own. */
+window.kite-panel button.task.more.focused { background-color: transparent; }
+window.kite-panel button.task.more.focused:hover { background-color: alpha(@theme_fg_color, 0.06); }
+window.kite-panel button.task.more.focused .mark { min-width: 16px; background-color: alpha(@theme_fg_color, 0.45); }
+
+/* The overflow card: the apps that did not fit, the bar's own buttons in
+ * rows of six. */
+.kite-popup-card.kite-taskbar-more { padding: 8px; }
+.kite-taskbar-more button.task {
+    min-width: 40px;
+    min-height: 36px;
+    margin: 0;
+    padding: 0;
+    border: none;
+    border-radius: 5px;
+    box-shadow: none;
+    background-image: none;
+    background-color: transparent;
+    color: @theme_fg_color;
+    transition: background-color 120ms ease-out;
+}
+.kite-taskbar-more button.task:hover { background-color: alpha(@theme_fg_color, 0.06); }
+.kite-taskbar-more button.task:active { background-color: alpha(@theme_fg_color, 0.12); }
+.kite-taskbar-more button.task.focused { background-color: alpha(@theme_fg_color, 0.09); }
+.kite-taskbar-more button.task .mark {
+    min-width: 0;
+    min-height: 3px;
+    margin-bottom: 1px;
+    border-radius: 2px;
+    background-color: transparent;
+}
+.kite-taskbar-more button.task.running .mark { min-width: 16px; background-color: alpha(@theme_fg_color, 0.45); }
+.kite-taskbar-more button.task.focused .mark { min-width: 20px; background-color: @shell_accent; }
 
 /* The right end: tray (inline icons or a chevron), the quick-settings button
  * and the clock, three units with even gaps, all 32 px high. */
-window.kite-panel .panel-right { margin-left: 8px; }
+window.kite-panel .panel-right { margin-left: 8px; margin-right: 2px; }
 window.kite-panel button.tray-item { min-width: 32px; }
 window.kite-panel button.tray-more { min-width: 28px; }
 window.kite-panel button.quick { padding: 0 12px; }
@@ -83,6 +120,31 @@ window.kite-panel button.layout { padding: 0 8px; font-size: 9pt; }
 window.kite-panel button.clock { padding: 0 10px; }
 window.kite-panel .clock-time { font-size: 9pt; font-weight: 600; }
 window.kite-panel .clock-date { font-size: 8.5pt; color: @shell_muted; }
+/* The bell beside the time and date, in the same button; the count of new
+ * notifications on an accent badge at its top right. */
+window.kite-panel .clock-bell { min-width: 24px; min-height: 24px; }
+window.kite-panel .clock-badge {
+    min-width: 12px;
+    min-height: 12px;
+    padding: 0 2px;
+    border-radius: 999px;
+    background-color: @shell_accent;
+    color: @shell_on_accent;
+    font-size: 6.5pt;
+    font-weight: 700;
+}
+
+/* Show desktop (Windows 11): an 8 px sliver at the screen's right edge, the
+ * bar's full height, a faint line on its left, a light fill under the
+ * pointer. With the 2 px before it, the clock keeps its 10 px inset. */
+window.kite-panel button.show-desktop {
+    min-width: 7px;
+    min-height: 0;
+    border-radius: 0;
+    border-left: 1px solid alpha(@theme_fg_color, 0.16);
+}
+window.kite-panel button.show-desktop:hover { background-color: alpha(@theme_fg_color, 0.08); }
+window.kite-panel button.show-desktop:active { background-color: alpha(@theme_fg_color, 0.14); }
 
 /* The card with the tray icons when there are more than three. */
 .kite-popup-card.kite-tray { padding: 8px; }
@@ -187,8 +249,10 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
  * centred lines when needed); thin sliders with a round thumb, both tracks
  * the same length; a footer strip. The slider and footer glyphs line up on
  * the same 12 px edges as the tiles. The Wi-Fi and Bluetooth choosers slide
- * in inside the same card. */
-.kite-popup-card.kite-quick { padding: 0; border-radius: 12px; }
+ * in inside the same card. While something plays, a now-playing card sits
+ * 12 px above it (two cards in one pop-up, as the calendar's). */
+.kite-popup-card.kite-stack.kite-quick { min-width: 0; }
+.kite-quick .quick-main { padding: 0; }
 .kite-quick .quick-tiles { padding: 12px; }
 .kite-quick .quick-line { min-height: 1px; background-color: alpha(@theme_fg_color, 0.08); }
 /* 6 px on the left (the 32 px icon cell puts its glyph 12 px in), 12 px on
@@ -204,10 +268,11 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 }
 
 /* Tiles: off = light neutral fill with a hairline; on = the accent. */
+/* 92 x 40, wide and low as Windows 11's; radius 40 / 8 = 5 px. */
 .kite-quick .tile-face {
-    min-height: 48px;
+    min-height: 38px;           /* 40 with the border */
     min-width: 90px;            /* 92 with the border */
-    border-radius: 6px;
+    border-radius: 5px;
     border: 1px solid alpha(@theme_fg_color, 0.12);
     /* a little depth, never glossy: white to about #F7F7F7 */
     background-color: @theme_base_color;
@@ -215,18 +280,18 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
     transition: background-color 120ms ease-out, border-color 120ms ease-out;
 }
 .kite-quick .tile-face button {
-    min-height: 46px;
+    min-height: 38px;
     min-width: 0;
     padding: 0;
     border: none;
-    border-radius: 5px;
+    border-radius: 4px;
     box-shadow: none;
     background-image: none;
     background-color: transparent;
     color: @theme_fg_color;
 }
-.kite-quick .tile-face.split button.tile-main { border-radius: 5px 0 0 5px; }
-.kite-quick .tile-face button.tile-more { min-width: 30px; border-radius: 0 5px 5px 0; }
+.kite-quick .tile-face.split button.tile-main { border-radius: 4px 0 0 4px; }
+.kite-quick .tile-face button.tile-more { min-width: 30px; border-radius: 0 4px 4px 0; }
 .kite-quick .tile-face button:hover { background-color: alpha(@theme_fg_color, 0.04); }
 .kite-quick .tile-face button:active { background-color: alpha(@theme_fg_color, 0.08); }
 /* On: 6 % lighter at the top than at the bottom, a 1 px light line inside the top. */
@@ -363,6 +428,29 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
     color: @theme_fg_color;
 }
 .kite-quick .chooser button.link-row:hover { background-color: alpha(@theme_fg_color, 0.05); border-radius: 4px; }
+
+/* The now-playing card over quick settings (Windows 11's media flyout):
+ * the player's icon and name small on top; the cover (64 px, radius 8),
+ * the title and the artist, and previous / play-pause / next. 12 px in. */
+.kite-quick .media-card { padding: 10px 12px 12px; }
+.kite-quick .media-app { font-size: 8.5pt; color: @shell_muted; }
+.kite-quick .media-title { font-size: 10pt; font-weight: 600; }
+.kite-quick .media-artist { font-size: 9pt; color: @shell_muted; }
+.kite-quick button.media-button {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    box-shadow: none;
+    background-image: none;
+    background-color: transparent;
+    color: @theme_fg_color;
+    transition: background-color 120ms ease-out;
+}
+.kite-quick button.media-button:hover { background-color: alpha(@theme_fg_color, 0.06); }
+.kite-quick button.media-button:active { background-color: alpha(@theme_fg_color, 0.10); }
+.kite-quick button.media-button:disabled { opacity: 0.4; }
 
 /* ---------------------------------------------------------------- calendar */
 

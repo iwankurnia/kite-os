@@ -4,7 +4,13 @@
 // middle of the screen with a row of live window previews, each with its app
 // icon and title above it, wrapping to more rows and then shrinking when
 // there are many; the chosen one has a 2 px accent frame. Nothing moves but
-// the frame; the card fades in and out in 100 ms.
+// the frame; the card fades in and out in 100 ms. When a title does not fit
+// above its picture, a line along the bottom of the card shows the chosen
+// window's whole title (Windows 11 has no way to read it). Minimised windows
+// come last, so a quick Alt+Tab never brings back what was just minimised.
+// However many windows there are, the card stays inside the work area: with
+// more than even the smallest previews can hold, the least recently used
+// windows are left out.
 //
 //   Alt+Tab           opens it on the previous window (last-used order);
 //                     more Tab moves on, Shift+Tab back, arrow keys move
@@ -70,7 +76,9 @@ constexpr int CARD_RADIUS  = 12;
 constexpr int FRAME_RADIUS = 8;
 constexpr int PIC_RADIUS   = 4;
 constexpr int FADE_MS = 100;
-constexpr float MINIMISED_ALPHA = 0.5f;
+constexpr float MINIMISED_VEIL = 0.55f; // a minimised window's picture, faded towards the card
+constexpr int FOOT_H = 28;        // the line with the chosen window's whole title
+constexpr int FOOT_MIN_W = 480;   // the card is at least this wide when it has one
 }
 
 class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_interaction_t
@@ -241,8 +249,9 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
     wf::geometry_t card{0, 0, 0, 0};   // the card itself
     wf::geometry_t box{0, 0, 0, 0};    // the card with room for its shadow
     wf::dimensions_t slot_size{0, 0};
-    wf::simple_texture_t base_tex, overlay_tex, frame_tex;
-    bool base_dirty = true, frame_dirty = true;
+    wf::simple_texture_t base_tex, overlay_tex, frame_tex, foot_tex;
+    bool base_dirty = true, frame_dirty = true, foot_dirty = true;
+    wf::geometry_t foot{0, 0, 0, 0}; // the whole-title line (empty: none)
     float drawn_scale = 0;
 
     // --------------------------------------------------------- the windows --
@@ -262,8 +271,15 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
             list.push_back(v);
         }
 
+        // Last used first; minimised windows after all the others (as Windows
+        // 11), so Alt+Tab goes to a window on screen, not one just put away.
         std::stable_sort(list.begin(), list.end(), [] (auto& a, auto& b)
         {
+            if (a->minimized != b->minimized)
+            {
+                return !a->minimized;
+            }
+
             return wf::get_focus_timestamp(a) > wf::get_focus_timestamp(b);
         });
         for (auto& v : list)
@@ -280,6 +296,7 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
             it->on_title = [this] (auto)
             {
                 base_dirty = true;
+                foot_dirty = true;
                 damage_all();
             };
             it->on_geometry = [this, raw] (auto)
@@ -337,9 +354,11 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
     void layout()
     {
         const auto wa = output->workarea->get_workarea();
-        const int n   = items.size();
         const int avail_w = wa.width - 2 * MARGIN - 2 * CARD_PAD;
-        const int avail_h = wa.height - 2 * MARGIN - 2 * CARD_PAD;
+        // Room is kept for the whole-title line; it is dropped again below
+        // when every title fits.
+        const int avail_h = wa.height - 2 * MARGIN - 2 * CARD_PAD - FOOT_H;
+        int n  = items.size();
         int pw = 0, ph = 0, cols = 1, rows = 1, iw = 0, ih = 0;
         // Full size in one row; else more rows; else smaller previews.
         for (double s = 1.0; s > 0.2; s -= 0.05)
@@ -356,21 +375,42 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
             }
         }
 
+        // Even the smallest previews do not fit: keep the most recently used
+        // windows that do (the list is in last-used order).
+        const int max_rows = std::max(1, (avail_h + ITEM_GAP) / (ih + ITEM_GAP));
+        if (rows > max_rows)
+        {
+            n = cols * max_rows;
+            items.resize(n);
+            selected = std::min(selected, n - 1);
+            rows = max_rows;
+        }
+
         slot_size = {iw, ih};
         const int inner_w = cols * iw + (cols - 1) * ITEM_GAP;
         const int inner_h = rows * ih + (rows - 1) * ITEM_GAP;
+        const bool with_foot = any_title_cut(iw - 2 * ITEM_PAD);
         card.width  = inner_w + 2 * CARD_PAD;
-        card.height = inner_h + 2 * CARD_PAD;
+        if (with_foot)
+        {
+            card.width = std::max(card.width, std::min(FOOT_MIN_W, avail_w + 2 * CARD_PAD));
+        }
+
+        card.height = inner_h + 2 * CARD_PAD + (with_foot ? FOOT_H : 0);
         card.x = wa.x + (wa.width - card.width) / 2;
         card.y = wa.y + (wa.height - card.height) / 2;
         box    = {card.x - SHADOW, card.y - SHADOW, card.width + 2 * SHADOW, card.height + 2 * SHADOW};
+        foot   = with_foot ?
+            wf::geometry_t{card.x + CARD_PAD, card.y + CARD_PAD + inner_h, card.width - 2 * CARD_PAD, FOOT_H} :
+            wf::geometry_t{0, 0, 0, 0};
 
+        const int grid_x = card.x + (card.width - inner_w) / 2;
         for (int i = 0; i < n; i++)
         {
             const int r = i / cols, c = i % cols;
             const int in_row = std::min(cols, n - r * cols);
             // A short last row is centred under the full ones.
-            const int row_x = card.x + CARD_PAD + (inner_w - (in_row * iw + (in_row - 1) * ITEM_GAP)) / 2;
+            const int row_x = grid_x + (inner_w - (in_row * iw + (in_row - 1) * ITEM_GAP)) / 2;
             auto& it = *items[i];
             it.slot  = {row_x + c * (iw + ITEM_GAP), card.y + CARD_PAD + r * (ih + ITEM_GAP), iw, ih};
             it.space = {it.slot.x + ITEM_PAD, it.slot.y + ITEM_PAD + TITLE_H + TITLE_GAP, pw, ph};
@@ -379,6 +419,30 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
 
         base_dirty  = true;
         frame_dirty = true;
+        foot_dirty  = true;
+    }
+
+    // Whether any title is wider than the room above its picture (ROOM, less
+    // the icon's place), so the whole-title line is needed.
+    bool any_title_cut(int room)
+    {
+        auto surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+        auto cr = cairo_create(surface);
+        bool cut = false;
+        for (auto& it : items)
+        {
+            auto layout = preview::text_layout(cr, font, it->preview->view->get_title(), room - (ICON + 8));
+            cut = pango_layout_is_ellipsized(layout);
+            g_object_unref(layout);
+            if (cut)
+            {
+                break;
+            }
+        }
+
+        cairo_destroy(cr);
+        cairo_surface_destroy(surface);
+        return cut;
     }
 
     void show_card()
@@ -408,6 +472,7 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
         base_tex.release();
         overlay_tex.release();
         frame_tex.release();
+        foot_tex.release();
         drawn_scale = 0;
         if (state == CLOSING)
         {
@@ -516,6 +581,12 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
         {
             node->damage(items[selected]->slot);
         }
+
+        foot_dirty = true;
+        if (node && (foot.width > 0))
+        {
+            node->damage(foot);
+        }
     }
 
     // ------------------------------------------------------------ drawing --
@@ -589,6 +660,27 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
         cv.upload(overlay_tex);
     }
 
+    // The chosen window's whole title, centred along the bottom of the card,
+    // cut in the middle only if it is wider than the card.
+    void draw_foot(float scale)
+    {
+        preview::canvas_t cv(foot.width, foot.height, scale);
+        auto cr = cv.cr;
+        if ((selected >= 0) && (selected < (int)items.size()))
+        {
+            auto layout = preview::text_layout(cr, font, items[selected]->preview->view->get_title(),
+                foot.width - 2 * ITEM_PAD);
+            int tw, th;
+            pango_layout_get_pixel_size(layout, &tw, &th);
+            preview::set_source(cr, text_color);
+            cairo_move_to(cr, (foot.width - tw) / 2.0, (foot.height - th) / 2.0 + 2);
+            pango_cairo_show_layout(cr, layout);
+            g_object_unref(layout);
+        }
+
+        cv.upload(foot_tex);
+    }
+
     void draw_frame(float scale)
     {
         preview::canvas_t cv(slot_size.width, slot_size.height, scale);
@@ -612,7 +704,14 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
         {
             base_dirty  = true;
             frame_dirty = true;
+            foot_dirty  = true;
             drawn_scale = target.scale;
+        }
+
+        if (foot_dirty && (foot.width > 0))
+        {
+            draw_foot(target.scale);
+            foot_dirty = false;
         }
 
         if (base_dirty)
@@ -634,12 +733,20 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
             wf::region_t d = damage & it->pic;
             if (!d.empty())
             {
-                const float a = it->preview->view->minimized ? MINIMISED_ALPHA : 1.0f;
-                it->preview->draw(target, it->pic, d, alpha * a);
+                it->preview->draw(target, it->pic, d, alpha);
+                if (it->preview->view->minimized)
+                {
+                    preview::veil(target, it->pic, d, card_color, alpha * MINIMISED_VEIL);
+                }
             }
         }
 
         preview::draw_texture(overlay_tex, target, box, damage, alpha);
+        if (foot.width > 0)
+        {
+            preview::draw_texture(foot_tex, target, foot, damage, alpha);
+        }
+
         if ((selected >= 0) && (selected < (int)items.size()))
         {
             preview::draw_texture(frame_tex, target, items[selected]->slot, damage, alpha);

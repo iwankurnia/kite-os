@@ -8,9 +8,20 @@ Once per account (marker ~/.config/kite/shell-setup):
   (xsettings.xml: Net/ThemeName, Net/IconThemeName, Gtk/FontName ...), else
   KiteOS's defaults;
 * the wallpaper in ~/.config/kite/desktop.json, taken from the X11 session's
-  (xfce4-desktop.xml, last-image), else KiteOS's default.
+  (xfce4-desktop.xml, last-image), else KiteOS's default;
+* the keyboard layout the X11 session used (keyboard-layout.xml, when it
+  did not follow the system's), into the compositor's settings
+  (kite-shell-config set input xkb_layout ...);
+* the screen scale (kite-scale --first-login);
+* the accent colour from the wallpaper (kite-accent), before anything is
+  on screen, so the desktop, Start and the lock screen have it from the
+  very first login.
 
-Every login: nothing. The shell reads desktop.json itself.
+Every login (cheap, and they reach accounts set up before they existed):
+the window buttons (minimise, maximise, close), the gtk.css import of
+KiteOS's touches for GTK apps, and kite-accent in the background (as 1.x
+did at every login; it changes nothing when the wallpaper's colour is the
+one in use).
 """
 import json
 import os
@@ -28,7 +39,10 @@ CHANNELS = os.path.join(CONFIG, "xfce4/xfconf/xfce-perchannel-xml")
 THEMES = os.environ.get("KITE_THEMES_DIR", "/usr/share/themes")
 WALLPAPER = "/usr/share/backgrounds/kite/bloom.jpg"
 DEFAULTS = {"gtk-theme": "Fluent-Light", "icon-theme": "KiteOS", "font-name": "Inter 10",
+            "document-font-name": "Inter 10",       # GNOME's default, Cantarell, is not shipped
             "monospace-font-name": "JetBrains Mono 10", "cursor-theme": "Adwaita", "cursor-size": "24"}
+ACCENT = os.environ.get("KITE_ACCENT", "/usr/lib/kite/desktop/kite-accent")
+SHELL_CONFIG = os.environ.get("KITE_SHELL_CONFIG", "/usr/bin/kite-shell-config")
 XSETTINGS = {"gtk-theme": ("Net", "ThemeName"), "icon-theme": ("Net", "IconThemeName"),
              "font-name": ("Gtk", "FontName"), "monospace-font-name": ("Gtk", "MonospaceFontName"),
              "cursor-theme": ("Gtk", "CursorThemeName")}
@@ -69,6 +83,49 @@ def x11_wallpaper():
         if p.get("name") == "last-image" and p.get("value") and os.path.isfile(p.get("value")):
             return p.get("value")
     return None
+
+
+def x11_keyboard():
+    """The X11 session's own keyboard layout, as {wayfire key: value}; empty
+    when it followed the system's (XkbDisable true or no layout), which the
+    compositor reads from /etc/default/keyboard anyway."""
+    root = channel("keyboard-layout")
+    if root is None or (prop(root, "Default", "XkbDisable") or "true").lower() == "true":
+        return {}
+    layout = prop(root, "Default", "XkbLayout")
+    if not layout:
+        return {}
+    found = {"xkb_layout": layout, "xkb_variant": prop(root, "Default", "XkbVariant") or ""}
+    options = None
+    for p in root.iter("property"):
+        if p.get("name") == "XkbOptions":
+            options = [o.get("value") for o in p.iter("property") if o is not p and o.get("value")]
+    if options:
+        found["xkb_options"] = ",".join(options)
+    return found
+
+
+def carry_keyboard():
+    if not os.access(SHELL_CONFIG, os.X_OK):
+        return
+    for key, value in x11_keyboard().items():
+        subprocess.run([SHELL_CONFIG, "set", "input", key, value], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=20, check=False)
+
+
+def accent(wait):
+    """The wallpaper's accent colour. WAIT: apply it before the session goes
+    on (first login: one look from the first frame; nothing is running yet
+    that would need the old theme, so no pause before tidying up). Else in
+    the background, where it costs the login nothing."""
+    if not os.access(ACCENT, os.X_OK):
+        return
+    if wait:
+        subprocess.run([ACCENT], env=dict(os.environ, KITE_ACCENT_PRUNE_AFTER="0"),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, check=False)
+    else:
+        subprocess.Popen([ACCENT], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def theme_exists(name):
@@ -181,6 +238,7 @@ def main(args):
     window_buttons()
     apps_css()
     if os.path.exists(MARKER) and "--again" not in args:
+        accent(wait=False)
         return 0
     os.makedirs(KITE, exist_ok=True)
     values = interface()
@@ -195,6 +253,8 @@ def main(args):
     if shutil.which("kite-scale"):
         subprocess.run(["kite-scale", "--first-login"], stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, timeout=20, check=False)
+    carry_keyboard()
+    accent(wait=True)
     with open(MARKER, "w", encoding="utf-8") as f:
         f.write("1\n")
     return 0

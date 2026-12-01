@@ -200,6 +200,7 @@ class JobManager:
 
         def work():
             res = engine.Result()
+            res.items = []               # the trash Items, so Undo can put them back
             no_trash = []
             for p in paths:
                 if cancel.is_set():
@@ -207,7 +208,9 @@ class JobManager:
                     break
                 progress.current = os.path.basename(p)
                 try:
-                    res.created.append(trash.trash(p).path)
+                    item = trash.trash(p)
+                    res.created.append(item.path)
+                    res.items.append(item)
                 except OSError as e:
                     if e.errno == 30 or "no trash" in str(e).lower():
                         no_trash.append(p)

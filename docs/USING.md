@@ -109,7 +109,19 @@ in `/etc/keyd/`.
 
 - Closing the lid suspends. After **60 minutes** asleep (or when the battery
   runs low) it hibernates, so a flat battery never loses your work.
-- On battery, 30 minutes of inactivity → hibernate. At critical battery → hibernate.
+- On battery: after 2 minutes of inactivity the screen dims to 30 %, after 30
+  minutes the laptop hibernates (sleeps where hibernation is not set up).
+  Plugged in it never goes to sleep by itself. A playing video or song, or an
+  app that asks to stay awake, keeps it awake. Your own times go in
+  `~/.config/kite/idle.conf` (`SLEEP_ON_BATTERY=`, `SLEEP_PLUGGED_IN=`,
+  `DIM_ON_BATTERY=`, `LOCK_AFTER=`, in seconds; 0 means never).
+- At 10 % a notification offers Battery saver; at 5 % a second one says what
+  happens next. At critical battery (UPower's level) → hibernate.
+- **Power button:** a short press asks: Sleep, Hibernate (when set up), Shut
+  down, Restart or Sign out (Esc cancels). On the lock screen it puts the
+  laptop to sleep. Holding it down for several seconds still forces it off.
+- **Lid closed with a monitor attached:** the laptop stays on and its own
+  screen switches off; opening the lid brings it back.
 - Change the delay: `sudo KITE_HIBERNATE_DELAY=30min kite-hibernate-setup`
 - Status/diagnosis: `sudo kite-hibernate-setup --check`
 - Hibernating and resuming takes roughly 10–30 s on eMMC.

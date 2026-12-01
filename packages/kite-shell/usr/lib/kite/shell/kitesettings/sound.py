@@ -1,5 +1,6 @@
-"""Sound devices, as `pactl -f json` reports them (PipeWire's or PulseAudio's
-server). No GTK here.
+"""Sound devices, as pactl reports them (PipeWire's or PulseAudio's server).
+No GTK here. The devices come from the plain listing (see pactl.py: the
+JSON one turns every non-ASCII name into "(null)").
 
     state = read_state()
     state["available"]            # False without a sound server
@@ -8,7 +9,7 @@ server). No GTK here.
 """
 import json
 
-from . import util
+from . import pactl, util
 
 
 def percent(volume):
@@ -35,7 +36,9 @@ def is_monitor(item):
 
 def parse_devices(text, inputs=False):
     """The sinks (or, with INPUTS, the sources without monitors) from
-    `pactl -f json list sinks|sources`."""
+    `pactl -f json list sinks|sources` (kept for old callers and tests; a
+    name pactl could not write in JSON comes out as the device's own name,
+    never "(null)")."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -49,11 +52,23 @@ def parse_devices(text, inputs=False):
         if inputs and is_monitor(item):
             continue
         props = item.get("properties") or {}
-        devices.append({"name": item["name"],
-                        "description": item.get("description") or props.get("device.description") or item["name"],
+        description = item.get("description")
+        if not description or description == "(null)":
+            description = props.get("device.description")
+        if not description or description == "(null)":
+            description = item["name"]
+        devices.append({"name": item["name"], "description": description,
                         "percent": percent(item.get("volume")),
                         "muted": bool(item.get("mute"))})
     return devices
+
+
+def parse_listing(text, inputs=False):
+    """The same from the plain `LC_ALL=C pactl list sinks|sources`, which
+    keeps every name as it is (see pactl.py)."""
+    return [{"name": d["name"], "description": d["description"], "percent": d["percent"],
+             "muted": d["mute"]}
+            for d in pactl.parse_listing(text) if not (inputs and pactl.is_monitor(d))]
 
 
 def parse_info(text):
@@ -72,8 +87,9 @@ def read_state():
     if rc != 0:
         return {"available": False, "sinks": [], "sources": [], "default_sink": "", "default_source": ""}
     sink, source = parse_info(info)
-    sinks = parse_devices(util.run(["pactl", "-f", "json", "list", "sinks"], timeout=5)[1])
-    sources = parse_devices(util.run(["pactl", "-f", "json", "list", "sources"], timeout=5)[1], inputs=True)
+    env = pactl.env()
+    sinks = parse_listing(util.run(["pactl", "list", "sinks"], timeout=5, env=env)[1])
+    sources = parse_listing(util.run(["pactl", "list", "sources"], timeout=5, env=env)[1], inputs=True)
     return {"available": True, "sinks": sinks, "sources": sources,
             "default_sink": sink, "default_source": source}
 

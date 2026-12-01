@@ -21,8 +21,8 @@
 		</option>
 		<option name="card_color" type="color">
 			<_short>Card colour</_short>
-			<_long>The card behind the previews.</_long>
-			<default>#F3F3F3F2</default>
+			<_long>The card behind the previews. Opaque: there is no blur, so a see-through card lets the titles of the windows behind it show.</_long>
+			<default>#F3F3F3FF</default>
 		</option>
 		<option name="text_color" type="color">
 			<_short>Title colour</_short>

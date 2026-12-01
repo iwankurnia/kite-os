@@ -22,7 +22,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from . import archive, dialogs, engine, jobs, names, openwith, places, tabs, trash  # noqa: E402
+from . import archive, dialogs, engine, jobs, names, openwith, places, tabs, trash, undo  # noqa: E402
 from .preview import PreviewPane  # noqa: E402
 from .sidebar import DIR_ICONS, Sidebar, add_bookmark, user_dirs  # noqa: E402
 from .tabstrip import TabStrip  # noqa: E402
@@ -505,6 +505,11 @@ class FilesWindow(kiteui.Window):
         page.stop_special()
         page.view.columns["date"].set_title("Deleted" if location == "trash:" else
                                             "Opened" if location == "recent:" else "Modified")
+        # The third column says what it holds here (A4-7): a file's type in a
+        # folder, where it came from in Trash, its folder in Recent, the
+        # space on a drive in Computer.
+        page.view.columns["type"].set_title({"trash:": "Original location", "recent:": "Folder",
+                                             "computer:": "Space"}.get(location, "Type"))
         page.banner(None)
         page.view.set_empty_text("This folder is empty", "Drop files here, or paste with Ctrl+V.")
         if location == "trash:":
@@ -645,7 +650,7 @@ class FilesWindow(kiteui.Window):
             e = Entry(item.path)
             e.name = item.display_name
             folder = os.path.dirname(item.original)
-            e.subtitle = "From " + (folder.replace(HOME, "Home", 1) if folder else "/")
+            e.subtitle = folder.replace(HOME, "Home", 1) if folder else "/"
             e.mtime = item.deleted
             e.trash_item = item
             page.trash_items[item.path] = item
@@ -749,7 +754,7 @@ class FilesWindow(kiteui.Window):
                 continue
             seen.add(path)
             e = Entry(path)
-            e.subtitle = "In " + os.path.dirname(path).replace(HOME, "Home", 1)
+            e.subtitle = os.path.dirname(path).replace(HOME, "Home", 1)
             e.mtime = info.get_modified()
             entries.append(e)
         view._reset()
@@ -947,7 +952,9 @@ class FilesWindow(kiteui.Window):
             new.append("Text file", "win.new-text-file")
             section(("Paste", "win.paste"), submenus=[("New", new)])
             if self.is_folder():
-                section(submenus=[("Open with", self._folder_open_with(self.location))])
+                # "Open in Terminal", as Windows 11 and Thunar have (A4-22)
+                section(("Open in Terminal", "win.terminal-here"),
+                        submenus=[("Open with", self._folder_open_with(self.location))])
             section(("Select all", "win.select-all"), ("Add to bookmarks", "win.bookmark"),
                     ("Properties", "win.properties-here"))
         else:
@@ -966,6 +973,8 @@ class FilesWindow(kiteui.Window):
                         else (None, None))
             if self.search_mode or self.location == "recent:":
                 section(("Open folder it is in", "win.open-folder"))
+            if one and e.is_dir:
+                section(("Open in Terminal", "win.terminal"))
             section(("Cut", "win.cut"), ("Copy", "win.copy"),
                     ("Paste into folder", "win.paste-into") if one and e.is_dir else (None, None),
                     ("Duplicate", "win.duplicate"))
@@ -1108,6 +1117,7 @@ class FilesWindow(kiteui.Window):
             (K.KEY_Return, alt): self.properties, (K.KEY_Return, ctrl): self.open_selection_in_tabs,
             (K.KEY_C, ctrl | shift): self.copy_path, (K.KEY_c, ctrl | shift): self.copy_path,
             (K.KEY_Menu, 0): self._keyboard_menu, (K.KEY_F10, shift): self._keyboard_menu,
+            (K.KEY_z, ctrl): self.undo,
         }
         if self.location == "trash:":
             table[(K.KEY_Delete, 0)] = self.delete_forever
@@ -1193,6 +1203,7 @@ class FilesWindow(kiteui.Window):
                     "nothing" if not count else "1 item" if count == 1 else "%d items" % count, text, where))
             if page is self.page:
                 self._selection_changed()
+        page.view.columns["type"].set_title("Folder")
         page.view.search(root, text, done)
         page.banner("Searching for “%s” in %s and the folders inside it…" % (text, where))
         self._update_header()
@@ -1387,6 +1398,8 @@ class FilesWindow(kiteui.Window):
         except OSError as e:
             kiteui.message(self, "Could not rename", engine._message(e), error=True)
             return
+        self.remember(undo.Record("rename", [(old, target)]), "Renamed “%s”" % os.path.basename(old),
+                      banner=False)
         if self.view.folder == os.path.dirname(old):
             self.view.remove_entry(old)
             self.view.update_entry(Entry(target))
@@ -1421,7 +1434,8 @@ class FilesWindow(kiteui.Window):
                 return
             move = op == "cut"
             self.jobs.transfer("move" if move else "copy", paths, dest,
-                               lambda res, err: self._after_transfer(res, err, clear_cut=move))
+                               lambda res, err: self._after_transfer(res, err, clear_cut=move,
+                                                                     op="move" if move else "copy"))
         self.app.clipboard.read(got)
 
     def paste_into(self):
@@ -1429,9 +1443,14 @@ class FilesWindow(kiteui.Window):
         if len(entries) == 1 and entries[0].is_dir:
             self.paste(into=entries[0].path)
 
-    def _after_transfer(self, result, error, clear_cut=False):
+    def _after_transfer(self, result, error, clear_cut=False, op="copy"):
         if clear_cut and result is not None and not result.cancelled:
             self.app.clipboard.clear()
+        if result is not None and getattr(result, "pairs", None):
+            n = len(result.pairs)
+            what = "“%s”" % os.path.basename(result.pairs[0][1]) if n == 1 else "%d items" % n
+            self.remember(undo.Record(op, result.pairs),
+                          ("Moved %s" if op == "move" else "Copied %s") % what, banner=False)
         if result is None or self.page is None or not self.is_folder():
             return
         made = [p for p in result.created if os.path.dirname(p) == self.location]
@@ -1475,10 +1494,48 @@ class FilesWindow(kiteui.Window):
                     self.jobs.delete(res.no_trash, lambda r, e: self.reload())
             elif res.created:
                 n = len(res.created)
-                self.status.set_text("Moved %s to the Trash" % (
+                self.remember(undo.Record("trash", getattr(res, "items", [])), "Moved %s to the Trash" % (
                     "“%s”" % os.path.basename(paths[0]) if n == 1 else "%d items" % n))
             self._trash_changed()
         self.jobs.trash(paths, done)
+
+    # --------------------------------------------------------------- undo --
+    def remember(self, record, text, banner=True):
+        """Keep RECORD as the thing Ctrl+Z reverses (A4-8) and say what was
+        done; after a move to the Trash a notice offers Undo, as Windows'
+        does."""
+        self.app.last_undo = record if record else None
+        if not record:
+            self.status.set_text(text)
+            return
+        self.status.set_text("%s · Ctrl+Z to undo" % text)
+        if banner and self.page is not None and self.is_folder():
+            button = kiteui.pill_button("Undo", compact=True)
+            button.connect("clicked", lambda *_: self.undo())
+            self.page.banner(text, [button])
+
+    def undo(self):
+        record = getattr(self.app, "last_undo", None)
+        if not record:
+            self.status.set_text("Nothing to undo")
+            return
+        self.app.last_undo = None
+        if self.page is not None:
+            self.page.banner(None)
+
+        def done(result, err):
+            back, failed = result if result else ([], [])
+            if failed:
+                kiteui.message(self, "Some things could not be put back",
+                               "\n".join("%s: %s" % (os.path.basename(p), m) for p, m in failed[:6]), error=True)
+            self.status.set_text("Undone: %s" % record.label()[5:])
+            if self.page is not None and self.is_folder():
+                self.reload()
+                if back:
+                    self.view._select_after = [p for p in back if os.path.dirname(p) == self.location]
+            self._trash_changed()
+
+        self.jobs.run(record.label(), "edit-undo-symbolic", "undo", record.reverse, done)
 
     def delete_forever(self):
         paths = self.selection()

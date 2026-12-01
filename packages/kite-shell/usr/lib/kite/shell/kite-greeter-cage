@@ -32,6 +32,9 @@ for pair in MODEL:XKBMODEL LAYOUT:XKBLAYOUT VARIANT:XKBVARIANT OPTIONS:XKBOPTION
 done
 
 export XDG_SESSION_TYPE=wayland GDK_BACKEND=wayland NO_AT_BRIDGE=1
+# The login screen opens no files: GIO's local file access is enough, so the
+# gvfs daemons are not started for the greeter's account.
+export GIO_USE_VFS=local
 export GTK_THEME="${GTK_THEME:-Fluent-Light}"
 
 if [ "${1:-}" = --print ]; then

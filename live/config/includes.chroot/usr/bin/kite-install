@@ -2,7 +2,30 @@
 # Start the KiteOS installer (Calamares) from the live session. Calamares runs
 # as root and draws on the session's Wayland display (Qt finds it through
 # WAYLAND_DISPLAY and XDG_RUNTIME_DIR, which sudo -E keeps).
+BRANDING=/etc/calamares/branding/kite/branding.desc
+
+# The side bar marks the current step with the desktop's accent colour (the
+# wallpaper's, kite-accent: ~/.config/kite/accent), softened as the
+# desktop's own selections are: 16 % of it over the side bar's grey #f3f3f3,
+# dark words. Without an accent Calamares uses the theme's highlight.
+accent=$(cut -d' ' -f1 "${XDG_CONFIG_HOME:-$HOME/.config}/kite/accent" 2>/dev/null)
+case $accent in
+    \#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F])
+        soft=""
+        for at in 2 4 6; do
+            c=$(printf '%s' "$accent" | cut -c"$at"-"$((at + 1))")
+            soft="$soft$(printf '%02x' $((243 + (0x$c - 243) * 16 / 100)))"
+        done
+        sudo sed -i -e '/^ *SidebarBackgroundCurrent:/d' -e '/^ *SidebarTextCurrent:/d' \
+            -e "s/^\( *\)SidebarText:.*/&\n\1SidebarBackgroundCurrent: \"#$soft\"\n\1SidebarTextCurrent: \"#000000\"/" \
+            "$BRANDING" 2>/dev/null || true
+        ;;
+esac
+
 sudo mv /etc/fstab /etc/fstab.orig.calamares 2>/dev/null || true
-export QT_AUTO_SCREEN_SCALE_FACTOR=1 QT_QPA_PLATFORM=wayland
+# QT_QPA_PLATFORMTHEME=gtk3 (qt6-gtk-platformtheme): Qt takes the desktop's
+# GTK colours (the accent), font (Inter) and file dialogs, so the installer
+# looks like the rest of KiteOS; the branding's stylesheet does the shapes.
+export QT_AUTO_SCREEN_SCALE_FACTOR=1 QT_QPA_PLATFORM=wayland QT_QPA_PLATFORMTHEME=gtk3
 sudo -E calamares "$@"
 sudo mv /etc/fstab.orig.calamares /etc/fstab 2>/dev/null || true

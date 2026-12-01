@@ -77,6 +77,12 @@ button.kite-files-tab-close {
 .kite-files-tab.hover button.kite-files-tab-close,
 .kite-files-tab.active button.kite-files-tab-close { opacity: 1; }
 button.kite-files-tab-close:hover { background-color: @kf_fill_hover; }
+scrolledwindow.kite-files-tab-scroller scrollbar { opacity: 0; min-height: 0; min-width: 0; }
+/* the arrows at the ends of a tab row that does not fit (24 px: 3 px) */
+headerbar.kite-header button.kite-files-tab-scroll {
+    min-height: 24px; min-width: 24px; margin: 6px 2px 0 2px; border-radius: 3px;
+}
+headerbar.kite-header button.kite-files-tab-scroll:disabled { opacity: 0.35; }
 button.kite-files-tab-close:active { background-color: alpha(@theme_fg_color, 0.14); }
 headerbar.kite-header button.kite-files-tab-new { min-height: 28px; min-width: 28px; margin: 4px 0 0 4px; }
 

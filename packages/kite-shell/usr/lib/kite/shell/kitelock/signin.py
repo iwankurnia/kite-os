@@ -10,8 +10,13 @@ always there beside it.
 
   lock_methods()          {"fingerprint", "face"}: on for the lock screen
   kind_of(text)           "fingerprint", "face" or None
-  waiting_words(kind)     what the card says while a method is tried
+  prompt_words(kind)      what the card says while a method is tried
   failed_words(kind)      what it says when the method did not let you in
+  waiting_hint(), retry_hint()   the small line under those words (Pango
+                          markup; the retry one has a "Try again" link)
+
+The card shows these words on the screen, never in a tooltip: a lock
+surface cannot show tooltips (it has no parent window for a pop-up).
 """
 import os
 import re
@@ -69,24 +74,35 @@ def kind_of(text, methods=()):
     return None
 
 
-def waiting_words(kind):
-    return {"fingerprint": "Touch the fingerprint reader, or type your password",
-            "face": "Look at the camera, or type your password"}.get(kind, "Checking it is you…")
+RETRY_LINK = "retry"            # the "Try again" link's address (the card catches it)
 
 
 def prompt_words(kind):
-    """The login screen's words while the method is tried: there the
-    password box follows only after it (greetd asks PAM in turn)."""
+    """What the card says while the method is tried."""
     return {"fingerprint": "Touch the fingerprint reader",
             "face": "Look at the camera"}.get(kind, "Checking it is you…")
 
 
+def waiting_hint():
+    """The line under prompt_words() on the lock screen, where the password
+    box is there all the time. (The login screen shows none: greetd asks
+    PAM in turn, so its box follows only after the reader or the camera.)"""
+    return "or type your password"
+
+
 def failed_words(kind):
-    return {"fingerprint": "Not recognised. Type your password.",
-            "face": "Not recognised. Type your password."}.get(kind, "Not recognised. Type your password.")
+    return {"fingerprint": "Fingerprint not recognised",
+            "face": "Face not recognised"}.get(kind, "Not recognised")
+
+
+def retry_hint():
+    """The line under failed_words(): a link that tries once more (as a
+    click on the picture does), and the way that always works."""
+    return '<a href="%s">Try again</a> or type your password' % RETRY_LINK
 
 
 def retry_words(kind):
+    """The picture's accessible name after a miss."""
     return {"fingerprint": "Try your fingerprint again", "face": "Try your face again"}.get(kind, "Try again")
 
 

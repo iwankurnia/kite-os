@@ -1,6 +1,6 @@
 """The taskbar: a 40 px bar along the bottom of the first monitor.
 
-    .............. Start | Task view | pinned and running apps ..... tray | (net vol bat) | clock
+    .......... Start | Task view | pinned and running apps ..... tray | (net vol bat) | (clock bell) |
 
 Start, Task view and the app buttons are one group in the true centre of the
 bar (as on Windows 11); the tray, the quick-settings pill and the clock stay
@@ -13,18 +13,24 @@ is a part of the shell), else it runs `kite-start`. Task view is the shell's
 `task-view` action (kiteshell/taskview.py: search and desktops over the
 compositor's `scale`), or `scale/toggle` alone without it. The
 quick-settings pill always shows the network and volume icons, and the
-battery's when there is one; the clock opens the calendar with the
-notifications above it.
+battery's when there is one. The clock and the notification bell are one
+button (as on Windows 11): it opens the calendar with the notifications above
+it; the bell shows how many came since that was last opened, and is crossed
+out while Do not disturb is on. At the very end a thin Show desktop sliver
+runs the compositor's wm-actions toggle_showdesktop (a second click brings
+the windows back).
 
 The bar is a layer-shell surface (namespace `kite-panel`, exclusive zone 40)
 with a 1 px line along its top. When its monitor goes away it moves to the
 one that is first then.
 
 Costs while idle: the clock's wake once a minute; everything else waits for
-signals (windows, tray items, network, battery, volume, desktop.json).
+signals (windows, tray items, network, battery, volume, desktop.json, the
+notification history, Do not disturb).
 """
 import json
 import os
+import time
 
 ALIGNS = ("center", "left")
 
@@ -93,6 +99,29 @@ def wayfire_layouts(path=None):
         return "us"
 
 
+def unread_count(history, seen):
+    """How many notifications in HISTORY (records with a "time") came after
+    SEEN (seconds since the epoch, when the list was last opened)."""
+    return sum(1 for record in history if record.get("time", 0) > seen)
+
+
+def badge_text(count):
+    """The bell's badge: "" for none, "1".."9", "9+"."""
+    if count <= 0:
+        return ""
+    return str(count) if count < 10 else "9+"
+
+
+EDGE_GAP = 8                    # the least room between the group and the right end (or screen edge)
+
+
+def app_room(bar_width, right_width, fixed_width, gap=EDGE_GAP):
+    """The width the app buttons may fill: the bar less the right end
+    (tray, quick settings, clock, Show desktop), Start and Task view, and a
+    gap at each side of the group (left alignment's 8 px margin is one)."""
+    return max(0, int(bar_width) - int(right_width) - int(fixed_width) - 2 * gap)
+
+
 def pick_icon(theme, names):
     """The first of NAMES the icon theme has (THEME: anything with
     has_icon()), else the last one."""
@@ -151,6 +180,9 @@ class Panel:
         self.config_monitor = None
         self.group_icons = []
         self.theme_handler = 0
+        self.notes_server = None
+        self.notes_handler = 0
+        self.seen = 0.0                  # when the notifications were last on screen
 
         self.window = Gtk.Window()
         self.window.set_decorated(False)
@@ -186,9 +218,20 @@ class Panel:
         except Exception as e:
             self.part_failed("taskbar", e)
 
+        # Show desktop: a thin sliver at the very end, as on Windows 11
+        # (packed first, so it is the last thing on the right).
+        self.desktop_button = Gtk.Button()
+        self.desktop_button.get_style_context().add_class("show-desktop")
+        self.desktop_button.set_valign(Gtk.Align.FILL)
+        self.desktop_button.set_tooltip_text("Show desktop")
+        self.desktop_button.connect("clicked", self.on_show_desktop)
+        self.bar.pack_end(self.desktop_button, False, False, 0)
+
         right = Gtk.Box(spacing=6)
         right.get_style_context().add_class("panel-right")
         self.bar.pack_end(right, False, False, 0)
+        self.right = right
+        self.room_due = 0
         try:
             from . import tray
             self.tray = tray.Tray(app)
@@ -241,7 +284,25 @@ class Panel:
         self.date_label.get_style_context().add_class("clock-date")
         lines.pack_start(self.time_label, False, False, 0)
         lines.pack_start(self.date_label, False, False, 0)
-        self.clock_button.add(lines)
+        # The bell in the same button: the notifications open with the
+        # calendar, so they are one thing to click (Windows 11).
+        clock_group = Gtk.Box(spacing=8)
+        clock_group.pack_start(lines, False, False, 0)
+        bell = Gtk.Overlay(valign=Gtk.Align.CENTER)
+        bell_space = Gtk.Box()
+        bell_space.get_style_context().add_class("clock-bell")
+        self.bell = symbolic("notifications-symbolic", ICON)
+        self.bell.set_halign(Gtk.Align.START)      # low left, so the badge only
+        self.bell.set_valign(Gtk.Align.END)        # covers its top right corner
+        bell_space.pack_start(self.bell, True, True, 0)
+        bell.add(bell_space)
+        self.badge = Gtk.Label(halign=Gtk.Align.END, valign=Gtk.Align.START)
+        self.badge.get_style_context().add_class("clock-badge")
+        self.badge.set_no_show_all(True)
+        bell.add_overlay(self.badge)
+        bell.set_overlay_pass_through(self.badge, True)
+        clock_group.pack_start(bell, False, False, 0)
+        self.clock_button.add(clock_group)
         self.clock_button.connect("clicked", self.on_clock)
         right.pack_start(self.clock_button, False, False, 0)
 
@@ -258,6 +319,13 @@ class Panel:
             self.part_failed("quick settings", e)
         self.on_status()
 
+        # The bell follows kiteshell.notify, which starts after the bar: its
+        # do-not-disturb action appearing is the sign that it is there.
+        self.app.connect("action-added::do-not-disturb", lambda *_a: GLib.idle_add(self.watch_notes))
+        self.app.connect("action-state-changed::do-not-disturb", lambda *_a: self.show_bell())
+        popup.opened_hooks.append(self.on_popup_opened)
+        self.watch_notes()
+
         # A press anywhere on the bar closes an open pop-up; the button under
         # the pointer then acts as usual (see popup.pressed_on_bar).
         self.press = Gtk.GestureMultiPress.new(self.window)
@@ -271,6 +339,9 @@ class Panel:
         self.watch_config()
         self.display.connect("monitor-added", lambda *_a: self.place())
         self.display.connect("monitor-removed", lambda *_a: self.place())
+        # How many app buttons fit is worked out after each layout of the bar
+        # (its width, the right end's), never on a timer.
+        self.bar.connect("size-allocate", lambda *_a: self.room_soon())
         self.bar.show_all()
         self.place()
 
@@ -339,6 +410,33 @@ class Panel:
             GtkLayerShell.set_monitor(self.window, first)
         self.window.show()
 
+    # ---- how many app buttons fit ----
+    def room_soon(self):
+        if not self.room_due:
+            self.room_due = GLib.idle_add(self.update_room)
+
+    def update_room(self):
+        """Tell the taskbar how many buttons fit between the left edge (or
+        the bar's centre line) and the right end, so that the right end
+        never leaves the screen (A2-1)."""
+        self.room_due = 0
+        if self.taskbar is None:
+            return False
+        width = self.bar.get_allocated_width()
+        if self.monitor is not None:
+            width = min(width, self.monitor.get_geometry().width) if width > 1 else \
+                self.monitor.get_geometry().width
+        if width <= 1:
+            return False
+        right = self.right.get_preferred_width()[1] + self.desktop_button.get_preferred_width()[1]
+        button = self.start_button.get_preferred_width()[1]
+        fixed = (self.start_button.get_preferred_width()[1] + self.taskview_button.get_preferred_width()[1]
+                 + 2 * self.group.get_spacing())
+        room = app_room(width, right, fixed)
+        from . import taskbar
+        self.taskbar.set_slots(taskbar.slots_for(room, button, self.taskbar.inline.get_spacing()))
+        return False
+
     # ---- centre or left ----
     def set_align(self, align):
         if align == self.align:
@@ -350,8 +448,10 @@ class Panel:
             else:
                 self.bar.remove(self.group)
         if align == "left":
+            self.group.set_margin_start(8)     # the bar has no padding of its own
             self.bar.pack_start(self.group, False, False, 0)
         else:
+            self.group.set_margin_start(0)
             self.bar.set_center_widget(self.group)
         self.group.show_all()
 
@@ -396,6 +496,57 @@ class Panel:
     def on_clock(self, button):
         from . import clock
         clock.toggle(self.app, button)
+
+    def on_show_desktop(self, _button):
+        from . import wf
+        popup.close_all()
+        try:
+            wf.call("wm-actions/toggle_showdesktop")
+        except wf.Error as e:
+            print("kiteshell.panel: Show desktop: %s" % e)
+
+    # ---- the bell ----
+    def watch_notes(self):
+        """Listen to the notification history once kiteshell.notify runs."""
+        if self.notes_handler:
+            return False
+        try:
+            from . import notify
+            server = notify.server()
+        except Exception:
+            server = None
+        if server is not None:
+            self.notes_server = server
+            self.notes_handler = server.connect("history-changed", lambda *_a: self.show_bell())
+        self.show_bell()
+        return False
+
+    def on_popup_opened(self, pop):
+        if getattr(pop, "name", "") == "calendar":
+            self.seen = time.time()
+            self.show_bell()
+
+    def show_bell(self):
+        history = self.notes_server.history() if self.notes_server is not None else []
+        calendar = popup.current()
+        if calendar is not None and getattr(calendar, "name", "") == "calendar":
+            self.seen = time.time()          # on screen now: nothing is unread
+        count = unread_count(history, self.seen)
+        dnd = False
+        if self.app.lookup_action("do-not-disturb") is not None:
+            state = self.app.get_action_state("do-not-disturb")
+            dnd = bool(state.get_boolean()) if state is not None else False
+        self.bell.set_from_icon_name("notifications-disabled-symbolic" if dnd else "notifications-symbolic",
+                                     Gtk.IconSize.MENU)
+        self.bell.set_pixel_size(ICON)
+        self.badge.set_text(badge_text(count))
+        self.badge.set_visible(count > 0)
+        tips = []
+        if count:
+            tips.append("%d new notification%s" % (count, "" if count == 1 else "s"))
+        if dnd:
+            tips.append("Do not disturb is on")
+        self.clock_button.set_tooltip_text("\n".join(tips) or None)
 
     def show_layouts(self):
         labels = layout_labels(wayfire_layouts())

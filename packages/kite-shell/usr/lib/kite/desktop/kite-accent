@@ -287,7 +287,7 @@ def write_theme(slot, accent):
                 os.symlink(os.path.join(src, name), os.path.join(tmp, gtk, name))
     if os.path.isdir(os.path.join(BASE, "gtk-2.0")):
         os.symlink(os.path.join(BASE, "gtk-2.0"), os.path.join(tmp, "gtk-2.0"))
-    if os.path.isdir(os.path.join(BASE, "xfwm4")):
+    if os.path.isdir(os.path.join(BASE, "xfwm4")) and not WAYLAND:     # no xfwm4 on Wayland
         recolour_xfwm4(os.path.join(BASE, "xfwm4"), os.path.join(tmp, "xfwm4"), accent)
     shutil.rmtree(path, ignore_errors=True)
     os.rename(tmp, path)

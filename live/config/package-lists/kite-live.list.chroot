@@ -13,3 +13,8 @@ qml6-module-qtquick-window
 # The installer draws on the Wayland session (a Recommends of Qt, so not
 # pulled in by itself; without it Calamares cannot open its window)
 qt6-wayland
+# The installer in the desktop's look: Qt 6 takes GTK's colours (the
+# accent), Inter and file dialogs (kite-install sets QT_QPA_PLATFORMTHEME).
+# About 0.7 MB to download, 1.4 MB installed with gnome-themes-extra-data
+# (the theme itself is removed with the installer; that 1 MB of data stays).
+qt6-gtk-platformtheme

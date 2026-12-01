@@ -19,11 +19,12 @@ def which(name):
     return shutil.which(name)
 
 
-def run(argv, timeout=15):
-    """(exit status, output) of a command; (127, "") when it cannot be run."""
+def run(argv, timeout=15, env=None):
+    """(exit status, output) of a command; (127, "") when it cannot be run.
+    The output is decoded as UTF-8, a broken byte replaced, never raised."""
     try:
         r = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                           stderr=subprocess.DEVNULL, timeout=timeout)
+                           stderr=subprocess.DEVNULL, timeout=timeout, env=env)
         return r.returncode, r.stdout.decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError):
         return 127, ""

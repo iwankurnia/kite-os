@@ -104,15 +104,11 @@ def layer_window(monitor=None, keyboard=False):
     return win
 
 
-_toasts_hidden = False
-
-
 def toasts(show):
     """Notification pop-ups (kiteshell.notify's cards) step aside while one
-    of these cards is open: their window is hidden and their time stops, so
-    they come back afterwards with the time they had left. kiteshell.notify
-    has no call for this, so its window is hidden from here."""
-    global _toasts_hidden
+    of these cards is open: none shows over it (a new one waits unseen, the
+    open list has it already) and their time stops, so they come back
+    afterwards with the time they had left."""
     try:
         from . import notify
         server = notify.server()
@@ -120,18 +116,8 @@ def toasts(show):
         return
     if server is None:
         return
-    win = getattr(server, "win", None)
     try:
-        if not show:
-            server.pause(True)
-            if win is not None and win.get_visible():
-                win.hide()
-                _toasts_hidden = True
-        else:
-            server.pause(False)
-            if _toasts_hidden and win is not None and getattr(server, "cards", None):
-                win.show()
-            _toasts_hidden = False
+        server.suppress(not show)
     except Exception as e:
         print("kiteshell.popup: notification pop-ups: %s" % e)
 

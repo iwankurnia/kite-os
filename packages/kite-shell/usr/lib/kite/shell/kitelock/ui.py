@@ -47,15 +47,20 @@ def add_class(widget, *names):
     return widget
 
 
-def round_button(icon, tip, callback):
-    """A round button with one symbolic icon."""
+def corner_button(icon, label, callback):
+    """A corner button: one symbolic icon and its word ("Sleep"). The word is
+    on the button, not in a tooltip: a lock surface cannot show tooltips at
+    all (it has no parent window for a pop-up), and a word is clearer than a
+    picture alone. It takes the keyboard (Tab) and shows the focus ring."""
     button = Gtk.Button()
-    button.add(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON))
-    button.set_tooltip_text(tip)
-    button.get_accessible().set_name(tip)
-    button.set_can_focus(False)
+    box = Gtk.Box(spacing=8)
+    box.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON), False, False, 0)
+    box.pack_start(Gtk.Label(label=label), False, False, 0)
+    button.add(box)
+    button.get_accessible().set_name(label)
+    button.set_focus_on_click(False)
     button.connect("clicked", lambda _b: callback())
-    return add_class(button, "kl-round")
+    return add_class(button, "kl-pill")
 
 
 class Backdrop(Gtk.DrawingArea):
@@ -142,11 +147,12 @@ class Card(Gtk.Box):
     typed (never for an empty box), and with None for the plain button that
     replaces the box when nothing has to be typed (offer())."""
 
-    def __init__(self, on_submit):
+    def __init__(self, on_submit, prompts=False):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         add_class(self, "kl-card")
         self.on_submit = on_submit
         self.busy = False
+        self.prompts = prompts
 
         self.avatar = Avatar(96)
         self.pack_start(self.avatar, False, False, 0)
@@ -158,6 +164,17 @@ class Card(Gtk.Box):
         # Room for the login screen's list of people.
         self.extra = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.pack_start(self.extra, False, False, 0)
+
+        # The box, with what it asks for above it when that is not the
+        # password (the login screen: "User name", a code). GTK 3 hides a
+        # box's placeholder while the box has the keyboard, which it always
+        # has here. The line is kept (empty) on the login screen so the card
+        # does not move when a second step comes; the lock screen only ever
+        # asks for a password.
+        field = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, halign=Gtk.Align.CENTER)
+        self.prompt = add_class(Gtk.Label(xalign=0), "kl-prompt")
+        self.prompt.set_no_show_all(not prompts)
+        field.pack_start(self.prompt, False, False, 0)
 
         self.row = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
         self.entry = add_class(Gtk.Entry(), "kl-entry")
@@ -176,16 +193,23 @@ class Card(Gtk.Box):
         self.row.pack_start(self.entry, False, False, 0)
         self.row.pack_start(self.go, False, False, 0)
         add_class(self.row, "kl-row")
-        self.pack_start(self.row, False, False, 0)
+        field.pack_start(self.row, False, False, 0)
 
-        self.plain = add_class(Gtk.Button(label="Log in"), "kl-pill", "accent")
+        # The plain button that takes the box's place (offer()): as tall as
+        # the box (lock.css), so the card does not move when one replaces
+        # the other.
+        self.plain = add_class(Gtk.Button(label="Sign in"), "kl-pill", "accent")
         self.plain.set_halign(Gtk.Align.CENTER)
         self.plain.set_no_show_all(True)
         self.plain.connect("clicked", lambda _b: (not self.busy) and self.on_submit(None))
-        self.pack_start(self.plain, False, False, 0)
+        field.pack_start(self.plain, False, False, 0)
+        self.pack_start(field, False, False, 0)
 
-        # Two lines are kept free under the box, so the card does not change
-        # size when a message or the Caps Lock hint comes and goes.
+        # Under the box: one line for a message or a finger or a face, then
+        # the Caps Lock line. Their room is kept whether or not anything is
+        # shown (the picture's height or two lines of text, whichever is
+        # taller, then one line), so the card never changes size or moves
+        # when a message, the reader or the Caps Lock hint comes and goes.
         status = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         add_class(status, "kl-status")
         self.message = add_class(Gtk.Label(), "kl-message")
@@ -193,27 +217,61 @@ class Card(Gtk.Box):
         self.message.set_max_width_chars(34)
         self.message.set_justify(Gtk.Justification.CENTER)
         self.caps = add_class(Gtk.Label(), "kl-caps")
-        # A finger or a face (kitelock/signin.py): its picture in a round
-        # button beside the message. While the reader or the camera looks,
-        # the picture breathes; when it did not let you in, the button tries
-        # once more. Hidden on computers where nothing is switched on.
-        line = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+        # A finger or a face (kitelock/signin.py): its picture in a small
+        # button beside two lines, what is happening ("Touch the fingerprint
+        # reader") and a hint under it ("or type your password"; after a
+        # miss "Try again", a link that starts another attempt, as clicking
+        # the picture does). While the reader or the camera looks, the
+        # picture breathes. No tooltips: a lock surface cannot show them.
+        # Hidden on computers where nothing is switched on.
+        self.line = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER)
         self.signin = add_class(Gtk.Button(), "kl-signin")
         self.signin_icon = Gtk.Image()
         self.signin.add(self.signin_icon)
         self.signin.set_can_focus(False)
         self.signin.set_valign(Gtk.Align.CENTER)
         self.signin.set_no_show_all(True)
-        self.signin.connect("clicked", lambda _b: self.on_retry and self.signin_state == "failed"
-                            and self.on_retry())
+        self.signin.connect("clicked", lambda _b: self.retry())
         self.signin_state = None
         self.on_retry = None
         self.signin_icon.show()
-        line.pack_start(self.signin, False, False, 0)
-        line.pack_start(self.message, False, False, 0)
-        status.pack_start(line, False, False, 0)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        self.hint = add_class(Gtk.Label(xalign=0), "kl-signin-hint")
+        self.hint.set_no_show_all(True)
+        self.hint.connect("activate-link", lambda _l, _uri: self.retry() or True)
+        words.pack_start(self.message, False, False, 0)
+        words.pack_start(self.hint, False, False, 0)
+        self.line.pack_start(self.signin, False, False, 0)
+        self.line.pack_start(words, False, False, 0)
+        status.pack_start(self.line, False, False, 0)
         status.pack_start(self.caps, False, False, 0)
         self.pack_start(status, False, False, 0)
+        self.message.connect("style-updated", lambda _w: self.keep_room())
+        self.keep_room()
+
+    def keep_room(self):
+        """The message line's height: two lines of the message's text (the
+        size follows the text size setting), at least the picture's 34 px."""
+        layout = self.message.create_pango_layout("Ag\nAg")
+        height = layout.get_pixel_size()[1]
+        self.line.set_size_request(-1, max(34, height))
+
+    def take_typing(self, window, event):
+        """A letter typed while Tab has put the keyboard on a person, a
+        button or the link goes into the box, as on Windows' sign-in
+        screen: the box takes the keyboard and GTK hands it the key."""
+        char = Gdk.keyval_to_unicode(event.keyval)
+        if char <= 32 or char == 127 or event.state & (Gdk.ModifierType.CONTROL_MASK |
+                                                        Gdk.ModifierType.MOD1_MASK):
+            return
+        if self.busy or not self.row.get_visible() or window.get_focus() is self.entry:
+            return
+        self.focus()
+
+    def retry(self):
+        if self.on_retry and self.signin_state == "failed" and not self.busy:
+            self.on_retry()
+            self.focus()            # the box keeps the keyboard (also after Tab, Enter on the link)
 
     def submit(self):
         text = self.entry.get_text()
@@ -233,10 +291,12 @@ class Card(Gtk.Box):
         self.entry.set_visibility(not secret)
         self.entry.set_placeholder_text(hint)
         self.entry.get_accessible().set_name(hint)
+        self.prompt.set_text("" if hint == "Password" else hint)
         self.set_busy(False)
 
     def offer(self, label):
         """Nothing to type: one button in place of the box."""
+        self.prompt.set_text("")
         self.row.hide()
         self.plain.set_label(label)
         self.plain.show()
@@ -251,23 +311,32 @@ class Card(Gtk.Box):
         else:
             context.remove_class("error")
 
-    def set_signin(self, icon=None, state=None, text="", retry_tip=""):
+    def set_signin(self, icon=None, state=None, text="", hint=""):
         """The finger-or-face line: state "waiting" (the picture breathes),
-        "failed" (the picture is a button that tries again) or None (gone)."""
+        "failed" (the picture is a button that tries again, and the hint's
+        "Try again" a link that does the same) or None (gone). `hint` is
+        the small line under `text`, Pango markup (signin.hint_markup)."""
         context = self.signin.get_style_context()
         for name in ("waiting", "failed"):
             context.remove_class(name)
         self.signin_state = state
         if state is None or not icon:
             self.signin.hide()
+            self.hint.set_text("")
+            self.hint.hide()
+            self.message.set_xalign(0.5)
+            self.message.set_justify(Gtk.Justification.CENTER)
             if text is not None:
                 self.say(text)
             return
         self.signin_icon.set_from_icon_name(icon, Gtk.IconSize.LARGE_TOOLBAR)
         context.add_class(state)
-        self.signin.set_tooltip_text(retry_tip if state == "failed" else None)
-        self.signin.get_accessible().set_name(retry_tip or text)
+        self.signin.get_accessible().set_name(text)
         self.signin.show()
+        self.message.set_xalign(0)
+        self.message.set_justify(Gtk.Justification.LEFT)
+        self.hint.set_markup(hint or "")
+        self.hint.set_visible(bool(hint))
         self.say(text)
 
     def set_caps(self, on):
@@ -292,7 +361,7 @@ class Card(Gtk.Box):
 class Screen(Gtk.Overlay):
     """What one monitor shows. `stage` is "clock" or "card"."""
 
-    def __init__(self, picture, on_submit, start="clock", hint="", twelve_hour=False):
+    def __init__(self, picture, on_submit, start="clock", hint="", twelve_hour=False, prompts=False):
         super().__init__()
         add_class(self, "kl-screen", "on-dark")
         self.twelve_hour = twelve_hour
@@ -320,7 +389,7 @@ class Screen(Gtk.Overlay):
                          valign=Gtk.Align.CENTER)
         self.small = add_class(Gtk.Label(), "kl-small-clock")
         middle.pack_start(self.small, False, False, 0)
-        self.card = Card(on_submit)
+        self.card = Card(on_submit, prompts)
         middle.pack_start(self.card, False, False, 0)
         self.stack.add_named(middle, "card")
         self.add_overlay(self.stack)
@@ -380,13 +449,13 @@ class Screen(Gtk.Overlay):
         percent, charging, icon = state
         self.battery_icon.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
         self.battery_icon.show()
-        self.battery_label.set_text("%d%%" % percent)
+        self.battery_label.set_text("%d %%" % percent)
         self.battery_label.show()
-        self.battery.set_tooltip_text("Battery: %d%%%s" % (percent, ", charging" if charging else ""))
+        self.battery.get_accessible().set_name("Battery %d %%%s" % (percent, ", charging" if charging else ""))
         self.battery.show()
 
-    def add_corner_button(self, icon, tip, callback, left=False):
-        button = round_button(icon, tip, callback)
+    def add_corner_button(self, icon, label, callback, left=False):
+        button = corner_button(icon, label, callback)
         (self.left if left else self.right).pack_start(button, False, False, 0)
         button.show_all()
         return button

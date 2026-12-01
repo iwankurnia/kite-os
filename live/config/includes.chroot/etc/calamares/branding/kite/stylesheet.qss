@@ -1,11 +1,59 @@
-/* KiteOS installer: the sidebar is dark (branding.desc), but its "About" button
-   kept the default dark text and was nearly invisible. */
+/* KiteOS installer: the KiteOS light look (docs/DESKTOP2.md). Colours come
+   from the palette, which the Qt GTK platform theme fills from the desktop's
+   GTK theme (the accent from the wallpaper), so nothing here is a fixed
+   blue. Buttons as the desktop's dialog buttons: 32 px, 4 px corners, a
+   1 px line; the step that goes on ("Next", "Install") in the accent. */
+
 #sidebarApp QPushButton,
 #aboutButton,
 #debugButton {
-    color: #e8eaed;
+    color: #1b1b1b;
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    padding: 6px 12px;
 }
 #sidebarApp QPushButton:hover,
-#aboutButton:hover {
-    color: #ffffff;
+#aboutButton:hover,
+#debugButton:hover {
+    background: rgba(0, 0, 0, 0.06);
 }
+
+QPushButton {
+    min-height: 30px;
+    padding: 0 16px;
+    border: 1px solid rgba(0, 0, 0, 0.16);
+    border-radius: 4px;
+    background: #ffffff;
+    color: #1b1b1b;
+}
+QPushButton:hover { background: #f5f5f5; }
+QPushButton:pressed { background: #ebebeb; }
+QPushButton:disabled { color: rgba(0, 0, 0, 0.38); background: #fafafa; border-color: rgba(0, 0, 0, 0.08); }
+QPushButton:focus { border: 2px solid palette(highlight); }
+
+#view-button-next,
+#view-button-install {
+    background: palette(highlight);
+    color: palette(highlighted-text);
+    border: 1px solid palette(highlight);
+}
+#view-button-next:hover,
+#view-button-install:hover { background: palette(highlight); border-color: palette(dark); }
+#view-button-next:disabled {
+    background: #fafafa;
+    color: rgba(0, 0, 0, 0.38);
+    border-color: rgba(0, 0, 0, 0.08);
+}
+
+/* Text fields as the desktop's. (Drop-down lists keep Qt's own drawing in
+   the GTK palette: a style sheet on them would lose their arrow.) */
+QLineEdit {
+    min-height: 30px;
+    padding: 0 8px;
+    border: 1px solid rgba(0, 0, 0, 0.16);
+    border-radius: 4px;
+    background: #ffffff;
+    color: #1b1b1b;
+}
+QLineEdit:focus { border: 2px solid palette(highlight); }

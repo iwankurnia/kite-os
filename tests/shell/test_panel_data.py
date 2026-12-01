@@ -453,3 +453,37 @@ def test_match_views():
     assert taskbar.match_views([], views) == [] and taskbar.match_views(windows, []) == []
     # each view once
     assert taskbar.match_views([(["mousepad"], "a", 0), (["mousepad"], "b", 0)], views) == [7]
+
+
+# ---------------------------------------------------------------- the bell --
+def test_bell_unread_and_badge():
+    panel = pytest.importorskip("kiteshell.panel")
+    history = [{"time": 100.0}, {"time": 200.0}, {"time": 300.0}]
+    assert panel.unread_count(history, 0) == 3
+    assert panel.unread_count(history, 200.0) == 1
+    assert panel.unread_count(history, 300.0) == 0
+    assert panel.unread_count([], 0) == 0
+    assert panel.badge_text(0) == "" and panel.badge_text(1) == "1"
+    assert panel.badge_text(9) == "9" and panel.badge_text(10) == "9+"
+
+
+# ---------------------------------------------------------------- now playing --
+def test_mpris_metadata_and_pick():
+    from kiteshell import mpris
+    md = {"xesam:title": " Song ", "xesam:artist": ["A", "B"], "mpris:artUrl": "file:///tmp/a.png"}
+    assert mpris.read_metadata(md) == {"title": "Song", "artist": "A, B", "album": "", "art": "file:///tmp/a.png"}
+    assert mpris.read_metadata(None)["title"] == ""
+    assert mpris.app_name("org.mpris.MediaPlayer2.vlc.instance42") == "vlc"
+    p = mpris.apply(mpris.new_player("org.mpris.MediaPlayer2.x"),
+                    {"PlaybackStatus": "Playing", "Metadata": md, "CanGoNext": 1, "Identity": "X"})
+    assert p["status"] == "Playing" and p["can_next"] is True and p["identity"] == "X"
+
+    def player(status, title="t", stamp=0):
+        return dict(mpris.new_player("n%d" % stamp), status=status, title=title, stamp=stamp)
+    assert mpris.pick([]) is None
+    assert mpris.pick([player("Stopped", stamp=1)]) is None
+    assert mpris.pick([player("Playing", title="", stamp=1)]) is None
+    paused, playing = player("Paused", stamp=5), player("Playing", stamp=2)
+    assert mpris.pick([paused, playing]) is playing          # playing wins over paused
+    older, newer = player("Paused", stamp=1), player("Paused", stamp=3)
+    assert mpris.pick([older, newer]) is newer               # else the latest paused

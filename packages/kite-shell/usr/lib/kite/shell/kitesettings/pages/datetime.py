@@ -5,6 +5,11 @@ something with `interactive` set lets polkit ask for the password if it
 needs one. The 24-hour choice is the GSettings key `clock-format`, which the
 shell's clock follows. While the page is on screen it listens to timedated's
 property changes and redraws the clock once a minute; hidden, it does neither.
+
+timedated is started on demand (D-Bus activation) and leaves again after
+about 30 s of quiet, so the page lets the bus start it (A1-1): it is never
+"not running" on an installed system, only "not there" when activation
+fails. What it last said is kept while it is away.
 """
 import time
 
@@ -73,14 +78,17 @@ class Page(BasePage):
 
     # ------------------------------------------------------------ life cycle --
     def shown(self):
-        self.tick()
-        self.timer = GLib.timeout_add_seconds(60 - int(time.time()) % 60, self.on_minute)
+        # the 24-hour switch first, so the first time drawn is in the right form (A1-13, A4-14)
         if self.settings is not None:
             self.hours.set_quietly(self.settings.get_string("clock-format") == "24h")
         else:
             self.hours.set_sensitive(False)
+        self.tick()
+        self.timer = GLib.timeout_add_seconds(60 - int(time.time()) % 60, self.on_minute)
         self.later(sysinfo.timezones, self.on_zones)
-        Gio.DBusProxy.new_for_bus(Gio.BusType.SYSTEM, Gio.DBusProxyFlags.DO_NOT_AUTO_START, None, BUS, PATH,
+        self.known = getattr(self, "known", {})
+        # No DO_NOT_AUTO_START: the bus starts timedated for us (A1-1).
+        Gio.DBusProxy.new_for_bus(Gio.BusType.SYSTEM, Gio.DBusProxyFlags.NONE, None, BUS, PATH,
                                   BUS, None, self.on_proxy)
 
     def hidden(self):
@@ -112,9 +120,9 @@ class Page(BasePage):
             proxy = None
         if not self.on_screen:
             return
-        if proxy is None or not proxy.get_name_owner():
-            self.say("The time service (timedated) is not running, so the time zone and the automatic "
-                     "time cannot be changed here.")
+        if proxy is None or (not proxy.get_name_owner() and not proxy.get_cached_property_names()):
+            self.say("This computer has no time service (systemd-timedated), so the time zone and the "
+                     "automatic time cannot be changed here.")
             for control in (self.auto_switch, self.zone_button, self.manual_button):
                 control.set_sensitive(False)
             self.zone_button.set_label(sysinfo.zone_label(sysinfo.local_timezone()) or "Not known")
@@ -126,10 +134,14 @@ class Page(BasePage):
 
     # ----------------------------------------------------------------- showing --
     def prop(self, name, default=None):
+        """A timedated property; the last value it gave while it is away
+        (it exits when idle and the bus starts it again on the next call)."""
         if self.proxy is None:
             return default
         value = self.proxy.get_cached_property(name)
-        return value.unpack() if value is not None else default
+        if value is not None:
+            self.known[name] = value.unpack()
+        return self.known.get(name, default)
 
     def show_state(self):
         if self.proxy is None:

@@ -3,9 +3,12 @@ place's icon, its name and a close button (shown on the chosen tab and under
 the pointer), a "+" after the last tab, the window's caption buttons at the
 right end of the bar (the header bar draws those).
 
-All tabs are the same width: as wide as TAB_MAX while they fit, narrower
-(down to TAB_MIN, the name shortened) when there are many, and only past
-that does the row scroll (the chosen tab is kept in view). The chosen tab is
+Tabs are as wide as TAB_MAX while they fit, narrower (down to TAB_MIN, the
+name shortened) when there are many; the chosen tab never goes under
+ACTIVE_MIN, so it keeps the most of its name (A4-6); only the chosen tab
+and the one under the pointer give room to a close button, as Edge does
+with narrow tabs. Past that the row scrolls: arrows at its ends show that
+tabs are hidden and scroll it, and the chosen tab is kept in view. The chosen tab is
 the toolbar's colour and runs into it, with Windows' small curves at its
 foot; the others are only text on the bar until the pointer is over them.
 
@@ -20,6 +23,7 @@ from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 import kiteui  # noqa: E402
 
 TAB_MIN, TAB_MAX = 96, 216
+ACTIVE_MIN = 150
 TAB_TARGET = "application/x-kite-files-tab"
 URI_TARGET = "text/uri-list"
 HOVER_OPEN_MS = 700
@@ -27,8 +31,8 @@ DRAG_ROOM = 48
 
 
 class TabButton(Gtk.EventBox):
-    """One tab. Asks for TAB_MIN..TAB_MAX whatever its name, so that all tabs
-    in the (homogeneous) row share the width alike."""
+    """One tab. Asks for TAB_MIN (ACTIVE_MIN when chosen) .. TAB_MAX whatever
+    its name, so that the tabs share the width alike."""
 
     def __init__(self, strip, tab):
         super().__init__()
@@ -60,11 +64,11 @@ class TabButton(Gtk.EventBox):
         self.close.set_tooltip_text("Close tab (Ctrl+W)")
         kiteui.add_class(self.close, "kite-files-tab-close")
         self.close.connect("clicked", lambda *_: strip.on_close(self.tab))
+        self.close.set_no_show_all(True)
+        self.close.get_child().show()
         body.pack_start(self.icon, False, False, 0)
         body.pack_start(self.label, True, True, 0)
         body.pack_end(self.close, False, False, 0)
-        self.close.set_no_show_all(True)
-        self.close.get_child().show()
         outer.pack_start(foot_l, False, False, 0)
         outer.pack_start(body, True, True, 0)
         outer.pack_start(foot_r, False, False, 0)
@@ -97,7 +101,8 @@ class TabButton(Gtk.EventBox):
         return Gtk.SizeRequestMode.CONSTANT_SIZE
 
     def do_get_preferred_width(self):
-        return TAB_MIN, TAB_MAX
+        active = self.outer.get_style_context().has_class("active")
+        return (ACTIVE_MIN if active else TAB_MIN), TAB_MAX
 
     def set_state(self, title, icon, active):
         self.label.set_text(title)
@@ -105,7 +110,10 @@ class TabButton(Gtk.EventBox):
         self.icon.set_pixel_size(16)
         self.set_tooltip_text(title)
         ctx = self.outer.get_style_context()
+        was = ctx.has_class("active")
         (ctx.add_class if active else ctx.remove_class)("active")
+        if was != active:
+            self.queue_resize()
         self._show_close()
 
     def _show_close(self):
@@ -216,10 +224,16 @@ class TabStrip(Gtk.Box):
             lambda *a: None
         self.on_new = lambda: None
 
-        self.row = Gtk.Box(homogeneous=True)
+        self.row = Gtk.Box(homogeneous=False)
         kiteui.add_class(self.row, "kite-files-tab-row")
-        self.scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.EXTERNAL,
+        # AUTOMATIC with its (overlay) scroll bar hidden by CSS, not EXTERNAL:
+        # an EXTERNAL scroller asks for its whole content as its minimum, so
+        # thirty tabs pushed the strip past the window's edge (A4-6).
+        self.scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
                                            vscrollbar_policy=Gtk.PolicyType.NEVER)
+        kiteui.add_class(self.scroller, "kite-files-tab-scroller")
+        self.scroller.set_overlay_scrolling(True)
+        self.scroller.set_min_content_width(ACTIVE_MIN + TAB_MIN)
         self.scroller.set_propagate_natural_width(True)
         self.scroller.set_shadow_type(Gtk.ShadowType.NONE)
         self.scroller.set_valign(Gtk.Align.FILL)
@@ -227,7 +241,21 @@ class TabStrip(Gtk.Box):
         viewport = self.scroller.get_child()
         viewport.set_shadow_type(Gtk.ShadowType.NONE)
         self.scroller.connect("scroll-event", self._wheel)
+        # Arrows at the ends of a row that does not fit: hidden tabs are
+        # never cut off without a sign (as Windows Terminal and Edge do).
+        self.left = kiteui.round_button("go-previous-symbolic", "Earlier tabs", compact=True)
+        self.right = kiteui.round_button("go-next-symbolic", "Later tabs", compact=True)
+        for arrow, step in ((self.left, -1), (self.right, 1)):
+            kiteui.add_class(arrow, "kite-files-tab-scroll")
+            arrow.set_can_focus(False)
+            arrow.set_no_show_all(True)
+            arrow.connect("clicked", lambda _b, d=step: self._nudge(d))
+        self.pack_start(self.left, False, False, 0)
         self.pack_start(self.scroller, False, True, 0)
+        self.pack_start(self.right, False, False, 0)
+        adj = self.scroller.get_hadjustment()
+        adj.connect("changed", self._arrows)
+        adj.connect("value-changed", self._arrows)
 
         self.plus = kiteui.round_button("list-add-symbolic", "New tab (Ctrl+T)", compact=True)
         kiteui.add_class(self.plus, "kite-files-tab-new")
@@ -278,6 +306,18 @@ class TabStrip(Gtk.Box):
                 elif a.x + a.width > adj.get_value() + adj.get_page_size():
                     adj.set_value(a.x + a.width - adj.get_page_size())
         return False
+
+    def _arrows(self, adj):
+        over = adj.get_upper() - adj.get_page_size() > 1
+        self.left.set_visible(over)
+        self.right.set_visible(over)
+        self.left.set_sensitive(over and adj.get_value() > 0.5)
+        self.right.set_sensitive(over and adj.get_value() < adj.get_upper() - adj.get_page_size() - 0.5)
+
+    def _nudge(self, direction):
+        adj = self.scroller.get_hadjustment()
+        adj.set_value(max(0, min(adj.get_value() + direction * TAB_MAX,
+                                 adj.get_upper() - adj.get_page_size())))
 
     def _wheel(self, _w, event):
         adj = self.scroller.get_hadjustment()

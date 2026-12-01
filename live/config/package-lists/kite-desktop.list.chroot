@@ -68,6 +68,11 @@ fonts-roboto
 fonts-inter
 fonts-jetbrains-mono
 fonts-noto-color-emoji
+# Chinese, Japanese and Korean (file names, web pages, messages): one light
+# font for all three, about 1.6 MB on the ISO and 5 MB installed (Noto CJK
+# would be about 56 MB / 90 MB). Inter stays the face; fontconfig falls back
+# to this one for characters Inter lacks (/etc/fonts/conf.d/50-kite-fonts.conf).
+fonts-wqy-microhei
 yad
 libnotify-bin
 xdg-user-dirs

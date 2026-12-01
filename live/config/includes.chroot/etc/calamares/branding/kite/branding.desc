@@ -1,4 +1,7 @@
 ---
+# KiteOS installer branding (Calamares). The version is written by build.sh
+# at every ISO build: the release tag's (KITE_VERSION) or else kite-shell's
+# package version, the version of the desktop on the ISO.
 componentName:  kite
 welcomeStyleCalamares: false
 welcomeExpandingLogo: true
@@ -8,16 +11,16 @@ windowPlacement: center
 strings:
     productName:         KiteOS
     shortProductName:    KiteOS
-    version:             1.3.1 (Debian 13)
-    shortVersion:        "1.3.1"
-    versionedName:       KiteOS 1.3.1
-    shortVersionedName:  KiteOS 1.3.1
+    version:             2.0.0 (Debian 13)
+    shortVersion:        "2.0.0"
+    versionedName:       KiteOS 2.0.0
+    shortVersionedName:  KiteOS 2.0.0
     bootloaderEntryName: KiteOS
-    productUrl:          https://www.debian.org
-    supportUrl:          https://www.debian.org/support
-    knownIssuesUrl:      https://bugs.debian.org
-    releaseNotesUrl:     https://www.debian.org/releases/trixie/releasenotes
-    donateUrl:           https://www.debian.org
+    productUrl:          https://github.com/iwankurnia/kite-os
+    supportUrl:          https://github.com/iwankurnia/kite-os/issues
+    knownIssuesUrl:      https://github.com/iwankurnia/kite-os/issues
+    releaseNotesUrl:     https://github.com/iwankurnia/kite-os/releases
+    donateUrl:           https://github.com/iwankurnia/kite-os
 sidebar: widget
 navigation: widget
 images:
@@ -25,9 +28,12 @@ images:
     productIcon:         "kite-logo.png"
     productWelcome:      "welcome.png"
 slideshow:               "show.qml"
+# The KiteOS light look: the side bar in the desktop's page grey with dark
+# words. The current step has no colour here on purpose: Calamares then
+# takes the application palette's highlight, which the Qt GTK platform
+# theme (kite-install sets QT_QPA_PLATFORMTHEME=gtk3) fills with the
+# account's accent colour, so it is never a fixed blue.
 style:
-   SidebarBackground:    "#141821"
-   SidebarText:          "#e8eaed"
-   SidebarTextCurrent:   "#ffffff"
-   SidebarBackgroundCurrent: "#2b5797"
+   SidebarBackground:    "#f3f3f3"
+   SidebarText:          "#1b1b1b"
 slideshowAPI: 1

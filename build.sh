@@ -46,8 +46,11 @@ scripts/fetch-firmware.sh
 rm -f live/config/packages.chroot/*.deb
 cp out/debs/*.deb live/config/packages.chroot/
 
-# The installer shows the release version (tag builds set KITE_VERSION=1.2.3).
-if [ -n "${KITE_VERSION:-}" ]; then
+# The installer shows the release version: the tag's (tag builds set
+# KITE_VERSION=1.2.3), else the version of the desktop on the ISO
+# (kite-shell's), never a number left over from an older release.
+KITE_VERSION=${KITE_VERSION:-$(sed -n 's/^Version: *//p' packages/kite-shell/DEBIAN/control)}
+if [ -n "$KITE_VERSION" ]; then
     b=live/config/includes.chroot/etc/calamares/branding/kite/branding.desc
     sed -i -E "s/^( *version: *).*/\\1$KITE_VERSION (Debian 13)/; s/^( *shortVersion: *).*/\\1\"$KITE_VERSION\"/; s/^( *(short)?[vV]ersionedName: *).*/\\1KiteOS $KITE_VERSION/" "$b"
     grep -E 'ersion' "$b"

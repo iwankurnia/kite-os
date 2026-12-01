@@ -114,10 +114,20 @@ KiteOS's GTK title bars and Windows 11:
 
 The bar is drawn with cairo into a texture only when its title, focus, size,
 tiling, hovered or pressed button, or an option changes, and only the bar is
-damaged then. Nothing runs per frame. Options apply live. There is no shadow:
-a soft one would have to be drawn and blended around every window on each
-repaint of that area, and a cheap ring of rectangles did not fit the rounded
-corners.
+damaged then. Nothing runs per frame. Options apply live.
+
+A floating window gets a soft shadow, the same as GTK's own windows with
+the Fluent theme (`decoration`: 0 1 3 / 0 16 18 / 0 11 23 px at 10, 15 and
+13 %; behind, `decoration:backdrop`: 0 1 2 / 0 3 4 / 0 1 6 px), so a
+window with this bar (foot, the polkit prompt, X11 and Qt apps) looks like
+the others. None when maximised, tiled or full screen. The shadow is two
+small textures (178 px square, focused and not) made once for all windows
+per output scale and drawn in nine pieces round the frame, the corners as
+they are and the edges stretched, so a resize costs no new blur; its inside
+is cleared, so a see-through window does not show it. It reaches 40 px out
+and takes no input. Cost: where the window's area is repainted anyway, eight
+more textured quads (a GTK window's shadow is part of its own buffer and
+costs about the same); nothing runs while idle.
 
 ## kite-place
 
@@ -137,6 +147,24 @@ because it must also guard windows that draw their own title bar.
 - During a drag with `move`, only the top rule applies; during an
   interactive resize nothing is corrected. Maximised, tiled, full screen and
   minimised windows are left alone.
+- An app that answers the fit with a size still larger than the work area
+  is fitted once more (not only moved).
+- A new window that would open exactly over another one (same top-left, as
+  `[place] mode = center` puts windows of one size) is moved 24 px down and
+  right, as often as needed; out of room, a new diagonal starts at the top
+  of the work area, a step further right each time (as Windows cascades).
+- Desktops: a window belongs to the desktop under its centre and is kept in
+  that desktop's work area, so windows on other desktops are never pulled
+  onto this one. Nothing is corrected while scale (Task view), vswitch (the
+  desktop slide), expo, vswipe or wsets is active, nor when a window kept
+  its size and moved by a whole number of screens onto a desktop that exists
+  (a desktop switch, "Move to"): those are the compositor's own moves, and a
+  correction in the middle of one could drag a window onto the wrong
+  desktop. When such a plug-in ends, that screen's windows are checked once.
+  Positions are worked out from the pending geometry, so a move asked for
+  by someone else and not applied yet is never undone. A window found on a
+  desktop that does not exist (any more) goes, whole, to the nearest one
+  that does, at the same place, instead of being squeezed against the edge.
 
 Found in the rig: Wayfire 0.9 with GTK already fits an app that only asks
 for a big default size; what kite-place adds is the case of a minimum size
@@ -151,17 +179,23 @@ that extend it (`scale_transformer_added` / `removed`), with
 `[scale] title_overlay = never`. Chosen over a copy of scale: 400 lines of
 our own instead of 1 500 copied, and scale keeps its own updates. A white
 pill (radius = half its height), 16 px padding at the sides, Inter 10
-regular in #1b1b1b, ellipsised at the picture's width, a soft shadow (2 px
-down, about 8 px, black at 18 %), across the bottom edge of the picture.
-Each label is drawn once when Task view opens, again on a title change or
-when the picture's width changes by more than a tenth; damage is pushed only
-when it moves. No hover look (yet). Options: `font`, `bg_color`,
+regular in #1b1b1b, a soft shadow (2 px down, about 8 px, black at 18 %),
+across the bottom edge of the picture. A label may be wider than its
+picture: up to 12 px short of the next picture's centre line in its row, at
+most 280 px (with 40 windows scale makes pictures of about 60 px but leaves
+wide gaps, so titles read "Rindfle... ction 1" instead of "D..."). A cut
+title loses its middle, so the end that tells windows of one app apart
+stays. The window under the pointer gets a second label, over everything,
+with its whole title (up to 560 px, kept on the screen); the pointer is
+listened to only while scale is active. Each label is drawn once when Task
+view opens, again on a title change or when its room changes by more than a
+tenth; damage is pushed only when it moves. Options: `font`, `bg_color`,
 `text_color`.
 
 ## Not done
 
 - The startup fade of `animate` (`startup_duration`) is not reproduced.
-- kite-decor: no shadow, no app icon; dragging the bar and the frame was not
+- kite-decor: no app icon; dragging the bar and the frame was not
   driven in the rig (it has no press-and-hold pointer tool); the resize
   cursors and every button click were checked there.
 
@@ -171,11 +205,18 @@ Alt+Tab, in place of Wayfire's `switcher` (its sliding, turning carousel):
 as Windows 11 and KiteOS's X11 switcher, one light card centred in the work
 area with a row of live window previews (wrapping to more rows, then
 shrinking), each with its app icon (16 px, from the app's desktop file, the
-KiteOS icon theme first) and title (Inter 10, ellipsised) above it; the
-chosen one has a 2 px accent frame (8 px corners), the card 12 px corners,
-#F3F3F3 at 95 %, a 1 px line (#000 at 10 %) and a soft shadow. Minimised
-windows are included, dimmed. Nothing moves but the frame; the card fades in
-and out in 100 ms.
+KiteOS icon theme first, else the theme's generic application icon) and
+title (Inter 10, cut in the middle) above it; the chosen one has a 2 px
+accent frame (8 px corners), the card 12 px corners, opaque #F3F3F3 (no
+blur, so see-through would show the windows behind), a 1 px line (#000 at
+10 %) and a soft shadow. When any title is cut, a line along the bottom of
+the card (at least 480 px wide then) shows the chosen window's whole title.
+Minimised windows are included, after all the others (so a quick Alt+Tab
+never brings back what was just minimised), their pictures faded towards
+the card. However many windows there are, the card stays inside the work
+area: past what even the smallest previews hold (about 140 at 1366 x 768)
+the least recently used are left out. Nothing moves but the frame; the card
+fades in and out in 100 ms on the windows' decelerate curve.
 
 Alt+Tab opens it on the previous window (last-used order), Tab / Shift+Tab /
 arrow keys move, letting go of Alt goes there (restoring a minimised
@@ -213,13 +254,21 @@ pop-up, a #ECECEC card (8 px corners, 1 px line, soft shadow) just above the
 button, centred on it and kept on the screen (below it for a bar at the top),
 one tile per window: icon and title at the top, a live preview 120 px high
 and 160 to 264 px wide by the window's shape (all shrink together when the
-screen is too narrow). Under the pointer a tile turns grey (6 px corners)
+screen is too narrow, down to 60 %). With more windows than that holds, the
+card becomes a list of titles (icon, title, close button; 320 px columns,
+filled top to bottom, as many as the room above the button needs, narrowed
+to 200 px if many are needed; resting on a row still peeks), as Windows 11
+does; it never leaves the screen (past about 100 rows at 1366 x 768 the
+last windows are left out, and `view_ids` in the answer says which are
+shown). Only the card takes the pointer, never its shadow, which reaches
+over the taskbar: the neighbouring buttons stay clickable and moving along
+the bar switches the pop-up. Under the pointer a tile turns grey (6 px corners)
 and shows a close button (red under the pointer); a click goes to the window
 and closes the pop-up, a middle click closes the window. Resting on a tile
 300 ms peeks: the window is drawn at its place over the others, which fade
 out (150 ms), and all is put back when the pointer leaves without a click; a
 minimised window is shown the same way without being restored. Minimised
-windows' previews are dimmed. The pop-up closes 300 ms after the pointer has
+windows' previews are faded towards the card. The pop-up closes 300 ms after the pointer has
 left the button (the shell calls `hide`) and the card, at once on a click
 anywhere else or when its last window closes.
 
@@ -243,7 +292,10 @@ replace).
 own surfaces into a small framebuffer twice the size shown and drawn scaled
 down, and rendered again only after that window reported damage; only its
 rectangle is repainted. The card's background, titles and icons are one
-cairo texture made when the layout, a title or the hover changes. Nothing is
+cairo texture made when the layout, a title or the hover changes; kite-peek
+keeps the card's shadow (two blurs) in a texture of its own, made only when
+the card's size changes, never on a hover change. The cards fade on the
+windows' decelerate curve. Nothing is
 connected while the cards are hidden; a pre-render hook runs only while
 something fades. Building them needs `nlohmann-json3-dev` (IPC) and, for
 the icons, `libgdk-pixbuf-2.0-dev`; without the first they are skipped with
@@ -252,7 +304,6 @@ a meson warning.
 ### Not done (kite-switcher, kite-peek)
 
 - No hover look in the Alt+Tab card (Windows has one); clicks only.
-- The card is 95 % opaque without blur, so a busy window behind shows faintly.
 - Only the focused output's windows (current workspace) are listed.
 - Tested in the rig by injected keys and pointer (stipc), not on a device:
   speed and battery cost on real hardware are unmeasured.

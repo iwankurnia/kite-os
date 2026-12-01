@@ -6,7 +6,9 @@
 /* ---- side bar ---- */
 .kite-settings-side { background-color: transparent; }
 .kite-settings list.kite-sidebar { padding: 4px 8px 8px 8px; }
-.kite-settings list.kite-sidebar > row { padding: 0 14px; min-height: 38px; }
+/* 36 px rows with 2 px between them (Windows 11's own): sixteen pages and the
+ * search field fit the 716 px a 1366 x 768 screen leaves the window (A4-4). */
+.kite-settings list.kite-sidebar > row { padding: 0 14px; min-height: 36px; margin: 1px 0; }
 .kite-settings list.kite-sidebar > row:selected { background-image: none; box-shadow: none; border: none; }
 .kite-settings list.kite-sidebar > row.kite-search-hit { border-radius: 5px; padding: 5px 14px; }
 .kite-settings list.kite-sidebar > row.kite-search-hit image { color: @kite_muted; }

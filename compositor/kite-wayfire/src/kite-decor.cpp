@@ -11,9 +11,20 @@
 //   1 px frame of #000 at 10 %. Drag the bar to move, double click it to
 //   maximise; the frame and an invisible margin just outside it resize.
 //
+// A floating window also gets a soft shadow, the same as GTK's own windows
+// with the Fluent theme (larger while focused, small behind), so every
+// window looks the same whoever draws its title bar. None when maximised,
+// tiled or full screen.
+//
 // Battery: the bar is drawn into a texture with cairo only when the title,
 // the focus, the size, the tiling or the hovered/pressed button change; then
-// only the bar is damaged. Nothing runs per frame.
+// only the bar is damaged. The shadow is two small textures (focused and
+// not), made once for every window and drawn in nine pieces round the frame,
+// so a resize costs no new blur. Nothing runs per frame; where the window
+// area is repainted anyway, the shadow adds a few textured quads (as a GTK
+// window's own shadow does).
+#include "kite-preview.hpp"
+
 #include <wayfire/core.hpp>
 #include <wayfire/matcher.hpp>
 #include <wayfire/opengl.hpp>
@@ -57,6 +68,38 @@ constexpr int TITLE_MARGIN  = 12;
 constexpr double RADIUS     = 8.0;
 constexpr uint32_t DOUBLE_CLICK_MS = 400;
 constexpr int DRAG_THRESHOLD = 3;
+
+// The shadow: how far it reaches outside the frame, and its nine-piece
+// picture. The picture is the shadow of a SHADOW_K px square; each corner
+// piece is SHADOW_Q px, which holds the rounded corner and all of the blur
+// beside it, so the 1 px middle row and column are the same all along an
+// edge and can be stretched.
+constexpr int SHADOW_ROOM = 40;
+constexpr int SHADOW_BLUR_REACH = 40;
+constexpr int SHADOW_Q   = SHADOW_ROOM + (int)RADIUS + SHADOW_BLUR_REACH;
+constexpr int SHADOW_K   = 2 * ((int)RADIUS + SHADOW_BLUR_REACH) + 2;
+constexpr int SHADOW_IMG = SHADOW_K + 2 * SHADOW_ROOM;
+
+struct shadow_layer_t
+{
+    double dy, blur, alpha;
+};
+
+// GTK's Fluent theme, `decoration` and `decoration:backdrop` (its 1 px ring
+// is the frame's own line here).
+constexpr shadow_layer_t ACTIVE_SHADOW[] = {{1, 3, 0.10}, {16, 18, 0.15}, {11, 23, 0.13}};
+constexpr shadow_layer_t INACTIVE_SHADOW[] = {{1, 2, 0.10}, {3, 4, 0.14}, {1, 6, 0.12}};
+
+// A rectangle with its top corners rounded (the frame's shape when it floats).
+void top_rounded_rect(cairo_t *cr, double x, double y, double w, double h, double r)
+{
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
+    cairo_line_to(cr, x + w, y + h);
+    cairo_line_to(cr, x, y + h);
+    cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI / 2);
+    cairo_close_path(cr);
+}
 
 enum class button_t
 {
@@ -149,6 +192,38 @@ struct theme_t
     {
         return std::clamp((int)title_height, 24, 64);
     }
+
+    // The two shadow pictures (0: behind, 1: focused), made once per output
+    // scale and shared by every window.
+    wf::simple_texture_t shadow[2];
+    float shadow_scale = 0;
+
+    void ensure_shadows(float scale)
+    {
+        if ((shadow_scale == scale) && (shadow[0].tex != (GLuint)-1))
+        {
+            return;
+        }
+
+        for (int active = 0; active < 2; active++)
+        {
+            kite::preview::canvas_t cv(SHADOW_IMG, SHADOW_IMG, scale);
+            for (const auto& l : (active ? ACTIVE_SHADOW : INACTIVE_SHADOW))
+            {
+                kite::preview::box_shadow(cv.cr, SHADOW_ROOM, SHADOW_ROOM, SHADOW_K, SHADOW_K, RADIUS,
+                    l.dy, l.blur, l.alpha, scale);
+            }
+
+            // Nothing under the window itself (a see-through window must
+            // not show its own shadow through it).
+            cairo_set_operator(cv.cr, CAIRO_OPERATOR_CLEAR);
+            top_rounded_rect(cv.cr, SHADOW_ROOM, SHADOW_ROOM, SHADOW_K, SHADOW_K, RADIUS);
+            cairo_fill(cv.cr);
+            cv.upload(shadow[active]);
+        }
+
+        shadow_scale = scale;
+    }
 };
 
 // The frame around one view: a scene node behind the view's surfaces, in the
@@ -215,7 +290,21 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             return {0, 0, 0, 0};
         }
 
-        return wf::construct_box(offset(), size);
+        auto box = wf::construct_box(offset(), size);
+        return shadowed() ? grown(box) : box;
+    }
+
+    // The frame's box with room for the shadow round it.
+    static wf::geometry_t grown(wf::geometry_t box)
+    {
+        return {box.x - SHADOW_ROOM, box.y - SHADOW_ROOM, box.width + 2 * SHADOW_ROOM,
+            box.height + 2 * SHADOW_ROOM};
+    }
+
+    // A floating window with its frame shows the shadow.
+    bool shadowed() const
+    {
+        return !hidden && !is_tiled() && (size.width > 0) && (size.height > 0);
     }
 
     std::string stringify() const override
@@ -337,7 +426,9 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
     void damage_all()
     {
-        wf::scene::damage_node(shared_from_this(), get_bounding_box());
+        // With the shadow's room even when there is none now: it may just
+        // have gone (maximised, full screen).
+        wf::scene::damage_node(shared_from_this(), grown(wf::construct_box(offset(), size)));
     }
 
   private:
@@ -739,6 +830,48 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         cairo_restore(cr);
     }
 
+    // The shadow in nine pieces round the frame: the corners as they are,
+    // the edges and the middle stretched (the middle is cleared, so it draws
+    // nothing).
+    void render_shadow(const wf::render_target_t& target)
+    {
+        auto& tex = theme->shadow[is_active() ? 1 : 0];
+        if (tex.tex == (GLuint)-1)
+        {
+            return;
+        }
+
+        const auto box = grown(wf::construct_box(offset(), size));
+        // Corner pieces never larger than half the box (tiny windows).
+        const int qx = std::min(SHADOW_Q, box.width / 2), qy = std::min(SHADOW_Q, box.height / 2);
+        const int xs[4]  = {box.x, box.x + qx, box.x + box.width - qx, box.x + box.width};
+        const int ys[4]  = {box.y, box.y + qy, box.y + box.height - qy, box.y + box.height};
+        const double n   = SHADOW_IMG;
+        const double us[4] = {0, qx / n, (SHADOW_IMG - qx) / n, 1};
+        const double vs[4] = {0, qy / n, (SHADOW_IMG - qy) / n, 1};
+        for (int j = 0; j < 3; j++)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                if ((i == 1) && (j == 1))
+                {
+                    continue; // under the window: empty
+                }
+
+                const wf::geometry_t piece{xs[i], ys[j], xs[i + 1] - xs[i], ys[j + 1] - ys[j]};
+                if ((piece.width <= 0) || (piece.height <= 0))
+                {
+                    continue;
+                }
+
+                wf::texture_t t{tex.tex};
+                t.has_viewport = true;
+                t.viewport_box = {(float)us[i], (float)vs[j], (float)us[i + 1], (float)vs[j + 1]};
+                OpenGL::render_texture(t, target, piece, glm::vec4(1.0f), OpenGL::TEXTURE_TRANSFORM_INVERT_Y);
+            }
+        }
+    }
+
     void render_box(const wf::render_target_t& target, const wlr_box& scissor)
     {
         if (dirty || (drawn_scale != target.scale))
@@ -748,9 +881,20 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             OpenGL::render_end();
         }
 
+        const bool with_shadow = shadowed();
+        if (with_shadow)
+        {
+            theme->ensure_shadows(target.scale);
+        }
+
         const wf::point_t o = offset();
         OpenGL::render_begin(target);
         target.logic_scissor(scissor);
+        if (with_shadow)
+        {
+            render_shadow(target);
+        }
+
         if (texture.tex != (GLuint)-1)
         {
             OpenGL::render_texture(wf::texture_t{texture.tex}, target,
@@ -784,6 +928,13 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
         const wf::point_t o = offset();
         wf::region_t r;
+        if (shadowed())
+        {
+            const auto frame = wf::construct_box(o, size);
+            r |= grown(frame);
+            r ^= frame; // the shadow ring (the inside is the window's)
+        }
+
         r |= wf::geometry_t{o.x, o.y, size.width, top()};
         r |= wf::geometry_t{o.x, o.y, BORDER, size.height};
         r |= wf::geometry_t{o.x + size.width - BORDER, o.y, BORDER, size.height};

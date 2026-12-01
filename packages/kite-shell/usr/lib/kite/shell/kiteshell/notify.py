@@ -731,7 +731,10 @@ def _make_server(app):
             self.cards = {}                   # id -> Card
             self.win = None
             self.box = None
-            self.paused = False
+            self.paused = False               # no card's time runs (hovered or suppressed)
+            self.hovered = False              # the pointer is on a card
+            self.suppressed = False           # a panel pop-up is open: cards wait unseen
+            self.hide_due = 0
             self.connection = None
             self.registration = 0
             self.owner_id = 0
@@ -763,10 +766,13 @@ def _make_server(app):
                 self.registration = 0
             for card in self.cards.values():
                 card.stop_timer()
-            if self.win is not None:
-                self.win.destroy()
-                self.win = None
+            if self.hide_due:
+                GLib.source_remove(self.hide_due)
+                self.hide_due = 0
+            win, self.win, self.box = self.win, None, None
             self.cards = {}
+            if win is not None:
+                win.destroy()
 
         def on_call(self, _conn, _sender, _path, _iface, method, params, invocation):
             try:
@@ -910,19 +916,45 @@ def _make_server(app):
             self.win.input_shape_combine_region(region)
 
         def put(self, note):
-            """A new card at the bottom of the stack."""
+            """A new card at the bottom of the stack. While a panel pop-up
+            is open (suppressed) the card waits unseen, its time stopped: the
+            open notification list shows it already; it comes up when the
+            pop-up closes."""
             win = self.window()
+            self.cancel_hide()
             card = Card(self, note)
             self.cards[note.id] = card
             self.box.pack_start(card.revealer, False, False, 0)
             card.revealer.show_all()
-            if not win.get_visible():
-                display = win.get_display()
-                if GtkLayerShell.is_supported() and display.get_n_monitors():
-                    GtkLayerShell.set_monitor(win, display.get_monitor(0))    # where the taskbar is
-                win.show()
+            if not self.suppressed:
+                self.show_window()
             card.revealer.set_reveal_child(True)
             card.start_timer()
+
+        def show_window(self):
+            win = self.win
+            if win is None or win.get_visible():
+                return
+            display = win.get_display()
+            if GtkLayerShell.is_supported() and display.get_n_monitors():
+                GtkLayerShell.set_monitor(win, display.get_monitor(0))    # where the taskbar is
+            win.show()
+
+        def suppress(self, on):
+            """kiteshell.popup: a panel pop-up opened (ON) or closed. While
+            one is open no card shows over it and no card's time runs."""
+            on = bool(on)
+            if on == self.suppressed:
+                return
+            self.suppressed = on
+            if on:
+                self.hovered = False          # its window goes: no "leave" will come
+            self.set_paused()
+            if on:
+                if self.win is not None and self.win.get_visible():
+                    self.win.hide()
+            elif self.cards:
+                self.show_window()
 
         def close(self, note_id, reason):
             note, promoted = self.store.close(note_id)
@@ -931,30 +963,66 @@ def _make_server(app):
             card = self.cards.pop(note_id, None)
             if card is not None:
                 card.stop_timer()
-                card.revealer.set_transition_type(Gtk.RevealerTransitionType.CROSSFADE)
-                card.revealer.set_transition_duration(100)
-                card.revealer.connect("notify::child-revealed", self.gone)
-                card.revealer.set_reveal_child(False)
-                if not card.revealer.get_mapped():
-                    self.gone(card.revealer)
+                revealer = card.revealer
+                if revealer.get_mapped():
+                    revealer.set_transition_type(Gtk.RevealerTransitionType.CROSSFADE)
+                    revealer.set_transition_duration(100)
+                    revealer.connect("notify::child-revealed", self.gone)
+                    revealer.set_reveal_child(False)
+                else:
+                    self.drop(revealer)
             self.emit_closed(note_id, reason)
             for nxt in promoted:
                 self.put(nxt)
-            if self.paused and not self.cards:
-                self.paused = False
+            if not self.cards:
+                self.hovered = False
+                self.set_paused()
+                self.hide_soon()
 
         def gone(self, revealer, *_):
-            if revealer.get_reveal_child():
+            """A closing card has faded out."""
+            if not revealer.get_reveal_child() and not revealer.get_child_revealed():
+                self.drop(revealer)
+
+        def drop(self, revealer):
+            """Take a closed card's revealer out and destroy it, once (the
+            "child-revealed" notification may come again while it goes)."""
+            if getattr(revealer, "kite_dropped", False):
                 return
-            if revealer.get_parent() is not None:
-                revealer.get_parent().remove(revealer)
+            revealer.kite_dropped = True
+            try:
+                revealer.disconnect_by_func(self.gone)
+            except (TypeError, ValueError):
+                pass                          # never connected (closed while unseen)
+            parent = revealer.get_parent()
+            if parent is not None:
+                parent.remove(revealer)
             revealer.destroy()
-            if not self.cards and self.win is not None:
-                # Nothing left: the window goes, and with it its surface and memory.
-                self.win.destroy()
-                self.win = None
-                self.box = None
-                self.paused = False
+
+        def hide_soon(self):
+            """With no card left the window is hidden (its surface goes with
+            it), from the main loop, never inside a card's own signal: the
+            window itself is kept and used again (A2-3: destroying it from
+            there destroyed cards that were still fading out)."""
+            if not self.hide_due:
+                self.hide_due = GLib.idle_add(self.hide_if_empty)
+
+        def cancel_hide(self):
+            if self.hide_due:
+                GLib.source_remove(self.hide_due)
+                self.hide_due = 0
+
+        def hide_if_empty(self):
+            self.hide_due = 0
+            if self.cards or self.win is None:
+                return False
+            if self.box is not None:
+                for revealer in self.box.get_children():
+                    self.drop(revealer)
+            self.hovered = False
+            self.set_paused()
+            self.win.hide()
+            return False
 
         def invoke(self, note_id, key="default"):
             note = self.store.find(note_id)
@@ -1002,6 +1070,11 @@ def _make_server(app):
         def pause(self, on):
             """The pointer came onto a card (or left): no card's time runs
             while it is there."""
+            self.hovered = bool(on)
+            self.set_paused()
+
+        def set_paused(self):
+            on = self.hovered or self.suppressed
             if on == self.paused:
                 return
             self.paused = on

@@ -58,10 +58,12 @@ Description: KiteOS's own Wayfire plug-ins
  kite-animate gives app windows Windows 11's motion: they grow in and fade
  when they open, shrink and fade when they close, and fly to their taskbar
  button when minimised. kite-decor draws a light title bar with Windows 11
- caption buttons for windows that have none of their own. kite-place keeps
- every window's title bar on screen. kite-scale-titles draws Task view's
- window labels as white pills. Each is loaded
- when listed in [core] plugins.
+ caption buttons and a soft shadow for windows that have none of their own.
+ kite-place keeps every window's title bar on screen and on its own desktop.
+ kite-scale-titles draws Task view's window labels as white pills.
+ kite-switcher is the Alt+Tab card of live window previews, and kite-peek
+ the taskbar's hover pop-up of previews. Each is loaded when listed in
+ [core] plugins.
 EOF
 deb="$OUT/${PKG}_${version}_${arch}.deb"
 dpkg-deb --root-owner-group -Zxz --build "$root" "$deb" >/dev/null

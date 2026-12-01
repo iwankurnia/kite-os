@@ -15,18 +15,37 @@ Other programs talk to it through its actions:
   kite-shell-action calendar           open or close the calendar
   kite-shell-action close-popups       close whatever pop-up is open
 
-Set KITE_SHELL_DEBUG=1 for a traceback when a part fails to start.
+Set KITE_SHELL_DEBUG=1 for a traceback when a part fails to start. A crash
+leaves the Python and native stack in ~/.cache/kite/shell-crash.log, and
+kite-shell-guard (what the session starts) starts the shell again.
 """
+import faulthandler
 import os
 import sys
 
 LIB = "/usr/lib/kite/shell"
+_crash_file = None
+
+
+def crash_log():
+    """On a fatal signal (segmentation fault, abort) faulthandler writes
+    every thread's stack to ~/.cache/kite/shell-crash.log; the file is only
+    opened here, written to only then."""
+    global _crash_file
+    folder = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "kite")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        _crash_file = open(os.path.join(folder, "shell-crash.log"), "a")
+        faulthandler.enable(file=_crash_file, all_threads=True)
+    except OSError:
+        faulthandler.enable()
 
 
 def main(argv):
     if any(a in ("-h", "--help") for a in argv[1:]):
         print(__doc__.strip())
         return 0
+    crash_log()
     # The installed modules, and the ones beside this file first when it is
     # run from a checkout.
     here = os.path.dirname(os.path.realpath(__file__))

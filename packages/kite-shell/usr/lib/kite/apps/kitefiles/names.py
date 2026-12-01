@@ -162,6 +162,45 @@ def split_ext(name, is_dir=False):
     return name[:dot], name[dot:]
 
 
+def columns(text):
+    """How wide TEXT is in Latin letters: a Chinese, Japanese or Korean
+    character (East Asian wide or full-width) counts as two, a combining
+    mark as none."""
+    width = 0
+    for ch in text:
+        if unicodedata.combining(ch):
+            continue
+        width += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return width
+
+
+def _cut(text, limit, from_end=False):
+    """The longest start (or end) of TEXT that is at most LIMIT columns."""
+    out, width = [], 0
+    for ch in (reversed(text) if from_end else text):
+        w = columns(ch)
+        if width + w > limit:
+            break
+        out.append(ch)
+        width += w
+    return "".join(reversed(out) if from_end else out)
+
+
+def short_name(name, limit=42):
+    """NAME cut in the middle with "…" to about LIMIT columns (three lines
+    under an icon), keeping the extension: "Laporan_K…uangan_2026.pdf". Wide
+    characters count double, so a Chinese name is cut at three lines too
+    (A4-21)."""
+    if columns(name) <= limit:
+        return name
+    stem, ext = split_ext(name)
+    keep = limit - columns(ext) - 1
+    if keep < 12:
+        return _cut(name, limit - 1) + "…"
+    head = keep * 2 // 3
+    return _cut(stem, head) + "…" + _cut(stem, keep - head, from_end=True) + ext
+
+
 def numbered_name(name, n, is_dir=False):
     """The Nth name in the 'Keep both' row: 'Invoice (2).pdf'. A name that
     already ends in '(k)' gets its number replaced, not a second one."""

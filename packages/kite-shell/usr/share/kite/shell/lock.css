@@ -24,9 +24,9 @@
 /* ---- the clock on the picture ---- */
 .kl-clock { margin-bottom: 96px; }
 .kl-time { font-size: 92px; font-weight: 600; letter-spacing: -2px; }
-.kl-date { font-size: 21px; font-weight: 500; margin-top: -4px; }
-.kl-hint { font-size: 13px; font-weight: 500; margin-top: 28px; opacity: 0.85; }
-.kl-small-clock { font-size: 15px; font-weight: 600; margin-bottom: 18px; }
+.kl-date { font-size: 16pt; font-weight: 500; margin-top: -4px; }
+.kl-hint { font-size: 10pt; font-weight: 500; margin-top: 28px; opacity: 0.85; }
+.kl-small-clock { font-size: 11pt; font-weight: 600; margin-bottom: 18px; }
 
 .kl-screen.on-dark .kl-time,
 .kl-screen.on-dark .kl-date,
@@ -53,7 +53,7 @@
     padding: 28px 34px 16px;
 }
 .kl-card label { color: @kl_ink; }
-.kl-name { font-size: 20px; font-weight: 700; margin: 12px 0 16px; }
+.kl-name { font-size: 15pt; font-weight: 700; margin: 12px 0 16px; }
 
 /* The box: a rounded rectangle, an accent ring when it has the keyboard. */
 entry.kl-entry {
@@ -79,7 +79,7 @@ button.kl-go,
 button.kl-pill.accent {
     min-height: 40px;
     border-radius: 5px;
-    border: none;
+    border: 1px solid transparent;   /* as tall as the box (40 + its 1 px line) */
     background-image: none;
     background-color: @theme_selected_bg_color;
     color: #ffffff;
@@ -96,11 +96,18 @@ button.kl-go:disabled, button.kl-pill.accent:disabled { opacity: 0.5; }
 button.kl-go image, button.kl-pill.accent label { color: #ffffff; }
 
 /* Messages inside the card, not a coloured bar. */
-.kl-status { min-height: 40px; margin-top: 10px; }
-.kl-message { font-size: 13px; }
+.kl-status { margin-top: 10px; }   /* its height is kept in kitelock/ui.py (Card.keep_room) */
+.kl-message { font-size: 10pt; }
 .kl-message.error { color: @kl_danger; font-weight: 600; }
 .kl-card .kl-message.error { color: @kl_danger; }
-.kl-card .kl-caps { font-size: 12px; color: alpha(@kl_ink, 0.70); }
+.kl-card .kl-caps { font-size: 9pt; color: alpha(@kl_ink, 0.70); }
+/* What the box asks for when it is not the password ("Code"), above it. */
+.kl-card .kl-prompt { font-size: 9pt; font-weight: 600; color: alpha(@kl_ink, 0.70); margin-left: 2px; }
+/* The small line under a finger's or a face's words; "Try again" is a link. */
+.kl-card .kl-signin-hint { font-size: 9pt; color: alpha(@kl_ink, 0.70); }
+.kl-card .kl-signin-hint link { color: @theme_selected_bg_color; font-weight: 600; }
+.kl-card .kl-signin-hint link:hover { color: shade(@theme_selected_bg_color, 0.85); }
+.kl-card .kl-signin-hint link:focus { background-color: alpha(@theme_selected_bg_color, 0.14); }
 
 /* A finger or a face: its picture in a small square button (the controls'
    4 px corners) beside the message. Waiting: an accent ring, the picture
@@ -143,14 +150,27 @@ button.kl-pill,
 }
 button.kl-round { min-width: 40px; padding: 0; }
 button.kl-pill { padding: 0 16px; font-weight: 500; }
-.kl-chip { padding: 0 16px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+.kl-chip { padding: 0 16px; border-radius: 999px; font-size: 10pt; font-weight: 600; }
 .kl-chip label, .kl-chip image, button.kl-round image, button.kl-pill label, button.kl-pill image { color: @kl_ink; }
 button.kl-round:hover, button.kl-pill:hover { background-color: #ffffff; }
 button.kl-round:active, button.kl-pill:active { background-color: shade(#ffffff, 0.94); }
 
+/* The keyboard's place (Tab, the arrow keys): the accent ring kite-ui.css
+   gives every button. GTK 3 draws it only once the keyboard has been used. */
+button.kl-pill:focus,
+button.kl-round:focus,
+button.kl-person:focus,
+popover.kl-menu button:focus {
+    outline-color: @theme_selected_bg_color;
+    outline-style: solid;
+    outline-width: 2px;
+    outline-offset: 1px;
+    -gtk-outline-radius: 6px;
+}
+button.kl-person:focus, popover.kl-menu button:focus { -gtk-outline-radius: 5px; }
+
 /* ---- the login screen's people ---- */
 .kl-people { margin: 0 0 14px; }
-.kl-people flowboxchild { padding: 2px; border-radius: 5px; background: none; outline: none; }
 button.kl-person {
     min-height: 32px;
     padding: 0 12px 0 4px;

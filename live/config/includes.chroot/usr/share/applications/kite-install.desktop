@@ -6,4 +6,5 @@ Exec=kite-install
 Icon=kiteos-install
 Categories=System;
 Terminal=false
-StartupWMClass=calamares
+# Calamares' Wayland app id, so the taskbar puts its window on this button
+StartupWMClass=io.calamares.calamares

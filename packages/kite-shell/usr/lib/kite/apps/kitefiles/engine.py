@@ -110,6 +110,7 @@ class Progress:
 class Result:
     def __init__(self):
         self.created = []        # top-level paths made in the target folder(s)
+        self.pairs = []          # (source, what it became) for each top-level item: for Undo
         self.skipped = []        # sources skipped by choice
         self.failed = []         # (source, message)
         self.cancelled = False
@@ -347,6 +348,7 @@ class Job:
                 made = self._item(src, target, top=True, fast=fast)
             if made:
                 self.result.created.append(made)
+                self.result.pairs.append((src, made))
             # Whatever was skipped inside still counts as handled.
             p.done_bytes = max(p.done_bytes, before[0] + size)
             p.done_items = max(p.done_items, before[1] + items)

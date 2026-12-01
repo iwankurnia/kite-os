@@ -30,6 +30,13 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 STATE = "kite-greeter.json"     # last person and session, in greetd's home
 SCALE = os.environ.get("KITE_SCALE", "/usr/bin/kite-scale")
+# The corner buttons, with their words on them (each only where logind allows it).
+POWER = (("sleep", "weather-clear-night-symbolic", "Sleep"),
+         ("restart", "view-refresh-symbolic", "Restart"),
+         ("shutdown", "system-shutdown-symbolic", "Shut down"))
+POWER_FAILED = {"sleep": "The computer could not go to sleep.",
+                "restart": "The computer could not restart.",
+                "shutdown": "The computer could not shut down."}
 
 
 def state_file():
@@ -61,7 +68,7 @@ def run(windowed):
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
-    from gi.repository import Gdk, GLib, Gtk
+    from gi.repository import Gdk, GLib, Gtk, Pango
     from kitelock import clock, greetd, loginconf, people, sessions, signin, system, ui
 
     if not Gtk.init_check(sys.argv)[0]:
@@ -78,9 +85,12 @@ def run(windowed):
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except (OSError, subprocess.SubprocessError):
                 pass
-        # The greeter's user has no settings of its own: the KiteOS look.
+        # The greeter's user has no settings of its own: the KiteOS look,
+        # with the desktop's and the lock screen's icons (KiteOS inherits
+        # Papirus-Light, so nothing goes missing).
         settings = Gtk.Settings.get_default()
-        settings.set_property("gtk-icon-theme-name", "Papirus-Light")
+        icons = "KiteOS" if os.path.isfile("/usr/share/icons/KiteOS/index.theme") else "Papirus-Light"
+        settings.set_property("gtk-icon-theme-name", icons)
         settings.set_property("gtk-font-name", "Inter 10")
 
     def twelve_hour():
@@ -100,6 +110,7 @@ def run(windowed):
             self.busy = False
             self.timer = 0
             self.toggles = {}
+            self.broken = False         # greetd went away: the card offers Restart
             self.session = self.pick_session(self.state.get("session"))
 
         def pick_session(self, ident):
@@ -111,35 +122,40 @@ def run(windowed):
         # -- building --
         def build(self):
             ui.load_css(loginconf.accent_css())
-            self.window = Gtk.Window(title="KiteOS login")
+            self.window = Gtk.Window(title="KiteOS sign-in")
             self.window.set_decorated(False)
             ui.add_class(self.window, "kl-window")
             self.view = ui.Screen(loginconf.background(), self.submit, start="card",
-                                  twelve_hour=twelve_hour())
+                                  twelve_hour=twelve_hour(), prompts=True)
             self.window.add(self.view)
             self.window.connect("key-press-event", self.on_key)
             self.window.connect("delete-event", lambda *_a: True)   # nothing closes the login screen
             card = self.view.card
-            card.go.set_tooltip_text("Log in")
-            card.go.get_accessible().set_name("Log in")
+            card.go.set_tooltip_text("Sign in")
+            card.go.get_accessible().set_name("Sign in")
             card.on_retry = self.retry_signin
 
             if len(self.people) > 1:
-                # Up to three in a row, so that nine people still fit at 768 px.
-                flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
-                                   min_children_per_line=min(3, len(self.people)),
-                                   max_children_per_line=3, halign=Gtk.Align.CENTER)
-                ui.add_class(flow, "kl-people")
-                for person in self.people[:9]:
-                    flow.add(self.person_button(person))
-                card.extra.pack_start(flow, False, False, 0)
+                # Up to three in a row, so that nine people still fit at 768 px;
+                # every row centred (a short last row too), every button the
+                # same width, and a long name cut short with an ellipsis so
+                # the card keeps its width whatever the names.
+                rows = ui.add_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
+                                            halign=Gtk.Align.CENTER), "kl-people")
+                same = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+                shown = self.people[:9]
+                for start in range(0, len(shown), 3):
+                    row = Gtk.Box(spacing=4, halign=Gtk.Align.CENTER)
+                    for person in shown[start:start + 3]:
+                        button = self.person_button(person)
+                        same.add_widget(button)
+                        row.pack_start(button, False, False, 0)
+                    rows.pack_start(row, False, False, 0)
+                card.extra.pack_start(rows, False, False, 0)
             self.build_session_chooser()
-            self.power_buttons = []
-            for action, icon, tip in (("sleep", "weather-clear-night-symbolic", "Sleep"),
-                                      ("restart", "view-refresh-symbolic", "Restart"),
-                                      ("shutdown", "system-shutdown-symbolic", "Shut down")):
-                system.can(action, lambda ok, a=action, i=icon, t=tip: ok and self.view.add_corner_button(
-                    i, t, lambda: self.power(a)))
+            self.power_buttons = {}
+            for action, _icon, _label in POWER:
+                system.can(action, lambda ok, a=action: ok and self.add_power(a))
             if windowed:
                 self.window.set_default_size(1366, 768)
             else:
@@ -157,6 +173,19 @@ def run(windowed):
             else:
                 self.ask_name()
 
+        def add_power(self, action):
+            """A corner button for what logind allows; logind's answers come
+            in any order, the buttons stay in POWER's (Sleep, Restart, Shut
+            down), after the battery tag."""
+            names = [a for a, _i, _l in POWER]
+            _a, icon, label = POWER[names.index(action)]
+            self.power_buttons[action] = self.view.add_corner_button(icon, label, lambda: self.power(action))
+            place = 1
+            for name in names:
+                if name in self.power_buttons:
+                    self.view.right.reorder_child(self.power_buttons[name], place)
+                    place += 1
+
         def person_button(self, person):
             button = Gtk.ToggleButton()
             ui.add_class(button, "kl-person")
@@ -164,9 +193,15 @@ def run(windowed):
             avatar = ui.Avatar(24)
             avatar.set_file(people.picture(person))
             box.pack_start(avatar, False, False, 0)
-            box.pack_start(Gtk.Label(label=person.full_name), False, False, 0)
+            label = Gtk.Label(label=person.full_name, xalign=0)
+            label.set_ellipsize(Pango.EllipsizeMode.END)
+            label.set_max_width_chars(14)
+            box.pack_start(label, True, True, 0)
             button.add(box)
-            button.set_can_focus(False)
+            # Reached with Tab or the arrow keys (the focus ring shows);
+            # Space or Enter picks the person and the box takes the keyboard.
+            button.set_focus_on_click(False)
+            button.set_tooltip_text(person.full_name)
             button.get_accessible().set_name(person.full_name)
             button.connect("toggled", self.on_person_toggled, person.name)
             self.toggles[person.name] = button
@@ -178,7 +213,7 @@ def run(windowed):
                 return
             button = Gtk.MenuButton()
             ui.add_class(button, "kl-pill")
-            button.set_can_focus(False)
+            button.set_focus_on_click(False)
             box = Gtk.Box(spacing=6)
             box.pack_start(Gtk.Image.new_from_icon_name("preferences-desktop-display-symbolic",
                                                         Gtk.IconSize.BUTTON), False, False, 0)
@@ -199,7 +234,7 @@ def run(windowed):
             column.show_all()
             popover.add(column)
             button.set_popover(popover)
-            button.set_tooltip_text("Session")
+            button.get_accessible().set_name("Session")
             self.session_button = button
             self.view.left.pack_start(button, False, False, 0)
             self.show_session()
@@ -305,7 +340,7 @@ def run(windowed):
                     card.say(message, error=True)
                 elif tried:
                     card.set_signin(signin.ICONS[tried], "failed", signin.failed_words(tried),
-                                    signin.retry_words(tried))
+                                    signin.retry_hint())
                 else:
                     card.say(notes, error=note_error)
             elif step.kind == "ready":
@@ -313,7 +348,7 @@ def run(windowed):
                 if self.login.asked or tried:
                     self.start_session()        # the password, or a finger or a face, was the last step
                 else:
-                    card.offer("Log in")        # nothing to type for this account
+                    card.offer("Sign in")       # nothing to type for this account
             elif step.kind == "started":
                 save_state({"person": self.person, "session": self.session.id if self.session else None})
                 Gtk.main_quit()
@@ -326,8 +361,11 @@ def run(windowed):
                     self.ask_name()
                     card.say(text, error=True)
             else:               # the connection to greetd is gone
-                card.set_busy(True)
-                card.say("The login service is not answering (%s)." % step.text, error=True)
+                print("kite-greeter: greetd: %s" % step.text, file=sys.stderr)
+                self.broken = True
+                card.set_signin(None, text=None)
+                card.offer("Restart")
+                card.say("Signing in has stopped working. Restart the computer to try again.", error=True)
             return GLib.SOURCE_REMOVE
 
         def submit(self, text):
@@ -340,7 +378,10 @@ def run(windowed):
                 if name:
                     self.choose(name)
                 return
-            if text is None:            # "Log in": nothing was asked, start the session
+            if text is None and self.broken:
+                self.power("restart")
+                return
+            if text is None:            # "Sign in": nothing was asked, start the session
                 self.start_session()
                 return
             card.say("")
@@ -354,15 +395,19 @@ def run(windowed):
             self.work(lambda: self.login.start(command, env))
 
         # -- keys, clock, power --
-        def on_key(self, _window, event):
+        def on_key(self, window, event):
+            self.view.card.take_typing(window, event)
             if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
                 card = self.view.card
+                focus = self.window.get_focus()
+                if focus is not None and focus is not card.entry and focus is not card.plain:
+                    return False        # a person, a button or a link reached with Tab
                 if card.row.get_visible():
                     card.submit()
                 elif card.plain.get_visible() and not self.busy:
                     self.submit(None)
                 return True
-            if event.keyval == Gdk.KEY_Escape and not self.busy and self.person:
+            if event.keyval == Gdk.KEY_Escape and not self.busy and self.person and not self.broken:
                 self.choose(self.person)        # start this person's attempt again
                 return True
             return False
@@ -381,7 +426,8 @@ def run(windowed):
         def power(self, action):
             def done(error):
                 if error:
-                    self.view.card.say("That did not work: %s" % error, error=True)
+                    print("kite-greeter: %s: %s" % (action, error), file=sys.stderr)
+                    self.view.card.say(POWER_FAILED.get(action, "That did not work."), error=True)
             system.do(action, done)
 
         def quit(self):

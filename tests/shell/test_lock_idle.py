@@ -22,12 +22,15 @@ def run(tmp_path, power=None, conf=None, *args):
 
 
 LOCK = "/usr/bin/kite-lock"
+HELPER = "/usr/lib/kite/shell/kite-idle-sleep"
+DIM = "timeout 120 %s dim resume %s undim" % (HELPER, HELPER)
+SLEEP = "timeout 1800 %s sleep 1800" % HELPER
 
 
 @pytest.mark.parametrize("power,seconds", [(None, 600), ("ac", 600), ("full", 600), ("saving", 300), ("balanced", 300)])
 def test_default_time_follows_power_mode(tmp_path, power, seconds):
     out = run(tmp_path, power).stdout.strip()
-    assert out == "swayidle -w timeout %d %s before-sleep %s lock %s" % (seconds, LOCK, LOCK, LOCK)
+    assert out == "swayidle -w %s timeout %d %s %s before-sleep %s lock %s" % (DIM, seconds, LOCK, SLEEP, LOCK, LOCK)
 
 
 def test_own_time_wins(tmp_path):
@@ -37,7 +40,7 @@ def test_own_time_wins(tmp_path):
 
 def test_zero_never_locks_for_idleness_but_still_before_sleep(tmp_path):
     out = run(tmp_path, None, "LOCK_AFTER=0\n").stdout.strip()
-    assert out == "swayidle -w before-sleep %s lock %s" % (LOCK, LOCK)
+    assert out == "swayidle -w %s %s before-sleep %s lock %s" % (DIM, SLEEP, LOCK, LOCK)
 
 
 def test_conf_is_read_not_run(tmp_path):

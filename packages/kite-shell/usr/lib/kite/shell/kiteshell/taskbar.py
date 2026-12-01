@@ -220,6 +220,35 @@ def short(title, limit=48):
     return title if len(title) <= limit else title[:limit - 1].rstrip() + "…"
 
 
+def slots_for(room, button, spacing=0):
+    """How many buttons BUTTON px wide, SPACING px apart, fit in ROOM px
+    (at least one); None (no limit) when the room is not known yet."""
+    if room is None or button <= 0:
+        return None
+    return max(1, (int(room) + spacing) // (button + spacing))
+
+
+def split_overflow(keys, slots, focused=None):
+    """(on the bar, in the overflow card) for the buttons KEYS when SLOTS
+    buttons fit (None: no limit). With too many, the last slot is the "…"
+    button and the rest go into its card, in order; the FOCUSED app is never
+    hidden there: it takes the last place on the bar (as Windows 11 does) and
+    the button it replaces goes first in the card."""
+    keys = list(keys)
+    if slots is None or len(keys) <= slots:
+        return keys, []
+    shown = max(0, slots - 1)
+    bar, rest = keys[:shown], keys[shown:]
+    if focused in rest and bar:
+        rest.remove(focused)
+        rest.insert(0, bar[-1])
+        bar[-1] = focused
+    return bar, rest
+
+
+MORE_COLUMNS = 6                # the overflow card's grid
+
+
 # ---------------------------------------------------------------- the bar's part
 
 class Taskbar:
@@ -234,6 +263,16 @@ class Taskbar:
         self.Gtk, self.Gio = Gtk, Gio
         self.widget = Gtk.Box(spacing=2)
         self.widget.get_style_context().add_class("tasks")
+        # The buttons on the bar, then "…" when they do not all fit: it opens
+        # a card with the rest (Windows 11's taskbar overflow). The panel
+        # says how many fit (set_slots); the right end never moves.
+        self.inline = Gtk.Box(spacing=2)
+        self.widget.pack_start(self.inline, False, False, 0)
+        self.slots = None
+        self.tucked = []                        # group keys in the overflow card
+        self.card = None
+        self.more = self.make_more_button()
+        self.widget.pack_start(self.more, False, False, 0)
         self.buttons = {}                       # group key -> AppButton
         self.windows = []                       # in the order they opened
         self.handlers = {}                      # window -> [handler ids]
@@ -264,10 +303,115 @@ class Taskbar:
         self.screen = Xfw.Screen.get_default()
         self.screen.connect("window-opened", self.on_opened)
         self.screen.connect("window-closed", self.on_closed)
-        self.screen.connect("active-window-changed", lambda *_a: self.update_states())
+        self.screen.connect("active-window-changed", lambda *_a: self.on_active_changed())
         for window in self.screen.get_windows() or []:
             self.track(window)
         self.sync()
+
+    # ---- the overflow ("…" and its card) ----
+    def make_more_button(self):
+        Gtk = self.Gtk
+        button = Gtk.Button()
+        button.get_style_context().add_class("task")
+        button.get_style_context().add_class("more")
+        button.set_valign(Gtk.Align.CENTER)
+        overlay = Gtk.Overlay()
+        image = Gtk.Image.new_from_icon_name("view-more-horizontal-symbolic", Gtk.IconSize.MENU)
+        image.set_pixel_size(16)
+        image.set_property("use-fallback", True)
+        overlay.add(image)
+        mark = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.END)
+        mark.get_style_context().add_class("mark")
+        overlay.add_overlay(mark)
+        overlay.set_overlay_pass_through(mark, True)
+        button.add(overlay)
+        button.set_tooltip_text("More apps")
+        button.connect("clicked", self.on_more)
+        button.connect("size-allocate", lambda *_a: self.tucked_geometry())
+        button.set_no_show_all(True)
+        overlay.show_all()
+        return button
+
+    def set_slots(self, slots):
+        """How many buttons fit on the bar (None: all of them)."""
+        if slots != self.slots:
+            self.slots = slots
+            self.sync()
+
+    def overflow_card(self):
+        if self.card is None:
+            self.card = _make_overflow(self)
+        return self.card
+
+    def on_more(self, button):
+        self.hide_peek(now=True)
+        if self.tucked:
+            self.overflow_card().toggle(button)
+
+    def on_active_changed(self):
+        if self.slots is not None and len(self.buttons) > self.slots:
+            self.sync()                         # the focused app comes out of the card
+        else:
+            self.update_states()
+
+    def tucked_geometry(self):
+        for key in self.tucked:
+            item = self.buttons.get(key)
+            if item is not None:
+                item.geometry_soon()
+
+    def place_buttons(self, shown, tucked):
+        """Buttons SHOWN on the bar in that order, TUCKED in the card."""
+        Gtk = self.Gtk
+        card = self.overflow_card() if tucked else self.card
+        for key in tucked:
+            button = self.buttons[key].button
+            parent = button.get_parent()
+            if parent is not None and parent is not card.grid:
+                parent.remove(button)
+        for position, key in enumerate(shown):
+            button = self.buttons[key].button
+            parent = button.get_parent()
+            if parent is not self.inline:
+                if parent is not None:
+                    parent.remove(button)
+                self.inline.pack_start(button, False, False, 0)
+            self.inline.reorder_child(button, position)
+        if card is not None:
+            for child in card.grid.get_children():
+                card.grid.remove(child)
+            columns = max(1, min(MORE_COLUMNS, len(tucked)))
+            for i, key in enumerate(tucked):
+                card.grid.attach(self.buttons[key].button, i % columns, i // columns, 1, 1)
+            card.grid.show_all()
+        moved = set(tucked) ^ set(self.tucked)
+        self.tucked = list(tucked)
+        for key in moved:
+            item = self.buttons.get(key)
+            if item is not None:
+                item.geometry_soon()
+        self.more.set_visible(bool(tucked))
+        if not tucked and card is not None and card.is_open:
+            card.close(animate=False)
+        elif card is not None and card.is_open:
+            card.fit()
+        self.widget.queue_resize()
+
+    def update_more(self):
+        """The "…" button's mark: grey while an app in its card runs."""
+        context = self.more.get_style_context()
+        running = any(self.buttons[k].windows for k in self.tucked if k in self.buttons)
+        focused = any(self.buttons[k].active() is not None for k in self.tucked if k in self.buttons)
+        for name, on in (("running", running), ("focused", focused)):
+            if on:
+                context.add_class(name)
+            else:
+                context.remove_class(name)
+        names = [self.buttons[k].name() for k in self.tucked if k in self.buttons]
+        tip = "More apps"
+        if names:
+            tip += ": " + ", ".join(names[:6]) + (" …" if len(names) > 6 else "")
+        self.more.set_tooltip_text(tip)
 
     # ---- apps and pins ----
     def read_apps(self):
@@ -344,21 +488,28 @@ class Taskbar:
             if self.peek_for is gone:
                 self.hide_peek(now=True)
             gone.quiet = False
+            if gone.menu is not None:
+                gone.menu.destroy()
+                gone.menu = None
             gone.button.destroy()
-        for position, key in enumerate(wanted):
+        focused = None
+        for key in wanted:
             item = self.buttons.get(key)
             if item is None:
                 item = AppButton(self, key)
                 self.buttons[key] = item
-                self.widget.pack_start(item.button, False, False, 0)
                 item.button.show_all()
-            self.widget.reorder_child(item.button, position)
             item.set_windows(groups.get(key, []))
+            if focused is None and item.active() is not None:
+                focused = key
+        shown, tucked = split_overflow(wanted, self.slots, focused)
+        self.place_buttons(shown, tucked)
         self.update_states()
 
     def update_states(self):
         for item in self.buttons.values():
             item.update()
+        self.update_more()
 
     # ---- the compositor's preview pop-up (kite-peek) ----
     def has_peek(self):
@@ -486,18 +637,25 @@ class AppButton:
             GLib.source_remove(self.geometry_due)
             self.geometry_due = 0
 
+    @property
+    def tucked(self):
+        """In the overflow card rather than on the bar."""
+        return self.key in self.bar.tucked
+
     def send_geometry(self):
         from gi.repository import Gdk, GLib
         self.geometry_due = 0
-        top = self.button.get_toplevel()
+        # A window of an app in the overflow card minimises towards "…".
+        widget = self.bar.more if self.tucked else self.button
+        top = widget.get_toplevel()
         surface = top.get_window() if top is not None else None
-        spot = self.button.translate_coordinates(top, 0, 0) if surface is not None else None
-        if spot is None or not self.button.get_mapped():
+        spot = widget.translate_coordinates(top, 0, 0) if surface is not None else None
+        if spot is None or not widget.get_mapped():
             return False
         rect = Gdk.Rectangle()
         rect.x, rect.y = spot
-        rect.width = self.button.get_allocated_width()
-        rect.height = self.button.get_allocated_height()
+        rect.width = widget.get_allocated_width()
+        rect.height = widget.get_allocated_height()
         for window in self.windows:
             try:
                 window.set_button_geometry(surface, rect)
@@ -626,6 +784,20 @@ class AppButton:
 
     def on_clicked(self, _button):
         bar = self.bar
+        if self.tucked:
+            # In the overflow card: several windows give the list of their
+            # titles (previews would open under the card); otherwise the app
+            # comes forward and the card closes.
+            if len(self.windows) > 1:
+                self.show_menu(self.window_list())
+                return
+            if bar.card is not None:
+                bar.card.close()
+            if not self.windows:
+                self.launch()
+            else:
+                self.focus(self.windows[0])
+            return
         if len(self.windows) > 1 and bar.has_peek():
             # Several windows: the compositor's pop-up of previews (at once,
             # and a second click puts it away).
@@ -648,7 +820,7 @@ class AppButton:
 
     # ---- the preview pop-up (kite-peek) ----
     def on_enter(self, _button, _event):
-        if self.windows:
+        if self.windows and not self.tucked:
             self.bar.hover(self)
         return False
 
@@ -710,9 +882,14 @@ class AppButton:
             item = Gtk.MenuItem(label=short(window.get_name()) or self.name())
             if window.is_active():
                 item.get_style_context().add_class("current")
-            item.connect("activate", lambda _i, w=window: self.focus(w))
+            item.connect("activate", lambda _i, w=window: self.focus_from_list(w))
             menu.append(item)
         return menu
+
+    def focus_from_list(self, window):
+        if self.tucked and self.bar.card is not None:
+            self.bar.card.close()
+        self.focus(window)
 
     def context_menu(self):
         Gtk = self.bar.Gtk
@@ -799,3 +976,38 @@ class AppButton:
             self.menu = None
         menu.destroy()
         return False
+
+
+def _make_overflow(taskbar):
+    """The "…" button's card: the apps that do not fit on the bar, in rows of
+    MORE_COLUMNS, the same buttons as on the bar (click, middle click, right
+    click and the running marks work as there). It scrolls when it would be
+    taller than the room above the bar."""
+    from gi.repository import Gtk
+    from . import popup
+
+    class Overflow(popup.Popup):
+        name = "taskbar-more"
+
+        def __init__(self, app):
+            super().__init__(app)
+            self.grid = Gtk.Grid(column_spacing=2, row_spacing=2)
+            self.scroller = None
+
+        def build(self):
+            self.scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                               vscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
+            self.scroller.set_propagate_natural_height(True)
+            self.scroller.set_propagate_natural_width(True)
+            self.scroller.add(self.grid)
+            return self.scroller
+
+        def shown(self):
+            taskbar.hide_peek(now=True)
+            self.fit()
+
+        def fit(self):
+            if self.scroller is not None:
+                self.scroller.set_max_content_height(max(80, self.room - 24))
+
+    return Overflow(taskbar.app)

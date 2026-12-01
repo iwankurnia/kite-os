@@ -10,6 +10,8 @@
 // picked up without listening to the scene graph.
 #pragma once
 
+#include "kite-easing.hpp"
+
 #include <wayfire/core.hpp>
 #include <wayfire/geometry.hpp>
 #include <wayfire/opengl.hpp>
@@ -151,9 +153,12 @@ inline void set_source(cairo_t *cr, const wf::color_t& c)
     cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a);
 }
 
-// A one-line Pango layout, ellipsised at MAX_WIDTH logical pixels.
+// A one-line Pango layout, ellipsised at MAX_WIDTH logical pixels. Window
+// titles are cut in the middle by default: windows of one app often differ
+// only at the end ("kite@host: ~/one", "kite@host: ~/two"), and the start
+// still says what it is.
 inline PangoLayout *text_layout(cairo_t *cr, const std::string& font, const std::string& text,
-    int max_width)
+    int max_width, PangoEllipsizeMode mode = PANGO_ELLIPSIZE_MIDDLE)
 {
     auto layout = pango_cairo_create_layout(cr);
     auto desc   = pango_font_description_from_string(font.c_str());
@@ -161,16 +166,17 @@ inline PangoLayout *text_layout(cairo_t *cr, const std::string& font, const std:
     pango_font_description_free(desc);
     pango_layout_set_text(layout, text.c_str(), -1);
     pango_layout_set_single_paragraph_mode(layout, TRUE);
-    pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+    pango_layout_set_ellipsize(layout, mode);
     pango_layout_set_width(layout, std::max(1, max_width) * PANGO_SCALE);
     return layout;
 }
 
 // Draws TEXT left-aligned at X, vertically centred on CY.
 inline void draw_text(cairo_t *cr, const std::string& font, const std::string& text,
-    double x, double cy, int max_width, const wf::color_t& colour)
+    double x, double cy, int max_width, const wf::color_t& colour,
+    PangoEllipsizeMode mode = PANGO_ELLIPSIZE_MIDDLE)
 {
-    auto layout = text_layout(cr, font, text, max_width);
+    auto layout = text_layout(cr, font, text, max_width, mode);
     int tw, th;
     pango_layout_get_pixel_size(layout, &tw, &th);
     set_source(cr, colour);
@@ -239,6 +245,28 @@ inline void draw_texture(const wf::simple_texture_t& tex, const wf::render_targe
         target.logic_scissor(wlr_box_from_pixman_box(b));
         OpenGL::render_texture(wf::texture_t{tex.tex}, target, box, glm::vec4(alpha),
             OpenGL::TEXTURE_TRANSFORM_INVERT_Y);
+    }
+
+    OpenGL::render_end();
+}
+
+// Lays COLOUR at STRENGTH (0 to 1, times ALPHA) over RECT: how a minimised
+// window's picture is shown faded towards the card, the same on every
+// picture (a see-through draw would mix in whatever the picture holds).
+inline void veil(const wf::render_target_t& target, const wf::geometry_t& rect,
+    const wf::region_t& damage, const wf::color_t& colour, float strength)
+{
+    if (strength <= 0.0f)
+    {
+        return;
+    }
+
+    const wf::color_t c{colour.r * strength, colour.g * strength, colour.b * strength, strength};
+    OpenGL::render_begin(target);
+    for (const auto& b : damage)
+    {
+        target.logic_scissor(wlr_box_from_pixman_box(b));
+        OpenGL::render_rectangle(rect, c, target.get_orthographic_projection());
     }
 
     OpenGL::render_end();
@@ -415,6 +443,10 @@ inline cairo_surface_t *app_icon(const std::string& app_id, int size)
     std::string lower = app_id;
     std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
     names.push_back(lower);
+    // Every window gets an icon, so the titles in a column line up: the
+    // theme's generic application icon when the app has none of its own.
+    names.push_back("application-default-icon");
+    names.push_back("application-x-executable");
 
     cairo_surface_t *result = nullptr;
     for (auto& name : names)
@@ -622,7 +654,9 @@ class view_preview_t
 
 // ----------------------------------------------------------------- fades --
 
-// Time-based fade for a card; the owner drives it from a pre-render hook.
+// Time-based fade for a card; the owner drives it from a pre-render hook. It
+// follows the windows' own decelerate curve (kite-easing.hpp), so a card and a
+// window that move together feel the same.
 struct fade_t
 {
     double from = 0.0, to = 0.0;
@@ -644,9 +678,10 @@ struct fade_t
             return to;
         }
 
+        static const cubic_bezier_t decelerate{0.1, 0.9, 0.2, 1.0};
         double t = (double)(wf::get_current_time() - start) / duration_ms;
         t = std::clamp(t, 0.0, 1.0);
-        return from + (to - from) * t;
+        return from + (to - from) * decelerate(t);
     }
 
     bool running() const

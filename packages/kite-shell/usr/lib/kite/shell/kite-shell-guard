@@ -1,0 +1,92 @@
+#!/bin/sh
+# kite-shell-guard: run the KiteOS shell (kite-shell) and start it again when
+# it dies, so a crash never leaves a bare screen (as Windows restarts
+# Explorer). kite-autostart runs this in place of kite-shell.
+#
+#   kite-shell-guard            run the shell, restart it after a crash
+#   kite-shell-guard --help     this text
+#
+# A clean exit (status 0: logging out, SIGTERM, a second copy that only woke
+# the first) ends the guard too; so does the compositor going away (the
+# session is over). Anything else (a crash, a kill by the out-of-memory
+# killer) is written to ~/.cache/kite/shell-crash.log (kite-shell's own
+# Python and native stack, from faulthandler, lands in the same file) and the
+# shell is started again: at once the first three times in a minute, then
+# after 10, 20, 40 and at most 60 seconds, so a shell that cannot start does
+# not keep the processor busy.
+#
+# Costs while idle: none. This is a small sh process that sleeps in wait(2)
+# until the shell ends; no timer, no polling.
+case "${1:-}" in
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+esac
+
+SHELL_BIN=${KITE_SHELL_BIN:-/usr/lib/kite/shell/kite-shell}
+CRASH_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/kite"
+CRASH_LOG="$CRASH_DIR/shell-crash.log"
+RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+
+child=""
+stop() {
+    trap - TERM INT HUP
+    if [ -n "$child" ]; then
+        kill -TERM "$child" 2>/dev/null
+        wait "$child" 2>/dev/null
+    fi
+    exit 0
+}
+trap stop TERM INT HUP
+
+note() {
+    mkdir -p "$CRASH_DIR" 2>/dev/null
+    # Keep the log small: the last 400 lines once it passes 256 KiB.
+    if [ -f "$CRASH_LOG" ] && [ "$(wc -c <"$CRASH_LOG")" -gt 262144 ]; then
+        tail -n 400 "$CRASH_LOG" >"$CRASH_LOG.tmp" && mv -f "$CRASH_LOG.tmp" "$CRASH_LOG"
+    fi
+    echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >>"$CRASH_LOG"
+    echo "kite-shell-guard: $*" >&2
+}
+
+compositor_there() {
+    [ -n "${WAYLAND_DISPLAY:-}" ] || return 0
+    case $WAYLAND_DISPLAY in
+        /*) [ -S "$WAYLAND_DISPLAY" ] ;;
+        *) [ -S "$RUNTIME/$WAYLAND_DISPLAY" ] ;;
+    esac
+}
+
+recent=""           # start times (seconds) within the last minute
+delay=0
+while :; do
+    now=$(date +%s)
+    kept=""; count=0
+    for t in $recent; do
+        if [ $((now - t)) -lt 60 ]; then kept="$kept $t"; count=$((count + 1)); fi
+    done
+    recent="$kept $now"
+    if [ "$count" -ge 3 ]; then
+        delay=$((delay == 0 ? 10 : delay * 2))
+        [ "$delay" -gt 60 ] && delay=60
+        note "kite-shell keeps ending; next start in $delay s"
+        sleep "$delay" &
+        child=$!
+        wait "$child"
+        child=""
+        compositor_there || exit 0
+    else
+        delay=0
+    fi
+    "$SHELL_BIN" &
+    child=$!
+    wait "$child"
+    status=$?
+    child=""
+    [ "$status" -eq 0 ] && exit 0
+    compositor_there || exit 0
+    if [ "$status" -gt 128 ]; then
+        how="was killed by signal $((status - 128))"
+    else
+        how="ended with status $status"
+    fi
+    note "kite-shell $how; starting it again"
+done

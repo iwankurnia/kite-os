@@ -16,10 +16,23 @@
 //   3. While the user drags a window (the move plug-in), it may leave the
 //      sides and the bottom; only its title bar may not go above the top.
 //   4. Maximised, tiled, full screen and minimised windows are left alone.
+//   5. A new window that would open exactly on top of another one (same
+//      top-left corner, as `[place] mode = center` does with windows of one
+//      size) is moved 24 px down and right, as many times as needed.
+//
+// Desktops: a window belongs to the desktop under its centre, and is kept in
+// that desktop's work area. Nothing is corrected while a plug-in that moves
+// or shows all the windows of a screen is busy (Task view's scale, the desktop
+// slide, expo), nor when a window was moved by exactly a whole number of
+// screens (a desktop switch, "Move to"): those moves are the compositor's own
+// and a correction in the middle of them would drag windows onto the wrong
+// desktop. When such a plug-in ends, every window of that screen is checked
+// once. A window found on a desktop that does not exist (any more) is moved,
+// whole, onto the nearest one that does, never squeezed against its edge.
 //
 // Wayfire's place plug-in still does the first centring; this corrects after
-// it, on the next idle. No per-frame work: only map, geometry, output and
-// work area signals.
+// it, on the next idle. No per-frame work: only map, geometry, output, work
+// area and plug-in (de)activation signals.
 #include <wayfire/core.hpp>
 #include <wayfire/option-wrapper.hpp>
 #include <wayfire/output-layout.hpp>
@@ -35,6 +48,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <string>
 #include <memory>
 #include <vector>
 
@@ -44,11 +59,20 @@ namespace
 {
 constexpr int KEEP_TOP = 32; // the title bar's height that must stay above the bottom
 
+// Plug-ins that move every window of a screen, or show them all at once: no
+// corrections while one of them is active.
+bool is_busy_plugin(const std::string& name)
+{
+    return (name == "scale") || (name == "vswitch") || (name == "expo") || (name == "vswipe") ||
+           (name == "wsets");
+}
+
 // Set on a window that was resized to fit when it opened: the next geometry
 // change (the app's answer) centres it again.
 struct fitting_t : public wf::custom_data_t
 {
     wf::dimensions_t before;  // the size it had before the fit
+    int fits = 1;             // how many times it was fitted (at most two)
     std::chrono::steady_clock::time_point asked = std::chrono::steady_clock::now();
 
     // Still waiting for the app's answer (it has 2 s to give one).
@@ -65,21 +89,27 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
     wf::option_wrapper_t<int> keep_visible{"kite-place/keep_visible"};
 
     std::vector<std::weak_ptr<wf::view_interface_t>> just_mapped;
-    wf::wl_idle_call after_place;
+    wf::wl_idle_call after_place, after_busy;
+    std::vector<wf::output_t*> recheck; // outputs whose busy plug-in just ended
     bool correcting = false;
 
   public:
     void init() override
     {
         after_place.set_callback([this] () { fit_new_windows(); });
+        after_busy.set_callback([this] () { recheck_outputs(); });
         init_output_tracking();
+        wf::get_core().connect(&on_plugin_activation);
     }
 
     void fini() override
     {
         fini_output_tracking();
+        on_plugin_activation.disconnect();
         after_place.disconnect();
+        after_busy.disconnect();
         just_mapped.clear();
+        recheck.clear();
         for (auto& view : wf::get_core().get_all_views())
         {
             view->erase_data<fitting_t>();
@@ -94,8 +124,10 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
         output->connect(&on_set_output);
     }
 
-    void handle_output_removed(wf::output_t*) override
-    {}
+    void handle_output_removed(wf::output_t *output) override
+    {
+        recheck.erase(std::remove(recheck.begin(), recheck.end(), output), recheck.end());
+    }
 
   private:
     static bool floating(wayfire_toplevel_view view)
@@ -117,8 +149,86 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
     wf::signal::connection_t<wf::view_geometry_changed_signal> on_geometry =
         [this] (wf::view_geometry_changed_signal *ev)
     {
-        guard(wf::toplevel_cast(ev->view));
+        auto view = wf::toplevel_cast(ev->view);
+        if (view && view->get_output() && moved_by_screens(view, ev->old_geometry))
+        {
+            return; // a desktop switch or "Move to": the compositor's own move
+        }
+
+        guard(view);
     };
+
+    // A busy plug-in ended: check that screen's windows once, on the next idle
+    // (after the plug-in has put everything back).
+    wf::signal::connection_t<wf::output_plugin_activated_changed_signal> on_plugin_activation =
+        [this] (wf::output_plugin_activated_changed_signal *ev)
+    {
+        if (!ev->activated && ev->output && is_busy_plugin(ev->plugin_name))
+        {
+            if (std::find(recheck.begin(), recheck.end(), ev->output) == recheck.end())
+            {
+                recheck.push_back(ev->output);
+            }
+
+            after_busy.run_once();
+        }
+    };
+
+    void recheck_outputs()
+    {
+        auto list = std::move(recheck);
+        recheck.clear();
+        for (auto output : list)
+        {
+            if (output->wset())
+            {
+                for (auto& view : output->wset()->get_views(wf::WSET_MAPPED_ONLY))
+                {
+                    guard(view);
+                }
+            }
+        }
+    }
+
+    static bool busy(wf::output_t *output)
+    {
+        for (auto name : {"scale", "vswitch", "expo", "vswipe", "wsets"})
+        {
+            if (output->is_plugin_active(name))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // The window kept its size and moved by a whole number of screens onto a
+    // desktop that exists.
+    static bool moved_by_screens(wayfire_toplevel_view view, const wf::geometry_t& old)
+    {
+        const auto g = view->get_geometry();
+        const auto screen = view->get_output()->get_screen_size();
+        const int dx = g.x - old.x, dy = g.y - old.y;
+        if ((g.width != old.width) || (g.height != old.height) || ((dx == 0) && (dy == 0)) ||
+            (screen.width <= 0) || (screen.height <= 0) || (dx % screen.width) || (dy % screen.height))
+        {
+            return false;
+        }
+
+        auto wset = view->get_output()->wset();
+        return wset && wset->is_workspace_valid(cell_of(view, g));
+    }
+
+    // The desktop (workspace) under the centre of G, which may not exist.
+    static wf::point_t cell_of(wayfire_toplevel_view view, const wf::geometry_t& g)
+    {
+        auto output = view->get_output();
+        const auto screen = output->get_screen_size();
+        const auto here   = output->wset()->get_current_workspace();
+        return {here.x + (int)std::floor((g.x + g.width / 2.0) / std::max(1, screen.width)),
+            here.y + (int)std::floor((g.y + g.height / 2.0) / std::max(1, screen.height))};
+    }
 
     wf::signal::connection_t<wf::view_set_output_signal> on_set_output =
         [this] (wf::view_set_output_signal *ev)
@@ -152,6 +262,7 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
             const auto g  = view->get_pending_geometry();
             if ((g.width <= wa.width) && (g.height <= wa.height))
             {
+                cascade(view, wa);
                 guard(view);
                 continue;
             }
@@ -176,6 +287,56 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
         }
     }
 
+    // Rule 5: a new window is not put exactly over another one.
+    void cascade(wayfire_toplevel_view view, const wf::geometry_t& wa)
+    {
+        constexpr int STEP = 24;
+        auto output = view->get_output();
+        auto g = view->get_pending_geometry();
+        const auto ws = output->wset()->get_current_workspace();
+        auto others = output->wset()->get_views(wf::WSET_MAPPED_ONLY | wf::WSET_EXCLUDE_MINIMIZED, ws);
+        auto taken  = [&] (int x, int y)
+        {
+            for (auto& o : others)
+            {
+                if ((o != view) && floating(o) && (o->get_pending_geometry().x == x) &&
+                    (o->get_pending_geometry().y == y))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+        int x = g.x, y = g.y, restarts = 0;
+        for (int i = 0; i < 64 && taken(x, y); i++)
+        {
+            x += STEP;
+            y += STEP;
+            if ((x + g.width > wa.x + wa.width) || (y + g.height > wa.y + wa.height))
+            {
+                // Out of room: a new diagonal from the top of the work area,
+                // a step further right each time (as Windows does).
+                if ((++restarts > 8) || (wa.x + restarts * STEP + g.width > wa.x + wa.width))
+                {
+                    x = g.x;
+                    y = g.y;
+                    break; // no free place: leave it where place put it
+                }
+
+                x = wa.x + restarts * STEP;
+                y = wa.y;
+            }
+        }
+
+        if ((x != g.x) || (y != g.y))
+        {
+            correcting = true;
+            view->move(x, y);
+            correcting = false;
+        }
+    }
+
     // Centred when it fits, else from the start of the work area.
     static int place_axis(int start, int room, int size)
     {
@@ -196,32 +357,61 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
             return; // the user is resizing it; checked again on the next change
         }
 
-        const bool dragging = output->is_plugin_active("move");
-        const auto g = view->get_geometry();
-        // The work area of the desktop (workspace) the window is on: its
-        // coordinates are relative to the one on screen, so a window on
-        // another desktop is kept inside that desktop, never pulled onto this
-        // one (switching desktops moves every window by a screen's width).
-        auto wa = output->workarea->get_workarea();
-        if (auto wset = output->wset())
+        if (busy(output) || !output->wset())
         {
-            const auto screen = output->get_screen_size();
-            const auto mine   = wset->get_view_main_workspace(view);
-            const auto here   = wset->get_current_workspace();
-            wa.x += (mine.x - here.x) * screen.width;
-            wa.y += (mine.y - here.y) * screen.height;
+            return; // checked when that plug-in ends (on_plugin_activation)
         }
+
+        const bool dragging = output->is_plugin_active("move");
+        // Where it is going, not where it was: a move asked for by someone
+        // else and not applied yet must not be undone.
+        auto g = view->get_pending_geometry();
+        auto wset = output->wset();
+        const auto screen = output->get_screen_size();
+        const auto here   = wset->get_current_workspace();
+
+        // The desktop under its centre; one that does not exist (a desktop
+        // that was closed, a window pushed past the last one) is replaced by
+        // the nearest that does, and the window goes there whole.
+        auto mine = cell_of(view, g);
+        if (!wset->is_workspace_valid(mine))
+        {
+            const auto grid = wset->get_workspace_grid_size();
+            wf::point_t valid{std::clamp(mine.x, 0, std::max(0, grid.width - 1)),
+                std::clamp(mine.y, 0, std::max(0, grid.height - 1))};
+            g.x += (valid.x - mine.x) * screen.width;
+            g.y += (valid.y - mine.y) * screen.height;
+            mine = valid;
+        }
+
+        // That desktop's work area: coordinates are relative to the desktop on
+        // screen, so a window on another desktop is kept inside its own, never
+        // pulled onto this one.
+        auto wa = output->workarea->get_workarea();
+        wa.x += (mine.x - here.x) * screen.width;
+        wa.y += (mine.y - here.y) * screen.height;
 
         int x = g.x, y = g.y;
 
-        if (auto fit = view->get_data<fitting_t>(); fit && !dragging &&
-            !fit->waiting(wf::dimensions(g)))
+        // The size the app has really taken (committed), for its answer.
+        const auto size = wf::dimensions(view->get_geometry());
+        if (auto fit = view->get_data<fitting_t>(); fit && !dragging && !fit->waiting(size))
         {
-            // The app has answered the fit (or never will): centre what it chose.
-            const bool answered = (g.width != fit->before.width) || (g.height != fit->before.height);
+            // The app has answered the fit (or never will).
+            const bool answered = (size.width != fit->before.width) || (size.height != fit->before.height);
+            const int fits = fit->fits;
             view->erase_data<fitting_t>();
+            if (answered && ((size.width > wa.width) || (size.height > wa.height)) && (fits < 2))
+            {
+                // Its answer is still larger than the work area (it ignored
+                // the first fit, or chose a bigger size): fit it once more.
+                refit(view, {g.x, g.y, size.width, size.height}, wa, fits + 1);
+                return;
+            }
+
             if (answered)
             {
+                // Centre what it chose.
                 x = place_axis(wa.x, wa.width, g.width);
                 y = place_axis(wa.y, wa.height, g.height);
             }
@@ -239,12 +429,34 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
             x = std::min(x, wa.x + wa.width - keep);
         }
 
-        if ((x != g.x) || (y != g.y))
+        const auto now = view->get_pending_geometry();
+        if ((x != now.x) || (y != now.y))
         {
             correcting = true;
             view->move(x, y);
             correcting = false;
         }
+    }
+
+    // Resizes VIEW (geometry G) to fit the work area WA again.
+    void refit(wayfire_toplevel_view view, const wf::geometry_t& g, const wf::geometry_t& wa, int fits)
+    {
+        const auto& margins = view->toplevel()->pending().margins;
+        const auto min = view->toplevel()->get_min_size();
+        const int min_w = std::max(1, min.width) + margins.left + margins.right;
+        const int min_h = std::max(1, min.height) + margins.top + margins.bottom;
+        wf::geometry_t fit;
+        fit.width  = std::max(std::min(g.width, wa.width), min_w);
+        fit.height = std::max(std::min(g.height, wa.height), min_h);
+        fit.x = place_axis(wa.x, wa.width, fit.width);
+        fit.y = place_axis(wa.y, wa.height, fit.height);
+        auto data = std::make_unique<fitting_t>();
+        data->before = wf::dimensions(g);
+        data->fits   = fits;
+        view->store_data(std::move(data));
+        correcting = true;
+        view->set_geometry(fit);
+        correcting = false;
     }
 };
 }

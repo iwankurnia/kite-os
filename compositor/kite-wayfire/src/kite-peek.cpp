@@ -11,6 +11,15 @@
 // front of the others, which fade away, and everything is put back when the
 // pointer leaves without a click. Minimised windows are dimmed.
 //
+// Many windows: the previews shrink together down to S_MIN of their size;
+// when even that does not fit across the screen, the card becomes a list of
+// titles (icon, title, close button; resting on a row still peeks), in as many
+// columns as the room above the button needs. It never leaves the screen: a
+// list that would not fit even in narrow columns shows the first windows only.
+//
+// Only the card itself takes the pointer, never its shadow (which reaches over
+// the taskbar), so the buttons next to the one it belongs to stay clickable.
+//
 // The pop-up closes 300 ms after the pointer has left both the button (the
 // shell says so with kite-peek/hide) and the card, at once on a click
 // anywhere else, and when its last window closes.
@@ -81,7 +90,15 @@ constexpr int CLOSE_RADIUS = 4;
 constexpr int PIC_RADIUS   = 4;
 constexpr int FADE_MS = 100;
 constexpr int PEEK_FADE_MS = 150;
-constexpr float MINIMISED_ALPHA = 0.5f;
+constexpr float MINIMISED_VEIL = 0.55f; // a minimised window's picture, faded towards the card
+// The previews shrink to this share of their size, no further: below it the
+// titles are a few letters each and the pictures too small to tell apart.
+constexpr double S_MIN = 0.6;
+// The list of titles: a row's height, a column's width and the narrowest a
+// column may get when many columns are needed.
+constexpr int ROW_H = TILE_PAD + TITLE_H + TILE_PAD;
+constexpr int LIST_W     = 320;
+constexpr int LIST_MIN_W = 200;
 }
 
 class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interaction_t
@@ -136,14 +153,15 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
 
     wf::output_t *output = nullptr; // where the card is (or was last)
     std::vector<std::unique_ptr<tile_t>> tiles;
-    std::vector<wayfire_view> shown_ids;
+    std::vector<wayfire_toplevel_view> requested; // what the shell asked for
+    bool list_mode = false;
     wf::geometry_t anchor{0, 0, 0, 0};
     std::shared_ptr<preview::card_node_t> node;
     bool closing = false;
     preview::fade_t fade;
     wf::geometry_t card{0, 0, 0, 0}, box{0, 0, 0, 0};
-    wf::simple_texture_t base_tex, overlay_tex;
-    bool base_dirty = true;
+    wf::simple_texture_t shadow_tex, base_tex, overlay_tex;
+    bool base_dirty = true, shadow_dirty = true;
     float drawn_scale = 0;
 
     int hovered = -1;
@@ -298,11 +316,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
             return;
         }
 
-        bool same = node && !closing && (out == output) && (views.size() == tiles.size());
-        for (size_t i = 0; same && i < views.size(); i++)
-        {
-            same = (tiles[i]->preview->view == views[i]);
-        }
+        bool same = node && !closing && (out == output) && (views == requested);
 
         if (same && (anc == anchor))
         {
@@ -321,6 +335,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
             hovered = -1;
             pressed = -1;
             tiles.clear();
+            requested = views;
             for (auto& v : views)
             {
                 add_tile(v);
@@ -343,6 +358,9 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
                 node->bbox    = [this] () { return box; };
                 node->paint   = [this] (const wf::render_target_t& t, const wf::region_t& d) { paint(t, d); };
                 node->pointer = this;
+                // The card only: its shadow reaches over the taskbar, whose
+                // buttons must keep working while the card is up.
+                node->accepts = [this] (wf::pointf_t p) { return card & p; };
                 wf::scene::add_front(output->node_for_layer(wf::scene::layer::OVERLAY), node);
                 fade.set(0.0, 0);
             }
@@ -448,6 +466,8 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         on_any_button.disconnect();
         closing = false;
         tiles.clear();
+        requested.clear();
+        shadow_tex.release();
         base_tex.release();
         overlay_tex.release();
         drawn_scale = 0;
@@ -458,10 +478,11 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
     {
         const auto og = output->get_relative_geometry();
         const int n   = tiles.size();
-        double s = 1.0;
+        const int avail_w = og.width - 2 * EDGE;
         std::vector<int> widths(n);
         int ph = 0, total = 0;
-        for (; s > 0.3; s -= 0.05)
+        bool fits = false;
+        for (double s = 1.0; s >= S_MIN - 1e-6; s -= 0.05)
         {
             ph = std::max(40, (int)(std::max(40, (int)preview_height) * s));
             const int lo = std::max(40, (int)(std::max(40, (int)min_width) * s));
@@ -475,37 +496,94 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
                 total += widths[i] + 2 * TILE_PAD;
             }
 
-            if (total <= og.width - 2 * EDGE)
+            if (total <= avail_w)
             {
+                fits = true;
                 break;
             }
         }
 
-        const int th = TILE_PAD + TITLE_H + TITLE_GAP + ph + TILE_PAD;
-        card.width  = total;
-        card.height = th + 2 * CARD_PAD;
+        list_mode = !fits;
+        if (list_mode)
+        {
+            layout_list(og);
+        } else
+        {
+            const int th = TILE_PAD + TITLE_H + TITLE_GAP + ph + TILE_PAD;
+            card.width  = total;
+            card.height = th + 2 * CARD_PAD;
+            place_card(og);
+            int x = card.x + CARD_PAD;
+            for (int i = 0; i < n; i++)
+            {
+                auto& t = *tiles[i];
+                t.tile  = {x, card.y + CARD_PAD, widths[i] + 2 * TILE_PAD, th};
+                t.space = {x + TILE_PAD, t.tile.y + TILE_PAD + TITLE_H + TITLE_GAP, widths[i], ph};
+                t.pic   = preview::fit_rect(t.preview->window_size(), t.space);
+                t.close = {t.tile.x + t.tile.width - TILE_PAD - CLOSE + 2, t.tile.y + TILE_PAD, CLOSE, CLOSE};
+                x += t.tile.width + TILE_GAP;
+            }
+        }
+
+        box = {card.x - SHADOW, card.y - SHADOW, card.width + 2 * SHADOW, card.height + 2 * SHADOW};
+        base_dirty   = true;
+        shadow_dirty = true;
+    }
+
+    // Above the button (below it for a bar at the top), centred on it, kept
+    // EDGE from the screen's sides.
+    void place_card(const wf::geometry_t& og)
+    {
         card.x = anchor.x + anchor.width / 2 - card.width / 2;
         card.x = std::clamp(card.x, og.x + EDGE, std::max(og.x + EDGE, og.x + og.width - EDGE - card.width));
         card.y = anchor.y - GAP - card.height;
         if (card.y < og.y + EDGE)
         {
             // A bar at the top of the screen: below the button instead.
-            card.y = anchor.y + anchor.height + GAP;
+            card.y = std::min(anchor.y + anchor.height + GAP,
+                std::max(og.y + EDGE, og.y + og.height - EDGE - card.height));
+        }
+    }
+
+    // Too many windows for previews: rows of icon and title, in columns
+    // filled top to bottom, as many as the room above (or below) the button
+    // needs. Windows that do not fit even in narrow columns are left out.
+    void layout_list(const wf::geometry_t& og)
+    {
+        const int above  = anchor.y - GAP - (og.y + EDGE);
+        const int below  = og.y + og.height - EDGE - (anchor.y + anchor.height + GAP);
+        const int room_h = std::max(above, below) - 2 * CARD_PAD;
+        const int room_w = og.width - 2 * EDGE - 2 * CARD_PAD;
+        const int per_col  = std::max(1, (room_h + TILE_GAP) / (ROW_H + TILE_GAP));
+        const int max_cols = std::max(1, (room_w + TILE_GAP) / (LIST_MIN_W + TILE_GAP));
+        const int capacity = per_col * max_cols;
+        if ((int)tiles.size() > capacity)
+        {
+            if ((hovered >= capacity) || (pressed >= capacity))
+            {
+                hovered = pressed = -1;
+            }
+
+            tiles.resize(capacity);
         }
 
-        box = {card.x - SHADOW, card.y - SHADOW, card.width + 2 * SHADOW, card.height + 2 * SHADOW};
-        int x = card.x + CARD_PAD;
+        const int n    = tiles.size();
+        const int cols = std::max(1, (n + per_col - 1) / per_col);
+        const int rows = std::max(1, (n + cols - 1) / cols);
+        const int col_w = std::min(LIST_W, (room_w - (cols - 1) * TILE_GAP) / cols);
+        card.width  = 2 * CARD_PAD + cols * col_w + (cols - 1) * TILE_GAP;
+        card.height = 2 * CARD_PAD + rows * ROW_H + (rows - 1) * TILE_GAP;
+        place_card(og);
         for (int i = 0; i < n; i++)
         {
             auto& t = *tiles[i];
-            t.tile  = {x, card.y + CARD_PAD, widths[i] + 2 * TILE_PAD, th};
-            t.space = {x + TILE_PAD, t.tile.y + TILE_PAD + TITLE_H + TITLE_GAP, widths[i], ph};
-            t.pic   = preview::fit_rect(t.preview->window_size(), t.space);
+            const int c = i / rows, r = i % rows;
+            t.tile  = {card.x + CARD_PAD + c * (col_w + TILE_GAP), card.y + CARD_PAD + r * (ROW_H + TILE_GAP),
+                col_w, ROW_H};
+            t.space = {0, 0, 0, 0};
+            t.pic   = {0, 0, 0, 0};
             t.close = {t.tile.x + t.tile.width - TILE_PAD - CLOSE + 2, t.tile.y + TILE_PAD, CLOSE, CLOSE};
-            x += t.tile.width + TILE_GAP;
         }
-
-        base_dirty = true;
     }
 
     void damage_all()
@@ -531,7 +609,9 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         return c;
     }
 
-    void draw_base(float scale)
+    // The shadow round the card: two blurs, so drawn only when the card's
+    // size changes, never on a hover change.
+    void draw_shadow(float scale)
     {
         preview::canvas_t cv(box.width, box.height, scale);
         auto cr = cv.cr;
@@ -540,7 +620,14 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
         preview::rounded_rect(cr, card.x, card.y, card.width, card.height, CARD_RADIUS);
         cairo_fill(cr);
-        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+        cv.upload(shadow_tex);
+    }
+
+    void draw_base(float scale)
+    {
+        preview::canvas_t cv(card.width, card.height, scale);
+        auto cr = cv.cr;
+        cairo_translate(cr, -card.x, -card.y);
         preview::set_source(cr, card_color);
         preview::rounded_rect(cr, card.x, card.y, card.width, card.height, CARD_RADIUS);
         cairo_fill(cr);
@@ -608,9 +695,9 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
 
     void draw_overlay(float scale)
     {
-        preview::canvas_t cv(box.width, box.height, scale);
+        preview::canvas_t cv(card.width, card.height, scale);
         auto cr = cv.cr;
-        cairo_translate(cr, -box.x, -box.y);
+        cairo_translate(cr, -card.x, -card.y);
         for (int i = 0; i < (int)tiles.size(); i++)
         {
             const auto& p = tiles[i]->pic;
@@ -645,29 +732,47 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
 
         if (drawn_scale != target.scale)
         {
-            base_dirty  = true;
-            drawn_scale = target.scale;
+            base_dirty   = true;
+            shadow_dirty = true;
+            drawn_scale  = target.scale;
+        }
+
+        if (shadow_dirty)
+        {
+            draw_shadow(target.scale);
+            shadow_dirty = false;
         }
 
         if (base_dirty)
         {
             draw_base(target.scale);
-            draw_overlay(target.scale);
+            if (!list_mode)
+            {
+                draw_overlay(target.scale);
+            }
+
             base_dirty = false;
         }
 
-        preview::draw_texture(base_tex, target, box, damage, alpha);
+        preview::draw_texture(shadow_tex, target, box, damage, alpha);
+        preview::draw_texture(base_tex, target, card, damage, alpha);
         for (auto& t : tiles)
         {
             wf::region_t d = damage & t->pic;
             if (!d.empty())
             {
-                const float a = t->preview->view->minimized ? MINIMISED_ALPHA : 1.0f;
-                t->preview->draw(target, t->pic, d, alpha * a);
+                t->preview->draw(target, t->pic, d, alpha);
+                if (t->preview->view->minimized)
+                {
+                    preview::veil(target, t->pic, d, card_color, alpha * MINIMISED_VEIL);
+                }
             }
         }
 
-        preview::draw_texture(overlay_tex, target, box, damage, alpha);
+        if (!list_mode)
+        {
+            preview::draw_texture(overlay_tex, target, card, damage, alpha);
+        }
     }
 
     // ------------------------------------------------------------ pointer --

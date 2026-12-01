@@ -19,7 +19,7 @@ import kiteui  # noqa: E402
 from . import names, places, search, thumbs  # noqa: E402
 
 (COL_NAME, COL_SHORT, COL_PATH, COL_PIX, COL_SMALL, COL_SIZE, COL_TYPE, COL_DATE, COL_IS_DIR,
- COL_DIM) = range(10)
+ COL_BRIGHT) = range(10)    # COL_BRIGHT: False for an item that is cut (drawn faded until pasted)
 MODES = ("large", "icons", "list", "details")
 LEGACY_MODES = {"grid": "icons"}          # round one saved "grid" and "list" (= details)
 # Grid sizes per layout: (icon, thumbnail, item width).
@@ -35,6 +35,7 @@ def mode_from_setting(value, legacy_list="details"):
     value = LEGACY_MODES.get(value, value)
     return value if value in MODES else "icons"
 BATCH = 400
+FIRST = 200                # rows shown at once while the rest of a big folder fills out of sight
 ATTRS = ",".join((
     "standard::name", "standard::display-name", "standard::type", "standard::size",
     "standard::content-type", "standard::fast-content-type", "standard::icon", "standard::is-hidden",
@@ -164,14 +165,7 @@ def pointer_mods(widget):
 
 
 def short_name(name, limit=42):
-    if len(name) <= limit:
-        return name
-    stem, ext = names.split_ext(name)
-    keep = limit - len(ext) - 1
-    if keep < 12:
-        return name[:limit - 1] + "…"
-    head = keep * 2 // 3
-    return stem[:head] + "…" + stem[-(keep - head):] + ext
+    return names.short_name(name, limit)
 
 
 # ------------------------------------------------------------- the view ----
@@ -199,7 +193,8 @@ class FolderView(Gtk.Box):
         self.pseudo = False        # the folder is on /proc, /sys, /dev ...
         self.entries = {}          # path -> Entry
         self.order = []            # entries in shown order (hidden ones left out)
-        self.rows = {}             # path -> Gtk.TreeRowReference into the store
+        self.rows = {}             # path -> Gtk.TreeIter into the store (a ListStore's iters persist;
+                                   # a TreeRowReference per row made every insert O(n), A3-3)
         self.filter_text = ""
         self.cut_paths = set()
         self.generation = 0
@@ -219,8 +214,7 @@ class FolderView(Gtk.Box):
         self._cancellable = None
 
         self.store = self._new_store()
-        self.filter = self.store.filter_new()
-        self.filter.set_visible_func(self._visible)
+        self.filter = self.store
 
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=100)
         self.pack_start(self.stack, True, True, 0)
@@ -268,9 +262,11 @@ class FolderView(Gtk.Box):
         text.set_property("yalign", 0.0)
         grid.pack_start(text, False)
         grid.add_attribute(text, "text", COL_SHORT)
-        grid.set_cell_data_func(pix, self._dim_cell, None)
+        grid.add_attribute(pix, "sensitive", COL_BRIGHT)
         self._grid_pix, self._grid_text = pix, text
         self.grid = grid
+        self.name_limit = 42
+        grid.connect("style-updated", self._fix_text_heights)
         self._size_grid()
         self._hook_iconview(grid)
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
@@ -283,11 +279,27 @@ class FolderView(Gtk.Box):
         self.grid.set_item_width(width)
         self._grid_pix.set_fixed_size(-1, thumb)
         self._grid_text.set_property("wrap-width", width - 4)
+        self._fix_text_heights()
+
+    def _fix_text_heights(self, *_):
+        """Every name cell is a fixed size (three lines under an icon, one in
+        List): the views then never measure 5,000 names one by one to lay
+        themselves out (A3-3), and a name is never taller than three lines.
+        Worked out again when the text size changes."""
+        metrics = self.grid.get_pango_context().get_metrics(None, None)
+        line = (metrics.get_ascent() + metrics.get_descent()) / Pango.SCALE + 1
+        char = max(1.0, metrics.get_approximate_char_width() / Pango.SCALE)
+        width = GRID_SIZES["large" if self.mode == "large" else "icons"][2]
+        self._grid_text.set_fixed_size(width - 12, int(line * 3 + 5))
+        # what fits in three lines (a little less: lines break at spaces)
+        self.name_limit = max(16, int((width - 8) / char * 3 * 0.85))
+        if getattr(self, "_compact_text", None) is not None:
+            self._compact_text.set_fixed_size(-1, int(line + 3))
 
     def _hook_iconview(self, view):
         view.set_tooltip_column(COL_NAME)
         view.connect("item-activated", lambda v, p: self._activate(p))
-        view.connect("selection-changed", lambda *_: self.emit("selection-changed"))
+        view.connect("selection-changed", self._selection_moved)
         view.connect("button-press-event", self._pressed)
         view.connect("key-press-event", self._key)
         self._dnd(view)
@@ -309,12 +321,14 @@ class FolderView(Gtk.Box):
         pix.set_fixed_size(LIST_ICON, LIST_ICON)
         view.pack_start(pix, False)
         view.add_attribute(pix, "pixbuf", COL_SMALL)
-        view.set_cell_data_func(pix, self._dim_cell, None)
+        view.add_attribute(pix, "sensitive", COL_BRIGHT)
         text = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, xalign=0.0)
         view.pack_start(text, True)
         view.add_attribute(text, "text", COL_NAME)
         self._hook_iconview(view)
         self.compact = view
+        self._compact_text = text
+        self._fix_text_heights()
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         scroller.add(view)
         self.stack.add_named(scroller, "compact")
@@ -325,6 +339,8 @@ class FolderView(Gtk.Box):
         tree.set_headers_visible(True)
         tree.set_rubber_banding(True)
         tree.set_enable_search(False)
+        # every column is FIXED, so the rows are all one height and the tree
+        # never measures each of 5,000 rows to lay itself out (A3-3)
         tree.set_fixed_height_mode(False)
         tree.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
         tree.set_tooltip_column(COL_NAME)
@@ -336,12 +352,14 @@ class FolderView(Gtk.Box):
         pix.set_fixed_size(LIST_ICON + 12, LIST_ICON + 6)     # one row height whatever the picture
         col.pack_start(pix, False)
         col.add_attribute(pix, "pixbuf", COL_SMALL)
-        col.set_cell_data_func(pix, self._dim_cell, None)
+        col.add_attribute(pix, "sensitive", COL_BRIGHT)
         text = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.MIDDLE)
         col.pack_start(text, True)
         col.add_attribute(text, "text", COL_NAME)
         col.set_expand(True)
         col.set_resizable(True)
+        col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
+        col.set_fixed_width(260)
         col.set_min_width(220)
         self._add_column(tree, col, "name")
         for title, column, key, width, xalign in (("Size", COL_SIZE, "size", 90, 1.0),
@@ -357,8 +375,9 @@ class FolderView(Gtk.Box):
                 col.set_alignment(1.0)
             self._add_column(tree, col, key)
             cell.set_property("foreground-rgba", None)
+        tree.set_fixed_height_mode(True)
         tree.connect("row-activated", lambda t, p, c: self._activate(p))
-        tree.get_selection().connect("changed", lambda *_: self.emit("selection-changed"))
+        tree.get_selection().connect("changed", self._selection_moved)
         tree.connect("button-press-event", self._pressed)
         tree.connect("key-press-event", self._key)
         self._dnd(tree)
@@ -381,9 +400,6 @@ class FolderView(Gtk.Box):
         if hasattr(self, "on_sort_changed"):
             self.on_sort_changed(self.sort_key, self.sort_desc)
 
-    def _dim_cell(self, _layout, cell, model, it, _data):
-        cell.set_property("sensitive", not model[it][COL_DIM])
-
     @property
     def widget(self):
         return {"details": self.tree, "list": self.compact}.get(self.mode, self.grid)
@@ -404,6 +420,7 @@ class FolderView(Gtk.Box):
             # The grid's pictures are made for one size: make them again.
             self._select_after = keep
             self.set_entries([], keep_loading=self.loading)
+        self._set_models()
         self._show_page()
         self.select_paths(keep)
         self.widget.grab_focus()
@@ -460,8 +477,7 @@ class FolderView(Gtk.Box):
         self.rows = {}
         self.filter_text = ""
         self.store = self._new_store()
-        self.filter = self.store.filter_new()
-        self.filter.set_visible_func(self._visible)
+        self.filter = self._model_for(self.store)
         self._set_models()
 
     def load(self, folder, select=None):
@@ -520,12 +536,33 @@ class FolderView(Gtk.Box):
         self.set_entries(self._pending)
         self._pending = []
 
+    def _model_for(self, store):
+        """What the views show: the store itself, or a filter over it while
+        something is typed to filter by. Without a filter no Python call is
+        made per row when a big folder is shown."""
+        if not self.filter_text:
+            return store
+        model = store.filter_new()
+        model.set_visible_func(self._visible)
+        return model
+
     def _set_models(self):
+        """Only the view on screen is attached to the model: a hidden one
+        would lay itself out for every row too (A3-3); set_mode() attaches
+        the next one."""
+        shown = self.widget
         for view in (self.grid, self.compact, self.tree):
-            view.set_model(self.filter)
+            want = self.filter if view is shown else None
+            if view.get_model() is not want:
+                view.set_model(want)
 
     def set_entries(self, entries, keep_loading=False):
-        """Show ENTRIES (sorted here) in chunks."""
+        """Show ENTRIES (sorted here). A big folder must not freeze the
+        window (A3-3, 3.75 s stalls with 5,000 files): the first FIRST rows
+        are shown at once; the rest goes into a second store that no view
+        watches, a chunk per idle call, and that store is swapped in whole
+        when it is full. A view attached to a store re-lays out on every
+        insert; detached, a fill costs only the appends."""
         gen = self.generation
         if self._fill_source:                 # a fill still running would fill the new store twice
             GLib.source_remove(self._fill_source)
@@ -534,22 +571,16 @@ class FolderView(Gtk.Box):
             self.entries[e.path] = e
         self.order = names.sort_entries([e for e in self.entries.values() if self._shown(e)],
                                         self.sort_key, self.sort_desc)
+        order = list(self.order)
         store = self._new_store()
         self.store = store
         self.rows = {}
-        self.filter = store.filter_new()
-        self.filter.set_visible_func(self._visible)
+        for e in order[:FIRST]:
+            self._append(e)
+        self.filter = self._model_for(store)
         self._set_models()
-        todo = list(self.order)
 
-        def fill():
-            if gen != self.generation:
-                return False
-            chunk, todo[:] = todo[:BATCH], todo[BATCH:]
-            for e in chunk:
-                self._append(e)
-            if todo:
-                return True
+        def finish():
             self._fill_source = 0
             if not keep_loading:
                 self.loading = False
@@ -561,9 +592,37 @@ class FolderView(Gtk.Box):
             self.emit("loaded")
             return False
 
-        if fill():
-            self._show_page()
-            self._fill_source = GLib.idle_add(fill, priority=GLib.PRIORITY_DEFAULT_IDLE)
+        if len(order) <= FIRST:
+            finish()
+            return
+        self._show_page()
+        full = self._new_store()
+        full_rows = {}
+        todo = order
+
+        def fill():
+            if gen != self.generation:
+                return False
+            chunk, todo[:] = todo[:BATCH], todo[BATCH:]
+            for e in chunk:
+                full_rows[e.path] = full.append(self._row_values(e))
+            if todo:
+                return True
+            # Swap the full store in, keeping what the person did meanwhile.
+            keep = [] if self._select_after else self.selected_paths()   # finish() selects _select_after
+            shown = self.stack.get_visible_child()
+            adj = shown.get_vadjustment() if isinstance(shown, Gtk.ScrolledWindow) else None
+            top = adj.get_value() if adj is not None else 0
+            self.store, self.rows = full, full_rows
+            self.filter = self._model_for(full)
+            self._set_models()
+            if keep:
+                self.select_paths(keep, scroll=False)
+            if adj is not None and top:
+                GLib.idle_add(lambda: (adj.set_value(top), False)[1])
+            return finish()
+
+        self._fill_source = GLib.idle_add(fill, priority=GLib.PRIORITY_DEFAULT_IDLE)
 
     def _shown(self, e):
         return self.show_hidden or not e.hidden
@@ -572,19 +631,19 @@ class FolderView(Gtk.Box):
         ic = icons()
         size = "" if e.is_dir else names.format_size(e.size)
         type_text = e.subtitle if e.subtitle is not None else e.type_name
-        return [e.name, short_name(e.name), e.path, ic.get(e.gicon, self.grid_icon), ic.get(e.gicon, LIST_ICON),
-                size, type_text, names.format_date(e.mtime), e.is_dir, e.path in self.cut_paths]
+        return [e.name, short_name(e.name, self.name_limit), e.path, ic.get(e.gicon, self.grid_icon), ic.get(e.gicon, LIST_ICON),
+                size, type_text, names.format_date(e.mtime), e.is_dir, e.path not in self.cut_paths]
 
     def _append(self, e, position=None):
         values = self._row_values(e)
         it = self.store.append(values) if position is None else self.store.insert(position, values)
-        self.rows[e.path] = Gtk.TreeRowReference.new(self.store, self.store.get_path(it))
+        self.rows[e.path] = it
 
     def _iter_for(self, path):
-        ref = self.rows.get(path)
-        if ref is None or not ref.valid():
+        it = self.rows.get(path)
+        if it is None or not self.store.iter_is_valid(it):
             return None
-        return self.store.get_iter(ref.get_path())
+        return it
 
     def resort(self):
         keep = self.selected_paths()
@@ -604,7 +663,7 @@ class FolderView(Gtk.Box):
         for path in list(self.rows):
             it = self._iter_for(path)
             if it is not None:
-                self.store[it][COL_DIM] = path in self.cut_paths
+                self.store[it][COL_BRIGHT] = path not in self.cut_paths
 
     # ------------------------------------------------- following the disk --
     def _monitor_changed(self, _mon, gfile, other, event, gen):
@@ -625,9 +684,12 @@ class FolderView(Gtk.Box):
             self._monitor_timer = GLib.timeout_add(250, self._apply_changes, gen)
 
     def _apply_changes(self, gen):
-        self._monitor_timer = 0
         if gen != self.generation:
+            self._monitor_timer = 0
             return False
+        if self._fill_source:
+            return True                 # a big fill is still running: changes wait for the full store
+        self._monitor_timer = 0
         changes, self._monitor_changes = self._monitor_changes, {}
         for path, what in changes.items():
             if path is None or os.path.dirname(path) != self.folder:
@@ -712,8 +774,13 @@ class FolderView(Gtk.Box):
 
     # ------------------------------------------------------------- search --
     def set_filter(self, text):
+        had = bool(self.filter_text)
         self.filter_text = text
-        self.filter.refilter()
+        if had and text:
+            self.filter.refilter()
+        elif had != bool(text):
+            self.filter = self._model_for(self.store)
+            self._set_models()
         self._show_page()
 
     def _visible(self, model, it, _data):
@@ -741,7 +808,7 @@ class FolderView(Gtk.Box):
                 for path in batch:
                     e = Entry(path)
                     rel = os.path.relpath(os.path.dirname(path), root)
-                    e.subtitle = "In " + ("this folder" if rel == "." else rel)
+                    e.subtitle = "This folder" if rel == "." else rel
                     found.append(e)
                 GLib.idle_add(self._search_batch, gen, found)
             GLib.idle_add(self._search_end, gen, on_done)
@@ -792,21 +859,39 @@ class FolderView(Gtk.Box):
     def selected_entries(self):
         return [self.entries[p] for p in self.selected_paths() if p in self.entries]
 
+    def _selection_moved(self, *_):
+        if not getattr(self, "_quiet", False):
+            self.emit("selection-changed")
+
     def select_paths(self, paths, scroll=True):
+        """Select PATHS in the view on screen. One "selection-changed" at the
+        end, not one per row: with 5,000 rows chosen, a signal per row made
+        the window re-read the whole selection 5,000 times (minutes)."""
         wanted = set(paths)
         w = self.widget
-        for view in (self.grid, self.compact):
-            view.unselect_all()
         tree_sel = self.tree.get_selection()
-        tree_sel.unselect_all()
-        first = None
-        for row in self.filter:
-            if row[COL_PATH] in wanted:
-                if isinstance(w, Gtk.IconView):
-                    w.select_path(row.path)
-                else:
-                    tree_sel.select_path(row.path)
-                first = first or row.path
+        self._quiet = True
+        try:
+            for view in (self.grid, self.compact):
+                view.unselect_all()
+            tree_sel.unselect_all()
+            first = None
+            rows = list(self.filter)
+            every = bool(rows) and len(wanted) >= len(rows) and all(r[COL_PATH] in wanted for r in rows)
+            if every:
+                self.select_all()
+                first = rows[0].path
+            else:
+                for row in rows:
+                    if row[COL_PATH] in wanted:
+                        if isinstance(w, Gtk.IconView):
+                            w.select_path(row.path)
+                        else:
+                            tree_sel.select_path(row.path)
+                        first = first or row.path
+        finally:
+            self._quiet = False
+        self.emit("selection-changed")
         if first is not None and scroll:
             if isinstance(w, Gtk.IconView):
                 w.set_cursor(first, None, False)

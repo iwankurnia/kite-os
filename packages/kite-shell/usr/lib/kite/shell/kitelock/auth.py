@@ -10,9 +10,13 @@ python3-pam: it works, but holds the whole program still meanwhile). The
 first one found is used.
 """
 
+import sys
+
 SERVICE = "kite-lock"
 WRONG = "That password is not right. Try again."
-UNAVAILABLE = "The password cannot be checked on this computer (PAM is missing)."
+UNAVAILABLE = ("The password cannot be checked on this computer. "
+               "Ask the person who looks after it.")
+# The details of what went wrong go to the log (stderr), never on screen.
 
 # PAM's result codes that matter here (security/_pam_types.h).
 PAM_SUCCESS, PAM_AUTH_ERR, PAM_USER_UNKNOWN, PAM_MAXTRIES = 0, 7, 10, 11
@@ -33,7 +37,9 @@ def explain(code, reason=""):
     if code == PAM_AUTHINFO_UNAVAIL:
         return "The password cannot be checked just now. Try again."
     reason = (reason or "").strip()
-    return "The password was not accepted (%s)." % reason if reason else WRONG
+    if reason:
+        print("kitelock.auth: PAM said: %s (code %s)" % (reason, code), file=sys.stderr)
+    return WRONG
 
 
 def _check_pampy(pam, user, password, service):
@@ -81,8 +87,10 @@ def check(user, password, service=SERVICE):
             import PAM as pam
             binding = _check_pypam
         except ImportError:
+            print("kitelock.auth: no PAM binding (python3-pampy or python3-pam)", file=sys.stderr)
             return False, UNAVAILABLE
     try:
         return binding(pam, user, password, service)
     except Exception as e:      # a broken PAM set-up must not unlock, nor crash the locker
-        return False, "The password could not be checked (%s)." % type(e).__name__
+        print("kitelock.auth: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        return False, "The password could not be checked just now. Try again."

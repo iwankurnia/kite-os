@@ -13,3 +13,8 @@ git
 # (intel-media-va-driver, in kite-base). Default for audio and video files
 # (kite-shell's mimeapps.list).
 vlc
+# VLC draws with Qt 5: its GTK platform theme lets it take the desktop's
+# colours, font and file dialogs when the session sets
+# QT_QPA_PLATFORMTHEME=gtk3 (about 0.5 MB installed; its libraries come
+# with VLC already).
+qt5-gtk-platformtheme

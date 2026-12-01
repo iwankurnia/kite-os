@@ -1,27 +1,35 @@
 #!/bin/sh
-# kite-idle: lock the screen when nobody is there, before the computer
-# sleeps, and when logind asks for it (loginctl lock-session).
+# kite-idle: what the computer does when nobody is there: dim the screen on
+# battery, lock it, put the computer to sleep; and lock before the computer
+# sleeps and when logind asks for it (loginctl lock-session).
 #
 #   kite-idle            become swayidle (started by kite-autostart)
 #   kite-idle --print    print the swayidle command and start nothing
 #   kite-idle --help
 #
-# The time comes from ~/.config/kite/idle.conf when it has a line
-#   LOCK_AFTER=SECONDS       (0: never lock for being idle)
-# else it is 600 seconds, or 300 when the power mode at the start of the
-# session is Battery saver or Balanced (/run/kite/power: saving, balanced).
+# Times come from ~/.config/kite/idle.conf, lines KEY=SECONDS (0: never):
+#   LOCK_AFTER        default 600, or 300 when the power mode at the start
+#                     of the session is Battery saver or Balanced
+#   DIM_ON_BATTERY    default 120: the screen goes to 30 % (back on a touch)
+#   SLEEP_ON_BATTERY  default 1800: hibernate (or suspend) after 30 min
+#   SLEEP_PLUGGED_IN  default 0: never while plugged in
+# as KiteOS 1.x had them. Whether to dim or sleep is decided when the time
+# comes (kite-idle-sleep): by the power source then, a logind inhibitor or a
+# playing media player keeping it awake. The screen is switched off by the
+# compositor ([idle] dpms_timeout).
 #
 # This script ends by becoming swayidle, so one process remains. swayidle
 # sleeps until the compositor tells it that the seat is idle (the
-# ext-idle-notify protocol) or logind sends a signal: it never polls.
-# Switching the screen off is the compositor's work ([idle] dpms_timeout).
+# ext-idle-notify protocol; an app's idle inhibitor or a fullscreen video
+# stops that) or logind sends a signal: it never polls.
 
 LOCK=/usr/bin/kite-lock
+HELPER=${KITE_IDLE_HELPER:-/usr/lib/kite/shell/kite-idle-sleep}
 DEFAULT=600
 ON_BATTERY=300
 
 case ${1:-} in
-    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --print) print=1 ;;
     "") print=0 ;;
     *) echo "kite-idle: unknown option $1 (see --help)" >&2; exit 2 ;;
@@ -31,17 +39,32 @@ lock_after=$DEFAULT
 case $(cat "${KITE_POWER_STATE:-/run/kite/power}" 2>/dev/null) in
     saving|balanced) lock_after=$ON_BATTERY ;;
 esac
+dim=120
+sleep_battery=1800
+sleep_plugged=0
 
-# The user's own time: the last LOCK_AFTER=NUMBER line (the file is read,
+# The user's own times: the last KEY=NUMBER line of each (the file is read,
 # never run).
 conf=${XDG_CONFIG_HOME:-$HOME/.config}/kite/idle.conf
+own() {
+    sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\{0,1\}\([0-9]\{1,6\}\)\"\{0,1\}[[:space:]]*\(#.*\)\{0,1\}\$/\1/p" "$conf" | tail -n 1
+}
 if [ -r "$conf" ]; then
-    own=$(sed -n 's/^[[:space:]]*LOCK_AFTER[[:space:]]*=[[:space:]]*"\{0,1\}\([0-9]\{1,6\}\)"\{0,1\}[[:space:]]*\(#.*\)\{0,1\}$/\1/p' "$conf" | tail -n 1)
-    [ -n "$own" ] && lock_after=$own
+    v=$(own LOCK_AFTER); [ -n "$v" ] && lock_after=$v
+    v=$(own DIM_ON_BATTERY); [ -n "$v" ] && dim=$v
+    v=$(own SLEEP_ON_BATTERY); [ -n "$v" ] && sleep_battery=$v
+    v=$(own SLEEP_PLUGGED_IN); [ -n "$v" ] && sleep_plugged=$v
 fi
 
 set -- -w
+[ "$dim" -gt 0 ] && set -- "$@" timeout "$dim" "$HELPER dim" resume "$HELPER undim"
 [ "$lock_after" -gt 0 ] && set -- "$@" timeout "$lock_after" "$LOCK"
+# One timeout per distinct sleep time; the helper picks the one for the
+# power source in force when it fires.
+first=$sleep_battery second=$sleep_plugged
+if [ "$second" -lt "$first" ]; then first=$sleep_plugged second=$sleep_battery; fi
+[ "$first" -gt 0 ] && set -- "$@" timeout "$first" "$HELPER sleep $first"
+[ "$second" -gt 0 ] && [ "$second" != "$first" ] && set -- "$@" timeout "$second" "$HELPER sleep $second"
 set -- "$@" before-sleep "$LOCK" lock "$LOCK"
 
 if [ "$print" = 1 ]; then

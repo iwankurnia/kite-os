@@ -10,11 +10,14 @@
                       read from /run/kite/power, set with `pkexec kite-power ...`
     Battery           percentage and time left (UPower), hidden without one
     Settings, Lock and a power menu (Sleep, Restart, Shut down, Sign out)
+    Now playing       a card of its own over this one while an MPRIS player
+                      plays or is paused (kiteshell.mpris), as Windows 11 has
 
 `Status` is the small always-on part: it tells the panel which three icons
 to show. It only waits for signals (NetworkManager, UPower, the volume's
 `changed`). Everything else (Bluetooth, brightness, the power mode file, the
-do-not-disturb state) is listened to only while the card is open.
+do-not-disturb state, the media players) is listened to only while the card
+is open.
 
 Costs while idle: no timer. Wakes when the network, the battery's numbers or
 the volume change.
@@ -706,10 +709,12 @@ SLIDE_MS = 150
 GLYPH = 20                      # tile, slider and chooser-row icons
 FOOT_ICON = 18                  # the bottom strip's icons
 LIST_HEIGHT = 300               # the choosers' lists scroll beyond this
-# The card's width inside its 1 px border, whatever page it shows: three
+# The card's width with its 1 px border, whatever page it shows: three
 # 92 px tiles, 12 px apart and 12 px in from each side (shell.css). A long
-# network or device name ellipsizes instead of widening the card.
-QUICK_WIDTH = 324
+# network or device name ellipsizes instead of widening the card; the
+# now-playing card over it takes the same width.
+QUICK_WIDTH = 326
+COVER = 64                      # the now-playing card's cover (radius 64 / 8)
 
 
 def _make_card(app):
@@ -720,8 +725,9 @@ def _make_card(app):
     left and Settings, Lock and Power on the right."""
     import gi
     gi.require_version("Gtk", "3.0")
-    from gi.repository import Gdk, Gio, GLib, Gtk, Pango
-    from . import popup
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
+    from . import mpris, popup
 
     def image(name, size=16):
         img = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.MENU)
@@ -741,7 +747,7 @@ def _make_card(app):
 
     # ------------------------------------------------------------ main page parts
     class Tile(Gtk.Box):
-        """92 x 48: the icon (a click switches) and, for Wi-Fi and Bluetooth,
+        """92 x 40: the icon (a click switches) and, for Wi-Fi and Bluetooth,
         a ">" part that opens the chooser; the name under it, on two centred
         lines when it needs them."""
 
@@ -1263,6 +1269,184 @@ def _make_card(app):
             for part in self.parts:
                 part.set_visible(on)
 
+    # ------------------------------------------------------------ now playing
+    class MediaCard(Gtk.Box):
+        """Over quick settings while something plays or is paused (as
+        Windows 11's): the player's icon and name, the cover, the title and
+        the artist, previous / play-pause / next. Follows mpris.Players only
+        while quick settings is open."""
+
+        def __init__(self):
+            super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            css(self, "kite-subcard", "media-card")
+            self.set_no_show_all(True)
+            self.players = mpris.Players(self.refresh)
+            self.player = None
+            self.art_uri = None
+            self.art = None                     # the cover as a pixbuf, or None
+            self.loading = None                 # Gio.Cancellable of the cover being read
+
+            head = Gtk.Box(spacing=6)
+            self.app_icon = image("audio-x-generic-symbolic", 16)
+            self.app_label = label("", "media-app", xalign=0, ellipsize=Pango.EllipsizeMode.END,
+                                   max_width_chars=1)
+            head.pack_start(self.app_icon, False, False, 0)
+            head.pack_start(self.app_label, True, True, 0)
+            self.pack_start(head, False, False, 0)
+
+            body = Gtk.Box(spacing=12)
+            self.cover = Gtk.DrawingArea()
+            self.cover.set_size_request(COVER, COVER)
+            self.cover.set_valign(Gtk.Align.START)
+            self.cover.connect("draw", self.on_draw)
+            body.pack_start(self.cover, False, False, 0)
+            column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self.title = label("", "media-title", xalign=0, ellipsize=Pango.EllipsizeMode.END,
+                               max_width_chars=1)
+            self.artist = label("", "media-artist", xalign=0, ellipsize=Pango.EllipsizeMode.END,
+                                max_width_chars=1)
+            column.pack_start(self.title, False, False, 0)
+            column.pack_start(self.artist, False, False, 0)
+            buttons = Gtk.Box(spacing=4, valign=Gtk.Align.END, vexpand=True)
+            self.previous = self.button("media-skip-backward-symbolic", "Previous", "Previous")
+            self.play = self.button("media-playback-start-symbolic", "Play", "PlayPause")
+            self.next = self.button("media-skip-forward-symbolic", "Next", "Next")
+            for button in (self.previous, self.play, self.next):
+                buttons.pack_start(button, False, False, 0)
+            column.pack_start(buttons, True, True, 0)
+            body.pack_start(column, True, True, 0)
+            self.pack_start(body, False, False, 0)
+            for child in self.get_children():
+                child.show_all()
+
+        def button(self, icon, tip, method):
+            button = css(Gtk.Button(), "media-button")
+            button.add(image(icon, 16))
+            button.set_tooltip_text(tip)
+            button.connect("clicked", lambda _b: self.players.command(method))
+            return button
+
+        def start(self):
+            self.players.start()
+            self.refresh()
+
+        def stop(self):
+            self.players.stop()
+            self.set_cover(None)
+            self.player = None
+            self.hide()
+
+        def refresh(self):
+            player = self.players.current()
+            self.player = player
+            if player is None:
+                self.hide()
+                return
+            name = player["identity"] or mpris.app_name(player["name"]).capitalize()
+            self.app_label.set_text(name)
+            self.set_app_icon(player)
+            self.title.set_text(player["title"])
+            self.title.set_tooltip_text(player["title"])
+            self.artist.set_text(player["artist"])
+            self.artist.set_visible(bool(player["artist"]))
+            playing = player["status"] == "Playing"
+            self.play.get_child().set_from_icon_name(
+                "media-playback-pause-symbolic" if playing else "media-playback-start-symbolic", Gtk.IconSize.MENU)
+            self.play.get_child().set_pixel_size(16)
+            self.play.set_tooltip_text("Pause" if playing else "Play")
+            self.play.set_sensitive(player["can_pause"] if playing else player["can_play"])
+            self.previous.set_sensitive(player["can_previous"])
+            self.next.set_sensitive(player["can_next"])
+            self.set_cover(player["art"])
+            self.show()
+
+        def set_app_icon(self, player):
+            gicon = None
+            if player["desktop"]:
+                try:
+                    info = Gio.DesktopAppInfo.new(player["desktop"] + ".desktop")
+                except TypeError:
+                    info = None
+                gicon = info.get_icon() if info is not None else None
+            if gicon is not None:
+                self.app_icon.set_from_gicon(gicon, Gtk.IconSize.MENU)
+            else:
+                guess = player["desktop"] or mpris.app_name(player["name"]).lower()
+                theme = Gtk.IconTheme.get_default()
+                self.app_icon.set_from_icon_name(guess if theme.has_icon(guess) else "audio-x-generic-symbolic",
+                                                 Gtk.IconSize.MENU)
+            self.app_icon.set_pixel_size(16)
+
+        # ---- the cover ----
+        def set_cover(self, uri):
+            if uri == self.art_uri:
+                return
+            self.art_uri = uri
+            self.art = None
+            if self.loading is not None:
+                self.loading.cancel()
+                self.loading = None
+            self.cover.queue_draw()
+            if not uri or not uri.startswith(("file://", "http://", "https://")):
+                return
+            self.loading = Gio.Cancellable()
+            Gio.File.new_for_uri(uri).load_contents_async(self.loading, self.on_cover, uri)
+
+        def on_cover(self, gfile, result, uri):
+            try:
+                _ok, data, _etag = gfile.load_contents_finish(result)
+            except GLib.Error:
+                return                          # cancelled, or no such picture: the placeholder stays
+            if uri != self.art_uri:
+                return
+            self.loading = None
+            try:
+                loader = GdkPixbuf.PixbufLoader()
+                loader.write(data)
+                loader.close()
+                pixbuf = loader.get_pixbuf()
+            except GLib.Error:
+                return
+            if pixbuf is None:
+                return
+            scale = self.get_scale_factor()
+            side = COVER * scale
+            ratio = max(side / pixbuf.get_width(), side / pixbuf.get_height())
+            width = max(side, int(round(pixbuf.get_width() * ratio)))
+            height = max(side, int(round(pixbuf.get_height() * ratio)))
+            scaled = pixbuf.scale_simple(width, height, GdkPixbuf.InterpType.BILINEAR)
+            self.art = scaled.new_subpixbuf((width - side) // 2, (height - side) // 2, side, side)
+            self.cover.queue_draw()
+
+        def on_draw(self, widget, cr):
+            size = COVER
+            radius = COVER / 8.0
+            cr.new_sub_path()
+            for x, y, start in ((size - radius, radius, -0.5), (size - radius, size - radius, 0.0),
+                                (radius, size - radius, 0.5), (radius, radius, 1.0)):
+                cr.arc(x, y, radius, start * 3.14159265, (start + 0.5) * 3.14159265)
+            cr.close_path()
+            cr.clip()
+            if self.art is not None:
+                scale = widget.get_scale_factor()
+                cr.scale(1.0 / scale, 1.0 / scale)
+                Gdk.cairo_set_source_pixbuf(cr, self.art, 0, 0)
+                cr.paint()
+                return False
+            fg = widget.get_style_context().get_color(Gtk.StateFlags.NORMAL)
+            cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.08)
+            cr.paint()
+            info = Gtk.IconTheme.get_default().lookup_icon("audio-x-generic-symbolic", 24, 0)
+            if info is not None:
+                try:
+                    pixbuf, _was = info.load_symbolic_for_context(widget.get_style_context())
+                    Gdk.cairo_set_source_pixbuf(cr, pixbuf, (size - pixbuf.get_width()) / 2.0,
+                                                (size - pixbuf.get_height()) / 2.0)
+                    cr.paint_with_alpha(0.55)
+                except GLib.Error:
+                    pass
+            return False
+
     # ------------------------------------------------------------ the card
     class Card(popup.Popup):
         name = "quick"
@@ -1290,7 +1474,14 @@ def _make_card(app):
 
         # ---- the card ----
         def build(self):
-            card = Body(orientation=Gtk.Orientation.VERTICAL)
+            # Two cards in one pop-up (as the calendar's): now playing, 12 px
+            # gap, quick settings; they grow upwards from the bar.
+            self.card.get_style_context().add_class("kite-stack")
+            cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            self.media = MediaCard()
+            cards.pack_start(self.media, False, False, 0)
+            card = css(Body(orientation=Gtk.Orientation.VERTICAL), "kite-subcard", "quick-main")
+            cards.pack_start(card, False, False, 0)
             self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
                                    transition_duration=SLIDE_MS, hhomogeneous=True, vhomogeneous=False,
                                    interpolate_size=True)
@@ -1390,7 +1581,7 @@ def _make_card(app):
                 rows.pack_start(item, False, False, 0)
             rows.show_all()
             self.menu.add(rows)
-            return card
+            return cards
 
         @staticmethod
         def scale(low, high, step):
@@ -1451,10 +1642,12 @@ def _make_card(app):
             if self.app.lookup_action("do-not-disturb") is not None:
                 self.dnd_handler = self.app.connect("action-state-changed::do-not-disturb",
                                                     lambda *_a: self.refresh_tiles())
+            self.media.start()
             self.refresh()
 
         def hidden(self):
             self.show_page("main", animate=False)          # closing resets the card
+            self.media.stop()
             self.status.unlisten(self.refresh)
             self.bluetooth.stop()
             if self.brightness is not None and self.brightness_handler:

@@ -218,7 +218,10 @@ def main(args):
         return 1
     back = "x11" if what == "wayland" else "wayland"
     print("Done. It is used from the next start of the computer.")
-    print("To go back: sudo kite-session-switch %s" % back)
+    # Only where the other login screen is still installed (a fresh KiteOS 2
+    # has no LightDM, so "go back to x11" would be advice that fails).
+    if system.has_unit("lightdm.service" if back == "x11" else "greetd.service"):
+        print("To go back: sudo kite-session-switch %s" % back)
     return 0
 
 

@@ -13,7 +13,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402
 
 import kiteui  # noqa: E402
 
@@ -131,15 +131,37 @@ def switch(active=False, on_change=None):
     return widget
 
 
+DROP_WIDTH = 240           # every drop-down is this wide (more at a larger text size)
+DROP_CHARS = 26            # ... or as wide as this many characters, if that is more
+
+
+class _Drop(Gtk.ComboBoxText):
+    """A ComboBoxText that asks for one fixed width, whatever its items say:
+    a long name (an 82-character HDMI output) is cut with "..." in the
+    button instead of pushing the row's title out, every drop-down on a
+    page is the same width, and the open list still shows names in full."""
+
+    def do_get_preferred_width(self):
+        layout = self.create_pango_layout("0" * DROP_CHARS)
+        text_width = layout.get_pixel_size()[0]
+        width = max(DROP_WIDTH, text_width + 48)     # 14 px before, the arrow and 8 px after
+        return width, width
+
+    def do_get_preferred_width_for_height(self, _height):
+        return self.do_get_preferred_width()
+
+
 def dropdown(items, active=None, on_change=None, width=None):
     """A choice from a short list: ITEMS is [(id, label)]. `set_items(items,
-    active)` replaces the list, `set_quietly(id)` chooses without a call."""
-    combo = Gtk.ComboBoxText()
+    active)` replaces the list, `set_quietly(id)` chooses without a call.
+    WIDTH is kept for old callers: every drop-down is DROP_WIDTH wide (A4-23)."""
+    combo = _Drop()
     kiteui.add_class(combo, "kite-drop")
     combo.kite_quiet = False
     combo.set_valign(Gtk.Align.CENTER)
-    if width:
-        combo.set_size_request(width, -1)
+    for cell in combo.get_cells():
+        if isinstance(cell, Gtk.CellRendererText):
+            cell.set_property("ellipsize", Pango.EllipsizeMode.END)
 
     def fill(new_items, new_active=None):
         def work():
@@ -149,8 +171,15 @@ def dropdown(items, active=None, on_change=None, width=None):
             if new_active is not None:
                 combo.set_active_id(str(new_active))
         set_quietly(combo, work)
+        tip()
+
+    def tip():
+        """The whole name as a tooltip when it does not fit."""
+        text = combo.get_active_text() or ""
+        combo.set_tooltip_text(text if len(text) > DROP_CHARS else None)
 
     def changed(_combo):
+        tip()
         if not combo.kite_quiet and on_change and combo.get_active_id() is not None:
             on_change(combo.get_active_id())
 
