@@ -115,10 +115,61 @@ def settings_ini(values):
         f.write(text)
 
 
+BUTTONS = ":minimize,maximize,close"
+APPS_CSS = "/usr/share/kite/shell/gtk-apps.css"
+IMPORT = '@import url("%s");' % APPS_CSS
+
+
+def window_buttons():
+    """Minimise, maximise and close on every title bar an app draws itself
+    (GTK's own default on Wayland is a lone close button)."""
+    if shutil.which("gsettings"):
+        subprocess.run(["gsettings", "set", "org.gnome.desktop.wm.preferences", "button-layout", BUTTONS],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+    path = os.path.join(CONFIG, "gtk-3.0/settings.ini")
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        text = ""
+    line = "gtk-decoration-layout=" + BUTTONS
+    if line in text:
+        return
+    if "[Settings]" not in text:
+        text = "[Settings]\n" + text
+    if re.search(r"(?m)^gtk-decoration-layout\s*=", text):
+        text = re.sub(r"(?m)^gtk-decoration-layout\s*=.*$", line, text)
+    else:
+        text = text.replace("[Settings]\n", "[Settings]\n" + line + "\n", 1)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def apps_css():
+    """KiteOS's touches for every GTK app (low title bars): one @import line
+    in the account's own gtk.css, which stays the user's file otherwise. GTK 3
+    accepts the import at the end of the file."""
+    path = os.path.join(CONFIG, "gtk-3.0/gtk.css")
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        text = ""
+    if APPS_CSS in text or not os.path.isfile(APPS_CSS):
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text + ("" if text.endswith("\n") or not text else "\n") + IMPORT + "\n")
+
+
 def main(args):
     if args and args[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0
+    # Every login (cheap, and they reach accounts set up before they existed).
+    window_buttons()
+    apps_css()
     if os.path.exists(MARKER) and "--again" not in args:
         return 0
     os.makedirs(KITE, exist_ok=True)

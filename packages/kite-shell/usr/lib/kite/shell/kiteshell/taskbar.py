@@ -500,6 +500,9 @@ class AppButton:
 
     def on_menu_hidden(self, menu):
         from gi.repository import GLib
+        # The menu took the pointer away without a "leave": the button would
+        # keep its hover fill.
+        self.button.unset_state_flags(self.bar.Gtk.StateFlags.PRELIGHT | self.bar.Gtk.StateFlags.ACTIVE)
         # after the chosen item has been delivered
         GLib.idle_add(self.drop_menu, menu)
 

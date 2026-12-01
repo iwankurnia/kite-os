@@ -91,6 +91,7 @@ menu.kite-menu menuitem {
     color: @theme_fg_color;
 }
 menu.kite-menu menuitem:hover { background-color: @shell_fill_hover; color: @theme_fg_color; }
+menu.kite-menu menuitem.current label { font-weight: 600; color: @shell_accent; }
 menu.kite-menu menuitem:disabled { color: alpha(@theme_fg_color, 0.38); }
 menu.kite-menu separator { margin: 4px 8px; min-height: 1px; background-color: @borders; }
 

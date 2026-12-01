@@ -5,7 +5,7 @@
 
 writes OUT_PREFIX-<set>-grey.png and -white.png for each set (apps, places,
 devices, mimetypes, and the symbolic directories). Every icon is shown at 16,
-24, 48 and 96 px, and its 16 px picture again four times enlarged, pixel for
+24, 32, 48 and 96 px, and its 16 px picture again four times enlarged, pixel for
 pixel, because that is where a drawing goes muddy first.
 
 Needs rsvg-convert (librsvg2-bin) and Pillow (python3-pil); the test rig has
@@ -19,7 +19,7 @@ import sys
 
 from PIL import Image, ImageDraw
 
-SIZES = (16, 24, 48, 96)
+SIZES = (16, 24, 32, 48, 96)       # 16-48 first: scale 1 at 1366 x 768 is the main case
 PAD = 8
 BACKGROUNDS = {"grey": (233, 236, 240), "white": (255, 255, 255)}
 INK = (60, 66, 74)

@@ -295,6 +295,7 @@ class Item:
         self.menu_drop = 0
         self.pending = None
         self.wait = 0
+        self.tries = 0
         self.wanted = False
         self.alive = True
         self.button = Gtk.Button()
@@ -488,30 +489,44 @@ class Item:
             from gi.repository import DbusmenuGtk3
             self.menu = DbusmenuGtk3.Menu.new(self.name, path)
             self.menu.get_style_context().add_class("kite-menu")
+            self.menu.set_reserve_toggle_size(False)
             self.menu.attach_to_widget(self.button, None)
             self.menu.connect("hide", self.on_menu_hidden)
-            # Its entries arrive a moment later.
-            self.menu.get_client().connect("layout-updated", lambda *_a: GLib.idle_add(self.popup_menu))
-            self.wait = GLib.timeout_add(400, self.popup_menu)
-        else:
-            self.popup_menu()
+            # Its entries arrive a moment later, not always with a
+            # "layout-updated" after them: look again every 50 ms for at most
+            # a second (only while a menu has been asked for).
+            self.menu.get_client().connect("layout-updated", lambda *_a: GLib.idle_add(lambda: self.popup_menu() and False))
+        self.tries = 0
+        if not self.popup_menu() and not self.wait:
+            self.wait = GLib.timeout_add(50, self.on_wait)
+
+    def on_wait(self):
+        self.tries += 1
+        source, self.wait = self.wait, 0         # popup_menu must not remove this source
+        if self.popup_menu() or not self.wanted or self.tries >= 20:
+            self.wanted = False
+            return False
+        self.wait = source
+        return True
 
     def popup_menu(self):
+        """Show the menu when it has entries; True when it was shown."""
         from gi.repository import Gdk, GLib
-        if self.wait:
-            GLib.source_remove(self.wait)
-            self.wait = 0
         menu = self.menu
         if menu is None or not self.alive or not self.wanted or not menu.get_children():
             return False
+        if self.wait:
+            GLib.source_remove(self.wait)
+            self.wait = 0
         self.wanted = False
         event, self.pending = self.pending, None
         menu.set_property("rect-anchor-dy", -4)
         menu.popup_at_widget(self.button, Gdk.Gravity.NORTH, Gdk.Gravity.SOUTH, event)
-        return False
+        return True
 
     def on_menu_hidden(self, _menu):
-        from gi.repository import GLib
+        from gi.repository import GLib, Gtk
+        self.button.unset_state_flags(Gtk.StateFlags.PRELIGHT | Gtk.StateFlags.ACTIVE)
         if not self.menu_drop:
             self.menu_drop = GLib.timeout_add_seconds(3, self.drop_menu)
 

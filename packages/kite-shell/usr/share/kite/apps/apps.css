@@ -1,0 +1,21 @@
+/* Styles of the KiteOS basic apps, loaded after the shared kite-ui.css. */
+
+/* ---- Terminal ---- */
+notebook.kite-tabs > header { background-color: @kite_page; border: none; padding: 4px 8px; box-shadow: none; }
+notebook.kite-tabs > header > tabs > tab {
+    border-radius: 999px; padding: 2px 6px 2px 12px; margin: 0 2px; min-height: 28px;
+    border: none; background-color: transparent; color: @kite_muted; box-shadow: none;
+}
+notebook.kite-tabs > header > tabs > tab:hover { background-color: @kite_fill; }
+notebook.kite-tabs > header > tabs > tab:checked { background-color: @kite_surface; color: @theme_fg_color; box-shadow: 0 1px 2px alpha(black, 0.12); }
+button.kite-tab-close { min-height: 20px; min-width: 20px; padding: 0; border-radius: 999px; border: none; background-image: none; background-color: transparent; box-shadow: none; }
+button.kite-tab-close:hover { background-color: @kite_fill_active; }
+.kite-find-bar { padding: 6px 10px; background-color: @kite_page; border-top: 1px solid @kite_line; }
+vte-terminal { padding: 6px 8px; }
+scrollbar.kite-term-scroll { background-color: transparent; }
+scrolledwindow.kite-term-scroll { border: none; }
+scrolledwindow.kite-term-scroll scrollbar.vertical slider { min-width: 6px; border-radius: 999px; background-color: alpha(#ffffff, 0.35); }
+
+/* ---- Text Editor ---- */
+.kite-statusbar { padding: 4px 14px; background-color: @kite_page; border-top: 1px solid @kite_line; }
+.kite-doc-banner { border-radius: 0; }

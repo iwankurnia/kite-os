@@ -22,16 +22,27 @@
 .kite-window { background-color: @kite_page; }
 
 /* ---- header bar: flat, the page colour, a hair line under it ---- */
+/* Compact (owner, 2026-12-01: "soo big title bar"): most laptops are 1366 x
+ * 768, so the bar is 36 px, the height of an ordinary title bar, and what
+ * sits in it is 28 px. */
 headerbar.kite-header {
-    min-height: 52px;
-    padding: 0 8px;
+    min-height: 36px;
+    padding: 0 6px;
     background-image: none;
     background-color: @kite_page;
     border: none;
     border-bottom: 1px solid @kite_line;
     box-shadow: none;
 }
-headerbar.kite-header .title { font-weight: 600; font-size: 10.5pt; }
+headerbar.kite-header .title { font-weight: 600; font-size: 10pt; }
+headerbar.kite-header button.kite-pill,
+headerbar.kite-header button.kite-round,
+headerbar.kite-header entry.kite-pill { min-height: 28px; margin-top: 3px; margin-bottom: 3px; }
+headerbar.kite-header button.kite-round { min-width: 28px; }
+headerbar.kite-header button.kite-pill { padding: 0 12px; }
+headerbar.kite-header .kite-pill-group { padding: 2px; }
+headerbar.kite-header .kite-pill-group > button { min-height: 24px; padding: 0 12px; }
+headerbar.kite-header button.titlebutton { min-height: 24px; min-width: 24px; padding: 2px; margin: 0 1px; }
 headerbar.kite-header .subtitle { color: @kite_muted; }
 .kite-window:backdrop headerbar.kite-header { background-color: @kite_page; }
 

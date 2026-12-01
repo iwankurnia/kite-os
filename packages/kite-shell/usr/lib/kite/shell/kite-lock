@@ -33,7 +33,9 @@ import time
 APP_ID = "org.kiteos.Lock"
 APP_PATH = "/org/kiteos/Lock"
 SELF = os.path.realpath(__file__)
-UNLOCKED, FAILED, CANNOT = 0, 1, 3      # how the lock screen's own process ends
+# How the lock screen's own process ends. 1 is also what Python gives for an
+# uncaught error, so it counts as a crash.
+UNLOCKED, FAILED, CANNOT, REFUSED, TERMINATED = 0, 1, 3, 4, 5
 WAIT = 20                               # seconds the caller waits for the screen to be covered
 RESTARTS = 5                            # how often the watcher starts a dead lock screen again
 IDLE_BACK = 60                          # seconds without a key before the card gives way to the clock
@@ -99,38 +101,76 @@ def call():
 
 # ----------------------------------------------------------- the watcher --
 def watch(notify_fd):
-    """Run the lock screen; start it again when it dies without unlocking.
-    This process imports nothing heavy and sleeps in wait()."""
+    """Run the lock screen; start it again when it dies while the screen is
+    locked (the compositor then keeps the screen covered, but nothing would
+    ask for the password). A lock screen that never locked is not started
+    again: the caller is told and the screen was never covered.
+
+    The lock screen says "locked" on a pipe to this process, which passes it
+    on to the caller. This process imports nothing heavy and sleeps in
+    select() and wait()."""
     child = None
 
     def stop(_signum, _frame):
+        # The session is ending (or someone asked): the lock screen goes
+        # too, without unlocking.
         if child is not None and child.poll() is None:
             child.terminate()
         sys.exit(CANNOT)
 
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(signum, stop)
-    restarts = 0
-    while True:
-        argv = [sys.executable, SELF, "--screen"]
-        fds = ()
+
+    def tell(word):
+        nonlocal notify_fd
         if notify_fd is not None:
-            argv.append(str(notify_fd))
-            fds = (notify_fd,)
-        child = subprocess.Popen(argv, pass_fds=fds, stdin=subprocess.DEVNULL)
-        if notify_fd is not None:
-            os.close(notify_fd)
+            try:
+                os.write(notify_fd, word + b"\n")
+                os.close(notify_fd)
+            except OSError:
+                pass
             notify_fd = None
+
+    restarts = 0
+    ever_locked = False
+    while True:
+        read_end, write_end = os.pipe()
+        child = subprocess.Popen([sys.executable, SELF, "--screen", str(write_end)],
+                                 pass_fds=(write_end,), stdin=subprocess.DEVNULL)
+        os.close(write_end)
+        said = b""
+        while True:                 # until the lock screen closes its end
+            chunk = os.read(read_end, 64)
+            if not chunk:
+                break
+            said += chunk
+            if said.startswith(b"locked"):
+                ever_locked = True
+                tell(b"locked")
+        os.close(read_end)
         code = child.wait()
-        if code in (UNLOCKED, CANNOT):
-            return code
+        locked_now = said.startswith(b"locked")
+        if code == UNLOCKED:
+            tell(b"locked" if locked_now else b"refused")
+            return UNLOCKED
+        if not locked_now and not ever_locked:
+            # It never covered the screen: nothing to keep up.
+            tell(b"refused")
+            return CANNOT
+        if code == REFUSED and not locked_now:
+            # A restarted lock screen was refused by the compositor: the
+            # screen stays covered by the compositor itself.
+            print("kite-lock: the compositor refused a new lock screen; the screen stays covered",
+                  file=sys.stderr, flush=True)
+            return FAILED
         restarts += 1
         if restarts > RESTARTS:
             print("kite-lock: the lock screen keeps dying; the compositor keeps the screen covered",
                   file=sys.stderr, flush=True)
             return FAILED
-        print("kite-lock: the lock screen died (status %s); starting it again" % code,
+        print("kite-lock: the lock screen ended while locked (status %s); starting it again" % code,
               file=sys.stderr, flush=True)
+        time.sleep(min(restarts, 3) * 0.5)
 
 
 # ------------------------------------------------------- the lock screen --
@@ -150,7 +190,12 @@ def screen(notify_fd):
     if not Gtk.init_check(sys.argv)[0]:
         print("kite-lock: no display", file=sys.stderr)
         return CANNOT
-    if not GtkSessionLock.is_supported():
+    try:
+        supported = GtkSessionLock.is_supported()
+    except GLib.Error as e:     # the typelib without its library (libgtk-session-lock0)
+        print("kite-lock: gtk-session-lock cannot be loaded: %s" % e.message, file=sys.stderr)
+        return CANNOT
+    if not supported:
         print("kite-lock: this session cannot be locked (no ext-session-lock-v1)", file=sys.stderr)
         return CANNOT
 
@@ -234,18 +279,20 @@ def screen(notify_fd):
             tell(b"locked")
 
         def on_finished(self, _lock):
-            # The compositor ended or refused the lock (another lock screen
-            # has the screen): nothing to show.
+            # The compositor refused the lock (another lock screen has the
+            # screen) or ended it: nothing to show. The watcher decides
+            # whether to lock again.
             if not self.locked:
                 print("kite-lock: the compositor refused the lock (is the screen locked by another program?)",
                       file=sys.stderr)
                 tell(b"refused")
-            self.leave(CANNOT)
+            self.leave(REFUSED)
 
         def on_signal(self):
             # Told to stop: leave WITHOUT unlocking. The compositor keeps the
-            # screen covered; only a password opens it.
-            self.leave(CANNOT)
+            # screen covered and the watcher starts a new lock screen; only
+            # a password opens it.
+            self.leave(TERMINATED)
             return GLib.SOURCE_REMOVE
 
         def unlock(self):
@@ -271,6 +318,11 @@ def screen(notify_fd):
             if monitor in self.views:
                 return
             window = Gtk.Window()
+            # No title bar: GTK would draw it with a see-through shadow
+            # round it, and the compositor shows the desktop behind a lock
+            # surface's transparent parts. The window is opaque edge to edge.
+            window.set_decorated(False)
+            window.set_app_paintable(False)
             ui.add_class(window, "kl-window")
             view = ui.Screen(self.picture, lambda text, m=monitor: self.submit(m, text),
                              hint="Press a key or click to unlock", twelve_hour=self.twelve)
@@ -308,6 +360,12 @@ def screen(notify_fd):
                 return True
             if event.keyval == Gdk.KEY_Escape and not self.checking:
                 self.back_to_clock(view)
+                return True
+            if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
+                # Sent here rather than through the box's "activate", which
+                # depends on the keymap of the moment (virtual keyboards
+                # change it with every key).
+                view.card.submit()
                 return True
             return False
 

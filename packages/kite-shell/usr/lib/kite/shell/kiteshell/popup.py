@@ -171,6 +171,8 @@ class Popup:
             self.shown()
         except Exception as e:
             print("kiteshell.%s: %s" % (self.name, e))
+        # The preferred width counts the margins: measure without the old one.
+        self.card.set_margin_start(0)
         card_width = max(self.card.get_preferred_width()[1], 1)
         self.card.set_margin_start(place(centre, card_width, width))
         self.level = 0.0

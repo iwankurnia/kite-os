@@ -1,0 +1,12 @@
+/* KiteOS's touches for every GTK 3 app in the Wayland session (imported from
+ * each account's ~/.config/gtk-3.0/gtk.css by kite-shell-init).
+ *
+ * Title bars stay low: most laptops are 1366 x 768 and every pixel of height
+ * counts (owner, 2026-12-01). Apps draw their own title bar here (client-side
+ * decorations), so this is where its height is set.
+ */
+headerbar { min-height: 36px; padding-top: 0; padding-bottom: 0; }
+headerbar.default-decoration { min-height: 30px; padding: 0 6px; }
+headerbar.default-decoration .title { font-size: 10pt; }
+headerbar button.titlebutton { min-height: 24px; min-width: 24px; padding: 2px; margin: 0 1px; }
+headerbar entry, headerbar button:not(.titlebutton) { min-height: 26px; margin-top: 3px; margin-bottom: 3px; }

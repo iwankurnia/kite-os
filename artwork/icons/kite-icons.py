@@ -78,11 +78,43 @@ def rrect(x, y, w, h, r=0.0, hole=False):
             f"{q}1 {pt(x + w - r, y + h)}H{f(x + r)}{q}1 {pt(x, y + h - r)}V{f(y + r)}{q}1 {pt(x + r, y)}Z")
 
 
-W = 1.5          # line weight of the symbolic set
+W = 2.0          # line weight of the symbolic set
+
+# The symbolic set is drawn on the 16-pixel grid, because at scale 1 (1366 x 768,
+# the owner's main case) a 16 px icon is shown pixel for pixel: while GRID is on,
+# every line weight becomes a whole number of pixels (1 or 2) and the ends of
+# straight lines and the edges of outlines are moved to pixel boundaries, so a
+# horizontal or vertical line is solid ink instead of two grey half-pixels. The
+# coloured sets switch GRID off: they are drawn in larger units and scaled.
+GRID = True
+
+
+def wt(w):
+    """The weight a line is really drawn with."""
+    if not GRID:
+        return w
+    return 1.0 if w < 1.25 else 2.0 if w < 2.75 else float(math.floor(w + 0.5))
+
+
+def snap(v, w):
+    """A line's middle moved so that both its edges fall on pixel boundaries."""
+    if not GRID:
+        return v
+    return math.floor(v - w / 2 + 0.5) + w / 2
+
+
+def snapp(pts, w):
+    return [(snap(x, w), snap(y, w)) for x, y in pts]
 
 
 def line(x1, y1, x2, y2, w=W, hole=False):
     """A straight line of weight w with round ends, as a filled capsule."""
+    w = wt(w)
+    (x1, y1), (x2, y2) = snapp([(x1, y1), (x2, y2)], w)
+    return _capsule(x1, y1, x2, y2, w, hole)
+
+
+def _capsule(x1, y1, x2, y2, w, hole=False):
     h = w / 2
     dx, dy = x2 - x1, y2 - y1
     n = math.hypot(dx, dy)
@@ -98,8 +130,10 @@ def line(x1, y1, x2, y2, w=W, hole=False):
 
 def pline(pts, w=W, closed=False):
     """Lines through the points, round joins and ends."""
+    w = wt(w)
+    pts = snapp(pts, w)
     pairs = list(zip(pts, pts[1:])) + ([(pts[-1], pts[0])] if closed else [])
-    return "".join(line(a[0], a[1], b[0], b[1], w) for a, b in pairs)
+    return "".join(_capsule(a[0], a[1], b[0], b[1], w) for a, b in pairs)
 
 
 def polar(cx, cy, r, a):
@@ -114,6 +148,7 @@ def ang(c, p):
 
 def ring(cx, cy, r, w=W):
     """A circle line of weight w; r is the middle of the line."""
+    w = wt(w)
     return circle(cx, cy, r + w / 2) + circle(cx, cy, r - w / 2, hole=True)
 
 
@@ -123,6 +158,7 @@ def arc(cx, cy, r, a0, a1, w=W, cap=True):
         a1 += 360
     if a1 - a0 >= 359.999:
         return ring(cx, cy, r, w)
+    w = wt(w)
     h = w / 2
     ro, ri = r + h, r - h
     big = 1 if a1 - a0 > 180 else 0
@@ -140,6 +176,11 @@ def arcp(c, p, q, w=W):
 
 def box(x, y, w, h, r, sw=W):
     """The outline of a rounded rectangle; x, y, w, h are its outer edge."""
+    sw = wt(sw)
+    if GRID:
+        x2, y2 = math.floor(x + w + 0.5), math.floor(y + h + 0.5)
+        x, y = math.floor(x + 0.5), math.floor(y + 0.5)
+        w, h = x2 - x, y2 - y
     return rrect(x, y, w, h, r) + rrect(x + sw, y + sw, w - 2 * sw, h - 2 * sw, max(r - sw, 0.0), hole=True)
 
 
@@ -199,6 +240,8 @@ def rpoly(pts, r, hole=False):
 
 def rline(pts, r, w=W, closed=False):
     """Lines through the points with corners of radius r, round ends."""
+    w = wt(w)
+    pts = snapp(pts, w)
     n = len(pts)
     idx = range(n) if closed else range(1, n - 1)
     cs = {i: _corner(pts[i - 1], pts[i], pts[(i + 1) % n], r) for i in idx}
@@ -208,7 +251,7 @@ def rline(pts, r, w=W, closed=False):
         a = cs[i][1] if cs.get(i) else pts[i]
         b = cs[j][0] if cs.get(j) else pts[j]
         if math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-6:
-            out.append(line(a[0], a[1], b[0], b[1], w))
+            out.append(_capsule(a[0], a[1], b[0], b[1], w))
     for i in idx:
         if cs[i]:
             t1, t2, c, rr, cw = cs[i]
@@ -305,6 +348,8 @@ def alias(target, *names):
     tdir, tname = target.rsplit("/", 1)
     for n in names:
         ndir, nname = n.rsplit("/", 1) if "/" in n else (tdir, n)
+        if ndir not in DIRS:                  # "mimetypes/x" beside a scalable target
+            ndir = tdir.split("/")[0] + "/" + ndir
         _claim(ndir, nname)
         ALIASES[(ndir, nname)] = (tdir, tname)
 
@@ -506,10 +551,12 @@ def s_clock():
     return ring(8, 8, 5.75) + pline([(8, 4.7), (8, 8), (10.3, 9.5)], 1.4)
 
 
-def s_moon(cx=8.0, cy=8.0, r=5.4):
-    c1, c2, r2 = (cx - 0.4, cy + 0.4), (cx + 2.5, cy - 2.5), r * 0.86
+def s_moon(cx=8.0, cy=8.0, r=5.6):
+    """A crescent opening to the top right: the outer rim of one circle, the
+    bite of another (both arcs run clockwise from p to q)."""
+    c1, c2, r2 = (cx - 0.4, cy + 0.4), (cx + 2.7, cy - 2.7), r * 0.82
     p, q = circles_meet(c1, r, c2, r2)
-    return arcp(c1, q, p) + arcp(c2, q, p)
+    return arcp(c1, p, q) + arcp(c2, p, q)
 
 
 def s_gear():
@@ -704,9 +751,9 @@ for _l in range(0, 101, 10):
 sym("status", "battery-missing", s_battery(), line(5.8, 6.55, 8.7, 9.45, 1.3) + line(8.7, 6.55, 5.8, 9.45, 1.3))
 sym("status", "display-brightness",
     ring(8, 8, 2.9) + "".join(line(*polar(8, 8, 5.5, a), *polar(8, 8, 6.7, a)) for a in range(0, 360, 45)))
-_p, _q = circles_meet((7.4, 8.8), 5.4, (10.3, 5.9), 4.65)
-sym("status", "night-light", arcp((7.4, 8.8), _q, _p) + arcp((10.3, 5.9), _q, _p)
-    + line(12.6, 1.9, 12.6, 4.5, 1.2) + line(11.3, 3.2, 13.9, 3.2, 1.2))
+_p, _q = circles_meet((7.2, 9), 5.4, (10.2, 6), 4.4)
+sym("status", "night-light", arcp((7.2, 9), _p, _q) + arcp((10.2, 6), _p, _q)
+    + line(12.9, 1.7, 12.9, 4.7, 1.2) + line(11.4, 3.2, 14.4, 3.2, 1.2))
 sym("status", "notifications", s_bell())
 sym("status", "notifications-disabled", slashed(s_bell()))
 sym("status", "power-profile-power-saver",
@@ -866,9 +913,19 @@ sym("categories", "preferences-system-drivers",
     box(3.6, 3.6, 8.8, 8.8, 1.9) + rrect(6.4, 6.4, 3.2, 3.2, 0.7)
     + "".join(line(*a, *b, 1.3) for v in (6.25, 9.75)
               for a, b in (((v, 1.5), (v, 3.2)), ((v, 12.8), (v, 14.5)), ((1.5, v), (3.2, v)), ((12.8, v), (14.5, v)))))
-sym("categories", "preferences-desktop-appearance",
-    arc(8, 8, 5.75, -60, 195) + rline([polar(8, 8, 5.75, 195), (8.2, 11.1), (10.6, 11.1), polar(8, 8, 5.75, -60)][0:3], 1.2)
-    + circle(5.2, 7.4, 0.95) + circle(7.3, 5, 0.95) + circle(10.4, 5.6, 0.95))
+def s_palette():
+    """A painter's palette: a round board with a thumb notch at the lower right."""
+    p, q = polar(8, 8, 5.75, 112), polar(8, 8, 5.75, 168)
+    n = polar(8, 8, 6.9, 140)
+    # the notch runs round n on the side that faces the middle of the board
+    a, b = ang(n, q), ang(n, p)
+    mid = polar(n[0], n[1], 1, (a + ((b - a) % 360) / 2))
+    notch = arcp(n, q, p) if math.hypot(mid[0] - 8, mid[1] - 8) < math.hypot(n[0] - 8, n[1] - 8) else arcp(n, p, q)
+    return (arc(8, 8, 5.75, 168, 472) + notch
+            + circle(5.1, 8.6, 1) + circle(6.3, 5.3, 1) + circle(9.7, 5.1, 1))
+
+
+sym("categories", "preferences-desktop-appearance", s_palette())
 sym("categories", "applications-system", s_gear())
 sym("apps", "utilities-terminal",
     box(1.25, 2.5, 13.5, 11, 2.1) + pline([(4.2, 6), (6.4, 8), (4.2, 10)], 1.3) + line(8, 10.2, 11.2, 10.2, 1.3))
@@ -905,7 +962,515 @@ salias("mimetypes/package-x-generic", "application-x-archive", "application-zip"
 
 
 # ───────────────────────────── coloured sets ─────────────────────────────
-# (inserted below)
+# A coloured icon is a list of shapes, each {d, fill, ...}; fill is a colour
+# or lg(...). The shapes filled with a gradient are the glyph: they also cast
+# the faint tinted shadow (one translucent copy, SHADOW_DY lower), as in the
+# Android family's generator. Apps, places and devices are drawn in that
+# generator's 108-unit frame (visible circle r=36 round 54,54), so its icons
+# copy over unchanged; file types are drawn straight in the 64-unit box.
+GRID = False
+
+def lg(x1, y1, x2, y2, c1, c2):
+    """A top-left to bottom-right gradient (or any direction) in user units."""
+    return ("lg", x1, y1, x2, y2, c1, c2)
+
+
+def shp(d, fill, opacity=1.0, transform=None, clip=None, stroke=None, sw=0.0, evenodd=False):
+    return {"d": d, "fill": fill, "opacity": opacity, "transform": transform, "clip": clip,
+            "stroke": stroke, "sw": sw, "evenodd": evenodd}
+
+
+def _paint(fill, defs):
+    if not isinstance(fill, tuple):
+        return fill
+    for gid, key in defs["grads"]:
+        if key == fill:
+            return f"url(#{gid})"
+    gid = f"g{len(defs['grads'])}"
+    defs["grads"].append((gid, fill))
+    _, x1, y1, x2, y2, c1, c2 = fill
+    defs["out"].append(f'<linearGradient id="{gid}" gradientUnits="userSpaceOnUse" x1="{f(x1)}" y1="{f(y1)}" '
+                       f'x2="{f(x2)}" y2="{f(y2)}"><stop offset="0" stop-color="{c1}"/>'
+                       f'<stop offset="1" stop-color="{c2}"/></linearGradient>')
+    return f"url(#{gid})"
+
+
+def _shape_el(s, defs, override=None):
+    fill = override if override and s["fill"] != "none" else _paint(s["fill"], defs)
+    attrs = f'd="{s["d"]}" fill="{fill}"'
+    if s["evenodd"]:
+        attrs += ' fill-rule="evenodd"'
+    if s["stroke"]:
+        stroke = override or _paint(s["stroke"], defs)
+        attrs += f' stroke="{stroke}" stroke-width="{f(s["sw"])}" stroke-linejoin="round" stroke-linecap="round"'
+    if s["opacity"] != 1 and not override:
+        attrs += f' opacity="{f(s["opacity"])}"'
+    if s["clip"]:
+        cid = f"c{defs['clips']}"
+        defs["clips"] += 1
+        defs["out"].append(f'<clipPath id="{cid}"><path d="{s["clip"]}"/></clipPath>')
+        attrs += f' clip-path="url(#{cid})"'
+    el = f"<path {attrs}/>"
+    if s["transform"]:
+        el = f'<g transform="{s["transform"]}">{el}</g>'
+    return el
+
+
+SHADOW_ALPHA = 0.22
+SHADOW_DY = 1.6
+APP_R = 29.5                                       # the white circle in the 64-unit box
+APP_FRAME = f"translate(32 32) scale({f(APP_R / 36 * 1.07)}) translate(-54 -54)"
+BIG_FRAME = "translate(32 32) scale(1.2) translate(-54 -54)"     # places and devices
+PLATE = ('<circle cx="32" cy="33.1" r="29.6" fill="#1C2A40" fill-opacity=".10"/>'
+         '<circle cx="32" cy="32.5" r="29.9" fill="#1C2A40" fill-opacity=".05"/>'
+         f'<circle cx="32" cy="32" r="{f(APP_R)}" fill="#FFFFFF"/>')
+
+
+def coloured(directory, name, shapes, tint, frame="", offset=(0, 0), plate=False, dy=SHADOW_DY, shadow=None):
+    """Write one coloured icon. shadow: shapes for the shadow (default: the gradient-filled ones)."""
+    defs = {"out": [], "grads": [], "clips": 0}
+    if shadow is None:
+        shadow = [s for s in shapes if isinstance(s["fill"], tuple) or isinstance(s["stroke"], tuple)]
+    body = ""
+    if shadow:
+        body += (f'<g opacity="{f(SHADOW_ALPHA)}" transform="translate(0 {f(dy)})">'
+                 + "".join(_shape_el(s, defs, tint) for s in shadow) + "</g>")
+    body += "".join(_shape_el(s, defs) for s in shapes)
+    if offset != (0, 0):
+        body = f'<g transform="translate({f(offset[0])} {f(offset[1])})">{body}</g>'
+    if frame:
+        body = f'<g transform="{frame}">{body}</g>'
+    if plate:
+        body = PLATE + body
+    head = f'<defs>{"".join(defs["out"])}</defs>' if defs["out"] else ""
+    _add(directory, name, '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">'
+         f"{head}{body}</svg>\n")
+
+
+def app(name, shapes, tint, offset=(0, 0)):
+    coloured("scalable/apps", name, shapes, tint, APP_FRAME, offset, plate=True)
+
+
+def qpoly(points, r):
+    """The Android generator's rounded polygon (quadratic corners)."""
+    out = []
+    n = len(points)
+    for i in range(n):
+        p0, p1, p2 = points[i - 1], points[i], points[(i + 1) % n]
+
+        def toward(a, b, dd):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            ln = math.hypot(dx, dy)
+            return (a[0] + dx * dd / ln, a[1] + dy * dd / ln)
+        out.append((toward(p1, p0, r), p1, toward(p1, p2, r)))
+    d = f"M{pt(*out[0][0])}"
+    for i, (a, c, b) in enumerate(out):
+        if i:
+            d += f"L{pt(*a)}"
+        d += f"Q{pt(*c)} {pt(*b)}"
+    return d + "Z"
+
+
+def bezier(p0, p1, p2, p3, n=16):
+    """Points along a cubic curve (for a tail drawn as filled capsules)."""
+    out = []
+    for i in range(n + 1):
+        t = i / n
+        u = 1 - t
+        out.append(tuple(u ** 3 * a + 3 * u * u * t * b + 3 * u * t * t * c + t ** 3 * e
+                         for a, b, c, e in zip(p0, p1, p2, p3)))
+    return out
+
+
+W_ = "#FFFFFF"
+
+# The family's own five, copied from files-android icons.py (same paths and colours).
+FILES_BACK = ("M37,34 H48 C50,34 51.5,35 52.6,36.4 L54.4,39 H71 C74.3,39 77,41.7 77,45 V67 "
+              "C77,70.3 74.3,73 71,73 H37 C33.7,73 31,70.3 31,67 V40 C31,36.7 33.7,34 37,34 Z")
+FILES_FRONT = ("M31,53 C31,50.8 32.8,49 35,49 H73 C75.2,49 77,50.8 77,53 V67 C77,70.3 74.3,73 71,73 "
+               "H37 C33.7,73 31,70.3 31,67 Z")
+
+
+def folder_shapes(front=FILES_FRONT, papers=True):
+    out = [shp(FILES_BACK, lg(31, 34, 77, 73, "#FFA90A", "#E86A00"))]
+    if papers:
+        out += [shp(rrect(37, 40.5, 34, 24, 3), "#BFE0FF", transform="rotate(-7 54 52)"),
+                shp(rrect(36, 42.5, 36, 22, 3), W_)]
+    out.append(shp(front, lg(31, 49, 77, 73, "#FFD62E", "#FF9F00")))
+    return out
+
+
+app("kite-files", folder_shapes(), "#B35200", (0, 0.5))
+_front = rrect(33, 37, 42, 37, 9)
+app("kite-images", [
+    shp(rrect(33, 35, 42, 37, 9), lg(33, 35, 75, 72, "#FFB38F", "#FF7F8E"), transform="rotate(-13 54 54)"),
+    shp(_front, lg(33, 37, 75, 74, "#FF7A2E", "#F5226E")),
+    shp("M30,78 L30,70 L48,56 L60,53.5 L78,68 L78,78 Z", W_, 0.45, clip=_front),
+    shp("M30,78 L30,66 L44,53 L56,66 L62,61 L78,74 L78,78 Z", W_, 0.78, clip=_front),
+    shp(circle(64.5, 47, 4.8), "#FFE45C")], "#B0124E", (0, -0.5))
+_cl = lg(36, 42, 82, 73, "#6EC6FF", "#1663EE")
+app("kite-weather", [
+    shp(cookie(43, 45, 12.2, 0.85, 12, 240), lg(31, 33, 55, 57, "#FFD91A", "#FF8500")),
+    shp(circle(47, 62, 10) + circle(61, 55, 13) + circle(72, 62, 10) + rrect(47, 58, 25, 14, 0), _cl)],
+    "#0B3FA8", (-2.5, 1.5))
+_mg = lg(33, 31, 78, 75, "#8B3DFF", "#FF2E86")
+app("kite-music", [
+    shp(ellipse(41, 67, 7.6, 6.0, -20) + ellipse(67, 62, 7.6, 6.0, -20)
+        + rrect(43.6, 40, 4.4, 25, 1.2) + rrect(69.6, 35, 4.4, 25, 1.2)
+        + "M43.6,39.5 C43.6,38.4 44.4,37.5 45.5,37.3 L71.7,31.9 C72.9,31.7 74,32.6 74,33.8 V40.6 "
+          "C74,41.6 73.3,42.5 72.3,42.7 L45.9,48.1 C44.7,48.3 43.6,47.4 43.6,46.2 Z", _mg)],
+    "#5A1AB8", (0, 0.5))
+FRAME = rrect(30, 32.5, 48, 43, 9)
+app("kite-video", [
+    shp(FRAME, lg(31, 33, 77, 75, "#19D3C5", "#0A8F6A")),
+    shp("".join(rrect(x, y, 5.2, 4.4, 1.3) for x in (35.4, 45.6, 55.8, 66) for y in (36.4, 67.2)), W_),
+    shp(qpoly([(48.5, 45.5), (48.5, 62.5), (63.0, 54.0)], 2.8), W_)], "#05634A")
+
+# KiteOS's own apps, same hand.
+app("kite-terminal", [
+    shp(FRAME, lg(30, 32, 78, 76, "#5E6A80", "#1E2533")),
+    shp(pline([(40, 46), (47.5, 53.5), (40, 61)], 5) + line(51.5, 61, 66, 61, 5), W_)], "#111827")
+_page = rpoly([(35, 29), (62, 29), (75, 42), (75, 79), (35, 79)], [7, 2.5, 2.5, 7, 7])
+app("kite-text", [
+    shp(_page, lg(35, 29, 75, 79, "#5DB0FF", "#1F5FE6")),
+    shp(rpoly([(62, 29.5), (74.5, 42), (64, 42), (62, 40)], [1, 1, 2.5, 2.5]), W_, 0.5),
+    shp(line(43.5, 53, 66.5, 53, 4.6) + line(43.5, 61.5, 66.5, 61.5, 4.6) + line(43.5, 70, 57, 70, 4.6), W_)],
+    "#0B3FA8", (0, 0))
+app("kite-calc", [
+    shp(rrect(33, 30, 42, 48, 10), lg(33, 30, 75, 78, "#4ADE80", "#139A48")),
+    shp(line(40.5, 46, 49.5, 46, 3.8) + line(45, 41.5, 45, 50.5, 3.8) + line(58.5, 46, 67.5, 46, 3.8)
+        + line(41.8, 59.8, 48.2, 66.2, 3.8) + line(48.2, 59.8, 41.8, 66.2, 3.8)
+        + line(58.5, 60.3, 67.5, 60.3, 3.8) + line(58.5, 65.7, 67.5, 65.7, 3.8), W_)], "#0B6B30")
+_shot = lg(31, 31, 77, 77, "#3AD6F7", "#0A7FD0")
+app("kite-screenshot", [
+    shp("".join(rline(rotp([(31.5, 42), (31.5, 31.5), (42, 31.5)], a, (54, 54)), 5.5, 5.6) for a in (0, 90, 180, 270))
+        + circle(54, 54, 9), _shot)], "#075A99")
+app("kite-settings", [
+    shp(gear(54, 54, 24.5, 19, 8, 7.8, top=0.34, root=0.62, r=1.8, turn=22.5),
+        lg(30, 30, 78, 78, "#A3AEC2", "#4A566C"))], "#2A3446")
+app("kite-tasks", [
+    shp(FRAME, lg(30, 32, 78, 76, "#FF7A63", "#E0233F")),
+    shp(pline([(37, 56), (44.5, 56), (49, 45.5), (57.5, 64.5), (62, 53.5), (71, 53.5)], 4.6), W_)], "#9C1028")
+_bag = lg(32, 34, 76, 78, "#38BDF8", "#4338CA")
+app("kite-apps", [
+    shp(arc(54, 46, 10.5, -90, 90, 5.4), _bag),
+    shp(rpoly([(31.5, 45), (76.5, 45), (73, 78.5), (35, 78.5)], [5, 5, 8, 8]), _bag),
+    shp(line(54, 53.5, 54, 69, 4.6) + pline([(47.5, 63), (54, 69.5), (60.5, 63)], 4.6), W_)],
+    "#2B2A9A", (0, -0.5))
+_chip = lg(30, 30, 78, 78, "#FFA24A", "#E84E1B")
+app("kite-drivers", [
+    shp("".join(line(*a, *b, 4.6) for v in (45, 54, 63)
+                for a, b in (((v, 29.5), (v, 36)), ((v, 72), (v, 78.5)), ((29.5, v), (36, v)), ((72, v), (78.5, v))))
+        + rrect(35, 35, 38, 38, 8), _chip),
+    shp(rrect(45, 45, 18, 18, 4), W_, 0.92)], "#9A3412")
+_lock = lg(33, 33, 75, 80, "#8B93FF", "#4338CA")
+app("kite-lock", [
+    shp(arc(54, 44.5, 11, -90, 90, 6) + line(43, 44.5, 43, 52, 6) + line(65, 44.5, 65, 52, 6), _lock),
+    shp(rrect(33, 49, 42, 31, 9), _lock),
+    shp(circle(54, 61.5, 4.2) + rrect(52.1, 62, 3.8, 9.5, 1.9), W_)], "#2B2A9A", (0, -2.3))
+app("kite-power", [
+    shp(arc(54, 56, 19.5, 38, 322, 7.5) + line(54, 30, 54, 53, 7.5), lg(30, 28, 78, 80, "#FF8A4C", "#E8304A"))],
+    "#A3122E", (0, -1))
+app("kite-login-settings", [
+    shp(circle(54, 42, 11) + "M34,80 H74 C76.2,80 77.6,78 77.2,75.8 C75.4,65 66,58 54,58 "
+        "C42,58 32.6,65 30.8,75.8 C30.4,78 31.8,80 34,80 Z", lg(31, 31, 77, 80, "#A78BFA", "#5B3FD9"))],
+    "#3B2296", (0, -1.5))
+app("kite-generic", [
+    shp(rrect(32, 32, 44, 44, 12), lg(32, 32, 76, 76, "#A3AEC2", "#4A566C")),
+    shp("".join(rrect(x, y, 11, 11, 3) for x in (41, 56) for y in (41, 56)), W_, 0.92)], "#2A3446")
+
+# The KiteOS mark: the logo's four facets and tail (artwork/logo.svg), in its 512 units.
+KITE_FACETS = [
+    ([(256, 36), (404, 186), (256, 186)], lg(256, 36, 404, 186, "#7DD3FC", "#38BDF8")),
+    ([(404, 186), (256, 420), (256, 186)], lg(256, 186, 404, 420, "#6366F1", "#4338CA")),
+    ([(256, 420), (108, 186), (256, 186)], lg(256, 186, 108, 420, "#8B5CF6", "#6D28D9")),
+    ([(108, 186), (256, 36), (256, 186)], lg(256, 36, 108, 186, "#0EA5E9", "#3B82F6")),
+]
+KITE_TAIL = pline(bezier((256, 424), (226, 450), (292, 462), (258, 490)), 14)
+
+
+def kite_mark(cx, cy, size, tail=True):
+    """The KiteOS kite, `size` units from its nose to the end of its tail, centred on cx, cy."""
+    k = size / 454
+    t = f"translate({f(cx)} {f(cy)}) scale({f(k)}) translate(-256 -263)"
+    out = [shp(poly(pts), g, transform=t, stroke=g, sw=10) for pts, g in KITE_FACETS]
+    if tail:
+        out.append(shp(KITE_TAIL, lg(0, 424, 0, 490, "#8B5CF6", "#EC4899"), transform=t))
+    return out
+
+
+app("kiteos", kite_mark(54, 54, 52), "#312E81")
+app("kiteos-install", kite_mark(54, 44, 36)
+    + [shp(rline([(35, 63), (35, 75.5), (73, 75.5), (73, 63)], 6, 5.6), lg(35, 60, 73, 78, "#38BDF8", "#4338CA"))],
+    "#312E81", (0, 0))
+
+alias("scalable/apps/kite-files", "system-file-manager", "org.xfce.thunar", "thunar", "kite-file-manager")
+alias("scalable/apps/kite-terminal", "utilities-terminal", "org.xfce.terminal")
+alias("scalable/apps/kite-text", "accessories-text-editor", "org.xfce.mousepad")
+alias("scalable/apps/kite-calc", "accessories-calculator")
+alias("scalable/apps/kite-settings", "preferences-system", "preferences-desktop", "org.xfce.settings.manager")
+alias("scalable/apps/kite-tasks", "utilities-system-monitor", "kite-task-manager")
+alias("scalable/apps/kite-apps", "system-software-install", "kite-app-centre")
+alias("scalable/apps/kite-screenshot", "applets-screenshooter", "org.xfce.screenshooter")
+alias("scalable/apps/kite-images", "image-viewer", "org.xfce.ristretto")
+alias("scalable/apps/kite-video", "multimedia-video-player")
+alias("scalable/apps/kite-music", "multimedia-audio-player")
+alias("scalable/apps/kite-generic", "application-default-icon", "application-x-executable-app")
+alias("scalable/apps/kite-lock", "system-lock-screen")
+alias("scalable/apps/kite-power", "system-shutdown", "system-log-out")
+alias("scalable/apps/kite-login-settings", "preferences-system-login")
+alias("scalable/apps/kiteos-install", "calamares", "system-installer")
+
+
+# places: the amber folder with a white sign on its front --------------------
+PLACE_FRAME = "translate(32 32.5) scale(1.2) translate(-54 -53.5)"
+
+
+def place(name, sign=None, shapes=None, tint="#B35200"):
+    shapes = shapes or folder_shapes()
+    if sign:
+        shapes = shapes + [shp(sign, W_, 0.95)]
+    coloured("scalable/places", name, shapes, tint, PLACE_FRAME)
+
+
+SW = 3.2                         # weight of the signs on a folder
+place("folder")
+place("folder-documents", line(46.5, 56, 61.5, 56, SW) + line(46.5, 61.5, 61.5, 61.5, SW) + line(46.5, 67, 56, 67, SW))
+place("folder-download", line(54, 53.5, 54, 66.5, 3.6) + pline([(48.3, 61.2), (54, 67), (59.7, 61.2)], 3.6))
+place("folder-music", circle(50, 66, 3.4) + line(52.6, 66, 52.6, 54.6, 2.8)
+      + rpoly([(51.2, 53.4), (59.6, 55.6), (59.6, 59.4), (51.2, 57.2)], 0.8))
+place("folder-pictures", rpoly([(44.5, 68.5), (50.5, 58.5), (55, 64.5), (58.2, 60.5), (63.5, 68.5)], 1)
+      + circle(59.5, 55.2, 2.4))
+place("folder-videos", qpoly([(50, 54.2), (50, 68.8), (62.6, 61.5)], 1.8))
+place("folder-templates", box(45.5, 54, 17, 15, 3, 2.6) + line(49.5, 58.5, 58.5, 58.5, 2.4))
+place("folder-publicshare", circle(47.5, 61.5, 2.8) + circle(60, 55.5, 2.8) + circle(60, 67.5, 2.8)
+      + line(47.5, 61.5, 60, 55.5, 2.3) + line(47.5, 61.5, 60, 67.5, 2.3))
+place("folder-remote", ring(54, 61.5, 6.6, 2.3) + line(47.5, 61.5, 60.5, 61.5, 2)
+      + arcp((49.6, 61.5), (54, 55.4), (54, 67.6), 2) + arcp((58.4, 61.5), (54, 67.6), (54, 55.4), 2))
+place("network-workgroup", rrect(51, 53.5, 6, 5, 1.3) + rrect(44.5, 64.5, 6, 5, 1.3) + rrect(57.5, 64.5, 6, 5, 1.3)
+      + line(54, 58, 54, 62, 2) + rline([(47.5, 65), (47.5, 61.8), (60.5, 61.8), (60.5, 65)], 1, 2))
+place("user-home", rpoly([(54, 53), (62.8, 60.6), (62.8, 69), (45.2, 69), (45.2, 60.6)], 1.4)
+      + rrect(52, 63.2, 4, 5.8, 1, hole=True))
+place("user-desktop", box(44.5, 53.5, 19, 12.5, 2.6, 2.6) + line(49.5, 69, 58.5, 69, 2.6))
+place("folder-open", shapes=folder_shapes(
+    front=rpoly([(37.5, 49), (80, 49), (74.5, 73), (31, 73)], [3.5, 3.5, 6, 6])))
+
+_bin = lg(34, 30, 74, 81, "#97A6BD", "#4B5A73")
+_bin_body = rpoly([(35.5, 45), (72.5, 45), (69.5, 80.5), (38.5, 80.5)], [2, 2, 6, 6])
+_ribs = shp(line(46.5, 53, 47.2, 72.5, 3.2) + line(54, 53, 54, 72.5, 3.2) + line(61.5, 53, 60.8, 72.5, 3.2), W_, 0.6)
+place("user-trash", shapes=[
+    shp(_bin_body, _bin), _ribs,
+    shp(rrect(31, 36.5, 46, 7.5, 3.75) + rline([(47, 37), (47, 31.5), (61, 31.5), (61, 37)], 2.5, 3.6), _bin)],
+    tint="#2A3446")
+place("user-trash-full", shapes=[
+    shp(rrect(39, 31, 17, 21, 2.5), "#BFE0FF", transform="rotate(-12 47 42)"),
+    shp(rrect(51, 28, 17, 23, 2.5), W_, transform="rotate(9 60 40)"),
+    shp(_bin_body, _bin), _ribs,
+    shp(rrect(31, 40.5, 46, 7.5, 3.75), _bin)],
+    tint="#2A3446")
+coloured("scalable/places", "start-here", kite_mark(54, 54, 76), "#312E81", BIG_FRAME)
+alias("scalable/places/folder", "folder-drag-accept", "mimetypes/inode-directory")
+alias("scalable/places/folder-download", "folder-downloads")
+alias("scalable/places/folder-publicshare", "folder-public")
+alias("scalable/places/folder-remote", "folder-network")
+alias("scalable/places/start-here", "distributor-logo", "debian-logo", "kiteos-logo")
+
+
+# devices: plain slate objects ----------------------------------------------
+SLATE = ("#93A0B5", "#4B576C")
+GRAPHITE = ("#5E6A80", "#1E2533")
+SCREEN = ("#56C1FF", "#3046D8")
+METAL = ("#F3F5F9", "#BCC5D3")
+
+
+def g(cols, box_):
+    x1, y1, x2, y2 = box_
+    return lg(x1, y1, x2, y2, *cols)
+
+
+def device(name, shapes, tint="#26324A", directory="scalable/devices"):
+    coloured(directory, name, shapes, tint, BIG_FRAME)
+
+
+device("computer", [
+    shp(rrect(31, 30, 46, 33, 4.5), g(GRAPHITE, (31, 30, 77, 63))),
+    shp(rrect(34.5, 33.5, 39, 26, 1.8), g(SCREEN, (34.5, 33.5, 73.5, 59.5))),
+    shp(rpoly([(27, 64.5), (81, 64.5), (79, 72), (29, 72)], [1, 1, 3, 3]), g(SLATE, (27, 64, 81, 72))),
+    shp(rrect(48, 64.5, 12, 2.2, 1.1), "#1E2533", 0.35)])
+device("video-display", [
+    shp(rrect(27, 29, 54, 38, 4.5), g(GRAPHITE, (27, 29, 81, 67))),
+    shp(rrect(30.5, 32.5, 47, 31, 1.8), g(SCREEN, (30.5, 32.5, 77.5, 63.5))),
+    shp(rrect(50, 66, 8, 9, 0) + rrect(40, 74, 28, 5, 2.5), g(SLATE, (40, 66, 68, 79)))])
+device("drive-harddisk", [
+    shp(rrect(27, 40, 54, 28, 6), g(SLATE, (27, 40, 81, 68))),
+    shp(rrect(27, 58, 54, 10, 0), "#1E2533", 0.18, clip=rrect(27, 40, 54, 28, 6)),
+    shp(line(34, 49, 54, 49, 3), W_, 0.55),
+    shp(circle(72, 49.5, 2.6), "#4ADE80")])
+device("drive-harddisk-solidstate", [
+    shp(rrect(29, 36, 50, 36, 5), g(GRAPHITE, (29, 36, 79, 72))),
+    shp(rrect(34, 41, 40, 15, 2.5), g(SCREEN, (34, 41, 74, 56))),
+    shp("".join(rrect(x, 62, 4, 5, 1) for x in (36, 42, 48, 54, 60, 66)), "#F5C542")])
+device("drive-removable-media", [
+    shp(rrect(44.5, 25, 19, 15, 2.5), g(METAL, (44.5, 25, 63.5, 40))),
+    shp(rrect(48.5, 29.5, 4, 4, 0.8) + rrect(55.5, 29.5, 4, 4, 0.8), "#4B576C", 0.7),
+    shp(rrect(40, 39, 28, 44, 7), g(SCREEN, (40, 39, 68, 83))),
+    shp(circle(54, 70, 3), W_, 0.85)])
+device("media-flash", [
+    shp(rpoly([(35, 27), (64, 27), (75, 38), (75, 81), (35, 81)], [4, 2, 2, 5, 5]), g(GRAPHITE, (35, 27, 75, 81))),
+    shp("".join(rrect(x, 30.5, 4, 10, 1.2) for x in (41, 47, 53, 59)), "#F5C542"),
+    shp(rrect(40, 56, 30, 19, 2.5), W_, 0.9)])
+device("media-optical", [
+    shp(circle(54, 54, 26) + circle(54, 54, 4.2, hole=True), lg(28, 28, 80, 80, "#E9EEF5", "#98A5B9")),
+    shp(f"M54 54L{pt(*polar(54, 54, 26, 20))}A26 26 0 0 1 {pt(*polar(54, 54, 26, 70))}Z", "#9AD9FF", 0.55),
+    shp(f"M54 54L{pt(*polar(54, 54, 26, 200))}A26 26 0 0 1 {pt(*polar(54, 54, 26, 250))}Z", "#F0A8FF", 0.45),
+    shp(ring(54, 54, 8, 4.5), W_, 0.9)])
+device("phone", [
+    shp(rrect(38.5, 25, 31, 58, 7), g(GRAPHITE, (38.5, 25, 69.5, 83))),
+    shp(rrect(41.5, 29, 25, 50, 4), g(SCREEN, (41.5, 29, 66.5, 79))),
+    shp(rrect(50.5, 30.5, 7, 2.6, 1.3), "#1E2533")])
+device("printer", [
+    shp(rrect(37, 27, 34, 20, 2), lg(37, 27, 71, 47, "#FFFFFF", "#DDE3EC")),
+    shp(rrect(26, 43, 56, 26, 7), g(SLATE, (26, 43, 82, 69))),
+    shp(rrect(34, 57, 40, 3.4, 1.7), "#1E2533", 0.4),
+    shp(rrect(37, 59, 34, 22, 2), lg(37, 59, 71, 81, "#FFFFFF", "#E3E8EF")),
+    shp(line(42, 66, 66, 66, 2.4) + line(42, 72, 58, 72, 2.4), "#93A0B5"),
+    shp(circle(74, 50.5, 2), "#4ADE80")])
+device("camera-photo", [
+    shp(rpoly([(42, 39), (46, 32), (62, 32), (66, 39)], 2) + rrect(25, 37, 58, 40, 8), g(GRAPHITE, (25, 32, 83, 77))),
+    shp(circle(54, 57, 13), "#2A3243"),
+    shp(circle(54, 57, 9.5), g(SCREEN, (44.5, 47.5, 63.5, 66.5))),
+    shp(circle(50.5, 53.5, 2.6), W_, 0.7),
+    shp(rrect(70, 42, 7, 4, 2), "#F5C542")])
+_cup = g(("#B07CFF", "#5B3FD9"), (27, 52, 81, 79))
+device("audio-headphones", [
+    shp(arc(54, 57, 23, -90, 90, 5.5), g(SLATE, (31, 34, 77, 57))),
+    shp(rrect(27, 52, 14, 27, 6.5) + rrect(67, 52, 14, 27, 6.5), _cup)])
+device("input-keyboard", [
+    shp(rrect(22, 37, 64, 34, 6), g(SLATE, (22, 37, 86, 71))),
+    shp("".join(rrect(28 + i * 8.5, 43 + j * 8, 6, 5.5, 1.4) for j in range(2) for i in range(6))
+        + rrect(36.5, 59, 35, 5.5, 1.4), W_, 0.88)])
+device("input-mouse", [
+    shp(rrect(38.5, 25, 31, 58, 15.5), g(SLATE, (38.5, 25, 69.5, 83))),
+    shp(line(54, 27, 54, 46, 1.6), "#1E2533", 0.35),
+    shp(rrect(51.8, 33, 4.4, 10, 2.2), g(SCREEN, (51.8, 33, 56.2, 43)))])
+device("input-touchpad", [
+    shp(rrect(25, 31, 58, 46, 7), g(SLATE, (25, 31, 83, 77))),
+    shp(rrect(29.5, 35.5, 49, 37, 4), lg(29.5, 35.5, 78.5, 72.5, "#C9D2DF", "#A6B1C2")),
+    shp(line(29.5, 63, 78.5, 63, 1.6) + line(54, 63, 54, 72.5, 1.6), "#4B576C", 0.5)])
+device("network-wired", [
+    shp(rrect(48, 66, 12, 18, 4), g(GRAPHITE, (48, 66, 60, 84))),
+    shp(rrect(36, 32, 36, 36, 6), g(SLATE, (36, 32, 72, 68))),
+    shp("".join(rrect(x, 37, 2.6, 9, 1.1) for x in (41.5, 46.5, 51.5, 56.5, 61.5, 66.5)), "#F5C542"),
+    shp(rrect(46, 54, 16, 7, 2), "#1E2533", 0.3)])
+device("network-wireless", [
+    shp(rrect(25, 59, 58, 20, 6), g(SLATE, (25, 59, 83, 79))),
+    shp(circle(35, 69, 2.2) + circle(42.5, 69, 2.2), "#4ADE80"),
+    shp(line(70, 59, 74, 47, 3.6), g(SLATE, (70, 47, 74, 59))),
+    shp(circle(54, 51, 3.2) + arc(54, 51.5, 10.5, -48, 48, 4.4) + arc(54, 51.5, 19, -46, 46, 4.4),
+        g(SCREEN, (35, 32, 73, 55)))])
+device("battery", [
+    shp(rrect(22, 38, 59, 32, 7) + rrect(80, 47, 6.5, 14, 2.5), g(GRAPHITE, (22, 38, 86, 70))),
+    shp(rrect(27, 43, 35, 22, 3.5), lg(27, 43, 62, 65, "#6EE7A0", "#16A34A"))])
+device("network-server", [
+    shp(rrect(29, 28, 50, 24, 5) + rrect(29, 56, 50, 24, 5), g(SLATE, (29, 28, 79, 80))),
+    shp(circle(37, 40, 2.4) + circle(37, 68, 2.4), "#4ADE80"),
+    shp(line(55, 40, 70, 40, 3) + line(55, 68, 70, 68, 3), W_, 0.6)], directory="scalable/places")
+alias("scalable/devices/computer", "computer-laptop", "laptop")
+alias("scalable/devices/drive-harddisk", "drive-harddisk-system", "drive-multidisk", "drive-harddisk-ieee1394")
+alias("scalable/devices/drive-harddisk-solidstate", "drive-harddisk-nvme")
+alias("scalable/devices/drive-removable-media", "drive-removable-media-usb", "media-removable", "drive-harddisk-usb")
+alias("scalable/devices/media-optical", "drive-optical", "media-optical-cd-audio", "media-optical-dvd")
+alias("scalable/devices/media-flash", "media-flash-sd-mmc", "media-memory-sd")
+alias("scalable/devices/phone", "smartphone", "multimedia-player")
+alias("scalable/devices/camera-photo", "camera", "camera-web", "camera-video")
+alias("scalable/devices/audio-headphones", "audio-headset")
+alias("scalable/devices/video-display", "display", "monitor")
+alias("scalable/devices/network-wireless", "network-wireless-router")
+alias("scalable/devices/printer", "printer-network")
+
+
+# file types: a rounded page with a folded corner, a type colour, one white sign
+def mime(name, cols, sign, tint=None):
+    c1, c2 = cols
+    page = rpoly([(12, 4), (39, 4), (52, 17), (52, 60), (12, 60)], [6, 1.5, 1.5, 6, 6])
+    fold = rpoly([(39, 4.4), (51.6, 17), (42.5, 17), (39, 13.5)], [0.6, 0.6, 3, 3])
+    coloured("scalable/mimetypes", name, [
+        shp(page, lg(12, 4, 52, 60, c1, c2)),
+        shp(fold, W_, 0.5),
+        shp(sign, W_, 0.96)], tint or c2, dy=1.2)
+
+
+MW = 2.8                          # weight of the signs on a page
+mime("text-x-generic", ("#AAB6C8", "#5A6B82"),
+     line(20, 28, 44, 28, MW) + line(20, 35, 44, 35, MW) + line(20, 42, 44, 42, MW) + line(20, 49, 35, 49, MW))
+mime("x-office-document", ("#5DB0FF", "#1F5FE6"),
+     line(20, 27, 35, 27, 3.6) + line(20, 35, 44, 35, MW) + line(20, 42, 44, 42, MW) + line(20, 49, 38, 49, MW))
+mime("x-office-spreadsheet", ("#4ADE80", "#139A48"),
+     box(18.5, 25, 27, 26, 3, 2.4) + line(19, 33.6, 45, 33.6, 2.2) + line(19, 42.3, 45, 42.3, 2.2)
+     + line(27.5, 25.5, 27.5, 50.5, 2.2))
+mime("x-office-presentation", ("#FF9A5A", "#E5482A"),
+     box(17.5, 25, 29, 21, 3, 2.4) + line(32, 46, 32, 52, 2.4) + line(26, 52.5, 38, 52.5, 2.4)
+     + rrect(23, 36, 3.6, 6, 1) + rrect(29.8, 32, 3.6, 10, 1) + rrect(36.6, 34, 3.6, 8, 1))
+mime("application-pdf", ("#FF6B5E", "#D41C3A"),
+     line(19.5, 32.5, 19.5, 44, 2.6) + line(19.5, 32.5, 22.2, 32.5, 2.6) + line(19.5, 38.6, 22.2, 38.6, 2.6)
+     + arc(22.2, 35.55, 3.05, 0, 180, 2.6)
+     + line(28.5, 32.5, 28.5, 44, 2.6) + line(28.5, 32.5, 30.2, 32.5, 2.6) + line(28.5, 44, 30.2, 44, 2.6)
+     + arc(30.2, 38.25, 5.75, 0, 180, 2.6)
+     + line(39.5, 32.5, 39.5, 44, 2.6) + line(39.5, 32.5, 45, 32.5, 2.6) + line(39.5, 38.3, 43.8, 38.3, 2.6))
+mime("text-html", ("#FFA04A", "#E8501A"),
+     pline([(23, 31), (17.5, 38), (23, 45)], MW) + pline([(41, 31), (46.5, 38), (41, 45)], MW)
+     + line(35, 29.5, 29, 46.5, MW))
+mime("text-x-script", GRAPHITE, pline([(20, 30), (27, 37), (20, 44)], 3.2) + line(30.5, 44, 41.5, 44, 3.2))
+mime("image-x-generic", ("#FF7A2E", "#F5226E"),
+     rpoly([(16.5, 50), (27, 32), (34, 43), (38.5, 37.5), (47.5, 50)], 1.6) + circle(39.5, 28, 3.6))
+mime("audio-x-generic", ("#8B3DFF", "#FF2E86"),
+     ellipse(24.5, 46, 4.6, 3.6, -20) + ellipse(40, 43, 4.6, 3.6, -20)
+     + rrect(26.4, 27.5, 2.8, 18, 0.8) + rrect(41.9, 24.5, 2.8, 18, 0.8)
+     + rpoly([(26.4, 27.5), (44.7, 24), (44.7, 29), (26.4, 32.5)], 0.8))
+mime("video-x-generic", ("#19D3C5", "#0A8F6A"), qpoly([(26, 27), (26, 49), (44, 38)], 2.6))
+mime("application-x-archive", ("#FFC94A", "#E58A00"),
+     "".join(rrect(28 if i % 2 else 32, 6 + i * 4, 4, 3, 1) for i in range(6))
+     + rrect(27, 31, 10, 16, 3) + rrect(29.8, 39, 4.4, 5, 1.2, hole=True), "#B35200")
+mime("package-x-generic", ("#D9A066", "#9C5A24"),
+     rline([(32, 24), (44, 30), (44, 45), (32, 51), (20, 45), (20, 30)], 1.2, MW, closed=True)
+     + pline([(20.8, 30.4), (32, 36), (43.2, 30.4)], MW) + line(32, 36, 32, 50.4, MW))
+mime("application-vnd.debian.binary-package", ("#F0577F", "#B5124F"),
+     rline([(32, 24), (44, 30), (44, 45), (32, 51), (20, 45), (20, 30)], 1.2, MW, closed=True)
+     + pline([(20.8, 30.4), (32, 36), (43.2, 30.4)], MW) + line(32, 36, 32, 50.4, MW))
+mime("application-x-executable", ("#A3AEC2", "#4A566C"),
+     gear(32, 38, 12, 9.2, 8, 3.8, top=0.34, root=0.62, r=0.9, turn=22.5))
+mime("application-json", ("#F5C542", "#C98A0A"),
+     rline([(27, 26), (24.5, 26), (24.5, 35.5), (21, 38), (24.5, 40.5), (24.5, 50), (27, 50)], 1.6, MW)
+     + rline([(37, 26), (39.5, 26), (39.5, 35.5), (43, 38), (39.5, 40.5), (39.5, 50), (37, 50)], 1.6, MW)
+     + circle(32, 44.5, 1.8))
+mime("application-x-cd-image", ("#A8BBD6", "#5D7394"), ring(32, 38, 11, MW) + ring(32, 38, 3.4, MW))
+mime("font-x-generic", ("#8B7CFF", "#4B3BC4"),
+     pline([(20.5, 50), (32, 25), (43.5, 50)], 3.4) + line(25.5, 41, 38.5, 41, 3))
+mime("application-x-desktop", ("#38BDF8", "#4338CA"),
+     "".join(rrect(x, y, 9.5, 9.5, 2.6) for x in (21.5, 33) for y in (27.5, 39)))
+mime("unknown", ("#C3CCD9", "#7D8AA0"),
+     arc(32, 33, 5.5, -80, 150, 3.2) + line(*polar(32, 33, 5.5, 150), 32, 42, 3.2) + circle(32, 48, 2))
+alias("scalable/mimetypes/text-x-generic", "text-plain", "text-x-log", "text-markdown", "text-x-readme")
+alias("scalable/mimetypes/text-x-script", "application-x-shellscript", "text-x-python", "text-x-python3",
+      "text-x-csrc", "text-x-chdr", "text-x-c++src", "text-x-java", "text-x-makefile", "application-javascript",
+      "text-css", "application-x-perl", "text-x-rust", "text-x-go")
+alias("scalable/mimetypes/text-html", "application-xhtml+xml", "text-xml", "application-xml")
+alias("scalable/mimetypes/x-office-document", "application-vnd.oasis.opendocument.text",
+      "application-vnd.openxmlformats-officedocument.wordprocessingml.document", "application-msword",
+      "application-rtf")
+alias("scalable/mimetypes/x-office-spreadsheet", "application-vnd.oasis.opendocument.spreadsheet",
+      "application-vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application-vnd.ms-excel", "text-csv")
+alias("scalable/mimetypes/x-office-presentation", "application-vnd.oasis.opendocument.presentation",
+      "application-vnd.openxmlformats-officedocument.presentationml.presentation", "application-vnd.ms-powerpoint")
+alias("scalable/mimetypes/application-x-archive", "application-zip", "application-x-zip", "application-x-tar",
+      "application-x-compressed-tar", "application-x-7z-compressed", "application-gzip", "application-x-bzip",
+      "application-x-xz", "application-x-xz-compressed-tar", "application-x-rar", "application-zstd",
+      "application-x-zstd-compressed-tar")
+alias("scalable/mimetypes/application-vnd.debian.binary-package", "application-x-deb")
+alias("scalable/mimetypes/application-x-executable", "application-x-sharedlib", "application-x-object")
+alias("scalable/mimetypes/application-x-cd-image", "application-x-iso9660-image", "application-x-raw-disk-image")
+alias("scalable/mimetypes/font-x-generic", "font-ttf", "font-otf", "application-x-font-ttf")
+alias("scalable/mimetypes/unknown", "application-octet-stream")
 
 
 # ───────────────────────────── writing the theme ─────────────────────────────

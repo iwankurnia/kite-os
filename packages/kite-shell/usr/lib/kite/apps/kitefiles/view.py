@@ -1,0 +1,877 @@
+"""The folder view: one list of entries shown as an icon grid or a detailed
+list (both read the same Gtk.ListStore through a filter for type-to-filter).
+Folders load asynchronously in batches through Gio, the store fills in
+chunks on idle, pictures get thumbnails from one short-lived worker thread,
+and a Gio.FileMonitor watches the shown folder only (none for the others)."""
+import os
+import threading
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
+
+import kiteui  # noqa: E402
+
+from . import names, search, thumbs  # noqa: E402
+
+(COL_NAME, COL_SHORT, COL_PATH, COL_PIX, COL_SMALL, COL_SIZE, COL_TYPE, COL_DATE, COL_IS_DIR,
+ COL_DIM) = range(10)
+GRID_ICON = 64
+GRID_THUMB = 88
+LIST_ICON = 24
+BATCH = 400
+ATTRS = ",".join((
+    "standard::name", "standard::display-name", "standard::type", "standard::size",
+    "standard::content-type", "standard::fast-content-type", "standard::icon", "standard::is-hidden",
+    "standard::is-backup", "standard::is-symlink", "standard::symlink-target", "time::modified",
+    "access::can-write", "standard::target-uri"))
+
+
+class Entry:
+    """One item in a folder (or in Trash, Recent, search results)."""
+    __slots__ = ("name", "path", "is_dir", "size", "mtime", "content_type", "type_name", "gicon",
+                 "hidden", "is_link", "link_target", "subtitle", "trash_item", "uri")
+
+    def __init__(self, path, info=None):
+        self.path = path
+        self.uri = None
+        self.trash_item = None
+        self.subtitle = None
+        if info is None:
+            info = query(path)
+        if info is None:
+            self.name = os.path.basename(path)
+            self.is_dir, self.size, self.mtime = False, 0, 0
+            self.content_type, self.type_name = "application/octet-stream", "File"
+            self.gicon = Gio.ThemedIcon.new("text-x-generic")
+            self.hidden, self.is_link, self.link_target = names.is_hidden(self.name), False, None
+            return
+        self.name = info.get_display_name() or info.get_name() or os.path.basename(path)
+        ftype = info.get_file_type()
+        self.is_dir = ftype == Gio.FileType.DIRECTORY or ftype == Gio.FileType.MOUNTABLE
+        self.size = info.get_size()
+        mt = info.get_modification_date_time()
+        self.mtime = mt.to_unix() if mt is not None else 0
+        ct = info.get_content_type() or info.get_attribute_string("standard::fast-content-type") or ""
+        self.content_type = ct
+        self.type_name = "Folder" if self.is_dir else (Gio.content_type_get_description(ct) if ct else "File")
+        self.gicon = info.get_icon() or Gio.ThemedIcon.new("text-x-generic")
+        self.hidden = info.get_is_hidden() or info.get_is_backup() or names.is_hidden(self.name)
+        self.is_link = info.get_is_symlink()
+        self.link_target = info.get_symlink_target() if self.is_link else None
+
+    @property
+    def is_picture(self):
+        return self.content_type in thumbs.PICTURE_TYPES
+
+
+def query(path, follow=True):
+    try:
+        flags = Gio.FileQueryInfoFlags.NONE if follow else Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS
+        info = Gio.File.new_for_path(path).query_info(ATTRS, flags, None)
+    except GLib.Error:
+        if follow:
+            return query(path, follow=False)     # a broken link
+        return None
+    return info
+
+
+# ------------------------------------------------------------- icon cache --
+
+class Icons:
+    """Pixbufs for GIcons at the grid and list sizes, made once each."""
+
+    def __init__(self):
+        self.cache = {}
+        self.theme = Gtk.IconTheme.get_default()
+        self.theme.connect("changed", lambda *_: self.cache.clear())
+
+    def get(self, gicon, size):
+        key = (gicon.to_string() if gicon else "", size)
+        pix = self.cache.get(key)
+        if pix is None:
+            pix = self._load(gicon, size)
+            self.cache[key] = pix
+        return pix
+
+    def _load(self, gicon, size):
+        flags = Gtk.IconLookupFlags.FORCE_SIZE
+        for icon in (gicon, Gio.ThemedIcon.new("text-x-generic")):
+            if icon is None:
+                continue
+            try:
+                info = self.theme.lookup_by_gicon(icon, size, flags)
+                if info is not None:
+                    return info.load_icon()
+            except GLib.Error:
+                continue
+        return GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, size, size)
+
+
+ICONS = None
+
+
+def icons():
+    global ICONS
+    if ICONS is None:
+        ICONS = Icons()
+    return ICONS
+
+
+def short_name(name, limit=42):
+    if len(name) <= limit:
+        return name
+    stem, ext = names.split_ext(name)
+    keep = limit - len(ext) - 1
+    if keep < 12:
+        return name[:limit - 1] + "…"
+    head = keep * 2 // 3
+    return stem[:head] + "…" + stem[-(keep - head):] + ext
+
+
+# ------------------------------------------------------------- the view ----
+
+class FolderView(Gtk.Box):
+    """Signals: activated(path), selection-changed(), menu(path_or_None, event),
+    loaded(), dropped(paths, folder, action)."""
+
+    __gsignals__ = {
+        "activated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        "selection-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        "menu": (GObject.SignalFlags.RUN_FIRST, None, (object, object)),
+        "loaded": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        "dropped": (GObject.SignalFlags.RUN_FIRST, None, (object, str, str)),
+        "failed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+    }
+
+    def __init__(self, mode="grid"):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        kiteui.add_class(self, "kite-files-view")
+        self.mode = mode
+        self.sort_key, self.sort_desc, self.show_hidden = "name", False, False
+        self.folder = None
+        self.entries = {}          # path -> Entry
+        self.order = []            # entries in shown order (hidden ones left out)
+        self.rows = {}             # path -> Gtk.TreeRowReference into the store
+        self.filter_text = ""
+        self.cut_paths = set()
+        self.generation = 0
+        self.monitor = None
+        self.loading = False
+        self._pending = []
+        self._typeahead = ""
+        self._typeahead_timer = 0
+        self._monitor_timer = 0
+        self._monitor_changes = {}
+        self._thumb_queue = []
+        self._thumb_lock = threading.Lock()
+        self._thumb_running = False
+        self._fill_source = 0
+        self._search_cancel = None
+        self._select_after = []
+        self._cancellable = None
+
+        self.store = self._new_store()
+        self.filter = self.store.filter_new()
+        self.filter.set_visible_func(self._visible)
+
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=100)
+        self.pack_start(self.stack, True, True, 0)
+        self._build_grid()
+        self._build_list()
+        self.empty = kiteui.empty_state("folder-symbolic", "This folder is empty",
+                                        "Drop files here, or paste with Ctrl+V.")
+        empty_box = Gtk.EventBox()
+        empty_box.add(self.empty)
+        empty_box.connect("button-press-event", self._empty_pressed)
+        self._dnd_dest(empty_box, highlight=False)
+        self.stack.add_named(empty_box, "empty")
+        spinner_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        spinner_box.set_valign(Gtk.Align.CENTER)
+        spinner_box.set_halign(Gtk.Align.CENTER)
+        self.spinner = Gtk.Spinner()
+        self.spinner.set_size_request(28, 28)
+        spinner_box.pack_start(self.spinner, False, False, 0)
+        self.stack.add_named(spinner_box, "loading")
+        self.connect("destroy", lambda *_: self.stop())
+
+    @staticmethod
+    def _new_store():
+        return Gtk.ListStore(str, str, str, GdkPixbuf.Pixbuf, GdkPixbuf.Pixbuf, str, str, str, bool, bool)
+
+    # ---------------------------------------------------------- widgets --
+    def _build_grid(self):
+        grid = Gtk.IconView(model=self.filter)
+        kiteui.add_class(grid, "kite-files-grid")
+        grid.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
+        grid.set_item_width(100)
+        grid.set_item_padding(6)
+        grid.set_row_spacing(4)
+        grid.set_column_spacing(4)
+        grid.set_margin(12)
+        grid.set_activate_on_single_click(False)
+        pix = Gtk.CellRendererPixbuf()
+        pix.set_fixed_size(-1, GRID_THUMB)
+        pix.set_property("yalign", 1.0)
+        grid.pack_start(pix, False)
+        grid.add_attribute(pix, "pixbuf", COL_PIX)
+        text = Gtk.CellRendererText()
+        text.set_property("wrap-mode", Pango.WrapMode.WORD_CHAR)
+        text.set_property("wrap-width", 96)
+        text.set_property("xalign", 0.5)
+        text.set_property("alignment", Pango.Alignment.CENTER)
+        text.set_property("yalign", 0.0)
+        grid.pack_start(text, False)
+        grid.add_attribute(text, "text", COL_SHORT)
+        grid.set_cell_data_func(pix, self._dim_cell, None)
+        grid.set_tooltip_column(COL_NAME)
+        grid.connect("item-activated", lambda v, p: self._activate(p))
+        grid.connect("selection-changed", lambda *_: self.emit("selection-changed"))
+        grid.connect("button-press-event", self._pressed)
+        grid.connect("key-press-event", self._key)
+        self._dnd(grid)
+        self.grid = grid
+        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroller.add(grid)
+        self.stack.add_named(scroller, "grid")
+
+    def _build_list(self):
+        tree = Gtk.TreeView(model=self.filter)
+        kiteui.add_class(tree, "kite-files-list")
+        tree.set_headers_visible(True)
+        tree.set_rubber_banding(True)
+        tree.set_enable_search(False)
+        tree.set_fixed_height_mode(False)
+        tree.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
+        tree.set_tooltip_column(COL_NAME)
+        self.columns = {}
+
+        col = Gtk.TreeViewColumn("Name")
+        pix = Gtk.CellRendererPixbuf()
+        pix.set_padding(6, 3)
+        col.pack_start(pix, False)
+        col.add_attribute(pix, "pixbuf", COL_SMALL)
+        col.set_cell_data_func(pix, self._dim_cell, None)
+        text = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.MIDDLE)
+        col.pack_start(text, True)
+        col.add_attribute(text, "text", COL_NAME)
+        col.set_expand(True)
+        col.set_resizable(True)
+        col.set_min_width(220)
+        self._add_column(tree, col, "name")
+        for title, column, key, width, xalign in (("Size", COL_SIZE, "size", 90, 1.0),
+                                                  ("Type", COL_TYPE, "type", 170, 0.0),
+                                                  ("Modified", COL_DATE, "date", 150, 0.0)):
+            cell = Gtk.CellRendererText(xalign=xalign, ellipsize=Pango.EllipsizeMode.END)
+            kiteui.add_class(tree, "kite-files-list")
+            col = Gtk.TreeViewColumn(title, cell, text=column)
+            col.set_resizable(True)
+            col.set_fixed_width(width)
+            col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
+            if xalign == 1.0:
+                col.set_alignment(1.0)
+            self._add_column(tree, col, key)
+            cell.set_property("foreground-rgba", None)
+        tree.connect("row-activated", lambda t, p, c: self._activate(p))
+        tree.get_selection().connect("changed", lambda *_: self.emit("selection-changed"))
+        tree.connect("button-press-event", self._pressed)
+        tree.connect("key-press-event", self._key)
+        self._dnd(tree)
+        self.tree = tree
+        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroller.add(tree)
+        self.stack.add_named(scroller, "list")
+
+    def _add_column(self, tree, col, key):
+        col.set_clickable(True)
+        col.connect("clicked", self._header_clicked, key)
+        self.columns[key] = col
+        tree.append_column(col)
+
+    def _header_clicked(self, _col, key):
+        if self.sort_key == key:
+            self.set_sort(key, not self.sort_desc)
+        else:
+            self.set_sort(key, key == "date")
+        if hasattr(self, "on_sort_changed"):
+            self.on_sort_changed(self.sort_key, self.sort_desc)
+
+    def _dim_cell(self, _layout, cell, model, it, _data):
+        cell.set_property("sensitive", not model[it][COL_DIM])
+
+    @property
+    def widget(self):
+        return self.grid if self.mode == "grid" else self.tree
+
+    def set_mode(self, mode):
+        keep = self.selected_paths()
+        self.mode = mode
+        self._show_page()
+        self.select_paths(keep)
+        self.widget.grab_focus()
+
+    def _show_page(self):
+        if self.loading and not len(self.store):
+            self.stack.set_visible_child_name("loading")
+            self.spinner.start()
+            return
+        self.spinner.stop()
+        if len(self.filter) == 0 and not self.loading:
+            self.stack.set_visible_child_name("empty")
+        else:
+            self.stack.set_visible_child_name(self.mode)
+        for key, col in self.columns.items():
+            col.set_sort_indicator(key == self.sort_key)
+            col.set_sort_order(Gtk.SortType.DESCENDING if self.sort_desc else Gtk.SortType.ASCENDING)
+
+    def set_empty_text(self, title, text=None, icon="folder-symbolic"):
+        children = self.empty.get_children()
+        children[0].set_from_icon_name(icon, Gtk.IconSize.DIALOG)
+        children[0].set_pixel_size(48)
+        children[1].set_text(title)
+        children[2].set_text(text or "")
+        children[2].set_visible(bool(text))
+
+    # ---------------------------------------------------------- loading --
+    def stop(self):
+        """Forget the shown folder: monitor, loads, thumbnails, searches."""
+        self.generation += 1
+        if self.monitor is not None:
+            self.monitor.cancel()
+            self.monitor = None
+        if self._fill_source:
+            GLib.source_remove(self._fill_source)
+            self._fill_source = 0
+        if self._monitor_timer:
+            GLib.source_remove(self._monitor_timer)
+            self._monitor_timer = 0
+        if self._search_cancel is not None:
+            self._search_cancel.set()
+            self._search_cancel = None
+        with self._thumb_lock:
+            self._thumb_queue = []
+        if getattr(self, "_cancellable", None) is not None:
+            self._cancellable.cancel()
+            self._cancellable = None
+
+    def _reset(self):
+        self.stop()
+        self.entries = {}
+        self.order = []
+        self.rows = {}
+        self.filter_text = ""
+        self.store = self._new_store()
+        self.filter = self.store.filter_new()
+        self.filter.set_visible_func(self._visible)
+        self.grid.set_model(self.filter)
+        self.tree.set_model(self.filter)
+
+    def load(self, folder, select=None):
+        """Show FOLDER (a local path). SELECT: paths to select once loaded."""
+        self._reset()
+        self.folder = folder
+        self.loading = True
+        self._select_after = select or []
+        self._show_page()
+        gen = self.generation
+        self._cancellable = Gio.Cancellable()
+        gfile = Gio.File.new_for_path(folder)
+        self._gfile = gfile
+        gfile.enumerate_children_async(ATTRS, Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_DEFAULT,
+                                       self._cancellable, self._enumerated, gen)
+        try:
+            self.monitor = gfile.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
+            self.monitor.connect("changed", self._monitor_changed, gen)
+        except GLib.Error:
+            self.monitor = None
+
+    def _enumerated(self, gfile, result, gen):
+        if gen != self.generation:
+            return
+        try:
+            enum = gfile.enumerate_children_finish(result)
+        except GLib.Error as e:
+            self.loading = False
+            self._show_page()
+            if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
+                self.emit("failed", e.message)
+            return
+        self._pending = []
+        enum.next_files_async(BATCH, GLib.PRIORITY_DEFAULT, self._cancellable, self._batch, gen)
+
+    def _batch(self, enum, result, gen):
+        if gen != self.generation:
+            enum.close_async(GLib.PRIORITY_LOW, None, None, None)
+            return
+        try:
+            infos = enum.next_files_finish(result)
+        except GLib.Error as e:
+            infos = []
+            if e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
+                return
+        for info in infos:
+            path = os.path.join(self.folder, info.get_name())
+            self._pending.append(Entry(path, info))
+        if infos:
+            enum.next_files_async(BATCH, GLib.PRIORITY_DEFAULT, self._cancellable, self._batch, gen)
+            return
+        enum.close_async(GLib.PRIORITY_LOW, None, None, None)
+        self.set_entries(self._pending)
+        self._pending = []
+
+    def set_entries(self, entries, keep_loading=False):
+        """Show ENTRIES (sorted here) in chunks."""
+        gen = self.generation
+        for e in entries:
+            self.entries[e.path] = e
+        self.order = names.sort_entries([e for e in self.entries.values() if self._shown(e)],
+                                        self.sort_key, self.sort_desc)
+        store = self._new_store()
+        self.store = store
+        self.rows = {}
+        self.filter = store.filter_new()
+        self.filter.set_visible_func(self._visible)
+        self.grid.set_model(self.filter)
+        self.tree.set_model(self.filter)
+        todo = list(self.order)
+
+        def fill():
+            if gen != self.generation:
+                return False
+            chunk, todo[:] = todo[:BATCH], todo[BATCH:]
+            for e in chunk:
+                self._append(e)
+            if todo:
+                return True
+            self._fill_source = 0
+            if not keep_loading:
+                self.loading = False
+            self._show_page()
+            self._queue_thumbs(self.order)
+            if self._select_after:
+                self.select_paths(self._select_after)
+                self._select_after = []
+            self.emit("loaded")
+            return False
+
+        if fill():
+            self._show_page()
+            self._fill_source = GLib.idle_add(fill, priority=GLib.PRIORITY_DEFAULT_IDLE)
+
+    def _shown(self, e):
+        return self.show_hidden or not e.hidden
+
+    def _row_values(self, e):
+        ic = icons()
+        size = "" if e.is_dir else names.format_size(e.size)
+        type_text = e.subtitle if e.subtitle is not None else e.type_name
+        return [e.name, short_name(e.name), e.path, ic.get(e.gicon, GRID_ICON), ic.get(e.gicon, LIST_ICON),
+                size, type_text, names.format_date(e.mtime), e.is_dir, e.path in self.cut_paths]
+
+    def _append(self, e, position=None):
+        values = self._row_values(e)
+        it = self.store.append(values) if position is None else self.store.insert(position, values)
+        self.rows[e.path] = Gtk.TreeRowReference.new(self.store, self.store.get_path(it))
+
+    def _iter_for(self, path):
+        ref = self.rows.get(path)
+        if ref is None or not ref.valid():
+            return None
+        return self.store.get_iter(ref.get_path())
+
+    def resort(self):
+        keep = self.selected_paths()
+        self._select_after = keep
+        self.set_entries([])
+
+    def set_sort(self, key, descending):
+        self.sort_key, self.sort_desc = key, descending
+        self.resort()
+
+    def set_show_hidden(self, show):
+        self.show_hidden = show
+        self.resort()
+
+    def set_cut(self, paths):
+        self.cut_paths = set(paths)
+        for path in list(self.rows):
+            it = self._iter_for(path)
+            if it is not None:
+                self.store[it][COL_DIM] = path in self.cut_paths
+
+    # ------------------------------------------------- following the disk --
+    def _monitor_changed(self, _mon, gfile, other, event, gen):
+        if gen != self.generation:
+            return
+        E = Gio.FileMonitorEvent
+        if event in (E.MOVED_OUT, E.DELETED):
+            self._monitor_changes[gfile.get_path()] = "gone"
+        elif event in (E.MOVED_IN, E.CREATED, E.CHANGES_DONE_HINT, E.ATTRIBUTE_CHANGED):
+            self._monitor_changes[gfile.get_path()] = "check"
+        elif event == E.RENAMED:
+            self._monitor_changes[gfile.get_path()] = "gone"
+            if other is not None:
+                self._monitor_changes[other.get_path()] = "check"
+        else:
+            return
+        if not self._monitor_timer:
+            self._monitor_timer = GLib.timeout_add(250, self._apply_changes, gen)
+
+    def _apply_changes(self, gen):
+        self._monitor_timer = 0
+        if gen != self.generation:
+            return False
+        changes, self._monitor_changes = self._monitor_changes, {}
+        for path, what in changes.items():
+            if path is None or os.path.dirname(path) != self.folder:
+                continue
+            name = os.path.basename(path)
+            if what == "check" and os.path.lexists(path) and not (name.startswith(".") and ".kite-part-" in name):
+                self.update_entry(Entry(path))
+            else:
+                self.remove_entry(path)
+        self._show_page()
+        self.emit("selection-changed")
+        return False
+
+    def update_entry(self, e):
+        old = self.entries.get(e.path)
+        self.entries[e.path] = e
+        it = self._iter_for(e.path)
+        if it is not None and old is not None and old.name == e.name and self._shown(e):
+            self.store.set(it, list(range(10)), self._row_values(e))
+            self._queue_thumbs([e])
+            return
+        if it is not None:
+            self.store.remove(it)
+            self.rows.pop(e.path, None)
+            self.order = [o for o in self.order if o.path != e.path]
+        if not self._shown(e):
+            return
+        # Insert at its sorted place.
+        merged = names.sort_entries(self.order + [e], self.sort_key, self.sort_desc)
+        index = merged.index(e)
+        self.order = merged
+        self._append(e, index)
+        self._queue_thumbs([e])
+
+    def remove_entry(self, path):
+        self.entries.pop(path, None)
+        it = self._iter_for(path)
+        if it is not None:
+            self.store.remove(it)
+        self.rows.pop(path, None)
+        self.order = [o for o in self.order if o.path != path]
+
+    # ------------------------------------------------------- thumbnails --
+    def _queue_thumbs(self, entries):
+        todo = [e for e in entries if e.is_picture and not e.is_dir]
+        if not todo:
+            return
+        gen = self.generation
+        with self._thumb_lock:
+            self._thumb_queue.extend((gen, e.path, e.content_type) for e in todo)
+            if self._thumb_running:
+                return
+            self._thumb_running = True
+        threading.Thread(target=self._thumb_worker, daemon=True).start()
+
+    def _thumb_worker(self):
+        while True:
+            with self._thumb_lock:
+                if not self._thumb_queue:
+                    self._thumb_running = False
+                    return
+                gen, path, ct = self._thumb_queue.pop(0)
+            if gen != self.generation or not thumbs.wanted(path, ct, GRID_THUMB):
+                continue
+            pix = thumbs.load(path, GRID_THUMB)
+            if pix is not None:
+                GLib.idle_add(self._thumb_done, gen, path, pix)
+
+    def _thumb_done(self, gen, path, pix):
+        if gen != self.generation:
+            return False
+        it = self._iter_for(path)
+        if it is not None:
+            self.store[it][COL_PIX] = pix
+            w, h = pix.get_width(), pix.get_height()
+            s = LIST_ICON / float(max(w, h))
+            self.store[it][COL_SMALL] = pix.scale_simple(max(1, int(w * s)), max(1, int(h * s)),
+                                                          GdkPixbuf.InterpType.BILINEAR)
+        return False
+
+    # ------------------------------------------------------------- search --
+    def set_filter(self, text):
+        self.filter_text = text
+        self.filter.refilter()
+        self._show_page()
+
+    def _visible(self, model, it, _data):
+        if not self.filter_text:
+            return True
+        name = model[it][COL_NAME]
+        return name is not None and search.matcher(self.filter_text)(name)
+
+    def search(self, root, query, on_done=None):
+        """Show names matching QUERY below ROOT, as they are found."""
+        self._reset()
+        self.folder = None
+        self.loading = True
+        self._select_after = []
+        self._show_page()
+        gen = self.generation
+        cancel = threading.Event()
+        self._search_cancel = cancel
+        show_hidden = self.show_hidden
+
+        def work():
+            for batch in search.walk(root, query, cancel, show_hidden=show_hidden):
+                found = []
+                for path in batch:
+                    e = Entry(path)
+                    rel = os.path.relpath(os.path.dirname(path), root)
+                    e.subtitle = "In " + ("this folder" if rel == "." else rel)
+                    found.append(e)
+                GLib.idle_add(self._search_batch, gen, found)
+            GLib.idle_add(self._search_end, gen, on_done)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _search_batch(self, gen, found):
+        if gen != self.generation:
+            return False
+        for e in found:
+            self.entries[e.path] = e
+            self.order.append(e)
+            self._append(e)
+        self._show_page()
+        self._queue_thumbs(found)
+        self.emit("selection-changed")
+        return False
+
+    def _search_end(self, gen, on_done):
+        if gen != self.generation:
+            return False
+        self.loading = False
+        self._search_cancel = None
+        self._show_page()
+        if on_done:
+            on_done(len(self.order))
+        return False
+
+    # ---------------------------------------------------------- selection --
+    def _model_paths(self, tree_paths):
+        model = self.filter
+        out = []
+        for p in tree_paths:
+            try:
+                out.append(model[p][COL_PATH])
+            except (ValueError, IndexError):
+                continue
+        return out
+
+    def selected_paths(self):
+        if self.mode == "grid":
+            items = self.grid.get_selected_items()
+            items = sorted(items, key=lambda p: p.get_indices())
+            return self._model_paths(items)
+        _model, rows = self.tree.get_selection().get_selected_rows()
+        return self._model_paths(rows)
+
+    def selected_entries(self):
+        return [self.entries[p] for p in self.selected_paths() if p in self.entries]
+
+    def select_paths(self, paths, scroll=True):
+        wanted = set(paths)
+        grid_sel, tree_sel = self.grid, self.tree.get_selection()
+        grid_sel.unselect_all()
+        tree_sel.unselect_all()
+        first = None
+        for row in self.filter:
+            if row[COL_PATH] in wanted:
+                if self.mode == "grid":
+                    self.grid.select_path(row.path)
+                else:
+                    tree_sel.select_path(row.path)
+                first = first or row.path
+        if first is not None and scroll:
+            if self.mode == "grid":
+                self.grid.set_cursor(first, None, False)
+                self.grid.scroll_to_path(first, False, 0, 0)
+            else:
+                self.tree.set_cursor(first, None, False)
+                for p in paths:
+                    if p in wanted:
+                        break
+                self.tree.scroll_to_cell(first, None, False, 0, 0)
+
+    def select_all(self):
+        if self.mode == "grid":
+            self.grid.select_all()
+        else:
+            self.tree.get_selection().select_all()
+
+    def count(self):
+        return len(self.filter)
+
+    def path_at(self, widget, x, y):
+        if widget is self.grid:
+            p = self.grid.get_path_at_pos(int(x), int(y))
+            return p
+        hit = self.tree.get_path_at_pos(int(x), int(y))
+        return hit[0] if hit else None
+
+    def _is_selected(self, widget, tree_path):
+        if widget is self.grid:
+            return self.grid.path_is_selected(tree_path)
+        return self.tree.get_selection().path_is_selected(tree_path)
+
+    # ------------------------------------------------------------- mouse --
+    def _activate(self, tree_path):
+        paths = self._model_paths([tree_path])
+        if paths:
+            self.emit("activated", paths[0])
+
+    def _pressed(self, widget, event):
+        if event.type != Gdk.EventType.BUTTON_PRESS:
+            return False
+        if event.button == 3:
+            widget.grab_focus()
+            tree_path = self.path_at(widget, event.x, event.y)
+            if tree_path is None:
+                self._unselect(widget)
+                self.emit("menu", None, event)
+            else:
+                if not self._is_selected(widget, tree_path):
+                    self._unselect(widget)
+                    if widget is self.grid:
+                        self.grid.select_path(tree_path)
+                        self.grid.set_cursor(tree_path, None, False)
+                    else:
+                        self.tree.get_selection().select_path(tree_path)
+                self.emit("menu", self._model_paths([tree_path])[0], event)
+            return True
+        if event.button == 1:
+            tree_path = self.path_at(widget, event.x, event.y)
+            if tree_path is None and widget is self.tree and not event.state & (
+                    Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK):
+                self._unselect(widget)
+        if event.button == 2:
+            tree_path = self.path_at(widget, event.x, event.y)
+            if tree_path is not None:
+                path = self._model_paths([tree_path])[0]
+                e = self.entries.get(path)
+                if e is not None and e.is_dir and hasattr(self, "on_middle_click"):
+                    self.on_middle_click(path)
+                    return True
+        return False
+
+    def _empty_pressed(self, widget, event):
+        if event.button == 3:
+            self.emit("menu", None, event)
+            return True
+        return False
+
+    def _unselect(self, widget):
+        if widget is self.grid:
+            self.grid.unselect_all()
+        else:
+            self.tree.get_selection().unselect_all()
+
+    # ---------------------------------------------------------- type-ahead --
+    def _key(self, widget, event):
+        state = event.state & Gtk.accelerator_get_default_mod_mask()
+        if state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK | Gdk.ModifierType.SUPER_MASK):
+            return False
+        ch = Gdk.keyval_to_unicode(event.keyval)
+        if not ch or ch < 32 or ch == 127 or (ch == 32 and not self._typeahead):
+            return False
+        self._typeahead += chr(ch)
+        if self._typeahead_timer:
+            GLib.source_remove(self._typeahead_timer)
+        self._typeahead_timer = GLib.timeout_add(1000, self._typeahead_reset)
+        wanted = search.fold(self._typeahead)
+        for row in self.filter:
+            if search.fold(row[COL_NAME]).startswith(wanted):
+                self.select_paths([row[COL_PATH]])
+                break
+        return True
+
+    def _typeahead_reset(self):
+        self._typeahead = ""
+        self._typeahead_timer = 0
+        return False
+
+    # -------------------------------------------------------- drag and drop --
+    TARGETS = [Gtk.TargetEntry.new("text/uri-list", 0, 0)]
+
+    def _dnd(self, widget):
+        actions = Gdk.DragAction.COPY | Gdk.DragAction.MOVE | Gdk.DragAction.LINK
+        if widget is self.grid:
+            widget.enable_model_drag_source(Gdk.ModifierType.BUTTON1_MASK, self.TARGETS, actions)
+        else:
+            widget.enable_model_drag_source(Gdk.ModifierType.BUTTON1_MASK, self.TARGETS, actions)
+        widget.connect("drag-data-get", self._drag_get)
+        self._dnd_dest(widget, highlight=True)
+
+    def _dnd_dest(self, widget, highlight):
+        actions = Gdk.DragAction.COPY | Gdk.DragAction.MOVE
+        if highlight and isinstance(widget, (Gtk.IconView, Gtk.TreeView)):
+            widget.enable_model_drag_dest(self.TARGETS, actions)
+        else:
+            widget.drag_dest_set(Gtk.DestDefaults.ALL, self.TARGETS, actions)
+        widget.connect("drag-data-received", self._drag_received)
+
+    def _drag_get(self, widget, _ctx, data, _info, _time):
+        uris = [names.path_to_uri(p) for p in self.selected_paths()]
+        data.set_uris(uris)
+
+    def _drag_received(self, widget, ctx, x, y, data, _info, time):
+        uris = data.get_uris() or []
+        paths = [p for p in (names.uri_to_path(u) for u in uris) if p]
+        target = self.folder
+        if isinstance(widget, (Gtk.IconView, Gtk.TreeView)):
+            tree_path = None
+            if widget is self.grid:
+                item = widget.get_dest_item_at_pos(x, y)
+                tree_path = item[1] if item and item[0] else None
+            else:
+                hit = widget.get_dest_row_at_pos(x, y)
+                tree_path = hit[0] if hit else None
+            if tree_path is not None:
+                row = self._model_paths([tree_path])
+                if row and row[0] in self.entries and self.entries[row[0]].is_dir and row[0] not in paths:
+                    target = row[0]
+        if not paths or not target:
+            Gtk.drag_finish(ctx, False, False, time)
+            return
+        action = ctx.get_selected_action()
+        op = "move" if action == Gdk.DragAction.MOVE else "copy"
+        # Like other file managers: a plain drag moves on the same drive, copies across drives.
+        mods = self._pointer_mods(widget)
+        if not mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK):
+            try:
+                same = os.lstat(paths[0]).st_dev == os.stat(target).st_dev
+            except OSError:
+                same = False
+            op = "move" if same else "copy"
+        elif mods & Gdk.ModifierType.SHIFT_MASK:
+            op = "move"
+        else:
+            op = "copy"
+        Gtk.drag_finish(ctx, True, False, time)
+        if all(os.path.dirname(p) == target for p in paths) and op == "move":
+            return
+        self.emit("dropped", paths, target, op)
+
+    @staticmethod
+    def _pointer_mods(widget):
+        win = widget.get_window()
+        seat = Gdk.Display.get_default().get_default_seat() if win else None
+        if seat is None:
+            return 0
+        _w, _x, _y, mask = win.get_device_position(seat.get_pointer())
+        return mask

@@ -1,0 +1,1384 @@
+"""KiteOS Start: the Start menu, an app drawer, as a part of the shell.
+
+It opens above the Start button: a search box, your apps and folders in the
+order you arranged them, and your name with the power button at the bottom.
+Typing searches at once. Drag an app onto the middle of another tile to make
+(or fill) a folder, onto its left or right edge to move it there. Settings
+panels and system tools start in the Settings and System folders; new apps
+of those kinds join them, any other new app goes at the end. Nothing is ever
+re-sorted.
+
+`start(app)` builds the drawer hidden and gives the shell's application two
+actions:
+
+    start           open Start, or close it when it is open
+    start-search    the same, for the Search key (the search box has the focus
+                    either way)
+
+/usr/bin/kite-start calls them (`kite-shell-action start`). It closes on
+Escape, on a click outside it, when it loses the keyboard focus (another
+window was activated) and when one of the panel's pop-ups opens.
+
+How: one layer-shell surface (namespace `kite-start`, layer TOP) covers the
+first monitor above the taskbar and is see-through; the drawer is a card in
+its bottom-left corner, 8 px from the left edge and 8 px above the taskbar.
+A click on the see-through part is the "click outside". An open folder is a
+card over the dimmed drawer, in the same surface.
+
+Your arrangement lives in ~/.config/kite/start.json (the format of the X11
+desktop's KiteOS Start: order, folders, known, recent).
+
+Battery: nothing runs while it is closed. The drawer is built once and kept
+(so it opens at once); Gio.AppInfoMonitor tells it about installed or removed
+apps (an inotify watch GLib keeps anyway). Opening and closing animate on the
+frame clock for 140 ms and stop; a scroll bar fades 0.6 s after scrolling.
+
+    python3 -m kiteshell.start      run it alone (testing) as the application
+                                    org.kiteos.Shell.Test.Start, opened once
+"""
+import json
+import os
+import sys
+import time
+
+CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                      "kite", "start.json")
+# App icons drawn once at each size and kept as PNGs: drawing ~40 SVG icons
+# took half a second of every opening on the N4020.
+ICON_CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                          "kite-start", "icons")
+SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
+NAMESPACE = "kite-start"
+COLUMNS = 5
+WIDTH, HEIGHT = 580, 600
+GAP = 8                  # px to the screen's left edge and to the taskbar
+BAR = 40                 # the taskbar's height (its exclusive zone keeps us above it anyway)
+SLIDE = 12               # px the drawer travels while it fades in
+OPEN_MS = 140
+CLOSE_MS = 100
+# A click on the Start button (or the Search key) that takes the focus away
+# from the open drawer closes it; the same click then asks for it again, which
+# must not open it straight back: asked within this long, it stays closed.
+REOPEN_S = 0.5
+
+POWER = [
+    ("system-lock-screen-symbolic", "Lock", ["kite-lock"]),
+    ("weather-clear-night-symbolic", "Sleep", ["systemctl", "suspend"]),
+    ("document-save-symbolic", "Hibernate", ["systemctl", "hibernate"]),
+    ("system-reboot-symbolic", "Restart", ["systemctl", "reboot"]),
+    ("system-shutdown-symbolic", "Shut down", ["systemctl", "poweroff"]),
+    ("system-log-out-symbolic", "Sign out", None),       # the shell's own way (quick.sign_out)
+]
+FOLDERS = ("Settings", "System")          # first-run folders, in this order
+HIDDEN_EXEC = {"picom", "xfce4-session-logout", "xfce4-appfinder", "kite-start", "kite-shell",
+               "kite-lock", "kite-greeter", "kite-session"}
+SETTINGS_EXEC = {"kite-bluetooth"}         # system-category apps that are really settings
+# First run: KiteOS's favourites, installed ones only. Each entry is a list
+# of desktop ids; the first one installed is taken (ours, or the XFCE app it
+# replaces while ours is not there).
+DEFAULT_FAVOURITES = (
+    ("kite-install",),
+    ("brave-browser",),
+    ("onlyoffice-desktopeditors",),
+    ("code",),
+    ("kite-files", "thunar"),
+    ("kite-terminal", "xfce4-terminal"),
+    ("kite-text", "org.xfce.mousepad", "mousepad"),
+    ("kite-images", "org.xfce.ristretto", "ristretto"),
+    ("kite-apps",),
+    ("kite-settings",),
+)
+RECENT_KEEP = 10
+
+
+# ----------------------------------------------------------------- model --
+# No GTK here: tested with pytest (tests/shell/test_start_*.py).
+
+def classify(app):
+    """'hidden', 'settings', 'system' or 'app' (yours: stays loose)."""
+    cats = set(app["categories"])
+    exe = os.path.basename(app.get("exec") or "")
+    if exe in HIDDEN_EXEC or "Screensaver" in cats:
+        return "hidden"
+    if "PackageManager" in cats:
+        return "app"                       # App Centre is how you get apps
+    if exe in SETTINGS_EXEC or cats & {"Settings", "X-XFCE-SettingsDialog", "DesktopSettings", "HardwareSettings"}:
+        return "settings"
+    if cats & {"Development", "IDE", "WebBrowser", "Office", "Player", "Graphics", "Game"}:
+        return "app"
+    if cats & {"System", "Utility", "Monitor", "TerminalEmulator", "Core", "Archiving", "Mixer", "TextEditor"}:
+        return "system"
+    return "app"
+
+
+def visible(apps):
+    return [a for a in apps if classify(a) != "hidden"]
+
+
+def fkey(name):
+    return "folder:" + name
+
+
+def load_config(path=None):
+    try:
+        with open(path or CONFIG) as f:
+            data = json.load(f)
+        if isinstance(data.get("order"), list) and isinstance(data.get("folders"), dict):
+            return data
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def save_config(data, path=None):
+    path = path or CONFIG
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, path)
+
+
+def default_favourites(installed):
+    """KiteOS's first-run favourites that are INSTALLED (desktop ids), in order."""
+    out = []
+    for choices in DEFAULT_FAVOURITES:
+        for name in choices:
+            if name + ".desktop" in installed:
+                out.append(name + ".desktop")
+                break
+    return out
+
+
+def sync_config(cfg, apps, favourites=None):
+    """Bring the arrangement up to date with the installed apps: new apps are
+    placed (settings and system ones in their folder, the rest at the end),
+    removed ones dropped, one-app folders dissolved. Never re-sorts.
+    First run: FAVOURITES (else KiteOS's defaults) come first, then your
+    other apps, then the Settings and System folders; a favourite that is a
+    settings or system app is only in All apps, not also in its folder."""
+    shown = visible(apps)
+    ids = [a["id"] for a in shown]
+    kind = {a["id"]: classify(a) for a in shown}
+    if cfg is None:
+        have = set(ids)
+        if favourites is None:
+            favourites = default_favourites(have)
+        first = []
+        for f in favourites:
+            if f in have and f not in first:
+                first.append(f)
+        loose = sorted((a for a in shown if kind[a["id"]] == "app" and a["id"] not in first),
+                       key=lambda a: a["name"].lower())
+        folders = {}
+        for name, k in zip(FOLDERS, ("settings", "system")):
+            members = sorted((a for a in shown if kind[a["id"]] == k and a["id"] not in first),
+                             key=lambda a: a["name"].lower())
+            if members:
+                folders[name] = [a["id"] for a in members]
+        cfg = {"order": first + [a["id"] for a in loose] + [fkey(n) for n in folders],
+               "folders": folders, "known": ids, "recent": []}
+        return tidy(cfg)
+    order = list(cfg.get("order", []))
+    folders = {n: list(v) for n, v in cfg.get("folders", {}).items()}
+    known = set(cfg.get("known", []))
+    placed = {i for v in folders.values() for i in v} | {k for k in order if not k.startswith("folder:")}
+    for i in ids:
+        if i in placed:
+            continue
+        target = {"settings": "Settings", "system": "System"}.get(kind[i]) if i not in known else None
+        if target and target in folders:
+            folders[target].append(i)
+        else:
+            order.append(i)
+    live = set(ids)
+    order = [k for k in order if (k.startswith("folder:") and k[7:] in folders) or k in live]
+    folders = {n: [i for i in v if i in live] for n, v in folders.items()}
+    for n in folders:
+        if fkey(n) not in order:
+            order.append(fkey(n))
+    return tidy({"order": order, "folders": folders, "known": sorted(known | live),
+                 "recent": [i for i in cfg.get("recent", []) if i in live]})
+
+
+def tidy(cfg):
+    """A folder with one app left becomes that app, in the folder's place;
+    an empty one goes."""
+    order, folders = list(cfg["order"]), dict(cfg["folders"])
+    for name in list(folders):
+        members = folders[name]
+        if len(members) >= 2:
+            continue
+        pos = order.index(fkey(name)) if fkey(name) in order else len(order)
+        if fkey(name) in order:
+            order.remove(fkey(name))
+        if members and members[0] not in order:
+            order.insert(pos, members[0])
+        del folders[name]
+    return dict(cfg, order=order, folders=folders)
+
+
+def grid(apps, cfg):
+    """The drawer in your order: ('folder', name) or ('app', id)."""
+    have = {a["id"] for a in apps}
+    out = []
+    for k in cfg["order"]:
+        if k.startswith("folder:") and k[7:] in cfg["folders"]:
+            out.append(("folder", k[7:]))
+        elif k in have:
+            out.append(("app", k))
+    return out
+
+
+def move_item(seq, key, target, after):
+    """KEY moved next to TARGET (before it, or AFTER it)."""
+    out = [k for k in seq if k != key]
+    if target not in out:
+        return out + [key]
+    pos = out.index(target) + (1 if after else 0)
+    return out[:pos] + [key] + out[pos:]
+
+
+def new_folder_name(folders, base="Folder"):
+    if base not in folders:
+        return base
+    n = 2
+    while "%s %d" % (base, n) in folders:
+        n += 1
+    return "%s %d" % (base, n)
+
+
+def make_folder(cfg, app_id, target_id):
+    """APP_ID dropped on TARGET_ID: a new folder with both, where the target was."""
+    folders = {n: [i for i in v if i != app_id] for n, v in cfg["folders"].items()}
+    name = new_folder_name(folders)
+    order = [k for k in cfg["order"] if k != app_id]
+    pos = order.index(target_id) if target_id in order else len(order)
+    order = [k for k in order if k != target_id]
+    order.insert(pos, fkey(name))
+    folders[name] = [target_id, app_id]
+    return tidy(dict(cfg, order=order, folders=folders))
+
+
+def add_to_folder(cfg, name, app_id):
+    folders = {n: [i for i in v if i != app_id] for n, v in cfg["folders"].items()}
+    order = [k for k in cfg["order"] if k != app_id]
+    folders.setdefault(name, []).append(app_id)
+    if fkey(name) not in order:
+        order.append(fkey(name))
+    return tidy(dict(cfg, order=order, folders=folders))
+
+
+def remove_from_folder(cfg, name, app_id):
+    """The app leaves the folder and goes right after it in the drawer."""
+    folders = dict(cfg["folders"])
+    folders[name] = [i for i in folders.get(name, []) if i != app_id]
+    order = list(cfg["order"])
+    if app_id not in order:              # already loose as well: no second copy
+        pos = order.index(fkey(name)) + 1 if fkey(name) in order else len(order)
+        order.insert(pos, app_id)
+    return tidy(dict(cfg, order=order, folders=folders))
+
+
+def rename_folder(cfg, old, new):
+    """The folder OLD called NEW; unchanged when NEW is empty or taken."""
+    new = (new or "").strip()
+    if old not in cfg["folders"] or not new or new == old or new in cfg["folders"]:
+        return cfg
+    folders = {(new if n == old else n): v for n, v in cfg["folders"].items()}
+    order = [fkey(new) if k == fkey(old) else k for k in cfg["order"]]
+    return dict(cfg, folders=folders, order=order)
+
+
+def unfold(cfg, name):
+    """The folder goes; its apps take its place in All apps."""
+    order = list(cfg["order"])
+    pos = order.index(fkey(name)) if fkey(name) in order else len(order)
+    order[pos:pos + 1] = [i for i in cfg["folders"].get(name, []) if i not in order]
+    folders = {n: v for n, v in cfg["folders"].items() if n != name}
+    return dict(cfg, order=order, folders=folders)
+
+
+def commit_drop(cfg, src, src_folder, dest_folder, live):
+    """SRC was dropped in DEST_FOLDER (None: All apps), whose order is now
+    LIVE (SRC at its new place). It leaves SRC_FOLDER (None: All apps) when
+    it came from elsewhere."""
+    order = list(cfg["order"])
+    folders = {n: list(v) for n, v in cfg["folders"].items()}
+    if dest_folder is None:
+        for n in folders:
+            folders[n] = [i for i in folders[n] if i != src]
+        known = set(order) | {src}
+        order = [k for k in live if k in known]
+    else:
+        order = [k for k in order if k != src]
+        for n in folders:
+            if n != dest_folder:
+                folders[n] = [i for i in folders[n] if i != src]
+        members = set(folders.get(dest_folder, [])) | {src}
+        folders[dest_folder] = [i for i in live if i in members]
+    return tidy(dict(cfg, order=order, folders=folders))
+
+
+def record_use(cfg, app_id):
+    """APP_ID was just opened: first in the recently used list."""
+    recent = [app_id] + [i for i in cfg.get("recent", []) if i != app_id]
+    return dict(cfg, recent=recent[:RECENT_KEEP])
+
+
+def recent_row(cfg, installed, n=COLUMNS):
+    """The recently used row: the last N apps opened that are still installed."""
+    return [i for i in cfg.get("recent", []) if i in installed][:n]
+
+
+def search(apps, query, settings_ids):
+    """(best matches, settings) for QUERY: name starts with it, then a word of
+    the name does, then the name contains it, then keywords or command."""
+    q = query.strip().lower()
+    if not q:
+        return [], []
+    ranked = []
+    for a in apps:
+        name = a["name"].lower()
+        if name.startswith(q):
+            rank = 0
+        elif any(w.startswith(q) for w in name.replace("-", " ").split()):
+            rank = 1
+        elif q in name:
+            rank = 2
+        elif q in " ".join([a.get("generic", ""), " ".join(a.get("keywords", [])), a.get("exec", "")]).lower():
+            rank = 3
+        else:
+            continue
+        ranked.append((rank, name, a["id"]))
+    ids = [i for _, _, i in sorted(ranked)]
+    return [i for i in ids if i not in settings_ids], [i for i in ids if i in settings_ids]
+
+
+def drop_zone(x, width, into_allowed):
+    """Where over a tile WIDTH wide a drag at X lands: 'before', 'into' (the
+    middle: make or fill a folder) or 'after'."""
+    w = width or 1
+    if not into_allowed:
+        return "before" if x < w / 2 else "after"
+    return "before" if x < w * 0.3 else ("after" if x > w * 0.7 else "into")
+
+
+def drawer_height(monitor_height, bar=BAR, gap=GAP, wanted=HEIGHT):
+    """The drawer's height on a monitor this high: WANTED, or what fits."""
+    return max(240, min(wanted, monitor_height - bar - 2 * gap))
+
+
+def ease_out(t):
+    t = min(1.0, max(0.0, t))
+    return 1.0 - (1.0 - t) * (1.0 - t)
+
+
+# -------------------------------------------------------------------- UI --
+
+FOLDER_PREVIEW = 4      # a folder's icon always shows a 2x2 grid, empty cells included
+MINI = 17               # px of each icon in that grid
+HOLD_OPEN_MS = 700      # an app held over a folder this long opens it
+BAR_HIDE_MS = 600       # the scroll bar fades this long after scrolling stops
+SEARCH_HINT = "Search apps and settings"
+FOLDER_COLUMNS = 4      # an open folder shows 4 x 3 apps, then scrolls
+FOLDER_SPACING = (8, 14)  # px between rows, columns of apps in an open folder
+PANEL_W, PANEL_H = 480, 370
+FOLDER_ICON = 36        # app icons in an open folder (compact tiles)
+APP_ICON = 42
+
+_start = None
+_css_loaded = False
+
+
+def _make_start(app):
+    """The GTK half, built on first use so that the data code above can be
+    imported (and tested) without a screen."""
+    import hashlib
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    gi.require_version("GtkLayerShell", "0.1")
+    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, GtkLayerShell, Pango
+
+    def load_css():
+        """The shell loads start.css too; twice is harmless."""
+        global _css_loaded
+        if _css_loaded:
+            return
+        _css_loaded = True
+        path = os.path.join(SHARE, "start.css")
+        if not os.path.exists(path):
+            return
+        provider = Gtk.CssProvider()
+        try:
+            provider.load_from_path(path)
+        except GLib.Error as e:
+            print("kiteshell.start: %s" % e.message, file=sys.stderr)
+            return
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def cached_icon(theme, gicon, size, scale):
+        """GICON drawn at SIZE (x SCALE), from ICON_CACHE when the icon file
+        is no newer than the cached copy; None if the theme has no such icon."""
+        info = theme.lookup_by_gicon_for_scale(gicon, size, scale, Gtk.IconLookupFlags.FORCE_SIZE)
+        if info is None:
+            return None
+        src = info.get_filename()
+        path = None
+        if src:
+            key = hashlib.sha1(("%s|%d|%d" % (src, size, scale)).encode()).hexdigest()
+            path = os.path.join(ICON_CACHE, key + ".png")
+            try:
+                if os.path.getmtime(path) >= os.path.getmtime(src):
+                    return GdkPixbuf.Pixbuf.new_from_file(path)
+            except (OSError, GLib.Error):
+                pass
+        try:
+            pb = info.load_icon()
+        except GLib.Error:
+            return None
+        if path is not None:
+            try:
+                os.makedirs(ICON_CACHE, exist_ok=True)
+                pb.savev(path + ".tmp", "png", [], [])
+                os.replace(path + ".tmp", path)
+            except (OSError, GLib.Error):
+                pass
+        return pb
+
+    def load_apps():
+        apps, seen = [], set()
+        for info in Gio.AppInfo.get_all():
+            if not info.should_show() or not isinstance(info, Gio.DesktopAppInfo):
+                continue
+            aid = info.get_id()
+            if aid in seen:
+                continue
+            seen.add(aid)
+            apps.append({"id": aid, "name": info.get_display_name() or info.get_name(),
+                         "generic": info.get_generic_name() or "",
+                         "keywords": list(info.get_keywords() or []),
+                         "categories": [c for c in (info.get_categories() or "").split(";") if c],
+                         "exec": info.get_executable() or "", "info": info})
+        return apps
+
+    def style(widget, *names):
+        ctx = widget.get_style_context()
+        for name in names:
+            ctx.add_class(name)
+        return widget
+
+    class Start:
+        def __init__(self, application):
+            self.app = application
+            self.window = None
+            self.is_open = False
+            self.closed_by_focus = 0.0   # when losing the focus last closed it (monotonic)
+            self.apps_dirty = False      # apps installed or removed since the list was read
+            self.prepare_id = 0
+            self.focus_id = 0
+            self.busy = 0                # a menu, popover or drag is open: losing focus is not "outside"
+            self.drag = None             # {"src", "from" (None: All apps, else a folder), "zone", "target"}
+            self.hold_timer = 0
+            self.was_active = False
+            self.tick = 0
+            self.anim = None
+            self.level = 0.0
+            self.folder = None
+            self.flows = []
+            self.main_flow = None
+            self.folder_flow = None
+            for name, handler in (("start", lambda *_: self.toggle()),
+                                  ("start-search", lambda *_: self.toggle(search=True))):
+                action = Gio.SimpleAction.new(name, None)
+                action.connect("activate", handler)
+                application.add_action(action)
+            load_css()
+            self.load(first_run=True)
+            self.build()
+            # An app installed or removed (a .desktop file added, changed or
+            # deleted) shows in the drawer without a restart.
+            self.monitor = Gio.AppInfoMonitor.get()
+            self.monitor.connect("changed", self.on_apps_changed)
+            self.prepare()
+            # One of the panel's pop-ups opening closes Start.
+            try:
+                from . import popup
+                popup.opened_hooks.append(lambda _p: self.close(animate=False))
+            except Exception:
+                pass
+
+        # ---------------------------------------------------- open, close --
+        def toggle(self, search=False):
+            if self.is_open:
+                self.close()
+            elif time.monotonic() - self.closed_by_focus >= REOPEN_S:
+                self.open()
+
+        def open(self):
+            if self.is_open:
+                return
+            try:
+                from . import popup
+                popup.close_all()
+            except Exception:
+                pass
+            if self.prepare_id or self.apps_dirty:
+                if self.prepare_id:
+                    GLib.source_remove(self.prepare_id)
+                self.prepare()
+            display = Gdk.Display.get_default()
+            monitor = display.get_monitor(0) if display.get_n_monitors() else None
+            if monitor is not None:
+                GtkLayerShell.set_monitor(self.window, monitor)
+                height = drawer_height(monitor.get_geometry().height)
+            else:
+                height = HEIGHT
+            self.card.set_size_request(WIDTH, height)
+            self.is_open = True
+            self.was_active = False
+            self.busy = 0
+            self.closed_by_focus = 0.0
+            self.level = 0.0
+            self.apply_level()
+            self.window.show()
+            self.window.present()
+            self.entry.grab_focus()
+            self.animate(1.0, OPEN_MS)
+
+        def close(self, animate=True, by_focus=False):
+            if not self.is_open:
+                return
+            self.is_open = False
+            if self.folder is not None:
+                self.rename_folder()
+                self.folder = None
+                self.draw_panel()
+            if by_focus:
+                self.closed_by_focus = time.monotonic()
+            if animate and self.window.get_mapped():
+                self.animate(0.0, CLOSE_MS)
+            else:
+                self.finish(0.0)
+            self.prepare_later(CLOSE_MS + 200)          # after the slide-out
+
+        def stop(self):
+            self.stop_animation()
+            for name in ("prepare_id", "focus_id", "hold_timer"):
+                if getattr(self, name):
+                    GLib.source_remove(getattr(self, name))
+                    setattr(self, name, 0)
+            if self.window is not None:
+                self.window.destroy()
+                self.window = None
+
+        def prepare(self, *_):
+            """Get the closed drawer ready for the next opening: search box
+            empty, no folder open, at the top, the app list up to date. Done
+            while closed, so opening only has to show it."""
+            self.prepare_id = 0
+            if self.is_open:
+                return False
+            if self.apps_dirty:
+                self.apps_dirty = False
+                self.load()
+            self.folder = None
+            if self.entry.get_text():
+                self.entry.set_text("")
+            self.refresh()
+            self.scroll.get_vadjustment().set_value(0)
+            return False
+
+        def prepare_later(self, ms=0):
+            if self.prepare_id:
+                GLib.source_remove(self.prepare_id)
+            self.prepare_id = GLib.timeout_add(ms, self.prepare)
+
+        def load(self, first_run=False):
+            """The installed apps, and the arrangement brought up to date."""
+            self.apps = load_apps()
+            self.by_id = {a["id"]: a for a in self.apps}
+            self.shown = visible(self.apps)
+            self.settings_ids = {a["id"] for a in self.shown if classify(a) == "settings"}
+            old = load_config() if first_run else self.cfg
+            self.cfg = sync_config(old, self.apps)
+            if self.cfg != old:
+                self.save()
+
+        def on_apps_changed(self, *_):
+            self.apps_dirty = True
+            if not self.is_open:
+                self.prepare_later(1000)     # an install changes many files at once
+            elif self.drag is None and self.busy == 0 and self.folder is None \
+                    and not self.entry.get_text():
+                self.apps_dirty = False
+                self.load()
+                self.refresh()
+
+        def save(self):
+            try:
+                save_config(self.cfg)
+            except OSError as e:
+                print("kiteshell.start: cannot save: %s" % e, file=sys.stderr)
+
+        def busy_add(self, n):
+            self.busy = max(0, self.busy + n)
+
+        # ------------------------------------------------------ the fade --
+        def apply_level(self):
+            self.card.set_opacity(self.level)
+            self.card.set_margin_bottom(GAP - SLIDE + int(round(SLIDE * self.level)))
+
+        def animate(self, target, duration):
+            self.stop_animation()
+            if not Gtk.Settings.get_default().get_property("gtk-enable-animations"):
+                self.finish(target)
+                return
+            self.anim = (None, duration * 1000.0, self.level, target)
+            self.tick = self.window.add_tick_callback(self.on_tick)
+
+        def stop_animation(self):
+            if self.tick and self.window is not None:
+                self.window.remove_tick_callback(self.tick)
+            self.tick = 0
+            self.anim = None
+
+        def finish(self, target):
+            self.stop_animation()
+            self.level = target
+            self.apply_level()
+            if target <= 0.0 and not self.is_open:
+                self.window.hide()
+
+        def on_tick(self, _widget, clock):
+            start, duration, begin, target = self.anim
+            now = clock.get_frame_time()
+            if start is None:
+                start = now
+                self.anim = (start, duration, begin, target)
+            t = ease_out((now - start) / duration)
+            self.level = begin + (target - begin) * t
+            if t >= 1.0:
+                self.tick = 0
+                self.anim = None
+                self.finish(target)
+                return False
+            self.apply_level()
+            return True
+
+        # ------------------------------------------------------- window --
+        def build(self):
+            win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL, decorated=False)
+            win.set_title("KiteOS Start")
+            style(win, "kite-start-window")
+            visual = win.get_screen().get_rgba_visual()
+            if visual is not None:
+                win.set_visual(visual)
+            win.set_app_paintable(True)
+            if GtkLayerShell.is_supported():
+                GtkLayerShell.init_for_window(win)
+                GtkLayerShell.set_namespace(win, NAMESPACE)
+                GtkLayerShell.set_layer(win, GtkLayerShell.Layer.TOP)
+                for edge in (GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT,
+                             GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM):
+                    GtkLayerShell.set_anchor(win, edge, True)
+                GtkLayerShell.set_exclusive_zone(win, 0)
+                # The keyboard while open (typing searches at once); "on
+                # demand", so activating another window takes it away and
+                # Start closes.
+                GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.ON_DEMAND)
+            win.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+            win.connect("delete-event", lambda *_: self.close() or True)
+            win.connect("key-press-event", self.on_key)
+            win.connect("button-press-event", self.on_press)
+            win.connect("focus-out-event", self.on_focus_out)
+            win.connect("notify::is-active", lambda w, *_: w.is_active() and setattr(self, "was_active", True))
+            self.window = win
+
+            holder = Gtk.Box()
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.START,
+                           valign=Gtk.Align.END, margin_start=GAP, margin_bottom=GAP)
+            style(card, "kite-start")
+            card.set_size_request(WIDTH, HEIGHT)
+            self.card = card
+            holder.pack_start(card, False, False, 0)
+            win.add(holder)
+
+            self.entry = Gtk.SearchEntry()
+            style(self.entry, "search")
+            self.entry.get_accessible().set_name(SEARCH_HINT)
+            self.entry.connect("search-changed", lambda *_: self.refresh())
+            self.entry.connect("activate", self.open_first)
+            # GTK 3 hides an entry's placeholder while it has the focus, and
+            # the search box has it whenever the drawer is open; so the hint
+            # is a label over the empty box instead, shown focused or not.
+            self.hint = style(Gtk.Label(label=SEARCH_HINT, halign=Gtk.Align.START), "hint")
+            search = Gtk.Overlay(margin_start=20, margin_end=20, margin_top=16, margin_bottom=12)
+            search.add(self.entry)
+            search.add_overlay(self.hint)
+            search.set_overlay_pass_through(self.hint, True)
+            self.entry.connect("changed", lambda e: self.hint.set_visible(not e.get_text()))
+            self.entry.connect("size-allocate", lambda e, _a: self.hint.set_margin_start(e.get_text_area().x))
+            card.pack_start(search, False, False, 0)
+
+            # The drawer, with an open folder as a card over it.
+            self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
+                                   margin_start=14, margin_end=14, margin_top=4, margin_bottom=20)
+            area = Gtk.EventBox()          # drop on empty space: the end of All apps
+            area.add(self.content)
+            self.dest(area, "main-end")
+            scroll = Gtk.ScrolledWindow()
+            self.quick_scrollbar(scroll)
+            scroll.add(area)
+            self.scroll = scroll
+            overlay = Gtk.Overlay()
+            overlay.add(scroll)
+            # The drawer dims while a folder is open (a click on it closes the
+            # folder: on_press_capture), and an app dragged out of the folder
+            # onto it closes the folder, so the drag goes on in All apps.
+            self.layer = style(Gtk.EventBox(), "dim")
+            self.dest(self.layer, "outside-panel")
+            overlay.add_overlay(self.layer)
+            overlay.add_overlay(self.build_folder())
+            card.pack_start(overlay, True, True, 0)
+            card.pack_start(self.footer(), False, False, 0)
+            holder.show_all()
+            self.layer.hide()
+            self.frev.set_reveal_child(False)
+
+            # While a folder is open, a click anywhere else in the drawer (the
+            # search box and the footer too) only closes the folder.
+            self.outside = Gtk.GestureMultiPress(widget=win, button=0)
+            self.outside.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            self.outside.connect("pressed", self.on_press_capture)
+
+        def build_folder(self):
+            """An open folder: a card over the dimmed drawer, its name on top."""
+            self.frev = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.CROSSFADE,
+                                     transition_duration=120, halign=Gtk.Align.CENTER,
+                                     valign=Gtk.Align.CENTER)
+            fcard = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "folder")
+            fcard.set_size_request(PANEL_W, PANEL_H)
+            root = Gtk.EventBox()                       # drop on empty space: the folder's end
+            root.set_visible_window(False)
+            self.dest(root, "folder-end")
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self.title = Gtk.Entry(has_frame=False, xalign=0.5, margin_top=14, margin_bottom=4,
+                                   margin_start=40, margin_end=40)
+            style(self.title, "folder-title")
+            self.title.connect("activate", self.rename_folder)
+            self.title.connect("focus-out-event", self.rename_folder)
+            inner.pack_start(self.title, False, False, 0)
+            self.panel_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            fscroll = Gtk.ScrolledWindow(margin=12)
+            self.quick_scrollbar(fscroll)
+            fscroll.add(self.panel_box)
+            inner.pack_start(fscroll, True, True, 0)
+            root.add(inner)
+            fcard.pack_start(root, True, True, 0)
+            self.frev.add(fcard)
+            self.fcard = fcard
+            return self.frev
+
+        def quick_scrollbar(self, scroll):
+            """A scroll bar that shows while the list scrolls or the pointer is
+            on it and fades BAR_HIDE_MS after. GTK 3's overlay bar stays about
+            three seconds, and that delay is fixed in GTK."""
+            scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            scroll.set_overlay_scrolling(False)
+            bar = scroll.get_vscrollbar()
+            bar.set_opacity(0)
+            state = {"wait": 0, "fade": 0, "over": False}
+
+            def stop(key):
+                if state[key]:
+                    GLib.source_remove(state[key])
+                    state[key] = 0
+
+            def fade():
+                left = max(bar.get_opacity() - 0.25, 0)
+                bar.set_opacity(left)
+                if left == 0:
+                    state["fade"] = 0
+                    return False
+                return True
+
+            def later():
+                state["wait"] = 0
+                if not state["over"]:
+                    state["fade"] = GLib.timeout_add(30, fade)
+                return False
+
+            def show(*_):
+                if not self.is_open:
+                    return                  # prepare() scrolling the closed drawer to the top
+                stop("wait")
+                stop("fade")
+                bar.set_opacity(1)
+                state["wait"] = GLib.timeout_add(BAR_HIDE_MS, later)
+
+            def over(on):
+                state["over"] = on
+                show()
+                return False
+
+            scroll.get_vadjustment().connect("value-changed", show)
+            bar.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+            bar.connect("enter-notify-event", lambda *_: over(True))
+            bar.connect("leave-notify-event", lambda *_: over(False))
+
+        def footer(self):
+            bar = style(Gtk.Box(spacing=12), "footer")
+            name = GLib.get_real_name()
+            if not name or name == "Unknown":
+                name = GLib.get_user_name()
+            avatar = None
+            for path in (os.path.expanduser("~/.face"),
+                         "/var/lib/AccountsService/icons/" + GLib.get_user_name()):
+                if os.path.isfile(path) and os.access(path, os.R_OK):
+                    try:
+                        scale = self.window.get_scale_factor()
+                        pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 32 * scale, 32 * scale, True)
+                        avatar = Gtk.Image.new_from_surface(Gdk.cairo_surface_create_from_pixbuf(pb, scale, None))
+                        break
+                    except GLib.Error:
+                        pass
+            if avatar is None:
+                avatar = Gtk.Image.new_from_icon_name("avatar-default", Gtk.IconSize.DND)
+                avatar.set_pixel_size(32)
+            style(avatar, "avatar")
+            bar.pack_start(avatar, False, False, 0)
+            bar.pack_start(style(Gtk.Label(label=name, xalign=0, ellipsize=Pango.EllipsizeMode.END), "name"),
+                           True, True, 0)
+            power = style(Gtk.MenuButton(valign=Gtk.Align.CENTER), "round")
+            power.add(Gtk.Image.new_from_icon_name("system-shutdown-symbolic", Gtk.IconSize.MENU))
+            power.set_tooltip_text("Power")
+            pop = style(Gtk.Popover(relative_to=power, position=Gtk.PositionType.TOP), "kite-start-popover")
+            items = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            for icon, label, cmd in POWER:
+                b = style(Gtk.Button(), "menu-row")
+                row = Gtk.Box(spacing=10)
+                row.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU), False, False, 0)
+                row.pack_start(Gtk.Label(label=label, xalign=0), True, True, 0)
+                b.add(row)
+                b.connect("clicked", lambda _b, c=cmd, p=pop: (p.popdown(), self.power(c)))
+                items.pack_start(b, False, False, 0)
+            items.show_all()
+            pop.add(items)
+            pop.connect("show", lambda *_: self.busy_add(1))
+            pop.connect("closed", lambda *_: self.busy_add(-1))
+            power.set_popover(pop)
+            bar.pack_end(power, False, False, 0)
+            return bar
+
+        # -------------------------------------------------------- tiles --
+        def icon(self, app_, size):
+            gicon = app_["info"].get_icon() or Gio.ThemedIcon.new("application-x-executable")
+            scale = self.window.get_scale_factor() if self.window is not None else 1
+            pb = cached_icon(Gtk.IconTheme.get_default(), gicon, size, scale)
+            if pb is None:
+                img = Gtk.Image.new_from_gicon(gicon, Gtk.IconSize.DIALOG)
+                img.set_pixel_size(size)
+                return img
+            return Gtk.Image.new_from_surface(Gdk.cairo_surface_create_from_pixbuf(pb, scale, None))
+
+        def tile(self, kind, key, where, ghost=False):
+            """WHERE: 'main', a folder name, 'recent' or 'search'. Only tiles
+            in All apps and in a folder can be dragged and dropped on."""
+            t = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6), "tile")
+            if ghost:
+                style(t, "ghost")
+            if kind == "folder":
+                # Always a 2x2 grid of MINI icons: the same size for 2 apps or 25.
+                grid_ = style(Gtk.Grid(row_spacing=3, column_spacing=3, halign=Gtk.Align.CENTER),
+                              "folder-icon")
+                members = self.cfg["folders"].get(key, [])
+                for n in range(FOLDER_PREVIEW):
+                    if n < len(members) and members[n] in self.by_id:
+                        cell = self.icon(self.by_id[members[n]], MINI)
+                    else:
+                        cell = Gtk.Box()
+                    cell.set_size_request(MINI, MINI)
+                    grid_.attach(cell, n % 2, n // 2, 1, 1)
+                t.pack_start(grid_, False, False, 0)
+                name = key
+            else:
+                compact = where not in ("main", "recent", "search")    # in an open folder
+                t.pack_start(self.icon(self.by_id[key], FOLDER_ICON if compact else APP_ICON), False, False, 0)
+                name = self.by_id[key]["name"]
+            lab = Gtk.Label(label=name, max_width_chars=11, justify=Gtk.Justification.CENTER)
+            lab.set_line_wrap(True)                    # long names take two lines, then "…"
+            lab.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            lab.set_lines(2)
+            lab.set_ellipsize(Pango.EllipsizeMode.END)
+            t.pack_start(lab, False, False, 0)
+
+            ev = Gtk.EventBox()
+            ev.add(t)
+            ev.kite = (kind, key)
+            ev.where = where
+            ev.box = t
+            ev.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+            ev.connect("enter-notify-event", lambda *_: t.get_style_context().add_class("hover") or False)
+            ev.connect("leave-notify-event", lambda w, e: (e.detail != Gdk.NotifyType.INFERIOR
+                                                           and t.get_style_context().remove_class("hover")) or False)
+            ev.connect("button-press-event", self.on_button)
+            if where in ("recent", "search") or ghost:
+                return ev
+            ev.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, [], Gdk.DragAction.MOVE)
+            ev.drag_source_add_text_targets()
+            if kind == "app" and self.by_id[key]["info"].get_icon():
+                ev.drag_source_set_icon_gicon(self.by_id[key]["info"].get_icon())
+            else:
+                ev.drag_source_set_icon_name("folder")
+            ev.connect("drag-begin", self.on_drag_begin)
+            ev.connect("drag-data-get", lambda w, ctx, data, *_: data.set_text(self.item_key(w.kite), -1))
+            ev.connect("drag-end", self.on_drag_end)
+            self.dest(ev, "tile")
+            return ev
+
+        @staticmethod
+        def item_key(kite):
+            kind, key = kite
+            return fkey(key) if kind == "folder" else key
+
+        def dest(self, widget, role):
+            widget.role = role
+            widget.drag_dest_set(Gtk.DestDefaults.DROP, [], Gdk.DragAction.MOVE)
+            widget.drag_dest_add_text_targets()
+            widget.connect("drag-motion", self.on_drag_motion)
+            widget.connect("drag-leave", self.on_drag_leave)
+            widget.connect("drag-data-received", self.on_drop)
+
+        def flow(self, items, where, live=None, columns=COLUMNS, spacing=(4, 4)):
+            """A grid of tiles; with LIVE (a list of keys) it is kept sorted by
+            that list, so tiles move aside while something is dragged."""
+            fb = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.SINGLE, homogeneous=True,
+                             min_children_per_line=columns, max_children_per_line=columns,
+                             activate_on_single_click=True, row_spacing=spacing[0], column_spacing=spacing[1],
+                             valign=Gtk.Align.START)
+            fb.connect("child-activated", self.on_activate)
+            fb.where = where
+            for kind, key in items:
+                fb.add(self.tile(kind, key, where))
+            if live is not None:
+                fb.live = live
+                fb.set_sort_func(self.sort_live, fb)
+            return fb
+
+        def sort_live(self, a, b, fb):
+            ka, kb = self.item_key(a.get_child().kite), self.item_key(b.get_child().kite)
+            ia = fb.live.index(ka) if ka in fb.live else len(fb.live)
+            ib = fb.live.index(kb) if kb in fb.live else len(fb.live)
+            return ia - ib
+
+        @staticmethod
+        def heading(text, after_section=False):
+            # A heading under another section stands clear of that section's apps.
+            lab = Gtk.Label(label=text, xalign=0, margin_start=10, margin_bottom=6,
+                            margin_top=18 if after_section else 4)
+            return style(lab, "heading")
+
+        def refresh(self):
+            """Draw the drawer (and the open folder, if there is one)."""
+            for child in self.content.get_children():
+                self.content.remove(child)
+                child.destroy()
+            self.flows = []
+            self.main_flow = None
+            q = self.entry.get_text()
+            if q.strip():
+                best, sett = search(self.shown, q, self.settings_ids)
+                for title, ids in (("Best matches", best), ("Settings", sett)):
+                    if ids:
+                        self.content.pack_start(self.heading(title, bool(self.flows)), False, False, 0)
+                        self.flows.append(self.flow([("app", i) for i in ids], "search"))
+                        self.content.pack_start(self.flows[-1], False, False, 0)
+                if not best and not sett:
+                    empty = style(Gtk.Label(label="No apps or settings match", margin_top=40), "empty")
+                    self.content.pack_start(empty, False, False, 0)
+            else:
+                recent = recent_row(self.cfg, {a["id"] for a in self.shown})
+                if recent:
+                    self.content.pack_start(self.heading("Recent apps"), False, False, 0)
+                    self.flows.append(self.flow([("app", i) for i in recent], "recent"))
+                    self.content.pack_start(self.flows[-1], False, False, 0)
+                self.content.pack_start(self.heading("All apps", bool(recent)), False, False, 0)
+                items = grid(self.shown, self.cfg)
+                self.main_flow = self.flow(items, "main", live=[self.item_key(i) for i in items])
+                self.flows.append(self.main_flow)
+                self.content.pack_start(self.main_flow, False, False, 0)
+            self.content.show_all()
+            self.draw_panel()
+            if q.strip() and self.flows:
+                first = self.flows[0].get_child_at_index(0)
+                if first is not None:
+                    self.flows[0].select_child(first)
+
+        def draw_panel(self):
+            for child in self.panel_box.get_children():
+                self.panel_box.remove(child)
+                child.destroy()
+            self.folder_flow = None
+            if self.folder is None or self.folder not in self.cfg["folders"] or self.entry.get_text().strip():
+                self.folder = None
+                self.layer.hide()
+                self.frev.set_reveal_child(False)
+                return
+            members = self.cfg["folders"][self.folder]
+            self.title.set_text(self.folder)
+            self.folder_flow = self.flow([("app", i) for i in members if i in self.by_id], self.folder,
+                                         live=list(members), columns=FOLDER_COLUMNS, spacing=FOLDER_SPACING)
+            self.panel_box.pack_start(self.folder_flow, False, False, 0)
+            self.panel_box.show_all()
+            self.layer.show_all()
+            self.frev.set_reveal_child(True)
+            # Focus on the apps, not the name: a stray key must not rename it.
+            first = self.folder_flow.get_child_at_index(0)
+            if first is not None and self.is_open:
+                first.grab_focus()
+            self.title.select_region(0, 0)
+
+        # ------------------------------------------------------ actions --
+        def on_activate(self, _flow, child):
+            kind, key = child.get_child().kite
+            if kind == "folder":
+                self.open_folder(key)
+            else:
+                self.launch(key)
+
+        def open_first(self, *_):
+            for fb in self.flows:
+                child = fb.get_child_at_index(0)
+                if child is not None:
+                    self.on_activate(fb, child)
+                    return
+
+        def launch(self, app_id):
+            """Start the app. GLib starts it through a short-lived middle
+            process, so it is not the shell's child: it lives on when the
+            shell ends or restarts."""
+            self.cfg = record_use(self.cfg, app_id)
+            self.save()
+            ctx = self.window.get_display().get_app_launch_context()
+            try:
+                self.by_id[app_id]["info"].launch_uris_as_manager(
+                    [], ctx, GLib.SpawnFlags.SEARCH_PATH, None, None, None, None)
+            except GLib.Error as e:
+                print("kiteshell.start: %s" % e.message, file=sys.stderr)
+            self.close()
+
+        def power(self, cmd):
+            self.close(animate=False)
+            if cmd is None:
+                try:
+                    from . import quick
+                    quick.sign_out()
+                    return
+                except Exception as e:      # the panel's part is missing: logind's way
+                    print("kiteshell.start: sign out: %s" % e, file=sys.stderr)
+                    sid = os.environ.get("XDG_SESSION_ID")
+                    cmd = ["loginctl", "terminate-session", sid] if sid else None
+            if cmd:
+                try:
+                    GLib.spawn_async(cmd, flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL)
+                except GLib.Error as e:
+                    print("kiteshell.start: %s" % e.message, file=sys.stderr)
+
+        def open_folder(self, name):
+            self.folder = name
+            self.draw_panel()
+
+        def on_press_capture(self, gesture, _n, x, y):
+            """With a folder open: a press outside the folder but inside the
+            drawer only closes the folder."""
+            if self.folder is None:
+                return
+            for widget, inside_closes in ((self.fcard, False), (self.card, True)):
+                spot = widget.translate_coordinates(self.window, 0, 0)
+                if spot is None:
+                    continue
+                w, h = widget.get_allocated_width(), widget.get_allocated_height()
+                if spot[0] <= x < spot[0] + w and spot[1] <= y < spot[1] + h:
+                    if inside_closes:
+                        gesture.set_state(Gtk.EventSequenceState.CLAIMED)   # the click goes no further
+                        self.close_folder()
+                    return
+
+        def on_press(self, _window, event):
+            """A press nobody in the drawer took: outside the drawer it closes."""
+            if not self.is_open:
+                return True
+            spot = self.card.translate_coordinates(self.window, 0, 0)
+            area = self.card.get_allocation()
+            if spot is not None and not (spot[0] <= event.x_root < spot[0] + area.width and
+                                         spot[1] <= event.y_root < spot[1] + area.height):
+                self.close()
+                return True
+            return False
+
+        def close_folder(self):
+            self.rename_folder()
+            self.folder = None
+            self.draw_panel()
+            self.refresh()          # the folder's icon shows its new contents
+            self.entry.grab_focus_without_selecting()
+
+        def rename_folder(self, *_):
+            if self.folder is None:
+                return False
+            cfg = rename_folder(self.cfg, self.folder, self.title.get_text())
+            if cfg is not self.cfg:
+                self.folder = self.title.get_text().strip()
+                self.cfg = cfg
+                self.save()
+            return False
+
+        def changed(self):
+            self.cfg = tidy(self.cfg)
+            if self.folder is not None and self.folder not in self.cfg["folders"]:
+                self.folder = None
+            self.save()
+            self.refresh()
+
+        # ---------------------------------------------------- drag & drop --
+        # Like Android: over the edges of a tile, the others move aside to
+        # show where the app will land; over the middle of a tile in All apps,
+        # it highlights to make (or fill) a folder, and a folder held this way
+        # opens. Out of an open folder, the folder closes and the drag goes on
+        # in All apps.
+        def on_drag_begin(self, widget, _ctx):
+            self.busy_add(1)
+            self.drag = {"src": self.item_key(widget.kite), "from": None if widget.where == "main" else widget.where,
+                         "zone": None, "target": None, "dropped": False}
+            widget.box.get_style_context().add_class("dragged")
+
+        def on_drag_end(self, _widget, _ctx):
+            self.busy_add(-1)
+            self.stop_hold()
+            dropped = self.drag and self.drag.get("dropped")
+            self.drag = None
+            if not dropped:
+                self.refresh()     # cancelled: everything back where it was
+
+        @staticmethod
+        def flow_of(widget):
+            """The FlowBox a tile is in, and that flow's container: None (All
+            apps) or the open folder's name."""
+            w = widget
+            while w is not None and not isinstance(w, Gtk.FlowBox):
+                w = w.get_parent()
+            if w is None or not hasattr(w, "live"):
+                return None, None
+            return w, (None if w.where == "main" else w.where)
+
+        def ensure_ghost(self, fb, src):
+            """Dragging into a grid that has no tile for SRC: a faint one
+            takes its place, so the gap shows where it will land."""
+            if src in fb.live:
+                return
+            kind, key = ("folder", src[7:]) if src.startswith("folder:") else ("app", src)
+            fb.live.append(src)
+            fb.add(self.tile(kind, key, fb.where, ghost=True))
+            fb.show_all()
+
+        def on_drag_motion(self, widget, ctx, x, _y, time_):
+            Gdk.drag_status(ctx, Gdk.DragAction.MOVE, time_)
+            d = self.drag
+            if d is None:
+                return True
+            role = widget.role
+            if role == "outside-panel":
+                if self.folder is not None:      # dragged out of the open folder
+                    self.folder = None
+                    self.draw_panel()
+                return True
+            if role in ("main-end", "folder-end"):
+                return True
+            fb, container = self.flow_of(widget)
+            if fb is None:
+                return True
+            target = self.item_key(widget.kite)
+            if target == d["src"]:
+                return True
+            zone = drop_zone(x, widget.get_allocated_width(),
+                             container is None and not d["src"].startswith("folder:"))   # no folders in folders
+            self.mark(widget, zone == "into")
+            d["zone"], d["target"] = zone, target
+            if zone == "into":
+                if widget.kite[0] == "folder" and not self.hold_timer:
+                    self.hold_timer = GLib.timeout_add(HOLD_OPEN_MS, self.hold_open, widget.kite[1])
+                return True
+            self.stop_hold()
+            self.ensure_ghost(fb, d["src"])
+            fb.live[:] = move_item(fb.live, d["src"], target, zone == "after")
+            fb.invalidate_sort()
+            return True
+
+        def on_drag_leave(self, widget, *_):
+            if getattr(widget, "role", "") == "tile":
+                self.mark(widget, False)
+                self.stop_hold()
+
+        @staticmethod
+        def mark(widget, on):
+            ctx = widget.box.get_style_context()
+            (ctx.add_class if on else ctx.remove_class)("drop-into")
+
+        def hold_open(self, name):
+            self.hold_timer = 0
+            if self.drag is not None and name in self.cfg["folders"]:
+                self.folder = name
+                self.draw_panel()
+            return False
+
+        def stop_hold(self):
+            if self.hold_timer:
+                GLib.source_remove(self.hold_timer)
+                self.hold_timer = 0
+
+        def on_drop(self, widget, _ctx, _x, _y, _data, *_):
+            d = self.drag
+            if d is None:
+                return
+            d["dropped"] = True
+            src = d["src"]
+            role = widget.role
+            if role == "tile" and d["zone"] == "into":
+                kind, key = widget.kite
+                cfg = self.cfg
+                if d["from"] is not None:        # out of a folder first
+                    cfg = commit_drop(cfg, src, d["from"], None, cfg["order"] + [src])
+                self.cfg = add_to_folder(cfg, key, src) if kind == "folder" else make_folder(cfg, src, key)
+            elif role == "tile" or role in ("main-end", "folder-end"):
+                if role == "tile":
+                    fb, container = self.flow_of(widget)
+                elif role == "folder-end" and self.folder_flow is not None:
+                    fb, container = self.folder_flow, self.folder
+                else:
+                    fb, container = self.main_flow, None
+                if fb is None:
+                    return
+                if src not in fb.live:
+                    fb.live.append(src)
+                if container is not None and src.startswith("folder:"):
+                    return                       # no folders in folders
+                self.cfg = commit_drop(self.cfg, src, d["from"], container, list(fb.live))
+            else:
+                return
+            self.stop_hold()
+            self.changed()
+
+        # ---------------------------------------------------- right-click --
+        def on_button(self, widget, event):
+            if event.button != 3 or widget.where == "search":
+                return False
+            kind, key = widget.kite
+            menu = style(Gtk.Menu(), "kite-menu")
+            if kind == "app":
+                if widget.where not in ("main", "recent"):      # in a folder
+                    item = Gtk.MenuItem(label="Move out of folder")
+                    item.connect("activate", lambda *_: self.do(
+                        lambda: commit_drop(self.cfg, key, widget.where, None, self.cfg["order"] + [key])))
+                    menu.append(item)
+                sub = style(Gtk.Menu(), "kite-menu")
+                for name in self.cfg["folders"]:
+                    if name != widget.where:
+                        it = Gtk.MenuItem(label=name)
+                        it.connect("activate", lambda _i, n=name: self.do(lambda: add_to_folder(self.cfg, n, key)))
+                        sub.append(it)
+                if self.cfg["folders"]:
+                    sub.append(Gtk.SeparatorMenuItem())
+                hint = Gtk.MenuItem(label="New folder: drag onto another app")
+                hint.set_sensitive(False)
+                sub.append(hint)
+                item = Gtk.MenuItem(label="Add to folder")
+                item.set_submenu(sub)
+                menu.append(item)
+            else:
+                item = Gtk.MenuItem(label="Remove folder (apps stay)")
+                item.connect("activate", lambda *_: self.do(lambda: unfold(self.cfg, key)))
+                menu.append(item)
+            menu.show_all()
+            self.busy_add(1)
+            menu.connect("deactivate", lambda *_: self.busy_add(-1))
+            menu.attach_to_widget(widget)
+            menu.popup_at_pointer(event)
+            return True
+
+        def do(self, change):
+            self.cfg = change()
+            self.changed()
+
+        # --------------------------------------------------------- keys --
+        def on_key(self, _w, event):
+            if event.keyval == Gdk.KEY_Escape:
+                if self.folder is not None:
+                    self.close_folder()
+                elif self.entry.get_text():
+                    self.entry.set_text("")
+                else:
+                    self.close()
+                return True
+            # Typing anywhere searches (it closes an open folder).
+            if not self.entry.has_focus() and not self.title.has_focus() \
+                    and event.string and event.string.isprintable():
+                self.entry.grab_focus_without_selecting()
+                return self.entry.event(event)
+            return False
+
+        def on_focus_out(self, *_):
+            # Another window took the keyboard: close (not while one of its
+            # menus, its power menu or a drag is open).
+            def check():
+                self.focus_id = 0
+                if self.is_open and self.was_active and self.busy == 0 and not self.window.is_active():
+                    self.close(by_focus=True)
+                return False
+            if not self.focus_id:
+                self.focus_id = GLib.timeout_add(150, check)
+            return False
+
+    return Start(app)
+
+
+def start(app):
+    """Called once by kite-shell after its application has started."""
+    global _start
+    if _start is None:
+        _start = _make_start(app)
+    return _start
+
+
+def stop(_app=None):
+    global _start
+    if _start is not None:
+        _start.stop()
+        _start = None
+
+
+def main(argv=None):
+    argv = sys.argv if argv is None else argv
+    if len(argv) > 1 and argv[1] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import GLib, Gtk
+    app = Gtk.Application(application_id=os.environ.get("KITE_SHELL_APP_ID", "org.kiteos.Shell.Test.Start"))
+
+    def startup(a):
+        a.hold()
+        start(a)
+    app.connect("startup", startup)
+    app.connect("activate", lambda a: a.activate_action("start", None))
+    app.connect("shutdown", stop)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, app.quit)
+    return app.run(argv[:1])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,8 +1,8 @@
 """Who can log in, and their pictures.
 
-The list comes from AccountsService when it answers (it also knows the
-picture someone chose in Settings), else from /etc/passwd: accounts with a
-uid from 1000 to 59999 and a shell one can log in with.
+The list is /etc/passwd's accounts with a uid from 1000 to 59999 and a shell
+one can log in with, joined with what AccountsService knows when it answers
+(names, the picture someone chose in Settings; see merge()).
 
 A picture is looked for in this order: ~/.face (only readable on the lock
 screen: the login screen cannot look into a 700 home folder), the file
@@ -83,17 +83,39 @@ def accounts_rows(timeout_ms=1500):
         return None
 
 
+def merge(local, rows):
+    """/etc/passwd's people with what AccountsService knows about them.
+
+    AccountsService only lists ("caches") accounts that have logged in once,
+    so a new account is in /etc/passwd alone: it is kept. AccountsService
+    adds names and pictures, leaves out accounts it marks as system or
+    locked ones, and adds accounts /etc/passwd does not have (a directory
+    service). Sorted by the name shown."""
+    if rows is None:
+        return sorted(local, key=lambda p: p.full_name.lower())
+    known = {p.name: p for p in from_accounts(rows)}
+    hidden = {row.get("UserName") for row in rows if row.get("SystemAccount") or row.get("Locked")}
+    found = []
+    for person in local:
+        if person.name in hidden:
+            continue
+        extra = known.pop(person.name, None)
+        if extra is not None:
+            person = person._replace(full_name=extra.full_name or person.full_name,
+                                     icon=extra.icon, home=person.home or extra.home)
+        found.append(person)
+    found.extend(known.values())
+    return sorted(found, key=lambda p: p.full_name.lower())
+
+
 def people(passwd="/etc/passwd"):
     """Everyone who can log in on this computer."""
-    rows = accounts_rows()
-    found = from_accounts(rows) if rows else []
-    if not found:
-        try:
-            with open(passwd, encoding="utf-8", errors="replace") as f:
-                found = from_passwd(f.read())
-        except OSError:
-            found = []
-    return found
+    try:
+        with open(passwd, encoding="utf-8", errors="replace") as f:
+            local = from_passwd(f.read())
+    except OSError:
+        local = []
+    return merge(local, accounts_rows())
 
 
 def me():
