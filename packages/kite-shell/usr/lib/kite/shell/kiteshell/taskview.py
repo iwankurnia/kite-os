@@ -72,6 +72,12 @@ def first_match(views, text):
     return found[0] if found else None
 
 
+def is_close_key(keyval, state):
+    """Super+W, Task view's own key, pressed while it is open."""
+    return (keyval in (Gdk.KEY_w, Gdk.KEY_W)
+            and bool(state & (Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.MOD4_MASK)))
+
+
 def typed(keyval, state):
     """The character a key adds to the search, or None."""
     if state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK
@@ -106,14 +112,15 @@ def load_css():
     Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 
-def layer_window(title, css, layer="OVERLAY", anchors=(), margins=None, keyboard="NONE"):
+def layer_window(title, css, layer="OVERLAY", anchors=(), margins=None, keyboard="NONE",
+                 namespace=NAMESPACE):
     gi.require_version("GtkLayerShell", "0.1")
     from gi.repository import GtkLayerShell as L
     win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL, decorated=False, resizable=False)
     win.set_title(title)
     if L.is_supported():
         L.init_for_window(win)
-        L.set_namespace(win, NAMESPACE)
+        L.set_namespace(win, namespace)
         L.set_layer(win, getattr(L.Layer, layer))
         for edge in anchors:
             L.set_anchor(win, getattr(L.Edge, edge), True)
@@ -334,15 +341,38 @@ class TaskView:
         self.pictures = {}                # (path, w, h) -> pixbuf
         self.osd_timer = 0
         for name, handler in (("task-view", lambda *_a: self.toggle()),
-                              ("desktop-new", lambda *_a: self.model.add(then_switch=True)),
-                              ("desktop-close", lambda *_a: self.model.close(self.model.current())),
-                              ("desktop-left", lambda *_a: self.model.step(-1)),
-                              ("desktop-right", lambda *_a: self.model.step(1))):
+                              ("desktop-new", lambda *_a: self.key_new()),
+                              ("desktop-close", lambda *_a: self.key_close()),
+                              ("desktop-left", lambda *_a: self.key_step(-1)),
+                              ("desktop-right", lambda *_a: self.key_step(1))):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", handler)
             app.add_action(action)
         self.watch = wf.Watch(self.on_event, EVENTS)
         GLib.idle_add(self.first_sync)
+
+    # ---- the desktop actions (keys, gestures, other programs) ----
+    # While Task view is open the compositor will not switch desktops under
+    # scale, so they go through Task view's own steps then.
+    def key_new(self):
+        if not self.open:
+            self.model.add(then_switch=True)
+        elif self.chain is None:
+            index = self.model.add()
+            if index is not None:
+                GLib.timeout_add(desktops.RELOAD_MS, lambda: self.on_pick_desktop(index) and False)
+
+    def key_close(self):
+        if not self.open:
+            self.model.close(self.model.current())
+        else:
+            self.on_close_desktop(self.current)
+
+    def key_step(self, delta):
+        if not self.open:
+            self.model.step(delta)
+        elif 0 <= self.current + delta < self.model.count:
+            self.on_pick_desktop(self.current + delta)
 
     def first_sync(self):
         self.model.sync_grid()
@@ -554,7 +584,11 @@ class TaskView:
 
     def on_search_key(self, _w, event):
         key = event.keyval
-        if key == Gdk.KEY_Escape:
+        if is_close_key(key, event.state):
+            # Super+W: the compositor's own keys do not fire while scale
+            # holds the keyboard, so Task view's key closes it from here.
+            self.close()
+        elif key == Gdk.KEY_Escape:
             if self.text:
                 # scale-title-filter forgets its text only when scale ends
                 self.start_chain("restart")
@@ -658,7 +692,7 @@ class TaskView:
         return False
 
     def on_backdrop_key(self, _w, event):
-        if event.keyval == Gdk.KEY_Escape:
+        if event.keyval == Gdk.KEY_Escape or is_close_key(event.keyval, event.state):
             self.close()
         return True
 
@@ -700,8 +734,11 @@ class TaskView:
         frame.set_center_widget(plus)
         label = Gtk.Label(label="New desktop")
         label.get_style_context().add_class("tv-name")
+        slot = Gtk.Box()
+        slot.set_size_request(-1, 22)                 # as the desktops' names
+        slot.set_center_widget(label)
         column.pack_start(frame, False, False, 0)
-        column.pack_start(label, False, False, 0)
+        column.pack_start(slot, False, False, 0)
         box.add(column)
         box.connect("enter-notify-event", lambda *_a: frame.get_style_context().add_class("hover"))
         box.connect("leave-notify-event", lambda *_a: frame.get_style_context().remove_class("hover"))
@@ -728,7 +765,7 @@ class TaskView:
         if self.osd is None:
             import cairo
             load_css()
-            self.osd = layer_window("KiteOS desktop name", "kite-taskview")
+            self.osd = layer_window("KiteOS desktop name", "kite-taskview", namespace="kite-osd")
             self.osd.connect("realize", lambda w: w.input_shape_combine_region(cairo.Region()))
             pill = Gtk.Box(margin=SHADOW)
             pill.get_style_context().add_class("tv-osd")

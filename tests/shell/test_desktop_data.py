@@ -15,6 +15,7 @@ from kiteshell import desktopdata as d  # noqa: E402
 
 # ------------------------------------------------------------------ grid --
 def test_sizes_and_grid_at_1366x768():
+    assert d.cell_size("small") == (72, 74)
     assert d.icon_px("medium") == 48 and d.cell_size("medium") == (72, 90)
     assert d.icon_px("large") == 96 and d.icon_px("small") == 32
     assert d.cell_size("nonsense") == d.cell_size("medium")
@@ -25,9 +26,9 @@ def test_sizes_and_grid_at_1366x768():
 
 
 def test_radius_scales_with_the_cell():
-    assert [d.highlight_radius(d.cell_size(s)[1]) for s in ("small", "medium", "large")] == [6, 8, 8] or \
-        [d.highlight_radius(d.cell_size(s)[1]) for s in ("small", "medium", "large")] == [6, 7, 8]
-    assert d.highlight_radius(20) == 3 and d.highlight_radius(400) == 8
+    # kite-ui.css's named steps: every icon cell is the panel step, 8 px.
+    assert [d.highlight_radius(d.cell_size(s)[1]) for s in ("small", "medium", "large")] == [8, 8, 8]
+    assert [d.highlight_radius(h) for h in (20, 32, 40, 48, 80, 400)] == [3, 4, 5, 6, 8, 8]
 
 
 def test_cell_rect_and_point():

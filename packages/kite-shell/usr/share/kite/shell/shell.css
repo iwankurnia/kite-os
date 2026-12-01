@@ -189,7 +189,7 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 .kite-quick .quick-line { min-height: 1px; background-color: alpha(@theme_fg_color, 0.08); }
 .kite-quick .quick-sliders { padding: 14px 16px 14px 12px; }
 .kite-quick .quick-foot {
-    padding: 8px 10px 8px 16px;
+    padding: 8px 10px 8px 8px;
     border-top: 1px solid @borders;
     border-radius: 0 0 12px 12px;
     background-color: alpha(@theme_fg_color, 0.045);
@@ -201,7 +201,9 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
     min-width: 100px;
     border-radius: 6px;
     border: 1px solid alpha(@theme_fg_color, 0.12);
+    /* a little depth, never glossy: white to about #F7F7F7 */
     background-color: @theme_base_color;
+    background-image: linear-gradient(to bottom, @theme_base_color, shade(@theme_base_color, 0.97));
     transition: background-color 120ms ease-out, border-color 120ms ease-out;
 }
 .kite-quick .tile-face button {
@@ -217,13 +219,19 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 }
 .kite-quick .tile-face.split button.tile-main { border-radius: 5px 0 0 5px; }
 .kite-quick .tile-face button.tile-more { min-width: 30px; border-radius: 0 5px 5px 0; }
-.kite-quick .tile-face button:hover { background-color: alpha(@theme_fg_color, 0.05); }
-.kite-quick .tile-face button:active { background-color: alpha(@theme_fg_color, 0.09); }
-.kite-quick .tile-face.on { background-color: @shell_accent; border-color: @shell_accent; }
+.kite-quick .tile-face button:hover { background-color: alpha(@theme_fg_color, 0.04); }
+.kite-quick .tile-face button:active { background-color: alpha(@theme_fg_color, 0.08); }
+/* On: 6 % lighter at the top than at the bottom, a 1 px light line inside the top. */
+.kite-quick .tile-face.on {
+    border-color: shade(@shell_accent, 0.94);
+    background-color: @shell_accent;
+    background-image: linear-gradient(to bottom, shade(@shell_accent, 1.06), @shell_accent);
+    box-shadow: inset 0 1px alpha(white, 0.12);
+}
 .kite-quick .tile-face.on button,
 .kite-quick .tile-face.on image { color: @shell_on_accent; }
-.kite-quick .tile-face.on button:hover { background-color: alpha(@shell_on_accent, 0.12); }
-.kite-quick .tile-face.on button:active { background-color: alpha(@shell_on_accent, 0.20); }
+.kite-quick .tile-face.on button:hover { background-color: alpha(black, 0.07); }
+.kite-quick .tile-face.on button:active { background-color: alpha(black, 0.13); }
 .kite-quick .tile .tile-title { font-size: 9pt; }
 .kite-quick button.output-button { min-height: 32px; padding: 0 6px; }
 
@@ -457,3 +465,16 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 /* Switches in the cards are pills, as in kite-ui.css. */
 .kite-popup-card switch,
 .kite-popup-card switch slider { border-radius: 999px; }
+
+/* The battery line in the quick-settings footer is a button (to Settings >
+ * Battery): the footer buttons' hover, room round its icon and text. */
+.kite-quick button.battery-button { padding: 0 8px; }
+
+/* A soft shadow under every card the shell opens, as Windows 11's flyouts
+ * (drawn once per opening, never animated). The pop-up's surface already
+ * covers the screen above the bar and is see-through round the card. */
+.kite-popup-card,
+.kite-subcard {
+    box-shadow: 0 8px 24px alpha(black, 0.14), 0 2px 6px alpha(black, 0.08);
+}
+.kite-popup-card.kite-stack { box-shadow: none; }

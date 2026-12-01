@@ -432,3 +432,24 @@ def test_layout_labels(tmp_path):
     ini.write_text("[input]\nxkb_layout = gb,id\nxkb_options = grp:alt_shift_toggle\n")
     assert panel.wayfire_layouts(str(ini)) == "gb,id"
     assert panel.layout_labels(panel.wayfire_layouts(str(ini))) == ["ENG", "IND"]
+
+
+# ---------------------------------------------------------------- kite-peek: windows to views --
+def test_match_views():
+    views = [
+        {"id": 14, "app-id": "thunar", "title": "etc - Thunar", "pid": 50},
+        {"id": 10, "app-id": "thunar", "title": "kite - Thunar", "pid": 50},
+        {"id": 12, "app-id": "thunar", "title": "tmp - Thunar", "pid": 50},
+        {"id": 7, "app-id": "mousepad", "title": "Untitled 1 - Mousepad", "pid": 60},
+    ]
+    windows = [(["Thunar", "thunar"], "kite - Thunar", 50), (["thunar"], "tmp - Thunar", 50),
+               (["thunar"], "etc - Thunar", 0)]
+    assert taskbar.match_views(windows, views) == [10, 12, 14]
+    # a title that changed since: any free view of the same app
+    assert taskbar.match_views([(["thunar"], "renamed", 50), (["thunar"], "kite - Thunar", 50)], views) == [14, 10]
+    # another pid, another app, nothing at all
+    assert taskbar.match_views([(["thunar"], "kite - Thunar", 99)], views) == []
+    assert taskbar.match_views([(["xeyes"], "xeyes", 0)], views) == []
+    assert taskbar.match_views([], views) == [] and taskbar.match_views(windows, []) == []
+    # each view once
+    assert taskbar.match_views([(["mousepad"], "a", 0), (["mousepad"], "b", 0)], views) == [7]

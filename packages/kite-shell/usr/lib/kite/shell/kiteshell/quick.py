@@ -752,7 +752,7 @@ def _make_card(app):
             if on_more is not None:
                 css(self.face, "split")
                 more = css(Gtk.Button(), "tile-more")
-                more.add(image("pan-end-symbolic"))
+                more.add(image("pan-end-symbolic", GLYPH))
                 more.set_tooltip_text("Choose a %s" % ("network" if title == "Wi-Fi" else "device"))
                 more.connect("clicked", lambda _b: on_more())
                 self.face.pack_start(more, False, False, 0)    # the › at the right, no line before it
@@ -1320,8 +1320,16 @@ def _make_card(app):
             self.battery_label = label("", "quick-value", xalign=0, ellipsize=Pango.EllipsizeMode.END)
             self.battery_box.pack_start(self.battery_icon, False, False, 0)
             self.battery_box.pack_start(self.battery_label, True, True, 0)
-            self.battery_box.set_no_show_all(True)
-            foot.pack_start(self.battery_box, True, True, 0)
+            self.battery_box.show()
+            # The battery line opens Settings > Battery, as on Windows.
+            self.battery_button = css(Gtk.Button(valign=Gtk.Align.CENTER), "foot-button", "battery-button")
+            self.battery_button.add(self.battery_box)
+            self.battery_button.set_tooltip_text("Battery settings")
+            self.battery_button.connect("clicked", lambda _b: self.launch(["kite-settings", "battery"]))
+            for signal, name in (("enter-notify-event", "pointer"), ("leave-notify-event", None)):
+                self.battery_button.connect(signal, self.on_battery_hover, name)
+            self.battery_button.set_no_show_all(True)
+            foot.pack_start(self.battery_button, False, False, 0)
             # packed from the right: Settings, Lock, Power from left to right
             for icon, tip, handler in (("system-shutdown-symbolic", "Power", self.on_power_menu),
                                        ("system-lock-screen-symbolic", "Lock", lambda _b: self.launch(["kite-lock"])),
@@ -1447,7 +1455,7 @@ def _make_card(app):
             self.refresh_tiles()
             self.refresh_sliders()
             battery = self.status.battery
-            self.battery_box.set_visible(bool(battery))
+            self.battery_button.set_visible(bool(battery))
             if battery:
                 self.battery_icon.set_from_icon_name(battery["icon"], Gtk.IconSize.MENU)
                 self.battery_label.set_text(battery["text"])
@@ -1606,6 +1614,13 @@ def _make_card(app):
             self.mode_wanted = None
             if self.is_open:
                 self.refresh_tiles()            # the tile shows the mode that is
+
+        def on_battery_hover(self, button, _event, name):
+            """A pointing hand over the battery line (it is a link to Settings)."""
+            surface = button.get_toplevel().get_window()
+            if surface is not None:
+                surface.set_cursor(Gdk.Cursor.new_from_name(button.get_display(), name) if name else None)
+            return False
 
         def on_power_menu(self, _button):
             self.menu.popup()

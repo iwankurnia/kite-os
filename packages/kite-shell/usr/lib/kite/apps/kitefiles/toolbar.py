@@ -3,8 +3,8 @@
 The address row: Back, Forward, Up and Refresh as one group of compact
 buttons, the path bar (the place's icon, then its parts with "›" between
 them; click a part to go there, click the empty end or press Ctrl+L to type
-a path) taking the free width, and the search field (about a quarter of the
-row) at its right.
+a path) taking the free width, and the search field (a fixed 280 px, about
+a quarter of the default window) at its right.
 
 The command row: New (a menu), Cut, Copy, Paste, Rename and Delete as icon
 buttons, then Sort, View and "…" menus. The buttons follow the window's
@@ -13,13 +13,14 @@ actions ("win.cut" ...), so they are greyed out exactly when the action is
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GObject, Gtk, Pango  # noqa: E402
 
 import kiteui  # noqa: E402
 
 SORT_LABELS = (("name", "Name"), ("date", "Date modified"), ("type", "Type"), ("size", "Size"))
 VIEW_LABELS = (("large", "Large icons"), ("icons", "Icons"), ("list", "List"), ("details", "Details"))
 MAX_PARTS = 6
+SEARCH_WIDTH = 280
 
 
 def _icon_button(icon, tooltip, action=None):
@@ -178,10 +179,10 @@ class Toolbar(Gtk.Box):
         self.search = Gtk.SearchEntry(placeholder_text="Search")
         kiteui.add_class(self.search, "kite-files-search")
         self.search.set_valign(Gtk.Align.CENTER)
-        self.search.set_width_chars(12)
+        # A fixed width, as Explorer's (about a quarter of the default window):
+        # a width that followed the row's allocation could feed back into it.
+        self.search.set_size_request(SEARCH_WIDTH, -1)
         row.pack_start(self.search, False, False, 0)
-        row.connect("size-allocate", self._row_allocated)
-        self._search_width = 0
         self.pack_start(row, False, False, 0)
 
         # Command row.
@@ -205,13 +206,6 @@ class Toolbar(Gtk.Box):
         self.more = menu_button(None, "view-more-horizontal-symbolic", more_menu, "See more", chevron=False)
         cmd.pack_start(self.more, False, False, 0)
         self.pack_start(cmd, False, False, 0)
-
-    def _row_allocated(self, row, alloc):
-        """The search field takes about a quarter of the row (200..360 px)."""
-        want = max(200, min(360, alloc.width // 4))
-        if abs(want - self._search_width) > 6:
-            self._search_width = want
-            GLib.idle_add(lambda: (self.search.set_size_request(want, -1), False)[1])
 
     def set_view_icon(self, mode):
         icon = {"details": "view-list-symbolic", "list": "view-list-symbolic"}.get(mode, "view-grid-symbolic")

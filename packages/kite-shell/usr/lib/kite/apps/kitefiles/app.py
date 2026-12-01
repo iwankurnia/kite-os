@@ -3,6 +3,7 @@ when the last window closes (no background service)."""
 import faulthandler
 import os
 import signal
+import sys
 
 import gi
 
@@ -22,8 +23,9 @@ folder when none is given). A FILE opens its folder with the file selected.
 computer:/// opens Computer (your folders and drives), trash:/// the Trash,
 recent:/// the files you opened lately.
 
-  -h, --help     show this help
-  --new-window   always open a new window (the default)
+  -h, --help            show this help
+  --new-window          always open a new window (the default)
+  --properties PATH     show only the Properties of PATH
 """
 
 
@@ -32,9 +34,15 @@ class FilesApp(Gtk.Application):
         super().__init__(application_id="org.kiteos.Files",
                          flags=Gio.ApplicationFlags.HANDLES_OPEN)
         self.clipboard = None
+        self.properties_only = False
         nw = Gio.SimpleAction.new("new-window", None)
         nw.connect("activate", lambda *_: self.open_window(None))
         self.add_action(nw)
+        # app.properties(PATH): just the Properties dialog of PATH (the
+        # desktop's "Properties"; `kite-files --properties PATH`).
+        props = Gio.SimpleAction.new("properties", GLib.VariantType.new("s"))
+        props.connect("activate", lambda _a, v: self.show_properties(v.get_string()))
+        self.add_action(props)
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
@@ -42,7 +50,16 @@ class FilesApp(Gtk.Application):
         self.clipboard = Clipboard()
 
     def do_activate(self):
-        self.open_window(None)
+        if not self.properties_only:
+            self.open_window(None)
+
+    def show_properties(self, path):
+        from .dialogs import Properties
+        from .view import Entry
+        if not path or not os.path.lexists(path):
+            return
+        dialog = Properties(None, [Entry(path)])
+        dialog.set_application(self)          # keeps the app running while it is open
 
     def do_open(self, files, _n, _hint):
         for f in files:
@@ -99,6 +116,8 @@ def main(argv):
         print(USAGE, end="")
         return 0
     args = [a for a in args if a != "--new-window"]
+    if args and args[0] == "--properties":
+        return properties_main(args[1:])
     # Paths relative to where we were started, before GApplication sees them.
     fixed = [argv[0]]
     for a in args:
@@ -117,3 +136,27 @@ def main(argv):
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: (app.stop_now(), False)[1])
     return app.run(fixed)
 
+
+
+def properties_main(paths):
+    """kite-files --properties PATH: the Properties dialog alone, shown by
+    the running Files when there is one, else by this process until it is
+    closed."""
+    if not paths:
+        print("kite-files: --properties needs a PATH", file=sys.stderr)
+        return 2
+    path = os.path.abspath(os.path.expanduser(paths[0]))
+    if not os.path.lexists(path):
+        print("kite-files: %s is not there" % path, file=sys.stderr)
+        return 1
+    app = FilesApp()
+    app.properties_only = True
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (app.quit(), False)[1])
+    app.register(None)
+    app.activate_action("properties", GLib.Variant.new_string(path))
+    if app.get_is_remote():
+        conn = app.get_dbus_connection()
+        if conn is not None:
+            conn.flush_sync(None)            # the request must leave before we exit
+        return 0
+    return app.run([sys.argv[0]])

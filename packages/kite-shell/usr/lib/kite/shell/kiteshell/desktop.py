@@ -50,7 +50,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
 gi.require_version("PangoCairo", "1.0")
-from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, GtkLayerShell, Pango, PangoCairo  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell, Pango, PangoCairo  # noqa: E402
 
 from . import desktopdata as data  # noqa: E402  (also puts KiteOS Files' modules on the path)
 from kitefiles import engine, names, thumbs, trash  # noqa: E402
@@ -62,7 +62,7 @@ INTERNAL = "application/x-kite-desktop-icons"
 URI_LIST = "text/uri-list"
 RESCAN_MS = 120
 LAUNCHER = "application/x-desktop"
-DEBUG = bool(os.environ.get("KITE_DESKTOP_DEBUG")) or os.path.exists("/tmp/kite-desktop-debug")  # TEMP
+DEBUG = bool(os.environ.get("KITE_DESKTOP_DEBUG"))     # also logs to /tmp/kite-desktop-UID.log
 
 _desktop = None
 

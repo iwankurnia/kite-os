@@ -132,6 +132,39 @@ button.kite-round.suggested-action:disabled image { color: alpha(@theme_fg_color
 button.kite-pill.destructive-action { background-color: @kite_danger; color: #ffffff; }
 button.kite-pill.destructive-action:hover { background-color: shade(@kite_danger, 1.1); }
 
+/* A little depth, never glossy (owner, 2026-12-01: "give a little gradient,
+ * just slightly, so buttons do not look too flat"): neutral buttons are a
+ * touch lighter at the top (white to about #F6F6F6 over the fill); accent
+ * buttons go from 6 % lighter than the accent at the top to the accent, with
+ * a 1 px light line inside the top. Hover and press shift the whole gradient
+ * a little darker. Flat and disabled buttons stay flat. */
+button.kite-pill, button.kite-round, .kite-pill-group > button,
+messagedialog .dialog-action-area button, dialog .dialog-action-area button {
+    background-image: linear-gradient(to bottom, alpha(white, 0.40), alpha(white, 0.05));
+}
+button.kite-pill.flat, button.kite-round.flat,
+button.kite-pill:disabled, button.kite-round:disabled { background-image: none; }
+button.kite-pill.suggested-action, button.kite-round.suggested-action,
+messagedialog .dialog-action-area button.suggested-action, dialog .dialog-action-area button.suggested-action {
+    background-image: linear-gradient(to bottom, shade(@kite_accent, 1.06), @kite_accent);
+    box-shadow: inset 0 1px alpha(white, 0.12);
+}
+button.kite-pill.suggested-action:hover, button.kite-round.suggested-action:hover,
+dialog .dialog-action-area button.suggested-action:hover {
+    background-image: linear-gradient(to bottom, shade(@kite_accent, 1.0), shade(@kite_accent, 0.95));
+}
+button.kite-pill.suggested-action:active, button.kite-round.suggested-action:active {
+    background-image: linear-gradient(to bottom, shade(@kite_accent, 0.94), shade(@kite_accent, 0.90));
+    box-shadow: none;
+}
+button.kite-pill.suggested-action:disabled, button.kite-round.suggested-action:disabled {
+    background-image: none;
+    box-shadow: none;
+}
+button.kite-pill.destructive-action {
+    background-image: linear-gradient(to bottom, shade(@kite_danger, 1.06), @kite_danger);
+}
+
 /* Keyboard focus: a 2 px accent ring just outside the button, clearly not the
  * hover fill (Fluent's own ring is 10 % of the text colour, which reads as
  * hover). GTK 3 draws the outline only while the window shows keyboard
