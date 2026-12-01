@@ -102,12 +102,12 @@ def natural_key(name):
     parts = []
     for i, part in enumerate(_DIGITS.split(folded)):
         if i % 2:
-            parts.append((1, int(part), ""))
+            parts.append((0, int(part), ""))
         elif part:
             try:
-                parts.append((0, 0, locale.strxfrm(part)))
+                parts.append((1, 0, locale.strxfrm(part)))
             except Exception:  # an unusable locale: plain text order
-                parts.append((0, 0, part))
+                parts.append((1, 0, part))
     return tuple(parts), name
 
 

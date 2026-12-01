@@ -209,6 +209,7 @@ class Page(BasePage):
             widgets.show(part, False)
 
     def say(self, text, kind=None):
+        text = net.tidy_error(text)
         for child in self.message.get_children():
             self.message.remove(child)
         if text:

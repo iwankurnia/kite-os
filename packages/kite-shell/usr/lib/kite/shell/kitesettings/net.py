@@ -97,3 +97,16 @@ def bluetooth_state(props, busy=None):
     if props.get("Paired"):
         return "Paired, not connected"
     return "Not paired"
+
+
+def tidy_error(text, limit=200):
+    """A service's error as one short line: when it is a long trace, keep
+    what was being done (the part before the first colon) and the last line."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    if len(lines) <= 1 and len(text or "") <= limit:
+        return text or ""
+    head = lines[0].split(": ", 1)[0] if lines else ""
+    last = lines[-1] if lines else ""
+    last = last.split("Exception: ", 1)[-1].split("Error: ", 1)[-1]
+    out = "%s: %s" % (head, last) if head and head != last else last
+    return out if len(out) <= limit else out[:limit - 1].rstrip() + "…"

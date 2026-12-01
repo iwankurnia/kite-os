@@ -27,7 +27,7 @@ DESKTOP_JSON = os.path.join(KITE, "desktop.json")
 CHANNELS = os.path.join(CONFIG, "xfce4/xfconf/xfce-perchannel-xml")
 THEMES = os.environ.get("KITE_THEMES_DIR", "/usr/share/themes")
 WALLPAPER = "/usr/share/backgrounds/kite/bloom.jpg"
-DEFAULTS = {"gtk-theme": "Fluent-Light", "icon-theme": "Papirus-Light", "font-name": "Inter 10",
+DEFAULTS = {"gtk-theme": "Fluent-Light", "icon-theme": "KiteOS", "font-name": "Inter 10",
             "monospace-font-name": "JetBrains Mono 10", "cursor-theme": "Adwaita", "cursor-size": "24"}
 XSETTINGS = {"gtk-theme": ("Net", "ThemeName"), "icon-theme": ("Net", "IconThemeName"),
              "font-name": ("Gtk", "FontName"), "monospace-font-name": ("Gtk", "MonospaceFontName"),
@@ -76,11 +76,21 @@ def theme_exists(name):
     return any(os.path.isfile(os.path.join(d, name, "gtk-3.0/gtk.css")) for d in (home, THEMES))
 
 
+def icon_theme_exists(name):
+    folders = (os.path.expanduser("~/.local/share/icons"), os.path.expanduser("~/.icons"),
+               os.environ.get("KITE_ICONS_DIR", "/usr/share/icons"))
+    return any(os.path.isfile(os.path.join(d, name, "index.theme")) for d in folders)
+
+
 def interface():
     values = dict(DEFAULTS)
     values.update(x11_interface())
     if not theme_exists(values["gtk-theme"]):
         values["gtk-theme"] = "Fluent-Light" if theme_exists("Fluent-Light") else "Adwaita"
+    # KiteOS's own icons, whatever the X11 session used (Papirus-Light, which
+    # KiteOS inherits from, so nothing an app shows goes missing).
+    values["icon-theme"] = next((t for t in ("KiteOS", "Papirus-Light", "Adwaita")
+                                 if icon_theme_exists(t)), "Adwaita")
     return values
 
 

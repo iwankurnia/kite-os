@@ -49,7 +49,7 @@ class Card(Gtk.Box):
         col.pack_start(self.bar, False, False, 0)
         col.pack_start(self.detail, False, False, 0)
         self.pack_start(col, True, True, 0)
-        self.cancel_button = kiteui.round_button("process-stop-symbolic", "Cancel", compact=True)
+        self.cancel_button = kiteui.round_button("window-close-symbolic", "Cancel", compact=True)
         self.cancel_button.set_valign(Gtk.Align.CENTER)
         self.cancel_button.connect("clicked", lambda *_: on_cancel())
         self.pack_end(self.cancel_button, False, False, 0)
@@ -125,6 +125,8 @@ class JobManager:
             if len(samples) > 1 and samples[-1][0] > samples[0][0]:
                 speed = (samples[-1][1] - samples[0][1]) / (samples[-1][0] - samples[0][0])
             parts = ["%s of %s" % (names.format_size(p.done_bytes), names.format_size(p.total_bytes))]
+            if p.total_items > 20:
+                parts.insert(0, "{:,} of {:,} items".format(min(p.done_items, p.total_items), p.total_items))
             if speed > 0:
                 parts.append(names.format_speed(speed))
                 parts.append(names.format_eta((p.total_bytes - p.done_bytes) / speed))
@@ -292,6 +294,9 @@ class ConflictDialog(Gtk.Dialog):
             area.pack_start(kiteui.label("Merge puts the contents together; you are asked again "
                                          "about each file that clashes inside.", "kite-muted", wrap=True),
                             False, False, 0)
+        elif c.kind == "file" and c.src_size == c.dst_size and abs(c.src_mtime - c.dst_mtime) < 2:
+            area.pack_start(kiteui.label("Same size and date: most likely the same file.",
+                                         "kite-muted", wrap=True), False, False, 0)
         elif c.kind == "mixed":
             area.pack_start(kiteui.label("One is a folder and one is a file, so it cannot be replaced.",
                                          "kite-muted", wrap=True), False, False, 0)
@@ -300,10 +305,12 @@ class ConflictDialog(Gtk.Dialog):
 
         self.add_button("Stop", 0)
         self.add_button("Skip", 1)
-        self.add_button("Keep both", 2)
+        keep = self.add_button("Keep both", 2)
         if engine.REPLACE in c.choices:
-            kiteui.add_class(self.add_button("Replace", 3), "suggested-action")
-            self.set_default_response(3)
+            # Replace is never the default: Enter must not overwrite a file.
+            self.add_button("Replace", 3)
+            kiteui.add_class(keep, "suggested-action")
+            self.set_default_response(2)
         elif engine.MERGE in c.choices:
             kiteui.add_class(self.add_button("Merge", 4), "suggested-action")
             self.set_default_response(4)

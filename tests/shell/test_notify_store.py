@@ -1,0 +1,203 @@
+"""Notifications (work package B): the store and queue, the body's markup,
+actions, timeouts, image checks and do-not-disturb's file. No screen."""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SHELL = os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr", "lib", "kite", "shell")
+sys.path.insert(0, os.path.abspath(SHELL))
+
+from kiteshell import notify  # noqa: E402
+from kiteshell.notify import CRITICAL, LOW, NORMAL, Note, Store  # noqa: E402
+
+
+def note(summary="s", **kw):
+    return Note(app=kw.pop("app", "Test"), summary=summary, **kw)
+
+
+# ---------------------------------------------------------------- markup --
+def test_markup_keeps_allowed_tags():
+    assert notify.clean_markup("From <b>Anna</b>: <i>hi</i> <u>u</u>") == "From <b>Anna</b>: <i>hi</i> <u>u</u>"
+
+
+def test_markup_escapes_and_drops_unknown():
+    assert notify.clean_markup("1 < 2 & <span>x</span>") == "1 &lt; 2 &amp; x"
+    assert notify.clean_markup("<script>alert(1)</script>ok") == "alert(1)ok"
+
+
+def test_markup_closes_open_tags_and_mismatches():
+    assert notify.clean_markup("<b>bold") == "<b>bold</b>"
+    assert notify.clean_markup("<b><i>x</b> y") == "<b><i>x</i></b> y"
+    assert notify.clean_markup("stray </i> end") == "stray  end"
+
+
+def test_markup_links_images_breaks():
+    out = notify.clean_markup('<a href="https://kite.example/?a=1&b=2">site</a>')
+    assert out == '<a href="https://kite.example/?a=1&amp;b=2">site</a>'
+    assert notify.clean_markup('<img src="x.png" alt="a picture"/>') == "a picture"
+    assert notify.clean_markup("one<br>two") == "one\ntwo"
+
+
+def test_plain_text():
+    assert notify.plain_text("From <b>Anna</b> &amp; co<br/>bye") == "From Anna & co\nbye"
+
+
+# --------------------------------------------------------------- actions --
+def test_parse_actions():
+    assert notify.parse_actions(["default", "Open", "yes", "Yes", "no", "No"]) == (True, [("yes", "Yes"), ("no", "No")])
+    assert notify.parse_actions(["a", "A", "odd"]) == (False, [("a", "A")])
+    assert notify.parse_actions(["b", ""]) == (False, [])          # no label: no button
+    assert notify.parse_actions([]) == (False, [])
+
+
+def test_timeouts():
+    assert notify.timeout_ms(-1, NORMAL) == notify.DEFAULT_MS
+    assert notify.timeout_ms(0, NORMAL) is None                    # never
+    assert notify.timeout_ms(12000, LOW) == 12000
+    assert notify.timeout_ms(10, NORMAL) == notify.MIN_MS
+    assert notify.timeout_ms(3000, CRITICAL) is None               # critical stays
+
+
+def test_image_ok():
+    assert notify.image_ok(2, 2, 8, True, 8, 4, 16)
+    assert notify.image_ok(2, 2, 6, False, 8, 3, 12)
+    assert not notify.image_ok(2, 2, 8, True, 8, 3, 16)            # channels do not match alpha
+    assert not notify.image_ok(2, 2, 8, True, 8, 4, 10)            # too few bytes
+    assert not notify.image_ok(0, 2, 8, True, 8, 4, 16)
+    assert not notify.image_ok(2, 2, 8, True, 16, 4, 16)
+    assert not notify.image_ok(4096, 4096, 16384, True, 8, 4, 4096 * 16384)   # over the limit
+
+
+def test_icon_path():
+    assert notify.icon_path("file:///tmp/a%20b.png") == "/tmp/a b.png"
+    assert notify.icon_path("/usr/share/x.svg") == "/usr/share/x.svg"
+    assert notify.icon_path("mail-unread") is None
+    assert notify.icon_path("") is None
+
+
+# ----------------------------------------------------------------- store --
+def test_three_shown_rest_queued_newest_last():
+    s = Store()
+    results = [s.add(note(str(i))) for i in range(5)]
+    assert results == ["shown"] * 3 + ["queued"] * 2
+    assert [n.summary for n in s.shown] == ["0", "1", "2"]
+    gone, promoted = s.close(s.shown[0].id)
+    assert gone.summary == "0" and [n.summary for n in promoted] == ["3"]
+    assert [n.summary for n in s.shown] == ["1", "2", "3"]
+
+
+def test_critical_jumps_the_queue():
+    s = Store()
+    for i in range(3):
+        s.add(note(str(i)))
+    s.add(note("a"))
+    s.add(note("b"))
+    s.add(note("crit", urgency=CRITICAL))
+    assert [n.summary for n in s.waiting] == ["crit", "a", "b"]
+
+
+def test_ids_never_zero_and_replace():
+    s = Store()
+    s.last_id = 0xFFFFFFFF
+    first = note("one")
+    s.add(first)
+    assert first.id == 1
+    newer = note("two")
+    assert s.add(newer, replaces_id=first.id) == "replaced"
+    assert newer.id == first.id and s.shown == [newer]
+    assert [r["summary"] for r in s.history()] == ["two"]          # replaced in the history too
+
+
+def test_replace_unknown_id_keeps_it():
+    s = Store()
+    n = note("x")
+    assert s.add(n, replaces_id=42) == "shown"
+    assert n.id == 42 and s.new_id() == 43
+
+
+def test_replace_queued_stays_queued():
+    s = Store(show_max=1)
+    s.add(note("a"))
+    b = note("b")
+    s.add(b)
+    c = note("c")
+    assert s.add(c, replaces_id=b.id) == "queued"
+    assert s.waiting == [c]
+
+
+def test_tag_replaces_same_app():
+    s = Store()
+    a = note("vol 10", tag="volume")
+    s.add(a)
+    b = note("vol 20", tag="volume")
+    assert s.add(b) == "replaced" and b.id == a.id
+    c = note("other app", tag="volume", app="Other")
+    assert s.add(c) == "shown"
+
+
+def test_close_queued_and_unknown():
+    s = Store(show_max=1)
+    s.add(note("a"))
+    b = note("b")
+    s.add(b)
+    assert s.close(b.id) == (b, [])
+    assert s.close(999) == (None, [])
+
+
+def test_do_not_disturb_goes_to_history_only():
+    s = Store()
+    s.dnd = True
+    assert s.add(note("quiet")) == "silent"
+    assert s.add(note("loud", urgency=CRITICAL)) == "shown"
+    assert [r["summary"] for r in s.history()] == ["loud", "quiet"]
+    assert [n.summary for n in s.shown] == ["loud"]
+
+
+def test_history_newest_first_capped_and_transient():
+    s = Store(keep=3)
+    for i in range(5):
+        s.add(note(str(i)))
+    s.add(note("t", transient=True))
+    assert [r["summary"] for r in s.history()] == ["4", "3", "2"]
+    first = s.history()[0]
+    assert s.forget(first["id"]) and not s.forget(first["id"])
+    s.clear()
+    assert s.history() == []
+
+
+def test_history_record_fields():
+    s = Store()
+    n = note("Meeting", body="Room <b>2</b>", icon="x-office-calendar",
+             actions=["default", "Open", "snooze", "Snooze"], image_path="/tmp/p.png",
+             desktop_entry="org.gnome.Calendar", when=1000.0)
+    s.add(n)
+    r = s.history()[0]
+    assert r["id"] == n.id and r["app_name"] == "Test" and r["app_icon"] == "x-office-calendar"
+    assert r["summary"] == "Meeting" and r["body"] == "Room 2" and r["markup"] == "Room <b>2</b>"
+    assert r["time"] == 1000.0 and r["image"] == "/tmp/p.png" and r["pixbuf"] is None
+    assert r["actions"] == [("default", ""), ("snooze", "Snooze")]
+    assert r["desktop_entry"] == "org.gnome.Calendar"
+    assert s.past_record(n.id) is not None and s.past_record(12345) is None
+    # history() hands out copies: changing one does not change the store
+    r["summary"] = "changed"
+    assert s.history()[0]["summary"] == "Meeting"
+
+
+def test_dnd_file(tmp_path):
+    path = str(tmp_path / "kite" / "notifications.json")
+    assert notify.load_dnd(path) is False
+    notify.save_dnd(True, path)
+    assert notify.load_dnd(path) is True
+    with open(path, "w") as f:
+        f.write("[1, 2]")
+    assert notify.load_dnd(path) is False
+
+
+def test_module_functions_without_server():
+    assert notify.server() is None or notify.history() is not None
+    if notify.server() is None:
+        assert notify.history() == []
+        assert notify.connect_history_changed(lambda *_: None) == 0
+        notify.dismiss(1)
+        notify.clear_history()
+        notify.invoke(1, "default")

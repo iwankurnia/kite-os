@@ -59,3 +59,8 @@ separator.kite-dock-sep { min-width: 1px; margin: 8px 0; background-color: @kite
 iconview.kite-strip { background-color: transparent; }
 iconview.kite-strip:selected { background-color: @kite_accent; border-radius: 10px; }
 iconview.kite-strip { border-radius: 10px; }
+.kite-zoom-chip { background-color: @kite_surface; border: 1px solid @kite_line; padding: 2px 10px; }
+.kite-dock.full { background-color: transparent; }
+
+/* ---- Screenshot ---- */
+.kite-shot-frame { background-color: @kite_surface; }

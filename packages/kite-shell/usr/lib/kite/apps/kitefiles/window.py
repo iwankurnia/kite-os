@@ -112,12 +112,10 @@ class FilesWindow(kiteui.Window):
         self.path_entry = Gtk.Entry()
         kiteui.add_class(self.path_entry, "kite-pill")
         self.path_entry.set_valign(Gtk.Align.CENTER)
-        self.path_entry.connect("activate", self._path_typed)
         self.path_entry.connect("focus-out-event", lambda *_: self._end_path_edit())
         self.path_stack.add_named(self.path_entry, "entry")
         self.search_entry = kiteui.search_entry("Search this folder — Enter searches inside folders too")
         self.search_entry.connect("search-changed", self._search_changed)
-        self.search_entry.connect("activate", self._search_deep)
         self.search_entry.connect("stop-search", lambda *_: self.end_search())
         self.path_stack.add_named(self.search_entry, "search")
         self.set_centre(self.path_stack)
@@ -298,6 +296,8 @@ class FilesWindow(kiteui.Window):
             self.forward_stack = []
         self.location = location
         self._stop_special()
+        self.view.columns["date"].set_title("Deleted" if location == "trash:" else
+                                            "Opened" if location == "recent:" else "Modified")
         self._banner(None)
         self.view.set_empty_text("This folder is empty", "Drop files here, or paste with Ctrl+V.")
         if location == "trash:":
@@ -428,8 +428,6 @@ class FilesWindow(kiteui.Window):
         return False
 
     def _path_typed(self, entry):
-        if os.environ.get("KITE_FILES_DEBUG"):
-            print("path typed", entry.get_text(), flush=True)
         target = names.parse_typed_path(entry.get_text(), self.location if self.is_folder() else
                                         os.path.expanduser("~"))
         self.path_stack.set_visible_child_name("crumbs")
@@ -697,8 +695,6 @@ class FilesWindow(kiteui.Window):
         focus = self.get_focus()
         in_entry = isinstance(focus, Gtk.Entry)
         K = Gdk
-        if os.environ.get("KITE_FILES_DEBUG"):
-            print("key", Gdk.keyval_name(key), int(mods), type(focus).__name__, flush=True)
         if key == K.KEY_Escape:
             if self.path_stack.get_visible_child_name() == "entry":
                 self.path_stack.set_visible_child_name("crumbs")
@@ -727,6 +723,13 @@ class FilesWindow(kiteui.Window):
         if fn is not None:
             fn()
             return True
+        if in_entry and key in (K.KEY_Return, K.KEY_KP_Enter) and not mods:
+            if focus is self.path_entry:
+                self._path_typed(focus)
+                return True
+            if focus is self.search_entry:
+                self._search_deep()
+                return True
         if in_entry:
             return False
         table = {
@@ -782,6 +785,12 @@ class FilesWindow(kiteui.Window):
             return
         if self.search_mode:
             return            # deep results stay until Enter is pressed again
+        if text:
+            self.view.set_empty_text("No names here match “%s”" % text,
+                                     "Press Enter to look in the folders inside this one too.",
+                                     "system-search-symbolic")
+        else:
+            self.view.set_empty_text("This folder is empty", "Drop files here, or paste with Ctrl+V.")
         self.view.set_filter(text)
         self._selection_changed()
 
@@ -794,11 +803,15 @@ class FilesWindow(kiteui.Window):
         self.view.set_empty_text("Nothing found", "No names below this folder match “%s”." % text,
                                  "system-search-symbolic")
 
+        where = "Home" if root == os.path.expanduser("~") else (os.path.basename(root) or "/")
+
         def done(count):
+            if self.search_mode:
+                self._banner("Found %s for “%s” in %s and the folders inside it." % (
+                    "nothing" if not count else "1 item" if count == 1 else "%d items" % count, text, where))
             self._selection_changed()
         self.view.search(root, text, done)
-        self._banner("Searching for “%s” in %s and the folders inside it." % (
-            text, os.path.basename(root) or "/"))
+        self._banner("Searching for “%s” in %s and the folders inside it…" % (text, where))
         self._selection_changed()
 
     def end_search(self, reload=True):

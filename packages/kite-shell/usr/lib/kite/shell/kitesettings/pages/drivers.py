@@ -117,10 +117,10 @@ class Page(BasePage):
         widgets.show(self.card_section, bool(data["rows"]))
         for child in self.notes.get_children():
             self.notes.remove(child)
-        for note in data["notes"]:
+        for note in [n for n in data["notes"] if not n.startswith(("Missing:", "Nothing is missing"))]:
             self.notes.pack_start(widgets.note(note), False, False, 0)
         self.notes.show_all()
-        self.notes.set_visible(bool(data["notes"]))
+        self.notes.set_visible(bool(self.notes.get_children()))
 
     # ----------------------------------------------------------------- changes --
     def on_install(self, _button):

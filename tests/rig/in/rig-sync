@@ -27,3 +27,4 @@ done
 # Things a postinst would do.
 glib-compile-schemas /usr/share/glib-2.0/schemas 2>/dev/null || true
 gtk-update-icon-cache -q -f /usr/share/icons/hicolor 2>/dev/null || true
+[ -f /usr/share/icons/KiteOS/index.theme ] && gtk-update-icon-cache -q -f /usr/share/icons/KiteOS 2>/dev/null || true

@@ -155,3 +155,10 @@ def test_is_inside(tmp_path):
     assert not names.is_inside(str(tmp_path / "ab"), str(tmp_path / "a"))
     os.symlink(str(tmp_path / "a"), str(tmp_path / "l"))
     assert names.is_inside(str(tmp_path / "l" / "b"), str(tmp_path / "a"))
+
+
+def test_numbers_before_letters():
+    items = [entry("project", True), entry("5000 files", True), entry("b.txt"), entry("10 things.txt"),
+             entry("9 lives.txt")]
+    assert [e.name for e in names.sort_entries(items)] == [
+        "5000 files", "project", "9 lives.txt", "10 things.txt", "b.txt"]

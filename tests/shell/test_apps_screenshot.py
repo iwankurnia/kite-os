@@ -1,0 +1,62 @@
+"""Screenshot: names, window rectangles, command lines (no GTK)."""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "packages", "kite-shell",
+                                "usr", "lib", "kite", "apps"))
+from kiteapps import shots  # noqa: E402
+
+VIEWS = [
+    {"app-id": "kite-wallpaper", "layer": "background", "mapped": True,
+     "geometry": {"x": 0, "y": 0, "width": 1366, "height": 768}},
+    {"app-id": "kite-panel", "layer": "top", "mapped": True,
+     "geometry": {"x": 0, "y": 728, "width": 1366, "height": 40}},
+    {"app-id": "kite-terminal", "title": "Terminal", "layer": "workspace", "mapped": True, "role": "toplevel",
+     "geometry": {"x": 253, "y": 78, "width": 860, "height": 573}},
+    {"app-id": "kite-text", "title": "Hidden", "layer": "workspace", "mapped": True, "minimized": True,
+     "geometry": {"x": 0, "y": 0, "width": 100, "height": 100}},
+    {"app-id": "kite-calc", "title": "Zero", "layer": "workspace", "mapped": True,
+     "geometry": {"x": 0, "y": 0, "width": 0, "height": 0}},
+    {"app-id": "kite-screenshot", "title": "Screenshot", "layer": "workspace", "mapped": True,
+     "geometry": {"x": 10, "y": 10, "width": 500, "height": 400}},
+    {"app-id": "kite-images", "title": "Images", "layer": "workspace", "mapped": False,
+     "geometry": {"x": 1, "y": 1, "width": 50, "height": 50}},
+    "junk",
+]
+
+
+def test_window_rects_keep_only_real_windows():
+    assert shots.window_rects(VIEWS) == [(253, 78, 860, 573, "Terminal")]
+    assert shots.window_rects(None) == []
+
+
+def test_slurp_input_and_parse():
+    text = shots.slurp_input([(1, 2, 30, 40, "a"), (5, 6, 7, 8, "b")])
+    assert text == "1,2 30x40\n5,6 7x8\n"
+    assert shots.parse_geometry("10,20 300x200\n") == (10, 20, 300, 200)
+    assert shots.parse_geometry("garbage") is None
+    assert shots.parse_geometry("1,2 0x5") is None
+
+
+def test_grim_command():
+    assert shots.grim_command("/t/x.png") == ["grim", "/t/x.png"]
+    assert shots.grim_command("/t/x.png", (1, 2, 3, 4)) == ["grim", "-g", "1,2 3x4", "/t/x.png"]
+
+
+def test_unique_name_never_overwrites(tmp_path):
+    first = shots.unique_name(str(tmp_path), now=1_700_000_000)
+    open(first, "w").close()
+    second = shots.unique_name(str(tmp_path), now=1_700_000_000)
+    assert first != second and second.endswith(" (2).png")
+    open(second, "w").close()
+    assert shots.unique_name(str(tmp_path), now=1_700_000_000).endswith(" (3).png")
+
+
+def test_pictures_dir(tmp_path):
+    assert shots.pictures_dir({"XDG_PICTURES_DIR": "/data/pics"}, str(tmp_path)) == "/data/pics/Screenshots"
+    got = shots.pictures_dir({}, str(tmp_path))
+    assert got.endswith("Screenshots")
+
+
+def test_delays():
+    assert shots.DELAYS == (0, 3, 10)

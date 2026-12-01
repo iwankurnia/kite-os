@@ -250,7 +250,8 @@ class FolderView(Gtk.Box):
 
         col = Gtk.TreeViewColumn("Name")
         pix = Gtk.CellRendererPixbuf()
-        pix.set_padding(6, 3)
+        pix.set_padding(6, 0)
+        pix.set_fixed_size(LIST_ICON + 12, LIST_ICON + 6)     # one row height whatever the picture
         col.pack_start(pix, False)
         col.add_attribute(pix, "pixbuf", COL_SMALL)
         col.set_cell_data_func(pix, self._dim_cell, None)

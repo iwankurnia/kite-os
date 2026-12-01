@@ -1,0 +1,331 @@
+"""The shell panel's data code (work package A): pins and app matching,
+clock and notification times, quick-settings texts, tray item parsing,
+wallpaper fitting, pop-up placing, the taskbar's alignment. No screen."""
+import datetime
+import json
+import os
+import sys
+import time
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SHELL = os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr", "lib", "kite", "shell")
+sys.path.insert(0, os.path.abspath(SHELL))
+
+from kiteshell import clock, quick, taskbar, tray, wallpaper  # noqa: E402
+
+
+# ---------------------------------------------------------------- taskbar --
+def test_pins_round_trip(tmp_path):
+    path = str(tmp_path / "kite" / "taskbar.json")
+    assert taskbar.load_pins(path) is None                 # never changed: KiteOS's own
+    taskbar.save_pins(["thunar.desktop", "kite-settings.desktop"], path)
+    assert taskbar.load_pins(path) == ["thunar.desktop", "kite-settings.desktop"]
+    assert not [n for n in os.listdir(os.path.dirname(path)) if n.endswith(".tmp")]
+
+
+def test_pins_bad_files(tmp_path):
+    path = tmp_path / "taskbar.json"
+    path.write_text("{not json")
+    assert taskbar.load_pins(str(path)) is None
+    path.write_text(json.dumps({"pins": "thunar.desktop"}))
+    assert taskbar.load_pins(str(path)) is None
+    path.write_text(json.dumps({"pins": ["a.desktop", 3, "", "a.desktop", "b.desktop"]}))
+    assert taskbar.load_pins(str(path)) == ["a.desktop", "b.desktop"]
+
+
+def test_default_pins_take_ours_then_the_xfce_ones():
+    installed = ["Thunar.desktop", "xfce4-terminal.desktop", "kite-terminal.desktop",
+                 "kite-settings.desktop", "brave-browser.desktop", "firefox.desktop"]
+    assert taskbar.default_pins(installed) == [
+        "brave-browser.desktop", "Thunar.desktop", "kite-terminal.desktop", "kite-settings.desktop"]
+    assert taskbar.default_pins([]) == []
+
+
+def test_toggle_pin():
+    assert taskbar.toggle_pin(["a", "b"], "c") == ["a", "b", "c"]
+    assert taskbar.toggle_pin(["a", "b", "c"], "b") == ["a", "c"]
+
+
+def test_program_name():
+    assert taskbar.program_name("env A=1 B=2 /usr/bin/Foo --x %U") == "foo"
+    assert taskbar.program_name("mousepad %U") == "mousepad"
+    assert taskbar.program_name("") == ""
+    assert taskbar.program_name(None) == ""
+
+
+INDEX = taskbar.build_index([
+    ("thunar.desktop", "Thunar", "thunar %U"),
+    ("org.xfce.mousepad.desktop", None, "mousepad %U"),
+    ("brave-browser.desktop", "brave-browser", "/usr/bin/brave-browser-stable %U"),
+    ("brave-abcdefghijklmnop-Default.desktop", "crx_abcdefghijklmnop", "brave --app-id=abc"),
+    ("org.gnome.Calculator.desktop", None, "gnome-calculator"),
+    ("kite-terminal.desktop", "kite-terminal", "kite-terminal"),
+])
+
+
+@pytest.mark.parametrize("ids, want", [
+    (["thunar"], "thunar.desktop"),                                  # desktop id
+    (["Thunar"], "thunar.desktop"),                                  # any case
+    (["org.xfce.mousepad"], "org.xfce.mousepad.desktop"),            # Wayland app id = desktop id
+    (["mousepad"], "org.xfce.mousepad.desktop"),                     # the tail of the id, then the program
+    (["crx_abcdefghijklmnop"], "brave-abcdefghijklmnop-Default.desktop"),   # a Brave web app
+    (["brave-browser"], "brave-browser.desktop"),
+    (["calculator"], "org.gnome.Calculator.desktop"),
+    (["gnome-calculator"], "org.gnome.Calculator.desktop"),          # by program
+    (["something-else"], None),
+    ([], None),
+])
+def test_match_app(ids, want):
+    assert taskbar.match_app(ids, INDEX) == want
+
+
+def test_group_key_without_a_launcher():
+    assert taskbar.group_key(["Xeyes"], INDEX) == "window:xeyes"
+    assert taskbar.group_key(["", ""], INDEX) == "window:"
+    assert taskbar.group_key(["thunar"], INDEX) == "thunar.desktop"
+
+
+def test_order_pins_then_running():
+    assert taskbar.order(["a", "b"], ["c", "a", "d"]) == ["a", "b", "c", "d"]
+
+
+def test_short_titles():
+    assert taskbar.short("  two   words ") == "two words"
+    long = "x" * 60
+    assert len(taskbar.short(long)) == 48 and taskbar.short(long).endswith("…")
+    assert taskbar.short(None) == ""
+
+
+# ---------------------------------------------------------------- clock --
+def test_clock_texts():
+    t = datetime.datetime(2026, 12, 1, 14, 5)
+    assert clock.clock_text(t) == ("14:05", "01/12/2026")
+    assert clock.time_text(t, twenty_four=False) == "2:05 pm"
+    assert clock.time_text(datetime.datetime(2026, 1, 1, 0, 7), False) == "12:07 am"
+    assert clock.time_text(datetime.datetime(2026, 1, 1, 12, 0), False) == "12:00 pm"
+    assert clock.day_text(t) == "Tuesday"
+    assert clock.long_date_text(t) == "1 December 2026"
+
+
+def test_wake_on_the_minute():
+    assert clock.ms_to_next_minute(120.0) == 60020                  # on the minute: a whole one
+    assert clock.ms_to_next_minute(179.5) == 520
+    assert 0 < clock.ms_to_next_minute(time.time()) <= 60020
+
+
+def test_clock_format():
+    assert clock.is_24h("24h") and clock.is_24h("") and not clock.is_24h("12h")
+
+
+def test_ago_text():
+    now = time.mktime((2026, 12, 1, 14, 30, 0, 0, 0, -1))
+    assert clock.ago_text(now - 20, now) == "Now"
+    assert clock.ago_text(now - 12 * 60, now) == "12 min ago"
+    assert clock.ago_text(now - 3 * 3600, now) == "11:30"
+    assert clock.ago_text(now - 3 * 3600, now, twenty_four=False) == "11:30 am"
+    assert clock.ago_text(now - 24 * 3600, now) == "Yesterday"
+    assert clock.ago_text(now - 3 * 24 * 3600, now) == "28 Nov"
+
+
+def test_app_label():
+    assert clock.app_label({"app": " Thunar "}) == "Thunar"
+    assert clock.app_label({"app": ""}) == "Notification"
+    assert clock.app_label({}) == "Notification"
+
+
+# ---------------------------------------------------------------- quick settings --
+def test_wifi_icon():
+    assert quick.wifi_icon(None) == "network-wireless-signal-none-symbolic"
+    assert quick.wifi_icon(80) == "network-wireless-signal-excellent-symbolic"
+    assert quick.wifi_icon(60) == "network-wireless-signal-good-symbolic"
+    assert quick.wifi_icon(30) == "network-wireless-signal-ok-symbolic"
+    assert quick.wifi_icon(5) == "network-wireless-signal-weak-symbolic"
+    assert quick.wifi_icon(0) == "network-wireless-signal-none-symbolic"
+
+
+def test_network_state():
+    wifi = quick.network_state(True, True, "802-11-wireless", "Home", "HomeNet", 80)
+    assert wifi["icon"].endswith("excellent-symbolic") and wifi["detail"] == "HomeNet"
+    wired = quick.network_state(True, True, "802-3-ethernet", "Wired 1")
+    assert wired["icon"] == "network-wired-symbolic" and wired["tooltip"] == "Wired network"
+    off = quick.network_state(True, False)
+    assert off["icon"] == "network-wireless-disabled-symbolic" and not off["wifi_on"]
+    none = quick.network_state(False, False)
+    assert none["icon"] == "network-offline-symbolic" and not none["wifi"]
+    busy = quick.network_state(True, True, connecting=True)
+    assert busy["detail"] == "Connecting"
+
+
+def test_volume_and_battery_icons():
+    assert quick.volume_icon(50, True) == "audio-volume-muted-symbolic"
+    assert quick.volume_icon(0, False) == "audio-volume-muted-symbolic"
+    assert quick.volume_icon(20, False) == "audio-volume-low-symbolic"
+    assert quick.volume_icon(50, False) == "audio-volume-medium-symbolic"
+    assert quick.volume_icon(90, False) == "audio-volume-high-symbolic"
+    assert quick.battery_icon(67) == "battery-level-70-symbolic"
+    assert quick.battery_icon(43, charging=True) == "battery-level-40-charging-symbolic"
+    assert quick.battery_icon(100, full=True) == "battery-level-100-charged-symbolic"
+    assert quick.battery_icon(-5) == "battery-level-0-symbolic"
+
+
+def test_battery_text():
+    assert quick.duration_text(0) == ""
+    assert quick.duration_text(45 * 60) == "45 min"
+    assert quick.duration_text(3 * 3600) == "3 h"
+    assert quick.duration_text(3 * 3600 + 20 * 60) == "3 h 20 min"
+    assert quick.battery_text(67, "discharging", 9000) == "67 % · 2 h 30 min left"
+    assert quick.battery_text(67, "discharging") == "67 %"
+    assert quick.battery_text(40, "charging", 1800) == "40 % · 30 min until full"
+    assert quick.battery_text(100, "full") == "100 % · Fully charged"
+    assert quick.battery_text(80, "plugged") == "80 % · Plugged in"
+
+
+def test_power_mode(tmp_path):
+    path = tmp_path / "power"
+    assert quick.power_mode(str(path)) is None                 # no kite-power on this computer
+    for written, stop in (("saving", quick.SAVER), ("balanced", quick.BALANCED),
+                          ("ac", quick.PERFORMANCE), ("full", quick.PERFORMANCE)):
+        path.write_text(written + "\n")
+        assert quick.mode_stop(quick.power_mode(str(path))) == stop
+    path.write_text("nonsense")
+    assert quick.power_mode(str(path)) == "ac"
+    assert quick.mode_name("saving") == "Battery saver"
+    assert quick.mode_name("ac") == "Best performance"
+
+
+def test_power_tile_steps():
+    assert [quick.next_stop(s) for s in (0, 1, 2)] == [1, 2, 0]
+    assert quick.stop_name(quick.BALANCED) == "Balanced"
+    assert quick.WANT[quick.next_stop(quick.PERFORMANCE)] == "saver"
+    assert all(quick.stop_icon(s).endswith("-symbolic") for s in (0, 1, 2))
+
+
+def test_bluetooth_state():
+    objects = {
+        "/org/bluez/hci0": {"org.bluez.Adapter1": {"Powered": True}},
+        "/org/bluez/hci0/dev_1": {"org.bluez.Device1": {"Connected": True, "Alias": "Headphones"}},
+        "/org/bluez/hci0/dev_2": {"org.bluez.Device1": {"Connected": False, "Alias": "Mouse"}},
+    }
+    state = quick.bluetooth_state(objects)
+    assert state == {"adapters": ["/org/bluez/hci0"], "powered": True, "connected": ["Headphones"]}
+    assert quick.bluetooth_detail(state) == "Headphones"
+    assert quick.bluetooth_state({})["adapters"] == []
+    off = dict(state, powered=False)
+    assert quick.bluetooth_detail(off) == "Off"
+    assert quick.bluetooth_detail(dict(state, connected=["a", "b"])) == "2 devices"
+    assert quick.bluetooth_detail(dict(state, connected=[])) == "On"
+
+
+def test_sign_out_commands():
+    assert quick.session_end_commands("c2") == [["loginctl", "terminate-session", "c2"]]
+    assert quick.session_end_commands(None) == []
+
+
+# ---------------------------------------------------------------- tray --
+def test_item_address():
+    assert tray.item_address(":1.42") == (":1.42", "/StatusNotifierItem")
+    assert tray.item_address("/org/ayatana/NotificationItem/x", ":1.7") == (":1.7", "/org/ayatana/NotificationItem/x")
+    assert tray.item_address(":1.42/StatusNotifierItem") == (":1.42", "/StatusNotifierItem")
+    assert tray.item_address("org.kde.StatusNotifierItem-12-1") == ("org.kde.StatusNotifierItem-12-1",
+                                                                     "/StatusNotifierItem")
+
+
+def test_tooltip_text():
+    assert tray.tooltip_text({"ToolTip": ("", [], "Network", "<b>Wi-Fi</b> &amp; more")}) == "Network\nWi-Fi & more"
+    assert tray.tooltip_text({"ToolTip": ("", [], "Same", "Same")}) == "Same"
+    assert tray.tooltip_text({"ToolTip": None, "Title": "Title"}) == "Title"
+    assert tray.tooltip_text({"Id": "id-only"}) == "id-only"
+    assert tray.tooltip_text({}) == ""
+
+
+def test_icon_choice():
+    assert tray.icon_choice({"IconName": "nm-signal-75"}) == ("name", "nm-signal-75")
+    pix = [(16, 16, b"\0" * 1024)]
+    assert tray.icon_choice({"IconName": "", "IconPixmap": pix}) == ("pixmap", pix)
+    attention = {"Status": "NeedsAttention", "IconName": "a", "AttentionIconName": "b"}
+    assert tray.icon_choice(attention) == ("name", "b")
+    assert tray.icon_choice({}) == ("none", None)
+
+
+def test_pick_pixmap():
+    small, mid, big = (16, 16, b"\0" * 1024), (24, 24, b"\0" * 2304), (64, 64, b"\0" * 16384)
+    assert tray.pick_pixmap([big, small, mid], 20) == mid
+    assert tray.pick_pixmap([small], 32) == small
+    assert tray.pick_pixmap([(16, 16, b"short")], 16) is None
+
+
+def test_argb_to_rgba():
+    assert tray.argb_to_rgba(bytes([0xFF, 0x10, 0x20, 0x30, 0x80, 1, 2, 3])) == bytes(
+        [0x10, 0x20, 0x30, 0xFF, 1, 2, 3, 0x80])
+
+
+def test_test_pixmap_is_a_circle():
+    width, height, data = tray.test_pixmap(8)
+    assert (width, height, len(data)) == (8, 8, 256)
+    assert data[0] == 0                                    # corner: see-through
+    assert data[(4 * 8 + 4) * 4] == 0xFF                   # middle: solid
+
+
+def test_read_properties_from_a_variant():
+    from gi.repository import GLib
+    props = GLib.Variant("a{sv}", {
+        "Id": GLib.Variant("s", "nm-applet"),
+        "IconPixmap": GLib.Variant("a(iiay)", [(1, 1, b"\xff\x01\x02\x03")]),
+        "ToolTip": GLib.Variant("(sa(iiay)ss)", ("", [], "Title", "Body")),
+    })
+    out = tray.read_properties(props)
+    assert out["Id"] == "nm-applet"
+    assert out["IconPixmap"] == [(1, 1, b"\xff\x01\x02\x03")]
+    assert out["ToolTip"] == ("", [], "Title", "Body")
+
+
+# ---------------------------------------------------------------- wallpaper --
+def test_cover():
+    assert wallpaper.cover(1920, 1080, 1366, 768) == (1366, 768, 0, 0)
+    w, h, x, y = wallpaper.cover(1000, 1000, 1366, 768)     # square: cut top and bottom
+    assert (w, h, x) == (1366, 1366, 0) and y == (1366 - 768) // 2
+    w, h, x, y = wallpaper.cover(1000, 2000, 1366, 768)
+    assert w == 1366 and h >= 768 and x == 0
+    assert wallpaper.cover(0, 0, 100, 50) == (100, 50, 0, 0)
+
+
+def test_wallpaper_path(tmp_path):
+    path = tmp_path / "desktop.json"
+    assert wallpaper.wallpaper_path(str(path), "/d.jpg") == "/d.jpg"
+    path.write_text(json.dumps({"wallpaper": " /pics/a.jpg "}))
+    assert wallpaper.wallpaper_path(str(path), "/d.jpg") == "/pics/a.jpg"
+    path.write_text(json.dumps({"wallpaper": ""}))
+    assert wallpaper.wallpaper_path(str(path), "/d.jpg") == "/d.jpg"
+    path.write_text("[]")
+    assert wallpaper.wallpaper_path(str(path), "/d.jpg") == "/d.jpg"
+
+
+# ---------------------------------------------------------------- pop-ups and the bar --
+def test_popup_place():
+    popup = pytest.importorskip("kiteshell.popup")
+    assert popup.place(1318, 364, 1366) == 1366 - 364 - 8         # by the clock: kept on screen
+    assert popup.place(683, 300, 1366) == 533                     # centred on its button
+    assert popup.place(10, 300, 1366) == 8                        # kept off the left edge
+    assert popup.place(None, 300, 1366) == 1366 - 300 - 8         # no button: flush right
+    assert popup.ease_out(0) == 0 and popup.ease_out(1) == 1 and popup.ease_out(2) == 1
+    assert 0.5 < popup.ease_out(0.5) < 1
+
+
+def test_taskbar_align(tmp_path):
+    panel = pytest.importorskip("kiteshell.panel")
+    path = tmp_path / "desktop.json"
+    assert panel.taskbar_align(str(path)) == "center"
+    for value, want in (("left", "left"), ("LEFT", "left"), ("centre", "center"), ("right", "center"),
+                        (3, "center")):
+        path.write_text(json.dumps({"taskbar_align": value}))
+        assert panel.taskbar_align(str(path)) == want
+
+
+def test_status_icons_always_network_and_volume():
+    panel = pytest.importorskip("kiteshell.panel")
+    assert panel.status_icons(None, None, None) == ["network-offline-symbolic", "audio-volume-muted-symbolic"]
+    icons = panel.status_icons({"icon": "network-wired-symbolic"}, {"icon": "audio-volume-low-symbolic"},
+                               {"icon": "battery-level-70-symbolic"})
+    assert icons == ["network-wired-symbolic", "audio-volume-low-symbolic", "battery-level-70-symbolic"]

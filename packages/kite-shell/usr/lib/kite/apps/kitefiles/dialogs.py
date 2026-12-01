@@ -9,7 +9,7 @@ import threading
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 import kiteui  # noqa: E402
 
@@ -20,6 +20,7 @@ def _dialog(parent, title, width=460):
     d = Gtk.Dialog(transient_for=parent, modal=True, title=title)
     kiteui.add_class(d, "kite-files-dialog")
     d.set_default_size(width, -1)
+    d.set_resizable(False)          # its own height, not the parent's
     area = d.get_content_area()
     area.set_spacing(12)
     for m in ("top", "bottom", "start", "end"):
@@ -111,6 +112,7 @@ class Properties(Gtk.Dialog):
         super().__init__(transient_for=parent, modal=False, title="Properties")
         kiteui.add_class(self, "kite-files-dialog")
         self.set_default_size(440, -1)
+        self.set_resizable(False)
         self.entries = entries
         self.cancel = threading.Event()
         area = self.get_content_area()
@@ -122,7 +124,11 @@ class Properties(Gtk.Dialog):
         head = Gtk.Box(spacing=14)
         if len(entries) == 1:
             e = entries[0]
-            image = Gtk.Image.new_from_pixbuf(view.icons().get(e.gicon, 48))
+            pix = None
+            if e.is_picture:
+                from . import thumbs
+                pix = thumbs.load(e.path, 64)
+            image = Gtk.Image.new_from_pixbuf(pix or view.icons().get(e.gicon, 48))
             title, sub = e.name, e.type_name
         else:
             image = kiteui.icon_image("edit-select-all-symbolic", 40)
@@ -163,13 +169,16 @@ class Properties(Gtk.Dialog):
         area.pack_start(card, False, False, 0)
         close = self.add_button("Close", Gtk.ResponseType.CLOSE)
         kiteui.add_class(close, "suggested-action")
+        close.grab_focus()
         self.connect("response", lambda *_: self.destroy())
         self.connect("destroy", lambda *_: self.cancel.set())
+        self.connect("key-press-event", lambda _w, ev: (self.destroy(), True)[1]
+                     if ev.keyval == Gdk.KEY_Escape else False)
         self.show_all()
+        self.present()
         self._count()
 
-    @staticmethod
-    def _perms(st):
+    def _perms(self, st):
         try:
             owner = pwd.getpwuid(st.st_uid).pw_name
         except KeyError:
@@ -179,7 +188,14 @@ class Properties(Gtk.Dialog):
         except KeyError:
             group = str(st.st_gid)
         mode = stat.S_IMODE(st.st_mode)
-        return "%s  ·  owner %s, group %s" % (names.format_mode(mode), owner, group)
+        path = self.entries[0].path
+        if os.access(path, os.W_OK):
+            you = "You can read and change it"
+        elif os.access(path, os.R_OK):
+            you = "You can only read it"
+        else:
+            you = "You cannot open it"
+        return "%s · %s, owner %s, group %s" % (you, names.format_mode(mode), owner, group)
 
     def _open_with_row(self, card, e):
         app = Gio.AppInfo.get_default_for_type(e.content_type, False) if e.content_type else None

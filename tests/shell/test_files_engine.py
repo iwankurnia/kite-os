@@ -47,6 +47,12 @@ def tree(tmp_path):
     return tmp_path
 
 
+@pytest.fixture
+def plain_copy(monkeypatch):
+    """The read/write path (the tests patch os.read and os.write)."""
+    monkeypatch.setattr(engine, "KERNEL_COPY", False)
+
+
 def job(op, sources, dest, conflict=None, error=None, cancel=None):
     return engine.Job(op, [str(s) for s in sources], None if dest is None else str(dest),
                       ask_conflict=conflict, ask_error=error, cancel=cancel)
@@ -244,7 +250,7 @@ def test_name_taken_during_copy_is_never_overwritten(tree, monkeypatch):
 
 # ---------------------------------------------------------- cancel, errors --
 
-def test_cancel_mid_file_leaves_no_partial(tree):
+def test_cancel_mid_file_leaves_no_partial(tree, plain_copy):
     cancel = threading.Event()
     src = tree / "src" / "folder" / "deep" / "c.bin"
     real_read = os.read
@@ -266,7 +272,7 @@ def test_cancel_mid_file_leaves_no_partial(tree):
     assert os.path.getsize(str(src)) == 3 * engine.CHUNK + 17
 
 
-def test_failed_write_leaves_no_partial_and_asks(tree, monkeypatch):
+def test_failed_write_leaves_no_partial_and_asks(tree, monkeypatch, plain_copy):
     real_write = os.write
     state = {"n": 0}
 
@@ -402,7 +408,7 @@ def test_move_across_drives_copies_then_deletes(tree, monkeypatch):
     assert not os.path.exists(str(src / "folder"))
 
 
-def test_move_across_drives_failure_keeps_source(tree, monkeypatch):
+def test_move_across_drives_failure_keeps_source(tree, monkeypatch, plain_copy):
     monkeypatch.setattr(engine, "_same_device", lambda a, b: False)
     real_write = os.write
 
@@ -482,3 +488,69 @@ def test_place_noreplace(tmp_path):
     with pytest.raises(FileExistsError):
         engine.place_noreplace(t, b)
     assert read(b) == b"old" and os.path.exists(t)
+
+
+# ------------------------------------------------------------ kernel copy --
+
+def test_kernel_copy_falls_back_when_refused(tree, monkeypatch):
+    calls = []
+
+    def refuse(*a):
+        calls.append(a)
+        raise OSError(18, "Invalid cross-device link")
+    monkeypatch.setattr(os, "copy_file_range", refuse, raising=False)
+    src = tree / "src" / "folder" / "deep" / "c.bin"
+    res = job("copy", [src], tree / "dst").run()
+    assert res.ok and calls
+    assert read(str(tree / "dst" / "c.bin")) == read(str(src))
+
+
+def test_kernel_copy_error_midway_leaves_no_partial(tree, monkeypatch):
+    real = os.copy_file_range
+    state = {"n": 0}
+
+    def fail_second(fd_in, fd_out, count, *a):
+        state["n"] += 1
+        if state["n"] == 2:
+            raise OSError(28, "No space left on device")
+        return real(fd_in, fd_out, min(count, 1024 * 1024), *a)
+    monkeypatch.setattr(os, "copy_file_range", fail_second)
+    msgs = []
+    src = tree / "src" / "folder" / "deep" / "c.bin"
+    res = job("copy", [src], tree / "dst", error=lambda p, m: msgs.append(m) or engine.SKIP).run()
+    assert msgs == ["There is no space left on the drive."]
+    assert res.failed
+    assert not os.path.exists(str(tree / "dst" / "c.bin"))
+    assert not leftovers(str(tree))
+
+
+def test_progress_weighs_items():
+    p = engine.Progress()
+    p.phase = "working"
+    p.total_bytes, p.total_items = 1000, 100
+    p.done_items = 50
+    assert 0.45 < p.fraction() < 0.55
+
+
+def test_apply_to_all_crosses_kinds_where_possible(tree):
+    dst = clash_tree(tree)          # a.txt (file) and folder/ (folder) clash
+    asked = []
+
+    def ask(c):
+        asked.append(c.kind)
+        return engine.KEEP, True
+    res = job("copy", [tree / "src" / "folder", tree / "src" / "a.txt"], dst, conflict=ask).run()
+    assert asked == ["folder"]                       # Keep both carried over to the file
+    assert sorted(os.path.basename(p) for p in res.created) == ["a (2).txt", "folder (2)"]
+
+
+def test_merge_for_all_still_asks_about_files(tree):
+    dst = clash_tree(tree)
+    asked = []
+
+    def ask(c):
+        asked.append(c.kind)
+        return (engine.MERGE, True) if c.kind == "folder" else (engine.SKIP, False)
+    job("copy", [tree / "src" / "folder", tree / "src" / "a.txt"], dst, conflict=ask).run()
+    assert asked == ["folder", "file", "file"]       # b.txt inside, then a.txt
+    assert read(str(dst / "a.txt")) == b"OLD"

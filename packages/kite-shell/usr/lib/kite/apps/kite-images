@@ -313,9 +313,9 @@ def main(argv):
             self.canvas = Canvas(self)
             self.canvas.set_hexpand(True)
             self.canvas.set_vexpand(True)
-            overlay = Gtk.Overlay()
+            overlay = self.overlay = Gtk.Overlay()
             overlay.add(self.canvas)
-            self.zoom_chip = kiteui.label("", "kite-chip")
+            self.zoom_chip = kiteui.label("", "kite-chip", "kite-zoom-chip")
             self.zoom_chip.set_halign(Gtk.Align.END)
             self.zoom_chip.set_valign(Gtk.Align.START)
             self.zoom_chip.set_margin_top(12)
@@ -337,7 +337,7 @@ def main(argv):
             self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
             self.stack.set_transition_duration(120)
 
-            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            body = self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             body.pack_start(self.stack, True, True, 0)
             self.dock = self._build_dock()
             body.pack_start(self.dock, False, False, 0)
@@ -379,6 +379,7 @@ def main(argv):
             kiteui.add_class(self.strip_pill, "kite-strip-pill")
             self.strip_pill.pack_start(self.strip_scroll, True, True, 0)
             self.strip_pill.set_halign(Gtk.Align.CENTER)
+            self.strip_pill.show_all()
             self.strip_pill.set_no_show_all(True)
             dock.pack_start(self.strip_pill, False, False, 0)
 
@@ -854,9 +855,23 @@ def main(argv):
                 self.fullscreen_on = on
                 self.dock_peek = False
                 self.header.set_visible(not on)
+                self._move_dock(on)
                 self.fs_button.set_tooltip_text("Leave full screen (F11)" if on else "Full screen (F11)")
                 kiteui.add_class(self.canvas, "full") if on else self.canvas.get_style_context().remove_class("full")
                 self.update_ui()
+
+        def _move_dock(self, floating):
+            """Full screen: the dock floats over the picture so nothing jumps."""
+            ctx = self.dock.get_style_context()
+            self.dock.get_parent().remove(self.dock)
+            if floating:
+                self.dock.set_valign(Gtk.Align.END)
+                ctx.add_class("full")
+                self.overlay.add_overlay(self.dock)
+            else:
+                self.dock.set_valign(Gtk.Align.FILL)
+                ctx.remove_class("full")
+                self.body.pack_start(self.dock, False, False, 0)
 
         def pointer_moved(self, _x, y):
             """In full screen the dock appears when the pointer is near the bottom."""

@@ -1,0 +1,100 @@
+"""kite-wayfire: the plug-in's metadata, its build script and its easing curve."""
+import os
+import re
+import shutil
+import subprocess
+import xml.etree.ElementTree as ET
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+SRC = os.path.join(REPO, "compositor", "kite-wayfire")
+XML = os.path.join(SRC, "metadata", "kite-animate.xml")
+CPP = os.path.join(SRC, "src", "kite-animate.cpp")
+BUILD = os.path.join(REPO, "scripts", "build-compositor.sh")
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def declared_options():
+    plugin = ET.parse(XML).getroot().find("plugin")
+    return plugin, {o.get("name"): o for o in plugin.iter("option")}
+
+
+def test_metadata_parses_and_names_the_plugin():
+    plugin, options = declared_options()
+    assert plugin.get("name") == "kite-animate"
+    assert options, "no options declared"
+    for name, option in options.items():
+        assert option.get("type") in {"bool", "int", "double", "string"}, name
+        assert option.find("default") is not None, name
+
+
+def test_every_option_the_code_reads_is_declared():
+    _, options = declared_options()
+    read_by_code = set(re.findall(r'"kite-animate/([a-z_]+)"', read(CPP)))
+    assert read_by_code, "the code reads no options"
+    assert read_by_code <= set(options), sorted(read_by_code - set(options))
+    # and nothing is declared that the code ignores
+    assert set(options) <= read_by_code, sorted(set(options) - read_by_code)
+
+
+def test_brief_defaults():
+    _, o = declared_options()
+    value = {k: v.find("default").text for k, v in o.items()}
+    assert value["enabled"] == "true" and value["reduce_motion"] == "false"
+    assert float(value["start_scale"]) == pytest.approx(0.92)
+    assert (value["open_duration"], value["close_duration"], value["minimize_duration"],
+            value["menu_duration"]) == ("180", "150", "220", "100")
+
+
+def test_code_and_meson_agree_on_names():
+    meson = read(os.path.join(SRC, "meson.build"))
+    assert "shared_module('kite-animate'" in meson
+    assert "metadata/kite-animate.xml" in meson
+    assert "DECLARE_WAYFIRE_PLUGIN" in read(CPP)
+
+
+def test_unix_line_endings():
+    for root, _, files in os.walk(SRC):
+        for name in files:
+            with open(os.path.join(root, name), "rb") as f:
+                assert b"\r\n" not in f.read(), name
+    with open(BUILD, "rb") as f:
+        assert b"\r\n" not in f.read()
+
+
+def test_build_script_is_shellcheck_clean():
+    if not shutil.which("shellcheck"):
+        pytest.skip("shellcheck is not installed")
+    r = subprocess.run(["shellcheck", "-x", BUILD], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       universal_newlines=True)
+    assert r.returncode == 0, r.stdout
+
+
+def test_build_script_depends_on_the_exact_wayfire_abi():
+    text = read(BUILD)
+    assert text.startswith("#!/bin/bash\n")
+    assert "wayfire (>= 0.9.0), wayfire (<< 0.10~)" in text
+
+
+def test_easing_table(tmp_path):
+    cxx = shutil.which("g++") or shutil.which("c++")
+    if not cxx:
+        pytest.skip("no C++ compiler")
+    exe = tmp_path / "easing-table"
+    subprocess.run([cxx, "-std=c++17", "-O1", "-I", os.path.join(SRC, "src"),
+                    os.path.join(SRC, "tests", "easing-table.cpp"), "-o", str(exe)], check=True)
+    assert subprocess.run([str(exe), "--check"]).returncode == 0
+    rows = [line.split() for line in subprocess.run([str(exe)], stdout=subprocess.PIPE,
+                                                    universal_newlines=True, check=True).stdout.splitlines()]
+    ys = [float(y) for _, y in rows]
+    assert len(ys) == 101
+    assert ys[0] == 0.0 and ys[-1] == 1.0
+    assert all(0.0 <= y <= 1.0 for y in ys), "overshoots"
+    assert all(b >= a for a, b in zip(ys, ys[1:])), "goes backwards"
+    assert ys[10] > 0.5, "not fast at first"

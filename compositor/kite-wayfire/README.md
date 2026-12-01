@@ -1,0 +1,90 @@
+# kite-wayfire: KiteOS's own Wayfire plug-ins
+
+Built against Debian 13's Wayfire 0.9 (`wayfire-dev`) and packaged as
+`kite-wayfire-plugins` by `scripts/build-compositor.sh [OUT_DIR]` (run as root
+on Debian 13, as build.sh's container does). The package Depends on
+`wayfire (>= 0.9.0), wayfire (<< 0.10~)`: a plug-in only loads into the
+Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
+(and a look at the API).
+
+## kite-animate
+
+Windows 11's window motion, in place of Wayfire's `animate`:
+
+| Action | What it does | Option (default) |
+|---|---|---|
+| Open | grows from `start_scale` to full size around the centre while fading in | `open_duration` (180 ms) |
+| Close | shrinks to `start_scale` while fading out (a snapshot of the window is shown, its surfaces may be gone) | `close_duration` (150 ms) |
+| Minimise | shrinks and moves to the taskbar button while fading; restore is the reverse | `minimize_duration` (220 ms) |
+| Menus, tooltips (unmanaged views) | fade in and out | `menu_duration` (100 ms) |
+
+Also `enabled` (true), `reduce_motion` (false: fades only, for Battery saver),
+`start_scale` (0.92), `minimize_scale` (0.2: the smallest a minimising window
+gets when its button is tiny). Every option is read when an animation starts,
+so `kite-shell-config set kite-animate KEY VALUE` applies at once. A duration
+of 0 turns that animation off.
+
+All of them use Windows 11's decelerate curve, cubic-bezier(0.1, 0.9, 0.2, 1)
+(`src/kite-easing.hpp`; `tests/easing-table.cpp` prints and checks it).
+
+The minimise target is the rectangle a panel sets through the
+foreign-toplevel protocol (Wayfire keeps it as the view's minimise hint);
+without one, the window goes to the bottom centre of its screen.
+
+Not touched: layer-shell surfaces (the bar, Start, pop-ups, notifications;
+they animate themselves). Maximise, restore and snapping are the `grid`
+plug-in's own crossfade (`[grid] type = crossfade`, `duration = 200`): it
+already moves and resizes the frame smoothly, so it is configured, not
+duplicated.
+
+### How it stays cheap and safe
+
+- Nothing is connected while no window animates: each animation adds one
+  pre-render hook to its view's output and removes it the frame it ends;
+  damage is the animated view's box only (the transformer's update).
+- An animation holds a reference to its view, so a view destroyed
+  mid-animation stays valid until the animation is dropped. It is dropped
+  when the view leaves its output, when the output is removed, when the view
+  unmaps during anything but its close animation, and when the plug-in
+  unloads. Finished animations are freed on the next idle, never inside their
+  own hook or signal handler.
+- A second animation on the same view (close while opening, restore while
+  minimising) starts from the pose the first one had reached.
+- Minimising a dialog that has a parent is not animated: Wayfire refuses it.
+
+### wayfire.ini
+
+```
+[core]
+plugins = kite-animate autostart command decoration ... (animate removed)
+
+[kite-animate]
+enabled = true
+reduce_motion = false
+start_scale = 0.92
+open_duration = 180
+close_duration = 150
+minimize_duration = 220
+menu_duration = 100
+
+[grid]
+duration = 200
+type = crossfade
+```
+
+The `[animate]` section can go (or stay; it is unused while `animate` is not
+loaded). Loading both plug-ins would animate windows twice.
+
+### Building by hand
+
+```
+apt-get install wayfire-dev g++ meson ninja-build pkg-config
+meson setup build --prefix=/usr && ninja -C build && meson test -C build
+ninja -C build install
+```
+
+## Not done
+
+- `kite-decor` (a light title bar with dark text and a soft shadow for apps
+  without their own) is not started.
+- The startup fade of `animate` (`startup_duration`) is not reproduced.

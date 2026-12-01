@@ -30,6 +30,9 @@ import time
 from . import names
 
 CHUNK = 1024 * 1024
+KERNEL_CHUNK = 8 * 1024 * 1024
+KERNEL_COPY = True          # tests switch it off to reach the read/write path
+ITEM_WEIGHT = 64 * 1024
 PART = ".kite-part-"
 
 # Answers to a clash.
@@ -94,7 +97,11 @@ class Progress:
         if self.phase == "counting":
             return 0.0
         if self.total_bytes > 0:
-            return min(1.0, self.done_bytes / self.total_bytes)
+            # Each item also costs time of its own: weigh it like 64 KB, so
+            # thousands of tiny files move the bar too.
+            done = self.done_bytes + self.done_items * ITEM_WEIGHT
+            total = self.total_bytes + self.total_items * ITEM_WEIGHT
+            return min(1.0, done / total)
         if self.total_items > 0:
             return min(1.0, self.done_items / self.total_items)
         return 1.0
@@ -384,7 +391,12 @@ class Job:
         c = Conflict(src, target, src_st, dst_st, self.op)
         self._clashes += 1
         c.index = self._clashes
+        # "Do the same for the other clashes": the answer for this kind, else
+        # the last one given for any kind when it is possible here (Keep both
+        # and Skip always are; Replace only for files, Merge only for folders).
         answer = self._all.get(c.kind)
+        if answer not in c.choices:
+            answer = self._all.get("*")
         if answer not in c.choices:
             answer, for_all = self.ask_conflict(c)
             if answer == CANCEL:
@@ -393,6 +405,7 @@ class Job:
                 answer = SKIP
             if for_all:
                 self._all[c.kind] = answer
+                self._all["*"] = answer
         if answer == SKIP:
             raise _Skip()
         if answer == KEEP:
@@ -494,8 +507,30 @@ class Job:
         ok = False
         try:
             try:
+                # The kernel copies (copy_file_range: no bytes through Python,
+                # less CPU, reflinks on Btrfs/XFS); plain reads and writes
+                # where the file system cannot.
+                kernel = KERNEL_COPY and hasattr(os, "copy_file_range")
+                by_kernel = 0
                 while True:
                     self._check()
+                    if kernel:
+                        try:
+                            n = os.copy_file_range(fd_in, fd_out, KERNEL_CHUNK)
+                        except OSError as e:
+                            if by_kernel == 0 and e.errno in (errno.EXDEV, errno.ENOSYS, errno.EINVAL,
+                                                              errno.EOPNOTSUPP, errno.EPERM, errno.EBADF):
+                                kernel = False
+                                continue
+                            raise
+                        if n == 0:
+                            if by_kernel == 0 and st.st_size > 0:
+                                kernel = False      # some file systems answer 0: copy by hand
+                                continue
+                            break
+                        by_kernel += n
+                        self.progress.done_bytes += n
+                        continue
                     data = os.read(fd_in, CHUNK)
                     if not data:
                         break

@@ -162,8 +162,7 @@ def main(argv):
         log("cannot start: %s" % e.message)
         return 1
     if app.get_is_remote():
-        log("already running")
-        return 0
+        log("already running")          # run() only wakes the first copy and returns
     return app.run(argv[:1])
 
 

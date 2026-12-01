@@ -1,0 +1,153 @@
+"""Volume and brightness (work package B): pactl printouts, steps, the
+backlight in a fake /sys (KITE_BACKLIGHT_DIR), and the OSD's view. No
+sound server and no screen needed."""
+import os
+import sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SHELL = os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr", "lib", "kite", "shell")
+sys.path.insert(0, os.path.abspath(SHELL))
+
+from kiteshell import media  # noqa: E402
+
+VOLUME = ("Volume: front-left: 26214 /  40% / -23.88 dB,   front-right: 28180 /  43% / -21.99 dB\n"
+          "        balance 0.08\n")
+
+
+def test_parse_volume_takes_the_loudest_channel():
+    assert media.parse_volume(VOLUME) == 43
+    assert media.parse_volume("Volume: mono: 65536 / 100% / 0.00 dB") == 100
+    assert media.parse_volume("Volume: front-left: 98304 / 150% / 10.57 dB") == 150
+    assert media.parse_volume("") is None
+    assert media.parse_volume("Connection failure: Connection refused") is None
+
+
+def test_parse_mute():
+    assert media.parse_mute("Mute: yes") is True
+    assert media.parse_mute("Mute: no\n") is False
+    assert media.parse_mute("nothing") is None
+
+
+def test_parse_state():
+    text = VOLUME + "\x1e" + "Mute: no\n" + "\x1e" + "Mute: yes\n"
+    assert media.parse_state(text) == {"percent": 43, "muted": False, "mic_muted": True}
+    over = "Volume: mono: 1 / 150% / 1 dB\x1eMute: yes\x1e"
+    assert media.parse_state(over) == {"percent": 100, "muted": True, "mic_muted": False}
+    assert media.parse_state("") is None
+    assert media.parse_state("\x1eMute: no\x1eMute: no") is None     # no sink: unavailable
+
+
+def test_events():
+    assert media.parse_event("Event 'change' on sink #53") == ("change", "sink")
+    assert media.parse_event("Event 'new' on sink-input #7") == ("new", "sink-input")
+    assert media.parse_event("garbage") is None
+    assert media.event_matters("Event 'change' on sink #53")
+    assert media.event_matters("Event 'change' on source #2")
+    assert media.event_matters("Event 'change' on server #-1")
+    assert not media.event_matters("Event 'change' on sink-input #9")
+    assert not media.event_matters("Event 'new' on client #70")
+
+
+@pytest.mark.parametrize("percent,delta,want", [
+    (43, 5, 45), (45, 5, 50), (43, -5, 40), (40, -5, 35), (98, 5, 100), (100, 5, 100),
+    (3, -5, 0), (0, -5, 0), (0, 5, 5),
+])
+def test_stepped(percent, delta, want):
+    assert media.stepped(percent, delta) == want
+
+
+def test_clamp():
+    assert media.clamp(150) == 100 and media.clamp(-3) == 0
+    assert media.clamp("42.6") == 43 and media.clamp(None) == 0
+
+
+def test_backlight_maths():
+    assert media.to_percent(430, 1000) == 43
+    assert media.to_percent(5, 0) == 0
+    assert media.to_raw(50, 1000) == 500
+    assert media.to_raw(0, 1000) == 1                # never fully dark
+    assert media.to_raw(100, 937) == 937
+
+
+def test_pick_backlight():
+    assert media.pick_backlight([("acpi_video0", "firmware"), ("intel_backlight", "raw")]) == "acpi_video0"
+    assert media.pick_backlight([("b", "raw"), ("a", "raw")]) == "a"
+    assert media.pick_backlight([("x", "platform"), ("y", "odd")]) == "x"
+    assert media.pick_backlight([]) is None
+
+
+def make_backlight(root, name, top, now, kind="raw"):
+    d = root / name
+    d.mkdir(parents=True)
+    (d / "max_brightness").write_text("%d\n" % top)
+    (d / "brightness").write_text("%d\n" % now)
+    (d / "type").write_text(kind + "\n")
+    return d
+
+
+def test_find_backlight(tmp_path):
+    assert media.find_backlight(str(tmp_path / "missing")) == (None, 0)
+    make_backlight(tmp_path, "intel_backlight", 1000, 430)
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "max_brightness").write_text("0\n")
+    assert media.find_backlight(str(tmp_path)) == (str(tmp_path / "intel_backlight"), 1000)
+
+
+def test_brightness_object(tmp_path, monkeypatch):
+    d = make_backlight(tmp_path, "intel_backlight", 1000, 430)
+    monkeypatch.setenv("KITE_BACKLIGHT_DIR", str(tmp_path))
+    light = media.Brightness()
+    assert light.available and light.percent == 43
+    seen = []
+    handler = light.connect("changed", lambda obj: seen.append(obj.percent))
+    light.step(5)
+    assert (d / "brightness").read_text().strip() == "450" and light.percent == 45
+    for _ in range(20):
+        light.step(-5)
+    assert light.percent == 5                      # down stops at one step
+    light.set_percent(80)
+    assert (d / "brightness").read_text().strip() == "800"
+    assert seen[:1] == [45] and seen[-1] == 80
+    light.disconnect(handler)
+    assert light._monitors == []                   # nobody listens: no file monitor
+
+
+def test_brightness_without_backlight(tmp_path, monkeypatch):
+    monkeypatch.setenv("KITE_BACKLIGHT_DIR", str(tmp_path))
+    light = media.Brightness()
+    assert not light.available
+    light.step(5)                                  # nothing to do, nothing breaks
+    assert not light.available
+
+
+def test_volume_without_pactl(monkeypatch):
+    monkeypatch.setattr(media.shutil, "which", lambda name: None)
+    vol = media.Volume()
+    assert not vol.available
+    vol.step(5)
+    vol.toggle_mute()
+    vol.toggle_mic_mute()
+    handler = vol.connect("changed", lambda *_: None)
+    assert vol._sub is None                        # no pactl subscribe without pactl
+    vol.disconnect(handler)
+
+
+# ------------------------------------------------------------------- OSD --
+def test_osd_view():
+    pytest.importorskip("gi")
+    from kiteshell import osd
+    assert osd.view("volume", True, 43, False, False) == {
+        "icon": "audio-volume-medium-symbolic", "fraction": 0.43, "text": "43", "dim": False}
+    assert osd.view("volume", True, 80, True, False)["icon"] == "audio-volume-muted-symbolic"
+    assert osd.view("volume", True, 80, True, False)["dim"] is True
+    assert osd.view("volume", False, 0, False, False)["text"] == "No sound device"
+    assert osd.view("mic", True, 50, False, True)["text"] == "Microphone off"
+    assert osd.view("brightness", False, 0, False, False) is None
+    assert osd.view("brightness", True, 70, False, False)["icon"] == "display-brightness-symbolic"
+    assert osd.volume_icon(10, False) == "audio-volume-low-symbolic"
+    assert osd.volume_icon(90, False) == "audio-volume-high-symbolic"
+    assert set(osd.ACTIONS) == {"volume-up", "volume-down", "volume-mute", "mic-mute",
+                                "brightness-up", "brightness-down"}

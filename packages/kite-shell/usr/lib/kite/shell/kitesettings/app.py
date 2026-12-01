@@ -76,9 +76,20 @@ def load_pages(window):
     return pages
 
 
+def fit_to_screen(width, height):
+    """The default window size, cut down to fit a small or scaled screen: the
+    taskbar (40 px) and a little air are left free."""
+    try:
+        display = Gdk.Display.get_default()
+        area = (display.get_primary_monitor() or display.get_monitor(0)).get_geometry()
+        return min(width, area.width - 24), min(height, area.height - 40 - 28)
+    except (AttributeError, TypeError):
+        return width, height
+
+
 class SettingsWindow(kiteui.Window):
     def __init__(self, app):
-        super().__init__(application=app, title="Settings", default_size=(1040, 680))
+        super().__init__(application=app, title="Settings", default_size=fit_to_screen(1040, 680))
         self.set_icon_name("preferences-system")
         self.set_size_request(720, 480)
         kiteui.add_class(self, "kite-settings")

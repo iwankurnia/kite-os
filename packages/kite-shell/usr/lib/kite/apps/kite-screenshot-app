@@ -1,0 +1,311 @@
+#!/usr/bin/python3
+"""KiteOS Screenshot: the whole screen, an area or a window, with a delay.
+
+    kite-screenshot-app
+
+(The Print Screen key uses /usr/lib/kite/shell/kite-screenshot, which saves at
+once; this is the window with choices.)
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import warnings
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+
+from kiteapps import common, shots  # noqa: E402
+
+APP_ID = "org.kiteos.Screenshot"
+
+MODES = {
+    "screen": ("Whole screen", "video-display-symbolic", "Takes a picture of everything on the screen."),
+    "area": ("Area", "edit-select-all-symbolic", "Drag a rectangle on the screen to choose what to keep."),
+    "window": ("Window", "window-new-symbolic", "Click the window you want a picture of."),
+}
+
+
+def main(argv):
+    if any(a in ("-h", "--help") for a in argv[1:]):
+        print(__doc__.strip())
+        return 0
+
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import GdkPixbuf, Gio, GLib, Gtk
+
+    common.use_toolkit()
+    import kiteui
+
+    kiteui.init("kite-screenshot", extra_css=common.APPS_CSS)
+    GLib.set_application_name("Screenshot")
+    Gtk.Window.set_default_icon_name("kite-screenshot")
+
+    missing = shots.tools_missing()
+
+    class Shooter(kiteui.Window):
+        def __init__(self, app):
+            super().__init__(application=app, title="Screenshot", default_size=(560, 290))
+            self.set_icon_name("kite-screenshot")
+            self.mode = "screen"
+            self.delay = 0
+            self.temp = None          # the picture just taken (not yet saved)
+            self.saved_path = None
+            self.windows = shots.list_windows()
+
+            self.stack = Gtk.Stack()
+            self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+            self.stack.set_transition_duration(120)
+            self.stack.add_named(self._build_capture(), "capture")
+            self.stack.add_named(self._build_result(), "result")
+            self.add(self.stack)
+
+            self.back_button = kiteui.round_button("go-previous-symbolic", "Take another")
+            self.back_button.connect("clicked", lambda *_: self.show_capture())
+            self.back_button.show_all()
+            self.back_button.set_no_show_all(True)
+            self.header.pack_start(self.back_button)
+            self.mode_group = kiteui.pill_group([(k, v[0], v[1]) for k, v in MODES.items()], self.set_mode)
+            self.set_centre(self.mode_group)
+            self.connect("destroy", lambda *_: self.drop_temp())
+            self.show_capture()
+
+        # ---- the two pages ----
+        def _build_capture(self):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+            self.mode_title = kiteui.page_title("Whole screen", "")
+            self.mode_hint = self.mode_title.get_children()[1] if len(self.mode_title.get_children()) > 1 else None
+            title = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            self.title_label = kiteui.label("Whole screen", "kite-title")
+            self.hint_label = kiteui.label("", "kite-subtitle", wrap=True)
+            title.pack_start(self.title_label, False, False, 0)
+            title.pack_start(self.hint_label, False, False, 0)
+            box.pack_start(title, False, False, 0)
+
+            card = kiteui.Card()
+            self.delay_group = kiteui.pill_group([("0", "None"), ("3", "3 s"), ("10", "10 s")],
+                                                 lambda i: setattr(self, "delay", int(i)))
+            card.add_row(kiteui.Row("Wait before taking it", "Time to open a menu or arrange windows",
+                                    icon="preferences-system-time-symbolic", control=self.delay_group))
+            box.pack_start(card, False, False, 0)
+
+            self.warning = None
+            if missing:
+                self.warning = kiteui.banner("Screenshots need %s, which %s not installed."
+                                             % (" and ".join(missing), "is" if len(missing) == 1 else "are"),
+                                             "error")
+                box.pack_start(self.warning, False, False, 0)
+            self.window_note = kiteui.banner("Window mode needs the KiteOS compositor; it cannot list windows here.",
+                                             "warning")
+            self.window_note.show_all()
+            self.window_note.set_no_show_all(True)
+            self.window_note.hide()
+            box.pack_start(self.window_note, False, False, 0)
+
+            self.take_button = kiteui.pill_button("Take screenshot", icon="camera-photo-symbolic", suggested=True)
+            self.take_button.connect("clicked", lambda *_: self.take())
+            self.take_button.set_halign(Gtk.Align.CENTER)
+            self.take_button.set_sensitive(not missing)
+            box.pack_start(self.take_button, False, False, 8)
+            return kiteui.page(box, width=480, margin=24, scroll=False)
+
+        def _build_result(self):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+            self.preview = Gtk.Image()
+            self.preview.set_halign(Gtk.Align.CENTER)
+            frame = kiteui.card_box(self.preview, padding=8)
+            kiteui.add_class(frame, "kite-shot-frame")
+            box.pack_start(frame, True, True, 0)
+            self.caption = kiteui.label("", "kite-muted", xalign=0.5)
+            self.caption.set_ellipsize(1)
+            box.pack_start(self.caption, False, False, 0)
+            row = Gtk.Box(spacing=8)
+            row.set_halign(Gtk.Align.CENTER)
+            self.save_button = kiteui.pill_button("Save", icon="document-save-symbolic", suggested=True)
+            self.copy_button = kiteui.pill_button("Copy", icon="edit-copy-symbolic")
+            self.open_button = kiteui.pill_button("Open in Images", icon="image-x-generic-symbolic")
+            self.save_as_button = kiteui.pill_button("Save as…", flat=True)
+            self.save_button.connect("clicked", lambda *_: self.save())
+            self.copy_button.connect("clicked", lambda *_: self.copy())
+            self.open_button.connect("clicked", lambda *_: self.open_in_images())
+            self.save_as_button.connect("clicked", lambda *_: self.save_as())
+            for b in (self.save_button, self.copy_button, self.open_button, self.save_as_button):
+                row.pack_start(b, False, False, 0)
+            box.pack_start(row, False, False, 0)
+            return kiteui.page(box, width=520, margin=20, scroll=False)
+
+        # ---- state ----
+        def set_mode(self, mode):
+            self.mode = mode
+            if mode == "window":
+                self.windows = shots.list_windows()
+            title, _icon, hint = MODES[mode]
+            self.title_label.set_text(title)
+            self.hint_label.set_text(hint)
+            self.window_note.set_visible(mode == "window" and not self.windows)
+            self.take_button.set_sensitive(not missing and not (mode == "window" and not self.windows))
+
+        def show_capture(self):
+            self.windows = shots.list_windows()
+            self.set_mode(self.mode)
+            self.back_button.hide()
+            self.set_centre(self.mode_group)
+            self.header.set_title("Screenshot")
+            self.stack.set_visible_child_name("capture")
+
+        def drop_temp(self):
+            if self.temp and os.path.exists(self.temp):
+                try:
+                    os.unlink(self.temp)
+                except OSError:
+                    pass
+            self.temp = None
+
+        # ---- taking the picture ----
+        def take(self):
+            self.take_button.set_sensitive(False)
+            self.hide()                                   # keep this window out of the picture
+            GLib.timeout_add(350, self._after_hide)       # let the compositor drop it
+
+        def _after_hide(self):
+            mode, delay = self.mode, self.delay
+            windows = list(self.windows)
+
+            def work():
+                geometry = None
+                if mode in ("area", "window"):
+                    stdin = shots.slurp_input(windows) if mode == "window" else None
+                    p = subprocess.run(["slurp"], input=stdin, capture_output=True, text=True)
+                    if p.returncode != 0:
+                        return None                       # cancelled with Escape
+                    geometry = shots.parse_geometry(p.stdout)
+                    if geometry is None:
+                        return None
+                if delay:
+                    import time
+                    time.sleep(delay)
+                fd, path = tempfile.mkstemp(prefix="kite-shot-", suffix=".png",
+                                            dir=os.environ.get("XDG_RUNTIME_DIR") or None)
+                os.close(fd)
+                p = subprocess.run(shots.grim_command(path, geometry), capture_output=True, text=True)
+                if p.returncode != 0:
+                    os.unlink(path)
+                    raise RuntimeError(p.stderr.strip() or "grim failed")
+                return path
+
+            kiteui.run_async(work, self._taken, self._failed)
+            return False
+
+        def _taken(self, path):
+            self.present()
+            self.take_button.set_sensitive(True)
+            if path is None:
+                return
+            self.drop_temp()
+            self.temp, self.saved_path = path, None
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 480, 270, True)
+            full = GdkPixbuf.Pixbuf.get_file_info(path)
+            self.preview.set_from_pixbuf(pb)
+            self.caption.set_text("%d × %d  ·  not saved yet" % (full[1], full[2]))
+            self.back_button.show()
+            self.set_centre(None)
+            self.header.set_title("Screenshot taken")
+            self.save_button.set_sensitive(True)
+            self.stack.set_visible_child_name("result")
+
+        def _failed(self, error):
+            self.present()
+            self.take_button.set_sensitive(True)
+            kiteui.message(self, "The screenshot failed", str(error), error=True)
+
+        # ---- what to do with it ----
+        def save(self, target=None):
+            if not self.temp:
+                return None
+            if self.saved_path and not target:
+                return self.saved_path
+            try:
+                if target is None:
+                    folder = shots.pictures_dir()
+                    os.makedirs(folder, exist_ok=True)
+                    target = shots.unique_name(folder)
+                shutil.copyfile(self.temp, target)
+            except OSError as e:
+                kiteui.message(self, "Could not save the screenshot", e.strerror or str(e), error=True)
+                return None
+            self.saved_path = target
+            self.caption.set_text("Saved as %s" % os.path.basename(target))
+            self.caption.set_tooltip_text(target)
+            self.save_button.set_sensitive(False)
+            return target
+
+        def save_as(self):
+            if not self.temp:
+                return
+            dialog = Gtk.FileChooserDialog(title="Save the screenshot", transient_for=self,
+                                           action=Gtk.FileChooserAction.SAVE)
+            dialog.set_do_overwrite_confirmation(True)
+            dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+            kiteui.add_class(dialog.add_button("Save", Gtk.ResponseType.OK), "suggested-action")
+            folder = shots.pictures_dir()
+            if os.path.isdir(folder):
+                dialog.set_current_folder(folder)
+            dialog.set_current_name(os.path.basename(shots.unique_name(folder)))
+            if dialog.run() == Gtk.ResponseType.OK:
+                target = dialog.get_filename()
+                dialog.destroy()
+                self.save(target)
+            else:
+                dialog.destroy()
+
+        def copy(self):
+            if not self.temp:
+                return
+            if shutil.which("wl-copy"):
+                try:
+                    with open(self.temp, "rb") as f:
+                        subprocess.run(["wl-copy", "--type", "image/png"], stdin=f, check=True, timeout=5)
+                    self.caption.set_text("Copied to the clipboard")
+                    return
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            try:
+                pb = GdkPixbuf.Pixbuf.new_from_file(self.temp)
+                from gi.repository import Gdk
+                Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_image(pb)
+                self.caption.set_text("Copied to the clipboard")
+            except GLib.Error as e:
+                kiteui.message(self, "Could not copy the screenshot", e.message, error=True)
+
+        def open_in_images(self):
+            path = self.save()                            # Images needs a file that stays
+            if not path:
+                return
+            exe = shutil.which("kite-images") or "kite-images"
+            try:
+                subprocess.Popen([exe, path], start_new_session=True)
+            except OSError as e:
+                kiteui.message(self, "Could not open Images", e.strerror or str(e), error=True)
+
+    class App(Gtk.Application):
+        def __init__(self):
+            super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
+
+        def do_activate(self):
+            win = self.get_active_window() or Shooter(self)
+            win.show_all()
+            win.back_button.hide()
+            win.present()
+
+    app = App()
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, lambda: (app.quit(), False)[1])
+    return app.run(argv[:1])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

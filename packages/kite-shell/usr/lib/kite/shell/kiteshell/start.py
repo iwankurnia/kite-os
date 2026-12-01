@@ -504,6 +504,7 @@ def _make_start(app):
             self.apps_dirty = False      # apps installed or removed since the list was read
             self.prepare_id = 0
             self.focus_id = 0
+            self.watch = None             # the compositor's events while open
             self.busy = 0                # a menu, popover or drag is open: losing focus is not "outside"
             self.drag = None             # {"src", "from" (None: All apps, else a folder), "zone", "target"}
             self.hold_timer = 0
@@ -574,11 +575,33 @@ def _make_start(app):
             self.window.present()
             self.entry.grab_focus()
             self.animate(1.0, OPEN_MS)
+            self.watch_windows(True)
+
+        def watch_windows(self, on):
+            """While open: an app window that maps or takes the focus (a
+            taskbar click, an app starting) closes Start. Start holds the
+            keyboard while it is open, so it never sees the focus leave."""
+            if self.watch is not None:
+                self.watch.close()
+                self.watch = None
+            if not on:
+                return
+            try:
+                from . import wf
+                self.watch = wf.Watch(self.on_compositor, ["view-focused", "view-mapped"])
+            except Exception as e:
+                print("kiteshell.start: %s" % e, file=sys.stderr)
+
+        def on_compositor(self, event):
+            view = event.get("view") if isinstance(event, dict) else None
+            if self.is_open and self.busy == 0 and isinstance(view, dict) and view.get("role") == "toplevel":
+                self.close(by_focus=True)
 
         def close(self, animate=True, by_focus=False):
             if not self.is_open:
                 return
             self.is_open = False
+            self.watch_windows(False)
             if self.folder is not None:
                 self.rename_folder()
                 self.folder = None
@@ -592,6 +615,7 @@ def _make_start(app):
             self.prepare_later(CLOSE_MS + 200)          # after the slide-out
 
         def stop(self):
+            self.watch_windows(False)
             self.stop_animation()
             for name in ("prepare_id", "focus_id", "hold_timer"):
                 if getattr(self, name):
@@ -712,16 +736,18 @@ def _make_start(app):
                              GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM):
                     GtkLayerShell.set_anchor(win, edge, True)
                 GtkLayerShell.set_exclusive_zone(win, 0)
-                # The keyboard while open (typing searches at once); "on
-                # demand", so activating another window takes it away and
-                # Start closes.
-                GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.ON_DEMAND)
+                # The keyboard while open, so typing searches at once.
+                # "On demand" would let an app window take it back, but
+                # Wayfire 0.9 does not always give such a surface the focus
+                # when it maps; an app window taking the focus is heard
+                # from the compositor instead (watch_windows).
+                GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.EXCLUSIVE)
             win.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
             win.connect("delete-event", lambda *_: self.close() or True)
             win.connect("key-press-event", self.on_key)
             win.connect("button-press-event", self.on_press)
             win.connect("focus-out-event", self.on_focus_out)
-            win.connect("notify::is-active", lambda w, *_: w.is_active() and setattr(self, "was_active", True))
+            win.connect("notify::is-active", self.on_active)
             if DEBUG:
                 def show_event(_w, e):
                     if e.type not in (Gdk.EventType.MOTION_NOTIFY, Gdk.EventType.KEY_RELEASE):
@@ -1370,19 +1396,41 @@ def _make_start(app):
         # --------------------------------------------------------- keys --
         def on_key(self, _w, event):
             if event.keyval == Gdk.KEY_Escape:
+                # An open folder closes first; otherwise Start closes, search
+                # text or not (it is cleared for the next opening anyway).
                 if self.folder is not None:
                     self.close_folder()
-                elif self.entry.get_text():
-                    self.entry.set_text("")
                 else:
                     self.close()
+                return True
+            # Enter in the search box opens the first match. Done here, not
+            # by the entry's key binding: bindings are matched by key code,
+            # and a virtual keyboard (wtype, on-screen keyboards) brings
+            # keymaps of its own that GTK 3's bindings do not always follow.
+            if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter) and self.entry.has_focus():
+                self.open_first()
                 return True
             # Typing anywhere searches (it closes an open folder).
             if not self.entry.has_focus() and not self.title.has_focus() \
                     and event.string and event.string.isprintable():
+                # Put the character in ourselves: when the keyboard arrives
+                # with this very key (Start opened by a click on the bar),
+                # the entry is not focused yet and would drop it.
                 self.entry.grab_focus_without_selecting()
-                return self.entry.event(event)
+                pos = self.entry.get_position()
+                self.entry.insert_text(event.string, pos)
+                self.entry.set_position(pos + len(event.string))
+                return True
             return False
+
+        def on_active(self, window, *_):
+            # GTK on Wayland does not always send focus-out-event when the
+            # compositor moves the keyboard to another window; is-active
+            # follows it.
+            if window.is_active():
+                self.was_active = True
+            else:
+                self.on_focus_out()
 
         def on_focus_out(self, *_):
             # Another window took the keyboard: close (not while one of its

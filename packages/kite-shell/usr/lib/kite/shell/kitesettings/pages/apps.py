@@ -35,7 +35,7 @@ class Page(BasePage):
                 "startup", "start-up", "autostart", "login", "drive", "usb", "removable", "automount")
     rows = tuple(("default-" + key, title, "default open with") for key, title, _k, _ks in looks.DEFAULT_APPS) + (
         ("startup", "Start-up apps", "autostart login boot run"),
-        ("automount", "Open drives when plugged in", "usb removable mount card"),
+        ("automount", "Make drives ready automatically", "usb removable mount card open plugged in"),
         ("automount-open", "Show a drive's files when it is mounted", "usb removable open window"))
 
     def build(self):
@@ -54,8 +54,8 @@ class Page(BasePage):
         self.mount = widgets.switch(True, lambda on: self.set_drive("automount", on))
         self.mount_open = widgets.switch(False, lambda on: self.set_drive("automount_open", on))
         drives = kiteui.Card()
-        drives.add_row(self.row("automount", "Memory cards and USB sticks are made ready to use as soon as "
-                                "they are plugged in", self.mount, icon="drive-removable-media-symbolic"))
+        drives.add_row(self.row("automount", "Memory cards and USB sticks, as soon as they "
+                                "are plugged in", self.mount, icon="drive-removable-media-symbolic"))
         self.open_row = self.row("automount-open", "Otherwise a notice offers to open it", self.mount_open)
         drives.add_row(self.open_row)
         return widgets.column(widgets.section("Default apps", default_card), self.startup_section,
