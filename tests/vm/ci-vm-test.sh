@@ -258,6 +258,9 @@ has   "installed: no failed services" 'n=$(systemctl --failed --no-legend --plai
 has   "installed: picom animations running" 'pgrep -a picom' 'picom --config /etc/kite/picom.conf'
 # kite-power must start at boot (v1.5.0 lost it to an ordering cycle): it writes the mode.
 has   "installed: kite-power ran at boot (power mode written)" 'cat /run/kite/power' '^(ac|saving)$'
+# Balanced is a TLP drop-in: only a real TLP can show it reads it, and that it goes again.
+has   "installed: Balanced chosen: TLP's battery profile gets the full-speed processor settings" "echo '$PASS' | sudo -S sh -c 'kite-power balanced >/dev/null 2>&1; cat /run/kite/power; tlp-stat -c | grep CPU_ENERGY_PERF_POLICY_ON_BAT' 2>&1" '62-kite-balanced.conf.*balance_performance'
+lacks "installed: following the charger again: Balanced's drop-in is gone" "echo '$PASS' | sudo -S sh -c 'kite-power auto >/dev/null 2>&1; ls /etc/tlp.d; cat /run/kite/power' 2>&1" '62-kite-balanced|balanced'
 has   "installed: X server kept in memory (lightdm, no swap)" 'systemctl show lightdm.service -p MemorySwapMax' '^MemorySwapMax=0$'
 has   "installed: window manager + picom kept in memory (kite-ui scope)" 'sleep 20; systemctl show "kite-ui-$(id -u).scope" -p ActiveState -p MemorySwapMax | sort | tr "\n" " "' 'ActiveState=active MemorySwapMax=0'
 has   "installed: MGLRU working-set guard 1 s" 'cat /sys/kernel/mm/lru_gen/min_ttl_ms' '^1000$'

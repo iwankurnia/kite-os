@@ -6,9 +6,13 @@ case "$1" in
         rm -rf /usr/share/plymouth/themes/kite
         # kite-power's boost drop-in for low-end CPUs (written at boot)
         rm -f /etc/tlp.d/61-kite-boost.conf
+        # and its drop-in for the Balanced power mode (there while it is chosen)
+        rm -f /etc/tlp.d/62-kite-balanced.conf
         ;;
 esac
 if [ "$1" = purge ]; then
+    # kite-power's record of what each sleep cost
+    rm -f /var/lib/kite/sleep-log /var/lib/kite/sleep-pre
     grub_dropin=/etc/default/grub.d/kite-resume.cfg
     had_dropin=
     [ -e "$grub_dropin" ] && had_dropin=1

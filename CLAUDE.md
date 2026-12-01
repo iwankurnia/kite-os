@@ -12,6 +12,12 @@ that built this.
 ## Conventions
 - Prose, UI text, comments and docs use **British English**. Code identifiers stay as they are.
 - Keep the system light: no Recommends, no docs, nothing always-on that the owner didn't ask for.
+- **Battery first** (owner, 2026-12-01): every new feature is built with the battery in mind. Wait for events
+  (D-Bus signals, udev, inotify, `xfconf-query -m`) instead of polling on a timer; no new always-running
+  process, timer or animation loop without saying what it costs; anything that does run while idle should
+  slow down or stop in Battery saver (`/run/kite/power` says `saving`, `balanced`, `ac` or `full`); new
+  hardware features go through `kite-power` so the three power modes cover them. Say in the hand-off what
+  the feature costs on battery and how that was measured (or that only the device can tell).
 - Never commit build output (`out/`, `live/chroot`, `live/binary`, `live/cache`, generated `live/config/*`; see `.gitignore`).
 - Vendor signing keys are checked by key ID in `scripts/fetch-vendor-keys.sh`. If a vendor rotates a key, verify it against the vendor's website before updating the ID.
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=KiteOS power mode (P/E cores, GPU speed, low-end CPU boost on battery)
+Description=KiteOS power mode (P/E cores, GPU speed, CPU boost, screen and idle devices)
 Documentation=man:tlp(8)
 # tlp.service runs after multi-user.target (and is wanted by it). Without
 # the explicit After=multi-user.target, the target would order itself after

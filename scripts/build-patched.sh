@@ -22,7 +22,7 @@ OUT=$(cd "$OUT" && pwd)
 PATCHED=(
 "xfce4-docklike-plugin|0.4.3-1|4|kite-docklike"
 "xfce4-screensaver|4.18.4-1|1|kite-screensaver"
-"xfce4-power-manager|4.20.0-1|1|kite-power-manager-plugins|xfce4-power-manager-plugins"
+"xfce4-power-manager|4.20.0-1|2|kite-power-manager-plugins|xfce4-power-manager-plugins"
 )
 
 export DEBIAN_FRONTEND=noninteractive

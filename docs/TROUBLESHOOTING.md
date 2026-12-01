@@ -46,3 +46,18 @@ everything back: `sudo kite-storage restore-app <pkg>`.
 
 **Go back to ChromeOS.** Use the stock-firmware backup with the MrChromebox
 script ("Restore stock firmware"), then a ChromeOS recovery USB.
+
+## The screen flickers or the pointer lags on battery
+
+In Battery saver and Balanced, KiteOS switches on the panel's self refresh
+where the panel offers it. A few panels do it badly. `sudo kite-power` shows
+"Screen: self refresh on (PSR1, switched on by KiteOS)" when it did. Switch it
+off for good with `PANEL_SELF_REFRESH=0` in `/etc/kite/display.conf`, then
+plug the charger in and out once (or restart).
+
+## The touchpad or keyboard is slow to answer on battery
+
+In Battery saver and Balanced, idle I2C and SPI devices may sleep. `kite-power`
+lists them under "Idle devices". Put the name of the one that misbehaves in
+`IDLE_DEVICES_SKIP` in `/etc/kite/power.conf` (or `IDLE_DEVICES=0` for none at
+all), then plug the charger in and out once.

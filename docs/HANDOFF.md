@@ -657,22 +657,106 @@ under 0.25 s moves one window, a slow slide one per 50 units). Task view
 button = launcher plugin 21 beside Start. Existing accounts: kite-user-init
 setup_switcher once (~/.config/kite/switcher-setup).
 
+**Balanced mode, the screen, idle devices and what sleep costs (kite-system
+1.2.9, kite-desktop 1.4.9, kite-power-manager-plugins +kite2, 2026-12-01;
+written on the Windows laptop, NOT yet tried on the device).** Owner's
+request: a third power mode, and three items from a list of further savings.
+
+- **Balanced** (`kite-power balanced`, /run/kite/power-balanced, state
+  "balanced"): only ever chosen; the charger still selects Battery saver or
+  Best performance. It is TLP's battery profile (`tlp bat`, so the devices
+  save as in Battery saver) with the plugged-in processor settings: while
+  it is chosen kite-power keeps `/etc/tlp.d/62-kite-balanced.conf`
+  (EPP balance_performance, turbo and HWP boost on, platform profile
+  balanced; it sorts after 61-kite-boost.conf and wins), so TLP itself
+  re-applies it after a resume. The GPU is not capped and services use every
+  core. The file outlives a restart (the choice in /run does not): the next
+  `apply` removes it and runs TLP again. `apply` now tunes both drop-ins
+  first and runs TLP at most once. Checked against the real TLP 1.8.0 in a
+  container (`tlp-stat -c` names 62-kite-balanced.conf for the four
+  settings). The owner chose this meaning over "half-way on everything": on
+  the N4020, Battery saver already keeps the boost, so half-way would differ
+  only in the GPU cap.
+- **Sliders, three stops** (Batt / Bal / Pow). Settings > Battery waits
+  350 ms after the last move before switching (a drag passes the middle
+  stop; each switch is a blocking pkexec), and keeps two lines free under
+  the title so the slider does not move when the text changes. The battery
+  pop-up (patch 01 of xfce4-power-manager) can no longer just flip the mode:
+  it asks the pointer where it is when the button is let go
+  (`kite_power_stop_at_pointer`: the nearest of the three stops along the
+  scale's allocation), because the ScaleMenuItem's own value is not to be
+  trusted (see the 1.5.15 notes). Tried with synthetic clicks and drags on
+  an Xvfb + noVNC rig, not with a real touchpad.
+- **Panel self refresh.** In Battery saver and Balanced, kite-power writes
+  3 (I915_PSR_DEBUG_FORCE_PSR1) to `/sys/kernel/debug/dri/*/i915_edp_psr_debug`
+  when `i915_edp_psr_status` says "Sink support: PSR = yes" and "PSR mode:
+  disabled" (kernel 6.12: with `enable_psr=-1` PSR follows the firmware's
+  VBT; any forced debug mode overrides it), and writes 0 back in the other
+  modes. Not when `enable_psr=0` is on the kernel command line, the sink is
+  "not reliable", or the switch is not at its default. A panel that does not
+  come on within a second gets its switch back and is not tried again until
+  a restart (/run/kite/panel-psr says "refused"). PSR1 only: PSR2 has more
+  panel trouble. Each write makes i915 update the pipe (a fastset); whether
+  that shows as a blink when plugging in or out, and whether the panel
+  flickers, **only the device can tell**. Off switch: `PANEL_SELF_REFRESH=0`
+  in /etc/kite/display.conf. FBC and the DC states are on by the kernel's
+  defaults, so they are only reported (`sudo kite-power`, "Screen:"), with a
+  warning when the DMC firmware is not loaded. The debugfs names and strings
+  were read from the v6.12 source (intel_psr.c, intel_fbc.c, intel_dmc.c,
+  intel_drrs.c); a newer kernel may rename them, which makes the feature
+  silently do nothing, not misbehave.
+- **Idle devices TLP does not reach.** TLP does PCI and USB. kite-power sets
+  `power/control` from "on" to "auto" for I2C and SPI devices and for the
+  controller behind each I2C bus unless that is a PCI or USB device (the set
+  powertop tunes), in Battery saver and Balanced, and puts back the ones it
+  changed (/run/kite/power-devices). Platform devices their drivers hold
+  awake are listed by `kite-power` but left alone, and so are storage (mmc,
+  SCSI): an external USB disk never autosuspends, on purpose, as apps may
+  live there. `/etc/kite/power.conf`: `IDLE_DEVICES=0`, `IDLE_DEVICES_SKIP`.
+  On the device it may well find nothing to change (the LPSS controllers
+  are PCI devices, TLP's); the status line says.
+- **What sleep costs.** `/usr/lib/systemd/system-sleep/kite-sleep-record`
+  runs `kite-power sleep pre|post VERB`: time, battery energy (energy_now, or
+  charge_now x voltage_min_design), the mem_sleep type and, where counted,
+  the deepest-idle residency (`low_power_idle_system_residency_us` or
+  pmc_core's `slp_s0_residency_usec`). `/var/lib/kite/sleep-log` keeps 30
+  entries (JSON lines, world-readable); `kite-power sleep` and Settings >
+  Battery give % of the battery an hour and watts over the newest 10 suspends
+  on battery of ten minutes or more (`SYSTEMD_SLEEP_ACTION` tells a
+  suspend-then-hibernate that ended in hibernation, which is not counted).
+  The 60-minute hibernate delay is unchanged (owner: record first, shorten it
+  only if the device's numbers say so). No polling anywhere: the hook runs
+  twice per sleep.
+- Rule from the owner the same day, now in CLAUDE.md: **battery first** for
+  every new feature.
+
 ## Open to-do list
 
-0. **Next session:** release the 2026-11-25 changes (picom animations, VLC;
-   v1.4.1 or 1.5.0): the tag build now runs the VM test by itself; look at its
-   report (picom running, xfwm4 compositor off, VLC default) and screenshots.
-   Then bring the device from v1.3.2 to the new release (`sudo
-   kite-update`, then `kite-layout windows` for the new layout files, `sudo apt
-   install code git` if missing, and `sudo apt purge slick-greeter` only after
-   `sudo lightdm --show-config | grep greeter-session` names
-   lightdm-gtk-greeter), or flash the 1.4.0 ISO and do the eMMC install (to-do 3).
-   Things only a person can see: new keys work right after `kite-layout keys
-   chromebook`, the second account's name on the Frosted login screen, the
-   keyring in VS Code at the first login (known gap above).
-   Done 2026-11-24/25: `laptop-fixes` released as v1.4.0; its GitHub VM test
-   passed 34/34 (the install flow reaches the Summary without a Desktop page)
-   and the screenshots were checked.
+0. **Next session:** nothing is waiting to be released. **v1.5.16**
+   (2026-11-28, 3a43950) is the newest release; its tests, ISO build and VM
+   test are all green, and it carries the ISO and seven kite-*.deb files.
+   (v1.5.14 and v1.5.15 show a failed VM test job: the checks still expected
+   the old theme and layout names, e.g. "account layout = windows — got:
+   desktop"; the checks were corrected before 1.5.16, the releases are fine.)
+   Waiting for the device: the 2026-12-01 battery work above (Balanced mode,
+   panel self refresh, idle devices, sleep cost) was written and tested on
+   the Windows laptop only. Try it on the Chromebook first: both sliders with
+   the touchpad, `sudo kite-power` on battery (does self refresh come on, any
+   flicker, a blink when plugging in or out), the "Idle devices" line and the
+   touchpad after a minute untouched, and `kite-power sleep` after a
+   15-minute sleep on battery.
+   On the device, if not done yet: `sudo kite-update`, then `dpkg --verify
+   kite-system kite-desktop kite-storage kite-chromebook kite-docklike
+   kite-screensaver kite-power-manager-plugins` (no output = exactly the
+   released files), then log out and in once (KiteOS Start, the accent colour
+   and the window switcher are set up at login). After that, what is open:
+   the device checks in to-do 3 and 4, the keyring at a new install's first
+   login (gap described above), App Centre (to-do 7) and the optional ideas
+   (to-do 6).
+   Done since 2026-11-25: v1.5.0 to v1.5.16, each described above; the device
+   is installed on the eMMC and is where changes are tried first (request →
+   try on the device → owner's OK → commit, push, release → put the device
+   back → `kite-update` → `dpkg --verify`).
 
 1. ~~Push to GitHub and release v1.0~~: done 2026-11-23.
 2. ~~Commit email~~: the owner kept the history as it is; new commits in this
@@ -851,10 +935,13 @@ git config user.email "6760806+iwankurnia@users.noreply.github.com"   # repo onl
 claude                             # reads CLAUDE.md, which points here
 ```
 
-Where things stand (2026-11-25): v1.5.2 is the newest release (see above). Before it: v1.4.0, VM-tested
-(34/34); v1.3.2 is installed on the device. The Windows laptop has a clone in
-`Code\Personal\kite-os`. Next: to-do 0 (the device to 1.4.0 and what only a
-person can see), the eMMC run (to-do 3), then the Brave video check (to-do 4).
+Where things stand (2026-12-01): v1.5.16 is the newest release (see above),
+built and VM-tested on GitHub. KiteOS is installed on the device's eMMC and
+kept current with `kite-update`; Claude Code runs there too
+(`~/Project/kite-os`). The Windows laptop has a clone in
+`Code\Personal\kite-os`, the Mac in `~/Project/Personal/kite-os`. Next: to-do 0
+(the device on 1.5.16), the remaining device checks (to-do 3), then the Brave
+video check (to-do 4).
 
 To pick up in Claude Code on the other laptop, start a **fresh** session in the
 cloned folder (not a moved one) and say: "Read CLAUDE.md and docs/HANDOFF.md,

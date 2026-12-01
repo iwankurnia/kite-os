@@ -445,7 +445,7 @@ check "Start menu and calendar (panel pop-ups): fade only" bash -c "grep -A2 \"c
 echo "== kite-power (saving power on battery) and TLP settings"
 KP=$REPO/packages/kite-system/usr/sbin/kite-power
 PW=$T/power; mkdir -p "$PW/run" "$PW/bin"
-kp_py() { KITE_SYS="$PW/sys" KITE_RUN="$PW/run" KITE_TLP_BOOST="$PW/61-kite-boost.conf" PATH="$PW/bin:$PATH" python3 - "$KP" <<KPEOF
+kp_py() { KITE_SYS="$PW/sys" KITE_RUN="$PW/run" KITE_ETC="$PW/etc" KITE_VAR="$PW/var" KITE_TLP_BOOST="$PW/61-kite-boost.conf" PATH="$PW/bin:$PATH" python3 - "$KP" <<KPEOF
 import importlib.machinery, importlib.util, os, sys
 loader = importlib.machinery.SourceFileLoader("kp", sys.argv[1])
 spec = importlib.util.spec_from_loader("kp", loader); kp = importlib.util.module_from_spec(spec); loader.exec_module(kp)
@@ -453,9 +453,13 @@ def supply(name, **files):
     d = os.path.join(os.environ["KITE_SYS"], "class/power_supply", name); os.makedirs(d, exist_ok=True)
     for k, v in files.items(): open(os.path.join(d, k), "w").write(v + "\n")
 def reset():
-    import shutil; shutil.rmtree(os.environ["KITE_SYS"], ignore_errors=True)
-    for p in [os.path.join(os.environ["KITE_RUN"], f) for f in ("power", "power-full", "power-saver", "../calls")] + [os.environ["KITE_TLP_BOOST"]]:
+    import shutil; [shutil.rmtree(os.environ[d], ignore_errors=True) for d in ("KITE_SYS", "KITE_ETC", "KITE_VAR")]
+    for p in [os.path.join(os.environ["KITE_RUN"], f) for f in ("power", "power-full", "power-balanced", "power-saver", "panel-psr", "power-devices", "../calls")] + [os.environ["KITE_TLP_BOOST"], kp.BALANCED_CONF]:
         if os.path.exists(p): os.remove(p)
+def put(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True); open(path, "w").write(text)
+def get(path):
+    return open(path).read().strip()
 def cpus(present, hybrid=False):
     d = os.environ["KITE_SYS"] + "/devices"; os.makedirs(d + "/system/cpu", exist_ok=True)
     open(d + "/system/cpu/present", "w").write(present + "\n")
@@ -482,8 +486,11 @@ check "choosing one mode clears the other; auto follows the charger again (TLP: 
     'open(kp.FULL, "w").write("1"); assert kp.tlp_mode() == "ac"; os.remove(kp.FULL); open(kp.SAVER, "w").write("1"); assert kp.tlp_mode() == "bat"; os.remove(kp.SAVER); assert kp.tlp_mode() == "start"'
 check "apply with Battery saver chosen while plugged in: GPU capped like on battery" kp_py \
     'supply("BAT0", type="Battery"); supply("AC", type="Mains", online="1"); open(kp.SAVER, "w").write("plugged\n"); g = os.environ["KITE_SYS"] + "/class/drm/card0"; os.makedirs(g); [open(g + "/" + n, "w").write(v) for n, v in (("gt_RPn_freq_mhz", "200"), ("gt_RP0_freq_mhz", "650"), ("gt_max_freq_mhz", "650"), ("gt_boost_freq_mhz", "650"))]; kp.apply(); assert open(kp.STATE).read().strip() == "saving" and open(g + "/gt_max_freq_mhz").read() == "470"'
-check "Settings > Battery: the two-stop Battery saver / Best performance slider (kite-power saver / full)" bash -c \
-    "grep -q 'Battery saver' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && grep -q 'want = \"saver\" if value == SAVER else \"full\"' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && ! grep -q 'Full speed on battery' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings'"
+check "Settings > Battery: the three-stop Battery saver / Balanced / Best performance slider (kite-power saver / balanced / full)" bash -c \
+    "grep -q 'Battery saver' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && grep -q 'WANT = {SAVER: \"saver\", BALANCED: \"balanced\", PERFORMANCE: \"full\"}' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && grep -q 'add_mark(BALANCED, Gtk.PositionType.BOTTOM, \"Bal\")' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && ! grep -q 'Full speed on battery' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings'"
+check "Settings > Battery waits for a drag to end before switching (it passes the middle stop)" bash -c \
+    "grep -q 'self.settle = GLib.timeout_add(SETTLE_MS, self.switch)' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings'"
+check "kite-desktop needs the kite-system that knows Balanced" grep -q 'kite-system (>= 1.2.9)' "$REPO/packages/kite-desktop/DEBIAN/control"
 check "P/E cores found from the hybrid PMUs; none on the N4020" kp_py \
     'assert kp.e_cores() is None; d = os.environ["KITE_SYS"] + "/devices"; os.makedirs(d + "/cpu_atom"); os.makedirs(d + "/cpu_core"); open(d + "/cpu_atom/cpus", "w").write("12-19\n"); open(d + "/cpu_core/cpus", "w").write("0-11\n"); assert kp.e_cores() == "12-19" and kp.cpu_list("0-3,8") == [0, 1, 2, 3, 8]'
 check "Intel GPU capped at 60 % of its range on battery (UHD 600: 200-650 MHz -> 470)" kp_py \
@@ -509,6 +516,134 @@ check "other CPUs (8 CPUs, or P/E cores): no boost on battery, drop-in removed" 
 check "unknown CPU count: left alone" kp_py \
     'assert kp.cpu_count() == 0 and not kp.low_end() and not kp.tune_boost()'
 check "kite-system purge removes the boost drop-in" grep -q 'rm -f /etc/tlp.d/61-kite-boost.conf' "$REPO/packages/kite-system/DEBIAN/postrm"
+
+# Balanced: chosen only, never by the charger
+check "Balanced is a choice: mode balanced, TLP's battery settings (tlp bat)" kp_py \
+    'supply("BAT0", type="Battery"); supply("AC", type="Mains", online="1"); assert kp.mode() == "ac" and not kp.chosen(); open(kp.BALANCED, "w").write("plugged\n"); assert kp.mode() == "balanced" and kp.tlp_mode() == "bat" and kp.chosen()'
+check "the charger never selects Balanced: battery -> saving, plugged in -> ac" kp_py \
+    'supply("BAT0", type="Battery"); supply("AC", type="Mains", online="0"); kp.apply(); assert get(kp.STATE) == "saving"; supply("AC", type="Mains", online="1"); kp.apply(); assert get(kp.STATE) == "ac" and not os.path.exists(kp.BALANCED_CONF)'
+check "apply with Balanced: processor drop-in written, then TLP once; GPU full range, services on every core" kp_py \
+    'supply("BAT0", type="Battery"); supply("AC", type="Mains", online="1"); cpus("0-3", hybrid=True); g = os.environ["KITE_SYS"] + "/class/drm/card0"; [put(g + "/" + n, v) for n, v in (("gt_RPn_freq_mhz", "200"), ("gt_RP0_freq_mhz", "650"), ("gt_max_freq_mhz", "470"), ("gt_boost_freq_mhz", "470"))]
+open(kp.BALANCED, "w").write("plugged\n"); kp.apply(); t = open(kp.BALANCED_CONF).read()
+assert "CPU_ENERGY_PERF_POLICY_ON_BAT=balance_performance" in t and "CPU_BOOST_ON_BAT=1" in t and "CPU_HWP_DYN_BOOST_ON_BAT=1" in t, t
+assert get(kp.STATE) == "balanced" and get(g + "/gt_max_freq_mhz") == "650" and get(g + "/gt_boost_freq_mhz") == "650"
+assert calls().count("tlp bat") == 1 and calls()[-1].endswith("AllowedCPUs="), calls()
+kp.apply(); assert calls().count("tlp bat") == 1, calls()'
+check "Balanced's drop-in sorts after the boost drop-in (its energy policy wins) and sits beside it" kp_py \
+    'assert os.path.dirname(kp.BALANCED_CONF) == os.path.dirname(kp.BOOST_CONF) and os.path.basename(kp.BALANCED_CONF) == "62-kite-balanced.conf" > os.path.basename(kp.BOOST_CONF)'
+check "Balanced ends when the charger is unplugged: drop-in gone, TLP follows the charger, Battery saver" kp_py \
+    'supply("BAT0", type="Battery"); supply("AC", type="Mains", online="1"); open(kp.BALANCED, "w").write("plugged\n"); kp.apply(); assert os.path.exists(kp.BALANCED_CONF); supply("AC", type="Mains", online="0"); kp.apply(); assert not os.path.exists(kp.BALANCED) and not os.path.exists(kp.BALANCED_CONF) and get(kp.STATE) == "saving" and calls() == ["tlp bat", "tlp start"], calls()'
+check "after a restart Balanced's drop-in is left behind: removed, TLP applied again" kp_py \
+    'supply("BAT0", type="Battery"); open(kp.BALANCED_CONF, "w").write(kp.BALANCED_TEXT); kp.apply(); assert not os.path.exists(kp.BALANCED_CONF) and calls() == ["tlp start"] and get(kp.STATE) == "saving", calls()'
+check "kite-power balanced / saver / full / auto: one choice at a time, TLP run once each, after the drop-in" kp_py \
+    'supply("BAT0", type="Battery"); supply("AC", type="Mains", online="1")
+if os.geteuid() == 0:
+    assert kp.main(["balanced"]) == 0 and kp.mode() == "balanced" and get(kp.BALANCED) == "plugged" and calls() == ["tlp bat"], calls()
+    assert kp.main(["saver"]) == 0 and kp.mode() == "saving" and not os.path.exists(kp.BALANCED) and not os.path.exists(kp.BALANCED_CONF) and calls() == ["tlp bat", "tlp bat"], calls()
+    assert kp.main(["full"]) == 0 and kp.mode() == "full" and not os.path.exists(kp.SAVER) and calls()[-1] == "tlp ac"
+    assert kp.main(["balanced"]) == 0 and not os.path.exists(kp.FULL) and os.path.exists(kp.BALANCED_CONF)
+    assert kp.main(["auto"]) == 0 and kp.mode() == "ac" and not kp.chosen() and not os.path.exists(kp.BALANCED_CONF) and calls()[-1] == "tlp start"
+assert kp.main(["turbo"]) == 2 and kp.main(["balanced", "x"]) == 2'
+check "kite-system removal takes Balanced's drop-in and the sleep record with it" bash -c \
+    "grep -q 'rm -f /etc/tlp.d/62-kite-balanced.conf' '$REPO/packages/kite-system/DEBIAN/postrm' && grep -q 'rm -f /var/lib/kite/sleep-log /var/lib/kite/sleep-pre' '$REPO/packages/kite-system/DEBIAN/postrm'"
+
+# The screen: panel self refresh through i915's debug switch (fake debugfs;
+# a write to the switch changes the status like the kernel does)
+PSR_FAKE='d = os.environ["KITE_SYS"] + "/kernel/debug/dri/0"; kp.PSR_WAIT = 0
+def panel(offers="yes", how="disabled", extra=""):
+    put(d + "/i915_edp_psr_status", "Sink support: PSR = %s [0x01]\nPSR mode: %s\n%s" % (offers, how, extra)); put(d + "/i915_edp_psr_debug", "0\n")
+real_write = kp.write
+def kernel(path, value):
+    if path.endswith("i915_edp_psr_debug") and works:
+        put(d + "/i915_edp_psr_status", "Sink support: PSR = yes [0x01]\nPSR mode: %s\n" % ("PSR1 enabled" if str(value) == "3" else "disabled"))
+    return real_write(path, value)
+kp.write = kernel; works = True
+'
+check "Battery saver: self refresh switched on (PSR1) where the panel offers it and the firmware leaves it off; given back plugged in" kp_py \
+    "$PSR_FAKE"'supply("BAT0", type="Battery"); supply("AC", type="Mains", online="0"); panel(); kp.apply()
+assert get(d + "/i915_edp_psr_debug") == "3" and get(kp.PSR_MARK) == d + "/i915_edp_psr_debug", get(kp.PSR_MARK)
+assert kp.panel_lines()[0] == "self refresh on (PSR1, switched on by KiteOS)", kp.panel_lines()
+kp.apply(); assert get(d + "/i915_edp_psr_debug") == "3"
+supply("AC", type="Mains", online="1"); kp.apply(); assert get(d + "/i915_edp_psr_debug") == "0" and not os.path.exists(kp.PSR_MARK)
+assert kp.panel_lines()[0].startswith("self refresh off now"), kp.panel_lines()'
+check "Balanced switches self refresh on too; Best performance on battery does not" kp_py \
+    "$PSR_FAKE"'supply("BAT0", type="Battery"); supply("AC", type="Mains", online="1"); panel(); open(kp.BALANCED, "w").write("plugged\n"); kp.apply(); assert get(d + "/i915_edp_psr_debug") == "3"
+reset(); supply("BAT0", type="Battery"); supply("AC", type="Mains", online="0"); panel(); open(kp.FULL, "w").write("battery\n"); kp.apply(); assert get(d + "/i915_edp_psr_debug") == "0"'
+check "self refresh left alone: panel without it, already on by default, sink not reliable, someone else's switch" kp_py \
+    "$PSR_FAKE"'supply("BAT0", type="Battery")
+for kw in (dict(offers="no"), dict(how="PSR1 enabled"), dict(extra="PSR sink not reliable: yes\n")):
+    panel(**kw); kp.apply(); assert get(d + "/i915_edp_psr_debug") == "0" and not os.path.exists(kp.PSR_MARK), kw
+panel(); put(d + "/i915_edp_psr_debug", "1\n"); kp.apply(); assert get(d + "/i915_edp_psr_debug") == "1" and not os.path.exists(kp.PSR_MARK)
+panel(offers="no"); assert kp.panel_lines()[0] == "self refresh off: the panel does not offer it"; panel(how="PSR1 enabled"); assert kp.panel_lines()[0] == "self refresh on (PSR1)"'
+check "self refresh off switches: PANEL_SELF_REFRESH=0 in display.conf, enable_psr=0 on the kernel command line" kp_py \
+    "$PSR_FAKE"'supply("BAT0", type="Battery"); panel(); put(os.environ["KITE_ETC"] + "/display.conf", "SATURATION=1.2\nPANEL_SELF_REFRESH=0\n"); kp.apply(); assert get(d + "/i915_edp_psr_debug") == "0" and "PANEL_SELF_REFRESH=0" in kp.panel_lines()[0]
+os.remove(os.environ["KITE_ETC"] + "/display.conf"); put(os.environ["KITE_SYS"] + "/module/i915/parameters/enable_psr", "0\n"); kp.apply(); assert get(d + "/i915_edp_psr_debug") == "0"
+put(os.environ["KITE_SYS"] + "/module/i915/parameters/enable_psr", "-1\n"); kp.apply(); assert get(d + "/i915_edp_psr_debug") == "3"'
+check "a panel that will not switch on: switch given back, not tried again until a restart" kp_py \
+    "$PSR_FAKE"'works = False; supply("BAT0", type="Battery"); panel(); kp.apply(); assert get(d + "/i915_edp_psr_debug") == "0" and get(kp.PSR_MARK) == "refused"
+works = True; kp.apply(); assert get(d + "/i915_edp_psr_debug") == "0"; supply("AC", type="Mains", online="1"); kp.apply(); assert get(kp.PSR_MARK) == "refused"
+assert "would not switch on" in kp.panel_lines()[0]'
+check "the screen in words: frame-buffer compression, display idle states, DRRS" kp_py \
+    'd = os.environ["KITE_SYS"] + "/kernel/debug/dri/0"; put(d + "/i915_fbc_status", "FBC disabled: plane not visible\n"); put(d + "/i915_dmc_info", "DMC initialized: yes\nfw loaded: yes\npath: i915/glk_dmc_ver1_04.bin\nDC3 -> DC5 count: 412\n"); put(d + "/crtc-0/i915_drrs_status", "DRRS capable: yes\nDRRS enabled: no\n")
+assert kp.panel_lines() == ["frame-buffer compression off: plane not visible", "display idle states: firmware loaded, entered 412 times", "lower refresh rate while the picture is still (DRRS): off"], kp.panel_lines()
+put(d + "/i915_fbc_status", "FBC enabled\nCompressing: yes\n"); put(d + "/i915_dmc_info", "DMC initialized: no\nfw loaded: no\n"); assert kp.panel_lines()[:2] == ["frame-buffer compression on", "display idle states: firmware NOT loaded (package firmware-intel-graphics)"]'
+check "self refresh on by default in display.conf, with what it is and how to switch it off" bash -c \
+    "grep -qx 'PANEL_SELF_REFRESH=1' '$REPO/packages/kite-desktop/etc/kite/display.conf' && grep -q '0 = never' '$REPO/packages/kite-desktop/etc/kite/display.conf'"
+
+# Idle devices TLP does not reach: I2C and SPI, and non-PCI I2C controllers
+IDLE_FAKE='b = os.environ["KITE_SYS"] + "/bus"
+def dev(bus, name, control, parent=None):
+    put("%s/%s/devices/%s/power/control" % (b, bus, name), control + "\n")
+    if parent:
+        os.makedirs(b + "/" + parent, exist_ok=True); put("%s/%s/devices/%s/device/power/control" % (b, bus, name), "on\n"); os.symlink(b + "/" + parent, "%s/%s/devices/%s/device/subsystem" % (b, bus, name))
+def ctl(bus, name, sub=""):
+    return get("%s/%s/devices/%s/%spower/control" % (b, bus, name, sub))
+dev("i2c", "i2c-0", "on", parent="platform"); dev("i2c", "i2c-1", "auto", parent="pci"); dev("i2c", "0-0015", "on"); dev("spi", "spi0.0", "on"); dev("i2c", "0-002c", "auto"); dev("platform", "serial8250", "on"); dev("mmc", "mmc0:0001", "on")
+'
+check "Battery saver: I2C and SPI devices and non-PCI I2C controllers may sleep; PCI, platform and storage left alone" kp_py \
+    "$IDLE_FAKE"'supply("BAT0", type="Battery"); supply("AC", type="Mains", online="0"); kp.apply()
+assert [ctl("i2c", "i2c-0"), ctl("i2c", "0-0015"), ctl("spi", "spi0.0"), ctl("i2c", "i2c-0", "device/")] == ["auto"] * 4
+assert [ctl("i2c", "i2c-1", "device/"), ctl("platform", "serial8250"), ctl("mmc", "mmc0:0001")] == ["on"] * 3
+assert len(get(kp.DEV_MARK).splitlines()) == 4 and kp.awake_platform() == ["serial8250"], get(kp.DEV_MARK)
+kp.apply(); assert len(get(kp.DEV_MARK).splitlines()) == 4'
+check "plugged in: only the devices KiteOS changed are held awake again" kp_py \
+    "$IDLE_FAKE"'supply("BAT0", type="Battery"); supply("AC", type="Mains", online="0"); kp.apply(); supply("AC", type="Mains", online="1"); kp.apply()
+assert [ctl("i2c", "i2c-0"), ctl("i2c", "0-0015"), ctl("spi", "spi0.0"), ctl("i2c", "i2c-0", "device/")] == ["on"] * 4 and ctl("i2c", "0-002c") == "auto" and ctl("i2c", "i2c-1") == "auto" and not os.path.exists(kp.DEV_MARK)'
+check "Balanced lets them sleep too; IDLE_DEVICES_SKIP and IDLE_DEVICES=0 in power.conf are kept" kp_py \
+    "$IDLE_FAKE"'supply("BAT0", type="Battery"); supply("AC", type="Mains", online="1"); open(kp.BALANCED, "w").write("plugged\n"); put(os.environ["KITE_ETC"] + "/power.conf", "IDLE_DEVICES=1\nIDLE_DEVICES_SKIP=\"0-0015 spi0.0\"\n"); kp.apply()
+assert ctl("i2c", "i2c-0") == "auto" and ctl("i2c", "0-0015") == "on" and ctl("spi", "spi0.0") == "on"
+put(os.environ["KITE_ETC"] + "/power.conf", "IDLE_DEVICES=0\n"); kp.apply(); assert ctl("i2c", "i2c-0") == "on" and not os.path.exists(kp.DEV_MARK)'
+check "power.conf ships with idle devices on and nothing skipped" bash -c \
+    "grep -qx 'IDLE_DEVICES=1' '$REPO/packages/kite-system/etc/kite/power.conf' && grep -qx 'IDLE_DEVICES_SKIP=\"\"' '$REPO/packages/kite-system/etc/kite/power.conf'"
+
+# Sleep: what a sleep with the lid closed costs
+SLEEP_FAKE='import json
+def battery(charge, online="0"):
+    supply("BAT0", type="Battery", charge_now=str(charge), charge_full="4000000", voltage_min_design="11400000"); supply("AC", type="Mains", online=online)
+def slept(secs, charge_after, verb="suspend", online="0", before=3000000):
+    battery(before, online); kp.sleep_pre(verb); note = json.loads(get(kp.SLEEP_PRE)); note["t"] -= secs; put(kp.SLEEP_PRE, json.dumps(note)); battery(charge_after, online); kp.sleep_post(verb)
+put(os.environ["KITE_SYS"] + "/power/mem_sleep", "[s2idle] deep\n")
+'
+check "an hour asleep on battery: 1 % of a 45.6 Wh battery, 0.46 W, sleep type noted" kp_py \
+    "$SLEEP_FAKE"'slept(3600, 2960000); e = kp.sleeps()[-1]
+assert e["kind"] == "suspend" and e["type"] == "s2idle" and e["battery"] and 3599 <= e["secs"] <= 3602 and abs(e["pct"] - 1.0) < 0.01 and abs(e["wh"] - 0.456) < 0.001, e
+pct, watts, n = kp.sleep_drain(); assert abs(pct - 1.0) < 0.01 and abs(watts - 0.456) < 0.002 and n == 1, (pct, watts, n)
+assert kp.mem_sleep() == ("s2idle", ["deep"]) and not os.path.exists(kp.SLEEP_PRE) and oct(os.stat(kp.SLEEP_LOG).st_mode)[-3:] == "644"
+assert kp.sleep_report()[0].startswith("Asleep with the lid closed, the laptop uses about 1.0 % of the battery an hour (0.46 W, from the last 1 sleep on battery)"), kp.sleep_report()'
+check "not counted: hibernation, sleeps while plugged in, sleeps under ten minutes; the average weighs by time" kp_py \
+    "$SLEEP_FAKE"'os.environ["SYSTEMD_SLEEP_ACTION"] = "hibernate"; slept(7200, 2900000, verb="suspend-then-hibernate"); assert kp.sleeps()[-1]["kind"] == "hibernate"
+os.environ["SYSTEMD_SLEEP_ACTION"] = "suspend"; slept(3600, 3000000, online="1"); slept(300, 2990000); assert kp.sleep_drain() is None and kp.sleep_report()[0].startswith("No sleep on battery"), kp.sleep_drain()
+slept(3600, 2960000, verb="suspend-then-hibernate"); slept(7200, 2960000); pct, watts, n = kp.sleep_drain(); assert n == 2 and abs(pct - 2.0 / 3) < 0.01, (pct, n)'
+check "time in the deepest idle state noted where the firmware counts it; the record keeps the newest 30" kp_py \
+    "$SLEEP_FAKE"'r = os.environ["KITE_SYS"] + "/devices/system/cpu/cpuidle/low_power_idle_system_residency_us"; put(r, "1000000\n"); battery(3000000); kp.sleep_pre("suspend"); note = json.loads(get(kp.SLEEP_PRE)); note["t"] -= 1000; put(kp.SLEEP_PRE, json.dumps(note)); put(r, "901000000\n"); kp.sleep_post("suspend"); assert kp.sleeps()[-1]["deep_pct"] == 90, kp.sleeps()[-1]
+[slept(900, 2990000) for _ in range(35)]; assert len(kp.sleeps()) == kp.SLEEP_KEEP == 30
+kp.sleep_post("suspend"); assert len(kp.sleeps()) == 30'
+check "systemd's sleep hook hands both ends of a sleep to kite-power, and never fails a sleep" bash -c \
+    "h='$REPO/packages/kite-system/usr/lib/systemd/system-sleep/kite-sleep-record'; grep -q 'pre|post) /usr/sbin/kite-power sleep \"\$1\" \"\${2:-suspend}\" || true' \"\$h\" && [ \"\$(tail -n 1 \"\$h\")\" = 'exit 0' ]"
+check "the sleep record is the hook's to write: not through the polkit action" kp_py \
+    'os.environ["PKEXEC_UID"] = "1000"; assert kp.main(["sleep", "pre", "suspend"]) in (1, 2) and not os.path.exists(kp.SLEEP_PRE)'
+check "kite-power sleep (no root): the cost in words, for Settings > Battery" bash -c \
+    "KITE_VAR='$PW/none' python3 '$KP' sleep | grep -q '^No sleep on battery of ten minutes or more has been measured yet.$' && grep -q '\[KP, \"sleep\"\]' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings'"
 check "kite-power full/saver/auto need root" bash -c "! KITE_RUN='$PW/run' python3 '$KP' full 2>/dev/null || [ \"\$(id -u)\" = 0 ]"
 TC=$REPO/packages/kite-system/etc/tlp.d/60-kite.conf
 check "TLP on battery: energy policy power, no turbo, no dynamic boost" bash -c \
@@ -752,11 +887,11 @@ def run(fail_on):
     assert rc == 1 and last.startswith("Could not reach the KiteOS releases on GitHub: "), (rc, last)
 '
 check "offers kite-power-manager-plugins in place of Debian's battery plugin" ku_py \
-    'release["assets"] += [{"name": "kite-power-manager-plugins_4.20.0-1+kite1_amd64.deb"}]
+    'release["assets"] += [{"name": "kite-power-manager-plugins_4.20.0-1+kite2_amd64.deb"}]
 p = ku.plan(release, {"xfce4-power-manager-plugins": "4.20.0-1"}.get, lambda a, b: a != b)
 assert [(x[0], x[1]) for x in p] == [("kite-power-manager-plugins", "xfce4-power-manager-plugins 4.20.0-1")], p'
-check "battery pop-up: power mode slider (Battery saver / Best performance) through kite-power" bash -c \
-    "grep -q 'kite_power_mode_add' '$REPO/patches/xfce4-power-manager/01-kite-power-mode.patch' && grep -q 'G_SPAWN_DO_NOT_REAP_CHILD' '$REPO/patches/xfce4-power-manager/01-kite-power-mode.patch' && grep -q '\"saver\"' '$REPO/patches/xfce4-power-manager/01-kite-power-mode.patch' && grep -q 'xfce4-power-manager|4.20.0-1|1|kite-power-manager-plugins|xfce4-power-manager-plugins' '$REPO/scripts/build-patched.sh' && grep -qx 'kite-power-manager-plugins' '$REPO/live/config/package-lists/kite-desktop.list.chroot'"
+check "battery pop-up: three-stop power mode slider (Battery saver / Balanced / Best performance) through kite-power" bash -c \
+    "grep -q 'kite_power_mode_add' '$REPO/patches/xfce4-power-manager/01-kite-power-mode.patch' && grep -q 'G_SPAWN_DO_NOT_REAP_CHILD' '$REPO/patches/xfce4-power-manager/01-kite-power-mode.patch' && grep -q '{ \"saver\", \"balanced\", \"full\" }' '$REPO/patches/xfce4-power-manager/01-kite-power-mode.patch' && grep -q 'kite_power_stop_at_pointer' '$REPO/patches/xfce4-power-manager/01-kite-power-mode.patch' && grep -q '_(\"Bal\")' '$REPO/patches/xfce4-power-manager/01-kite-power-mode.patch' && grep -q 'xfce4-power-manager|4.20.0-1|2|kite-power-manager-plugins|xfce4-power-manager-plugins' '$REPO/scripts/build-patched.sh' && grep -qx 'kite-power-manager-plugins' '$REPO/live/config/package-lists/kite-desktop.list.chroot'"
 check "offers kite-screensaver in place of Debian's xfce4-screensaver" ku_py \
     'release["assets"] += [{"name": "kite-screensaver_4.18.4-1+kite1_amd64.deb"}]
 p = ku.plan(release, {"xfce4-screensaver": "4.18.4-1"}.get, lambda a, b: a != b)

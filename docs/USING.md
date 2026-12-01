@@ -113,13 +113,23 @@ in `/etc/keyd/`.
 
 ## Battery
 
-Two power modes: **Battery saver** and **Best performance**. By default the
-mode follows the charger: Battery saver unplugged, Best performance plugged
-in. The **Power mode** slider (Batt / Pow) in the battery pop-up on the
-taskbar and in **Settings → Battery** chooses the other one, for example
-Best performance for heavy work away from the charger, or Battery saver
-while plugged in; the choice lasts until you plug in or unplug the charger,
-or restart (no password needed). In Battery saver:
+Three power modes: **Battery saver**, **Balanced** and **Best performance**.
+By default the mode follows the charger: Battery saver unplugged, Best
+performance plugged in. The **Power mode** slider (Batt / Bal / Pow) in the
+battery pop-up on the taskbar and in **Settings → Battery** chooses another
+one, for example Best performance for heavy work away from the charger, or
+Battery saver while plugged in; the choice lasts until you plug in or unplug
+the charger, or restart (no password needed).
+
+**Balanced** is only ever chosen with the slider; the charger never selects
+it. The devices and the screen save power as in Battery saver (drivers and
+devices, Wi-Fi, idle devices and the screen in the list below), while the
+processor and the graphics chip run at full speed (energy setting
+"balance_performance", turbo on, graphics not capped, services on every
+core). Use it when Battery saver feels slow but the battery should still
+last.
+
+In Battery saver:
 
 - **Processor:** stays at its base speed (no turbo) and its own power
   management is set to save energy (EPP "power"). **Low-end processors**
@@ -143,13 +153,34 @@ or restart (no password needed). In Battery saver:
 - **Wi-Fi** sleeps between the access point's beacons. **Bluetooth** is
   switched off when you unplug if nothing is connected (switch it on in the
   tray when you need it).
+- **Idle devices TLP does not reach** (I2C and SPI devices and their
+  controllers: touchpad and sensor buses) may sleep when idle too. If one
+  misbehaves, name it in `IDLE_DEVICES_SKIP` in `/etc/kite/power.conf`
+  (`kite-power` lists the names), or set `IDLE_DEVICES=0`.
+- **The screen** (Intel): where the panel offers **self refresh** but the
+  laptop's firmware leaves it off, KiteOS switches it on: while the picture
+  is still, the panel shows it from its own memory and the graphics chip
+  rests. If the screen flickers or the pointer lags, set
+  `PANEL_SELF_REFRESH=0` in `/etc/kite/display.conf`.
 - **Brave's energy saver** throttles background tabs and frame rates.
   Window animations stay on.
 - Changed files are written to storage every 60 s instead of 15 s.
 
 Change the details in `/etc/tlp.d/60-kite.conf` (TLP's settings; `sudo
 tlp-stat` shows what is in force; on low-end processors kite-power adds
-`/etc/tlp.d/61-kite-boost.conf`). `kite-power` shows KiteOS's part.
+`/etc/tlp.d/61-kite-boost.conf`, and while Balanced is chosen
+`/etc/tlp.d/62-kite-balanced.conf`). `kite-power` shows KiteOS's part; `sudo
+kite-power` also shows the screen's power features (self refresh,
+frame-buffer compression, the display's idle states).
+
+**What sleep costs.** Each time the laptop sleeps and wakes, KiteOS notes how
+long it slept and how much of the battery that used. `kite-power sleep` and
+Settings → Battery show the result, for example "about 0.8 % of the battery
+an hour (0.37 W, from the last 6 sleeps on battery)", and `kite-power` shows
+the kind of sleep the firmware gives (`s2idle` or `deep`). Only sleeps on
+battery of ten minutes or more count. With the lid closed the laptop
+hibernates after 60 minutes anyway, so a sleep never costs more than an
+hour of that.
 `ANIMATIONS_ON_BATTERY=0` in `~/.config/kite/display.conf` turns window
 animations off while saving power (shadows stay).
 
