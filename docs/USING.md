@@ -241,6 +241,41 @@ just works).
   Firmware Updates** lists the devices, checks when you press the button and
   installs what the maker offers. KiteOS does not check in the background.
 
+## Two graphics chips, and NVIDIA's own driver
+
+Many laptops have a graphics chip inside the processor and a second,
+stronger one (NVIDIA, AMD or an Intel Arc card). The strong one can use more
+power idle than the rest of the laptop together, so KiteOS keeps the desktop
+and ordinary apps on the chip in the processor and lets the other one sleep.
+**Settings → Graphics** shows both chips, which one is awake, and a list of
+the apps that should start on the strong one (*Add an app...*; a game, a 3D
+program). On a computer with one chip the window says so and there is
+nothing to set.
+
+- In **Battery saver** the listed apps stay on the chip in the processor, and
+  a notice says so; in Balanced, plugged in and Best performance they use the
+  strong chip.
+- `kite-gpu run COMMAND` starts one command on the strong chip from a
+  terminal; `kite-gpu` alone shows the chips and whether the strong one is
+  asleep.
+- The strong chip may sleep while nothing uses it in every power mode,
+  plugged in too (`kite-power` shows the line "Second GPU").
+
+**NVIDIA's own driver.** KiteOS drives NVIDIA chips with the open driver. On
+the **NVIDIA's driver** page of the same window you can install NVIDIA's own,
+which is faster in games and 3D programs and is not free software. It comes
+from Debian's packages, needs the internet, about 200 MB of download and
+0.7 GB of disk, and several minutes; *Remove* takes all of it off again.
+Chips older than the GeForce GTX 745 and chips newer than the RTX 40 series
+stay on the open driver (Debian 13 has no driver for them).
+
+- **With Secure Boot on** the driver must be signed with a key your
+  computer's firmware accepts. The window asks you to choose a password; at
+  the next start a blue screen (MOK management) waits ten seconds for a key:
+  choose *Enroll MOK*, *Continue*, *Yes*, and type that password. Until that
+  is done, neither NVIDIA's driver nor the open one drives the chip.
+- Every kernel update builds the driver again (about a minute).
+
 ## Signing in with a finger or your face
 
 Both are extra ways in: **your password always works everywhere**. Nothing is
@@ -268,13 +303,14 @@ window names the reader, adds and removes your fingers, and has the three
 ticks. On a computer without a reader it says so.
 
 **Face** (**Settings → Face Sign-in**) needs a laptop with an **infrared
-camera** (the kind Windows Hello uses). Debian has no package for it, so
-KiteOS fetches Howdy from its maker, checks it against a fixed checksum, and
-lets it build what it needs on the computer (several minutes, about 1 GB of
-disk, internet needed). **The installer does this by itself** when it finds
-such a camera and the computer is online; otherwise press **Install** in the
-window later. On a computer without an infrared camera nothing is installed.
-Then **Add my face** and tick the places.
+camera** (the kind Windows Hello uses). Debian has no package for it, so the
+KiteOS stick carries its own build of Howdy, made when the ISO was made.
+**The installer keeps it where it finds such a camera and takes it off every
+other computer**, with the libraries only it needed: nothing is downloaded or
+compiled, and it works offline. Then **Add my face** and tick the places. If
+it was taken off (a camera added later), **Install** in the window fetches
+Howdy from its maker instead: that needs the internet, several minutes and
+about 1 GB of disk.
 
 - Its own makers say a face is **not as secure as a password**: someone who
   looks like you, or a well-made photo, could be enough. It is a convenience;

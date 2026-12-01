@@ -806,9 +806,9 @@ touch screen, ELAN touchpad, WD SN740 NVMe, Secure Boot on).
   Howdy (GitHub, PAM module, dlib models). It is its own piece of work and a
   security decision (weaker than Windows Hello; third-party code in the login
   path), so it waits for the owner's word.
-- **Not covered:** computers without UEFI (the ISO is UEFI-only), NVIDIA's
-  own driver (the open nouveau driver only), Broadcom chips that need the
-  closed `wl` driver.
+- **Not covered** (when this was written; see the later sections for
+  computers without UEFI and NVIDIA's own driver): Broadcom chips that need
+  the closed `wl` driver.
 - **Later the same day (kite-desktop 1.4.11, container and noVNC rig only):**
   - **VM test with Secure Boot on.** `kitevm.py start --secure-boot` uses
     OVMF's enforcing build with Microsoft's keys enrolled
@@ -901,6 +901,120 @@ touch screen, ELAN touchpad, WD SN740 NVMe, Secure Boot on).
   tables (`ConditionPathExistsGlob=/sys/bus/platform/devices/*/data_vault`
   in a drop-in). Cost where it runs: it reads temperatures every few
   seconds. Not on the Chromebook, not on AMD.
+
+## Computers without UEFI: legacy BIOS boot (2026-12-01, written by a sub-agent, merged uncommitted)
+
+The detail, the boot matrix and what is unproved are in
+[notes/bios-boot.md](notes/bios-boot.md). In short:
+
+- The ISO is a hybrid: `--bootloaders "grub-pc,grub-efi"`. **The stick's
+  layout changes for UEFI computers too** (a protective MBR and a GPT with an
+  EFI partition, where the old ISO had no partition table). Proved on a
+  stand-in ISO built with live-build's own boot stages and Debian's signed
+  loaders: it starts as a CD and as a USB stick under Secure Boot, under UEFI
+  without it, and under SeaBIOS (7 cases, QEMU in software).
+- The installer: `partition.conf` no longer forces GPT, so Calamares makes
+  GPT on UEFI and MBR on a BIOS computer; step `shellprocess@kite-bios`
+  (`installer/bios-grub`, before Debian's `bootloader-config`) swaps
+  grub-efi-amd64 for grub-pc from a copy the image carries (hook 0750,
+  about 130 kB, no internet needed) and records the disk for GRUB updates;
+  on UEFI it ends at once. `finish-install` removes the copy.
+- The VM test gained the ISO as a USB stick (UEFI and Secure Boot menus) and
+  a whole BIOS part at the end (stick menu, GRUB starts Linux, a second
+  install, the installed system); `KITE_VM_BIOS=0` leaves it out. A failure
+  there is a failed check, not an aborted run. Expect the run to take about
+  ten minutes longer.
+- `tests/test-bios.sh` (44 checks) is in `tests/run-all.sh`.
+- **Not proved:** no full ISO has been built with this, so the installer's
+  BIOS part (hook 0750, `bios-grub` against the real debconf, the unattended
+  GRUB update) has never run; the next GitHub build's VM test is that proof.
+  Nothing tried on real hardware. Battery: no cost (nothing runs after the
+  install).
+
+## Two graphics chips and NVIDIA's own driver (2026-12-01, written by a sub-agent, merged uncommitted)
+
+The detail is in [notes/graphics.md](notes/graphics.md). In short:
+
+- **`kite-gpu`** (kite-desktop, no root): reads the chips from `/sys`; the
+  default chip is the one the firmware started the screen on (`boot_vga`), a
+  different chip that is not part of the processor is the dedicated one.
+  `kite-gpu run CMD` adds `DRI_PRIME=<PCI path>` for Mesa's drivers or
+  NVIDIA's three offload variables; `apps add ID` writes a marked copy of
+  the app's menu entry into the person's own applications folder with the
+  command wrapped in `kite-gpu run` (neither KiteOS Start nor the taskbar
+  knows about chips). In Battery saver the listed apps stay on the
+  integrated chip. Nothing runs in the background.
+- **`kite-nvidia`** (root through pkexec, polkit `org.kiteos.graphics`):
+  NVIDIA's own driver on request, from Debian's non-free section, chosen by
+  Debian's `nvidia-detect`, built by DKMS; Secure Boot enrolment through
+  `mokutil --import`; `remove` purges exactly what `install` brought.
+  Proved in a fresh Debian 13 container: 142 packages before, install
+  (143 brought, 476 s), remove (96 s), 142 after, the lists identical; only
+  DKMS's key pair stays, on purpose. Found on the way: apt's autoremove
+  keeps recommended packages (`patch`, through git), so the simulation runs
+  with `APT::AutoRemove::RecommendsImportant=false`.
+- **`kite-power`: `tune_gpu_sleep()`** writes `/etc/tlp.d/63-kite-gpu.conf`
+  with `RUNTIME_PM_ENABLE` naming every function of the dedicated chip's
+  slot, and removes it where there is no second chip (the Chromebook, the
+  Lenovo: no file, one more read-out line "Second GPU"). Why: checked
+  against TLP 1.8.0's own `set_runtime_pm()` on a made-up `/sys`: with
+  KiteOS's plugged-in settings TLP holds nvidia and amdgpu chips, and the
+  sound function of every dedicated chip, awake, and one function held
+  awake keeps the whole chip on. **Battery:** nothing changes in Battery
+  saver or Balanced (TLP sets everything to "auto" there already); plugged
+  in and in Best performance the chip can switch off instead of idling,
+  commonly a few watts. Reasoned from TLP's code and the kernel's rules,
+  **not measured**: no two-chip computer was at hand.
+- **Settings > Graphics** (`kite-graphics-settings`): two pages, "Chips and
+  apps" and "NVIDIA's driver". Seen on the noVNC rig with a made-up
+  two-chip laptop.
+- `tests/test-graphics.sh` (161 checks) is in `tests/run-all.sh`.
+- **Not proved:** anything on real NVIDIA or two-chip hardware, the watts,
+  the Secure Boot enrolment screen, and whether the taskbar (docklike)
+  launches the person's copy of a menu entry for a pinned app.
+
+## Face sign-in on the ISO: kite-howdy (2026-12-01, written by a sub-agent, merged uncommitted)
+
+The detail is in [notes/howdy-on-the-iso.md](notes/howdy-on-the-iso.md).
+In short:
+
+- **`scripts/build-howdy.sh`** (run by `build.sh`, 8 min 50 s in a fresh
+  trixie container) builds the package **kite-howdy** 3.0.2+kite1: Howdy
+  from its maker's .deb (the version, URL and SHA-256 are read from
+  `kite-face`, the only place they are written), dlib 19.24.9 compiled for
+  Python 3.13 (no AVX, no BLAS: measured, see the note), the three models
+  (all CC0), a PAM profile with "Default: no". 29 MB. It is on the ISO
+  through `kite-peripherals.list.chroot`.
+- **The installer** (`shellprocess@kite-signin`) now runs `kite-face trim`,
+  then `kite-face install`: on a computer without an infrared camera the
+  package and the 109 packages only it needed are purged (33 s, nothing
+  left, `/etc/pam.d` untouched); with one, Howdy is pointed at the camera.
+  Both offline. Where it cannot read the hardware, or cannot tell what kind
+  of camera there is, it stays. Nothing is ticked, as before.
+- **Proved offline** (a container with no network, on a base of the ISO's
+  970 Debian packages): the build's self-test, dlib and cv2 import, `howdy
+  version`, every `/etc/pam.d` file byte-identical after the install,
+  `kite-signin face ... on/off` restoring them, and the trim. Found on the
+  way: apt's autoremove keeps what something Recommends or Suggests
+  (iso-codes, 23 MB), so `only_for()` switches both off.
+- **OPEN DECISION, the owner's: the size.** The ISO grows by about
+  **161 MB** (29 MB kite-howdy + 132 MB for its dependencies; 656 MB
+  installed in the live system and on a laptop that has the camera). Almost
+  all of it is python3-opencv, which pulls in every OpenCV module (VTK,
+  LLVM, gdal); Debian 13 has no smaller Python OpenCV. The lighter way,
+  proposed and NOT built: build a small cv2 (core, imgproc, imgcodecs,
+  videoio with V4L only) into kite-howdy and depend on python3-numpy alone:
+  an estimated 40 to 45 MB on the ISO and about 80 MB installed, a few more
+  minutes of build, and `howdy test` (the camera preview) stops working. It
+  cannot be checked without an infrared camera, so it should follow a first
+  trial of the present build on the Lenovo.
+- A computer installed from an older stick, or one where it was taken off,
+  still gets Howdy the old way ("Install" in the window: the maker's
+  package, the internet, about 1 GB).
+- `tests/test-howdy.sh` (30 checks) is in `tests/run-all.sh`.
+- **Not proved:** an ISO build with it (the next GitHub build: about nine
+  minutes longer), the installer step on a real install, a real infrared
+  camera, adding and recognising a face.
 
 ## Open to-do list
 

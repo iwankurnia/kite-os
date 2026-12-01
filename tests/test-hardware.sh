@@ -616,7 +616,7 @@ assert [k for k, _, _ in m.PLACES] == ['lock', 'login', 'admin'] == [k for k, _,
 assert 'not as secure as a password' in m.WARNING and 'password always works' in m.ABOUT and 'asked for once' in dict((k, n) for k, _, n in m.PLACES)['login']
 PY
 grep -q '<allow_active>auth_admin</allow_active>' '$REPO/packages/kite-desktop/usr/share/polkit-1/actions/org.kiteos.face.policy' && grep -q 'exec.path\">/usr/lib/kite/kite-face<' '$REPO/packages/kite-desktop/usr/share/polkit-1/actions/org.kiteos.face.policy'"
-check "the installer sets face sign-in up where there is an infrared camera, after everything else, without ever failing the install" bash -c \
+check "the installer takes face sign-in off a computer without an infrared camera and sets it up where there is one, after everything else, without ever failing the install" bash -c \
     "python3 - '$REPO/live/config/includes.chroot/etc/calamares' <<'PY'
 import sys, yaml
 d = sys.argv[1]
@@ -625,11 +625,11 @@ seq = [x for step in s['sequence'] for x in step.get('exec', [])]
 i = seq.index('shellprocess@kite-signin')
 assert seq.index('initramfs') < i < seq.index('shellprocess@kite-finish'), seq
 c = yaml.safe_load(open(d + '/modules/shellprocess-kite-signin.conf'))
-assert c['script'][0]['command'] == '-/usr/lib/kite/kite-face install' and c['dontChroot'] is False, c
+assert [x['command'] for x in c['script']] == ['-/usr/lib/kite/kite-face trim', '-/usr/lib/kite/kite-face install'] and c['dontChroot'] is False, c
 PY
-grep -qx v4l-utils '$LISTS/kite-peripherals.list.chroot' && grep -B3 'apt-get\", \"update' '$KF' | grep -q 'shutil.which(\"v4l2-ctl\") and not infrared()'"
-check "Howdy itself is not on the ISO (it is fetched for a computer that has the camera): not in the lists or a package's Depends" bash -c \
-    "! grep -v '^#' '$LISTS'/*.chroot | grep -qi 'howdy\|dlib' && ! grep -qi 'howdy\|dlib' '$REPO'/packages/*/DEBIAN/control"
+grep -qx v4l-utils '$LISTS/kite-peripherals.list.chroot' && grep -A6 '^def install' '$KF' | grep -q 'shutil.which(\"v4l2-ctl\") and not infrared()'"
+check "Howdy is on the ISO only as KiteOS's own build (kite-howdy, with the peripherals), and no KiteOS package depends on it" bash -c \
+    "[ \"\$(grep -v '^#' '$LISTS'/*.chroot | grep -i 'howdy\|dlib')\" = '$LISTS/kite-peripherals.list.chroot:kite-howdy' ] && ! grep -qi 'howdy\|dlib' '$REPO'/packages/*/DEBIAN/control"
 
 echo "== the last battery items: keyboard backlight, fast screens, Intel's thermal daemon"
 printf '#!/bin/sh\ncase "$1" in list-sessions) echo "3 1000 someone seat0 tty7"; echo "7 1001 other - pts/1" ;; show-session) if [ "$2" = 3 ]; then printf "Type=x11\\nActive=yes\\nRemote=no\\nDisplay=:0\\nName=someone\\nUser=%%s\\n" "$(id -u)"; else printf "Type=tty\\nActive=yes\\nRemote=yes\\nDisplay=\\nUser=%%s\\n" "$(id -u)"; fi ;; esac\n' > "$H/bin/loginctl"; chmod 755 "$H/bin/loginctl"

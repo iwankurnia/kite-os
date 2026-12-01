@@ -3,10 +3,14 @@
 infrared camera, where you choose: the lock screen, the login screen,
 administrator tasks.
 
-It is not on the computer until you install it here (Howdy, from its
-maker; see /usr/lib/kite/kite-face, which does the work as root through
-pkexec). The window says plainly what a face can and cannot do, and nothing
-is ticked until you tick it; the password always works everywhere.
+On a computer with an infrared camera it is there from the start: the KiteOS
+stick carries its own build of Howdy and the installer keeps it where it
+finds such a camera, and takes it off everywhere else. Where it is not on
+the computer, Install fetches Howdy from its maker, which takes the
+internet, a compiler and several minutes (see /usr/lib/kite/kite-face, which
+does the work as root through pkexec). The window says plainly what a face
+can and cannot do, and nothing is ticked until you tick it; the password
+always works everywhere.
 """
 import re
 import subprocess
@@ -19,9 +23,10 @@ ABOUT = ("Sign in with your face, using the laptop's infrared camera, in the pla
          "Your password always works too.")
 WARNING = ("Face sign-in is for convenience, not security. Its makers say it is not as secure as a "
            "password: someone who looks like you, or a well-made photo, could be enough.")
-COST = ("Installing downloads Howdy from its maker (checked against a fixed checksum), a compiler and "
-        "recognition models, and builds a library on this computer: several minutes and about 1 GB of "
-        "disk. Without an infrared camera it stops before any of that.")
+COST = ("Face sign-in is not on this computer: KiteOS keeps it only where its installer finds an infrared "
+        "camera. Installing it here downloads Howdy from its maker (checked against a fixed checksum), a "
+        "compiler and recognition models, and builds a library on this computer: several minutes and about "
+        "1 GB of disk. Without an infrared camera it stops before any of that.")
 DARK = ("\n\nThe camera saw only darkness: its infrared light did not come on. Some cameras need the tool "
         "linux-enable-ir-emitter first. KiteOS does not run it for you: its makers warn it can upset a "
         "camera's firmware.")
@@ -176,7 +181,8 @@ def main():
 
     for key, check in checks.items():
         check.connect("toggled", on_check, key)
-    install.connect("clicked", lambda *_: job("Installing. This takes several minutes; leave the window open...", FACE, "install"))
+    install.connect("clicked", lambda *_: job("Installing. Where Howdy has to be downloaded and built this takes "
+                                              "several minutes; leave the window open...", FACE, "install"))
     add.connect("clicked", lambda *_: job("Look straight at the camera...", FACE, "add"))
     clear.connect("clicked", lambda *_: job("", FACE, "clear"))
     remove.connect("clicked", lambda *_: job("Removing...", FACE, "remove"))

@@ -1,13 +1,16 @@
 #!/bin/bash
 # shellcheck disable=SC2016  # commands in single quotes run inside the VM
 # Automated VM test of a KiteOS ISO, for GitHub Actions (KVM) or any Linux
-# host with QEMU, OVMF, ImageMagick, tesseract and xorriso:
+# host with QEMU (and its SeaBIOS), OVMF, ImageMagick, tesseract and xorriso:
 #
 #   tests/vm/ci-vm-test.sh kiteos-X.Y.Z-amd64.iso OUTDIR
 #
 # Boots the live ISO, runs live-session checks over a serial console, installs
 # by clicking through the installer (OCR), boots the installed system, logs in
-# and checks it.
+# and checks it. Then the ISO as a USB stick (UEFI, Secure Boot) and, last, a
+# computer without UEFI (SeaBIOS): the stick's menu, the live system from the
+# stick, a second install and the installed system. KITE_VM_BIOS=0 leaves the
+# BIOS part out, KITE_VM_BIOS_INSTALL=0 only its install (about 6 minutes).
 # Screenshots, logs and report.md (a pass/fail table) go to OUTDIR. Exit
 # status: the number of failed checks (0 = all passed), or 100 when the run
 # itself broke.
@@ -65,7 +68,16 @@ lacks() {  # lacks "check" "command in the VM" "regex"  PASS when it does not ma
 ocr_has() {  # ocr_has "check" "regex"
     if k ocr "$VM" | grep -qiE -- "$2"; then row PASS "$1" ""; else row FAIL "$1" "not on screen"; fi
 }
-die() { row FAIL "run aborted" "$1"; shot "aborted"; k stop "$VM" >/dev/null 2>&1; finish 100; }
+# The BIOS part runs last, after every other check has its row: when it
+# cannot go on, that is one more failed check, not a broken run.
+PHASE=main
+die() {
+    if [ "$PHASE" = bios ]; then
+        row FAIL "BIOS: test stopped early" "$1 (bios-aborted.png)"; shot bios-aborted
+        k stop "$VM" >/dev/null 2>&1; finish
+    fi
+    row FAIL "run aborted" "$1"; shot "aborted"; k stop "$VM" >/dev/null 2>&1; finish 100
+}
 finish() {
     { echo; echo "Failed checks: $FAILS. Run time: $(now)."; } >> "$REPORT"
     cp -f "$KITEVM_DIR"/*.serial.log "$OUT"/ 2>/dev/null || true
@@ -196,73 +208,97 @@ vm 'sudo umount /mnt/kite-external 2>/dev/null; true' 30 >/dev/null
 k usb "$VM" del >/dev/null 2>&1 || true
 
 # ------------------------------------------------------------- installer --
-vm "$GUI"' (setsid kite-install >/tmp/kite-install.log 2>&1 &)' 30 >/dev/null
-if ! k wait "$VM" 'Welcome to the' 180 >/dev/null; then
-    shot 30-inst-welcome
-    vm 'cat /tmp/kite-install.log' 30 > "$OUT/kite-install.log"
-    die "installer did not open (kite-install.log)"
-fi
-sleep 4; shot 30-inst-welcome
-ocr_has "installer: welcome wording" 'Welcome to the KiteOS'
-VER=$(basename "$ISO" | sed -nE 's/kiteos-([0-9.]+)-amd64\.iso/\1/p')
-# A test build (no tag) is named after the day and its installer still shows
-# the last release's number: nothing to compare.
-if [[ "$VER" =~ ^[0-9]{8}$ ]]; then row INFO "installer: version" "a test build ($VER): not compared"
-elif [ -n "$VER" ]; then ocr_has "installer: shows version $VER" "${VER//./\\.}"; fi
 next() { k clicktext "$VM" 'Next' 60 --last >/dev/null || die "no Next button ($1)"; sleep "${2:-6}"; }
-CLOCK1=$(vm 'date +%H:%M' 20 | grep -E '^[0-9]{2}:[0-9]{2}$' | tail -n1)
-next welcome; shot 31-inst-location
-ocr_has "installer: Location defaults to Jakarta" 'Jakarta'
-CLOCK2=$(vm 'date +%H:%M' 20 | grep -E '^[0-9]{2}:[0-9]{2}$' | tail -n1)
-if [ -n "$CLOCK1" ] && [ -n "$CLOCK2" ]; then
-    h1=${CLOCK1%%:*} h2=${CLOCK2%%:*}
-    if [ $(( (10#$h2 - 10#$h1 + 24) % 24 )) -le 1 ]; then row PASS "installer: live clock unchanged" "$CLOCK1 → $CLOCK2"
-    else row FAIL "installer: live clock unchanged" "$CLOCK1 → $CLOCK2"; fi
-fi
-next location; shot 32-inst-keyboard
-next keyboard 8
-k clicktext "$VM" 'Erase disk' 60 >/dev/null || row FAIL "installer: Erase disk option" "not found by OCR"
-sleep 3; shot 33-inst-partitions
-next partitions 8; shot 34-inst-users-empty
-# The fields' placeholder text is too pale for OCR: click under the question
-# (the first field also has the focus already).
-k clicktext "$VM" 'What is your name' 60 --dy 26 >/dev/null || die "users page not found"
-k type "$VM" "$FULL"
-k keys "$VM" tab; k keys "$VM" ctrl-a; k type "$VM" "$LOGIN"
-k keys "$VM" tab; k keys "$VM" ctrl-a; k type "$VM" "$HOST"
-k keys "$VM" tab; k type "$VM" "$PASS"
-k keys "$VM" tab; k type "$VM" "$PASS"
-sleep 3; shot 35-inst-users-filled
-next users 8; shot 38-inst-summary
-SUMMARY=$(k ocr "$VM")
-if grep -q 'English (UK)' <<< "$SUMMARY"; then row FAIL "installer: keyboard stays English (US)" "Summary says English (UK)"
-elif grep -q 'English (US)' <<< "$SUMMARY"; then row PASS "installer: keyboard stays English (US)" "on the Summary page"
-else row FAIL "installer: keyboard stays English (US)" "keyboard layout not read on the Summary page"; fi
-# The sidebar also says "Install": take the button right of "Back".
-k clicktext "$VM" '^Back$' 60 --last --dx 86 >/dev/null || die "no Back/Install buttons on the Summary page"
-sleep 4; shot 39-inst-confirm
-k clicktext "$VM" 'Install Now' 60 >/dev/null || die "no Install Now in the confirm dialog"
-TI=$(date +%s)
-log "installing"
-if k wait "$VM" 'All done|has been installed|Installation Failed' 3600 >/dev/null; then
-    shot 40-inst-finished
-    k ocr "$VM" | grep -qi 'Installation Failed' && die "installation failed (40-inst-finished.png)"
-    row PASS "installer: install finished" "$(( $(date +%s) - TI ))s"
-else shot 40-inst-finished; die "install did not finish within an hour"; fi
-vm 'sudo cat "$(sudo ls -t /root/.cache/Calamares/session.log /root/.cache/calamares/session.log 2>/dev/null | head -n1)"' 120 > "$OUT/calamares-session.log"
-if grep -qiE 'hwclock failed|failed to run command .hwclock' "$OUT/calamares-session.log"; then row FAIL "installer: hwclock" "$(grep -m1 -iE 'hwclock' "$OUT/calamares-session.log" | cut -c1-200)"
-else row PASS "installer: hwclock" "no hwclock error"; fi
-
-# Give the installed system a serial console (test plumbing), check its files.
-ROOTP=$(vm 'lsblk -pnlo NAME,FSTYPE /dev/nvme0n1 | awk '"'"'$2 == "ext4" { print $1 }'"'"' | head -n1' 30 | grep '^/dev/' | head -n1)
-vm "sudo mkdir -p /mnt/t && sudo mount $ROOTP /mnt/t && echo MOUNTED" 60 | grep -q MOUNTED || die "could not mount the installed system ($ROOTP)"
-has "installed: hwclock present" 'test -x /mnt/t/usr/sbin/hwclock && echo yes' '^yes$'
-vm 'sudo ln -sf /lib/systemd/system/serial-getty@.service /mnt/t/etc/systemd/system/getty.target.wants/serial-getty@ttyS0.service
+# Click through the installer in the running live session and wait for it to
+# finish. $1 goes in front of the check names and $2 in front of the file
+# names: both empty for the main run, "BIOS: " and "bios-" for the second
+# install, which leaves out the checks of wording the first one has made.
+run_installer() {
+    local P=$1 S=$2 VER CLOCK1 CLOCK2 h1 h2 SUMMARY TI
+    vm "$GUI"' (setsid kite-install >/tmp/kite-install.log 2>&1 &)' 30 >/dev/null
+    if ! k wait "$VM" 'Welcome to the' 180 >/dev/null; then
+        shot "${S}30-inst-welcome"
+        vm 'cat /tmp/kite-install.log' 30 > "$OUT/${S}kite-install.log"
+        die "installer did not open (${S}kite-install.log)"
+    fi
+    sleep 4; shot "${S}30-inst-welcome"
+    if [ -z "$P" ]; then
+        ocr_has "installer: welcome wording" 'Welcome to the KiteOS'
+        VER=$(basename "$ISO" | sed -nE 's/kiteos-([0-9.]+)-amd64\.iso/\1/p')
+        # A test build (no tag) is named after the day and its installer still shows
+        # the last release's number: nothing to compare.
+        if [[ "$VER" =~ ^[0-9]{8}$ ]]; then row INFO "installer: version" "a test build ($VER): not compared"
+        elif [ -n "$VER" ]; then ocr_has "installer: shows version $VER" "${VER//./\\.}"; fi
+    fi
+    CLOCK1=$(vm 'date +%H:%M' 20 | grep -E '^[0-9]{2}:[0-9]{2}$' | tail -n1)
+    next welcome; shot "${S}31-inst-location"
+    if [ -z "$P" ]; then
+        ocr_has "installer: Location defaults to Jakarta" 'Jakarta'
+        CLOCK2=$(vm 'date +%H:%M' 20 | grep -E '^[0-9]{2}:[0-9]{2}$' | tail -n1)
+        if [ -n "$CLOCK1" ] && [ -n "$CLOCK2" ]; then
+            h1=${CLOCK1%%:*} h2=${CLOCK2%%:*}
+            if [ $(( (10#$h2 - 10#$h1 + 24) % 24 )) -le 1 ]; then row PASS "installer: live clock unchanged" "$CLOCK1 → $CLOCK2"
+            else row FAIL "installer: live clock unchanged" "$CLOCK1 → $CLOCK2"; fi
+        fi
+    fi
+    next location; shot "${S}32-inst-keyboard"
+    next keyboard 8
+    k clicktext "$VM" 'Erase disk' 60 >/dev/null || row FAIL "${P}installer: Erase disk option" "not found by OCR"
+    sleep 3; shot "${S}33-inst-partitions"
+    next partitions 8; shot "${S}34-inst-users-empty"
+    # The fields' placeholder text is too pale for OCR: click under the question
+    # (the first field also has the focus already).
+    k clicktext "$VM" 'What is your name' 60 --dy 26 >/dev/null || die "users page not found"
+    k type "$VM" "$FULL"
+    k keys "$VM" tab; k keys "$VM" ctrl-a; k type "$VM" "$LOGIN"
+    k keys "$VM" tab; k keys "$VM" ctrl-a; k type "$VM" "$HOST"
+    k keys "$VM" tab; k type "$VM" "$PASS"
+    k keys "$VM" tab; k type "$VM" "$PASS"
+    sleep 3; shot "${S}35-inst-users-filled"
+    next users 8; shot "${S}38-inst-summary"
+    if [ -z "$P" ]; then
+        SUMMARY=$(k ocr "$VM")
+        if grep -q 'English (UK)' <<< "$SUMMARY"; then row FAIL "installer: keyboard stays English (US)" "Summary says English (UK)"
+        elif grep -q 'English (US)' <<< "$SUMMARY"; then row PASS "installer: keyboard stays English (US)" "on the Summary page"
+        else row FAIL "installer: keyboard stays English (US)" "keyboard layout not read on the Summary page"; fi
+    fi
+    # The sidebar also says "Install": take the button right of "Back".
+    k clicktext "$VM" '^Back$' 60 --last --dx 86 >/dev/null || die "no Back/Install buttons on the Summary page"
+    sleep 4; shot "${S}39-inst-confirm"
+    k clicktext "$VM" 'Install Now' 60 >/dev/null || die "no Install Now in the confirm dialog"
+    TI=$(date +%s)
+    log "installing"
+    if k wait "$VM" 'All done|has been installed|Installation Failed' 3600 >/dev/null; then
+        shot "${S}40-inst-finished"
+        SUMMARY=$(k ocr "$VM")
+        grep -qi 'Installation Failed' <<< "$SUMMARY" && die "installation failed (${S}40-inst-finished.png)"
+        row PASS "${P}installer: install finished" "$(( $(date +%s) - TI ))s"
+    else shot "${S}40-inst-finished"; die "install did not finish within an hour"; fi
+    vm 'sudo cat "$(sudo ls -t /root/.cache/Calamares/session.log /root/.cache/calamares/session.log 2>/dev/null | head -n1)"' 120 > "$OUT/${S}calamares-session.log"
+}
+# From the live session: mount the system just installed on the disk at
+# /mnt/t (its files can be checked there), then give it a serial console
+# (test plumbing; $1: file name for the output) and unmount it.
+mount_installed() {
+    local rootp
+    rootp=$(vm 'lsblk -pnlo NAME,FSTYPE /dev/nvme0n1 | awk '"'"'$2 == "ext4" { print $1 }'"'"' | head -n1' 30 | grep '^/dev/' | head -n1)
+    vm "sudo mkdir -p /mnt/t && sudo mount $rootp /mnt/t && echo MOUNTED" 60 | grep -q MOUNTED || die "could not mount the installed system ($rootp)"
+}
+serial_console() {
+    vm 'sudo ln -sf /lib/systemd/system/serial-getty@.service /mnt/t/etc/systemd/system/getty.target.wants/serial-getty@ttyS0.service
 sudo sed -i "s/^GRUB_CMDLINE_LINUX=\"/GRUB_CMDLINE_LINUX=\"console=tty0 console=ttyS0,115200 /" /mnt/t/etc/default/grub
 for d in dev proc sys; do sudo mount --bind /$d /mnt/t/$d; done
 sudo chroot /mnt/t update-grub >/dev/null 2>&1; echo grub=$?
 for d in dev proc sys; do sudo umount /mnt/t/$d; done
-sudo umount /mnt/t' 300 > "$OUT/serial-setup.txt"
+sudo umount /mnt/t' 300 > "$OUT/$1"
+}
+
+run_installer "" ""
+if grep -qiE 'hwclock failed|failed to run command .hwclock' "$OUT/calamares-session.log"; then row FAIL "installer: hwclock" "$(grep -m1 -iE 'hwclock' "$OUT/calamares-session.log" | cut -c1-200)"
+else row PASS "installer: hwclock" "no hwclock error"; fi
+mount_installed
+has "installed: hwclock present" 'test -x /mnt/t/usr/sbin/hwclock && echo yes' '^yes$'
+serial_console serial-setup.txt
 k stop "$VM"; sleep 3
 
 # ------------------------------------------------------- installed system --
@@ -295,6 +331,10 @@ lacks "installed: unused big firmware sets removed by the installer" 'dpkg-query
 has   "installed: the small firmware sets stay, and kite-drivers finds nothing missing" 'dpkg-query -W -f "\${db:Status-Abbrev}" firmware-realtek; /usr/sbin/kite-drivers | tail -n 3' 'Nothing is missing'
 has   "installed: started through Debian's signed boot loader, with GRUB's pointer where it looks" "echo '$PASS' | sudo -S sh -c 'ls /boot/efi/EFI/*/ | tr \"\\n\" \" \"; test -f /boot/efi/EFI/debian/grub.cfg && echo POINTER' 2>&1" 'shimx64.efi.*POINTER'
 has   "installed: ESP mounted umask=0077" 'findmnt -no OPTIONS /boot/efi' 'fmask=0077,dmask=0077'
+# What a computer without UEFI gets instead (the BIOS part at the end) must not reach a UEFI one.
+has   "installed: GPT partition table (UEFI)" 'lsblk -dno PTTYPE /dev/nvme0n1' '^gpt$'
+has   "installed: Debian's UEFI boot loader package kept, the installer's copy of the BIOS one gone" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev} " grub-efi-amd64 2>/dev/null; test -e /usr/share/kite/bios || echo COPY-GONE' 'grub-efi-amd64=ii .*COPY-GONE'
+lacks "installed: no BIOS boot loader package on a UEFI computer" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev} " grub-pc 2>/dev/null' 'grub-pc=ii'
 has   "installed: login screen = lightdm-gtk-greeter, KiteOS-Login theme" 'grep -h "^theme-name" /usr/share/lightdm/lightdm-gtk-greeter.conf.d/50-kite.conf' 'KiteOS-Login'
 vm 'tail -n 80 ~/.xsession-errors 2>/dev/null' 30 > "$OUT/installed-xsession-errors.txt"
 k stop "$VM"
@@ -317,4 +357,123 @@ if [ "$SB" = 1 ]; then
     else row FAIL "Secure Boot on: the installed system starts" "QEMU did not start with the Secure Boot firmware"; fi
     VM=kite
 fi
+
+# ------------------------------------------------ the ISO as a USB stick --
+# Everything above started the ISO as a CD, through its El Torito record. A
+# USB stick is started through its partition table instead: the EFI
+# partition on UEFI, the boot sector on a computer without UEFI.
+#
+# Wait for the stick's boot menu and hold its countdown: any key stops it,
+# and Up on the first entry changes nothing else.
+menu_hold() {  # menu_hold SECONDS
+    local end=$(( $(date +%s) + $1 )) text
+    while [ "$(date +%s)" -lt "$end" ]; do
+        k keys "$VM" up >/dev/null 2>&1
+        text=$(k ocr "$VM" 2>/dev/null)
+        if grep -qiE 'Try or install KiteOS|install KiteOS' <<< "$text"; then return 0; fi
+        sleep 1
+    done
+    return 1
+}
+stick_menu() {  # stick_menu VM "check" SCREENSHOT [kitevm start options]
+    local name=$2 file=$3
+    VM=$1; shift 3
+    if k start "$VM" --stick --iso "$ISO" "$@"; then
+        if menu_hold 150; then
+            cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/$file.png" 2>/dev/null || shot "$file"
+            row PASS "$name" "$file.png"
+        else shot "$file"; row FAIL "$name" "no KiteOS entry ($file.png)"; fi
+        k stop "$VM"; sleep 2
+    else row FAIL "$name" "QEMU did not start"; fi
+    VM=kite
+}
+stick_menu kitestick "USB stick, UEFI: boot menu" 61-stick-uefi-menu
+if [ "$SB" = 1 ]; then stick_menu kitesticksb "USB stick, Secure Boot on: boot menu" 62-stick-secure-boot-menu --secure-boot; fi
+
+# ----------------------------------- a computer without UEFI (legacy BIOS) --
+# QEMU without firmware flash starts SeaBIOS. The stick's boot sector starts
+# GRUB's BIOS build, which shows the same menu; the installer makes an MBR
+# partition table and swaps Debian's UEFI boot loader package for the BIOS
+# one (grub-pc).
+if [ "${KITE_VM_BIOS:-1}" != 1 ]; then row INFO "BIOS (no UEFI)" "not tested: KITE_VM_BIOS=${KITE_VM_BIOS:-}"; finish; fi
+BIOSGRUB=$(xorriso -indev "$ISO" -find /boot/grub -name grub_eltorito 2>/dev/null | grep -c grub_eltorito)
+if [ "${BIOSGRUB:-0}" = 0 ]; then
+    row INFO "BIOS (no UEFI)" "not tested: this ISO has no BIOS boot loader (built before KiteOS started on such computers)"
+    finish
+fi
+SEABIOS=
+for f in /usr/share/seabios/bios-256k.bin /usr/share/qemu/bios-256k.bin /usr/share/seabios/bios.bin; do
+    if [ -f "$f" ]; then SEABIOS=$f; fi
+done
+PHASE=bios; VM=kitebios
+DISK2=$KITEVM_DIR/emmc-bios.qcow2
+qemu-img create -q -f qcow2 "$DISK2" 32G
+if ! k start "$VM" --bios --stick --iso "$ISO" --disk "$DISK2"; then
+    if [ -n "$SEABIOS" ]; then row FAIL "BIOS: the stick's boot menu" "QEMU did not start without UEFI firmware"
+    else row INFO "BIOS (no UEFI)" "not tested: QEMU did not start without UEFI firmware, and this runner has no SeaBIOS"; fi
+    finish
+fi
+LIVE=no
+if menu_hold 150; then
+    cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/70-bios-boot-menu.png" 2>/dev/null || shot 70-bios-boot-menu
+    row PASS "BIOS: the stick's boot menu" "SeaBIOS ran the stick's boot sector and GRUB (70-bios-boot-menu.png)"
+    # The menu's own entry has no serial console (test plumbing), so the same
+    # kernel is started from GRUB's command line with one: one line, so no
+    # key is typed while GRUB is busy reading the stick.
+    k keys "$VM" c; sleep 2
+    k type "$VM" "linux $KERN $APPEND; initrd $INITRD; boot"
+    sleep 1; shot 71-bios-grub-command; k keys "$VM" ret
+    if timeout 420 "$HERE/kitevm.py" login "$VM" kite live >/dev/null 2>&1; then
+        LIVE=yes
+        row PASS "BIOS: the stick's GRUB starts Linux" "kernel and initramfs read from the stick through the BIOS, serial login reached"
+    else
+        shot 72-bios-live-start
+        row FAIL "BIOS: the stick's GRUB starts Linux" "no login prompt in 7 minutes (71-bios-grub-command.png, 72-bios-live-start.png)"
+    fi
+else
+    shot 70-bios-boot-menu
+    row FAIL "BIOS: the stick's boot menu" "no 'Try or install KiteOS' entry (70-bios-boot-menu.png)"
+fi
+if [ "$LIVE" != yes ]; then
+    # Still try the install: start the kernel with QEMU's own loader, the ISO
+    # staying a USB stick.
+    k stop "$VM" >/dev/null 2>&1; sleep 2
+    k start "$VM" --bios --stick --iso "$ISO" --disk "$DISK2" --kernel "$KITEVM_DIR/vmlinuz" \
+            --initrd "$KITEVM_DIR/initrd.img" --append "$APPEND" || die "the live VM did not start without UEFI firmware"
+    timeout 600 "$HERE/kitevm.py" login "$VM" kite live >/dev/null 2>&1 || die "no serial login in the live session without UEFI"
+    row INFO "BIOS: live session" "started with QEMU's kernel loader, not the stick's GRUB"
+fi
+has "BIOS: the live system runs without UEFI, from the USB stick" 'echo "firmware=$([ -d /sys/firmware/efi ] && echo uefi || echo bios) medium=$(findmnt -no SOURCE /run/live/medium)"' '^firmware=bios medium=/dev/sd'
+if [ "${KITE_VM_BIOS_INSTALL:-1}" != 1 ]; then
+    row INFO "BIOS: install" "not tested: KITE_VM_BIOS_INSTALL=${KITE_VM_BIOS_INSTALL:-}"
+    k stop "$VM"; finish
+fi
+wait_desktop || die "live desktop did not come up"
+sleep 8; shot 73-bios-live-desktop
+run_installer "BIOS: " "bios-"
+mount_installed
+serial_console bios-serial-setup.txt
+k stop "$VM"; sleep 3
+
+VM=kitebios2
+k start "$VM" --bios --disk "$DISK2" || die "the installed system did not start (QEMU)"
+if timeout 600 "$HERE/kitevm.py" login "$VM" "$LOGIN" "$PASS" >/dev/null 2>&1; then
+    shot 74-bios-installed
+    has   "BIOS: the installed system starts without UEFI" 'echo "firmware=$([ -d /sys/firmware/efi ] && echo uefi || echo bios)"' '^firmware=bios$'
+    has   "BIOS: MBR partition table" 'echo "table=$(lsblk -dno PTTYPE /dev/nvme0n1) flags=$(lsblk -no PARTFLAGS /dev/nvme0n1 | tr -d " \n")"' '^table=dos'
+    has   "BIOS: Debian's BIOS boot loader package is installed" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev} " grub-pc grub-pc-bin 2>/dev/null' 'grub-pc=ii '
+    lacks "BIOS: the UEFI boot loader package made way for it" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev} " grub-efi-amd64 2>/dev/null' 'grub-efi-amd64=ii'
+    has   "BIOS: GRUB updates know their disk" "echo '$PASS' | sudo -S sh -c 'debconf-show grub-pc' 2>&1 | grep 'install_devices:'" 'install_devices: /dev/'
+    # The proof of the line above: a set-up run of the package as an unattended update does it.
+    has   "BIOS: an unattended GRUB update writes the boot code" "echo '$PASS' | sudo -S sh -c 'DEBIAN_FRONTEND=noninteractive dpkg-reconfigure grub-pc; echo rc=\$?' 2>&1" 'grub-install success' 300
+    has   "BIOS: hibernation ready" 'grep -o "resume=[^ ]*" /proc/cmdline' 'resume='
+    lacks "BIOS: nothing says Secure Boot, the lid keeps sleep-then-hibernate" '/usr/sbin/kite-power sleep; ls /run/systemd/logind.conf.d/ 2>/dev/null' 'Secure Boot|90-kite-no-hibernate'
+    has   "BIOS: kite-power ran at boot (power mode written)" 'cat /run/kite/power' '^(ac|saving)$'
+    has   "BIOS: no failed services" 'n=$(systemctl --failed --no-legend --plain | grep -vc serial-getty); echo failed=$n; systemctl --failed --no-legend --plain' 'failed=0'
+    lacks "BIOS: the installer's copy of the boot loader package is gone" 'ls /usr/share/kite/bios 2>/dev/null' 'grub-pc'
+else
+    shot 74-bios-installed
+    row FAIL "BIOS: the installed system starts" "no login prompt in 10 minutes (74-bios-installed.png)"
+fi
+k stop "$VM"
 finish

@@ -290,6 +290,44 @@ def tune_balanced(m):
     return tune_dropin(BALANCED_CONF, BALANCED_TEXT if m == "balanced" else None)
 
 
+def tune_gpu_sleep(done=None):
+    """A second, dedicated graphics chip (not the one the screen started on,
+    not part of the processor) may sleep when idle in every mode. TLP's
+    plugged-in settings (RUNTIME_PM_ON_AC=on, also in Best performance) hold
+    every PCI function awake that its driver deny list leaves out: amdgpu
+    and NVIDIA's own driver, and the chip's sound and USB-C functions under
+    nouveau and radeon too; while one function of the slot is held awake the
+    chip never switches off. TLP sets the addresses in RUNTIME_PM_ENABLE to
+    "auto" in every mode, before its deny lists, so a drop-in names every
+    function of that chip's slot; it is removed where there is no such chip
+    (the Chromebook). With done (apply()'s list): write or remove it, True if
+    it changed. Without: the read-out's words, or None."""
+    path = os.path.join(os.path.dirname(BOOST_CONF), "63-kite-gpu.conf")
+    pci = os.path.join(SYS, "bus/pci/devices")
+    chips = [d for d in sorted(glob.glob(os.path.join(pci, "0000:*"))) if read(os.path.join(d, "class")).startswith("0x03")]
+    names = []
+    for d in chips:
+        address, vendor = os.path.basename(d), read(os.path.join(d, "vendor"))
+        parts = sorted(glob.glob(os.path.join(pci, address.rsplit(".", 1)[0] + ".*")))
+        inside = (vendor == "0x8086" and address.endswith(":00:02.0")) or (vendor == "0x1002" and (
+            address.split(":")[1] == "00" or any(read(os.path.join(p, "vendor")) == "0x1022" for p in parts)))
+        if len(chips) > 1 and read(os.path.join(d, "boot_vga")) != "1" and not inside:
+            names += [os.path.basename(p)[len("0000:"):] for p in parts]     # TLP's short form: 01:00.0
+    want = ("# Written by kite-power: a second graphics chip. TLP's plugged-in settings would hold\n"
+            "# it awake; these PCI functions (the chip, its sound, USB-C) may sleep when idle in\n"
+            "# every mode. Read after 60-kite.conf; removed where there is no second chip.\n"
+            "RUNTIME_PM_ENABLE=\"%s\"\n" % " ".join(names)) if names else None
+    if done is None:
+        if not names:
+            return None
+        later = "" if read(path) == want.strip() else " (from the next kite-power apply)"
+        return "%s may sleep when idle, plugged in too%s" % (" ".join(names), later)
+    if not tune_dropin(path, want):
+        return False
+    done.append("TLP graphics drop-in %s" % ("written" if want else "removed"))
+    return True
+
+
 def gpus():
     """Intel GPUs whose top speed can be set: [(name, lowest MHz, highest
     MHz, file with the top speed now, files to write when capping)]. The
@@ -879,6 +917,7 @@ def apply(rerun=False):
     if tune_balanced(m):
         rerun = True
         done.append("TLP Balanced drop-in %s" % ("written" if m == "balanced" else "removed"))
+    rerun = tune_gpu_sleep(done) or rerun
     if rerun:
         run("tlp", tlp_mode())
     ec = e_cores()
@@ -916,6 +955,7 @@ def status():
         print("%-14s%d-%d MHz, up to %d MHz in Battery saver, now up to %s MHz"
               % ("GPU %s:" % name, rpn, rp0, gpu_cap(rpn, rp0), read(now, "?")))
     print("Charge limit: %s" % charge_words())
+    print("Second GPU:   %s" % (tune_gpu_sleep() or "none to keep asleep (one graphics chip, or the screen is on the card)"))
     screen = panel_lines()
     if not screen and os.geteuid() != 0 and gpus():
         screen = ["its power features are shown to root (sudo kite-power)"]

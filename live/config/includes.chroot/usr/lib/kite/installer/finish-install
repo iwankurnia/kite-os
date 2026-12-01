@@ -5,6 +5,9 @@ set -e
 if [ -z "${KITE_EFI_DIR:-}" ]; then
     rm -f /usr/share/applications/kite-install.desktop /usr/bin/kite-install /etc/xdg/autostart/kite-live-nolock.desktop
     rm -f /etc/fstab.orig.calamares
+    # The BIOS boot loader package the image carries for the installer
+    # (bios-grub): installed by now where it was needed.
+    rm -rf /usr/share/kite/bios
     systemctl set-default graphical.target >/dev/null 2>&1 || true
     systemctl enable kite-zswap.service kite-chromebook-setup.service kite-hardware.service keyd.service earlyoom.service fstrim.timer >/dev/null 2>&1 || true
 fi

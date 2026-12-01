@@ -34,6 +34,10 @@ dosfstools
 exfatprogs
 grub-efi-amd64
 efibootmgr
+# GRUB's files for computers without UEFI (legacy BIOS). Not the grub-pc
+# package: it and grub-efi-amd64 cannot be installed together, so the
+# installer swaps the two on such a computer (hook 0750 carries grub-pc).
+grub-pc-bin
 # Debian's signed boot files: the installed system starts with Secure Boot
 # on or off (the stick does too: --uefi-secure-boot enable in auto/config)
 shim-signed
