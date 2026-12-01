@@ -104,8 +104,50 @@ def layer_window(monitor=None, keyboard=False):
     return win
 
 
+_toasts_hidden = False
+
+
+def toasts(show):
+    """Notification pop-ups (kiteshell.notify's cards) step aside while one
+    of these cards is open: their window is hidden and their time stops, so
+    they come back afterwards with the time they had left. kiteshell.notify
+    has no call for this, so its window is hidden from here."""
+    global _toasts_hidden
+    try:
+        from . import notify
+        server = notify.server()
+    except Exception:
+        return
+    if server is None:
+        return
+    win = getattr(server, "win", None)
+    try:
+        if not show:
+            server.pause(True)
+            if win is not None and win.get_visible():
+                win.hide()
+                _toasts_hidden = True
+        else:
+            server.pause(False)
+            if _toasts_hidden and win is not None and getattr(server, "cards", None):
+                win.show()
+            _toasts_hidden = False
+    except Exception as e:
+        print("kiteshell.popup: notification pop-ups: %s" % e)
+
+
 class Popup:
     name = "popup"
+
+    def mark_anchor(self, anchor):
+        """The button that opened the card shows its hover pill while the
+        card is open."""
+        old = getattr(self, "anchor", None)
+        if old is not None and old is not anchor:
+            old.get_style_context().remove_class("open")
+        self.anchor = anchor
+        if anchor is not None:
+            anchor.get_style_context().add_class("open")
 
     def __init__(self, app):
         self.app = app
@@ -176,6 +218,8 @@ class Popup:
         self.card.show_all()
         self.is_open = True
         _current = self
+        self.mark_anchor(anchor)
+        toasts(False)
         try:
             self.shown()
         except Exception as e:
@@ -201,6 +245,9 @@ class Popup:
         for win in self.catchers:
             win.destroy()
         self.catchers = []
+        self.mark_anchor(None)
+        if _current is None:
+            toasts(True)
         try:
             self.hidden()
         except Exception as e:

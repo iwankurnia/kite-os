@@ -429,7 +429,8 @@ class AppIndex:
                     self.by_class.setdefault(wm, app)
                 # "mousepad" names org.xfce.mousepad.desktop (not
                 # org.xfce.mousepad-settings.desktop, which also runs it)
-                self.by_stem.setdefault(did.lower().rsplit(".", 1)[-1], app)
+                if "." in did:
+                    self.by_stem.setdefault(did.lower().rsplit(".", 1)[-1], app)
         # A desktop file named after the program beats one that only runs it
         # (thunar.desktop, not thunar-bulk-rename.desktop, for "thunar").
         self.by_key.update(ids)
@@ -455,6 +456,12 @@ class AppIndex:
 
     def find(self, prog, comm):
         keys = (bare(prog), comm.lower())
+        for k in keys:
+            # a desktop file named after the program first, then a reverse-DNS
+            # one (org.xfce.mousepad for "mousepad", not mousepad-settings)
+            for table in (self.by_id, self.by_stem):
+                if k in table:
+                    return table[k]
         for k in keys:
             if k in self.by_key:
                 return self.by_key[k]
@@ -814,7 +821,8 @@ def main_ui(gtk_settings=None):
     GLib.set_application_name("Task Manager")
     Gtk.Window.set_default_icon_name("kite-tasks")
     settings = Gtk.Settings.get_default()
-    for key in ("gtk-theme-name", "gtk-icon-theme-name", "gtk-font-name"):
+    for key in ("gtk-theme-name", "gtk-icon-theme-name", "gtk-font-name", "gtk-decoration-layout",
+                "gtk-cursor-theme-name"):
         if settings is not None and (gtk_settings or {}).get(key):
             settings.set_property(key, gtk_settings[key])
 
@@ -999,6 +1007,9 @@ def main_ui(gtk_settings=None):
             if ev.keyval == Gdk.KEY_Delete and self.tree.has_focus():
                 self.on_end_task()
                 return True
+            if ev.keyval == Gdk.KEY_Escape and self.search_bar.get_search_mode():
+                self.search_bar.set_search_mode(False)
+                return True
             return self.search_bar.handle_event(ev)       # typing starts a search
 
         def on_run_as_admin(self, _btn):
@@ -1098,7 +1109,7 @@ def main_ui(gtk_settings=None):
 
         def on_search_mode(self, bar, _p):
             if bar.get_search_mode():
-                self.search.grab_focus()
+                self.search.grab_focus_without_selecting()
             else:
                 self.search.set_text("")
                 self.tree.grab_focus()
@@ -1246,7 +1257,8 @@ def main_ui(gtk_settings=None):
                 gnet = sum(net.get(p, 0.0) for p in g["pids"])
                 name = g["name"] + (" (%d)" % len(g["pids"]) if len(g["pids"]) > 1 else "")
                 icon = g["icon"] or ("application-x-executable" if g["kind"] != "system" else "system-run")
-                git = self.upsert(g["key"], None, icon, name, gcpu, gmem, total_mem, gdisk, gnet)
+                # apps (a window open) a little bolder, so they stand out in the one list
+                git = self.upsert(g["key"], None, icon, name, gcpu, gmem, total_mem, gdisk, gnet, g["kind"] == "app")
                 seen.add(g["key"])
                 if len(g["pids"]) > 1:
                     for pid in g["pids"]:
@@ -1306,7 +1318,7 @@ def main_ui(gtk_settings=None):
                 self.net_other = uncounted((card - prev_card) / el, rate) if prev_card is not None else 0.0
             proc.communicate_utf8_async(None, None, done)
 
-        def upsert(self, key, parent, icon, name, cpu, mem, total_mem, disk=None, net=0.0):
+        def upsert(self, key, parent, icon, name, cpu, mem, total_mem, disk=None, net=0.0, bold=False):
             vals = {C_ICON: icon, C_NAME: name, C_CPU: cpu, C_CPU_T: "%.1f%%" % cpu,
                     C_CPU_BG: self.heat(cpu / 100.0), C_MEM: float(mem), C_MEM_T: fmt_bytes(mem),
                     C_MEM_BG: self.heat(mem / total_mem * 4),
@@ -1314,7 +1326,8 @@ def main_ui(gtk_settings=None):
                     C_DISK_T: "—" if disk is None else ("0 MB/s" if disk < 50e3 else "%.1f MB/s" % (disk / 1e6)),
                     C_DISK_BG: self.heat(disk / 10e6) if disk else None,
                     C_NET: net, C_NET_T: fmt_net(net),
-                    C_NET_BG: self.heat(net / 2e6) if net else None}
+                    C_NET_BG: self.heat(net / 2e6) if net else None,
+                    C_WEIGHT: int(Pango.Weight.SEMIBOLD if bold else Pango.Weight.NORMAL)}
             ref = self.rows.get(key)
             if ref and ref.valid():
                 it = self.store.get_iter(ref.get_path())
@@ -1327,7 +1340,7 @@ def main_ui(gtk_settings=None):
                     return it
                 self.store.remove(it)
             it = self.store.append(parent, [key, icon, name, cpu, vals[C_CPU_T], vals[C_CPU_BG], float(mem),
-                                            vals[C_MEM_T], vals[C_MEM_BG], Pango.Weight.NORMAL, False, 0,
+                                            vals[C_MEM_T], vals[C_MEM_BG], vals[C_WEIGHT], False, 0,
                                             vals[C_DISK], vals[C_DISK_T], vals[C_DISK_BG], net,
                                             vals[C_NET_T], vals[C_NET_BG]])
             self.rows[key] = Gtk.TreeRowReference.new(self.store, self.store.get_path(it))
@@ -1567,7 +1580,6 @@ def main_ui(gtk_settings=None):
             self.startup_empty = kiteui.empty_state(
                 "kite-tasks-symbolic", "No start-up apps",
                 "Nothing starts when you sign in apart from KiteOS itself.")
-            self.startup_empty.set_no_show_all(True)
             column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_start=12, margin_end=12,
                              margin_top=12, margin_bottom=12)
             column.pack_start(note, False, False, 0)
@@ -1601,9 +1613,8 @@ def main_ui(gtk_settings=None):
                 self.startup.add_row(row)
             self.startup.show_all()
             self.startup.set_visible(bool(entries))
+            self.startup_empty.show_all()
             self.startup_empty.set_visible(not entries)
-            if not entries:
-                self.startup_empty.show_all()
 
     return TaskManager
 
@@ -1630,6 +1641,7 @@ def main(argv):
         win.connect("destroy", Gtk.main_quit)
         win.show_all()
         win.on_page()
+        win.tree.grab_focus()           # the list, not a tab: Delete and typing work at once
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, _signal.SIGTERM, lambda: (win.destroy(), False)[1])
         Gtk.main()
         return 0
@@ -1644,6 +1656,7 @@ def main(argv):
         win = TaskManager(application=application)
         win.show_all()
         win.on_page()
+        win.tree.grab_focus()           # the list, not a tab: Delete and typing work at once
 
     app.connect("activate", activate)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, _signal.SIGTERM, lambda: (app.quit(), False)[1])

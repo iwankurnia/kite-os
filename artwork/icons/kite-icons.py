@@ -1251,6 +1251,20 @@ app("kiteos", kite_mark(54, 54, 56))
 app("kiteos-install", kite_mark(54, 43, 38)
     + [shp(rline([(33, 62), (33, 76), (75, 76), (75, 62)], 3, 5), hue(SLATE, 60, 79))])
 
+# The taskbar's Start and Task view buttons, shown at 24 px beside the app icons:
+# the kite without its tail (its body fills the box like the folder does), and
+# two window cards, a slate one behind a calm blue one.
+_k = 50 / 384                                      # body height 50 units (60 px of 64); the tail would only blur at 24 px
+app("kite-start", [shp(poly(pts), c, transform=f"translate(54 54) scale({f(_k)}) translate(-256 -228)",
+                       stroke=c, sw=12, cast=True) for pts, c in KITE_FACETS])
+_front = rrect(38, 42, 44, 36, 3.5)
+app("kite-taskview", [
+    shp(rrect(26, 30, 44, 36, 3.5), hue("#8A93A6", 30, 66)),
+    shp(rrect(26, 30, 44, 7, 0), "#9CA5B5", clip=rrect(26, 30, 44, 36, 3.5), cast=False),
+    shp(rrect(36.5, 40.5, 47, 39, 4.5), W_, cast=False),
+    shp(_front, hue(BLUE, 42, 78)),
+    shp(rrect(38, 42, 44, 8, 0), mix(BLUE, "#FFFFFF", 0.22), clip=_front, cast=False)])
+
 alias("scalable/apps/kite-files", "system-file-manager", "org.xfce.thunar", "thunar", "kite-file-manager")
 alias("scalable/apps/kite-terminal", "utilities-terminal", "org.xfce.terminal")
 alias("scalable/apps/kite-text", "accessories-text-editor", "org.xfce.mousepad")

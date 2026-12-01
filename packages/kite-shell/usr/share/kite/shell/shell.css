@@ -27,13 +27,13 @@ window.kite-panel {
 }
 window.kite-panel .panel-bar {
     border-top: 1px solid @borders;
-    padding: 0 8px 0 6px;
+    padding: 0 10px 0 8px;
 }
 
-/* Every button on the bar: no frame, a soft fill under the pointer. */
+/* Every button on the bar: no frame, a soft pill under the pointer. */
 window.kite-panel button {
     min-height: 32px;
-    min-width: 40px;
+    min-width: 32px;
     margin: 0;
     padding: 0;
     border: none;
@@ -47,14 +47,14 @@ window.kite-panel button {
     color: @theme_fg_color;
     transition: background-color 120ms ease-out;
 }
-window.kite-panel button:hover { background-color: @shell_fill_hover; }
+window.kite-panel button:hover,
+window.kite-panel button.open { background-color: @shell_fill_hover; }
 window.kite-panel button:active,
 window.kite-panel button:checked { background-color: @shell_fill_active; }
-window.kite-panel button.start image { color: @shell_accent; }
 
-/* Pinned and running apps: a 24 px icon with a mark under it. */
-window.kite-panel .tasks { margin: 0 4px; }
-window.kite-panel button.task { min-width: 42px; min-height: 36px; }
+/* The centred group: Start, Task view and the apps are all the same button,
+ * 44 x 36 with a 24 px coloured icon (and, for apps, a mark under it). */
+window.kite-panel .panel-group button.task { min-width: 44px; min-height: 36px; }
 window.kite-panel button.task.focused { background-color: @shell_fill; }
 window.kite-panel button.task.focused:hover { background-color: @shell_fill_hover; }
 window.kite-panel button.task .mark {
@@ -68,12 +68,32 @@ window.kite-panel button.task .mark {
 window.kite-panel button.task.running .mark { min-width: 6px; background-color: @shell_accent; }
 window.kite-panel button.task.focused .mark { min-width: 16px; background-color: @shell_accent; }
 
-/* Tray icons, the three status icons, the clock. */
-window.kite-panel button.tray-item { min-width: 28px; min-height: 28px; }
+/* The right end: tray (inline icons or a chevron), the quick-settings pill
+ * and the clock, three units with even gaps, all 32 px high. */
+window.kite-panel .panel-right { margin-left: 8px; }
+window.kite-panel button.tray-item { min-width: 32px; }
+window.kite-panel button.tray-more { min-width: 28px; }
 window.kite-panel button.quick { padding: 0 12px; }
 window.kite-panel button.clock { padding: 0 10px; }
 window.kite-panel .clock-time { font-size: 9pt; font-weight: 600; }
 window.kite-panel .clock-date { font-size: 8.5pt; color: @shell_muted; }
+
+/* The card with the tray icons when there are more than three. */
+.kite-popup-card.kite-tray { padding: 8px; }
+.kite-tray button.tray-item {
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    box-shadow: none;
+    background-image: none;
+    background-color: transparent;
+    color: @theme_fg_color;
+    transition: background-color 120ms ease-out;
+}
+.kite-tray button.tray-item:hover { background-color: @shell_fill_hover; }
+.kite-tray button.tray-item:active { background-color: @shell_fill_active; }
 
 /* The small lists the bar opens: an app's windows, its right-click menu,
  * a tray icon's menu. */

@@ -159,9 +159,27 @@ class Tray:
         gi.require_version("Gtk", "3.0")
         from gi.repository import Gio, Gtk
         self.app = app
+        self.Gtk = Gtk
+        # On the bar: up to INLINE icons, or one chevron that opens a card
+        # with all of them (see relayout).
         self.widget = Gtk.Box(spacing=0)
         self.widget.get_style_context().add_class("tray")
+        self.widget.set_no_show_all(True)
+        self.inline = Gtk.Box(spacing=0)
+        self.widget.pack_start(self.inline, False, False, 0)
+        self.more = Gtk.Button()
+        self.more.set_valign(Gtk.Align.CENTER)
+        self.more.get_style_context().add_class("tray-more")
+        chevron = Gtk.Image.new_from_icon_name("pan-up-symbolic", Gtk.IconSize.MENU)
+        chevron.set_pixel_size(ICON)
+        self.more.add(chevron)
+        self.more.set_tooltip_text("Show the other icons")
+        self.more.connect("clicked", lambda b: overflow(self).toggle(b))
+        self.widget.pack_start(self.more, False, False, 0)
+        self.more.show_all()
+        self.inline.show()
         self.items = {}                         # item id -> Item
+        self.order = []                         # item ids, as they came
         self.watching = {}                      # bus name -> subscription
         self.foreign = []                       # subscriptions on another watcher
         self.is_watcher = False
@@ -256,7 +274,8 @@ class Tray:
                 "/org/freedesktop/DBus", name, Gio.DBusSignalFlags.NONE, self.on_owner_changed)
         item = Item(self, name, path)
         self.items[key] = item
-        self.widget.pack_start(item.button, False, False, 0)
+        self.order.append(key)
+        self.relayout()
         return True
 
     def remove(self, key):
@@ -264,7 +283,10 @@ class Tray:
         item = self.items.pop(key, None)
         if item is None:
             return
+        if key in self.order:
+            self.order.remove(key)
         item.destroy()
+        self.relayout()
         if not any(i.name == item.name for i in self.items.values()):
             sub = self.watching.pop(item.name, None)
             if sub is not None:
@@ -277,6 +299,36 @@ class Tray:
         if not new:
             for key in [k for k, i in self.items.items() if i.name == name]:
                 self.remove(key)
+
+    # ---- inline or behind the chevron ----
+    def relayout(self):
+        """Up to INLINE icons sit on the bar; with more, all of them go into
+        the chevron's card (rows of four)."""
+        keys = [k for k in self.order if k in self.items]
+        tucked = len(keys) > INLINE
+        card = overflow(self) if tucked else _overflow.get(id(self))
+        target = card.grid if tucked else self.inline
+        for key in keys:
+            button = self.items[key].button
+            parent = button.get_parent()
+            if parent is not None and parent is not target:
+                parent.remove(button)
+        if tucked:
+            for child in card.grid.get_children():
+                card.grid.remove(child)
+            for i, key in enumerate(keys):
+                card.grid.attach(self.items[key].button, i % OVERFLOW_COLUMNS, i // OVERFLOW_COLUMNS, 1, 1)
+        else:
+            for position, key in enumerate(keys):
+                button = self.items[key].button
+                if button.get_parent() is None:
+                    self.inline.pack_start(button, False, False, 0)
+                self.inline.reorder_child(button, position)
+            if card is not None:
+                card.close(animate=False)
+        self.more.set_visible(tucked)
+        self.inline.set_visible(not tucked)
+        self.widget.set_visible(bool(keys))
 
 
 class Item:
@@ -536,6 +588,39 @@ class Item:
             self.menu.destroy()
             self.menu = None
         return False
+
+
+INLINE = 3                      # more icons than this go behind the chevron
+OVERFLOW_COLUMNS = 4
+_overflow = {}                  # id(tray) -> its card
+
+
+def overflow(tray):
+    """The chevron's card for TRAY (made on first use)."""
+    card = _overflow.get(id(tray))
+    if card is None:
+        card = _make_overflow(tray)
+        _overflow[id(tray)] = card
+    return card
+
+
+def _make_overflow(tray):
+    from gi.repository import Gtk
+    from . import popup
+
+    class Overflow(popup.Popup):
+        """A small card above the chevron with the tray's icons in rows of
+        four. It stays open while an icon's menu is used."""
+        name = "tray"
+
+        def __init__(self, app):
+            super().__init__(app)
+            self.grid = Gtk.Grid(column_spacing=2, row_spacing=2, column_homogeneous=True)
+
+        def build(self):
+            return self.grid
+
+    return Overflow(tray.app)
 
 
 def start(app):

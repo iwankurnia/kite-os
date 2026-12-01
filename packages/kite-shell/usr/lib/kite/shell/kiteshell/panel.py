@@ -57,6 +57,15 @@ def status_icons(network, volume, battery):
     return icons
 
 
+def pick_icon(theme, names):
+    """The first of NAMES the icon theme has (THEME: anything with
+    has_icon()), else the last one."""
+    for name in names:
+        if theme.has_icon(name):
+            return name
+    return names[-1]
+
+
 # ---------------------------------------------------------------- GTK
 
 import gi  # noqa: E402
@@ -70,6 +79,11 @@ from . import popup  # noqa: E402
 NAMESPACE = "kite-panel"
 HEIGHT = 40
 ICON = 16
+APP_ICON = 24
+# The group's own buttons look like the apps beside them: coloured 24 px
+# icons from the KiteOS theme, the first of these names the theme has.
+START_ICONS = ("kite-start", "kiteos", "kite-start-symbolic")
+TASKVIEW_ICONS = ("kite-taskview", "kite-taskview-symbolic", "view-grid-symbolic")
 
 
 def symbolic(name, size=ICON):
@@ -98,6 +112,8 @@ class Panel:
         self.status = None
         self.align = None
         self.config_monitor = None
+        self.group_icons = []
+        self.theme_handler = 0
 
         self.window = Gtk.Window()
         self.window.set_decorated(False)
@@ -121,9 +137,9 @@ class Panel:
 
         self.group = Gtk.Box(spacing=2)
         self.group.get_style_context().add_class("panel-group")
-        self.start_button = self.button("kite-start-symbolic", "Start", self.on_start)
+        self.start_button = self.group_button(START_ICONS, "Start", self.on_start)
         self.start_button.get_style_context().add_class("start")
-        self.taskview_button = self.button("kite-taskview-symbolic", "Task view", self.on_task_view)
+        self.taskview_button = self.group_button(TASKVIEW_ICONS, "Task view", self.on_task_view)
         self.group.pack_start(self.start_button, False, False, 0)
         self.group.pack_start(self.taskview_button, False, False, 0)
         try:
@@ -133,7 +149,7 @@ class Panel:
         except Exception as e:
             self.part_failed("taskbar", e)
 
-        right = Gtk.Box(spacing=2)
+        right = Gtk.Box(spacing=6)
         right.get_style_context().add_class("panel-right")
         self.bar.pack_end(right, False, False, 0)
         try:
@@ -147,7 +163,7 @@ class Panel:
         self.quick_button.set_valign(Gtk.Align.CENTER)
         self.quick_button.get_style_context().add_class("panel-button")
         self.quick_button.get_style_context().add_class("quick")
-        self.icons_box = Gtk.Box(spacing=10)
+        self.icons_box = Gtk.Box(spacing=8)
         self.status_images = []
         self.quick_button.add(self.icons_box)
         self.quick_button.connect("clicked", self.on_quick)
@@ -205,6 +221,40 @@ class Panel:
     def press_over():
         popup.press_done()
         return False
+
+    def group_button(self, names, tip, handler):
+        """Start and Task view: the same button as an app's (class "task",
+        a 24 px icon over the place of the mark)."""
+        button = Gtk.Button()
+        button.get_style_context().add_class("task")
+        button.set_valign(Gtk.Align.CENTER)
+        overlay = Gtk.Overlay()
+        image = Gtk.Image()
+        image.set_pixel_size(APP_ICON)
+        overlay.add(image)
+        mark = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.END)
+        mark.get_style_context().add_class("mark")
+        overlay.add_overlay(mark)
+        overlay.set_overlay_pass_through(mark, True)
+        button.add(overlay)
+        button.set_tooltip_text(tip)
+        button.connect("clicked", handler)
+        self.group_icons.append((image, names))
+        self.set_group_icon(image, names)
+        if self.theme_handler == 0:
+            # The icon theme may gain kite-start later (or the theme change).
+            theme = Gtk.IconTheme.get_default()
+            self.theme_handler = theme.connect("changed", lambda *_a: self.refresh_group_icons())
+        return button
+
+    @staticmethod
+    def set_group_icon(image, names):
+        image.set_from_icon_name(pick_icon(Gtk.IconTheme.get_default(), names), Gtk.IconSize.LARGE_TOOLBAR)
+        image.set_pixel_size(APP_ICON)
+
+    def refresh_group_icons(self):
+        for image, names in self.group_icons:
+            self.set_group_icon(image, names)
 
     def button(self, icon, tip, handler):
         button = Gtk.Button()

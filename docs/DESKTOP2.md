@@ -348,7 +348,52 @@ drivers (`kite-drivers`), about. Mock services with python3-dbusmock.
 
 ## State and open points
 
-**2026-12-01, paused at the usage limit (about 85 % of the 5-hour window).**
+**2026-12-01 evening, paused at 88 % of the 5-hour window (checkpoint 16).**
+This block is the current state; the older one below it is history.
+
+Done by their agents (reports in the commit messages of checkpoints 9 to 15;
+screenshots `tests/rig/out/<prefix>-*.png` are not in git):
+
+| Package | State | Not verified |
+|---|---|---|
+| A shell, panel, taskbar, tray, clock, quick settings | done, plus a fix round (centred group, uniform buttons, reworked right end, tray overflow) | sign out; Wi-Fi "connected" icon; real services |
+| B notifications, volume pop-up, media, Start in the shell, kite-screenshot | done | drag-to-arrange, arrow keys in Start |
+| C lock, idle, greeter, session switch | done; lock re-checked in the main rig | battery, power buttons, Caps Lock hint, second monitor |
+| D Settings, 13 pages | done | mostly against dbusmock; two screens; login background still talks to kite-login-theme (LightDM) |
+| E icon theme, professional style, 269 icons | done; default icon theme | faint file-type signs at 16 px |
+| F1 Files | done | drag and drop, USB, network shares |
+| F2 Terminal, Text Editor, Image Viewer, Calculator, Screenshot | done | area screenshots, some menus |
+| K kite-animate (compositor plug-in) | done; builds with `scripts/build-compositor.sh`; loaded in the main rig | menu fade; real speed |
+| G Task Manager, App Centre, Drivers window on Wayland | **in progress, stopped at the limit** | everything |
+
+`tests/shell` in the rig: 400 passed, 5 skipped (before G).
+
+Still to do, in order (all by Opus sub-agents; the main session only
+orchestrates, owner's instruction):
+1. Finish G.
+2. **H, XFCE out**: merge `origin/main` into this branch (it gained screen
+   scale and sign-in with a finger or a face, built on XFCE and LightDM: port
+   them), kite-shell replaces kite-desktop (`Conflicts`/`Replaces`/`Provides`,
+   move wallpapers, avatars, the Brave wrapper, kite-accent, fonts and
+   mimeapps over; delete the X11 files), ISO package lists without XFCE,
+   LightDM out and greetd in (live hook with `initial_session`, Calamares'
+   displaymanager), a postinst (icon cache, default session), the test suite
+   (`tests/test-system.sh` checks many XFCE things), `tests/test-shell.sh`
+   in `tests/run-all.sh`, kite-wayfire-plugins in `build.sh`, kite-update's
+   replacement list, `kite-login-theme` writing `/etc/kite/login.conf`.
+3. **Integration pass**: the whole session in the main rig, every flow, the
+   cross-package leftovers (two "Settings" entries in Start; a notification
+   arriving over an open card; `hide_cards()` in notify; Escape in the tray
+   overflow menu; `kiteui.pill_button` label setter; shortcuts unproven
+   because `wtype` uses its own keymap: find a tool that sends real key codes).
+4. **The audit** (section above), then fixes.
+5. Rig image: bake in libgtk-session-lock0, python3-pampy and a built
+   kite-animate (Dockerfile already lists the first two).
+
+Owner's decisions so far that differ from Windows are listed in each agent's
+report as "for the owner to veto"; none vetoed yet.
+
+**Earlier: 2026-12-01 afternoon, first pause (about 85 % of the window).**
 Pushed as checkpoint 2 on `desktop2-wayland`.
 
 Done and seen working in the rig:

@@ -329,3 +329,18 @@ def test_status_icons_always_network_and_volume():
     icons = panel.status_icons({"icon": "network-wired-symbolic"}, {"icon": "audio-volume-low-symbolic"},
                                {"icon": "battery-level-70-symbolic"})
     assert icons == ["network-wired-symbolic", "audio-volume-low-symbolic", "battery-level-70-symbolic"]
+
+
+def test_pick_icon_falls_back_in_order():
+    panel = pytest.importorskip("kiteshell.panel")
+
+    class Theme:
+        def __init__(self, names):
+            self.names = names
+
+        def has_icon(self, name):
+            return name in self.names
+
+    assert panel.pick_icon(Theme({"kite-start", "kiteos"}), panel.START_ICONS) == "kite-start"
+    assert panel.pick_icon(Theme({"kiteos"}), panel.START_ICONS) == "kiteos"
+    assert panel.pick_icon(Theme(set()), panel.TASKVIEW_ICONS) == panel.TASKVIEW_ICONS[-1]
