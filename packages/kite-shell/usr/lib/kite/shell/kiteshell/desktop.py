@@ -1195,8 +1195,12 @@ class Desktop:
                 self.launch(app, item)
 
     def open_trash(self):
-        """Files has no way yet to be opened at its Trash view from outside;
-        until it has (kite-files trash:), it opens the trash's folder."""
+        """Files at its Trash view (`kite-files trash:`); without Files, the
+        trash's folder in the default file manager."""
+        command = files_command()
+        if command:
+            spawn([command, "trash:"])
+            return
         try:
             folder = trash.home_trash().files
             os.makedirs(folder, exist_ok=True)
@@ -1245,23 +1249,20 @@ class Desktop:
         dialog.show_all()
 
     def properties(self, ident):
+        """Files' Properties dialog alone (`kite-files --properties PATH`);
+        the Trash's are its Files view."""
         item = self.items.get(ident)
         if item is None:
             return
-        if item.kind == "home":
-            # Files at the folder that holds the home folder (it has no
-            # command for its Properties yet).
-            self.open_folder(os.path.dirname(os.path.expanduser("~").rstrip("/")) or "/")
-        elif item.kind == "trash":
+        if item.kind == "trash":
             self.open_trash()
+            return
+        path = os.path.expanduser("~") if item.kind == "home" else item.path
+        command = files_command()
+        if command:
+            spawn([command, "--properties", path])
         else:
-            # Files opens the desktop folder with this item selected; its
-            # Properties is one Alt+Enter away (Files has no command for it).
-            command = files_command()
-            if command:
-                spawn([command, item.path])
-            else:
-                self.open_folder(item.path, select=True)
+            self.open_folder(path, select=True)
 
     # ----------------------------------------------------------- renaming --
     def start_rename(self, ident):

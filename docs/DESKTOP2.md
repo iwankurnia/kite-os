@@ -488,6 +488,19 @@ drivers (`kite-drivers`), about. Mock services with python3-dbusmock.
 
 ## State and open points
 
+**2026-12-02, 00:05 (checkpoint 31 and later).** Since 20:45 also done:
+Files round two (tabs, Explorer rows, Open with, `computer:///`, `trash:`,
+`--properties`), quick settings to the reference (narrow, 20 px icons,
+choosers, battery line opens Settings), slight button gradients, soft
+shadows on the panel's pop-ups, kite-switcher (Alt+Tab) and kite-peek
+(hover previews, wired to the taskbar and the swipe), App Centre like a
+store, desktop icons and menus, the audit plan with regression inventory and
+overflow stress test (`docs/desktop2-briefs/Z-audit.md`). Resumed after the
+limit at 00:05: desktop (Home icon, menu shadow), Task view (search,
+desktops), package B (shadows on Start/OSD/notifications, Start first
+click), kite-peek's shadow band. Then: the full audit. The block below is
+the 20:45 state.
+
 **2026-12-01, about 20:45 (checkpoint 25 and later).** Current state; the
 blocks below it are history.
 

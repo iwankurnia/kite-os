@@ -18,7 +18,10 @@ window.kite-start-window {
     color: @theme_fg_color;
     border: 1px solid @borders;
     border-radius: 12px;
-    box-shadow: 0 4px 16px alpha(black, 0.12);
+    /* The shell's one soft shadow (as on the panel's pop-ups, shell.css): drawn
+       with the card, never animated on its own. The surface is see-through
+       round the drawer; the taskbar and the screen's edge cut it. */
+    box-shadow: 0 8px 24px alpha(black, 0.14), 0 2px 6px alpha(black, 0.08);
     font-family: Inter, sans-serif;
     font-size: 10pt;
 }
@@ -83,7 +86,7 @@ window.kite-start-window {
     background-color: @theme_base_color;
     border: 1px solid @borders;
     border-radius: 8px;
-    box-shadow: 0 4px 16px alpha(black, 0.10);
+    box-shadow: 0 8px 24px alpha(black, 0.14), 0 2px 6px alpha(black, 0.08);
 }
 .kite-start entry.folder-title {
     min-height: 32px;
