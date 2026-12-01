@@ -28,14 +28,20 @@ Regenerate the map with `sudo systemctl restart kite-chromebook-setup keyd`.
 To switch it off: `sudo systemctl disable --now keyd`.
 
 **Black screen / login loop after the splash.** Switch to a text console with
-Ctrl+Alt+(top-row key 2), log in, and check `journalctl -b -u lightdm` and
-`~/.xsession-errors`. Resetting your desktop settings:
-`mv ~/.config/xfce4 ~/.config/xfce4.bak && rm -f ~/.config/kite/layout`, then log in again
-(the KiteOS desktop is set up afresh).
+Ctrl+Alt+(top-row key 2), log in, and check `journalctl -b -u greetd` (the
+login screen) and `~/.local/state/kite/session.log` (your desktop: Wayfire and
+the shell write there; the previous session's is `session.log.old`).
+`kite-session-switch status` says which login screen is chosen; `sudo
+kite-session-switch wayland` sets the KiteOS one up again. Resetting your
+desktop settings: `mv ~/.config/kite ~/.config/kite.bak`, then log in again
+(the KiteOS desktop is set up afresh; your wallpaper choice goes with it).
 
-**Start menu does not open with the Search key.** Check that
-`~/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml` has `kite-start`.
-If not, run `kite-layout desktop` to reset the desktop's shortcuts.
+**Start does not open with the Search key.** The key is Wayfire's
+(`binding_start` in `~/.config/kite/wayfire.ini`, built from
+`/usr/share/kite/shell/wayfire.ini` and your choices in
+`~/.config/kite/shell.ini`). `kite-shell-config build` writes it again;
+`kite-shell-action start` (or clicking Start) shows whether Start itself
+works.
 
 **External disk app won't start.** `kite-storage status` shows each moved
 folder's state; `sudo kite-storage verify --repair` fixes links. To bring

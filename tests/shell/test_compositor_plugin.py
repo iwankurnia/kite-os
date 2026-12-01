@@ -59,6 +59,35 @@ def test_code_and_meson_agree_on_names():
     assert "DECLARE_WAYFIRE_PLUGIN" in read(CPP)
 
 
+DECOR_XML = os.path.join(SRC, "metadata", "kite-decor.xml")
+DECOR_CPP = os.path.join(SRC, "src", "kite-decor.cpp")
+
+
+def test_decor_metadata_declares_what_the_code_reads():
+    plugin = ET.parse(DECOR_XML).getroot().find("plugin")
+    assert plugin.get("name") == "kite-decor"
+    options = {o.get("name"): o for o in plugin.iter("option")}
+    for name, option in options.items():
+        assert option.get("type") in {"int", "string", "color"}, name
+        assert option.find("default") is not None, name
+    read_by_code = set(re.findall(r'"kite-decor/([a-z_]+)"', read(DECOR_CPP)))
+    assert read_by_code == set(options), sorted(read_by_code ^ set(options))
+
+
+def test_decor_defaults_match_the_gtk_title_bars():
+    plugin = ET.parse(DECOR_XML).getroot().find("plugin")
+    value = {o.get("name"): o.find("default").text for o in plugin.iter("option")}
+    assert value["title_height"] == "32"
+    assert value["font"] == "Inter 10"
+    assert value["active_color"].upper() == "#F3F3F3FF"
+    assert value["inactive_color"].upper() == "#FAFAFAFF"
+    assert value["text_color"].upper() == "#1B1B1BFF"
+    assert value["inactive_text_color"].upper() == "#6E6E6EFF"
+    assert value["border_color"].upper() == "#0000001A"
+    meson = read(os.path.join(SRC, "meson.build"))
+    assert "shared_module('kite-decor'" in meson and "metadata/kite-decor.xml" in meson
+
+
 def test_unix_line_endings():
     for root, _, files in os.walk(SRC):
         for name in files:

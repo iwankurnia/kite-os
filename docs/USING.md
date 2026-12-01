@@ -64,7 +64,7 @@ sudo apt autoremove --purge
 screens): Bloom (the default), Aurora,
 Waves, Dunes, Lagoon, Nightfall, Horizon, Mist, Mirror, Cabin, Meadow and
 Coast. Open
-**Settings → Desktop** and pick one from `/usr/share/backgrounds/kite` (the
+**Settings → Appearance** and pick one, or a picture of your own (the
 desktop itself has no right-click menu).
 
 **Task Manager** (Ctrl + Shift + Esc, or Task Manager in the menu): one list
@@ -80,7 +80,7 @@ while it is plugged in), Wi-Fi and the battery; **Startup apps** switches login 
 processes too.
 
 **Login and lock screen:** both show the same frosted card. Open
-**Settings → Login Screen** to pick your picture (one of eight KiteOS ones or
+**Settings → Users** to pick your picture (one of eight KiteOS ones or
 your own photo) and the login screen background (Frosted, Aurora, Dusk or
 your own picture). The lock screen shows your desktop wallpaper. From a
 terminal: `kite-login-theme` shows the current background;
@@ -301,11 +301,11 @@ password prompt under it always works. `/usr/lib/kite/desktop/kite-auth-overlay
 demo` plays it. The lock screen and the login screen have no card: there
 the screen itself says what it is waiting for.
 
-**Fingerprint** (**Settings → Fingerprint**): on every KiteOS install; the
+**Fingerprint** (**Settings → Sign-in options**): on every KiteOS install; the
 window names the reader, adds and removes your fingers, and has the three
 ticks. On a computer without a reader it says so.
 
-**Face** (**Settings → Face Sign-in**) needs a laptop with an **infrared
+**Face** (**Settings → Sign-in options**) needs a laptop with an **infrared
 camera** (the kind Windows Hello uses). Debian has no package for it, so the
 KiteOS stick carries its own build of Howdy, made when the ISO was made.
 **The installer keeps it where it finds such a camera and takes it off every
@@ -412,14 +412,12 @@ own changes to files under `/etc` are kept. Log out and in again afterwards.
 - `/etc/kite/brave-flags.conf`: Brave's command-line flags (hardware video decoding is on).
   Put your own in `~/.config/brave-flags.conf`; `--enable-features` lists from both files are merged.
 - `/etc/kite/zswap.conf`: compressed swap cache (zstd, up to 25% of RAM).
-- `/etc/kite/display.conf`: "vivid" colours on the built-in screen (1.2× saturation, done by the
-  graphics hardware). Change it for yourself with `kite-vivid 1.3`, `kite-vivid off` or `kite-vivid status`.
+- `/etc/kite/display.conf`: the built-in screen in the power modes (panel self refresh, a fast
+  screen at 60 Hz in Battery saver). The vivid colours of KiteOS 1.x (`kite-vivid`) needed X11 and
+  are not in the Wayland desktop.
 - `/usr/lib/systemd/system/earlyoom.service.d/kite.conf`: out-of-memory guard.
-- The desktop is kept in memory when memory runs low, so the pointer and
-  switching between windows stay quick while Brave fills the rest: the X
-  server (`lightdm.service.d/kite-ui.conf`), the window manager and picom
-  (`kite-ui-<uid>.scope`, made at login by `/usr/lib/kite/kite-ui-protect`)
-  are protected from reclaim and never swapped out; the kernel also keeps
-  whatever was used in the last second in memory
-  (`/usr/lib/tmpfiles.d/kite-memory.conf`). The panel is not protected: the
-  apps it starts would inherit the protection.
+- The kernel keeps whatever was used in the last second in memory
+  (`/usr/lib/tmpfiles.d/kite-memory.conf`), so switching between windows stays
+  quick while Brave fills the rest. (KiteOS 1.x also shielded the X server,
+  the window manager and picom from swapping; the Wayland desktop does not do
+  that yet.)

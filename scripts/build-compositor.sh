@@ -52,12 +52,14 @@ Section: x11
 Priority: optional
 Architecture: $arch
 Installed-Size: $size
-Depends: wayfire (>= 0.9.0), wayfire (<< 0.10~), libc6, libstdc++6, libgcc-s1
+Depends: wayfire (>= 0.9.0), wayfire (<< 0.10~), libc6, libstdc++6, libgcc-s1, libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libglib2.0-0t64
 Maintainer: KiteOS <6760806+iwankurnia@users.noreply.github.com>
 Description: KiteOS's own Wayfire plug-ins
  kite-animate gives app windows Windows 11's motion: they grow in and fade
  when they open, shrink and fade when they close, and fly to their taskbar
- button when minimised. Loaded when listed in [core] plugins.
+ button when minimised. kite-decor draws a light title bar with Windows 11
+ caption buttons for windows that have none of their own. Each is loaded
+ when listed in [core] plugins.
 EOF
 deb="$OUT/${PKG}_${version}_${arch}.deb"
 dpkg-deb --root-owner-group -Zxz --build "$root" "$deb" >/dev/null
