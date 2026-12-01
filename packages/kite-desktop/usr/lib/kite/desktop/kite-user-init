@@ -4,6 +4,8 @@
 * Desktop layout: a new account gets the KiteOS desktop (taskbar, theme and
   keyboard shortcuts) via kite-layout --first-login. Never touched again after
   that (an account still on the dropped mac layout gets it once more).
+* Screen scale (once per account): on a screen sharper than the plain one the
+  layout is drawn for, text, taskbar and pointer are sized up (kite-scale).
 * Wallpaper: every connected monitor that has no wallpaper yet gets the
   KiteOS one (xfdesktop stores it per connector name, e.g. eDP-1, HDMI-1).
 * Accent colour (once, kite-desktop 1.4.5): the taskbar marks, the
@@ -243,8 +245,14 @@ def setup_layout():
     subprocess.run(["kite-layout", "--first-login"], timeout=30)
 
 
+def setup_scale():
+    """Once per account: text and controls sized for the screen (kite-scale).
+    On a plain screen such as the Chromebook's it changes nothing."""
+    subprocess.run(["kite-scale", "--first-login"], timeout=30)
+
+
 def main():
-    for step in (setup_layout, setup_start_menu, setup_accent, setup_switcher, setup_wallpaper):
+    for step in (setup_layout, setup_scale, setup_start_menu, setup_accent, setup_switcher, setup_wallpaper):
         try:
             step()
         except Exception as exc:  # never block the login

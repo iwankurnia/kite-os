@@ -25,3 +25,6 @@ fwupd
 # the lock screen and sudo take a finger
 fprintd
 libpam-fprintd
+
+# Cameras: tells an infrared camera (face sign-in) from an ordinary one
+v4l-utils

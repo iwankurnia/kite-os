@@ -220,10 +220,61 @@ just works).
 - **Thunderbolt / USB4 docks** work when plugged in, on computers whose
   firmware protects memory from such devices; on older ones use
   `boltctl enroll`.
-- **Fingerprint reader:** `fprintd-enroll`, then the login screen, the lock
-  screen and `sudo` take a finger.
-- **Firmware updates from the maker** (BIOS, SSD, dock): `fwupdmgr refresh`,
-  then `fwupdmgr update`. KiteOS does not check in the background.
+- **Fingerprint reader and face sign-in:** see "Signing in with a finger or
+  your face" below.
+- **Firmware updates from the maker** (BIOS, SSD, dock): **Settings →
+  Firmware Updates** lists the devices, checks when you press the button and
+  installs what the maker offers. KiteOS does not check in the background.
+
+## Signing in with a finger or your face
+
+Both are extra ways in: **your password always works everywhere**. Nothing is
+switched on until you add a finger or your face and tick where to use it:
+
+| Tick | What it does | Worth knowing |
+|---|---|---|
+| **Lock screen** | Unlocks the screen when you come back | The safest place: you are already signed in |
+| **Login screen** | Signs you in after a start | Your password is asked for once afterwards, to open your saved Wi-Fi and browser passwords (a finger or face cannot) |
+| **Administrator tasks** | `sudo` in a terminal and the password prompts | A notice on the desktop says what is asking; whoever your finger or face lets in can change the whole computer |
+
+Changing a tick asks for an administrator's password.
+
+**Fingerprint** (**Settings → Fingerprint**): on every KiteOS install; the
+window names the reader, adds and removes your fingers, and has the three
+ticks. On a computer without a reader it says so.
+
+**Face** (**Settings → Face Sign-in**) needs a laptop with an **infrared
+camera** (the kind Windows Hello uses). Debian has no package for it, so
+KiteOS fetches Howdy from its maker, checks it against a fixed checksum, and
+lets it build what it needs on the computer (several minutes, about 1 GB of
+disk, internet needed). **The installer does this by itself** when it finds
+such a camera and the computer is online; otherwise press **Install** in the
+window later. On a computer without an infrared camera nothing is installed.
+Then **Add my face** and tick the places.
+
+- Its own makers say a face is **not as secure as a password**: someone who
+  looks like you, or a well-made photo, could be enough. It is a convenience;
+  think twice before ticking Administrator tasks.
+- **If it gives up too soon** (the infrared light goes out before it knows
+  you), raise *Keep looking for* in the window; in a dim room raise *Skip
+  frames darker than*. *Strictness* says how alike a face must be.
+- If adding your face says the camera saw only darkness, the infrared light
+  did not come on at all. Some cameras need a separate tool
+  (linux-enable-ir-emitter); KiteOS does not run it for you because its
+  makers warn it can upset a camera's firmware.
+- **Remove face sign-in** in the same window takes it off again, out of every
+  place first.
+
+## Screen scale
+
+The desktop is laid out for a plain screen such as the Chromebook's. On a
+sharper screen a new account gets bigger text, taskbar and pointer by
+itself, worked out from the screen's real size and resolution (for example
+1.25 on a 14-inch 1920 × 1200 laptop); the login screen follows too. On a
+plain screen nothing is changed. `kite-scale` shows the screen and the scale
+in use; `kite-scale 1.5` (1, 1.25, 1.5, 1.75 or 2) sets your own, and
+`kite-scale auto` goes back to the one that suits the screen. Log out and in
+for every app to follow.
 
 ## Apps on an external disk
 

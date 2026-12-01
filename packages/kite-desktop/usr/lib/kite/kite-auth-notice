@@ -1,0 +1,38 @@
+#!/bin/sh
+# kite-auth-notice: when an administrator task (sudo, a password prompt) is
+# about to try your face or fingerprint, say so on your desktop, the way
+# macOS says "Touch ID or enter your password": what is asking, and what to
+# do. Run by PAM (pam_exec, an "optional" line kite-signin writes), as root,
+# with PAM's own variables; the notice goes to the desktop session of the
+# person being asked, through its notification service.
+#   kite-auth-notice face|fingerprint
+# It starts the notice in the background and returns at once with success:
+# it can never delay or fail a sign-in, and where there is no desktop session
+# (a console, SSH) it does nothing.
+method=${1:-}
+user=${PAM_USER:-}
+[ -n "$user" ] || exit 0
+uid=$(id -u "$user" 2>/dev/null) || exit 0
+bus=${KITE_RUNTIME_DIR:-/run/user/$uid}/bus
+[ -S "$bus" ] || exit 0
+
+case "${PAM_SERVICE:-}" in
+    sudo|sudo-i) who="sudo${PAM_TTY:+ in a terminal}" ;;
+    polkit-1) who="An administrator task" ;;
+    *) who="KiteOS" ;;
+esac
+case "$method" in
+    face) icon=camera-web; todo="Look at the camera, or type your password." ;;
+    fingerprint) icon=preferences-system-login; todo="Touch the fingerprint reader, or type your password." ;;
+    *) exit 0 ;;
+esac
+
+(
+    setpriv --reuid "$uid" --regid "$(id -g "$user")" --init-groups \
+        env DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" \
+        gdbus call --session --dest org.freedesktop.Notifications \
+        --object-path /org/freedesktop/Notifications \
+        --method org.freedesktop.Notifications.Notify \
+        "KiteOS" 0 "$icon" "$who wants to check it is you" "$todo" "[]" "{'urgency': <byte 1>, 'transient': <true>}" 6000
+) >/dev/null 2>&1 &
+exit 0

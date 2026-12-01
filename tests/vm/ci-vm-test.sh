@@ -104,6 +104,25 @@ row INFO "boot: screen while Linux loads" "02-boot-loading.png (a black rectangl
 sleep 25; shot 03-splash
 k stop "$VM"; sleep 2
 
+# -------------------------------------------- boot menu, Secure Boot on --
+# The same stick on a firmware that enforces Secure Boot with Microsoft's
+# keys, as a new laptop does: it only runs the signed shim, which only runs
+# Debian's signed GRUB, which only starts a signed kernel.
+SB=0
+if [ -f /usr/share/OVMF/OVMF_CODE_4M.secboot.fd ] && [ -f /usr/share/OVMF/OVMF_VARS_4M.ms.fd ]; then
+    SB=1; VM=kitesb
+    if k start "$VM" --secure-boot --iso "$ISO"; then
+        if k wait "$VM" 'Try or install KiteOS|install KiteOS' 120 >/dev/null; then
+            cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/04-secure-boot-menu.png" 2>/dev/null || shot 04-secure-boot-menu
+            row PASS "Secure Boot on: the stick's boot menu" "the firmware ran the shim and GRUB (04-secure-boot-menu.png)"
+        else shot 04-secure-boot-menu; row FAIL "Secure Boot on: the stick's boot menu" "no KiteOS entry (04-secure-boot-menu.png)"; fi
+        k keys "$VM" ret; sleep 45; shot 05-secure-boot-live
+        row INFO "Secure Boot on: the live system starting" "05-secure-boot-live.png (a kernel GRUB refused would show an error here)"
+        k stop "$VM"; sleep 2
+    else row FAIL "Secure Boot on: the stick's boot menu" "QEMU did not start with the Secure Boot firmware"; fi
+    VM=kite
+else row INFO "Secure Boot on" "not tested: this runner's ovmf has no Secure Boot firmware"; fi
+
 # ---------------------------------------------------------- live session --
 # live-build may name them with the kernel version (vmlinuz-6.12…).
 isofind() { xorriso -indev "$ISO" -find /live -name "$1" 2>/dev/null | tr -d "'" | grep '^/live/' | sort | tail -n1; }
@@ -186,7 +205,10 @@ fi
 sleep 4; shot 30-inst-welcome
 ocr_has "installer: welcome wording" 'Welcome to the KiteOS'
 VER=$(basename "$ISO" | sed -nE 's/kiteos-([0-9.]+)-amd64\.iso/\1/p')
-[ -n "$VER" ] && ocr_has "installer: shows version $VER" "${VER//./\\.}"
+# A test build (no tag) is named after the day and its installer still shows
+# the last release's number: nothing to compare.
+if [[ "$VER" =~ ^[0-9]{8}$ ]]; then row INFO "installer: version" "a test build ($VER): not compared"
+elif [ -n "$VER" ]; then ocr_has "installer: shows version $VER" "${VER//./\\.}"; fi
 next() { k clicktext "$VM" 'Next' 60 --last >/dev/null || die "no Next button ($1)"; sleep "${2:-6}"; }
 CLOCK1=$(vm 'date +%H:%M' 20 | grep -E '^[0-9]{2}:[0-9]{2}$' | tail -n1)
 next welcome; shot 31-inst-location
@@ -276,4 +298,23 @@ has   "installed: ESP mounted umask=0077" 'findmnt -no OPTIONS /boot/efi' 'fmask
 has   "installed: login screen = lightdm-gtk-greeter, KiteOS-Login theme" 'grep -h "^theme-name" /usr/share/lightdm/lightdm-gtk-greeter.conf.d/50-kite.conf' 'KiteOS-Login'
 vm 'tail -n 80 ~/.xsession-errors 2>/dev/null' 30 > "$OUT/installed-xsession-errors.txt"
 k stop "$VM"
+
+# ---------------------------------- installed system, Secure Boot on --
+# A firmware that has never seen this disk (fresh variables, no boot entry)
+# and enforces Secure Boot: it starts the fallback path, where the installer
+# put the shim. Then the kernel is locked down and refuses to hibernate, so
+# kite-power must have set the lid to plain sleep and must say why.
+if [ "$SB" = 1 ]; then
+    sleep 3; VM=kitesb2
+    if k start "$VM" --secure-boot --disk "$KITEVM_DIR/emmc.qcow2"; then
+        if timeout 420 "$HERE/kitevm.py" login "$VM" "$LOGIN" "$PASS" >/dev/null; then
+            has "Secure Boot on: the installed system starts (fallback path, through the shim)" 'mokutil --sb-state' 'SecureBoot enabled'
+            has "Secure Boot on: the lid sleeps (the kernel is locked down and will not hibernate)" 'sleep 25; cat /run/systemd/logind.conf.d/90-kite-no-hibernate.conf' '^HandleLidSwitch=suspend$' 90
+            has "Secure Boot on: KiteOS says why there is no hibernation" '/usr/sbin/kite-power sleep' 'Hibernation is off while Secure Boot is on'
+            shot 60-secure-boot-installed
+        else shot 60-secure-boot-installed; row FAIL "Secure Boot on: the installed system starts" "no login prompt in 7 minutes (60-secure-boot-installed.png)"; fi
+        k stop "$VM"
+    else row FAIL "Secure Boot on: the installed system starts" "QEMU did not start with the Secure Boot firmware"; fi
+    VM=kite
+fi
 finish

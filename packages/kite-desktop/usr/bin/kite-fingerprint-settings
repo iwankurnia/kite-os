@@ -1,0 +1,189 @@
+#!/usr/bin/python3
+"""Settings > Fingerprint: add and remove your fingerprints, and choose
+whether a fingerprint signs you in (the login screen, the lock screen and
+sudo; the password always keeps working).
+
+It drives fprintd's own tools (fprintd-list, fprintd-enroll, fprintd-delete),
+so it works with every reader fprintd knows, and shows a plain message on a
+computer without one. Switching the sign-in on or off is
+/usr/lib/kite/kite-signin through pkexec (an administrator's password).
+"""
+import getpass
+import os
+import re
+import subprocess
+import sys
+import threading
+
+FINGERS = [("right-index-finger", "Right index finger"), ("left-index-finger", "Left index finger"),
+           ("right-thumb", "Right thumb"), ("left-thumb", "Left thumb"),
+           ("right-middle-finger", "Right middle finger"), ("left-middle-finger", "Left middle finger"),
+           ("right-ring-finger", "Right ring finger"), ("left-ring-finger", "Left ring finger"),
+           ("right-little-finger", "Right little finger"), ("left-little-finger", "Left little finger")]
+NAMES = dict(FINGERS)
+# what fprintd-enroll says while a finger is being added, in plain words
+STEPS = {
+    "enroll-stage-passed": "Good. Lift your finger and touch the reader again.",
+    "enroll-completed": "Done: this finger is added.",
+    "enroll-failed": "That did not work. Try again.",
+    "enroll-retry-scan": "Not read. Touch the reader again.",
+    "enroll-swipe-too-short": "Too short. Swipe again, more slowly.",
+    "enroll-finger-not-centered": "Put your finger on the middle of the reader.",
+    "enroll-remove-and-retry": "Lift your finger and touch the reader again.",
+    "enroll-data-full": "The reader's memory is full: remove fingerprints first.",
+    "enroll-disconnected": "The reader was disconnected.",
+    "enroll-duplicate": "This finger has been added already.",
+    "enroll-unknown-error": "Something went wrong. Try again.",
+}
+SIGNIN = os.environ.get("KITE_SIGNIN", "/usr/lib/kite/kite-signin")
+
+
+def out(*argv, timeout=30):
+    try:
+        r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+        return r.stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def reader(text):
+    """(reader found, its name, [fingers added]) from fprintd-list's words."""
+    if not text.strip() or "No devices available" in text or not re.search(r"found \d+ device", text):
+        return False, "", []
+    name = re.search(r"^(?:Fingerprints for user \S+ on|User \S+ has no fingers enrolled for) (.+?)(?: \([^()]*\):|\.)\s*$",
+                     text, re.M)
+    return True, name.group(1) if name else "", re.findall(r"^\s*- #\d+: (\S+)", text, re.M)
+
+
+PLACES = [("lock", "Lock screen", ""),
+          ("login", "Login screen", "After a finger signs you in, your password is asked for once, to open "
+                                    "your saved Wi-Fi and browser passwords."),
+          ("admin", "Administrator tasks (sudo and password prompts)", "A notice says what is asking.")]
+
+
+def ticked(text, method="fingerprint"):
+    """The places a method is switched on, from kite-signin's lines."""
+    return {line.split()[1] for line in text.splitlines()
+            if line.split()[:1] == [method] and line.split()[2:3] == ["on"]}
+
+
+def step_words(line):
+    """A line of fprintd-enroll's output in plain words, or None."""
+    found = re.search(r"Enroll result: (\S+)", line)
+    return STEPS.get(found.group(1), found.group(1)) if found else None
+
+
+def main():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import GLib, Gtk
+
+    user = getpass.getuser()
+    win = Gtk.Window(title="Fingerprint")
+    win.set_icon_name("preferences-system-login")
+    win.set_default_size(480, -1)
+    win.set_resizable(False)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=16)
+    win.add(box)
+    head = Gtk.Label(xalign=0)
+    sub = Gtk.Label(xalign=0, wrap=True, max_width_chars=56)
+    sub.get_style_context().add_class("dim-label")
+    box.pack_start(head, False, False, 0)
+    box.pack_start(sub, False, False, 0)
+    row = Gtk.Box(spacing=8, margin_top=6)
+    choice = Gtk.ComboBoxText()
+    for key, label in FINGERS:
+        choice.append(key, label)
+    choice.set_active(0)
+    add = Gtk.Button(label="Add this finger")
+    row.pack_start(choice, True, True, 0)
+    row.pack_start(add, False, False, 0)
+    box.pack_start(row, False, False, 0)
+    progress = Gtk.Label(xalign=0, wrap=True, max_width_chars=56)
+    box.pack_start(progress, False, False, 0)
+    forget = Gtk.Button(label="Remove all my fingerprints", halign=Gtk.Align.START)
+    box.pack_start(forget, False, False, 0)
+    box.pack_start(Gtk.Separator(margin_top=4), False, False, 0)
+    title = Gtk.Label(xalign=0)
+    title.set_markup("<b>Use a fingerprint for</b>")
+    box.pack_start(title, False, False, 0)
+    checks = {}
+    for key, label, note in PLACES:
+        checks[key] = Gtk.CheckButton(label=label)
+        box.pack_start(checks[key], False, False, 0)
+        if note:
+            hint = Gtk.Label(label=note, xalign=0, wrap=True, max_width_chars=52, margin_start=26)
+            hint.get_style_context().add_class("dim-label")
+            box.pack_start(hint, False, False, 0)
+    always = Gtk.Label(label="Your password always works too.", xalign=0)
+    always.get_style_context().add_class("dim-label")
+    box.pack_start(always, False, False, 0)
+    busy = {"enrol": False, "quiet": False}
+
+    def refresh():
+        found, name, fingers = reader(out("fprintd-list", user))
+        head.set_markup("<span size='large' weight='600'>%s</span>" % GLib.markup_escape_text(
+            name or ("Fingerprint reader" if found else "No fingerprint reader")))
+        if not found:
+            sub.set_text("This computer has no fingerprint reader KiteOS can use.")
+        elif fingers:
+            sub.set_text("Added: %s." % ", ".join(NAMES.get(f, f) for f in fingers))
+        else:
+            sub.set_text("No fingerprints added yet.")
+        for w in (choice, add):
+            w.set_sensitive(found and not busy["enrol"])
+        forget.set_sensitive(found and bool(fingers) and not busy["enrol"])
+        on = ticked(out(SIGNIN))
+        busy["quiet"] = True                    # the window sets its own ticks
+        for key, check in checks.items():
+            check.set_active(key in on)
+            # nothing to tick before a finger is added; a tick can always be taken off
+            check.set_sensitive(not busy["enrol"] and ((found and bool(fingers)) or key in on))
+        busy["quiet"] = False
+        return False
+
+    def on_add(*_):
+        finger = choice.get_active_id()
+        busy["enrol"] = True
+        refresh()
+        progress.set_text("Touch the reader with your %s." % NAMES[finger].lower())
+
+        def work():
+            try:
+                p = subprocess.Popen(["fprintd-enroll", "-f", finger, user], stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True)
+                for text in p.stdout:
+                    words = step_words(text)
+                    if words:
+                        GLib.idle_add(progress.set_text, words)
+                p.wait()
+            except OSError as e:
+                GLib.idle_add(progress.set_text, str(e))
+            busy["enrol"] = False
+            GLib.idle_add(refresh)
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_forget(*_):
+        out("fprintd-delete", user)
+        progress.set_text("Your fingerprints are removed.")
+        refresh()
+
+    def on_check(check, key):
+        if busy["quiet"]:
+            return
+        out("pkexec", SIGNIN, "fingerprint", key, "on" if check.get_active() else "off", timeout=180)
+        refresh()                               # the ticks show what the computer now does
+
+    add.connect("clicked", on_add)
+    forget.connect("clicked", on_forget)
+    for key, check in checks.items():
+        check.connect("toggled", on_check, key)
+    win.connect("destroy", Gtk.main_quit)
+    refresh()
+    win.show_all()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Fingerprint
+Comment=Add your fingerprints and sign in with a finger
+Exec=kite-fingerprint-settings
+Icon=preferences-system-login
+Categories=Settings;HardwareSettings;X-XFCE-SettingsDialog;X-XFCE-PersonalSettings;
+Keywords=fingerprint;finger;login;sign in;unlock;password;
+OnlyShowIn=XFCE;
+Terminal=false
+StartupNotify=true

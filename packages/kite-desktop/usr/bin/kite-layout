@@ -267,10 +267,20 @@ def write_layout(layout):
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     with open(STATE, "w") as f:
         f.write(layout + "\n")
+    keep_scale()
     return theme
 
 
 LOG = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "kite-layout.log")
+
+
+def keep_scale():
+    """The layout's files carry sizes for a plain screen: put the account's
+    screen scale (kite-scale) back into them."""
+    try:
+        subprocess.run(["kite-scale", "--files"], timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def _log():
