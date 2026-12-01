@@ -1,0 +1,196 @@
+#!/usr/bin/python3
+"""The compositor's settings for this account.
+
+  kite-shell-config build                  write ~/.config/kite/wayfire.ini
+  kite-shell-config get SECTION KEY        the value in force
+  kite-shell-config set SECTION KEY VALUE  choose a value (and build)
+  kite-shell-config unset SECTION KEY      back to KiteOS's value (and build)
+  kite-shell-config keys [chromebook|standard|auto]   window keys (and build)
+  kite-shell-config list                   the user's own choices
+
+The file Wayfire reads is put together from, later ones winning:
+  1. /usr/share/kite/shell/wayfire.ini             KiteOS's settings
+  2. /usr/share/kite/shell/wayfire-KEYS.ini        the window keys in use
+  3. the keyboard layout of /etc/default/keyboard
+  4. ~/.config/kite/shell.ini                      the user's choices
+Wayfire watches the file and applies a change at once. Nothing else should
+edit ~/.config/kite/wayfire.ini: it is rewritten on every build.
+"""
+import os
+import sys
+import tempfile
+
+DATA = os.environ.get("KITE_SHELL_DATA", "/usr/share/kite/shell")
+CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "kite")
+CHOICES = os.path.join(CONFIG, "shell.ini")
+OUTPUT = os.path.join(CONFIG, "wayfire.ini")
+KEYS_STATE = os.path.join(CONFIG, "keys")          # shared with kite-layout (X11 session)
+DMI = os.environ.get("KITE_DMI_DIR", "/sys/class/dmi/id")
+KEYBOARD = os.environ.get("KITE_KEYBOARD_FILE", "/etc/default/keyboard")
+KEY_STYLES = ("chromebook", "standard")
+
+
+def parse(text):
+    """An ini text as {section: {key: value}}, order kept. Wayfire's format:
+    '[section]', 'key = value', '#' comments, a trailing backslash joins lines."""
+    out, section, pending = {}, None, ""
+    for raw in text.splitlines():
+        line = pending + raw.strip()
+        pending = ""
+        if line.endswith("\\"):
+            pending = line[:-1]
+            continue
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip()
+            out.setdefault(section, {})
+        elif "=" in line and section is not None:
+            key, value = line.split("=", 1)
+            out[section][key.strip()] = value.strip()
+    return out
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return parse(f.read())
+    except OSError:
+        return {}
+
+
+def merge(*layers):
+    out = {}
+    for layer in layers:
+        for section, keys in layer.items():
+            out.setdefault(section, {}).update(keys)
+    return out
+
+
+def render(config, header=""):
+    lines = [header] if header else []
+    for section, keys in config.items():
+        lines.append("[%s]" % section)
+        lines += ["%s = %s" % kv for kv in keys.items()]
+        lines.append("")
+    return "\n".join(lines)
+
+
+def write(path, text):
+    """Whole file or nothing: the compositor must never read half a file."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".kite-")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def is_chromebook():
+    """A Chromebook's keyboard has no F-keys row and a Search key: its board
+    vendor is Google whatever firmware it runs (the test kite-layout uses)."""
+    for name in ("sys_vendor", "board_vendor", "bios_vendor"):
+        try:
+            with open(os.path.join(DMI, name)) as f:
+                if f.read().strip().lower() in ("google", "coreboot"):
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def key_style():
+    try:
+        with open(KEYS_STATE) as f:
+            saved = f.read().strip()
+        if saved in KEY_STYLES:
+            return saved
+    except OSError:
+        pass
+    return "chromebook" if is_chromebook() else "standard"
+
+
+def keyboard_layer():
+    """The system keyboard layout (set by the installer) for the compositor."""
+    values = {}
+    try:
+        with open(KEYBOARD) as f:
+            for line in f:
+                line = line.strip()
+                if "=" in line and not line.startswith("#"):
+                    k, v = line.split("=", 1)
+                    values[k.strip()] = v.strip().strip('"').strip("'")
+    except OSError:
+        return {}
+    names = {"XKBLAYOUT": "xkb_layout", "XKBVARIANT": "xkb_variant",
+             "XKBOPTIONS": "xkb_options", "XKBMODEL": "xkb_model"}
+    layer = {dst: values[src] for src, dst in names.items() if values.get(src)}
+    return {"input": layer} if layer else {}
+
+
+def build():
+    config = merge(read(os.path.join(DATA, "wayfire.ini")),
+                   read(os.path.join(DATA, "wayfire-%s.ini" % key_style())),
+                   keyboard_layer(),
+                   read(CHOICES))
+    header = ("# Written by kite-shell-config: do not edit, it is replaced on every change.\n"
+              "# Your own choices go through `kite-shell-config set` (~/.config/kite/shell.ini).\n")
+    text = render(config, header)
+    try:
+        with open(OUTPUT, encoding="utf-8") as f:
+            if f.read() == text:
+                return config
+    except OSError:
+        pass
+    write(OUTPUT, text)
+    return config
+
+
+def main(args):
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    cmd, rest = args[0], args[1:]
+    if cmd == "build" and not rest:
+        build()
+    elif cmd == "get" and len(rest) == 2:
+        value = build().get(rest[0], {}).get(rest[1])
+        if value is None:
+            return 1
+        print(value)
+    elif cmd == "set" and len(rest) == 3:
+        choices = read(CHOICES)
+        choices.setdefault(rest[0], {})[rest[1]] = rest[2]
+        write(CHOICES, render(choices))
+        build()
+    elif cmd == "unset" and len(rest) == 2:
+        choices = read(CHOICES)
+        if rest[1] in choices.get(rest[0], {}):
+            del choices[rest[0]][rest[1]]
+            if not choices[rest[0]]:
+                del choices[rest[0]]
+            write(CHOICES, render(choices))
+        build()
+    elif cmd == "keys" and len(rest) <= 1:
+        if rest:
+            if rest[0] == "auto":
+                try:
+                    os.remove(KEYS_STATE)
+                except OSError:
+                    pass
+            elif rest[0] in KEY_STYLES:
+                write(KEYS_STATE, rest[0] + "\n")
+            else:
+                print("kite-shell-config: keys are chromebook, standard or auto", file=sys.stderr)
+                return 2
+            build()
+        print("window keys: %s" % key_style())
+    elif cmd == "list" and not rest:
+        sys.stdout.write(render(read(CHOICES)))
+    else:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

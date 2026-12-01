@@ -1,0 +1,142 @@
+#!/usr/bin/python3
+"""Per-user set-up for the KiteOS Wayland session. Run by kite-session before
+the compositor starts; never blocks or fails a login.
+
+Once per account (marker ~/.config/kite/shell-setup):
+* theme, icons, fonts and cursor in GSettings (what GTK reads on Wayland),
+  taken from the X11 session's choices when the account has them
+  (xsettings.xml: Net/ThemeName, Net/IconThemeName, Gtk/FontName ...), else
+  KiteOS's defaults;
+* the wallpaper in ~/.config/kite/desktop.json, taken from the X11 session's
+  (xfce4-desktop.xml, last-image), else KiteOS's default.
+
+Every login: nothing. The shell reads desktop.json itself.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+KITE = os.path.join(CONFIG, "kite")
+MARKER = os.path.join(KITE, "shell-setup")
+DESKTOP_JSON = os.path.join(KITE, "desktop.json")
+CHANNELS = os.path.join(CONFIG, "xfce4/xfconf/xfce-perchannel-xml")
+THEMES = os.environ.get("KITE_THEMES_DIR", "/usr/share/themes")
+WALLPAPER = "/usr/share/backgrounds/kite/bloom.jpg"
+DEFAULTS = {"gtk-theme": "Fluent-Light", "icon-theme": "Papirus-Light", "font-name": "Inter 10",
+            "monospace-font-name": "JetBrains Mono 10", "cursor-theme": "Adwaita", "cursor-size": "24"}
+XSETTINGS = {"gtk-theme": ("Net", "ThemeName"), "icon-theme": ("Net", "IconThemeName"),
+             "font-name": ("Gtk", "FontName"), "monospace-font-name": ("Gtk", "MonospaceFontName"),
+             "cursor-theme": ("Gtk", "CursorThemeName")}
+
+
+def channel(name):
+    try:
+        return ET.parse(os.path.join(CHANNELS, name + ".xml")).getroot()
+    except (OSError, ET.ParseError):
+        return None
+
+
+def prop(root, *path):
+    node = root
+    for name in path:
+        if node is None:
+            return None
+        node = next((p for p in node.findall("./property") if p.get("name") == name), None)
+    return node.get("value") if node is not None else None
+
+
+def x11_interface():
+    """The theme, icons and fonts the X11 session uses, where set."""
+    root = channel("xsettings")
+    found = {}
+    for key, path in XSETTINGS.items():
+        value = prop(root, *path) if root is not None else None
+        if value:
+            found[key] = value
+    return found
+
+
+def x11_wallpaper():
+    root = channel("xfce4-desktop")
+    if root is None:
+        return None
+    for p in root.iter("property"):
+        if p.get("name") == "last-image" and p.get("value") and os.path.isfile(p.get("value")):
+            return p.get("value")
+    return None
+
+
+def theme_exists(name):
+    home = os.path.expanduser("~/.local/share/themes")
+    return any(os.path.isfile(os.path.join(d, name, "gtk-3.0/gtk.css")) for d in (home, THEMES))
+
+
+def interface():
+    values = dict(DEFAULTS)
+    values.update(x11_interface())
+    if not theme_exists(values["gtk-theme"]):
+        values["gtk-theme"] = "Fluent-Light" if theme_exists("Fluent-Light") else "Adwaita"
+    return values
+
+
+def gsettings(key, value):
+    if shutil.which("gsettings"):
+        subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", key, value],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+
+
+def settings_ini(values):
+    """~/.config/gtk-3.0/settings.ini says the same, for apps that read no
+    GSettings (and for a login before the settings service is up)."""
+    path = os.path.join(CONFIG, "gtk-3.0/settings.ini")
+    keys = {"gtk-theme-name": values["gtk-theme"], "gtk-icon-theme-name": values["icon-theme"],
+            "gtk-font-name": values["font-name"], "gtk-cursor-theme-name": values["cursor-theme"],
+            "gtk-cursor-theme-size": values["cursor-size"]}
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        text = ""
+    if "[Settings]" not in text:
+        text = "[Settings]\n" + text
+    for k, v in keys.items():
+        line = "%s=%s" % (k, v)
+        if re.search(r"(?m)^%s\s*=" % re.escape(k), text):
+            text = re.sub(r"(?m)^%s\s*=.*$" % re.escape(k), line, text)
+        else:
+            text = text.replace("[Settings]\n", "[Settings]\n" + line + "\n", 1)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def main(args):
+    if args and args[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if os.path.exists(MARKER) and "--again" not in args:
+        return 0
+    os.makedirs(KITE, exist_ok=True)
+    values = interface()
+    for key, value in values.items():
+        gsettings(key, value)
+    settings_ini(values)
+    if not os.path.exists(DESKTOP_JSON):
+        with open(DESKTOP_JSON, "w", encoding="utf-8") as f:
+            json.dump({"wallpaper": x11_wallpaper() or WALLPAPER}, f, indent=1)
+    with open(MARKER, "w", encoding="utf-8") as f:
+        f.write("1\n")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as e:                      # a login must never fail here
+        print("kite-shell-init: %s" % e, file=sys.stderr)
+        sys.exit(0)

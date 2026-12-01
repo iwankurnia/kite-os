@@ -29,3 +29,6 @@ live/*.modified_timestamps
 live/chroot.packages.*
 live/*.files
 live/*.packages
+
+# test rig output (screenshots)
+tests/rig/out/

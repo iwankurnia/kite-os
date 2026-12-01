@@ -1,0 +1,48 @@
+#!/bin/sh
+# The KiteOS Wayland session: environment, this account's set-up, then the
+# compositor (Wayfire), which starts the rest through kite-autostart.
+# Started by the login screen from /usr/share/wayland-sessions/kite.desktop.
+
+# A session bus of our own when the login screen did not give one.
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -z "${KITE_SESSION_BUS:-}" ]; then
+    if [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ]; then
+        DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+        export DBUS_SESSION_BUS_ADDRESS
+    elif command -v dbus-run-session >/dev/null 2>&1; then
+        KITE_SESSION_BUS=1 exec dbus-run-session -- "$0" "$@"
+    fi
+fi
+
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=KiteOS
+export XDG_SESSION_DESKTOP=kite
+export KITE_SESSION=wayland
+
+# Launchers KiteOS hides or replaces: the Wayland session's own first, then
+# the ones both sessions share; after /usr/local/share (apps moved to an
+# external disk), before /usr/share.
+XDG_DATA_DIRS="/usr/local/share:/usr/share/kite/shell/xdg:/usr/share/kite/xdg:${XDG_DATA_DIRS:-/usr/share}"
+XDG_CONFIG_DIRS="/usr/share/kite/shell/xdg-config:/usr/share/kite/xdg-config:${XDG_CONFIG_DIRS:-/etc/xdg}"
+export XDG_DATA_DIRS XDG_CONFIG_DIRS
+
+# Apps that can speak Wayland should (no XWayland copy of every frame).
+export MOZ_ENABLE_WAYLAND=1
+export QT_QPA_PLATFORM="wayland;xcb"
+export ELECTRON_OZONE_PLATFORM_HINT=auto
+export SDL_VIDEODRIVER="wayland,x11"
+export _JAVA_AWT_WM_NONREPARENTING=1
+export XCURSOR_SIZE="${XCURSOR_SIZE:-24}"
+# KiteOS Start: the Wayland one answers /usr/bin/kite-start.
+export KITE_START_APP=/usr/lib/kite/shell/kite-start
+
+log="${XDG_STATE_HOME:-$HOME/.local/state}/kite"
+mkdir -p "$log" "${XDG_CONFIG_HOME:-$HOME/.config}/kite"
+[ -f "$log/session.log" ] && mv -f "$log/session.log" "$log/session.log.old"
+exec >"$log/session.log" 2>&1
+
+/usr/lib/kite/shell/kite-shell-init || true
+kite-shell-config build || true
+
+config="${XDG_CONFIG_HOME:-$HOME/.config}/kite/wayfire.ini"
+[ -s "$config" ] || config=/usr/share/kite/shell/wayfire.ini
+exec wayfire -c "$config"

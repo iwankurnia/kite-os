@@ -1,0 +1,19 @@
+# XDG autostart entries the KiteOS Wayland session does not start: helpers of
+# the X11 session (they need an X server or XFCE), or things the shell does
+# itself. One file name per line.
+kite-accent.desktop
+kite-compositor.desktop
+kite-start.desktop
+kite-switcher.desktop
+kite-vivid.desktop
+kite-window-guard.desktop
+picom.desktop
+xfsettingsd.desktop
+xfce4-notifyd.desktop
+xfce4-power-manager.desktop
+xfce4-screensaver.desktop
+xscreensaver.desktop
+light-locker.desktop
+xiccd.desktop
+xfce4-clipman-plugin-autostart.desktop
+pulseaudio.desktop
