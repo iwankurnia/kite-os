@@ -567,8 +567,10 @@ check "a download whose checksum is not the fixed one is thrown away and nothing
     'assert kf.fetch() is None and not os.path.exists(os.path.join(kf.CACHE, kf.DEB)) and len(kf.SHA256) == 64 and kf.VERSION in kf.URL and kf.URL.startswith("https://github.com/boltgolt/howdy/releases/download/")'
 check "who is asking: the person behind pkexec or sudo, never root" kf_py \
     'import pwd; me = pwd.getpwuid(os.getuid()).pw_name; other = [u for u in pwd.getpwall() if u.pw_uid not in (0, os.getuid())][0]
+os.environ.pop("SUDO_UID", None)            # the tests themselves may be run through sudo
 os.environ["PKEXEC_UID"] = str(other.pw_uid); assert kf.asker() == other.pw_name; os.environ["PKEXEC_UID"] = "0"; assert kf.asker() is None
-del os.environ["PKEXEC_UID"]; assert kf.asker() == (None if me == "root" else me)'
+del os.environ["PKEXEC_UID"]; assert kf.asker() == (None if me == "root" else me)
+os.environ["SUDO_UID"] = str(other.pw_uid); assert kf.asker() == other.pw_name; os.environ["SUDO_UID"] = "0"; assert kf.asker() is None'
 check "kite-face: changes need root, unknown words are refused; never switched on for the login screen or sudo" bash -c \
     "python3 '$KF' nonsense 2>/dev/null; [ \$? = 2 ] && python3 '$KF' lock maybe 2>/dev/null; [ \$? = 2 ] && grep -q '\"pam-auth-update\", \"--disable\", \"howdy\"' '$KF' && ! grep -q -- '--enable' '$KF' && grep -q 'no-install-recommends' '$KF'"
 check "Settings > Face Sign-in: reads kite-face's and kite-signin's words; says what a face can and cannot do; always a password" bash -c \
