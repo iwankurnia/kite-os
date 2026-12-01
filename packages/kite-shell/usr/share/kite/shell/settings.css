@@ -1,0 +1,80 @@
+/* KiteOS Settings: what it adds to the shared app look (kite-ui.css, whose
+ * named colours are used here). Nothing is a fixed colour: all of it follows
+ * the theme and the accent taken from the wallpaper.
+ */
+
+/* ---- side bar ---- */
+.kite-settings-side { background-color: transparent; }
+.kite-settings list.kite-sidebar { padding: 4px 8px 8px 8px; }
+.kite-settings list.kite-sidebar > row { padding: 0 14px; min-height: 38px; }
+.kite-settings list.kite-sidebar > row:selected { background-image: none; box-shadow: none; border: none; }
+.kite-settings list.kite-sidebar > row.kite-search-hit { border-radius: 14px; padding: 5px 14px; }
+.kite-settings list.kite-sidebar > row.kite-search-hit image { color: @kite_muted; }
+
+/* ---- rows ---- */
+.kite-settings .kite-row { padding: 6px 16px; min-height: 40px; }
+.kite-settings list.kite-card > row { transition: background-color 150ms ease-out; }
+.kite-settings list.kite-card > row.kite-flash,
+.kite-settings .kite-flash { background-color: @kite_accent_soft; }
+.kite-settings .kite-row image { color: @kite_muted; }
+.kite-settings .kite-row image.kite-accent-icon { color: @kite_accent; }
+.kite-settings .kite-error-card { border-color: alpha(@kite_danger, 0.45); }
+.kite-settings .kite-error-card image { color: @kite_danger; }
+.kite-big-value { font-size: 15pt; font-weight: 700; }
+.kite-check image, image.kite-check { color: @kite_accent; }
+
+/* ---- drop-downs are pills, like the buttons ---- */
+combobox.kite-drop button.combo {
+    min-height: 34px;
+    border-radius: 999px;
+    border: none;
+    box-shadow: none;
+    background-image: none;
+    background-color: @kite_fill;
+    padding: 0 8px 0 14px;
+    font-weight: 500;
+    transition: background-color 120ms ease-out;
+}
+combobox.kite-drop button.combo:hover { background-color: @kite_fill_hover; }
+combobox.kite-drop button.combo:checked { background-color: @kite_fill_active; }
+combobox.kite-drop button.combo:disabled { opacity: 0.45; }
+
+/* ---- lists in chooser dialogs ---- */
+.kite-list-frame { border-radius: 12px; }
+list.kite-choices { background-color: transparent; }
+list.kite-choices > row { border-radius: 8px; margin: 1px 4px; }
+list.kite-choices > row:hover { background-color: @kite_fill; }
+list.kite-choices > row:selected { background-color: @kite_accent_soft; color: @theme_fg_color; font-weight: 600; }
+
+/* ---- picture grids (wallpapers, account pictures) ---- */
+flowbox.kite-pictures { padding: 10px; }
+flowbox.kite-pictures > flowboxchild {
+    padding: 4px;
+    border-radius: 14px;
+    border: 2px solid transparent;
+    outline-offset: -2px;
+    transition: border-color 120ms ease-out, background-color 120ms ease-out;
+}
+flowbox.kite-pictures > flowboxchild:hover { background-color: @kite_fill; }
+flowbox.kite-pictures > flowboxchild:selected,
+flowbox.kite-pictures > flowboxchild.kite-chosen {
+    border-color: @kite_accent;
+    background-color: @kite_accent_soft;
+    color: @theme_fg_color;
+}
+flowbox.kite-pictures.round > flowboxchild { border-radius: 999px; }
+
+/* ---- the picture of the screens on the Display page ---- */
+.kite-screens { padding: 16px; }
+
+/* ---- shortcut keys ---- */
+.kite-keys {
+    border-radius: 8px;
+    padding: 2px 10px;
+    background-color: @kite_fill;
+    font-size: 9pt;
+    font-weight: 600;
+}
+
+/* ---- the power mode pill fills its card ---- */
+.kite-mode-title { font-size: 13pt; font-weight: 700; }

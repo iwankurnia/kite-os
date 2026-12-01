@@ -1,0 +1,19 @@
+#!/bin/sh
+# kite-shell-action NAME: activate an action of the KiteOS shell
+# (org.kiteos.Shell), for the compositor's keys and for other programs.
+#
+#   quick-settings, calendar, close-popups           the panel's pop-ups
+#   volume-up, volume-down, volume-mute, mic-mute    change it and show the pop-up
+#   brightness-up, brightness-down
+#   start                                            KiteOS Start
+#
+# Exit status: 0 done, 1 the shell is not running or has no such action,
+# 2 wrong use.
+case "${1:-}" in
+    ""|-h|--help)
+        sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+        [ -n "${1:-}" ] && exit 0
+        exit 2 ;;
+esac
+exec gdbus call --session --dest org.kiteos.Shell --object-path /org/kiteos/Shell \
+    --method org.gtk.Actions.Activate "$1" '[]' '{}' >/dev/null

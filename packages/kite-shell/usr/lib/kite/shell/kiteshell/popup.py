@@ -1,0 +1,291 @@
+"""What the panel's pop-ups share (calendar, quick settings).
+
+A pop-up is a card that opens above the bar by the button that opened it. It
+closes on Escape, on a click anywhere outside it and when another pop-up
+opens. Opening and closing is a fade with a small slide (120 ms).
+
+How: one layer-shell surface (namespace `kite-popup`) covers the monitor
+above the bar and is see-through; the card sits in it. A click on the
+see-through part is the "click outside". Other monitors get a see-through
+surface of their own for the time the pop-up is open. Clicks on the bar are
+the panel's to report (`pressed_on_bar`), because the bar is not covered.
+
+    class Calendar(popup.Popup):
+        def build(self):   return a widget          (once, on first opening)
+        def shown(self):   start listening, refresh
+        def hidden(self):  stop listening
+
+    popup.close_all()          close whatever is open
+    popup.current()            the open pop-up or None
+    popup.opened_hooks         callables run when one of these opens (so that
+                               other parts, Start for one, can close theirs)
+
+Costs nothing while closed: the surfaces are unmapped and nothing listens.
+The animation runs on the frame clock for 120 ms and stops.
+"""
+import gi
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import Gdk, Gtk, GtkLayerShell  # noqa: E402
+
+NAMESPACE = "kite-popup"
+GAP = 8                 # between the card and the bar, and the screen's edges
+SLIDE = 8               # how far the card travels while it fades in
+OPEN_MS = 120
+CLOSE_MS = 90
+
+_current = None
+_closed_by_press = None
+opened_hooks = []
+
+
+def current():
+    return _current
+
+
+def close_all():
+    if _current is not None:
+        _current.close()
+
+
+def pressed_on_bar():
+    """The panel calls this for every press on the bar: an open pop-up
+    closes. The button that opened it then sees `toggle` and must not open
+    it again; `press_done` forgets that once the click is over."""
+    global _closed_by_press
+    if _current is not None:
+        _closed_by_press = _current
+        _current.close()
+
+
+def press_done():
+    global _closed_by_press
+    _closed_by_press = None
+
+
+def place(centre, card_width, monitor_width, gap=GAP):
+    """Left edge of a card of CARD_WIDTH centred on CENTRE (or flush right
+    when CENTRE is None), kept GAP away from the monitor's edges."""
+    if centre is None:
+        x = monitor_width - card_width - gap
+    else:
+        x = int(round(centre - card_width / 2.0))
+    x = min(x, monitor_width - card_width - gap)
+    return max(gap, x)
+
+
+def ease_out(t):
+    t = min(1.0, max(0.0, t))
+    return 1.0 - (1.0 - t) * (1.0 - t)
+
+
+def layer_window(monitor=None, keyboard=False):
+    """A see-through layer surface over a whole monitor (above the bar)."""
+    win = Gtk.Window()
+    win.set_decorated(False)
+    win.get_style_context().add_class("kite-popup-window")
+    visual = win.get_screen().get_rgba_visual()
+    if visual is not None:
+        win.set_visual(visual)
+    GtkLayerShell.init_for_window(win)
+    GtkLayerShell.set_namespace(win, NAMESPACE)
+    GtkLayerShell.set_layer(win, GtkLayerShell.Layer.TOP)
+    for edge in (GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT,
+                 GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM):
+        GtkLayerShell.set_anchor(win, edge, True)
+    GtkLayerShell.set_exclusive_zone(win, 0)
+    if monitor is not None:
+        GtkLayerShell.set_monitor(win, monitor)
+    mode = GtkLayerShell.KeyboardMode.EXCLUSIVE if keyboard else GtkLayerShell.KeyboardMode.NONE
+    GtkLayerShell.set_keyboard_mode(win, mode)
+    win.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+    return win
+
+
+class Popup:
+    name = "popup"
+
+    def __init__(self, app):
+        self.app = app
+        self.window = None
+        self.card = None
+        self.catchers = []
+        self.is_open = False
+        self.tick = 0
+        self.anim = None            # (start time, duration, from, to)
+        self.level = 0.0            # 0 hidden .. 1 shown
+
+    # ---- for the pop-up itself ----
+    def build(self):
+        raise NotImplementedError
+
+    def shown(self):
+        pass
+
+    def hidden(self):
+        pass
+
+    # ---- opening and closing ----
+    def toggle(self, anchor=None):
+        if self.is_open:
+            self.close()
+        elif _closed_by_press is self:
+            pass                     # this very click closed it
+        else:
+            self.open(anchor)
+
+    def open(self, anchor=None):
+        global _current
+        if self.is_open:
+            return
+        if _current is not None and _current is not self:
+            _current.close(animate=False)
+        for hook in list(opened_hooks):
+            try:
+                hook(self)
+            except Exception as e:
+                print("kiteshell.popup: %s" % e)
+        display = Gdk.Display.get_default()
+        monitor = None
+        centre = None
+        if anchor is not None and anchor.get_window() is not None:
+            monitor = display.get_monitor_at_window(anchor.get_window())
+            top = anchor.get_toplevel()
+            spot = anchor.translate_coordinates(top, 0, 0)
+            if spot is not None:
+                centre = spot[0] + anchor.get_allocated_width() / 2.0
+        if monitor is None:
+            monitor = display.get_monitor(0) if display.get_n_monitors() else None
+        if self.window is None:
+            self.make_window()
+        if monitor is not None:
+            GtkLayerShell.set_monitor(self.window, monitor)
+            width = monitor.get_geometry().width
+        else:
+            width = self.window.get_screen().get_width()
+        self.card.show_all()
+        self.is_open = True
+        _current = self
+        try:
+            self.shown()
+        except Exception as e:
+            print("kiteshell.%s: %s" % (self.name, e))
+        card_width = max(self.card.get_preferred_width()[1], 1)
+        self.card.set_margin_start(place(centre, card_width, width))
+        self.level = 0.0
+        self.apply_level()
+        self.window.show()
+        self.window.present()
+        self.cover_other_monitors(display, monitor)
+        self.animate(1.0, OPEN_MS)
+
+    def close(self, animate=True):
+        global _current
+        if not self.is_open:
+            return
+        self.is_open = False
+        if _current is self:
+            _current = None
+        for win in self.catchers:
+            win.destroy()
+        self.catchers = []
+        try:
+            self.hidden()
+        except Exception as e:
+            print("kiteshell.%s: %s" % (self.name, e))
+        if animate and self.window is not None and self.window.get_mapped():
+            self.animate(0.0, CLOSE_MS)
+        else:
+            self.stop_animation()
+            self.level = 0.0
+            if self.window is not None:
+                self.window.hide()
+
+    # ---- the surfaces ----
+    def make_window(self):
+        self.window = layer_window(keyboard=True)
+        self.window.connect("key-press-event", self.on_key)
+        self.window.connect("button-press-event", self.on_press)
+        self.window.connect("delete-event", lambda *_a: True)
+        holder = Gtk.Box()
+        self.card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.card.get_style_context().add_class("kite-popup-card")
+        self.card.get_style_context().add_class("kite-" + self.name)
+        self.card.set_halign(Gtk.Align.START)
+        self.card.set_valign(Gtk.Align.END)
+        self.card.set_margin_bottom(GAP)
+        content = self.build()
+        if content is not None:
+            self.card.pack_start(content, True, True, 0)
+        holder.pack_start(self.card, True, True, 0)
+        holder.show()
+        self.window.add(holder)
+
+    def cover_other_monitors(self, display, mine):
+        for i in range(display.get_n_monitors()):
+            monitor = display.get_monitor(i)
+            if monitor is None or monitor == mine:
+                continue
+            win = layer_window(monitor)
+            win.connect("button-press-event", lambda *_a: self.close() or True)
+            win.show()
+            self.catchers.append(win)
+
+    def on_key(self, _window, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.close()
+            return True
+        return False
+
+    def on_press(self, _window, event):
+        """A press nobody in the card took: outside the card it closes."""
+        if not self.is_open:
+            return True
+        area = self.card.get_allocation()
+        inside = (area.x <= event.x_root < area.x + area.width and
+                  area.y <= event.y_root < area.y + area.height)
+        if not inside:
+            self.close()
+        return True
+
+    # ---- the fade and slide ----
+    def apply_level(self):
+        self.card.set_opacity(self.level)
+        self.card.set_margin_bottom(GAP - SLIDE + int(round(SLIDE * self.level)))
+
+    def animate(self, target, duration):
+        self.stop_animation()
+        if not Gtk.Settings.get_default().get_property("gtk-enable-animations"):
+            self.finish(target)
+            return
+        self.anim = (None, duration * 1000.0, self.level, target)
+        self.tick = self.window.add_tick_callback(self.on_tick)
+
+    def stop_animation(self):
+        if self.tick and self.window is not None:
+            self.window.remove_tick_callback(self.tick)
+        self.tick = 0
+        self.anim = None
+
+    def finish(self, target):
+        self.level = target
+        self.apply_level()
+        if target <= 0.0 and not self.is_open:
+            self.window.hide()
+
+    def on_tick(self, _widget, clock):
+        start, duration, begin, target = self.anim
+        now = clock.get_frame_time()
+        if start is None:
+            start = now
+            self.anim = (start, duration, begin, target)
+        t = ease_out((now - start) / duration)
+        self.level = begin + (target - begin) * t
+        if t >= 1.0:
+            self.tick = 0
+            self.anim = None
+            self.finish(target)
+            return False
+        self.apply_level()
+        return True

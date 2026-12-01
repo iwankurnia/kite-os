@@ -1,0 +1,42 @@
+#!/usr/bin/python3
+"""kite-shell: the KiteOS desktop shell (Wayland session).
+
+One process draws the wallpaper, the taskbar with its tray, clock, calendar
+and quick settings, the notifications, the volume and brightness pop-up and
+Start. It is started by the session (kite-autostart) and stays in memory;
+a second copy only wakes the first one and exits.
+
+  kite-shell            start the shell
+  kite-shell --help     this text
+
+Other programs talk to it through its actions:
+
+  kite-shell-action quick-settings     open or close quick settings
+  kite-shell-action calendar           open or close the calendar
+  kite-shell-action close-popups       close whatever pop-up is open
+
+Set KITE_SHELL_DEBUG=1 for a traceback when a part fails to start.
+"""
+import os
+import sys
+
+LIB = "/usr/lib/kite/shell"
+
+
+def main(argv):
+    if any(a in ("-h", "--help") for a in argv[1:]):
+        print(__doc__.strip())
+        return 0
+    # The installed modules, and the ones beside this file first when it is
+    # run from a checkout.
+    here = os.path.dirname(os.path.realpath(__file__))
+    for path in (LIB, here):
+        if path in sys.path:
+            sys.path.remove(path)
+        sys.path.insert(0, path)
+    from kiteshell import app
+    return app.main(argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

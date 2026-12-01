@@ -1,0 +1,509 @@
+"""Pinned apps and running windows on the bar, one button per app.
+
+Windows come from Libxfce4windowing, which speaks the compositor's
+foreign-toplevel protocol (the library stays although XFCE goes). A window's
+app id is matched to a .desktop file: by desktop id, then StartupWMClass,
+without regard to case (Brave's web-app windows carry their own id and
+StartupWMClass, so each web app gets its own button), then by the name of
+the program.
+
+    left click      start the app; or focus its window; or minimise it when
+                    it is the focused one; with several windows, a small
+                    list of their titles
+    middle click    a new window
+    right click     New window, Pin or Unpin, Close
+
+A small accent-coloured mark sits under a running app, longer under the
+focused one. Pins are kept in ~/.config/kite/taskbar.json; until the person
+pins or unpins something, the pins are KiteOS's own (see DEFAULT_PINS).
+There are no window previews: this compositor gives clients no thumbnails.
+
+Costs nothing while idle: it waits for the compositor's window events, a
+Gio monitor on taskbar.json and the "apps installed or removed" signal.
+"""
+import json
+import os
+
+# First-run pins: each entry is a list of desktop ids, the first installed
+# one is taken (ours, or the XFCE app it replaces while ours is not there).
+DEFAULT_PINS = (
+    ("kite-install",),
+    ("brave-browser",),
+    ("onlyoffice-desktopeditors",),
+    ("kite-files", "thunar"),
+    ("kite-terminal", "xfce4-terminal"),
+    ("kite-apps",),
+    ("kite-settings",),
+)
+SUFFIX = ".desktop"
+
+
+# ---------------------------------------------------------------- data
+
+def pins_path():
+    home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(home, "kite", "taskbar.json")
+
+
+def stem(desktop_id):
+    """"Thunar.desktop" -> "thunar"."""
+    name = desktop_id or ""
+    if name.lower().endswith(SUFFIX):
+        name = name[:-len(SUFFIX)]
+    return name.lower()
+
+
+def load_pins(path=None):
+    """The pinned desktop ids, or None when the person never changed them."""
+    try:
+        with open(path or pins_path(), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    pins = data.get("pins") if isinstance(data, dict) else None
+    if not isinstance(pins, list):
+        return None
+    out = []
+    for pin in pins:
+        if isinstance(pin, str) and pin and pin not in out:
+            out.append(pin)
+    return out
+
+
+def save_pins(pins, path=None):
+    """Write the whole file and rename it into place."""
+    path = path or pins_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"pins": list(pins)}, f, indent=1)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def default_pins(installed, choices=DEFAULT_PINS):
+    """KiteOS's pins among the INSTALLED desktop ids (any case)."""
+    have = {stem(i): i for i in installed}
+    out = []
+    for names in choices:
+        for name in names:
+            if name in have:
+                out.append(have[name])
+                break
+    return out
+
+
+def toggle_pin(pins, desktop_id):
+    """A new list with DESKTOP_ID pinned (at the end) or unpinned."""
+    if desktop_id in pins:
+        return [p for p in pins if p != desktop_id]
+    return list(pins) + [desktop_id]
+
+
+def program_name(command):
+    """The program a .desktop file's Exec line runs: "env A=1 /usr/bin/foo %U"
+    -> "foo"."""
+    words = (command or "").split()
+    while words and (words[0] == "env" or "=" in words[0]):
+        words.pop(0)
+    return os.path.basename(words[0]).lower() if words else ""
+
+
+def build_index(entries):
+    """ENTRIES: [(desktop id, StartupWMClass or None, Exec or None)], the
+    first of two with the same key wins."""
+    index = {"ids": {}, "classes": {}, "tails": {}, "programs": {}}
+    for desktop_id, wm_class, command in entries:
+        key = stem(desktop_id)
+        if not key:
+            continue
+        index["ids"].setdefault(key, desktop_id)
+        if wm_class:
+            index["classes"].setdefault(wm_class.lower(), desktop_id)
+        index["tails"].setdefault(key.rsplit(".", 1)[-1], desktop_id)
+        program = program_name(command)
+        if program:
+            index["programs"].setdefault(program, desktop_id)
+    return index
+
+
+def match_app(app_ids, index):
+    """The desktop id for a window with these app ids (Wayland gives one;
+    an X11 window gives its instance and class names), or None."""
+    names = [stem(a) for a in app_ids if a]
+    for table in ("ids", "classes"):
+        for name in names:
+            if name in index[table]:
+                return index[table][name]
+    for name in names:
+        # org.example.App with App.desktop, or app with org.example.App.desktop
+        tail = name.rsplit(".", 1)[-1]
+        if tail in index["ids"]:
+            return index["ids"][tail]
+        if name in index["tails"]:
+            return index["tails"][name]
+    for name in names:
+        if name in index["programs"]:
+            return index["programs"][name]
+    return None
+
+
+def group_key(app_ids, index):
+    """What groups windows on one button: the desktop id, or the app id for
+    windows of an app without a launcher."""
+    found = match_app(app_ids, index)
+    if found:
+        return found
+    for name in app_ids:
+        if name:
+            return "window:" + name.lower()
+    return "window:"
+
+
+def order(pins, running):
+    """The buttons from left to right: the pins, then the other running apps
+    in the order they were opened."""
+    out = list(pins)
+    for key in running:
+        if key not in out:
+            out.append(key)
+    return out
+
+
+def short(title, limit=48):
+    title = " ".join((title or "").split())
+    return title if len(title) <= limit else title[:limit - 1].rstrip() + "…"
+
+
+# ---------------------------------------------------------------- the bar's part
+
+class Taskbar:
+    ICON = 24
+
+    def __init__(self, app):
+        import gi
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("Libxfce4windowing", "0.0")
+        from gi.repository import Gio, Gtk, Libxfce4windowing as Xfw
+        self.app = app
+        self.Gtk, self.Gio = Gtk, Gio
+        self.widget = Gtk.Box(spacing=2)
+        self.widget.get_style_context().add_class("tasks")
+        self.buttons = {}                       # group key -> AppButton
+        self.windows = []                       # in the order they opened
+        self.handlers = {}                      # window -> [handler ids]
+        self.index = build_index([])
+        self.infos = {}                         # desktop id -> Gio.DesktopAppInfo
+        self.saved = None
+        self.pins = []
+        self.path = pins_path()
+        self.read_apps()
+        self.read_pins()
+
+        self.app_monitor = Gio.AppInfoMonitor.get()
+        self.app_monitor.connect("changed", self.on_apps_changed)
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        except OSError:
+            pass
+        self.pin_monitor = Gio.File.new_for_path(self.path).monitor_file(Gio.FileMonitorFlags.NONE, None)
+        self.pin_monitor.connect("changed", self.on_pins_changed)
+
+        self.screen = Xfw.Screen.get_default()
+        self.screen.connect("window-opened", self.on_opened)
+        self.screen.connect("window-closed", self.on_closed)
+        self.screen.connect("active-window-changed", lambda *_a: self.update_states())
+        for window in self.screen.get_windows() or []:
+            self.track(window)
+        self.sync()
+
+    # ---- apps and pins ----
+    def read_apps(self):
+        entries = []
+        self.infos = {}
+        for info in self.Gio.AppInfo.get_all():
+            desktop_id = info.get_id()
+            if not desktop_id or desktop_id in self.infos:
+                continue
+            self.infos[desktop_id] = info
+            entries.append((desktop_id, info.get_startup_wm_class(), info.get_commandline()))
+        self.index = build_index(entries)
+
+    def read_pins(self):
+        self.saved = load_pins(self.path)
+        if self.saved is None:
+            self.pins = default_pins(self.infos)
+        else:
+            self.pins = [p for p in self.saved if p in self.infos]
+
+    def on_apps_changed(self, _monitor):
+        self.read_apps()
+        self.read_pins()
+        self.sync()
+
+    def on_pins_changed(self, *_args):
+        if load_pins(self.path) != self.saved:
+            self.read_pins()
+            self.sync()
+
+    def toggle_pin(self, desktop_id):
+        self.saved = toggle_pin(self.pins, desktop_id)
+        try:
+            save_pins(self.saved, self.path)
+        except OSError as e:
+            print("kiteshell.taskbar: %s" % e)
+        self.pins = [p for p in self.saved if p in self.infos]
+        self.sync()
+
+    # ---- windows ----
+    def track(self, window):
+        if window in self.handlers:
+            return
+        self.windows.append(window)
+        self.handlers[window] = [
+            window.connect("class-changed", lambda *_a: self.sync()),
+            window.connect("name-changed", lambda *_a: self.update_states()),
+            window.connect("state-changed", lambda *_a: self.sync()),
+        ]
+
+    def on_opened(self, _screen, window):
+        self.track(window)
+        self.sync()
+
+    def on_closed(self, _screen, window):
+        for handler in self.handlers.pop(window, []):
+            window.disconnect(handler)
+        if window in self.windows:
+            self.windows.remove(window)
+        self.sync()
+
+    def key_of(self, window):
+        return group_key(list(window.get_class_ids() or []), self.index)
+
+    def sync(self):
+        """Make the buttons match the pins and the windows."""
+        groups = {}
+        for window in self.windows:
+            if window.is_skip_tasklist():
+                continue
+            groups.setdefault(self.key_of(window), []).append(window)
+        wanted = order(self.pins, list(groups))
+        for key in [k for k in self.buttons if k not in wanted]:
+            self.buttons.pop(key).button.destroy()
+        for position, key in enumerate(wanted):
+            item = self.buttons.get(key)
+            if item is None:
+                item = AppButton(self, key)
+                self.buttons[key] = item
+                self.widget.pack_start(item.button, False, False, 0)
+                item.button.show_all()
+            self.widget.reorder_child(item.button, position)
+            item.set_windows(groups.get(key, []))
+        self.update_states()
+
+    def update_states(self):
+        for item in self.buttons.values():
+            item.update()
+
+
+class AppButton:
+    def __init__(self, bar, key):
+        Gtk = bar.Gtk
+        self.bar = bar
+        self.key = key
+        self.windows = []
+        self.info = bar.infos.get(key)
+        self.menu = None
+        self.button = Gtk.Button()
+        self.button.set_valign(Gtk.Align.CENTER)
+        self.button.get_style_context().add_class("task")
+        overlay = Gtk.Overlay()
+        self.image = Gtk.Image()
+        self.image.set_pixel_size(bar.ICON)
+        overlay.add(self.image)
+        self.mark = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.END)
+        self.mark.get_style_context().add_class("mark")
+        overlay.add_overlay(self.mark)
+        overlay.set_overlay_pass_through(self.mark, True)
+        self.button.add(overlay)
+        self.button.connect("clicked", self.on_clicked)
+        self.button.connect("button-press-event", self.on_press)
+        self.set_icon()
+
+    # ---- looks ----
+    def name(self):
+        if self.info is not None:
+            return self.info.get_display_name() or self.info.get_name()
+        for window in self.windows:
+            ids = window.get_class_ids() or []
+            if ids:
+                return ids[-1]
+        return "Window"
+
+    def set_icon(self):
+        Gtk = self.bar.Gtk
+        icon = self.info.get_icon() if self.info is not None else None
+        if icon is None:
+            for window in self.windows:
+                try:
+                    icon = window.get_gicon()
+                except Exception:
+                    icon = None
+                if icon is not None:
+                    break
+        if icon is not None:
+            self.image.set_from_gicon(icon, Gtk.IconSize.LARGE_TOOLBAR)
+        else:
+            self.image.set_from_icon_name("application-x-executable", Gtk.IconSize.LARGE_TOOLBAR)
+        self.image.set_pixel_size(self.bar.ICON)
+
+    def set_windows(self, windows):
+        had = bool(self.windows)
+        self.windows = list(windows)
+        if self.info is None and not had and self.windows:
+            self.set_icon()
+
+    def active(self):
+        for window in self.windows:
+            if window.is_active():
+                return window
+        return None
+
+    def update(self):
+        context = self.button.get_style_context()
+        for name, on in (("running", bool(self.windows)), ("focused", self.active() is not None)):
+            if on:
+                context.add_class(name)
+            else:
+                context.remove_class(name)
+        tip = self.name()
+        if len(self.windows) == 1:
+            title = short(self.windows[0].get_name())
+            if title and title != tip:
+                tip = title
+        elif len(self.windows) > 1:
+            tip = "%s (%d windows)" % (tip, len(self.windows))
+        self.button.set_tooltip_text(tip)
+
+    # ---- doing ----
+    def launch(self, new_window=False):
+        if self.info is None:
+            return
+        from gi.repository import Gdk, GLib
+        context = Gdk.Display.get_default().get_app_launch_context()
+        context.set_timestamp(self.bar.Gtk.get_current_event_time())
+        try:
+            if new_window and "new-window" in (self.info.list_actions() or []):
+                self.info.launch_action("new-window", context)
+            else:
+                self.info.launch([], context)
+        except GLib.Error as e:
+            print("kiteshell.taskbar: %s: %s" % (self.key, e.message))
+
+    def focus(self, window):
+        stamp = self.bar.Gtk.get_current_event_time()
+        from gi.repository import GLib
+        try:
+            if window.is_minimized():
+                window.set_minimized(False)
+            seats = self.bar.screen.get_seats() or []
+            if seats:
+                window.activate(seats[0], stamp)
+        except GLib.Error as e:
+            print("kiteshell.taskbar: %s" % e.message)
+
+    def minimise(self, window):
+        from gi.repository import GLib
+        try:
+            window.set_minimized(True)
+        except GLib.Error as e:
+            print("kiteshell.taskbar: %s" % e.message)
+
+    def close_windows(self):
+        from gi.repository import GLib
+        stamp = self.bar.Gtk.get_current_event_time()
+        for window in list(self.windows):
+            try:
+                window.close(stamp)
+            except GLib.Error as e:
+                print("kiteshell.taskbar: %s" % e.message)
+
+    def on_clicked(self, _button):
+        if not self.windows:
+            self.launch()
+        elif len(self.windows) == 1:
+            window = self.windows[0]
+            if window.is_active() and not window.is_minimized():
+                self.minimise(window)
+            else:
+                self.focus(window)
+        else:
+            self.show_menu(self.window_list())
+
+    def on_press(self, _button, event):
+        if event.button == 2:
+            self.launch(new_window=True)
+            return True
+        if event.button == 3:
+            self.show_menu(self.context_menu(), event)
+            return True
+        return False
+
+    # ---- the small lists ----
+    def new_menu(self):
+        Gtk = self.bar.Gtk
+        menu = Gtk.Menu()
+        menu.get_style_context().add_class("kite-menu")
+        menu.set_reserve_toggle_size(False)
+        menu.attach_to_widget(self.button, None)
+        return menu
+
+    def window_list(self):
+        Gtk = self.bar.Gtk
+        menu = self.new_menu()
+        for window in self.windows:
+            item = Gtk.MenuItem(label=short(window.get_name()) or self.name())
+            if window.is_active():
+                item.get_style_context().add_class("current")
+            item.connect("activate", lambda _i, w=window: self.focus(w))
+            menu.append(item)
+        return menu
+
+    def context_menu(self):
+        Gtk = self.bar.Gtk
+        menu = self.new_menu()
+        if self.info is not None:
+            item = Gtk.MenuItem(label="New window" if self.windows else "Open")
+            item.connect("activate", lambda _i: self.launch(new_window=True))
+            menu.append(item)
+            pinned = self.key in self.bar.pins
+            item = Gtk.MenuItem(label="Unpin from taskbar" if pinned else "Pin to taskbar")
+            item.connect("activate", lambda _i: self.bar.toggle_pin(self.key))
+            menu.append(item)
+        if self.windows:
+            item = Gtk.MenuItem(label="Close" if len(self.windows) == 1 else "Close all windows")
+            item.connect("activate", lambda _i: self.close_windows())
+            menu.append(item)
+        return menu
+
+    def show_menu(self, menu, event=None):
+        from gi.repository import Gdk
+        if self.menu is not None:
+            self.menu.destroy()
+        self.menu = menu
+        if not menu.get_children():
+            return
+        menu.show_all()
+        menu.connect("hide", self.on_menu_hidden)
+        menu.popup_at_widget(self.button, Gdk.Gravity.NORTH_WEST, Gdk.Gravity.SOUTH_WEST, event)
+
+    def on_menu_hidden(self, menu):
+        from gi.repository import GLib
+        # after the chosen item has been delivered
+        GLib.idle_add(self.drop_menu, menu)
+
+    def drop_menu(self, menu):
+        if self.menu is menu:
+            self.menu = None
+        menu.destroy()
+        return False

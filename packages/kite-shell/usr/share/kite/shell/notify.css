@@ -1,0 +1,142 @@
+/* KiteOS shell: notification cards (kiteshell/notify.py) and the volume and
+ * brightness pill (kiteshell/osd.py).
+ *
+ * The design language is in docs/DESKTOP2.md: greys and accent from the theme
+ * (kite-accent recolours it from the wallpaper), cards with a 12 px radius
+ * and a 1 px line, every button a pill or a circle, short calm motion. No
+ * colour is fixed here except the shadows' black.
+ */
+
+window.kite-notify,
+window.kite-osd {
+    background: none;
+}
+
+/* ---- a notification ---- */
+.kite-notify .card {
+    background-color: mix(@theme_bg_color, @theme_base_color, 0.5);
+    color: @theme_fg_color;
+    border: 1px solid @borders;
+    border-radius: 12px;
+    padding: 8px 8px 14px 14px;
+    box-shadow: 0 2px 8px alpha(black, 0.14);
+}
+.kite-notify .card.critical {
+    border-color: alpha(@error_color, 0.65);
+}
+.kite-notify .card .head {
+    min-height: 24px;
+}
+.kite-notify .card .app {
+    font-size: 8.5pt;
+    color: alpha(@theme_fg_color, 0.62);
+}
+.kite-notify .card .summary {
+    font-size: 10.5pt;
+    font-weight: 600;
+}
+.kite-notify .card .body {
+    font-size: 10pt;
+    color: alpha(@theme_fg_color, 0.82);
+}
+.kite-notify .card .body link,
+.kite-notify .card .body *:link {
+    color: @theme_selected_bg_color;
+}
+/* The text, the bar and the buttons stand clear of the right edge; the round
+   close button alone sits in the corner. */
+.kite-notify .card > box,
+.kite-notify .card > progressbar {
+    margin-right: 6px;
+}
+.kite-notify .card > .head {
+    margin-right: 0;
+}
+
+.kite-notify button.close {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    box-shadow: none;
+    background-image: none;
+    background-color: transparent;
+    color: alpha(@theme_fg_color, 0.62);
+    transition: background-color 120ms ease-out;
+}
+.kite-notify button.close:hover {
+    background-color: alpha(@theme_fg_color, 0.10);
+    color: @theme_fg_color;
+}
+.kite-notify button.close:active {
+    background-color: alpha(@theme_fg_color, 0.16);
+}
+
+.kite-notify .actions {
+    margin-top: 2px;
+}
+.kite-notify button.pill {
+    min-height: 30px;
+    padding: 0 14px;
+    border: none;
+    border-radius: 999px;
+    box-shadow: none;
+    background-image: none;
+    background-color: alpha(@theme_fg_color, 0.07);
+    color: @theme_fg_color;
+    font-weight: 500;
+    transition: background-color 120ms ease-out;
+}
+.kite-notify button.pill:hover {
+    background-color: alpha(@theme_fg_color, 0.12);
+}
+.kite-notify button.pill:active {
+    background-color: alpha(@theme_fg_color, 0.18);
+}
+.kite-notify .actions button.pill:first-child {
+    background-color: alpha(@theme_selected_bg_color, 0.16);
+}
+.kite-notify .actions button.pill:first-child:hover {
+    background-color: alpha(@theme_selected_bg_color, 0.26);
+}
+
+/* ---- the volume and brightness pill ---- */
+.kite-osd .pill {
+    min-height: 42px;
+    padding: 0 18px;
+    background-color: mix(@theme_bg_color, @theme_base_color, 0.5);
+    color: @theme_fg_color;
+    border: 1px solid @borders;
+    border-radius: 999px;
+    box-shadow: 0 2px 8px alpha(black, 0.14);
+}
+.kite-osd .pill .value {
+    font-weight: 600;
+    font-feature-settings: "tnum";
+}
+.kite-osd .pill.dim image,
+.kite-osd .pill.dim .value {
+    color: alpha(@theme_fg_color, 0.55);
+}
+.kite-osd .pill.dim progressbar progress {
+    background-color: alpha(@theme_fg_color, 0.35);
+}
+
+/* ---- bars (the pill's, and a notification's "value") ---- */
+.kite-osd progressbar trough,
+.kite-notify progressbar trough {
+    min-height: 6px;
+    border: none;
+    border-radius: 999px;
+    background-image: none;
+    background-color: alpha(@theme_fg_color, 0.12);
+}
+.kite-osd progressbar progress,
+.kite-notify progressbar progress {
+    min-height: 6px;
+    border: none;
+    border-radius: 999px;
+    background-image: none;
+    background-color: @theme_selected_bg_color;
+}

@@ -1,0 +1,3 @@
+#!/bin/sh
+# KiteOS Settings: kite-settings [PAGE]. See /usr/lib/kite/shell/kite-settings.
+exec /usr/lib/kite/shell/kite-settings "$@"

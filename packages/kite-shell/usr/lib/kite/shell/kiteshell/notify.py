@@ -1,0 +1,943 @@
+"""Notifications: the shell is the session's org.freedesktop.Notifications
+server (Desktop Notifications Specification 1.2).
+
+Cards come up in the bottom right corner above the taskbar, the newest
+lowest. Three are shown; more wait their turn (critical ones first). A card
+stays 5 s (or as long as its sender asks); a critical one stays until it is
+closed; while the pointer is on a card no card's time runs. A click on a card
+invokes its "default" action and closes it, the round button closes it, and
+its other actions are pills. `replaces_id` changes a card in place.
+
+For the rest of the shell:
+
+    from kiteshell import notify
+    notify.history()                 newest first: [{"id", "app", "summary", "body",
+                                     "icon", "time", "urgency"}], at most 50
+    server = notify.server()         a GObject (None before start(app))
+    server.connect("history-changed", callback)
+    server.clear_history(); server.forget(id)
+    the application's stateful action "do-not-disturb" (boolean): while on,
+    only critical notifications come up; the others go straight to the history.
+    It is remembered in ~/.config/kite/notifications.json.
+
+Battery: nothing runs while no card is on screen. The server is one name and
+one object on the shell's own D-Bus connection; the cards' window exists only
+while there are cards; each card has one timer, and none while the pointer
+rests on a card.
+
+    python3 -m kiteshell.notify       run it alone (testing), then e.g.
+    notify-send -i dialog-information "Hello" "A <b>test</b>"
+"""
+import json
+import re
+import os
+import sys
+import time
+from collections import deque
+from html import escape
+from html.parser import HTMLParser
+
+BUS_NAME = "org.freedesktop.Notifications"
+OBJECT_PATH = "/org/freedesktop/Notifications"
+SPEC_VERSION = "1.2"
+CAPABILITIES = ("body", "body-markup", "actions", "icon-static", "persistence")
+SERVER_INFO = ("kite-shell", "KiteOS", "2.0", SPEC_VERSION)
+
+SHOW_MAX = 3
+HISTORY_KEEP = 50
+DEFAULT_MS = 5000
+MIN_MS = 1000
+LOW, NORMAL, CRITICAL = 0, 1, 2
+EXPIRED, DISMISSED, CLOSED, UNDEFINED = 1, 2, 3, 4      # NotificationClosed reasons
+
+NAMESPACE = "kite-notify"
+CARD_WIDTH = 360
+GAP = 8                  # px between cards, and to the taskbar and the screen's edge
+SHADOW = 10              # px round each card for its soft shadow
+IMAGE = 48
+ANIMATE_MS = 150
+MAX_IMAGE_BYTES = 16 * 1024 * 1024
+LINK_TAG = re.compile(r"</?a(\s[^>]*)?>")
+SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
+STATE_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                          "kite", "notifications.json")
+
+
+# ------------------------------------------------------------ pure logic --
+
+class _Markup(HTMLParser):
+    """The body's markup (the specification allows <b>, <i>, <u>, <a href>
+    and <img>) as Pango markup a label accepts: unknown tags are dropped,
+    their text kept, everything else escaped, open tags closed."""
+    KEEP = ("b", "i", "u", "a")
+
+    def __init__(self, plain=False):
+        super().__init__(convert_charrefs=True)
+        self.out = []
+        self.open = []
+        self.plain = plain
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "br":
+            self.out.append("\n")
+        elif tag == "img":
+            alt = dict(attrs).get("alt")
+            if alt:
+                self.out.append(alt if self.plain else escape(alt, quote=False))
+        elif tag in self.KEEP and not self.plain:
+            if tag == "a":
+                href = dict(attrs).get("href") or ""
+                self.out.append('<a href="%s">' % escape(href, quote=True))
+            else:
+                self.out.append("<%s>" % tag)
+            self.open.append(tag)
+
+    def handle_startendtag(self, tag, attrs):
+        if tag in ("br", "img"):
+            self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if self.plain or tag not in self.open:
+            return
+        while self.open:                      # close what was opened inside it too
+            last = self.open.pop()
+            self.out.append("</%s>" % last)
+            if last == tag:
+                break
+
+    def handle_data(self, data):
+        self.out.append(data if self.plain else escape(data, quote=False))
+
+    def result(self):
+        self.close()
+        while self.open:
+            self.out.append("</%s>" % self.open.pop())
+        return "".join(self.out).strip()
+
+
+def clean_markup(body):
+    """BODY as markup that is safe to give a label."""
+    parser = _Markup()
+    try:
+        parser.feed(body or "")
+        return parser.result()
+    except Exception:                          # a body nobody can parse: show it as it is
+        return escape(body or "", quote=False)
+
+
+def plain_text(body):
+    """BODY without its markup (for the history and for screen readers)."""
+    parser = _Markup(plain=True)
+    try:
+        parser.feed(body or "")
+        return parser.result()
+    except Exception:
+        return body or ""
+
+
+def parse_actions(actions):
+    """The Notify call's flat list [key, label, key, label ...]:
+    (is there a "default" action, [(key, label)] of the others)."""
+    pairs = [(actions[i], actions[i + 1]) for i in range(0, len(actions) - 1, 2)]
+    has_default = any(key == "default" for key, _ in pairs)
+    return has_default, [(key, label) for key, label in pairs if key != "default" and label]
+
+
+def timeout_ms(expire_timeout, urgency):
+    """How long a card stays: milliseconds, or None for "until it is closed".
+    The sender's -1 means "your default", 0 means never."""
+    if urgency >= CRITICAL or expire_timeout == 0:
+        return None
+    if expire_timeout is None or expire_timeout < 0:
+        return DEFAULT_MS
+    return max(MIN_MS, int(expire_timeout))
+
+
+def image_ok(width, height, rowstride, has_alpha, bits, channels, size):
+    """Is an image-data hint what it says it is (and no larger than we take)?"""
+    if bits != 8 or channels != (4 if has_alpha else 3):
+        return False
+    if width <= 0 or height <= 0 or rowstride < width * channels:
+        return False
+    need = (height - 1) * rowstride + width * channels
+    return need <= size <= MAX_IMAGE_BYTES
+
+
+def icon_path(text):
+    """An app_icon or image-path that names a file: its path; else None (it
+    is an icon name, or nothing)."""
+    if not text:
+        return None
+    if text.startswith("file://"):
+        from urllib.parse import unquote, urlparse
+        return unquote(urlparse(text).path)
+    if text.startswith("/"):
+        return text
+    return None
+
+
+class Note:
+    """One notification as the server keeps it."""
+
+    def __init__(self, app="", summary="", body="", icon="", actions=(), urgency=NORMAL,
+                 expire=-1, image=None, image_path="", desktop_entry="", resident=False,
+                 transient=False, tag="", value=None, when=None):
+        self.id = 0
+        self.app = app
+        self.summary = summary
+        self.body = body
+        self.icon = icon                      # app_icon: a name, a path or a file:// address
+        self.actions = list(actions)
+        self.urgency = urgency
+        self.expire = expire
+        self.image = image                    # image-data, already checked: a tuple for the UI
+        self.image_path = image_path
+        self.desktop_entry = desktop_entry
+        self.resident = resident
+        self.transient = transient
+        self.tag = tag                        # senders' "same subject" hint: the newer replaces the older
+        self.value = value                    # 0-100: a bar under the text
+        self.time = time.time() if when is None else when
+
+    @property
+    def timeout(self):
+        return timeout_ms(self.expire, self.urgency)
+
+    def record(self):
+        return {"id": self.id, "app": self.app, "summary": self.summary,
+                "body": plain_text(self.body), "icon": self.image_path or self.icon,
+                "time": self.time, "urgency": self.urgency}
+
+
+class Store:
+    """Which notifications are on screen, which wait, and the history. No GTK
+    here: the server asks, the cards follow."""
+
+    def __init__(self, show_max=SHOW_MAX, keep=HISTORY_KEEP):
+        self.show_max = show_max
+        self.shown = []                       # oldest first; drawn top to bottom
+        self.waiting = []
+        self.past = deque(maxlen=keep)        # records, newest first
+        self.dnd = False
+        self.last_id = 0
+
+    def new_id(self):
+        self.last_id = self.last_id % 0xFFFFFFFF + 1         # never 0
+        return self.last_id
+
+    def find(self, note_id):
+        for note in self.shown + self.waiting:
+            if note.id == note_id:
+                return note
+        return None
+
+    def add(self, note, replaces_id=0):
+        """Take NOTE in. Returns what became of it: 'replaced' (changed a card
+        in place), 'shown', 'queued' or 'silent' (do not disturb)."""
+        old = self.find(replaces_id) if replaces_id else None
+        if old is None and note.tag:
+            old = next((n for n in self.shown + self.waiting
+                        if n.tag == note.tag and n.app == note.app), None)
+        if old is not None:
+            note.id = old.id
+            for group in (self.shown, self.waiting):
+                if old in group:
+                    group[group.index(old)] = note
+            self.record(note)
+            return "replaced" if note in self.shown else "queued"
+        if replaces_id:
+            note.id = replaces_id             # the specification: answer with the same id
+            self.last_id = max(self.last_id, replaces_id)
+        else:
+            note.id = self.new_id()
+        self.record(note)
+        if self.dnd and note.urgency < CRITICAL:
+            return "silent"
+        if len(self.shown) < self.show_max:
+            self.shown.append(note)
+            return "shown"
+        if note.urgency >= CRITICAL:          # ahead of the ordinary ones that wait
+            pos = next((i for i, n in enumerate(self.waiting) if n.urgency < CRITICAL),
+                       len(self.waiting))
+            self.waiting.insert(pos, note)
+        else:
+            self.waiting.append(note)
+        return "queued"
+
+    def close(self, note_id):
+        """Take a notification off the screen (or out of the queue):
+        (the note or None, the notes that now move from the queue to the screen)."""
+        note = self.find(note_id)
+        if note is None:
+            return None, []
+        if note in self.waiting:
+            self.waiting.remove(note)
+            return note, []
+        self.shown.remove(note)
+        promoted = []
+        while self.waiting and len(self.shown) < self.show_max:
+            nxt = self.waiting.pop(0)
+            self.shown.append(nxt)
+            promoted.append(nxt)
+        return note, promoted
+
+    def record(self, note):
+        if note.transient:
+            return
+        self.forget(note.id)
+        self.past.appendleft(note.record())
+
+    def forget(self, note_id):
+        kept = [r for r in self.past if r["id"] != note_id]
+        changed = len(kept) != len(self.past)
+        self.past = deque(kept, maxlen=self.past.maxlen)
+        return changed
+
+    def clear(self):
+        self.past.clear()
+
+    def history(self):
+        return [dict(r) for r in self.past]
+
+
+def load_dnd(path=STATE_FILE):
+    try:
+        with open(path) as f:
+            return bool(json.load(f).get("do-not-disturb", False))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def save_dnd(on, path=STATE_FILE):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w") as f:
+            json.dump({"do-not-disturb": bool(on)}, f)
+        os.replace(path + ".tmp", path)
+    except OSError as e:
+        print("kiteshell.notify: cannot save: %s" % e, file=sys.stderr)
+
+
+# ---------------------------------------------------------------- server --
+
+INTERFACE_XML = """
+<node>
+  <interface name="org.freedesktop.Notifications">
+    <method name="Notify">
+      <arg type="s" name="app_name" direction="in"/>
+      <arg type="u" name="replaces_id" direction="in"/>
+      <arg type="s" name="app_icon" direction="in"/>
+      <arg type="s" name="summary" direction="in"/>
+      <arg type="s" name="body" direction="in"/>
+      <arg type="as" name="actions" direction="in"/>
+      <arg type="a{sv}" name="hints" direction="in"/>
+      <arg type="i" name="expire_timeout" direction="in"/>
+      <arg type="u" name="id" direction="out"/>
+    </method>
+    <method name="CloseNotification">
+      <arg type="u" name="id" direction="in"/>
+    </method>
+    <method name="GetCapabilities">
+      <arg type="as" name="capabilities" direction="out"/>
+    </method>
+    <method name="GetServerInformation">
+      <arg type="s" name="name" direction="out"/>
+      <arg type="s" name="vendor" direction="out"/>
+      <arg type="s" name="version" direction="out"/>
+      <arg type="s" name="spec_version" direction="out"/>
+    </method>
+    <signal name="NotificationClosed">
+      <arg type="u" name="id"/>
+      <arg type="u" name="reason"/>
+    </signal>
+    <signal name="ActionInvoked">
+      <arg type="u" name="id"/>
+      <arg type="s" name="action_key"/>
+    </signal>
+  </interface>
+</node>
+"""
+
+_server = None
+_css_loaded = False
+
+
+def server():
+    return _server
+
+
+def history():
+    return _server.history() if _server is not None else []
+
+
+def _make_server(app):
+    """The GTK half, built on first use so that the data code above can be
+    imported (and tested) without a screen."""
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    gi.require_version("GtkLayerShell", "0.1")
+    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, GtkLayerShell, Pango
+    import cairo
+
+    def load_css():
+        """The shell loads notify.css too; twice is harmless."""
+        global _css_loaded
+        if _css_loaded:
+            return
+        _css_loaded = True
+        path = os.path.join(SHARE, "notify.css")
+        if not os.path.exists(path):
+            return
+        provider = Gtk.CssProvider()
+        try:
+            provider.load_from_path(path)
+        except GLib.Error as e:
+            print("kiteshell.notify: %s" % e.message, file=sys.stderr)
+            return
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def hint(hints, *names):
+        """The first of NAMES in the a{sv} HINTS, as a GVariant, or None."""
+        for name in names:
+            value = hints.lookup_value(name, None)
+            if value is not None:
+                return value
+        return None
+
+    def hint_text(hints, *names):
+        value = hint(hints, *names)
+        return value.get_string() if value is not None and value.is_of_type(GLib.VariantType("s")) else ""
+
+    def hint_bool(hints, name):
+        value = hint(hints, name)
+        if value is None:
+            return False
+        if value.is_of_type(GLib.VariantType("b")):
+            return value.get_boolean()
+        try:
+            return bool(value.unpack())
+        except Exception:
+            return False
+
+    def hint_number(hints, name):
+        value = hint(hints, name)
+        if value is None:
+            return None
+        try:
+            return int(value.unpack())
+        except (TypeError, ValueError):
+            return None
+
+    def hint_image(hints):
+        """image-data (iiibiiay): the fields with the pixels as GLib.Bytes, or
+        None. The pixels are not copied into Python."""
+        value = hint(hints, "image-data", "image_data", "icon_data")
+        if value is None or not value.is_of_type(GLib.VariantType("(iiibiiay)")):
+            return None
+        width, height, rowstride = (value.get_child_value(i).get_int32() for i in range(3))
+        has_alpha = value.get_child_value(3).get_boolean()
+        bits, channels = (value.get_child_value(i).get_int32() for i in (4, 5))
+        data = value.get_child_value(6).get_data_as_bytes()
+        if not image_ok(width, height, rowstride, has_alpha, bits, channels, data.get_size()):
+            return None
+        return (data, has_alpha, bits, width, height, rowstride)
+
+    def fit(pixbuf, size):
+        """PIXBUF scaled down to fit SIZE x SIZE (never up)."""
+        w, h = pixbuf.get_width(), pixbuf.get_height()
+        if w <= size and h <= size:
+            return pixbuf
+        ratio = min(size / w, size / h)
+        return pixbuf.scale_simple(max(1, int(w * ratio)), max(1, int(h * ratio)),
+                                   GdkPixbuf.InterpType.BILINEAR)
+
+    class Card:
+        """One notification on screen."""
+
+        def __init__(self, owner, note):
+            self.owner = owner
+            self.note = note
+            self.timer = 0
+            self.deadline = 0.0
+            self.left = None                  # ms left while paused
+            self.revealer = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_UP,
+                                         transition_duration=ANIMATE_MS)
+            self.event = Gtk.EventBox()
+            self.event.set_visible_window(False)
+            self.event.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK
+                                  | Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK)
+            self.event.connect("enter-notify-event", self.on_enter)
+            self.event.connect("leave-notify-event", self.on_leave)
+            self.event.connect("button-release-event", self.on_click)
+            self.revealer.add(self.event)
+            self.fill()
+
+        # ---- what it shows ----
+        def picture(self, scale):
+            """The large picture: image-data, image-path, else the app's icon."""
+            note = self.note
+            pixbuf = None
+            if note.image is not None:
+                data, has_alpha, bits, width, height, rowstride = note.image
+                try:
+                    pixbuf = GdkPixbuf.Pixbuf.new_from_bytes(data, GdkPixbuf.Colorspace.RGB, has_alpha,
+                                                             bits, width, height, rowstride)
+                except (GLib.Error, TypeError):
+                    pixbuf = None
+            for source in (note.image_path, note.icon):
+                if pixbuf is not None or not source:
+                    continue
+                path = icon_path(source)
+                if path is not None:
+                    try:
+                        pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, IMAGE * scale, IMAGE * scale, True)
+                    except GLib.Error:
+                        pixbuf = None
+                elif Gtk.IconTheme.get_default().has_icon(source):
+                    image = Gtk.Image.new_from_icon_name(source, Gtk.IconSize.DIALOG)
+                    image.set_pixel_size(IMAGE if not source.endswith("-symbolic") else 32)
+                    return image
+            if pixbuf is None:
+                return None
+            pixbuf = fit(pixbuf, IMAGE * scale)
+            return Gtk.Image.new_from_surface(Gdk.cairo_surface_create_from_pixbuf(pixbuf, scale, None))
+
+        def fill(self):
+            note = self.note
+            old = self.event.get_child()
+            if old is not None:
+                self.event.remove(old)
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            card.set_size_request(CARD_WIDTH, -1)
+            ctx = card.get_style_context()
+            ctx.add_class("card")
+            if note.urgency >= CRITICAL:
+                ctx.add_class("critical")
+
+            # Who it is from, and the button that closes it.
+            info = None
+            if note.desktop_entry:
+                try:
+                    info = Gio.DesktopAppInfo.new(note.desktop_entry + ".desktop")
+                except TypeError:
+                    info = None
+            head = Gtk.Box(spacing=8)
+            head.get_style_context().add_class("head")
+            if info is not None and info.get_icon() is not None:
+                small = Gtk.Image.new_from_gicon(info.get_icon(), Gtk.IconSize.MENU)
+                small.set_pixel_size(16)
+                head.pack_start(small, False, False, 0)
+            name = note.app or (info.get_display_name() if info is not None else "") or "Notification"
+            who = Gtk.Label(label=name, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            who.get_style_context().add_class("app")
+            head.pack_start(who, True, True, 0)
+            close = Gtk.Button(relief=Gtk.ReliefStyle.NONE, valign=Gtk.Align.CENTER, can_focus=False)
+            close.add(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU))
+            close.get_style_context().add_class("close")
+            close.set_tooltip_text("Close")
+            close.connect("clicked", lambda *_: self.owner.close(note.id, DISMISSED))
+            head.pack_end(close, False, False, 0)
+            card.pack_start(head, False, False, 0)
+
+            body = Gtk.Box(spacing=12)
+            picture = self.picture(self.revealer.get_scale_factor())
+            if picture is not None:
+                picture.set_valign(Gtk.Align.START)
+                body.pack_start(picture, False, False, 0)
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER)
+            width = CARD_WIDTH - 2 * 14 - (IMAGE + 12 if picture is not None else 0)
+            if note.summary:
+                summary = self.label(note.summary, 2, width)
+                summary.get_style_context().add_class("summary")
+                text.pack_start(summary, False, False, 0)
+            if note.body:
+                words = self.label("", 4, width)
+                markup = clean_markup(note.body)
+                try:
+                    # Pango checks it; links are the label's own, unknown to Pango.
+                    Pango.parse_markup(LINK_TAG.sub("", markup), -1, "\0")
+                    words.set_markup(markup)
+                except GLib.Error:
+                    words.set_text(plain_text(note.body))
+                words.get_style_context().add_class("body")
+                words.connect("activate-link", self.on_link)
+                text.pack_start(words, False, False, 0)
+            body.pack_start(text, True, True, 0)
+            card.pack_start(body, False, False, 0)
+
+            if note.value is not None:
+                bar = Gtk.ProgressBar(fraction=max(0, min(100, note.value)) / 100.0)
+                card.pack_start(bar, False, False, 0)
+
+            _default, others = parse_actions(note.actions)
+            if others:
+                row = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+                row.get_style_context().add_class("actions")
+                for key, text_ in others:
+                    button = Gtk.Button(can_focus=False)
+                    lab = Gtk.Label(label=text_, ellipsize=Pango.EllipsizeMode.END, max_width_chars=16)
+                    button.add(lab)
+                    button.get_style_context().add_class("pill")
+                    button.connect("clicked", lambda _b, k=key: self.owner.invoke(note.id, k))
+                    row.pack_start(button, False, False, 0)
+                card.pack_start(row, False, False, 0)
+            card.show_all()
+            self.event.add(card)
+            self.card = card
+
+        @staticmethod
+        def label(text, lines, width):
+            lab = Gtk.Label(label=text, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                            ellipsize=Pango.EllipsizeMode.END, lines=lines)
+            # A wrapping label asks for the width of its whole text unless it
+            # is told how wide it will be.
+            lab.set_size_request(width, -1)
+            lab.set_max_width_chars(1)
+            return lab
+
+        def on_link(self, _label, uri):
+            try:
+                Gio.AppInfo.launch_default_for_uri(uri, None)
+            except GLib.Error as e:
+                print("kiteshell.notify: %s" % e.message, file=sys.stderr)
+            return True
+
+        # ---- its time ----
+        def start_timer(self, ms=None):
+            self.stop_timer()
+            ms = self.note.timeout if ms is None else ms
+            if ms is None:
+                return
+            if self.owner.paused:
+                self.left = ms
+                return
+            self.deadline = time.monotonic() + ms / 1000.0
+            self.timer = GLib.timeout_add(ms, self.on_time)
+
+        def stop_timer(self):
+            if self.timer:
+                GLib.source_remove(self.timer)
+                self.timer = 0
+            self.left = None
+
+        def pause(self):
+            if self.timer:
+                left = max(0, int((self.deadline - time.monotonic()) * 1000))
+                self.stop_timer()
+                self.left = left
+
+        def resume(self):
+            if self.left is not None:
+                left, self.left = self.left, None
+                self.start_timer(max(MIN_MS, left))
+
+        def on_time(self):
+            self.timer = 0
+            self.owner.close(self.note.id, EXPIRED)
+            return False
+
+        # ---- the pointer ----
+        def on_enter(self, _w, event):
+            if event.detail != Gdk.NotifyType.INFERIOR:
+                self.owner.pause(True)
+            return False
+
+        def on_leave(self, _w, event):
+            if event.detail != Gdk.NotifyType.INFERIOR:
+                self.owner.pause(False)
+            return False
+
+        def on_click(self, _w, event):
+            if event.button == 1:
+                self.owner.invoke(self.note.id, "default")
+            elif event.button in (2, 3):
+                self.owner.close(self.note.id, DISMISSED)
+            return True
+
+    class Notifications(GObject.Object):
+        __gsignals__ = {"history-changed": (GObject.SignalFlags.RUN_FIRST, None, ())}
+
+        def __init__(self, application):
+            super().__init__()
+            self.app = application
+            self.store = Store()
+            self.store.dnd = load_dnd()
+            self.cards = {}                   # id -> Card
+            self.win = None
+            self.box = None
+            self.paused = False
+            self.connection = None
+            self.registration = 0
+            self.owner_id = 0
+            action = Gio.SimpleAction.new_stateful("do-not-disturb", None,
+                                                   GLib.Variant.new_boolean(self.store.dnd))
+            action.connect("activate", lambda a, _p: a.change_state(
+                GLib.Variant.new_boolean(not a.get_state().get_boolean())))
+            action.connect("change-state", self.on_dnd)
+            application.add_action(action)
+            self.serve()
+
+        # ---- D-Bus ----
+        def serve(self):
+            self.connection = self.app.get_dbus_connection() or Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            node = Gio.DBusNodeInfo.new_for_xml(INTERFACE_XML)
+            self.registration = self.connection.register_object(
+                OBJECT_PATH, node.interfaces[0], self.on_call, None, None)
+            self.owner_id = Gio.bus_own_name_on_connection(
+                self.connection, BUS_NAME, Gio.BusNameOwnerFlags.REPLACE, None,
+                lambda *_: print("kiteshell.notify: another program holds %s; notifications "
+                                 "go to it until it leaves" % BUS_NAME, file=sys.stderr))
+
+        def stop(self):
+            if self.owner_id:
+                Gio.bus_unown_name(self.owner_id)
+                self.owner_id = 0
+            if self.registration and self.connection is not None:
+                self.connection.unregister_object(self.registration)
+                self.registration = 0
+            for card in self.cards.values():
+                card.stop_timer()
+            if self.win is not None:
+                self.win.destroy()
+                self.win = None
+            self.cards = {}
+
+        def on_call(self, _conn, _sender, _path, _iface, method, params, invocation):
+            try:
+                if method == "Notify":
+                    invocation.return_value(GLib.Variant("(u)", (self.notify(params),)))
+                elif method == "CloseNotification":
+                    self.close(params.get_child_value(0).get_uint32(), CLOSED)
+                    invocation.return_value(None)
+                elif method == "GetCapabilities":
+                    invocation.return_value(GLib.Variant("(as)", (list(CAPABILITIES),)))
+                elif method == "GetServerInformation":
+                    invocation.return_value(GLib.Variant("(ssss)", SERVER_INFO))
+                else:
+                    invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+            except Exception as e:             # one bad notification must not end the shell
+                print("kiteshell.notify: %s: %s: %s" % (method, type(e).__name__, e), file=sys.stderr)
+                invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", str(e))
+
+        def emit_dbus(self, name, variant):
+            if self.connection is None:
+                return
+            try:
+                self.connection.emit_signal(None, OBJECT_PATH, BUS_NAME, name, variant)
+            except GLib.Error as e:
+                print("kiteshell.notify: %s" % e.message, file=sys.stderr)
+
+        def notify(self, params):
+            app_name, replaces_id, app_icon, summary, body = (params.get_child_value(i) for i in range(5))
+            actions = params.get_child_value(5).get_strv()
+            hints = params.get_child_value(6)
+            urgency = hint_number(hints, "urgency")
+            note = Note(app=app_name.get_string(), summary=summary.get_string().strip(),
+                        body=body.get_string().strip(), icon=app_icon.get_string(), actions=actions,
+                        urgency=NORMAL if urgency is None else max(LOW, min(CRITICAL, urgency)),
+                        expire=params.get_child_value(7).get_int32(),
+                        image=hint_image(hints),
+                        image_path=hint_text(hints, "image-path", "image_path"),
+                        desktop_entry=hint_text(hints, "desktop-entry"),
+                        resident=hint_bool(hints, "resident"), transient=hint_bool(hints, "transient"),
+                        tag=hint_text(hints, "x-canonical-private-synchronous", "x-dunst-stack-tag"),
+                        value=hint_number(hints, "value"))
+            what = self.store.add(note, replaces_id.get_uint32())
+            if what == "replaced":
+                card = self.cards.get(note.id)
+                if card is not None:
+                    card.note = note
+                    card.fill()
+                    card.start_timer()
+                else:
+                    self.put(note)
+            elif what == "shown":
+                self.put(note)
+            elif what == "silent":
+                # Do not disturb: kept in the history, and over for the sender.
+                GLib.idle_add(self.emit_closed, note.id, EXPIRED)
+            if not note.transient:
+                self.emit("history-changed")
+            return note.id
+
+        def emit_closed(self, note_id, reason):
+            self.emit_dbus("NotificationClosed", GLib.Variant("(uu)", (note_id, reason)))
+            return False
+
+        # ---- the cards ----
+        def window(self):
+            if self.win is not None:
+                return self.win
+            load_css()
+            win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL, decorated=False, resizable=False,
+                             accept_focus=False, focus_on_map=False)
+            win.set_title("KiteOS notifications")
+            if GtkLayerShell.is_supported():
+                GtkLayerShell.init_for_window(win)
+                GtkLayerShell.set_namespace(win, NAMESPACE)
+                GtkLayerShell.set_layer(win, GtkLayerShell.Layer.TOP)
+                GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.BOTTOM, True)
+                GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.RIGHT, True)
+                GtkLayerShell.set_margin(win, GtkLayerShell.Edge.BOTTOM, GAP - SHADOW)
+                GtkLayerShell.set_margin(win, GtkLayerShell.Edge.RIGHT, GAP - SHADOW)
+                GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
+            win.set_app_paintable(True)
+            visual = win.get_screen().get_rgba_visual()
+            if visual is not None:
+                win.set_visual(visual)
+            win.get_style_context().add_class("kite-notify")
+            win.connect("delete-event", lambda *_: True)
+            # The room round the stack is for the cards' soft shadows (a shadow
+            # may fall on the gap to the next card, never outside the window).
+            self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=GAP, margin=SHADOW)
+            self.box.connect("size-allocate", self.shape)
+            self.box.show()
+            win.add(self.box)
+            self.win = win
+            return win
+
+        def shape(self, *_):
+            """Only the cards take the pointer; the clear room between and
+            round them lets clicks through to what is under it."""
+            if self.win is None or self.win.get_window() is None:
+                return
+            region = cairo.Region()
+            for card in self.cards.values():
+                if not card.revealer.get_child_revealed() and not card.revealer.get_reveal_child():
+                    continue
+                spot = card.event.translate_coordinates(self.win, 0, 0)
+                alloc = card.event.get_allocation()
+                if spot is not None and alloc.width > 1 and alloc.height > 1:
+                    region.union(cairo.RectangleInt(spot[0], spot[1], alloc.width, alloc.height))
+            self.win.input_shape_combine_region(region)
+
+        def put(self, note):
+            """A new card at the bottom of the stack."""
+            win = self.window()
+            card = Card(self, note)
+            self.cards[note.id] = card
+            self.box.pack_start(card.revealer, False, False, 0)
+            card.revealer.show_all()
+            if not win.get_visible():
+                display = win.get_display()
+                if GtkLayerShell.is_supported() and display.get_n_monitors():
+                    GtkLayerShell.set_monitor(win, display.get_monitor(0))    # where the taskbar is
+                win.show()
+            card.revealer.set_reveal_child(True)
+            card.start_timer()
+
+        def close(self, note_id, reason):
+            note, promoted = self.store.close(note_id)
+            if note is None:
+                return
+            card = self.cards.pop(note_id, None)
+            if card is not None:
+                card.stop_timer()
+                card.revealer.set_transition_type(Gtk.RevealerTransitionType.CROSSFADE)
+                card.revealer.set_transition_duration(100)
+                card.revealer.connect("notify::child-revealed", self.gone)
+                card.revealer.set_reveal_child(False)
+                if not card.revealer.get_mapped():
+                    self.gone(card.revealer)
+            self.emit_closed(note_id, reason)
+            for nxt in promoted:
+                self.put(nxt)
+            if self.paused and not self.cards:
+                self.paused = False
+
+        def gone(self, revealer, *_):
+            if revealer.get_reveal_child():
+                return
+            if revealer.get_parent() is not None:
+                revealer.get_parent().remove(revealer)
+            revealer.destroy()
+            if not self.cards and self.win is not None:
+                # Nothing left: the window goes, and with it its surface and memory.
+                self.win.destroy()
+                self.win = None
+                self.box = None
+                self.paused = False
+
+        def invoke(self, note_id, key):
+            note = self.store.find(note_id)
+            if note is None:
+                return
+            has_default, others = parse_actions(note.actions)
+            if key != "default" or has_default:
+                self.emit_dbus("ActionInvoked", GLib.Variant("(us)", (note_id, key)))
+            if not note.resident or key == "default" and not has_default:
+                self.close(note_id, DISMISSED)
+
+        def pause(self, on):
+            """The pointer came onto a card (or left): no card's time runs
+            while it is there."""
+            if on == self.paused:
+                return
+            self.paused = on
+            for card in self.cards.values():
+                if on:
+                    card.pause()
+                else:
+                    card.resume()
+
+        # ---- do not disturb, history ----
+        def on_dnd(self, action, value):
+            action.set_state(value)
+            self.store.dnd = value.get_boolean()
+            save_dnd(self.store.dnd)
+
+        def history(self):
+            return self.store.history()
+
+        def clear_history(self):
+            if self.store.past:
+                self.store.clear()
+                self.emit("history-changed")
+
+        def forget(self, note_id):
+            if self.store.forget(note_id):
+                self.emit("history-changed")
+
+    return Notifications(app)
+
+
+def start(app):
+    """Called once by kite-shell after its application has started."""
+    global _server
+    if _server is None:
+        _server = _make_server(app)
+    return _server
+
+
+def stop(_app=None):
+    global _server
+    if _server is not None:
+        _server.stop()
+        _server = None
+
+
+def main(argv=None):
+    argv = sys.argv if argv is None else argv
+    if len(argv) > 1 and argv[1] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import GLib, Gtk
+    app = Gtk.Application(application_id=os.environ.get("KITE_SHELL_APP_ID", "org.kiteos.Shell.Test.Notify"))
+
+    def startup(a):
+        a.hold()
+        start(a)
+    app.connect("startup", startup)
+    app.connect("activate", lambda a: None)
+    app.connect("shutdown", stop)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, app.quit)
+    return app.run(argv[:1])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

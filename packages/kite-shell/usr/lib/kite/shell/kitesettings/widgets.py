@@ -1,0 +1,432 @@
+"""Widgets the Settings pages share, on top of the KiteOS toolkit (kiteui).
+
+Controls made here take an `on_change` callback that is called only when the
+person changes the control: setting a value from code goes through
+`set_quietly()`, so a page can show the state of the system without telling
+the system to change.
+"""
+import math
+import os
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
+
+import kiteui  # noqa: E402
+
+
+# ------------------------------------------------------------------ layout --
+class Clamp(Gtk.Bin):
+    """Gives its child the width it is given, up to a maximum, centred: a
+    page's column fills a small window and stays readable in a wide one."""
+
+    def __init__(self, maximum=720):
+        super().__init__()
+        self.maximum = maximum
+
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def do_get_preferred_width(self):
+        child = self.get_child()
+        if child is None or not child.get_visible():
+            return 0, 0
+        minimum, natural = child.get_preferred_width()
+        return minimum, max(minimum, min(natural, self.maximum))
+
+    def do_get_preferred_height(self):
+        child = self.get_child()
+        if child is None or not child.get_visible():
+            return 0, 0
+        return child.get_preferred_height()
+
+    def do_get_preferred_height_for_width(self, width):
+        child = self.get_child()
+        if child is None or not child.get_visible():
+            return 0, 0
+        return child.get_preferred_height_for_width(min(width, self.maximum))
+
+    def do_get_preferred_width_for_height(self, _height):
+        return self.do_get_preferred_width()
+
+    def do_size_allocate(self, allocation):
+        self.set_allocation(allocation)
+        child = self.get_child()
+        if child is None or not child.get_visible():
+            return
+        width = min(allocation.width, self.maximum)
+        rect = Gdk.Rectangle()
+        rect.x = allocation.x + (allocation.width - width) // 2
+        rect.y = allocation.y
+        rect.width = width
+        rect.height = allocation.height
+        child.size_allocate(rect)
+
+
+def column(*children, spacing=18):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
+    for child in children:
+        if child is not None:
+            box.pack_start(child, False, False, 0)
+    return box
+
+
+def section(title, *children):
+    """A small muted heading over a card (or several widgets)."""
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    box.pack_start(kiteui.section_label(title), False, False, 0)
+    for child in children:
+        box.pack_start(child, False, False, 0)
+    return box
+
+
+def note(text):
+    """A muted line under a card."""
+    label = kiteui.label(text, "kite-muted", "kite-small", wrap=True)
+    label.set_margin_start(4)
+    label.set_margin_end(4)
+    label.set_max_width_chars(80)
+    return label
+
+
+def error_card(title, detail=None):
+    """What a page shows in place of itself when it could not be built."""
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    head = Gtk.Box(spacing=10)
+    head.pack_start(kiteui.icon_image("dialog-warning-symbolic", 20), False, False, 0)
+    head.pack_start(kiteui.label(title, "kite-row-title", wrap=True), True, True, 0)
+    box.pack_start(head, False, False, 0)
+    if detail:
+        text = kiteui.label(detail, "kite-muted", "kite-small", "kite-mono", wrap=True, selectable=True)
+        box.pack_start(text, False, False, 0)
+    card = kiteui.card_box(box)
+    kiteui.add_class(card, "kite-error-card")
+    return card
+
+
+# ---------------------------------------------------------------- controls --
+def set_quietly(widget, change):
+    """Run CHANGE() on a control without its on_change being called."""
+    widget.kite_quiet = True
+    try:
+        change()
+    finally:
+        widget.kite_quiet = False
+
+
+def switch(active=False, on_change=None):
+    widget = Gtk.Switch(active=bool(active))
+    widget.kite_quiet = False
+    widget.set_valign(Gtk.Align.CENTER)
+
+    def changed(sw, _param):
+        if not sw.kite_quiet and on_change:
+            on_change(sw.get_active())
+
+    widget.connect("notify::active", changed)
+    widget.set_quietly = lambda value: set_quietly(widget, lambda: widget.set_active(bool(value)))
+    return widget
+
+
+def dropdown(items, active=None, on_change=None, width=None):
+    """A choice from a short list: ITEMS is [(id, label)]. `set_items(items,
+    active)` replaces the list, `set_quietly(id)` chooses without a call."""
+    combo = Gtk.ComboBoxText()
+    kiteui.add_class(combo, "kite-drop")
+    combo.kite_quiet = False
+    combo.set_valign(Gtk.Align.CENTER)
+    if width:
+        combo.set_size_request(width, -1)
+
+    def fill(new_items, new_active=None):
+        def work():
+            combo.remove_all()
+            for item_id, label in new_items:
+                combo.append(str(item_id), label)
+            if new_active is not None:
+                combo.set_active_id(str(new_active))
+        set_quietly(combo, work)
+
+    def changed(_combo):
+        if not combo.kite_quiet and on_change and combo.get_active_id() is not None:
+            on_change(combo.get_active_id())
+
+    fill(items, active)
+    combo.connect("changed", changed)
+    combo.set_items = fill
+    combo.set_quietly = lambda item_id: set_quietly(combo, lambda: combo.set_active_id(str(item_id)))
+    return combo
+
+
+def slider(low, high, step, value, on_change=None, settle_ms=0, width=220, marks=None):
+    """A slider. With SETTLE_MS the callback waits until the knob has been
+    still that long (for changes that are costly to apply); without it, it
+    is called for every change. `set_quietly(value)` moves the knob only."""
+    scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)
+    scale.set_draw_value(False)
+    scale.set_size_request(width, -1)
+    scale.set_valign(Gtk.Align.CENTER)
+    scale.kite_quiet = False
+    scale.kite_timer = 0
+    for mark in marks or ():
+        scale.add_mark(mark, Gtk.PositionType.BOTTOM, None)
+    scale.set_value(value)
+
+    def fire():
+        scale.kite_timer = 0
+        if on_change:
+            on_change(scale.get_value())
+        return False
+
+    def changed(_scale):
+        if scale.kite_quiet:
+            return
+        if scale.kite_timer:
+            GLib.source_remove(scale.kite_timer)
+            scale.kite_timer = 0
+        if settle_ms:
+            scale.kite_timer = GLib.timeout_add(settle_ms, fire)
+        else:
+            fire()
+
+    def stop(*_):
+        if scale.kite_timer:
+            GLib.source_remove(scale.kite_timer)
+            scale.kite_timer = 0
+
+    scale.connect("value-changed", changed)
+    scale.connect("destroy", stop)
+    scale.set_quietly = lambda v: set_quietly(scale, lambda: scale.set_value(v))
+    scale.is_settling = lambda: bool(scale.kite_timer)
+    return scale
+
+
+def value_label(text=""):
+    """A value shown at the right of a row (read-only, can be copied)."""
+    label = kiteui.label(text, "kite-muted", selectable=True, xalign=1.0)
+    label.set_halign(Gtk.Align.END)
+    label.set_line_wrap(True)
+    label.set_max_width_chars(36)
+    label.set_justify(Gtk.Justification.RIGHT)
+    return label
+
+
+def info_row(title, value, subtitle=None):
+    return kiteui.Row(title, subtitle, control=value_label(value))
+
+
+def buttons(*children):
+    box = Gtk.Box(spacing=8)
+    box.set_valign(Gtk.Align.CENTER)
+    for child in children:
+        box.pack_start(child, False, False, 0)
+    return box
+
+
+def spinner_label(text):
+    box = Gtk.Box(spacing=10)
+    box.set_halign(Gtk.Align.CENTER)
+    box.set_margin_top(24)
+    box.set_margin_bottom(24)
+    spin = Gtk.Spinner()
+    spin.start()
+    box.pack_start(spin, False, False, 0)
+    box.pack_start(kiteui.label(text, "kite-muted"), False, False, 0)
+    return box
+
+
+# ----------------------------------------------------------------- dialogs --
+def choose_from_list(parent, title, items, current=None, placeholder="Search"):
+    """Pick one of many (a keyboard layout, a time zone): a list with a
+    search field. ITEMS is [(id, label)]; returns the id, or None."""
+    dialog = Gtk.Dialog(title=title, transient_for=parent, modal=True, use_header_bar=True)
+    dialog.set_default_size(420, 520)
+    kiteui.add_class(dialog, "kite-window")
+    dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+    ok = dialog.add_button("Choose", Gtk.ResponseType.OK)
+    kiteui.add_class(ok, "suggested-action")
+    box = dialog.get_content_area()
+    box.set_spacing(10)
+    box.set_border_width(14)
+    entry = kiteui.search_entry(placeholder)
+    box.pack_start(entry, False, False, 0)
+    scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+    kiteui.add_class(scroller, "kite-card", "kite-list-frame")
+    listbox = Gtk.ListBox()
+    kiteui.add_class(listbox, "kite-choices")
+    listbox.set_activate_on_single_click(False)
+    scroller.add(listbox)
+    box.pack_start(scroller, True, True, 0)
+    chosen_row = None
+    for item_id, label in items:
+        row = Gtk.ListBoxRow()
+        row.item_id = item_id
+        row.words = ("%s %s" % (label, item_id)).lower()
+        text = kiteui.label(label, ellipsize=True)
+        text.set_margin_top(8)
+        text.set_margin_bottom(8)
+        text.set_margin_start(12)
+        text.set_margin_end(12)
+        row.add(text)
+        listbox.add(row)
+        if item_id == current:
+            chosen_row = row
+
+    def visible(row):
+        return all(word in row.words for word in entry.get_text().lower().split())
+
+    listbox.set_filter_func(visible)
+    entry.connect("search-changed", lambda *_: listbox.invalidate_filter())
+    listbox.connect("row-activated", lambda *_: dialog.response(Gtk.ResponseType.OK))
+    listbox.connect("row-selected", lambda _l, row: ok.set_sensitive(row is not None))
+    ok.set_sensitive(False)
+
+    def first_visible(*_):
+        for row in listbox.get_children():
+            if visible(row):
+                listbox.select_row(row)
+                dialog.response(Gtk.ResponseType.OK)
+                return
+
+    entry.connect("activate", first_visible)
+    dialog.show_all()
+    if chosen_row is not None:
+        listbox.select_row(chosen_row)
+        GLib.idle_add(lambda: (chosen_row.grab_focus(), entry.grab_focus(), False)[2])
+    answer = dialog.run()
+    row = listbox.get_selected_row()
+    result = row.item_id if answer == Gtk.ResponseType.OK and row is not None else None
+    dialog.destroy()
+    return result
+
+
+def choose_picture(parent, title):
+    """Ask for a picture file (JPEG or PNG); its path, or None."""
+    dialog = Gtk.FileChooserNative(title=title, transient_for=parent, action=Gtk.FileChooserAction.OPEN,
+                                   accept_label="Choose")
+    pictures = Gtk.FileFilter()
+    pictures.set_name("Pictures (JPEG, PNG)")
+    for mime in ("image/jpeg", "image/png"):
+        pictures.add_mime_type(mime)
+    dialog.add_filter(pictures)
+    folder = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
+    if folder and os.path.isdir(folder):
+        dialog.set_current_folder(folder)
+    path = dialog.get_filename() if dialog.run() == Gtk.ResponseType.ACCEPT else None
+    dialog.destroy()
+    return path
+
+
+def keep_or_revert(parent, title, text, seconds=15, keep="Keep", revert="Go back"):
+    """Ask whether to keep a change that might have made the screen
+    unusable. True only when the person says keep; when nothing is chosen
+    within SECONDS the answer is no. TEXT may hold "%d" for the seconds left."""
+    dialog = Gtk.MessageDialog(transient_for=parent, modal=True, message_type=Gtk.MessageType.QUESTION,
+                               text=title)
+    dialog.add_button(revert, Gtk.ResponseType.CANCEL)
+    kiteui.add_class(dialog.add_button(keep, Gtk.ResponseType.OK), "suggested-action")
+    dialog.set_default_response(Gtk.ResponseType.CANCEL)
+    left = {"seconds": seconds, "timer": 0}
+
+    def say():
+        dialog.format_secondary_text(text % left["seconds"] if "%d" in text else text)
+
+    def tick():
+        left["seconds"] -= 1
+        if left["seconds"] <= 0:
+            left["timer"] = 0
+            dialog.response(Gtk.ResponseType.CANCEL)
+            return False
+        say()
+        return True
+
+    say()
+    left["timer"] = GLib.timeout_add_seconds(1, tick)
+    answer = dialog.run()
+    if left["timer"]:
+        GLib.source_remove(left["timer"])
+    dialog.destroy()
+    return answer == Gtk.ResponseType.OK
+
+
+# ---------------------------------------------------------------- pictures --
+def square(pixbuf, size):
+    """The middle square of PIXBUF, scaled to SIZE."""
+    w, h = pixbuf.get_width(), pixbuf.get_height()
+    s = min(w, h)
+    sub = pixbuf.new_subpixbuf((w - s) // 2, (h - s) // 2, s, s)
+    return sub.scale_simple(size, size, GdkPixbuf.InterpType.BILINEAR)
+
+
+def cover(pixbuf, w, h):
+    """PIXBUF scaled to fill W x H, cropped in the middle."""
+    pw, ph = pixbuf.get_width(), pixbuf.get_height()
+    scale = max(w / pw, h / ph)
+    big = pixbuf.scale_simple(max(w, round(pw * scale)), max(h, round(ph * scale)),
+                              GdkPixbuf.InterpType.BILINEAR)
+    return big.new_subpixbuf((big.get_width() - w) // 2, (big.get_height() - h) // 2, w, h)
+
+
+def load_cover(path, w, h):
+    """A picture file as a W x H cover thumbnail (read at a small size, so a
+    large photograph is not decoded in full). Safe to call off the main loop."""
+    pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, w * 2, h * 2, True)
+    if pixbuf.get_width() < w or pixbuf.get_height() < h:
+        pixbuf = GdkPixbuf.Pixbuf.new_from_file(path)
+    return cover(pixbuf, w, h)
+
+
+class Picture(Gtk.DrawingArea):
+    """A picture with rounded corners; RADIUS None draws a circle."""
+
+    def __init__(self, width, height=None, radius=None):
+        super().__init__()
+        self.w, self.h = width, height or width
+        self.radius = radius
+        self.pixbuf = None
+        self.set_size_request(self.w, self.h)
+        self.set_halign(Gtk.Align.CENTER)
+        self.set_valign(Gtk.Align.CENTER)
+        self.connect("draw", self.on_draw)
+
+    def set_pixbuf(self, pixbuf):
+        if pixbuf is not None and (pixbuf.get_width(), pixbuf.get_height()) != (self.w, self.h):
+            pixbuf = cover(pixbuf, self.w, self.h)
+        self.pixbuf = pixbuf
+        self.queue_draw()
+
+    def on_draw(self, _widget, cr):
+        w, h = self.w, self.h
+        if self.radius is None:
+            cr.arc(w / 2, h / 2, min(w, h) / 2, 0, 2 * math.pi)
+        else:
+            r = self.radius
+            cr.new_sub_path()
+            cr.arc(w - r, r, r, -math.pi / 2, 0)
+            cr.arc(w - r, h - r, r, 0, math.pi / 2)
+            cr.arc(r, h - r, r, math.pi / 2, math.pi)
+            cr.arc(r, r, r, math.pi, 3 * math.pi / 2)
+            cr.close_path()
+        cr.clip()
+        if self.pixbuf is not None:
+            Gdk.cairo_set_source_pixbuf(cr, self.pixbuf, 0, 0)
+            cr.paint()
+        else:
+            colour = self.get_style_context().get_color(Gtk.StateFlags.NORMAL)
+            cr.set_source_rgba(colour.red, colour.green, colour.blue, 0.10)
+            cr.paint()
+        return False
+
+
+def show(widget, visible=True):
+    """Show WIDGET and everything in it, or hide it so that a later
+    show_all() of the page leaves it hidden."""
+    widget.set_no_show_all(False)
+    if visible:
+        widget.show_all()
+    else:
+        widget.hide()
+        widget.set_no_show_all(True)

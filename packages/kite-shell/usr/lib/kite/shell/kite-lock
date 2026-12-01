@@ -1,0 +1,428 @@
+#!/usr/bin/python3
+"""kite-lock: the KiteOS lock screen.
+
+  kite-lock                lock the screen now; return 0 once it is covered
+  kite-lock --foreground   the same, but stay in the foreground until the
+                           screen is unlocked (for looking at what it prints)
+  kite-lock --help
+
+It returns at once when the screen is locked already, and 1 when the screen
+could not be locked (no Wayland session, or a compositor without the
+ext-session-lock-v1 protocol).
+
+The screen is covered through that protocol on every monitor, also ones
+plugged in later. It shows the softened wallpaper with a large clock; a key,
+a click or a touch brings the card with the password box. Only the right
+password unlocks. If this program dies, the compositor keeps the screen
+covered; a small watcher then starts the lock screen again so that the
+password can still be typed. After unlocking nothing stays in memory.
+
+While locked: the clock wakes once a minute, on the minute; the battery
+level and Caps Lock arrive as events. Nothing else runs.
+
+Messages go to ~/.local/state/kite/lock.log (never the password).
+"""
+import os
+import select
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+APP_ID = "org.kiteos.Lock"
+APP_PATH = "/org/kiteos/Lock"
+SELF = os.path.realpath(__file__)
+UNLOCKED, FAILED, CANNOT = 0, 1, 3      # how the lock screen's own process ends
+WAIT = 20                               # seconds the caller waits for the screen to be covered
+RESTARTS = 5                            # how often the watcher starts a dead lock screen again
+IDLE_BACK = 60                          # seconds without a key before the card gives way to the clock
+
+sys.path.insert(0, os.path.dirname(SELF))
+
+
+# ------------------------------------------------------------ the caller --
+def lock_state():
+    """True: the screen is locked. False: a lock screen is starting or going.
+    None: there is none."""
+    try:
+        from gi.repository import Gio, GLib
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        reply = bus.call_sync(APP_ID, APP_PATH, "org.gtk.Actions", "Describe",
+                              GLib.Variant("(s)", ("locked",)), None,
+                              Gio.DBusCallFlags.NO_AUTO_START, 1000, None)
+        _enabled, _kind, state = reply.unpack()[0]
+        return bool(state and state[0])
+    except Exception:
+        return None
+
+
+def wait_locked(seconds=8.0):
+    """Wait for a lock screen that is starting. True once it has locked."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        state = lock_state()
+        if state is True:
+            return True
+        if state is None:
+            return False
+        time.sleep(0.1)
+    return False
+
+
+def log_file():
+    folder = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "kite")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        return open(os.path.join(folder, "lock.log"), "w")
+    except OSError:
+        return subprocess.DEVNULL
+
+
+def call():
+    """Lock and return once the screen is covered."""
+    state = lock_state()
+    if state is True or (state is False and wait_locked()):
+        return 0
+    read_end, write_end = os.pipe()
+    log = log_file()
+    subprocess.Popen([sys.executable, SELF, "--watch", str(write_end)], pass_fds=(write_end,),
+                     stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    os.close(write_end)
+    ready, _w, _x = select.select([read_end], [], [], WAIT)
+    told = os.read(read_end, 16) if ready else b""
+    if told.startswith(b"locked"):
+        return 0
+    print("kite-lock: the screen could not be locked (see ~/.local/state/kite/lock.log)", file=sys.stderr)
+    return 1
+
+
+# ----------------------------------------------------------- the watcher --
+def watch(notify_fd):
+    """Run the lock screen; start it again when it dies without unlocking.
+    This process imports nothing heavy and sleeps in wait()."""
+    child = None
+
+    def stop(_signum, _frame):
+        if child is not None and child.poll() is None:
+            child.terminate()
+        sys.exit(CANNOT)
+
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(signum, stop)
+    restarts = 0
+    while True:
+        argv = [sys.executable, SELF, "--screen"]
+        fds = ()
+        if notify_fd is not None:
+            argv.append(str(notify_fd))
+            fds = (notify_fd,)
+        child = subprocess.Popen(argv, pass_fds=fds, stdin=subprocess.DEVNULL)
+        if notify_fd is not None:
+            os.close(notify_fd)
+            notify_fd = None
+        code = child.wait()
+        if code in (UNLOCKED, CANNOT):
+            return code
+        restarts += 1
+        if restarts > RESTARTS:
+            print("kite-lock: the lock screen keeps dying; the compositor keeps the screen covered",
+                  file=sys.stderr, flush=True)
+            return FAILED
+        print("kite-lock: the lock screen died (status %s); starting it again" % code,
+              file=sys.stderr, flush=True)
+
+
+# ------------------------------------------------------- the lock screen --
+def screen(notify_fd):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, Gio, GLib, Gtk
+    try:
+        gi.require_version("GtkSessionLock", "0.1")
+        from gi.repository import GtkSessionLock
+    except (ValueError, ImportError) as e:
+        print("kite-lock: gtk-session-lock is missing: %s" % e, file=sys.stderr)
+        return CANNOT
+    from kitelock import auth, clock, people, system, ui, wallpaper
+
+    if not Gtk.init_check(sys.argv)[0]:
+        print("kite-lock: no display", file=sys.stderr)
+        return CANNOT
+    if not GtkSessionLock.is_supported():
+        print("kite-lock: this session cannot be locked (no ext-session-lock-v1)", file=sys.stderr)
+        return CANNOT
+
+    def tell(word):
+        nonlocal notify_fd
+        if notify_fd is not None:
+            try:
+                os.write(notify_fd, word + b"\n")
+                os.close(notify_fd)
+            except OSError:
+                pass
+            notify_fd = None
+
+    # One lock screen per session. A second one waits for the first to have
+    # the screen covered and leaves.
+    app = Gtk.Application(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
+    locked_action = Gio.SimpleAction.new_stateful("locked", None, GLib.Variant.new_boolean(False))
+    try:
+        app.register(None)
+        if app.get_is_remote():
+            if wait_locked():
+                tell(b"locked")
+                return UNLOCKED
+            if not os.environ.get("KITE_LOCK_AGAIN"):      # it unlocked meanwhile: lock afresh
+                os.environ["KITE_LOCK_AGAIN"] = "1"
+                os.execv(sys.executable, [sys.executable, SELF, "--screen"] +
+                         ([str(notify_fd)] if notify_fd is not None else []))
+            return CANNOT
+        app.add_action(locked_action)
+    except GLib.Error as e:
+        print("kite-lock: no session bus (%s); locking all the same" % e.message, file=sys.stderr)
+
+    def twelve_hour():
+        source = Gio.SettingsSchemaSource.get_default()
+        if source is None or source.lookup("org.gnome.desktop.interface", True) is None:
+            return False
+        return Gio.Settings.new("org.gnome.desktop.interface").get_string("clock-format") == "12h"
+
+    class Locker:
+        def __init__(self):
+            self.result = CANNOT
+            self.locked = False
+            self.checking = False
+            self.views = {}             # monitor -> (window, ui.Screen)
+            self.me = people.me()
+            self.face = people.picture(self.me)
+            self.picture = wallpaper.desktop_wallpaper()
+            self.twelve = twelve_hour()
+            self.battery_state = None
+            self.can_sleep = False
+            self.last_input = time.monotonic()
+            self.timer = 0
+            self.display = Gdk.Display.get_default()
+            self.keymap = Gdk.Keymap.get_for_display(self.display)
+            self.lock = GtkSessionLock.prepare_lock()
+
+        # -- start and end --
+        def start(self):
+            ui.load_css()
+            self.lock.connect("locked", self.on_locked)
+            self.lock.connect("finished", self.on_finished)
+            self.lock.lock_lock()
+            for i in range(self.display.get_n_monitors()):
+                self.add_monitor(self.display.get_monitor(i))
+            self.display.connect("monitor-added", lambda _d, monitor: self.add_monitor(monitor))
+            self.display.connect("monitor-removed", lambda _d, monitor: self.remove_monitor(monitor))
+            self.keymap.connect("state-changed", lambda _k: self.show_caps())
+            self.arm_clock()
+            self.stop_wake = system.on_wake(self.arm_clock)
+            self.battery = system.Battery(self.on_battery)
+            self.battery.start()
+            system.can("sleep", self.on_can_sleep)
+            if self.face is None:
+                threading.Thread(target=self.find_face, daemon=True).start()
+            for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                GLib.unix_signal_add(GLib.PRIORITY_HIGH, signum, self.on_signal)
+
+        def on_locked(self, _lock):
+            self.locked = True
+            locked_action.set_state(GLib.Variant.new_boolean(True))
+            tell(b"locked")
+
+        def on_finished(self, _lock):
+            # The compositor ended or refused the lock (another lock screen
+            # has the screen): nothing to show.
+            if not self.locked:
+                print("kite-lock: the compositor refused the lock (is the screen locked by another program?)",
+                      file=sys.stderr)
+                tell(b"refused")
+            self.leave(CANNOT)
+
+        def on_signal(self):
+            # Told to stop: leave WITHOUT unlocking. The compositor keeps the
+            # screen covered; only a password opens it.
+            self.leave(CANNOT)
+            return GLib.SOURCE_REMOVE
+
+        def unlock(self):
+            self.lock.unlock_and_destroy()
+            for window, _view in list(self.views.values()):
+                window.destroy()
+            self.views.clear()
+            self.display.sync()         # the unlock must reach the compositor before we go
+            self.leave(UNLOCKED)
+
+        def leave(self, result):
+            self.result = result
+            self.battery.stop()
+            self.stop_wake()
+            if self.timer:
+                GLib.source_remove(self.timer)
+                self.timer = 0
+            if Gtk.main_level():
+                Gtk.main_quit()
+
+        # -- monitors --
+        def add_monitor(self, monitor):
+            if monitor in self.views:
+                return
+            window = Gtk.Window()
+            ui.add_class(window, "kl-window")
+            view = ui.Screen(self.picture, lambda text, m=monitor: self.submit(m, text),
+                             hint="Press a key or click to unlock", twelve_hour=self.twelve)
+            view.card.set_person(self.me.full_name, self.face)
+            view.card.go.set_tooltip_text("Unlock")
+            view.set_battery(self.battery_state)
+            if self.can_sleep:
+                view.add_corner_button("weather-clear-night-symbolic", "Sleep", self.sleep)
+            window.add(view)
+            window.add_events(Gdk.EventMask.KEY_PRESS_MASK | Gdk.EventMask.BUTTON_PRESS_MASK |
+                              Gdk.EventMask.TOUCH_MASK)
+            window.connect("key-press-event", self.on_key, view)
+            window.connect("button-press-event", self.on_press, view)
+            window.connect("touch-event", self.on_press, view)
+            self.views[monitor] = (window, view)
+            self.lock.new_surface(window, monitor)
+            window.show_all()
+            self.show_caps()
+
+        def remove_monitor(self, monitor):
+            window, _view = self.views.pop(monitor, (None, None))
+            if window is not None:
+                window.destroy()
+
+        def each(self):
+            return [view for _window, view in self.views.values()]
+
+        # -- input --
+        def on_key(self, _window, event, view):
+            self.last_input = time.monotonic()
+            if view.stage == "clock":
+                # The first key only brings the card; it is not typed.
+                view.tick()
+                view.show_stage("card")
+                return True
+            if event.keyval == Gdk.KEY_Escape and not self.checking:
+                self.back_to_clock(view)
+                return True
+            return False
+
+        def on_press(self, _window, _event, view):
+            self.last_input = time.monotonic()
+            if view.stage == "clock":
+                view.tick()
+                view.show_stage("card")
+            return False
+
+        def back_to_clock(self, view):
+            view.card.clear()
+            view.card.say("")
+            view.show_stage("clock")
+
+        def show_caps(self):
+            on = self.keymap.get_caps_lock_state()
+            for view in self.each():
+                view.card.set_caps(on)
+
+        # -- the password --
+        def submit(self, monitor, password):
+            if self.checking or password is None or monitor not in self.views:
+                return
+            view = self.views[monitor][1]
+            self.checking = True
+            self.last_input = time.monotonic()
+            view.card.clear()           # the box is emptied after every try
+            view.card.set_busy(True)
+            view.card.say("Checking…")
+            threading.Thread(target=self.check, args=(view, password), daemon=True).start()
+
+        def check(self, view, password):
+            ok, why = auth.check(self.me.name, password)
+            GLib.idle_add(self.checked, view, ok, why)
+
+        def checked(self, view, ok, why):
+            self.checking = False
+            if ok:
+                self.unlock()
+                return GLib.SOURCE_REMOVE
+            view.card.say(why, error=True)
+            view.card.set_busy(False)
+            self.last_input = time.monotonic()
+            return GLib.SOURCE_REMOVE
+
+        # -- clock, battery, sleep, picture --
+        def arm_clock(self):
+            """Show the time now and wake again when the minute changes."""
+            if self.timer:
+                GLib.source_remove(self.timer)
+            for view in self.each():
+                view.tick()
+                # A card nobody has touched for a minute gives way to the clock.
+                if (view.stage == "card" and not self.checking
+                        and time.monotonic() - self.last_input >= IDLE_BACK):
+                    self.back_to_clock(view)
+            self.timer = GLib.timeout_add_seconds(clock.seconds_to_next_minute(), self.on_minute)
+
+        def on_minute(self):
+            self.timer = 0
+            self.arm_clock()
+            return GLib.SOURCE_REMOVE
+
+        def on_battery(self, state):
+            self.battery_state = state
+            for view in self.each():
+                view.set_battery(state)
+
+        def on_can_sleep(self, possible):
+            self.can_sleep = possible
+            if possible:
+                for view in self.each():
+                    view.add_corner_button("weather-clear-night-symbolic", "Sleep", self.sleep)
+
+        def sleep(self):
+            def done(error):
+                if error:
+                    for view in self.each():
+                        view.card.say("The computer could not go to sleep: %s" % error, error=True)
+            system.do("sleep", done)
+
+        def find_face(self):
+            icon = people.accounts_icon(self.me.name)
+            if icon:
+                GLib.idle_add(self.set_face, icon)
+
+        def set_face(self, icon):
+            self.face = icon
+            for view in self.each():
+                view.card.set_person(self.me.full_name, icon)
+            return GLib.SOURCE_REMOVE
+
+    locker = Locker()
+    locker.start()
+    Gtk.main()
+    return locker.result
+
+
+def main(args):
+    if args and args[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if args and args[0] in ("--watch", "--screen"):
+        fd = int(args[1]) if len(args) > 1 and args[1].isdigit() else None
+        return watch(fd) if args[0] == "--watch" else screen(fd)
+    if args and args[0] == "--foreground":
+        if lock_state() is True:
+            return 0
+        return screen(None)
+    if args:
+        print("kite-lock: unknown option %s (see --help)" % args[0], file=sys.stderr)
+        return 2
+    return call()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

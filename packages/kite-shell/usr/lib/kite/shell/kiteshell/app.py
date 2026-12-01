@@ -1,0 +1,175 @@
+"""The shell's application: org.kiteos.Shell, single instance.
+
+It loads the style sheets, registers the actions other programs call
+(`quick-settings`, `calendar`, `close-popups`) and starts the modules one by
+one. A module that is missing or fails is named in one log line and left
+out; the rest of the shell runs on.
+
+While idle this file costs nothing: no timer, only the application's name on
+the session bus.
+"""
+import importlib
+import os
+import signal
+import sys
+import traceback
+
+import gi
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+
+APP_ID = "org.kiteos.Shell"
+SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
+STYLES = ("shell.css", "notify.css", "start.css")
+# In this order: the wallpaper and the bar are on screen before the rest.
+MODULES = ("wallpaper", "panel", "notify", "osd", "start", "gestures", "drives")
+FIRST = ("wallpaper", "panel")
+DEBUG = bool(os.environ.get("KITE_SHELL_DEBUG"))
+
+
+def log(text):
+    print("kite-shell: %s" % text, flush=True)
+
+
+def load_styles(names=STYLES, folder=None):
+    """Load the style sheets that are there, at application priority."""
+    screen = Gdk.Screen.get_default()
+    loaded = []
+    if screen is None:
+        return loaded
+    for name in names:
+        path = os.path.join(folder or SHARE, name)
+        if not os.path.isfile(path):
+            continue
+        provider = Gtk.CssProvider()
+        try:
+            provider.load_from_path(path)
+        except GLib.Error as e:
+            log("%s: %s" % (name, e.message))
+            continue
+        Gtk.StyleContext.add_provider_for_screen(screen, provider,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        loaded.append(name)
+    return loaded
+
+
+def start_module(app, name):
+    """Import kiteshell.NAME and call its start(app). True when it runs."""
+    try:
+        module = importlib.import_module("kiteshell." + name)
+        app.parts[name] = module.start(app)
+        return True
+    except ModuleNotFoundError as e:
+        if e.name == "kiteshell." + name:
+            log("%s: not installed, left out" % name)
+        else:
+            log("%s: left out (%s)" % (name, e))
+    except Exception as e:                    # a broken part must not end the shell
+        log("%s: left out (%s: %s)" % (name, type(e).__name__, e))
+        if DEBUG:
+            traceback.print_exc()
+    return False
+
+
+class Shell(Gtk.Application):
+    def __init__(self, modules=MODULES):
+        flags = getattr(Gio.ApplicationFlags, "DEFAULT_FLAGS", None)
+        if flags is None:
+            flags = Gio.ApplicationFlags.FLAGS_NONE
+        super().__init__(application_id=APP_ID, flags=flags)
+        self.modules = tuple(modules)
+        self.parts = {}                        # module name -> what its start() returned
+        self.pending = []
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        self.hold()                            # no window of ours keeps it alive
+        load_styles()
+        for name, handler in (("quick-settings", self.on_quick_settings),
+                              ("calendar", self.on_calendar),
+                              ("close-popups", self.on_close_popups)):
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", handler)
+            self.add_action(action)
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, self.on_signal)
+        for name in self.modules:
+            if name in FIRST:
+                start_module(self, name)
+            else:
+                self.pending.append(name)
+        if self.pending:
+            GLib.idle_add(self.start_next, priority=GLib.PRIORITY_DEFAULT_IDLE)
+
+    def start_next(self):
+        """One module per turn of the main loop, so the bar is drawn first."""
+        if self.pending:
+            start_module(self, self.pending.pop(0))
+        return bool(self.pending)
+
+    def do_activate(self):
+        pass                                   # a second kite-shell: nothing to do
+
+    def do_shutdown(self):
+        for name, module in list(sys.modules.items()):
+            if name.startswith("kiteshell.") and name[10:] in self.parts:
+                stop = getattr(module, "stop", None)
+                if callable(stop):
+                    try:
+                        stop(self)
+                    except Exception as e:
+                        log("%s: %s" % (name[10:], e))
+        Gtk.Application.do_shutdown(self)
+
+    def on_signal(self):
+        self.quit()
+        return GLib.SOURCE_REMOVE
+
+    # The panel's pop-ups. They work without the panel too (opened in the
+    # bottom right corner).
+    def on_quick_settings(self, _action, _param):
+        try:
+            from . import quick
+            quick.toggle(self)
+        except Exception as e:
+            log("quick-settings: %s: %s" % (type(e).__name__, e))
+            if DEBUG:
+                traceback.print_exc()
+
+    def on_calendar(self, _action, _param):
+        try:
+            from . import clock
+            clock.toggle(self)
+        except Exception as e:
+            log("calendar: %s: %s" % (type(e).__name__, e))
+            if DEBUG:
+                traceback.print_exc()
+
+    def on_close_popups(self, _action, _param):
+        try:
+            from . import popup
+            popup.close_all()
+        except Exception as e:
+            log("close-popups: %s: %s" % (type(e).__name__, e))
+
+
+def main(argv):
+    app = Shell()
+    try:
+        app.register(None)
+    except GLib.Error as e:
+        log("cannot start: %s" % e.message)
+        return 1
+    if app.get_is_remote():
+        log("already running")
+        return 0
+    return app.run(argv[:1])
+
+
+def run_alone(module_name, argv=None):
+    """`python3 -m kiteshell.NAME`: that one module in a shell of its own
+    (another application id, so it can run beside the real one)."""
+    app = Shell(modules=(module_name,))
+    app.set_application_id("%s.Test.%s" % (APP_ID, module_name.capitalize()))
+    return app.run((argv or sys.argv)[:1])

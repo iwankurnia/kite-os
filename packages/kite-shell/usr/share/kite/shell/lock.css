@@ -1,0 +1,164 @@
+/* KiteOS lock screen and login screen: one look for both (kitelock/ui.py).
+ *
+ * Carried over from the X11 desktop's kite-login.css: a frosted card with a
+ * border in the middle of the picture, light on every background, the accent
+ * from the theme (@theme_selected_bg_color: the lock screen's comes from the
+ * wallpaper, the login screen's from /var/lib/kite/login-accent.css).
+ * Shapes follow docs/DESKTOP2.md: every button a pill or a circle, the text
+ * box a pill.
+ *
+ * The card is light by design, so the colours on it are fixed dark ones; the
+ * clock on the picture is white on a dark picture (.on-dark) and dark on a
+ * light one (.on-light).
+ */
+
+@define-color kl_ink #1b1b1b;
+@define-color kl_frost alpha(mix(#ffffff, @theme_selected_bg_color, 0.05), 0.80);
+@define-color kl_line rgba(0, 0, 0, 0.12);
+@define-color kl_danger #c42b1c;
+
+.kl-window { background-color: #1b2a3a; }
+.kl-screen { font-family: Inter, sans-serif; }
+
+/* ---- the clock on the picture ---- */
+.kl-clock { margin-bottom: 96px; }
+.kl-time { font-size: 92px; font-weight: 600; letter-spacing: -2px; }
+.kl-date { font-size: 21px; font-weight: 500; margin-top: -4px; }
+.kl-hint { font-size: 13px; font-weight: 500; margin-top: 28px; opacity: 0.85; }
+.kl-small-clock { font-size: 15px; font-weight: 600; margin-bottom: 18px; }
+
+.kl-screen.on-dark .kl-time,
+.kl-screen.on-dark .kl-date,
+.kl-screen.on-dark .kl-hint,
+.kl-screen.on-dark .kl-small-clock {
+    color: #ffffff;
+    text-shadow: 0 1px 10px rgba(0, 0, 0, 0.40);
+}
+.kl-screen.on-light .kl-time,
+.kl-screen.on-light .kl-date,
+.kl-screen.on-light .kl-hint,
+.kl-screen.on-light .kl-small-clock {
+    color: @kl_ink;
+    text-shadow: 0 1px 10px rgba(255, 255, 255, 0.55);
+}
+
+/* ---- the card ---- */
+.kl-card {
+    background-color: @kl_frost;
+    /* a border, not a shadow: GTK clips a shadow at the edge of the box that
+       holds the card, which leaves square marks at its corners */
+    border: 1px solid @kl_line;
+    border-radius: 16px;
+    padding: 28px 34px 16px;
+}
+.kl-card label { color: @kl_ink; }
+.kl-name { font-size: 20px; font-weight: 700; margin: 12px 0 16px; }
+
+/* The box: a pill, an accent ring when it has the keyboard. */
+entry.kl-entry {
+    min-height: 40px;
+    padding: 0 16px;
+    border-radius: 999px;
+    border: 1px solid rgba(0, 0, 0, 0.16);
+    background-image: none;
+    background-color: rgba(255, 255, 255, 0.95);
+    color: @kl_ink;
+    caret-color: @kl_ink;
+    box-shadow: none;
+}
+entry.kl-entry:focus {
+    border-color: @theme_selected_bg_color;
+    box-shadow: 0 0 0 1px @theme_selected_bg_color;
+}
+entry.kl-entry:disabled { opacity: 0.6; }
+entry.kl-entry selection { background-color: @theme_selected_bg_color; color: #ffffff; }
+
+/* The arrow beside the box, and the plain button that replaces both. */
+button.kl-go,
+button.kl-pill.accent {
+    min-height: 40px;
+    border-radius: 999px;
+    border: none;
+    background-image: none;
+    background-color: @theme_selected_bg_color;
+    color: #ffffff;
+    box-shadow: none;
+    text-shadow: none;
+    -gtk-icon-shadow: none;
+    transition: background-color 120ms ease-out;
+}
+button.kl-go { min-width: 40px; padding: 0; }
+button.kl-pill.accent { padding: 0 26px; font-weight: 600; }
+button.kl-go:hover, button.kl-pill.accent:hover { background-color: shade(@theme_selected_bg_color, 1.08); }
+button.kl-go:active, button.kl-pill.accent:active { background-color: shade(@theme_selected_bg_color, 0.92); }
+button.kl-go:disabled, button.kl-pill.accent:disabled { opacity: 0.5; }
+button.kl-go image, button.kl-pill.accent label { color: #ffffff; }
+
+/* Messages inside the card, not a coloured bar. */
+.kl-status { min-height: 40px; margin-top: 10px; }
+.kl-message { font-size: 13px; }
+.kl-message.error { color: @kl_danger; font-weight: 600; }
+.kl-card .kl-message.error { color: @kl_danger; }
+.kl-card .kl-caps { font-size: 12px; color: alpha(@kl_ink, 0.70); }
+
+/* ---- the corners: round buttons and pills on the picture ---- */
+.kl-corner { margin: 22px; }
+button.kl-round,
+button.kl-pill,
+.kl-chip {
+    min-height: 40px;
+    border-radius: 999px;
+    border: 1px solid @kl_line;
+    background-image: none;
+    background-color: @kl_frost;
+    color: @kl_ink;
+    box-shadow: none;
+    text-shadow: none;
+    -gtk-icon-shadow: none;
+    transition: background-color 120ms ease-out;
+}
+button.kl-round { min-width: 40px; padding: 0; }
+button.kl-pill { padding: 0 16px; font-weight: 500; }
+.kl-chip { padding: 0 14px; font-size: 13px; font-weight: 600; }
+.kl-chip label, .kl-chip image, button.kl-round image, button.kl-pill label, button.kl-pill image { color: @kl_ink; }
+button.kl-round:hover, button.kl-pill:hover { background-color: #ffffff; }
+button.kl-round:active, button.kl-pill:active { background-color: shade(#ffffff, 0.94); }
+
+/* ---- the login screen's people ---- */
+.kl-people { margin: 0 0 14px; }
+.kl-people flowboxchild { padding: 2px; border-radius: 999px; background: none; outline: none; }
+button.kl-person {
+    min-height: 32px;
+    padding: 0 12px 0 4px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    background-image: none;
+    background-color: rgba(0, 0, 0, 0.05);
+    color: @kl_ink;
+    box-shadow: none;
+    text-shadow: none;
+    font-weight: 500;
+    transition: background-color 120ms ease-out;
+}
+button.kl-person:hover { background-color: rgba(0, 0, 0, 0.09); }
+button.kl-person:checked {
+    background-color: alpha(@theme_selected_bg_color, 0.16);
+    border-color: alpha(@theme_selected_bg_color, 0.55);
+}
+button.kl-person label { color: @kl_ink; }
+
+/* ---- the session chooser's list ---- */
+popover.kl-menu { border-radius: 12px; border: 1px solid @kl_line; padding: 6px; background-color: #ffffff; }
+popover.kl-menu modelbutton, popover.kl-menu button {
+    min-height: 34px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: none;
+    background-image: none;
+    background-color: transparent;
+    color: @kl_ink;
+    box-shadow: none;
+}
+popover.kl-menu button:hover { background-color: rgba(0, 0, 0, 0.06); }
+popover.kl-menu button:checked { background-color: alpha(@theme_selected_bg_color, 0.16); font-weight: 600; }
+popover.kl-menu button label { color: @kl_ink; }
