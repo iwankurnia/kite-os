@@ -1256,27 +1256,44 @@ def _make_start(app):
             self.close()
 
         def ask_logind(self):
-            """Sleep and Hibernate only when logind says they can be done
-            (Secure Boot refuses hibernation, a desktop may have no sleep):
-            asked each time the menu opens, without waiting (A1-17)."""
-            for label, method in (("Sleep", "CanSuspend"), ("Hibernate", "CanHibernate")):
-                row = self.power_rows.get(label)
-                if row is None:
-                    continue
+            """Only what logind says can be done (Secure Boot refuses
+            hibernation, a desktop may have no sleep), with the same rule as
+            the power button's card (kiteshell.power.choices): asked each
+            time the menu opens, without waiting (A1-17)."""
+            ids = {"Sleep": "sleep", "Hibernate": "hibernate", "Restart": "reboot", "Shut down": "poweroff"}
+            methods = ("CanSuspend", "CanHibernate", "CanPowerOff", "CanReboot")
+            answers = {}
 
-                def done(bus, result, row=row):
-                    try:
-                        answer = bus.call_finish(result).unpack()[0]
-                    except GLib.Error:
-                        return                      # no logind (a container): leave it shown
-                    row.set_visible(answer in ("yes", "challenge"))
+            def apply():
                 try:
-                    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-                    bus.call("org.freedesktop.login1", "/org/freedesktop/login1",
-                             "org.freedesktop.login1.Manager", method, None, GLib.VariantType("(s)"),
-                             Gio.DBusCallFlags.NONE, 2000, None, done)
+                    from . import power
+                    offered = {cid for cid, _i, _l, _c in power.choices(answers)}
+                except Exception as e:              # the power module is missing: logind's word alone
+                    print("kiteshell.start: power: %s" % e, file=sys.stderr)
+                    offered = {cid for label, cid in ids.items()
+                               if answers.get({"sleep": "CanSuspend", "hibernate": "CanHibernate",
+                                               "reboot": "CanReboot", "poweroff": "CanPowerOff"}[cid],
+                                              "yes") in ("yes", "challenge")}
+                for label, cid in ids.items():
+                    row = self.power_rows.get(label)
+                    if row is not None:
+                        row.set_visible(cid in offered)
+
+            def done(bus, result, method):
+                try:
+                    answers[method] = bus.call_finish(result).unpack()[0]
                 except GLib.Error:
-                    pass
+                    answers[method] = None          # no logind (a container): as if yes
+                if len(answers) == len(methods):
+                    apply()
+            try:
+                bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            except GLib.Error:
+                return
+            for method in methods:
+                bus.call("org.freedesktop.login1", "/org/freedesktop/login1",
+                         "org.freedesktop.login1.Manager", method, None, GLib.VariantType("(s)"),
+                         Gio.DBusCallFlags.NONE, 2000, None, done, method)
 
         def power(self, cmd):
             self.close(animate=False)

@@ -6,6 +6,9 @@
 #   kite-shell-guard            run the shell, restart it after a crash
 #   kite-shell-guard --help     this text
 #
+# The shell's output (each part's log lines, Python tracebacks) goes to
+# ~/.cache/kite/shell.log; the last session's is kept as shell.log.old.
+#
 # A clean exit (status 0: logging out, SIGTERM, a second copy that only woke
 # the first) ends the guard too; so does the compositor going away (the
 # session is over). Anything else (a crash, a kill by the out-of-memory
@@ -18,12 +21,14 @@
 # Costs while idle: none. This is a small sh process that sleeps in wait(2)
 # until the shell ends; no timer, no polling.
 case "${1:-}" in
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 
 SHELL_BIN=${KITE_SHELL_BIN:-/usr/lib/kite/shell/kite-shell}
 CRASH_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/kite"
 CRASH_LOG="$CRASH_DIR/shell-crash.log"
+LOG="$CRASH_DIR/shell.log"
+LOG_MAX=1048576      # past 1 MiB the log starts again (checked at each start)
 RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 
 child=""
@@ -55,6 +60,15 @@ compositor_there() {
     esac
 }
 
+rotate() {
+    if [ -f "$LOG" ] && { [ "${1:-}" = always ] || [ "$(wc -c <"$LOG")" -gt "$LOG_MAX" ]; }; then
+        mv -f "$LOG" "$LOG.old"
+    fi
+}
+mkdir -p "$CRASH_DIR" 2>/dev/null
+rotate always
+exec >>"$LOG" 2>&1
+
 recent=""           # start times (seconds) within the last minute
 delay=0
 while :; do
@@ -76,6 +90,9 @@ while :; do
     else
         delay=0
     fi
+    rotate
+    exec >>"$LOG" 2>&1
+    echo "$(date '+%Y-%m-%d %H:%M:%S') kite-shell-guard: starting kite-shell"
     "$SHELL_BIN" &
     child=$!
     wait "$child"
