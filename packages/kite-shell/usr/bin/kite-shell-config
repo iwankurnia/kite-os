@@ -127,11 +127,34 @@ def keyboard_layer():
     return {"input": layer} if layer else {}
 
 
+def own_plugins(config):
+    """KiteOS's own window animations (the kite-animate plug-in, package
+    kite-wayfire-plugins) take the place of Wayfire's `animate` when the
+    plug-in is installed; without it the stock one stays, so a computer
+    without that package still animates. Never both: they would fight."""
+    import glob
+    core = config.setdefault("core", {})
+    plugins = core.get("plugins", "").split()
+    pattern = os.environ.get("KITE_WAYFIRE_PLUGINS", "/usr/lib/*/wayfire")
+    have = any(os.path.isfile(os.path.join(d, "libkite-animate.so")) for d in glob.glob(pattern))
+    want, drop = ("kite-animate", "animate") if have else ("animate", "kite-animate")
+    plugins = [want if p == drop else p for p in plugins]
+    if want not in plugins:
+        plugins.insert(0, want)
+    seen, unique = set(), []
+    for p in plugins:
+        if p not in seen:
+            seen.add(p)
+            unique.append(p)
+    core["plugins"] = " ".join(unique)
+    return config
+
+
 def build():
-    config = merge(read(os.path.join(DATA, "wayfire.ini")),
-                   read(os.path.join(DATA, "wayfire-%s.ini" % key_style())),
-                   keyboard_layer(),
-                   read(CHOICES))
+    config = own_plugins(merge(read(os.path.join(DATA, "wayfire.ini")),
+                               read(os.path.join(DATA, "wayfire-%s.ini" % key_style())),
+                               keyboard_layer(),
+                               read(CHOICES)))
     header = ("# Written by kite-shell-config: do not edit, it is replaced on every change.\n"
               "# Your own choices go through `kite-shell-config set` (~/.config/kite/shell.ini).\n")
     text = render(config, header)

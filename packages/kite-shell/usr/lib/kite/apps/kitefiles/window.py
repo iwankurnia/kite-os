@@ -309,9 +309,14 @@ class FilesWindow(kiteui.Window):
             self._update_free(location)
         self._update_header()
         self.sidebar.select_location(location)
-        focus = self.get_focus()
-        if not isinstance(focus, Gtk.Entry):
+        GLib.idle_add(self._focus_files)
+
+    def _focus_files(self):
+        """After a click in the side bar or the path bar the keys belong to the
+        files again (arrows, type-ahead), unless a text field is in use."""
+        if not isinstance(self.get_focus(), Gtk.Entry):
             self.view.widget.grab_focus()
+        return False
 
     def _load_failed(self, message):
         kiteui.message(self, "Could not open this folder", message, error=True)
@@ -972,9 +977,8 @@ class FilesWindow(kiteui.Window):
 
     def to_clipboard(self, op):
         paths = self.selection()
-        if not paths or self.location == "trash:" and op == "copy":
-            if not paths:
-                return
+        if not paths or self.location == "trash:":
+            return              # restore first: the Trash is not a place to copy from
         self.app.clipboard.put(op, paths)
         n = len(paths)
         self.status.set_text("%s %s · paste with Ctrl+V" % (

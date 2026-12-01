@@ -33,6 +33,7 @@ import fnmatch
 import glob
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -462,12 +463,13 @@ class AppIndex:
         return None
 
 
-def group_processes(procs, uid, index, window_pids=None, admin=False):
+def group_processes(procs, uid, index, window_pids=None, admin=False, window_apps=None):
     """Group processes into apps. Returns a list of dicts:
     key, kind ('app', 'background' or 'system'), name, icon, pids, endable.
     WINDOW_PIDS: processes that have a window (None: not known, then a
     matching .desktop file makes an app). ADMIN: any process but the desktop's
-    own and init can be ended."""
+    own and init can be ended. WINDOW_APPS: {pid: app id} of the windows; a
+    window's app id names its group before the program name does."""
     root_of = {}
 
     def root(pid):
@@ -496,7 +498,14 @@ def group_processes(procs, uid, index, window_pids=None, admin=False):
         prog = program_name(p)
         mine = p.uid == uid
         shell = p.comm in DESKTOP_SHELL
-        app = index.find(prog, p.comm) if mine and not shell else None
+        app = None
+        if mine and not shell:
+            for pid in sorted(pids):
+                if window_apps and pid in window_apps:
+                    app = index.find_id(window_apps[pid])
+                    if app:
+                        break
+            app = app or index.find(prog, p.comm)
         if window_pids is None:
             is_app = bool(app)
         else:
@@ -512,87 +521,115 @@ def group_processes(procs, uid, index, window_pids=None, admin=False):
     return out
 
 
-def window_pids():
-    """PIDs that own a top-level window (_NET_CLIENT_LIST + _NET_WM_PID), from
-    libX11 directly; None without an X display."""
-    import ctypes
-    import ctypes.util
-    lib = ctypes.util.find_library("X11")
-    if not lib or not os.environ.get("DISPLAY"):
-        return None
-    x = ctypes.CDLL(lib)
-    x.XOpenDisplay.restype = ctypes.c_void_p
-    x.XDefaultRootWindow.restype = ctypes.c_ulong
-    x.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
-    x.XInternAtom.restype = ctypes.c_ulong
-    x.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
-    x.XGetWindowProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long, ctypes.c_long,
-                                     ctypes.c_int, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
-                                     ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_ulong),
-                                     ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_void_p)]
-    x.XFree.argtypes = [ctypes.c_void_p]
-    x.XCloseDisplay.argtypes = [ctypes.c_void_p]
-    d = x.XOpenDisplay(None)
-    if not d:
-        return None
+def app_windows(views):
+    """The compositor's view list -> {pid: app id} of the app windows. The
+    shell's own surfaces (wallpaper, panel, Start, pop-ups: role
+    "desktop-environment") are not app windows; neither is a view without a
+    process."""
+    out = {}
+    for v in views or ():
+        if not isinstance(v, dict) or v.get("role") != "toplevel":
+            continue
+        try:
+            pid = int(v.get("pid") or 0)
+        except (TypeError, ValueError):
+            continue
+        if pid > 0:
+            out.setdefault(pid, v.get("app-id") or "")
+    return out
 
-    def prop(win, name):
-        atype, afmt = ctypes.c_ulong(), ctypes.c_int()
-        n, after, data = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_void_p()
-        if x.XGetWindowProperty(d, win, x.XInternAtom(d, name, 0), 0, 65536, 0, 0, ctypes.byref(atype),
-                                ctypes.byref(afmt), ctypes.byref(n), ctypes.byref(after), ctypes.byref(data)) != 0:
-            return []
-        if not data.value:
-            return []
-        vals = list(ctypes.cast(data, ctypes.POINTER(ctypes.c_ulong))[:n.value]) if afmt.value == 32 else []
-        x.XFree(data)
-        return vals
 
+def _wf():
+    """kiteshell.wf (the compositor's IPC), or None where it is not installed."""
+    if SHELL_LIB not in sys.path:
+        sys.path.insert(0, SHELL_LIB)
     try:
-        out = set()
-        for win in prop(x.XDefaultRootWindow(d), b"_NET_CLIENT_LIST"):
-            out.update(prop(win, b"_NET_WM_PID"))
-        return out
-    finally:
-        x.XCloseDisplay(d)
+        from kiteshell import wf
+    except Exception:                          # not installed, or broken: no window list
+        return None
+    return wf
+
+
+def window_list():
+    """{pid: app id} of the windows open now, from the compositor; None when
+    no compositor answers (then a matching .desktop file makes an app)."""
+    wf = _wf()
+    if wf is None:
+        return None
+    try:
+        return app_windows(wf.call("window-rules/list-views", timeout=1.0))
+    except wf.Error:
+        return None
+
+
+def window_pids():
+    """PIDs that own an app window, from the compositor; None when unknown."""
+    w = window_list()
+    return None if w is None else set(w)
 
 
 # ------------------------------------------------------------ startup apps --
+def autostart_dirs():
+    """The system autostart folders, the one found first winning."""
+    if AUTOSTART_SYSTEM:
+        return [d for d in (AUTOSTART_KITE, AUTOSTART_SYSTEM) if d]
+    dirs = (os.environ.get("XDG_CONFIG_DIRS") or SESSION_CONFIG_DIRS).split(":")
+    return [os.path.join(d, "autostart") for d in dirs if d]
+
+
+def autostart_skip():
+    return {line.strip() for line in read(AUTOSTART_SKIP).splitlines()
+            if line.strip() and not line.startswith("#")}
+
+
+def essential(file):
+    return any(fnmatch.fnmatch(file, pattern) for pattern in ESSENTIAL_STARTUP)
+
+
 def startup_entries():
-    """Autostart entries for XFCE: [{file, name, comment, icon, enabled}]."""
-    files = {}
-    for d in (AUTOSTART_SYSTEM, AUTOSTART_KITE, AUTOSTART_USER):
+    """Autostart entries the KiteOS session starts (kite-autostart's rules:
+    OnlyShowIn / NotShowIn KiteOS, TryExec, the skip list):
+    [{file, name, comment, icon, enabled, essential}]."""
+    system = {}
+    for d in reversed(autostart_dirs()):                  # earlier folders win
         for path in glob.glob(os.path.join(d, "*.desktop")):
-            files[os.path.basename(path)] = path            # the user's copy wins
+            system[os.path.basename(path)] = path
+    files = dict(system)
+    for path in glob.glob(os.path.join(AUTOSTART_USER, "*.desktop")):
+        files[os.path.basename(path)] = path              # the user's copy wins
+    skipped = autostart_skip()
     out = []
     for name, path in sorted(files.items()):
-        if os.path.dirname(path) == AUTOSTART_KITE and \
-                (desktop_entry(path) or {}).get("Hidden", "false") == "true":
+        if name in skipped:
+            continue                    # a helper of the X11 session: never started here
+        base = desktop_entry(system[name]) if name in system else None
+        if base and base.get("Hidden", "false") == "true":
             continue                    # switched off by KiteOS: not a startup app here
         e = desktop_entry(path)
-        sysfile = os.path.join(AUTOSTART_SYSTEM, name)
-        base = desktop_entry(sysfile) if path != sysfile and os.path.exists(sysfile) else None
         if not e:
             continue
-        info = dict(base or {}, **e)
-        only = info.get("OnlyShowIn", "")
-        if (only and "XFCE" not in only.split(";")) or "XFCE" in info.get("NotShowIn", "").split(";"):
+        info = dict(base or {}, **e) if path != system.get(name) else e
+        only = [d for d in info.get("OnlyShowIn", "").split(";") if d]
+        if (only and DESKTOP not in only) or DESKTOP in info.get("NotShowIn", "").split(";"):
+            continue
+        if info.get("TryExec") and not shutil.which(info["TryExec"]):
             continue
         if not info.get("Name"):
             continue
         enabled = e.get("Hidden", "false") != "true" and info.get("X-GNOME-Autostart-enabled", "true") != "false"
         out.append({"file": name, "name": info["Name"], "comment": info.get("Comment", ""),
                     "icon": info.get("Icon") or "application-x-executable", "enabled": enabled,
-                    "essential": name in ESSENTIAL_STARTUP})
+                    "essential": essential(name)})
     return out
 
 
 def set_startup(file, enabled):
     """Switch an autostart entry on or off for this user (a copy in
-    ~/.config/autostart with Hidden=, as XFCE's own Session settings do)."""
+    ~/.config/autostart with Hidden=, as Settings > Apps does)."""
     os.makedirs(AUTOSTART_USER, exist_ok=True)
     user = os.path.join(AUTOSTART_USER, file)
-    src = user if os.path.exists(user) else os.path.join(AUTOSTART_SYSTEM, file)
+    src = user if os.path.exists(user) else next(
+        (os.path.join(d, file) for d in autostart_dirs() if os.path.exists(os.path.join(d, file))), user)
     lines = read(src).splitlines()
     out, in_entry, done = [], False, False
     for line in lines:
@@ -601,7 +638,8 @@ def set_startup(file, enabled):
                 out.append("Hidden=%s" % ("false" if enabled else "true"))
                 done = True
             in_entry = line.strip() == "[Desktop Entry]"
-        if in_entry and line.startswith("Hidden="):
+        # X-GNOME-Autostart-enabled=false would keep it off whatever Hidden says
+        if in_entry and line.startswith(("Hidden=", "X-GNOME-Autostart-enabled=")):
             if not done:
                 out.append("Hidden=%s" % ("false" if enabled else "true"))
                 done = True
@@ -642,7 +680,9 @@ def fmt_uptime(s):
 
 def dump():
     procs = list_procs()
-    groups = group_processes(procs, os.getuid(), AppIndex(), window_pids())
+    windows = window_list()
+    groups = group_processes(procs, os.getuid(), AppIndex(), None if windows is None else set(windows),
+                             window_apps=windows)
     for g in sorted(groups, key=lambda g: ("app", "background", "system").index(g["kind"])):
         mem = sum(procs[p].mem for p in g["pids"])
         print("%-10s %-32s %3d proc %9s" % (g["kind"], g["name"][:32], len(g["pids"]), fmt_bytes(mem)))

@@ -704,9 +704,6 @@ class FolderView(Gtk.Box):
                 self.grid.scroll_to_path(first, False, 0, 0)
             else:
                 self.tree.set_cursor(first, None, False)
-                for p in paths:
-                    if p in wanted:
-                        break
                 self.tree.scroll_to_cell(first, None, False, 0, 0)
 
     def select_all(self):
