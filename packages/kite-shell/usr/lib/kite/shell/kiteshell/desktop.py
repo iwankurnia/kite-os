@@ -1287,6 +1287,11 @@ class Desktop:
         return False
 
     def on_entry_key(self, _entry, event):
+        if DEBUG:
+            log("entry key %s" % Gdk.keyval_name(event.keyval))
+        if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
+            self.finish_rename(True)
+            return True
         if event.keyval == Gdk.KEY_Escape:
             self.cancel_rename()
             self.take_keyboard()

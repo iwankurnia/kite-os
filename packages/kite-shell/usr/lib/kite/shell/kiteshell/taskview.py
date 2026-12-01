@@ -162,7 +162,7 @@ class Card:
         # round a GtkOverlay hears nothing: the overlay has its own window.)
         self.root = Gtk.Overlay()
         self.root.get_style_context().add_class("tv-card")
-        self.box = Gtk.EventBox(visible_window=False)
+        self.box = Gtk.EventBox(visible_window=False, above_child=True)   # over the picture's window
         self.box.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK
                             | Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK)
         overlay = self.root
@@ -208,9 +208,9 @@ class Card:
         # Onto the close button (or back from it): still on the card.
         if event.detail == Gdk.NotifyType.INFERIOR:
             return False
-        ok, x, y = widget.translate_coordinates(self.root, int(event.x), int(event.y))
+        point = widget.translate_coordinates(self.root, int(event.x), int(event.y))
         a = self.root.get_allocation()
-        if ok and 0 <= x < a.width and 0 <= y < a.height:
+        if point is not None and 0 <= point[0] < a.width and 0 <= point[1] < a.height:
             return False
         self.hover = False
         self.close.hide()
@@ -237,6 +237,7 @@ class Card:
         self.entry.connect("key-press-event", self.on_key)
         self.entry.connect("focus-out-event", lambda *_a: self.finish(save=True) and False)
         self.label.hide()
+        self.box.set_above_child(False)           # the field takes clicks
         self.name_slot.set_center_widget(self.entry)
         self.entry.show()
         self.view.keyboard_to_strip(True)
@@ -257,6 +258,7 @@ class Card:
         entry.destroy()
         self.name_slot.set_center_widget(self.label)
         self.label.show()
+        self.box.set_above_child(True)
         self.view.keyboard_to_strip(False)
         if save:
             self.view.model.rename(self.index, text)    # the model's listener rebuilds the strip

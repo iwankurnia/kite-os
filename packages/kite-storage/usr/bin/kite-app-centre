@@ -910,6 +910,7 @@ class AppCentre:
         outer.pack_start(right, True, True, 0)
         self.win.add(outer)
         self.win.show_all()
+        self.show_disc("home")                 # after show_all: the results wait for a search
         self.stack.set_visible_child_name(page)
         self.on_page()
         for row in self.nav.get_children():
@@ -997,9 +998,9 @@ class AppCentre:
         self.disc_search.connect("search-changed", self.on_search_changed)
         self.search_timer = None
         box.pack_start(row, False, False, 0)
-        self.disc_view = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
-        self.disc_view.set_vhomogeneous(False)
-        self.disc_view.set_interpolate_size(False)
+        # Home and the results take turns (plain boxes: a GtkStack here lost its
+        # height when the page was first shown hidden)
+        self.disc_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         # Home
         self.home = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.home_note = label("Looking at what can be installed…", dim=True, wrap=True)
@@ -1008,17 +1009,28 @@ class AppCentre:
         self.home.pack_start(self.featured, False, False, 0)
         self.shelves = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.home.pack_start(self.shelves, False, False, 0)
-        self.disc_view.add_named(self.home, "home")
+        self.disc_view.pack_start(self.home, False, False, 0)
         # Results
         results = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.disc_status = label("", dim=True, wrap=True)
         results.pack_start(self.disc_status, False, False, 0)
         self.disc_list = list_card()
         results.pack_start(self.disc_list, False, False, 0)
-        self.disc_view.add_named(results, "results")
+        self.disc_results = results
+        self.disc_view.pack_start(results, False, False, 0)
         box.pack_start(self.disc_view, False, False, 4)
         self.home_loaded = False
         return scroller
+
+    def show_disc(self, which):
+        """Home or the search results."""
+        self.home.set_visible(which == "home")
+        if which == "results":
+            self.disc_results.show()
+            self.disc_list.set_visible(bool(self.disc_list.get_children()))   # no empty card
+        else:
+            self.disc_results.hide()
+        self.disc_view.queue_resize()
 
     def on_search_changed(self, entry):
         """Search as you type (as the Store does), after a short pause; an
@@ -1029,7 +1041,7 @@ class AppCentre:
         term = entry.get_text().strip()
         if not term:
             self.last_search = ""
-            self.disc_view.set_visible_child_name("home")
+            self.show_disc("home")
             return
         if len(term) >= 3:
             self.search_timer = GLib.timeout_add(600, self.search_later)
@@ -1589,7 +1601,7 @@ class AppCentre:
             return
         self.last_search = term
         self.disc_status.set_text("Searching for “%s”…" % term)
-        self.disc_view.set_visible_child_name("results")
+        self.show_disc("results")
         clear(self.disc_list)
 
         def work():
@@ -1629,7 +1641,7 @@ class AppCentre:
             if r["installed"]:
                 c.pack_start(badge("Installed", "installed"), False, False, 0)          # read, not clicked
             else:
-                c.pack_start(button("Install", self.install, r["name"], cls="suggested-action"),
+                c.pack_start(button("Install", self.install, r["name"]),
                              False, False, 0)
             self.disc_list.pack_start(c, False, False, 0)
         for child in self.disc_list.get_children():        # the card itself is no_show_all

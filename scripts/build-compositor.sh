@@ -16,7 +16,7 @@ PKG=kite-wayfire-plugins
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q --no-install-recommends \
-    wayfire-dev g++ meson ninja-build pkg-config dpkg-dev
+    wayfire-dev g++ meson ninja-build pkg-config dpkg-dev nlohmann-json3-dev libgdk-pixbuf-2.0-dev
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -52,7 +52,7 @@ Section: x11
 Priority: optional
 Architecture: $arch
 Installed-Size: $size
-Depends: wayfire (>= 0.9.0), wayfire (<< 0.10~), libc6, libstdc++6, libgcc-s1, libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libglib2.0-0t64
+Depends: wayfire (>= 0.9.0), wayfire (<< 0.10~), libc6, libstdc++6, libgcc-s1, libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libglib2.0-0t64, libgdk-pixbuf-2.0-0
 Maintainer: KiteOS <6760806+iwankurnia@users.noreply.github.com>
 Description: KiteOS's own Wayfire plug-ins
  kite-animate gives app windows Windows 11's motion: they grow in and fade

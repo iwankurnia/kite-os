@@ -1,5 +1,6 @@
 """The Gtk.Application: org.kiteos.Files, one process for all windows, gone
 when the last window closes (no background service)."""
+import faulthandler
 import os
 import signal
 
@@ -99,6 +100,9 @@ def main(argv):
         else:
             fixed.append(os.path.abspath(os.path.expanduser(a)))
     app = FilesApp()
+    # `kill -USR2 PID` prints every thread's Python stack to stderr (the
+    # session log): how a hang is found on a real computer. Costs nothing.
+    faulthandler.register(signal.SIGUSR2, all_threads=True)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (app.stop_now(), False)[1])
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: (app.stop_now(), False)[1])
     return app.run(fixed)

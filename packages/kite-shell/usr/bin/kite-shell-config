@@ -131,11 +131,13 @@ def keyboard_layer():
 # each replaces; the last field says whether it is added when the list has
 # neither (animations: yes; a missing decoration was the user's choice: no).
 OWN_PLUGINS = (("kite-animate", "animate", True),
-               ("kite-decor", "decoration", False))
+               ("kite-decor", "decoration", False),
+               ("kite-switcher", "switcher", False))      # Alt+Tab card
 # KiteOS's own plug-ins that work beside a stock one (they replace nothing):
 # added right after it when installed, taken out when not.
 OWN_ADDONS = (("kite-place", "place"),             # title bars never off screen
-              ("kite-scale-titles", "scale"))      # Task view's window labels
+              ("kite-scale-titles", "scale"),      # Task view's window labels
+              ("kite-peek", "scale"))              # taskbar hover previews and peek
 
 
 def own_plugins(config):

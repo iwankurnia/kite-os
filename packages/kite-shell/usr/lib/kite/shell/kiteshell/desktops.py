@@ -35,6 +35,7 @@ from . import wf
 
 MAX_DESKTOPS = 8           # what the strip in Task view shows at 1366 px
 SWITCH_MS = 180            # vswitch's slide ([vswitch] duration)
+RELOAD_MS = 150            # Wayfire applies a rewritten wayfire.ini within this
 
 
 # ------------------------------------------------------------ pure logic --
@@ -347,17 +348,24 @@ class Desktops:
         self.store()
         after = current_after_close(before, index)
 
-        def shrink():
-            self.shrink_source = 0
-            self.set_grid(self.count)
+        from gi.repository import GLib
+
+        def finish():
             self.busy = False
             self.changed()
             if done:
                 done()
             return False
+
+        def shrink():
+            self.shrink_source = 0
+            self.set_grid(self.count)
+            # Wayfire reads its settings again a moment later; Task view
+            # opening in the middle of that loses scale's window labels.
+            GLib.timeout_add(RELOAD_MS, finish)
+            return False
         if after != before:
             self.switch(after)
-            from gi.repository import GLib
             self.shrink_source = GLib.timeout_add(SWITCH_MS + 80, shrink)
         else:
             shrink()
