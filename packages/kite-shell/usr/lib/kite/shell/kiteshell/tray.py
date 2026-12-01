@@ -295,6 +295,7 @@ class Item:
         self.menu_drop = 0
         self.pending = None
         self.wait = 0
+        self.wanted = False
         self.alive = True
         self.button = Gtk.Button()
         self.button.set_valign(Gtk.Align.CENTER)
@@ -480,6 +481,7 @@ class Item:
             GLib.source_remove(self.menu_drop)
             self.menu_drop = 0
         self.pending = event.copy() if event is not None else None
+        self.wanted = True
         if self.menu is None:
             import gi
             gi.require_version("DbusmenuGtk3", "0.4")
@@ -489,7 +491,7 @@ class Item:
             self.menu.attach_to_widget(self.button, None)
             self.menu.connect("hide", self.on_menu_hidden)
             # Its entries arrive a moment later.
-            self.menu.connect("add", lambda *_a: GLib.idle_add(self.popup_menu))
+            self.menu.get_client().connect("layout-updated", lambda *_a: GLib.idle_add(self.popup_menu))
             self.wait = GLib.timeout_add(400, self.popup_menu)
         else:
             self.popup_menu()
@@ -500,9 +502,11 @@ class Item:
             GLib.source_remove(self.wait)
             self.wait = 0
         menu = self.menu
-        if menu is None or not self.alive or menu.get_visible() or not menu.get_children():
+        if menu is None or not self.alive or not self.wanted or not menu.get_children():
             return False
+        self.wanted = False
         event, self.pending = self.pending, None
+        menu.set_property("rect-anchor-dy", -4)
         menu.popup_at_widget(self.button, Gdk.Gravity.NORTH, Gdk.Gravity.SOUTH, event)
         return False
 
@@ -513,7 +517,7 @@ class Item:
 
     def drop_menu(self):
         self.menu_drop = 0
-        if self.menu is not None and not self.menu.get_visible():
+        if self.menu is not None and not self.menu.get_mapped():
             self.menu.destroy()
             self.menu = None
         return False
