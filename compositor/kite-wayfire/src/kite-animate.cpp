@@ -36,6 +36,7 @@
 #include <wayfire/signal-definitions.hpp>
 #include <wayfire/toplevel-view.hpp>
 #include <wayfire/util.hpp>
+#include <wayfire/util/log.hpp>
 #include <wayfire/view-transform.hpp>
 #include <wayfire/view.hpp>
 
@@ -47,6 +48,13 @@
 #include <vector>
 
 #include "kite-easing.hpp"
+
+// -DKITE_ANIMATE_VERBOSE logs every animation's start and end (for the rig).
+#ifdef KITE_ANIMATE_VERBOSE
+    #define KITE_LOG(...) LOGI(__VA_ARGS__)
+#else
+    #define KITE_LOG(...) LOGD(__VA_ARGS__)
+#endif
 
 namespace kite
 {
@@ -156,6 +164,7 @@ class window_animation_t : public wf::custom_data_t
         wf::scene::set_node_enabled(view->get_root_node(), true);
         view->connect(&on_set_output);
         view->connect(&on_unmapped);
+        KITE_LOG("kite-animate: start ", view->get_id());
     }
 
     ~window_animation_t() override
@@ -166,6 +175,8 @@ class window_animation_t : public wf::custom_data_t
         drop_snapshot();
         view->get_transformed_node()->rem_transformer(transformer);
         wf::scene::set_node_enabled(view->get_root_node(), false);
+        damage_touched();
+        KITE_LOG("kite-animate: drop ", view->get_id());
     }
 
     window_animation_t(const window_animation_t&) = delete;
@@ -211,6 +222,31 @@ class window_animation_t : public wf::custom_data_t
         return finished;
     }
 
+    // The output is going away: never touch it again.
+    void forget_output(wf::output_t *wo)
+    {
+        if (damage_on == wo)
+        {
+            damage_on = nullptr;
+        }
+
+        if (output == wo)
+        {
+            attach(nullptr);
+        }
+    }
+
+    bool is_minimizing() const
+    {
+        return !finished && (kind == kind_t::MINIMIZE);
+    }
+
+    // The pose the animation is heading for.
+    pose_t target() const
+    {
+        return to;
+    }
+
     wf::output_t *get_output() const
     {
         return output;
@@ -224,6 +260,9 @@ class window_animation_t : public wf::custom_data_t
     std::shared_ptr<wf::scene::view_2d_transformer_t> transformer;
     std::shared_ptr<snapshot_node_t> snapshot;
     wf::output_t *output = nullptr;
+    // The output last animated on, and the area drawn on there.
+    wf::output_t *damage_on = nullptr;
+    wf::region_t touched;
 
     kind_t kind = kind_t::SHOW;
     pose_t from, to;
@@ -247,6 +286,26 @@ class window_animation_t : public wf::custom_data_t
         transformer->translation_x = pose.dx;
         transformer->translation_y = pose.dy;
         node->end_transform_update();
+        touched |= node->get_bounding_box();
+    }
+
+    // Repaints everything the animation drew on, once, when it is dropped, so
+    // that no stale picture of the window can stay behind.
+    void damage_touched()
+    {
+        if (!damage_on || touched.empty())
+        {
+            return;
+        }
+
+        for (auto wo : wf::get_core().output_layout->get_outputs())
+        {
+            if (wo == damage_on)
+            {
+                wo->render->damage(touched);
+                break;
+            }
+        }
     }
 
     // Runs before each frame of the output while the animation lasts.
@@ -294,6 +353,7 @@ class window_animation_t : public wf::custom_data_t
         output = new_output;
         if (output)
         {
+            damage_on = output;
             output->render->add_effect(&step, wf::OUTPUT_EFFECT_PRE);
             output->render->schedule_redraw();
         }
@@ -467,6 +527,11 @@ class kite_animate_t : public wf::plugin_interface_t, private wf::per_output_tra
 
             if (!output || (anim->get_output() == output) || (view->get_output() == output))
             {
+                if (output)
+                {
+                    anim->forget_output(output);
+                }
+
                 drop(view.get());
             }
         }
@@ -585,8 +650,25 @@ class kite_animate_t : public wf::plugin_interface_t, private wf::per_output_tra
         switch (role_of(ev->view))
         {
           case role_t::WINDOW:
-            animate(ev->view, kind_t::CLOSE, pose_t{}, hidden_pose(clamped_start_scale()), close_duration);
+          {
+            // A minimised window is not on screen: it closes unseen, or, while
+            // it is still flying to its button, it vanishes on the way there.
+            auto anim     = animation_of(ev->view);
+            auto toplevel = wf::toplevel_cast(ev->view);
+            if (anim && anim->is_minimizing())
+            {
+                animate(ev->view, kind_t::CLOSE, pose_t{}, anim->target(), close_duration);
+            } else if (toplevel && toplevel->minimized)
+            {
+                drop(ev->view);
+            } else
+            {
+                animate(ev->view, kind_t::CLOSE, pose_t{}, hidden_pose(clamped_start_scale()),
+                    close_duration);
+            }
+
             break;
+          }
 
           case role_t::MENU:
             animate(ev->view, kind_t::CLOSE, pose_t{}, hidden_pose(1.0), menu_duration);

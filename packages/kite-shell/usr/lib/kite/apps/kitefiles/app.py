@@ -50,6 +50,30 @@ class FilesApp(Gtk.Application):
                 continue
             self.open_window(path)
 
+    def stop_now(self):
+        """SIGTERM: stop running copies (each removes its temporary file),
+        close every window and dialog (also one inside a nested run loop),
+        then quit; at most about 3 seconds."""
+        windows = [w for w in self.get_windows() if hasattr(w, "jobs")]
+        for w in windows:
+            w.jobs.cancel_all()
+        # Answer every open question with "cancel" (a copy waiting on a clash
+        # then stops and cleans up; a nested run loop returns).
+        for top in Gtk.Window.list_toplevels():
+            if isinstance(top, Gtk.Dialog):
+                top.response(Gtk.ResponseType.DELETE_EVENT)
+        state = {"left": 30}
+
+        def finish():
+            state["left"] -= 1
+            if state["left"] > 0 and any(w.jobs.busy() for w in windows):
+                return True
+            for top in Gtk.Window.list_toplevels():
+                top.destroy()
+            self.quit()
+            return False
+        GLib.timeout_add(100, finish)
+
     def open_window(self, location):
         from .window import FilesWindow
         select = None
@@ -75,7 +99,7 @@ def main(argv):
         else:
             fixed.append(os.path.abspath(os.path.expanduser(a)))
     app = FilesApp()
-    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (app.quit(), False)[1])
-    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: (app.quit(), False)[1])
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (app.stop_now(), False)[1])
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: (app.stop_now(), False)[1])
     return app.run(fixed)
 

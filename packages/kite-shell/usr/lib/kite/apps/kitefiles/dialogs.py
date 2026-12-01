@@ -28,6 +28,17 @@ def _dialog(parent, title, width=460):
     return d, area
 
 
+def _enter_submits(entry, dialog, ok):
+    """Enter in the field answers OK (also where an input method keeps
+    the entry from emitting "activate"), unless OK is greyed out."""
+    def key(_w, ev):
+        if ev.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and ok.get_sensitive():
+            dialog.response(Gtk.ResponseType.OK)
+            return True
+        return False
+    entry.connect("key-press-event", key)
+
+
 # -------------------------------------------------------------- rename ---
 
 def rename(parent, path):
@@ -44,6 +55,7 @@ def rename(parent, path):
     area.pack_start(hint, False, False, 0)
     d.add_button("Cancel", Gtk.ResponseType.CANCEL)
     ok = d.add_button("Rename", Gtk.ResponseType.OK)
+    _enter_submits(entry, d, ok)
     kiteui.add_class(ok, "suggested-action")
     d.set_default_response(Gtk.ResponseType.OK)
     folder = os.path.dirname(path)
@@ -83,6 +95,7 @@ def new_folder(parent, folder):
     area.pack_start(hint, False, False, 0)
     d.add_button("Cancel", Gtk.ResponseType.CANCEL)
     ok = d.add_button("Create", Gtk.ResponseType.OK)
+    _enter_submits(entry, d, ok)
     kiteui.add_class(ok, "suggested-action")
     d.set_default_response(Gtk.ResponseType.OK)
 
@@ -304,6 +317,7 @@ def compress(parent, paths):
     area.pack_start(pills, False, False, 0)
     d.add_button("Cancel", Gtk.ResponseType.CANCEL)
     ok = d.add_button("Compress", Gtk.ResponseType.OK)
+    _enter_submits(entry, d, ok)
     kiteui.add_class(ok, "suggested-action")
     d.set_default_response(Gtk.ResponseType.OK)
     entry.connect("changed", lambda *_: ok.set_sensitive(names.valid_name(entry.get_text()) is None))

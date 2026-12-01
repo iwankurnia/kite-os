@@ -78,3 +78,6 @@ flowbox.kite-pictures.round > flowboxchild { border-radius: 999px; }
 
 /* ---- the power mode pill fills its card ---- */
 .kite-mode-title { font-size: 13pt; font-weight: 700; }
+
+/* a keyboard focus ring that fits the picture tiles instead of a stray bar */
+flowbox.kite-pictures > flowboxchild:focus { outline: none; border-color: alpha(@kite_accent, 0.55); }

@@ -29,8 +29,7 @@ SESSION_VARS = ("WAYLAND_DISPLAY", "DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSIO
 
 # The KiteOS parts, in order. Each is skipped when its program is missing.
 PARTS = (
-    [SHELL_DIR + "/kite-shell"],
-    [SHELL_DIR + "/kite-start", "--background"],
+    [SHELL_DIR + "/kite-shell"],          # bar, Start, notifications: one process
     [SHELL_DIR + "/kite-idle"],
 )
 

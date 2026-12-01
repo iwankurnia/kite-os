@@ -177,7 +177,8 @@ def test_recent():
     cfg = start.record_use(cfg, "app5")
     assert cfg["recent"][0] == "app5" and len(cfg["recent"]) == start.RECENT_KEEP
     assert cfg["recent"].count("app5") == 1
-    assert start.recent_row(cfg, {"app5", "app11", "app2"}) == ["app5", "app11"]
+    assert "app0" not in cfg["recent"]                          # the oldest fell off
+    assert start.recent_row(cfg, {"app5", "app11", "app0"}) == ["app5", "app11"]
 
 
 def test_search_ranking():
