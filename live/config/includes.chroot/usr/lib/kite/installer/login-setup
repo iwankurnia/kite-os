@@ -14,7 +14,9 @@ if [ -n "$user" ]; then
     mkdir -p "$root/etc/kite"
     {
         printf '# Written by the KiteOS installer: %s is logged in at start-up without a\n' "$user"
-        printf '# password ("Log in automatically"). Delete this file to always ask.\n'
+        printf '# password ("Log in automatically"). To be asked for the password again,\n'
+        printf '# delete the [initial_session] lines at the end (not this file: greetd\n'
+        printf '# is started with it).\n'
         cat "$root/usr/share/kite/shell/greetd.toml"
         printf '\n[initial_session]\ncommand = "/usr/lib/kite/shell/kite-session"\nuser = "%s"\n' "$user"
     } > "$conf"

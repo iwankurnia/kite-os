@@ -17,7 +17,12 @@ for f in glob.glob("live/config/includes.chroot/etc/calamares/**/*.conf", recurs
          glob.glob("live/config/includes.chroot/etc/calamares/**/*.desc", recursive=True):
     yaml.safe_load(open(f))
 PY
-python3 -m py_compile packages/kite-chromebook/usr/lib/kite/chromebook/kite-keyd-gen packages/kite-desktop/usr/lib/kite/desktop/kite-window-guard packages/kite-chromebook/usr/lib/kite/chromebook/kite-ec-events packages/kite-desktop/usr/lib/kite/desktop/kite-user-init packages/kite-desktop/usr/bin/kite-vivid packages/kite-desktop/usr/bin/kite-layout packages/kite-desktop/usr/bin/kite-tasks packages/kite-desktop/usr/lib/kite/desktop/kite-start packages/kite-desktop/usr/lib/kite/desktop/kite-accent packages/kite-desktop/usr/lib/kite/desktop/kite-switcher packages/kite-desktop/usr/lib/kite/desktop/kite-gestures packages/kite-desktop/usr/bin/kite-login-settings packages/kite-system/usr/bin/kite-update packages/kite-storage/usr/bin/kite-app-centre packages/kite-system/usr/sbin/kite-power packages/kite-system/usr/sbin/kite-drivers packages/kite-desktop/usr/bin/kite-power-settings packages/kite-desktop/usr/bin/kite-scale packages/kite-desktop/usr/bin/kite-fingerprint-settings packages/kite-desktop/usr/bin/kite-firmware-settings packages/kite-desktop/usr/bin/kite-face-settings packages/kite-desktop/usr/lib/kite/kite-face packages/kite-desktop/usr/lib/kite/kite-signin packages/kite-desktop/usr/lib/kite/desktop/kite-refresh packages/kite-desktop/usr/lib/kite/desktop/kite-auth-overlay packages/kite-desktop/usr/bin/kite-gpu packages/kite-desktop/usr/bin/kite-graphics-settings packages/kite-desktop/usr/lib/kite/kite-nvidia scripts/kite-howdy/selftest.py
+# Every Python program and module the packages ship (found by "#!...python"
+# or ".py", so a moved or new one is never missed), and the howdy self-test.
+mapfile -t py < <(find packages -type f ! -path '*/__pycache__/*' ! -path '*/DEBIAN/*' |
+                  while read -r f; do case $f in *.py) echo "$f" ;; *) head -c 40 "$f" | grep -qE '^#!.*python' && echo "$f" ;; esac; done)
+python3 -m py_compile "${py[@]}" scripts/kite-howdy/selftest.py
+echo "  ok   ${#py[@]} Python files compile"
 find packages -name __pycache__ -prune -exec rm -rf {} +
 echo "  ok"
 echo "== package build"
@@ -28,3 +33,4 @@ tests/test-bios.sh
 tests/test-graphics.sh
 tests/test-howdy.sh
 tests/test-storage.sh
+tests/test-shell.sh

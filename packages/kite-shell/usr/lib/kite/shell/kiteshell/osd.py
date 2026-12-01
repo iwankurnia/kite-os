@@ -7,12 +7,12 @@ keys call through `/usr/bin/kite-shell-action NAME`:
     volume-mute, mic-mute
     brightness-up, brightness-down    5 % steps, never to a dark screen
 
-Each changes the value through `kiteshell.media` and shows a pill for 1.5 s,
-centred above the taskbar: icon, bar and number. The pill is a layer-shell
+Each changes the value through `kiteshell.media` and shows a pop-up for 1.5 s,
+centred above the taskbar: icon, bar and number (8 px corners). It is a layer-shell
 surface (layer OVERLAY, namespace `kite-osd`) that takes no input and no
 keyboard focus; clicks go through it.
 
-Battery: nothing runs while the pill is hidden. While it shows (1.5 s after
+Battery: nothing runs while the pop-up is hidden. While it shows (1.5 s after
 the last key) it listens to `media` for changes, which is one
 `pactl subscribe` process for that long; it also saves reading the volume
 again for each repeat of a held key.
@@ -34,7 +34,7 @@ from . import media  # noqa: E402
 
 STEP = 5
 SHOW_MS = 1500
-GAP = 16                 # px between the pill and the taskbar
+GAP = 16                 # px between the pop-up and the taskbar
 NAMESPACE = "kite-osd"
 SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
 
@@ -62,7 +62,7 @@ def volume_icon(percent, muted):
 
 
 def view(what, available, percent, muted, mic_muted):
-    """What the pill shows: {'icon', 'fraction' (None: no bar), 'text',
+    """What the pop-up shows: {'icon', 'fraction' (None: no bar), 'text',
     'dim'}; None for nothing at all (no backlight: the key does nothing)."""
     if what == "brightness":
         if not available:
@@ -87,7 +87,7 @@ _css_loaded = False
 
 
 def load_css():
-    """notify.css holds the pill's look (the shell loads it too; twice is harmless)."""
+    """notify.css holds the pop-up's look (the shell loads it too; twice is harmless)."""
     global _css_loaded
     if _css_loaded:
         return
@@ -111,7 +111,7 @@ class Osd:
         self.win = None
         self.timer = 0
         self.what = None
-        self.source = None          # the media object listened to while the pill shows
+        self.source = None          # the media object listened to while the pop-up shows
         self.handler = 0
         for name in ACTIONS:
             action = Gio.SimpleAction.new(name, None)
@@ -130,7 +130,7 @@ class Osd:
             obj.step(arg)
         self.show(what, obj)
 
-    # ---- the pill ----
+    # ---- the pop-up (CSS class .pill, now a rounded rectangle) ----
     def build(self):
         import cairo
         gi.require_version("GtkLayerShell", "0.1")

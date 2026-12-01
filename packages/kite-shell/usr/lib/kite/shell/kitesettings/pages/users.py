@@ -215,7 +215,7 @@ class Page(BasePage):
                 child.set_tooltip_text(os.path.splitext(name)[0].capitalize())
                 self.avatars.add(child)
             for key, label, pixbuf in info["backgrounds"]:
-                picture = widgets.Picture(THUMB[0], THUMB[1], radius=9)
+                picture = widgets.Picture(THUMB[0], THUMB[1], radius=4)
                 picture.set_pixbuf(pixbuf)
                 child = Gtk.FlowBoxChild()
                 child.add(picture)

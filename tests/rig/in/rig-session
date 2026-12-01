@@ -38,6 +38,9 @@ export WLR_HEADLESS_OUTPUTS=1 WLR_RENDER_DRM_DEVICE=/dev/dri/card0
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KiteOS
 export KITE_RIG=1 KITE_RIG_RES=$res
 export LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=wayland NO_AT_BRIDGE=1
+# Laptop stand-ins: rig-laptop writes the variables that point the session at
+# them (fake backlight and sysfs, stand-in kite-power); absent otherwise.
+if [ -r /etc/kite-rig/laptop.env ]; then set -a; . /etc/kite-rig/laptop.env; set +a; fi
 cd "$HOME"
 
 case $what in

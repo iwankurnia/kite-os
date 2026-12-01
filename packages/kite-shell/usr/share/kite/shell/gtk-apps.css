@@ -8,8 +8,67 @@
 headerbar { min-height: 36px; padding-top: 0; padding-bottom: 0; }
 headerbar.default-decoration { min-height: 30px; padding: 0 6px; }
 headerbar.default-decoration .title { font-size: 10pt; }
-headerbar button.titlebutton { min-height: 24px; min-width: 24px; padding: 2px; margin: 0 1px; }
 headerbar entry, headerbar button:not(.titlebutton) { min-height: 26px; margin-top: 3px; margin-bottom: 3px; }
+
+/* Caption buttons (minimise, maximise, close) as in Windows 11 (owner,
+ * 2026-12-01): 46 px wide, the full height of the bar, flat, a square hover
+ * fill across the whole button, close turns red with a white glyph. The last
+ * one runs to the window's edge (the bar's 6 px padding is taken back), and
+ * the theme's line between them and the app's buttons is gone; the gap it
+ * leaves keeps them a little apart from the app's own buttons. */
+headerbar button.titlebutton,
+headerbar button.titlebutton:backdrop {
+    min-height: 36px;
+    min-width: 46px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    outline: none;
+    background-image: none;
+    background-color: transparent;
+    transition: background-color 80ms ease-out;
+}
+headerbar.default-decoration button.titlebutton { min-height: 30px; }
+headerbar button.titlebutton:hover { background-color: alpha(@theme_fg_color, 0.08); box-shadow: none; }
+headerbar button.titlebutton:active { background-color: alpha(@theme_fg_color, 0.14); box-shadow: none; }
+headerbar button.titlebutton.close { margin-right: -6px; border-top-right-radius: 8px; }
+.maximized headerbar button.titlebutton.close, .fullscreen headerbar button.titlebutton.close,
+.tiled headerbar button.titlebutton.close, .tiled-top headerbar button.titlebutton.close,
+.tiled-right headerbar button.titlebutton.close { border-radius: 0; }
+headerbar button.titlebutton.close:hover,
+headerbar button.titlebutton.close:active { background-color: #c42b1c; color: #ffffff; }
+headerbar button.titlebutton.close:active { background-color: shade(#c42b1c, 0.9); }
+headerbar button.titlebutton.close:hover image,
+headerbar button.titlebutton.close:active image { color: #ffffff; -gtk-icon-shadow: none; }
+headerbar separator.titlebutton {
+    min-width: 0;
+    margin: 0 0 0 4px;
+    background: none;
+    border: none;
+    box-shadow: none;
+}
+
+/* Windows have Windows 11's 8 px corners at the top (the theme's are 3 px;
+ * GTK 3 cannot clip a window's content, so the bottom corners stay square);
+ * square when maximised, full screen or tiled. The close button follows the
+ * corner (see the caption buttons above). */
+decoration { border-radius: 8px 8px 0 0; }
+.titlebar { border-radius: 8px 8px 0 0; }
+.maximized decoration, .fullscreen decoration, .tiled decoration, .tiled-top decoration,
+.tiled-right decoration, .tiled-bottom decoration, .tiled-left decoration,
+.maximized .titlebar, .fullscreen .titlebar, .tiled .titlebar, .tiled-top .titlebar,
+.tiled-right .titlebar, .tiled-bottom .titlebar, .tiled-left .titlebar { border-radius: 0; }
+/* Tooltips float, so they take the same 8 px (the theme's are 2 to 5 px). */
+tooltip, tooltip.background.csd, tooltip.csd decoration { border-radius: 8px; }
+
+/* The theme draws a few buttons as pills (button.circular, button.close,
+ * the scroll-bar arrows of overlay bars): rounded rectangles here, like
+ * every KiteOS control (owner, 2026-12-01: "no rounded pills like android").
+ * Radio buttons stay round, as in Windows 11; toggle switches stay pills
+ * (owner: "for the switch keep it pills"). */
+button.circular, button.close:not(.titlebutton) { border-radius: 4px; }
 
 /* No line under the title bar (owner, 2026-12-01: "i dont like the line
  * below title bar"): the header runs straight into the window, as in

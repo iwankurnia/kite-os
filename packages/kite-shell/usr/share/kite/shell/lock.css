@@ -4,8 +4,8 @@
  * border in the middle of the picture, light on every background, the accent
  * from the theme (@theme_selected_bg_color: the lock screen's comes from the
  * wallpaper, the login screen's from /var/lib/kite/login-accent.css).
- * Shapes follow docs/DESKTOP2.md: every button a pill or a circle, the text
- * box a pill.
+ * Shapes follow docs/DESKTOP2.md: every button a 4 px rounded rectangle, the
+ * text box too; only a person's picture is round.
  *
  * The card is light by design, so the colours on it are fixed dark ones; the
  * clock on the picture is white on a dark picture (.on-dark) and dark on a
@@ -48,17 +48,17 @@
     /* a border, not a shadow: GTK clips a shadow at the edge of the box that
        holds the card, which leaves square marks at its corners */
     border: 1px solid @kl_line;
-    border-radius: 16px;
+    border-radius: 8px;
     padding: 28px 34px 16px;
 }
 .kl-card label { color: @kl_ink; }
 .kl-name { font-size: 20px; font-weight: 700; margin: 12px 0 16px; }
 
-/* The box: a pill, an accent ring when it has the keyboard. */
+/* The box: a rounded rectangle, an accent ring when it has the keyboard. */
 entry.kl-entry {
     min-height: 40px;
     padding: 0 16px;
-    border-radius: 999px;
+    border-radius: 4px;
     border: 1px solid rgba(0, 0, 0, 0.16);
     background-image: none;
     background-color: rgba(255, 255, 255, 0.95);
@@ -77,7 +77,7 @@ entry.kl-entry selection { background-color: @theme_selected_bg_color; color: #f
 button.kl-go,
 button.kl-pill.accent {
     min-height: 40px;
-    border-radius: 999px;
+    border-radius: 4px;
     border: none;
     background-image: none;
     background-color: @theme_selected_bg_color;
@@ -101,15 +101,15 @@ button.kl-go image, button.kl-pill.accent label { color: #ffffff; }
 .kl-card .kl-message.error { color: @kl_danger; }
 .kl-card .kl-caps { font-size: 12px; color: alpha(@kl_ink, 0.70); }
 
-/* A finger or a face: its picture in a small circle beside the message.
-   Waiting: an accent ring, the picture breathes (only while the reader or
-   the camera looks, ten seconds at most). Failed: a plain circle that tries
-   again when clicked. */
+/* A finger or a face: its picture in a small square button (the controls'
+   4 px corners) beside the message. Waiting: an accent ring, the picture
+   breathes (only while the reader or the camera looks, ten seconds at
+   most). Failed: a plain button that tries again when clicked. */
 button.kl-signin {
     min-width: 32px;
     min-height: 32px;
     padding: 0;
-    border-radius: 999px;
+    border-radius: 4px;
     border: 1px solid @kl_line;
     background-image: none;
     background-color: rgba(255, 255, 255, 0.90);
@@ -123,13 +123,13 @@ button.kl-signin.waiting image { color: @theme_selected_bg_color; animation: kl-
 button.kl-signin.failed:hover { background-color: #ffffff; }
 @keyframes kl-breathe { 0% { opacity: 1; } 50% { opacity: 0.45; } 100% { opacity: 1; } }
 
-/* ---- the corners: round buttons and pills on the picture ---- */
+/* ---- the corners: buttons with 4 px corners on the picture ---- */
 .kl-corner { margin: 22px; }
 button.kl-round,
 button.kl-pill,
 .kl-chip {
     min-height: 40px;
-    border-radius: 999px;
+    border-radius: 4px;
     border: 1px solid @kl_line;
     background-image: none;
     background-color: @kl_frost;
@@ -148,11 +148,11 @@ button.kl-round:active, button.kl-pill:active { background-color: shade(#ffffff,
 
 /* ---- the login screen's people ---- */
 .kl-people { margin: 0 0 14px; }
-.kl-people flowboxchild { padding: 2px; border-radius: 999px; background: none; outline: none; }
+.kl-people flowboxchild { padding: 2px; border-radius: 4px; background: none; outline: none; }
 button.kl-person {
     min-height: 32px;
     padding: 0 12px 0 4px;
-    border-radius: 999px;
+    border-radius: 4px;
     border: 1px solid transparent;
     background-image: none;
     background-color: rgba(0, 0, 0, 0.05);
@@ -170,11 +170,11 @@ button.kl-person:checked {
 button.kl-person label { color: @kl_ink; }
 
 /* ---- the session chooser's list ---- */
-popover.kl-menu { border-radius: 12px; border: 1px solid @kl_line; padding: 6px; background-color: #ffffff; }
+popover.kl-menu { border-radius: 8px; border: 1px solid @kl_line; padding: 6px; background-color: #ffffff; }
 popover.kl-menu modelbutton, popover.kl-menu button {
     min-height: 34px;
     padding: 0 12px;
-    border-radius: 999px;
+    border-radius: 4px;
     border: none;
     background-image: none;
     background-color: transparent;

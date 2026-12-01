@@ -130,8 +130,9 @@ class Page(BasePage):
             m.head.set_subtitle("This computer has no fingerprint reader KiteOS can use" if f.get("installed", True)
                                 else "Fingerprint support (fprintd) is not installed")
         else:
-            m.head.set_subtitle(("%s · " % f["name"] if f["name"] else "") + signin.finger_summary(f))
-            choice = widgets.dropdown(signin.FINGERS, signin.FINGERS[0][0], None, width=190)
+            m.head.set_subtitle(("%s · " % f["name"] if f["name"] else "") + signin.finger_summary(f) + signin.used_words(on))
+            free = [k for k, _l in signin.FINGERS if k not in f["fingers"]] or [signin.FINGERS[0][0]]
+            choice = widgets.dropdown(signin.FINGERS, free[0], None, width=190)
             add = kiteui.pill_button("Add", suggested=not f["fingers"])
             add.connect("clicked", lambda _b: self.on_enrol(choice.get_active_id(), progress))
             box = widgets.buttons(choice, add)
@@ -139,7 +140,7 @@ class Page(BasePage):
             progress = m.add(kiteui.Row("Touch the reader", None, control=Gtk.Spinner()))
             progress.idle = True        # shown only while a finger is being added
             if f["fingers"]:
-                remove = kiteui.pill_button("Remove", destructive=True)
+                remove = kiteui.pill_button("Remove", destructive=False)
                 remove.connect("clicked", lambda _b: self.on_forget_fingers())
                 m.add(kiteui.Row("Remove all my fingerprints", signin.finger_summary(f), control=remove))
         if f["reader"] or on:
@@ -151,7 +152,7 @@ class Page(BasePage):
     def fill_face(self, f, on):
         m = self.face
         m.clear()
-        m.head.set_subtitle(signin.face_summary(f) if f["tool"] else "Face sign-in is not part of this system")
+        m.head.set_subtitle(signin.face_summary(f) + signin.used_words(on) if f["tool"] else "Face sign-in is not part of this system")
         if not f["tool"]:
             pass
         elif not f["installed"]:
@@ -172,18 +173,28 @@ class Page(BasePage):
             add.connect("clicked", lambda _b: self.face_job("Look straight at the camera…", "add"))
             m.add(kiteui.Row("Your face", "Added. Adding it again in other light helps it know you"
                              if f["face"] else "Look straight at the camera when asked", control=add))
-            if f["face"]:
-                forget = kiteui.pill_button("Forget")
-                forget.connect("clicked", lambda _b: self.face_job("", "clear"))
-                m.add(kiteui.Row("Forget my face", "Face sign-in stops working for you until you add it again",
-                                 control=forget))
+        if f["installed"] or on:
+            m.place_rows("face", on, f["installed"] and f["face"])
+        if f["installed"]:
+            # Howdy's three settings, folded away under one row
+            arrow = kiteui.icon_image("pan-down-symbolic")
+            tuning = []
+
+            def fold():
+                show = tuning[0].idle
+                arrow.set_from_icon_name("pan-up-symbolic" if show else "pan-down-symbolic", Gtk.IconSize.BUTTON)
+                for row in tuning:
+                    row.idle = not show
+                    row.set_visible(show)
+            m.add(kiteui.Row("If it gives up too soon", "How long it looks, in how much light, how strictly",
+                             control=arrow, on_activate=fold))
             spins = {}
             for key, title, note, low, high, step, digits in signin.TUNING:
                 spin = Gtk.SpinButton.new_with_range(low, high, step)
                 spin.set_digits(digits)
                 spin.set_valign(Gtk.Align.CENTER)
                 spins[key] = spin
-                m.add(kiteui.Row(title, note, control=spin))
+                tuning.append(m.add(kiteui.Row(title, note, control=spin)))
             seconds, dark, strict = f["tuning"]
             spins["scan-time"].set_value(seconds)
             spins["dark"].set_value(dark)
@@ -192,11 +203,16 @@ class Page(BasePage):
             apply.connect("clicked", lambda _b: self.face_job(
                 "", "set", "scan-time=%d" % spins["scan-time"].get_value_as_int(),
                 "dark=%d" % spins["dark"].get_value_as_int(), "strictness=%.1f" % spins["strictness"].get_value()))
-            m.add(kiteui.Row("If it gives up too soon", "Apply the three values above", control=apply))
-        if f["installed"] or on:
-            m.place_rows("face", on, f["installed"] and f["face"])
-        if f["installed"]:
-            remove = kiteui.pill_button("Remove", destructive=True)
+            tuning.append(m.add(kiteui.Row("Use these values", "Howdy reads them at the next sign-in",
+                                           control=apply)))
+            for row in tuning:
+                row.idle = True
+            if f["face"]:
+                forget = kiteui.pill_button("Forget")
+                forget.connect("clicked", lambda _b: self.face_job("", "clear"))
+                m.add(kiteui.Row("Forget my face", "Face sign-in stops working for you until you add it again",
+                                 control=forget))
+            remove = kiteui.pill_button("Remove", destructive=False)
             remove.connect("clicked", lambda _b: self.face_job("Removing…", "remove"))
             m.add(kiteui.Row("Remove face sign-in", "Takes Howdy off this computer; every sign-in takes the "
                                                     "password", control=remove))

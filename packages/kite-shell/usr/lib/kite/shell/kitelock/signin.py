@@ -82,8 +82,8 @@ def prompt_words(kind):
 
 
 def failed_words(kind):
-    return {"fingerprint": "Fingerprint not recognised. Type your password.",
-            "face": "Face not recognised. Type your password."}.get(kind, "Not recognised. Type your password.")
+    return {"fingerprint": "Not recognised. Type your password.",
+            "face": "Not recognised. Type your password."}.get(kind, "Not recognised. Type your password.")
 
 
 def retry_words(kind):

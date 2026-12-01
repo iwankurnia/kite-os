@@ -25,13 +25,13 @@ treeview.kite-tasks-list header button {
     color: @kite_muted;
 }
 treeview.kite-tasks-list header button:hover { background-color: @kite_fill; color: @theme_fg_color; }
-treeview.kite-tasks-list header button:first-child { border-top-left-radius: 11px; }
-treeview.kite-tasks-list header button:last-child { border-top-right-radius: 11px; }
+treeview.kite-tasks-list header button:first-child { border-top-left-radius: 7px; }
+treeview.kite-tasks-list header button:last-child { border-top-right-radius: 7px; }
 
 /* ---- Performance: tiles on the left, the chosen one's card on the right ---- */
 list.kite-tasks-tiles { background-color: transparent; }
 list.kite-tasks-tiles > row {
-    border-radius: 10px;
+    border-radius: 4px;
     margin: 1px 0;
     padding: 6px 10px;
     transition: background-color 120ms ease-out;

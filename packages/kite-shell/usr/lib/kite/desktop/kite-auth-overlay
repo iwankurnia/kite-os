@@ -163,10 +163,10 @@ class Card(Gtk.Window):
         cr.translate(PAD + shake, PAD + drop)
         # soft shadow, then the card
         for i, a in enumerate((0.030, 0.045, 0.060)):
-            self.rounded(cr, -6 + 2 * i, -3 + 2 * i, W + 12 - 4 * i, H + 12 - 4 * i, 24 - 2 * i)
+            self.rounded(cr, -6 + 2 * i, -3 + 2 * i, W + 12 - 4 * i, H + 12 - 4 * i, 14 - 2 * i)
             cr.set_source_rgba(0, 0, 0, a * alpha)
             cr.fill()
-        self.rounded(cr, 0, 0, W, H, 20)
+        self.rounded(cr, 0, 0, W, H, 8)          # KiteOS: notification cards have 8 px corners
         cr.set_source_rgba(0.985, 0.985, 0.99, 0.97 * alpha)
         cr.fill_preserve()
         cr.set_source_rgba(0, 0, 0, 0.10 * alpha)

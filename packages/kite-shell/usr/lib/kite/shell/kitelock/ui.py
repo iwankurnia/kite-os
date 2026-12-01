@@ -2,8 +2,8 @@
 
   Screen    one monitor's worth: the softened picture, a large clock
             ("clock" stage) or a frosted card with a small clock above it
-            ("card" stage), and the corners (battery, round buttons)
-  Card      picture in a circle, name, a pill-shaped box, messages
+            ("card" stage), and the corners (battery, square-cornered buttons)
+  Card      picture in a circle, name, a rounded box, messages
   Avatar    a picture in a circle, or a drawn figure when there is none
 
 Nothing here moves by itself: the stage change is one short cross-fade, and

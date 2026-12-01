@@ -1,10 +1,12 @@
 /* KiteOS app look, shared by every KiteOS app (loaded by kiteui.init()).
  *
  * The design language is in docs/DESKTOP2.md: accent and greys from the
- * theme (kite-accent recolours Fluent-Light from the wallpaper), every button
- * a pill or a circle, cards with a 12 px radius and a 1 px line, large bold
- * page titles, short calm motion. No colour is fixed here: everything is
- * derived from the theme's named colours, so a dark theme needs no new rules.
+ * theme (kite-accent recolours Fluent-Light from the wallpaper), every button,
+ * field and highlight a rounded rectangle with Windows 11's subtle corners
+ * (4 px controls, 8 px menus, cards and dialogs; no pill ends but the toggle
+ * switch), cards with a 1 px line, large bold page titles, short calm motion.
+ * No colour is fixed here: everything is derived from the theme's named
+ * colours, so a dark theme needs no new rules.
  */
 
 @define-color kite_surface @theme_base_color;
@@ -44,14 +46,36 @@ headerbar.kite-header button.kite-round { min-width: 28px; }
 headerbar.kite-header button.kite-pill { padding: 0 12px; }
 headerbar.kite-header .kite-pill-group { padding: 2px; }
 headerbar.kite-header .kite-pill-group > button { min-height: 24px; padding: 0 12px; }
-headerbar.kite-header button.titlebutton { min-height: 24px; min-width: 24px; padding: 2px; margin: 0 1px; }
+/* Caption buttons as in Windows 11: 46 px wide, the bar's full height, flat,
+ * a square hover fill; close turns red with a white glyph and runs to the
+ * window's edge. No theme line before them (gtk-apps.css does the same for
+ * every GTK app). */
+headerbar.kite-header button.titlebutton,
+headerbar.kite-header button.titlebutton:backdrop {
+    min-height: 36px; min-width: 46px; padding: 0; margin: 0;
+    border: none; border-radius: 0; box-shadow: none; outline: none;
+    background-image: none; background-color: transparent;
+    transition: background-color 80ms ease-out;
+}
+headerbar.kite-header button.titlebutton:hover { background-color: @kite_fill_hover; box-shadow: none; }
+headerbar.kite-header button.titlebutton:active { background-color: @kite_fill_active; box-shadow: none; }
+headerbar.kite-header button.titlebutton.close { margin-right: -6px; border-top-right-radius: 8px; }
+.maximized headerbar.kite-header button.titlebutton.close,
+.tiled headerbar.kite-header button.titlebutton.close { border-radius: 0; }
+headerbar.kite-header button.titlebutton.close:hover,
+headerbar.kite-header button.titlebutton.close:active { background-color: @kite_danger; color: #ffffff; }
+headerbar.kite-header button.titlebutton.close:active { background-color: shade(@kite_danger, 0.9); }
+headerbar.kite-header button.titlebutton.close:hover image,
+headerbar.kite-header button.titlebutton.close:active image { color: #ffffff; }
+headerbar.kite-header separator.titlebutton { min-width: 0; margin: 0 0 0 4px; background: none; border: none; }
 headerbar.kite-header .subtitle { color: @kite_muted; }
 .kite-window:backdrop headerbar.kite-header { background-color: @kite_page; border: none; box-shadow: none; }
 
-/* ---- pills and round buttons ---- */
+/* ---- buttons: rounded rectangles (the class names kite-pill and kite-round
+ * are kept for the code; neither draws a pill or a circle any more) ---- */
 button.kite-pill, button.kite-round, .kite-pill-group > button {
     min-height: 36px;
-    border-radius: 999px;
+    border-radius: 4px;
     border: none;
     box-shadow: none;
     outline-offset: -3px;
@@ -83,7 +107,7 @@ button.kite-pill.suggested-action:active { background-color: shade(@kite_accent,
 button.kite-pill.destructive-action { background-color: @kite_danger; color: #ffffff; }
 button.kite-pill.destructive-action:hover { background-color: shade(@kite_danger, 1.1); }
 
-/* Keyboard focus: a 2 px accent ring just outside the pill, clearly not the
+/* Keyboard focus: a 2 px accent ring just outside the button, clearly not the
  * hover fill (Fluent's own ring is 10 % of the text colour, which reads as
  * hover). GTK 3 draws the outline only while the window shows keyboard
  * focus, so a mouse user does not see it. */
@@ -92,12 +116,13 @@ button.kite-pill:focus, button.kite-round:focus, .kite-pill-group > button:focus
     outline-style: solid;
     outline-width: 2px;
     outline-offset: 1px;
-    -gtk-outline-radius: 999px;
+    -gtk-outline-radius: 6px;
 }
 
-/* A pill that groups tabs or several buttons: one track, the chosen one filled. */
+/* A group of tabs or buttons (segmented control): one 4 px track, the chosen
+ * one filled as a 4 px rounded rectangle. */
 .kite-pill-group {
-    border-radius: 999px;
+    border-radius: 4px;
     background-color: @kite_fill;
     padding: 3px;
 }
@@ -113,10 +138,10 @@ button.kite-pill:focus, button.kite-round:focus, .kite-pill-group > button:focus
     box-shadow: 0 1px 2px alpha(black, 0.12);
 }
 
-/* ---- text fields are pills too ---- */
+/* ---- text fields: rounded rectangles like the buttons ---- */
 entry.kite-pill {
     min-height: 36px;
-    border-radius: 999px;
+    border-radius: 4px;
     padding: 0 14px;
     border: 1px solid transparent;
     box-shadow: none;
@@ -126,7 +151,7 @@ entry.kite-pill {
 entry.kite-pill:focus { border-color: @kite_accent; background-color: @kite_surface; }
 entry.kite-field {
     min-height: 36px;
-    border-radius: 10px;
+    border-radius: 4px;
     padding: 0 12px;
     border: 1px solid @kite_line;
     box-shadow: none;
@@ -148,13 +173,13 @@ entry.kite-field:focus { border-color: @kite_accent; }
 .kite-card {
     background-color: @kite_surface;
     border: 1px solid @kite_line;
-    border-radius: 12px;
+    border-radius: 8px;
 }
 list.kite-card { padding: 0; }
 list.kite-card > row { padding: 0; background-color: transparent; border-bottom: 1px solid @kite_line; }
-list.kite-card > row:first-child { border-radius: 11px 11px 0 0; }
-list.kite-card > row:last-child { border-bottom: none; border-radius: 0 0 11px 11px; }
-list.kite-card > row:only-child { border-radius: 11px; }
+list.kite-card > row:first-child { border-radius: 7px 7px 0 0; }
+list.kite-card > row:last-child { border-bottom: none; border-radius: 0 0 7px 7px; }
+list.kite-card > row:only-child { border-radius: 7px; }
 list.kite-card > row:hover.activatable { background-color: @kite_fill; }
 list.kite-card > row:selected { background-color: @kite_accent_soft; color: @theme_fg_color; }
 .kite-row { padding: 10px 14px; min-height: 36px; }
@@ -165,7 +190,7 @@ list.kite-card > row:selected { background-color: @kite_accent_soft; color: @the
 .kite-sidebar { background-color: transparent; padding: 8px; }
 list.kite-sidebar { background-color: transparent; }
 list.kite-sidebar > row {
-    border-radius: 999px;
+    border-radius: 4px;
     padding: 0 12px;
     min-height: 36px;
     margin: 1px 0;
@@ -174,7 +199,7 @@ list.kite-sidebar > row {
 }
 list.kite-sidebar > row:hover { background-color: @kite_fill; }
 list.kite-sidebar > row:selected { background-color: @kite_accent_soft; color: @theme_fg_color; font-weight: 600; }
-/* The soft accent pill alone marks the chosen row: no theme marker (Fluent
+/* The soft accent fill alone marks the chosen row: no theme marker (Fluent
  * draws a thin accent bar as a background image on row:selected). */
 list.kite-sidebar > row:selected, list.kite-sidebar > row:selected:focus,
 list.kite-card > row:selected, list.kite-card > row:selected:focus {
@@ -185,7 +210,7 @@ list.kite-sidebar > row:selected image { color: @kite_accent; }
 
 /* ---- chips (filters, tags, paths) ---- */
 .kite-chip {
-    border-radius: 999px;
+    border-radius: 4px;
     padding: 2px 10px;
     min-height: 24px;
     background-color: @kite_fill;
@@ -197,7 +222,7 @@ list.kite-sidebar > row:selected image { color: @kite_accent; }
 .kite-empty image { color: @kite_muted; opacity: 0.7; }
 .kite-empty .kite-empty-title { font-size: 13pt; font-weight: 600; }
 .kite-banner {
-    border-radius: 12px;
+    border-radius: 8px;
     padding: 10px 14px;
     background-color: @kite_accent_soft;
 }
@@ -205,22 +230,40 @@ list.kite-sidebar > row:selected image { color: @kite_accent; }
 .kite-banner.error { background-color: alpha(@kite_danger, 0.14); }
 
 /* ---- small things ---- */
+/* Toggle switches alone stay pill-shaped, with a round thumb, as in Windows 11
+ * (owner, 2026-12-01: "for the switch keep it pills"). Sliders and bars are
+ * rounded rectangles like everything else: a 4 px or 6 px bar keeps only a
+ * softened corner. */
 switch { border-radius: 999px; }
 switch slider { border-radius: 999px; }
-scale trough { border-radius: 999px; min-height: 4px; }
-scale highlight { border-radius: 999px; background-color: @kite_accent; }
-progressbar trough, progressbar progress { border-radius: 999px; min-height: 6px; }
+scale trough { border-radius: 1px; min-height: 4px; }
+scale highlight { border-radius: 1px; background-color: @kite_accent; }
+/* The slider's thumb: a rounded square in the accent with a white rim, not
+ * the theme's round picture. */
+scale slider {
+    min-width: 18px;
+    min-height: 18px;
+    margin: -8px;
+    border-radius: 4px;
+    border: 4px solid @theme_base_color;
+    box-shadow: 0 0 0 1px @kite_line;
+    background-image: none;
+    background-color: @kite_accent;
+}
+scale slider:hover { border-width: 3px; }
+scale slider:disabled { background-color: alpha(@theme_fg_color, 0.30); }
+progressbar trough, progressbar progress { border-radius: 2px; min-height: 6px; }
 progressbar progress { background-color: @kite_accent; background-image: none; border: none; }
 .kite-separator { background-color: @kite_line; min-height: 1px; min-width: 1px; }
-popover.kite-menu { border-radius: 12px; padding: 6px; }
-popover.kite-menu modelbutton { border-radius: 8px; min-height: 32px; padding: 0 10px; }
+popover.kite-menu { border-radius: 8px; padding: 6px; }
+popover.kite-menu modelbutton { border-radius: 4px; min-height: 32px; padding: 0 10px; }
 
 /* ---- dialogs and menus (every KiteOS app's confirm, message, context menu) ---- */
-.kite-window ~ dialog, messagedialog, dialog { border-radius: 12px; }
+.kite-window ~ dialog, messagedialog, dialog { border-radius: 8px; }
 messagedialog .dialog-action-area, dialog .dialog-action-area { margin: 0; padding: 8px 12px 12px 12px; }
 messagedialog .dialog-action-area button, dialog .dialog-action-area button {
     min-height: 32px;
-    border-radius: 999px;
+    border-radius: 4px;
     border: none;
     box-shadow: none;
     background-image: none;
@@ -238,6 +281,6 @@ messagedialog .dialog-action-area button.destructive-action, dialog .dialog-acti
     background-color: @kite_danger;
     color: #ffffff;
 }
-menu, .context-menu { border-radius: 10px; padding: 4px; }
-menu menuitem { border-radius: 6px; min-height: 28px; padding: 2px 10px; }
+menu, .context-menu { border-radius: 8px; padding: 4px; }
+menu menuitem { border-radius: 4px; min-height: 28px; padding: 2px 10px; }
 menu separator { margin: 4px 6px; }

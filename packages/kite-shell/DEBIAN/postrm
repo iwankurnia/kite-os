@@ -8,6 +8,11 @@ if [ -n "${undivert:-}" ] && [ "$(dpkg-divert --listpackage /usr/bin/brave-brows
     dpkg-divert --package kite-shell --remove --rename \
         --divert /usr/bin/brave-browser-stable.distrib /usr/bin/brave-browser-stable >/dev/null
 fi
+if [ -n "${undivert:-}" ]; then
+    dpkg-divert --package kite-shell --remove --rename \
+        --divert /usr/share/wayland-sessions/wayfire.desktop.kite-hidden \
+        /usr/share/wayland-sessions/wayfire.desktop >/dev/null
+fi
 if [ "$1" = purge ]; then
     # What kite-login-theme wrote: the login screen's choice, your own
     # picture and the accent colour.

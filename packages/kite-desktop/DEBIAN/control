@@ -1,6 +1,6 @@
 Package: kite-desktop
 Version: 2.0.0
-Section: oldlibs
+Section: misc
 Priority: optional
 Architecture: all
 Maintainer: KiteOS builder <root@localhost>

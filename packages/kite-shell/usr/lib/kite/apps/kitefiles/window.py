@@ -1,5 +1,5 @@
 """A KiteOS Files window: header bar (Back, Forward, Up, the path bar of
-chips, Search, the Grid / List pill, the menu), side bar, folder view, job
+chips, Search, the Grid / List switch, the menu), side bar, folder view, job
 cards and status line. Every action is a window GAction ("win.NAME"), used by
 the menus, the keys and the buttons alike."""
 import json

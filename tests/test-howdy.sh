@@ -18,8 +18,8 @@ ok()   { echo "  ok   $*"; pass=$((pass + 1)); }
 bad()  { echo "  FAIL $*"; fail=$((fail + 1)); }
 check() { local msg=$1; shift; if "$@"; then ok "$msg"; else bad "$msg"; fi; }
 
-KF=$REPO/packages/kite-desktop/usr/lib/kite/kite-face
-KFS=$REPO/packages/kite-desktop/usr/bin/kite-face-settings
+KF=$REPO/packages/kite-shell/usr/lib/kite/kite-face
+KFS=$REPO/packages/kite-shell/usr/lib/kite/shell/kitesettings/signin.py   # Settings > Sign-in options (the page's data)
 BH=$REPO/scripts/build-howdy.sh
 PARTS=$REPO/scripts/kite-howdy
 LISTS=$REPO/live/config/package-lists
@@ -98,9 +98,9 @@ check "\"build-howdy.sh --source\" says what kite-face says, and names the packa
     "words = '''$src'''.split()
 assert words == [kf.VERSION + '+kite' + words[0].rsplit('kite', 1)[1], kf.VERSION, kf.URL, kf.SHA256], words
 assert len(kf.SHA256) == 64 and kf.VERSION in kf.URL and kf.URL.endswith('_amd64.deb') and kf.URL.startswith('https://github.com/boltgolt/howdy/releases/download/')"
-mkdir -p "$T/tree/scripts" "$T/tree/packages/kite-desktop/usr/lib/kite"
+mkdir -p "$T/tree/scripts" "$T/tree/packages/kite-shell/usr/lib/kite"
 cp "$BH" "$T/tree/scripts/"
-sed -e 's/^VERSION = .*/VERSION = "9.8.7"/' -e 's/^SHA256 = .*/SHA256 = "'"$(printf 'ab%.0s' {1..32})"'"/' "$KF" > "$T/tree/packages/kite-desktop/usr/lib/kite/kite-face"
+sed -e 's/^VERSION = .*/VERSION = "9.8.7"/' -e 's/^SHA256 = .*/SHA256 = "'"$(printf 'ab%.0s' {1..32})"'"/' "$KF" > "$T/tree/packages/kite-shell/usr/lib/kite/kite-face"
 check "a new Howdy version is changed in kite-face only: the build follows" bash -c \
     "[ \"\$(bash '$T/tree/scripts/build-howdy.sh' --source)\" = '9.8.7+kite1 9.8.7 https://github.com/boltgolt/howdy/releases/download/v9.8.7/howdy_9.8.7_amd64.deb $(printf 'ab%.0s' {1..32})' ]"
 check "the build stops when a download is not the fixed file, when Howdy asks for a dlib it has no checksum for, and when the profile would be on by default" bash -c \
@@ -234,15 +234,16 @@ newer = lambda a, b: a > b
 assert [p[:3] for p in ku.plan(rel, installed=lambda p: '3.0.2+kite1' if p == 'kite-howdy' else None, is_newer=newer)] == [('kite-howdy', '3.0.2+kite1', '3.0.2+kite2')]
 assert ku.plan(rel, installed=lambda p: None, is_newer=newer) == []    # not put on a computer that does not have it
 PYEOF"
-check "Settings > Face Sign-in: true for both: there from the start with a camera, the long way where it is not" bash -c \
+check "Settings > Sign-in options: true for both: there from the start with a camera, the long way where it is not" bash -c \
     "'$PY' - '$KFS' <<'PYEOF'
-import importlib.machinery, importlib.util, sys
+import os, sys
 sys.dont_write_bytecode = True
-l = importlib.machinery.SourceFileLoader('m', sys.argv[1]); s = importlib.util.spec_from_loader('m', l); m = importlib.util.module_from_spec(s); l.exec_module(m)
-a = m.state('Face sign-in: installed (Howdy 3.0.2, KiteOS\'s own build)\nInfrared camera: Integrated IR (/dev/video2)\nYour face: not added yet')
-assert a == {'installed': True, 'face': False, 'camera': True}, a
-assert 'not on this computer' in m.COST and 'only where its installer finds an infrared camera' in m.COST and 'about 1 GB' in m.COST
-assert 'from the start' in m.__doc__ and 'takes it off everywhere else' in m.__doc__
+sys.path.insert(0, os.path.dirname(os.path.dirname(sys.argv[1])))
+from kitesettings import signin as m
+a = m.face_words('Face sign-in: installed (Howdy 3.0.2, KiteOS\'s own build)\nInfrared camera: Integrated IR (/dev/video2)\nYour face: not added yet')
+assert (a['installed'], a['face'], a['camera']) == (True, False, True), a
+assert 'not on this computer' in m.FACE_COST and 'only where its installer finds an infrared camera' in m.FACE_COST and 'about 1 GB' in m.FACE_COST
+assert 'not as secure as a password' in m.FACE_WARNING
 PYEOF"
 
 echo

@@ -50,7 +50,9 @@ vm() {
     k sh "$VM" "echo $b64 | base64 -d | bash" "${2:-120}" 2>&1 | tr -d '\r'
 }
 # GUI environment for commands run from the serial console.
-GUI='export DISPLAY=:0 XAUTHORITY=$HOME/.Xauthority DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus;'
+# The KiteOS desktop is Wayland (Wayfire): its socket is the one wayland-N in
+# the runtime folder; X11 programs go through XWayland on :0.
+GUI='export XDG_RUNTIME_DIR=/run/user/$(id -u); export WAYLAND_DISPLAY=$(cd $XDG_RUNTIME_DIR && ls -d wayland-[0-9]* 2>/dev/null | grep -v lock | head -n1) DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus;'
 short() { tr '\n' ' ' <<< "$1" | sed 's/  */ /g' | cut -c1-200; }
 has() {    # has "check" "command in the VM" "regex"   PASS when the output matches
     local out
@@ -83,10 +85,9 @@ finish() {
     cp -f "$KITEVM_DIR"/*.serial.log "$OUT"/ 2>/dev/null || true
     exit "${1:-$FAILS}"
 }
-wait_desktop() {  # until the window manager and the panel run
-    local i
-    for i in $(seq 90); do
-        vm 'pgrep -x xfwm4 >/dev/null && pgrep -x xfce4-panel >/dev/null && echo UP' 15 | grep -q UP && return 0
+wait_desktop() {  # until the compositor and KiteOS's shell (the taskbar) run
+    for _ in $(seq 90); do
+        vm 'pgrep -x wayfire >/dev/null && pgrep -f /usr/lib/kite/shell/kite-shell >/dev/null && echo UP' 15 | grep -q UP && return 0
         sleep 2
     done
     return 1
@@ -151,45 +152,21 @@ k login "$VM" kite live >/dev/null || die "no serial login in the live session"
 wait_desktop || die "live desktop did not come up"
 log "live desktop up"
 sleep 8; shot 10-live-desktop
-has   "live: desktop layout" 'cat ~/.config/kite/layout' '^desktop$'
-has   "live: picom animations running" 'pgrep -a picom' 'picom --config /etc/kite/picom.conf'
-has   "live: xfwm4 compositor off while picom runs" "$GUI"' xfconf-query -c xfwm4 -p /general/use_compositing' '^false'
+# The KiteOS desktop: greetd logged the live account in (initial_session),
+# Wayfire and KiteOS's shell run, nothing of XFCE or LightDM is there.
+has   "live: login screen is greetd (KiteOS login screen chosen)" 'echo "greetd=$(systemctl is-active greetd) switch=$(kite-session-switch status | cut -d: -f1)"' '^greetd=active switch=wayland$'
+has   "live: logged in without a password through greetd, a Wayland session" 'for s in $(loginctl list-sessions --no-legend | awk '"'"'$3 == "kite" { print $1 }'"'"'); do loginctl show-session "$s" -p Service -p Type --value | tr "\n" " "; echo; done' 'greetd wayland'
+has   "live: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf /usr/lib/kite/shell/kite-shell)"' '^wayfire=1 shell=1$'
+has   "live: the taskbar is on screen (layer surface kite-panel)" "$GUI"' kite-wf call window-rules/list-views | grep -c "\"kite-panel\""' '^[1-9]'
+has   "live: a polkit agent answers password prompts" 'pgrep -af polkit-mate-authentication-agent-1' 'polkit-mate-authentication-agent-1'
+has   "live: no lock for being idle (nobody knows the live password)" 'kite-idle --print' '^swayidle -w before-sleep'
+lacks "live: no XFCE, LightDM or picom installed" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" "xfce4*" xfwm4 "lightdm*" picom 2>/dev/null' '^ii '
 has   "live: VLC plays audio and video by default" "$GUI"' echo "$(xdg-mime query default video/mp4) $(xdg-mime query default audio/mpeg) $(command -v vlc)"' '^vlc.desktop vlc.desktop /usr/bin/vlc$'
-lacks "live: no add-calamares-desktop-icon error" 'cat ~/.xsession-errors 2>/dev/null' 'add-calamares'
-has   "live: panel plugins in their own processes (wrappers)" 'echo wrappers=$(pgrep -c -f "xfce4/panel/wrapper")' 'wrappers=[1-9]'
+has   "live: folders open in KiteOS Files" "$GUI"' xdg-mime query default inode/directory' '^kite-files.desktop$'
+lacks "live: no add-calamares-desktop-icon error" 'cat ~/.local/state/kite/session.log 2>/dev/null' 'add-calamares'
 lacks "live: ONLYOFFICE finds all its libraries" 'cd /opt/onlyoffice/desktopeditors && LD_LIBRARY_PATH=$PWD:$PWD/converter ldd DesktopEditors' 'not found'
-has   "live: window keys = standard (not a Chromebook)" 'kite-layout keys' 'standard'
-has   "live: one key per window action" 'python3 - <<"PY"
-import collections, os, xml.etree.ElementTree as E
-r = E.parse(os.path.expanduser("~/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml")).getroot()
-v = [p.get("value") for p in r.findall("./property[@name=\"xfwm4\"]/property[@name=\"custom\"]/property") if p.get("type") == "string"]
-d = [a for a, n in collections.Counter(v).items() if n > 1]
-print("duplicates:", ", ".join(d) if d else "none")
-PY' 'duplicates: none'
-has   "live: Start button opens kite-start" 'grep -h ^Exec= ~/.config/xfce4/panel/launcher-*/start.desktop' '^Exec=kite-start$'
-
-# Putting the desktop back (kite-layout desktop) in a running session: each
-# time there must still be a window manager, one panel process and the theme.
-for i in 1 2; do
-    t=$(date +%s)
-    vm "$GUI kite-layout desktop" 120 >/dev/null
-    took=$(( $(date +%s) - t ))
-    sleep 6
-    st=$(vm "$GUI"' echo "wm=$(pgrep -cx xfwm4) panels=$(pgrep -cx xfce4-panel) theme=$(xfconf-query -c xfwm4 -p /general/theme) buttons=$(xfconf-query -c xfwm4 -p /general/button_layout)"' 30)
-    shot "1$((i + 1))-reapply-$i"
-    if grep -q 'wm=1 panels=1' <<< "$st" && grep -qE "theme=(Fluent|KiteOS-Accent-[AB])" <<< "$st"; then
-        row PASS "live: kite-layout desktop, run $i" "${took}s, $(short "$st")"
-    else
-        row FAIL "live: kite-layout desktop, run $i" "${took}s, $(short "$st") (1$((i + 1))-reapply-$i.png)"
-    fi
-done
-vm 'tail -n 30 ~/.cache/kite-layout.log' 30 > "$OUT/kite-layout-log.txt"
-
-# Your own settings stay when the desktop is put back.
-vm "$GUI"' xfconf-query -c xfce4-terminal -p /font-name -n -t string -s "DejaVu Sans Mono 13"; xfconf-query -c xsettings -p /Gtk/FontName -s "DejaVu Sans 11"' 30 >/dev/null
-vm "$GUI kite-layout desktop" 200 >/dev/null; sleep 6
-has "live: Terminal font kept by kite-layout desktop" "$GUI"' xfconf-query -c xfce4-terminal -p /font-name' 'DejaVu Sans Mono 13'
-has "live: desktop font kept by kite-layout desktop" "$GUI"' xfconf-query -c xsettings -p /Gtk/FontName' 'DejaVu Sans 11'
+has   "live: window keys = standard (not a Chromebook)" 'kite-shell-config keys' 'standard'
+vm 'tail -n 60 ~/.local/state/kite/session.log' 30 > "$OUT/live-session-log.txt"
 
 # Command-line safety (kite-storage) with a throw-away USB disk.
 qemu-img create -q -f raw "$KITEVM_DIR/usb.img" 2G
@@ -308,21 +285,17 @@ if k wait "$VM" "$FULL|Password" 600 >/dev/null; then
 else shot 50-login; row FAIL "installed: login screen" "user not shown (50-login.png)"; fi
 k type "$VM" "$PASS"; k keys "$VM" ret
 k login "$VM" "$LOGIN" "$PASS" >/dev/null || die "no serial login on the installed system"
-wait_desktop || row FAIL "installed: desktop came up" "no window manager / panel"
+wait_desktop || row FAIL "installed: desktop came up" "no compositor / shell"
 sleep 8; shot 51-desktop
-has   "installed: account layout = desktop" 'cat ~/.config/kite/layout' '^desktop$'
-has   "installed: window manager running" 'pgrep -x xfwm4 && echo WM' '^WM$'
+has   "installed: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf /usr/lib/kite/shell/kite-shell)"' '^wayfire=1 shell=1$'
 has   "installed: no failed services" 'n=$(systemctl --failed --no-legend --plain | grep -vc serial-getty); echo failed=$n; systemctl --failed --no-legend --plain' 'failed=0'
-has   "installed: picom animations running" 'pgrep -a picom' 'picom --config /etc/kite/picom.conf'
+has   "installed: KiteOS's own window animations loaded (kite-animate)" 'grep -E "^plugins *=" ~/.config/kite/wayfire.ini' 'kite-animate'
 # kite-power must start at boot (v1.5.0 lost it to an ordering cycle): it writes the mode.
 has   "installed: kite-power ran at boot (power mode written)" 'cat /run/kite/power' '^(ac|saving)$'
 # Balanced is a TLP drop-in: only a real TLP can show it reads it, and that it goes again.
 has   "installed: Balanced chosen: TLP's battery profile gets the full-speed processor settings" "echo '$PASS' | sudo -S sh -c 'kite-power balanced >/dev/null 2>&1; cat /run/kite/power; tlp-stat -c | grep CPU_ENERGY_PERF_POLICY_ON_BAT' 2>&1" '62-kite-balanced.conf.*balance_performance'
 lacks "installed: following the charger again: Balanced's drop-in is gone" "echo '$PASS' | sudo -S sh -c 'kite-power auto >/dev/null 2>&1; ls /etc/tlp.d; cat /run/kite/power' 2>&1" '62-kite-balanced|balanced'
-has   "installed: X server kept in memory (lightdm, no swap)" 'systemctl show lightdm.service -p MemorySwapMax' '^MemorySwapMax=0$'
-has   "installed: window manager + picom kept in memory (kite-ui scope)" 'sleep 20; systemctl show "kite-ui-$(id -u).scope" -p ActiveState -p MemorySwapMax | sort | tr "\n" " "' 'ActiveState=active MemorySwapMax=0'
 has   "installed: MGLRU working-set guard 1 s" 'cat /sys/kernel/mm/lru_gen/min_ttl_ms' '^1000$'
-has   "installed: xfwm4 compositor off while picom runs" "$GUI"' xfconf-query -c xfwm4 -p /general/use_compositing' '^false'
 has   "installed: hibernation ready" 'grep -o "resume=[^ ]*" /proc/cmdline' 'resume='
 # Calamares 3.3 reads mount options from mount.conf; up to v1.5.1 they sat in fstab.conf and were ignored.
 has   "installed: / mounted noatime (eMMC)" 'findmnt -no OPTIONS /' '(^|,)noatime(,|$)'
@@ -335,8 +308,14 @@ has   "installed: ESP mounted umask=0077" 'findmnt -no OPTIONS /boot/efi' 'fmask
 has   "installed: GPT partition table (UEFI)" 'lsblk -dno PTTYPE /dev/nvme0n1' '^gpt$'
 has   "installed: Debian's UEFI boot loader package kept, the installer's copy of the BIOS one gone" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev} " grub-efi-amd64 2>/dev/null; test -e /usr/share/kite/bios || echo COPY-GONE' 'grub-efi-amd64=ii .*COPY-GONE'
 lacks "installed: no BIOS boot loader package on a UEFI computer" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev} " grub-pc 2>/dev/null' 'grub-pc=ii'
-has   "installed: login screen = lightdm-gtk-greeter, KiteOS-Login theme" 'grep -h "^theme-name" /usr/share/lightdm/lightdm-gtk-greeter.conf.d/50-kite.conf' 'KiteOS-Login'
-vm 'tail -n 80 ~/.xsession-errors 2>/dev/null' 30 > "$OUT/installed-xsession-errors.txt"
+has   "installed: login screen = greetd with the KiteOS login screen" 'echo "greetd=$(systemctl is-active greetd) dm=$(cat /etc/X11/default-display-manager) switch=$(kite-session-switch status | cut -d: -f1)"' '^greetd=active dm=/usr/sbin/greetd switch=wayland$'
+has   "installed: logged in at the login screen, through greetd, a Wayland session" 'for s in $(loginctl list-sessions --no-legend | awk '"'"'$3 == "'"$LOGIN"'" { print $1 }'"'"'); do loginctl show-session "$s" -p Service -p Type --value | tr "\n" " "; echo; done' 'greetd wayland'
+lacks "installed: the live system's automatic login and idle setting are gone" 'cat /etc/kite/greetd.toml ~/.config/kite/idle.conf /etc/skel/.config/kite/idle.conf 2>/dev/null' 'initial_session|KiteOS live session'
+has   "installed: the screen locks after a while (kite-idle)" 'kite-idle --print' '^swayidle -w timeout [0-9]+ /usr/bin/kite-lock'
+has   "installed: a polkit agent answers password prompts" 'pgrep -af polkit-mate-authentication-agent-1' 'polkit-mate-authentication-agent-1'
+lacks "installed: no XFCE, LightDM or picom" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" "xfce4*" xfwm4 "lightdm*" picom 2>/dev/null' '^ii '
+lacks "installed: the installer's Qt Wayland plug-in removed with it" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" qt6-wayland calamares 2>/dev/null' '^ii '
+vm 'tail -n 80 ~/.local/state/kite/session.log 2>/dev/null' 30 > "$OUT/installed-session-log.txt"
 k stop "$VM"
 
 # ---------------------------------- installed system, Secure Boot on --

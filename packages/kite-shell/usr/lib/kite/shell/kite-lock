@@ -435,7 +435,7 @@ def screen(notify_fd):
                 return GLib.SOURCE_REMOVE
             self.shown_signin = True
             for view in self.each():
-                view.card.set_signin(signin.ICONS.get(self.kind), "waiting", signin.waiting_words(self.kind))
+                view.card.set_signin(signin.ICONS.get(self.kind), "waiting", signin.prompt_words(self.kind))
             return GLib.SOURCE_REMOVE
 
         def signin_done(self, ok):

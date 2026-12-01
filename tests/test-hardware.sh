@@ -346,20 +346,20 @@ TC=$REPO/packages/kite-system/etc/tlp.d/60-kite.conf
 check "AMD laptops: adaptive backlight on battery (TLP), off plugged in" bash -c "grep -qx 'AMDGPU_ABM_LEVEL_ON_BAT=3' '$TC' && grep -qx 'AMDGPU_ABM_LEVEL_ON_AC=0' '$TC'"
 check "disks stay at TLP's saving defaults (nothing in KiteOS's file overrides them)" bash -c "! grep -qE '^(SATA_LINKPWR|AHCI_RUNTIME_PM|DISK_APM_LEVEL)' '$TC'"
 check "Settings > Battery: a charge limit switch, only where the laptop offers it, through kite-power" bash -c \
-    "grep -q '\[KP, \"charge-limit\"\]' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && grep -q 'r.returncode == 0, r.stdout' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && grep -q '\"pkexec\", KP, \"charge-limit\", \"on\" if state else \"off\"' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && grep -q 'if offered:' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings'"
+    "P='$REPO/packages/kite-shell/usr/lib/kite/shell/kitesettings/power.py'; grep -q '\[kite_power(), \"charge-limit\"\]' \"\$P\" && grep -q 'return rc == 0, out.startswith(\"Charge limit: on\")' \"\$P\" && grep -q '\"pkexec\", kite_power(), \"charge-limit\", \"on\" if on else \"off\"' \"\$P\" && grep -q 'power.charge_limit() if offered and battery' '$REPO/packages/kite-shell/usr/lib/kite/shell/kitesettings/pages/battery.py'"
 check "the level is documented in power.conf, and removing kite-system forgets the choice" bash -c \
     "grep -qx 'CHARGE_LIMIT_PERCENT=80' '$REPO/packages/kite-system/etc/kite/power.conf' && grep -q 'rm -f /var/lib/kite/charge-limit' '$REPO/packages/kite-system/DEBIAN/postrm'"
 
-echo "== kite-scale: text and controls sized for the screen"
-KS=$REPO/packages/kite-desktop/usr/bin/kite-scale
-LAY=$REPO/packages/kite-desktop/usr/share/kite/layouts
-ks_py() { KITE_SYS="$H/ssys" XDG_CONFIG_HOME="$H/scfg" KITE_GREETER_SCALE="$H/greeter/85-kite-scale.conf" DISPLAY="" PATH="$H/bin:$PATH" python3 - "$KS" "$LAY" <<KSEOF
+echo "== kite-scale: everything on a screen sized for that screen (Wayland: the compositor's output scale)"
+KS=$REPO/packages/kite-shell/usr/bin/kite-scale
+printf '#!/bin/sh\necho "$*" >> "%s/shell-config-calls"\n' "$H" > "$H/bin/kite-shell-config-stub"; chmod 755 "$H/bin/kite-shell-config-stub"
+ks_py() { KITE_SYS="$H/ssys" XDG_CONFIG_HOME="$H/scfg" KITE_SHELL_CONFIG="$H/bin/kite-shell-config-stub" PATH="$H/bin:$PATH" python3 - "$KS" <<KSEOF
 import importlib.machinery, importlib.util, os, shutil, sys
-import xml.etree.ElementTree as ET
 loader = importlib.machinery.SourceFileLoader("ks", sys.argv[1])
 spec = importlib.util.spec_from_loader("ks", loader); ks = importlib.util.module_from_spec(spec); loader.exec_module(ks)
-S, C = os.environ["KITE_SYS"], os.environ["XDG_CONFIG_HOME"]
-for d in (S, C, os.path.dirname(ks.GREETER)): shutil.rmtree(d, ignore_errors=True)
+S, C, LOG = os.environ["KITE_SYS"], os.environ["XDG_CONFIG_HOME"], "$H/shell-config-calls"
+for d in (S, C): shutil.rmtree(d, ignore_errors=True)
+if os.path.exists(LOG): os.remove(LOG)
 def edid(w, h, mm_w, mm_h, cm=None):
     """A minimal EDID: header, size in cm, one detailed timing."""
     b = bytearray(128); b[:8] = bytes([0, 255, 255, 255, 255, 255, 255, 0])
@@ -372,65 +372,48 @@ def edid(w, h, mm_w, mm_h, cm=None):
 def screen(name, data, status="connected"):
     d = S + "/class/drm/card0-" + name; os.makedirs(d, exist_ok=True)
     open(d + "/status", "w").write(status + "\n"); open(d + "/edid", "wb").write(data)
-def layout_files():
-    """The files a new account gets from the layout."""
-    os.makedirs(ks.CHANNELS, exist_ok=True)
-    shutil.copy(sys.argv[2] + "/common/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml", ks.CHANNELS)
-    shutil.copy(sys.argv[2] + "/desktop/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml", ks.CHANNELS)
-def setting(channel, path):
-    node = ET.parse(os.path.join(ks.CHANNELS, channel + ".xml")).getroot()
-    for part in path.strip("/").split("/"):
-        node = next((p for p in node.findall("./property") if p.get("name") == part), None)
-        if node is None: return None
-    return node.get("value")
-def tray():
-    root = ET.parse(os.path.join(ks.CHANNELS, "xfce4-panel.xml")).getroot()
-    p = next(p for p in root.findall("./property[@name=\"plugins\"]/property") if p.get("value") == "systray")
-    return next(q.get("value") for q in p.findall("./property") if q.get("name") == "icon-size")
+def calls(): return open(LOG).read().splitlines() if os.path.exists(LOG) else []
 $1
 KSEOF
 }
 check "a screen's size and best mode are read from its EDID (the detailed timing; the size in cm when that has none)" ks_py \
     'assert ks.edid_screen(edid(1920, 1200, 302, 189)) == (1920, 1200, 302, 189); assert ks.edid_screen(edid(1366, 768, 0, 0, cm=(26, 14))) == (1366, 768, 260, 140)
 assert ks.edid_screen(b"junk") is None and ks.edid_screen(bytes(128)) is None'
-check "the Chromebook (1366 x 768 at 11.6 inches): scale 1, and a new account's files are not touched at all" ks_py \
-    'screen("eDP-1", edid(1366, 768, 256, 144)); assert ks.suggested() == 1.0; layout_files(); before = [open(os.path.join(ks.CHANNELS, f)).read() for f in ("xsettings.xml", "xfce4-panel.xml")]
-assert ks.main(["--first-login"]) == 0 and ks.saved() == (1.0, "auto"); assert before == [open(os.path.join(ks.CHANNELS, f)).read() for f in ("xsettings.xml", "xfce4-panel.xml")]'
-check "the Lenovo Yoga Slim 7 14IMH9 (1920 x 1200 at 14 inches, 162 dots per inch): scale 1.25" ks_py \
+check "the Chromebook (1366 x 768 at 11.6 inches): scale 1, and nothing is written for a new account" ks_py \
+    'screen("eDP-1", edid(1366, 768, 256, 144)); assert ks.suggested() == 1.0
+assert ks.main(["--first-login"]) == 0 and ks.saved() == (1.0, "auto") and calls() == []'
+check "the Lenovo Yoga Slim 7 14IMH9 (1920 x 1200 at 14 inches, 162 dots per inch): scale 1.25 for its screen" ks_py \
     'screen("eDP-1", edid(1920, 1200, 302, 189)); assert round(ks.dpi((1920, 1200, 302, 189))) == 161 and ks.suggested() == 1.25
-layout_files(); ks.main(["--first-login"]); assert ks.saved() == (1.25, "auto")
-assert setting("xsettings", "/Xft/DPI") == "120" and setting("xsettings", "/Gtk/CursorThemeSize") == "32" and setting("xsettings", "/Gdk/WindowScalingFactor") is None
-assert setting("xfce4-panel", "/panels/panel-1/size") == "45" and setting("xfce4-panel", "/panels/panel-1/icon-size") == "30" and tray() == "25"
-assert setting("xsettings", "/Gtk/FontName") == "Inter 10" and setting("xsettings", "/Net/ThemeName") is not None'
+ks.main(["--first-login"]); assert ks.saved() == (1.25, "auto") and calls() == ["set output:eDP-1 scale 1.25"], calls()'
 check "other screens: sharper laptops scale more, a 2x screen doubles, desk monitors by their own measure" ks_py \
     'cases = (("eDP-1", (2880, 1800, 302, 189), 2.0), ("eDP-1", (2560, 1600, 286, 179), 1.75), ("eDP-1", (1920, 1080, 344, 194), 1.25), ("eDP-1", (1920, 1080, 294, 165), 1.25), ("HDMI-A-1", (1920, 1080, 531, 299), 1.0), ("DP-1", (3840, 2160, 597, 336), 1.75), ("DP-1", (2560, 1440, 597, 336), 1.0), ("HDMI-A-1", (1920, 1080, 0, 0), 1.0))
-for name, info, want in cases: assert ks.suits((name, name.startswith("eDP"), info)) == want, (name, info, ks.suits((name, name.startswith("eDP"), info)))
-v = ks.values(2.0); assert v["window"] == 2 and v["dpi"] == 96 and v["panel"] == 36; v = ks.values(1.5); assert v == {"dpi": 144, "window": 1, "cursor": 32, "panel": 54, "icon": 36, "tray": 30}, v'
-check "the built-in screen decides, not a monitor plugged in beside it; an unplugged connector is ignored" ks_py \
+for name, info, want in cases: assert ks.suits((name, name.startswith("eDP"), info)) == want, (name, info, ks.suits((name, name.startswith("eDP"), info)))'
+check "each screen gets its own scale; the built-in one comes first; an unplugged connector is ignored" ks_py \
     'screen("HDMI-A-1", edid(3840, 2160, 597, 336)); screen("eDP-1", edid(1366, 768, 256, 144)); screen("DP-2", edid(2880, 1800, 302, 189), status="disconnected")
-assert [s[0] for s in ks.screens()] == ["eDP-1", "HDMI-A-1"] and ks.suggested() == 1.0'
-check "set once per account: a later login, or another screen, does not change a set scale" ks_py \
-    'screen("eDP-1", edid(1920, 1200, 302, 189)); layout_files(); ks.main(["--first-login"]); screen("eDP-1", edid(1366, 768, 256, 144)); ks.main(["--first-login"]); assert ks.saved() == (1.25, "auto") and setting("xsettings", "/Xft/DPI") == "120"'
-check "a scale of your own, and back to 1: the layout sizes return and the font resolution setting goes" ks_py \
-    'screen("eDP-1", edid(1366, 768, 256, 144)); layout_files(); assert ks.main(["1.5"]) == 0 and ks.saved() == (1.5, "chosen") and setting("xsettings", "/Xft/DPI") == "144" and setting("xfce4-panel", "/panels/panel-1/size") == "54"
-assert ks.main(["1"]) == 0 and setting("xsettings", "/Xft/DPI") is None and setting("xfce4-panel", "/panels/panel-1/size") == "36" and tray() == "20" and setting("xsettings", "/Gtk/CursorThemeSize") == "24"
-assert ks.main(["auto"]) == 0 and ks.saved() == (1.0, "auto"); assert ks.main(["3"]) == 2 and ks.main(["big"]) == 2'
-check "kite-layout rewrote the files: the account's scale is put back (kite-scale --files), a plain account is left alone" ks_py \
-    'screen("eDP-1", edid(1920, 1200, 302, 189)); layout_files(); ks.main(["--first-login"]); layout_files(); assert setting("xsettings", "/Xft/DPI") is None; ks.main(["--files"]); assert setting("xsettings", "/Xft/DPI") == "120" and setting("xfce4-panel", "/panels/panel-1/size") == "45"
-shutil.rmtree(C); layout_files(); a = open(os.path.join(ks.CHANNELS, "xsettings.xml")).read(); ks.main(["--files"]); assert a == open(os.path.join(ks.CHANNELS, "xsettings.xml")).read()'
-check "the login screen follows the screen at every start: a setting on a sharp screen, none on a plain one" ks_py \
-    'screen("eDP-1", edid(1920, 1200, 302, 189)); assert ks.main(["--greeter"]) == 0; t = open(ks.GREETER).read(); assert "[greeter]\nxft-dpi=120\n" in t, t
-screen("eDP-1", edid(1366, 768, 256, 144)); ks.main(["--greeter"]); assert not os.path.exists(ks.GREETER)'
-check "wired in: once per account before the desktop starts, after a layout reset, and before the login screen" bash -c \
-    "grep -q 'for step in (setup_layout, setup_scale,' '$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-user-init' && grep -q '\"kite-scale\", \"--first-login\"' '$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-user-init' && grep -B2 '    return theme' '$REPO/packages/kite-desktop/usr/bin/kite-layout' | grep -q 'keep_scale()' && grep -qx 'Before=display-manager.service lightdm.service' '$REPO/packages/kite-desktop/usr/lib/systemd/system/kite-scale-greeter.service' && grep -q 'systemctl enable kite-scale-greeter.service' '$REPO/packages/kite-desktop/DEBIAN/postinst'"
+assert [s[0] for s in ks.screens()] == ["eDP-1", "HDMI-A-1"] and ks.suggested() == 1.0
+ks.main(["--first-login"]); assert calls() == ["set output:HDMI-A-1 scale 1.75"], calls()'
+check "set once per account: a later login, or another screen, does not change a set scale; a scale chosen on the X11 desktop is kept" ks_py \
+    'screen("eDP-1", edid(1920, 1200, 302, 189)); ks.main(["--first-login"]); screen("eDP-1", edid(1366, 768, 256, 144)); ks.main(["--first-login"]); assert len(calls()) == 1
+shutil.rmtree(C); os.remove(LOG); ks.save(1.5, "chosen"); ks.main(["--first-login"]); assert calls() == ["set output:eDP-1 scale 1.5"], calls()'
+check "a scale of your own, and back to 1 (the setting goes); auto; nonsense is refused" ks_py \
+    'screen("eDP-1", edid(1366, 768, 256, 144)); assert ks.main(["1.5"]) == 0 and ks.saved() == (1.5, "chosen") and calls()[-1] == "set output:eDP-1 scale 1.5"
+assert ks.main(["1"]) == 0 and calls()[-1] == "unset output:eDP-1 scale"; assert ks.main(["auto"]) == 0 and ks.saved() == (1.0, "auto")
+assert ks.main(["3"]) == 2 and ks.main(["big"]) == 2 and ks.main(["--files"]) == 0'
+check "the login screen (cage) gets the same scale per screen, and nothing on a plain one" ks_py \
+    'screen("eDP-1", edid(1920, 1200, 302, 189)); f = ks.screens(); assert ks.greeter_plan(f, ["eDP-1", "HDMI-A-1"]) == {"eDP-1": 1.25}
+assert ks.greeter_plan(f, ["WL-1"]) == {"WL-1": 1.25} and ks.greeter_plan([("eDP-1", True, (1366, 768, 256, 144))], ["eDP-1"]) == {}'
+check "wired in: the login screen asks kite-scale before it shows (no LightDM service any more)" bash -c \
+    "grep -q '\[SCALE, \"--greeter\"\]' '$REPO/packages/kite-shell/usr/lib/kite/shell/kite-greeter' && [ ! -e '$REPO/packages/kite-desktop/usr/lib/systemd/system/kite-scale-greeter.service' ] && ! grep -q 'xfconf\|xrandr\|lightdm' '$KS'"
 
-echo "== windows for fingerprints and firmware updates"
-FP=$REPO/packages/kite-desktop/usr/bin/kite-fingerprint-settings
-FW=$REPO/packages/kite-desktop/usr/bin/kite-firmware-settings
+echo "== Settings > Sign-in options and Settings > Firmware (the pages' data)"
+SETTINGS=$REPO/packages/kite-shell/usr/lib/kite/shell/kitesettings
+FP=$SETTINGS/signin.py
+FW=$SETTINGS/firmware.py
 mod_py() { python3 - "$1" <<MODEOF
-import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader("m", sys.argv[1])
-spec = importlib.util.spec_from_loader("m", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+import importlib, os, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(sys.argv[1])))
+m = importlib.import_module("kitesettings." + os.path.basename(sys.argv[1])[:-3])
 $2
 MODEOF
 }
@@ -444,7 +427,7 @@ check "Fingerprint: what the reader says while a finger is added, in plain words
     'assert m.step_words("Enroll result: enroll-stage-passed") == "Good. Lift your finger and touch the reader again." and m.step_words("Enroll result: enroll-completed").startswith("Done")
 assert m.step_words("Enrolling right-index-finger finger.") is None and m.step_words("Enroll result: something-new") == "something-new"
 assert len(m.FINGERS) == 10 and len(set(k for k, _ in m.FINGERS)) == 10 and m.FINGERS[0][0] == "right-index-finger"'
-SI=$REPO/packages/kite-desktop/usr/lib/kite/kite-signin
+SI=$REPO/packages/kite-shell/usr/lib/kite/kite-signin
 printf '#!/bin/sh\necho "pam-auth-update $*" >> "%s/calls"\n' "$H" > "$H/bin/pam-auth-update"; chmod 755 "$H/bin/pam-auth-update"
 si_py() { KITE_PAM_DIR="$H/pam" KITE_PAM_VENDOR="$H/pam-vendor" KITE_PAM_CONFIGS="$H/pam-configs" PATH="$H/bin:$PATH" python3 - "$SI" <<SIEOF
 import importlib.machinery, importlib.util, os, shutil, sys
@@ -452,7 +435,9 @@ loader = importlib.machinery.SourceFileLoader("si", sys.argv[1])
 spec = importlib.util.spec_from_loader("si", loader); si = importlib.util.module_from_spec(spec); loader.exec_module(si)
 for d in (si.PAM, si.VENDOR, si.PROFILES): shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
 if os.path.exists("$H/calls"): os.remove("$H/calls")
-FILES = {
+FILES = {   # the login screen (greetd: Debian's own file) and the lock screen (KiteOS's), and the X11 desktop's two
+    "greetd": "#%PAM-1.0\n@include login\n\n-auth        optional        pam_gnome_keyring.so\n-session     optional        pam_gnome_keyring.so auto_start\n",
+    "kite-lock-signin": open("$REPO/packages/kite-shell/etc/pam.d/kite-lock-signin").read().replace("\r", ""),
     "lightdm": "#%PAM-1.0\nauth      requisite pam_nologin.so\nsession      required pam_env.so readenv=1\n@include common-auth\n-auth  optional pam_gnome_keyring.so\n@include common-account\n",
     "xfce4-screensaver": "auth include common-auth\nauth optional pam_gnome_keyring.so\n",
     "sudo": "#%PAM-1.0\nsession    required   pam_limits.so\n@include common-auth\n@include common-account\n",
@@ -472,21 +457,28 @@ SIEOF
 }
 check "sign-in: nothing is switched on anywhere until someone ticks it" si_py \
     'installed("fingerprint", "face"); assert not any(si.state().values()) and len(si.state()) == 6, si.state()'
-check "fingerprint at the lock screen: one marked block just before the password line; the other places untouched" si_py \
+check "fingerprint at the lock screen: one marked block just before pam_deny in kite-lock-signin; the other places untouched" si_py \
     'installed("fingerprint"); assert si.switch("fingerprint", "lock", True) == 0
-assert text("xfce4-screensaver").split("\n") == [si.BEGIN, FP, si.END, "auth include common-auth", "auth optional pam_gnome_keyring.so", ""], text("xfce4-screensaver")
+rows = text("kite-lock-signin").split("\n"); at = rows.index(si.BEGIN)
+assert rows[at:at + 4] == [si.BEGIN, FP, si.END, "auth\trequired\tpam_deny.so"], rows
 assert si.state()[("fingerprint", "lock")] and not si.state()[("fingerprint", "login")] and not si.state()[("face", "lock")]
-assert all(text(n) == FILES[n] for n in ("lightdm", "sudo", "sudo-i")) and not os.path.exists(os.path.join(si.PAM, "polkit-1"))
+assert all(text(n) == FILES[n] for n in ("greetd", "lightdm", "xfce4-screensaver", "sudo", "sudo-i")) and not os.path.exists(os.path.join(si.PAM, "polkit-1"))
 assert calls() == ["pam-auth-update --disable fprintd"], calls()'
 check "face and fingerprint in one place: one block, the face tried first; taking one off leaves the other" si_py \
     'installed("fingerprint", "face"); si.switch("fingerprint", "lock", True); si.switch("face", "lock", True); si.switch("face", "lock", True)
-assert text("xfce4-screensaver").split("\n")[:4] == [si.BEGIN, FACE, FP, si.END] and text("xfce4-screensaver").count(si.BEGIN) == 1
-si.switch("fingerprint", "lock", False); assert text("xfce4-screensaver").split("\n")[:3] == [si.BEGIN, FACE, si.END]
-si.switch("face", "lock", False); assert text("xfce4-screensaver") == FILES["xfce4-screensaver"]'
-check "login screen: after the no-login check and before the password; off again: the file exactly as Debian shipped it" si_py \
-    'installed("face"); si.switch("face", "login", True); rows = text("lightdm").split("\n")
-assert rows[1] == "auth      requisite pam_nologin.so" and rows[3:7] == [si.BEGIN, FACE, si.END, "@include common-auth"], rows
-si.switch("face", "login", False); assert text("lightdm") == FILES["lightdm"]'
+rows = text("kite-lock-signin").split("\n"); at = rows.index(si.BEGIN)
+assert rows[at:at + 4] == [si.BEGIN, FACE, FP, si.END] and text("kite-lock-signin").count(si.BEGIN) == 1
+si.switch("fingerprint", "lock", False); rows = text("kite-lock-signin").split("\n"); assert rows[at:at + 3] == [si.BEGIN, FACE, si.END]
+si.switch("face", "lock", False); assert text("kite-lock-signin") == FILES["kite-lock-signin"]'
+check "login screen (greetd): before Debian's login stack, after the same no-login check it starts with; off again: the file as Debian shipped it" si_py \
+    'installed("face"); si.switch("face", "login", True); rows = text("greetd").split("\n")
+assert rows[1:6] == [si.BEGIN, "auth\trequisite\tpam_nologin.so", FACE, si.END, "@include login"], rows
+assert si.state()[("face", "login")] and si.methods_in(text("greetd")) == {"face"}
+si.switch("face", "login", False); assert text("greetd") == FILES["greetd"]'
+check "the X11 desktop's choices: off clears them too; --migrate carries a tick over, and nothing that was not ticked" si_py \
+    'installed("fingerprint", "face"); open(os.path.join(si.PAM, "lightdm"), "w").write(si.with_block(FILES["lightdm"], "lightdm", {"fingerprint"}))
+assert not si.state()[("fingerprint", "login")] and si.migrate() == 0 and si.state()[("fingerprint", "login")] and not si.state()[("face", "login")]
+si.switch("fingerprint", "login", False); assert text("lightdm") == FILES["lightdm"] and text("greetd") == FILES["greetd"]'
 check "administrator tasks: sudo, sudo -i and the password prompts, with the lines that tell the sign-in card how it went" si_py \
     'installed("fingerprint"); assert si.switch("fingerprint", "admin", True) == 0
 N = "pam_exec.so quiet /usr/lib/kite/kite-auth-notice fingerprint"
@@ -501,18 +493,18 @@ check "a second method in the copied file keeps the copy; the last one off remov
     'installed("fingerprint", "face"); si.switch("fingerprint", "admin", True); si.switch("face", "admin", True); si.switch("fingerprint", "admin", False)
 p = text("polkit-1"); assert p.count(si.COPY.split("%s")[0]) == 1 and "pam_howdy.so" in p and "pam_fprintd.so" not in p and si.methods_in(p) == {"face"}; si.switch("face", "admin", False); assert not os.path.exists(os.path.join(si.PAM, "polkit-1"))'
 check "a method that is not installed cannot be switched on, and no file is touched" si_py \
-    'installed("fingerprint"); assert si.switch("face", "lock", True) == 1 and text("xfce4-screensaver") == FILES["xfce4-screensaver"] and calls() == []'
+    'installed("fingerprint"); assert si.switch("face", "lock", True) == 1 and text("kite-lock-signin") == FILES["kite-lock-signin"] and calls() == []'
 check "all off: out of every place at once (what removing face sign-in runs)" si_py \
     'installed("fingerprint", "face"); [si.switch("face", p, True) for p in ("login", "lock", "admin")]; si.switch("fingerprint", "lock", True)
 if os.geteuid() == 0:
     assert si.main(["face", "all", "off"]) == 0 and not any(v for (m, p), v in si.state().items() if m == "face") and si.state()[("fingerprint", "lock")]
-    assert text("lightdm") == FILES["lightdm"] and text("sudo") == FILES["sudo"]'
+    assert text("greetd") == FILES["greetd"] and text("kite-lock-signin") != FILES["kite-lock-signin"] and text("sudo") == FILES["sudo"]'
 check "file modes are kept, and a file with no place for the block is left alone" si_py \
     'installed("fingerprint"); os.chmod(os.path.join(si.PAM, "sudo"), 0o640); si.switch("fingerprint", "admin", True); assert oct(os.stat(os.path.join(si.PAM, "sudo")).st_mode)[-3:] == "640"
-open(os.path.join(si.PAM, "xfce4-screensaver"), "w").write("session required pam_permit.so\n"); assert si.switch("fingerprint", "lock", True) == 1 and text("xfce4-screensaver") == "session required pam_permit.so\n"'
+open(os.path.join(si.PAM, "kite-lock-signin"), "w").write("session required pam_permit.so\n"); assert si.switch("fingerprint", "lock", True) == 1 and text("kite-lock-signin") == "session required pam_permit.so\n"'
 check "kite-signin: only known methods, places and words; \"all\" only for off; changing needs root and always a password" bash -c \
-    "python3 '$SI' face moon on 2>/dev/null; [ \$? = 2 ] && python3 '$SI' voice lock on 2>/dev/null; [ \$? = 2 ] && python3 '$SI' face all on 2>/dev/null; [ \$? = 2 ] && python3 '$SI' face lock maybe 2>/dev/null; [ \$? = 2 ] && grep -q '<allow_active>auth_admin</allow_active>' '$REPO/packages/kite-desktop/usr/share/polkit-1/actions/org.kiteos.signin.policy' && grep -q 'exec.path\">/usr/lib/kite/kite-signin<' '$REPO/packages/kite-desktop/usr/share/polkit-1/actions/org.kiteos.signin.policy'"
-AN=$REPO/packages/kite-desktop/usr/lib/kite/kite-auth-notice
+    "python3 '$SI' face moon on 2>/dev/null; [ \$? = 2 ] && python3 '$SI' voice lock on 2>/dev/null; [ \$? = 2 ] && python3 '$SI' face all on 2>/dev/null; [ \$? = 2 ] && python3 '$SI' face lock maybe 2>/dev/null; [ \$? = 2 ] && grep -q '<allow_active>auth_admin</allow_active>' '$REPO/packages/kite-shell/usr/share/polkit-1/actions/org.kiteos.signin.policy' && grep -q 'exec.path\">/usr/lib/kite/kite-signin<' '$REPO/packages/kite-shell/usr/share/polkit-1/actions/org.kiteos.signin.policy'"
+AN=$REPO/packages/kite-shell/usr/lib/kite/kite-auth-notice
 # stand-ins: gdbus writes down what it was asked; setpriv writes down who it became and goes on
 printf '#!/bin/sh\necho "notice: $*" >> "%s/notices"\ncase "$*" in *AuthOverlay*) [ ! -e "%s/no-card" ] ;; esac\n' "$H" "$H" > "$H/bin/gdbus"; chmod 755 "$H/bin/gdbus"
 printf '#!/bin/sh\necho "became: $2" >> "%s/notices"\nshift 5; exec "$@"\n' "$H" > "$H/bin/setpriv"; chmod 755 "$H/bin/setpriv"
@@ -541,19 +533,20 @@ check "no card on this desktop: a plain notification says the same" bash -c \
 rm -f "$H/no-card"
 check "no desktop session, an unknown method or nobody named: nothing is sent, and it still succeeds" bash -c \
     "rm -f '$H/notices'; PAM_USER=\$(id -un) KITE_RUNTIME_DIR='$H/none' PATH='$H/bin':\$PATH sh '$AN' fingerprint && PAM_USER=\$(id -un) KITE_RUNTIME_DIR='$H/rt' PATH='$H/bin':\$PATH sh '$AN' voice && KITE_RUNTIME_DIR='$H/rt' PATH='$H/bin':\$PATH sh '$AN' face && python3 -c 'import time; time.sleep(0.6)' && [ ! -e '$H/notices' ]"
-OVL=$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-auth-overlay
+OVL=$REPO/packages/kite-shell/usr/lib/kite/desktop/kite-auth-overlay
 check "the card: started by the session's D-Bus on request, takes no clicks or keys, and does not stay running" bash -c \
-    "grep -qx 'Exec=/usr/lib/kite/desktop/kite-auth-overlay --gapplication-service' '$REPO/packages/kite-desktop/usr/share/dbus-1/services/org.kiteos.AuthOverlay.service' && grep -q 'input_shape_combine_region(cairo.Region())' '$OVL' && grep -q 'set_inactivity_timeout' '$OVL' && grep -q 'Gio.SimpleAction.new(\"show\", GLib.VariantType.new(\"(ssi)\"))' '$OVL' && grep -q 'libglib2.0-bin' '$REPO/packages/kite-desktop/DEBIAN/control'"
+    "grep -qx 'Exec=/usr/lib/kite/desktop/kite-auth-overlay --gapplication-service' '$REPO/packages/kite-shell/usr/share/dbus-1/services/org.kiteos.AuthOverlay.service' && grep -q 'input_shape_combine_region(cairo.Region())' '$OVL' && grep -q 'set_inactivity_timeout' '$OVL' && grep -q 'Gio.SimpleAction.new(\"show\", GLib.VariantType.new(\"(ssi)\"))' '$OVL' && grep -q 'libglib2.0-bin' '$REPO/packages/kite-shell/DEBIAN/control' && grep -q 'GtkLayerShell' '$OVL'"
 check "Firmware updates: fwupdmgr's answers in one plain line" mod_py "$FW" \
     'assert m.verdict(0, "Dell XPS:\n  New version 1.2") == "Updates are available" and m.verdict(2, "No updates available") == "Everything is up to date"
 assert m.verdict(2, "") == "Everything is up to date" and m.verdict(1, "No updatable devices") == "Everything is up to date" and m.verdict(1, "Failed to connect to daemon") == "Could not check" and m.verdict(127, "x") == "Not available"'
 check "Firmware updates: nothing is asked of the network until the button is pressed; installing never restarts by itself" bash -c \
-    "grep -q 'run(\"get-devices\", timeout=60)' '$FW' && grep -q 'run(\"refresh\", \"--force\")' '$FW' && grep -q '\"update\", \"-y\", \"--no-reboot-check\"' '$FW' && [ \"\$(grep -c 'run(\"refresh\"' '$FW')\" = 1 ]"
-check "both are in Settings" bash -c "grep -qx 'Exec=kite-fingerprint-settings' '$REPO/packages/kite-desktop/usr/share/applications/kite-fingerprint-settings.desktop' && grep -qx 'Exec=kite-firmware-settings' '$REPO/packages/kite-desktop/usr/share/applications/kite-firmware-settings.desktop' && grep -q 'X-XFCE-SettingsDialog' '$REPO/packages/kite-desktop/usr/share/applications/kite-firmware-settings.desktop'"
+    "grep -q 'run(\"get-devices\", \"--json\", timeout=60)' '$FW' && grep -q 'run(\"refresh\", \"--force\")' '$FW' && grep -q '\"update\", \"-y\", \"--no-reboot-check\"' '$FW' && [ \"\$(grep -c 'run(\"refresh\"' '$FW')\" = 1 ] && grep -q 'firmware.check' '$SETTINGS/pages/firmware.py' && [ \"\$(grep -c 'firmware.check' '$SETTINGS/pages/firmware.py')\" = 1 ]"
+check "both are pages of KiteOS Settings (kite-settings signin, kite-settings firmware); the old windows are gone" bash -c \
+    "grep -q '\"signin\"' '$SETTINGS/__init__.py' && grep -q '\"firmware\"' '$SETTINGS/__init__.py' && [ -f '$SETTINGS/pages/signin.py' ] && [ -f '$SETTINGS/pages/firmware.py' ] && [ ! -e '$REPO/packages/kite-desktop/usr/bin/kite-fingerprint-settings' ] && [ ! -e '$REPO/packages/kite-desktop/usr/bin/kite-firmware-settings' ]"
 
 echo "== face sign-in (on request; Howdy from its maker)"
-KF=$REPO/packages/kite-desktop/usr/lib/kite/kite-face
-KFS=$REPO/packages/kite-desktop/usr/bin/kite-face-settings
+KF=$REPO/packages/kite-shell/usr/lib/kite/kite-face
+KFS=$SETTINGS/signin.py
 F=$H/face; mkdir -p "$F/bin"
 printf '#!/bin/sh\ncase "$2" in /dev/video0) echo "[0]: '"'"'MJPG'"'"' (Motion-JPEG)"; echo "[1]: '"'"'YUYV'"'"' (YUYV 4:2:2)" ;; /dev/video2) echo "[0]: '"'"'GREY'"'"' (8-bit Greyscale)" ;; *) exit 1 ;; esac\n' > "$F/bin/v4l2-ctl"; chmod 755 "$F/bin/v4l2-ctl"
 kf_py() { KITE_SYS="$F/sys" KITE_HOWDY_ETC="$F/etc" KITE_SIGNIN="$F/no-signin" KITE_FACE_CACHE="$F/cache" PATH="$F/bin:$H/bin:$PATH" python3 - "$KF" <<KFEOF
@@ -598,24 +591,24 @@ del os.environ["PKEXEC_UID"]; assert kf.asker() == (None if me == "root" else me
 os.environ["SUDO_UID"] = str(other.pw_uid); assert kf.asker() == other.pw_name; os.environ["SUDO_UID"] = "0"; assert kf.asker() is None'
 check "kite-face: changes need root, unknown words are refused; never switched on for the login screen or sudo" bash -c \
     "python3 '$KF' nonsense 2>/dev/null; [ \$? = 2 ] && python3 '$KF' lock maybe 2>/dev/null; [ \$? = 2 ] && grep -q '\"pam-auth-update\", \"--disable\", \"howdy\"' '$KF' && ! grep -q -- '--enable' '$KF' && grep -q 'no-install-recommends' '$KF'"
-check "Settings > Face Sign-in: reads kite-face's and kite-signin's words; says what a face can and cannot do; always a password" bash -c \
-    "python3 - '$KFS' '$FP' <<'PY'
-import importlib.machinery, importlib.util, sys
-def mod(path):
-    l = importlib.machinery.SourceFileLoader('m', path); s = importlib.util.spec_from_loader('m', l); m = importlib.util.module_from_spec(s); l.exec_module(m); return m
-m, f = mod(sys.argv[1]), mod(sys.argv[2])
-a = m.state('Face sign-in: installed (Howdy 3.0.2)\nInfrared camera: Integrated IR (/dev/video2)\nYour face: added\nUsed for: the lock screen')
-assert a == {'installed': True, 'face': True, 'camera': True}, a
-assert m.state('Face sign-in: not installed')['installed'] is False
-c = m.state('Face sign-in: installed (Howdy 3.0.2)\nInfrared camera: none found\nYour face: not added yet')
-assert c == {'installed': True, 'face': False, 'camera': False}, c
+check "Settings > Sign-in options: reads kite-face's and kite-signin's words; says what a face can and cannot do; always a password" bash -c \
+    "python3 - '$KFS' <<'PY'
+import os, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(sys.argv[1])))
+from kitesettings import signin as m
+a = m.face_words('Face sign-in: installed (Howdy 3.0.2)\nInfrared camera: Integrated IR (/dev/video2)\nYour face: added\nUsed for: the lock screen')
+assert (a['installed'], a['face'], a['camera']) == (True, True, True), a
+assert m.face_words('Face sign-in: not installed')['installed'] is False
+c = m.face_words('Face sign-in: installed (Howdy 3.0.2)\nInfrared camera: none found\nYour face: not added yet')
+assert (c['installed'], c['face'], c['camera']) == (True, False, False), c
 lines = 'face admin off\nface lock on\nface login on\nfingerprint admin on\nfingerprint lock off\nfingerprint login off'
-assert m.ticked(lines) == {'lock', 'login'} and f.ticked(lines) == {'admin'} and m.ticked('') == set()
-assert m.tuning('Looks for 9 s; skips frames darker than 75 %; strictness 3.0') == (9, 75, 3.0) and m.tuning('nothing') == (4, 60, 3.5)
-assert [k for k, _, _ in m.PLACES] == ['lock', 'login', 'admin'] == [k for k, _, _ in f.PLACES]
-assert 'not as secure as a password' in m.WARNING and 'password always works' in m.ABOUT and 'asked for once' in dict((k, n) for k, _, n in m.PLACES)['login']
+assert m.ticked(lines, 'face') == {'lock', 'login'} and m.ticked(lines, 'fingerprint') == {'admin'} and m.ticked('', 'face') == set()
+assert m.face_words('Looks for 9 s; skips frames darker than 75 %; strictness 3.0')['tuning'] == (9, 75, 3.0) and m.face_words('nothing')['tuning'] == (4, 60, 3.5)
+assert [k for k, _, _ in m.PLACES] == ['lock', 'login', 'admin']
+assert 'not as secure as a password' in m.FACE_WARNING and 'password always works' in m.FACE_ABOUT and 'asked for once' in dict((k, n) for k, _, n in m.PLACES)['login']
 PY
-grep -q '<allow_active>auth_admin</allow_active>' '$REPO/packages/kite-desktop/usr/share/polkit-1/actions/org.kiteos.face.policy' && grep -q 'exec.path\">/usr/lib/kite/kite-face<' '$REPO/packages/kite-desktop/usr/share/polkit-1/actions/org.kiteos.face.policy'"
+grep -q '<allow_active>auth_admin</allow_active>' '$REPO/packages/kite-shell/usr/share/polkit-1/actions/org.kiteos.face.policy' && grep -q 'exec.path\">/usr/lib/kite/kite-face<' '$REPO/packages/kite-shell/usr/share/polkit-1/actions/org.kiteos.face.policy'"
 check "the installer takes face sign-in off a computer without an infrared camera and sets it up where there is one, after everything else, without ever failing the install" bash -c \
     "python3 - '$REPO/live/config/includes.chroot/etc/calamares' <<'PY'
 import sys, yaml
@@ -664,39 +657,39 @@ check "not in Balanced or Best performance; nothing is run at a start plugged in
     "$R"'assert kp.tune_refresh("ac") is None and calls() == []; assert kp.tune_refresh("balanced") is None and kp.tune_refresh("full") is None and calls() == []
 put(os.environ["KITE_ETC"] + "/display.conf", "REFRESH_RATE_SAVER=0\n"); assert kp.tune_refresh("saving") is None and calls() == []
 kp.REFRESH = os.environ["KITE_ETC"] + "/no-such-helper"; os.remove(os.environ["KITE_ETC"] + "/display.conf"); assert kp.tune_refresh("saving") is None'
-KR=$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-refresh
-printf '#!/bin/sh\nif [ "$1" = --query ]; then cat "%s/xrandr.out"; else echo "xrandr $*" >> "%s/xrandr-calls"; fi\n' "$H" "$H" > "$H/bin/xrandr"; chmod 755 "$H/bin/xrandr"
-kr_py() { XDG_CACHE_HOME="$H/rcache" KITE_POWER_STATE="$H/rstate" PATH="$H/bin:$PATH" python3 - "$KR" <<KREOF
-import importlib.machinery, importlib.util, os, shutil, sys
-loader = importlib.machinery.SourceFileLoader("kr", sys.argv[1])
-spec = importlib.util.spec_from_loader("kr", loader); kr = importlib.util.module_from_spec(spec); loader.exec_module(kr)
-shutil.rmtree("$H/rcache", ignore_errors=True)
-for f in ("$H/xrandr-calls", "$H/rstate"):
-    if os.path.exists(f): os.remove(f)
-def screen(text): open("$H/xrandr.out", "w").write(text)
-def calls(): return open("$H/xrandr-calls").read().splitlines() if os.path.exists("$H/xrandr-calls") else []
-def mode(text): open("$H/rstate", "w").write(text + "\n")
-FAST = "Screen 0: minimum 320 x 200\neDP-1 connected primary 2880x1800+0+0 (normal left) 302mm x 189mm\n   2880x1800    120.00*+  60.00  \n   1920x1200    120.00    60.00  \nHDMI-1 connected 1920x1080+2880+0\n   1920x1080    144.00*   60.00  \nDP-1 disconnected\n"
-SLOWED = FAST.replace("120.00*+  60.00  ", "120.00 +  60.00* ")
-PLAIN = "eDP-1 connected primary 1366x768+0+0\n   1366x768      60.00*+  40.00  \n"
-$1
-KREOF
-}
-check "kite-refresh reads xrandr: the built-in screen's mode, its rate now and the rates it has; monitors left out" kr_py \
-    'assert kr.screens(FAST) == {"eDP-1": ("2880x1800", 120.0, [120.0, 60.0])}, kr.screens(FAST); assert kr.screens(PLAIN) == {"eDP-1": ("1366x768", 60.0, [60.0, 40.0])}
-assert kr.slow_rate([120.0, 60.0, 48.0]) == 60.0 and kr.slow_rate([144.0, 59.94]) == 59.94 and kr.slow_rate([165.0, 90.0]) is None'
-check "saver: a 120 Hz laptop screen goes to 60 Hz and the rate to return to is remembered; normal puts it back" kr_py \
-    'screen(FAST); assert kr.main(["saver"]) == 0 and calls() == ["xrandr --output eDP-1 --mode 2880x1800 --rate 60.00"], calls(); assert kr.remembered() == {"eDP-1": "120.00"}
-screen(SLOWED); assert kr.main(["normal"]) == 0 and calls()[1] == "xrandr --output eDP-1 --mode 2880x1800 --rate 120.00" and not os.path.exists(kr.CACHE)'
-check "a 60 Hz screen (the Chromebook), or one with no 60 Hz mode, is never touched; saving twice keeps the first rate" kr_py \
-    'screen(PLAIN); kr.main(["saver"]); kr.main(["normal"]); assert calls() == [] and not os.path.exists(kr.CACHE)
-screen(FAST.replace("120.00*+  60.00  ", "165.00*+  90.00  ")); kr.main(["saver"]); assert calls() == []
-screen(FAST); kr.main(["saver"]); screen(SLOWED); kr.main(["saver"]); assert kr.remembered() == {"eDP-1": "120.00"} and len(calls()) == 1'
-check "at login: follows the power mode KiteOS is in" kr_py \
-    'screen(FAST); mode("saving"); kr.main(["auto"]); assert calls() == ["xrandr --output eDP-1 --mode 2880x1800 --rate 60.00"]
-screen(SLOWED); mode("balanced"); kr.main(["auto"]); assert calls()[-1].endswith("--rate 120.00"); assert kr.main(["fast"]) == 2'
-check "nothing stays running for the screen rate: one run at login, the rest from kite-power" bash -c \
-    "grep -qx 'Exec=/usr/lib/kite/desktop/kite-refresh auto' '$REPO/packages/kite-desktop/etc/xdg/autostart/kite-refresh.desktop' && ! grep -q 'while True\|timeout_add\|sleep' '$KR' && grep -qx 'REFRESH_RATE_SAVER=1' '$REPO/packages/kite-desktop/etc/kite/display.conf'"
+KR=$REPO/packages/kite-shell/usr/lib/kite/desktop/kite-refresh
+# stand-ins: wlr-randr prints $H/randr.json; kite-shell-config keeps "SECTION KEY VALUE" lines in $H/wf-settings
+printf '#!/bin/sh\ncat "%s/randr.json"\n' "$H" > "$H/bin/wlr-randr"; chmod 755 "$H/bin/wlr-randr"
+cat > "$H/bin/kite-shell-config" <<WFEOF
+#!/bin/sh
+f="$H/wf-settings"; touch "\$f"
+case "\$1" in
+get) v=\$(grep "^\$2 \$3 " "\$f" | tail -n1 | cut -d" " -f3-); [ -n "\$v" ] && echo "\$v" ;;
+set) grep -v "^\$2 \$3 " "\$f" > "\$f.new"; echo "\$2 \$3 \$4" >> "\$f.new"; mv "\$f.new" "\$f"; echo "set \$2 \$3 \$4" >> "$H/wf-calls" ;;
+unset) grep -v "^\$2 \$3 " "\$f" > "\$f.new"; mv "\$f.new" "\$f"; echo "unset \$2 \$3" >> "$H/wf-calls" ;;
+esac
+WFEOF
+chmod 755 "$H/bin/kite-shell-config"
+kr() { XDG_CACHE_HOME="$H/rcache" XDG_CONFIG_HOME="$H/rconf" KITE_DISPLAY_CONF="$H/rsys.conf" KITE_POWER_STATE="$H/rstate" \
+       KITE_SHELL_LIB="$REPO/packages/kite-shell/usr/lib/kite/shell" PYTHONDONTWRITEBYTECODE=1 PATH="$H/bin:$PATH" python3 "$KR" "$@"; }
+mode_json() {   # mode_json NOW_HZ: a 2880x1800 laptop panel with 120 and 60 Hz, and a 144 Hz monitor
+    printf '[{"name": "eDP-1", "enabled": true, "modes": [{"width": 2880, "height": 1800, "refresh": 120.0, "preferred": true, "current": %s}, {"width": 2880, "height": 1800, "refresh": 60.0, "preferred": false, "current": %s}], "scale": 1.0}, {"name": "DP-1", "enabled": true, "modes": [{"width": 2560, "height": 1440, "refresh": 144.0, "preferred": true, "current": true}, {"width": 2560, "height": 1440, "refresh": 60.0, "preferred": false, "current": false}], "scale": 1.0}]' \
+        "$([ "$1" = 120 ] && echo true || echo false)" "$([ "$1" = 60 ] && echo true || echo false)" > "$H/randr.json"; }
+rfresh() { rm -rf "$H/rcache" "$H/rconf" "$H/wf-settings" "$H/wf-calls" "$H/rsys.conf"; echo saving > "$H/rstate"; }
+rfresh; mode_json 120; kr saver >/dev/null
+check "saver: a 120 Hz built-in screen is set to 60 Hz through the compositor; the monitor beside it is left alone" bash -c \
+    "[ \"\$(cat '$H/wf-calls')\" = 'set output:eDP-1 mode 2880x1800@60000' ] && [ \"\$(cat '$H/rcache/kite/refresh-rate')\" = \"\$(printf 'eDP-1\t\t2880x1800@60000')\" ]"
+mode_json 60; echo ac > "$H/rstate"; kr auto >/dev/null
+check "back to the mode setting it had (none: the setting is removed), and nothing is remembered any more" bash -c \
+    "[ \"\$(tail -n1 '$H/wf-calls')\" = 'unset output:eDP-1 mode' ] && [ ! -e '$H/rcache/kite/refresh-rate' ] && [ ! -s '$H/wf-settings' ]"
+rfresh; mode_json 120; kr set-nothing >/dev/null 2>&1; rc=$?
+printf '[{"name": "eDP-1", "enabled": true, "modes": [{"width": 1366, "height": 768, "refresh": 60.0, "preferred": true, "current": true}], "scale": 1.0}]' > "$H/randr.json"; kr saver >/dev/null
+check "a 60 Hz screen (the Chromebook) is never touched; unknown words are refused" bash -c "[ $rc = 2 ] && [ ! -e '$H/wf-calls' ]"
+rfresh; mode_json 120; echo "REFRESH_RATE_SAVER=0" > "$H/rsys.conf"; kr auto >/dev/null
+check "REFRESH_RATE_SAVER=0 in /etc/kite/display.conf keeps the rate; the account's own choice comes first" bash -c \
+    "[ ! -e '$H/wf-calls' ] && mkdir -p '$H/rconf/kite' && echo REFRESH_RATE_SAVER=1 > '$H/rconf/kite/display.conf' && XDG_CACHE_HOME='$H/rcache' XDG_CONFIG_HOME='$H/rconf' KITE_DISPLAY_CONF='$H/rsys.conf' KITE_POWER_STATE='$H/rstate' KITE_SHELL_LIB='$REPO/packages/kite-shell/usr/lib/kite/shell' PYTHONDONTWRITEBYTECODE=1 PATH='$H/bin':\$PATH python3 '$KR' auto >/dev/null && grep -q 'set output:eDP-1 mode 2880x1800@60000' '$H/wf-calls'"
+check "nothing stays running for the screen rate: the shell's file monitor on /run/kite/power starts the helper" bash -c \
+    "! grep -q 'while True\|timeout_add\|sleep' '$KR' && grep -q 'monitor_file' '$REPO/packages/kite-shell/usr/lib/kite/shell/kiteshell/refresh.py' && ! grep -q 'timeout_add' '$REPO/packages/kite-shell/usr/lib/kite/shell/kiteshell/refresh.py' && grep -q '\"refresh\"' '$REPO/packages/kite-shell/usr/lib/kite/shell/kiteshell/app.py' && grep -qx 'REFRESH_RATE_SAVER=1' '$REPO/packages/kite-shell/etc/kite/display.conf' && [ ! -e '$REPO/packages/kite-desktop/etc/xdg/autostart/kite-refresh.desktop' ]"
 check "Intel's thermal daemon is on the ISO but starts only where the firmware has Intel's tables for it" bash -c \
     "grep -qx thermald '$LISTS/kite-base.list.chroot' && grep -qx 'ConditionPathExistsGlob=/sys/bus/platform/devices/\*/data_vault' '$REPO/packages/kite-system/usr/lib/systemd/system/thermald.service.d/kite.conf' && grep -qx 'KEYBOARD_BACKLIGHT=1' '$REPO/packages/kite-system/etc/kite/power.conf'"
 

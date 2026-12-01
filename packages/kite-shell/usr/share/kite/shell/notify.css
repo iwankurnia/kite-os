@@ -1,10 +1,10 @@
 /* KiteOS shell: notification cards (kiteshell/notify.py) and the volume and
- * brightness pill (kiteshell/osd.py).
+ * brightness pop-up (kiteshell/osd.py).
  *
  * The design language is in docs/DESKTOP2.md: greys and accent from the theme
- * (kite-accent recolours it from the wallpaper), cards with a 12 px radius
- * and a 1 px line, every button a pill or a circle, short calm motion. No
- * colour is fixed here except the shadows' black.
+ * (kite-accent recolours it from the wallpaper), cards with an 8 px radius
+ * and a 1 px line, every button a 4 px rounded rectangle (never a pill),
+ * short calm motion. No colour is fixed here except the shadows' black.
  */
 
 window.kite-notify,
@@ -17,7 +17,7 @@ window.kite-osd {
     background-color: mix(@theme_bg_color, @theme_base_color, 0.5);
     color: @theme_fg_color;
     border: 1px solid @borders;
-    border-radius: 12px;
+    border-radius: 8px;
     padding: 8px 8px 14px 14px;
     box-shadow: 0 2px 8px alpha(black, 0.14);
 }
@@ -43,7 +43,7 @@ window.kite-osd {
 .kite-notify .card .body *:link {
     color: @theme_selected_bg_color;
 }
-/* The text, the bar and the buttons stand clear of the right edge; the round
+/* The text, the bar and the buttons stand clear of the right edge; the small
    close button alone sits in the corner. */
 .kite-notify .card > box,
 .kite-notify .card > progressbar {
@@ -58,7 +58,7 @@ window.kite-osd {
     min-height: 24px;
     padding: 0;
     border: none;
-    border-radius: 999px;
+    border-radius: 4px;
     box-shadow: none;
     background-image: none;
     background-color: transparent;
@@ -80,7 +80,7 @@ window.kite-osd {
     min-height: 30px;
     padding: 0 14px;
     border: none;
-    border-radius: 999px;
+    border-radius: 4px;
     box-shadow: none;
     background-image: none;
     background-color: alpha(@theme_fg_color, 0.07);
@@ -101,14 +101,14 @@ window.kite-osd {
     background-color: alpha(@theme_selected_bg_color, 0.26);
 }
 
-/* ---- the volume and brightness pill ---- */
+/* ---- the volume and brightness pop-up (the class is still .pill) ---- */
 .kite-osd .pill {
     min-height: 42px;
     padding: 0 18px;
     background-color: mix(@theme_bg_color, @theme_base_color, 0.5);
     color: @theme_fg_color;
     border: 1px solid @borders;
-    border-radius: 999px;
+    border-radius: 8px;
     box-shadow: 0 2px 8px alpha(black, 0.14);
 }
 .kite-osd .pill .value {
@@ -123,12 +123,12 @@ window.kite-osd {
     background-color: alpha(@theme_fg_color, 0.35);
 }
 
-/* ---- bars (the pill's, and a notification's "value") ---- */
+/* ---- bars (the pop-up's, and a notification's "value") ---- */
 .kite-osd progressbar trough,
 .kite-notify progressbar trough {
     min-height: 6px;
     border: none;
-    border-radius: 999px;
+    border-radius: 2px;
     background-image: none;
     background-color: alpha(@theme_fg_color, 0.12);
 }
@@ -136,7 +136,7 @@ window.kite-osd {
 .kite-notify progressbar progress {
     min-height: 6px;
     border: none;
-    border-radius: 999px;
+    border-radius: 2px;
     background-image: none;
     background-color: @theme_selected_bg_color;
 }

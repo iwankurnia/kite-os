@@ -4,8 +4,9 @@
  * The design language is in docs/DESKTOP2.md. Every colour comes from the
  * theme (kite-accent recolours Fluent-Light from the wallpaper), so a dark
  * theme needs no new rules: the accent is @theme_selected_bg_color. Buttons
- * are pills or circles (32 px high in the bar), cards have a 12 px radius
- * and a 1 px @borders line, motion is 120 ms or less.
+ * and highlights are rounded rectangles, never pills (4 px, 32 px high in the
+ * bar), menus 8 px, cards and pop-ups 8 px with a 1 px @borders line,
+ * motion is 120 ms or less.
  */
 
 @define-color shell_surface @theme_bg_color;
@@ -30,14 +31,14 @@ window.kite-panel .panel-bar {
     padding: 0 10px 0 8px;
 }
 
-/* Every button on the bar: no frame, a soft pill under the pointer. */
+/* Every button on the bar: no frame, a soft rounded rectangle under the pointer. */
 window.kite-panel button {
     min-height: 32px;
     min-width: 32px;
     margin: 0;
     padding: 0;
     border: none;
-    border-radius: 999px;
+    border-radius: 4px;
     box-shadow: none;
     outline: none;
     text-shadow: none;
@@ -47,28 +48,32 @@ window.kite-panel button {
     color: @theme_fg_color;
     transition: background-color 120ms ease-out;
 }
-window.kite-panel button:hover,
-window.kite-panel button.open { background-color: @shell_fill_hover; }
-window.kite-panel button:active,
-window.kite-panel button:checked { background-color: @shell_fill_active; }
+/* As subtle as Windows 11's (owner, 2026-12-01): a light see-through fill of
+ * the text colour, 6 % under the pointer, 9 % for what is open or active. */
+window.kite-panel button:hover { background-color: alpha(@theme_fg_color, 0.06); }
+window.kite-panel button.open,
+window.kite-panel button:checked { background-color: alpha(@theme_fg_color, 0.09); }
+window.kite-panel button:active { background-color: alpha(@theme_fg_color, 0.12); }
 
 /* The centred group: Start, Task view and the apps are all the same button,
- * 44 x 36 with a 24 px coloured icon (and, for apps, a mark under it). */
-window.kite-panel .panel-group button.task { min-width: 44px; min-height: 36px; }
-window.kite-panel button.task.focused { background-color: @shell_fill; }
-window.kite-panel button.task.focused:hover { background-color: @shell_fill_hover; }
+ * 40 x 36 with a 24 px coloured icon (and, for apps, a mark under it). */
+window.kite-panel .panel-group button.task { min-width: 40px; min-height: 36px; }
+window.kite-panel button.task.focused { background-color: alpha(@theme_fg_color, 0.09); }
+window.kite-panel button.task.focused:hover { background-color: alpha(@theme_fg_color, 0.11); }
+/* Under an open app a short rounded grey line (16 px); under the active one
+ * the accent, a little longer (20 px), as in Windows 11. */
 window.kite-panel button.task .mark {
     min-width: 0;
     min-height: 3px;
     margin-bottom: 1px;
-    border-radius: 999px;
+    border-radius: 2px;
     background-color: transparent;
     transition: min-width 120ms ease-out, background-color 120ms ease-out;
 }
-window.kite-panel button.task.running .mark { min-width: 6px; background-color: @shell_accent; }
-window.kite-panel button.task.focused .mark { min-width: 16px; background-color: @shell_accent; }
+window.kite-panel button.task.running .mark { min-width: 16px; background-color: alpha(@theme_fg_color, 0.45); }
+window.kite-panel button.task.focused .mark { min-width: 20px; background-color: @shell_accent; }
 
-/* The right end: tray (inline icons or a chevron), the quick-settings pill
+/* The right end: tray (inline icons or a chevron), the quick-settings button
  * and the clock, three units with even gaps, all 32 px high. */
 window.kite-panel .panel-right { margin-left: 8px; }
 window.kite-panel button.tray-item { min-width: 32px; }
@@ -85,7 +90,7 @@ window.kite-panel .clock-date { font-size: 8.5pt; color: @shell_muted; }
     min-height: 36px;
     padding: 0;
     border: none;
-    border-radius: 999px;
+    border-radius: 4px;
     box-shadow: none;
     background-image: none;
     background-color: transparent;
@@ -99,7 +104,7 @@ window.kite-panel .clock-date { font-size: 8.5pt; color: @shell_muted; }
  * a tray icon's menu. */
 menu.kite-menu {
     padding: 6px;
-    border-radius: 12px;
+    border-radius: 8px;
     border: 1px solid @borders;
     background-color: @shell_surface;
     font-family: Inter, sans-serif;
@@ -107,7 +112,7 @@ menu.kite-menu {
 menu.kite-menu menuitem {
     min-height: 30px;
     padding: 0 12px;
-    border-radius: 999px;
+    border-radius: 4px;
     color: @theme_fg_color;
 }
 menu.kite-menu menuitem:hover { background-color: @shell_fill_hover; color: @theme_fg_color; }
@@ -121,7 +126,7 @@ window.kite-popup-window { background: transparent; }
 
 .kite-popup-card {
     padding: 16px;
-    border-radius: 12px;
+    border-radius: 8px;
     border: 1px solid @borders;
     background-color: @shell_surface;
     color: @theme_fg_color;
@@ -130,7 +135,7 @@ window.kite-popup-window { background: transparent; }
 }
 .kite-popup-card .kite-line { min-height: 1px; background-color: @borders; }
 
-/* Round buttons and rows inside the cards. */
+/* Buttons and rows (rounded rectangles) inside the cards. */
 .kite-popup-card button.round,
 .kite-popup-card .tile button,
 .kite-popup-card button.menu-row,
@@ -141,7 +146,7 @@ popover.kite-popover button.menu-row {
     text-shadow: none;
     -gtk-icon-shadow: none;
     background-image: none;
-    border-radius: 999px;
+    border-radius: 4px;
     color: @theme_fg_color;
     transition: background-color 120ms ease-out;
 }
@@ -157,7 +162,7 @@ popover.kite-popover button.menu-row {
 
 popover.kite-popover {
     padding: 6px;
-    border-radius: 12px;
+    border-radius: 8px;
     border: 1px solid @borders;
     box-shadow: none;
     background-color: @shell_surface;
@@ -166,6 +171,7 @@ popover.kite-popover {
 popover.kite-popover button.menu-row {
     min-height: 32px;
     min-width: 132px;
+    border-radius: 4px;
     padding: 0 12px;
     background-color: transparent;
 }
@@ -181,19 +187,19 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 .kite-quick .quick-foot {
     padding: 8px 12px 8px 16px;
     border-top: 1px solid @borders;
-    border-radius: 0 0 12px 12px;
+    border-radius: 0 0 8px 8px;
     background-color: @shell_fill;
 }
 
 .kite-quick .tile-pill {
     min-height: 44px;
-    border-radius: 999px;
+    border-radius: 4px;
     background-color: @shell_fill;
     transition: background-color 120ms ease-out;
 }
 .kite-quick .tile-pill button { min-height: 44px; padding: 0; background-color: transparent; }
-.kite-quick .tile-pill button.tile-more { min-width: 30px; border-radius: 0 999px 999px 0; }
-.kite-quick .tile-pill.split button.tile-main { border-radius: 999px 0 0 999px; }
+.kite-quick .tile-pill button.tile-more { min-width: 30px; border-radius: 0 4px 4px 0; }
+.kite-quick .tile-pill.split button.tile-main { border-radius: 4px 0 0 4px; }
 .kite-quick .tile-pill button:hover { background-color: @shell_fill_hover; }
 .kite-quick .tile-pill button:active { background-color: @shell_fill_active; }
 .kite-quick .tile-pill.on { background-color: @shell_accent; }
@@ -213,13 +219,13 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 .kite-quick .quick-foot button.round:hover { background-color: @shell_fill_hover; }
 
 .kite-quick scale { padding: 8px 6px; }
-.kite-quick scale trough { min-height: 4px; border-radius: 999px; background-color: @shell_fill_active; }
-.kite-quick scale highlight { border-radius: 999px; background-color: @shell_accent; }
+.kite-quick scale trough { min-height: 4px; border-radius: 1px; background-color: @shell_fill_active; }
+.kite-quick scale highlight { border-radius: 1px; background-color: @shell_accent; }
 .kite-quick scale slider {
     min-width: 18px;
     min-height: 18px;
     margin: -8px;
-    border-radius: 999px;
+    border-radius: 4px;
     border: 4px solid @theme_base_color;
     box-shadow: 0 0 0 1px @borders;
     background-image: none;
@@ -292,7 +298,7 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
     min-width: 364px;
 }
 .kite-subcard {
-    border-radius: 12px;
+    border-radius: 8px;
     border: 1px solid @borders;
     background-color: @shell_surface;
 }
@@ -308,7 +314,7 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
     text-shadow: none;
     -gtk-icon-shadow: none;
     background-image: none;
-    border-radius: 999px;
+    border-radius: 4px;
     color: @theme_fg_color;
     background-color: transparent;
     transition: background-color 120ms ease-out;
@@ -323,7 +329,7 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 .kite-notes .notes-list { padding-right: 8px; }
 .kite-notes .note {
     padding: 10px 6px 10px 12px;
-    border-radius: 12px;
+    border-radius: 8px;
     background-color: @shell_fill;
 }
 .kite-notes .note-app { font-size: 8.5pt; color: @shell_muted; }

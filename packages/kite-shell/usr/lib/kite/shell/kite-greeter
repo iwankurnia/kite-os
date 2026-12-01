@@ -9,7 +9,7 @@
 It looks like the lock screen (kitelock.ui): the login background with its
 accent colour (/etc/kite/login.conf, /var/lib/kite/login-accent.css; see
 kitelock/loginconf.py), a clock, a card with the people who can log in, a
-pill-shaped box for what PAM asks (a password, then maybe a code), a
+rounded box for what PAM asks (a password, then maybe a code), a
 session chooser when there is more than one session, and Sleep, Restart
 and Shut down (logind).
 

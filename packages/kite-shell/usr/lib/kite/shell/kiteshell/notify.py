@@ -5,8 +5,8 @@ Cards come up in the bottom right corner above the taskbar, the newest
 lowest. Three are shown; more wait their turn (critical ones first). A card
 stays 5 s (or as long as its sender asks); a critical one stays until it is
 closed; while the pointer is on a card no card's time runs. A click on a card
-invokes its "default" action and closes it, the round button closes it, and
-its other actions are pills. `replaces_id` changes a card in place.
+invokes its "default" action and closes it, the small button closes it, and
+its other actions are buttons. `replaces_id` changes a card in place.
 
 For the rest of the shell:
 

@@ -32,7 +32,7 @@ def app_icon(app_id):
 class Page(BasePage):
     id = "graphics"
     title = "Graphics"
-    icon = "video-display-symbolic"
+    icon = "cpu-symbolic"
     keywords = ("gpu", "nvidia", "amd", "radeon", "intel", "video card", "dedicated", "discrete", "driver",
                 "games", "graphics chip", "prime", "hybrid")
     rows = (("chips", "Graphics chips", "gpu integrated dedicated"),
@@ -92,7 +92,7 @@ class Page(BasePage):
 
         self.chips.clear()
         for chip in gpu["chips"]:
-            self.chips.add_row(kiteui.Row(chip.get("name", ""), graphics.chip_line(chip), icon="video-display-symbolic"))
+            self.chips.add_row(kiteui.Row(chip.get("name", ""), graphics.chip_line(chip), icon="cpu-symbolic"))
         widgets.show(self.chip_section, bool(gpu["chips"]))
 
         self.apps.clear()
@@ -121,7 +121,7 @@ class Page(BasePage):
                 button.set_sensitive(not nv["live"])
                 button.connect("clicked", lambda _b: self.on_install())
             self.nvidia.add_row(kiteui.Row("NVIDIA's own driver", graphics.driver_words(nv) + " " + graphics.ABOUT,
-                                           icon="video-display-symbolic", control=button))
+                                           icon="cpu-symbolic", control=button))
             if not nv["installed"]:
                 self.nvidia.add_row(kiteui.Row("What installing takes", graphics.COST))
             if ask:

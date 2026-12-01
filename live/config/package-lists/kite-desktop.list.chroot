@@ -3,7 +3,10 @@
 # run in XWayland. kite-shell depends on all of this; it is listed here too so
 # that what the ISO carries is readable in one place.
 
-# Compositor, XWayland for X11 apps, KiteOS's plug-ins (window animations)
+# Compositor, XWayland for X11 apps, KiteOS's plug-ins (window animations).
+# Mesa's GLX before Wayfire: Wayfire asks for "a GLX vendor", and without
+# this apt picks NVIDIA's Tesla 535 libraries from non-free (about 130 MB installed).
+libglx-mesa0
 wayfire
 xwayland
 kite-wayfire-plugins
@@ -56,6 +59,8 @@ pavucontrol
 accountsservice
 gnome-keyring
 libpam-gnome-keyring
+# SVG icons (the KiteOS and Papirus themes are SVG): GTK draws nothing without it
+librsvg2-common
 papirus-icon-theme
 adwaita-icon-theme
 fonts-dejavu-core

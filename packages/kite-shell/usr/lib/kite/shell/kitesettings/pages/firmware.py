@@ -138,6 +138,7 @@ class Page(BasePage):
         title, text = result
         self.set_busy(False)
         self.head.set_text(title)
-        self.line.set_text("")
+        self.line.set_text("Some updates finish while the computer starts again." if title.startswith("Installed") else "")
+        widgets.show(self.update_section, not title.startswith("Installed"))
         self.install_button.hide()
         self.show_words(text)

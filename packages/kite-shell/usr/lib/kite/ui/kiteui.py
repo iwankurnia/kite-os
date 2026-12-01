@@ -14,6 +14,12 @@
 The look itself is /usr/share/kite/ui/kite-ui.css (class names start with
 "kite-"); the design language is described in docs/DESKTOP2.md. Nothing here
 runs on its own or keeps a process alive.
+
+Shapes: every button, field and group is a rounded rectangle (4 px corners;
+menus and cards 8 px), never a pill or a circle; only a toggle switch stays
+pill-shaped. The names pill_button, round_button and pill_group and the
+classes kite-pill, kite-round and kite-pill-group are kept from an earlier
+look so that no caller breaks.
 """
 import os
 import threading
@@ -64,8 +70,8 @@ def add_class(widget, *names):
 # ----------------------------------------------------------------- window --
 class Window(Gtk.ApplicationWindow):
     """An app window with the KiteOS header bar. `header` is the Gtk.HeaderBar;
-    `set_centre()` puts a widget (a pill group, a search field) in its true
-    centre in place of the title."""
+    `set_centre()` puts a widget (a segmented control, a search field) in its
+    true centre in place of the title."""
 
     def __init__(self, title="", default_size=(900, 600), **kwargs):
         super().__init__(**kwargs)
@@ -91,7 +97,8 @@ def icon_image(name, size=16):
 
 def pill_button(label=None, icon=None, tooltip=None, suggested=False, destructive=False,
                 flat=False, compact=False):
-    """A text button (optionally with an icon before the text)."""
+    """A text button (optionally with an icon before the text): a rounded
+    rectangle with 4 px corners."""
     button = Gtk.Button()
     if icon and label:
         box = Gtk.Box(spacing=8)
@@ -113,7 +120,7 @@ def pill_button(label=None, icon=None, tooltip=None, suggested=False, destructiv
 
 
 def round_button(icon, tooltip=None, suggested=False, flat=True, compact=False, toggle=False):
-    """A lone icon button: a circle."""
+    """A lone icon button: a square with 4 px corners."""
     button = Gtk.ToggleButton() if toggle else Gtk.Button()
     button.add(icon_image(icon))
     add_class(button, "kite-round", "suggested-action" if suggested else None,
@@ -125,9 +132,9 @@ def round_button(icon, tooltip=None, suggested=False, flat=True, compact=False, 
 
 
 def pill_group(items, on_change=None, active=None):
-    """Tabs or a choice as one pill: ITEMS is [(id, label)] or [(id, label,
-    icon)]. `on_change(id)` is called when the choice changes. The returned
-    box has `.get_active_id()` and `.set_active_id(id)`."""
+    """Tabs or a choice as one segmented control (a 4 px track, the chosen
+    one filled): ITEMS is [(id, label)] or [(id, label, icon)].
+    `on_change(id)` is called when the choice changes. The returned box has `.get_active_id()` and `.set_active_id(id)`."""
     box = Gtk.Box()
     add_class(box, "kite-pill-group")
     box.set_halign(Gtk.Align.CENTER)

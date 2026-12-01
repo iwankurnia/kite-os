@@ -81,6 +81,8 @@ NOLOGIN = "auth\trequisite\tpam_nologin.so"
 
 
 def read(path):
+    if not path:
+        return None
     try:
         with open(path) as f:
             return f.read()

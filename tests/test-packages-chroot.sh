@@ -42,8 +42,7 @@ printf '#!/bin/sh\nexit 101\n' > "$CH/usr/sbin/policy-rc.d"; chmod 755 "$CH/usr/
 in_ch apt-get update -q >/dev/null
 
 echo "== stand-ins for packages $SUITE does not have"
-# kite-docklike is built by scripts/build-patched.sh (ISO builds only).
-for p in keyd kite-docklike firmware-sof-signed; do
+for p in keyd firmware-sof-signed; do
     if ! in_ch apt-cache policy "$p" | grep '^  Candidate: [0-9a-z]' >/dev/null; then
         d=$W/stub-$p; mkdir -p "$d/DEBIAN"
         printf 'Package: %s\nVersion: 0.0-stub\nArchitecture: all\nMaintainer: test <t@localhost>\nDescription: test stand-in\n' "$p" > "$d/DEBIAN/control"
@@ -52,6 +51,18 @@ for p in keyd kite-docklike firmware-sof-signed; do
     fi
 done
 
+# kite-wayfire-plugins is compiled by scripts/build-compositor.sh (it needs
+# Wayfire's headers): taken from KITE_DEBS (e.g. out/debs after build.sh)
+# when it is there, else an empty stand-in so kite-shell can be installed.
+wp=$(find "${KITE_DEBS:-$REPO/out/debs}" -maxdepth 1 -name "kite-wayfire-plugins_*.deb" 2>/dev/null | head -n1 || true)
+if [ -n "$wp" ]; then
+    cp "$wp" "$CH/tmp/debs/"
+else
+    d=$W/stub-wp; mkdir -p "$d/DEBIAN"
+    printf 'Package: kite-wayfire-plugins\nVersion: 0.0-stub\nArchitecture: all\nMaintainer: test <t@localhost>\nDepends: wayfire\nDescription: test stand-in\n' > "$d/DEBIAN/control"
+    dpkg-deb --root-owner-group --build "$d" "$CH/tmp/debs/stub-kite-wayfire-plugins.deb" >/dev/null
+    echo "  stand-in: kite-wayfire-plugins (no built one in ${KITE_DEBS:-$REPO/out/debs})"
+fi
 echo "== installing KiteOS packages and their dependencies"
 if in_ch bash -c 'apt-get install -y -q --no-install-recommends /tmp/debs/*.deb' > "$W/install.log" 2>&1; then
     ok "all packages installed"
@@ -59,7 +70,7 @@ else
     bad "installation failed"; tail -30 "$W/install.log"
 fi
 check "no maintainer-script errors" bash -c "! grep -E 'returned error exit status|dpkg: error' '$W/install.log'"
-check "all four packages configured" bash -c "[ \$(chroot '$CH' dpkg-query -W -f='\${db:Status-Abbrev} \${Package}\n' 'kite-*' | grep -c '^ii ') = 4 ]"
+check "every KiteOS package configured" bash -c "[ \$(chroot '$CH' dpkg-query -W -f='\${db:Status-Abbrev} \${Package}\n' 'kite-*' | grep -c '^ii ') = \$(ls '$CH'/tmp/debs/kite-*.deb '$CH'/tmp/debs/stub-kite-*.deb 2>/dev/null | wc -l) ]"
 
 echo "== kite-system"
 check "boot splash theme built" test -f "$CH/usr/share/plymouth/themes/kite/kite.plymouth"
@@ -70,19 +81,24 @@ check "GRUB defaults drop-in is a conffile" bash -c "chroot '$CH' dpkg-query -W 
 check "i915 is loaded early" grep -qx i915 "$CH/usr/share/initramfs-tools/modules.d/kite.conf"
 check "earlyoom options quoted (one variable, not split)" grep -q '^Environment="KITE_EARLYOOM_ARGS=-m 4 ' "$CH/usr/lib/systemd/system/earlyoom.service.d/kite.conf"
 
-echo "== kite-desktop"
-check "login screen settings valid (strict schema compile)" in_ch glib-compile-schemas --strict --dry-run /usr/share/glib-2.0/schemas
-check "lightdm-gtk-greeter is the greeter" bash -c "grep -q '^greeter-session=lightdm-gtk-greeter' '$CH/etc/lightdm/lightdm.conf.d/50-kite.conf' && [ -f '$CH/usr/share/xgreeters/lightdm-gtk-greeter.desktop' ]"
-check "desktop layout installed (one layout: desktop)" bash -c "[ -f '$CH/usr/share/kite/layouts/desktop/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml' ] && [ ! -e '$CH/usr/share/kite/layouts/mac' ]"
-check "Start menu (kite-start) and app search installed" test -x "$CH/usr/bin/kite-start" -a -x "$CH/usr/lib/kite/desktop/kite-start" -a -x "$CH/usr/bin/xfce4-appfinder"
-check "keyring unlocks at login (LightDM PAM) and follows password changes" bash -c "grep -q '^-session.*pam_gnome_keyring.so auto_start' '$CH/etc/pam.d/lightdm' && grep -q pam_gnome_keyring '$CH/etc/pam.d/common-password'"
-check "Start and Search button icons installed" test -f "$CH/usr/share/icons/hicolor/scalable/actions/kite-start-symbolic.svg" -a -f "$CH/usr/share/icons/hicolor/scalable/actions/kite-search-symbolic.svg"
-check "kite-layout sets up a new account" in_ch env HOME=/tmp/lh python3 /usr/bin/kite-layout --first-login
-check "new account got the default (desktop) layout" grep -qx desktop "$CH/tmp/lh/.config/kite/layout"
-check "Xsession hook is valid sh" in_ch sh -n /etc/X11/Xsession.d/45kite-user-init
-check "compositor Xsession hook is valid sh" in_ch sh -n /etc/X11/Xsession.d/46kite-compositor
-check "picom installed for animations" test -x "$CH/usr/bin/picom"
-# A stand-in Brave package installed after kite-desktop. (The ISO build
+echo "== kite-shell (the KiteOS desktop)"
+check "settings schemas valid (strict schema compile)" in_ch glib-compile-schemas --strict --dry-run /usr/share/glib-2.0/schemas
+check "greetd with the KiteOS login screen is the login screen (set by the postinst)" bash -c \
+    "chroot '$CH' kite-session-switch status | grep -q '^wayland' && [ \"\$(readlink '$CH/etc/systemd/system/display-manager.service')\" = /usr/lib/systemd/system/greetd.service ] && grep -q 'greetd --config /usr/share/kite/shell/greetd.toml' '$CH/etc/systemd/system/greetd.service.d/kite.conf'"
+check "the login screen starts in cage with the computer's keyboard" bash -c "chroot '$CH' /usr/lib/kite/shell/kite-greeter-cage --print | grep -qx 'cage -s -d -- /usr/lib/kite/shell/kite-greeter'"
+check "the login screen offers KiteOS only (Wayfire's bare session put aside)" bash -c \
+    "[ -f '$CH/usr/share/wayland-sessions/kite.desktop' ] && [ ! -e '$CH/usr/share/wayland-sessions/wayfire.desktop' ] && [ -f '$CH/usr/share/wayland-sessions/wayfire.desktop.kite-hidden' ]"
+check "keyring unlocks at login (greetd's PAM) and follows password changes" bash -c "grep -q 'pam_gnome_keyring.so auto_start' '$CH/etc/pam.d/greetd' && grep -q pam_gnome_keyring '$CH/etc/pam.d/common-password'"
+check "the session, the shell and Start are there" test -x "$CH/usr/lib/kite/shell/kite-session" -a -x "$CH/usr/lib/kite/shell/kite-shell" -a -x "$CH/usr/bin/kite-start"
+check "KiteOS's Wayfire plug-ins installed" bash -c "ls '$CH'/usr/lib/*/wayfire/libkite-animate.so >/dev/null 2>&1 || chroot '$CH' dpkg-query -W -f='\${Version}' kite-wayfire-plugins | grep -q stub"
+check "SVG icons can be drawn (librsvg's pixbuf loader)" bash -c "ls '$CH'/usr/lib/*/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader-svg.so >/dev/null 2>&1 || ls '$CH'/usr/lib/*/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader_svg.so >/dev/null"
+check "every icon theme has its cache (KiteOS's own included)" test -f "$CH/usr/share/icons/KiteOS/icon-theme.cache" -a -f "$CH/usr/share/icons/Papirus-Light/icon-theme.cache"
+check "Mesa's GLX, not NVIDIA's from non-free (Wayfire asks for a GLX vendor)" bash -c "! chroot '$CH' dpkg-query -W -f='\${db:Status-Abbrev} \${Package}\n' '*nvidia*' 2>/dev/null | grep -q '^ii '"
+check "a polkit agent for password prompts (GTK 3, runs on Wayland)" test -x "$CH/usr/libexec/polkit-mate-authentication-agent-1"
+check "KiteOS Terminal answers x-terminal-emulator" test "$(readlink -f "$CH/etc/alternatives/x-terminal-emulator")" = /usr/bin/kite-terminal
+check "three-finger gestures service enabled" test -L "$CH/etc/systemd/system/graphical.target.wants/kite-gestures.service"
+check "nothing of XFCE, LightDM or picom came with it" bash -c "! chroot '$CH' dpkg-query -W -f='\${db:Status-Abbrev} \${Package}\n' 'xfce4*' xfwm4 'lightdm*' picom 2>/dev/null | grep -q '^ii '"
+# A stand-in Brave package installed after kite-shell. (The ISO build
 # unpacks Brave first; dpkg-divert --rename handles that order too.)
 d=$W/stub-brave; mkdir -p "$d/DEBIAN" "$d/opt/brave.com/brave" "$d/usr/bin"
 printf 'Package: brave-browser\nVersion: 0.0-stub\nArchitecture: all\nMaintainer: test <t@localhost>\nDescription: test stand-in\n' > "$d/DEBIAN/control"
@@ -117,13 +133,14 @@ fi
 check "purge works" in_ch apt-get purge -y -q kite-chromebook
 check "setup service link gone after purge" test ! -e "$CH/etc/systemd/system/multi-user.target.wants/kite-chromebook-setup.service"
 
-echo "== kite-desktop removal"
+echo "== kite-shell removal"
 in_ch kite-login-theme aurora >/dev/null 2>&1 || true
-in_ch apt-get purge -y -q kite-desktop >/dev/null 2>&1 && ok "kite-desktop purged" || bad "kite-desktop purge failed"
+check "kite-login-theme wrote the login screen's choice" grep -q '^background=/usr/share/backgrounds/kite/login-aurora.jpg' "$CH/etc/kite/login.conf"
+in_ch apt-get purge -y -q kite-shell kite-desktop >/dev/null 2>&1 && ok "kite-shell purged" || bad "kite-shell purge failed"
 check "Brave gets its own launcher back" test "$(readlink "$CH/usr/bin/brave-browser-stable")" = /opt/brave.com/brave/brave-browser
-check "no diversion left behind" bash -c "[ -z \"\$(chroot '$CH' dpkg-divert --listpackage /usr/bin/brave-browser-stable)\" ]"
-check "purge removes the login screen file kite-login-theme wrote" test ! -e "$CH/etc/lightdm/lightdm-gtk-greeter.conf.d/90-kite-login-background.conf"
-
+check "no diversion left behind" bash -c "[ -z \"\$(chroot '$CH' dpkg-divert --listpackage /usr/bin/brave-browser-stable)\" ] && [ -z \"\$(chroot '$CH' dpkg-divert --listpackage /usr/share/wayland-sessions/wayfire.desktop)\" ]"
+check "Wayfire's session entry is back" test -f "$CH/usr/share/wayland-sessions/wayfire.desktop"
+check "purge removes the login screen choice kite-login-theme wrote" test ! -e "$CH/etc/kite/login.conf"
 echo
 echo "package tests ($SUITE): $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

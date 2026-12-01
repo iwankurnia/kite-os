@@ -11,8 +11,8 @@ stick later.
 
 | | |
 |---|---|
-| **Desktop** | XFCE in a Windows-style layout: Fluent theme, Papirus-Light icons, a taskbar with the Start menu, search and apps on the left. The **Search** key opens the menu; `kite-layout desktop` puts the desktop back to the KiteOS defaults. Inter font, twelve KiteOS wallpapers (1920 × 1200, sharp on 16:10 and 16:9 screens), and one look for the login and lock screens (Settings → Login Screen: your picture, the login background). |
-| **Boot and login** | Hidden GRUB menu, KiteOS splash screen (Plymouth, early Intel KMS), LightDM with Slick Greeter on a matching background. |
+| **Desktop** | KiteOS's own desktop on Wayland (since 2.0): the Wayfire compositor with short window animations, and a shell written for KiteOS — a taskbar with Start and the apps in the middle, quick settings and the calendar beside the clock, notifications, Task view, Alt+Tab, three-finger swipes. Its own lock screen, Settings and apps (Files, Terminal, Text Editor, Image Viewer, Calculator, Screenshot, Task Manager), the KiteOS icon theme, Fluent theme, Inter font, the accent colour taken from the wallpaper, twelve KiteOS wallpapers (1920 × 1200). X11 apps run through XWayland. |
+| **Boot and login** | Hidden GRUB menu, KiteOS splash screen (Plymouth, early Intel KMS), and the KiteOS login screen (greetd) with the same look as the lock screen. |
 | **Hibernation** | A swap file of RAM (kept free for hibernating) + max(10 GB − RAM, 2 GB) for apps is created at install time, and `resume=` / `resume_offset=` are set up automatically. Closing the lid suspends; after 60 min the machine hibernates. It also hibernates on critical battery and after 30 min idle on battery. Hibernate is also in the power menu. |
 | **Low memory** | zswap (zstd-compressed RAM cache in front of the swap file; unlike zram, it works with hibernation), earlyoom to end the biggest browser tab rather than freeze, a small journal, no Recommends and no docs. |
 | **Apps** | **Brave**, **ONLYOFFICE Desktop Editors** and **Visual Studio Code** from their vendors' official APT repositories, and **VLC** (the default player for audio and video) and **git** from Debian. Brave's Rewards, Wallet, VPN and Tor are turned off by policy to keep it light. |
@@ -39,14 +39,14 @@ stick later.
 
 ## Using it
 
-- [docs/USING.md](docs/USING.md) covers the layouts, the keyboard, hibernation, and installing apps on an external disk.
+- [docs/USING.md](docs/USING.md) covers the desktop, the keyboard, hibernation, and installing apps on an external disk.
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) covers audio, keyboard, hibernation, the splash screen, login, and recovery.
 
 ## Why these choices
 
 | Constraint | Decision |
 |---|---|
-| 4 GB RAM, of which Brave needs most | XFCE (X11) instead of GNOME or Plasma. Short window animations come from picom, with XFCE's own compositor taking over if picom cannot run (or with `ANIMATIONS=0` in `/etc/kite/display.conf`). Session saving is off. |
+| 4 GB RAM, of which Brave needs most | A desktop of its own instead of GNOME or Plasma: one compositor process (Wayfire, in place of an X server, a window manager and a compositor) and one shell process (taskbar, Start, notifications, quick settings) written in Python and GTK 3, waiting for events rather than polling. |
 | Hibernation must work | ext4 root and a swap file (not zram), resume configured by `kite-hibernate-setup`. zswap supplies the compression that zram would have. Suspend-then-hibernate only switches on once resume is verified, so a broken setup can't leave the lid doing nothing. |
 | 32 GB eMMC | `--no-install-recommends` throughout, no package docs, only the firmware this machine needs, weekly `fstrim` instead of continuous discard, journal capped at 64 MB, and the installer removes itself after installing. |
 | Slow eMMC | `noatime`, earlier dirty-page writeback, and `vm.swappiness=100` (swapping into zswap is cheaper than re-reading files from eMMC). |
@@ -59,11 +59,12 @@ build.sh                    ISO build entry point (runs live-build in a Debian 1
 packages/
   kite-system/              hibernation setup, zswap, memory/OOM tuning, boot splash, GRUB defaults
   kite-chromebook/          keyd keyboard map generator, Chromebook audio UCM, libinput quirk
-  kite-desktop/             XFCE desktop layout, kite-layout, login screens, artwork, defaults
+  kite-shell/               the desktop: session, shell, Start, lock and login screens, Settings, apps, icons, artwork
+  kite-desktop/             empty since 2.0: moves a KiteOS 1.x computer to kite-shell
   kite-storage/             kite-storage CLI + App Centre (GTK 3), APT safety hooks
+compositor/                 KiteOS's own Wayfire plug-ins (kite-wayfire-plugins: window animations)
 live/                       live-build config, Calamares installer config and branding
-patches/                    KiteOS patches to Debian packages (kite-docklike)
-scripts/                    package build, patched Debian packages, vendor repository keys
+scripts/                    package builds (KiteOS, compositor plug-ins, Howdy), vendor repository keys
 artwork/                    SVG sources for the logo, wallpaper, splash (render.sh → PNGs)
 tests/                      unit/integration tests and a UI preview renderer
 ```
@@ -98,7 +99,7 @@ gotchas and to-do list. `CLAUDE.md` gives Claude Code the same pointers.
 - [MrChromebox](https://mrchromebox.tech) UEFI firmware.
 - Audio UCM profiles from [WeirdTreeThing/alsa-ucm-conf-cros](https://github.com/WeirdTreeThing/alsa-ucm-conf-cros) (BSD-3-Clause, vendored at a pinned commit).
 - Keyboard mapping logic adapted from [WeirdTreeThing/cros-keyboard-map](https://github.com/WeirdTreeThing/cros-keyboard-map) (BSD-3-Clause).
-- Debian, XFCE, keyd, Calamares and Plymouth.
-- Desktop layouts from [docker-crd-vstunnel](https://github.com/iwankurnia/docker-crd-vstunnel); Fluent theme by [vinceliuice](https://github.com/vinceliuice) (GPL-3.0) and Papirus icons.
+- Debian, Wayfire, greetd, cage, keyd, Calamares and Plymouth.
+- Fluent theme by [vinceliuice](https://github.com/vinceliuice) (GPL-3.0) and Papirus icons (the long tail of third-party app icons).
 
 KiteOS is an unofficial personal build. It is not affiliated with Google, HP, Debian, Brave, ONLYOFFICE or Microsoft.

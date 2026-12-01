@@ -190,6 +190,11 @@ def main(args):
     if not os.path.exists(DESKTOP_JSON):
         with open(DESKTOP_JSON, "w", encoding="utf-8") as f:
             json.dump({"wallpaper": x11_wallpaper() or WALLPAPER}, f, indent=1)
+    # The screen scale this computer suggests (or the one chosen on the X11
+    # desktop), once per account; Settings > Display changes it afterwards.
+    if shutil.which("kite-scale"):
+        subprocess.run(["kite-scale", "--first-login"], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=20, check=False)
     with open(MARKER, "w", encoding="utf-8") as f:
         f.write("1\n")
     return 0

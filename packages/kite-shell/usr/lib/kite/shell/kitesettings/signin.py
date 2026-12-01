@@ -27,6 +27,7 @@ FINGERS = [("right-index-finger", "Right index finger"), ("left-index-finger", "
            ("right-ring-finger", "Right ring finger"), ("left-ring-finger", "Left ring finger"),
            ("right-little-finger", "Right little finger"), ("left-little-finger", "Left little finger")]
 FINGER_NAMES = dict(FINGERS)
+ICONS = {"fingerprint": "auth-fingerprint-symbolic", "face": "auth-face-symbolic"}
 # what fprintd-enroll says while a finger is being added, in plain words
 STEPS = {
     "enroll-stage-passed": "Good. Lift your finger and touch the reader again.",
@@ -48,7 +49,7 @@ PLACES = [("lock", "Lock screen", "Unlock with it as well as with your password"
                                            "whole computer")]
 FACE_ABOUT = ("Sign in by looking at the laptop's infrared camera, in the places you choose. Your password "
               "always works too.")
-FACE_WARNING = ("Face sign-in is for convenience, not security. Its makers say it is not as secure as a "
+FACE_WARNING = ("Its makers say it is not as secure as a "
                 "password: someone who looks like you, or a well-made photo, could be enough.")
 FACE_COST = ("Face sign-in is not on this computer: KiteOS keeps it only where its installer finds an infrared "
              "camera. Setting it up here downloads Howdy from its maker (checked against a fixed checksum), a "
@@ -188,3 +189,10 @@ def run_all(argv, timeout=60, stdin=None):
         return r.returncode, r.stdout.decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError) as e:
         return 127, str(e)
+
+
+def used_words(on):
+    """The heading row's " · used for the lock screen"; empty when nowhere."""
+    names = {"lock": "lock screen", "login": "login screen", "admin": "administrator tasks"}
+    used = [names[p] for p in ("lock", "login", "admin") if p in on]
+    return " · used for the %s" % " and ".join(used) if used else ""

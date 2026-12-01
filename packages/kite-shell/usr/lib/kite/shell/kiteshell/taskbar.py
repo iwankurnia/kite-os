@@ -13,8 +13,8 @@ the program.
     middle click    a new window
     right click     New window, Pin or Unpin, Close
 
-A small accent-coloured mark sits under a running app, longer under the
-focused one. Pins are kept in ~/.config/kite/taskbar.json; until the person
+A short grey line sits under a running app, a longer accent-coloured one under
+the focused one. Pins are kept in ~/.config/kite/taskbar.json; until the person
 pins or unpins something, the pins are KiteOS's own (see DEFAULT_PINS).
 There are no window previews: this compositor gives clients no thumbnails.
 

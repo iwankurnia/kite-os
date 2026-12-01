@@ -186,11 +186,28 @@ Start's canvas, and the current KiteOS desktop.
   greys with its 5 % accent tint. Never a fixed blue. Light only for now, but
   no colour is written in a way that would stop a dark variant (use theme
   colours, `alpha()`, `shade()`, `mix()`).
-- **Shapes**: every button is a pill or a circle (fully rounded ends, 36 px
-  high in apps, 32 px in bars); cards have a 12 px radius and a 1 px
-  `@borders` line, no heavy shadows; text fields are pills too. A pill that
-  groups tabs or several buttons sits in the true centre of its bar; a lone
-  round button hangs on the edge and never pushes the pill off-centre.
+- **Shapes: subtle rounded rectangles, not pills** (owner, 2026-12-01
+  evening: "make it squircle on all screen, no rounded pills like android",
+  then, with Windows 11's taskbar as the example, "the squircle should not
+  too much like this"; this replaces the earlier "every button a pill or a
+  circle"). Use Windows 11's own radii: **4 px for every control** (buttons,
+  taskbar and tray buttons, hover and selection highlights, text fields,
+  segmented controls, chips, menu items, quick-settings tiles), **8 px for
+  everything that floats or frames** (cards, menus, tooltips, the volume
+  pop-up, notification cards, Start, quick settings, the calendar panel,
+  dialogs, windows). Caption buttons (minimise, maximise, close) are 46 px
+  wide, the bar's full height, with a square hover fill; close turns red
+  (#c42b1c) with a white glyph. Thin bars (sliders, progress bars, scroll
+  bars) keep only a 1 to 2 px softened corner. On the taskbar the fill is a
+  light see-through tint of the text colour (6 % on hover, 9 % when open or
+  active, no border), the buttons are 40 x 36 in the 40 px bar, and the
+  running mark is a short rounded line under the icon (3 px high; 16 px and
+  grey for an open app, 20 px and the accent for the active one). Circles
+  only for things that are round in Windows 11 too (a person's picture,
+  radio buttons). **One exception: toggle switches stay pill-shaped**, a
+  rounded track with a round thumb, as in Windows 11 (owner: "for the switch
+  keep it pills"). A group of tabs or buttons still sits in the true centre
+  of its bar; a lone button still hangs on the edge.
 - **Type**: Inter. Page titles large and bold (the family's "expressive"
   headline: 24 to 28 px), section labels small and muted, body 10 pt.
 - **Tone: professional** (owner, 2026-12-01, on the first icon sheets: "we

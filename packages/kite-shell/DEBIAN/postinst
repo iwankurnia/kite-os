@@ -47,6 +47,13 @@ if [ "$1" = configure ]; then
             /usr/sbin/kite-session-switch wayland || \
                 echo "kite-shell: the login screen was not switched to greetd; run: sudo kite-session-switch wayland" >&2
         fi
+        # Sign-in with a finger or a face ticked for LightDM and the XFCE
+        # lock screen: ticked for the KiteOS login and lock screens too
+        # (nothing is ticked that was not before).
+        if [ -x /usr/lib/kite/kite-signin ]; then
+            /usr/lib/kite/kite-signin --migrate || \
+                echo "kite-shell: sign-in choices not carried over; tick them again in Settings > Sign-in options" >&2
+        fi
     fi
 fi
 exit 0

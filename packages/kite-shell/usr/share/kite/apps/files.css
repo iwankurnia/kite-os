@@ -24,14 +24,14 @@ button.kite-files-eject { min-height: 26px; min-width: 26px; margin: 0 -6px 0 0;
 .kite-files-content {
     background-color: @kf_surface;
     border: none;
-    border-radius: 12px 0 0 0;
+    border-radius: 8px 0 0 0;
 }
 .kite-files-content scrolledwindow, .kite-files-content viewport { background: transparent; border: none; }
 
 /* Path bar: chips in one soft track. */
 .kite-files-path {
     background-color: @kf_fill;
-    border-radius: 999px;
+    border-radius: 4px;
     padding: 2px 6px;
     min-height: 32px;
 }
@@ -41,12 +41,12 @@ button.kite-files-crumb.current { color: @theme_fg_color; font-weight: 600; }
 /* Grid: soft accent tile for the chosen ones, no hard blue block. */
 iconview.kite-files-grid { background-color: transparent; }
 iconview.kite-files-grid.view { font-size: 9.5pt; }
-iconview.kite-files-grid.view:hover { background-color: @kf_fill; border-radius: 10px; }
+iconview.kite-files-grid.view:hover { background-color: @kf_fill; border-radius: 4px; }
 iconview.kite-files-grid.view:selected,
 iconview.kite-files-grid.view:selected:focus {
     background-color: @kf_accent_soft;
     color: @theme_fg_color;
-    border-radius: 10px;
+    border-radius: 4px;
 }
 iconview.kite-files-grid.view.rubberband, .kite-files-list.view.rubberband, rubberband {
     background-color: alpha(@kf_accent, 0.12);
@@ -85,19 +85,19 @@ treeview.kite-files-list header button:hover { color: @theme_fg_color; }
 
 /* Context menus: the family's rounded cards. */
 menu.kite-files-menu, .kite-files-menu menu {
-    border-radius: 12px;
+    border-radius: 8px;
     padding: 6px;
 }
-menu.kite-files-menu menuitem { border-radius: 8px; min-height: 30px; padding: 0 10px; }
+menu.kite-files-menu menuitem { border-radius: 4px; min-height: 30px; padding: 0 10px; }
 menu.kite-files-menu separator { margin: 4px 6px; }
 
 /* Dialogs */
 .kite-files-compare { padding: 12px 14px; }
 .kite-files-compare .kite-chip { margin-top: 2px; }
-.kite-files-dialog .kite-card scrolledwindow { border-radius: 11px; }
+.kite-files-dialog .kite-card scrolledwindow { border-radius: 7px; }
 .kite-files-chooser { padding: 2px; }
 .kite-files-dialog .dialog-action-area button, .kite-files-conflict .dialog-action-area button {
-    border-radius: 999px;
+    border-radius: 4px;
     min-height: 34px;
     padding: 0 16px;
 }
@@ -108,5 +108,5 @@ iconview.kite-files-grid.view {
     outline-style: solid;
     outline-width: 1px;
     outline-offset: -1px;
-    -gtk-outline-radius: 10px;
+    -gtk-outline-radius: 4px;
 }

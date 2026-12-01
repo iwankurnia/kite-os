@@ -6,17 +6,27 @@ on:
     tags: ['v*']
 
 jobs:
+  # In Debian 13 itself: the desktop's tests (tests/test-shell.sh) import the
+  # GTK, layer-shell and session-lock bindings KiteOS uses, which Ubuntu's
+  # runner image does not have in the same versions.
   test:
     runs-on: ubuntu-24.04
+    container: debian:trixie
     steps:
-      - uses: actions/checkout@v5
       - name: Install test tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends shellcheck libxml2-utils python3-yaml \
-            plymouth-themes xfce4-settings e2fsprogs python3-gi gir1.2-gdkpixbuf-2.0
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates \
+            shellcheck libxml2-utils python3-yaml plymouth-themes e2fsprogs dpkg-dev file \
+            python3-pytest python3-gi python3-gi-cairo python3-pampy python3-dbus python3-dbusmock \
+            gir1.2-gdkpixbuf-2.0 gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 gir1.2-gtksessionlock-0.1 \
+            gir1.2-libxfce4windowing-0.0 gir1.2-nm-1.0 gir1.2-upowerglib-1.0 gir1.2-dbusmenu-gtk3-0.4 \
+            gir1.2-accountsservice-1.0 gir1.2-vte-2.91 gir1.2-gtksource-4 librsvg2-common
+      - uses: actions/checkout@v5
       - name: Tests
-        run: sudo tests/run-all.sh
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          tests/run-all.sh
 
   iso:
     needs: test
@@ -55,7 +65,8 @@ jobs:
           sudo mv kiteos-*-amd64.iso "$name"
           sudo rm -f -- *.sha256
           sha256sum "$name" | sudo tee "$name.sha256"
-          # The KiteOS packages too (kite-docklike, the patched taskbar plugin,
+          # The KiteOS packages too (kite-shell, kite-wayfire-plugins and the
+          # empty kite-desktop that moves 1.x systems to kite-shell
           # included), for kite-update on installed systems.
           (cd debs && sha256sum kite-*.deb) | sudo tee kite-packages.sha256
           files="$name $name.sha256 kite-packages.sha256 $(ls debs/kite-*.deb)"

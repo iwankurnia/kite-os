@@ -356,7 +356,7 @@ def main(argv):
             self.stack.set_visible_child_name("empty")
             self.update_ui()
 
-        # ---- dock: filmstrip pill above, action pill in the true centre ----
+        # ---- dock: filmstrip bar above, action bar in the true centre (8 px corners) ----
         def _build_dock(self):
             dock = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             kiteui.add_class(dock, "kite-dock")

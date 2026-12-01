@@ -19,11 +19,11 @@ ok()   { echo "  ok   $*"; pass=$((pass + 1)); }
 bad()  { echo "  FAIL $*"; fail=$((fail + 1)); }
 check() { local msg=$1; shift; if "$@"; then ok "$msg"; else bad "$msg"; fi; }
 
-KG=$REPO/packages/kite-desktop/usr/bin/kite-gpu
-KN=$REPO/packages/kite-desktop/usr/lib/kite/kite-nvidia
-KS=$REPO/packages/kite-desktop/usr/bin/kite-graphics-settings
-POLICY=$REPO/packages/kite-desktop/usr/share/polkit-1/actions/org.kiteos.graphics.policy
-ENTRY=$REPO/packages/kite-desktop/usr/share/applications/kite-graphics-settings.desktop
+KG=$REPO/packages/kite-shell/usr/bin/kite-gpu
+KN=$REPO/packages/kite-shell/usr/lib/kite/kite-nvidia
+KS=$REPO/packages/kite-shell/usr/lib/kite/shell/kitesettings/graphics.py   # Settings > Graphics (the page's data)
+POLICY=$REPO/packages/kite-shell/usr/share/polkit-1/actions/org.kiteos.graphics.policy
+PAGE=$REPO/packages/kite-shell/usr/lib/kite/shell/kitesettings/pages/graphics.py
 LISTS=$REPO/live/config/package-lists
 G=$T/g; mkdir -p "$G/bin" "$G/run" "$G/share/applications" "$G/home"
 root() { [ "$(id -u)" = 0 ]; }
@@ -635,10 +635,10 @@ fresh; chip 0000:00:02.0 0x030000 0x8086 0x3185 i915 1 active; gpu > "$G/one.txt
 fresh; intel i915 0; nvidia nvidia 1 0x030000; gpu > "$G/card.txt"
 fresh; intel; nvidia -; gpu > "$G/nodriver.txt"
 gpu apps remove game.desktop > /dev/null
-check "the window reads kite-gpu's and kite-nvidia's own words, and says the costs before anything is installed" python3 - "$KS" "$G" <<'PY'
+check "Settings > Graphics reads kite-gpu's and kite-nvidia's own words, and says the costs before anything is installed" python3 - "$KS" "$G" <<'PY'
 import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader("kgs", sys.argv[1])
-m = importlib.util.module_from_spec(importlib.util.spec_from_loader("kgs", loader)); loader.exec_module(m)
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.dirname(sys.argv[1])))
+from kitesettings import graphics as m  # noqa: E402
 g = sys.argv[2]
 two = m.gpu_state(open(g + "/two.txt").read())
 assert len(two["chips"]) == 2 and two["choice"] and two["asleep"] and two["saving"] and not two["screen"], two
@@ -674,8 +674,8 @@ assert "not free software" in m.ABOUT and "non-free" in m.ABOUT and "open driver
 PY
 check "NVIDIA's page: its first sentence says which driver drives the chip in each state (kite-nvidia's own read-outs)" python3 - "$KS" "$G" <<'PY'
 import importlib.machinery, importlib.util, os, sys
-loader = importlib.machinery.SourceFileLoader("kgs", sys.argv[1])
-m = importlib.util.module_from_spec(importlib.util.spec_from_loader("kgs", loader)); loader.exec_module(m)
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.dirname(sys.argv[1])))
+from kitesettings import graphics as m  # noqa: E402
 g = sys.argv[2]
 def words(text): return m.driver_words(m.nvidia_state(text))
 assert words(open(g + "/nv-open.txt").read()) == "KiteOS drives this chip with the open driver (nouveau)."
@@ -697,17 +697,18 @@ for text in ("Driver in use: nvidia 550 (NVIDIA's own)\nNVIDIA's own driver: ins
     assert "drives this chip with the open driver" not in words(text), text
 assert "cannot do that step for you" in m.SECURE and "Enroll MOK" in m.SECURE and "no driver at all" in m.SECURE
 assert "Battery saver" in m.SAVER and "Balanced or Best performance" in m.SAVER
-assert m.NVIDIA == "/usr/lib/kite/kite-nvidia" and m.GPU == "kite-gpu"
+assert m.nvidia_tool() == "/usr/lib/kite/kite-nvidia" and m.gpu_tool() == "kite-gpu"
 PY
 check "the helper's own figures match the window's (measured 2026-12-01: 58 packages, 194 MB, about 0.7 GB)" bash -c \
     'grep -q "58 packages, a 194 MB download, about 0.7 GB" "$1"' _ "$KN"
 check "polkit: an administrator's password every time, for kite-nvidia only" bash -c \
     'grep -q "<allow_active>auth_admin</allow_active>" "$1" && grep -q "<allow_any>auth_admin</allow_any>" "$1" && grep -q "exec.path\">/usr/lib/kite/kite-nvidia<" "$1" && grep -q "action id=\"org.kiteos.graphics\"" "$1" && ! grep -q "auth_admin_keep\|>yes<" "$1"' _ "$POLICY"
-check "the menu entry opens the window, in XFCE's settings" bash -c \
-    'grep -qx "Exec=kite-graphics-settings" "$1" && grep -qx "Name=Graphics" "$1" && grep -q "X-XFCE-SettingsDialog" "$1" && grep -qx "OnlyShowIn=XFCE;" "$1"' _ "$ENTRY"
-check "the three programs are Python that compiles, and start with the interpreter line" bash -c \
-    'for f in "$@"; do head -1 "$f" | grep -qx "#!/usr/bin/python3" || exit 1; python3 -m py_compile "$f" || exit 1; done; find "$(dirname "$1")" "$(dirname "$2")" -name __pycache__ -prune -exec rm -rf {} +' _ "$KG" "$KN" "$KS"
-check "the three programs are executable (git carries the mode)" bash -c '[ -x "$1" ] && [ -x "$2" ] && [ -x "$3" ]' _ "$KG" "$KN" "$KS"
+check "Settings > Graphics is a page of KiteOS Settings, shown only where there is a choice; the old window is gone" bash -c \
+    'grep -q "\"graphics\"" "$(dirname "$1")/__init__.py" && grep -q "def available" "$2" && grep -q "worth_showing" "$2" && [ ! -e "$3" ]' \
+    _ "$KS" "$PAGE" "$REPO/packages/kite-desktop/usr/bin/kite-graphics-settings"
+check "the two programs are Python that compiles, and start with the interpreter line; so does the page's data" bash -c \
+    'for f in "$1" "$2"; do head -1 "$f" | grep -qx "#!/usr/bin/python3" || exit 1; python3 -m py_compile "$f" || exit 1; done; python3 -m py_compile "$3" || exit 1; find "$(dirname "$1")" "$(dirname "$2")" "$(dirname "$3")" -name __pycache__ -prune -exec rm -rf {} +' _ "$KG" "$KN" "$KS"
+check "the two programs are executable (git carries the mode)" bash -c '[ -x "$1" ] && [ -x "$2" ]' _ "$KG" "$KN"
 check "NVIDIA's own driver is not on the ISO and no package depends on it (the open driver's firmware is)" bash -c \
     '! grep -v "^#" "$1"/*.chroot | grep -qE "nvidia-(driver|kernel|detect)|dkms|linux-headers" && ! grep -qiE "nvidia-driver|dkms" "$2"/packages/*/DEBIAN/control && grep -qx firmware-nvidia-graphics "$1/kite-firmware.list.chroot"' _ "$LISTS" "$REPO"
 check "no background service, timer or autostart entry came with it" bash -c \

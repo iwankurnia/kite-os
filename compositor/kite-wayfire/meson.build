@@ -19,7 +19,15 @@ shared_module('kite-animate', 'src/kite-animate.cpp',
     install: true,
     install_dir: plugin_dir)
 
-install_data('metadata/kite-animate.xml', install_dir: metadata_dir)
+cairo = dependency('cairo')
+pango = dependency('pangocairo')
+
+shared_module('kite-decor', 'src/kite-decor.cpp',
+    dependencies: [wayfire, wlroots, wfconfig, cairo, pango],
+    install: true,
+    install_dir: plugin_dir)
+
+install_data('metadata/kite-animate.xml', 'metadata/kite-decor.xml', install_dir: metadata_dir)
 
 # The easing table check (meson test).
 easing_table = executable('easing-table', 'tests/easing-table.cpp',

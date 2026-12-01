@@ -10,3 +10,6 @@ squashfs-tools
 # pulled in automatically)
 qml6-module-qtquick
 qml6-module-qtquick-window
+# The installer draws on the Wayland session (a Recommends of Qt, so not
+# pulled in by itself; without it Calamares cannot open its window)
+qt6-wayland

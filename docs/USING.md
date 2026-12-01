@@ -2,60 +2,63 @@
 
 ## The desktop
 
-A Windows-style taskbar at the bottom: the **Start** menu, search and your
-apps on the left; notifications, volume, tray icons, battery and the clock on
-the right. Fluent theme, Papirus-Light icons.
+Since KiteOS 2.0 the desktop is KiteOS's own, on Wayland: the Wayfire
+compositor and a shell written for KiteOS, in place of XFCE. Apps written for
+X11 still run (through XWayland). A taskbar at the bottom has **Start**, Task
+view and your apps in the middle; the tray, the quick settings (network,
+volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
 
-- **Start menu:** tap the **Search** key (or click Start). It is an app
-  drawer: just type to search apps and settings (Enter opens the first),
-  Esc closes it. Your most recent apps are on top, then all apps in the
-  order you arrange them: drag an app to move it, drop it on the middle of
-  another to make a folder, hold it over a folder to open it. Settings
-  panels and system tools start in the Settings and System folders. Your
-  name and the power button (lock, sleep, hibernate, restart, shut down,
-  sign out) are at the bottom.
-- **Switching windows:** Alt+Tab shows your windows as previews; Tab moves
-  along, letting go of Alt switches (Esc stays). A quick three-finger swipe
-  sideways does the same: a flick moves one window, a slow slide several,
-  lifting your fingers switches.
-- **Task view:** the button beside Start, Search+W or a three-finger swipe up
-  or down shows every window at once over your wallpaper, with a search box:
-  click one to go to it, × closes it, a click on the background goes back.
-- **Pinned apps:** Brave, ONLYOFFICE, Files, Terminal, App Centre and Settings.
-  Right-click an app to pin or unpin it.
-- Lock the screen with **Search + L**.
-- **Accent colour:** taken from your wallpaper, as on Windows: selections,
-  buttons, switches and check boxes in apps, the Start menu's highlight, the
-  mark under the active app on the taskbar and today's date in the calendar
-  use it, and window backgrounds and title bars carry a hint of it. The lock
-  screen follows your wallpaper too; the login screen takes its accent from
-  its own background (Settings → Login Screen). Change the wallpaper and the
-  colour follows within a couple of seconds. A wallpaper with hardly any
-  colour keeps the standard blue; choosing another theme in Settings →
-  Appearance turns this off.
-- **Animations:** windows fade in and out with a slight zoom; the Start menu
-  slides up from the taskbar and its folders zoom; the calendar and menus
-  just fade. They are short on purpose, and resizing,
-  maximising and tiling stay instant. To turn them off (XFCE's own compositor
-  keeps the shadows), put `ANIMATIONS=0` in `~/.config/kite/display.conf`
-  and log in again.
-- **Window previews:** point at an app on the taskbar to see its windows
-  (also when it has only one); click one to switch to it, or use its ×,
-  which shows while you point at that window.
-- **Music and video** open in **VLC**.
+- **Start:** tap the **Search** key (Super + Space) or click Start. Type to
+  search apps and settings (Enter opens the first), Esc closes it. Your name
+  and the power button (lock, sleep, restart, shut down, sign out) are at the
+  bottom.
+- **Switching windows:** Alt+Tab shows your windows as live pictures; a quick
+  three-finger swipe sideways does the same.
+- **Task view:** the button beside Start, Super+W or a three-finger swipe up
+  shows every window at once; click one to go to it.
+- **Pinned apps:** Brave, ONLYOFFICE, Files, Terminal, App Centre and
+  Settings. Right-click an app on the taskbar to pin or unpin it, or to open
+  a new window.
+- **Quick settings** (click the network, volume and battery icons): Wi-Fi,
+  Bluetooth, volume, brightness and the power mode, plus Settings, Lock and
+  the power menu. **Notifications** pop up at the bottom right; the calendar
+  (click the clock) keeps the ones you have not read.
+- **Keys:** Super+L locks the screen, Super+E opens Files, Super+I Settings,
+  Ctrl+Shift+Esc Task Manager, Print Screen takes a screenshot (Shift+Print
+  Screen an area).
+- **Accent colour:** taken from your wallpaper: selections, buttons, switches
+  and the mark under the active app on the taskbar use it. The lock screen
+  follows your wallpaper too; the login screen takes its accent from its own
+  background (Settings → Users).
+- **Animations:** windows grow in and fade, shrink away when they close and
+  fly to the taskbar when minimised; menus and pop-ups fade. They are short
+  on purpose (150 ms or less).
+- **Music and video** open in **VLC**, folders in **Files**, text in **Text
+  Editor**, pictures in **Image Viewer**.
 - **Passwords saved by apps** (VS Code, Brave, Git credential helpers) go into
   the GNOME keyring, which your login password unlocks when you log in; no
   extra password prompt. If you change your password with `passwd`, the
   keyring follows.
+- **Password prompts** for system tasks (installing, Settings pages that
+  change the system) come from a small window that asks for your password.
 
-To put the desktop back to the KiteOS defaults without logging out:
+### Moving from KiteOS 1.x (XFCE)
+
+`sudo kite-update` brings KiteOS 2.0: the KiteOS packages for the new desktop
+come in, and the login screen becomes the KiteOS one from the next start of
+the computer. Your wallpaper, your window-key choice (`kite-layout keys`) and
+your login screen background are kept; a keyboard layout chosen only inside
+XFCE is not (choose it again in Settings → Keyboard; the computer's own
+layout from the installer is kept). The XFCE packages stay installed until you
+remove them; once you have logged in to the new desktop, this removes them
+and what only they needed:
 
 ```bash
-kite-layout desktop
+sudo apt purge $(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'xfce4*' xfwm4 xfdesktop4 xfconf 'thunar*' 'lightdm*' \
+    picom ristretto mousepad xarchiver exo-utils kite-docklike kite-screensaver kite-power-manager-plugins kite-desktop \
+    2>/dev/null | awk '/^ii/ { print $2 }')
+sudo apt autoremove --purge
 ```
-
-This replaces the panel, theme and keyboard shortcuts; your files, apps,
-fonts and other settings stay as they are.
 
 **Wallpaper:** KiteOS ships twelve, all 1920 × 1200 (sharp on 16:10 and 16:9
 screens): Bloom (the default), Aurora,

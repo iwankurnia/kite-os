@@ -11,10 +11,13 @@ FULL=${2:-Kite Tester} LOGIN=${3:-tester} HOST=${4:-kiteos-test} PASS=${5:-kitep
 k() { ./kitevm.py "$@"; }
 NEXT_X=1050 NEXT_Y=659
 
-# The live session: a 36 px taskbar at the bottom,
-# left-aligned, with Start, Search, then the pinned apps; kite-layout pins
-# "Install KiteOS" first, so it is the third button.
-k click "$VM" "${KITE_INSTALL_X:-120}" "${KITE_INSTALL_Y:-750}"   # "Install KiteOS"
+# The live session: a 40 px taskbar at the bottom with its buttons centred:
+# Start, Task view, then the pinned apps, "Install KiteOS" first (the shell
+# pins it whenever its launcher exists). With Brave, ONLYOFFICE, Files,
+# Terminal, App Centre and Settings pinned too that is nine 46 px buttons
+# round the middle of a 1360 px screen, so "Install KiteOS" is the third,
+# at about x = 588 (worked out, not yet seen in a VM: set KITE_INSTALL_X).
+k click "$VM" "${KITE_INSTALL_X:-588}" "${KITE_INSTALL_Y:-748}"   # "Install KiteOS"
 k wait "$VM" 'Welcome to the' 600 >/dev/null
 sleep 5
 for _ in location keyboard partitions users; do       # Welcome -> ... -> Users

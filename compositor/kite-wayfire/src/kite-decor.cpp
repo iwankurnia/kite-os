@@ -1,0 +1,1054 @@
+// kite-decor: KiteOS's title bar for windows that do not draw their own
+// (foot, some Qt and SDL apps, X11 apps that ask for a frame), in place of
+// Wayfire 0.9's `decoration`. It looks like KiteOS's GTK title bars and
+// Windows 11:
+//
+//   a light bar (title_height, 32 px) in the theme's window colour, rounded
+//   8 px at the top while the window floats; the title in Inter 10 pt, left
+//   after a 12 px margin, ellipsised; Windows 11 caption buttons on the right
+//   (minimise, maximise/restore, close; 46 px by the bar's height, 1 px
+//   glyphs drawn here, a square hover fill, close red with a white glyph); a
+//   1 px frame of #000 at 10 %. Drag the bar to move, double click it to
+//   maximise; the frame and an invisible margin just outside it resize.
+//
+// Battery: the bar is drawn into a texture with cairo only when the title,
+// the focus, the size, the tiling or the hovered/pressed button change; then
+// only the bar is damaged. Nothing runs per frame.
+#include <wayfire/core.hpp>
+#include <wayfire/matcher.hpp>
+#include <wayfire/opengl.hpp>
+#include <wayfire/option-wrapper.hpp>
+#include <wayfire/output.hpp>
+#include <wayfire/plugin.hpp>
+#include <wayfire/plugins/common/cairo-util.hpp>
+#include <wayfire/plugins/common/simple-texture.hpp>
+#include <wayfire/scene-input.hpp>
+#include <wayfire/scene-operations.hpp>
+#include <wayfire/scene-render.hpp>
+#include <wayfire/scene.hpp>
+#include <wayfire/signal-definitions.hpp>
+#include <wayfire/toplevel-view.hpp>
+#include <wayfire/toplevel.hpp>
+#include <wayfire/txn/transaction-manager.hpp>
+#include <wayfire/window-manager.hpp>
+#include <wayfire/workarea.hpp>
+
+#include <cairo.h>
+#include <wlr/util/edges.h>
+#include <linux/input-event-codes.h>
+#include <pango/pangocairo.h>
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <optional>
+#include <string>
+
+namespace kite
+{
+namespace
+{
+constexpr int BORDER        = 1;   // the visible frame
+constexpr int RESIZE_OUTSIDE = 6;  // the invisible resize margin outside it
+constexpr int RESIZE_TOP    = 3;   // the top of the bar resizes too
+constexpr int CORNER_GRAB   = 14;  // how far a corner grab reaches along an edge
+constexpr int BUTTON_WIDTH  = 46;
+constexpr int TITLE_MARGIN  = 12;
+constexpr double RADIUS     = 8.0;
+constexpr uint32_t DOUBLE_CLICK_MS = 400;
+constexpr int DRAG_THRESHOLD = 3;
+
+enum class button_t
+{
+    NONE,
+    MINIMIZE,
+    MAXIMIZE,
+    CLOSE,
+};
+
+enum class part_t
+{
+    NONE,
+    TITLE,
+    BUTTON,
+    RESIZE,
+};
+
+struct hit_t
+{
+    part_t part      = part_t::NONE;
+    button_t button  = button_t::NONE;
+    uint32_t edges   = 0;
+};
+
+void set_source(cairo_t *cr, const wf::color_t& c, double alpha_scale = 1.0)
+{
+    cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a * alpha_scale);
+}
+
+const char *resize_cursor(uint32_t edges)
+{
+    const bool t = edges & WLR_EDGE_TOP, b = edges & WLR_EDGE_BOTTOM;
+    const bool l = edges & WLR_EDGE_LEFT, r = edges & WLR_EDGE_RIGHT;
+    if (t && l)
+    {
+        return "nw-resize";
+    }
+
+    if (t && r)
+    {
+        return "ne-resize";
+    }
+
+    if (b && l)
+    {
+        return "sw-resize";
+    }
+
+    if (b && r)
+    {
+        return "se-resize";
+    }
+
+    if (t)
+    {
+        return "n-resize";
+    }
+
+    if (b)
+    {
+        return "s-resize";
+    }
+
+    if (l)
+    {
+        return "w-resize";
+    }
+
+    if (r)
+    {
+        return "e-resize";
+    }
+
+    return "default";
+}
+}
+
+// The options, shared by every frame (read when a bar is drawn).
+struct theme_t
+{
+    wf::option_wrapper_t<std::string> font{"kite-decor/font"};
+    wf::option_wrapper_t<int> title_height{"kite-decor/title_height"};
+    wf::option_wrapper_t<wf::color_t> active_color{"kite-decor/active_color"};
+    wf::option_wrapper_t<wf::color_t> inactive_color{"kite-decor/inactive_color"};
+    wf::option_wrapper_t<wf::color_t> text_color{"kite-decor/text_color"};
+    wf::option_wrapper_t<wf::color_t> inactive_text_color{"kite-decor/inactive_text_color"};
+    wf::option_wrapper_t<wf::color_t> border_color{"kite-decor/border_color"};
+
+    int bar_height() const
+    {
+        return std::clamp((int)title_height, 24, 64);
+    }
+};
+
+// The frame around one view: a scene node behind the view's surfaces, in the
+// surfaces' coordinates (the client area starts at 0, 0).
+class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
+    public wf::touch_interaction_t
+{
+  public:
+    frame_node_t(wayfire_toplevel_view view, std::shared_ptr<theme_t> theme) :
+        node_t(false), theme(std::move(theme))
+    {
+        this->view = view->weak_from_this();
+        with_minimize = (view->parent == nullptr);
+        view->connect(&on_title);
+        view->connect(&on_activated);
+        view->connect(&on_tiled);
+        update_size_state();
+    }
+
+    ~frame_node_t() override
+    {
+        texture.release();
+    }
+
+    frame_node_t(const frame_node_t&) = delete;
+    frame_node_t& operator =(const frame_node_t&) = delete;
+
+    // The frame's size (the view's geometry, which includes the frame).
+    void resize(wf::dimensions_t dims)
+    {
+        damage_all();
+        size = dims;
+        update_size_state();
+        mark_dirty();
+        damage_all();
+    }
+
+    // Full screen: no frame at all.
+    void update_size_state()
+    {
+        auto v = view.lock();
+        hidden = !v || v->toplevel()->current().fullscreen;
+    }
+
+    int top() const
+    {
+        return hidden ? 0 : theme->bar_height();
+    }
+
+    int side() const
+    {
+        return hidden ? 0 : BORDER;
+    }
+
+    wf::point_t offset() const
+    {
+        return {-side(), -top()};
+    }
+
+    wf::geometry_t get_bounding_box() override
+    {
+        if (hidden)
+        {
+            return {0, 0, 0, 0};
+        }
+
+        return wf::construct_box(offset(), size);
+    }
+
+    std::string stringify() const override
+    {
+        return "kite-decor frame";
+    }
+
+    // Input: the bar, the frame and the invisible margin outside it (the
+    // client's own surfaces are in front and take the inside).
+    std::optional<wf::scene::input_node_t> find_node_at(const wf::pointf_t& at) override
+    {
+        auto v = view.lock();
+        if (!v || hidden || !v->is_mapped())
+        {
+            return {};
+        }
+
+        const wf::pointf_t local = at - wf::pointf_t{offset()};
+        if (hit_test(local).part == part_t::NONE)
+        {
+            return {};
+        }
+
+        return wf::scene::input_node_t{.node = this, .local_coords = local};
+    }
+
+    wf::pointer_interaction_t& pointer_interaction() override
+    {
+        return *this;
+    }
+
+    wf::touch_interaction_t& touch_interaction() override
+    {
+        return *this;
+    }
+
+    void gen_render_instances(std::vector<wf::scene::render_instance_uptr>& instances,
+        wf::scene::damage_callback push_damage, wf::output_t* = nullptr) override
+    {
+        instances.push_back(std::make_unique<instance_t>(this, push_damage));
+    }
+
+    // Pointer input (coordinates relative to the frame's top-left corner).
+    void handle_pointer_enter(wf::pointf_t at) override
+    {
+        pointer = at - wf::pointf_t{offset()};
+        update_hover();
+    }
+
+    void handle_pointer_leave() override
+    {
+        pointer.reset();
+        pressed = button_t::NONE;
+        dragging_from.reset();
+        update_hover();
+    }
+
+    void handle_pointer_motion(wf::pointf_t at, uint32_t) override
+    {
+        pointer = at - wf::pointf_t{offset()};
+        if (dragging_from)
+        {
+            const double dx = pointer->x - dragging_from->x;
+            const double dy = pointer->y - dragging_from->y;
+            if (std::abs(dx) + std::abs(dy) >= DRAG_THRESHOLD)
+            {
+                dragging_from.reset();
+                if (auto v = view.lock())
+                {
+                    wf::get_core().default_wm->move_request(v);
+                }
+
+                return;
+            }
+        }
+
+        update_hover();
+    }
+
+    void handle_pointer_button(const wlr_pointer_button_event& ev) override
+    {
+        if (ev.button != BTN_LEFT)
+        {
+            return; // Wayfire has no window menu
+        }
+
+        press(ev.state == WL_POINTER_BUTTON_STATE_PRESSED, ev.time_msec);
+    }
+
+    void handle_touch_down(uint32_t time_ms, int, wf::pointf_t at) override
+    {
+        pointer = at - wf::pointf_t{offset()};
+        update_hover();
+        press(true, time_ms);
+    }
+
+    void handle_touch_motion(uint32_t time_ms, int, wf::pointf_t at) override
+    {
+        handle_pointer_motion(at, time_ms);
+    }
+
+    void handle_touch_up(uint32_t time_ms, int, wf::pointf_t) override
+    {
+        press(false, time_ms);
+        handle_pointer_leave();
+    }
+
+    void mark_dirty()
+    {
+        dirty = true;
+    }
+
+    void damage_bar()
+    {
+        auto box = get_bounding_box();
+        box.height = std::min(box.height, top());
+        wf::scene::damage_node(shared_from_this(), box);
+    }
+
+    void damage_all()
+    {
+        wf::scene::damage_node(shared_from_this(), get_bounding_box());
+    }
+
+  private:
+    std::weak_ptr<wf::toplevel_view_interface_t> view;
+    std::shared_ptr<theme_t> theme;
+    wf::dimensions_t size{0, 0};
+    bool hidden = false;
+    bool with_minimize = true;
+
+    std::optional<wf::pointf_t> pointer;
+    button_t hovered = button_t::NONE;
+    button_t pressed = button_t::NONE;
+    std::optional<wf::pointf_t> dragging_from;
+    uint32_t last_title_press = 0;
+    bool have_last_press = false;
+
+    // The bar as drawn last, and whether it must be drawn again.
+    wf::simple_texture_t texture;
+    bool dirty = true;
+    float drawn_scale = 0;
+
+    bool is_active() const
+    {
+        auto v = view.lock();
+        return v && v->activated;
+    }
+
+    bool is_tiled() const
+    {
+        auto v = view.lock();
+        return v && (v->pending_tiled_edges() != 0);
+    }
+
+    int button_count() const
+    {
+        return with_minimize ? 3 : 2;
+    }
+
+    // The button at index i from the right (0 = close).
+    button_t button_at_index(int i) const
+    {
+        switch (i)
+        {
+          case 0:
+            return button_t::CLOSE;
+
+          case 1:
+            return button_t::MAXIMIZE;
+
+          default:
+            return button_t::MINIMIZE;
+        }
+    }
+
+    wf::geometry_t button_box(int i) const
+    {
+        const int right = size.width - BORDER;
+        return {right - (i + 1) * BUTTON_WIDTH, 0, BUTTON_WIDTH, top()};
+    }
+
+    hit_t hit_test(wf::pointf_t p) const
+    {
+        const double w = size.width, h = size.height;
+        if ((p.x < -RESIZE_OUTSIDE) || (p.y < -RESIZE_OUTSIDE) ||
+            (p.x >= w + RESIZE_OUTSIDE) || (p.y >= h + RESIZE_OUTSIDE))
+        {
+            return {};
+        }
+
+        const bool floating = !is_tiled();
+        uint32_t edges = 0;
+        if (floating)
+        {
+            const bool near_left = p.x < BORDER, near_right = p.x >= w - BORDER;
+            const bool near_top  = p.y < RESIZE_TOP, near_bottom = p.y >= h - BORDER;
+            const bool on_side   = near_left || near_right, on_end = near_top || near_bottom;
+            // On the frame (or just outside it); near a corner, both edges.
+            if (near_left || (on_end && (p.x < CORNER_GRAB)))
+            {
+                edges |= WLR_EDGE_LEFT;
+            }
+
+            if (near_right || (on_end && (p.x >= w - CORNER_GRAB)))
+            {
+                edges |= WLR_EDGE_RIGHT;
+            }
+
+            if (near_top || (on_side && (p.y < CORNER_GRAB)))
+            {
+                edges |= WLR_EDGE_TOP;
+            }
+
+            if (near_bottom || (on_side && (p.y >= h - CORNER_GRAB)))
+            {
+                edges |= WLR_EDGE_BOTTOM;
+            }
+        }
+
+        if (edges)
+        {
+            return {part_t::RESIZE, button_t::NONE, edges};
+        }
+
+        if ((p.x < 0) || (p.y < 0) || (p.x >= w) || (p.y >= h))
+        {
+            return {}; // outside, on a tiled window
+        }
+
+        if (p.y < top())
+        {
+            for (int i = 0; i < button_count(); i++)
+            {
+                auto b = button_box(i);
+                if ((p.x >= b.x) && (p.x < b.x + b.width))
+                {
+                    return {part_t::BUTTON, button_at_index(i), 0};
+                }
+            }
+
+            return {part_t::TITLE, button_t::NONE, 0};
+        }
+
+        // The side and bottom frame of a tiled window: nothing to do there.
+        if ((p.x < BORDER) || (p.x >= w - BORDER) || (p.y >= h - BORDER))
+        {
+            return {part_t::TITLE, button_t::NONE, 0};
+        }
+
+        return {};
+    }
+
+    void update_hover()
+    {
+        hit_t hit;
+        if (pointer)
+        {
+            hit = hit_test(*pointer);
+        }
+
+        const button_t now = (hit.part == part_t::BUTTON) ? hit.button : button_t::NONE;
+        if (now != hovered)
+        {
+            hovered = now;
+            mark_dirty();
+            damage_bar();
+        }
+
+        wf::get_core().set_cursor(hit.part == part_t::RESIZE ? resize_cursor(hit.edges) : "default");
+    }
+
+    void press(bool down, uint32_t time_ms)
+    {
+        auto v = view.lock();
+        if (!v || !pointer)
+        {
+            return;
+        }
+
+        const hit_t hit = hit_test(*pointer);
+        if (down)
+        {
+            switch (hit.part)
+            {
+              case part_t::RESIZE:
+                wf::get_core().default_wm->resize_request(v, hit.edges);
+                return;
+
+              case part_t::BUTTON:
+                pressed = hit.button;
+                mark_dirty();
+                damage_bar();
+                return;
+
+              case part_t::TITLE:
+                if (have_last_press && (time_ms - last_title_press < DOUBLE_CLICK_MS))
+                {
+                    have_last_press = false;
+                    dragging_from.reset();
+                    toggle_maximize(v);
+                    return;
+                }
+
+                have_last_press  = true;
+                last_title_press = time_ms;
+                dragging_from    = pointer;
+                return;
+
+              case part_t::NONE:
+                return;
+            }
+
+            return;
+        }
+
+        dragging_from.reset();
+        const button_t was = pressed;
+        if (was == button_t::NONE)
+        {
+            return;
+        }
+
+        pressed = button_t::NONE;
+        mark_dirty();
+        damage_bar();
+        if ((hit.part != part_t::BUTTON) || (hit.button != was))
+        {
+            return; // released elsewhere: cancelled
+        }
+
+        switch (was)
+        {
+          case button_t::CLOSE:
+            v->close();
+            break;
+
+          case button_t::MAXIMIZE:
+            toggle_maximize(v);
+            break;
+
+          case button_t::MINIMIZE:
+            wf::get_core().default_wm->minimize_request(v, true);
+            break;
+
+          case button_t::NONE:
+            break;
+        }
+    }
+
+    static void toggle_maximize(wayfire_toplevel_view v)
+    {
+        wf::get_core().default_wm->tile_request(v,
+            v->pending_tiled_edges() ? 0 : wf::TILED_EDGES_ALL);
+    }
+
+    // Drawing the bar (only when dirty, at the output's scale).
+    void draw_bar(float scale)
+    {
+        const int w = size.width, h = top();
+        if ((w <= 0) || (h <= 0))
+        {
+            return;
+        }
+
+        auto surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
+            std::max(1, (int)std::ceil(w * scale)), std::max(1, (int)std::ceil(h * scale)));
+        auto cr = cairo_create(surface);
+        cairo_scale(cr, scale, scale);
+
+        const bool active   = is_active();
+        const bool rounded  = !is_tiled();
+        const double radius = rounded ? RADIUS : 0.0;
+        const wf::color_t bg   = active ? (wf::color_t)theme->active_color : (wf::color_t)theme->inactive_color;
+        const wf::color_t fg   = active ? (wf::color_t)theme->text_color : (wf::color_t)theme->inactive_text_color;
+        const wf::color_t line = theme->border_color;
+
+        // The bar's shape: rounded at the top while the window floats.
+        auto shape = [&] (double inset)
+        {
+            cairo_new_path(cr);
+            const double x0 = inset, y0 = inset, x1 = w - inset;
+            const double r = std::max(0.0, radius - inset);
+            cairo_move_to(cr, x0, h);
+            cairo_line_to(cr, x0, y0 + r);
+            if (r > 0)
+            {
+                cairo_arc(cr, x0 + r, y0 + r, r, M_PI, 1.5 * M_PI);
+            }
+
+            cairo_line_to(cr, x1 - r, y0);
+            if (r > 0)
+            {
+                cairo_arc(cr, x1 - r, y0 + r, r, 1.5 * M_PI, 2 * M_PI);
+            }
+
+            cairo_line_to(cr, x1, h);
+            cairo_close_path(cr);
+        };
+
+        shape(0);
+        set_source(cr, bg);
+        cairo_fill_preserve(cr);
+        cairo_clip(cr);
+
+        // Caption buttons.
+        for (int i = 0; i < button_count(); i++)
+        {
+            const button_t b  = button_at_index(i);
+            const auto box    = button_box(i);
+            const bool is_hov = (b == hovered), is_pr = (b == pressed);
+            wf::color_t glyph = fg;
+            if (b == button_t::CLOSE && (is_hov || is_pr))
+            {
+                const double k = is_pr ? 0.9 : 1.0;
+                cairo_set_source_rgba(cr, 0xc4 / 255.0 * k, 0x2b / 255.0 * k, 0x1c / 255.0 * k, 1.0);
+                cairo_rectangle(cr, box.x, box.y, box.width, box.height);
+                cairo_fill(cr);
+                glyph = {1.0, 1.0, 1.0, 1.0};
+            } else if (is_hov || is_pr)
+            {
+                cairo_set_source_rgba(cr, 0, 0, 0, is_pr ? 0.09 : 0.06);
+                cairo_rectangle(cr, box.x, box.y, box.width, box.height);
+                cairo_fill(cr);
+            }
+
+            draw_glyph(cr, b, box, glyph);
+        }
+
+        // Title, left-aligned after the margin, ellipsised before the buttons.
+        if (auto v = view.lock())
+        {
+            const int text_left  = TITLE_MARGIN;
+            const int text_right = button_box(button_count() - 1).x - 8;
+            if (text_right > text_left)
+            {
+                auto layout = pango_cairo_create_layout(cr);
+                auto desc   = pango_font_description_from_string(((std::string)theme->font).c_str());
+                pango_layout_set_font_description(layout, desc);
+                pango_layout_set_text(layout, v->get_title().c_str(), -1);
+                pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+                pango_layout_set_single_paragraph_mode(layout, TRUE);
+                pango_layout_set_width(layout, (text_right - text_left) * PANGO_SCALE);
+                int tw, th;
+                pango_layout_get_pixel_size(layout, &tw, &th);
+                set_source(cr, fg);
+                cairo_move_to(cr, text_left, std::round((h - th) / 2.0));
+                pango_cairo_show_layout(cr, layout);
+                pango_font_description_free(desc);
+                g_object_unref(layout);
+            }
+        }
+
+        // The frame's line along the top and the sides of the bar.
+        cairo_reset_clip(cr);
+        shape(0.5);
+        cairo_set_line_width(cr, 1.0);
+        set_source(cr, line);
+        cairo_stroke(cr);
+
+        cairo_destroy(cr);
+        cairo_surface_flush(surface);
+        cairo_surface_upload_to_texture(surface, texture);
+        cairo_surface_destroy(surface);
+        drawn_scale = scale;
+        dirty = false;
+    }
+
+    // Windows 11's caption glyphs: 10 px, 1 px lines.
+    void draw_glyph(cairo_t *cr, button_t b, const wf::geometry_t& box, const wf::color_t& c) const
+    {
+        const double cx = box.x + box.width / 2.0, cy = box.y + box.height / 2.0;
+        const double s  = 5.0;
+        // Pixel-aligned centres for crisp 1 px lines.
+        const double x0 = std::floor(cx - s) + 0.5, x1 = x0 + 2 * s - 1;
+        const double y0 = std::floor(cy - s) + 0.5, y1 = y0 + 2 * s - 1;
+        cairo_save(cr);
+        cairo_set_line_width(cr, 1.0);
+        set_source(cr, c);
+        switch (b)
+        {
+          case button_t::MINIMIZE:
+            cairo_move_to(cr, x0 - 0.5, std::floor(cy) + 0.5);
+            cairo_line_to(cr, x1 + 0.5, std::floor(cy) + 0.5);
+            cairo_stroke(cr);
+            break;
+
+          case button_t::MAXIMIZE:
+            if (is_tiled())
+            {
+                // Restore: two overlapping squares.
+                cairo_rectangle(cr, x0, y0 + 2, 2 * s - 3, 2 * s - 3);
+                cairo_stroke(cr);
+                cairo_move_to(cr, x0 + 2, y0 + 2);
+                cairo_line_to(cr, x0 + 2, y0);
+                cairo_line_to(cr, x1, y0);
+                cairo_line_to(cr, x1, y1 - 2);
+                cairo_line_to(cr, x1 - 2, y1 - 2);
+                cairo_stroke(cr);
+            } else
+            {
+                cairo_rectangle(cr, x0, y0, 2 * s - 1, 2 * s - 1);
+                cairo_stroke(cr);
+            }
+
+            break;
+
+          case button_t::CLOSE:
+            cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
+            cairo_move_to(cr, x0 - 0.5, y0 - 0.5);
+            cairo_line_to(cr, x1 + 0.5, y1 + 0.5);
+            cairo_move_to(cr, x1 + 0.5, y0 - 0.5);
+            cairo_line_to(cr, x0 - 0.5, y1 + 0.5);
+            cairo_stroke(cr);
+            break;
+
+          case button_t::NONE:
+            break;
+        }
+
+        cairo_restore(cr);
+    }
+
+    void render_box(const wf::render_target_t& target, const wlr_box& scissor)
+    {
+        if (dirty || (drawn_scale != target.scale))
+        {
+            OpenGL::render_begin();
+            draw_bar(target.scale);
+            OpenGL::render_end();
+        }
+
+        const wf::point_t o = offset();
+        OpenGL::render_begin(target);
+        target.logic_scissor(scissor);
+        if (texture.tex != (GLuint)-1)
+        {
+            OpenGL::render_texture(wf::texture_t{texture.tex}, target,
+                wf::geometry_t{o.x, o.y, size.width, top()}, glm::vec4(1.0f),
+                OpenGL::TEXTURE_TRANSFORM_INVERT_Y);
+        }
+
+        // The frame's line along the sides and the bottom, below the bar.
+        const wf::color_t line = theme->border_color;
+        const wf::color_t premultiplied{line.r * line.a, line.g * line.a, line.b * line.a, line.a};
+        const auto proj = target.get_orthographic_projection();
+        const int below = size.height - top();
+        if (below > 0)
+        {
+            OpenGL::render_rectangle({o.x, o.y + top(), BORDER, below}, premultiplied, proj);
+            OpenGL::render_rectangle({o.x + size.width - BORDER, o.y + top(), BORDER, below}, premultiplied,
+                proj);
+            OpenGL::render_rectangle({o.x + BORDER, o.y + size.height - BORDER, size.width - 2 * BORDER,
+                BORDER}, premultiplied, proj);
+        }
+
+        OpenGL::render_end();
+    }
+
+    wf::region_t drawn_region()
+    {
+        if (hidden)
+        {
+            return {};
+        }
+
+        const wf::point_t o = offset();
+        wf::region_t r;
+        r |= wf::geometry_t{o.x, o.y, size.width, top()};
+        r |= wf::geometry_t{o.x, o.y, BORDER, size.height};
+        r |= wf::geometry_t{o.x + size.width - BORDER, o.y, BORDER, size.height};
+        r |= wf::geometry_t{o.x, o.y + size.height - BORDER, size.width, BORDER};
+        return r;
+    }
+
+    class instance_t : public wf::scene::render_instance_t
+    {
+        std::shared_ptr<frame_node_t> self;
+        wf::scene::damage_callback push_damage;
+        wf::signal::connection_t<wf::scene::node_damage_signal> on_damage =
+            [this] (wf::scene::node_damage_signal *ev) { push_damage(ev->region); };
+
+      public:
+        instance_t(frame_node_t *self, wf::scene::damage_callback push_damage)
+        {
+            this->self = std::dynamic_pointer_cast<frame_node_t>(self->shared_from_this());
+            this->push_damage = push_damage;
+            self->connect(&on_damage);
+        }
+
+        void schedule_instructions(std::vector<wf::scene::render_instruction_t>& instructions,
+            const wf::render_target_t& target, wf::region_t& damage) override
+        {
+            wf::region_t ours = damage & self->drawn_region();
+            if (!ours.empty())
+            {
+                instructions.push_back(wf::scene::render_instruction_t{
+                    .instance = this,
+                    .target   = target,
+                    .damage   = std::move(ours),
+                });
+            }
+        }
+
+        void render(const wf::render_target_t& target, const wf::region_t& region) override
+        {
+            for (const auto& box : region)
+            {
+                self->render_box(target, wlr_box_from_pixman_box(box));
+            }
+        }
+    };
+
+    wf::signal::connection_t<wf::view_title_changed_signal> on_title = [this] (auto)
+    {
+        mark_dirty();
+        damage_bar();
+    };
+
+    wf::signal::connection_t<wf::view_activated_state_signal> on_activated = [this] (auto)
+    {
+        mark_dirty();
+        damage_all();
+    };
+
+    wf::signal::connection_t<wf::view_tiled_signal> on_tiled = [this] (auto)
+    {
+        mark_dirty();
+        damage_all();
+    };
+};
+
+// Attached to a toplevel: owns the frame node and keeps it sized.
+class decorator_t : public wf::custom_data_t
+{
+  public:
+    decorator_t(wayfire_toplevel_view view, std::shared_ptr<theme_t> theme) : view(view)
+    {
+        frame = std::make_shared<frame_node_t>(view, theme);
+        frame->resize(wf::dimensions(view->get_pending_geometry()));
+        wf::scene::add_back(view->get_surface_root_node(), frame);
+        view->connect(&on_geometry);
+        view->connect(&on_fullscreen);
+    }
+
+    ~decorator_t() override
+    {
+        wf::scene::remove_child(frame);
+    }
+
+    decorator_t(const decorator_t&) = delete;
+    decorator_t& operator =(const decorator_t&) = delete;
+
+    wf::decoration_margins_t margins(const wf::toplevel_state_t& state, int bar) const
+    {
+        if (state.fullscreen)
+        {
+            return {0, 0, 0, 0};
+        }
+
+        return {.left = BORDER, .right = BORDER, .bottom = BORDER, .top = bar};
+    }
+
+  private:
+    wayfire_toplevel_view view;
+    std::shared_ptr<frame_node_t> frame;
+
+    wf::signal::connection_t<wf::view_geometry_changed_signal> on_geometry = [this] (auto)
+    {
+        frame->resize(wf::dimensions(view->get_geometry()));
+    };
+
+    wf::signal::connection_t<wf::view_fullscreen_signal> on_fullscreen = [this] (auto)
+    {
+        frame->update_size_state();
+        frame->resize(wf::dimensions(view->get_geometry()));
+    };
+};
+
+class kite_decor_t : public wf::plugin_interface_t
+{
+    wf::view_matcher_t ignore_views{"kite-decor/ignore_views"};
+    std::shared_ptr<theme_t> theme;
+
+    // Redraw every bar when an option changes.
+    std::function<void()> restyle = [this] ()
+    {
+        for (auto& v : wf::get_core().get_all_views())
+        {
+            if (auto toplevel = wf::toplevel_cast(v))
+            {
+                if (toplevel->toplevel()->has_data<decorator_t>())
+                {
+                    update_view(toplevel); // margins follow title_height
+                }
+            }
+        }
+    };
+
+  public:
+    void init() override
+    {
+        theme = std::make_shared<theme_t>();
+        for (auto *opt : {&theme->active_color, &theme->inactive_color, &theme->text_color,
+            &theme->inactive_text_color, &theme->border_color})
+        {
+            opt->set_callback(restyle);
+        }
+
+        theme->font.set_callback(restyle);
+        theme->title_height.set_callback(restyle);
+
+        wf::get_core().connect(&on_decoration_state);
+        wf::get_core().tx_manager->connect(&on_new_tx);
+        wf::get_core().connect(&on_view_tiled);
+        for (auto& view : wf::get_core().get_all_views())
+        {
+            update_view(view);
+        }
+    }
+
+    void fini() override
+    {
+        for (auto& view : wf::get_core().get_all_views())
+        {
+            if (auto toplevel = wf::toplevel_cast(view))
+            {
+                remove(toplevel);
+                wf::get_core().tx_manager->schedule_object(toplevel->toplevel());
+            }
+        }
+    }
+
+  private:
+    bool wants_frame(wayfire_toplevel_view view)
+    {
+        return view->should_be_decorated() && !ignore_views.matches(view);
+    }
+
+    void add(wayfire_toplevel_view view)
+    {
+        auto toplevel = view->toplevel();
+        if (!toplevel->has_data<decorator_t>())
+        {
+            toplevel->store_data(std::make_unique<decorator_t>(view, theme));
+        }
+
+        auto deco     = toplevel->get_data<decorator_t>();
+        auto& pending = toplevel->pending();
+        const auto old_margins = pending.margins;
+        pending.margins = deco->margins(pending, theme->bar_height());
+        if (!pending.fullscreen && !pending.tiled_edges)
+        {
+            pending.geometry = wf::shrink_geometry_by_margins(pending.geometry, old_margins);
+            pending.geometry = wf::expand_geometry_by_margins(pending.geometry, pending.margins);
+            if (view->get_output())
+            {
+                pending.geometry = wf::clamp(pending.geometry, view->get_output()->workarea->get_workarea());
+            }
+        }
+    }
+
+    void remove(wayfire_toplevel_view view)
+    {
+        auto toplevel = view->toplevel();
+        if (!toplevel->has_data<decorator_t>())
+        {
+            return;
+        }
+
+        toplevel->erase_data<decorator_t>();
+        auto& pending = toplevel->pending();
+        if (!pending.fullscreen && !pending.tiled_edges)
+        {
+            pending.geometry = wf::shrink_geometry_by_margins(pending.geometry, pending.margins);
+        }
+
+        pending.margins = {0, 0, 0, 0};
+    }
+
+    void update_view(wayfire_view v)
+    {
+        if (auto view = wf::toplevel_cast(v))
+        {
+            if (wants_frame(view))
+            {
+                add(view);
+            } else
+            {
+                remove(view);
+            }
+
+            wf::get_core().tx_manager->schedule_object(view->toplevel());
+        }
+    }
+
+    wf::signal::connection_t<wf::txn::new_transaction_signal> on_new_tx =
+        [this] (wf::txn::new_transaction_signal *ev)
+    {
+        for (const auto& obj : ev->tx->get_objects())
+        {
+            auto toplevel = std::dynamic_pointer_cast<wf::toplevel_t>(obj);
+            if (!toplevel)
+            {
+                continue;
+            }
+
+            if (auto deco = toplevel->get_data<decorator_t>())
+            {
+                toplevel->pending().margins = deco->margins(toplevel->pending(), theme->bar_height());
+                continue;
+            }
+
+            // Only a transaction that maps the toplevel gives it a frame here.
+            if (toplevel->current().mapped || !toplevel->pending().mapped)
+            {
+                continue;
+            }
+
+            auto view = wf::find_view_for_toplevel(toplevel);
+            if (view && wants_frame(view))
+            {
+                add(view);
+            }
+        }
+    };
+
+    wf::signal::connection_t<wf::view_decoration_state_updated_signal> on_decoration_state =
+        [this] (wf::view_decoration_state_updated_signal *ev) { update_view(ev->view); };
+
+    wf::signal::connection_t<wf::view_tiled_signal> on_view_tiled =
+        [this] (wf::view_tiled_signal *ev) { update_view(ev->view); };
+};
+}
+
+DECLARE_WAYFIRE_PLUGIN(kite::kite_decor_t);

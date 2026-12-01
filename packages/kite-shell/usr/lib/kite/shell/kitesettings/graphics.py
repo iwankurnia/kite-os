@@ -60,9 +60,13 @@ def display_chips(root=None):
     return found
 
 
+VIRTUAL = ("0x1414", "0x1af4", "0x1b36", "0x15ad", "0x80ee", "0x1234")   # Hyper-V, virtio, QXL, VMware, VirtualBox, QEMU
+
+
 def worth_showing(root=None):
-    """Two chips, or an NVIDIA one: the page has something to say."""
-    chips = display_chips(root)
+    """Two chips, or an NVIDIA one: the page has something to say. A
+    virtual machine's made-up chips (Hyper-V gives WSL two) are no choice."""
+    chips = [c for c in display_chips(root) if c[0] not in VIRTUAL]
     return len(chips) >= 2 or any(vendor == "0x10de" for vendor, _addr in chips)
 
 

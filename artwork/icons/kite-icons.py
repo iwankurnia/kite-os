@@ -1219,6 +1219,10 @@ def vivid(c):
     if s < 0.22:                           # greys: mid and dark ones lean towards the accent blue
         return mix(c, "#3D6FD0", 0.07 * VIVIDNESS) if 0.18 < l < 0.75 else c
     s, l = min(1.0, s * (1 + 0.3 * VIVIDNESS)), max(0.0, l - 0.02 * VIVIDNESS)
+    if 0.58 < h < 0.8:                     # blue to violet goes electric first: hold it back (owner's level 3)
+        s = min(s, 0.62)
+    if h < 0.045 or h > 0.97:              # so do red and coral
+        s = min(s, 0.72)
     return "#" + "".join(f"{round(v * 255):02X}" for v in colorsys.hls_to_rgb(h, l, s))
 
 

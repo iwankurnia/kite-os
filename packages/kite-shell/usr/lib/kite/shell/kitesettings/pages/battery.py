@@ -223,7 +223,7 @@ class Page(BasePage):
 
         def done(_ok):
             self.switching = False
-            self.show_mode()                    # the pill goes where the mode really is
+            self.show_mode()                    # the control goes where the mode really is
 
         kiteui.run_async(lambda: power.choose(stop_name), done, lambda e: done(False))
 
