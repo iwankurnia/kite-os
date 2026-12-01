@@ -505,3 +505,23 @@ def is_picture(content_type, name=""):
     if content_type:
         return content_type.startswith("image/") and content_type not in ("image/x-xcf",)
     return name.lower().endswith(PICTURES + (".gif", ".bmp", ".svg", ".tif", ".tiff"))
+
+
+LIGHT = 0.62            # mean luminance above which white names need a plate
+
+
+def is_light(pixels, stride, width, height, limit=LIGHT):
+    """Whether a small RGB24 picture (cairo's: blue, green, red, unused per
+    pixel, little-endian) is light on average: its mean relative luminance
+    (0 black .. 1 white) is above LIMIT."""
+    total, count = 0.0, 0
+    for row in range(height):
+        base = row * stride
+        for col in range(width):
+            i = base + col * 4
+            if i + 2 >= len(pixels):
+                continue
+            b, g, r = pixels[i], pixels[i + 1], pixels[i + 2]
+            total += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+            count += 1
+    return count > 0 and total / count > limit

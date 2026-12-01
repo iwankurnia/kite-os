@@ -393,7 +393,7 @@ def _footer_to_edges(dialog, footer):
     box.set_border_width(0)
     for side in ("top", "bottom", "start", "end"):
         getattr(box, "set_margin_" + side)(0)
-    kids = [c for c in box.get_children() if c is not footer]
+    kids = [c for c in box.get_children() if c is not footer and c is not footer.get_parent()]
     for child in kids:
         child.set_margin_start(child.get_margin_start() + start)
         child.set_margin_end(child.get_margin_end() + end)

@@ -594,8 +594,12 @@ def _make_server(app):
                 small.set_pixel_size(16)
                 head.pack_start(small, False, False, 0)
             name = note.app or (info.get_display_name() if info is not None else "") or "Notification"
-            who = Gtk.Label(label=name, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            # A long app name is cut, never widens the card (A2-8): a small
+            # natural width, the card's fixed one decides.
+            who = Gtk.Label(label=name, xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=1)
             who.get_style_context().add_class("app")
+            if len(name) > 30:
+                who.set_tooltip_text(name)
             head.pack_start(who, True, True, 0)
             close = Gtk.Button(relief=Gtk.ReliefStyle.NONE, valign=Gtk.Align.CENTER, can_focus=False)
             close.add(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU))

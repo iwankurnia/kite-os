@@ -12,7 +12,8 @@ Windows 11 does:
   UPower's (CriticalPowerAction in /etc/UPower/UPower.conf, set to Hibernate
   by kite-hibernate-setup, as in 1.x; else Debian's HybridSleep, which falls
   back to switching off): it happens even with the shell gone.
-* plugging the charger in takes the warning away; each warning is shown once
+* a warning stays until it is closed or the charger is plugged in, which
+  takes it away; each warning is shown once
   per discharge.
 
 Everything comes from UPower's display device by signals (its properties
@@ -28,7 +29,9 @@ from gi.repository import Gio, GLib
 
 LOW = 10                       # %
 CRITICAL = 5                   # %
-NOTE_ID = "battery"
+APP_NAME = "Battery"
+NOTIFY = "org.freedesktop.Notifications"
+NOTIFY_PATH = "/org/freedesktop/Notifications"
 KITE_POWER = os.environ.get("KITE_POWER", "/usr/sbin/kite-power")
 POWER_STATE = os.environ.get("KITE_POWER_STATE", "/run/kite/power")
 
@@ -122,6 +125,8 @@ class Battery:
         self.client = None
         self.device = None
         self.handlers = []
+        self.note_id = 0
+        self.signal = 0
 
     def start(self):
         action = Gio.SimpleAction.new("battery-saver", None)
@@ -172,7 +177,7 @@ class Battery:
         percent, discharging, level, seconds = self.reading()
         what = self.warner.update(percent, discharging, level)
         if what == "withdraw":
-            self.app.withdraw_notification(NOTE_ID)
+            self.withdraw()
         elif what in ("low", "critical"):
             self.show(what, percent, seconds)
 
@@ -187,20 +192,57 @@ class Battery:
             return None
 
     def show(self, kind, percent, seconds):
+        """Through org.freedesktop.Notifications itself (the shell's own
+        server), so the card says "Battery" rather than the program's name,
+        and replaces the earlier warning."""
         on = saver_on()
         title, body, offer = message(kind, percent, seconds, on,
                                      self.critical_action() if kind == "critical" else None)
         offer = offer and os.access(KITE_POWER, os.X_OK)
-        note = Gio.Notification.new(title)
-        note.set_body(body)
         icon = "battery-level-0-symbolic" if kind == "critical" else "battery-level-10-symbolic"
-        note.set_icon(Gio.ThemedIcon.new_with_default_fallbacks(icon))
-        note.set_priority(Gio.NotificationPriority.URGENT if kind == "critical"
-                          else Gio.NotificationPriority.HIGH)
-        if offer:
-            note.add_button("Turn on Battery saver", "app.battery-saver")
-        self.app.send_notification(NOTE_ID, note)
+        actions = ["saver", "Turn on Battery saver"] if offer else []
+        hints = {"urgency": GLib.Variant("y", 2 if kind == "critical" else 1),
+                 "category": GLib.Variant("s", "device"),
+                 "desktop-entry": GLib.Variant("s", "kite-settings")}
+        bus = self.session()
+        if bus is None:
+            return
+        bus.call(NOTIFY, NOTIFY_PATH, NOTIFY, "Notify",
+                 GLib.Variant("(susssasa{sv}i)", (APP_NAME, self.note_id, icon, title, body, actions, hints, 0)),
+                 GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, -1, None, self.on_notified)
         log("%s warning at %d %%" % (kind, int(round(percent))))
+
+    def session(self):
+        bus = self.app.get_dbus_connection() if self.app is not None else None
+        if bus is None:
+            try:
+                bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            except GLib.Error:
+                return None
+        if not self.signal:
+            self.signal = bus.signal_subscribe(None, NOTIFY, "ActionInvoked", NOTIFY_PATH, None,
+                                               Gio.DBusSignalFlags.NONE, self.on_action)
+        return bus
+
+    def on_notified(self, bus, result):
+        try:
+            self.note_id = bus.call_finish(result).unpack()[0]
+        except GLib.Error as e:
+            log("notification: %s" % e.message)
+
+    def on_action(self, _bus, _sender, _path, _iface, _signal, params):
+        note, action = params.unpack()
+        if note == self.note_id and action == "saver":
+            self.battery_saver()
+
+    def withdraw(self):
+        if not self.note_id:
+            return
+        bus = self.session()
+        if bus is not None:
+            bus.call(NOTIFY, NOTIFY_PATH, NOTIFY, "CloseNotification", GLib.Variant("(u)", (self.note_id,)),
+                     None, Gio.DBusCallFlags.NONE, -1, None, None)
+        self.note_id = 0
 
     def battery_saver(self):
         try:
@@ -209,7 +251,7 @@ class Battery:
                                ).wait_async(None, None, None)
         except GLib.Error as e:
             log("Battery saver: %s" % e.message)
-        self.app.withdraw_notification(NOTE_ID)
+        self.withdraw()
 
 
 _part = None

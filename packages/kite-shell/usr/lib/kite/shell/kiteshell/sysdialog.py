@@ -115,6 +115,7 @@ class Dialog:
         self.window.present()
         if focus is not None:
             focus.grab_focus()
+            GLib.idle_add(lambda: (focus.grab_focus(), False)[1])     # again once mapped
         self.started = 0
         if self.tick:
             self.window.remove_tick_callback(self.tick)

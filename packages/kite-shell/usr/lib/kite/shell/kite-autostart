@@ -25,8 +25,8 @@ SHELL_DIR = os.environ.get("KITE_SHELL_LIB", "/usr/lib/kite/shell")
 SKIP_FILE = os.environ.get("KITE_AUTOSTART_SKIP", "/usr/share/kite/shell/autostart-skip")
 SESSION_VARS = ("WAYLAND_DISPLAY", "DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
                 "XDG_SESSION_DESKTOP", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "WAYFIRE_SOCKET",
-                "KITE_SESSION", "KITE_START_APP", "QT_QPA_PLATFORM", "MOZ_ENABLE_WAYLAND",
-                "ELECTRON_OZONE_PLATFORM_HINT", "XCURSOR_SIZE", "XCURSOR_THEME")
+                "KITE_SESSION", "KITE_START_APP", "QT_QPA_PLATFORM", "QT_QPA_PLATFORMTHEME",
+                "MOZ_ENABLE_WAYLAND", "ELECTRON_OZONE_PLATFORM_HINT", "XCURSOR_SIZE", "XCURSOR_THEME")
 
 # The KiteOS parts, in order: each is a list of choices (the file that must
 # be there, what to run), the first one that is there is started.

@@ -91,6 +91,12 @@ def files_command():
     return shutil.which("kite-files")
 
 
+def _rect(values):
+    rect = Gdk.Rectangle()
+    rect.x, rect.y, rect.width, rect.height = (int(v) for v in values)
+    return rect
+
+
 def rounded(cr, x, y, w, h, r):
     r = min(r, w / 2.0, h / 2.0)
     cr.new_sub_path()
@@ -214,6 +220,9 @@ class Desktop:
         self.area.connect("size-allocate", lambda *_a: self.relayout())
         self.area.connect("notify::scale-factor", lambda *_a: self.forget_icons())
         self.area.connect("focus-out-event", lambda *_a: self.set_keyboard(False))
+        # An icon whose name is cut ("…") shows the whole name on hover (A5-20).
+        self.area.set_has_tooltip(True)
+        self.area.connect("query-tooltip", self.on_query_tooltip)
         # Drag and drop: our icons out, files in, icons moved about.
         self.targets = Gtk.TargetList.new([
             Gtk.TargetEntry.new(INTERNAL, Gtk.TargetFlags.SAME_WIDGET, 2),
@@ -686,10 +695,21 @@ class Desktop:
             if ident == self.rename_id:
                 continue
             tx = x + 3
-            for dx, dy, a in ((0, 1, 0.55), (-1, 0, 0.22), (1, 0, 0.22), (0, -1, 0.14), (1, 2, 0.25)):
-                cr.move_to(tx + dx, text_y + dy)
-                cr.set_source_rgba(0, 0, 0, a * alpha)
-                PangoCairo.show_layout(cr, text)
+            # White text with one crisp shadow, as Windows draws it (the old
+            # ring of five shadows smeared the letters). On a light part of
+            # the wallpaper a soft dark plate goes behind the name so it
+            # still reads (A2-10); a selected or hovered icon has its own fill.
+            if not fill and bottom <= y + h - 1:
+                pw = logical.width + 8
+                px_ = x + (w - pw) / 2.0
+                light_under = self.light_under(int(px_), int(text_y - 1), int(pw), int(logical.height + 2))
+                if light_under:
+                    rounded(cr, px_, text_y - 1, pw, logical.height + 2, 4)
+                    cr.set_source_rgba(0, 0, 0, 0.34 * alpha)
+                    cr.fill()
+            cr.move_to(tx, text_y + 1)
+            cr.set_source_rgba(0, 0, 0, 0.62 * alpha)
+            PangoCairo.show_layout(cr, text)
             cr.move_to(tx, text_y)
             cr.set_source_rgba(1, 1, 1, alpha)
             PangoCairo.show_layout(cr, text)
@@ -703,6 +723,64 @@ class Desktop:
             cr.set_line_width(1)
             cr.stroke()
         return False
+
+    def on_query_tooltip(self, _area, x, y, _keyboard, tooltip):
+        ident = self.hit(x, y)
+        item = self.items.get(ident) if ident else None
+        rect = self.item_rect(ident) if item is not None else None
+        if rect is None or ident == self.rename_id or not item.label:
+            return False
+        if len(self.selected) == 1 and ident in self.selected:
+            return False                   # its whole name is on screen already
+        layout = self.area.create_pango_layout(item.label)
+        layout.set_font_description(Pango.FontDescription.from_string(FONT))
+        layout.set_width((rect[2] - 6) * Pango.SCALE)
+        layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+        layout.set_ellipsize(Pango.EllipsizeMode.END)
+        layout.set_height(-2)
+        if not layout.is_ellipsized():
+            return False
+        tooltip.set_text(item.label)
+        tooltip.set_tip_area(_rect(rect))
+        return True
+
+    def light_under(self, x, y, w, h):
+        """Whether the wallpaper under this rectangle of the icon layer is
+        light (white text alone would not read on it). Worked out from the
+        wallpaper's picture once per place and picture, at drawing time."""
+        if w <= 0 or h <= 0:
+            return False
+        wall = self.wallpaper
+        key = (x, y, w, h, getattr(wall, "stamp", None))
+        cache = getattr(self, "light_cache", None)
+        if cache is None or cache.get("stamp") != key[4]:
+            cache = self.light_cache = {"stamp": key[4]}
+        if key in cache:
+            return cache[key]
+        value = None
+        try:
+            import cairo
+            win = self.host_window
+            picture = wall.picture_area(win) if win is not None else None
+            if picture is not None:
+                size = (picture.get_allocated_width(), picture.get_allocated_height(),
+                        picture.get_scale_factor())
+                surface = wall.cache.get(size)
+                spot = self.area.translate_coordinates(picture, x, y)
+                if surface is not None and spot is not None:
+                    image = cairo.ImageSurface(cairo.FORMAT_RGB24, 8, 4)
+                    ctx = cairo.Context(image)
+                    ctx.scale(8.0 / w, 4.0 / h)
+                    ctx.set_source_surface(surface, -spot[0], -spot[1])
+                    ctx.paint()
+                    image.flush()
+                    value = data.is_light(bytes(image.get_data()), image.get_stride(), 8, 4)
+        except Exception as e:                     # never let a picture stop the drawing
+            log("label backdrop: %s" % e)
+        if value is None:
+            return False
+        cache[key] = value
+        return value
 
     def draw_icon(self, cr, item, x, y, alpha):
         if item.thumb is not None:
@@ -1635,7 +1713,11 @@ class Desktop:
 
         def got_targets(_clip, atoms, *_rest):
             wanted = {names.GNOME_TARGET, URI_LIST}
-            can_paste = any(a.name() in wanted for a in (atoms or []))
+            atoms = list(atoms or [])
+            # Wayland tells a surface what the clipboard holds only while it
+            # has the keyboard: when nothing could be read, Paste stays
+            # usable and reads the clipboard after the click (A1-29).
+            can_paste = not atoms or any(a.name() in wanted for a in atoms)
             self.popup(self.desktop_menu(at, can_paste), held)
         clip.request_targets(got_targets)
 
@@ -1663,8 +1745,8 @@ class Desktop:
                       callback=lambda key=key: self.sort_now(key))
         self.item(menu, "Sort by", "view-sort-ascending-symbolic", submenu=sort)
         self.item(menu, "Refresh", "view-refresh-symbolic", self.refresh)
-        if can_paste:
-            self.item(menu, "Paste", "edit-paste-symbolic", lambda: self.paste(at))
+        # Always there, greyed while there is nothing to paste (A1-29).
+        self.item(menu, "Paste", "edit-paste-symbolic", lambda: self.paste(at), sensitive=bool(can_paste))
         self.separator(menu)
         new = self.new_menu()
         self.item(new, "Folder", "folder-new-symbolic", lambda: self.new_item(True, at))
@@ -1675,7 +1757,7 @@ class Desktop:
                   lambda: spawn(["kite-settings", "display"]))
         self.item(menu, "Personalise", "applications-graphics-symbolic",
                   lambda: spawn(["kite-settings", "appearance"]))
-        self.item(menu, "Next desktop background", "media-skip-forward-symbolic", self.next_background,
+        self.item(menu, "Next desktop background", "preferences-desktop-wallpaper-symbolic", self.next_background,
                   sensitive=bool(data.pictures_in(BACKGROUNDS)))
         self.separator(menu)
         self.item(menu, "Open in Terminal", "utilities-terminal-symbolic", self.terminal_here)

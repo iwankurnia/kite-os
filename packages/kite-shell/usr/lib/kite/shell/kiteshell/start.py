@@ -74,7 +74,12 @@ POWER = [
     ("system-shutdown-symbolic", "Shut down", ["systemctl", "poweroff"]),
     ("system-log-out-symbolic", "Sign out", None),       # the shell's own way (quick.sign_out)
 ]
-FOLDERS = ("Settings", "System")          # first-run folders, in this order
+# The folder of settings tools is not called "Settings": the Settings app
+# sits beside it with that name (A2-12). Folders made by 2.0's first builds
+# under the old name are renamed (sync_config).
+SETTINGS_FOLDER = "More settings"
+OLD_SETTINGS_FOLDER = "Settings"
+FOLDERS = (SETTINGS_FOLDER, "System")     # first-run folders, in this order
 HIDDEN_EXEC = {"picom", "xfce4-session-logout", "xfce4-appfinder", "kite-start", "kite-shell",
                "kite-lock", "kite-greeter", "kite-session"}
 SETTINGS_EXEC = {"kite-bluetooth"}         # system-category apps that are really settings
@@ -111,7 +116,10 @@ def classify(app):
         return "settings"
     if cats & {"Development", "IDE", "WebBrowser", "Office", "Player", "Graphics", "Game"}:
         return "app"
-    if cats & {"System", "Utility", "Monitor", "TerminalEmulator", "Core", "Archiving", "Mixer", "TextEditor"}:
+    # Only the system's own tools; Utility, TextEditor and Archiving apps
+    # (Calculator, password managers, archive managers, note apps) stay
+    # loose, as in Windows' All apps (A2-11).
+    if cats & {"System", "Monitor", "TerminalEmulator", "Core", "Mixer"}:
         return "system"
     return "app"
 
@@ -186,12 +194,15 @@ def sync_config(cfg, apps, favourites=None):
         return tidy(cfg)
     order = list(cfg.get("order", []))
     folders = {n: list(v) for n, v in cfg.get("folders", {}).items()}
+    if OLD_SETTINGS_FOLDER in folders and SETTINGS_FOLDER not in folders:
+        folders[SETTINGS_FOLDER] = folders.pop(OLD_SETTINGS_FOLDER)
+        order = [fkey(SETTINGS_FOLDER) if k == fkey(OLD_SETTINGS_FOLDER) else k for k in order]
     known = set(cfg.get("known", []))
     placed = {i for v in folders.values() for i in v} | {k for k in order if not k.startswith("folder:")}
     for i in ids:
         if i in placed:
             continue
-        target = {"settings": "Settings", "system": "System"}.get(kind[i]) if i not in known else None
+        target = {"settings": SETTINGS_FOLDER, "system": "System"}.get(kind[i]) if i not in known else None
         if target and target in folders:
             folders[target].append(i)
         else:
@@ -336,6 +347,14 @@ def recent_row(cfg, installed, n=COLUMNS):
     return [i for i in cfg.get("recent", []) if i in installed][:n]
 
 
+def natural_key(text):
+    """"App 8" before "App 18" before "App 108" (A2-22): digits compare as
+    numbers."""
+    import re
+    return [(0, int(part), "") if part.isdigit() else (1, 0, part)
+            for part in re.split(r"(\d+)", text) if part]
+
+
 def search(apps, query, settings_ids):
     """(best matches, settings) for QUERY: name starts with it, then a word of
     the name does, then the name contains it, then keywords or command."""
@@ -355,7 +374,7 @@ def search(apps, query, settings_ids):
             rank = 3
         else:
             continue
-        ranked.append((rank, name, a["id"]))
+        ranked.append((rank, natural_key(name), a["id"]))
     ids = [i for _, _, i in sorted(ranked)]
     return [i for i in ids if i not in settings_ids], [i for i in ids if i in settings_ids]
 
@@ -431,6 +450,7 @@ def _make_start(app):
     gi.require_version("GdkPixbuf", "2.0")
     gi.require_version("GtkLayerShell", "0.1")
     from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, GtkLayerShell, Pango
+    from . import tips
 
     def load_css():
         """The shell loads start.css too; twice is harmless."""
@@ -1009,15 +1029,18 @@ def _make_start(app):
                 avatar.set_pixel_size(32)
             style(avatar, "avatar")
             bar.pack_start(avatar, False, False, 0)
-            bar.pack_start(style(Gtk.Label(label=name, xalign=0, ellipsize=Pango.EllipsizeMode.END), "name"),
-                           True, True, 0)
+            who = style(Gtk.Label(label=name, xalign=0, ellipsize=Pango.EllipsizeMode.END), "name")
+            tips.when_cut(who, who)                  # a long name in full on hover (A5-20)
+            bar.pack_start(who, True, True, 0)
             power = style(Gtk.MenuButton(valign=Gtk.Align.CENTER), "round")
             power.add(Gtk.Image.new_from_icon_name("system-shutdown-symbolic", Gtk.IconSize.MENU))
             power.set_tooltip_text("Power")
             pop = style(Gtk.Popover(relative_to=power, position=Gtk.PositionType.TOP), "kite-start-popover")
             items = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self.power_rows = {}
             for icon, label, cmd in POWER:
                 b = style(Gtk.Button(), "menu-row")
+                self.power_rows[label] = b
                 row = Gtk.Box(spacing=10)
                 row.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU), False, False, 0)
                 row.pack_start(Gtk.Label(label=label, xalign=0), True, True, 0)
@@ -1026,7 +1049,7 @@ def _make_start(app):
                 items.pack_start(b, False, False, 0)
             items.show_all()
             pop.add(items)
-            pop.connect("show", lambda *_: self.busy_add(1))
+            pop.connect("show", lambda *_: (self.busy_add(1), self.ask_logind()))
             pop.connect("closed", lambda *_: self.busy_add(-1))
             power.set_popover(pop)
             bar.pack_end(power, False, False, 0)
@@ -1076,6 +1099,7 @@ def _make_start(app):
 
             ev = Gtk.EventBox()
             ev.add(t)
+            tips.when_cut(ev, lab)                   # a name cut to "…": in full on hover (A2-6)
             ev.kite = (kind, key)
             ev.where = where
             ev.box = t
@@ -1230,6 +1254,29 @@ def _make_start(app):
             except GLib.Error as e:
                 print("kiteshell.start: %s" % e.message, file=sys.stderr)
             self.close()
+
+        def ask_logind(self):
+            """Sleep and Hibernate only when logind says they can be done
+            (Secure Boot refuses hibernation, a desktop may have no sleep):
+            asked each time the menu opens, without waiting (A1-17)."""
+            for label, method in (("Sleep", "CanSuspend"), ("Hibernate", "CanHibernate")):
+                row = self.power_rows.get(label)
+                if row is None:
+                    continue
+
+                def done(bus, result, row=row):
+                    try:
+                        answer = bus.call_finish(result).unpack()[0]
+                    except GLib.Error:
+                        return                      # no logind (a container): leave it shown
+                    row.set_visible(answer in ("yes", "challenge"))
+                try:
+                    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+                    bus.call("org.freedesktop.login1", "/org/freedesktop/login1",
+                             "org.freedesktop.login1.Manager", method, None, GLib.VariantType("(s)"),
+                             Gio.DBusCallFlags.NONE, 2000, None, done)
+                except GLib.Error:
+                    pass
 
         def power(self, cmd):
             self.close(animate=False)

@@ -855,7 +855,7 @@ class TaskView:
         over scale's windows."""
         import cairo
         cr.set_operator(cairo.OPERATOR_SOURCE)
-        cr.set_source_rgba(0, 0, 0, (0.45 if self.none else 0.14) if self.dim else 0)
+        cr.set_source_rgba(0, 0, 0, (0.24 if self.none else 0.14) if self.dim else 0)
         cr.paint()
         cr.set_operator(cairo.OPERATOR_OVER)
         return False

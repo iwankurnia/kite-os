@@ -48,6 +48,26 @@ def test_classify():
     assert start.classify(app("kite-shell", cats=["System"])) == "hidden"
 
 
+def test_utility_apps_stay_loose():
+    """A2-11: Calculator, editors, archive managers are ordinary apps."""
+    for cats in (["Utility", "Calculator"], ["Utility", "TextEditor"], ["Utility", "Archiving"],
+                 ["Utility"]):
+        assert start.classify(app("x", cats=cats)) == "app"
+    assert start.classify(app("x", cats=["System", "Monitor"])) == "system"
+    assert start.classify(app("x", cats=["Utility", "System"])) == "system"
+
+
+def test_old_settings_folder_renamed():
+    """A2-12: the folder beside the Settings app is not also "Settings"."""
+    cfg = start.sync_config(None, APPS)
+    old = dict(cfg, order=[fkey("Settings") if k == fkey("More settings") else k for k in cfg["order"]],
+               folders={("Settings" if n == "More settings" else n): v for n, v in cfg["folders"].items()})
+    new = start.sync_config(old, APPS)
+    assert "Settings" not in new["folders"] and fkey("Settings") not in new["order"]
+    assert new["folders"]["More settings"] == cfg["folders"]["More settings"]
+    assert new["order"] == cfg["order"]
+
+
 def test_default_favourites_take_ours_first():
     installed = set(ids("kite-files", "thunar", "kite-terminal", "brave-browser", "kite-settings"))
     assert start.default_favourites(installed) == ids("brave-browser", "kite-files", "kite-terminal",
@@ -60,9 +80,9 @@ def test_first_run_layout():
     cfg = start.sync_config(None, APPS)
     order = cfg["order"]
     assert order[:4] == ids("brave-browser", "kite-files", "kite-terminal", "kite-settings")
-    assert order[-2:] == [fkey("Settings"), fkey("System")]
+    assert order[-2:] == [fkey("More settings"), fkey("System")]
     assert "kite-start.desktop" not in order
-    assert cfg["folders"]["Settings"] == ids("kite-bluetooth", "kite-power-settings")
+    assert cfg["folders"]["More settings"] == ids("kite-bluetooth", "kite-power-settings")
     assert cfg["folders"]["System"] == ids("thunar", "pavucontrol")      # by name: Thunar, Volume Control
     # favourites are only loose, never also in a folder
     assert "kite-files.desktop" not in cfg["folders"]["System"]
@@ -85,7 +105,7 @@ def test_new_apps_placed_never_resorted():
     assert new["order"][:len(mine["order"])] == mine["order"]            # your order kept
     assert new["order"][-1] == "inkscape.desktop"                        # loose apps at the end
     assert new["folders"]["System"][-1] == "foot.desktop"
-    assert new["folders"]["Settings"][-1] == "kite-display.desktop"
+    assert new["folders"]["More settings"][-1] == "kite-display.desktop"
 
 
 def test_removed_apps_go_and_folders_dissolve():
@@ -100,7 +120,7 @@ def test_removed_apps_go_and_folders_dissolve():
 
 def test_known_app_moved_out_stays_out():
     cfg = start.sync_config(None, APPS)
-    cfg = start.remove_from_folder(cfg, "Settings", "kite-bluetooth.desktop")
+    cfg = start.remove_from_folder(cfg, "More settings", "kite-bluetooth.desktop")
     again = start.sync_config(cfg, APPS)
     assert "kite-bluetooth.desktop" in again["order"]
 
@@ -220,3 +240,10 @@ def test_placement(tmp_path):
     assert start.taskbar_align(str(path)) == "left"
     path.write_text("{bad")
     assert start.taskbar_align(str(path)) == "center"
+
+
+def test_search_natural_order():
+    """A2-22: numbers in names sort as numbers."""
+    apps = [app("b%d" % n, "Brave %d" % n) for n in (108, 18, 8, 188, 1)]
+    best, _ = start.search(apps, "brave", set())
+    assert best == ids("b1", "b8", "b18", "b108", "b188")

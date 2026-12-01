@@ -166,13 +166,20 @@ def app_label(note):
 _calendar = None
 
 
+def note_clickable(note):
+    """Whether a click on a note in the list can do anything: it has a
+    default action, or the app that sent it is known."""
+    keys = [k for k, _t in (note.get("actions") or [])]
+    return "default" in keys or bool(note.get("desktop_entry"))
+
+
 def _make_calendar(app):
     import os
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import GdkPixbuf, Gio, GLib, Gtk, Pango
-    from . import popup
+    from . import popup, tips
 
     def image(name, size=16):
         img = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.MENU)
@@ -340,13 +347,17 @@ def _make_calendar(app):
             top.pack_start(app_name, True, True, 0)
             top.pack_end(when, False, False, 0)
             text.pack_start(top, False, False, 0)
+            tips.when_cut(app_name, app_name)
             summary = note.get("summary") or ""
+            summary_label = None
             if summary:
                 label = Gtk.Label(label=summary, xalign=0, ellipsize=Pango.EllipsizeMode.END)
                 label.set_max_width_chars(30)
                 label.get_style_context().add_class("note-summary")
                 text.pack_start(label, False, False, 0)
+                summary_label = label
             body = " ".join((note.get("body") or "").split())
+            body_label = None
             if body:
                 label = Gtk.Label(label=body, xalign=0, wrap=True, lines=3,
                                   ellipsize=Pango.EllipsizeMode.END)
@@ -354,6 +365,20 @@ def _make_calendar(app):
                 label.set_max_width_chars(34)
                 label.get_style_context().add_class("note-body")
                 text.pack_start(label, False, False, 0)
+                body_label = label
+            # The note's own buttons, as on its pop-up (A2-7).
+            actions = [(k, t) for k, t in (note.get("actions") or []) if k != "default" and t]
+            if actions:
+                row = Gtk.Box(spacing=6, margin_top=6)
+                for key, title in actions[:3]:
+                    button = Gtk.Button()
+                    button.add(Gtk.Label(label=title, ellipsize=Pango.EllipsizeMode.END, max_width_chars=14))
+                    button.get_style_context().add_class("pill")
+                    button.connect("clicked", lambda _b, i=note.get("id"), k=key: self.act(i, k))
+                    row.pack_start(button, False, False, 0)
+                text.pack_start(row, False, False, 0)
+            if summary_label is not None:
+                tips.when_cut(summary_label, summary_label)
             box.pack_start(text, True, True, 0)
             close = Gtk.Button()
             close.get_style_context().add_class("note-close")
@@ -361,8 +386,49 @@ def _make_calendar(app):
             close.set_tooltip_text("Dismiss")
             close.set_valign(Gtk.Align.START)
             close.connect("clicked", lambda _b, i=note.get("id"): self.dismiss(i))
-            box.pack_end(close, False, False, 0)
+            side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            side.pack_start(close, False, False, 0)
+            if body_label is not None and len(body) > 90:
+                # A long text: a chevron shows all of it (A2-7).
+                more = Gtk.Button()
+                more.get_style_context().add_class("note-close")
+                arrow = image("pan-down-symbolic", 12)
+                more.add(arrow)
+                more.set_tooltip_text("Show all")
+                more.connect("clicked", self.on_expand, body_label, arrow)
+                side.pack_start(more, False, False, 0)
+            box.pack_end(side, False, False, 0)
+            # A click on the note does what a click on its pop-up does: its
+            # default action, or its app (A2-7). It is then dealt with.
+            if note_clickable(note):
+                events = Gtk.EventBox()
+                events.add(box)
+                events.get_style_context().add_class("note-click")
+                events.connect("button-release-event",
+                               lambda _w, e, i=note.get("id"): e.button == 1 and self.act(i, "default"))
+                return events
             return box
+
+        def on_expand(self, button, label, arrow):
+            open_ = label.get_lines() != -1
+            label.set_lines(-1 if open_ else 3)
+            label.set_ellipsize(Pango.EllipsizeMode.NONE if open_ else Pango.EllipsizeMode.END)
+            arrow.set_from_icon_name("pan-up-symbolic" if open_ else "pan-down-symbolic", Gtk.IconSize.MENU)
+            arrow.set_pixel_size(12)
+            button.set_tooltip_text("Show less" if open_ else "Show all")
+
+        def act(self, note_id, key):
+            """A note's action (or "default") from the list: its sender
+            hears it, or its app starts; the pop-up closes."""
+            server = self.server
+            if server is None or note_id is None:
+                return False
+            try:
+                server.invoke(note_id, key)
+            except Exception as e:
+                print("kiteshell.clock: notification: %s" % e)
+            self.close()
+            return True
 
         def dismiss(self, note_id):
             server = self.server

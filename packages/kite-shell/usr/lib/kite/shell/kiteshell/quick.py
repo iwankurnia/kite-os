@@ -289,7 +289,11 @@ def parse_sinks(json_text, default=""):
         if not isinstance(sink, dict) or not sink.get("name"):
             continue
         props = sink.get("properties") or {}
-        label = sink.get("description") or props.get("device.description") or sink["name"]
+
+        def text(value):
+            value = str(value or "").strip()
+            return "" if value in ("(null)", "null") else value          # A2-29
+        label = text(sink.get("description")) or text(props.get("device.description")) or             text(props.get("node.nick")) or sink["name"]
         kind = " ".join(str(props.get(k, "")) for k in ("device.form_factor", "device.icon_name",
                                                          "device.bus")).lower() + " " + label.lower()
         if "headphone" in kind or "headset" in kind:
@@ -1628,6 +1632,12 @@ def _make_card(app):
             self.bluetooth.start()
             try:
                 from . import media
+                # The sound server may have restarted while nobody listened:
+                # look again now, so the slider comes back (A1-24).
+                media.volume()._usable()
+            except Exception as e:
+                print("kiteshell.quick: volume: %s" % e)
+            try:
                 self.brightness = media.brightness()
                 self.brightness_handler = self.brightness.connect("changed", lambda *_a: self.refresh_sliders())
             except Exception:

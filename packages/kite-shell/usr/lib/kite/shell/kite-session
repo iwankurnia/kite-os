@@ -28,6 +28,9 @@ export XDG_DATA_DIRS XDG_CONFIG_DIRS
 # Apps that can speak Wayland should (no XWayland copy of every frame).
 export MOZ_ENABLE_WAYLAND=1
 export QT_QPA_PLATFORM="wayland;xcb"
+# Qt apps (VLC, ...) take GTK's look: colours, fonts, dialogs (the
+# qt5/qt6-gtk-platformtheme packages are on the ISO).
+export QT_QPA_PLATFORMTHEME=gtk3
 export ELECTRON_OZONE_PLATFORM_HINT=auto
 export SDL_VIDEODRIVER="wayland,x11"
 export _JAVA_AWT_WM_NONREPARENTING=1

@@ -9,9 +9,12 @@ window.kite-taskview-backdrop {
 }
 
 /* ---- the search field (top centre) ---- */
+/* A standalone search, so a pill as Start's and kite-ui.css's
+ * entry.kite-search-bar: 36 px high, white, a 1 px line (A5-13); the shadow
+ * lifts it off the windows under it. */
 .tv-search {
-    min-height: 40px;
-    padding: 0 18px 0 16px;
+    min-height: 36px;
+    padding: 0 16px;
     background-color: #ffffff;
     color: #1b1b1b;
     border-radius: 999px;
@@ -21,7 +24,7 @@ window.kite-taskview-backdrop {
     color: alpha(#1b1b1b, 0.7);
 }
 .tv-search .query {
-    font-size: 11pt;
+    font-size: 10pt;
 }
 .tv-search .query.placeholder {
     color: alpha(#1b1b1b, 0.55);

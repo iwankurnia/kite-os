@@ -278,20 +278,15 @@ list.kite-sidebar > row:hover { background-color: @kite_fill; }
 list.kite-sidebar > row:selected { background-color: @kite_accent_soft; color: @theme_fg_color; font-weight: 600; }
 /* The soft accent fill alone marks the chosen row: no theme marker (Fluent
  * draws a thin accent bar as a background image on row:selected). */
-list.kite-sidebar > row:selected, list.kite-sidebar > row:selected:focus,
+list.kite-sidebar > row:selected,
 list.kite-card > row:selected, list.kite-card > row:selected:focus {
     background-image: none;
     box-shadow: none;
 }
 list.kite-sidebar > row:selected image { color: @kite_accent; }
 /* the row the keyboard is on (the arrows walk a side bar without opening) */
-list.kite-sidebar > row:focus {
-    outline-color: @kite_accent;
-    outline-style: solid;
-    outline-width: 2px;
-    outline-offset: -2px;
-    -gtk-outline-radius: 5px;
-}
+list.kite-sidebar > row:focus,
+list.kite-sidebar > row:selected:focus { box-shadow: inset 0 0 0 2px @kite_accent; outline: none; }
 
 /* ---- small labels: pills, as Windows 11 draws its tags and counters ----
  * kite-chip / kite-tag: a status tag or small label that is read, not
@@ -464,12 +459,18 @@ dialog.kite-dialog, messagedialog.kite-dialog { border-radius: 8px; }
 messagedialog.kite-dialog .message-area label.title { font-size: 13pt; font-weight: 600; }
 messagedialog .message-area { padding: 20px 24px 16px 24px; }
 messagedialog .dialog-action-area, dialog .dialog-action-area { margin: 0; padding: 8px 12px 12px 12px; }
-.kite-dialog .dialog-action-area {
-    padding: 14px 20px;
+/* The band is the box round the buttons; GTK keeps a 5-6 px border round the
+ * button row (a style property), taken off here so the band meets the edges. */
+.kite-dialog { -GtkDialog-action-area-border: 0; -GtkDialog-content-area-border: 0; }
+dialog.kite-dialog, messagedialog.kite-dialog, .kite-dialog.background { background-color: @kite_surface; }
+.kite-dialog .dialog-action-box {
+    margin: 0;
+    padding: 0;
+    border: none;
     background-color: @kite_page;
-    border-top: none;
     border-radius: 0 0 8px 8px;
 }
+.kite-dialog .dialog-action-area { margin: 0; padding: 14px 20px; background: none; border: none; }
 messagedialog .dialog-action-area button, dialog .dialog-action-area button {
     min-height: 32px;
     min-width: 72px;
