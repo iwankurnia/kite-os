@@ -17,3 +17,5 @@ light-locker.desktop
 xiccd.desktop
 xfce4-clipman-plugin-autostart.desktop
 pulseaudio.desktop
+# the quick-settings pill shows the network; Settings > Network connects and asks for passwords
+nm-applet.desktop

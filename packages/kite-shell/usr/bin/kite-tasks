@@ -400,6 +400,7 @@ class AppIndex:
         self.by_key = {}
         self.by_class = {}
         self.by_id = {}
+        self.by_stem = {}
         self.ids = []
         ids = {}
         seen = set()
@@ -426,6 +427,9 @@ class AppIndex:
                 wm = (e.get("StartupWMClass") or "").lower()
                 if wm:
                     self.by_class.setdefault(wm, app)
+                # "mousepad" names org.xfce.mousepad.desktop (not
+                # org.xfce.mousepad-settings.desktop, which also runs it)
+                self.by_stem.setdefault(did.lower().rsplit(".", 1)[-1], app)
         # A desktop file named after the program beats one that only runs it
         # (thunar.desktop, not thunar-bulk-rename.desktop, for "thunar").
         self.by_key.update(ids)
@@ -442,6 +446,8 @@ class AppIndex:
             return self.by_id[a]
         if a in self.by_class:
             return self.by_class[a]
+        if a in self.by_stem:                      # org.xfce.mousepad for "mousepad"
+            return self.by_stem[a]
         last = a.rsplit(".", 1)[-1]
         if last != a and last in self.by_id:
             return self.by_id[last]
@@ -689,78 +695,145 @@ def dump():
 
 
 # ===================================================================== UI ==
-CSS = b"""
-/* Compact (720 x 500 by default, owner's request 2026-11-25): small paddings,
-   16 px icons in the process list, short graphs. */
-/* Toolbar, macOS style: a segmented control for the tabs */
-.kite-tasks .toolbar-row {
-  padding: 4px 8px; background-color: @theme_bg_color; border-bottom: 1px solid rgba(0, 0, 0, 0.08);
-}
-.kite-tasks .tabs {
-  background-color: rgba(0, 0, 0, 0.07); border-radius: 8px; padding: 2px;
-}
-.kite-tasks .tabs button {
-  background: transparent; border: none; box-shadow: none; border-radius: 6px;
-  min-height: 0; padding: 3px 14px; color: #1b1b1b; font-weight: 500;
-}
-.kite-tasks .tabs button:hover { background-color: rgba(255, 255, 255, 0.45); }
-.kite-tasks .tabs button:checked {
-  background-color: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.05);
-}
-.kite-tasks .tool {
-  background: transparent; border: 1px solid transparent; box-shadow: none;
-  border-radius: 6px; padding: 4px 8px; min-height: 0;
-}
-.kite-tasks .tool:hover { background-color: rgba(0, 0, 0, 0.06); }
-.kite-tasks .tool image { color: #1b1b1b; -gtk-icon-effect: none; }
-.kite-tasks .badge {
-  color: #8a5a00; background-color: #fff4ce; border-radius: 6px; padding: 2px 8px; font-size: 9pt;
-}
-.kite-tasks .search { border-radius: 7px; min-height: 26px; }
-.kite-tasks .subtitle { color: rgba(0, 0, 0, 0.6); }
-.kite-tasks .content { background-color: mix(@theme_bg_color, #ffffff, 0.5); }   /* follows the accent tint */
-.kite-tasks treeview.view { background-color: #ffffff; }
-.kite-tasks treeview.view header button {
-  background: #ffffff; border: none; border-bottom: 1px solid rgba(0, 0, 0, 0.08);
-  padding: 3px 6px; font-weight: 600; color: rgba(0, 0, 0, 0.7);
-}
-.kite-tasks .tiles row { border-radius: 8px; margin: 2px 4px; padding: 5px 8px; }
-.kite-tasks .tiles row:selected { background-color: rgba(0, 0, 0, 0.06); color: #1b1b1b; }
-.kite-tasks .tiles row:selected label { color: #1b1b1b; }
-.kite-tasks .tile-name { font-weight: 600; }
-.kite-tasks .tile-value { color: rgba(0, 0, 0, 0.6); font-size: 9pt; }
-.kite-tasks .stat-label { color: rgba(0, 0, 0, 0.6); font-size: 9pt; }
-.kite-tasks .stat-value { font-size: 11pt; }
-.kite-tasks .card {
-  background-color: #ffffff; border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 8px;
-}
-.kite-tasks .startup row { padding: 5px 10px; border-bottom: 1px solid rgba(0, 0, 0, 0.05); }
-"""
+# The look is the shared KiteOS toolkit (kiteui + kite-ui.css) and
+# /usr/share/kite/apps/tasks.css. Compact: 720 x 500 by default (owner's
+# request 2026-11-25), 16 px icons in the process list, short graphs.
 
-# Resource colours (Windows 11 Task Manager's hues)
-COLOURS = {"cpu": (0.0, 0.40, 0.75), "memory": (0.55, 0.22, 0.65), "swap": (0.80, 0.30, 0.55),
+# Resource colours (Windows 11 Task Manager's hues, so they read the same);
+# the processor takes the accent colour (None). Busy cells in the process list
+# are tinted amber (the family's Files hue), deeper with the load, mixed into
+# the theme's own base colour.
+COLOURS = {"cpu": None, "memory": (0.55, 0.22, 0.65), "swap": (0.80, 0.30, 0.55),
            "disk": (0.18, 0.55, 0.32),
            "network": (0.80, 0.40, 0.10), "battery": (0.10, 0.55, 0.55)}
+HEAT = (0.949, 0.663, 0.231)
 HISTORY = 60
 
 
-def main_ui():
+def heat_colour(frac, base=(1.0, 1.0, 1.0)):
+    """Cell shading like Windows: a pale tint, deeper with the load; None
+    when idle."""
+    frac = max(0.0, min(1.0, frac))
+    if frac < 0.005:
+        return None
+    t = 0.14 + 0.46 * frac
+    r, g, b = (base[i] + (HEAT[i] - base[i]) * t for i in range(3))
+    return "#%02x%02x%02x" % (int(r * 255), int(g * 255), int(b * 255))
+
+
+def session_args(environ=None):
+    """What the administrator window needs to reach this session (pkexec
+    passes no Wayland variables): --wayland SOCKET --wayfire SOCKET."""
+    env = os.environ if environ is None else environ
+    out = []
+    display = env.get("WAYLAND_DISPLAY")
+    if display:
+        path = display if os.path.isabs(display) else os.path.join(env.get("XDG_RUNTIME_DIR") or "", display)
+        if os.path.isabs(path):
+            out += ["--wayland", path]
+    wf = _wf()
+    path = env.get("WAYFIRE_SOCKET") or (wf.socket_path() if wf else None)
+    if path:
+        out += ["--wayfire", path]
+    return out
+
+
+def parse_session_args(argv):
+    """{"wayland": PATH, "wayfire": PATH} from the command line; None when it
+    holds anything else."""
+    opts, rest = {}, list(argv)
+    while rest:
+        if rest[0] in ("--wayland", "--wayfire") and len(rest) >= 2:
+            opts[rest[0][2:]] = rest[1]
+            rest = rest[2:]
+        else:
+            return None
+    return opts
+
+
+def owned_socket(path, uid):
+    import stat
+    try:
+        st = os.stat(path)
+    except (OSError, TypeError, ValueError):
+        return False
+    return stat.S_ISSOCK(st.st_mode) and st.st_uid == uid
+
+
+def read_gtk_settings(home):
+    """The person's GTK look ([Settings] of ~/.config/gtk-3.0/settings.ini)."""
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        cp.read(os.path.join(home, ".config/gtk-3.0/settings.ini"), encoding="utf-8")
+    except (configparser.Error, UnicodeDecodeError):
+        return {}
+    return dict(cp.items("Settings")) if cp.has_section("Settings") else {}
+
+
+def adopt_session(opts):
+    """As administrator (root through pkexec): draw on the session that asked,
+    with its person's theme, icons and font. Sockets are taken only when they
+    belong to PKEXEC_UID; anything else is ignored. Returns the GTK settings to
+    apply, or {}."""
+    uid = os.environ.get("PKEXEC_UID", "")
+    if os.geteuid() != 0 or not uid.isdigit():
+        return {}
+    uid = int(uid)
+    if opts.get("wayland") and os.path.isabs(opts["wayland"]) and owned_socket(opts["wayland"], uid):
+        import atexit
+        import tempfile
+        os.environ["WAYLAND_DISPLAY"] = opts["wayland"]
+        # root's own runtime folder, not the person's (nothing of root's lands there)
+        run = tempfile.mkdtemp(prefix="kite-tasks-")
+        os.environ["XDG_RUNTIME_DIR"] = run
+        atexit.register(shutil.rmtree, run, True)
+    if opts.get("wayfire") and owned_socket(opts["wayfire"], uid):
+        os.environ["WAYFIRE_SOCKET"] = opts["wayfire"]
+    import pwd
+    try:
+        home = pwd.getpwuid(uid).pw_dir
+    except KeyError:
+        return {}
+    # The accent theme (kite-accent) lives in the person's ~/.local/share/themes.
+    data = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    os.environ["XDG_DATA_DIRS"] = os.path.join(home, ".local/share") + ":" + data
+    return read_gtk_settings(home)
+
+
+def main_ui(gtk_settings=None):
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
-    from gi.repository import Gdk, GLib, Gtk, Pango
+    from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
 
-    def heat(frac):
-        """Cell shading like Windows: pale yellow, deeper with the load."""
-        frac = max(0.0, min(1.0, frac))
-        if frac < 0.005:
-            return None
-        r, g, b = 1.0, 0.96 - 0.30 * frac, 0.80 - 0.55 * frac
-        return "#%02x%02x%02x" % (int(r * 255), int(g * 255), int(b * 255))
+    if UI_LIB not in sys.path:
+        sys.path.insert(0, UI_LIB)
+    import kiteui
+
+    kiteui.init("kite-tasks", extra_css=TASKS_CSS)
+    GLib.set_application_name("Task Manager")
+    Gtk.Window.set_default_icon_name("kite-tasks")
+    settings = Gtk.Settings.get_default()
+    for key in ("gtk-theme-name", "gtk-icon-theme-name", "gtk-font-name"):
+        if settings is not None and (gtk_settings or {}).get(key):
+            settings.set_property(key, gtk_settings[key])
+
+    def theme_rgb(widget, name, fallback):
+        found, c = widget.get_style_context().lookup_color(name)
+        return (c.red, c.green, c.blue) if found else fallback
+
+    def rounded(cr, x, y, w, h, r):
+        import math
+        cr.new_sub_path()
+        cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+        cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+        cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+        cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+        cr.close_path()
 
     class Graph(Gtk.DrawingArea):
-        """A history graph: a line over a light fill, on a grid."""
+        """A history graph: a line over a light fill, on a grid, in a frame
+        with small round corners. COLOUR None: the accent colour."""
 
         def __init__(self, colour, small=False):
             super().__init__()
@@ -777,12 +850,15 @@ def main_ui():
 
         def on_draw(self, _w, cr):
             w, h = self.get_allocated_width(), self.get_allocated_height()
-            r, g, b = self.colour
-            cr.set_source_rgb(1, 1, 1)
-            cr.rectangle(0, 0, w, h)
-            cr.fill()
+            r, g, b = self.colour or theme_rgb(self, "theme_selected_bg_color", (0.0, 0.40, 0.75))
+            radius = 4 if self.small else 6
+            rounded(cr, 0.5, 0.5, w - 1, h - 1, radius)
+            cr.set_source_rgb(*theme_rgb(self, "theme_base_color", (1.0, 1.0, 1.0)))
+            cr.fill_preserve()
+            cr.save()
+            cr.clip()
             if not self.small:
-                cr.set_source_rgba(r, g, b, 0.12)
+                cr.set_source_rgba(r, g, b, 0.10)
                 cr.set_line_width(1)
                 for i in range(1, 10):
                     x = round(w * i / 10) + 0.5
@@ -813,26 +889,32 @@ def main_ui():
                 cr.set_source_rgb(r, g, b)
                 cr.set_line_width(1.2 if self.small else 1.6)
                 cr.stroke()
-            cr.set_source_rgba(r, g, b, 0.55)
+            cr.restore()
+            rounded(cr, 0.5, 0.5, w - 1, h - 1, radius)
+            cr.set_source_rgba(r, g, b, 0.45)
             cr.set_line_width(1)
-            cr.rectangle(0.5, 0.5, w - 1, h - 1)
             cr.stroke()
             return False
+
+    def small_label(text="", *classes, xalign=0.0, chars=None):
+        lab = kiteui.label(text, *classes, xalign=xalign)
+        if chars:
+            # a fixed width: changing text must not resize the list (that
+            # moved the edge of the graph card every second)
+            lab.set_width_chars(chars)
+            lab.set_max_width_chars(chars)
+            lab.set_ellipsize(Pango.EllipsizeMode.END)
+        return lab
 
     # Tree columns
     (C_KEY, C_ICON, C_NAME, C_CPU, C_CPU_T, C_CPU_BG, C_MEM, C_MEM_T, C_MEM_BG, C_WEIGHT, C_HEADER, C_ORDER,
      C_DISK, C_DISK_T, C_DISK_BG, C_NET, C_NET_T, C_NET_BG) = range(18)
 
-    class TaskManager(Gtk.Window):
-        def __init__(self):
-            super().__init__(title="Task Manager")
+    class TaskManager(kiteui.Window):
+        def __init__(self, application=None):
+            super().__init__(application=application, title="Task Manager", default_size=(720, 500))
             self.set_default_size(720, 500)
-            self.set_icon_name("utilities-system-monitor")
-            self.get_style_context().add_class("kite-tasks")
-            prov = Gtk.CssProvider()
-            prov.load_from_data(CSS)
-            Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov,
-                                                     Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            kiteui.add_class(self, "kite-tasks")
             self.index = AppIndex()
             # As administrator (through pkexec) the desktop user's processes
             # are still "yours": PKEXEC_UID says who asked.
@@ -848,58 +930,82 @@ def main_ui():
             self.groups = {}
             self.procs = {}
             self.filter_text = ""
+            self.base_rgb = (1.0, 1.0, 1.0)
+            self.connect("style-updated", lambda *_: self.on_style())
+            self.on_style()
 
-            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            content.get_style_context().add_class("content")
-            self.add(content)
             self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
+            self.add(self.stack)
 
-            # Toolbar, macOS style: actions on the left, the tabs as a segmented
-            # control in the middle, search on the right.
-            top = Gtk.Box(spacing=6)
-            top.get_style_context().add_class("toolbar-row")
-            self.end_btn = Gtk.Button(sensitive=False, tooltip_text="End task: quit the selected app or process")
-            self.end_btn.add(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.BUTTON))
-            self.end_btn.get_style_context().add_class("tool")
+            # Header bar: actions on the left, the pages as one pill in the
+            # true centre, search on the right (Processes only).
+            self.end_btn = kiteui.pill_button("End task", tooltip="End task: quit the selected app or process (Delete)")
+            self.end_btn.set_sensitive(False)
             self.end_btn.connect("clicked", self.on_end_task)
-            top.pack_start(self.end_btn, False, False, 0)
+            self.header.pack_start(self.end_btn)
+            self.admin_btn = None
             if self.admin:
-                badge = Gtk.Label(label="Administrator", margin_start=6)
-                badge.get_style_context().add_class("badge")
-                top.pack_start(badge, False, False, 0)
+                badge = kiteui.label("Administrator", "kite-chip", "accent")
+                badge.set_valign(Gtk.Align.CENTER)
+                badge.set_tooltip_text("This window can end any process, also other people's and the system's")
+                self.header.pack_start(badge)
             else:
-                self.admin_btn = Gtk.Button(tooltip_text="Run as administrator: see and end system processes too")
-                self.admin_btn.add(Gtk.Image.new_from_icon_name("security-high-symbolic", Gtk.IconSize.BUTTON))
-                self.admin_btn.get_style_context().add_class("tool")
+                self.admin_btn = kiteui.round_button("security-high-symbolic",
+                                                     "Run as administrator: see and end system processes too")
                 self.admin_btn.connect("clicked", self.on_run_as_admin)
-                top.pack_start(self.admin_btn, False, False, 0)
-            self.tabs = Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.CENTER)
-            self.tabs.get_style_context().add_class("tabs")
-            top.set_center_widget(self.tabs)
-            self.search = Gtk.SearchEntry(placeholder_text="Search", width_chars=14)
-            self.search.get_style_context().add_class("search")
+                self.header.pack_start(self.admin_btn)
+            self.tabs = kiteui.pill_group([("processes", "Processes"), ("performance", "Performance"),
+                                           ("startup", "Start-up")],
+                                          on_change=lambda page: self.stack.set_visible_child_name(page))
+            self.set_centre(self.tabs)
+            # Search: a lone round button (a field in the bar would push the
+            # pill off-centre at 720 px); the field opens above the list, also
+            # with Ctrl+F or by typing.
+            self.search = kiteui.search_entry("Search apps and processes")
             self.search.connect("search-changed", self.on_search)
-            top.pack_end(self.search, False, False, 0)
-            content.pack_start(top, False, False, 0)
-            content.pack_start(self.stack, True, True, 0)
+            self.search_btn = kiteui.round_button("system-search-symbolic", "Search (Ctrl+F)", toggle=True)
+            self.header.pack_end(self.search_btn)
 
             for name, label, widget in (("processes", "Processes", self.build_processes()),
                                         ("performance", "Performance", self.build_performance()),
-                                        ("startup", "Startup apps", self.build_startup())):
+                                        ("startup", "Start-up", self.build_startup())):
                 self.stack.add_titled(widget, name, label)
             self.stack.connect("notify::visible-child-name", lambda *_: self.on_page())
             self.stack.set_visible_child_name("processes")
+            self.connect("key-press-event", self.on_key)
 
             self.tick()
             self.refresh_processes()
-            GLib.timeout_add(1000, self.tick)
-            GLib.timeout_add(2000, self.refresh_processes)
+            # While the window is open only: it reads /proc once a second
+            # (graphs) and the process list every 2 s (Processes shown).
+            self.timers = [GLib.timeout_add(1000, self.tick), GLib.timeout_add(2000, self.refresh_processes)]
+            self.connect("destroy", lambda *_: [GLib.source_remove(t) for t in self.timers])
+
+        def on_style(self):
+            self.base_rgb = theme_rgb(self, "theme_base_color", (1.0, 1.0, 1.0))
+
+        def heat(self, frac):
+            return heat_colour(frac, self.base_rgb)
+
+        def on_key(self, _w, ev):
+            ctrl = ev.state & Gdk.ModifierType.CONTROL_MASK
+            on_proc = self.stack.get_visible_child_name() == "processes"
+            if not on_proc:
+                return False
+            if ctrl and ev.keyval in (Gdk.KEY_f, Gdk.KEY_F):
+                self.search_bar.set_search_mode(True)
+                self.search.grab_focus()
+                return True
+            if ev.keyval == Gdk.KEY_Delete and self.tree.has_focus():
+                self.on_end_task()
+                return True
+            return self.search_bar.handle_event(ev)       # typing starts a search
 
         def on_run_as_admin(self, _btn):
             """Start again through pkexec; come back if that is cancelled."""
-            from gi.repository import Gio
             try:
-                proc = Gio.Subprocess.new(["pkexec", os.path.realpath(sys.argv[0])], Gio.SubprocessFlags.NONE)
+                proc = Gio.Subprocess.new(["pkexec", os.path.realpath(sys.argv[0])] + session_args(),
+                                          Gio.SubprocessFlags.NONE)
             except GLib.Error as e:
                 self.set_title("Task Manager: could not start pkexec (%s)" % e.message)
                 return
@@ -918,12 +1024,12 @@ def main_ui():
         # --------------------------------------------------------- tabs --
         def on_page(self):
             name = self.stack.get_visible_child_name()
+            self.tabs.set_active_id(name)
             on_proc = name == "processes"
-            # keep their space, so the tabs never move
-            for w in (self.search, self.end_btn, getattr(self, "admin_btn", None)):
+            # The pill stays in the true centre whatever is beside it.
+            for w in (self.search_btn, self.end_btn, self.admin_btn):
                 if w is not None:
-                    w.set_opacity(1.0 if on_proc else 0.0)
-                    w.set_sensitive(on_proc and (w is not self.end_btn or bool(self.target(self.selected_key()))))
+                    w.set_visible(on_proc)
             if on_proc:
                 self.on_select(None)
             if name == "startup":
@@ -940,12 +1046,13 @@ def main_ui():
                 self.sorted.set_sort_func(col, self.sort_func, col)
             self.sorted.set_sort_column_id(C_NAME, Gtk.SortType.ASCENDING)
             tv = Gtk.TreeView(model=self.sorted, enable_search=False, activate_on_single_click=False)
+            kiteui.add_class(tv, "kite-tasks-list")
             self.tree = tv
             name_col = Gtk.TreeViewColumn("Name")
             pix = Gtk.CellRendererPixbuf(stock_size=Gtk.IconSize.SMALL_TOOLBAR, xpad=4)
             name_col.pack_start(pix, False)
             name_col.add_attribute(pix, "icon-name", C_ICON)
-            txt = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=2)
+            txt = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=3)
             name_col.pack_start(txt, True)
             name_col.add_attribute(txt, "text", C_NAME)
             name_col.add_attribute(txt, "weight", C_WEIGHT)
@@ -960,20 +1067,41 @@ def main_ui():
                     ("Network", C_NET_T, C_NET_BG, C_NET,
                      "TCP traffic. QUIC (UDP) traffic, which Brave uses for YouTube and Google, cannot be "
                      "counted per app on Linux: Performance > Wi-Fi shows all traffic")):
-                r = Gtk.CellRendererText(xalign=1.0, xpad=6)
+                r = Gtk.CellRendererText(xalign=1.0, xpad=8)
                 c = Gtk.TreeViewColumn(title, r, text=tcol, cell_background=bgcol, weight=C_WEIGHT)
-                c.set_min_width(72)
+                c.set_min_width(76)
                 c.set_alignment(1.0)
                 c.set_sort_column_id(scol)
                 tv.append_column(c)
                 c.get_button().set_tooltip_text(tip)
             tv.get_selection().connect("changed", self.on_select)
             tv.connect("button-press-event", self.on_tree_click)
-            sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, margin_start=8, margin_end=8,
-                                    margin_bottom=8, margin_top=6)
-            sw.get_style_context().add_class("card")
+            sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
             sw.add(tv)
-            return sw
+            card = kiteui.card_box(sw, padding=1)
+            kiteui.add_class(card, "kite-tasks-listcard")
+            for side in ("start", "end", "bottom"):
+                getattr(card, "set_margin_" + side)(12)
+            card.set_margin_top(10)
+            self.search_bar = Gtk.SearchBar(show_close_button=False)
+            kiteui.add_class(self.search_bar, "kite-tasks-search")
+            self.search.set_size_request(320, -1)
+            self.search_bar.add(self.search)
+            self.search_bar.connect_entry(self.search)
+            self.search_bar.bind_property("search-mode-enabled", self.search_btn, "active",
+                                          GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)
+            self.search_bar.connect("notify::search-mode-enabled", self.on_search_mode)
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            page.pack_start(self.search_bar, False, False, 0)
+            page.pack_start(card, True, True, 0)
+            return page
+
+        def on_search_mode(self, bar, _p):
+            if bar.get_search_mode():
+                self.search.grab_focus()
+            else:
+                self.search.set_text("")
+                self.tree.grab_focus()
 
         def sort_func(self, model, a, b, col):
             # One list, no Apps / Background / System sections (owner's
@@ -1039,6 +1167,7 @@ def main_ui():
                     item.set_sensitive(bool(g and g["endable"]))
                     item.connect("activate", self.on_end_task)
                     menu.append(item)
+                    menu.attach_to_widget(tv, None)
                     menu.show_all()
                     menu.popup_at_pointer(ev)
                     return True
@@ -1069,7 +1198,7 @@ def main_ui():
                             pass
                 return False
             GLib.timeout_add(3000, force)
-            GLib.timeout_add(400, self.refresh_processes)
+            GLib.timeout_add(400, lambda: (self.refresh_processes(), False)[1])
 
         def refresh_processes(self):
             if not self.get_visible():
@@ -1103,7 +1232,9 @@ def main_ui():
             self.prev_io = io_now
             net = getattr(self, "net_rate", {})
             self.sample_network()
-            groups = group_processes(procs, self.uid, self.index, window_pids(), self.admin)
+            windows = window_list()
+            groups = group_processes(procs, self.uid, self.index, None if windows is None else set(windows),
+                                     self.admin, windows)
             self.groups = {g["key"]: g for g in groups}
             total_mem = meminfo().get("MemTotal", 1)
             seen = set()
@@ -1126,7 +1257,7 @@ def main_ui():
                         seen.add(k)
             # Traffic Linux cannot credit to an app (QUIC/UDP, e.g. Brave on
             # YouTube or Google): its own row, so the column adds up.
-            it = self.upsert("net:other", None, "network-transmit-receive", "Not per app (QUIC/UDP)",
+            it = self.upsert("net:other", None, "network-transmit-receive-symbolic", "Not per app (QUIC/UDP)",
                              0.0, 0, total_mem, None, getattr(self, "net_other", 0.0))
             for col in (C_CPU_T, C_MEM_T, C_DISK_T):
                 self.store.set_value(it, col, "")
@@ -1142,7 +1273,6 @@ def main_ui():
         def sample_network(self):
             """Run ss in the background (55-130 ms on the N4020); its result
             gives the Network column at the next refresh."""
-            from gi.repository import Gio
             if getattr(self, "ss_running", False):
                 return
             try:
@@ -1178,13 +1308,13 @@ def main_ui():
 
         def upsert(self, key, parent, icon, name, cpu, mem, total_mem, disk=None, net=0.0):
             vals = {C_ICON: icon, C_NAME: name, C_CPU: cpu, C_CPU_T: "%.1f%%" % cpu,
-                    C_CPU_BG: heat(cpu / 100.0), C_MEM: float(mem), C_MEM_T: fmt_bytes(mem),
-                    C_MEM_BG: heat(mem / total_mem * 4),
+                    C_CPU_BG: self.heat(cpu / 100.0), C_MEM: float(mem), C_MEM_T: fmt_bytes(mem),
+                    C_MEM_BG: self.heat(mem / total_mem * 4),
                     C_DISK: disk if disk is not None else -1.0,
                     C_DISK_T: "—" if disk is None else ("0 MB/s" if disk < 50e3 else "%.1f MB/s" % (disk / 1e6)),
-                    C_DISK_BG: heat(disk / 10e6) if disk else None,
+                    C_DISK_BG: self.heat(disk / 10e6) if disk else None,
                     C_NET: net, C_NET_T: fmt_net(net),
-                    C_NET_BG: heat(net / 2e6) if net else None}
+                    C_NET_BG: self.heat(net / 2e6) if net else None}
             ref = self.rows.get(key)
             if ref and ref.valid():
                 it = self.store.get_iter(ref.get_path())
@@ -1205,15 +1335,14 @@ def main_ui():
 
         # ------------------------------------------------- performance --
         def build_performance(self):
-            box = Gtk.Box(spacing=0, margin_start=4, margin_end=8, margin_bottom=8, margin_top=6)
-            self.tiles = Gtk.ListBox(selection_mode=Gtk.SelectionMode.BROWSE, width_request=190)
-            self.tiles.get_style_context().add_class("tiles")
-            box.pack_start(self.tiles, False, False, 0)
+            box = Gtk.Box(spacing=10, margin_start=8, margin_end=12, margin_bottom=12, margin_top=10)
+            self.tiles = Gtk.ListBox(selection_mode=Gtk.SelectionMode.BROWSE)
+            kiteui.add_class(self.tiles, "kite-tasks-tiles")
+            tiles = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, width_request=200)
+            tiles.add(self.tiles)
+            box.pack_start(tiles, False, False, 0)
             self.detail = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
-            card = Gtk.Box()
-            card.get_style_context().add_class("card")
-            card.pack_start(self.detail, True, True, 0)
-            box.pack_start(card, True, True, 0)
+            box.pack_start(kiteui.card_box(self.detail, padding=14), True, True, 0)
 
             model, self.ncpu = cpu_info()
             self.iface = net_iface()
@@ -1261,67 +1390,54 @@ def main_ui():
             Drives come and go, so this also runs while the window is open."""
             colour = COLOURS[key.split(":")[0]]
             row = Gtk.ListBoxRow()
-            h = Gtk.Box(spacing=8)
+            h = Gtk.Box(spacing=10)
             spark = Graph(colour, small=True)
             spark.set_size_request(48, 30)
+            spark.set_valign(Gtk.Align.CENTER)
             h.pack_start(spark, False, False, 0)
             v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
-            n = Gtk.Label(label=label, xalign=0)
-            n.get_style_context().add_class("tile-name")
-            # a fixed width: changing text must not resize the list (that
-            # moved the edge of the graph card every second)
-            val = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END, width_chars=18, max_width_chars=18)
-            val.get_style_context().add_class("tile-value")
-            v.pack_start(n, False, False, 0)
+            v.pack_start(kiteui.label(label, "kite-row-title"), False, False, 0)
+            val = small_label("", "kite-row-subtitle", chars=18)
             v.pack_start(val, False, False, 0)
             h.pack_start(v, True, True, 0)
             row.add(h)
             row.key = key
             self.tiles.insert(row, position)
             # detail page
-            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=10)
-            head = Gtk.Box()
-            t = Gtk.Label(xalign=0)
-            t.set_markup("<span size='large' weight='600'>%s</span>" % GLib.markup_escape_text(label))
-            head.pack_start(t, False, False, 0)
-            st = Gtk.Label(label=subtitle, xalign=1, ellipsize=Pango.EllipsizeMode.END)
-            st.get_style_context().add_class("subtitle")
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            head = Gtk.Box(spacing=12)
+            head.pack_start(kiteui.label(label, "kite-tasks-res-title"), False, False, 0)
+            st = kiteui.label(subtitle, "kite-muted", xalign=1.0, ellipsize=True)
+            st.set_valign(Gtk.Align.BASELINE)
             head.pack_end(st, True, True, 0)
             page.pack_start(head, False, False, 0)
             cap = Gtk.Box()
-            left = Gtk.Label(xalign=0)
-            left.get_style_context().add_class("stat-label")
-            right = Gtk.Label(xalign=1)
-            right.get_style_context().add_class("stat-label")
+            left = small_label("", "kite-tasks-stat-label")
+            right = small_label("", "kite-tasks-stat-label", xalign=1.0)
             cap.pack_start(left, True, True, 0)
             cap.pack_end(right, False, False, 0)
             page.pack_start(cap, False, False, 0)
             graph = Graph(colour)
-            graph.set_size_request(-1, 110 if key == "memory" else 150)
+            graph.set_size_request(-1, 100 if key == "memory" else 140)
             page.pack_start(graph, True, True, 0)
             swap = None
             if key == "memory":
                 scap = Gtk.Box(margin_top=4)
-                sl = Gtk.Label(label="Swap in use (also holds the hibernation image)", xalign=0)
-                sl.get_style_context().add_class("stat-label")
-                sr = Gtk.Label(xalign=1)
-                sr.get_style_context().add_class("stat-label")
+                sl = small_label("Swap in use (also holds the hibernation image)", "kite-tasks-stat-label")
+                sr = small_label("", "kite-tasks-stat-label", xalign=1.0)
                 scap.pack_start(sl, True, True, 0)
                 scap.pack_end(sr, False, False, 0)
                 page.pack_start(scap, False, False, 0)
                 swap = Graph(COLOURS["swap"])
-                swap.set_size_request(-1, 40)
+                swap.set_size_request(-1, 36)
                 page.pack_start(swap, False, False, 0)
             foot = Gtk.Box()
-            fl = Gtk.Label(label="60 seconds", xalign=0)
-            fl.get_style_context().add_class("stat-label")
-            fr = Gtk.Label(label="0", xalign=1)
-            fr.get_style_context().add_class("stat-label")
-            foot.pack_start(fl, True, True, 0)
-            foot.pack_end(fr, False, False, 0)
+            foot.pack_start(small_label("60 seconds", "kite-tasks-stat-label"), True, True, 0)
+            foot.pack_end(small_label("0", "kite-tasks-stat-label", xalign=1.0), False, False, 0)
             page.pack_start(foot, False, False, 0)
             grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=4,
-                               min_children_per_line=2, column_spacing=16, row_spacing=4, margin_top=4)
+                               min_children_per_line=2, column_spacing=16, row_spacing=6, margin_top=6)
+            kiteui.add_class(grid, "kite-tasks-stats")
             page.pack_start(grid, False, False, 0)
             self.detail.add_named(page, key)
             row.show_all()
@@ -1336,13 +1452,9 @@ def main_ui():
             for label, value in pairs:
                 lab = r["stats"].get(label)
                 if lab is None:
-                    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-                    l1 = Gtk.Label(label=label, xalign=0)
-                    l1.get_style_context().add_class("stat-label")
-                    lab = Gtk.Label(xalign=0, width_chars=12, max_width_chars=12,
-                                    ellipsize=Pango.EllipsizeMode.END)
-                    lab.get_style_context().add_class("stat-value")
-                    b.pack_start(l1, False, False, 0)
+                    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+                    b.pack_start(small_label(label, "kite-tasks-stat-label"), False, False, 0)
+                    lab = small_label("", "kite-tasks-stat-value", chars=12)
                     b.pack_start(lab, False, False, 0)
                     b.show_all()
                     r["grid"].add(b)
@@ -1446,64 +1558,96 @@ def main_ui():
 
         # ------------------------------------------------------ startup --
         def build_startup(self):
-            sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, margin_start=8, margin_end=8,
-                                    margin_bottom=8, margin_top=6)
-            sw.get_style_context().add_class("card")
-            v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            note = Gtk.Label(label="Apps that start when you log in. Fewer leaves more memory for your work."
-                             + ("  (Open Task Manager without administrator rights to change these: they are"
-                                " your own settings.)" if os.geteuid() == 0 else ""),
-                             xalign=0, margin=8, wrap=True)
-            note.get_style_context().add_class("subtitle")
-            v.pack_start(note, False, False, 0)
-            self.startup = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
-            self.startup.get_style_context().add_class("startup")
-            v.pack_start(self.startup, False, False, 0)
-            sw.add(v)
+            note = kiteui.label("Apps that start when you sign in. Fewer leaves more memory for your work."
+                                + ("  Open Task Manager without administrator rights to change these: they are"
+                                   " your own settings." if self.admin else ""),
+                                "kite-muted", wrap=True)
+            note.set_max_width_chars(90)
+            self.startup = kiteui.Card()
+            self.startup_empty = kiteui.empty_state(
+                "kite-tasks-symbolic", "No start-up apps",
+                "Nothing starts when you sign in apart from KiteOS itself.")
+            self.startup_empty.set_no_show_all(True)
+            column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_start=12, margin_end=12,
+                             margin_top=12, margin_bottom=12)
+            column.pack_start(note, False, False, 0)
+            column.pack_start(self.startup, False, False, 0)
+            column.pack_start(self.startup_empty, False, False, 0)
+            sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+            sw.add(column)
             return sw
 
         def load_startup(self):
-            for child in self.startup.get_children():
-                self.startup.remove(child)
-            for e in startup_entries():
-                row = Gtk.ListBoxRow(activatable=False)
-                h = Gtk.Box(spacing=10)
-                h.pack_start(Gtk.Image.new_from_icon_name(e["icon"], Gtk.IconSize.LARGE_TOOLBAR), False, False, 0)
-                t = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
-                t.pack_start(Gtk.Label(label=e["name"], xalign=0), False, False, 0)
-                if e["comment"]:
-                    c = Gtk.Label(label=e["comment"], xalign=0, ellipsize=Pango.EllipsizeMode.END)
-                    c.get_style_context().add_class("subtitle")
-                    t.pack_start(c, False, False, 0)
-                h.pack_start(t, True, True, 0)
+            self.startup.clear()
+            entries = startup_entries()
+            for e in entries:
+                control = Gtk.Box(spacing=10)
+                if e["essential"]:
+                    chip = kiteui.label("Needed", "kite-chip")
+                    chip.set_valign(Gtk.Align.CENTER)
+                    chip.set_tooltip_text("KiteOS needs this (password prompts or the keyring)")
+                    control.pack_start(chip, False, False, 0)
                 sw = Gtk.Switch(active=e["enabled"], valign=Gtk.Align.CENTER,
                                 sensitive=not self.admin and not e["essential"])
                 if e["essential"]:
-                    sw.set_tooltip_text("KiteOS needs this (settings, password prompts, the lock screen or the lid)")
+                    sw.set_tooltip_text("KiteOS needs this (password prompts or the keyring)")
                 sw.connect("notify::active", lambda s, _p, f=e["file"]: set_startup(f, s.get_active()))
-                h.pack_end(sw, False, False, 0)
-                row.add(h)
-                self.startup.add(row)
+                control.pack_start(sw, False, False, 0)
+                row = kiteui.Row(e["name"], e["comment"] or None, icon=e["icon"], control=control, icon_size=24)
+                row.subtitle.set_line_wrap(False)
+                row.subtitle.set_ellipsize(Pango.EllipsizeMode.END)
+                if e["comment"]:
+                    row.subtitle.set_tooltip_text(e["comment"])
+                self.startup.add_row(row)
             self.startup.show_all()
+            self.startup.set_visible(bool(entries))
+            self.startup_empty.set_visible(not entries)
+            if not entries:
+                self.startup_empty.show_all()
 
     return TaskManager
 
 
 def main(argv):
+    if argv[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
     if argv[:1] == ["--dump"]:
         dump()
         return 0
-    if argv:
+    opts = parse_session_args(argv)
+    if opts is None:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
-    TaskManager = main_ui()
-    from gi.repository import Gtk
-    win = TaskManager()
-    win.connect("destroy", Gtk.main_quit)
-    win.show_all()
-    win.on_page()
-    Gtk.main()
-    return 0
+    gtk_settings = adopt_session(opts) if opts else {}
+    TaskManager = main_ui(gtk_settings)
+    from gi.repository import Gio, GLib, Gtk
+    import signal as _signal
+    if os.geteuid() == 0:
+        # The administrator window: root has no session bus here, so no
+        # single-instance application; just the window.
+        win = TaskManager()
+        win.connect("destroy", Gtk.main_quit)
+        win.show_all()
+        win.on_page()
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, _signal.SIGTERM, lambda: (win.destroy(), False)[1])
+        Gtk.main()
+        return 0
+    # One Task Manager: Ctrl+Shift+Esc again brings the open one forward.
+    app = Gtk.Application(application_id="org.kiteos.TaskManager", flags=Gio.ApplicationFlags.FLAGS_NONE)
+
+    def activate(application):
+        wins = application.get_windows()
+        if wins:
+            wins[0].present()
+            return
+        win = TaskManager(application=application)
+        win.show_all()
+        win.on_page()
+
+    app.connect("activate", activate)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, _signal.SIGTERM, lambda: (app.quit(), False)[1])
+    return app.run([sys.argv[0]])
 
 
 if __name__ == "__main__":

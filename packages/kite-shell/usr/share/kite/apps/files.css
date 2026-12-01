@@ -99,3 +99,12 @@ menu.kite-files-menu separator { margin: 4px 6px; }
     min-height: 34px;
     padding: 0 16px;
 }
+
+/* The keyboard cursor in the grid: the tile's own shape, faint. */
+iconview.kite-files-grid.view {
+    outline-color: alpha(@kf_accent, 0.45);
+    outline-style: solid;
+    outline-width: 1px;
+    outline-offset: -1px;
+    -gtk-outline-radius: 10px;
+}
