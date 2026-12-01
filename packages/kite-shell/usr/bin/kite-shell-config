@@ -127,20 +127,30 @@ def keyboard_layer():
     return {"input": layer} if layer else {}
 
 
+# KiteOS's own plug-ins (package kite-wayfire-plugins) and the stock one
+# each replaces; the last field says whether it is added when the list has
+# neither (animations: yes; a missing decoration was the user's choice: no).
+OWN_PLUGINS = (("kite-animate", "animate", True),
+               ("kite-decor", "decoration", False))
+
+
 def own_plugins(config):
-    """KiteOS's own window animations (the kite-animate plug-in, package
-    kite-wayfire-plugins) take the place of Wayfire's `animate` when the
-    plug-in is installed; without it the stock one stays, so a computer
-    without that package still animates. Never both: they would fight."""
+    """KiteOS's own window animations and title bars take the place of
+    Wayfire's `animate` and `decoration` when they are installed; without
+    them the stock ones stay, so a computer without that package still
+    animates and still has title bars. Never both: they would fight."""
     import glob
     core = config.setdefault("core", {})
     plugins = core.get("plugins", "").split()
     pattern = os.environ.get("KITE_WAYFIRE_PLUGINS", "/usr/lib/*/wayfire")
-    have = any(os.path.isfile(os.path.join(d, "libkite-animate.so")) for d in glob.glob(pattern))
-    want, drop = ("kite-animate", "animate") if have else ("animate", "kite-animate")
-    plugins = [want if p == drop else p for p in plugins]
-    if want not in plugins:
-        plugins.insert(0, want)
+    folders = glob.glob(pattern)
+    for ours, stock, add in OWN_PLUGINS:
+        have = any(os.path.isfile(os.path.join(d, "lib%s.so" % ours)) for d in folders)
+        want, drop = (ours, stock) if have else (stock, ours)
+        present = want in plugins or drop in plugins
+        plugins = [want if p == drop else p for p in plugins]
+        if not present and add:
+            plugins.insert(0, want)
     seen, unique = set(), []
     for p in plugins:
         if p not in seen:

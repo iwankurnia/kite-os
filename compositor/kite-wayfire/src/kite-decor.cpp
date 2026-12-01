@@ -869,6 +869,13 @@ class decorator_t : public wf::custom_data_t
     decorator_t(const decorator_t&) = delete;
     decorator_t& operator =(const decorator_t&) = delete;
 
+    // An option changed: draw the bar again.
+    void restyle()
+    {
+        frame->mark_dirty();
+        frame->damage_all();
+    }
+
     wf::decoration_margins_t margins(const wf::toplevel_state_t& state, int bar) const
     {
         if (state.fullscreen)
@@ -907,8 +914,9 @@ class kite_decor_t : public wf::plugin_interface_t
         {
             if (auto toplevel = wf::toplevel_cast(v))
             {
-                if (toplevel->toplevel()->has_data<decorator_t>())
+                if (auto deco = toplevel->toplevel()->get_data<decorator_t>())
                 {
+                    deco->restyle();
                     update_view(toplevel); // margins follow title_height
                 }
             }

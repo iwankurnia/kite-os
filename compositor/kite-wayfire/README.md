@@ -63,7 +63,7 @@ duplicated.
 
 ```
 [core]
-plugins = kite-animate autostart command decoration ... (animate removed)
+plugins = kite-animate autostart command kite-decor ... (animate and decoration removed)
 
 [kite-animate]
 enabled = true
@@ -90,8 +90,38 @@ meson setup build --prefix=/usr && ninja -C build && meson test -C build
 ninja -C build install
 ```
 
+## kite-decor
+
+The title bar for windows that do not draw their own (foot, some Qt and SDL
+apps, X11 apps under XWayland that ask for a frame), in place of Wayfire's
+`decoration`, which draws a dark bar with a large white title. It matches
+KiteOS's GTK title bars and Windows 11:
+
+- a light bar, `title_height` (32 px), in `active_color` / `inactive_color`
+  (#f3f3f3 / #fafafa), rounded 8 px at the top while the window floats and
+  square when it is maximised or tiled;
+- the title in `font` (Inter 10), `text_color` / `inactive_text_color`
+  (#1b1b1b / #6e6e6e), left-aligned 12 px in and ellipsised; no app icon;
+- minimise, maximise/restore and close on the right, 46 px wide and as
+  high as the bar, 1 px glyphs drawn with cairo, a square hover fill (#000 at
+  6 %, pressed 9 %), close red #c42b1c with a white glyph (pressed darker);
+  dialogs with a parent get no minimise button;
+- a 1 px frame in `border_color` (#000 at 10 %); the frame and a 6 px
+  invisible margin outside it resize (with the resize cursors), as does the
+  top 3 px of the bar; drag the bar to move it, double click it to maximise
+  or restore; right click does nothing (Wayfire has no window menu);
+- `ignore_views` (a matcher, `none`) lists windows that get no bar.
+
+The bar is drawn with cairo into a texture only when its title, focus, size,
+tiling, hovered or pressed button, or an option changes, and only the bar is
+damaged then. Nothing runs per frame. Options apply live. There is no shadow:
+a soft one would have to be drawn and blended around every window on each
+repaint of that area, and a cheap ring of rectangles did not fit the rounded
+corners.
+
 ## Not done
 
-- `kite-decor` (a light title bar with dark text and a soft shadow for apps
-  without their own) is not started.
 - The startup fade of `animate` (`startup_duration`) is not reproduced.
+- kite-decor: no shadow, no app icon; dragging the bar and the frame was not
+  driven in the rig (it has no press-and-hold pointer tool); the resize
+  cursors and every button click were checked there.
