@@ -83,6 +83,18 @@ button.kite-pill.suggested-action:active { background-color: shade(@kite_accent,
 button.kite-pill.destructive-action { background-color: @kite_danger; color: #ffffff; }
 button.kite-pill.destructive-action:hover { background-color: shade(@kite_danger, 1.1); }
 
+/* Keyboard focus: a 2 px accent ring just outside the pill, clearly not the
+ * hover fill (Fluent's own ring is 10 % of the text colour, which reads as
+ * hover). GTK 3 draws the outline only while the window shows keyboard
+ * focus, so a mouse user does not see it. */
+button.kite-pill:focus, button.kite-round:focus, .kite-pill-group > button:focus {
+    outline-color: @kite_accent;
+    outline-style: solid;
+    outline-width: 2px;
+    outline-offset: 1px;
+    -gtk-outline-radius: 999px;
+}
+
 /* A pill that groups tabs or several buttons: one track, the chosen one filled. */
 .kite-pill-group {
     border-radius: 999px;
@@ -162,6 +174,13 @@ list.kite-sidebar > row {
 }
 list.kite-sidebar > row:hover { background-color: @kite_fill; }
 list.kite-sidebar > row:selected { background-color: @kite_accent_soft; color: @theme_fg_color; font-weight: 600; }
+/* The soft accent pill alone marks the chosen row: no theme marker (Fluent
+ * draws a thin accent bar as a background image on row:selected). */
+list.kite-sidebar > row:selected, list.kite-sidebar > row:selected:focus,
+list.kite-card > row:selected, list.kite-card > row:selected:focus {
+    background-image: none;
+    box-shadow: none;
+}
 list.kite-sidebar > row:selected image { color: @kite_accent; }
 
 /* ---- chips (filters, tags, paths) ---- */

@@ -24,3 +24,6 @@ headerbar.default-decoration, headerbar.default-decoration:backdrop,
     border-bottom: none;
     box-shadow: none;
 }
+/* A menu bar under the title bar (Mousepad, Thunar) is part of the same
+ * header: Fluent's line under it goes too; the white page below is the edge. */
+menubar, .menubar { box-shadow: none; border-bottom: none; }

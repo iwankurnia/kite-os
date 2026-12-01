@@ -199,3 +199,28 @@ def test_list_prints_names_without_writing(tmp_path):
     lines = r.stdout.split()
     assert "scalable/apps/kite-files" in lines and "symbolic/actions/go-next-symbolic" in lines
     assert len(lines) == len(set(lines))
+
+
+def test_coverage_audit_is_complete(theme):
+    """Every name artwork/icons/COVERAGE.md lists as present or alias exists in the theme,
+    and the audit lists nothing as missing."""
+    rows = []
+    for ln in open(os.path.join(ROOT, "artwork", "icons", "COVERAGE.md"), encoding="utf-8"):
+        m = re.match(r"\| `([^`]+)` \| ([^|]+) \|", ln)
+        if m:
+            rows.append((m.group(1), m.group(2).strip()))
+    assert len(rows) > 400
+    assert not [n for n, st in rows if st == "MISSING"]
+    names = by_name(theme)
+    absent = [n for n, st in rows if st in ("present", "alias") and n not in names]
+    assert not absent, absent
+
+
+def test_coverage_audit_is_up_to_date():
+    """COVERAGE.md is what coverage.py writes now (re-run it after adding icons or names)."""
+    spec = importlib.util.spec_from_file_location("coverage_audit", os.path.join(ROOT, "artwork", "icons",
+                                                                                   "coverage.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    missing = [n for n, st, _ in mod.classify() if st == "MISSING"]
+    assert not missing, f"names KiteOS asks for that the theme lacks: {missing}"

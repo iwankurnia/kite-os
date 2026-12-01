@@ -3,7 +3,7 @@ Name=KiteOS
 Comment=The KiteOS icon theme: the family look of the KiteOS apps
 Inherits=Papirus-Light,Adwaita,hicolor
 Example=folder
-Directories=scalable/apps,scalable/devices,scalable/mimetypes,scalable/places,symbolic/actions,symbolic/apps,symbolic/categories,symbolic/devices,symbolic/emblems,symbolic/mimetypes,symbolic/places,symbolic/status
+Directories=scalable/apps,scalable/categories,scalable/devices,scalable/emblems,scalable/mimetypes,scalable/places,scalable/status,symbolic/actions,symbolic/apps,symbolic/categories,symbolic/devices,symbolic/emblems,symbolic/mimetypes,symbolic/places,symbolic/status
 
 [scalable/apps]
 Context=Applications
@@ -12,8 +12,22 @@ MinSize=16
 MaxSize=512
 Type=Scalable
 
+[scalable/categories]
+Context=Categories
+Size=64
+MinSize=16
+MaxSize=512
+Type=Scalable
+
 [scalable/devices]
 Context=Devices
+Size=64
+MinSize=16
+MaxSize=512
+Type=Scalable
+
+[scalable/emblems]
+Context=Emblems
 Size=64
 MinSize=16
 MaxSize=512
@@ -28,6 +42,13 @@ Type=Scalable
 
 [scalable/places]
 Context=Places
+Size=64
+MinSize=16
+MaxSize=512
+Type=Scalable
+
+[scalable/status]
+Context=Status
 Size=64
 MinSize=16
 MaxSize=512

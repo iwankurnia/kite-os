@@ -13,6 +13,17 @@ for src in "$REPO"/packages/*/; do
     root=$WORK/$name
     cp -a "$src" "$root"
     find "$root" -name '__pycache__' -prune -exec rm -rf {} +
+    # A Windows checkout may carry CRLF line endings (a "\r" in the control
+    # file even ends up in the package's version) and makes every file
+    # executable: text files lose the "\r", and only scripts (#!) and
+    # programs (ELF) keep the executable bit.
+    { grep -rIl $'\r' "$root" 2>/dev/null || true; } | while IFS= read -r f; do sed -i 's/\r$//' "$f"; done
+    find "$root" -type f -perm -u+x ! -path "$root/DEBIAN/*" | while IFS= read -r f; do
+        case $(head -c 4 "$f" | od -An -c | tr -d ' ') in
+            '#!'*|'177ELF') ;;
+            *) chmod a-x "$f" ;;
+        esac
+    done
 
     # Every file under /etc is a conffile (user edits survive upgrades).
     if [ -d "$root/etc" ]; then

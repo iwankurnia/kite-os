@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
-<!-- Settings > Face Sign-in runs kite-face through pkexec: it installs
+<!-- Settings > Sign-in options runs kite-face through pkexec: it installs
      software from outside Debian and changes how the lock screen lets you
      in, so it asks for an administrator's password every time. -->
 <policyconfig>

@@ -7,6 +7,8 @@ applied at once), then "Keep these settings?" is asked: without an answer in
 15 seconds everything goes back, so a mode the screen cannot show never
 leaves the computer unusable.
 """
+import os
+import subprocess
 import time
 
 import gi
@@ -17,7 +19,7 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import randr, util, widgets  # noqa: E402
+from .. import randr, refreshrate, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 SETTLE = 0.7                    # seconds the compositor gets to apply a change
@@ -38,13 +40,35 @@ def offered_modes(out):
     return modes
 
 
+def suggested_scales():
+    """{connector: scale} that suits each screen, from its own size
+    (kite-scale --list, which reads the screens' EDID)."""
+    rc, out = util.run([os.environ.get("KITE_SCALE", "/usr/bin/kite-scale"), "--list"])
+    found = {}
+    for line in out.splitlines() if rc == 0 else []:
+        parts = line.split()
+        try:
+            found[parts[0]] = float(parts[1])
+        except (IndexError, ValueError):
+            pass
+    return found
+
+
 def read_state():
     """The screens, and for each the mode setting in force (to tell a
-    mirrored screen). Runs wlr-randr and kite-shell-config: call it off the
-    main loop."""
+    mirrored screen), the scale that suits it, and whether the Battery
+    saver switch applies here. Runs wlr-randr, kite-shell-config and
+    kite-scale: call it off the main loop."""
     outputs = randr.read_outputs()
     settings = {out["name"]: util.wf_get("output:%s" % out["name"], "mode") for out in outputs}
-    return outputs, settings
+    return outputs, settings, suggested_scales(), refreshrate.enabled()
+
+
+def scale_items(scales, suggested=None):
+    """The scale list's (value, label) pairs; the one that suits the screen
+    says so, as Windows marks its recommended scale."""
+    return [("%.2f" % s, randr.scale_label(s) + (" (suggested)" if suggested and abs(s - suggested) < 0.01 else ""))
+            for s in scales]
 
 
 def apply_changes(changes):
@@ -72,7 +96,8 @@ class Page(BasePage):
             ("refresh", "Refresh rate", "hz hertz"),
             ("scale", "Scale", "zoom bigger smaller text size"),
             ("rotation", "Rotation", "orientation portrait landscape turn"),
-            ("arrangement", "Second screen", "arrangement left right mirror external projector"))
+            ("arrangement", "Second screen", "arrangement left right mirror external projector"),
+            ("saver_rate", "Lower refresh rate in Battery saver", "60 hz battery saver power 120 hz"))
 
     def build(self):
         self.outputs = []
@@ -104,7 +129,7 @@ class Page(BasePage):
 
     # ----------------------------------------------------------------- showing --
     def fill(self, state):
-        self.outputs, self.settings = state
+        self.outputs, self.settings, self.suggested, saver_on = state
         for child in self.body.get_children():
             self.body.remove(child)
         self.anchors.clear()
@@ -124,6 +149,14 @@ class Page(BasePage):
             if len(self.outputs) == 1:
                 heading = "This screen" if title == out["name"] or title.startswith("Headless") else title
             self.body.pack_start(widgets.section(heading, self.output_card(out, len(enabled))), False, False, 0)
+        if refreshrate.has_fast_screen(self.outputs):
+            # Only where a built-in screen is faster than 60 Hz: elsewhere
+            # the switch would do nothing.
+            card = kiteui.Card()
+            card.add_row(self.row("saver_rate", "A fast screen runs at 60 Hz while Battery saver is on, "
+                                                "and at its own rate again afterwards",
+                                  widgets.switch(saver_on, self.on_saver_rate)))
+            self.body.pack_start(widgets.section("Battery", card), False, False, 0)
         self.body.pack_start(widgets.note(
             "A change is tried first: if you do not confirm it within 15 seconds, it is undone."),
             False, False, 0)
@@ -179,7 +212,7 @@ class Page(BasePage):
             scales = randr.scale_choices(*size)
             if not any(abs(s - out["scale"]) < 0.01 for s in scales):
                 scales = sorted(scales + [out["scale"]])
-            drop = widgets.dropdown([("%.2f" % s, randr.scale_label(s)) for s in scales], "%.2f" % out["scale"],
+            drop = widgets.dropdown(scale_items(scales, self.suggested.get(name)), "%.2f" % out["scale"],
                                     lambda value: self.apply({section: {"scale": value.rstrip("0").rstrip(".")}}),
                                     width=170)
             drop.set_sensitive(len(scales) > 1)
@@ -209,6 +242,16 @@ class Page(BasePage):
         return widgets.section("More than one screen", card)
 
     # ----------------------------------------------------------------- changes --
+    def on_saver_rate(self, on):
+        """Saved for this account; the screen follows at once if Battery
+        saver is on now (kite-refresh does the change and ends)."""
+        def work():
+            refreshrate.set_enabled(on)
+            helper = os.environ.get("KITE_REFRESH", "/usr/lib/kite/desktop/kite-refresh")
+            if os.access(helper, os.X_OK):
+                subprocess.run([helper, "auto"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        kiteui.run_async(work, lambda _r: self.on_screen and not self.applying and self.reload())
+
     def on_arrangement(self, where):
         first, second = self.outputs[0], self.outputs[1]
         changes = {}

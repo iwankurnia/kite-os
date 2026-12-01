@@ -3,113 +3,36 @@
 battery is being saved, and back at its own rate afterwards.
 
   kite-refresh saver      60 Hz (the nearest the screen has at this size)
-  kite-refresh normal     back to the rate it had
-  kite-refresh auto       what /run/kite/power says (at login)
+  kite-refresh normal     back to the setting it had
+  kite-refresh auto       what /run/kite/power says
 
-kite-power runs it as the person at the screen when the power mode changes
-(root cannot reach the screen itself), and the session runs "auto" once at
-login. Nothing stays running. Screens at 60 Hz or below, and monitors
-plugged in, are left alone. The rate to go back to is kept in
-~/.cache/kite/refresh-rate.
+It runs in the Wayland session, as the person at the screen: the shell
+starts "auto" once at login and again whenever kite-power changes
+/run/kite/power (a file monitor in kite-shell; nothing polls), and Settings
+> Display starts it when "Lower refresh rate in Battery saver" changes.
+It writes the compositor's setting (kite-shell-config set output:NAME mode)
+and ends; nothing stays running. Screens at 60 Hz or below, and monitors
+plugged in, are left alone. Details: kitesettings/refreshrate.py.
 """
 import os
-import re
-import subprocess
 import sys
 
-STATE = os.environ.get("KITE_POWER_STATE", "/run/kite/power")
-CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "kite/refresh-rate")
-FAST = 65.0             # a screen is "fast" above this
-SLOW = (48.0, 61.0)     # the rate wanted while saving: the highest in this range
+sys.path.insert(0, os.environ.get("KITE_SHELL_LIB", "/usr/lib/kite/shell"))
 
-
-def xrandr(*args):
-    try:
-        r = subprocess.run(("xrandr",) + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
-        return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
-    except (OSError, subprocess.SubprocessError):
-        return ""
-
-
-def screens(text):
-    """{output: (mode, rate now, [rates of that mode])} of the built-in
-    screens that are showing a picture, from "xrandr --query"."""
-    out, name = {}, None
-    for line in text.splitlines():
-        head = re.match(r"^(\S+) (connected|disconnected)", line)
-        if head:
-            name = head.group(1) if head.group(2) == "connected" and re.match(r"(eDP|LVDS|DSI)", head.group(1)) else None
-            continue
-        mode = re.match(r"^\s+(\d+x\d+\S*)\s+(.*)$", line)
-        if name and mode and "*" in mode.group(2):
-            rates = [float(r) for r in re.findall(r"(\d+\.\d+)", mode.group(2))]
-            now = re.search(r"(\d+\.\d+)\*", mode.group(2))
-            if now and rates:
-                out[name] = (mode.group(1), float(now.group(1)), rates)
-    return out
-
-
-def slow_rate(rates):
-    """The rate to use while saving: the highest the screen has in SLOW, or None."""
-    fit = [r for r in rates if SLOW[0] <= r <= SLOW[1]]
-    return max(fit) if fit else None
-
-
-def remembered():
-    try:
-        with open(CACHE) as f:
-            return dict(line.split() for line in f.read().splitlines() if len(line.split()) == 2)
-    except OSError:
-        return {}
-
-
-def remember(rates):
-    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-    with open(CACHE, "w") as f:
-        f.write("".join("%s %s\n" % (k, v) for k, v in sorted(rates.items())))
-
-
-def saver():
-    before = remembered()
-    for name, (mode, now, rates) in screens(xrandr("--query")).items():
-        slow = slow_rate(rates)
-        if now > FAST and slow:
-            before.setdefault(name, "%.2f" % now)
-            xrandr("--output", name, "--mode", mode, "--rate", "%.2f" % slow)
-    if before:
-        remember(before)
-    return 0
-
-
-def normal():
-    before = remembered()
-    for name, (mode, now, rates) in screens(xrandr("--query")).items():
-        try:
-            want = float(before.get(name, ""))
-        except ValueError:
-            continue
-        if any(abs(r - want) < 0.01 for r in rates) and abs(now - want) > 0.01:
-            xrandr("--output", name, "--mode", mode, "--rate", "%.2f" % want)
-    if before:
-        try:
-            os.remove(CACHE)
-        except OSError:
-            pass
-    return 0
+from kitesettings import refreshrate  # noqa: E402
 
 
 def main(args):
-    if args in (["saver"], ["normal"]):
-        return saver() if args[0] == "saver" else normal()
-    if args == ["auto"]:
-        try:
-            with open(STATE) as f:
-                saving = f.read().strip() == "saving"
-        except OSError:
-            saving = False
-        return saver() if saving else normal()
-    print(__doc__.split("\n\n")[1], file=sys.stderr)
-    return 2
+    if args in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
+    if args not in (["saver"], ["normal"], ["auto"]):
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    want = None if args == ["auto"] else args == ["saver"]
+    for line in refreshrate.apply(want):
+        print("kite-refresh: %s" % line)
+    return 0
 
 
 if __name__ == "__main__":

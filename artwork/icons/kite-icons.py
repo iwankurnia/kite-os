@@ -403,7 +403,28 @@ def _sym_body(layer, defs):
     raise ValueError(kind)
 
 
+SYM_LAYERS = {}                 # name (without -symbolic) -> its layers, so a tile can reuse the drawing
+
+
+def sym_d(name):
+    """The plain path data of a symbolic drawing (dim parts drawn in full, cuts ignored),
+    following aliases: for reusing a symbolic glyph in white on a coloured tile."""
+    def flat(x):
+        if isinstance(x, str):
+            return x
+        if isinstance(x, list):
+            return "".join(flat(y) for y in x)
+        return {"dim": lambda: x[1], "cut": lambda: flat(x[1])}.get(x[0], lambda: "")()
+    if name not in SYM_LAYERS:
+        key = (NAMES[name + "-symbolic"], name + "-symbolic")
+        while key in ALIASES:
+            key = ALIASES[key]
+        name = key[1][:-len("-symbolic")]
+    return flat(list(SYM_LAYERS[name]))
+
+
 def sym(directory, name, *layers):
+    SYM_LAYERS[name] = layers
     defs = []
     body = _sym_body(list(layers), defs)
     head = f'<defs>{"".join(defs)}</defs>' if defs else ""
@@ -986,6 +1007,193 @@ sym("mimetypes", "application-pdf", s_page() + line(5.9, 8.3, 10.1, 8.3, 1.3) + 
 salias("mimetypes/package-x-generic", "application-x-archive", "application-zip")
 
 
+# ───────────────────────── symbolic: the rest of the standard set ─────────────────────────
+# Names from the freedesktop Icon Naming Specification and GTK 3 that KiteOS did
+# not draw yet (see COVERAGE.md). Same hand: 1 px lines on the pixel grid.
+
+def s_calendar():
+    return box(1.5, 2.5, 13, 12, 2) + line(2, 6, 14, 6, 1) + line(5, 1, 5, 3.5, 1) + line(11, 1, 11, 3.5, 1)
+
+
+def s_mail():
+    return box(1, 3, 14, 10, 2) + pline([(2.5, 4.5), (8, 9), (13.5, 4.5)])
+
+
+def s_phone():
+    return box(4, 1, 8, 14, 2) + line(7, 12, 9, 12, 1)
+
+
+def s_cloud(ox=0.0, oy=0.0):
+    """A cloud outline: three bumps on a flat base (base y = 12.5 + oy)."""
+    lc, tc, rc = (4.5 + ox, 10 + oy), (8.5 + ox, 7.5 + oy), (11.8 + ox, 10 + oy)
+    lr, tr, rr = 2.5, 3.6, 2.5
+    lt = min(circles_meet(lc, lr, tc, tr), key=lambda p: p[1])
+    trp = min(circles_meet(tc, tr, rc, rr), key=lambda p: p[1])
+    base_l, base_r = (lc[0], lc[1] + lr), (rc[0], rc[1] + rr)
+    return (arcp(lc, base_l, lt, 1) + arcp(tc, lt, trp, 1) + arcp(rc, trp, base_r, 1)
+            + _capsule(base_l[0], base_l[1], base_r[0], base_r[1], 1))
+
+
+def s_lines(rows):
+    """Text lines: rows of (x0, x1) at y 3.5, 6.5, 9.5, 12.5."""
+    return "".join(line(a, y, b, y, 1) for (a, b), y in zip(rows, (3.5, 6.5, 9.5, 12.5)))
+
+
+# actions
+sym("actions", "contact-new", s_person(6.5, 0.9) + line(12.5, 2.5, 12.5, 7.5, 1) + line(10, 5, 15, 5, 1))
+sym("actions", "appointment-new", s_calendar() + line(8, 8.5, 8, 12.5, 1) + line(6, 10.5, 10, 10.5, 1))
+sym("actions", "window-new", box(1.5, 2.5, 13, 11, 2) + line(2, 5.5, 14, 5.5, 1)
+    + line(8, 7.5, 8, 11.5, 1) + line(6, 9.5, 10, 9.5, 1))
+sym("actions", "document-print-preview", s_page() + ring(7.5, 9, 2.2, 1) + line(9.2, 10.7, 11, 12.5, 1))
+sym("actions", "folder-move", s_folder() + line(5, 9, 10.5, 9, 1) + pline([(8.5, 7), (10.5, 9), (8.5, 11)], 1))
+sym("actions", "folder-copy", s_folder() + line(8, 7, 8, 11, 1) + line(6, 9, 10, 9, 1))
+for _n, _rows in (("format-justify-left", [(2, 14), (2, 10), (2, 14), (2, 9)]),
+                  ("format-justify-center", [(2, 14), (4, 12), (2, 14), (5, 11)]),
+                  ("format-justify-right", [(2, 14), (6, 14), (2, 14), (7, 14)]),
+                  ("format-justify-fill", [(2, 14), (2, 14), (2, 14), (2, 14)])):
+    sym("actions", _n, s_lines(_rows))
+sym("actions", "format-indent-more", s_lines([(2, 14), (7, 14), (7, 14), (2, 14)])
+    + pline([(2.5, 6), (4.5, 8), (2.5, 10)], 1))
+sym("actions", "format-indent-less", s_lines([(2, 14), (7, 14), (7, 14), (2, 14)])
+    + pline([(4.5, 6), (2.5, 8), (4.5, 10)], 1))
+sym("actions", "format-text-direction-ltr", line(3, 3.5, 13, 3.5, 1) + line(3, 7, 10, 7, 1)
+    + line(3, 11.5, 13, 11.5, 1) + pline([(11, 9.5), (13, 11.5), (11, 13.5)], 1))
+sym("actions", "format-text-direction-rtl", line(3, 3.5, 13, 3.5, 1) + line(6, 7, 13, 7, 1)
+    + line(3, 11.5, 13, 11.5, 1) + pline([(5, 9.5), (3, 11.5), (5, 13.5)], 1))
+sym("actions", "format-text-bold", box(3, 2, 8, 6.5, 2.5, 3) + box(3, 7, 9.5, 7, 2.5, 3))
+sym("actions", "format-text-italic", line(9.5, 3, 6.5, 13, 1) + line(7, 2.5, 12, 2.5, 1) + line(4, 13.5, 9, 13.5, 1))
+sym("actions", "format-text-underline", line(4.5, 2, 4.5, 8, 1) + line(11.5, 2, 11.5, 8, 1)
+    + arc(8, 8, 3.5, 90, 270, 1) + line(3, 14.5, 13, 14.5, 1))
+sym("actions", "format-text-strikethrough", arc(8, 5.25, 2.75, 180, 420, 1) + arc(8, 10.75, 2.75, 0, 240, 1)
+    + line(2.5, 8, 13.5, 8, 1))
+sym("actions", "go-top", line(2.5, 2.5, 13.5, 2.5, 1) + line(8, 5, 8, 14, 1) + pline([(4, 9), (8, 5), (12, 9)], 1))
+sym("actions", "go-bottom", line(2.5, 13.5, 13.5, 13.5, 1) + line(8, 2, 8, 11, 1) + pline([(4, 7), (8, 11), (12, 7)], 1))
+sym("actions", "go-first", line(2.5, 2.5, 2.5, 13.5, 1) + line(5, 8, 14, 8, 1) + pline([(9, 4), (5, 8), (9, 12)], 1))
+sym("actions", "go-last", line(13.5, 2.5, 13.5, 13.5, 1) + line(2, 8, 11, 8, 1) + pline([(7, 4), (11, 8), (7, 12)], 1))
+sym("actions", "insert-link", xf(box(0.5, 5.5, 8.5, 5, 2.5) + box(7, 5.5, 8.5, 5, 2.5), "rotate(-45 8 8)"))
+sym("actions", "insert-object", box(2, 2, 12, 12, 2) + line(8, 5, 8, 11, 1) + line(5, 8, 11, 8, 1))
+sym("actions", "insert-text", line(3, 3, 13, 3, 1) + line(8, 3, 8, 13.5, 1) + line(6, 13.5, 10, 13.5, 1))
+sym("actions", "mail-message-new", s_mail())
+sym("actions", "mail-send-receive", line(5, 2.5, 5, 13.5, 1) + pline([(2.5, 5), (5, 2.5), (7.5, 5)], 1)
+    + line(11, 2.5, 11, 13.5, 1) + pline([(8.5, 11), (11, 13.5), (13.5, 11)], 1))
+sym("actions", "mail-reply-all", xf(S_UNDO, "translate(2 0)"), pline([(4.5, 9.5), (1.5, 6), (4.5, 2.5)], 1))
+salias("actions/edit-delete", "mail-mark-junk")
+sym("actions", "object-flip-horizontal", rline([(6.5, 3), (6.5, 13), (1.5, 13)], 0.5, 1, closed=True)
+    + rpoly([(9.5, 3), (9.5, 13), (14.5, 13)], 0.5) + "".join(rrect(7.5, y, 1, 1, 0) for y in (2, 5, 8, 11, 14)))
+sym("actions", "object-flip-vertical", rline([(3, 6.5), (13, 6.5), (13, 1.5)], 0.5, 1, closed=True)
+    + rpoly([(3, 9.5), (13, 9.5), (13, 14.5)], 0.5) + "".join(rrect(x, 7.5, 1, 1, 0) for x in (2, 5, 8, 11, 14)))
+sym("actions", "tools-check-spelling", pline([(1.5, 10), (4.5, 2), (7.5, 10)], 1) + line(2.7, 7, 6.3, 7, 1)
+    + pline([(7.5, 12), (9.5, 14), (14.5, 8.5)], 1))
+salias("actions/contact-new", "address-book-new")
+salias("actions/system-log-out", "application-exit")
+salias("devices/phone", "actions/call-start")
+sym("actions", "call-stop", slashed(s_phone()))
+salias("actions/document-properties", "document-page-setup")
+salias("actions/edit-undo", "document-revert", "mail-reply-sender", "status/mail-replied")
+salias("actions/edit-redo", "go-jump", "mail-forward")
+salias("emblems/emblem-important", "actions/mail-mark-important")
+salias("emblems/emblem-ok", "actions/mail-mark-notjunk")
+
+# status
+sym("status", "mail-unread", cut([s_mail()], circle(13, 3.5, 3.4)), circle(13, 3.5, 2.2))
+sym("status", "mail-read", rline([(1.5, 7), (8, 2.5), (14.5, 7), (14.5, 13.5), (1.5, 13.5)], 1.5, 1, closed=True)
+    + pline([(2.5, 7.5), (8, 11), (13.5, 7.5)], 1))
+sym("status", "mail-attachment", line(10.5, 4, 10.5, 11, 1) + arc(8, 11, 2.5, 90, 270, 1) + line(5.5, 11, 5.5, 5, 1)
+    + arc(7.25, 5, 1.75, 270, 450, 1) + line(9, 5, 9, 10.5, 1))
+salias("status/mail-unread", "actions/mail-mark-unread")
+salias("status/mail-read", "actions/mail-mark-read")
+salias("status/security-high", "mail-signed", "mail-signed-verified")
+sym("status", "appointment-missed", s_calendar() + line(6, 8.5, 10, 12.5, 1) + line(10, 8.5, 6, 12.5, 1))
+sym("status", "appointment-soon", s_calendar() + pline([(8, 8), (8, 10.5), (10, 11.5)], 1))
+sym("status", "task-due", s_calendar() + pline([(5, 10.5), (7, 12.5), (11, 8.5)], 1))
+sym("status", "task-past-due", s_calendar() + line(8, 8, 8, 10.5, 1) + circle(8, 12.6, 0.8))
+sym("status", "media-playlist-repeat", rline([(2.5, 9), (2.5, 4.5), (12.5, 4.5)], 2, 1)
+    + pline([(10.5, 2.5), (12.5, 4.5), (10.5, 6.5)], 1)
+    + rline([(13.5, 7), (13.5, 11.5), (3.5, 11.5)], 2, 1) + pline([(5.5, 9.5), (3.5, 11.5), (5.5, 13.5)], 1))
+sym("status", "media-playlist-shuffle", pline([(1.5, 4.5), (4.5, 4.5), (10.5, 11.5), (13.5, 11.5)], 1)
+    + pline([(1.5, 11.5), (4.5, 11.5), (10.5, 4.5), (13.5, 4.5)], 1)
+    + pline([(11.5, 2.5), (13.5, 4.5), (11.5, 6.5)], 1) + pline([(11.5, 9.5), (13.5, 11.5), (11.5, 13.5)], 1))
+salias("actions/go-down", "status/network-receive")
+salias("actions/go-up", "status/network-transmit")
+sym("status", "network-wired-acquiring", dim(s_net()))
+sym("status", "bluetooth-acquiring", dim(S_RUNE))
+sym("status", "printer-error", cut([s_printer()], circle(12.5, 12.5, 3.6)),
+    line(11, 11, 14, 14, 1) + line(14, 11, 11, 14, 1))
+salias("actions/view-refresh", "status/sync-synchronizing")
+salias("status/dialog-error", "sync-error")
+sym("status", "user-away", cut([circle(8, 8, 6.5)], pline([(8, 4.5), (8, 8.5), (10.5, 10)], 1.4)))
+salias("status/user-away", "user-idle")
+sym("status", "user-offline", ring(8, 8, 5.5, 1))
+sym("status", "image-missing", slashed(s_picture()))
+salias("status/content-loading", "image-loading")
+salias("places/folder", "status/folder-visiting")
+salias("status/dialog-warning", "weather-severe-alert")
+sym("status", "weather-overcast", s_cloud(0, -0.5))
+sym("status", "weather-few-clouds", cut([ring(5.5, 5.5, 2.5, 1)
+                                         + "".join(line(*polar(5.5, 5.5, 4, a), *polar(5.5, 5.5, 5, a), 1)
+                                                   for a in (270, 315, 0, 45))], circle(10, 10.5, 5)),
+    s_cloud(1.5, 1))
+sym("status", "weather-few-clouds-night", cut([s_moon(5, 5, 3.6)], circle(10, 10.5, 5)), s_cloud(1.5, 1))
+sym("status", "weather-fog", line(2, 4.5, 14, 4.5, 1) + line(3.5, 8, 12.5, 8, 1) + line(2, 11.5, 14, 11.5, 1))
+sym("status", "weather-showers", s_cloud(0, -2.5) + "".join(line(x, 12.5, x - 1, 14.5, 1) for x in (5.5, 8.5, 11.5)))
+sym("status", "weather-showers-scattered", s_cloud(0, -2.5) + line(6.5, 12.5, 5.5, 14.5, 1)
+    + line(10.5, 12.5, 9.5, 14.5, 1))
+sym("status", "weather-snow", s_cloud(0, -2.5) + "".join(circle(x, y, 0.8) for x, y in ((5, 13), (8, 14.3), (11, 13))))
+sym("status", "weather-storm", s_cloud(0, -2.5) + rpoly([(8.5, 10.5), (6.5, 13), (8, 13), (7, 15.5), (10, 12.3), (8.5, 12.3)],
+                                                       0.2))
+
+# devices
+sym("devices", "input-gaming", box(0.5, 4, 15, 8.5, 4) + line(3.5, 8.5, 6.5, 8.5, 1) + line(5, 7, 5, 10, 1)
+    + circle(10.5, 7.5, 0.8) + circle(12, 9.5, 0.8))
+sym("devices", "input-tablet", box(1, 3, 14, 10, 2) + line(9, 10, 13.5, 1.5, 1) + line(4, 10, 7.5, 10, 1))
+sym("devices", "media-floppy", rline([(2.5, 2.5), (11, 2.5), (13.5, 5), (13.5, 13.5), (2.5, 13.5)], 1.5, 1, closed=True)
+    + box(5, 2, 5, 4, 0.5) + box(4.5, 9, 7, 5, 0.5))
+sym("devices", "media-tape", box(1, 3.5, 14, 9, 2) + ring(5.5, 7.5, 1.5, 1) + ring(10.5, 7.5, 1.5, 1)
+    + line(4, 10.5, 12, 10.5, 1))
+sym("devices", "modem", box(1, 7.5, 14, 6, 2) + "".join(circle(x, 10.5, 0.8) for x in (4.5, 7, 9.5))
+    + line(12.5, 7.5, 12.5, 2.5, 1))
+sym("devices", "scanner", box(1, 7.5, 14, 6, 2) + line(1.5, 5.5, 13.5, 2.5, 1) + line(4, 10.5, 9, 10.5, 1))
+salias("devices/phone", "pda", "multimedia-player")
+sym("devices", "auth-face", "".join(rline(rotp([(1.5, 5), (1.5, 1.5), (5, 1.5)], a), 1.5, 1) for a in (0, 90, 180, 270))
+    + circle(6, 6.5, 0.8) + circle(10, 6.5, 0.8) + arc(8, 8, 3.5, 115, 245, 1))
+
+# emblems
+sym("emblems", "emblem-symbolic-link", box(1.5, 1.5, 13, 13, 2) + line(5, 11, 11, 5, 1) + pline([(6.5, 5), (11, 5), (11, 9.5)], 1))
+sym("emblems", "emblem-unreadable", ring(8, 8, 6, 1) + line(4, 12, 12, 4, 1))
+salias("places/folder-documents", "emblems/emblem-documents")
+salias("places/folder-download", "emblems/emblem-downloads")
+salias("actions/mail-message-new", "emblems/emblem-mail")
+salias("places/folder-pictures", "emblems/emblem-photos")
+salias("status/changes-prevent", "emblems/emblem-readonly")
+salias("actions/view-refresh", "emblems/emblem-synchronized")
+
+# categories and apps (also the white glyphs of the coloured tiles)
+sym("categories", "applications-engineering", pline([(3.5, 14), (8, 4), (12.5, 14)], 1) + ring(8, 3.5, 1.5, 1)
+    + line(4.5, 10.5, 11.5, 10.5, 1))
+sym("categories", "applications-science", rline([(6, 2), (6, 6.5), (2.5, 13.5), (13.5, 13.5), (10, 6.5), (10, 2)], 1, 1)
+    + line(5, 2, 11, 2, 1) + line(4.5, 10, 11.5, 10, 1))
+sym("categories", "accessories-dictionary", box(2.5, 1.5, 11, 13, 1.5) + line(5.5, 2, 5.5, 14, 1)
+    + line(7.5, 5, 11, 5, 1) + line(7.5, 7.5, 11, 7.5, 1))
+sym("categories", "preferences-desktop-accessibility", circle(8, 3, 1.5) + line(2.5, 6, 13.5, 6, 1)
+    + line(8, 6, 8, 10, 1) + line(8, 10, 5, 14, 1) + line(8, 10, 11, 14, 1))
+salias("categories/preferences-desktop-appearance", "categories/applications-graphics")
+
+sym("categories", "emoji-people", ring(8, 8, 6, 1) + circle(6, 6.5, 0.8) + circle(10, 6.5, 0.8)
+    + arc(8, 8.5, 3, 115, 245, 1))
+sym("categories", "emoji-food", rline([(3, 5), (3, 11), (5, 13.5), (9, 13.5), (11, 11), (11, 5)], 1.5, 1, closed=True)
+    + arc(11, 8.5, 2, 0, 180, 1))
+sym("categories", "emoji-objects", arc(8, 6.5, 4.5, 225, 495, 1) + line(6, 10, 6, 12, 1) + line(10, 10, 10, 12, 1)
+    + line(6, 12.5, 10, 12.5, 1) + line(7, 14.5, 9, 14.5, 1))
+sym("categories", "emoji-flags", line(3.5, 2, 3.5, 14.5, 1)
+    + rline([(3.5, 2.5), (12.5, 2.5), (10.5, 5.5), (12.5, 8.5), (3.5, 8.5)], 0.5, 1, closed=True))
+salias("categories/preferences-system-time", "categories/emoji-recent")
+salias("status/avatar-default", "categories/emoji-body")
+salias("status/power-profile-power-saver", "categories/emoji-nature")
+salias("status/airplane-mode", "categories/emoji-travel")
+salias("places/folder-remote", "categories/emoji-activities")
+salias("emblems/emblem-favorite", "categories/emoji-symbols")
+
+
 # ───────────────────────────── coloured sets ─────────────────────────────
 # A coloured icon is a list of shapes, each {d, fill, ...}; fill is a colour
 # or lg(...). Shapes marked cast (by default those with a gradient) also cast
@@ -998,8 +1206,8 @@ GRID = False
 # VIVIDNESS turns the whole coloured set up from calm (0) towards lively (3):
 # richer hues, a stronger two-tone gradient, a light edge along the top and left
 # of each object, a stronger contact shadow and more contrast between layers.
-# Try a level without touching the default: KITE_ICONS_VIVIDNESS=2 kite-icons.py DIR
-VIVIDNESS = int(os.environ.get("KITE_ICONS_VIVIDNESS", "0"))
+# Try another level without touching the default: KITE_ICONS_VIVIDNESS=2 kite-icons.py DIR
+VIVIDNESS = int(os.environ.get("KITE_ICONS_VIVIDNESS", "3"))      # the owner chose 3 on 2026-12-01
 
 
 def vivid(c):
@@ -1616,6 +1824,175 @@ alias("scalable/mimetypes/font-x-generic", "font-ttf", "font-otf", "application-
 alias("scalable/mimetypes/unknown", "application-octet-stream")
 
 
+
+
+# ───────────────────────── coloured: the rest of the standard set ─────────────────────────
+# Settings pages, categories, dialogs and emblems that KiteOS did not draw yet
+# (see COVERAGE.md). Category and settings apps are tiles: a rounded square in one
+# hue with the matching symbolic glyph in white; dialogs and emblems are round
+# badges with a white mark.
+
+def glyph(name, k=2.1, cx=54.0, cy=54.0, colour=W_):
+    """A symbolic drawing reused in white (or `colour`), scaled about its middle."""
+    return shp(sym_d(name), colour, transform=f"translate({f(cx - 8 * k)} {f(cy - 8 * k)}) scale({f(k)})", cast=False)
+
+
+def tile(directory, name, colour, glyph_name, k=2.1):
+    coloured("scalable/" + directory, name, [shp(rrect(29, 29, 50, 50, 5), hue(colour, 29, 79)), glyph(glyph_name, k)])
+
+
+def badge(directory, name, colour, marks, r=25, dark=False):
+    """A round badge; marks are white (or dark slate) shapes in the 108-unit frame."""
+    ink = SLATE if dark else W_
+    coloured("scalable/" + directory, name, [shp(circle(54, 54, r), hue(colour, 54 - r, 54 + r))]
+             + [m if isinstance(m, dict) else shp(m, ink, cast=False) for m in marks])
+
+
+MK = 6.0                                   # weight of a mark on a badge
+TILE_GREY = "#5B6478"
+
+for _name, _colour, _glyph in (
+        ("accessories-character-map", INDIGO, "insert-text"),
+        ("accessories-dictionary", CORAL, "accessories-dictionary"),
+        ("multimedia-volume-control", VIOLET, "audio-volume-high"),
+        ("preferences-desktop-accessibility", BLUE, "preferences-desktop-accessibility"),
+        ("preferences-desktop-font", INDIGO, "format-text-bold"),
+        ("preferences-desktop-keyboard", TILE_GREY, "input-keyboard"),
+        ("preferences-desktop-locale", TEAL, "folder-remote"),
+        ("preferences-desktop-multimedia", VIOLET, "media-playback-start"),
+        ("preferences-desktop-screensaver", INDIGO, "system-suspend"),
+        ("preferences-desktop-theme", CORAL, "preferences-desktop-appearance"),
+        ("preferences-desktop-wallpaper", TEAL, "folder-pictures"),
+        ("system-software-update", GREEN, "software-update-available"),
+        ("blueman", BLUE, "bluetooth-active"),
+        ("fwupd", ORANGE, "preferences-system-drivers")):
+    tile("apps", _name, _colour, _glyph)
+for _name, _colour, _glyph in (
+        ("applications-accessories", TEAL, "edit-cut"),
+        ("applications-development", SLATE, "utilities-terminal"),
+        ("applications-engineering", ORANGE, "applications-engineering"),
+        ("applications-games", GREEN, "input-gaming"),
+        ("applications-graphics", CORAL, "preferences-desktop-appearance"),
+        ("applications-internet", BLUE, "folder-remote"),
+        ("applications-multimedia", VIOLET, "media-playback-start"),
+        ("applications-office", INDIGO, "folder-documents"),
+        ("applications-other", GREY, "view-grid"),
+        ("applications-science", TEAL, "applications-science"),
+        ("applications-system", GREY, "applications-system"),
+        ("applications-utilities", GREEN, "accessories-calculator"),
+        ("preferences-desktop-peripherals", TILE_GREY, "input-mouse"),
+        ("preferences-desktop-personal", VIOLET, "avatar-default"),
+        ("preferences-other", GREY, "view-more-horizontal"),
+        ("preferences-system-network", BLUE, "network-wireless-signal-excellent"),
+        ("system-help", BLUE, "dialog-question")):
+    tile("categories", _name, _colour, _glyph)
+alias("scalable/apps/blueman", "blueman-device", "preferences-system-bluetooth")
+alias("scalable/categories/system-help", "apps/help-browser")
+alias("scalable/apps/kiteos-install", "install-debian")
+alias("scalable/apps/kite-terminal", "org.xfce.terminal-settings")
+alias("scalable/devices/network-wireless", "apps/nm-device-wireless")
+alias("scalable/devices/printer", "apps/system-config-printer")
+
+# dialogs and status
+_q = polar(54, 45, 8.5, 150)
+badge("status", "dialog-information", BLUE, [circle(54, 40, 3.8) + line(54, 51, 54, 68, MK)])
+badge("status", "dialog-question", BLUE, [arc(54, 45, 8.5, -80, 150, MK) + line(*_q, 54, 59, MK) + circle(54, 68, 3.6)])
+badge("status", "dialog-error", RED, [line(45, 45, 63, 63, MK) + line(63, 45, 45, 63, MK)])
+coloured("scalable/status", "dialog-warning", [
+    shp(rpoly([(54, 27), (81, 77), (27, 77)], [5, 4, 4]), hue("#E9A93B", 27, 77)),
+    shp(line(54, 44, 54, 60, MK) + circle(54, 69, 3.6), SLATE, cast=False)])
+badge("status", "dialog-password", TILE_GREY, [ring(45, 63, 7.5, 5) + line(50.5, 57.5, 67, 41, 5) + line(61.5, 46.5, 67, 52, 5)])
+_shield = rpoly([(54, 27), (78, 35), (78, 55), (71, 68), (54, 81), (37, 68), (30, 55), (30, 35)], [3, 4, 4, 6, 4, 6, 4, 4])
+for _name, _colour, _mark in (("security-high", GREEN, pline([(44, 54), (51.5, 61.5), (65, 47)], MK)),
+                              ("security-medium", "#E0A030", line(44, 54, 64, 54, MK)),
+                              ("security-low", RED, line(54, 42, 54, 58, MK) + circle(54, 67, 3.6))):
+    coloured("scalable/status", _name, [shp(_shield, hue(_colour, 27, 81)), shp(_mark, W_, cast=False)])
+_up = line(54, 67, 54, 42, MK) + pline([(44, 52), (54, 42), (64, 52)], MK)
+badge("status", "software-update-available", BLUE, [_up])
+badge("status", "software-update-urgent", RED, [_up])
+badge("status", "image-loading", GREY, ["".join(circle(x, 54, 3.8) for x in (42, 54, 66))])
+_pic2 = rrect(28, 32, 52, 44, 4)
+coloured("scalable/status", "image-missing", [
+    shp(_pic2, hue("#9AA3B2", 32, 76)),
+    shp("M26,80 L26,70 L42,56 L54,67 L60,62 L82,78 L82,80 Z", W_, 0.7, clip=_pic2, cast=False),
+    shp(line(36, 70, 72, 38, 5), RED, cast=False)])
+_av = circle(54, 54, 26)
+coloured("scalable/status", "avatar-default", [
+    shp(_av, hue(mix(VIOLET, "#FFFFFF", 0.72), 28, 80)),
+    shp(circle(54, 46, 9.5), hue(VIOLET, 36, 56), cast=False),
+    shp("M32,84 C34,68 43,60 54,60 C65,60 74,68 76,84 Z", hue(VIOLET, 60, 84), clip=_av, cast=False)])
+alias("scalable/status/dialog-error", "printer-error")
+
+# emblems: small round badges
+for _name, _colour, _glyph in (("emblem-default", GREEN, "object-select"), ("emblem-documents", BLUE, "folder-documents"),
+                               ("emblem-downloads", BLUE, "folder-download"), ("emblem-favorite", RED, "emblem-favorite"),
+                               ("emblem-mail", BLUE, "mail-message-new"), ("emblem-photos", CORAL, "folder-pictures"),
+                               ("emblem-readonly", TILE_GREY, "changes-prevent"), ("emblem-shared", BLUE, "emblem-shared"),
+                               ("emblem-synchronized", GREEN, "view-refresh"), ("emblem-system", TILE_GREY, "emblem-system")):
+    badge("emblems", _name, _colour, [glyph(_glyph, 1.9)], r=26)
+badge("emblems", "emblem-important", RED, [line(54, 41, 54, 59, MK) + circle(54, 68, 3.6)], r=26)
+badge("emblems", "emblem-unreadable", RED, [line(41, 54, 67, 54, 7)], r=26)
+badge("emblems", "emblem-symbolic-link", TILE_GREY, [line(44, 64, 64, 44, MK) + pline([(49, 44), (64, 44), (64, 59)], MK)],
+      r=26)
+alias("scalable/emblems/emblem-default", "emblem-ok", "emblem-checked")
+
+# devices
+device("audio-speakers", [
+    shp(rrect(36, 25, 36, 58, 4), g(GRAPHITE, (36, 25, 72, 83))),
+    shp(circle(54, 62, 11), "#2A303D", cast=False), shp(circle(54, 62, 6.5), g(SLATE_L, (47, 55, 61, 69)), cast=False),
+    shp(circle(54, 38, 5), "#2A303D", cast=False)])
+device("audio-input-microphone", [
+    shp(arc(54, 47, 15, 90, 270, 4) + line(54, 62, 54, 75, 4) + rrect(42, 74, 24, 5, 2.5), g(GRAPHITE, (39, 47, 69, 79))),
+    shp(rrect(44, 24, 20, 35, 10), g(SLATE_L, (44, 24, 64, 59))),
+    shp(line(48, 34, 60, 34, 1.6) + line(48, 40, 60, 40, 1.6) + line(48, 46, 60, 46, 1.6), W_, 0.45, cast=False)])
+device("input-gaming", [
+    shp(rrect(24, 40, 60, 30, 15), g(SLATE_L, (24, 40, 84, 70))),
+    shp(rrect(33, 53, 13, 4, 1) + rrect(37.5, 48.5, 4, 13, 1), W_, 0.9, cast=False),
+    shp("".join(circle(x, y, 3) for x, y in ((69, 49), (75, 55), (63, 55), (69, 61))), W_, 0.9, cast=False)])
+device("input-tablet", [
+    shp(rrect(24, 32, 60, 44, 4), g(GRAPHITE, (24, 32, 84, 76))),
+    shp(rrect(30, 38, 48, 32, 2), "#5B6478", cast=False),
+    shp(line(60, 64, 80, 30, 4.5), g(SLATE_L, (60, 30, 80, 64)))])
+device("media-floppy", [
+    shp(rpoly([(28, 28), (74, 28), (80, 34), (80, 80), (28, 80)], [3, 2, 2, 3, 3]), g(GRAPHITE, (28, 28, 80, 80))),
+    shp(rrect(40, 28, 28, 18, 1.5), g(METAL, (40, 28, 68, 46)), cast=False),
+    shp(rrect(58, 31, 5, 12, 1), "#5B6478", cast=False),
+    shp(rrect(36, 55, 36, 21, 2), W_, 0.92, cast=False)])
+device("media-tape", [
+    shp(rrect(24, 34, 60, 40, 4), g(GRAPHITE, (24, 34, 84, 74))),
+    shp(rrect(30, 40, 48, 20, 2), W_, 0.9, cast=False),
+    shp(circle(43, 50, 5.5) + circle(65, 50, 5.5), "#2A303D", cast=False),
+    shp(rpoly([(36, 74), (40, 66), (68, 66), (72, 74)], 1.5), "#2A303D", cast=False)])
+device("modem", [
+    shp(line(72, 56, 72, 30, 3.4), g(GRAPHITE, (70, 30, 74, 56))),
+    shp(rrect(26, 54, 56, 24, 4), g(SLATE_L, (26, 54, 82, 78))),
+    shp("".join(circle(x, 66, 2.2) for x in (36, 44, 52)), LED, cast=False)])
+device("scanner", [
+    shp(rpoly([(24, 46), (84, 36), (84, 45), (24, 53)], 2), g(GRAPHITE, (24, 36, 84, 53))),
+    shp(rrect(24, 52, 60, 26, 4), g(SLATE_L, (24, 52, 84, 78))),
+    shp(rrect(32, 66, 44, 3, 1.5), g(SCREEN, (32, 66, 76, 69)), cast=False)])
+alias("scalable/devices/audio-speakers", "audio-card")
+alias("scalable/devices/phone", "pda")
+
+# places and file types
+place("user-bookmarks", rpoly([polar(54, 62, r, a) for a, r in zip(range(0, 360, 36), [8.5, 3.6] * 5)], 0.8))
+mime("text-x-generic-template", "#8A93A6",
+     "".join(line(x, 25, x + 3, 25, MW) + line(x, 51, x + 3, 51, MW) for x in (20, 26.5, 33, 39.5))
+     + "".join(line(19, y, 19, y + 3, MW) + line(45, y, 45, y + 3, MW) for y in (29, 36, 43)))
+mime("x-office-address-book", VIOLET, circle(32, 31, 5.5)
+     + "M20,50 C21,42 26,38.5 32,38.5 C38,38.5 43,42 44,50 Z")
+mime("x-office-calendar", RED, box(19, 24, 26, 25, 3, 2.2) + line(19.5, 31.5, 44.5, 31.5, 2.2)
+     + line(25, 21, 25, 26, 2.2) + line(39, 21, 39, 26, 2.2) + "".join(circle(x, y, 1.6) for x in (25, 32, 39)
+                                                                          for y in (37.5, 43)))
+alias("scalable/mimetypes/image-x-generic", "image-jpeg", "image-png", "image-gif", "image-webp", "image-heif",
+      "image-svg+xml", "image-bmp", "image-tiff")
+alias("scalable/mimetypes/audio-x-generic", "audio-mpeg", "audio-flac", "audio-x-vorbis+ogg", "audio-ogg", "audio-x-wav",
+      "audio-x-flac", "audio-aac", "audio-mp4")
+alias("scalable/mimetypes/video-x-generic", "video-mp4", "video-x-matroska", "video-webm", "video-quicktime",
+      "video-x-msvideo")
+alias("scalable/mimetypes/text-x-script", "text-javascript")
+alias("scalable/mimetypes/application-x-archive", "application-vnd.rar")
+alias("scalable/mimetypes/application-x-cd-image", "application-vnd.efi.iso")
 
 
 # ───────────────────────────── writing the theme ─────────────────────────────

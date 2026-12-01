@@ -36,7 +36,7 @@ TEXT = {
     "fingerprint": ("Touch the fingerprint reader", "Touch the reader, or type your password"),
 }
 FRAME_MS = 16
-ENTER, LEAVE, SETTLE, SHAKE = 0.22, 0.25, 0.45, 0.45   # seconds
+ENTER, LEAVE, SETTLE, SHAKE = 0.15, 0.15, 0.45, 0.45   # seconds (KiteOS: come and go in 150 ms)
 AFTER_OK, AFTER_FAIL = 0.9, 1.6         # how long the result stays
 
 
@@ -45,16 +45,41 @@ def ease(t):
     return 1 - (1 - t) ** 3
 
 
+def layer_shell():
+    """GtkLayerShell on a Wayland desktop, else None (an X11 desktop)."""
+    if type(Gdk.Display.get_default()).__name__ not in ("WaylandDisplay", "GdkWaylandDisplay"):
+        return None
+    try:
+        gi.require_version("GtkLayerShell", "0.1")
+        from gi.repository import GtkLayerShell
+    except (ValueError, ImportError):
+        return None
+    return GtkLayerShell if GtkLayerShell.is_supported() else None
+
+
 class Card(Gtk.Window):
     def __init__(self):
         # not one of the application's windows: a window, even a hidden one,
         # would keep the program running for ever
-        super().__init__(type=Gtk.WindowType.POPUP)
+        self.layer = layer_shell()
+        # Wayland: a surface of the compositor's top layer, at the top in
+        # the middle, that never takes the keyboard (layer shell, namespace
+        # kite-osd like the volume pop-up). X11: a pop-up window moved there.
+        super().__init__(type=Gtk.WindowType.TOPLEVEL if self.layer else Gtk.WindowType.POPUP)
+        if self.layer:
+            self.layer.init_for_window(self)
+            self.layer.set_namespace(self, "kite-osd")
+            self.layer.set_layer(self, self.layer.Layer.OVERLAY)
+            self.layer.set_anchor(self, self.layer.Edge.TOP, True)
+            self.layer.set_margin(self, self.layer.Edge.TOP, 18 - PAD)
+            self.layer.set_exclusive_zone(self, -1)
+            self.layer.set_keyboard_mode(self, self.layer.KeyboardMode.NONE)
         self.set_app_paintable(True)
         self.set_decorated(False)
         self.set_keep_above(True)
         self.set_accept_focus(False)
         self.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
+        self.set_size_request(W + 2 * PAD, H + 2 * PAD)
         visual = self.get_screen().get_rgba_visual()
         if visual:
             self.set_visual(visual)
@@ -78,6 +103,8 @@ class Card(Gtk.Window):
         return GLib.get_monotonic_time() / 1e6
 
     def place(self):
+        if self.layer:
+            return                      # the compositor places it (anchored to the top)
         display = Gdk.Display.get_default()
         monitor = display.get_primary_monitor() or display.get_monitor(0)
         area = monitor.get_geometry()

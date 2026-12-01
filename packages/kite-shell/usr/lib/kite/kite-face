@@ -46,7 +46,7 @@ in: that asks for the password once after signing in.
   kite-face remove          take Howdy off again (root); KiteOS's own build
                             goes with the libraries only it needed
 
-Settings > Face Sign-in runs these through pkexec (polkit org.kiteos.face:
+Settings > Sign-in options runs these through pkexec (polkit org.kiteos.face:
 an administrator's password every time).
 """
 import configparser
@@ -312,7 +312,7 @@ def trim():
     if found and not shutil.which("v4l2-ctl"):
         say("kite-face: cannot tell what kind of camera this is (v4l2-ctl is missing); face sign-in stays")
         return 0
-    say("kite-face: no infrared camera; removing face sign-in (Settings > Face Sign-in can install it again)")
+    say("kite-face: no infrared camera; removing face sign-in (Settings > Sign-in options can install it again)")
     remove(quiet=True)
     return 0
 

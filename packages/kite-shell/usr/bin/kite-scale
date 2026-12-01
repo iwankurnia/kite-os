@@ -1,42 +1,48 @@
 #!/usr/bin/python3
-"""KiteOS screen scale: text and controls sized for the screen.
+"""KiteOS screen scale: everything on a screen sized for that screen.
 
 KiteOS's desktop is laid out for a plain screen (the Chromebook's 1366 x 768
 at 11.6 inches). A sharper screen shows the same desktop too small to read,
-so a new account gets a scale that suits its screen, worked out from the
-screen's own size and resolution. On a plain screen nothing is changed.
+so a new account gets a scale that suits each screen, worked out from the
+screen's own size and resolution (its EDID). On a plain screen nothing is
+changed.
 
-  kite-scale              the screen, the scale in use and the one that suits
-  kite-scale auto         the scale that suits the screen
-  kite-scale 1.25         a scale of your own: 1, 1.25, 1.5, 1.75 or 2
+  kite-scale              the screens, the scale in use and the one that suits
+  kite-scale --list       "CONNECTOR SCALE" per screen, the suited scale
+  kite-scale auto         every screen at the scale that suits it
+  kite-scale 1.25         the built-in (or first) screen at this scale:
+                          1, 1.25, 1.5, 1.75 or 2
 
-Up to 1.75 the text grows (font resolution) and the taskbar, its icons and
-the pointer with it; 2 doubles everything instead. Apps already open pick it
-up fully after logging out and in. The login screen follows the screen by
-itself (kite-scale --greeter, at every start, as root).
+Wayland scales a whole screen (Wayfire's [output:NAME] scale, written with
+kite-shell-config: the change shows at once; Settings > Display offers the
+same with a "Keep these settings?" question). A scale that is not a whole
+number makes apps draw at the next whole one and the compositor shrink the
+picture: a little more work for the graphics chip, so 1.25 costs more
+battery than 1 or 2.
 
-Used by KiteOS itself: --first-login (once per account, before the desktop
-starts) and --files (put the account's scale back into the desktop's files
-after kite-layout rewrote them).
+Used by KiteOS itself:
+  --first-login   once per account, before the desktop starts (kite-shell-init)
+  --greeter       the login screen (kite-greeter inside cage): the same scale
+                  for each screen, set over the output protocol (wlr-randr)
 """
 import glob
+import json
 import os
+import shutil
 import subprocess
 import sys
-import xml.etree.ElementTree as ET
 
 SYS = os.environ.get("KITE_SYS", "/sys")
 CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-CHANNELS = os.path.join(CONFIG, "xfce4/xfconf/xfce-perchannel-xml")
-STATE = os.path.join(CONFIG, "kite/scale")
-GREETER = os.environ.get("KITE_GREETER_SCALE", "/etc/lightdm/lightdm-gtk-greeter.conf.d/85-kite-scale.conf")
+STATE = os.path.join(CONFIG, "kite/scale")          # "1.25 auto|chosen" (also the X11 desktop's)
+DONE = os.path.join(CONFIG, "kite/scale-wayland")    # --first-login has run on Wayland
+SHELL_CONFIG = os.environ.get("KITE_SHELL_CONFIG", "kite-shell-config")
 STEPS = (1.0, 1.25, 1.5, 1.75, 2.0)
 # Dots per inch at which the plain desktop reads well: a laptop's screen is
 # closer to the eyes than a monitor on a desk. (The Chromebook: 135. A
 # 14-inch 1920 x 1200 laptop, 162, gets 1.25, as Windows users choose there.)
 PLAIN_DPI = {True: 125.0, False: 100.0}
-PANEL, ICON, TRAY, CURSOR = 36, 24, 20, 24          # the layout's sizes at scale 1
-CURSORS = (24, 32, 48, 64)
+BUILT_IN = ("eDP", "LVDS", "DSI")
 
 
 def edid_screen(data):
@@ -55,7 +61,8 @@ def edid_screen(data):
 
 
 def screens():
-    """[(connector, built in?, (w, h, mm_w, mm_h))] of the connected screens, built-in first."""
+    """[(connector, built in?, (w, h, mm_w, mm_h))] of the connected screens,
+    built-in first. The connector names are the ones Wayland uses (eDP-1)."""
     out = []
     for d in sorted(glob.glob(os.path.join(SYS, "class/drm/card[0-9]*-*"))):
         try:
@@ -68,7 +75,7 @@ def screens():
             continue
         name = os.path.basename(d).split("-", 1)[1]
         if info:
-            out.append((name, name.startswith(("eDP", "LVDS", "DSI")), info))
+            out.append((name, name.startswith(BUILT_IN), info))
     return sorted(out, key=lambda s: not s[1])
 
 
@@ -93,17 +100,6 @@ def suggested():
     return suits(found[0]) if found else 1.0
 
 
-def values(scale):
-    """The desktop's settings for a scale. None for a value = the layout's own."""
-    window = 2 if scale >= 2 else 1
-    text = scale / window
-    if scale == 1:
-        return {"dpi": -1, "window": 1, "cursor": CURSOR, "panel": PANEL, "icon": ICON, "tray": TRAY}
-    return {"dpi": round(96 * text), "window": window,
-            "cursor": min(CURSORS, key=lambda c: abs(c - CURSOR * text)),
-            "panel": round(PANEL * text), "icon": round(ICON * text), "tray": round(TRAY * text)}
-
-
 def saved():
     """(scale, "auto" or "chosen") from the account's file, or None."""
     try:
@@ -121,108 +117,8 @@ def save(scale, how):
         f.write("%g %s\n" % (scale, how))
 
 
-# --- the desktop's files (before it starts) ---------------------------------------------
-
-def prop(parent, name, typ="empty"):
-    for p in parent.findall("./property"):
-        if p.get("name") == name:
-            return p
-    return ET.SubElement(parent, "property", {"name": name, "type": typ})
-
-
-def set_value(parent, name, typ, value):
-    """Set a property, or remove it when value is None."""
-    for p in parent.findall("./property"):
-        if p.get("name") == name:
-            if value is None:
-                parent.remove(p)
-            else:
-                p.set("type", typ)
-                p.set("value", str(value))
-            return
-    if value is not None:
-        ET.SubElement(parent, "property", {"name": name, "type": typ, "value": str(value)})
-
-
-def write_files(scale):
-    """Put a scale into the account's xfconf files. True if both were there."""
-    v = values(scale)
-    done = 0
-    xs = os.path.join(CHANNELS, "xsettings.xml")
-    if os.path.isfile(xs):
-        tree = ET.parse(xs)
-        root = tree.getroot()
-        set_value(prop(root, "Xft"), "DPI", "int", v["dpi"] if v["dpi"] > 0 else None)
-        set_value(prop(root, "Gtk"), "CursorThemeSize", "int", v["cursor"])
-        set_value(prop(root, "Gdk"), "WindowScalingFactor", "int", v["window"] if v["window"] > 1 else None)
-        tree.write(xs, encoding="UTF-8", xml_declaration=True)
-        done += 1
-    pn = os.path.join(CHANNELS, "xfce4-panel.xml")
-    if os.path.isfile(pn):
-        tree = ET.parse(pn)
-        root = tree.getroot()
-        for panel in root.findall("./property[@name='panels']/property"):
-            if panel.get("name", "").startswith("panel-"):
-                set_value(panel, "size", "uint", v["panel"])
-                set_value(panel, "icon-size", "uint", v["icon"])
-        for plugin in root.findall("./property[@name='plugins']/property"):
-            if plugin.get("value") == "systray":
-                set_value(plugin, "icon-size", "int", v["tray"])
-        tree.write(pn, encoding="UTF-8", xml_declaration=True)
-        done += 1
-    return done == 2
-
-
-# --- the running desktop -------------------------------------------------------------------
-
-def xfconf(*args):
-    try:
-        r = subprocess.run(("xfconf-query",) + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15)
-        return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
-def live():
-    """True when this account's desktop is running (its settings daemon answers)."""
-    return bool(os.environ.get("DISPLAY")) and xfconf("-c", "xsettings", "-l") is not None
-
-
-def write_live(scale):
-    v = values(scale)
-
-    def put(channel, path, typ, value):
-        xfconf("-c", channel, "-p", path, "-n", "-t", typ, "-s", str(value))
-    put("xsettings", "/Xft/DPI", "int", v["dpi"])
-    put("xsettings", "/Gtk/CursorThemeSize", "int", v["cursor"])
-    put("xsettings", "/Gdk/WindowScalingFactor", "int", v["window"])
-    listing = xfconf("-c", "xfce4-panel", "-l", "-v") or ""
-    for line in listing.splitlines():
-        path, _, value = line.partition(" ")
-        value = value.strip()
-        if path.startswith("/panels/panel-") and path.endswith("/size"):
-            put("xfce4-panel", path, "uint", v["panel"])
-            put("xfce4-panel", path[:-len("size")] + "icon-size", "uint", v["icon"])
-        elif path.startswith("/plugins/plugin-") and path.count("/") == 2 and value == "systray":
-            put("xfce4-panel", path + "/icon-size", "int", v["tray"])
-
-
-# --- the login screen (root, at every start) ---------------------------------------------------
-
-def greeter():
-    scale = suggested()
-    if scale == 1:
-        try:
-            os.remove(GREETER)
-        except OSError:
-            pass
-        return 0
-    os.makedirs(os.path.dirname(GREETER), exist_ok=True)
-    with open(GREETER, "w") as f:
-        f.write("# Written by kite-scale at every start: the login screen's text sized for\n"
-                "# this screen (scale %g). Removed again on a plain screen.\n"
-                "[greeter]\nxft-dpi=%d\n" % (scale, round(96 * scale)))
-    return 0
+def number(scale):
+    return ("%.2f" % scale).rstrip("0").rstrip(".")
 
 
 def parse(text):
@@ -233,45 +129,126 @@ def parse(text):
     return scale if scale in STEPS else None
 
 
+# --- the desktop's settings (kite-shell-config) -------------------------------------------
+
+def set_scale(name, scale):
+    """Write a screen's scale; 1 goes back to KiteOS's own value."""
+    args = ["set", "output:" + name, "scale", number(scale)] if scale != 1 else ["unset", "output:" + name, "scale"]
+    try:
+        return subprocess.run([SHELL_CONFIG] + args, stdout=subprocess.DEVNULL, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def get_scale(name):
+    try:
+        r = subprocess.run([SHELL_CONFIG, "get", "output:" + name, "scale"], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, timeout=30)
+        return float(r.stdout.decode().strip() or 1)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 1.0
+
+
+def first_login():
+    """Once per account. An account that chose a scale on the X11 desktop
+    keeps it for the built-in screen; otherwise each screen gets the scale
+    that suits it. On a plain screen nothing is written."""
+    if os.path.exists(DONE):
+        return 0
+    found = screens()
+    before = saved()
+    if before and before[1] == "chosen" and found:
+        set_scale(found[0][0], before[0])
+    else:
+        for screen in found:
+            if suits(screen) != 1:
+                set_scale(screen[0], suits(screen))
+        if before is None:
+            save(suggested(), "auto")
+    os.makedirs(os.path.dirname(DONE), exist_ok=True)
+    with open(DONE, "w") as f:
+        f.write("done\n")
+    return 0
+
+
+# --- the login screen (inside cage) --------------------------------------------------------
+
+def outputs():
+    """The compositor's outputs' names (wlr-randr), or []."""
+    if not shutil.which("wlr-randr"):
+        return []
+    try:
+        r = subprocess.run(["wlr-randr", "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+        return [o.get("name", "") for o in json.loads(r.stdout.decode() or "[]")]
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        return []
+
+
+def greeter_plan(found, names):
+    """{output: scale} for the login screen: each screen by its connector
+    name; a single screen whose name the compositor gives differently (a
+    nested test compositor) takes the one scale there is."""
+    plan = {}
+    for name, internal, info in found:
+        if name in names and suits((name, internal, info)) != 1:
+            plan[name] = suits((name, internal, info))
+    if not plan and len(found) == 1 and len(names) == 1 and suits(found[0]) != 1:
+        plan[names[0]] = suits(found[0])
+    return plan
+
+
+def greeter():
+    for name, scale in greeter_plan(screens(), outputs()).items():
+        try:
+            subprocess.run(["wlr-randr", "--output", name, "--scale", number(scale)], timeout=10,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return 0
+
+
 def show():
     found = screens()
     for name, internal, info in found:
-        print("%s (%s): %d x %d, %d x %d mm, %d dots per inch, suits scale %g"
+        print("%s (%s): %d x %d, %d x %d mm, %d dots per inch, suits scale %g, in use %g"
               % (name, "built in" if internal else "connected", info[0], info[1], info[2], info[3],
-                 round(dpi(info)), suits((name, internal, info))))
+                 round(dpi(info)), suits((name, internal, info)), get_scale(name)))
     if not found:
         print("No screen that says its size was found: scale 1.")
-    now = saved()
-    print("Scale in use: %s" % ("%g (%s)" % (now[0], "set for this screen" if now[1] == "auto" else "chosen")
-                                if now else "1 (not set yet: it is set at the next login)"))
     return 0
 
 
 def main(args):
+    if args in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
     if not args:
         return show()
+    if args == ["--list"]:
+        for screen in screens():
+            print("%s %s" % (screen[0], number(suits(screen))))
+        return 0
     if args == ["--greeter"]:
         return greeter()
     if args == ["--first-login"]:
-        if saved() is None:
-            scale = suggested()
-            save(scale, "auto")
-            if scale != 1:                      # a plain screen: the layout's files stay as they are
-                write_files(scale)
-        return 0
+        return first_login()
     if args == ["--files"]:
-        now = saved()
-        if now and now[0] != 1:
-            write_files(now[0])
+        return 0                                # the X11 desktop's; nothing to do on Wayland
+    if args == ["auto"]:
+        found = screens()
+        for screen in found:
+            set_scale(screen[0], suits(screen))
+        save(suggested(), "auto")
+        print("Each screen at the scale that suits it." if found else "No screen that says its size: scale 1.")
         return 0
-    if len(args) == 1 and (args[0] == "auto" or parse(args[0])):
-        scale, how = (suggested(), "auto") if args[0] == "auto" else (parse(args[0]), "chosen")
-        save(scale, how)
-        if live():
-            write_live(scale)
-        else:
-            write_files(scale)
-        print("Scale %g. Log out and in again for every app to follow." % scale)
+    if len(args) == 1 and parse(args[0]):
+        found = screens()
+        if not found:
+            print("No screen that says its size was found; use Settings > Display.", file=sys.stderr)
+            return 1
+        set_scale(found[0][0], parse(args[0]))
+        save(parse(args[0]), "chosen")
+        print("%s at scale %s." % (found[0][0], number(parse(args[0]))))
         return 0
     print(__doc__.split("\n\n")[2], file=sys.stderr)
     return 2
