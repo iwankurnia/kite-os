@@ -123,10 +123,11 @@ menu_hold() {  # menu_hold SECONDS
     while [ "$(date +%s)" -lt "$end" ]; do
         k keys "$VM" up >/dev/null 2>&1
         text=$(k ocr "$VM" 2>/dev/null)
-        # the menu's own words, or its title: OCR sometimes misses the small
-        # monospaced entries (seen under Secure Boot, 2026-12-01, with the
-        # menu plainly on screen), and the firmware's screens never say KiteOS
-        if grep -qiE 'install KiteOS|safe graphics|Utilities|KiteOS' <<< "$text"; then return 0; fi
+        # the menu's entries or its countdown line: OCR sometimes misses the
+        # small monospaced entries (seen under Secure Boot, 2026-12-01). Not
+        # the bare title: the splash says KiteOS too, and taking that for the
+        # menu let the countdown run out (BIOS run, 2026-12-02)
+        if grep -qiE 'install KiteOS|safe graphics|Utilities|Starts automatically' <<< "$text"; then return 0; fi
         sleep 1
     done
     return 1
