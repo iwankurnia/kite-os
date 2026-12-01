@@ -79,6 +79,7 @@ window.kite-panel .panel-right { margin-left: 8px; }
 window.kite-panel button.tray-item { min-width: 32px; }
 window.kite-panel button.tray-more { min-width: 28px; }
 window.kite-panel button.quick { padding: 0 12px; }
+window.kite-panel button.layout { padding: 0 8px; font-size: 9pt; }
 window.kite-panel button.clock { padding: 0 10px; }
 window.kite-panel .clock-time { font-size: 9pt; font-weight: 600; }
 window.kite-panel .clock-date { font-size: 8.5pt; color: @shell_muted; }
@@ -183,21 +184,24 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 /* After Windows 11's: 360 px wide, 20 px inside; tiles 96 x 48 three a row
  * with the label under them; thin sliders with a round thumb; a footer
  * strip. The Wi-Fi and Bluetooth choosers slide in inside the same card. */
-.kite-popup-card.kite-quick { padding: 0; min-width: 360px; }
-.kite-quick .quick-body { padding: 20px 20px 16px; }
+.kite-popup-card.kite-quick { padding: 0; }
+.kite-quick .quick-tiles { padding: 20px 20px 18px; }
+.kite-quick .quick-line { min-height: 1px; background-color: alpha(@theme_fg_color, 0.08); }
+.kite-quick .quick-sliders { padding: 18px 20px 18px 16px; }
 .kite-quick .quick-foot {
     padding: 10px 14px 10px 20px;
     border-top: 1px solid @borders;
     border-radius: 0 0 8px 8px;
-    background-color: alpha(@theme_fg_color, 0.03);
+    background-color: alpha(@theme_fg_color, 0.045);
 }
 
 /* Tiles: off = light neutral fill with a hairline; on = the accent. */
 .kite-quick .tile-face {
     min-height: 48px;
+    min-width: 118px;
     border-radius: 4px;
-    border: 1px solid alpha(@theme_fg_color, 0.10);
-    background-color: alpha(@theme_fg_color, 0.04);
+    border: 1px solid alpha(@theme_fg_color, 0.12);
+    background-color: @theme_base_color;
     transition: background-color 120ms ease-out, border-color 120ms ease-out;
 }
 .kite-quick .tile-face button {
@@ -213,7 +217,6 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 }
 .kite-quick .tile-face.split button.tile-main { border-radius: 3px 0 0 3px; }
 .kite-quick .tile-face button.tile-more {
-    min-width: 28px;
     border-radius: 0 3px 3px 0;
     border-left: 1px solid alpha(@theme_fg_color, 0.10);
 }
@@ -225,7 +228,8 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 .kite-quick .tile-face.on button:hover { background-color: alpha(@shell_on_accent, 0.12); }
 .kite-quick .tile-face.on button:active { background-color: alpha(@shell_on_accent, 0.20); }
 .kite-quick .tile-face.on button.tile-more { border-left-color: alpha(@shell_on_accent, 0.35); }
-.kite-quick .tile .tile-title { font-size: 8.5pt; }
+.kite-quick .tile .tile-title { font-size: 9pt; }
+.kite-quick button.output-button { min-height: 32px; padding: 0 6px; }
 
 /* Sliders: a 4 px track, accent on the left; a 20 px round thumb, a white
  * ring round an accent centre that grows a little under the pointer. */
@@ -296,6 +300,7 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 .kite-popup-card button.round.flat-round { background-color: transparent; }
 .kite-popup-card button.round.flat-round:hover { background-color: alpha(@theme_fg_color, 0.06); }
 .kite-quick .chooser-row { border-radius: 4px; }
+.kite-quick .chooser-row.current .row-name { font-weight: 600; }
 .kite-quick .chooser-row.expanded { background-color: alpha(@theme_fg_color, 0.04); }
 .kite-quick .chooser-row button.row-head {
     min-height: 44px;
@@ -335,8 +340,8 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
     min-height: 36px;
     padding: 0 12px;
     border: none;
-    border-top: 1px solid alpha(@theme_fg_color, 0.08);
-    border-radius: 0;
+    margin-top: 4px;
+    border-radius: 4px;
     box-shadow: none;
     background-image: none;
     background-color: transparent;

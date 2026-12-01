@@ -39,7 +39,7 @@ combobox.kite-drop button.combo:hover { background-color: @kite_fill_hover; }
 combobox.kite-drop button.combo:checked { background-color: @kite_fill_active; }
 /* A drop-down with nothing to choose (one device) is switched off, but its
  * value is still information: it reads as plain text, no field, no arrow. */
-combobox.kite-drop button.combo:disabled { opacity: 1; background-color: transparent; }
+combobox.kite-drop button.combo:disabled { opacity: 1; background-color: transparent; padding-left: 0; }
 combobox.kite-drop button.combo:disabled cellview,
 combobox.kite-drop button.combo:disabled label { color: @theme_fg_color; }
 combobox.kite-drop button.combo:disabled arrow { opacity: 0; min-width: 0; -gtk-icon-source: none; }

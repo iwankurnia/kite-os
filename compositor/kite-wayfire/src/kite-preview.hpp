@@ -1,0 +1,682 @@
+// Shared by kite-switcher (Alt+Tab) and kite-peek (the taskbar's hover
+// pop-up): live pictures of windows drawn inside the compositor, and the
+// cairo pieces both cards are made of.
+//
+// A view_preview_t renders one window's surfaces (with its title bar, without
+// its client-side shadow) into a small framebuffer twice the size it is shown
+// at, and draws that scaled down. It is rendered again only after the window
+// itself reported damage, so a still window costs nothing per frame; the
+// render instances are made afresh at each refresh, so new subsurfaces are
+// picked up without listening to the scene graph.
+#pragma once
+
+#include <wayfire/core.hpp>
+#include <wayfire/geometry.hpp>
+#include <wayfire/opengl.hpp>
+#include <wayfire/output.hpp>
+#include <wayfire/plugins/common/cairo-util.hpp>
+#include <wayfire/plugins/common/simple-texture.hpp>
+#include <wayfire/region.hpp>
+#include <wayfire/scene-render.hpp>
+#include <wayfire/scene.hpp>
+#include <wayfire/toplevel-view.hpp>
+#include <wayfire/view.hpp>
+
+#include <cairo.h>
+#include <pango/pangocairo.h>
+
+#ifdef KITE_HAVE_PIXBUF
+#include <gdk-pixbuf/gdk-pixbuf.h>
+#include <gio/gdesktopappinfo.h>
+#include <gio/gio.h>
+#endif
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <sys/stat.h>
+#include <vector>
+
+namespace kite
+{
+namespace preview
+{
+// ------------------------------------------------------------- cairo bits --
+
+inline void rounded_rect(cairo_t *cr, double x, double y, double w, double h, double r)
+{
+    r = std::max(0.0, std::min(r, std::min(w, h) / 2.0));
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
+    cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI / 2);
+    cairo_arc(cr, x + r, y + h - r, r, M_PI / 2, M_PI);
+    cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI / 2);
+    cairo_close_path(cr);
+}
+
+// A soft shadow under a rounded rectangle: rings of rounded rectangles,
+// widest and faintest first (no blur pass; drawn once per layout).
+inline void soft_shadow(cairo_t *cr, double x, double y, double w, double h, double r,
+    double alpha, double dy, int spread)
+{
+    for (int i = spread; i >= 1; i--)
+    {
+        const double a = alpha * (1.0 - (double)i / (spread + 1)) * 2.0 / spread;
+        cairo_set_source_rgba(cr, 0, 0, 0, a);
+        rounded_rect(cr, x - i, y + dy - i, w + 2 * i, h + 2 * i, r + i);
+        cairo_fill(cr);
+    }
+}
+
+inline void set_source(cairo_t *cr, const wf::color_t& c)
+{
+    cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a);
+}
+
+// A one-line Pango layout, ellipsised at MAX_WIDTH logical pixels.
+inline PangoLayout *text_layout(cairo_t *cr, const std::string& font, const std::string& text,
+    int max_width)
+{
+    auto layout = pango_cairo_create_layout(cr);
+    auto desc   = pango_font_description_from_string(font.c_str());
+    pango_layout_set_font_description(layout, desc);
+    pango_font_description_free(desc);
+    pango_layout_set_text(layout, text.c_str(), -1);
+    pango_layout_set_single_paragraph_mode(layout, TRUE);
+    pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+    pango_layout_set_width(layout, std::max(1, max_width) * PANGO_SCALE);
+    return layout;
+}
+
+// Draws TEXT left-aligned at X, vertically centred on CY.
+inline void draw_text(cairo_t *cr, const std::string& font, const std::string& text,
+    double x, double cy, int max_width, const wf::color_t& colour)
+{
+    auto layout = text_layout(cr, font, text, max_width);
+    int tw, th;
+    pango_layout_get_pixel_size(layout, &tw, &th);
+    set_source(cr, colour);
+    cairo_move_to(cr, x, cy - th / 2.0);
+    pango_cairo_show_layout(cr, layout);
+    g_object_unref(layout);
+}
+
+// A cairo image of W x H logical pixels at SCALE, cleared, ready to draw on
+// in logical coordinates.
+struct canvas_t
+{
+    cairo_surface_t *surface = nullptr;
+    cairo_t *cr = nullptr;
+
+    canvas_t(int w, int h, float scale)
+    {
+        surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
+            std::max(1, (int)std::ceil(w * scale)), std::max(1, (int)std::ceil(h * scale)));
+        cr = cairo_create(surface);
+        cairo_scale(cr, scale, scale);
+    }
+
+    // Uploads to TEX (needs no GL context of its own) and frees the image.
+    void upload(wf::simple_texture_t& tex)
+    {
+        cairo_destroy(cr);
+        cr = nullptr;
+        cairo_surface_flush(surface);
+        OpenGL::render_begin();
+        cairo_surface_upload_to_texture(surface, tex);
+        OpenGL::render_end();
+        cairo_surface_destroy(surface);
+        surface = nullptr;
+    }
+
+    ~canvas_t()
+    {
+        if (cr)
+        {
+            cairo_destroy(cr);
+        }
+
+        if (surface)
+        {
+            cairo_surface_destroy(surface);
+        }
+    }
+
+    canvas_t(const canvas_t&) = delete;
+    canvas_t& operator =(const canvas_t&) = delete;
+};
+
+// Draws a texture made by canvas_t at BOX (logical coordinates of TARGET).
+inline void draw_texture(const wf::simple_texture_t& tex, const wf::render_target_t& target,
+    const wf::geometry_t& box, const wf::region_t& damage, float alpha)
+{
+    if ((tex.tex == (GLuint)-1) || (alpha <= 0.0f))
+    {
+        return;
+    }
+
+    OpenGL::render_begin(target);
+    for (const auto& b : damage)
+    {
+        target.logic_scissor(wlr_box_from_pixman_box(b));
+        OpenGL::render_texture(wf::texture_t{tex.tex}, target, box, glm::vec4(alpha),
+            OpenGL::TEXTURE_TRANSFORM_INVERT_Y);
+    }
+
+    OpenGL::render_end();
+}
+
+// ----------------------------------------------------------------- icons --
+//
+// The app's icon at SIZE pixels from its desktop file, looked up in KiteOS's
+// own theme first, then the themes it inherits. Kept per app id for the
+// compositor's lifetime (a few kB each).
+
+#ifdef KITE_HAVE_PIXBUF
+inline bool file_exists(const std::string& path)
+{
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+inline std::string find_icon_file(const std::string& name)
+{
+    if (name.empty())
+    {
+        return "";
+    }
+
+    if (name[0] == '/')
+    {
+        return file_exists(name) ? name : "";
+    }
+
+    std::vector<std::string> bases;
+    if (const char *home = getenv("HOME"))
+    {
+        bases.push_back(std::string(home) + "/.local/share/icons");
+    }
+
+    bases.push_back("/usr/share/icons");
+    static const char *themes[] = {"KiteOS", "Papirus-Light", "Papirus", "Adwaita", "hicolor"};
+    static const char *dirs[]   = {
+        "scalable/apps", "16x16/apps", "22x22/apps", "24x24/apps", "32x32/apps", "48x48/apps",
+        "64x64/apps", "128x128/apps", "256x256/apps",
+    };
+    static const char *exts[] = {".svg", ".png"};
+    for (auto theme : themes)
+    {
+        for (auto& base : bases)
+        {
+            for (auto dir : dirs)
+            {
+                for (auto ext : exts)
+                {
+                    auto path = base + "/" + theme + "/" + dir + "/" + name + ext;
+                    if (file_exists(path))
+                    {
+                        return path;
+                    }
+                }
+            }
+        }
+    }
+
+    for (auto ext : exts)
+    {
+        auto path = "/usr/share/pixmaps/" + name + ext;
+        if (file_exists(path))
+        {
+            return path;
+        }
+    }
+
+    return "";
+}
+
+inline GDesktopAppInfo *find_app_info(const std::string& app_id)
+{
+    if (app_id.empty())
+    {
+        return nullptr;
+    }
+
+    std::vector<std::string> tries = {app_id};
+    std::string lower = app_id;
+    std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+    if (lower != app_id)
+    {
+        tries.push_back(lower);
+    }
+
+    for (auto& t : tries)
+    {
+        if (auto info = g_desktop_app_info_new((t + ".desktop").c_str()))
+        {
+            return info;
+        }
+    }
+
+    // org.example.App, or an X11 class: let GIO's search pick the best match.
+    gchar ***groups = g_desktop_app_info_search(app_id.c_str());
+    GDesktopAppInfo *found = nullptr;
+    if (groups && groups[0] && groups[0][0])
+    {
+        found = g_desktop_app_info_new(groups[0][0]);
+    }
+
+    for (int i = 0; groups && groups[i]; i++)
+    {
+        g_strfreev(groups[i]);
+    }
+
+    g_free(groups);
+    return found;
+}
+
+inline cairo_surface_t *surface_from_pixbuf(GdkPixbuf *pb)
+{
+    const int w = gdk_pixbuf_get_width(pb), h = gdk_pixbuf_get_height(pb);
+    const int n = gdk_pixbuf_get_n_channels(pb), stride = gdk_pixbuf_get_rowstride(pb);
+    const guchar *src = gdk_pixbuf_get_pixels(pb);
+    const bool alpha  = gdk_pixbuf_get_has_alpha(pb);
+    auto surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    cairo_surface_flush(surface);
+    unsigned char *dst = cairo_image_surface_get_data(surface);
+    const int dstride  = cairo_image_surface_get_stride(surface);
+    for (int y = 0; y < h; y++)
+    {
+        for (int x = 0; x < w; x++)
+        {
+            const guchar *p = src + y * stride + x * n;
+            const unsigned a = alpha ? p[3] : 255;
+            uint32_t px = (a << 24) | ((p[0] * a / 255) << 16) | ((p[1] * a / 255) << 8) | (p[2] * a / 255);
+            *(uint32_t*)(dst + y * dstride + x * 4) = px;
+        }
+    }
+
+    cairo_surface_mark_dirty(surface);
+    return surface;
+}
+
+// Borrowed pointer (cached), or nullptr when the app has no icon we can find.
+inline cairo_surface_t *app_icon(const std::string& app_id, int size)
+{
+    static std::map<std::string, cairo_surface_t*> cache;
+    const std::string key = app_id + "@" + std::to_string(size);
+    auto it = cache.find(key);
+    if (it != cache.end())
+    {
+        return it->second;
+    }
+
+    std::vector<std::string> names;
+    if (auto info = find_app_info(app_id))
+    {
+        GIcon *icon = g_app_info_get_icon(G_APP_INFO(info));
+        if (icon && G_IS_THEMED_ICON(icon))
+        {
+            auto list = g_themed_icon_get_names(G_THEMED_ICON(icon));
+            for (int i = 0; list && list[i]; i++)
+            {
+                names.push_back(list[i]);
+            }
+        } else if (icon && G_IS_FILE_ICON(icon))
+        {
+            if (char *path = g_file_get_path(g_file_icon_get_file(G_FILE_ICON(icon))))
+            {
+                names.push_back(path);
+                g_free(path);
+            }
+        }
+
+        g_object_unref(info);
+    }
+
+    names.push_back(app_id);
+    std::string lower = app_id;
+    std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+    names.push_back(lower);
+
+    cairo_surface_t *result = nullptr;
+    for (auto& name : names)
+    {
+        auto path = find_icon_file(name);
+        if (path.empty())
+        {
+            continue;
+        }
+
+        GError *err   = nullptr;
+        GdkPixbuf *pb = gdk_pixbuf_new_from_file_at_scale(path.c_str(), size, size, TRUE, &err);
+        if (err)
+        {
+            g_error_free(err);
+        }
+
+        if (pb)
+        {
+            result = surface_from_pixbuf(pb);
+            g_object_unref(pb);
+            break;
+        }
+    }
+
+    cache[key] = result;
+    return result;
+}
+
+#else
+inline cairo_surface_t *app_icon(const std::string&, int)
+{
+    return nullptr;
+}
+
+#endif
+
+// Paints the app's icon at X, Y in SIZE logical pixels; false when it has none.
+inline bool draw_icon(cairo_t *cr, const std::string& app_id, double x, double y, int size, float scale)
+{
+    const int px = std::max(1, (int)std::round(size * scale));
+    auto icon    = app_icon(app_id, px);
+    if (!icon)
+    {
+        return false;
+    }
+
+    const int iw = cairo_image_surface_get_width(icon);
+    cairo_save(cr);
+    cairo_translate(cr, x, y);
+    cairo_scale(cr, (double)size / iw, (double)size / iw);
+    cairo_set_source_surface(cr, icon, 0, 0);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+    cairo_paint(cr);
+    cairo_restore(cr);
+    return true;
+}
+
+// ------------------------------------------------------------ the picture --
+
+// SPACE fitted to the window's shape, centred, never larger than the window.
+inline wf::geometry_t fit_rect(wf::dimensions_t window, wf::geometry_t space)
+{
+    if ((window.width <= 0) || (window.height <= 0))
+    {
+        return {space.x + space.width / 2, space.y + space.height / 2, 0, 0};
+    }
+
+    double f = std::min({(double)space.width / window.width, (double)space.height / window.height, 1.0});
+    int w    = std::max(1, (int)std::round(window.width * f));
+    int h    = std::max(1, (int)std::round(window.height * f));
+    return {space.x + (space.width - w) / 2, space.y + (space.height - h) / 2, w, h};
+}
+
+class view_preview_t
+{
+  public:
+    // ON_DAMAGE runs when the window's contents change (never while this
+    // preview is itself being rendered).
+    view_preview_t(wayfire_toplevel_view view, std::function<void()> on_damage) :
+        view(view), ref(view->shared_from_this()), on_damage(std::move(on_damage))
+    {}
+
+    ~view_preview_t()
+    {
+        children.clear();
+        if (fb.fb != (uint32_t)-1)
+        {
+            OpenGL::render_begin();
+            fb.release();
+            OpenGL::render_end();
+        }
+    }
+
+    view_preview_t(const view_preview_t&) = delete;
+    view_preview_t& operator =(const view_preview_t&) = delete;
+
+    wayfire_toplevel_view view;
+
+    wf::dimensions_t window_size() const
+    {
+        auto g = view->get_geometry();
+        return {g.width, g.height};
+    }
+
+    // Draws the picture into RECT of TARGET (inside a render instance's
+    // render()), refreshing it first if the window changed.
+    void draw(const wf::render_target_t& target, const wf::geometry_t& rect,
+        const wf::region_t& damage, float alpha)
+    {
+        if ((rect.width <= 0) || (rect.height <= 0) || (alpha <= 0.0f))
+        {
+            return;
+        }
+
+        refresh(rect, target.scale);
+        if (!have_picture)
+        {
+            return;
+        }
+
+        OpenGL::render_begin(target);
+        for (const auto& b : damage)
+        {
+            target.logic_scissor(wlr_box_from_pixman_box(b));
+            OpenGL::render_texture(wf::texture_t{fb.tex}, target, rect, glm::vec4(alpha));
+        }
+
+        OpenGL::render_end();
+    }
+
+    void mark_dirty()
+    {
+        dirty = true;
+    }
+
+  private:
+    std::shared_ptr<wf::view_interface_t> ref; // keeps the view object valid
+    std::function<void()> on_damage;
+    std::vector<wf::scene::render_instance_uptr> children;
+    wf::render_target_t fb;
+    wf::dimensions_t fb_size{0, 0};
+    wf::geometry_t fb_geometry{0, 0, 0, 0};
+    bool dirty = true;
+    bool in_refresh   = false;
+    bool have_picture = false;
+
+    void refresh(const wf::geometry_t& rect, float out_scale)
+    {
+        auto geom = view->get_geometry();
+        if ((geom.width <= 0) || (geom.height <= 0) || !view->get_output())
+        {
+            return;
+        }
+
+        // Twice the size shown (smoother when scaled down), at most the
+        // window's own size.
+        const int w = std::max(1, std::min((int)std::ceil(rect.width * out_scale * 2),
+            (int)std::ceil(geom.width * out_scale)));
+        const int h = std::max(1, std::min((int)std::ceil(rect.height * out_scale * 2),
+            (int)std::ceil(geom.height * out_scale)));
+        if (!dirty && (fb_size == wf::dimensions_t{w, h}) && (fb_geometry == geom))
+        {
+            return;
+        }
+
+        in_refresh = true;
+        OpenGL::render_begin();
+        fb.allocate(w, h);
+        OpenGL::render_end();
+        fb.geometry = geom;
+        fb.scale    = (float)w / geom.width;
+        fb.subbuffer.reset();
+        fb.wl_transform = WL_OUTPUT_TRANSFORM_NORMAL;
+        fb.transform    = glm::mat4(1.0);
+
+        children.clear();
+        view->get_surface_root_node()->gen_render_instances(children,
+            [this] (const wf::region_t&)
+        {
+            if (!in_refresh)
+            {
+                dirty = true;
+                if (on_damage)
+                {
+                    on_damage();
+                }
+            }
+        }, view->get_output());
+
+        wf::scene::render_pass_params_t params;
+        params.instances = &children;
+        params.target    = fb;
+        params.damage    = wf::region_t{geom};
+        params.background_color = {0.0f, 0.0f, 0.0f, 0.0f};
+        wf::scene::run_render_pass(params, wf::scene::RPASS_CLEAR_BACKGROUND);
+
+        fb_size      = {w, h};
+        fb_geometry  = geom;
+        dirty        = false;
+        have_picture = true;
+        in_refresh   = false;
+    }
+};
+
+// ----------------------------------------------------------------- fades --
+
+// Time-based fade for a card; the owner drives it from a pre-render hook.
+struct fade_t
+{
+    double from = 0.0, to = 0.0;
+    int64_t start   = 0;
+    int duration_ms = 100;
+
+    void set(double target, int ms)
+    {
+        from  = value();
+        to    = target;
+        start = wf::get_current_time();
+        duration_ms = std::max(0, ms);
+    }
+
+    double value() const
+    {
+        if (duration_ms <= 0)
+        {
+            return to;
+        }
+
+        double t = (double)(wf::get_current_time() - start) / duration_ms;
+        t = std::clamp(t, 0.0, 1.0);
+        return from + (to - from) * t;
+    }
+
+    bool running() const
+    {
+        return (duration_ms > 0) && (wf::get_current_time() - start < duration_ms);
+    }
+};
+
+// ------------------------------------------------------------ card node --
+//
+// A scene node for a card in an output's overlay layer (output-local
+// coordinates). Its owner supplies the bounding box and draws it; with a
+// pointer handler set it also takes the pointer while the pointer is over
+// the box (and ACCEPTS, when set, agrees).
+class card_node_t : public wf::scene::node_t
+{
+  public:
+    std::function<wf::geometry_t()> bbox;
+    std::function<void(const wf::render_target_t&, const wf::region_t&)> paint;
+    wf::pointer_interaction_t *pointer = nullptr;
+    std::function<bool(wf::pointf_t)> accepts;
+
+    card_node_t() : node_t(false)
+    {}
+
+    std::string stringify() const override
+    {
+        return "kite card";
+    }
+
+    wf::geometry_t get_bounding_box() override
+    {
+        return bbox ? bbox() : wf::geometry_t{0, 0, 0, 0};
+    }
+
+    std::optional<wf::scene::input_node_t> find_node_at(const wf::pointf_t& at) override
+    {
+        if (pointer && (get_bounding_box() & at) && (!accepts || accepts(at)))
+        {
+            wf::scene::input_node_t result;
+            result.node = this;
+            result.local_coords = at;
+            return result;
+        }
+
+        return {};
+    }
+
+    wf::pointer_interaction_t& pointer_interaction() override
+    {
+        return pointer ? *pointer : node_t::pointer_interaction();
+    }
+
+    void damage(const wf::region_t& region)
+    {
+        wf::scene::node_damage_signal ev;
+        ev.region = region;
+        this->emit(&ev);
+    }
+
+    void gen_render_instances(std::vector<wf::scene::render_instance_uptr>& instances,
+        wf::scene::damage_callback push_damage, wf::output_t*) override
+    {
+        instances.push_back(std::make_unique<instance_t>(this, push_damage));
+    }
+
+  private:
+    class instance_t : public wf::scene::render_instance_t
+    {
+        std::shared_ptr<card_node_t> self;
+        wf::scene::damage_callback push_to_parent;
+        wf::signal::connection_t<wf::scene::node_damage_signal> on_damage =
+            [this] (wf::scene::node_damage_signal *ev) { push_to_parent(ev->region); };
+
+      public:
+        instance_t(card_node_t *self, wf::scene::damage_callback push)
+        {
+            this->self = std::dynamic_pointer_cast<card_node_t>(self->shared_from_this());
+            this->push_to_parent = push;
+            self->connect(&on_damage);
+        }
+
+        void schedule_instructions(std::vector<wf::scene::render_instruction_t>& instructions,
+            const wf::render_target_t& target, wf::region_t& damage) override
+        {
+            wf::region_t ours = damage & self->get_bounding_box();
+            if (!ours.empty())
+            {
+                instructions.push_back(wf::scene::render_instruction_t{
+                    .instance = this,
+                    .target   = target,
+                    .damage   = std::move(ours),
+                });
+            }
+        }
+
+        void render(const wf::render_target_t& target, const wf::region_t& region) override
+        {
+            if (self->paint)
+            {
+                self->paint(target, region);
+            }
+        }
+    };
+};
+}
+}

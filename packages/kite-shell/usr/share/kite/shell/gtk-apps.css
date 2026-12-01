@@ -60,15 +60,19 @@ decoration { border-radius: 8px 8px 0 0; }
 .tiled-right decoration, .tiled-bottom decoration, .tiled-left decoration,
 .maximized .titlebar, .fullscreen .titlebar, .tiled .titlebar, .tiled-top .titlebar,
 .tiled-right .titlebar, .tiled-bottom .titlebar, .tiled-left .titlebar { border-radius: 0; }
-/* Tooltips float, so they take the same 8 px (the theme's are 2 to 5 px). */
-tooltip, tooltip.background.csd, tooltip.csd decoration { border-radius: 8px; }
+/* Corners follow the size (docs/DESKTOP2.md, "radius by size"; the steps are
+ * listed in kite-ui.css). A tooltip is a line or two of text, 26 to 40 px
+ * high: 5 px. */
+tooltip, tooltip.background.csd, tooltip.csd decoration { border-radius: 5px; }
 
-/* The theme draws a few buttons as pills (button.circular, button.close,
- * the scroll-bar arrows of overlay bars): rounded rectangles here, like
- * every KiteOS control (owner, 2026-12-01: "no rounded pills like android").
- * Radio buttons stay round, as in Windows 11; toggle switches stay pills
- * (owner: "for the switch keep it pills"). */
+/* The theme draws a few buttons as pills (button.circular, button.close):
+ * they are buttons, so rounded rectangles here (24 to 32 px: 4 px), like
+ * every KiteOS control. Pills only where Windows 11 has them: toggle
+ * switches, slider tracks and round thumbs, progress bars and scroll-bar
+ * thumbs; radio buttons stay round. */
 button.circular, button.close:not(.titlebutton) { border-radius: 4px; }
+scrollbar slider { border-radius: 999px; }
+switch, switch slider, progressbar trough, progressbar progress { border-radius: 999px; }
 
 /* No line under the title bar (owner, 2026-12-01: "i dont like the line
  * below title bar"): the header runs straight into the window, as in

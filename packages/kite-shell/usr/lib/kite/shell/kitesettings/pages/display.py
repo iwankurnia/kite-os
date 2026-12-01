@@ -193,7 +193,7 @@ class Page(BasePage):
                 rates = randr.refresh_rates(shown, w, h)
                 self.apply({section: {"mode": randr.mode_value(w, h, rates[0] if rates else None)}})
 
-            drop = widgets.dropdown(items, "%dx%d" % size, on_size, width=170)
+            drop = widgets.dropdown(items, "%dx%d" % size, on_size, width=220)
             drop.set_sensitive(len(items) > 1)
             card.add_row(row("resolution", "How many pixels the screen shows", drop))
 
@@ -205,7 +205,7 @@ class Page(BasePage):
                 self.apply({section: {"mode": randr.mode_value(size[0], size[1], float(value))}})
 
             drop = widgets.dropdown(rate_items, "%.3f" % current_rate if current_rate is not None else None,
-                                    on_rate, width=170)
+                                    on_rate, width=220)
             drop.set_sensitive(len(rate_items) > 1)
             card.add_row(row("refresh", "Higher is smoother; lower saves a little battery", drop))
 
@@ -214,7 +214,7 @@ class Page(BasePage):
                 scales = sorted(scales + [out["scale"]])
             drop = widgets.dropdown(scale_items(scales, self.suggested.get(name)), "%.2f" % out["scale"],
                                     lambda value: self.apply({section: {"scale": value.rstrip("0").rstrip(".")}}),
-                                    width=170)
+                                    width=220)
             drop.set_sensitive(len(scales) > 1)
             card.add_row(row("scale", "Makes everything on the screen larger", drop))
 

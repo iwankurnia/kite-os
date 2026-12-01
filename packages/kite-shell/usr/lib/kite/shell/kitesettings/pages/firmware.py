@@ -78,8 +78,9 @@ class Page(BasePage):
             self.head.set_text("Not available")
             self.line.set_text(firmware.NOT_INSTALLED)
             widgets.show(self.device_section, False)
-            self.check_button.set_sensitive(False)
+            widgets.show(self.check_button, False)     # nothing to check with: no dead button
             return
+        widgets.show(self.check_button, True)
         if found is None:
             self.head.set_text("The firmware service did not answer")
             self.line.set_text("fwupd is not running. Restart the computer and try again.")

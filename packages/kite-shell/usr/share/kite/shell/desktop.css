@@ -1,0 +1,45 @@
+/* The desktop's own bits (kiteshell.desktop), loaded by that module after
+ * shell.css. The icons themselves are drawn by the module (white names
+ * with a soft shadow, see-through highlights with corners scaled to the
+ * cell: 6 px for small icons, 8 px for medium and large); here are the menus'
+ * extras and the box for renaming in place.
+ *
+ * Menus are shell.css's menu.kite-menu (8 px card, 4 px items, Windows 11's
+ * order); every row has a 16 px slot on the left for an icon, a check mark
+ * or the dot of the chosen option.
+ */
+
+menu.kite-desktop-menu {
+    min-width: 220px;
+    font-size: 9.5pt;
+}
+menu.kite-desktop-menu menuitem { min-height: 32px; }
+menu.kite-desktop-menu menuitem image { color: alpha(@theme_fg_color, 0.78); }
+menu.kite-desktop-menu menuitem:disabled image { color: alpha(@theme_fg_color, 0.32); }
+menu.kite-desktop-menu menuitem .lead { min-width: 16px; min-height: 16px; }
+menu.kite-desktop-menu menuitem .dot {
+    min-width: 6px;
+    min-height: 6px;
+    border-radius: 3px;
+    background-color: @theme_fg_color;
+}
+/* The submenu arrow: quiet. */
+menu.kite-desktop-menu menuitem arrow {
+    min-width: 12px;
+    min-height: 12px;
+    color: alpha(@theme_fg_color, 0.62);
+}
+
+/* Renaming in place: a light text box under the icon, as in Windows (a
+ * 22 px field: 3 px corners, by the radius-by-size rule). */
+.kite-desktop entry.desktop-rename {
+    min-height: 0;
+    padding: 2px 6px;
+    border-radius: 3px;
+    border: 1px solid @theme_selected_bg_color;
+    box-shadow: 0 1px 4px alpha(black, 0.25);
+    background-color: @theme_base_color;
+    color: @theme_text_color;
+    font-family: Inter, sans-serif;
+    font-size: 9pt;
+}

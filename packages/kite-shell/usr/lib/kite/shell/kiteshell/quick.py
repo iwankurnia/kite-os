@@ -273,6 +273,33 @@ def device_state_text(dev, busy=None):
     return "Not paired"
 
 
+def parse_sinks(json_text, default=""):
+    """`pactl -f json list sinks` and the default sink's name: [{"name",
+    "label", "icon", "active"}], the one in use first, then by label."""
+    import json
+    try:
+        sinks = json.loads(json_text or "[]")
+    except ValueError:
+        return []
+    out = []
+    for sink in sinks if isinstance(sinks, list) else []:
+        if not isinstance(sink, dict) or not sink.get("name"):
+            continue
+        props = sink.get("properties") or {}
+        label = sink.get("description") or props.get("device.description") or sink["name"]
+        kind = " ".join(str(props.get(k, "")) for k in ("device.form_factor", "device.icon_name",
+                                                         "device.bus")).lower() + " " + label.lower()
+        if "headphone" in kind or "headset" in kind:
+            icon = "audio-headphones-symbolic"
+        elif "hdmi" in kind or "displayport" in kind or "monitor" in kind:
+            icon = "video-display-symbolic"
+        else:
+            icon = "audio-speakers-symbolic"
+        out.append({"name": sink["name"], "label": label, "icon": icon,
+                    "active": sink["name"] == (default or "").strip()})
+    return sorted(out, key=lambda s: (not s["active"], s["label"].casefold()))
+
+
 def device_action(dev):
     """The button an expanded device row offers."""
     if dev.get("connected"):
@@ -723,11 +750,12 @@ def _make_card(app):
             self.face.pack_start(self.main, True, True, 0)
             if on_more is not None:
                 css(self.face, "split")
+                self.face.set_homogeneous(True)            # two equal halves, as on Windows
                 more = css(Gtk.Button(), "tile-more")
                 more.add(image("pan-end-symbolic"))
                 more.set_tooltip_text("Choose a %s" % ("network" if title == "Wi-Fi" else "device"))
                 more.connect("clicked", lambda _b: on_more())
-                self.face.pack_start(more, False, False, 0)
+                self.face.pack_start(more, True, True, 0)
             self.label = label(title, "tile-title", ellipsize=Pango.EllipsizeMode.END,
                                max_width_chars=11, justify=Gtk.Justification.CENTER)
             self.pack_start(self.face, False, False, 0)
@@ -792,7 +820,7 @@ def _make_card(app):
         """A chooser page: back arrow, title, switch; a list; a link into
         Settings at the bottom."""
 
-        def __init__(self, card, title, settings_page, settings_text):
+        def __init__(self, card, title, settings_page, settings_text, switch=True):
             super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             css(self, "chooser")
             self.card = card
@@ -807,7 +835,8 @@ def _make_card(app):
             self.switch = Gtk.Switch(valign=Gtk.Align.CENTER)
             self.switch_busy = False
             self.switch.connect("notify::active", self.on_switch)
-            head.pack_end(self.switch, False, False, 0)
+            if switch:
+                head.pack_end(self.switch, False, False, 0)
             self.pack_start(head, False, False, 0)
             self.scroller = Gtk.ScrolledWindow()
             self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -1149,6 +1178,62 @@ def _make_card(app):
         def switched(self, on):
             self.card.bluetooth.set_powered(on)
 
+    class OutputPage(Page):
+        """Where the sound goes: the sound server's outputs, a click picks
+        one. Read once each time the page is shown (two short pactl runs)."""
+
+        def __init__(self, card):
+            super().__init__(card, "Sound output", "sound", "More sound settings", switch=False)
+            self.sinks = {}
+
+        def entered(self):
+            self.message("")
+            try:
+                proc = Gio.Subprocess.new(["sh", "-c", "pactl -f json list sinks; printf '\\036';"
+                                           " pactl get-default-sink"],
+                                          Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
+            except GLib.Error:
+                self.message("There is no sound server.")
+                return
+            proc.communicate_utf8_async(None, None, self.on_read)
+
+        def on_read(self, proc, result):
+            try:
+                _ok, out, _err = proc.communicate_utf8_finish(result)
+            except GLib.Error:
+                out = ""
+            if self.card.page != "output":
+                return
+            listing, _sep, default = (out or "").partition("\x1e")
+            sinks = parse_sinks(listing, default)
+            self.sinks = {s["name"]: s for s in sinks}
+            self.message("" if sinks else "There are no sound outputs.")
+            for row, sink in zip(self.show_rows([s["name"] for s in sinks]), sinks):
+                row.icon.set_from_icon_name(sink["icon"], Gtk.IconSize.MENU)
+                row.name.set_text(sink["label"])
+                row.sub.set_text("In use" if sink["active"] else "")
+                row.sub.set_visible(sink["active"])
+                ctx = row.get_style_context()
+                if sink["active"]:
+                    ctx.add_class("current")
+                else:
+                    ctx.remove_class("current")
+
+        def left(self):
+            self.clear()
+
+        def toggle_row(self, row):
+            """A click picks that output at once (nothing to expand)."""
+            sink = self.sinks.get(row.key)
+            if sink is None or sink["active"]:
+                return
+            try:
+                proc = Gio.Subprocess.new(["pactl", "set-default-sink", sink["name"]],
+                                          Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
+                proc.wait_async(None, lambda *_a: self.card.page == "output" and self.entered())
+            except GLib.Error as e:
+                print("kiteshell.quick: sound output: %s" % e.message)
+
     # ------------------------------------------------------------ the card
     class Card(popup.Popup):
         name = "quick"
@@ -1187,15 +1272,18 @@ def _make_card(app):
                                    interpolate_size=True)
             card.pack_start(self.stack, False, False, 0)
 
-            body = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16), "quick-body")
-            self.tiles = Gtk.Grid(column_spacing=16, row_spacing=12, column_homogeneous=True)
+            # Main page: tiles | line | sliders (the lines run the card's width).
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self.tiles = css(Gtk.Grid(column_spacing=8, row_spacing=16, column_homogeneous=True), "quick-tiles")
             self.wifi = Tile("Wi-Fi", self.toggle_wifi, lambda: self.show_page("wifi"))
             self.bt = Tile("Bluetooth", self.toggle_bluetooth, lambda: self.show_page("bluetooth"))
             self.dnd = Tile("Do not disturb", self.toggle_dnd)
             self.mode = Tile("Power mode", self.step_mode)
             body.pack_start(self.tiles, False, False, 0)
+            self.tiles_line = css(Gtk.Box(), "quick-line")
+            body.pack_start(self.tiles_line, False, False, 0)
 
-            self.sliders = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            self.sliders = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), "quick-sliders")
             sun = css(Gtk.Box(), "slider-icon")
             sun.pack_start(image("display-brightness-symbolic"), True, True, 0)
             sun.set_tooltip_text("Brightness")
@@ -1211,14 +1299,25 @@ def _make_card(app):
             self.volume = self.scale(0, 100, 5)
             self.volume.connect("value-changed", self.on_volume)
             self.volume_row = self.slider_row(self.mute, self.volume)
+            # The sound output chooser, as Windows has it at the volume's end.
+            self.output = css(Gtk.Button(), "slider-button", "output-button")
+            out = Gtk.Box(spacing=2)
+            out.pack_start(image("audio-speakers-symbolic"), False, False, 0)
+            out.pack_start(image("pan-end-symbolic", 12), False, False, 0)
+            self.output.add(out)
+            self.output.set_tooltip_text("Choose a sound output")
+            self.output.connect("clicked", lambda _b: self.show_page("output"))
+            self.volume_row.pack_end(self.output, False, False, 0)
             self.sliders.pack_start(self.volume_row, False, False, 0)
             body.pack_start(self.sliders, False, False, 0)
             self.stack.add_named(body, "main")
 
             self.wifi_page = WifiPage(self)
             self.bt_page = BluetoothPage(self)
+            self.out_page = OutputPage(self)
             self.stack.add_named(self.wifi_page, "wifi")
             self.stack.add_named(self.bt_page, "bluetooth")
+            self.stack.add_named(self.out_page, "output")
 
             foot = css(Gtk.Box(spacing=4), "quick-foot")
             self.battery_box = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
@@ -1286,6 +1385,8 @@ def _make_card(app):
                 self.wifi_page.left()
             elif old == "bluetooth":
                 self.bt_page.left()
+            elif old == "output":
+                self.out_page.left()
             T = Gtk.StackTransitionType
             how = (T.SLIDE_LEFT if name != "main" else T.SLIDE_RIGHT) if animate else T.NONE
             self.stack.set_visible_child_full(name, how)
@@ -1293,6 +1394,8 @@ def _make_card(app):
                 self.wifi_page.entered()
             elif name == "bluetooth":
                 self.bt_page.entered()
+            elif name == "output":
+                self.out_page.entered()
             else:
                 self.refresh()
 
@@ -1385,7 +1488,8 @@ def _make_card(app):
             bluetooth = self.bluetooth.state
             if bluetooth["adapters"]:
                 on = bluetooth["powered"]
-                text = bluetooth_detail(bluetooth) if on and bluetooth["connected"] else "Bluetooth"
+                text = ((bluetooth_detail(bluetooth) if bluetooth["connected"] else "Not connected")
+                    if on else "Bluetooth")
                 self.bt.set("bluetooth-active-symbolic" if on else "bluetooth-disabled-symbolic", text, on,
                             "Bluetooth: %s" % bluetooth_detail(bluetooth))
                 wanted.append(self.bt)
@@ -1412,6 +1516,7 @@ def _make_card(app):
                     self.tiles.attach(filler, i, 0, 1, 1)
                     filler.show()
             self.tiles.set_visible(bool(wanted))
+            self.tiles_line.set_visible(bool(wanted))
 
         def refresh_sliders(self):
             self.busy = True

@@ -164,6 +164,13 @@ def icon_px(size):
     return SIZES.get(size, SIZES["medium"])[0]
 
 
+def highlight_radius(height):
+    """Corners scaled to the element (the owner's shape rule): about a
+    twelfth of the cell's height, 3 px at least and 8 px at most (small 6,
+    medium and large 8: the card radius)."""
+    return max(3, min(8, int(round(height / 12.0))))
+
+
 def grid_size(width, height, cell, margin=MARGIN):
     """(columns, rows) of CELL = (w, h) that fit WIDTH x HEIGHT, at least 1x1."""
     cw, ch = cell

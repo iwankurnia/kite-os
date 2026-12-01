@@ -262,9 +262,6 @@ def _make_calendar(app):
             self.date.get_style_context().add_class("calendar-date")
             self.cal_card.pack_start(self.day, False, False, 0)
             self.cal_card.pack_start(self.date, False, False, 0)
-            line = Gtk.Box()
-            line.get_style_context().add_class("kite-line")
-            self.cal_card.pack_start(line, False, False, 0)
             self.calendar = Gtk.Calendar()
             self.calendar.set_display_options(Gtk.CalendarDisplayOptions.SHOW_HEADING |
                                               Gtk.CalendarDisplayOptions.SHOW_DAY_NAMES)

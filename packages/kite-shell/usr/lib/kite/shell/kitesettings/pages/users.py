@@ -142,6 +142,11 @@ class Page(BasePage):
         self.flow.set_homogeneous(True)
         self.flow.set_min_children_per_line(2)
         self.flow.set_max_children_per_line(4)
+        self.flow.set_column_spacing(4)
+        self.flow.set_row_spacing(4)
+        # three pictures in a four-wide line: at their own size from the left,
+        # not stretched, so the chosen one's frame hugs its picture
+        self.flow.set_halign(Gtk.Align.START)
         self.flow.connect("child-activated", self.on_background)
         self.backgrounds = {}
         own = kiteui.pill_button("Choose a picture…", icon="folder-pictures-symbolic")
@@ -235,7 +240,7 @@ class Page(BasePage):
 
     def show_face(self, pixbuf, path):
         self.avatar.set_pixbuf(pixbuf)
-        self.remove.set_sensitive(bool(path))
+        widgets.show(self.remove, bool(path))      # nothing to remove: no dead button
 
     def mark_background(self, current):
         for key, child in self.backgrounds.items():
@@ -286,7 +291,7 @@ class Page(BasePage):
         def done(note):
             self.say(note)
             self.avatar.set_pixbuf(None)
-            self.remove.set_sensitive(False)
+            widgets.show(self.remove, False)
             self.shown()
 
         kiteui.run_async(work, done, lambda e: self.say("Your picture could not be removed: %s" % e))

@@ -57,6 +57,40 @@ def status_icons(network, volume, battery):
     return icons
 
 
+LANGUAGES = {"us": "ENG", "gb": "ENG", "au": "ENG", "ca": "ENG", "ie": "ENG", "nz": "ENG",
+             "de": "DEU", "at": "DEU", "ch": "DEU", "fr": "FRA", "be": "FRA", "es": "ESP",
+             "latam": "ESP", "it": "ITA", "pt": "POR", "br": "POR", "nl": "NLD", "id": "IND",
+             "my": "MSA", "ru": "RUS", "ua": "UKR", "pl": "POL", "cz": "CES", "se": "SWE",
+             "no": "NOR", "dk": "DAN", "fi": "FIN", "tr": "TUR", "gr": "ELL", "jp": "JPN",
+             "kr": "KOR", "cn": "CHN", "th": "THA", "vn": "VIE", "ara": "ARA", "il": "HEB",
+             "in": "HIN", "hu": "HUN", "ro": "RON"}
+
+
+def layout_labels(value):
+    """Wayfire's xkb_layout ("us,de") as the bar's short names (["ENG",
+    "DEU"]), as Windows writes them."""
+    out = []
+    for code in (value or "").split(","):
+        code = code.strip().lower()
+        if code:
+            out.append(LANGUAGES.get(code, code.upper()[:3]))
+    return out
+
+
+def wayfire_layouts(path=None):
+    """The keyboard layouts the compositor was given (~/.config/kite/wayfire.ini)."""
+    import configparser
+    if path is None:
+        home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+        path = os.path.join(home, "kite", "wayfire.ini")
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        parser.read(path, encoding="utf-8")
+        return parser.get("input", "xkb_layout", fallback="us")
+    except (configparser.Error, OSError, UnicodeDecodeError):
+        return "us"
+
+
 def pick_icon(theme, names):
     """The first of NAMES the icon theme has (THEME: anything with
     has_icon()), else the last one."""
@@ -158,6 +192,30 @@ class Panel:
             right.pack_start(self.tray.widget, False, False, 0)
         except Exception as e:
             self.part_failed("tray", e)
+
+        # The keyboard layout, only when there is more than one (as Windows'
+        # "ENG"). The compositor tells clients nothing about which one is in
+        # use, so it shows the first and opens Settings > Keyboard.
+        self.layout_button = Gtk.Button()
+        self.layout_button.set_valign(Gtk.Align.CENTER)
+        self.layout_button.get_style_context().add_class("panel-button")
+        self.layout_button.get_style_context().add_class("layout")
+        self.layout_label = Gtk.Label()
+        self.layout_button.add(self.layout_label)
+        self.layout_button.set_no_show_all(True)
+        self.layout_label.show()
+        self.layout_button.connect("clicked", lambda _b: spawn(["kite-settings", "keyboard"]))
+        right.pack_start(self.layout_button, False, False, 0)
+        self.layout_monitor = None
+        self.show_layouts()
+        try:
+            home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+            self.layout_monitor = Gio.File.new_for_path(os.path.join(home, "kite", "wayfire.ini")).monitor_file(
+                Gio.FileMonitorFlags.NONE, None)
+            self.layout_monitor.set_rate_limit(500)
+            self.layout_monitor.connect("changed", lambda *_a: self.show_layouts())
+        except GLib.Error as e:
+            print("kiteshell.panel: %s" % e.message)
 
         self.quick_button = Gtk.Button()
         self.quick_button.set_valign(Gtk.Align.CENTER)
@@ -332,6 +390,12 @@ class Panel:
     def on_clock(self, button):
         from . import clock
         clock.toggle(self.app, button)
+
+    def show_layouts(self):
+        labels = layout_labels(wayfire_layouts())
+        self.layout_label.set_text(labels[0] if labels else "")
+        self.layout_button.set_tooltip_text("Keyboard layouts: %s" % ", ".join(labels))
+        self.layout_button.set_visible(len(labels) > 1)
 
     # ---- what the right end shows ----
     def on_time(self, time_text, date_text):

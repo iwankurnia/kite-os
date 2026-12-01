@@ -84,10 +84,12 @@ def rename(parent, path):
             return new
 
 
-def new_folder(parent, folder):
-    d, area = _dialog(parent, "New folder", 420)
-    area.pack_start(kiteui.label("New folder", "kite-title", "small"), False, False, 0)
-    default = names.free_name("New folder", lambda n: os.path.lexists(os.path.join(folder, n)), is_dir=True)
+def new_folder(parent, folder, title="New folder", default="New folder", is_dir=True):
+    """Ask for the name of a new folder (or, with IS_DIR False, a new file)
+    in FOLDER; returns the name, or None."""
+    d, area = _dialog(parent, title, 420)
+    area.pack_start(kiteui.label(title, "kite-title", "small"), False, False, 0)
+    default = names.free_name(default, lambda n: os.path.lexists(os.path.join(folder, n)), is_dir=is_dir)
     entry = Gtk.Entry(text=default, activates_default=True)
     kiteui.add_class(entry, "kite-field")
     area.pack_start(entry, False, False, 0)
@@ -109,10 +111,87 @@ def new_folder(parent, folder):
     entry.connect("changed", check)
     d.show_all()
     entry.grab_focus()
+    if not is_dir:
+        entry.select_region(0, len(names.split_ext(default)[0]))
     r = d.run()
     new = entry.get_text()
     d.destroy()
     return new if r == Gtk.ResponseType.OK and names.valid_name(new) is None else None
+
+
+# ------------------------------------------------- open a folder with ---
+
+def choose_folder_app(parent, folder_name, choices):
+    """"Choose another app…" for a folder. CHOICES(show_all) returns
+    [(kind, Gio.AppInfo)], kind "app" or "terminal". Returns (kind, app,
+    always) or None."""
+    d, area = _dialog(parent, "Open with", 440)
+    area.pack_start(kiteui.label("Open “%s” with" % folder_name, "kite-title", "small", wrap=True),
+                    False, False, 0)
+    listbox = Gtk.ListBox()
+    listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+    kiteui.add_class(listbox, "kite-sidebar", "kite-files-apps")
+    scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+    scroller.set_size_request(-1, 300)
+    scroller.add(listbox)
+    frame = Gtk.Box()
+    kiteui.add_class(frame, "kite-card", "kite-files-chooser")
+    frame.pack_start(scroller, True, True, 0)
+    area.pack_start(frame, True, True, 0)
+    always = Gtk.CheckButton(label="Always use it for folders")
+    row = Gtk.Box(spacing=8)
+    row.pack_start(always, True, True, 0)
+    show_all = kiteui.pill_button("Show all apps", flat=True, compact=True)
+    row.pack_end(show_all, False, False, 0)
+    area.pack_start(row, False, False, 0)
+    d.add_button("Cancel", Gtk.ResponseType.CANCEL)
+    ok = d.add_button("Open", Gtk.ResponseType.OK)
+    kiteui.add_class(ok, "suggested-action")
+    d.set_default_response(Gtk.ResponseType.OK)
+
+    def fill(every):
+        for child in listbox.get_children():
+            child.destroy()
+        for kind, app in choices(every):
+            r = Gtk.ListBoxRow()
+            r.choice = (kind, app)
+            box = Gtk.Box(spacing=12)
+            icon = app.get_icon()
+            image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.LARGE_TOOLBAR) if icon else \
+                kiteui.icon_image("application-x-executable-symbolic", 24)
+            image.set_pixel_size(24)
+            box.pack_start(image, False, False, 0)
+            name = app.get_display_name() + (" (in this folder)" if kind == "terminal" else "")
+            box.pack_start(kiteui.label(name, ellipsize=True), True, True, 0)
+            r.add(box)
+            listbox.add(r)
+        listbox.show_all()
+        first = listbox.get_row_at_index(0)
+        if first is not None:
+            listbox.select_row(first)
+        ok.set_sensitive(first is not None)
+
+    def selected(_l, r):
+        ok.set_sensitive(r is not None)
+        kind = r.choice[0] if r is not None else None
+        app = r.choice[1] if r is not None else None
+        can_default = kind == "app" and app is not None and "inode/directory" in (app.get_supported_types() or [])
+        always.set_sensitive(can_default)
+        if not can_default:
+            always.set_active(False)
+    listbox.connect("row-selected", selected)
+    listbox.connect("row-activated", lambda *_: d.response(Gtk.ResponseType.OK))
+    show_all.connect("clicked", lambda b: (fill(True), b.hide()))
+    fill(False)
+    d.show_all()
+    r = d.run()
+    row_ = listbox.get_selected_row()
+    keep = always.get_active()
+    d.destroy()
+    if r != Gtk.ResponseType.OK or row_ is None:
+        return None
+    kind, app = row_.choice
+    return kind, app, keep
 
 
 # ---------------------------------------------------------- properties ---

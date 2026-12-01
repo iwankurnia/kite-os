@@ -344,3 +344,91 @@ def test_pick_icon_falls_back_in_order():
     assert panel.pick_icon(Theme({"kite-start", "kiteos"}), panel.START_ICONS) == "kite-start"
     assert panel.pick_icon(Theme({"kiteos"}), panel.START_ICONS) == "kiteos"
     assert panel.pick_icon(Theme(set()), panel.TASKVIEW_ICONS) == panel.TASKVIEW_ICONS[-1]
+
+
+# ---------------------------------------------------------------- the choosers --
+def test_ap_secured():
+    assert not quick.ap_secured(0, 0, 0)
+    assert quick.ap_secured(1, 0, 0)                       # WEP: privacy flag only
+    assert quick.ap_secured(1, 0, 0x100)                   # WPA2-PSK
+    assert quick.ap_secured(0, 0x100, 0)
+
+
+def test_merge_networks_one_per_name_strongest_wins():
+    aps = [
+        {"ssid": "Home", "strength": 40, "secured": True, "path": "/ap/1"},
+        {"ssid": "Home", "strength": 80, "secured": True, "path": "/ap/2"},      # the 5 GHz twin
+        {"ssid": "Corner Cafe", "strength": 55, "secured": False, "path": "/ap/3"},
+        {"ssid": "Neighbour-5G", "strength": 30, "secured": True, "path": "/ap/4"},
+        {"ssid": "", "strength": 99, "secured": True, "path": "/ap/5"},           # hidden: left out
+        {"ssid": "Mixed", "strength": 20, "secured": False, "path": "/ap/6"},
+        {"ssid": "Mixed", "strength": 10, "secured": True, "path": "/ap/7"},
+    ]
+    nets = quick.merge_networks(aps, "Neighbour-5G")
+    assert [n["ssid"] for n in nets] == ["Neighbour-5G", "Home", "Corner Cafe", "Mixed"]
+    home = nets[1]
+    assert home["strength"] == 80 and home["path"] == "/ap/2" and not home["active"]
+    assert nets[0]["active"] and nets[0]["icon"].endswith("-symbolic")
+    assert nets[3]["secured"]                              # any secured access point makes it secured
+
+
+def test_merge_networks_ties_by_name():
+    nets = quick.merge_networks([{"ssid": "b", "strength": 50}, {"ssid": "A", "strength": 50}])
+    assert [n["ssid"] for n in nets] == ["A", "b"]
+    assert quick.merge_networks([]) == []
+
+
+def test_network_subtitle_and_password():
+    assert quick.network_subtitle({"active": True, "secured": True}) == "Connected, secured"
+    assert quick.network_subtitle({"active": True}) == "Connected"
+    assert quick.network_subtitle({"secured": True}, connecting=True) == "Connecting…"
+    assert quick.network_subtitle({"secured": False}) == "Open"
+    assert quick.password_ok("", False)
+    assert not quick.password_ok("short", True)
+    assert quick.password_ok("eightchr", True)
+    assert quick.password_ok("a" * 64, True) and not quick.password_ok("g" * 64, True)
+
+
+def test_bluetooth_devices():
+    objects = {
+        "/org/bluez/hci0": {"org.bluez.Adapter1": {"Powered": True}},
+        "/d/1": {"org.bluez.Device1": {"Alias": "Mouse", "Name": "Mouse", "Icon": "input-mouse", "Paired": True}},
+        "/d/2": {"org.bluez.Device1": {"Alias": "Headphones", "Name": "Headphones", "Icon": "audio-headphones",
+                                       "Paired": True, "Connected": True}},
+        "/d/3": {"org.bluez.Device1": {"Alias": "AA:BB:CC:DD:EE:FF", "Address": "AA:BB:CC:DD:EE:FF"}},
+        "/d/4": {"org.bluez.Device1": {"Alias": "Speaker", "Name": "Speaker"}},
+    }
+    devices = quick.bluetooth_devices(objects)
+    assert [d["name"] for d in devices] == ["Headphones", "Mouse", "Speaker", "AA:BB:CC:DD:EE:FF"]
+    assert devices[0]["icon"] == "audio-headphones-symbolic"
+    assert devices[2]["icon"] == "bluetooth-symbolic"
+    assert [quick.device_action(d) for d in devices] == ["Disconnect", "Connect", "Pair", "Pair"]
+    assert [quick.device_state_text(d) for d in devices[:3]] == ["Connected", "Paired", "Not paired"]
+    assert quick.device_state_text(devices[1], "Connecting…") == "Connecting…"
+
+
+def test_parse_sinks():
+    listing = json.dumps([
+        {"name": "speakers", "description": "Speakers", "properties": {}},
+        {"name": "hdmi", "description": "Monitor (HDMI)", "properties": {"device.bus": "pci"}},
+        {"name": "bt", "description": "Headphones", "properties": {"device.form_factor": "headphone"}},
+        {"description": "no name: left out"},
+    ])
+    sinks = quick.parse_sinks(listing, "hdmi\n")
+    assert [s["name"] for s in sinks] == ["hdmi", "bt", "speakers"]
+    assert sinks[0]["active"] and sinks[0]["icon"] == "video-display-symbolic"
+    assert sinks[1]["icon"] == "audio-headphones-symbolic"
+    assert quick.parse_sinks("not json") == [] and quick.parse_sinks("") == []
+
+
+# ---------------------------------------------------------------- keyboard layout on the bar --
+def test_layout_labels(tmp_path):
+    panel = pytest.importorskip("kiteshell.panel")
+    assert panel.layout_labels("us") == ["ENG"]
+    assert panel.layout_labels("us, de,xx") == ["ENG", "DEU", "XX"]
+    assert panel.layout_labels("") == []
+    ini = tmp_path / "wayfire.ini"
+    assert panel.wayfire_layouts(str(ini)) == "us"
+    ini.write_text("[input]\nxkb_layout = gb,id\nxkb_options = grp:alt_shift_toggle\n")
+    assert panel.wayfire_layouts(str(ini)) == "gb,id"
+    assert panel.layout_labels(panel.wayfire_layouts(str(ini))) == ["ENG", "IND"]

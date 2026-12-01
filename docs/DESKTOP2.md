@@ -241,6 +241,59 @@ Start's canvas, and the current KiteOS desktop.
   rows, page titles, empty states) so that every KiteOS app looks the same.
   The shell has its own `shell.css` with the same shapes.
 
+## The owner's UI checklist (every complaint so far, to apply everywhere)
+
+Owner, 2026-12-01 evening: "you know what i complain so far right about the
+ui, please fix that everywhere". Each line is something he pointed at on one
+screen; it holds for EVERY screen, app, pop-up and dialog. Every agent checks
+its own area against this list before reporting, and the audit checks all of
+it.
+
+1. **Title bars low**: 36 px header bars, 32 px compositor bars; nothing tall.
+2. **No line under the title bar**, and no stray separator lines anywhere
+   spacing or a background change can do the job (side-bar dividers,
+   lines before caption buttons, toolbar under-lines).
+3. **Caption buttons as Windows 11**: minimise, maximise, close on every
+   window; 46 px wide, full bar height, square hover, close red #c42b1c.
+4. **Taskbar as Windows 11**: Start and apps centred as one group; every
+   button the same size with 24 px coloured icons (Start = the app grid);
+   subtle hover (6 %/9 % tint, 4 px corners, no border); short running line;
+   the right end tidy and evenly spaced (tray with overflow, quick-settings
+   pill, clock).
+5. **Quick settings as Windows 11** (reference
+   `tests/rig/out/ref-win11-quick-settings.png`): tiles, labels under them,
+   round slider thumbs, Wi-Fi/Bluetooth/output choosers inside the card.
+6. **Notifications above the calendar** in the clock's pop-up.
+7. **Motion as Windows 11**: windows open and close with a small zoom and
+   fade, minimise towards the taskbar; nothing bouncy or slow.
+8. **Icons**: professional, not playful, and not dull (vividness level 3);
+   one consistent weight per row; complete (no fallback to another theme);
+   uniform sizes side by side.
+9. **Shapes**: no Android pills on buttons or fields; corners subtle and
+   scaled to the element's size; pills only where they fit (switches,
+   badges, tags, Task view labels, standalone search, slider tracks/thumbs).
+10. **Nothing crowded**: one job per row (Files: tabs row, command row,
+    action row, as Explorer); groups of related buttons together; a real
+    search field where search matters, not just a magnifier.
+11. **Nothing looks disabled unless it is**: a control with one choice still
+    reads normally.
+12. **Every window fits and its title bar is reachable**: 1366 x 768 first;
+    nothing opens off screen or taller than the screen.
+13. **Apps without their own title bar get ours**, light and Windows-like.
+14. **Task view**: white pill labels with a soft shadow, search by typing,
+    a desktop strip for several desktops.
+15. **Alt+Tab simple**: one light card of window previews, nothing moving
+    but the selection frame.
+16. **Hover previews** above taskbar buttons, with peek.
+17. **The desktop responds**: right-click menu and desktop icons.
+0. **Better than Windows 11 is welcome** (owner: "you more than welcome to
+   redefine the better ui than windows 11"). Windows 11 is the floor, not
+   the goal: where a screen can be clearer, calmer or quicker than Windows,
+   do it, and list it in the report as an improvement for the owner to see.
+18. **All apps look alike**: same header bar, cards, rows, buttons, spacing,
+    type and icons; Windows 11 is the reference, improved where it clearly
+    helps; selection without extra marker bars; a clear keyboard focus ring.
+
 ## The audit at the end (owner, 2026-12-01)
 
 "at the end I want you run Audit on the entire ui/ux things". When every part

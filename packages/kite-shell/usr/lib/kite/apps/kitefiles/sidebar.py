@@ -96,6 +96,7 @@ class Sidebar(Gtk.Box):
 
     __gsignals__ = {
         "open": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        "open-tab": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         "failed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         "dropped": (GObject.SignalFlags.RUN_FIRST, None, (object, str, str)),
         "eject": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
@@ -318,10 +319,15 @@ class Sidebar(Gtk.Box):
         gfile.mount_enclosing_volume(Gio.MountMountFlags.NONE, op, None, done)
 
     def _pressed(self, _list, event):
-        if event.type != Gdk.EventType.BUTTON_PRESS or event.button != 3:
+        if event.type != Gdk.EventType.BUTTON_PRESS or event.button not in (2, 3):
             return False
         row = self.list.get_row_at_y(int(event.y))
         if row is None:
+            return False
+        if event.button == 2:
+            if row.location and row.kind not in ("volume", "network"):
+                self.emit("open-tab", row.location)
+                return True
             return False
         menu = Gtk.Menu()
         kiteui.add_class(menu, "kite-files-menu")
@@ -332,12 +338,13 @@ class Sidebar(Gtk.Box):
             menu.append(mi)
         if row.location and row.kind not in ("volume", "network"):
             item("Open", lambda: self.emit("open", row.location))
+            item("Open in new tab", lambda: self.emit("open-tab", row.location))
             if row.kind not in ("trash", "recent"):
-                item("Open in New Window", lambda: Gio.Application.get_default().open_window(row.location))
+                item("Open in new window", lambda: Gio.Application.get_default().open_window(row.location))
         if row.kind == "trash":
             item("Empty Trash", lambda: self.get_toplevel().activate_action("empty-trash", None))
         if row.kind == "bookmark":
-            item("Remove from Bookmarks", lambda: remove_bookmark(row.bookmark_uri))
+            item("Remove from bookmarks", lambda: remove_bookmark(row.bookmark_uri))
         if row.kind == "mount" and row.obj is not None and (row.obj.can_eject() or row.obj.can_unmount()):
             item("Eject" if row.obj.can_eject() else "Unmount", lambda: self.emit("eject", row.obj))
         if not menu.get_children():
