@@ -328,7 +328,44 @@ class AppButton:
         self.button.add(overlay)
         self.button.connect("clicked", self.on_clicked)
         self.button.connect("button-press-event", self.on_press)
+        # Where the button is, for the compositor's minimise animation (the
+        # window shrinks towards it): sent after each move of the button.
+        self.geometry_due = 0
+        self.button.connect("size-allocate", lambda *_a: self.geometry_soon())
+        self.button.connect("destroy", lambda *_a: self.cancel_geometry())
         self.set_icon()
+
+    # ---- the minimise target ----
+    def geometry_soon(self):
+        from gi.repository import GLib
+        if not self.geometry_due:
+            self.geometry_due = GLib.idle_add(self.send_geometry)
+
+    def cancel_geometry(self):
+        from gi.repository import GLib
+        if self.geometry_due:
+            GLib.source_remove(self.geometry_due)
+            self.geometry_due = 0
+
+    def send_geometry(self):
+        from gi.repository import Gdk, GLib
+        self.geometry_due = 0
+        top = self.button.get_toplevel()
+        surface = top.get_window() if top is not None else None
+        spot = self.button.translate_coordinates(top, 0, 0) if surface is not None else None
+        if spot is None or not self.button.get_mapped():
+            return False
+        rect = Gdk.Rectangle()
+        rect.x, rect.y = spot
+        rect.width = self.button.get_allocated_width()
+        rect.height = self.button.get_allocated_height()
+        for window in self.windows:
+            try:
+                window.set_button_geometry(surface, rect)
+            except (GLib.Error, AttributeError, TypeError) as e:
+                print("kiteshell.taskbar: button geometry: %s" % e)
+                break
+        return False
 
     # ---- looks ----
     def name(self):
@@ -359,9 +396,12 @@ class AppButton:
 
     def set_windows(self, windows):
         had = bool(self.windows)
+        new = [w for w in windows if w not in self.windows]
         self.windows = list(windows)
         if self.info is None and not had and self.windows:
             self.set_icon()
+        if new:
+            self.geometry_soon()
 
     def active(self):
         for window in self.windows:

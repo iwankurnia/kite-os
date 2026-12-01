@@ -92,6 +92,7 @@ class Page(BasePage):
         slider = widgets.slider(-1.0, 1.0, 0.1, 0.0, lambda v: self.set_speed(option, v), settle_ms=250,
                                 width=200)
         label = widgets.value_label(speed_words(0.0))
+        label.set_size_request(48, -1)
         self.sliders[option] = slider
         self.value_labels[option] = label
         return self.row(key, subtitle, widgets.buttons(slider, label), title=title)

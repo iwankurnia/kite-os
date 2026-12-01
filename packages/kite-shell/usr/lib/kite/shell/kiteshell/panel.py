@@ -1,24 +1,69 @@
 """The taskbar: a 40 px bar along the bottom of the first monitor.
 
-    Start | Task view | pinned and running apps ......... tray | network volume battery | clock
+    .............. Start | Task view | pinned and running apps ..... tray | (net vol bat) | clock
+
+Start, Task view and the app buttons are one group in the true centre of the
+bar (as on Windows 11); the tray, the quick-settings pill and the clock stay
+at the right edge. When the group grows so wide that it would touch them, it
+moves left just enough. `"taskbar_align": "left"` in ~/.config/kite/desktop.json
+puts the group at the left end instead (re-read when the file changes).
 
 Start activates the shell's own `start` action when the shell has one (Start
 is a part of the shell), else it runs `kite-start`. Task view is the
-compositor's (`scale/toggle`). The three icons open quick settings, the clock
-opens the calendar.
+compositor's (`scale/toggle`). The quick-settings pill always shows the
+network and volume icons, and the battery's when there is one; the clock
+opens the calendar with the notifications above it.
 
 The bar is a layer-shell surface (namespace `kite-panel`, exclusive zone 40)
 with a 1 px line along its top. When its monitor goes away it moves to the
 one that is first then.
 
 Costs while idle: the clock's wake once a minute; everything else waits for
-signals (windows, tray items, network, battery, volume).
+signals (windows, tray items, network, battery, volume, desktop.json).
 """
-import gi
+import json
+import os
+
+ALIGNS = ("center", "left")
+
+
+def config_path():
+    home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(home, "kite", "desktop.json")
+
+
+def taskbar_align(path=None):
+    """desktop.json's "taskbar_align": "center" (the default) or "left"."""
+    try:
+        with open(path or config_path(), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return "center"
+    value = data.get("taskbar_align") if isinstance(data, dict) else None
+    value = value.strip().lower() if isinstance(value, str) else ""
+    if value == "centre":
+        value = "center"
+    return value if value in ALIGNS else "center"
+
+
+def status_icons(network, volume, battery):
+    """The quick-settings pill's icons, left to right: the network and the
+    volume always (offline or muted when there is no such service), the
+    battery only with one."""
+    icons = [network["icon"] if network else "network-offline-symbolic",
+             volume["icon"] if volume else "audio-volume-muted-symbolic"]
+    if battery:
+        icons.append(battery["icon"])
+    return icons
+
+
+# ---------------------------------------------------------------- GTK
+
+import gi  # noqa: E402
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
-from gi.repository import Gdk, GLib, Gtk, GtkLayerShell  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell  # noqa: E402
 
 from . import popup  # noqa: E402
 
@@ -51,6 +96,8 @@ class Panel:
         self.tray = None
         self.clock = None
         self.status = None
+        self.align = None
+        self.config_monitor = None
 
         self.window = Gtk.Window()
         self.window.set_decorated(False)
@@ -66,29 +113,29 @@ class Panel:
         GtkLayerShell.set_keyboard_mode(self.window, GtkLayerShell.KeyboardMode.NONE)
         self.window.connect("delete-event", lambda *_a: True)
 
-        bar = Gtk.Box()
-        bar.get_style_context().add_class("panel-bar")
-        self.window.add(bar)
+        # GtkBox's centre widget is centred on the whole bar and only pushed
+        # aside when it would overlap the ends: just what the group needs.
+        self.bar = Gtk.Box()
+        self.bar.get_style_context().add_class("panel-bar")
+        self.window.add(self.bar)
 
-        left = Gtk.Box(spacing=2)
-        left.get_style_context().add_class("panel-left")
+        self.group = Gtk.Box(spacing=2)
+        self.group.get_style_context().add_class("panel-group")
         self.start_button = self.button("kite-start-symbolic", "Start", self.on_start)
         self.start_button.get_style_context().add_class("start")
         self.taskview_button = self.button("kite-taskview-symbolic", "Task view", self.on_task_view)
-        left.pack_start(self.start_button, False, False, 0)
-        left.pack_start(self.taskview_button, False, False, 0)
-        bar.pack_start(left, False, False, 0)
-
+        self.group.pack_start(self.start_button, False, False, 0)
+        self.group.pack_start(self.taskview_button, False, False, 0)
         try:
             from . import taskbar
             self.taskbar = taskbar.Taskbar(app)
-            bar.pack_start(self.taskbar.widget, True, True, 0)
+            self.group.pack_start(self.taskbar.widget, False, False, 0)
         except Exception as e:
             self.part_failed("taskbar", e)
 
         right = Gtk.Box(spacing=2)
         right.get_style_context().add_class("panel-right")
-        bar.pack_end(right, False, False, 0)
+        self.bar.pack_end(right, False, False, 0)
         try:
             from . import tray
             self.tray = tray.Tray(app)
@@ -100,18 +147,9 @@ class Panel:
         self.quick_button.set_valign(Gtk.Align.CENTER)
         self.quick_button.get_style_context().add_class("panel-button")
         self.quick_button.get_style_context().add_class("quick")
-        icons = Gtk.Box(spacing=10)
-        self.network_icon = symbolic("network-offline-symbolic")
-        self.volume_icon = symbolic("audio-volume-high-symbolic")
-        self.battery_icon = symbolic("battery-level-100-symbolic")
-        for image in (self.network_icon, self.volume_icon, self.battery_icon):
-            image.set_no_show_all(True)
-            icons.pack_start(image, False, False, 0)
-        # shown when the computer has none of the three, so there is a button
-        self.plain_icon = symbolic("emblem-system-symbolic")
-        self.plain_icon.set_no_show_all(True)
-        icons.pack_start(self.plain_icon, False, False, 0)
-        self.quick_button.add(icons)
+        self.icons_box = Gtk.Box(spacing=10)
+        self.status_images = []
+        self.quick_button.add(self.icons_box)
         self.quick_button.connect("clicked", self.on_quick)
         right.pack_start(self.quick_button, False, False, 0)
 
@@ -152,9 +190,11 @@ class Panel:
         self.press.connect("released", lambda *_a: GLib.idle_add(self.press_over))
         self.press.connect("cancel", lambda *_a: GLib.idle_add(self.press_over))
 
+        self.set_align(taskbar_align())
+        self.watch_config()
         self.display.connect("monitor-added", lambda *_a: self.place())
         self.display.connect("monitor-removed", lambda *_a: self.place())
-        bar.show_all()
+        self.bar.show_all()
         self.place()
 
     @staticmethod
@@ -188,6 +228,38 @@ class Panel:
             GtkLayerShell.set_monitor(self.window, first)
         self.window.show()
 
+    # ---- centre or left ----
+    def set_align(self, align):
+        if align == self.align:
+            return
+        self.align = align
+        if self.group.get_parent() is not None:
+            if self.bar.get_center_widget() is self.group:
+                self.bar.set_center_widget(None)       # drops GTK's reference
+            else:
+                self.bar.remove(self.group)
+        if align == "left":
+            self.bar.pack_start(self.group, False, False, 0)
+        else:
+            self.bar.set_center_widget(self.group)
+        self.group.show_all()
+
+    def watch_config(self):
+        """desktop.json: the wallpaper's watch tells us when it has one."""
+        wallpaper = getattr(self.app, "parts", {}).get("wallpaper")
+        listeners = getattr(wallpaper, "listeners", None)
+        if isinstance(listeners, list):
+            listeners.append(lambda: self.set_align(taskbar_align()))
+            return
+        path = config_path()
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            self.config_monitor = Gio.File.new_for_path(path).monitor_file(Gio.FileMonitorFlags.NONE, None)
+            self.config_monitor.set_rate_limit(200)
+            self.config_monitor.connect("changed", lambda *_a: self.set_align(taskbar_align()))
+        except (OSError, GLib.Error) as e:
+            print("kiteshell.panel: %s" % e)
+
     # ---- the buttons ----
     def on_start(self, _button):
         if self.app.lookup_action("start") is not None:
@@ -218,15 +290,19 @@ class Panel:
 
     def on_status(self):
         status = self.status
-        shown = 0
-        for image, state in ((self.network_icon, status.network if status else None),
-                             (self.volume_icon, status.volume if status else None),
-                             (self.battery_icon, status.battery if status else None)):
-            if state:
-                image.set_from_icon_name(state["icon"], Gtk.IconSize.MENU)
-                shown += 1
-            image.set_visible(bool(state))
-        self.plain_icon.set_visible(shown == 0)
+        names = status_icons(status.network if status else None, status.volume if status else None,
+                             status.battery if status else None)
+        while len(self.status_images) < len(names):
+            image = symbolic("image-missing")
+            self.icons_box.pack_start(image, False, False, 0)
+            self.status_images.append(image)
+        for i, image in enumerate(self.status_images):
+            if i < len(names):
+                image.set_from_icon_name(names[i], Gtk.IconSize.MENU)
+                image.set_pixel_size(ICON)
+                image.show()
+            else:
+                image.hide()
         self.quick_button.set_tooltip_text(status.tooltip() if status else "Quick settings")
 
 

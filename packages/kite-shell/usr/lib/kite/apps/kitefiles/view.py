@@ -810,10 +810,7 @@ class FolderView(Gtk.Box):
 
     def _dnd(self, widget):
         actions = Gdk.DragAction.COPY | Gdk.DragAction.MOVE | Gdk.DragAction.LINK
-        if widget is self.grid:
-            widget.enable_model_drag_source(Gdk.ModifierType.BUTTON1_MASK, self.TARGETS, actions)
-        else:
-            widget.enable_model_drag_source(Gdk.ModifierType.BUTTON1_MASK, self.TARGETS, actions)
+        widget.enable_model_drag_source(Gdk.ModifierType.BUTTON1_MASK, self.TARGETS, actions)
         widget.connect("drag-data-get", self._drag_get)
         self._dnd_dest(widget, highlight=True)
 

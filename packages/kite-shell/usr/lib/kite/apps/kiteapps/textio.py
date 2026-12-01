@@ -26,14 +26,13 @@ def detect(data):
     head = data[:SNIFF]
     if b"\x00" in head:
         raise NotText("This file is not text (it contains binary data).")
+    controls = sum(1 for b in head if b < 32 and b not in (9, 10, 12, 13, 27))
+    if head and controls * 20 > len(head):
+        raise NotText("This file is not text (it contains binary data).")
     try:
         return "utf-8", data.decode("utf-8")
     except UnicodeDecodeError:
         pass
-    # An older single-byte file: accept it when it is mostly printable.
-    controls = sum(1 for b in head if b < 32 and b not in (9, 10, 12, 13, 27))
-    if head and controls * 20 > len(head):
-        raise NotText("This file is not text (it contains binary data).")
     return "iso-8859-1", data.decode("iso-8859-1")
 
 

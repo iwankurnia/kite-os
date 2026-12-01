@@ -78,7 +78,7 @@ def load_pages(window):
 
 class SettingsWindow(kiteui.Window):
     def __init__(self, app):
-        super().__init__(application=app, title="Settings", default_size=(980, 640))
+        super().__init__(application=app, title="Settings", default_size=(1040, 680))
         self.set_icon_name("preferences-system")
         self.set_size_request(720, 480)
         kiteui.add_class(self, "kite-settings")
@@ -313,6 +313,9 @@ class Settings(Gtk.Application):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self.on_signal)
 
     def on_signal(self):
+        for window in Gtk.Window.list_toplevels():     # an open dialog has its own loop: close it first
+            if window is not self.window:
+                window.destroy()
         if self.window is not None:
             self.window.on_close()
         self.quit()

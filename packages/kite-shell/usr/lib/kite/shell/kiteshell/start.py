@@ -47,13 +47,16 @@ CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~
 # took half a second of every opening on the N4020.
 ICON_CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
                           "kite-start", "icons")
+DESKTOP_JSON = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                            "kite", "desktop.json")
 SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
+DEBUG = bool(os.environ.get("KITE_START_DEBUG"))
 NAMESPACE = "kite-start"
 COLUMNS = 5
 WIDTH, HEIGHT = 580, 600
 GAP = 8                  # px to the screen's left edge and to the taskbar
 BAR = 40                 # the taskbar's height (its exclusive zone keeps us above it anyway)
-SLIDE = 12               # px the drawer travels while it fades in
+SLIDE = GAP              # px the drawer travels up while it fades in (from the bar)
 OPEN_MS = 140
 CLOSE_MS = 100
 # A click on the Start button (or the Search key) that takes the focus away
@@ -369,6 +372,27 @@ def drawer_height(monitor_height, bar=BAR, gap=GAP, wanted=HEIGHT):
     return max(240, min(wanted, monitor_height - bar - 2 * gap))
 
 
+def taskbar_align(path=None):
+    """Where the taskbar's Start button and apps sit: 'center' (the default,
+    like Windows 11) or 'left'; ~/.config/kite/desktop.json, key taskbar_align."""
+    try:
+        with open(path or DESKTOP_JSON) as f:
+            value = json.load(f).get("taskbar_align")
+    except (OSError, ValueError, AttributeError):
+        value = None
+    return "left" if value == "left" else "center"
+
+
+def drawer_x(align, monitor_width, width=WIDTH, gap=GAP):
+    """The drawer's left edge: centred on the monitor, or GAP from the left
+    edge with a left-aligned taskbar; never off the monitor."""
+    if align == "left":
+        x = gap
+    else:
+        x = (monitor_width - width) // 2
+    return max(0, min(x, monitor_width - width))
+
+
 def ease_out(t):
     t = min(1.0, max(0.0, t))
     return 1.0 - (1.0 - t) * (1.0 - t)
@@ -534,7 +558,9 @@ def _make_start(app):
             monitor = display.get_monitor(0) if display.get_n_monitors() else None
             if monitor is not None:
                 GtkLayerShell.set_monitor(self.window, monitor)
-                height = drawer_height(monitor.get_geometry().height)
+                geometry = monitor.get_geometry()
+                height = drawer_height(geometry.height)
+                self.card.set_margin_start(drawer_x(taskbar_align(), geometry.width))
             else:
                 height = HEIGHT
             self.card.set_size_request(WIDTH, height)
@@ -696,6 +722,15 @@ def _make_start(app):
             win.connect("button-press-event", self.on_press)
             win.connect("focus-out-event", self.on_focus_out)
             win.connect("notify::is-active", lambda w, *_: w.is_active() and setattr(self, "was_active", True))
+            if DEBUG:
+                def show_event(_w, e):
+                    if e.type not in (Gdk.EventType.MOTION_NOTIFY, Gdk.EventType.KEY_RELEASE):
+                        print("kiteshell.start: %s %s" % (e.type.value_nick, getattr(e, "x_root", "")),
+                              flush=True)
+                    return False
+                win.connect("event", show_event)
+                win.connect("notify::is-active", lambda w, *_: print(
+                    "kiteshell.start: active=%s" % w.is_active(), flush=True))
             self.window = win
 
             holder = Gtk.Box()
@@ -704,7 +739,7 @@ def _make_start(app):
             style(card, "kite-start")
             card.set_size_request(WIDTH, HEIGHT)
             self.card = card
-            holder.pack_start(card, False, False, 0)
+            holder.pack_start(card, True, True, 0)       # placed by halign/valign and margins
             win.add(holder)
 
             self.entry = Gtk.SearchEntry()
@@ -747,7 +782,7 @@ def _make_start(app):
             card.pack_start(self.footer(), False, False, 0)
             holder.show_all()
             self.layer.hide()
-            self.frev.set_reveal_child(False)
+            self.frev.hide()                             # see fold()
 
             # While a folder is open, a click anywhere else in the drawer (the
             # search box and the footer too) only closes the folder.
@@ -780,8 +815,25 @@ def _make_start(app):
             root.add(inner)
             fcard.pack_start(root, True, True, 0)
             self.frev.add(fcard)
+            self.frev.connect("notify::child-revealed", self.on_folded)
             self.fcard = fcard
             return self.frev
+
+        def fold(self, open_):
+            """Fade the folder card in or out. A closed card's revealer is
+            hidden as well: even unrevealed, its input window would sit over
+            the drawer's tiles and take their clicks."""
+            if open_:
+                self.frev.show()
+                self.frev.set_reveal_child(True)
+            elif self.frev.get_visible():
+                self.frev.set_reveal_child(False)
+                if not self.frev.get_mapped():
+                    self.frev.hide()
+
+        def on_folded(self, revealer, *_):
+            if not revealer.get_reveal_child() and not revealer.get_child_revealed():
+                revealer.hide()
 
         def quick_scrollbar(self, scroll):
             """A scroll bar that shows while the list scrolls or the pointer is
@@ -1026,7 +1078,7 @@ def _make_start(app):
             if self.folder is None or self.folder not in self.cfg["folders"] or self.entry.get_text().strip():
                 self.folder = None
                 self.layer.hide()
-                self.frev.set_reveal_child(False)
+                self.fold(False)
                 return
             members = self.cfg["folders"][self.folder]
             self.title.set_text(self.folder)
@@ -1035,7 +1087,7 @@ def _make_start(app):
             self.panel_box.pack_start(self.folder_flow, False, False, 0)
             self.panel_box.show_all()
             self.layer.show_all()
-            self.frev.set_reveal_child(True)
+            self.fold(True)
             # Focus on the apps, not the name: a stray key must not rename it.
             first = self.folder_flow.get_child_at_index(0)
             if first is not None and self.is_open:
@@ -1051,6 +1103,8 @@ def _make_start(app):
                 self.launch(key)
 
         def open_first(self, *_):
+            if DEBUG:
+                print("kiteshell.start: open first of %d lists" % len(self.flows), flush=True)
             for fb in self.flows:
                 child = fb.get_child_at_index(0)
                 if child is not None:

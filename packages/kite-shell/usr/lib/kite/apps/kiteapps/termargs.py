@@ -29,12 +29,18 @@ def build_parser():
 def parse_args(argv):
     """Return a dict: working_directory, hold, title, command (list or None).
     Raises ValueError on bad usage."""
-    args = build_parser().parse_args(list(argv))
-    command = args.command or None
-    if command and command[0] == "--":
-        command = command[1:] or None
-    if args.command is not None and not command:
-        raise ValueError("-e needs a command")
+    argv = list(argv)
+    command = None
+    for i, a in enumerate(argv):
+        if a in ("-e", "-x", "--command"):
+            command = argv[i + 1:]
+            argv = argv[:i]
+            if command and command[0] == "--":
+                command = command[1:]
+            if not command:
+                raise ValueError("-e needs a command")
+            break
+    args = build_parser().parse_args(argv)
     wd = args.working_directory
     if wd:
         wd = os.path.expanduser(wd)

@@ -69,6 +69,7 @@ class Wallpaper:
         self.config = config_path()
         self.path = wallpaper_path(self.config)
         self.stamp = stamp(self.path)
+        self.listeners = []                     # called when desktop.json changes
         self.windows = {}                       # monitor -> window
         self.cache = {}                         # (width, height, scale) -> surface
         self.display = Gdk.Display.get_default()
@@ -166,6 +167,11 @@ class Wallpaper:
 
     # ---- changes ----
     def on_config_changed(self, _monitor, _file, _other, _event):
+        for listener in list(self.listeners):     # the panel reads taskbar_align
+            try:
+                listener()
+            except Exception as e:
+                print("kiteshell.wallpaper: %s" % e)
         path = wallpaper_path(self.config)
         new = stamp(path)
         if new == self.stamp:

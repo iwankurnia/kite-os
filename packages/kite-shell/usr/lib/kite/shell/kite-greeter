@@ -66,6 +66,12 @@ def run(windowed):
         print("kite-greeter: no display", file=sys.stderr)
         return 1
 
+    if not windowed:
+        # The greeter's user has no settings of its own: the KiteOS look.
+        settings = Gtk.Settings.get_default()
+        settings.set_property("gtk-icon-theme-name", "Papirus-Light")
+        settings.set_property("gtk-font-name", "Inter 10")
+
     def twelve_hour():
         return os.environ.get("KITE_CLOCK_FORMAT") == "12h"
 
@@ -105,7 +111,9 @@ def run(windowed):
             card.go.get_accessible().set_name("Log in")
 
             if len(self.people) > 1:
-                flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=False,
+                # Up to three in a row, so that nine people still fit at 768 px.
+                flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                                   min_children_per_line=min(3, len(self.people)),
                                    max_children_per_line=3, halign=Gtk.Align.CENTER)
                 ui.add_class(flow, "kl-people")
                 for person in self.people[:9]:
@@ -259,7 +267,10 @@ def run(windowed):
                     card.say(notes, error=note_error)
             elif step.kind == "ready":
                 card.say(notes, error=note_error)
-                card.offer("Log in")
+                if self.login.asked:
+                    self.start_session()        # the password was the last step
+                else:
+                    card.offer("Log in")        # nothing to type for this account
             elif step.kind == "started":
                 save_state({"person": self.person, "session": self.session.id if self.session else None})
                 Gtk.main_quit()

@@ -93,7 +93,7 @@ def wt(w):
     """The weight a line is really drawn with."""
     if not GRID:
         return w
-    return 1.0 if w < 1.25 else 2.0 if w < 2.75 else float(math.floor(w + 0.5))
+    return 1.0 if w < 2.75 else float(math.floor(w + 0.5) - 1)
 
 
 def snap(v, w):
@@ -450,7 +450,7 @@ def s_bin(full=False):
     if full:
         return lid + rpoly([(3.6, 4.4), (12.4, 4.4), (11.8, 14.25), (4.2, 14.25)], [0.3, 0.3, 1.6, 1.6])
     return (lid + rline([(4.1, 4.4), (4.65, 13.5), (11.35, 13.5), (11.9, 4.4)], 1.3)
-            + line(6.65, 7.1, 6.75, 10.9, 1.3) + line(9.35, 7.1, 9.25, 10.9, 1.3))
+            + line(6.5, 7.5, 6.5, 10.5, 1) + line(9.5, 7.5, 9.5, 10.5, 1))
 
 
 def s_lens(r=4.4):
@@ -475,9 +475,18 @@ def s_wifi(lit=4):
     return [on] + ([dim(off)] if off else [])
 
 
-def s_net():
-    return (rrect(5.5, 1.5, 5, 4.5, 1.2) + rrect(1.25, 10, 5, 4.5, 1.2) + rrect(9.75, 10, 5, 4.5, 1.2)
-            + line(8, 6, 8, 8, 1.3) + rline([(3.75, 10), (3.75, 8), (12.25, 8), (12.25, 10)], 0.8, 1.3))
+def s_net(left=True, right=True, links=True):
+    """Three 1 px boxes on whole pixels joined by 1 px links (a box can be left out)."""
+    d = box(5, 1, 6, 5, 1.5, 1)
+    if left:
+        d += box(1, 10, 5, 5, 1.5, 1)
+    if right:
+        d += box(10, 10, 5, 5, 1.5, 1)
+    if links:
+        x0, x1 = (3 if left else 7), (13 if right else 8)
+        d += rrect(7, 6, 1, 2, 0) + rrect(x0, 8, x1 - x0, 1, 0)
+        d += (rrect(3, 9, 1, 1, 0) if left else "") + (rrect(12, 9, 1, 1, 0) if right else "")
+    return d
 
 
 S_SPEAKER = rpoly([(1.25, 5.9), (3.7, 5.9), (7, 2.9), (7, 13.1), (3.7, 10.1), (1.25, 10.1)], 0.9)
@@ -498,12 +507,20 @@ S_BOLT = [(8.5, 1.9), (4.3, 8.7), (6.9, 8.7), (5.9, 14.1), (10.4, 7.1), (7.7, 7.
 
 
 def s_battery(level=None, charging=False):
-    body = box(0.75, 4.25, 13, 7.5, 2.25, 1.25) + rrect(14.15, 6.2, 1.25, 3.6, 0.6)
+    # pixel plan: a 2 px case from x 0 to 14 and y 3 to 13, a 1 px gap, then
+    # the charge: up to 8 px wide and 4 px high, in whole pixels
+    # Charging: a small bolt stands in the right half and the charge keeps the
+    # left half (up to 4 px), so 20 % and 80 % charging still differ at 16 px.
+    body = box(0, 3, 14, 10, 2.5) + rrect(14, 6, 2, 4, 1)
+    room = 4 if charging else 8
     if level:
-        body += rrect(2.85, 6.35, max(8.8 * level / 100, 1.3), 3.3, 0.8)
+        body += rrect(3, 6, max(round(room * level / 100), 1), 4, 0.6)
     if charging:
-        return [cut([body], poly(inflate(S_BOLT, 1.0))), rpoly(S_BOLT, 0.35)]
+        return [cut([body], poly(inflate(S_BOLT_SMALL, 0.9))), rpoly(S_BOLT_SMALL, 0.3)]
     return [body]
+
+
+S_BOLT_SMALL = [(11.9, 2.3), (8.6, 8.4), (10.4, 8.4), (9.7, 13.7), (12.9, 7.3), (11.1, 7.3)]
 
 
 def s_bell():
@@ -531,8 +548,8 @@ def s_picture():
 
 
 def s_keyboard():
-    dots = "".join(circle(x, 6.75, 0.75) for x in (4.25, 6.75, 9.25, 11.75))
-    return box(1, 3.5, 14, 9, 2.1) + dots + line(5.25, 9.5, 10.75, 9.5, 1.3)
+    keys = "".join(rrect(x, 5, 2, 2, 0.5) for x in (3, 7, 11))
+    return box(0, 2, 16, 12, 2.5) + keys + rrect(5, 9, 6, 2, 0.8)
 
 
 def s_printer():
@@ -542,9 +559,9 @@ def s_printer():
 
 
 def s_globe():
-    east = arcp((3.2, 8), (8, 2.3), (8, 13.7), 1.3)
-    west = arcp((12.8, 8), (8, 13.7), (8, 2.3), 1.3)
-    return ring(8, 8, 5.75) + east + west + line(2.6, 8, 13.4, 8, 1.3)
+    east = arcp((2.4, 8), (8, 3), (8, 13), 1)
+    west = arcp((13.6, 8), (8, 13), (8, 3), 1)
+    return ring(8, 8, 6) + east + west + line(2.5, 8.5, 13.5, 8.5, 1)
 
 
 def s_clock():
@@ -638,21 +655,21 @@ sym("actions", "zoom-fit-best",
     + rrect(5.6, 5.6, 4.8, 4.8, 1.2))
 sym("actions", "zoom-original", box(1.75, 3, 12.5, 10, 2.1) + line(5.4, 6.2, 5.4, 9.8, 1.3)
     + line(10.6, 6.2, 10.6, 9.8, 1.3) + circle(8, 6.9, 0.7) + circle(8, 9.3, 0.7))
-S_ROTATE = (arc(8.4, 8.6, 5, 95, 360) + pline([(8.4, 1.3), (10.7, 3.6), (8.4, 5.9)]) + rrect(6.4, 6.6, 4, 4, 1))
+S_ROTATE = arc(8, 9, 5, 95, 360) + pline([(8, 1.5), (10.5, 4), (8, 6.5)])
 sym("actions", "object-rotate-right", S_ROTATE)
 sym("actions", "object-rotate-left", xf(S_ROTATE, MIRROR))
 sym("actions", "object-select", pline([(2.9, 8.4), (6.4, 11.9), (13.1, 4.6)]))
 sym("actions", "media-playback-start", rpoly([(4.4, 2.6), (13.4, 8), (4.4, 13.4)], 1.4))
-sym("actions", "media-playback-pause", rrect(3.6, 2.75, 3.2, 10.5, 1.1) + rrect(9.2, 2.75, 3.2, 10.5, 1.1))
-sym("actions", "media-playback-stop", rrect(3.25, 3.25, 9.5, 9.5, 2))
+sym("actions", "media-playback-pause", rrect(3, 3, 3, 10, 1) + rrect(10, 3, 3, 10, 1))
+sym("actions", "media-playback-stop", rrect(3, 3, 10, 10, 2))
 sym("actions", "media-record", circle(8, 8, 5))
-S_SKIP = rpoly([(2.9, 3.1), (10.2, 8), (2.9, 12.9)], 1.1) + rrect(11, 3.1, 2.2, 9.8, 1.1)
+S_SKIP = rpoly([(2.9, 3.1), (10.2, 8), (2.9, 12.9)], 1.1) + rrect(11, 3, 2, 10, 1)
 sym("actions", "media-skip-forward", S_SKIP)
 sym("actions", "media-skip-backward", xf(S_SKIP, MIRROR))
 S_SEEK = rpoly([(1.6, 3.6), (8, 8), (1.6, 12.4)], 1) + rpoly([(8, 3.6), (14.4, 8), (8, 12.4)], 1)
 sym("actions", "media-seek-forward", S_SEEK)
 sym("actions", "media-seek-backward", xf(S_SEEK, MIRROR))
-sym("actions", "media-eject", rpoly([(8, 2.6), (13.4, 9), (2.6, 9)], 1.1) + rrect(2.9, 10.9, 10.2, 2.3, 1.1))
+sym("actions", "media-eject", rpoly([(8, 2.6), (13.4, 9), (2.6, 9)], 1.1) + rrect(3, 11, 10, 2, 1))
 sym("actions", "pin", line(5.1, 2.6, 10.9, 2.6)
     + rline([(6.1, 2.6), (6.1, 6.6), (3.9, 9.6), (12.1, 9.6), (9.9, 6.6), (9.9, 2.6)], 0.7)
     + line(8, 9.6, 8, 14))
@@ -671,7 +688,7 @@ sym("actions", "system-switch-user",
     + line(10.2, 6.3, 14.2, 6.3, 1.3) + pline([(12.5, 4.6), (14.2, 6.3), (12.5, 8)], 1.3))
 sym("actions", "system-run", gear(8, 8, 6.9, 5.2, 8, 0, top=0.36, root=0.66, r=0.45)
     + rpoly([(6.7, 5.5), (10.9, 8), (6.7, 10.5)], 0.6, hole=True))
-sym("actions", "kite-start", "".join(rrect(x, y, 3.2, 3.2, 1) for y in (1.9, 6.4, 10.9) for x in (1.9, 6.4, 10.9)))
+sym("actions", "kite-start", "".join(circle(x, y, 1.6) for y in (3, 8, 13) for x in (3, 8, 13)))
 sym("actions", "kite-search", s_lens())
 sym("actions", "kite-taskview", box(1.5, 4.5, 9.5, 9.5, 2.1) + rline([(5.3, 2.4), (13.6, 2.4), (13.6, 10.7)], 1.9))
 sym("actions", "view-reveal",
@@ -728,9 +745,9 @@ sym("status", "network-wireless-encrypted",
 sym("status", "network-wireless-acquiring", dim("".join(s_wifi(4)[:1])))
 sym("status", "network-wired", s_net())
 sym("status", "network-wired-disconnected",
-    cut([dim(s_net())], circle(11.9, 11.9, 3.9)),
-    line(10.2, 10.2, 13.6, 13.6, 1.4) + line(13.6, 10.2, 10.2, 13.6, 1.4))
-sym("status", "network-offline", slashed(s_net()))
+    s_net(right=False) + line(10.5, 10.5, 14.5, 14.5) + line(14.5, 10.5, 10.5, 14.5))
+sym("status", "network-offline", box(5, 1, 6, 5, 1.5, 1) + rrect(7, 6, 1, 3, 0)
+    + line(5.5, 10.5, 9.5, 14.5) + line(9.5, 10.5, 5.5, 14.5))
 sym("status", "network-vpn", s_shield() + rrect(5.6, 7.3, 4.8, 3.7, 0.9)
     + arc(8, 6.6, 1.4, -90, 90, 1.1) + line(6.6, 6.6, 6.6, 7.5, 1.1) + line(9.4, 6.6, 9.4, 7.5, 1.1))
 S_PLANE = [(8, 0.9), (9.1, 2.3), (9.1, 5.7), (14.9, 9.3), (14.9, 10.9), (9.1, 9.3), (9.1, 12.1), (10.9, 13.5),
@@ -748,7 +765,7 @@ sym("status", "microphone-sensitivity-muted", slashed(s_mic()))
 for _l in range(0, 101, 10):
     sym("status", f"battery-level-{_l}", s_battery(_l))
     sym("status", f"battery-level-{_l}-charging", s_battery(_l, True))
-sym("status", "battery-missing", s_battery(), line(5.8, 6.55, 8.7, 9.45, 1.3) + line(8.7, 6.55, 5.8, 9.45, 1.3))
+sym("status", "battery-missing", s_battery(), line(5.5, 6.5, 8.5, 9.5, 1) + line(8.5, 6.5, 5.5, 9.5, 1))
 sym("status", "display-brightness",
     ring(8, 8, 2.9) + "".join(line(*polar(8, 8, 5.5, a), *polar(8, 8, 6.7, a)) for a in range(0, 360, 45)))
 _p, _q = circles_meet((7.2, 9), 5.4, (10.2, 6), 4.4)
@@ -828,7 +845,7 @@ salias("status/software-update-available", "software-update-urgent", "apps/syste
 # places and devices ----------------------------------------------------
 sym("places", "folder", s_folder())
 sym("places", "user-home", s_home())
-sym("places", "user-desktop", box(1.5, 2.75, 13, 10.5, 2.1) + line(4.4, 10.2, 11.6, 10.2, 1.4))
+sym("places", "user-desktop", box(1, 2, 14, 12, 2.5) + rrect(3, 9, 10, 1, 0))
 sym("places", "folder-documents", s_page() + line(5.9, 8.3, 10.1, 8.3, 1.3) + line(5.9, 11, 10.1, 11, 1.3))
 sym("places", "folder-download",
     line(8, 2.4, 8, 10.2) + pline([(4.6, 6.9), (8, 10.3), (11.4, 6.9)])
@@ -845,14 +862,14 @@ sym("places", "folder-publicshare",
 sym("places", "folder-remote", s_globe())
 sym("places", "user-trash", s_bin())
 sym("places", "user-trash-full", s_bin(True))
-S_SERVER = (box(1.75, 2.25, 12.5, 5.2, 1.7) + box(1.75, 8.55, 12.5, 5.2, 1.7)
-            + circle(4.6, 4.85, 0.8) + circle(4.6, 11.15, 0.8)
-            + line(8.6, 4.85, 11.2, 4.85, 1.2) + line(8.6, 11.15, 11.2, 11.15, 1.2))
+S_SERVER = (rrect(1, 2, 14, 5, 1.6) + rrect(1, 9, 14, 5, 1.6)
+            + circle(4, 4.5, 1, hole=True) + circle(4, 11.5, 1, hole=True)
+            + rrect(7, 4, 5, 1, 0.5, hole=True) + rrect(7, 11, 5, 1, 0.5, hole=True))
 sym("places", "network-server", S_SERVER)
 sym("places", "start-here",
     rline([(8, 1.5), (12.9, 6.4), (8, 13.6), (3.1, 6.4)], 0.9, closed=True)
     + line(3.4, 6.4, 12.6, 6.4, 1.2) + line(8, 2, 8, 13, 1.2))
-sym("devices", "drive-harddisk", box(1.25, 4.25, 13.5, 7.5, 2.2) + circle(11.3, 8, 0.95) + line(4.3, 8, 7.8, 8, 1.3))
+sym("devices", "drive-harddisk", box(1, 4, 14, 8, 2.5) + circle(11, 8, 1) + rrect(4, 7.5, 4, 1, 0.5))
 sym("devices", "drive-removable-media",
     box(4, 5.6, 8, 8.9, 1.9) + rline([(5.75, 5.6), (5.75, 2.25), (10.25, 2.25), (10.25, 5.6)], 0.6)
     + circle(8, 10, 1))
@@ -867,16 +884,16 @@ sym("devices", "input-keyboard", s_keyboard())
 sym("devices", "input-mouse", box(4.1, 1.5, 7.8, 13, 3.9) + line(8, 4.4, 8, 6.6, 1.4))
 sym("devices", "input-touchpad", box(1.5, 2.5, 13, 11, 2.1) + line(2.3, 9.6, 13.7, 9.6, 1.2) + line(8, 9.6, 8, 12.9, 1.2))
 sym("devices", "video-display", s_screen() + line(8, 11.2, 8, 13.4) + line(5.2, 13.6, 10.8, 13.6))
-sym("devices", "audio-speakers", box(3.5, 1.5, 9, 13, 2.1) + ring(8, 9.6, 1.9, 1.3) + circle(8, 4.75, 0.95))
+sym("devices", "audio-speakers", box(3, 1, 10, 14, 2.5) + circle(8, 10, 2) + circle(8, 5, 1))
 sym("devices", "audio-headphones",
     arc(8, 8.6, 5.35, -90, 90) + rrect(1.9, 8.4, 3.3, 5.6, 1.4) + rrect(10.8, 8.4, 3.3, 5.6, 1.4))
 sym("devices", "camera",
     rline([(1.5 + 0.75, 4.75), (5, 4.75), (6.2, 2.9), (9.8, 2.9), (11, 4.75), (13.75, 4.75), (13.75, 12.75),
            (2.25, 12.75)], 1.4, closed=True) + ring(8, 8.6, 2.2, 1.4))
 sym("devices", "fingerprint",
-    arc(8, 8.6, 5.9, -62, 62, 1.3) + arc(8, 8.6, 3.5, -90, 90, 1.3)
-    + line(4.5, 8.6, 4.5, 11.3, 1.3) + line(11.5, 8.6, 11.5, 12.1, 1.3)
-    + arc(8, 8.6, 1.15, -90, 90, 1.3) + line(6.85, 8.6, 6.85, 13.2, 1.3) + line(9.15, 8.6, 9.15, 13.9, 1.3))
+    arc(8, 9, 6.5, -58, 58, 1) + arc(8, 9, 4, -90, 90, 1)
+    + line(4.5, 9, 4.5, 12.5, 1) + line(11.5, 9, 11.5, 13.5, 1)
+    + arc(8, 9, 1.5, -90, 90, 1) + line(6.5, 9, 6.5, 14.5, 1) + line(9.5, 9, 9.5, 12.5, 1))
 salias("places/folder", "folder-open", "mimetypes/inode-directory", "folder-drag-accept")
 salias("places/user-home", "actions/go-home-alt")
 salias("places/folder-download", "folder-downloads", "actions/document-save-download")
@@ -975,9 +992,9 @@ def lg(x1, y1, x2, y2, c1, c2):
     return ("lg", x1, y1, x2, y2, c1, c2)
 
 
-def shp(d, fill, opacity=1.0, transform=None, clip=None, stroke=None, sw=0.0, evenodd=False):
+def shp(d, fill, opacity=1.0, transform=None, clip=None, stroke=None, sw=0.0, evenodd=False, cast=None):
     return {"d": d, "fill": fill, "opacity": opacity, "transform": transform, "clip": clip,
-            "stroke": stroke, "sw": sw, "evenodd": evenodd}
+            "stroke": stroke, "sw": sw, "evenodd": evenodd, "cast": cast}
 
 
 def _paint(fill, defs):
@@ -1019,7 +1036,8 @@ def _shape_el(s, defs, override=None):
 SHADOW_ALPHA = 0.22
 SHADOW_DY = 1.6
 APP_R = 29.5                                       # the white circle in the 64-unit box
-APP_FRAME = f"translate(32 32) scale({f(APP_R / 36 * 1.07)}) translate(-54 -54)"
+APP_GLYPH = 1.16                                   # the family uses 1.07; small desktop sizes want more
+APP_FRAME = f"translate(32 32) scale({f(APP_R / 36 * APP_GLYPH)}) translate(-54 -54)"
 BIG_FRAME = "translate(32 32) scale(1.2) translate(-54 -54)"     # places and devices
 PLATE = ('<circle cx="32" cy="33.1" r="29.6" fill="#1C2A40" fill-opacity=".10"/>'
          '<circle cx="32" cy="32.5" r="29.9" fill="#1C2A40" fill-opacity=".05"/>'
@@ -1253,7 +1271,7 @@ place("user-home", rpoly([(54, 53), (62.8, 60.6), (62.8, 69), (45.2, 69), (45.2,
       + rrect(52, 63.2, 4, 5.8, 1, hole=True))
 place("user-desktop", box(44.5, 53.5, 19, 12.5, 2.6, 2.6) + line(49.5, 69, 58.5, 69, 2.6))
 place("folder-open", shapes=folder_shapes(
-    front=rpoly([(37.5, 49), (80, 49), (74.5, 73), (31, 73)], [3.5, 3.5, 6, 6])))
+    front=rpoly([(36, 50), (79.5, 50), (75, 73), (31, 73)], [3.5, 3.5, 6, 6])))
 
 _bin = lg(34, 30, 74, 81, "#97A6BD", "#4B5A73")
 _bin_body = rpoly([(35.5, 45), (72.5, 45), (69.5, 80.5), (38.5, 80.5)], [2, 2, 6, 6])

@@ -154,46 +154,58 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 
 /* ---------------------------------------------------------------- quick settings */
 
-.kite-popup-card.kite-quick { min-width: 316px; }
+/* After Windows 11's: tiles, sliders, then a footer strip. The card has no
+ * padding of its own; the body and the strip have theirs. */
+.kite-popup-card.kite-quick { padding: 0; min-width: 344px; }
+.kite-quick .quick-body { padding: 16px 16px 10px; }
+.kite-quick .quick-foot {
+    padding: 8px 12px 8px 16px;
+    border-top: 1px solid @borders;
+    border-radius: 0 0 12px 12px;
+    background-color: @shell_fill;
+}
 
-.kite-quick .tile {
-    min-height: 48px;
+.kite-quick .tile-pill {
+    min-height: 44px;
     border-radius: 999px;
     background-color: @shell_fill;
     transition: background-color 120ms ease-out;
 }
-.kite-quick .tile button { min-height: 48px; background-color: transparent; }
-.kite-quick .tile button.tile-main { padding: 0 4px 0 16px; }
-.kite-quick .tile button.tile-more { min-width: 36px; padding: 0 4px 0 0; }
-.kite-quick .tile button:hover { background-color: @shell_fill_hover; }
-.kite-quick .tile button:active { background-color: @shell_fill_active; }
-.kite-quick .tile .tile-title { font-size: 9.5pt; font-weight: 600; }
-.kite-quick .tile .tile-detail { font-size: 8.5pt; color: @shell_muted; }
-.kite-quick .tile.on { background-color: @shell_accent; }
-.kite-quick .tile.on button,
-.kite-quick .tile.on .tile-title,
-.kite-quick .tile.on image { color: @shell_on_accent; }
-.kite-quick .tile.on .tile-detail { color: alpha(@shell_on_accent, 0.82); }
+.kite-quick .tile-pill button { min-height: 44px; padding: 0; background-color: transparent; }
+.kite-quick .tile-pill button.tile-more { min-width: 30px; border-radius: 0 999px 999px 0; }
+.kite-quick .tile-pill.split button.tile-main { border-radius: 999px 0 0 999px; }
+.kite-quick .tile-pill button:hover { background-color: @shell_fill_hover; }
+.kite-quick .tile-pill button:active { background-color: @shell_fill_active; }
+.kite-quick .tile-pill.on { background-color: @shell_accent; }
+.kite-quick .tile-pill.on button { color: @shell_on_accent; }
+.kite-quick .tile-pill.on button:hover { background-color: alpha(@shell_on_accent, 0.14); }
+.kite-quick .tile-pill.on button:active { background-color: alpha(@shell_on_accent, 0.24); }
+.kite-quick .tile-pill.on image { color: @shell_on_accent; }
+.kite-quick .tile-pill.split.on button.tile-more { border-left: 1px solid alpha(@shell_on_accent, 0.3); }
+.kite-quick .tile-pill.split button.tile-more { border-left: 1px solid @borders; }
+.kite-quick .tile .tile-title { font-size: 8.5pt; }
 
 .kite-quick .quick-label { font-size: 9pt; font-weight: 600; color: @shell_muted; }
-.kite-quick .quick-value { font-size: 9pt; color: @shell_muted; }
+.kite-quick .quick-value { font-size: 9pt; }
+.kite-popup-card button.round.flat-round { background-color: transparent; }
+.kite-popup-card button.round.flat-round:hover { background-color: @shell_fill_hover; }
+.kite-quick .quick-foot button.round { background-color: transparent; }
+.kite-quick .quick-foot button.round:hover { background-color: @shell_fill_hover; }
 
 .kite-quick scale { padding: 8px 6px; }
 .kite-quick scale trough { min-height: 4px; border-radius: 999px; background-color: @shell_fill_active; }
 .kite-quick scale highlight { border-radius: 999px; background-color: @shell_accent; }
 .kite-quick scale slider {
-    min-width: 16px;
-    min-height: 16px;
-    margin: -7px;
+    min-width: 18px;
+    min-height: 18px;
+    margin: -8px;
     border-radius: 999px;
-    border: 1px solid @borders;
-    box-shadow: none;
+    border: 4px solid @theme_base_color;
+    box-shadow: 0 0 0 1px @borders;
     background-image: none;
-    background-color: @theme_base_color;
+    background-color: @shell_accent;
 }
-.kite-quick scale slider:hover { border-color: @shell_accent; }
-.kite-quick scale marks mark indicator { min-height: 3px; min-width: 1px; color: @shell_quiet; }
-.kite-quick scale marks mark label { font-size: 8.5pt; color: @shell_muted; }
+.kite-quick scale slider:hover { border-width: 3px; }
 
 /* ---------------------------------------------------------------- calendar */
 
@@ -202,7 +214,7 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
  * number with a short bar under it. GTK draws the calendar's parts on child
  * CSS nodes, hence "> calendar > calendar". GTK draws each number at the top
  * of its cell, so the room is added below the numbers. */
-.kite-popup-card.kite-calendar { padding: 16px 16px 10px; }
+.kite-calendar .kite-calendar-box { padding: 16px 16px 6px; }
 .kite-calendar .calendar-day { font-size: 15pt; font-weight: 700; }
 .kite-calendar .calendar-date { margin-bottom: 12px; color: @shell_muted; }
 .kite-calendar-box > calendar {
@@ -246,3 +258,57 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
     background-position: center;
     background-repeat: no-repeat;
 }
+
+/* ---------------------------------------------------------------- notifications above the calendar */
+
+/* The clock's pop-up is two cards, one above the other (Windows 11): the
+ * pop-up's own card is see-through and the two .kite-subcard boxes are the
+ * cards. */
+.kite-popup-card.kite-stack {
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background-color: transparent;
+    min-width: 364px;
+}
+.kite-subcard {
+    border-radius: 12px;
+    border: 1px solid @borders;
+    background-color: @shell_surface;
+}
+.kite-notes { padding: 10px 8px 10px 16px; }
+.kite-notes .notes-head { padding-right: 4px; margin-bottom: 6px; }
+.kite-notes .notes-title { font-weight: 600; }
+.kite-notes button.pill,
+.kite-notes button.round,
+.kite-notes button.note-close {
+    border: none;
+    box-shadow: none;
+    outline: none;
+    text-shadow: none;
+    -gtk-icon-shadow: none;
+    background-image: none;
+    border-radius: 999px;
+    color: @theme_fg_color;
+    background-color: transparent;
+    transition: background-color 120ms ease-out;
+}
+.kite-notes button.pill { min-height: 28px; padding: 0 12px; font-size: 9pt; }
+.kite-notes button.round { min-width: 28px; min-height: 28px; padding: 0; }
+.kite-notes button.pill:hover,
+.kite-notes button.round:hover,
+.kite-notes button.note-close:hover { background-color: @shell_fill_hover; }
+.kite-notes button.round.dnd:checked { background-color: @shell_accent; color: @shell_on_accent; }
+.kite-notes button.round.dnd:checked image { color: @shell_on_accent; }
+.kite-notes .notes-list { padding-right: 8px; }
+.kite-notes .note {
+    padding: 10px 6px 10px 12px;
+    border-radius: 12px;
+    background-color: @shell_fill;
+}
+.kite-notes .note-app { font-size: 8.5pt; color: @shell_muted; }
+.kite-notes .note-time { font-size: 8.5pt; color: @shell_muted; }
+.kite-notes .note-summary { font-weight: 600; }
+.kite-notes .note-body { font-size: 9.5pt; }
+.kite-notes button.note-close { min-width: 24px; min-height: 24px; padding: 0; }
+.kite-notes .notes-empty { padding: 18px 0 14px; color: @shell_muted; }

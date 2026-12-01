@@ -34,6 +34,7 @@ GAP = 8                 # between the card and the bar, and the screen's edges
 SLIDE = 8               # how far the card travels while it fades in
 OPEN_MS = 120
 CLOSE_MS = 90
+BAR = 40                # the panel's height, when the work area cannot tell
 
 _current = None
 _closed_by_press = None
@@ -115,6 +116,7 @@ class Popup:
         self.tick = 0
         self.anim = None            # (start time, duration, from, to)
         self.level = 0.0            # 0 hidden .. 1 shown
+        self.room = 600             # height a card may fill, set on opening
 
     # ---- for the pop-up itself ----
     def build(self):
@@ -162,8 +164,15 @@ class Popup:
         if monitor is not None:
             GtkLayerShell.set_monitor(self.window, monitor)
             width = monitor.get_geometry().width
+            # above the bar (GTK on Wayland gives the whole monitor as the work area)
+            self.room = monitor.get_workarea().height
+            if self.room >= monitor.get_geometry().height:
+                self.room -= BAR
         else:
             width = self.window.get_screen().get_width()
+            self.room = self.window.get_screen().get_height() - BAR
+        # what a card may fill: the room above the bar, less the gaps
+        self.room = max(200, self.room - 2 * GAP)
         self.card.show_all()
         self.is_open = True
         _current = self

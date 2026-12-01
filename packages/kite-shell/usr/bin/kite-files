@@ -1,0 +1,3 @@
+#!/bin/sh
+# KiteOS Files: kite-files [FOLDER|FILE|URI ...]. See /usr/lib/kite/apps/kite-files.
+exec /usr/lib/kite/apps/kite-files "$@"

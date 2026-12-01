@@ -19,3 +19,43 @@ scrolledwindow.kite-term-scroll scrollbar.vertical slider { min-width: 6px; bord
 /* ---- Text Editor ---- */
 .kite-statusbar { padding: 4px 14px; background-color: @kite_page; border-top: 1px solid @kite_line; }
 .kite-doc-banner { border-radius: 0; }
+
+/* ---- Calculator ---- */
+entry.kite-calc-entry { font-size: 24pt; font-weight: 600; min-height: 52px; padding: 0 4px; background: none; border: none; box-shadow: none; }
+label.kite-calc-preview { font-size: 13pt; color: @kite_muted; margin: 0 6px 2px 6px; min-height: 24px; }
+label.kite-calc-preview.error { color: @kite_danger; }
+button.kite-key {
+    min-height: 52px; border-radius: 999px; border: none; box-shadow: none; background-image: none;
+    background-color: @kite_surface; color: @theme_fg_color; font-size: 14pt; font-weight: 500;
+    border: 1px solid @kite_line;
+    transition: background-color 120ms ease-out;
+}
+button.kite-key:hover { background-color: @kite_fill_hover; }
+button.kite-key:active { background-color: @kite_fill_active; }
+button.kite-key-fn { background-color: @kite_fill; border-color: transparent; font-size: 12pt; }
+button.kite-key-op { background-color: @kite_accent_soft; color: @kite_accent; border-color: transparent; font-size: 16pt; }
+button.kite-key-op:hover { background-color: alpha(@kite_accent, 0.24); }
+button.kite-key-equals { background-color: @kite_accent; color: @kite_on_accent; border-color: transparent; font-size: 16pt; font-weight: 700; }
+button.kite-key-equals:hover { background-color: shade(@kite_accent, 1.08); }
+
+/* ---- Image Viewer ---- */
+.kite-canvas { background-color: @kite_page; }
+.kite-canvas.full { background-color: #000000; }
+.kite-dock { padding: 8px 12px 10px 12px; background-color: @kite_page; }
+.kite-action-pill, .kite-strip-pill {
+    border-radius: 999px; background-color: @kite_surface; border: 1px solid @kite_line; padding: 4px;
+}
+.kite-strip-pill { padding: 5px 10px; border-radius: 28px; }
+button.kite-dock-button {
+    min-width: 38px; min-height: 38px; padding: 0; border-radius: 999px; border: none; box-shadow: none;
+    background-image: none; background-color: transparent; color: @theme_fg_color;
+    transition: background-color 120ms ease-out;
+}
+button.kite-dock-button:hover { background-color: @kite_fill_hover; }
+button.kite-dock-button:active, button.kite-dock-button:checked { background-color: @kite_fill_active; }
+button.kite-dock-button:disabled { opacity: 0.35; }
+button.kite-dock-button.danger:hover { background-color: alpha(@kite_danger, 0.16); color: @kite_danger; }
+separator.kite-dock-sep { min-width: 1px; margin: 8px 0; background-color: @kite_line; }
+iconview.kite-strip { background-color: transparent; }
+iconview.kite-strip:selected { background-color: @kite_accent; border-radius: 10px; }
+iconview.kite-strip { border-radius: 10px; }

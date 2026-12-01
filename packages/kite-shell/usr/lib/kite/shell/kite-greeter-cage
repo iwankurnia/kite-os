@@ -1,0 +1,42 @@
+#!/bin/sh
+# kite-greeter-cage: show the KiteOS login screen full screen in cage, with
+# the computer's keyboard layout. greetd runs this as user _greetd
+# (/usr/share/kite/shell/greetd.toml).
+#
+#   kite-greeter-cage          start cage with kite-greeter
+#   kite-greeter-cage --print  print the environment and command, start nothing
+#   kite-greeter-cage --help
+#
+# The layout comes from /etc/default/keyboard (XKBMODEL, XKBLAYOUT,
+# XKBVARIANT, XKBOPTIONS), which is read, never run.
+
+KEYBOARD=${KITE_KEYBOARD_FILE:-/etc/default/keyboard}
+GREETER=/usr/lib/kite/shell/kite-greeter
+
+case ${1:-} in
+    -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --print|"") ;;
+    *) echo "kite-greeter-cage: unknown option $1 (see --help)" >&2; exit 2 ;;
+esac
+
+value() {   # value KEY: the last KEY="..." line of the keyboard file
+    sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\{0,1\}\([A-Za-z0-9_,:().+-]*\)\"\{0,1\}[[:space:]]*\$/\1/p" \
+        "$KEYBOARD" 2>/dev/null | tail -n 1
+}
+
+for pair in MODEL:XKBMODEL LAYOUT:XKBLAYOUT VARIANT:XKBVARIANT OPTIONS:XKBOPTIONS; do
+    v=$(value "${pair#*:}")
+    if [ -n "$v" ]; then
+        export "XKB_DEFAULT_${pair%%:*}=$v"
+    fi
+done
+
+export XDG_SESSION_TYPE=wayland GDK_BACKEND=wayland NO_AT_BRIDGE=1
+export GTK_THEME="${GTK_THEME:-Fluent-Light}"
+
+if [ "${1:-}" = --print ]; then
+    env | grep '^XKB_DEFAULT_' | sort
+    echo "cage -s -d -- $GREETER"
+    exit 0
+fi
+exec cage -s -d -- "$GREETER"

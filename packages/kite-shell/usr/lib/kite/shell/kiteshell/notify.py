@@ -11,14 +11,28 @@ its other actions are pills. `replaces_id` changes a card in place.
 For the rest of the shell:
 
     from kiteshell import notify
-    notify.history()                 newest first: [{"id", "app", "summary", "body",
-                                     "icon", "time", "urgency"}], at most 50
-    server = notify.server()         a GObject (None before start(app))
-    server.connect("history-changed", callback)
-    server.clear_history(); server.forget(id)
-    the application's stateful action "do-not-disturb" (boolean): while on,
-    only critical notifications come up; the others go straight to the history.
-    It is remembered in ~/.config/kite/notifications.json.
+    notify.history()        newest first, at most 50: dicts with
+                              id, app_name, app_icon (name, path or file://),
+                              summary, body (plain text), markup (the body as
+                              safe Pango markup), time (Unix time), actions
+                              ([(key, label)], "default" first when there is
+                              one, its label ""), image (a file path or None),
+                              pixbuf (image-data as a GdkPixbuf at most 96 px,
+                              or None), desktop_entry, urgency (0, 1, 2)
+    notify.dismiss(id)      out of the history; its card closes if it shows
+    notify.clear_history()
+    notify.invoke(id, key)  as if the action's button were pressed: the sender
+                              hears ActionInvoked; it leaves the history (and
+                              the screen). "default" with no such action
+                              starts the sender's app when it named one.
+    notify.connect_history_changed(callback)   callback(server); returns a
+                              handler id for notify.server().disconnect()
+    notify.server()         the GObject start(app) returns (None before), with
+                              the same methods and the signal "history-changed"
+    the application's stateful action "do-not-disturb" (boolean, so a switch
+    can bind to "app.do-not-disturb"): while on, only critical notifications
+    come up; the others go straight to the history. It is remembered in
+    ~/.config/kite/notifications.json.
 
 Battery: nothing runs while no card is on screen. The server is one name and
 one object on the shell's own D-Bus connection; the cards' window exists only
@@ -204,9 +218,16 @@ class Note:
         return timeout_ms(self.expire, self.urgency)
 
     def record(self):
-        return {"id": self.id, "app": self.app, "summary": self.summary,
-                "body": plain_text(self.body), "icon": self.image_path or self.icon,
-                "time": self.time, "urgency": self.urgency}
+        """What the history keeps (see history() in the module's text)."""
+        has_default, others = parse_actions(self.actions)
+        return {"id": self.id, "app_name": self.app, "app_icon": self.icon,
+                "summary": self.summary, "body": plain_text(self.body),
+                "markup": clean_markup(self.body), "time": self.time,
+                "actions": ([("default", "")] if has_default else []) + others,
+                "image": self.image_path or None, "pixbuf": None,
+                "desktop_entry": self.desktop_entry, "urgency": self.urgency,
+                # the names of the first version, kept for whoever reads them
+                "app": self.app, "icon": self.image_path or self.icon}
 
 
 class Store:
@@ -293,6 +314,10 @@ class Store:
         self.past = deque(kept, maxlen=self.past.maxlen)
         return changed
 
+    def past_record(self, note_id):
+        """The history's record of NOTE_ID (the store's own dict) or None."""
+        return next((r for r in self.past if r["id"] == note_id), None)
+
     def clear(self):
         self.past.clear()
 
@@ -368,6 +393,29 @@ def server():
 
 def history():
     return _server.history() if _server is not None else []
+
+
+def dismiss(note_id):
+    if _server is not None:
+        _server.dismiss(note_id)
+
+
+def clear_history():
+    if _server is not None:
+        _server.clear_history()
+
+
+def invoke(note_id, key="default"):
+    if _server is not None:
+        _server.invoke(note_id, key)
+
+
+def connect_history_changed(callback):
+    """CALLBACK(server) after every change of the history; a handler id, or
+    0 before start(app)."""
+    if _server is None:
+        return 0
+    return _server.connect("history-changed", callback)
 
 
 def _make_server(app):
@@ -453,6 +501,18 @@ def _make_server(app):
         ratio = min(size / w, size / h)
         return pixbuf.scale_simple(max(1, int(w * ratio)), max(1, int(h * ratio)),
                                    GdkPixbuf.InterpType.BILINEAR)
+
+    def history_pixbuf(image):
+        """An image-data hint as a small pixbuf of its own for the history
+        (the sender's pixels are not kept)."""
+        data, has_alpha, bits, width, height, rowstride = image
+        try:
+            pixbuf = GdkPixbuf.Pixbuf.new_from_bytes(data, GdkPixbuf.Colorspace.RGB, has_alpha,
+                                                     bits, width, height, rowstride)
+        except (GLib.Error, TypeError):
+            return None
+        small = fit(pixbuf, 2 * IMAGE)
+        return small.copy() if small is pixbuf else small
 
     class Card:
         """One notification on screen."""
@@ -746,6 +806,10 @@ def _make_server(app):
                         tag=hint_text(hints, "x-canonical-private-synchronous", "x-dunst-stack-tag"),
                         value=hint_number(hints, "value"))
             what = self.store.add(note, replaces_id.get_uint32())
+            if note.image is not None:
+                rec = self.store.past_record(note.id)
+                if rec is not None:
+                    rec["pixbuf"] = history_pixbuf(note.image)
             if what == "replaced":
                 card = self.cards.get(note.id)
                 if card is not None:
@@ -861,15 +925,48 @@ def _make_server(app):
                 self.box = None
                 self.paused = False
 
-        def invoke(self, note_id, key):
+        def invoke(self, note_id, key="default"):
             note = self.store.find(note_id)
             if note is None:
+                self.invoke_past(note_id, key)
                 return
             has_default, others = parse_actions(note.actions)
-            if key != "default" or has_default:
+            acted = key != "default" or has_default
+            if acted:
                 self.emit_dbus("ActionInvoked", GLib.Variant("(us)", (note_id, key)))
-            if not note.resident or key == "default" and not has_default:
+            if not note.resident or not acted:
                 self.close(note_id, DISMISSED)
+            if acted:
+                self.forget(note_id)            # dealt with: not left in the list either
+
+        def invoke_past(self, note_id, key):
+            """An action of a notification that is only in the history now
+            (the calendar's list): the sender hears it if it still listens
+            (resident and persistent senders do); "default" without such an
+            action starts the sender's app. It leaves the history."""
+            rec = self.store.past_record(note_id)
+            if rec is None:
+                return
+            keys = [k for k, _label in rec.get("actions", [])]
+            if key in keys:
+                self.emit_dbus("ActionInvoked", GLib.Variant("(us)", (note_id, key)))
+            elif key == "default" and rec.get("desktop_entry"):
+                try:
+                    info = Gio.DesktopAppInfo.new(rec["desktop_entry"] + ".desktop")
+                except TypeError:
+                    info = None
+                if info is not None:
+                    try:
+                        info.launch([], Gdk.Display.get_default().get_app_launch_context())
+                    except GLib.Error as e:
+                        print("kiteshell.notify: %s" % e.message, file=sys.stderr)
+            self.forget(note_id)
+
+        def dismiss(self, note_id):
+            """Out of the history; its card closes too if it is still up."""
+            if self.store.find(note_id) is not None:
+                self.close(note_id, DISMISSED)
+            self.forget(note_id)
 
         def pause(self, on):
             """The pointer came onto a card (or left): no card's time runs

@@ -6,8 +6,8 @@
     Do not disturb    only when the shell has a `do-not-disturb` action
     Volume            slider and mute        } through kiteshell.media;
     Brightness        slider                 } hidden when it has none
-    Power mode        Batt / Bal / Pow, read from /run/kite/power and set
-                      with `pkexec kite-power saver|balanced|full`
+    Power mode        a tile stepping Battery saver / Balanced / Best performance,
+                      read from /run/kite/power, set with `pkexec kite-power ...`
     Battery           percentage and time left (UPower), hidden without one
     Settings, Lock and a power menu (Sleep, Restart, Shut down, Sign out)
 
@@ -26,7 +26,6 @@ KITE_POWER = os.environ.get("KITE_POWER", "/usr/sbin/kite-power")
 SAVER, BALANCED, PERFORMANCE = 0, 1, 2
 WANT = {SAVER: "saver", BALANCED: "balanced", PERFORMANCE: "full"}
 MODES = ("saving", "balanced", "ac", "full")
-SETTLE_MS = 350                 # a drag passes the middle stop: wait for it to end
 
 BLUEZ = "org.bluez"
 
@@ -137,6 +136,21 @@ def mode_stop(mode):
 
 def mode_name(mode):
     return {"saving": "Battery saver", "balanced": "Balanced"}.get(mode, "Best performance")
+
+
+def stop_name(stop):
+    return ("Battery saver", "Balanced", "Best performance")[stop]
+
+
+def stop_icon(stop):
+    return ("power-profile-power-saver-symbolic", "power-profile-balanced-symbolic",
+            "power-profile-performance-symbolic")[stop]
+
+
+def next_stop(stop):
+    """The power-mode tile steps Battery saver -> Balanced -> Best performance
+    -> Battery saver."""
+    return (stop + 1) % 3
 
 
 def bluetooth_state(objects):
@@ -506,9 +520,14 @@ def sign_out():
 
 
 _card = None
+TILE_COLUMNS = 3
+MODE_SETTLE_MS = 700            # clicks on the power tile settle before kite-power runs
 
 
 def _make_card(app):
+    """The card, laid out like Windows 11's quick settings: a grid of tiles,
+    the brightness and volume sliders, and a footer strip with the battery
+    on the left and Settings, Lock and Power on the right."""
     import gi
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gio, GLib, Gtk, Pango
@@ -521,39 +540,41 @@ def _make_card(app):
         return img
 
     class Tile(Gtk.Box):
-        """A pill: the left part switches, the arrow opens Settings."""
+        """A pill with the icon (a click switches) and, for Wi-Fi and
+        Bluetooth, a chevron into Settings; the name under it."""
 
         def __init__(self, title, on_toggle, on_more=None):
-            super().__init__()
+            super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             self.get_style_context().add_class("tile")
+            self.title = title
+            self.pill = Gtk.Box()
+            self.pill.get_style_context().add_class("tile-pill")
             self.main = Gtk.Button()
             self.main.get_style_context().add_class("tile-main")
-            row = Gtk.Box(spacing=10)
             self.icon = image("image-missing")
-            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
-            self.title = Gtk.Label(label=title, xalign=0)
-            self.title.get_style_context().add_class("tile-title")
-            self.detail = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=12)
-            self.detail.get_style_context().add_class("tile-detail")
-            text.pack_start(self.title, False, False, 0)
-            text.pack_start(self.detail, False, False, 0)
-            row.pack_start(self.icon, False, False, 0)
-            row.pack_start(text, True, True, 0)
-            self.main.add(row)
+            self.main.add(self.icon)
             self.main.connect("clicked", lambda _b: on_toggle())
-            self.pack_start(self.main, True, True, 0)
+            self.pill.pack_start(self.main, True, True, 0)
             if on_more is not None:
+                self.pill.get_style_context().add_class("split")
                 more = Gtk.Button()
                 more.get_style_context().add_class("tile-more")
-                more.add(image("go-next-symbolic"))
+                more.add(image("pan-end-symbolic", 12))
                 more.set_tooltip_text("%s settings" % title)
                 more.connect("clicked", lambda _b: on_more())
-                self.pack_start(more, False, False, 0)
+                self.pill.pack_start(more, False, False, 0)
+            self.label = Gtk.Label(label=title, ellipsize=Pango.EllipsizeMode.END,
+                                   max_width_chars=12, width_chars=12, justify=Gtk.Justification.CENTER)
+            self.label.get_style_context().add_class("tile-title")
+            self.pack_start(self.pill, False, False, 0)
+            self.pack_start(self.label, False, False, 0)
 
-        def set(self, icon, detail, on):
+        def set(self, icon, label, on, tip=None):
             self.icon.set_from_icon_name(icon, Gtk.IconSize.MENU)
-            self.detail.set_text(detail)
-            context = self.get_style_context()
+            self.icon.set_pixel_size(16)
+            self.label.set_text(label)
+            self.main.set_tooltip_text(tip or label)
+            context = self.pill.get_style_context()
             if on:
                 context.add_class("on")
             else:
@@ -567,28 +588,40 @@ def _make_card(app):
             self.status = status()
             self.bluetooth = Bluetooth(self.refresh_bluetooth)
             self.busy = False
-            self.settle = 0
             self.brightness = None
             self.brightness_handler = 0
             self.power_monitor = None
             self.dnd_handler = 0
+            self.mode_wanted = None         # the stop the power tile shows before kite-power ran
+            self.mode_timer = 0
             self.switching = False
             self.laid_out = None
 
         # ---- the card ----
         def build(self):
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-            box.get_style_context().add_class("quick-box")
-            self.tiles = Gtk.Grid(column_spacing=8, row_spacing=8, column_homogeneous=True)
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+            body.get_style_context().add_class("quick-body")
+            self.tiles = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
             self.wifi = Tile("Wi-Fi", self.toggle_wifi, lambda: self.launch(["kite-settings", "network"]))
             self.bt = Tile("Bluetooth", self.toggle_bluetooth,
                            lambda: self.launch(["kite-settings", "bluetooth"]))
             self.dnd = Tile("Do not disturb", self.toggle_dnd)
-            box.pack_start(self.tiles, False, False, 0)
+            self.mode = Tile("Power mode", self.step_mode)
+            body.pack_start(self.tiles, False, False, 0)
 
-            self.sliders = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.sliders = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            sun = Gtk.Box()
+            sun.get_style_context().add_class("round-space")
+            sun.pack_start(image("display-brightness-symbolic"), True, True, 0)
+            sun.set_tooltip_text("Brightness")
+            self.bright = self.scale(1, 100, 5)
+            self.bright.connect("value-changed", self.on_brightness)
+            self.bright_row = self.slider_row(sun, self.bright)
+            self.sliders.pack_start(self.bright_row, False, False, 0)
             self.mute = Gtk.Button()
             self.mute.get_style_context().add_class("round")
+            self.mute.get_style_context().add_class("flat-round")
             self.mute_icon = image("audio-volume-high-symbolic")
             self.mute.add(self.mute_icon)
             self.mute.set_tooltip_text("Mute")
@@ -597,45 +630,18 @@ def _make_card(app):
             self.volume.connect("value-changed", self.on_volume)
             self.volume_row = self.slider_row(self.mute, self.volume)
             self.sliders.pack_start(self.volume_row, False, False, 0)
-            sun = Gtk.Box()
-            sun.get_style_context().add_class("round-space")
-            sun.pack_start(image("display-brightness-symbolic"), True, True, 0)
-            self.bright = self.scale(1, 100, 5)
-            self.bright.connect("value-changed", self.on_brightness)
-            self.bright_row = self.slider_row(sun, self.bright)
-            self.sliders.pack_start(self.bright_row, False, False, 0)
-            box.pack_start(self.sliders, False, False, 0)
-
-            self.power_row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            head = Gtk.Box(spacing=8)
-            label = Gtk.Label(label="Power mode", xalign=0)
-            label.get_style_context().add_class("quick-label")
-            self.mode_label = Gtk.Label(xalign=1)
-            self.mode_label.get_style_context().add_class("quick-value")
-            head.pack_start(label, False, False, 0)
-            head.pack_end(self.mode_label, False, False, 0)
-            self.power = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, SAVER, PERFORMANCE, 1)
-            self.power.set_draw_value(False)
-            self.power.set_round_digits(0)
-            self.power.add_mark(SAVER, Gtk.PositionType.BOTTOM, "Batt")
-            self.power.add_mark(BALANCED, Gtk.PositionType.BOTTOM, "Bal")
-            self.power.add_mark(PERFORMANCE, Gtk.PositionType.BOTTOM, "Pow")
-            self.power.connect("value-changed", self.on_power)
-            self.power_row.pack_start(head, False, False, 0)
-            self.power_row.pack_start(self.power, False, False, 0)
-            box.pack_start(self.power_row, False, False, 0)
-
-            line = Gtk.Box()
-            line.get_style_context().add_class("kite-line")
-            box.pack_start(line, False, False, 0)
+            body.pack_start(self.sliders, False, False, 0)
+            card.pack_start(body, False, False, 0)
 
             foot = Gtk.Box(spacing=6)
+            foot.get_style_context().add_class("quick-foot")
             self.battery_box = Gtk.Box(spacing=8)
             self.battery_icon = image("battery-level-100-symbolic")
             self.battery_label = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
             self.battery_label.get_style_context().add_class("quick-value")
             self.battery_box.pack_start(self.battery_icon, False, False, 0)
             self.battery_box.pack_start(self.battery_label, True, True, 0)
+            self.battery_box.set_no_show_all(True)
             foot.pack_start(self.battery_box, True, True, 0)
             # packed from the right: Settings, Lock, Power from left to right
             for icon, tip, handler in (("system-shutdown-symbolic", "Power", self.on_power_menu),
@@ -649,7 +655,7 @@ def _make_card(app):
                 foot.pack_end(button, False, False, 0)
                 if tip == "Power":
                     self.power_button = button
-            box.pack_start(foot, False, False, 0)
+            card.pack_start(foot, False, False, 0)
 
             self.menu = Gtk.Popover.new(self.power_button)
             self.menu.get_style_context().add_class("kite-popover")
@@ -670,7 +676,7 @@ def _make_card(app):
                 rows.pack_start(item, False, False, 0)
             rows.show_all()
             self.menu.add(rows)
-            return box
+            return card
 
         @staticmethod
         def scale(low, high, step):
@@ -682,7 +688,7 @@ def _make_card(app):
 
         @staticmethod
         def slider_row(first, scale):
-            row = Gtk.Box(spacing=6)
+            row = Gtk.Box(spacing=8)
             row.pack_start(first, False, False, 0)
             row.pack_start(scale, True, True, 0)
             return row
@@ -701,7 +707,7 @@ def _make_card(app):
                 try:
                     self.power_monitor = Gio.File.new_for_path(POWER_STATE).monitor_file(
                         Gio.FileMonitorFlags.NONE, None)
-                    self.power_monitor.connect("changed", lambda *_a: self.refresh_power())
+                    self.power_monitor.connect("changed", lambda *_a: self.refresh_tiles())
                 except GLib.Error:
                     self.power_monitor = None
             if self.app.lookup_action("do-not-disturb") is not None:
@@ -722,9 +728,8 @@ def _make_card(app):
             if self.dnd_handler:
                 self.app.disconnect(self.dnd_handler)
                 self.dnd_handler = 0
-            if self.settle:
-                GLib.source_remove(self.settle)
-                self.settle = 0
+            if self.mode_timer:                 # a step still waiting: do it now
+                GLib.source_remove(self.mode_timer)
                 self.switch_mode()
             self.menu.popdown()
 
@@ -732,12 +737,13 @@ def _make_card(app):
         def refresh(self):
             self.refresh_tiles()
             self.refresh_sliders()
-            self.refresh_power()
             battery = self.status.battery
-            self.battery_box.set_opacity(1.0 if battery else 0.0)
+            self.battery_box.set_visible(bool(battery))
             if battery:
                 self.battery_icon.set_from_icon_name(battery["icon"], Gtk.IconSize.MENU)
                 self.battery_label.set_text(battery["text"])
+                self.battery_icon.show()
+                self.battery_label.show()
 
         def refresh_bluetooth(self):
             self.refresh_tiles()
@@ -749,34 +755,46 @@ def _make_card(app):
             state = self.app.get_action_state("do-not-disturb")
             return bool(state.unpack()) if state is not None and state.is_of_type(GLib.VariantType.new("b")) else False
 
+        def mode_usable(self):
+            return power_mode() is not None and os.access(KITE_POWER, os.X_OK)
+
         def refresh_tiles(self):
             wanted = []
             network = self.status.network
             if network and network["wifi"]:
-                self.wifi.set(network["icon"] if network["wifi_on"] else "network-wireless-disabled-symbolic",
-                              network["detail"], network["wifi_on"])
+                on = network["wifi_on"]
+                label = network["detail"] if on and network["detail"] not in ("On", "Not connected") else "Wi-Fi"
+                self.wifi.set(network["icon"] if on else "network-wireless-disabled-symbolic", label, on,
+                              "Wi-Fi: %s" % network["detail"])
                 wanted.append(self.wifi)
             bluetooth = self.bluetooth.state
             if bluetooth["adapters"]:
-                self.bt.set("bluetooth-active-symbolic" if bluetooth["powered"] else "bluetooth-disabled-symbolic",
-                            bluetooth_detail(bluetooth), bluetooth["powered"])
+                on = bluetooth["powered"]
+                label = bluetooth_detail(bluetooth) if on and bluetooth["connected"] else "Bluetooth"
+                self.bt.set("bluetooth-active-symbolic" if on else "bluetooth-disabled-symbolic", label, on,
+                            "Bluetooth: %s" % bluetooth_detail(bluetooth))
                 wanted.append(self.bt)
             dnd = self.dnd_state()
             if dnd is not None:
                 self.dnd.set("notifications-disabled-symbolic" if dnd else "preferences-system-notifications-symbolic",
-                             "On" if dnd else "Off", dnd)
+                             "Do not disturb", dnd, "Do not disturb: %s" % ("on" if dnd else "off"))
                 wanted.append(self.dnd)
+            if self.mode_usable():
+                stop = self.mode_wanted if self.mode_wanted is not None else mode_stop(power_mode())
+                self.mode.set(stop_icon(stop), stop_name(stop), stop == SAVER,
+                              "Power mode: %s (click for the next)" % stop_name(stop))
+                wanted.append(self.mode)
             if wanted != self.laid_out:
                 self.laid_out = wanted
                 for child in self.tiles.get_children():
                     self.tiles.remove(child)
                 for i, tile in enumerate(wanted):
-                    self.tiles.attach(tile, i % 2, i // 2, 1, 1)
+                    self.tiles.attach(tile, i % TILE_COLUMNS, i // TILE_COLUMNS, 1, 1)
                     tile.show_all()
-                # one tile alone keeps the width of a column
-                if len(wanted) == 1:
+                # fewer tiles than columns keep a column's width
+                for i in range(len(wanted), TILE_COLUMNS):
                     filler = Gtk.Box()
-                    self.tiles.attach(filler, 1, 0, 1, 1)
+                    self.tiles.attach(filler, i, 0, 1, 1)
                     filler.show()
             self.tiles.set_visible(bool(wanted))
 
@@ -795,17 +813,6 @@ def _make_card(app):
                 self.bright.set_value(level.percent)
             self.sliders.set_visible(bool(volume) or usable)
             self.busy = False
-
-        def refresh_power(self):
-            mode = power_mode()
-            usable = mode is not None and os.access(KITE_POWER, os.X_OK)
-            self.power_row.set_visible(usable)
-            if usable:
-                self.mode_label.set_text(mode_name(mode))
-                if not self.settle and not self.switching:
-                    self.busy = True
-                    self.power.set_value(mode_stop(mode))
-                    self.busy = False
 
         # ---- doing ----
         def launch(self, argv):
@@ -827,6 +834,7 @@ def _make_card(app):
                 self.app.activate_action("do-not-disturb", None)        # it toggles itself
             else:
                 self.app.change_action_state("do-not-disturb", GLib.Variant("b", not self.dnd_state()))
+            self.refresh_tiles()
 
         def on_mute(self, _button):
             if self.status.level is not None:
@@ -844,27 +852,33 @@ def _make_card(app):
                 if value != self.brightness.percent:
                     self.brightness.set_percent(value)
 
-        def on_power(self, _scale):
-            if self.busy:
+        def step_mode(self):
+            """Show the next mode at once; switch when the clicks have settled
+            (one pkexec, not one per click)."""
+            if self.switching:
                 return
-            if self.settle:
-                GLib.source_remove(self.settle)
-            self.settle = GLib.timeout_add(SETTLE_MS, self.switch_mode)
+            current = self.mode_wanted if self.mode_wanted is not None else mode_stop(power_mode())
+            self.mode_wanted = next_stop(current)
+            if self.mode_timer:
+                GLib.source_remove(self.mode_timer)
+            self.mode_timer = GLib.timeout_add(MODE_SETTLE_MS, self.switch_mode)
+            self.refresh_tiles()
 
         def switch_mode(self):
-            """The slider has come to rest: switch to the mode it stands on."""
-            self.settle = 0
-            value = int(round(self.power.get_value()))
-            if value == mode_stop(power_mode()):
+            self.mode_timer = 0
+            value, self.mode_wanted = self.mode_wanted, None
+            if value is None or value == mode_stop(power_mode()):
+                if self.is_open:
+                    self.refresh_tiles()
                 return False
             try:
                 process = Gio.Subprocess.new(["pkexec", KITE_POWER, WANT[value]],
                                              Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
             except GLib.Error as e:
                 print("kiteshell.quick: power mode: %s" % e.message)
-                self.refresh_power()
                 return False
             self.switching = True
+            self.mode_wanted = value            # keep showing it while pkexec asks
             process.wait_async(None, self.on_mode_switched)
             return False
 
@@ -874,8 +888,9 @@ def _make_card(app):
             except GLib.Error:
                 pass
             self.switching = False
+            self.mode_wanted = None
             if self.is_open:
-                self.refresh_power()            # the knob goes where the mode is
+                self.refresh_tiles()            # the tile shows the mode that is
 
         def on_power_menu(self, _button):
             self.menu.popup()

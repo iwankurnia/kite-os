@@ -325,7 +325,7 @@ def screen(notify_fd):
             window.set_app_paintable(False)
             ui.add_class(window, "kl-window")
             view = ui.Screen(self.picture, lambda text, m=monitor: self.submit(m, text),
-                             hint="Press a key or click to unlock", twelve_hour=self.twelve)
+                             hint="Start typing to unlock", twelve_hour=self.twelve)
             view.card.set_person(self.me.full_name, self.face)
             view.card.go.set_tooltip_text("Unlock")
             view.set_battery(self.battery_state)
@@ -354,10 +354,15 @@ def screen(notify_fd):
         def on_key(self, _window, event, view):
             self.last_input = time.monotonic()
             if view.stage == "clock":
-                # The first key only brings the card; it is not typed.
+                # The first key brings the card. A letter or digit is also
+                # the first one of the password (one step fewer); Space,
+                # Enter, arrows and the like only bring the card.
                 view.tick()
                 view.show_stage("card")
-                return True
+                char = Gdk.keyval_to_unicode(event.keyval)
+                typed = char > 32 and char != 127 and not (
+                    event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK))
+                return not typed    # False: GTK passes the key on to the focused box
             if event.keyval == Gdk.KEY_Escape and not self.checking:
                 self.back_to_clock(view)
                 return True

@@ -70,7 +70,9 @@ class Page(BasePage):
         self.delay = widgets.slider(150, 1000, 50, 400, self.on_delay, settle_ms=400, width=200)
         self.rate = widgets.slider(5, 80, 5, 40, self.on_rate, settle_ms=400, width=200)
         self.delay_value = widgets.value_label("")
+        self.delay_value.set_size_request(64, -1)
         self.rate_value = widgets.value_label("")
+        self.rate_value.set_size_request(64, -1)
         repeat_card = kiteui.Card()
         repeat_card.add_row(self.row("repeat", "How long a key is held before it starts repeating",
                                      widgets.buttons(self.delay, self.delay_value), title="Delay before repeat"))

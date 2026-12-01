@@ -23,7 +23,8 @@ RUN printf 'path-exclude=/usr/share/doc/*\npath-exclude=/usr/share/man/*\n' \
     gir1.2-vte-2.91 gir1.2-gtksource-4 libarchive-tools gvfs udisks2 librsvg2-bin python3-pil \
     libgl1-mesa-dri libegl1 libgles2 libgbm1 mesa-utils \
     # what the KiteOS shell is written with
-    python3 python3-gi python3-gi-cairo python3-cairo python3-pam python3-dbus python3-dbusmock \
+    python3 python3-gi python3-gi-cairo python3-cairo python3-pam python3-pampy python3-dbus python3-dbusmock \
+    libgtk-session-lock0 \
     gir1.2-gtk-3.0 gir1.2-gdkpixbuf-2.0 gir1.2-gtklayershell-0.1 gir1.2-gtksessionlock-0.1 \
     gir1.2-libxfce4windowing-0.0 gir1.2-nm-1.0 gir1.2-upowerglib-1.0 \
     gir1.2-dbusmenu-gtk3-0.4 gir1.2-accountsservice-1.0 gir1.2-pango-1.0 gir1.2-rsvg-2.0 \

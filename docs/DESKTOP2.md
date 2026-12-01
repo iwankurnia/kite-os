@@ -164,8 +164,17 @@ notes in `Code\Personal\files-android\docs\design\README.md`, icon generator
 `docs/design/icon-2026-11/icons.py` on that repository's `origin/main`), KiteOS
 Start's canvas, and the current KiteOS desktop.
 
-- **Layout stays the KiteOS one**: a Windows-11-like taskbar and Start. The
-  family look goes inside it.
+- **Layout stays the KiteOS one**: a Windows-11-like taskbar and Start (Start
+  and the apps centred on the bar, quick settings beside the clock,
+  notifications above the calendar). The family look goes inside it.
+- **Windows is the reference, not the ceiling** (owner, 2026-12-01: "I know I
+  say anything like windows, but if you have any initiative to make better ui
+  please go ahead"). Where something can clearly be better than Windows
+  (clearer, calmer, fewer clicks, better use of a 1366 x 768 screen), do it,
+  keep it inside this design language, and say in the report what you chose
+  and why, so the owner can veto it.
+- **1366 x 768 first** (owner): most laptops have it. Title bars are low
+  (36 px), everything fits above the 40 px bar, nothing needs a bigger screen.
 - **Colour**: the accent comes from the wallpaper (kite-accent) and is read
   from the theme (`@theme_selected_bg_color`); surfaces are the theme's
   greys with its 5 % accent tint. Never a fixed blue. Light only for now, but
@@ -178,18 +187,50 @@ Start's canvas, and the current KiteOS desktop.
   round button hangs on the edge and never pushes the pill off-centre.
 - **Type**: Inter. Page titles large and bold (the family's "expressive"
   headline: 24 to 28 px), section labels small and muted, body 10 pt.
-- **Icons**: app icons are a white circle with ONE bold glyph in a top-left to
-  bottom-right gradient and a faint tinted shadow under it, the glyph 60 to
-  73 % of the circle (Files: amber folder #FFA90A to #E86A00; Gallery: coral
-  to pink #FF7A2E to #F5226E; Weather: blue #6EC6FF to #1663EE with a sun
-  #FFD91A to #FF8500; Music: violet to magenta #8B3DFF to #FF2E86; Video:
-  teal #19D3C5 to #0A8F6A). Bars and buttons use one-colour symbolic icons.
+- **Tone: professional** (owner, 2026-12-01, on the first icon sheets: "we
+  use in the laptop or pc that some people using for work, please make it
+  more looks professional than playful"). A work computer: calm, precise,
+  restrained colour; nothing cute.
+- **Icons**: the family's hues stay (Files amber, Images coral, Music violet,
+  Video teal, Weather blue), but not the phone look: no white circle badge and
+  no candy gradients. An app icon is the object itself in two or three flat
+  layers with a subtle gradient of one calm hue (folder about #F2A93B to
+  #D98A1E), crisp geometry, small consistent corner radii. File types are a
+  light page with one coloured element. Bars and buttons use one-colour
+  symbolic icons with strokes that read as about 1.5 px at 16 px.
 - **Motion**: 150 ms or less, fade with a small slide or zoom, nothing
   bounces.
 - **Shared code**: apps use `/usr/lib/kite/ui/kiteui.py` and
   `/usr/share/kite/ui/kite-ui.css` (window with our header bar, pills, cards,
   rows, page titles, empty states) so that every KiteOS app looks the same.
   The shell has its own `shell.css` with the same shapes.
+
+## The audit at the end (owner, 2026-12-01)
+
+"at the end I want you run Audit on the entire ui/ux things". When every part
+is in and XFCE is out, the whole desktop is audited at 1366 x 768 by reviewers
+who did not build it, each walking the real thing in the rig:
+
+- **Consistency**: one look across the shell, Start, lock and login, Settings
+  and every app (shapes, spacing, type sizes, icon sizes and style, colours
+  from the theme, wording and capital letters, British English).
+- **Fit**: nothing clipped, overlapping or off-screen at 1366 x 768; pop-ups
+  and dialogs inside the screen; sensible default window sizes.
+- **Flow**: every common task end to end (open an app, switch, snap,
+  minimise, lock and unlock, connect Wi-Fi, change wallpaper, copy files,
+  take a screenshot, change volume, read and clear notifications), counting
+  clicks and dead ends.
+- **Keyboard and focus**: every shortcut in wayfire.ini, Tab order, Escape
+  closes what it should, focus is visible, nothing traps the keyboard.
+- **States**: empty, loading, error, offline, no battery, no Bluetooth, long
+  names, many items.
+- **Accessibility basics**: contrast of text and icons against their
+  backgrounds, target sizes, text scaling at 1.25.
+- **Motion**: under 150 to 220 ms, no flicker, no jump, nothing animating
+  while idle.
+
+Findings are ranked, fixed, and the fixed screens looked at again; what is
+left open is listed for the owner with screenshots.
 
 ## Rules for an agent working on a package
 

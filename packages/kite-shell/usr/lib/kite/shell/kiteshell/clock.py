@@ -5,9 +5,12 @@ minute (one timer, set anew each time, so it never drifts and a long sleep
 cannot leave it a minute behind: logind's "woke up" signal sets it again).
 12 or 24 hours follows GSettings org.gnome.desktop.interface clock-format.
 
-The calendar is styled after the X11 desktop's: quiet day names and arrows,
-no heading frame, today as an accent-coloured number with a short bar under
-it. It reads the date when it opens and listens to nothing.
+The pop-up (as on Windows 11) has the notifications on top, newest first,
+with Clear all and Do not disturb, and the calendar under them, styled after
+the X11 desktop's: quiet day names and arrows, no heading frame, today as an
+accent-coloured number with a short bar under it. While it is open it listens
+to the notification history (kiteshell.notify); closed, to nothing. Without
+the notify module the calendar is shown alone.
 
 Costs while idle: one wake a minute.
 """
@@ -134,42 +137,279 @@ class Clock:
         self.subscriptions = []
 
 
-# ---------------------------------------------------------------- the calendar
+# ---------------------------------------------------------------- notification text
+
+def ago_text(then, now, twenty_four=True):
+    """When a notification came, as the list shows it: "Now", "12 min ago",
+    "14:05" (earlier today), "Yesterday", "28 Nov"."""
+    seconds = now - then
+    if seconds < 60:
+        return "Now"
+    if seconds < 3600:
+        return "%d min ago" % int(seconds // 60)
+    a = datetime.datetime.fromtimestamp(then)
+    b = datetime.datetime.fromtimestamp(now)
+    if a.date() == b.date():
+        return time_text(a, twenty_four)
+    if (b.date() - a.date()).days == 1:
+        return "Yesterday"
+    return "%d %s" % (a.day, MONTH_NAMES[a.month - 1][:3])
+
+
+def app_label(note):
+    """The sender's name for a history entry, or "Notification"."""
+    return (note.get("app") or "").strip() or "Notification"
+
+
+# ---------------------------------------------------------------- the pop-up
 
 _calendar = None
 
 
 def _make_calendar(app):
-    from gi.repository import Gtk
+    import os
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import GdkPixbuf, Gio, GLib, Gtk, Pango
     from . import popup
 
+    def image(name, size=16):
+        img = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.MENU)
+        img.set_pixel_size(size)
+        img.set_property("use-fallback", True)
+        return img
+
+    def note_icon(text, size=24):
+        """A notification's icon: a name, a file or file:// address."""
+        text = (text or "").strip()
+        if text.startswith("file://"):
+            text = Gio.File.new_for_uri(text).get_path() or ""
+        if text and os.path.isabs(text):
+            try:
+                img = Gtk.Image.new_from_pixbuf(
+                    GdkPixbuf.Pixbuf.new_from_file_at_scale(text, size, size, True))
+                return img
+            except GLib.Error:
+                text = ""
+        return image(text or "preferences-system-notifications-symbolic", size)
+
+    def notifications():
+        """kiteshell.notify's server, or None (then the calendar is alone)."""
+        try:
+            from . import notify
+        except Exception:
+            return None
+        server = getattr(notify, "server", None)
+        return server() if callable(server) else None
+
     class Calendar(popup.Popup):
+        """Notifications on top (newest first), the calendar under them: two
+        cards in one pop-up, as on Windows 11."""
         name = "calendar"
 
+        def __init__(self, app):
+            super().__init__(app)
+            self.server = None
+            self.history_handler = 0
+            self.dnd_handler = 0
+
         def build(self):
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            box.get_style_context().add_class("kite-calendar-box")
+            self.card.get_style_context().add_class("kite-stack")
+            stack = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=popup.GAP)
+
+            # -- notifications --
+            self.notes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self.notes.get_style_context().add_class("kite-subcard")
+            self.notes.get_style_context().add_class("kite-notes")
+            self.notes.set_no_show_all(True)
+            head = Gtk.Box(spacing=6)
+            head.get_style_context().add_class("notes-head")
+            title = Gtk.Label(label="Notifications", xalign=0)
+            title.get_style_context().add_class("notes-title")
+            head.pack_start(title, True, True, 0)
+            self.dnd = Gtk.ToggleButton()
+            self.dnd.get_style_context().add_class("round")
+            self.dnd.get_style_context().add_class("dnd")
+            self.dnd_icon = image("preferences-system-notifications-symbolic")
+            self.dnd.add(self.dnd_icon)
+            self.dnd.connect("toggled", self.on_dnd_toggled)
+            head.pack_end(self.dnd, False, False, 0)
+            self.clear = Gtk.Button(label="Clear all")
+            self.clear.get_style_context().add_class("pill")
+            self.clear.connect("clicked", self.on_clear)
+            head.pack_end(self.clear, False, False, 0)
+            self.notes.pack_start(head, False, False, 0)
+            self.scroller = Gtk.ScrolledWindow()
+            self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            self.scroller.set_propagate_natural_height(True)
+            self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            self.list.get_style_context().add_class("notes-list")
+            self.scroller.add(self.list)
+            self.notes.pack_start(self.scroller, True, True, 0)
+            self.empty = Gtk.Label(label="No new notifications")
+            self.empty.get_style_context().add_class("notes-empty")
+            self.notes.pack_start(self.empty, False, False, 0)
+            stack.pack_start(self.notes, True, True, 0)
+
+            # -- the calendar --
+            self.cal_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self.cal_card.get_style_context().add_class("kite-subcard")
+            self.cal_card.get_style_context().add_class("kite-calendar-box")
             self.day = Gtk.Label(xalign=0)
             self.day.get_style_context().add_class("calendar-day")
             self.date = Gtk.Label(xalign=0)
             self.date.get_style_context().add_class("calendar-date")
-            box.pack_start(self.day, False, False, 0)
-            box.pack_start(self.date, False, False, 0)
+            self.cal_card.pack_start(self.day, False, False, 0)
+            self.cal_card.pack_start(self.date, False, False, 0)
             line = Gtk.Box()
             line.get_style_context().add_class("kite-line")
-            box.pack_start(line, False, False, 0)
+            self.cal_card.pack_start(line, False, False, 0)
             self.calendar = Gtk.Calendar()
             self.calendar.set_display_options(Gtk.CalendarDisplayOptions.SHOW_HEADING |
                                               Gtk.CalendarDisplayOptions.SHOW_DAY_NAMES)
-            box.pack_start(self.calendar, False, False, 0)
-            return box
+            self.cal_card.pack_start(self.calendar, False, False, 0)
+            stack.pack_end(self.cal_card, False, False, 0)
+            return stack
 
+        # ---- opening and closing ----
         def shown(self):
             now = datetime.datetime.now()
             self.day.set_text(day_text(now))
             self.date.set_text(long_date_text(now))
             self.calendar.select_month(now.month - 1, now.year)
             self.calendar.select_day(now.day)
+            self.server = notifications()
+            if self.server is None:
+                self.notes.hide()
+                return
+            self.notes.show()
+            for child in self.notes.get_children():
+                child.show_all()
+            try:
+                self.history_handler = self.server.connect("history-changed", lambda *_a: self.fill())
+            except TypeError:
+                self.history_handler = 0
+            if self.app.lookup_action("do-not-disturb") is not None:
+                self.dnd_handler = self.app.connect("action-state-changed::do-not-disturb",
+                                                    lambda *_a: self.show_dnd())
+            self.show_dnd()
+            # The list gets the height the calendar leaves.
+            cal_height = self.cal_card.get_preferred_height()[1]
+            spare = self.room - cal_height - popup.GAP - 60     # 60: the list's header and padding
+            self.scroller.set_max_content_height(max(96, spare))
+            self.fill()
+
+        def hidden(self):
+            if self.server is not None and self.history_handler:
+                self.server.disconnect(self.history_handler)
+            self.history_handler = 0
+            if self.dnd_handler:
+                self.app.disconnect(self.dnd_handler)
+                self.dnd_handler = 0
+            self.server = None
+
+        # ---- the list ----
+        def fill(self):
+            for child in self.list.get_children():
+                child.destroy()
+            try:
+                notes = list(self.server.history()) if self.server is not None else []
+            except Exception as e:
+                print("kiteshell.clock: notifications: %s" % e)
+                notes = []
+            settings = getattr(getattr(self.app, "parts", {}).get("panel"), "clock", None)
+            twenty_four = settings.twenty_four() if settings is not None else True
+            now = time.time()
+            for note in notes:
+                self.list.pack_start(self.row(note, now, twenty_four), False, False, 0)
+            self.list.show_all()
+            self.scroller.set_visible(bool(notes))
+            self.empty.set_visible(not notes)
+            self.clear.set_visible(bool(notes))
+
+        def row(self, note, now, twenty_four):
+            box = Gtk.Box(spacing=10)
+            box.get_style_context().add_class("note")
+            icon = note_icon(note.get("icon"))
+            icon.set_valign(Gtk.Align.START)
+            box.pack_start(icon, False, False, 0)
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            top = Gtk.Box(spacing=6)
+            app_name = Gtk.Label(label=app_label(note), xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            app_name.get_style_context().add_class("note-app")
+            when = Gtk.Label(label=ago_text(note.get("time") or now, now, twenty_four), xalign=1)
+            when.get_style_context().add_class("note-time")
+            top.pack_start(app_name, True, True, 0)
+            top.pack_end(when, False, False, 0)
+            text.pack_start(top, False, False, 0)
+            summary = note.get("summary") or ""
+            if summary:
+                label = Gtk.Label(label=summary, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+                label.set_max_width_chars(30)
+                label.get_style_context().add_class("note-summary")
+                text.pack_start(label, False, False, 0)
+            body = " ".join((note.get("body") or "").split())
+            if body:
+                label = Gtk.Label(label=body, xalign=0, wrap=True, lines=3,
+                                  ellipsize=Pango.EllipsizeMode.END)
+                label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                label.set_max_width_chars(34)
+                label.get_style_context().add_class("note-body")
+                text.pack_start(label, False, False, 0)
+            box.pack_start(text, True, True, 0)
+            close = Gtk.Button()
+            close.get_style_context().add_class("note-close")
+            close.add(image("window-close-symbolic", 12))
+            close.set_tooltip_text("Dismiss")
+            close.set_valign(Gtk.Align.START)
+            close.connect("clicked", lambda _b, i=note.get("id"): self.dismiss(i))
+            box.pack_end(close, False, False, 0)
+            return box
+
+        def dismiss(self, note_id):
+            server = self.server
+            if server is None:
+                return
+            for name in ("dismiss", "forget"):
+                method = getattr(server, name, None)
+                if callable(method):
+                    method(note_id)
+                    break
+
+        def on_clear(self, _button):
+            if self.server is not None and callable(getattr(self.server, "clear_history", None)):
+                self.server.clear_history()
+
+        # ---- do not disturb ----
+        def dnd_on(self):
+            if self.app.lookup_action("do-not-disturb") is None:
+                return None
+            state = self.app.get_action_state("do-not-disturb")
+            return bool(state.unpack()) if state is not None and state.is_of_type(GLib.VariantType.new("b")) else False
+
+        def show_dnd(self):
+            on = self.dnd_on()
+            self.dnd.set_visible(on is not None)
+            if on is None:
+                return
+            self.dnd_busy = True
+            self.dnd.set_active(on)
+            self.dnd_busy = False
+            self.dnd_icon.set_from_icon_name("notifications-disabled-symbolic" if on else
+                                             "preferences-system-notifications-symbolic", Gtk.IconSize.MENU)
+            self.dnd.set_tooltip_text("Do not disturb is on: only urgent notifications come up"
+                                      if on else "Do not disturb")
+
+        def on_dnd_toggled(self, button):
+            if getattr(self, "dnd_busy", False) or self.app.lookup_action("do-not-disturb") is None:
+                return
+            if button.get_active() != self.dnd_on():
+                if self.app.get_action_parameter_type("do-not-disturb") is None:
+                    self.app.activate_action("do-not-disturb", None)
+                else:
+                    self.app.change_action_state("do-not-disturb", GLib.Variant("b", button.get_active()))
+            self.show_dnd()
 
     return Calendar(app)
 

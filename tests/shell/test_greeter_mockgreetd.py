@@ -85,7 +85,7 @@ class MockGreetd:
                 steps = list(ACCOUNTS.get(user, [("secret", "Password: ", object())]))
                 authed = False
                 self._next(conn, steps)
-                if not steps and user in ACCOUNTS:
+                if self._current is None:       # nothing to ask: logged in
                     authed = True
                 continue
             if kind == "post_auth_message_response":

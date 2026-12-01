@@ -18,7 +18,7 @@ from .. import looks, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 SCHEMA = "org.gnome.desktop.interface"
-THUMB = (152, 86)
+THUMB = (136, 77)
 
 
 def interface_settings():
@@ -38,7 +38,8 @@ class Page(BasePage):
             ("accent", "Accent colour", "color theme highlight"),
             ("text-size", "Text size", "font bigger larger smaller"),
             ("cursor-size", "Pointer size", "cursor mouse arrow bigger"),
-            ("icons", "Icons", "icon theme papirus"))
+            ("icons", "Icons", "icon theme papirus"),
+            ("taskbar-align", "Taskbar alignment", "taskbar start centre center left panel"))
 
     def build(self):
         self.settings = interface_settings()
@@ -81,7 +82,12 @@ class Page(BasePage):
         sizes.add_row(self.row("text-size", "For every app that follows the system's setting", self.text_size))
         sizes.add_row(self.row("cursor-size", "New windows show the new size", self.cursor_size))
         sizes.add_row(self.row("icons", "The pictures of apps and files", self.icons))
-        parts = [widgets.section("Wallpaper", box), accent, widgets.section("Text, pointer and icons", sizes)]
+        self.align = kiteui.pill_group((("center", "Centre"), ("left", "Left")), self.on_align,
+                                       active=util.read_desktop().get("taskbar_align", "center"))
+        taskbar = kiteui.Card()
+        taskbar.add_row(self.row("taskbar-align", "Where Start and the apps sit on the taskbar", self.align))
+        parts = [widgets.section("Wallpaper", box), accent, widgets.section("Taskbar", taskbar),
+                 widgets.section("Text, pointer and icons", sizes)]
         if self.settings is None:
             for control in (self.text_size, self.cursor_size, self.icons):
                 control.set_sensitive(False)
@@ -92,6 +98,7 @@ class Page(BasePage):
     # ----------------------------------------------------------------- showing --
     def shown(self):
         self.current = util.read_desktop().get("wallpaper")
+        self.align.set_active_id(util.read_desktop().get("taskbar_align", "center"))
         if not self.loaded:
             self.loaded = True
             self.later(self.load_thumbnails, self.fill_wallpapers)
@@ -188,3 +195,9 @@ class Page(BasePage):
 
     def on_icons(self, theme):
         self.settings.set_string("icon-theme", theme)
+
+    def on_align(self, value):
+        try:
+            util.write_desktop(taskbar_align=value)
+        except OSError as e:
+            kiteui.message(self.window, "The setting could not be saved", str(e), error=True)

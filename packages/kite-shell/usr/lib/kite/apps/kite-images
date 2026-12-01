@@ -1,0 +1,938 @@
+#!/usr/bin/python3
+"""KiteOS Image Viewer: pictures in a folder, one after another.
+
+    kite-images [FILE | FOLDER]
+"""
+import os
+import sys
+import tempfile
+import threading
+import time
+import warnings
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+
+from kiteapps import common, imglist  # noqa: E402
+
+APP_ID = "org.kiteos.Images"
+THUMB = 52
+
+
+def main(argv):
+    if any(a in ("-h", "--help") for a in argv[1:]):
+        print("usage: kite-images [FILE | FOLDER]\n\nKiteOS Image Viewer. Shows FILE and the other pictures "
+              "in its folder (Left and Right to move between them).")
+        return 0
+
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
+    import cairo
+
+    common.use_toolkit()
+    import kiteui
+
+    kiteui.init("kite-images", extra_css=common.APPS_CSS)
+    GLib.set_application_name("Images")
+    Gtk.Window.set_default_icon_name("kite-images")
+
+    extra_exts = set()
+    for fmt in GdkPixbuf.Pixbuf.get_formats():
+        for ext in fmt.get_extensions():
+            extra_exts.add("." + ext.lower())
+
+    R = GdkPixbuf.PixbufRotation
+    ROT = {0: R.NONE, 90: R.CLOCKWISE, 180: R.UPSIDEDOWN, 270: R.COUNTERCLOCKWISE}
+
+    def screen_size():
+        display = Gdk.Display.get_default()
+        mon = display.get_primary_monitor() or display.get_monitor(0)
+        if mon is None:
+            return 1366, 768
+        g = mon.get_geometry()
+        return g.width, g.height
+
+    # ------------------------------------------------------------ canvas --
+    class Canvas(Gtk.DrawingArea):
+        """Draws one picture with zoom and pan. Zoom 1.0 is the picture's own
+        size; the pixbuf may be a smaller preview (`preview_scale`)."""
+
+        def __init__(self, viewer):
+            super().__init__()
+            self.viewer = viewer
+            kiteui.add_class(self, "kite-canvas")
+            self.pixbuf = None        # as decoded (not rotated)
+            self.shown = None         # rotated copy that is drawn
+            self.rot = 0
+            self.full_w = self.full_h = 0       # unrotated full size
+            self.preview_scale = 1.0
+            self.zoom = 1.0
+            self.ox = self.oy = 0.0
+            self.fit = True
+            self.anim_iter = None
+            self.anim_source = 0
+            self.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK |
+                            Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
+                            Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.BUTTON1_MOTION_MASK)
+            self.drag = Gtk.GestureDrag(widget=self)
+            self.drag.connect("drag-begin", self._drag_begin)
+            self.drag.connect("drag-update", self._drag_update)
+            self.pinch = Gtk.GestureZoom(widget=self)
+            self.pinch.connect("begin", lambda *_: setattr(self, "_pinch_start", self.zoom))
+            self.pinch.connect("scale-changed", self._pinch)
+            self.connect("scroll-event", self._scroll)
+            self.connect("button-press-event", self._press)
+            self.connect("size-allocate", self._resized)
+            self.connect("draw", self._draw)
+            self.connect("motion-notify-event", lambda _w, e: viewer.pointer_moved(e.x, e.y) or False)
+
+        # -- sizes --
+        def dims(self):
+            """Full size of the picture as shown (rotation applied)."""
+            if self.rot in (90, 270):
+                return self.full_h, self.full_w
+            return self.full_w, self.full_h
+
+        def view(self):
+            return float(self.get_allocated_width()), float(self.get_allocated_height())
+
+        def effective_zoom(self):
+            return self.zoom
+
+        # -- content --
+        def set_static(self, pixbuf, full_w, full_h):
+            self.stop_animation()
+            self.pixbuf = pixbuf
+            self.full_w, self.full_h = full_w, full_h
+            self.preview_scale = pixbuf.get_width() / float(full_w) if full_w else 1.0
+            self._rebuild_shown()
+            self.fit = True
+            self.refit()
+
+        def replace_pixbuf(self, pixbuf):
+            """Swap in a sharper decode of the same picture; zoom and place stay."""
+            self.pixbuf = pixbuf
+            self.preview_scale = pixbuf.get_width() / float(self.full_w) if self.full_w else 1.0
+            self._rebuild_shown()
+            self.queue_draw()
+
+        def set_animation(self, anim, full_w, full_h):
+            self.stop_animation()
+            self.pixbuf = None
+            self.full_w, self.full_h = full_w, full_h
+            self.preview_scale = 1.0
+            self.anim_iter = anim.get_iter(None)
+            self.pixbuf = self.anim_iter.get_pixbuf()
+            self._rebuild_shown()
+            self.fit = True
+            self.refit()
+            self._schedule_frame()
+
+        def _schedule_frame(self):
+            delay = self.anim_iter.get_delay_time() if self.anim_iter else -1
+            if delay < 0:
+                return
+            self.anim_source = GLib.timeout_add(max(20, delay), self._next_frame)
+
+        def _next_frame(self):
+            self.anim_source = 0
+            if self.anim_iter is None or not self.get_mapped():
+                return False
+            self.anim_iter.advance(None)
+            self.pixbuf = self.anim_iter.get_pixbuf()
+            self._rebuild_shown()
+            self.queue_draw()
+            self._schedule_frame()
+            return False
+
+        def stop_animation(self):
+            if self.anim_source:
+                GLib.source_remove(self.anim_source)
+                self.anim_source = 0
+            self.anim_iter = None
+
+        def clear(self):
+            self.stop_animation()
+            self.pixbuf = self.shown = None
+            self.queue_draw()
+
+        def _rebuild_shown(self):
+            if self.pixbuf is None:
+                self.shown = None
+            elif self.rot:
+                self.shown = self.pixbuf.rotate_simple(ROT[self.rot])
+            else:
+                self.shown = self.pixbuf
+
+        def rotate(self, delta):
+            if self.pixbuf is None:
+                return
+            self.rot = imglist.rotate_degrees(self.rot, delta)
+            self._rebuild_shown()
+            if self.fit:
+                self.refit()
+            else:
+                self.viewer.zoom_changed()
+                self.queue_draw()
+
+        # -- zoom and place --
+        def fit_value(self):
+            w, h = self.dims()
+            vw, vh = self.view()
+            return imglist.fit_zoom(w, h, vw, vh)
+
+        def refit(self):
+            self.zoom = self.fit_value()
+            self._centre()
+            self.viewer.zoom_changed()
+            self.queue_draw()
+
+        def _centre(self):
+            w, h = self.dims()
+            vw, vh = self.view()
+            self.ox = imglist.clamp_offset(0, w * self.zoom, vw)
+            self.oy = imglist.clamp_offset(0, h * self.zoom, vh)
+
+        def set_zoom(self, new_zoom, point=None):
+            if self.shown is None:
+                return
+            new_zoom = imglist.clamp_zoom(new_zoom)
+            w, h = self.dims()
+            vw, vh = self.view()
+            px, py = point if point else (vw / 2.0, vh / 2.0)
+            self.ox = imglist.zoom_about(self.zoom, new_zoom, self.ox, px)
+            self.oy = imglist.zoom_about(self.zoom, new_zoom, self.oy, py)
+            self.zoom = new_zoom
+            self.fit = abs(new_zoom - self.fit_value()) < 1e-6
+            self.ox = imglist.clamp_offset(self.ox, w * self.zoom, vw)
+            self.oy = imglist.clamp_offset(self.oy, h * self.zoom, vh)
+            self.viewer.zoom_changed()
+            self.viewer.need_sharp(self.zoom)
+            self.queue_draw()
+
+        def zoom_by(self, factor, point=None):
+            self.set_zoom(self.zoom * factor, point)
+
+        def toggle_fit(self, point=None):
+            if self.fit or abs(self.zoom - 1.0) > 1e-6:
+                if self.fit:
+                    self.set_zoom(1.0, point)
+                else:
+                    self.fit = True
+                    self.refit()
+            else:
+                self.fit = True
+                self.refit()
+
+        def _resized(self, *_):
+            if self.fit:
+                self.refit()
+            elif self.shown is not None:
+                w, h = self.dims()
+                vw, vh = self.view()
+                self.ox = imglist.clamp_offset(self.ox, w * self.zoom, vw)
+                self.oy = imglist.clamp_offset(self.oy, h * self.zoom, vh)
+
+        # -- input --
+        def _scroll(self, _w, event):
+            if self.shown is None:
+                return False
+            if event.direction == Gdk.ScrollDirection.UP:
+                factor = 1.15
+            elif event.direction == Gdk.ScrollDirection.DOWN:
+                factor = 1 / 1.15
+            elif event.direction == Gdk.ScrollDirection.SMOOTH:
+                if event.delta_y == 0:
+                    return False
+                factor = 1.15 ** (-event.delta_y)
+            else:
+                return False
+            self.zoom_by(factor, (event.x, event.y))
+            return True
+
+        def _press(self, _w, event):
+            if event.type == Gdk.EventType._2BUTTON_PRESS and event.button == 1:
+                self.toggle_fit((event.x, event.y))
+                return True
+            return False
+
+        def _drag_begin(self, _g, _x, _y):
+            self._drag_origin = (self.ox, self.oy)
+
+        def _drag_update(self, _g, dx, dy):
+            if self.shown is None or self.fit:
+                return
+            w, h = self.dims()
+            vw, vh = self.view()
+            ox, oy = self._drag_origin
+            self.ox = imglist.clamp_offset(ox + dx, w * self.zoom, vw)
+            self.oy = imglist.clamp_offset(oy + dy, h * self.zoom, vh)
+            self.queue_draw()
+
+        def _pinch(self, _g, scale):
+            ok, x, y = self.pinch.get_bounding_box_center()
+            self.set_zoom(getattr(self, "_pinch_start", self.zoom) * scale, (x, y) if ok else None)
+
+        # -- drawing --
+        def _draw(self, widget, cr):
+            ctx = widget.get_style_context()
+            Gtk.render_background(ctx, cr, 0, 0, widget.get_allocated_width(), widget.get_allocated_height())
+            if self.shown is None:
+                return False
+            s = self.zoom / self.preview_scale
+            cr.save()
+            cr.translate(self.ox, self.oy)
+            cr.scale(s, s)
+            Gdk.cairo_set_source_pixbuf(cr, self.shown, 0, 0)
+            pattern = cr.get_source()
+            pattern.set_filter(cairo.FILTER_NEAREST if s >= 4 else cairo.FILTER_GOOD)
+            pattern.set_extend(cairo.EXTEND_PAD)
+            cr.rectangle(0, 0, self.shown.get_width(), self.shown.get_height())
+            cr.fill()
+            cr.restore()
+            return False
+
+    # ------------------------------------------------------------ window --
+    class Viewer(kiteui.Window):
+        def __init__(self, app):
+            super().__init__(application=app, title="Images", default_size=(1000, 640))
+            self.set_icon_name("kite-images")
+            self.files = []
+            self.index = -1
+            self.token = 0                    # bumps whenever the picture changes
+            self.sharp_token = 0
+            self.thumb_token = 0
+            self.fullscreen_on = False
+            self.show_strip = True
+            self.toast_source = 0
+
+            self.canvas = Canvas(self)
+            self.canvas.set_hexpand(True)
+            self.canvas.set_vexpand(True)
+            overlay = Gtk.Overlay()
+            overlay.add(self.canvas)
+            self.zoom_chip = kiteui.label("", "kite-chip")
+            self.zoom_chip.set_halign(Gtk.Align.END)
+            self.zoom_chip.set_valign(Gtk.Align.START)
+            self.zoom_chip.set_margin_top(12)
+            self.zoom_chip.set_margin_end(12)
+            overlay.add_overlay(self.zoom_chip)
+            self.toast = kiteui.label("", "kite-chip", "accent")
+            self.toast.set_halign(Gtk.Align.CENTER)
+            self.toast.set_valign(Gtk.Align.START)
+            self.toast.set_margin_top(12)
+            self.toast.set_no_show_all(True)
+            overlay.add_overlay(self.toast)
+            self.empty = kiteui.empty_state("image-x-generic-symbolic", "No picture open",
+                                            "Open a picture to see it and the others in its folder.",
+                                            kiteui.pill_button("Open a picture…", suggested=True))
+            self.empty.get_children()[-1].connect("clicked", lambda *_: self.open_dialog())
+            self.stack = Gtk.Stack()
+            self.stack.add_named(overlay, "picture")
+            self.stack.add_named(self.empty, "empty")
+            self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+            self.stack.set_transition_duration(120)
+
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            body.pack_start(self.stack, True, True, 0)
+            self.dock = self._build_dock()
+            body.pack_start(self.dock, False, False, 0)
+            self.add(body)
+
+            # header: lone round buttons on the edges
+            op = kiteui.round_button("document-open-symbolic", "Open a picture (Ctrl+O)")
+            op.connect("clicked", lambda *_: self.open_dialog())
+            self.fs_button = kiteui.round_button("view-fullscreen-symbolic", "Full screen (F11)")
+            self.fs_button.connect("clicked", lambda *_: self.toggle_fullscreen())
+            self.header.pack_start(op)
+            self.header.pack_end(self.fs_button)
+
+            self.connect("key-press-event", self.on_key)
+            self.connect("window-state-event", self._state)
+            self.stack.set_visible_child_name("empty")
+            self.update_ui()
+
+        # ---- dock: filmstrip pill above, action pill in the true centre ----
+        def _build_dock(self):
+            dock = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            kiteui.add_class(dock, "kite-dock")
+            # filmstrip
+            self.store = Gtk.ListStore(GdkPixbuf.Pixbuf)
+            self.strip = Gtk.IconView(model=self.store)
+            kiteui.add_class(self.strip, "kite-strip")
+            self.strip.set_pixbuf_column(0)
+            self.strip.set_item_padding(2)
+            self.strip.set_margin(0)
+            self.strip.set_spacing(0)
+            self.strip.set_column_spacing(4)
+            self.strip.set_row_spacing(0)
+            self.strip.set_selection_mode(Gtk.SelectionMode.SINGLE)
+            self.strip.connect("selection-changed", self._strip_selected)
+            self.strip_scroll = Gtk.ScrolledWindow(vscrollbar_policy=Gtk.PolicyType.NEVER)
+            self.strip_scroll.set_min_content_height(THUMB + 14)
+            self.strip_scroll.add(self.strip)
+            self.strip_pill = Gtk.Box()
+            kiteui.add_class(self.strip_pill, "kite-strip-pill")
+            self.strip_pill.pack_start(self.strip_scroll, True, True, 0)
+            self.strip_pill.set_halign(Gtk.Align.CENTER)
+            self.strip_pill.set_no_show_all(True)
+            dock.pack_start(self.strip_pill, False, False, 0)
+
+            pill = Gtk.Box(spacing=2)
+            kiteui.add_class(pill, "kite-action-pill")
+            pill.set_halign(Gtk.Align.CENTER)
+
+            def btn(icon, tip, handler):
+                b = Gtk.Button()
+                b.add(kiteui.icon_image(icon))
+                kiteui.add_class(b, "kite-dock-button")
+                b.set_tooltip_text(tip)
+                b.set_can_focus(False)
+                b.connect("clicked", lambda *_: handler())
+                pill.pack_start(b, False, False, 0)
+                return b
+
+            def sep():
+                s = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+                kiteui.add_class(s, "kite-dock-sep")
+                pill.pack_start(s, False, False, 4)
+
+            self.prev_button = btn("go-previous-symbolic", "Previous picture (Left)", lambda: self.go(-1))
+            self.next_button = btn("go-next-symbolic", "Next picture (Right)", lambda: self.go(1))
+            sep()
+            btn("object-rotate-left-symbolic", "Rotate left (Shift+R)", lambda: self.rotate(-90))
+            btn("object-rotate-right-symbolic", "Rotate right (R)", lambda: self.rotate(90))
+            sep()
+            self.zoom_button = btn("zoom-fit-best-symbolic", "Actual size / fit to window (double-click)",
+                                   lambda: self.canvas.toggle_fit())
+            self.info_button = Gtk.MenuButton()
+            self.info_button.add(kiteui.icon_image("dialog-information-symbolic"))
+            kiteui.add_class(self.info_button, "kite-dock-button")
+            self.info_button.set_tooltip_text("Details (I)")
+            self.info_button.set_can_focus(False)
+            self.info_pop = Gtk.Popover()
+            kiteui.add_class(self.info_pop, "kite-menu")
+            self.info_button.set_popover(self.info_pop)
+            self.info_pop.connect("show", lambda *_: self.fill_details())
+            pill.pack_start(self.info_button, False, False, 0)
+            sep()
+            self.delete_button = btn("user-trash-symbolic", "Move to the Bin (Delete)", self.delete_current)
+            kiteui.add_class(self.delete_button, "danger")
+            more = Gtk.MenuButton()
+            more.add(kiteui.icon_image("view-more-symbolic"))
+            kiteui.add_class(more, "kite-dock-button")
+            more.set_tooltip_text("More")
+            more.set_can_focus(False)
+            more.set_popover(self._build_more())
+            pill.pack_start(more, False, False, 0)
+            dock.pack_start(pill, False, False, 0)
+            return dock
+
+        def _build_more(self):
+            pop = Gtk.Popover()
+            kiteui.add_class(pop, "kite-menu")
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            box.set_border_width(6)
+            self.save_rot_button = None
+            for text, icon, handler in (("Set as wallpaper", "preferences-desktop-wallpaper-symbolic", self.set_wallpaper),
+                                        ("Copy picture", "edit-copy-symbolic", self.copy_picture),
+                                        ("Open with…", "document-open-symbolic", self.open_with),
+                                        ("Save rotation", "document-save-symbolic", self.save_rotation),
+                                        ("Show or hide the filmstrip", "view-grid-symbolic", self.toggle_strip)):
+                b = kiteui.pill_button(text, icon=icon, flat=True, compact=True)
+                b.get_child().set_halign(Gtk.Align.START)
+                b.connect("clicked", lambda _b, h=handler: (pop.popdown(), h()))
+                box.pack_start(b, False, False, 0)
+                if text == "Save rotation":
+                    self.save_rot_button = b
+            box.show_all()
+            pop.add(box)
+            return pop
+
+        # ---- opening and moving ----
+        def open_dialog(self):
+            dialog = Gtk.FileChooserDialog(title="Open a picture", transient_for=self,
+                                           action=Gtk.FileChooserAction.OPEN)
+            dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+            kiteui.add_class(dialog.add_button("Open", Gtk.ResponseType.OK), "suggested-action")
+            flt = Gtk.FileFilter()
+            flt.set_name("Pictures")
+            flt.add_pixbuf_formats()
+            dialog.add_filter(flt)
+            if self.index >= 0:
+                dialog.set_current_folder(os.path.dirname(self.files[self.index]))
+            if dialog.run() == Gtk.ResponseType.OK:
+                path = dialog.get_filename()
+                dialog.destroy()
+                self.open_path(path)
+            else:
+                dialog.destroy()
+
+        def open_path(self, path):
+            path = os.path.abspath(path)
+            if os.path.isdir(path):
+                files = imglist.list_folder(path, extra_exts)
+                if not files:
+                    kiteui.message(self, "No pictures here", "There are no pictures in that folder.")
+                    return
+                path = files[0]
+            if not os.path.exists(path):
+                kiteui.message(self, "Cannot open the picture", "“%s” does not exist." % os.path.basename(path),
+                               error=True)
+                return
+            self.files = imglist.list_folder(path, extra_exts)
+            idx = imglist.index_of(self.files, path)
+            if idx < 0:                                    # a picture with an unusual extension
+                self.files.append(path)
+                idx = len(self.files) - 1
+            self.fill_strip()
+            self.show_index(idx)
+
+        def go(self, delta):
+            if not self.files:
+                return
+            n = imglist.step(self.index, len(self.files), delta, wrap=False)
+            if n != self.index:
+                self.show_index(n)
+
+        def show_index(self, idx):
+            self.index = idx
+            self.token += 1
+            self.sharp_token += 1
+            path = self.files[idx]
+            self.canvas.rot = 0
+            self.stack.set_visible_child_name("picture")
+            self.update_ui()
+            self.select_in_strip()
+            self.load(path, self.token)
+
+        def load(self, path, token):
+            sw, sh = screen_size()
+            self.loaded_full = False
+            self.full_size = (0, 0)
+
+            def work():
+                info = GdkPixbuf.Pixbuf.get_file_info(path)
+                fmt, w, h = info if len(info) == 3 else (None, 0, 0)
+                anim = GdkPixbuf.PixbufAnimation.new_from_file(path)
+                if not anim.is_static_image():
+                    return ("anim", anim, anim.get_width(), anim.get_height(), path)
+                if w and h and (w > sw * 1.2 or h > sh * 1.2):
+                    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, int(sw * 1.2), int(sh * 1.2), True)
+                    reduced = True
+                else:
+                    pb = GdkPixbuf.Pixbuf.new_from_file(path)
+                    reduced = False
+                oriented = pb.apply_embedded_orientation() or pb
+                if reduced:
+                    fw, fh = w, h
+                    if (oriented.get_width() > oriented.get_height()) != (w > h) and w != h:
+                        fw, fh = h, w
+                else:
+                    fw, fh = oriented.get_width(), oriented.get_height()
+                return ("static", oriented, fw, fh, reduced)
+
+            def done(result):
+                if token != self.token:
+                    return
+                kind, obj, w, h, extra = result
+                if kind == "anim":
+                    self.canvas.set_animation(obj, w, h)
+                    self.loaded_full = True
+                else:
+                    self.canvas.set_static(obj, w, h)
+                    self.loaded_full = not extra
+                self.full_size = (w, h)
+                self.update_ui()
+
+            def failed(error):
+                if token != self.token:
+                    return
+                self.canvas.clear()
+                self.set_title("Cannot open")
+                kiteui.message(self, "Cannot open “%s”" % os.path.basename(path),
+                               getattr(error, "message", None) or str(error), error=True)
+
+            kiteui.run_async(work, done, failed)
+
+        def need_sharp(self, zoom):
+            """Decode the full picture when the person zooms past the preview."""
+            if self.loaded_full or self.index < 0 or self.canvas.pixbuf is None:
+                return
+            if zoom <= self.canvas.preview_scale * 1.0:
+                return
+            self.loaded_full = True                         # only once per picture
+            token, path = self.token, self.files[self.index]
+
+            def work():
+                pb = GdkPixbuf.Pixbuf.new_from_file(path)
+                return pb.apply_embedded_orientation() or pb
+
+            def done(pb):
+                if token == self.token:
+                    self.canvas.replace_pixbuf(pb)
+
+            kiteui.run_async(work, done, lambda e: None)
+
+        # ---- the strip of thumbnails ----
+        def fill_strip(self):
+            self.thumb_token += 1
+            token = self.thumb_token
+            self.store.clear()
+            blank = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, THUMB, THUMB)
+            blank.fill(0x00000014)
+            for _ in self.files:
+                self.store.append([blank])
+            self.strip.set_columns(max(1, len(self.files)))
+            self.strip.set_item_width(THUMB + 8)
+            self.strip_scroll.set_min_content_width(min(len(self.files) * (THUMB + 14) + 8, 760))
+            files = list(self.files)
+            order = sorted(range(len(files)), key=lambda i: abs(i - max(self.index, 0)))
+
+            def worker():
+                for i in order:
+                    if token != self.thumb_token:
+                        return
+                    try:
+                        pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(files[i], THUMB * 2, THUMB * 2, True)
+                        pb = pb.apply_embedded_orientation() or pb
+                        w, h = pb.get_width(), pb.get_height()
+                        side = min(w, h)
+                        pb = pb.new_subpixbuf((w - side) // 2, (h - side) // 2, side, side)
+                        pb = pb.scale_simple(THUMB, THUMB, GdkPixbuf.InterpType.BILINEAR)
+                    except GLib.Error:
+                        continue
+                    GLib.idle_add(self._thumb_ready, token, i, pb)
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def _thumb_ready(self, token, i, pb):
+            if token == self.thumb_token and i < len(self.store):
+                self.store[i][0] = pb
+            return False
+
+        def select_in_strip(self):
+            if self.index < 0 or self.index >= len(self.store):
+                return
+            self.strip.handler_block_by_func(self._strip_selected)
+            path = Gtk.TreePath.new_from_indices([self.index])
+            self.strip.select_path(path)
+            self.strip.scroll_to_path(path, True, 0.5, 0.5)
+            self.strip.handler_unblock_by_func(self._strip_selected)
+
+        def _strip_selected(self, view):
+            paths = view.get_selected_items()
+            if paths:
+                i = paths[0].get_indices()[0]
+                if i != self.index:
+                    self.show_index(i)
+
+        def toggle_strip(self):
+            self.show_strip = not self.show_strip
+            self.update_ui()
+
+        # ---- actions ----
+        def current_path(self):
+            return self.files[self.index] if 0 <= self.index < len(self.files) else None
+
+        def rotate(self, delta):
+            if self.current_path():
+                self.canvas.rotate(delta)
+                self.update_ui()
+
+        def delete_current(self):
+            path = self.current_path()
+            if not path:
+                return
+            if not kiteui.confirm(self, "Move “%s” to the Bin?" % os.path.basename(path),
+                                  "You can get it back from the Bin.", ok="Move to Bin", destructive=True):
+                return
+            try:
+                Gio.File.new_for_path(path).trash(None)
+            except GLib.Error as e:
+                kiteui.message(self, "Could not move it to the Bin", e.message, error=True)
+                return
+            del self.files[self.index]
+            self.fill_strip_remove(self.index)
+            if not self.files:
+                self.index = -1
+                self.token += 1
+                self.canvas.clear()
+                self.stack.set_visible_child_name("empty")
+                self.update_ui()
+            else:
+                self.show_index(min(self.index, len(self.files) - 1))
+
+        def fill_strip_remove(self, i):
+            if i < len(self.store):
+                self.store.remove(self.store.get_iter(Gtk.TreePath.new_from_indices([i])))
+
+        def set_wallpaper(self):
+            path = self.current_path()
+            if not path:
+                return
+            try:
+                imglist.set_wallpaper(path)
+            except OSError as e:
+                kiteui.message(self, "Could not set the wallpaper", str(e), error=True)
+                return
+            self.say("Set as wallpaper")
+
+        def copy_picture(self):
+            path = self.current_path()
+            if not path:
+                return
+            try:
+                pb = GdkPixbuf.Pixbuf.new_from_file(path)
+                pb = pb.apply_embedded_orientation() or pb
+                if self.canvas.rot:
+                    pb = pb.rotate_simple(ROT[self.canvas.rot])
+            except GLib.Error as e:
+                kiteui.message(self, "Could not copy the picture", e.message, error=True)
+                return
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_image(pb)
+            self.say("Picture copied")
+
+        def open_with(self):
+            path = self.current_path()
+            if not path:
+                return
+            gfile = Gio.File.new_for_path(path)
+            dialog = Gtk.AppChooserDialog(transient_for=self, modal=True, gfile=gfile)
+            dialog.set_heading("Open “%s” with" % os.path.basename(path))
+            if dialog.run() == Gtk.ResponseType.OK:
+                info = dialog.get_app_info()
+                dialog.destroy()
+                if info:
+                    try:
+                        info.launch([gfile], None)
+                    except GLib.Error as e:
+                        kiteui.message(self, "Could not open it", e.message, error=True)
+            else:
+                dialog.destroy()
+
+        def save_rotation(self):
+            path = self.current_path()
+            if not path:
+                return
+            if self.canvas.rot == 0:
+                self.say("Nothing to save: the picture is not rotated")
+                return
+            ext = os.path.splitext(path)[1].lower()
+            kind = {".jpg": "jpeg", ".jpeg": "jpeg", ".jpe": "jpeg", ".png": "png", ".tif": "tiff",
+                    ".tiff": "tiff", ".bmp": "bmp"}.get(ext)
+            if kind is None:
+                kiteui.message(self, "Cannot save this kind of picture",
+                               "Rotation can be saved in JPEG, PNG, TIFF and BMP pictures.", error=True)
+                return
+            if not kiteui.confirm(self, "Save the rotation?",
+                                  "“%s” will be rewritten turned the way you see it." % os.path.basename(path),
+                                  ok="Save"):
+                return
+            try:
+                pb = GdkPixbuf.Pixbuf.new_from_file(path)
+                pb = (pb.apply_embedded_orientation() or pb).rotate_simple(ROT[self.canvas.rot])
+                folder = os.path.dirname(path)
+                fd, tmp = tempfile.mkstemp(prefix=".kite-img-", suffix=ext, dir=folder)
+                os.close(fd)
+                try:
+                    if kind == "jpeg":
+                        pb.savev(tmp, kind, ["quality"], ["95"])
+                    else:
+                        pb.savev(tmp, kind, [], [])
+                    try:
+                        os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+                    except OSError:
+                        pass
+                    os.replace(tmp, path)
+                except BaseException:
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
+                    raise
+            except (GLib.Error, OSError) as e:
+                kiteui.message(self, "Could not save the rotation", getattr(e, "message", None) or str(e), error=True)
+                return
+            self.show_index(self.index)
+            self.say("Rotation saved")
+
+        def fill_details(self):
+            path = self.current_path()
+            child = self.info_pop.get_child()
+            if child:
+                self.info_pop.remove(child)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            box.set_border_width(12)
+            box.set_size_request(300, -1)
+            if not path:
+                box.pack_start(kiteui.label("No picture open", "kite-muted"), False, False, 0)
+            else:
+                st = os.stat(path)
+                w, h = self.full_size
+                ctype = Gio.content_type_get_description(Gio.content_type_guess(path, None)[0])
+                card = kiteui.Card()
+                for title, value in (("Name", os.path.basename(path)), ("Type", ctype),
+                                     ("Size in pixels", "%d × %d" % (w, h) if w else "…"),
+                                     ("File size", imglist.describe_size(st.st_size)),
+                                     ("Modified", imglist.describe_date(st.st_mtime)),
+                                     ("Folder", os.path.dirname(path))):
+                    row = kiteui.Row(title, value)
+                    row.subtitle.set_ellipsize(3)
+                    row.subtitle.set_selectable(True)
+                    card.add_row(row)
+                box.pack_start(card, False, False, 0)
+            box.show_all()
+            self.info_pop.add(box)
+
+        # ---- showing state ----
+        def update_ui(self):
+            n = len(self.files)
+            have = 0 <= self.index < n
+            path = self.current_path()
+            self.prev_button.set_sensitive(have and self.index > 0)
+            self.next_button.set_sensitive(have and self.index < n - 1)
+            self.delete_button.set_sensitive(have)
+            self.info_button.set_sensitive(have)
+            self.zoom_button.set_sensitive(have)
+            self.save_rot_button and self.save_rot_button.set_sensitive(have and self.canvas.rot != 0)
+            self.zoom_chip.set_visible(have)
+            self.strip_pill.set_visible(have and n > 1 and self.show_strip)
+            self.dock.set_visible(not self.fullscreen_on or getattr(self, "dock_peek", False))
+            if have:
+                w, h = self.full_size if getattr(self, "full_size", (0, 0))[0] else (0, 0)
+                bits = ["%d of %d" % (self.index + 1, n)] if n > 1 else []
+                if w:
+                    bits.append("%d × %d" % (w, h))
+                try:
+                    bits.append(imglist.describe_size(os.stat(path).st_size))
+                except OSError:
+                    pass
+                name = os.path.basename(path)
+                self.set_title("%s — Images" % name)
+                self.header.set_title(name)
+                self.header.set_subtitle("  ·  ".join(bits))
+            else:
+                self.set_title("Images")
+                self.header.set_title("Images")
+                self.header.set_subtitle(None)
+
+        def zoom_changed(self):
+            c = self.canvas
+            if c.shown is None:
+                return
+            self.zoom_chip.set_text("Fit" if c.fit else "%d %%" % round(c.zoom * 100))
+            self.zoom_button.set_tooltip_text("Actual size (double-click)" if c.fit
+                                              else "Fit to window (double-click)")
+            if hasattr(self, "save_rot_button") and self.save_rot_button:
+                self.save_rot_button.set_sensitive(c.rot != 0)
+
+        def say(self, text):
+            self.toast.set_text(text)
+            self.toast.show()
+            if self.toast_source:
+                GLib.source_remove(self.toast_source)
+            self.toast_source = GLib.timeout_add(2200, self._hide_toast)      # once, then nothing runs
+
+        def _hide_toast(self):
+            self.toast.hide()
+            self.toast_source = 0
+            return False
+
+        # ---- full screen ----
+        def toggle_fullscreen(self):
+            if self.fullscreen_on:
+                self.unfullscreen()
+            else:
+                self.fullscreen()
+
+        def _state(self, _w, event):
+            on = bool(event.new_window_state & Gdk.WindowState.FULLSCREEN)
+            if on != self.fullscreen_on:
+                self.fullscreen_on = on
+                self.dock_peek = False
+                self.header.set_visible(not on)
+                self.fs_button.set_tooltip_text("Leave full screen (F11)" if on else "Full screen (F11)")
+                kiteui.add_class(self.canvas, "full") if on else self.canvas.get_style_context().remove_class("full")
+                self.update_ui()
+
+        def pointer_moved(self, _x, y):
+            """In full screen the dock appears when the pointer is near the bottom."""
+            if not self.fullscreen_on:
+                return
+            h = self.canvas.get_allocated_height()
+            peek = y > h - 150
+            if peek != getattr(self, "dock_peek", False):
+                self.dock_peek = peek
+                self.dock.set_visible(peek)
+
+        # ---- keys ----
+        def on_key(self, _w, event):
+            key = event.keyval
+            ctrl = event.state & Gdk.ModifierType.CONTROL_MASK
+            shift = event.state & Gdk.ModifierType.SHIFT_MASK
+            if ctrl and key in (Gdk.KEY_o, Gdk.KEY_O):
+                self.open_dialog()
+            elif ctrl and key in (Gdk.KEY_c, Gdk.KEY_C):
+                self.copy_picture()
+            elif key in (Gdk.KEY_Left, Gdk.KEY_Page_Up, Gdk.KEY_BackSpace):
+                self.go(-1)
+            elif key in (Gdk.KEY_Right, Gdk.KEY_Page_Down, Gdk.KEY_space):
+                self.go(1)
+            elif key == Gdk.KEY_Home and self.files:
+                self.show_index(0)
+            elif key == Gdk.KEY_End and self.files:
+                self.show_index(len(self.files) - 1)
+            elif key in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
+                self.canvas.zoom_by(1.25)
+            elif key in (Gdk.KEY_minus, Gdk.KEY_KP_Subtract):
+                self.canvas.zoom_by(1 / 1.25)
+            elif key in (Gdk.KEY_0, Gdk.KEY_KP_0):
+                self.canvas.fit = True
+                self.canvas.refit()
+            elif key in (Gdk.KEY_1, Gdk.KEY_KP_1):
+                self.canvas.set_zoom(1.0)
+            elif key in (Gdk.KEY_r, Gdk.KEY_R):
+                self.rotate(-90 if shift else 90)
+            elif key == Gdk.KEY_Delete:
+                self.delete_current()
+            elif key in (Gdk.KEY_i, Gdk.KEY_I):
+                self.info_button.clicked()
+            elif key == Gdk.KEY_F11 or (key == Gdk.KEY_f and not ctrl):
+                self.toggle_fullscreen()
+            elif key == Gdk.KEY_Escape and self.fullscreen_on:
+                self.unfullscreen()
+            else:
+                return False
+            return True
+
+    class App(Gtk.Application):
+        def __init__(self):
+            super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+
+        def do_command_line(self, cl):
+            cwd = cl.get_cwd() or os.getcwd()
+            args = [a for a in cl.get_arguments()[1:] if not a.startswith("-")]
+            if not args:
+                win = Viewer(self)
+                win.show_all()
+                win.strip_pill.hide()
+                win.present()
+                return 0
+            for a in args[:1]:
+                win = Viewer(self)
+                win.show_all()
+                win.strip_pill.hide()
+                win.present()
+                win.open_path(os.path.join(cwd, a) if not os.path.isabs(a) else a)
+            return 0
+
+    app = App()
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, lambda: (app.quit(), False)[1])
+    return app.run(argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
