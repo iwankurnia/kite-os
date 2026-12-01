@@ -287,9 +287,10 @@ run_installer() {
 # From the live session: mount the system just installed on the disk at
 # /mnt/t (its files can be checked there), then give it a serial console
 # (test plumbing; $1: file name for the output) and unmount it.
+DISKDEV=/dev/nvme0n1            # the disk installed to (the BIOS part uses a SATA disk)
 mount_installed() {
     local rootp
-    rootp=$(vm 'lsblk -pnlo NAME,FSTYPE /dev/nvme0n1 | awk '"'"'$2 == "ext4" { print $1 }'"'"' | head -n1' 30 | grep '^/dev/' | head -n1)
+    rootp=$(vm "lsblk -pnlo NAME,FSTYPE $DISKDEV"' | awk '"'"'$2 == "ext4" { print $1 }'"'"' | head -n1' 30 | grep '^/dev/' | head -n1)
     vm "sudo mkdir -p /mnt/t && sudo mount $rootp /mnt/t && echo MOUNTED" 60 | grep -q MOUNTED || die "could not mount the installed system ($rootp)"
 }
 serial_console() {
@@ -417,6 +418,9 @@ for f in /usr/share/seabios/bios-256k.bin /usr/share/qemu/bios-256k.bin /usr/sha
     if [ -f "$f" ]; then SEABIOS=$f; fi
 done
 PHASE=bios; VM=kitebios
+# A computer without UEFI has a SATA disk, and the runner's SeaBIOS does not
+# offer an NVMe disk to start from (it went straight to "No bootable device").
+export KITEVM_DISK=sata; DISKDEV=/dev/sda
 DISK2=$KITEVM_DIR/emmc-bios.qcow2
 qemu-img create -q -f qcow2 "$DISK2" 32G
 if ! k start "$VM" --bios --stick --iso "$ISO" --disk "$DISK2"; then
@@ -462,6 +466,9 @@ fi
 wait_desktop || die "live desktop did not come up"
 sleep 8; shot 73-bios-live-desktop
 run_installer "BIOS: " "bios-"
+# the SATA disk by its transport, not its letter (the USB stick is a disk too)
+d=$(vm 'lsblk -dpno NAME,TRAN | awk '"'"'$2 == "sata" { print $1; exit }'"'"'' 30 | grep '^/dev/' | head -n1)
+DISKDEV=${d:-$DISKDEV}
 mount_installed
 serial_console bios-serial-setup.txt
 k stop "$VM"; sleep 3
@@ -471,7 +478,7 @@ k start "$VM" --bios --disk "$DISK2" || die "the installed system did not start 
 if timeout 600 "$HERE/kitevm.py" login "$VM" "$LOGIN" "$PASS" >/dev/null 2>&1; then
     shot 74-bios-installed
     has   "BIOS: the installed system starts without UEFI" 'echo "firmware=$([ -d /sys/firmware/efi ] && echo uefi || echo bios)"' '^firmware=bios$'
-    has   "BIOS: MBR partition table" 'echo "table=$(lsblk -dno PTTYPE /dev/nvme0n1) flags=$(lsblk -no PARTFLAGS /dev/nvme0n1 | tr -d " \n")"' '^table=dos'
+    has   "BIOS: MBR partition table" 'd=$(lsblk -npo PKNAME "$(findmnt -no SOURCE /)" | head -n1); echo "table=$(lsblk -dno PTTYPE "$d") flags=$(lsblk -no PARTFLAGS "$d" | tr -d " \n")"' '^table=dos'
     has   "BIOS: Debian's BIOS boot loader package is installed" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev} " grub-pc grub-pc-bin 2>/dev/null' 'grub-pc=ii '
     lacks "BIOS: the UEFI boot loader package made way for it" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev} " grub-efi-amd64 2>/dev/null' 'grub-efi-amd64=ii'
     has   "BIOS: GRUB updates know their disk" "echo '$PASS' | sudo -S sh -c 'debconf-show grub-pc' 2>&1 | grep 'install_devices:'" 'install_devices: /dev/'
