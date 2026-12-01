@@ -104,7 +104,7 @@ behaviour and looks, never speed or battery use.
 |---|---|
 | Session and compositor (main session) | `kite-session`, `kite-autostart`, `kite-shell-init`, `kite-shell-config`, `kite-wf`, `wayfire*.ini`, `autostart-skip`, `DEBIAN/*`, `tests/rig/*`, this file |
 | Shell A: panel | `kite-shell`, `kiteshell/{__init__,app,panel,taskbar,tray,clock,quick,wallpaper,popup}.py`, `shell.css`, `/usr/bin/kite-shell-action` |
-| Shell B: notifications, OSD, Start | `kiteshell/{notify,osd,media}.py`, `notify.css`, `kite-start`, `kite-screenshot` |
+| Shell B: notifications, OSD, Start | `kiteshell/{notify,osd,media,start}.py`, `notify.css`, `start.css`, `/usr/bin/kite-start`, `kite-screenshot` |
 | Lock and login | `kite-lock`, `/usr/bin/kite-lock`, `kite-greeter`, `kite-idle`, `/usr/sbin/kite-session-switch`, `greetd.toml`, `lock.css`, `/etc/pam.d/kite-lock` |
 | Settings | `kite-settings`, `/usr/bin/kite-settings`, `kitesettings/**`, `settings.css`, `xdg/applications/kite-settings.desktop` |
 
@@ -126,7 +126,121 @@ while something is connected to `changed`.
 the shell watches it with a Gio file monitor and runs
 `/usr/lib/kite/desktop/kite-accent` after a wallpaper change.
 
+## Direction, second round (owner, 2026-12-01 evening)
+
+"make kite-start, alt tab, and task viewer integrated with our DE, also adjust
+other kite apps so it match our new DE. I want to remove xfce completely, also
+develop basic goodies for this DE. also complete set of icon packs, please
+learn from other design we have done."
+
+So this is no longer a second session beside XFCE. It is **the** KiteOS
+desktop:
+
+- **kite-shell becomes the whole desktop package and replaces kite-desktop**
+  (`Conflicts`/`Replaces`/`Provides: kite-desktop` when the move is made). It
+  may ship paths kite-desktop has today (`/usr/bin/kite-start`,
+  `/usr/bin/kite-tasks`, ...). What is still wanted from kite-desktop
+  (wallpapers, avatars, the Brave wrapper, kite-accent, Task Manager) moves
+  into kite-shell; everything XFCE or X11 goes, with the XFCE packages in the
+  ISO lists (work package H, done last).
+- **Start is part of the shell process** (`kiteshell/start.py`, action
+  `start` of org.kiteos.Shell; `/usr/bin/kite-start` just calls it). **Alt+Tab
+  and Task view are the compositor's** (`switcher` and `scale`, with live
+  pictures of the windows, which no client can get in this Wayfire), opened
+  from the keyboard, the taskbar's Task view button and three-finger swipes.
+- **Our own basic apps** in place of XFCE's: Files (Thunar), Terminal
+  (xfce4-terminal), Text Editor (Mousepad), Image Viewer (Ristretto),
+  Screenshot (xfce4-screenshooter), Calculator, plus removable-drive
+  notices in the shell (thunar-volman). Task Manager and App Centre exist and
+  get the new look.
+- **A KiteOS icon theme** of our own in the family style of the owner's
+  Android apps, complete for what KiteOS shows, inheriting Papirus-Light only
+  for the long tail of third-party apps.
+
+### Design language (learnt from the owner's other designs)
+
+Sources: the Android app family (Files, Gallery, Weather, Music, Video: design
+notes in `Code\Personal\files-android\docs\design\README.md`, icon generator
+`docs/design/icon-2026-11/icons.py` on that repository's `origin/main`), KiteOS
+Start's canvas, and the current KiteOS desktop.
+
+- **Layout stays the KiteOS one**: a Windows-11-like taskbar and Start. The
+  family look goes inside it.
+- **Colour**: the accent comes from the wallpaper (kite-accent) and is read
+  from the theme (`@theme_selected_bg_color`); surfaces are the theme's
+  greys with its 5 % accent tint. Never a fixed blue. Light only for now, but
+  no colour is written in a way that would stop a dark variant (use theme
+  colours, `alpha()`, `shade()`, `mix()`).
+- **Shapes**: every button is a pill or a circle (fully rounded ends, 36 px
+  high in apps, 32 px in bars); cards have a 12 px radius and a 1 px
+  `@borders` line, no heavy shadows; text fields are pills too. A pill that
+  groups tabs or several buttons sits in the true centre of its bar; a lone
+  round button hangs on the edge and never pushes the pill off-centre.
+- **Type**: Inter. Page titles large and bold (the family's "expressive"
+  headline: 24 to 28 px), section labels small and muted, body 10 pt.
+- **Icons**: app icons are a white circle with ONE bold glyph in a top-left to
+  bottom-right gradient and a faint tinted shadow under it, the glyph 60 to
+  73 % of the circle (Files: amber folder #FFA90A to #E86A00; Gallery: coral
+  to pink #FF7A2E to #F5226E; Weather: blue #6EC6FF to #1663EE with a sun
+  #FFD91A to #FF8500; Music: violet to magenta #8B3DFF to #FF2E86; Video:
+  teal #19D3C5 to #0A8F6A). Bars and buttons use one-colour symbolic icons.
+- **Motion**: 150 ms or less, fade with a small slide or zoom, nothing
+  bounces.
+- **Shared code**: apps use `/usr/lib/kite/ui/kiteui.py` and
+  `/usr/share/kite/ui/kite-ui.css` (window with our header bar, pills, cards,
+  rows, page titles, empty states) so that every KiteOS app looks the same.
+  The shell has its own `shell.css` with the same shapes.
+
+## Rules for an agent working on a package
+
+- Edit only the files your package owns, plus `tests/shell/test_<area>_*.py`.
+  Never edit `wayfire*.ini`, `kite-session`, `kite-autostart`, `DEBIAN/*`,
+  `tests/rig/*`, this file, `kiteui.py`, `kite-ui.css`, or another package's
+  files; read anything. Say in your report what you need changed elsewhere
+  (compositor settings can be tried with `kite-shell-config set`).
+- No git commit, stash, reset, branch switch or push: the main session
+  commits, and may do so at any moment, so write files early and keep the
+  tree runnable. Never touch `Code\Personal\kite-os` (the `main` checkout) or
+  the Docker containers `kite-rig`, `kite-graphics` and `kite2-rig`.
+- Install nothing on the Windows host; it has no Python. Everything runs in
+  your own rig container: `bash tests/rig/rig.sh up NAME PORT` from the
+  worktree root, then `bash tests/rig/rig.sh sh NAME 'rig-sync && rig-session kite'`
+  after each round of edits. `rig-env CMD` runs CMD in the session as user
+  `kite` (password `kite`, sudo without one); `rig-shot PREFIX-name` writes
+  `tests/rig/out/PREFIX-name.png` (look at it with the Read tool);
+  `rig-log [PATTERN]` reads the session log (never print the raw log). Keys:
+  `rig-env wtype -k Escape`, `rig-env wtype -M logo -k space`, text
+  `rig-env wtype hello`. Mouse: `rig-env wlrctl pointer move DX DY` (relative;
+  `move -3000 -3000` goes to the top-left corner) and
+  `rig-env wlrctl pointer click left|right|middle`. Test apps:
+  `rig-env sh -c 'mousepad >/dev/null 2>&1 &'`. pytest:
+  `cd /src && PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider tests/shell -q -k AREA`.
+  A Debian package you need beyond the image: `apt-get install` it in your
+  container and name it in the report.
+- Other packages may be missing or half-written while you work: yours must
+  run without them. Do not fix theirs.
+- Unix line endings, a `#!` first line on scripts, British English.
+- Look at your own screenshots critically (alignment, clipping, contrast,
+  1366x768 and once 1920x1080 with `rig-session kite 1920x1080`). Test, fix,
+  test again: "should work" is not done.
+- Finish: `bash tests/rig/rig.sh down NAME`, no processes left, and a report
+  under 350 words: what you SAW working (screenshot names), what is not done
+  or not verified, what runs while idle, extra Debian packages, changes
+  needed in files you do not own.
+
 ## Work packages (what each part must do)
+
+Second-round packages: **E. Icon theme** (`artwork/icons/`: a generator and
+its output, the `KiteOS` icon theme under `packages/kite-shell/usr/share/icons/KiteOS`).
+**F1. Files** (`/usr/lib/kite/apps/kite-files` + `kitefiles/`). **F2. Terminal,
+Text Editor, Image Viewer, Calculator, Screenshot** (`/usr/lib/kite/apps/kite-terminal`,
+`kite-text`, `kite-images`, `kite-calc`, `kite-screenshot-app`, each with a
+launcher in `/usr/share/applications`). **G. The existing KiteOS apps** in the
+new look and working on Wayland (`kite-tasks`, App Centre, `kite-drivers
+--window`, the installer's launcher). **H. XFCE out** (main session): the
+package move, ISO lists, live hooks, Calamares' display manager, tests.
+Package B changes: Start is `kiteshell/start.py` inside the shell, not a
+process of its own.
 
 Each is independent and meant for its own agent with its own rig container
 (`rig.sh up kite2-a 6082`, `kite2-b 6083`, `kite2-c 6084`, `kite2-d 6085`;

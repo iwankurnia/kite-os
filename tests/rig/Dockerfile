@@ -19,6 +19,8 @@ RUN printf 'path-exclude=/usr/share/doc/*\npath-exclude=/usr/share/man/*\n' \
     # the session's plumbing
     dbus dbus-user-session dbus-x11 greetd cage swayidle swaybg wlr-randr brightnessctl \
     libglib2.0-bin dconf-gsettings-backend dconf-cli gsettings-desktop-schemas slurp \
+    # what the KiteOS apps are written with (terminal, text editor, archives, icons)
+    gir1.2-vte-2.91 gir1.2-gtksource-4 libarchive-tools gvfs udisks2 librsvg2-bin python3-pil \
     libgl1-mesa-dri libegl1 libgles2 libgbm1 mesa-utils \
     # what the KiteOS shell is written with
     python3 python3-gi python3-gi-cairo python3-cairo python3-pam python3-dbus python3-dbusmock \
