@@ -21,7 +21,7 @@ it loses the keyboard focus (another window was activated) and when one of the
 panel's pop-ups opens.
 
 How: one layer-shell surface (namespace `kite-start`, layer TOP) covers the
-first monitor above the taskbar and is see-through; the drawer is a card in
+main screen above the taskbar and is see-through; the drawer is a card in
 its bottom-left corner, 8 px from the left edge and 8 px above the taskbar.
 A click on the see-through part is the "click outside". An open folder is a
 card over the dimmed drawer, in the same surface.
@@ -601,8 +601,9 @@ def _make_start(app):
                 if self.prepare_id:
                     GLib.source_remove(self.prepare_id)
                 self.prepare()
+            from . import screens
             display = Gdk.Display.get_default()
-            monitor = display.get_monitor(0) if display.get_n_monitors() else None
+            monitor = screens.main_monitor()               # the taskbar's screen
             if monitor is not None:
                 GtkLayerShell.set_monitor(self.window, monitor)
                 geometry = monitor.get_geometry()

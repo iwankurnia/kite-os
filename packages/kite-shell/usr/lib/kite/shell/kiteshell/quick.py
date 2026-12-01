@@ -3,6 +3,9 @@
     Wi-Fi tile        state, on/off, and a way into Settings > Network
                       (NetworkManager; shown only with a Wi-Fi device)
     Bluetooth tile    only with an adapter (BlueZ)
+    VPN tile          only when a VPN connection exists (NetworkManager): a
+                      click connects the last one used (or disconnects), its
+                      ">" opens a chooser of the VPNs, as Wi-Fi's does
     Do not disturb    only when the shell has a `do-not-disturb` action
     Volume            slider and mute        } through kiteshell.media;
     Brightness        slider                 } hidden when it has none
@@ -12,6 +15,9 @@
     Settings, Lock and a power menu (Sleep, Restart, Shut down, Sign out)
     Now playing       a card of its own over this one while an MPRIS player
                       plays or is paused (kiteshell.mpris), as Windows 11 has
+
+The VPN tile listens to NetworkManager's connection list and its active
+connections only while the card is open.
 
 `Status` is the small always-on part: it tells the panel which three icons
 to show. It only waits for signals (NetworkManager, UPower, the volume's
@@ -179,6 +185,48 @@ def bluetooth_detail(state):
     if state["connected"]:
         return "%d devices" % len(state["connected"])
     return "On"
+
+
+VPN_TYPES = ("vpn", "wireguard")
+VPN_ON, VPN_BUSY, VPN_OFF = "on", "busy", "off"
+
+
+def vpn_list(conns):
+    """The VPNs to offer, from CONNS ([{"uuid", "name", "type", "timestamp"
+    (last used, Unix time; 0 never), "state" (VPN_ON / VPN_BUSY / VPN_OFF)}]):
+    only VPN and WireGuard connections, the most recently used first, then
+    by name."""
+    vpns = [dict(c) for c in conns if c.get("type") in VPN_TYPES]
+    vpns.sort(key=lambda c: (-int(c.get("timestamp") or 0), (c.get("name") or "").lower()))
+    return vpns
+
+
+def vpn_state(vpns):
+    """What the VPN tile shows for VPNS (vpn_list's): None (no tile) without
+    a VPN, else {"on", "busy", "name" (connected or connecting, else the
+    last used), "target" (the uuid a click acts on), "action" ("connect" or
+    "disconnect"), "detail", "tip"}."""
+    if not vpns:
+        return None
+    live = [v for v in vpns if v.get("state") in (VPN_ON, VPN_BUSY)]
+    if live:
+        v = next((x for x in live if x["state"] == VPN_ON), live[0])
+        busy = v["state"] == VPN_BUSY
+        detail = "Connecting" if busy else (v.get("name") or "Connected")
+        return {"on": True, "busy": busy, "name": v.get("name") or "VPN", "target": v.get("uuid"),
+                "action": "disconnect", "detail": detail,
+                "tip": "VPN: %s %s (click to disconnect)" % (v.get("name") or "VPN",
+                                                            "connecting" if busy else "connected")}
+    last = vpns[0]
+    return {"on": False, "busy": False, "name": last.get("name") or "VPN", "target": last.get("uuid"),
+            "action": "connect", "detail": "VPN",
+            "tip": "VPN: not connected (click to connect %s)" % (last.get("name") or "the last one")}
+
+
+def vpn_subtitle(vpn, busy_text=None):
+    if busy_text:
+        return busy_text
+    return {VPN_ON: "Connected", VPN_BUSY: "Connecting…"}.get(vpn.get("state"), "Not connected")
 
 
 def session_end_commands(session_id):
@@ -754,7 +802,7 @@ def _make_card(app):
         a ">" part that opens the chooser; the name under it, on two centred
         lines when it needs them."""
 
-        def __init__(self, title, on_toggle, on_more=None):
+        def __init__(self, title, on_toggle, on_more=None, more_tip=None):
             super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             css(self, "tile")
             self.face = css(Gtk.Box(), "tile-face")
@@ -767,7 +815,7 @@ def _make_card(app):
                 css(self.face, "split")
                 more = css(Gtk.Button(), "tile-more")
                 more.add(image("pan-end-symbolic", GLYPH))
-                more.set_tooltip_text("Choose a %s" % ("network" if title == "Wi-Fi" else "device"))
+                more.set_tooltip_text(more_tip or "Choose a %s" % ("network" if title == "Wi-Fi" else "device"))
                 more.connect("clicked", lambda _b: on_more())
                 self.face.pack_start(more, False, False, 0)    # the › at the right, no line before it
             # Wrapped to the tile's width (a small natural width, so a name
@@ -1196,6 +1244,75 @@ def _make_card(app):
         def switched(self, on):
             self.card.bluetooth.set_powered(on)
 
+    class VpnPage(Page):
+        """The VPNs, the last used first; a row opens to Connect or
+        Disconnect. No switch: a VPN is not a radio to turn on."""
+
+        def __init__(self, card):
+            super().__init__(card, "VPN", "vpn", "More VPN settings", switch=False)
+            self.busy = {}                      # uuid -> "Connecting…"
+            self.errors = {}
+            self.vpns = {}
+
+        def entered(self):
+            self.refresh()
+
+        def left(self):
+            self.busy, self.errors = {}, {}
+            self.clear()
+
+        def refresh(self):
+            vpns = self.card.vpns
+            self.vpns = {v["uuid"]: v for v in vpns}
+            for uuid in [u for u in self.busy if self.vpns.get(u, {}).get("state") == VPN_ON]:
+                del self.busy[uuid]
+            self.message("" if vpns else "There is no VPN connection.")
+            for row, vpn in zip(self.show_rows([v["uuid"] for v in vpns]), vpns):
+                row.icon.set_from_icon_name("network-vpn-acquiring-symbolic" if vpn["state"] == VPN_BUSY
+                                            else "network-vpn-symbolic", Gtk.IconSize.MENU)
+                row.name.set_text(vpn["name"])
+                row.sub.set_text(self.errors.get(vpn["uuid"]) or vpn_subtitle(vpn, self.busy.get(vpn["uuid"])))
+                if row.expanded():
+                    self.fill_body(row)
+
+        def fill_body(self, row):
+            vpn = self.vpns.get(row.key)
+            for child in row.body.get_children():
+                child.destroy()
+            if vpn is None:
+                return
+            buttons = Gtk.Box(spacing=8)
+            live = vpn["state"] in (VPN_ON, VPN_BUSY)
+            act = css(Gtk.Button(label="Disconnect" if live else "Connect"), "action")
+            if not live:
+                css(act, "suggested")
+            act.set_sensitive(not self.busy.get(vpn["uuid"]))
+            act.connect("clicked", lambda _b: self.act(vpn, live))
+            buttons.pack_end(act, False, False, 0)
+            row.body.pack_start(buttons, False, False, 0)
+            row.body.show_all()
+
+        def act(self, vpn, live):
+            uuid = vpn["uuid"]
+            self.errors.pop(uuid, None)
+            if not live:
+                self.busy[uuid] = "Connecting…"
+            self.card.vpn_switch(uuid, not live, lambda error: self.done(uuid, error))
+            for row in self.rows.values():
+                row.expand(False)
+            self.refresh()
+
+        def done(self, uuid, error):
+            self.busy.pop(uuid, None)
+            if error:
+                print("kiteshell.quick: VPN: %s" % error)
+                self.errors[uuid] = "Could not connect"
+            if self.card.is_open and self.card.page == "vpn":
+                self.refresh()
+
+        def switched(self, on):
+            pass
+
     class OutputPage(Page):
         """Where the sound goes: the sound server's outputs, a click picks
         one. Read once each time the page is shown (two short pactl runs)."""
@@ -1469,6 +1586,9 @@ def _make_card(app):
             self.switching = False
             self.laid_out = None
             self.page = "main"
+            self.vpns = []                      # vpn_list(), read while the card is open
+            self.vpn_client = None
+            self.vpn_handlers = []              # (object, handler id)
             try:
                 gi.require_version("NM", "1.0")
                 from gi.repository import NM
@@ -1496,6 +1616,7 @@ def _make_card(app):
             self.tiles = css(Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True), "quick-tiles")
             self.wifi = Tile("Wi-Fi", self.toggle_wifi, lambda: self.show_page("wifi"))
             self.bt = Tile("Bluetooth", self.toggle_bluetooth, lambda: self.show_page("bluetooth"))
+            self.vpn = Tile("VPN", self.toggle_vpn, lambda: self.show_page("vpn"), "Choose a VPN")
             self.dnd = Tile("Do not disturb", self.toggle_dnd)
             self.mode = Tile("Power mode", self.step_mode)
             body.pack_start(self.tiles, False, False, 0)
@@ -1534,8 +1655,10 @@ def _make_card(app):
             self.wifi_page = WifiPage(self)
             self.bt_page = BluetoothPage(self)
             self.out_page = OutputPage(self)
+            self.vpn_page = VpnPage(self)
             self.stack.add_named(self.wifi_page, "wifi")
             self.stack.add_named(self.bt_page, "bluetooth")
+            self.stack.add_named(self.vpn_page, "vpn")
             self.stack.add_named(self.out_page, "output")
 
             foot = css(Gtk.Box(spacing=0), "quick-foot")
@@ -1607,6 +1730,8 @@ def _make_card(app):
                 self.bt_page.left()
             elif old == "output":
                 self.out_page.left()
+            elif old == "vpn":
+                self.vpn_page.left()
             T = Gtk.StackTransitionType
             how = (T.SLIDE_LEFT if name != "main" else T.SLIDE_RIGHT) if animate else T.NONE
             self.stack.set_visible_child_full(name, how)
@@ -1616,6 +1741,8 @@ def _make_card(app):
                 self.bt_page.entered()
             elif name == "output":
                 self.out_page.entered()
+            elif name == "vpn":
+                self.vpn_page.entered()
             else:
                 self.refresh()
 
@@ -1630,6 +1757,7 @@ def _make_card(app):
             self.show_page("main", animate=False)
             self.status.listen(self.refresh)
             self.bluetooth.start()
+            self.watch_vpns()
             try:
                 from . import media
                 # The sound server may have restarted while nobody listened:
@@ -1660,6 +1788,7 @@ def _make_card(app):
             self.media.stop()
             self.status.unlisten(self.refresh)
             self.bluetooth.stop()
+            self.unwatch_vpns()
             if self.brightness is not None and self.brightness_handler:
                 self.brightness.disconnect(self.brightness_handler)
             self.brightness = None
@@ -1721,6 +1850,11 @@ def _make_card(app):
                 self.bt.set("bluetooth-active-symbolic" if on else "bluetooth-disabled-symbolic", text, on,
                             "Bluetooth: %s" % bluetooth_detail(bluetooth))
                 wanted.append(self.bt)
+            vpn = vpn_state(self.vpns)
+            if vpn is not None:
+                icon = "network-vpn-acquiring-symbolic" if vpn["busy"] else "network-vpn-symbolic"
+                self.vpn.set(icon, vpn["detail"], vpn["on"], vpn["tip"])
+                wanted.append(self.vpn)
             dnd = self.dnd_state()
             if dnd is not None:
                 self.dnd.set("notifications-disabled-symbolic" if dnd else "notifications-symbolic",
@@ -1771,6 +1905,102 @@ def _make_card(app):
             network = self.status.network
             if network:
                 self.status.set_wifi(not network["wifi_on"])
+
+        # ---- VPN (NetworkManager; listened to only while the card is open) ----
+        def watch_vpns(self):
+            client = self.status.client
+            if client is None or self.vpn_client is client:
+                return
+            self.unwatch_vpns()
+            self.vpn_client = client
+            for signal in ("connection-added", "connection-removed", "notify::active-connections"):
+                self.vpn_handlers.append((client, client.connect(signal, lambda *_a: self.vpns_changed())))
+            self.read_vpns()
+
+        def unwatch_vpns(self):
+            for obj, handler in self.vpn_handlers:
+                try:
+                    obj.handler_disconnect(handler)
+                except TypeError:
+                    pass
+            self.vpn_handlers = []
+            self.vpn_client = None
+            self.vpns = []
+
+        def vpns_changed(self):
+            self.read_vpns()
+            self.refresh_tiles()
+            if self.page == "vpn":
+                self.vpn_page.refresh()
+
+        def read_vpns(self):
+            NM = self.NM
+            client = self.vpn_client
+            if NM is None or client is None or not client.get_nm_running():
+                self.vpns = []
+                return
+            # The active ones say "connecting" -> "connected" on their own
+            # objects: follow those too (dropped and made again each read).
+            keep = [(o, h) for o, h in self.vpn_handlers if o is client]
+            for obj, handler in self.vpn_handlers:
+                if obj is not client:
+                    obj.handler_disconnect(handler)
+            self.vpn_handlers = keep
+            states = {}
+            for active in client.get_active_connections() or []:
+                if active.get_connection_type() not in VPN_TYPES:
+                    continue
+                state = active.get_state()
+                if state == NM.ActiveConnectionState.ACTIVATED:
+                    states[active.get_uuid()] = VPN_ON
+                elif state == NM.ActiveConnectionState.ACTIVATING:
+                    states[active.get_uuid()] = VPN_BUSY
+                self.vpn_handlers.append((active, active.connect("notify::state",
+                                                                 lambda *_a: self.vpns_changed())))
+            conns = []
+            for conn in client.get_connections() or []:
+                setting = conn.get_setting_connection()
+                conns.append({"uuid": conn.get_uuid(), "name": conn.get_id(), "type": conn.get_connection_type(),
+                              "timestamp": setting.get_timestamp() if setting is not None else 0,
+                              "state": states.get(conn.get_uuid(), VPN_OFF)})
+            self.vpns = vpn_list(conns)
+
+        def toggle_vpn(self):
+            state = vpn_state(self.vpns)
+            if state is not None and state["target"]:
+                self.vpn_switch(state["target"], state["action"] == "connect")
+
+        def vpn_switch(self, uuid, on, done=None):
+            """Connect (ON) or disconnect the VPN UUID; DONE(error text or
+            None) once NetworkManager has answered."""
+            client = self.vpn_client or self.status.client
+
+            def finish(result, how):
+                error = None
+                try:
+                    how(result)
+                except GLib.Error as e:
+                    error = e.message
+                    print("kiteshell.quick: VPN: %s" % error)
+                if done is not None:
+                    done(error)
+
+            if client is None:
+                return
+            try:
+                if on:
+                    conn = client.get_connection_by_uuid(uuid)
+                    if conn is not None:
+                        client.activate_connection_async(conn, None, None, None,
+                                                         lambda c, r: finish(r, c.activate_connection_finish))
+                else:
+                    for active in client.get_active_connections() or []:
+                        if active.get_uuid() == uuid:
+                            client.deactivate_connection_async(
+                                active, None, lambda c, r: finish(r, c.deactivate_connection_finish))
+            except (GLib.Error, TypeError) as e:
+                if done is not None:
+                    done(str(e))
 
         def toggle_bluetooth(self):
             self.bluetooth.set_powered(not self.bluetooth.state["powered"])

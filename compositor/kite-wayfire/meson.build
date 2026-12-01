@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.1',
+    version: '0.5.2',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -47,7 +47,8 @@ easing_table = executable('easing-table', 'tests/easing-table.cpp',
 test('easing-table', easing_table, args: ['--check'])
 
 # kite-switcher (Alt+Tab) and kite-peek (the taskbar's hover pop-up) share
-# src/kite-preview.hpp. They answer IPC calls, so they need nlohmann-json3-dev
+# src/kite-preview.hpp; kite-keyboard tells the taskbar the keyboard layout.
+# They answer IPC calls, so they need nlohmann-json3-dev
 # (wayfire-dev does not pull it in); app icons need libgdk-pixbuf-2.0-dev.
 json = dependency('nlohmann_json', required: false)
 pixbuf = dependency('gdk-pixbuf-2.0', required: false)
@@ -59,7 +60,7 @@ if json.found()
         preview_deps += [pixbuf, giounix]
         preview_args += ['-DKITE_HAVE_PIXBUF']
     endif
-    foreach name : ['kite-switcher', 'kite-peek']
+    foreach name : ['kite-switcher', 'kite-peek', 'kite-keyboard']
         shared_module(name, 'src/' + name + '.cpp',
             dependencies: preview_deps,
             cpp_args: preview_args,

@@ -27,6 +27,10 @@ The file Wayfire reads is put together from, later ones winning:
   6. ~/.config/kite/shell.ini                      the user's choices
 Wayfire watches the file and applies a change at once. Nothing else should
 edit ~/.config/kite/wayfire.ini: it is rewritten on every build.
+
+Sections named in SHELL_SECTIONS are the shell's own choices (kite-shell
+main_output: the main screen, chosen in Settings > Display): kept in
+shell.ini and answered by `get`, but left out of the file Wayfire reads.
 """
 import json
 import os
@@ -44,6 +48,7 @@ SHORTCUTS = os.path.join(CONFIG, "shortcuts.json")  # your own shortcuts (Settin
 DMI = os.environ.get("KITE_DMI_DIR", "/sys/class/dmi/id")
 KEYBOARD = os.environ.get("KITE_KEYBOARD_FILE", "/etc/default/keyboard")
 KEY_STYLES = ("chromebook", "standard")
+SHELL_SECTIONS = ("kite-shell",)                   # the shell's, not the compositor's
 
 
 def parse(text):
@@ -196,7 +201,8 @@ OWN_PLUGINS = (("kite-animate", "animate", True),
 # added right after it when installed, taken out when not.
 OWN_ADDONS = (("kite-place", "place"),             # title bars never off screen
               ("kite-scale-titles", "scale"),      # Task view's window labels
-              ("kite-peek", "scale"))              # taskbar hover previews and peek
+              ("kite-peek", "scale"),              # taskbar hover previews and peek
+              ("kite-keyboard", "ipc-rules"))      # the taskbar's keyboard layout
 
 
 def own_plugins(config):
@@ -331,7 +337,7 @@ def build():
                                read(CHOICES)))
     header = ("# Written by kite-shell-config: do not edit, it is replaced on every change.\n"
               "# Your own choices go through `kite-shell-config set` (~/.config/kite/shell.ini).\n")
-    text = render(config, header)
+    text = render({k: v for k, v in config.items() if k not in SHELL_SECTIONS}, header)
     try:
         with open(OUTPUT, encoding="utf-8") as f:
             if f.read() == text:

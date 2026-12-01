@@ -2,8 +2,9 @@
 """KiteOS Settings.
 
   kite-settings [PAGE]     open Settings (on PAGE: network, vpn, bluetooth,
-                           printers, display, graphics, sound, appearance,
-                           battery, keyboard, touchpad, datetime, users,
+                           printers, display, graphics, sound,
+                           notifications, appearance, battery, keyboard,
+                           touchpad, datetime, users,
                            signin, apps, drivers, firmware, about)
   kite-settings --list     the page ids
   kite-settings --help

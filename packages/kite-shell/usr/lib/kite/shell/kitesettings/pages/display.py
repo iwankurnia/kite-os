@@ -9,6 +9,12 @@ The screens are read with wlr-randr (randr.py). A change is written with
 applied at once), then "Keep these settings?" is asked: without an answer in
 15 seconds everything goes back, so a mode the screen cannot show never
 leaves the computer unusable.
+
+With two screens on, each card offers "Make this my main screen": the one
+with the taskbar, Start, notifications and the desktop icons (saved with
+`kite-shell-config set kite-shell main_output NAME`; the shell follows at
+once, kiteshell.screens). It needs no confirmation: nothing can become
+unusable by it.
 """
 import os
 import subprocess
@@ -27,6 +33,9 @@ from ..page import BasePage  # noqa: E402
 
 SETTLE = 0.7                    # seconds the compositor gets to apply a change
 VIRTUAL_SIZES = ((1920, 1080), (1600, 900), (1366, 768), (1280, 720))
+MAIN_SETTING = ("kite-shell", "main_output")      # the shell's (kiteshell.screens)
+MAIN_KEY = "kite-shell:main_output"              # where read_state puts it in the settings
+ORDER_KEY = "compositor:order"                   # and the compositor's order of the screens
 ARRANGEMENTS = (("right", "Extend to the right"), ("left", "Extend to the left"), ("mirror", "Show the same on both"),
                 ("first-only", "Only the first screen"), ("second-only", "Only the second screen"))
 
@@ -65,7 +74,35 @@ def read_state():
     kite-scale: call it off the main loop."""
     outputs = randr.read_outputs()
     settings = {out["name"]: util.wf_get("output:%s" % out["name"], "mode") for out in outputs}
+    settings[MAIN_KEY] = util.wf_get(*MAIN_SETTING)
+    if len(outputs) > 1:
+        settings[ORDER_KEY] = compositor_order()
     return outputs, settings, suggested_scales(), refreshrate.enabled()
+
+
+def compositor_order():
+    """The output names in the compositor's own order (its first is the
+    shell's main screen when none is chosen); [] when it does not answer."""
+    import json
+    rc, out = util.run([os.environ.get("KITE_WF", "kite-wf"), "call", "window-rules/list-outputs"], timeout=5)
+    try:
+        found = json.loads(out) if rc == 0 else []
+    except ValueError:
+        return []
+    return [o["name"] for o in found if isinstance(o, dict) and isinstance(o.get("name"), str)]         if isinstance(found, list) else []
+
+
+def main_output(outputs, chosen, order=None):
+    """The name of the main screen, as the shell works it out
+    (kiteshell.screens): CHOSEN when that screen is on, else the first one
+    on in the compositor's ORDER (else in OUTPUTS' order). None with none on."""
+    on = [o["name"] for o in outputs if o.get("enabled")]
+    if chosen in on:
+        return chosen
+    for name in order or []:
+        if name in on:
+            return name
+    return on[0] if on else None
 
 
 def scale_items(scales, suggested=None):
@@ -123,6 +160,7 @@ class Page(BasePage):
             ("rotation", "Rotation", "orientation portrait landscape turn"),
             ("arrangement", "Several screens", "arrangement left right mirror duplicate extend external "
                                                 "projector second screen only this screen only win+p"),
+            ("main", "Main screen", "primary main display taskbar start notifications desktop icons"),
             ("saver_rate", "Lower refresh rate in Battery saver", "60 hz battery saver power 120 hz"))
 
     def build(self):
@@ -244,6 +282,10 @@ class Page(BasePage):
             drop.set_sensitive(len(scales) > 1)
             card.add_row(row("scale", "Makes everything on the screen larger", drop))
 
+        if enabled_count >= 2:
+            card.add_row(row("main", "Where the taskbar, Start, notifications and the desktop icons are",
+                             self.main_control(name)))
+
         transforms = list(randr.TRANSFORMS)
         if out["transform"] not in dict(transforms):
             transforms.append((out["transform"], out["transform"].capitalize()))
@@ -265,7 +307,19 @@ class Page(BasePage):
                                    widgets.note("Only the first two screens are arranged here."))
         return widgets.section("More than one screen", card)
 
+    def main_control(self, name):
+        if name == main_output(self.outputs, self.settings.get(MAIN_KEY), self.settings.get(ORDER_KEY)):
+            return kiteui.label("Main screen", "kite-tag", "accent")
+        make = kiteui.pill_button("Make this my main screen", compact=True)
+        make.connect("clicked", lambda _b: self.make_main(name))
+        return make
+
     # ----------------------------------------------------------------- changes --
+    def make_main(self, name):
+        """Saved at once, no keep-or-go-back question: the shell simply moves."""
+        kiteui.run_async(lambda: util.wf_set(MAIN_SETTING[0], MAIN_SETTING[1], name),
+                         lambda _ok: self.on_screen and not self.applying and self.reload())
+
     def on_saver_rate(self, on):
         """Saved for this account; the screen follows at once if Battery
         saver is on now (kite-refresh does the change and ends)."""

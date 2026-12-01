@@ -200,7 +200,8 @@ class Popup:
             if spot is not None:
                 centre = spot[0] + anchor.get_allocated_width() / 2.0
         if monitor is None:
-            monitor = display.get_monitor(0) if display.get_n_monitors() else None
+            from . import screens
+            monitor = screens.main_monitor()
         if self.window is None:
             self.make_window()
         if monitor is not None:

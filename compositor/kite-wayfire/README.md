@@ -308,3 +308,23 @@ a meson warning.
 - Only the focused output's windows (current workspace) are listed.
 - Tested in the rig by injected keys and pointer (stipc), not on a device:
   speed and battery cost on real hardware are unmeasured.
+
+## kite-keyboard
+
+Which keyboard layout is in use, for the taskbar's "ENG" (Wayfire 0.9 tells
+IPC clients nothing about layouts, and a panel never has the keyboard focus
+that would bring it `wl_keyboard`'s group). Methods:
+
+| Method | Data | Answer |
+|---|---|---|
+| `kite-keyboard/state` | `{}` | `{"index", "layouts": [names from the keymap]}`; index -1 with no keyboard |
+| `kite-keyboard/set` | `{"index": n}` | like state; every keyboard switches |
+| `kite-keyboard/next` | `{}` | like state; the next layout, wrapping round |
+| `kite-keyboard/watch` | `{}` | then events `{"event": "kite-keyboard/changed", "index", "layouts"}` |
+
+The layout in use is the seat's current keyboard's (the last one typed on).
+Changes come from each keyboard's own `modifiers` and `keymap` signals
+(a layout key such as `grp:alt_shift_toggle`, a new `xkb_layout`, a
+keyboard plugged in); an event goes out only when the index or the names
+changed. No timer; nothing runs while no key is pressed.
+`kite-shell-config` adds the plug-in after `ipc-rules` when it is installed.

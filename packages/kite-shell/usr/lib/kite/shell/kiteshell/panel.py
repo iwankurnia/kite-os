@@ -1,4 +1,4 @@
-"""The taskbar: a 40 px bar along the bottom of the first monitor.
+"""The taskbar: a 40 px bar along the bottom of the main screen.
 
     .......... Start | Task view | pinned and running apps ..... tray | (net vol bat) | (clock bell) |
 
@@ -21,8 +21,9 @@ runs the compositor's wm-actions toggle_showdesktop (a second click brings
 the windows back).
 
 The bar is a layer-shell surface (namespace `kite-panel`, exclusive zone 40)
-with a 1 px line along its top. When its monitor goes away it moves to the
-one that is first then.
+with a 1 px line along its top. It is on the main screen (kiteshell.screens:
+the one chosen in Settings > Display, else the first) and moves when that
+changes or its screen goes away.
 
 Costs while idle: the clock's wake once a minute; everything else waits for
 signals (windows, tray items, network, battery, volume, desktop.json, the
@@ -82,6 +83,42 @@ def layout_labels(value):
         code = code.strip().lower()
         if code:
             out.append(LANGUAGES.get(code, code.upper()[:3]))
+    return out
+
+
+def layout_view(codes, state=None):
+    """What the bar's layout button shows. CODES: the compositor's
+    xkb_layout ("us,de"); STATE: kite-keyboard/state's answer ({"index",
+    "layouts": names}) or None without that plug-in. Returns a dict:
+    "visible" (more than one layout), "label" (the layout in use, "ENG"),
+    "next" (the one a click switches to, or None), "tip"."""
+    labels = layout_labels(codes)
+    names = []
+    index = -1
+    if isinstance(state, dict):
+        names = [str(n) for n in state.get("layouts") or [] if isinstance(n, str)]
+        try:
+            index = int(state.get("index", -1))
+        except (TypeError, ValueError):
+            index = -1
+    # A keyboard with a keymap of its own (an on-screen or test keyboard) may
+    # have other layouts than the compositor was given: then its names count.
+    if names and len(names) != len(labels):
+        labels = [(n.split()[0][:3] if n.split() else "?").upper() for n in names]
+    count = len(labels)
+    live = names and 0 <= index < count
+    current = index if live else 0
+    out = {"visible": count > 1, "label": labels[current] if labels else "",
+           "next": None, "tip": ""}
+    if count > 1:
+        name = names[current] if live and current < len(names) else labels[current]
+        if live:
+            nxt = (current + 1) % count
+            out["next"] = labels[nxt]
+            out["tip"] = "Keyboard layout: %s\nClick to switch to %s; right-click for keyboard settings" % (
+                name, names[nxt] if nxt < len(names) else labels[nxt])
+        else:
+            out["tip"] = "Keyboard layouts: %s\nClick for keyboard settings" % ", ".join(labels)
     return out
 
 
@@ -257,8 +294,10 @@ class Panel:
             self.part_failed("tray", e)
 
         # The keyboard layout, only when there is more than one (as Windows'
-        # "ENG"). The compositor tells clients nothing about which one is in
-        # use, so it shows the first and opens Settings > Keyboard.
+        # "ENG"). The compositor's kite-keyboard plug-in says which one is in
+        # use and tells us when it changes (an event, no polling); a click
+        # switches to the next, a right-click opens Settings > Keyboard.
+        # Without the plug-in the bar shows the first and a click opens Settings.
         self.layout_button = Gtk.Button()
         self.layout_button.set_valign(Gtk.Align.CENTER)
         self.layout_button.get_style_context().add_class("panel-button")
@@ -267,9 +306,13 @@ class Panel:
         self.layout_button.add(self.layout_label)
         self.layout_button.set_no_show_all(True)
         self.layout_label.show()
-        self.layout_button.connect("clicked", lambda _b: spawn(["kite-settings", "keyboard"]))
+        self.layout_button.connect("clicked", self.on_layout_clicked)
+        self.layout_button.connect("button-press-event", self.on_layout_press)
         right.pack_start(self.layout_button, False, False, 0)
         self.layout_monitor = None
+        self.layout_state = None
+        self.layout_watch = None
+        self.watch_layout()
         self.show_layouts()
         try:
             home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
@@ -368,8 +411,8 @@ class Panel:
         app.add_action(action)
         self.window.connect("key-press-event", self.on_key)
         self.window.connect("focus-out-event", lambda *_a: self.drop_keys() or False)
-        self.display.connect("monitor-added", lambda *_a: self.place())
-        self.display.connect("monitor-removed", lambda *_a: self.place())
+        from . import screens
+        screens.watch(self.place)
         # How many app buttons fit is worked out after each layout of the bar
         # (its width, the right end's), never on a timer.
         self.bar.connect("size-allocate", lambda *_a: self.room_soon())
@@ -429,8 +472,9 @@ class Panel:
         return button
 
     def place(self):
-        """On the first monitor; hidden while there is none."""
-        first = self.display.get_monitor(0) if self.display.get_n_monitors() else None
+        """On the main screen; hidden while there is none."""
+        from . import screens
+        first = screens.main_monitor()
         if first is None:
             self.monitor = None
             self.window.hide()
@@ -660,11 +704,47 @@ class Panel:
             tips.append("Do not disturb is on")
         popup.set_tip(self.clock_button, "\n".join(tips) or None)
 
+    def watch_layout(self):
+        """Follow the layout in use through the kite-keyboard plug-in."""
+        from . import wf
+        if "kite-keyboard/watch" not in wf.methods():
+            return
+        try:
+            self.layout_state = wf.call("kite-keyboard/state")
+        except wf.Error as e:
+            print("kiteshell.panel: keyboard layout: %s" % e)
+            return
+        self.layout_watch = wf.Watch(self.on_layout_event, method="kite-keyboard/watch")
+
+    def on_layout_event(self, event):
+        if event.get("event") == "kite-keyboard/changed":
+            self.layout_state = event
+            self.show_layouts()
+
+    def on_layout_clicked(self, _button):
+        from . import wf
+        view = layout_view(wayfire_layouts(), self.layout_state)
+        if view["next"] is None:
+            spawn(["kite-settings", "keyboard"])
+            return
+        try:
+            self.layout_state = wf.call("kite-keyboard/next")
+        except wf.Error as e:
+            print("kiteshell.panel: keyboard layout: %s" % e)
+        self.show_layouts()
+
+    def on_layout_press(self, _button, event):
+        if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:
+            popup.close_all()
+            spawn(["kite-settings", "keyboard"])
+            return True
+        return False
+
     def show_layouts(self):
-        labels = layout_labels(wayfire_layouts())
-        self.layout_label.set_text(labels[0] if labels else "")
-        self.layout_button.set_tooltip_text("Keyboard layouts: %s" % ", ".join(labels))
-        self.layout_button.set_visible(len(labels) > 1)
+        view = layout_view(wayfire_layouts(), self.layout_state)
+        self.layout_label.set_text(view["label"])
+        self.layout_button.set_tooltip_text(view["tip"] or None)
+        self.layout_button.set_visible(view["visible"])
 
     # ---- what the right end shows ----
     def on_time(self, time_text, date_text):

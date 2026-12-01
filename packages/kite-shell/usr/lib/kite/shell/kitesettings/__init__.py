@@ -11,5 +11,5 @@ list, start-up entries, the search index, desktop.json) is kept apart from
 the GTK code and tested in tests/shell/test_settings_*.py.
 """
 
-PAGES = ("network", "vpn", "bluetooth", "printers", "display", "graphics", "sound", "appearance", "battery",
-         "keyboard", "touchpad", "datetime", "users", "signin", "apps", "drivers", "firmware", "about")
+PAGES = ("network", "vpn", "bluetooth", "printers", "display", "graphics", "sound", "notifications",
+         "appearance", "battery", "keyboard", "touchpad", "datetime", "users", "signin", "apps", "drivers", "firmware", "about")

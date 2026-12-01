@@ -62,7 +62,8 @@ Description: KiteOS's own Wayfire plug-ins
  kite-place keeps every window's title bar on screen and on its own desktop.
  kite-scale-titles draws Task view's window labels as white pills.
  kite-switcher is the Alt+Tab card of live window previews, and kite-peek
- the taskbar's hover pop-up of previews. Each is loaded when listed in
+ the taskbar's hover pop-up of previews. kite-keyboard tells the taskbar
+ which keyboard layout is in use. Each is loaded when listed in
  [core] plugins.
 EOF
 deb="$OUT/${PKG}_${version}_${arch}.deb"

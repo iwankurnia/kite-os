@@ -202,7 +202,19 @@ class Osd:
         self.timer = GLib.timeout_add(SHOW_MS, self.hide)
         if not self.win.get_visible():
             self.win.resize(1, 1)       # the size the pill asks for (text or bar)
+            self.place()
             self.win.show()
+
+    def place(self):
+        """Above the taskbar: on the main screen (kiteshell.screens)."""
+        gi.require_version("GtkLayerShell", "0.1")
+        from gi.repository import GtkLayerShell
+        if not GtkLayerShell.is_supported():
+            return
+        from . import screens
+        monitor = screens.main_monitor()
+        if monitor is not None:
+            GtkLayerShell.set_monitor(self.win, monitor)
 
     def listen(self, obj):
         if self.source is obj:

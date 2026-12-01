@@ -6,6 +6,6 @@ Exec=/usr/sbin/kite-drivers --window
 Icon=kite-drivers
 Categories=Settings;HardwareSettings;X-XFCE-SettingsDialog;X-XFCE-HardwareSettings;
 Keywords=driver;firmware;wifi;bluetooth;graphics;sound;hardware;usb;
-OnlyShowIn=XFCE;
+OnlyShowIn=XFCE;KiteOS;
 Terminal=false
 StartupNotify=true

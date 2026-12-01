@@ -63,7 +63,19 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
 - **Layer-shell namespaces** (the compositor's rules match on them):
   `kite-wallpaper` (background), `kite-panel` (bottom, exclusive zone = its
   height, 40 px), `kite-popup` (calendar, quick settings, tray menus' cards),
-  `kite-start`, `kite-notify`, `kite-osd`, `kite-greeter`.
+  `kite-start`, `kite-notify`, `kite-osd`, `kite-taskview`, `kite-greeter`,
+  and `kite-dialog` (the shell's system dialogs, `kiteshell/sysdialog.py`:
+  the power button's choices, a network's password; overlay layer, a card
+  over the dimmed screen in use, takes the keyboard while open).
+- **The main screen** (Windows' "Make this my main display"): the taskbar,
+  Start, notifications, the volume pop-up and the desktop icons are on it.
+  Settings > Display saves it as `kite-shell-config set kite-shell
+  main_output NAME` (the output's connector name); without a choice, or
+  when that screen is off or gone, it is the compositor's first output.
+  Shell parts ask `kiteshell.screens.main_monitor()` and
+  `screens.watch(callback)` (one Gio file monitor on shell.ini for the whole
+  shell; GTK's monitors are matched to the compositor's outputs by position,
+  since GTK 3 on Wayland does not tell the connector).
 - **Pop-ups close** on Escape, on a click outside and when another pop-up
   opens. The shell's are opened by the panel; from outside:
   `gdbus call --session --dest org.kiteos.Shell --object-path /org/kiteos/Shell --method org.gtk.Actions.Activate NAME [] {}`
@@ -74,16 +86,59 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
 - **Lock**: `/usr/bin/kite-lock` locks now and returns once the screen is
   covered (so `swayidle before-sleep` can wait for it).
 - **Settings**: `/usr/bin/kite-settings [PAGE]` opens the window on a page
-  (`network`, `bluetooth`, `display`, `sound`, `appearance`, `battery`,
-  `keyboard`, `touchpad`, `datetime`, `users`, `apps`, `drivers`, `about`).
+  (`network`, `vpn`, `bluetooth`, `printers`, `display`, `graphics`,
+  `sound`, `notifications`, `appearance`, `battery`, `keyboard`,
+  `touchpad`, `datetime`, `users`, `signin`, `apps`, `drivers`,
+  `firmware`, `about`; `kite-settings --list` prints them). Page `battery`
+  is titled "Power" in the side bar.
+- **Keys** (wayfire.ini `[command]`, the shell's actions through
+  `kite-shell-action NAME`): a tap of Super on its own opens Start (fires on
+  release when no other key came between, within `[input]
+  modifier_binding_timeout`), as do Super+Space and Super+R (Windows' Run:
+  Start, ready to type); Super+A quick settings, Super+N notifications and
+  the calendar, Super+T the taskbar on the keyboard (arrows, Enter, Escape),
+  Super+W Task view, Ctrl+Super+Left/Right/D/F4 desktops, Super+L lock,
+  Super+E Files, Super+I Settings, Ctrl+Alt+T Terminal, Ctrl+Shift+Esc Task
+  Manager, Print and Shift+Print screenshots.
 - **Compositor settings** (keys, touchpad, displays, animations): never edit
   `wayfire.ini` by hand from a part. Call
   `kite-shell-config set SECTION KEY VALUE` / `get` / `unset`; it writes the
   user's choices to `~/.config/kite/shell.ini` and rebuilds
   `~/.config/kite/wayfire.ini` (base file + choices), which Wayfire reloads at
-  once.
+  once. The section `kite-shell` holds the shell's own choices
+  (`main_output`): kept in shell.ini, answered by `get`, never written to
+  wayfire.ini. Your own keyboard shortcuts go through
+  `kite-shell-config shortcut list|add|set|remove` (kept in
+  `~/.config/kite/shortcuts.json`, built into `[command]` as
+  `binding_own_N`/`command_own_N`), the accent colour and text scale the
+  compositor's cards follow through `kite-shell-config look ACCENT [SCALE]`
+  (`~/.config/kite/look.ini`, written by the shell).
 - **Compositor actions**: `kite-wf call METHOD [JSON]` talks to Wayfire's IPC
   socket (`scale/toggle`, `wm-actions/toggle_showdesktop`, `window-rules/list-views` ...).
+  KiteOS's plug-ins add their own: `kite-peek/*` (hover previews),
+  `kite-keyboard/state|set|next|watch` (the keyboard layout in use, by
+  event; the taskbar's "ENG" follows it and a click switches to the next).
+- **Files of the account** (`~/.config/kite/`, each written whole and renamed
+  into place, each read by its user through a Gio file monitor or when
+  needed, never polled):
+
+  | File | Written by | Read by | What |
+  |---|---|---|---|
+  | `shell.ini` | `kite-shell-config` | the same; kiteshell.screens | compositor choices; `[kite-shell] main_output` |
+  | `wayfire.ini` | `kite-shell-config build` | Wayfire | the built file: never edit |
+  | `look.ini` | `kite-shell-config look` (the shell, on an accent or text-scale change) | `kite-shell-config build` | compositor cards' accent and fonts |
+  | `shortcuts.json` | `kite-shell-config shortcut` (Settings > Keyboard) | `kite-shell-config build` | your own shortcuts |
+  | `idle.conf` | Settings > Power | `kite-idle`, `kite-idle-sleep`, kiteshell/power.py | `KEY=SECONDS` (0 never): `LOCK_AFTER`, `DIM_ON_BATTERY`, `SLEEP_ON_BATTERY`, `SLEEP_PLUGGED_IN`, `SCREEN_OFF_ON_BATTERY`, `SCREEN_OFF_PLUGGED_IN` (the shell gives the compositor's `dpms_timeout` the one for the power source in force) |
+  | `buttons.conf` | Settings > Power | kiteshell/power.py | `POWER_BUTTON` (ask, sleep, hibernate, poweroff, nothing), `LID_CLOSE` |
+  | `notifications.conf` | the shell (an app's first notification), Settings > Notifications | kiteshell/notify.py | one app per line, tab-separated: on or off, name, icon (kiteshell/notifyprefs.py); off = not shown at all, not kept in the list |
+  | `notifications.json` | the shell | the shell | Do not disturb |
+  | `desktop.json`, `taskbar.json`, `start.json` | Settings, the shell | the shell | wallpaper and taskbar alignment, pins, Start's layout |
+
+- **The shell's guard**: `kite-autostart` runs
+  `/usr/lib/kite/shell/kite-shell-guard`, which runs `kite-shell` and starts
+  it again after a crash (at once three times a minute, then backing off to
+  60 s); output in `~/.cache/kite/shell.log`, crashes in
+  `~/.cache/kite/shell-crash.log`. A sleeping `sh` in wait(2): no cost.
 - **Power state**: `/run/kite/power` (`saving`, `balanced`, `ac`, `full`) and
   `kite-power` (kite-system) are the only source; pkexec with the polkit
   actions that already exist.

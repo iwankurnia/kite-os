@@ -34,6 +34,14 @@ For the rest of the shell:
     come up; the others go straight to the history. It is remembered in
     ~/.config/kite/notifications.json.
 
+Per app: ~/.config/kite/notifications.conf (kiteshell/notifyprefs.py) lists
+every app that has sent a notification, each on or off (Settings >
+Notifications). An app that is off is not shown at all, as in Windows: no
+card and not in the history; the sender still gets an id and hears the
+notification closed. The file is read at start and again when its Gio file
+monitor says it changed; the shell writes it only when an app it has not
+seen before sends its first notification.
+
 Battery: nothing runs while no card is on screen. The server is one name and
 one object on the shell's own D-Bus connection; the cards' window exists only
 while there are cards; each card has one timer, and none while the pointer
@@ -50,6 +58,8 @@ import time
 from collections import deque
 from html import escape
 from html.parser import HTMLParser
+
+from . import notifyprefs
 
 BUS_NAME = "org.freedesktop.Notifications"
 OBJECT_PATH = "/org/freedesktop/Notifications"
@@ -748,6 +758,10 @@ def _make_server(app):
             self.app = application
             self.store = Store()
             self.store.dnd = load_dnd()
+            self.apps = notifyprefs.read()          # per app on/off (notifications.conf)
+            self.off = notifyprefs.switched_off(self.apps)
+            self.apps_monitor = None
+            self.watch_apps()
             self.cards = {}                   # id -> Card
             self.win = None
             self.box = None
@@ -766,6 +780,35 @@ def _make_server(app):
             application.add_action(action)
             self.serve()
 
+        # ---- apps switched off ----
+        def watch_apps(self):
+            try:
+                self.apps_monitor = Gio.File.new_for_path(notifyprefs.path()).monitor_file(
+                    Gio.FileMonitorFlags.NONE, None)
+                self.apps_monitor.set_rate_limit(200)
+                self.apps_monitor.connect("changed", self.on_apps_file)
+            except GLib.Error as e:
+                print("kiteshell.notify: %s" % e.message, file=sys.stderr)
+
+        def on_apps_file(self, _monitor, _file, _other, event):
+            if event in (Gio.FileMonitorEvent.CHANGES_DONE_HINT, Gio.FileMonitorEvent.CREATED,
+                         Gio.FileMonitorEvent.DELETED, Gio.FileMonitorEvent.MOVED_IN,
+                         Gio.FileMonitorEvent.RENAMED):
+                self.apps = notifyprefs.read()
+                self.off = notifyprefs.switched_off(self.apps)
+
+        def remember_app(self, name, icon):
+            """A new app goes into notifications.conf (switched on), so
+            Settings can list it."""
+            apps, changed = notifyprefs.remember(self.apps, name, icon)
+            if not changed:
+                return
+            self.apps = apps
+            try:
+                notifyprefs.write(apps)
+            except OSError as e:
+                print("kiteshell.notify: cannot save %s: %s" % (notifyprefs.path(), e), file=sys.stderr)
+
         # ---- D-Bus ----
         def serve(self):
             self.connection = self.app.get_dbus_connection() or Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -778,6 +821,9 @@ def _make_server(app):
                                  "go to it until it leaves" % BUS_NAME, file=sys.stderr))
 
         def stop(self):
+            if self.apps_monitor is not None:
+                self.apps_monitor.cancel()
+                self.apps_monitor = None
             if self.owner_id:
                 Gio.bus_unown_name(self.owner_id)
                 self.owner_id = 0
@@ -834,6 +880,14 @@ def _make_server(app):
                         resident=hint_bool(hints, "resident"), transient=hint_bool(hints, "transient"),
                         tag=hint_text(hints, "x-canonical-private-synchronous", "x-dunst-stack-tag"),
                         value=hint_number(hints, "value"))
+            key = notifyprefs.app_key(note.app, note.desktop_entry)
+            if key:
+                self.remember_app(key, note.icon or note.desktop_entry)
+            if key in self.off:
+                # Switched off in Settings: not shown, not kept; over for the sender.
+                note_id = replaces_id.get_uint32() or self.store.new_id()
+                GLib.idle_add(self.emit_closed, note_id, EXPIRED)
+                return note_id
             what = self.store.add(note, replaces_id.get_uint32())
             if note.image is not None:
                 rec = self.store.past_record(note.id)
@@ -955,9 +1009,10 @@ def _make_server(app):
             win = self.win
             if win is None or win.get_visible():
                 return
-            display = win.get_display()
-            if GtkLayerShell.is_supported() and display.get_n_monitors():
-                GtkLayerShell.set_monitor(win, display.get_monitor(0))    # where the taskbar is
+            from . import screens
+            monitor = screens.main_monitor()                # where the taskbar is
+            if GtkLayerShell.is_supported() and monitor is not None:
+                GtkLayerShell.set_monitor(win, monitor)
             win.show()
 
         def suppress(self, on):

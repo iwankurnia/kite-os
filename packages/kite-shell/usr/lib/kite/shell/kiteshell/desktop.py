@@ -4,8 +4,8 @@ Windows 11.
 The files and folders in the desktop folder (~/Desktop, or what
 user-dirs.dirs says; made when it is missing) plus "Home" (Files at
 the file system) and "Trash" (full or empty) are drawn over the wallpaper of
-the first monitor, in a grid from the top left, down the columns, above the
-taskbar. Pictures show a thumbnail (KiteOS Files' thumbnail code and the
+the main screen (kiteshell.screens: the taskbar's), in a grid from the top
+left, down the columns, above the taskbar. Pictures show a thumbnail (KiteOS Files' thumbnail code and the
 shared ~/.cache/thumbnails).
 
 Mouse: a click selects (Ctrl adds or removes, Shift a range), a drag on the
@@ -180,6 +180,8 @@ class Desktop:
             app.parts["wallpaper"] = wallpaper
         self.wallpaper = wallpaper
         wallpaper.hooks.append(self.on_monitor)
+        from . import screens
+        screens.watch(lambda: GLib.idle_add(self.place))
         wallpaper.listeners.append(self.on_config_changed)
         Gtk.IconTheme.get_default().connect("changed", lambda *_a: self.forget_icons())
 
@@ -278,15 +280,21 @@ class Desktop:
         GLib.idle_add(self.place)
 
     def place(self):
-        """On the first monitor; the others only get the wallpaper menu."""
-        display = Gdk.Display.get_default()
-        first = display.get_monitor(0) if display.get_n_monitors() else None
+        """On the main screen; the others only get the wallpaper menu."""
+        from . import screens
+        first = screens.main_monitor()
         overlays = self.wallpaper.overlays
         if first is not None and first not in overlays:
             first = None
         if first != self.host:
             self.unhost()
             if first is not None:
+                area = self.other_areas.pop(first, None)     # it was another screen until now
+                if area is not None:
+                    try:
+                        area.disconnect_by_func(self.on_other_press)
+                    except TypeError:
+                        pass
                 overlays[first].add_overlay(self.layer)
                 self.host = first
                 self.host_window = self.wallpaper.windows.get(first)
@@ -428,8 +436,8 @@ class Desktop:
         width = self.area.get_allocated_width()
         height = self.area.get_allocated_height()
         if width <= 1 or height <= 1:
-            display = Gdk.Display.get_default()
-            monitor = self.host or (display.get_monitor(0) if display.get_n_monitors() else None)
+            from . import screens
+            monitor = self.host or screens.main_monitor()
             if monitor is not None:
                 geo = monitor.get_geometry()
                 width, height = geo.width, geo.height - self.area.get_margin_bottom()
