@@ -488,6 +488,25 @@ drivers (`kite-drivers`), about. Mock services with python3-dbusmock.
 
 ## State and open points
 
+**2026-12-02, 01:40 (checkpoint 38, 5-hour limit at 95 %).** Done since
+checkpoint 34: all five audits plus a sixth, the XFCE settings gap
+(`docs/audit/1`–`6-*.md`); Task view click-to-close and shell-owned desktop
+keys; every icon given the folder's pop; quick settings 326 px, 40 px tiles,
+equal sliders, now-playing card (`kiteshell/mpris.py`), Show desktop sliver,
+bell in the clock group; compositor fix round (kite-wayfire-plugins 0.5.0);
+lock/login/installer fix round. Still running when the limit came (if cut
+off, resume each with SendMessage): shell fix round (all A2, A3 shell items,
+A1 shell items, plus the compositor's and login round's asks: gestures
+h-begin, accent and text scale for the overlays, Task view arrows,
+QT_QPA_PLATFORMTHEME, wallpaper.py accent), apps fix round (all A4, A3-3,
+A1-1 date and time, one-design in apps), system-side gap build (power
+button, low battery, idle sleep, docked lid, NM secret agent, earlyoom A1-6).
+Next: Settings-pages gap build once the apps round is done (all must and
+should gaps in `6-settings-gap.md`, owner said "must and should"); A1-12
+shared default account picture (Start + Settings); merge the audit files into
+`docs/AUDIT-desktop2.md`; re-look; refresh kite2-iwan; four small 1.5.16
+losses (A1-5, A1-7, A1-8, A1-10) to put to the owner to accept.
+
 **2026-12-02, 00:30 (checkpoint 34).** All build packages done, integrated
 and committed. Running: the full audit (five Opus reviewers writing
 `docs/audit/1-install-e2e-regressions.md`, `2-shell.md`,
