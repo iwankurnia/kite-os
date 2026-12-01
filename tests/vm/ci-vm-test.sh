@@ -116,6 +116,21 @@ row INFO "boot: screen while Linux loads" "02-boot-loading.png (a black rectangl
 sleep 25; shot 03-splash
 k stop "$VM"; sleep 2
 
+# Wait for the stick's boot menu and hold its countdown: any key stops it,
+# and Up on the first entry changes nothing else.
+menu_hold() {  # menu_hold SECONDS
+    local end=$(( $(date +%s) + $1 )) text
+    while [ "$(date +%s)" -lt "$end" ]; do
+        k keys "$VM" up >/dev/null 2>&1
+        text=$(k ocr "$VM" 2>/dev/null)
+        # the menu's own words, or its title: OCR sometimes misses the small
+        # monospaced entries (seen under Secure Boot, 2026-12-01, with the
+        # menu plainly on screen), and the firmware's screens never say KiteOS
+        if grep -qiE 'install KiteOS|safe graphics|Utilities|KiteOS' <<< "$text"; then return 0; fi
+        sleep 1
+    done
+    return 1
+}
 # -------------------------------------------- boot menu, Secure Boot on --
 # The same stick on a firmware that enforces Secure Boot with Microsoft's
 # keys, as a new laptop does: it only runs the signed shim, which only runs
@@ -124,7 +139,9 @@ SB=0
 if [ -f /usr/share/OVMF/OVMF_CODE_4M.secboot.fd ] && [ -f /usr/share/OVMF/OVMF_VARS_4M.ms.fd ]; then
     SB=1; VM=kitesb
     if k start "$VM" --secure-boot --iso "$ISO"; then
-        if k wait "$VM" 'Try or install KiteOS|install KiteOS' 120 >/dev/null; then
+        # (held by menu_hold: its countdown is a few seconds, and OCR once
+        # missed it, so the live desktop came up instead, 2026-12-01)
+        if menu_hold 240; then
             cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/04-secure-boot-menu.png" 2>/dev/null || shot 04-secure-boot-menu
             row PASS "Secure Boot on: the stick's boot menu" "the firmware ran the shim and GRUB (04-secure-boot-menu.png)"
         else shot 04-secure-boot-menu; row FAIL "Secure Boot on: the stick's boot menu" "no KiteOS entry (04-secure-boot-menu.png)"; fi
@@ -372,21 +389,6 @@ fi
 # USB stick is started through its partition table instead: the EFI
 # partition on UEFI, the boot sector on a computer without UEFI.
 #
-# Wait for the stick's boot menu and hold its countdown: any key stops it,
-# and Up on the first entry changes nothing else.
-menu_hold() {  # menu_hold SECONDS
-    local end=$(( $(date +%s) + $1 )) text
-    while [ "$(date +%s)" -lt "$end" ]; do
-        k keys "$VM" up >/dev/null 2>&1
-        text=$(k ocr "$VM" 2>/dev/null)
-        # the menu's own words, or its title: OCR sometimes misses the small
-        # monospaced entries (seen under Secure Boot, 2026-12-01, with the
-        # menu plainly on screen), and the firmware's screens never say KiteOS
-        if grep -qiE 'install KiteOS|safe graphics|Utilities|KiteOS' <<< "$text"; then return 0; fi
-        sleep 1
-    done
-    return 1
-}
 stick_menu() {  # stick_menu VM "check" SCREENSHOT [kitevm start options]
     local name=$2 file=$3
     VM=$1; shift 3
