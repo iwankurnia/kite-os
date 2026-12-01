@@ -276,24 +276,22 @@ def device_state_text(dev, busy=None):
     return "Not paired"
 
 
-def parse_sinks(json_text, default=""):
-    """`pactl -f json list sinks` and the default sink's name: [{"name",
-    "label", "icon", "active"}], the one in use first, then by label."""
-    import json
-    try:
-        sinks = json.loads(json_text or "[]")
-    except ValueError:
-        return []
+def parse_sinks(listing, default=""):
+    """`LC_ALL=C pactl list sinks` (plain text) and the default sink's name:
+    [{"name", "label", "icon", "active"}], the one in use first, then by
+    label. The plain listing keeps every name as it is; pactl's JSON writer
+    turns a name with any non-ASCII letter into "(null)" (A2-29), so the
+    shared parser in kitesettings/pactl.py is used, as Settings > Sound does."""
+    from kitesettings import pactl
     out = []
-    for sink in sinks if isinstance(sinks, list) else []:
-        if not isinstance(sink, dict) or not sink.get("name"):
-            continue
+    for sink in pactl.parse_listing(listing):
         props = sink.get("properties") or {}
 
         def text(value):
             value = str(value or "").strip()
             return "" if value in ("(null)", "null") else value          # A2-29
-        label = text(sink.get("description")) or text(props.get("device.description")) or             text(props.get("node.nick")) or sink["name"]
+        label = (text(sink.get("description")) or text(props.get("device.description"))
+                 or text(props.get("node.nick")) or sink["name"])
         kind = " ".join(str(props.get(k, "")) for k in ("device.form_factor", "device.icon_name",
                                                          "device.bus")).lower() + " " + label.lower()
         if "headphone" in kind or "headset" in kind:
@@ -1209,7 +1207,7 @@ def _make_card(app):
         def entered(self):
             self.message("")
             try:
-                proc = Gio.Subprocess.new(["sh", "-c", "pactl -f json list sinks; printf '\\036';"
+                proc = Gio.Subprocess.new(["sh", "-c", "LC_ALL=C pactl list sinks; printf '\\036';"
                                            " pactl get-default-sink"],
                                           Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
             except GLib.Error:

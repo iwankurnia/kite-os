@@ -20,8 +20,26 @@ the button and asked (power-button-action 3); this does the same:
 
     kite-shell-action power-menu      the same card from anywhere
 
-Costs nothing while idle: one open socket to the compositor and one file
-descriptor for the inhibitor; nothing runs until the button is pressed.
+Settings > Battery chooses what a press does ("When I press the power
+button": Ask me, Sleep, Hibernate, Shut down, Do nothing) and what closing
+the lid does ("When I close the lid": Sleep, Hibernate, Shut down, Do
+nothing), in ~/.config/kite/buttons.conf (POWER_BUTTON, LID_CLOSE), read when
+the button is pressed or the lid closes. Sleep, the default for the lid, is
+logind's own (HandleLidSwitch, as kite-system sets it up); for any other
+choice the shell takes logind's `handle-lid-switch` inhibitor and does it
+itself, except when another screen is in use (then the lid only switches
+the built-in screen off, kiteshell/lid.py). If the shell stops, logind's own
+behaviour is back.
+
+It also gives the compositor the screen-off time for the power source in
+force ([idle] dpms_timeout) when the charger is plugged in or out, from
+~/.config/kite/idle.conf (SCREEN_OFF_ON_BATTERY, SCREEN_OFF_PLUGGED_IN; Settings
+> Battery); without those keys it leaves the one time alone.
+
+Costs nothing while idle: one open socket to the compositor, one file
+descriptor for the inhibitor, UPower's property signals (OnBattery,
+LidIsClosed) and an inotify watch on buttons.conf; nothing runs until the
+button is pressed, the lid moves or the charger is plugged in or out.
 """
 import os
 import socket
@@ -71,13 +89,80 @@ def choices(can):
     return out
 
 
-def press_action(locked, dialog_open):
-    """What one press of the button does: "menu", "sleep" or "nothing"."""
+ACTIONS = ("sleep", "hibernate", "poweroff", "nothing")
+
+
+def press_action(locked, dialog_open, choice="ask"):
+    """What one press of the button does: "menu", "sleep", "hibernate",
+    "poweroff" or "nothing". CHOICE is Settings' "When I press the power
+    button" ("ask" shows the card; with the screen locked, where nobody can
+    choose, "ask" sleeps, as Windows does)."""
     if dialog_open:
         return "nothing"
+    if choice in ACTIONS:
+        return choice
     if locked:
         return "sleep"
     return "menu"
+
+
+def lid_action(choice, closed, docked):
+    """What closing the lid does here: None (logind's own, or nothing to
+    do) or one of "hibernate", "poweroff", "nothing". Sleep is left to
+    logind; with another screen in use (DOCKED) the lid only switches the
+    built-in screen off (lid.py)."""
+    if not closed or docked or choice not in ACTIONS or choice == "sleep":
+        return None
+    return choice
+
+
+def wants_lid(choice):
+    """Does the shell take the lid from logind for this choice?"""
+    return choice in ACTIONS and choice != "sleep"
+
+
+def command(action, can_hibernate=None):
+    """The systemctl command for an action; hibernation falls back to sleep
+    where logind says it does not work."""
+    if action == "hibernate" and can_hibernate == "yes":
+        return ["systemctl", "hibernate"]
+    if action in ("sleep", "hibernate"):
+        return ["systemctl", "suspend"]
+    if action == "poweroff":
+        return ["systemctl", "poweroff"]
+    return None
+
+
+def screen_off_for(on_battery, times):
+    """The compositor's dpms_timeout (-1 never) for the power source in
+    force, or None when idle.conf keeps no time per source. TIMES:
+    {"SCREEN_OFF_ON_BATTERY", "SCREEN_OFF_PLUGGED_IN"}: seconds, 0 never, or None."""
+    battery, plugged = times.get("SCREEN_OFF_ON_BATTERY"), times.get("SCREEN_OFF_PLUGGED_IN")
+    if battery is None and plugged is None:
+        return None
+    value = battery if on_battery else plugged
+    if value is None:
+        return None
+    return int(value) if int(value) > 0 else -1
+
+
+def choices_now():
+    """Settings' choices: {"POWER_BUTTON", "LID_CLOSE"} (defaults when unset)."""
+    try:
+        from kitesettings import power as settings
+        return settings.buttons()
+    except Exception as e:
+        log("buttons.conf: %s" % e)
+        return {"POWER_BUTTON": "ask", "LID_CLOSE": "sleep"}
+
+
+def idle_times():
+    try:
+        from kitesettings import power as settings
+        return settings.idle_settings()
+    except Exception as e:
+        log("idle.conf: %s" % e)
+        return {}
 
 
 def binding_request(key=KEY):
@@ -161,8 +246,15 @@ class PowerButton:
         self.app = app
         self.keys = None
         self.inhibitor = None          # Gio.UnixFDList holding logind's fd
+        self.lid_inhibitor = None      # the same for the lid, only while it is ours
+        self.lid_asking = False
         self.dialog = None
         self.system = None
+        self.upower = None
+        self.upower_handler = 0
+        self.lid_closed = None
+        self.on_battery = None
+        self.conf_monitor = None
 
     def start(self):
         action = Gio.SimpleAction.new("power-menu", None)
@@ -172,6 +264,7 @@ class PowerButton:
             self.system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
         except GLib.Error as e:
             log("no system bus (%s)" % e.message)
+        self.watch_power()
         self.keys = KeyWatch(self.pressed)
         self.keys.on_closed = self.release
         try:
@@ -189,8 +282,123 @@ class PowerButton:
             keys, self.keys = self.keys, None
             keys.close()
         self.release()
+        self.release_lid()
+        if self.conf_monitor is not None:
+            self.conf_monitor.cancel()
+            self.conf_monitor = None
+        if self.upower is not None and self.upower_handler:
+            self.upower.disconnect(self.upower_handler)
+        self.upower = None
         if self.dialog is not None:
             self.dialog.close()
+
+    # ---- UPower: the charger and the lid ----
+    def watch_power(self):
+        if self.system is None:
+            return
+        Gio.DBusProxy.new(self.system, Gio.DBusProxyFlags.DO_NOT_AUTO_START, None,
+                          "org.freedesktop.UPower", "/org/freedesktop/UPower", "org.freedesktop.UPower",
+                          None, self.on_upower)
+        try:
+            from kitesettings import power as settings
+            path = settings.buttons_path()
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            self.conf_monitor = Gio.File.new_for_path(path).monitor_file(Gio.FileMonitorFlags.NONE, None)
+            self.conf_monitor.connect("changed", lambda *_a: self.follow_lid_choice())
+        except Exception as e:
+            log("buttons.conf not watched (%s)" % e)
+
+    def on_upower(self, _source, result):
+        try:
+            proxy = Gio.DBusProxy.new_finish(result)
+        except GLib.Error as e:
+            log("UPower: %s" % e.message)
+            return
+        if not proxy.get_name_owner():
+            return
+        self.upower = proxy
+        self.upower_handler = proxy.connect("g-properties-changed", self.on_upower_changed)
+        self.on_battery = self.cached("OnBattery")
+        self.lid_closed = self.cached("LidIsClosed")
+        self.screen_off()
+        self.follow_lid_choice()
+
+    def cached(self, name):
+        value = self.upower.get_cached_property(name) if self.upower is not None else None
+        return bool(value.unpack()) if value is not None else None
+
+    def on_upower_changed(self, _proxy, changed, _invalidated):
+        changed = changed.unpack()
+        if "OnBattery" in changed and bool(changed["OnBattery"]) != self.on_battery:
+            self.on_battery = bool(changed["OnBattery"])
+            self.screen_off()
+        if "LidIsClosed" in changed:
+            closed = bool(changed["LidIsClosed"])
+            was, self.lid_closed = self.lid_closed, closed
+            if closed and not was:
+                self.lid_shut()
+
+    def screen_off(self):
+        """The screen-off time for the power source in force, when Settings
+        keeps one per source."""
+        if self.on_battery is None:
+            return
+        value = screen_off_for(self.on_battery, idle_times())
+        if value is not None:
+            self.run(["kite-shell-config", "set", "idle", "dpms_timeout", str(value)])
+
+    # ---- the lid ----
+    def follow_lid_choice(self):
+        lid_present = self.cached("LidIsPresent")
+        want = bool(lid_present) and wants_lid(choices_now()["LID_CLOSE"])
+        if want and self.lid_inhibitor is None and not self.lid_asking and self.system is not None:
+            self.lid_asking = True
+            self.system.call_with_unix_fd_list(
+                LOGIND, LOGIND_PATH, LOGIND_IFACE, "Inhibit",
+                GLib.Variant("(ssss)", ("handle-lid-switch", "KiteOS",
+                                        "Closing the lid does what Settings says", "block")),
+                GLib.VariantType.new("(h)"), Gio.DBusCallFlags.NONE, -1, None, None, self.on_lid_inhibited)
+        elif not want:
+            self.release_lid()
+
+    def on_lid_inhibited(self, bus, result):
+        self.lid_asking = False
+        try:
+            _value, fds = bus.call_with_unix_fd_list_finish(result)
+        except GLib.Error as e:
+            log("logind keeps the lid (%s)" % e.message)
+            return
+        self.lid_inhibitor = fds
+        if not wants_lid(choices_now()["LID_CLOSE"]):       # changed back meanwhile
+            self.release_lid()
+
+    def release_lid(self):
+        if self.lid_inhibitor is not None:
+            for fd in self.lid_inhibitor.steal_fds():
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            self.lid_inhibitor = None
+
+    @staticmethod
+    def docked():
+        """Is another screen than the built-in one in use?"""
+        from . import lid
+        code, text = lid.run(["wlr-randr", "--json"])
+        outputs = lid.parse_outputs(text) if code == 0 else []
+        return any(o["enabled"] and not lid.is_internal(o["name"]) for o in outputs)
+
+    def lid_shut(self):
+        if self.lid_inhibitor is None:
+            return                              # logind does it (Sleep), or the shell has no say
+        what = lid_action(choices_now()["LID_CLOSE"], True, self.docked())
+        if what is None or what == "nothing":
+            log("lid closed: %s" % ("another screen is in use" if what is None else "nothing, as chosen"))
+            return
+        cmd = command(what, self.can().get("CanHibernate"))
+        log("lid closed: %s" % " ".join(cmd))
+        self.run(cmd)
 
     # ---- logind ----
     def inhibit(self):
@@ -250,12 +458,14 @@ class PowerButton:
             return False
 
     def pressed(self):
-        what = press_action(self.locked(), self.dialog is not None and self.dialog.is_open())
-        if what == "sleep":
-            log("pressed while locked: sleep")
-            self.run(["systemctl", "suspend"])
-        elif what == "menu":
+        what = press_action(self.locked(), self.dialog is not None and self.dialog.is_open(),
+                            choices_now()["POWER_BUTTON"])
+        if what == "menu":
             self.show_menu()
+        elif what != "nothing":
+            cmd = command(what, self.can().get("CanHibernate") if what == "hibernate" else None)
+            log("power button: %s" % " ".join(cmd))
+            self.run(cmd)
 
     @staticmethod
     def run(cmd):

@@ -408,17 +408,23 @@ def test_bluetooth_devices():
 
 
 def test_parse_sinks():
-    listing = json.dumps([
-        {"name": "speakers", "description": "Speakers", "properties": {}},
-        {"name": "hdmi", "description": "Monitor (HDMI)", "properties": {"device.bus": "pci"}},
-        {"name": "bt", "description": "Headphones", "properties": {"device.form_factor": "headphone"}},
-        {"description": "no name: left out"},
-    ])
+    # the plain `LC_ALL=C pactl list sinks` (kitesettings/pactl.py), which
+    # keeps non-ASCII names; JSON turned them into "(null)" (A2-29)
+    listing = (
+        "Sink #1\n\tName: speakers\n\tDescription: Lautsprecher (Kopfhörer)\n\tMute: no\n"
+        "\tVolume: front-left: 65536 / 100% / 0.00 dB\n\tProperties:\n\t\tdevice.bus = \"pci\"\n"
+        "Sink #2\n\tName: hdmi\n\tDescription: Monitor (HDMI)\n\tProperties:\n\t\tdevice.bus = \"pci\"\n"
+        "Sink #3\n\tName: bt\n\tDescription: (null)\n\tProperties:\n"
+        "\t\tdevice.form_factor = \"headphone\"\n\t\tdevice.description = \"Iwan’s AirPods\"\n"
+        "Sink #4\n\tDescription: no name: left out\n"
+    )
     sinks = quick.parse_sinks(listing, "hdmi\n")
     assert [s["name"] for s in sinks] == ["hdmi", "bt", "speakers"]
     assert sinks[0]["active"] and sinks[0]["icon"] == "video-display-symbolic"
-    assert sinks[1]["icon"] == "audio-headphones-symbolic"
-    assert quick.parse_sinks("not json") == [] and quick.parse_sinks("") == []
+    assert sinks[1]["icon"] == "audio-headphones-symbolic" and sinks[1]["label"] == "Iwan’s AirPods"
+    assert sinks[2]["label"] == "Lautsprecher (Kopfhörer)"
+    assert quick.parse_sinks("not a listing") == [] and quick.parse_sinks("") == []
+    assert quick.parse_sinks(listing.encode("utf-8"))[0]["name"] == "bt"
 
 
 # ---------------------------------------------------------------- keyboard layout on the bar --

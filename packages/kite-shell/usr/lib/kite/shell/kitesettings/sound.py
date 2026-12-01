@@ -6,6 +6,7 @@ JSON one turns every non-ASCII name into "(null)").
     state["available"]            # False without a sound server
     state["sinks"], state["sources"]   # [{"name", "description", "percent", "muted"}]
     state["default_sink"], state["default_source"]
+    state["apps"]                 # [{"index", "app", "title", "icon", "mute", "percent", ...}]
 """
 import json
 
@@ -91,7 +92,12 @@ def read_state():
     sinks = parse_listing(util.run(["pactl", "list", "sinks"], timeout=5, env=env)[1])
     sources = parse_listing(util.run(["pactl", "list", "sources"], timeout=5, env=env)[1], inputs=True)
     return {"available": True, "sinks": sinks, "sources": sources,
-            "default_sink": sink, "default_source": source}
+            "default_sink": sink, "default_source": source, "apps": read_apps(env)}
+
+
+def read_apps(env=None):
+    """The apps playing sound now (pactl's sink inputs)."""
+    return pactl.parse_streams(util.run(["pactl", "list", "sink-inputs"], timeout=5, env=env or pactl.env())[1])
 
 
 def chosen(devices, default_name):
@@ -123,6 +129,60 @@ def set_default(name, inputs=False):
 def set_volume(name, percent_value, inputs=False):
     value = "%d%%" % max(0, min(100, int(percent_value)))
     return util.run(["pactl", "set-source-volume" if inputs else "set-sink-volume", name, value], timeout=5)[0] == 0
+
+
+def set_app_volume(index, percent_value):
+    value = "%d%%" % max(0, min(100, int(percent_value)))
+    return util.run(["pactl", "set-sink-input-volume", str(int(index)), value], timeout=5)[0] == 0
+
+
+def set_app_mute(index, muted):
+    return util.run(["pactl", "set-sink-input-mute", str(int(index)), "1" if muted else "0"], timeout=5)[0] == 0
+
+
+def app_icon(stream):
+    """An icon name for an app's sound: its own icon, the icon of its
+    launcher (by its program's name), else a speaker."""
+    return stream.get("icon") or "audio-x-generic-symbolic"
+
+
+# --------------------------------------------------------- the level meter --
+METER_RATE = 8000           # samples a second the meter asks for: enough to see a voice
+METER_CHUNK = 800           # bytes: 50 ms of 16-bit mono at METER_RATE
+
+
+def meter_command(source):
+    """The recorder the input level meter reads while the page is on screen:
+    16-bit mono at a low rate, nothing kept."""
+    return ["parec", "--raw", "--format=s16le", "--channels=1", "--rate=%d" % METER_RATE,
+            "--latency-msec=50", "--client-name=KiteOS Settings", "--stream-name=Microphone level",
+            "--property=media.role=test", "-d", source]
+
+
+def peak_level(chunk):
+    """0.0 .. 1.0 for a chunk of 16-bit little-endian samples: the loudest
+    sample on a 60 dB scale (quiet room ~0.1, speech ~0.5-0.8)."""
+    import array
+    import math
+    import sys
+    data = bytes(chunk[:len(chunk) - len(chunk) % 2])
+    if not data:
+        return 0.0
+    samples = array.array("h")
+    samples.frombytes(data)
+    if sys.byteorder != "little":
+        samples.byteswap()
+    peak = max(abs(v) for v in samples)
+    if peak <= 0:
+        return 0.0
+    db = 20.0 * math.log10(peak / 32768.0)
+    return max(0.0, min(1.0, (db + 60.0) / 60.0))
+
+
+def is_bluetooth(name):
+    """A Bluetooth headset's microphone: recording from it switches the
+    headset to its call mode, so the meter waits for a click there."""
+    return (name or "").startswith("bluez_")
 
 
 def set_mute(name, muted, inputs=False):

@@ -11,17 +11,26 @@
                                            cards and title bars follow (the
                                            shell sets it when either changes)
   kite-shell-config list                   the user's own choices
+  kite-shell-config shortcut list          your own keyboard shortcuts (JSON)
+  kite-shell-config shortcut add KEYS NAME COMMAND
+                                           a new one ("<super> KEY_B"); prints its id
+  kite-shell-config shortcut set ID KEYS NAME COMMAND
+  kite-shell-config shortcut remove ID
 
 The file Wayfire reads is put together from, later ones winning:
   1. /usr/share/kite/shell/wayfire.ini             KiteOS's settings
   2. /usr/share/kite/shell/wayfire-KEYS.ini        the window keys in use
   3. the keyboard layout of /etc/default/keyboard
   4. ~/.config/kite/look.ini                       accent colour and text scale
-  5. ~/.config/kite/shell.ini                      the user's choices
+  5. ~/.config/kite/shortcuts.json                 your own shortcuts ([command]
+                                                   binding_own_N / command_own_N)
+  6. ~/.config/kite/shell.ini                      the user's choices
 Wayfire watches the file and applies a change at once. Nothing else should
 edit ~/.config/kite/wayfire.ini: it is rewritten on every build.
 """
+import json
 import os
+import re
 import sys
 import tempfile
 
@@ -31,6 +40,7 @@ CHOICES = os.path.join(CONFIG, "shell.ini")
 OUTPUT = os.path.join(CONFIG, "wayfire.ini")
 LOOK = os.path.join(CONFIG, "look.ini")             # written by `look`
 KEYS_STATE = os.path.join(CONFIG, "keys")          # shared with kite-layout (X11 session)
+SHORTCUTS = os.path.join(CONFIG, "shortcuts.json")  # your own shortcuts (Settings > Keyboard)
 DMI = os.environ.get("KITE_DMI_DIR", "/sys/class/dmi/id")
 KEYBOARD = os.environ.get("KITE_KEYBOARD_FILE", "/etc/default/keyboard")
 KEY_STYLES = ("chromebook", "standard")
@@ -223,11 +233,101 @@ def own_plugins(config):
     return config
 
 
+# ------------------------------------------------------ your own shortcuts --
+KEYS_PATTERN = re.compile(r"^(<(super|ctrl|alt|shift)>\s+)*KEY_[A-Z0-9]+$")
+
+
+def read_shortcuts():
+    """[{"id", "name", "keys", "command"}] from shortcuts.json; broken
+    entries are left out."""
+    try:
+        with open(SHORTCUTS, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    out = []
+    for item in data if isinstance(data, list) else []:
+        if not isinstance(item, dict):
+            continue
+        sid, keys, command = str(item.get("id", "")), str(item.get("keys", "")), str(item.get("command", ""))
+        if re.match(r"^[0-9]+$", sid) and KEYS_PATTERN.match(keys) and command.strip():
+            out.append({"id": sid, "name": str(item.get("name") or command), "keys": keys, "command": command})
+    return out
+
+
+def write_shortcuts(items):
+    write(SHORTCUTS, json.dumps(items, indent=2, ensure_ascii=False) + "\n")
+
+
+def wayfire_value(text):
+    """A command as one line Wayfire reads back unchanged: "#" would start a
+    comment and a backslash at the end would join the next line."""
+    text = " ".join(text.split())
+    return text.replace("#", "\\#").rstrip("\\")
+
+
+def shortcuts_layer():
+    items = read_shortcuts()
+    if not items:
+        return {}
+    layer = {}
+    for item in items:
+        layer["binding_own_%s" % item["id"]] = item["keys"]
+        layer["command_own_%s" % item["id"]] = wayfire_value(item["command"])
+    return {"command": layer}
+
+
+def shortcut(rest):
+    """The `shortcut` subcommand; returns the exit status."""
+    items = read_shortcuts()
+    if rest == ["list"]:
+        print(json.dumps(items, ensure_ascii=False))
+        return 0
+    if rest[:1] == ["remove"] and len(rest) == 2:
+        left = [i for i in items if i["id"] != rest[1]]
+        if len(left) == len(items):
+            print("kite-shell-config: no shortcut %s" % rest[1], file=sys.stderr)
+            return 1
+        write_shortcuts(left)
+        build()
+        return 0
+    if rest[:1] == ["add"] and len(rest) == 4:
+        sid, keys, name, command = None, rest[1], rest[2], rest[3]
+    elif rest[:1] == ["set"] and len(rest) == 5:
+        sid, keys, name, command = rest[1], rest[2], rest[3], rest[4]
+    else:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    keys = " ".join(keys.split())
+    if not KEYS_PATTERN.match(keys):
+        print("kite-shell-config: keys are like \"<super> <ctrl> KEY_B\"", file=sys.stderr)
+        return 2
+    if not command.strip() or "\n" in command:
+        print("kite-shell-config: the command is one line", file=sys.stderr)
+        return 2
+    if sid is None:
+        sid = str(max([int(i["id"]) for i in items] + [0]) + 1)
+        items.append({"id": sid, "name": name, "keys": keys, "command": command})
+    else:
+        for item in items:
+            if item["id"] == sid:
+                item.update(name=name, keys=keys, command=command)
+                break
+        else:
+            print("kite-shell-config: no shortcut %s" % sid, file=sys.stderr)
+            return 1
+    write_shortcuts(items)
+    build()
+    print(sid)
+    return 0
+
+
 def build():
     config = own_plugins(merge(read(os.path.join(DATA, "wayfire.ini")),
                                read(os.path.join(DATA, "wayfire-%s.ini" % key_style())),
                                keyboard_layer(),
                                read(LOOK),
+                               shortcuts_layer(),
                                read(CHOICES)))
     header = ("# Written by kite-shell-config: do not edit, it is replaced on every change.\n"
               "# Your own choices go through `kite-shell-config set` (~/.config/kite/shell.ini).\n")
@@ -297,6 +397,8 @@ def main(args):
             build()
     elif cmd == "list" and not rest:
         sys.stdout.write(render(read(CHOICES)))
+    elif cmd == "shortcut" and rest:
+        return shortcut(rest)
     else:
         print(__doc__.strip(), file=sys.stderr)
         return 2

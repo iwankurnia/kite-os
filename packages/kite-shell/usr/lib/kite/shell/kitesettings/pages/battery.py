@@ -1,6 +1,16 @@
 """Settings > Battery: the power mode (what kite-power-settings did in the
 X11 desktop), the charge limit where the laptop offers one, what sleep
-costs, and when the screen switches off and locks.
+costs; when the screen dims, switches off and locks and when the computer
+goes to sleep, each on battery and plugged in (as xfce4-power-manager did);
+and what the power button and the lid do.
+
+Where the choices go:
+  ~/.config/kite/idle.conf     SLEEP_ON_BATTERY, SLEEP_PLUGGED_IN, DIM_ON_BATTERY,
+                               LOCK_AFTER (kite-idle, started again on a change),
+                               SCREEN_OFF_ON_BATTERY, SCREEN_OFF_PLUGGED_IN
+                               (the shell gives the compositor the one for
+                               the power source in force: [idle] dpms_timeout)
+  ~/.config/kite/buttons.conf  POWER_BUTTON, LID_CLOSE (the shell, kiteshell/power.py)
 
 Everything about power goes through kite-power (kite-system); see power.py.
 While the page is on screen it watches /run/kite/power (a file monitor) and
@@ -47,14 +57,45 @@ def battery_words(props):
     return ", ".join(parts)
 
 
+def system_answers():
+    """(on battery now, lid present, logind's CanHibernate), asked on the
+    system bus; (False, False, None) without the services."""
+    on_battery, lid, can_hibernate = False, False, None
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    except GLib.Error:
+        return on_battery, lid, can_hibernate
+    for name, target in (("OnBattery", "battery"), ("LidIsPresent", "lid")):
+        try:
+            value = bus.call_sync(UPOWER, "/org/freedesktop/UPower", "org.freedesktop.DBus.Properties", "Get",
+                                  GLib.Variant("(ss)", (UPOWER, name)), GLib.VariantType("(v)"),
+                                  Gio.DBusCallFlags.NO_AUTO_START, 2000, None).unpack()[0]
+        except GLib.Error:
+            continue
+        if target == "battery":
+            on_battery = bool(value)
+        else:
+            lid = bool(value)
+    try:
+        can_hibernate = bus.call_sync("org.freedesktop.login1", "/org/freedesktop/login1",
+                                      "org.freedesktop.login1.Manager", "CanHibernate", None,
+                                      GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
+    except GLib.Error:
+        pass
+    return on_battery, lid, can_hibernate
+
+
 def gather():
     """The slow parts, read off the main loop."""
     battery = sysinfo.has_battery()
     offered = power.offered()
     limit = power.charge_limit() if offered and battery else (False, False)
+    on_battery, lid, can_hibernate = system_answers()
     return {"battery": battery, "offered": offered, "limit": limit,
             "sleep": power.sleep_cost() if offered and battery else "",
-            "lock": util.lock_after(), "screen": power.screen_off()}
+            "lock": util.lock_after(), "screen": power.screen_off(), "idle": power.idle_settings(),
+            "buttons": power.buttons(), "on_battery": on_battery, "lid": lid,
+            "can_hibernate": can_hibernate}
 
 
 class Page(BasePage):
@@ -67,8 +108,12 @@ class Page(BasePage):
             ("level", "Battery", "charge level percent time left"),
             ("charge-limit", "Stop charging at about 80 %", "battery health limit wear"),
             ("sleep-cost", "Asleep with the lid closed", "sleep suspend cost drain"),
-            ("screen-off", "Switch the screen off after", "idle blank display"),
+            ("screen-off", "Switch the screen off after", "idle blank display monitor"),
+            ("sleep-after", "Put the computer to sleep after", "idle suspend hibernate sleep when idle"),
+            ("dim", "Dim the screen on battery", "idle dim brightness darker"),
             ("lock-after", "Lock the screen after", "idle lock password"),
+            ("power-button", "When I press the power button", "power key button shut down sleep ask"),
+            ("lid", "When I close the lid", "lid close laptop sleep hibernate"),
             ("what", "What the power modes do", "explain battery saver balanced"))
 
     def __init__(self, window=None):
@@ -113,15 +158,62 @@ class Page(BasePage):
         self.battery_section = widgets.section("Battery", self.battery_card)
         widgets.show(self.battery_section, False)
 
-        # idle times
-        self.screen_off = widgets.dropdown([(str(v), label) for v, label in power.SCREEN_OFF_CHOICES], None,
-                                           self.on_screen_off, width=170)
+        # idle times: on battery and plugged in, as Windows 11's "Screen and sleep"
+        self.idle = dict(power.idle_settings())
+        self.on_battery = False
+        screen_items = [(str(v), label) for v, label in power.SCREEN_OFF_CHOICES]
+        sleep_items = [(str(v), label) for v, label in power.SLEEP_CHOICES]
+        self.screen_battery = widgets.dropdown(screen_items, None, lambda v: self.on_screen_off("battery", v))
+        self.screen_plugged = widgets.dropdown(screen_items, None, lambda v: self.on_screen_off("plugged", v))
+        self.screen_only = widgets.dropdown(screen_items, None, lambda v: self.on_screen_off("both", v))
+        self.sleep_battery = widgets.dropdown(sleep_items, None,
+                                              lambda v: self.on_idle_value("SLEEP_ON_BATTERY", v))
+        self.sleep_plugged = widgets.dropdown(sleep_items, None,
+                                              lambda v: self.on_idle_value("SLEEP_PLUGGED_IN", v))
+        self.dim_switch = widgets.switch(False, self.on_dim)
         self.lock_after = widgets.dropdown([(str(v), label) for v, label in power.LOCK_CHOICES], None,
-                                           self.on_lock_after, width=170)
+                                           self.on_lock_after)
         idle = kiteui.Card()
-        idle.add_row(self.row("screen-off", "When nothing is typed or moved", self.screen_off))
-        idle.add_row(self.row("lock-after", "Your password is asked for to come back", self.lock_after))
-        idle_section = widgets.section("When the computer is left alone", idle)
+        self.screen_battery_row = idle.add_row(self.row(
+            "screen-off", "When nothing is typed or moved", self.screen_battery,
+            icon="battery-good-symbolic", title="Screen off on battery"))
+        self.screen_plugged_row = idle.add_row(kiteui.Row(
+            "Screen off when plugged in", None, icon="battery-full-charging-symbolic",
+            control=self.screen_plugged))
+        self.screen_only_row = idle.add_row(kiteui.Row(
+            "Switch the screen off after", "When nothing is typed or moved", icon="video-display-symbolic",
+            control=self.screen_only))
+        self.sleep_battery_row = idle.add_row(self.row(
+            "sleep-after", "Hibernates where that is set up; playing media keeps it awake", self.sleep_battery,
+            icon="battery-good-symbolic", title="Sleep on battery"))
+        self.sleep_plugged_row = idle.add_row(kiteui.Row(
+            "Sleep when plugged in", None, icon="battery-full-charging-symbolic",
+            control=self.sleep_plugged))
+        self.sleep_only_row = idle.add_row(kiteui.Row(
+            "Put the computer to sleep after", "Playing video or music keeps it awake",
+            icon="weather-clear-night-symbolic", control=self.sleep_plugged_only()))
+        self.dim_row = idle.add_row(self.row(
+            "dim", "Two minutes without input lowers the brightness to 30 %; a touch brings it back",
+            self.dim_switch, icon="display-brightness-symbolic"))
+        idle.add_row(self.row("lock-after", "Your password is asked for to come back", self.lock_after,
+                              icon="system-lock-screen-symbolic"))
+        idle_section = widgets.section("Screen and sleep", idle)
+        for row in (self.screen_only_row, self.sleep_only_row):
+            widgets.show(row, False)
+
+        # the power button and the lid
+        self.button_drop = widgets.dropdown(list(power.POWER_BUTTON_CHOICES), "ask",
+                                            lambda v: self.on_button("POWER_BUTTON", v))
+        self.lid_drop = widgets.dropdown(list(power.LID_CHOICES), "sleep",
+                                         lambda v: self.on_button("LID_CLOSE", v))
+        self.buttons_card = kiteui.Card()
+        self.buttons_card.add_row(self.row("power-button", "“Ask me” shows Sleep, Shut down and Restart",
+                                           self.button_drop, icon="system-shutdown-symbolic"))
+        self.lid_row = self.buttons_card.add_row(self.row(
+            "lid", "With a second screen in use, only the built-in screen turns off",
+            self.lid_drop, icon="computer-symbolic"))
+        widgets.show(self.lid_row, False)
+        buttons_section = widgets.section("Power button and lid", self.buttons_card)
 
         # what the modes do, folded away
         self.what = Gtk.Revealer()
@@ -145,7 +237,15 @@ class Page(BasePage):
         self.what_section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.what_section.pack_start(what_card, False, False, 0)
         self.what_section.pack_start(self.what, False, False, 0)
-        return widgets.column(self.mode_section, self.battery_section, idle_section, self.what_section)
+        return widgets.column(self.mode_section, self.battery_section, idle_section, buttons_section,
+                              self.what_section)
+
+    def sleep_plugged_only(self):
+        """The single sleep row of a computer without a battery acts on the
+        plugged-in time (a desktop is always plugged in)."""
+        self.sleep_only = widgets.dropdown([(str(v), label) for v, label in power.SLEEP_CHOICES], None,
+                                           lambda v: self.on_idle_value("SLEEP_PLUGGED_IN", v))
+        return self.sleep_only
 
     # ------------------------------------------------------------ life cycle --
     def shown(self):
@@ -217,8 +317,45 @@ class Page(BasePage):
             self.show_level()
             if not (offered or info["sleep"] or self.upower is not None):
                 widgets.show(self.battery_section, False)
-        self.screen_off.set_quietly(str(power.nearest(power.SCREEN_OFF_CHOICES, info["screen"])))
+        self.fill_idle(info)
         self.lock_after.set_quietly(str(power.nearest(power.LOCK_CHOICES, info["lock"])))
+        self.fill_buttons(info)
+
+    def fill_idle(self, info):
+        self.idle = dict(info["idle"])
+        self.on_battery = info["on_battery"]
+        battery = info["battery"]
+        screen = info["screen"]
+        # Without own times both follow the compositor's one time (KiteOS's
+        # default, or a choice made before there were two).
+        on_battery = self.idle["SCREEN_OFF_ON_BATTERY"]
+        plugged = self.idle["SCREEN_OFF_PLUGGED_IN"]
+        on_battery = screen if on_battery is None else (on_battery or -1)
+        plugged = screen if plugged is None else (plugged or -1)
+        self.screen_battery.set_quietly(str(power.nearest(power.SCREEN_OFF_CHOICES, on_battery)))
+        self.screen_plugged.set_quietly(str(power.nearest(power.SCREEN_OFF_CHOICES, plugged)))
+        self.screen_only.set_quietly(str(power.nearest(power.SCREEN_OFF_CHOICES, screen)))
+        for drop, key in ((self.sleep_battery, "SLEEP_ON_BATTERY"), (self.sleep_plugged, "SLEEP_PLUGGED_IN"),
+                          (self.sleep_only, "SLEEP_PLUGGED_IN")):
+            drop.set_quietly(str(power.nearest(power.SLEEP_CHOICES, self.idle[key])))
+        self.dim_switch.set_quietly(bool(self.idle["DIM_ON_BATTERY"]))
+        for row in (self.screen_battery_row, self.screen_plugged_row, self.sleep_battery_row,
+                    self.sleep_plugged_row, self.dim_row):
+            widgets.show(row, battery)
+        for row in (self.screen_only_row, self.sleep_only_row):
+            widgets.show(row, not battery)
+
+    def fill_buttons(self, info):
+        chosen = info["buttons"]
+        can = info["can_hibernate"]
+        self.button_drop.set_items(power.choices_offered(power.POWER_BUTTON_CHOICES, can),
+                                   chosen["POWER_BUTTON"])
+        self.lid_drop.set_items(power.choices_offered(power.LID_CHOICES, can), chosen["LID_CLOSE"])
+        if self.button_drop.get_active_id() is None:            # hibernate chosen, no longer offered
+            self.button_drop.set_quietly("ask")
+        if self.lid_drop.get_active_id() is None:
+            self.lid_drop.set_quietly("sleep")
+        widgets.show(self.lid_row, info["lid"])
 
     def toggle_what(self):
         opening = not self.what.get_reveal_child()
@@ -247,11 +384,41 @@ class Page(BasePage):
 
         kiteui.run_async(lambda: power.set_charge_limit(on), done, lambda e: done(not on))
 
-    def on_screen_off(self, value):
-        kiteui.run_async(lambda: power.set_screen_off(int(value)))
+    def on_screen_off(self, which, value):
+        """A screen-off time: kept per power source; the compositor gets the
+        one for the source in force now."""
+        seconds = int(value)
+        if which == "both":
+            kiteui.run_async(lambda: power.set_screen_off_times(seconds, seconds, self.on_battery),
+                             None, self.failed)
+            return
+        battery_time = seconds if which == "battery" else int(self.screen_battery.get_active_id() or -1)
+        plugged_time = seconds if which == "plugged" else int(self.screen_plugged.get_active_id() or -1)
+        on_battery = self.on_battery
+        kiteui.run_async(lambda: power.set_screen_off_times(battery_time, plugged_time, on_battery),
+                         None, self.failed)
+
+    def on_idle_value(self, key, value):
+        self.idle[key] = int(value)
+        kiteui.run_async(lambda: power.set_idle(**{key: int(value)}), None, self.failed)
+
+    def on_dim(self, on):
+        seconds = power.DIM_AFTER if on else 0
+        self.idle["DIM_ON_BATTERY"] = seconds
+        kiteui.run_async(lambda: power.set_idle(DIM_ON_BATTERY=seconds), None, self.failed)
+
+    def on_button(self, key, value):
+        try:
+            power.set_button(key, value)
+        except OSError as e:
+            self.failed(e)
+
+    def failed(self, error):
+        if self.on_screen:
+            kiteui.message(self.window, "The setting could not be saved", str(error), error=True)
 
     def on_lock_after(self, value):
-        try:
+        def work():
             util.set_lock_after(int(value))
-        except OSError as e:
-            kiteui.message(self.window, "The setting could not be saved", str(e), error=True)
+            util.restart_idle()
+        kiteui.run_async(work, None, self.failed)

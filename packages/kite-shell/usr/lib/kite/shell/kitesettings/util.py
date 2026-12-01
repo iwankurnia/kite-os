@@ -171,3 +171,34 @@ def keys_chosen():
     """The saved choice of window keys: "chromebook", "standard" or "auto"."""
     saved = read_text(os.path.join(config_dir(), "keys")).strip()
     return saved if saved in ("chromebook", "standard") else "auto"
+
+
+def restart_idle():
+    """Start the idle watcher (kite-idle, which becomes swayidle) again, so
+    new times from idle.conf count now. Only this account's watcher of this
+    session is stopped; nothing is started outside a KiteOS session."""
+    helper = os.environ.get("KITE_IDLE", "/usr/lib/kite/shell/kite-idle")
+    if not os.environ.get("WAYLAND_DISPLAY") or not os.access(helper, os.X_OK):
+        return False
+    run(["pkill", "-u", str(os.getuid()), "-x", "swayidle"], timeout=5)
+    # setsid -f: the watcher is nobody's child here, so it outlives Settings
+    # and nothing waits to reap it
+    return run(["setsid", "-f", helper], timeout=5)[0] == 0
+
+
+def display_off_path():
+    return os.path.join(config_dir(), "display-off.json")
+
+
+def read_display_off():
+    """{output name: the mode it had before Settings switched it off}."""
+    try:
+        with open(display_off_path(), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_display_off(data):
+    write_atomic(display_off_path(), json.dumps(data, indent=2, sort_keys=True) + "\n")

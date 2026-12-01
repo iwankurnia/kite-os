@@ -22,7 +22,7 @@ import re
 # themselves as raw UTF-8 bytes, which is what we want.
 ENV_OVERRIDES = {"LC_ALL": "C"}
 
-_HEADER = re.compile(r"^(Sink|Source) #(\d+)\s*$")
+_HEADER = re.compile(r"^(Sink|Source|Sink Input|Source Output) #(\d+)\s*$")
 _FIELD = re.compile(r"^\t([A-Za-z][A-Za-z ]*):\s?(.*)$")
 _PROP = re.compile(r'^\t\t([^\s=]+) = "(.*)"\s*$')
 _PERCENT = re.compile(r"(\d+)%")
@@ -55,8 +55,10 @@ def volume_percent(line):
     return int(round(sum(values) / len(values))) if values else 0
 
 
-def parse_listing(data):
-    """Every sink or source in `pactl list sinks|sources` (plain text)."""
+def _blocks(data):
+    """Every "Sink #N", "Source #N", "Sink Input #N" ... block of pactl's
+    plain listing as {"kind", "index", "name", "description", "mute",
+    "percent", "properties", "sink", "corked"}."""
     devices = []
     current = None
     in_props = False
@@ -64,8 +66,8 @@ def parse_listing(data):
         line = raw.rstrip("\r")
         head = _HEADER.match(line)
         if head:
-            current = {"index": int(head.group(2)), "name": "", "description": "",
-                       "mute": False, "percent": 0, "properties": {}}
+            current = {"kind": head.group(1), "index": int(head.group(2)), "name": "", "description": "",
+                       "mute": False, "percent": 0, "properties": {}, "sink": None, "corked": False}
             devices.append(current)
             in_props = False
             continue
@@ -94,9 +96,21 @@ def parse_listing(data):
             current["_volume_seen"] = True
         elif key == "Properties":
             in_props = True
-    out = []
+        elif key == "Sink":
+            current["sink"] = value
+        elif key == "Corked":
+            current["corked"] = value.lower() == "yes"
     for device in devices:
         device.pop("_volume_seen", None)
+    return devices
+
+
+def parse_listing(data):
+    """Every sink or source in `pactl list sinks|sources` (plain text)."""
+    out = []
+    for device in _blocks(data):
+        if device["kind"] not in ("Sink", "Source"):
+            continue
         if not device["name"]:
             continue
         props = device["properties"]
@@ -115,3 +129,34 @@ def is_monitor(device):
     microphone."""
     props = device.get("properties") or {}
     return props.get("device.class") == "monitor" or str(device.get("name", "")).endswith(".monitor")
+
+
+# Streams of KiteOS's own that are not an app's sound (the microphone level
+# meter of Settings > Sound, an event sound of the desktop).
+OWN_STREAMS = ("KiteOS Settings",)
+
+
+def parse_streams(data):
+    """The apps playing sound, from `LC_ALL=C pactl list sink-inputs`:
+    [{"index", "app", "title", "icon", "mute", "percent", "sink", "corked"}]
+    in pactl's order. "app" is the app's own name (application.name), else
+    its program; "title" what it plays (media.name), "" when it says nothing
+    more than its name."""
+    out = []
+    for block in _blocks(data):
+        if block["kind"] != "Sink Input":
+            continue
+        props = block["properties"]
+        app = (props.get("application.name") or props.get("application.process.binary")
+               or props.get("node.name") or "").strip()
+        if not app or app in OWN_STREAMS or props.get("media.role") == "event":
+            continue
+        title = (props.get("media.name") or "").strip()
+        if title.lower() in (app.lower(), "playback", "audio stream", "playstream", "(null)", "-"):
+            title = ""
+        out.append({"index": block["index"], "app": app, "title": title,
+                    "icon": props.get("application.icon_name") or "",
+                    "binary": props.get("application.process.binary") or "",
+                    "mute": block["mute"], "percent": block["percent"], "sink": block["sink"],
+                    "corked": block["corked"]})
+    return out

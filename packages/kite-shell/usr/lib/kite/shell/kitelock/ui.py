@@ -11,6 +11,7 @@ the clock's text is set by whoever owns the Screen (once a minute).
 """
 import math
 import os
+import sys
 
 import gi
 gi.require_version("Gtk", "3.0")
@@ -94,8 +95,10 @@ class Backdrop(Gtk.DrawingArea):
         return False
 
 
-class Avatar(Gtk.DrawingArea):
-    """A picture in a circle; a drawn figure on a tinted circle without one."""
+class _OwnAvatar(Gtk.DrawingArea):
+    """A picture in a circle; a drawn figure on a tinted circle without one.
+    Only used when the shared one (kiteui.Avatar) cannot be loaded: a lock
+    screen must come up whatever else is missing."""
 
     def __init__(self, size):
         super().__init__()
@@ -138,6 +141,23 @@ class Avatar(Gtk.DrawingArea):
         cr.arc(r, size * 1.02, size * 0.36, 0, 2 * math.pi)      # shoulders
         cr.fill()
         return False
+
+
+def _shared_avatar():
+    """KiteOS's one account picture (kiteui.Avatar, A1-12): the same default
+    picture on the login screen, the lock screen, Start and Settings."""
+    lib = os.environ.get("KITE_UI_LIB", "/usr/lib/kite/ui")
+    try:
+        if os.path.isdir(lib) and lib not in sys.path:
+            sys.path.append(lib)
+        import kiteui
+        return kiteui.Avatar
+    except Exception as e:                  # never stop a lock screen over a picture
+        print("kitelock: the shared avatar is missing (%s); using its own" % e)
+        return None
+
+
+Avatar = _shared_avatar() or _OwnAvatar
 
 
 class Card(Gtk.Box):

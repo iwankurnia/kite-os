@@ -1,9 +1,10 @@
 #!/usr/bin/python3
 """KiteOS Settings.
 
-  kite-settings [PAGE]     open Settings (on PAGE: network, bluetooth, display,
-                           sound, appearance, battery, keyboard, touchpad,
-                           datetime, users, apps, drivers, about)
+  kite-settings [PAGE]     open Settings (on PAGE: network, vpn, bluetooth,
+                           printers, display, graphics, sound, appearance,
+                           battery, keyboard, touchpad, datetime, users,
+                           signin, apps, drivers, firmware, about)
   kite-settings --list     the page ids
   kite-settings --help
 

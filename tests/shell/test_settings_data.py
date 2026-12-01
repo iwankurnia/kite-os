@@ -99,8 +99,9 @@ def test_search_title_match_ranks_first():
 
 
 def test_page_contract_ids():
-    assert PAGES == ("network", "bluetooth", "display", "graphics", "sound", "appearance", "battery", "keyboard",
-                     "touchpad", "datetime", "users", "signin", "apps", "drivers", "firmware", "about")
+    assert PAGES == ("network", "vpn", "bluetooth", "printers", "display", "graphics", "sound", "appearance",
+                     "battery", "keyboard", "touchpad", "datetime", "users", "signin", "apps", "drivers", "firmware",
+                     "about")
 
 
 # ------------------------------------------------------------------ randr --

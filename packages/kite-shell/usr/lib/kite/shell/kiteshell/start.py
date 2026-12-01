@@ -101,8 +101,25 @@ DEFAULT_FAVOURITES = (
 RECENT_KEEP = 10
 
 
+# --------------------------------------------------------------- picture --
+def shared_avatar(size):
+    """KiteOS's one account picture (kiteui.Avatar, A1-12): your picture, or
+    the same default picture the login and lock screens and Settings show.
+    None when the shared toolkit cannot be loaded."""
+    lib = os.environ.get("KITE_UI_LIB", "/usr/lib/kite/ui")
+    try:
+        if os.path.isdir(lib) and lib not in sys.path:
+            sys.path.append(lib)
+        import kiteui
+        return kiteui.Avatar(size, kiteui.avatar_file())
+    except Exception as e:
+        print("kiteshell.start: no shared avatar (%s)" % e, flush=True)
+        return None
+
+
 # ----------------------------------------------------------------- model --
 # No GTK here: tested with pytest (tests/shell/test_start_*.py).
+
 
 def classify(app):
     """'hidden', 'settings', 'system' or 'app' (yours: stays loose)."""
@@ -1013,17 +1030,7 @@ def _make_start(app):
             name = GLib.get_real_name()
             if not name or name == "Unknown":
                 name = GLib.get_user_name()
-            avatar = None
-            for path in (os.path.expanduser("~/.face"),
-                         "/var/lib/AccountsService/icons/" + GLib.get_user_name()):
-                if os.path.isfile(path) and os.access(path, os.R_OK):
-                    try:
-                        scale = self.window.get_scale_factor()
-                        pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 32 * scale, 32 * scale, True)
-                        avatar = Gtk.Image.new_from_surface(Gdk.cairo_surface_create_from_pixbuf(pb, scale, None))
-                        break
-                    except GLib.Error:
-                        pass
+            avatar = shared_avatar(32)
             if avatar is None:
                 avatar = Gtk.Image.new_from_icon_name("avatar-default", Gtk.IconSize.DND)
                 avatar.set_pixel_size(32)

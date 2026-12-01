@@ -1,4 +1,5 @@
-"""Settings > Your account: your picture and the login screen background.
+"""Settings > Your account: your picture, your password and the login
+screen background.
 
 Carried over from kite-login-settings. Your picture (one of KiteOS's, or
 your own) is cropped to a square, saved as ~/.face and handed to
@@ -6,7 +7,12 @@ AccountsService (SetIconFile, allowed for your own account without a
 password); AccountsService keeps the copy the login and lock screens show,
 because the login screen cannot read your home folder. The login background
 is set by kite-login-theme through pkexec (one of KiteOS's three pictures, or
-your own); the lock screen shows the desktop wallpaper.
+your own); the lock screen shows the desktop wallpaper. Without a picture,
+KiteOS's one default picture is shown (kiteui.Avatar), as on the login and
+lock screens and in Start (A1-12).
+
+The password is changed through passwd (password.py), so the system's own
+password rules apply; the current one is asked for first, as Windows does.
 """
 import os
 
@@ -18,7 +24,7 @@ from gi.repository import GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import util, widgets  # noqa: E402
+from .. import password, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 CHOICES = (("frosted", "Frosted"), ("aurora", "Aurora"), ("dusk", "Dusk"))
@@ -100,15 +106,17 @@ class Page(BasePage):
     title = "Your account"
     icon = "avatar-default-symbolic"
     keywords = ("user", "picture", "avatar", "photo", "login", "sign in", "lock screen", "face", "name",
-                "background", "account")
+                "background", "account", "password")
     rows = (("picture", "Your picture", "avatar photo face"),
+            ("password", "Password", "change password passwd secret"),
             ("login-background", "Login screen background", "sign in wallpaper"))
 
     def build(self):
         self.busy = False
         name = GLib.get_real_name()
         name = name if name and name != "Unknown" else GLib.get_user_name()
-        self.avatar = widgets.Picture(AVATAR, initial=name)
+        self.name = name
+        self.avatar = kiteui.Avatar(AVATAR)
         self.choose = kiteui.pill_button("Choose a picture…", icon="folder-pictures-symbolic")
         self.choose.connect("clicked", self.on_choose_picture)
         self.remove = kiteui.pill_button("Remove", flat=True)
@@ -171,7 +179,14 @@ class Page(BasePage):
         self.status = widgets.note("")
         self.status.set_no_show_all(True)
         self.loaded = False
+        change = kiteui.pill_button("Change")
+        change.connect("clicked", self.on_change_password)
+        password_card = kiteui.Card()
+        password_card.add_row(self.row("password", "Asked for when you sign in, unlock the screen or change "
+                                       "the computer's settings", change, icon="dialog-password-symbolic",
+                                       title="Your password"))
         return widgets.column(widgets.section("Your picture", self.picture_card), self.status,
+                              widgets.section("Password", password_card),
                               self.login_section, self.login_note)
 
     # ------------------------------------------------------------ life cycle --
@@ -320,3 +335,128 @@ class Page(BasePage):
         path = widgets.choose_picture(self.window, "Choose a login screen background")
         if path:
             self.apply_background(path, "The login screen background is now your picture.")
+
+    # ---------------------------------------------------------------- password --
+    def on_change_password(self, _button):
+        PasswordDialog(self.window, self.name, self.say).present()
+
+
+class PasswordDialog(Gtk.Dialog):
+    """Current password, the new one twice, a strength hint; the change runs
+    off the main loop and the dialog stays open with the reason when it is
+    refused."""
+
+    def __init__(self, parent, name, say):
+        super().__init__(title="Change your password", transient_for=parent, modal=True)
+        self.name, self.say_done = name, say
+        self.busy = False
+        self.set_default_size(420, -1)
+        self.set_resizable(False)
+        self.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        self.ok = self.add_button("Change password", Gtk.ResponseType.OK)
+        kiteui.add_class(self.ok, "suggested-action")
+        self.set_default_response(Gtk.ResponseType.OK)
+        area = self.get_content_area()
+        area.set_border_width(0)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.set_margin_top(20)
+        box.set_margin_bottom(16)
+        box.set_margin_start(24)
+        box.set_margin_end(24)
+        area.pack_start(box, True, True, 0)
+        box.pack_start(kiteui.label("Change your password", "kite-dialog-title"), False, False, 0)
+        box.pack_start(kiteui.label("You will use the new password the next time you sign in or unlock "
+                                    "the screen.", "kite-muted", wrap=True), False, False, 4)
+        self.current = self.field(box, "Current password")
+        self.new = self.field(box, "New password")
+        self.meter = Gtk.LevelBar(min_value=0, max_value=4, mode=Gtk.LevelBarMode.DISCRETE)
+        kiteui.add_class(self.meter, "kite-strength")
+        for name, value in (("low", 1.0), ("high", 2.0), ("full", 4.0)):     # weak in the warning colour
+            self.meter.add_offset_value(name, value)
+        self.meter.set_no_show_all(True)
+        self.hint = kiteui.label("", "kite-muted", "kite-small")
+        box.pack_start(self.meter, False, False, 2)
+        box.pack_start(self.hint, False, False, 0)
+        self.again = self.field(box, "New password again")
+        self.error = kiteui.label("", "kite-error-text", wrap=True)
+        self.error.set_no_show_all(True)
+        box.pack_start(self.error, False, False, 4)
+        for entry in (self.current, self.new, self.again):
+            entry.connect("changed", self.check)
+        self.again.set_activates_default(True)
+        self.connect("response", self.on_response)
+        kiteui.dialog_look(self)
+        self.show_all()
+        self.check()
+
+    @staticmethod
+    def field(box, title):
+        head = kiteui.label(title, "kite-field-label")
+        head.set_margin_top(8)
+        box.pack_start(head, False, False, 0)
+        entry = Gtk.Entry(visibility=False, input_purpose=Gtk.InputPurpose.PASSWORD)
+        kiteui.add_class(entry, "kite-field")
+        entry.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY, "view-reveal-symbolic")
+        entry.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY, "Show the password")
+
+        def eye(e, _pos, _event):
+            shown = not e.get_visibility()
+            e.set_visibility(shown)
+            e.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY,
+                                      "view-conceal-symbolic" if shown else "view-reveal-symbolic")
+            e.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY,
+                                    "Hide the password" if shown else "Show the password")
+        entry.connect("icon-press", eye)
+        box.pack_start(entry, False, False, 0)
+        return entry
+
+    def check(self, *_):
+        new, again = self.new.get_text(), self.again.get_text()
+        score, words = password.strength(new, self.name)
+        self.meter.set_visible(bool(new))
+        self.meter.set_value(max(score, 0.5) if new else 0)
+        self.hint.set_text(words)
+        self.hint.set_visible(bool(words))
+        problem = ""
+        if again and new != again:
+            problem = "The two new passwords are not the same."
+        elif new and new == self.current.get_text():
+            problem = "The new password is the same as the current one."
+        self.show_error(problem)
+        self.ok.set_sensitive(not self.busy and bool(self.current.get_text()) and bool(new)
+                              and new == again and not problem)
+
+    def show_error(self, text):
+        self.error.set_text(text)
+        self.error.set_visible(bool(text))
+
+    def on_response(self, _dialog, response):
+        if response != Gtk.ResponseType.OK:
+            self.destroy()
+            return
+        self.stop_emission_by_name("response")
+        if self.busy or not self.ok.get_sensitive():
+            return
+        self.busy = True
+        self.ok.set_sensitive(False)
+        self.show_error("")
+        self.ok.set_label("Changing…")
+        old, new = self.current.get_text(), self.new.get_text()
+
+        def done(result):
+            ok, why = result
+            self.busy = False
+            self.ok.set_label("Change password")
+            if ok:
+                self.say_done("Your password is changed.")
+                self.destroy()
+                return
+            self.show_error(why)
+            if "current password" in why.lower():
+                self.current.set_text("")
+                self.current.grab_focus()
+            self.check()
+            self.show_error(why)
+
+        kiteui.run_async(lambda: password.change(old, new), done,
+                         lambda e: done((False, "The password was not changed: %s" % e)))

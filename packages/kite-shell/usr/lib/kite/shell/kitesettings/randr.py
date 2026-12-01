@@ -225,3 +225,82 @@ def title(out):
     if text:
         return text
     return out["description"] or out["name"]
+
+
+# --------------------------------------------- one screen only (Win+P) --
+# As Windows' "PC screen only" / "Second screen only": the other screen is
+# switched off (`mode off`), and what its own mode was is kept so that it
+# comes back as it was (~/.config/kite/display-off.json).
+INTERNAL = ("eDP", "LVDS", "DSI")
+
+
+def is_internal(name):
+    """A laptop's own panel, by its connector name (as kiteshell/lid.py)."""
+    return name.split("-")[0] in INTERNAL
+
+
+def is_off(out, mode_value=None):
+    return (mode_value or "").strip() == "off" or not out.get("enabled", True)
+
+
+def arrangement_choice(first, second, settings):
+    """Which of the arrangement choices is in force: "left", "right",
+    "mirror", "first-only" or "second-only". SETTINGS: {name: the mode
+    setting in force (kite-shell-config get output:NAME mode) or None}."""
+    first_mode, second_mode = settings.get(first["name"]), settings.get(second["name"])
+    if (second_mode or "").strip().startswith("mirror"):
+        return "mirror"
+    if is_off(second, second_mode) and not is_off(first, first_mode):
+        return "first-only"
+    if is_off(first, first_mode) and not is_off(second, second_mode):
+        return "second-only"
+    return arrangement(first, second, second_mode)
+
+
+def only_label(out):
+    """"Only the built-in screen" / "Only DELL U2419H" for the list."""
+    return "Only the built-in screen" if is_internal(out["name"]) else "Only %s" % title(out)
+
+
+def arrangement_items(first, second):
+    return [("right", "Extend to the right"), ("left", "Extend to the left"), ("mirror", "Show the same on both"),
+            ("first-only", only_label(first)), ("second-only", only_label(second))]
+
+
+def arrange_with_off(first, second, where, settings, kept):
+    """{output name: {key: value or None}} for any choice, None meaning
+    "back to KiteOS's own value", and the new KEPT ({name: mode it had
+    before it was switched off here, or None})."""
+    kept = dict(kept or {})
+    changes = {}
+
+    def switch_off(out):
+        had = settings.get(out["name"])
+        if (had or "").strip() != "off":
+            kept[out["name"]] = had if had and not had.strip().startswith("mirror") else None
+        changes.setdefault(out["name"], {})["mode"] = "off"
+
+    def switch_on(out):
+        if is_off(out, settings.get(out["name"])):
+            changes.setdefault(out["name"], {})["mode"] = kept.pop(out["name"], None)
+
+    if where == "first-only":
+        switch_on(first)
+        switch_off(second)
+        changes.setdefault(first["name"], {})["position"] = "0,0"
+        return changes, kept
+    if where == "second-only":
+        switch_on(second)
+        switch_off(first)
+        changes.setdefault(second["name"], {})["position"] = "0,0"
+        return changes, kept
+    switch_on(first)
+    if where == "mirror":
+        kept.pop(second["name"], None)            # it mirrors now; its old mode is not wanted back
+    else:
+        switch_on(second)
+        if (settings.get(second["name"]) or "").strip().startswith("mirror"):
+            changes.setdefault(second["name"], {})["mode"] = None
+    for name, keys in arrange(first, second, where).items():
+        changes.setdefault(name, {}).update(keys)
+    return changes, kept

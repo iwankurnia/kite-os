@@ -1,5 +1,8 @@
 """Settings > Display: resolution, refresh rate, scale, rotation, and how two
-screens sit next to each other.
+screens are used: side by side (left or right), the same picture on both, or
+only one of them, as Windows' Win+P offers ("PC screen only", "Second
+screen only"): the other is switched off (`mode off`) and gets its own mode
+back when it is used again (randr.arrange_with_off).
 
 The screens are read with wlr-randr (randr.py). A change is written with
 `kite-shell-config set output:NAME ...` (Wayfire's [output:NAME] section,
@@ -24,7 +27,8 @@ from ..page import BasePage  # noqa: E402
 
 SETTLE = 0.7                    # seconds the compositor gets to apply a change
 VIRTUAL_SIZES = ((1920, 1080), (1600, 900), (1366, 768), (1280, 720))
-ARRANGEMENTS = (("left", "On the left"), ("right", "On the right"), ("mirror", "Same picture"))
+ARRANGEMENTS = (("right", "Extend to the right"), ("left", "Extend to the left"), ("mirror", "Show the same on both"),
+                ("first-only", "Only the first screen"), ("second-only", "Only the second screen"))
 
 
 def offered_modes(out):
@@ -71,19 +75,40 @@ def scale_items(scales, suggested=None):
             for s in scales]
 
 
-def apply_changes(changes):
+def apply_changes(changes, follow=None):
     """Write {section: {key: value or None}}; returns what was there before
-    in the same shape, for going back."""
+    in the same shape, for going back. FOLLOW, when given, is asked once
+    the compositor has applied them for more changes made the same way (a
+    screen switched back on: only now is its size known, so where the
+    other one sits can be worked out)."""
     before = {}
-    for section, keys in changes.items():
-        for key, value in keys.items():
-            before.setdefault(section, {})[key] = util.wf_get(section, key)
-            if value is None:
-                util.wf_unset(section, key)
-            else:
-                util.wf_set(section, key, value)
-    time.sleep(SETTLE)
+
+    def write(found):
+        for section, keys in found.items():
+            for key, value in keys.items():
+                if key not in before.get(section, {}):
+                    before.setdefault(section, {})[key] = util.wf_get(section, key)
+                if value is None:
+                    util.wf_unset(section, key)
+                else:
+                    util.wf_set(section, key, value)
+        time.sleep(SETTLE)
+
+    write(changes)
+    more = follow() if follow is not None else None
+    if more:
+        write(more)
     return before
+
+
+def placed_again(first_name, second_name, where):
+    """After a screen came back on: the positions for WHERE, from the sizes
+    the compositor reports now ({} if a screen is missing)."""
+    outputs = {out["name"]: out for out in randr.read_outputs()}
+    first, second = outputs.get(first_name), outputs.get(second_name)
+    if first is None or second is None or not (first["enabled"] and second["enabled"]):
+        return {}
+    return {"output:%s" % name: dict(keys) for name, keys in randr.arrange(first, second, where).items()}
 
 
 class Page(BasePage):
@@ -96,7 +121,8 @@ class Page(BasePage):
             ("refresh", "Refresh rate", "hz hertz"),
             ("scale", "Scale", "zoom bigger smaller text size"),
             ("rotation", "Rotation", "orientation portrait landscape turn"),
-            ("arrangement", "Second screen", "arrangement left right mirror external projector"),
+            ("arrangement", "Several screens", "arrangement left right mirror duplicate extend external "
+                                                "projector second screen only this screen only win+p"),
             ("saver_rate", "Lower refresh rate in Battery saver", "60 hz battery saver power 120 hz"))
 
     def build(self):
@@ -176,7 +202,7 @@ class Page(BasePage):
         if not out["enabled"]:
             mirrored = (self.settings.get(name) or "").startswith("mirror")
             card.add_row(kiteui.Row("Switched off" if not mirrored else "Shows the same picture",
-                                    "Choose where it sits under “Second screen” to use it."))
+                                    "Choose how the screens are used under “Several screens” to use it."))
             return card
         modes = offered_modes(out)
         shown = dict(out, modes=modes)
@@ -228,14 +254,12 @@ class Page(BasePage):
 
     def arrangement_section(self):
         first, second = self.outputs[0], self.outputs[1]
-        where = randr.arrangement(first, second, self.settings.get(second["name"]))
-        if not second["enabled"] and where != "mirror":
-            where = None
-        pill = kiteui.pill_group(ARRANGEMENTS, self.on_arrangement, active=where or "right")
+        where = randr.arrangement_choice(first, second, self.settings)
+        drop = widgets.dropdown(randr.arrangement_items(first, second), where, self.on_arrangement)
         card = kiteui.Card()
         card.add_row(self.row("arrangement",
-                              "Where %s sits against %s" % (randr.title(second), randr.title(first)),
-                              pill))
+                              "How %s is used beside %s" % (randr.title(second), randr.title(first)),
+                              drop, icon="video-display-symbolic"))
         if len(self.outputs) > 2:
             return widgets.section("More than one screen", card,
                                    widgets.note("Only the first two screens are arranged here."))
@@ -254,18 +278,23 @@ class Page(BasePage):
 
     def on_arrangement(self, where):
         first, second = self.outputs[0], self.outputs[1]
-        changes = {}
-        for name, keys in randr.arrange(first, second, where).items():
-            changes["output:%s" % name] = dict(keys)
-        if where != "mirror" and (self.settings.get(second["name"]) or "").startswith("mirror"):
-            changes.setdefault("output:%s" % second["name"], {})["mode"] = None
-        self.apply(changes)
+        found, kept = randr.arrange_with_off(first, second, where, self.settings, util.read_display_off())
+        changes = {"output:%s" % name: dict(keys) for name, keys in found.items()}
+        try:
+            util.write_display_off(kept)
+        except OSError:
+            pass
+        follow = None
+        if where in ("left", "right") and not (first["enabled"] and second["enabled"]):
+            names = (first["name"], second["name"])
+            follow = lambda: placed_again(names[0], names[1], where)       # noqa: E731
+        self.apply(changes, follow)
 
-    def apply(self, changes):
+    def apply(self, changes, follow=None):
         if self.applying:
             return
         self.applying = True
-        kiteui.run_async(lambda: apply_changes(changes), self.applied,
+        kiteui.run_async(lambda: apply_changes(changes, follow), self.applied,
                          lambda e: self.applied(None))
 
     def applied(self, before):

@@ -4,22 +4,31 @@ libnm (gi.repository.NM) does the talking. The client object exists only
 while the page is on screen: shown() makes it and asks for a scan (and again
 every 20 seconds while the page stays up), hidden() drops it, so a closed
 page receives none of NetworkManager's signals.
+
+Besides joining a network with a password: a work or campus network
+(WPA2/WPA3 Enterprise, 802.1X: PEAP, TTLS or TLS; the password kept with the
+connection or asked for every time by the shell's secret agent, secret flags
+0 or 2), a hidden network, the addresses and DNS of a connection (automatic
+or fixed, IPv4 and IPv6, metered) and the proxy apps are told about (GNOME's
+proxy settings, org.gnome.system.proxy). VPNs have their own page (vpn.py).
 """
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gtk  # noqa: E402
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import net, widgets  # noqa: E402
+from .. import net, netconf, netdialogs, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 try:
     gi.require_version("NM", "1.0")
     from gi.repository import NM
+    from .. import nmconn
 except (ValueError, ImportError):                   # libnm's bindings are not installed
     NM = None
+    nmconn = None
 
 SCAN_EVERY = 20             # seconds, only while the page is on screen
 
@@ -67,9 +76,12 @@ class Page(BasePage):
     keywords = ("wifi", "wi-fi", "wireless", "internet", "ethernet", "wired", "lan", "ip", "address",
                 "password", "router", "dns", "hotspot", "connection")
     rows = (("wifi", "Wi-Fi", "wireless on off"),
-            ("networks", "Wi-Fi networks", "connect password forget"),
+            ("networks", "Wi-Fi networks", "connect password forget work enterprise 802.1x peap eduroam"),
+            ("hidden", "Join a hidden network", "hidden ssid name not shown"),
             ("wired", "Wired network", "ethernet cable lan"),
-            ("details", "Connection details", "ip address router gateway dns hardware mac"))
+            ("details", "Connection details", "ip address router gateway dns hardware mac"),
+            ("ip-settings", "IP settings", "fixed static ip address dns manual dhcp metered ipv6"),
+            ("proxy", "Proxy", "proxy server pac script http"))
 
     def build(self):
         self.client = None
@@ -89,7 +101,14 @@ class Page(BasePage):
         self.wifi_section = wifi_card
 
         self.networks = kiteui.Card()
-        self.networks_section = self.anchor("networks", widgets.section("Networks", self.networks))
+        hidden = kiteui.pill_button("Join…", compact=True)
+        hidden.connect("clicked", self.on_hidden)
+        self.hidden_card = kiteui.Card()
+        self.hidden_card.add_row(self.row("hidden", "A network that does not show its name", hidden,
+                                          icon="network-wireless-encrypted-symbolic"))
+        self.networks_section = self.anchor("networks", widgets.section("Networks", self.networks,
+                                                                        self.hidden_card))
+        self.networks_section.set_spacing(8)
         widgets.show(self.networks_section, False)
 
         self.wired = kiteui.Card()
@@ -98,15 +117,27 @@ class Page(BasePage):
 
         self.details = kiteui.Card()
         self.details_section = self.anchor("details", widgets.section("Connection details", self.details))
+        self.anchor("ip-settings", self.details_section)        # the row itself once connected
         widgets.show(self.details_section, False)
+
+        self.proxy_value = kiteui.label("", "kite-muted")
+        proxy_button = kiteui.pill_button("Edit", compact=True)
+        proxy_button.connect("clicked", self.on_proxy)
+        proxy_card = kiteui.Card()
+        proxy_card.add_row(self.row("proxy", "Only where your network's owner asks for one",
+                                    widgets.buttons(self.proxy_value, proxy_button),
+                                    icon="preferences-system-network-symbolic"))
+        self.proxy_section = widgets.section("Proxy", proxy_card)
+        widgets.show(self.proxy_section, proxy_schema() is not None)
 
         self.empty = Gtk.Box()
         widgets.show(self.empty, False)
         return widgets.column(self.message, self.empty, self.wifi_section, self.networks_section,
-                              self.wired_section, self.details_section)
+                              self.wired_section, self.details_section, self.proxy_section)
 
     # ------------------------------------------------------------ life cycle --
     def shown(self):
+        self.show_proxy()
         if NM is None:
             self.show_empty("network-offline-symbolic", "Network settings are not available",
                             "The NetworkManager library for Python (gir1.2-nm-1.0) is not installed.")
@@ -371,6 +402,18 @@ class Page(BasePage):
             rows.append(("IP address", "Not given yet"))
         if dev.get_hw_address():
             rows.append(("Hardware address", dev.get_hw_address()))
+        active_conn = dev.get_active_connection()
+        remote = active_conn.get_connection() if active_conn is not None else None
+        if remote is not None:
+            form = nmconn.ip_form(remote)
+            words = "Automatic (DHCP)" if form["ip4"] == "auto" else "Fixed address"
+            if form["dns_mode"] == "manual" and form["ip4"] == "auto":
+                words += ", your own DNS"
+            if form["metered"]:
+                words += ", metered"
+            edit = kiteui.pill_button("Edit", compact=True)
+            edit.connect("clicked", lambda *_: self.edit_ip(dev, remote))
+            self.details.add_row(self.row("ip-settings", words, edit, title="IP settings"))
         for title, value in rows:
             self.details.add_row(widgets.info_row(title, value))
         widgets.show(self.details_section)
@@ -403,8 +446,15 @@ class Page(BasePage):
             return
         management = key_management(ap)
         if management == "802.1x":
-            self.say("“%s” needs a sign-in with a user name (a work or campus network). "
-                     "Settings cannot set that up yet." % ssid, "warning")
+            enterprise = netdialogs.ask_enterprise(self.window, ssid)
+            if enterprise is None or self.client is None:
+                return
+            connection = nmconn.wifi_connection(ssid, "wpa-eap", enterprise=enterprise)
+            self.pending = (ssid, None, True)
+            self.busy_ssid = ssid
+            self.client.add_and_activate_connection_async(connection, wifi, ap.get_path(), None,
+                                                          self.on_added, ssid)
+            self.queue_refresh()
             return
         connection = NM.SimpleConnection.new()
         if management:
@@ -497,3 +547,104 @@ class Page(BasePage):
             if self.on_screen:
                 self.say("The network could not be forgotten: %s" % e.message, "error")
         self.queue_refresh()
+
+    # ------------------------------------------------------ hidden networks --
+    def on_hidden(self, _button):
+        wifi = self.wifi_device()
+        if self.client is None or wifi is None:
+            return
+        answer = netdialogs.ask_hidden(self.window)
+        if answer is None or self.client is None:
+            return
+        ssid, security, password, enterprise = answer
+        self.say("")
+        connection = nmconn.wifi_connection(ssid, security, password, hidden=True, enterprise=enterprise)
+        self.pending = (ssid, None, True)
+        self.busy_ssid = ssid
+        self.client.add_and_activate_connection_async(connection, wifi, None, None, self.on_added, ssid)
+        self.queue_refresh()
+
+    # ------------------------------------------------------ IP settings --
+    def edit_ip(self, dev, remote):
+        name = remote.get_id() or dev.get_iface()
+        values = netdialogs.ask_ip(self.window, name, nmconn.ip_form(remote))
+        if values is None or self.client is None:
+            return
+        try:
+            nmconn.apply_ip_form(remote, values)
+        except (GLib.Error, TypeError, ValueError) as e:
+            self.say("The settings could not be made: %s" % e, "error")
+            return
+        remote.commit_changes_async(True, None, self.on_committed, dev)
+
+    def on_committed(self, remote, result, dev):
+        try:
+            remote.commit_changes_finish(result)
+        except GLib.Error as e:
+            if self.on_screen:
+                self.say("The settings were not saved: %s" % e.message, "error")
+            return
+        # Apply them now; a device that cannot take them while up connects again.
+        dev.reapply_async(remote, 0, 0, None, self.on_reapplied, remote)
+
+    def on_reapplied(self, dev, result, remote):
+        try:
+            dev.reapply_finish(result)
+        except GLib.Error:
+            if self.client is not None:
+                self.client.activate_connection_async(remote, dev, None, None, self.on_activated, remote.get_id())
+        if self.on_screen:
+            self.say("The new IP settings are in use.")
+        self.queue_refresh()
+
+    # ------------------------------------------------------------------ proxy --
+    def show_proxy(self):
+        settings = proxy_settings()
+        if settings is None:
+            return
+        mode = settings.get_string("mode")
+        if mode == "manual":
+            http = settings.get_child("http")
+            text = "%s:%d" % (http.get_string("host"), http.get_int("port")) if http.get_string("host") else "Manual"
+        elif mode == "auto":
+            text = "Setup script"
+        else:
+            text = "Off"
+        self.proxy_value.set_text(text)
+
+    def on_proxy(self, _button):
+        settings = proxy_settings()
+        if settings is None:
+            return
+        http = settings.get_child("http")
+        current = {"mode": settings.get_string("mode") if settings.get_string("mode") in ("none", "auto", "manual")
+                   else "none",
+                   "url": settings.get_string("autoconfig-url"), "host": http.get_string("host"),
+                   "port": str(http.get_int("port") or ""), "ignore": ", ".join(settings.get_strv("ignore-hosts"))}
+        values = netdialogs.ask_proxy(self.window, current)
+        if values is None:
+            return
+        mode = values["mode"]
+        if mode == "auto":
+            settings.set_string("autoconfig-url", values["url"].strip())
+        elif mode == "manual":
+            host, port = values["host"].strip(), int(values["port"])
+            for child in ("http", "https", "ftp"):
+                part = settings.get_child(child)
+                part.set_string("host", host)
+                part.set_int("port", port)
+            settings.set_boolean("use-same-proxy", True)
+            ignore = netconf.ignore_list(values.get("ignore"))
+            settings.set_strv("ignore-hosts", ignore or ["localhost", "127.0.0.0/8", "::1"])
+        settings.set_string("mode", mode)
+        Gio.Settings.sync()
+        self.show_proxy()
+
+
+def proxy_schema():
+    source = Gio.SettingsSchemaSource.get_default()
+    return source.lookup("org.gnome.system.proxy", True) if source is not None else None
+
+
+def proxy_settings():
+    return Gio.Settings.new("org.gnome.system.proxy") if proxy_schema() is not None else None

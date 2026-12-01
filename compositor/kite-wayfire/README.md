@@ -216,7 +216,8 @@ never brings back what was just minimised), their pictures faded towards
 the card. However many windows there are, the card stays inside the work
 area: past what even the smallest previews hold (about 140 at 1366 x 768)
 the least recently used are left out. Nothing moves but the frame; the card
-fades in and out in 100 ms on the windows' decelerate curve.
+fades in on the windows' decelerate curve and out on Windows 11's accelerate
+curve (solid, then gone; no lingering ghost), 100 ms each.
 
 Alt+Tab opens it on the previous window (last-used order), Tab / Shift+Tab /
 arrow keys move, letting go of Alt goes there (restoring a minimised
@@ -294,8 +295,8 @@ down, and rendered again only after that window reported damage; only its
 rectangle is repainted. The card's background, titles and icons are one
 cairo texture made when the layout, a title or the hover changes; kite-peek
 keeps the card's shadow (two blurs) in a texture of its own, made only when
-the card's size changes, never on a hover change. The cards fade on the
-windows' decelerate curve. Nothing is
+the card's size changes, never on a hover change. The cards fade in on the
+windows' decelerate curve and out on the accelerate one. Nothing is
 connected while the cards are hidden; a pre-render hook runs only while
 something fades. Building them needs `nlohmann-json3-dev` (IPC) and, for
 the icons, `libgdk-pixbuf-2.0-dev`; without the first they are skipped with

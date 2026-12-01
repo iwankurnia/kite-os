@@ -21,6 +21,7 @@ pill-shaped. The names pill_button, round_button and pill_group and the
 classes kite-pill, kite-round and kite-pill-group are kept from an earlier
 look so that no caller breaks.
 """
+import math
 import os
 import threading
 
@@ -28,7 +29,8 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402
 
 CSS = os.environ.get("KITE_UI_CSS", "/usr/share/kite/ui/kite-ui.css")
 _loaded = False
@@ -456,6 +458,101 @@ def ask_text(parent, title, text=None, value="", ok="OK", placeholder=None, pass
     result = entry.get_text() if answer == Gtk.ResponseType.OK else None
     dialog.destroy()
     return result
+
+
+# ---------------------------------------------------------------- avatars --
+ACCOUNT_ICONS = "/var/lib/AccountsService/icons"
+
+
+def avatar_file(home=None, name=None):
+    """The picture file of an account, or None: ~/.face first (the account
+    itself can read it), else the copy AccountsService keeps for the login
+    screen. HOME and NAME default to this program's own account."""
+    home = home if home is not None else os.path.expanduser("~")
+    name = name or GLib.get_user_name()
+    for path in ((os.path.join(home, ".face") if home else None),
+                 os.path.join(os.environ.get("KITE_ACCOUNT_ICONS", ACCOUNT_ICONS), name)):
+        try:
+            if path and os.path.isfile(path) and os.access(path, os.R_OK) and os.path.getsize(path) > 0:
+                return path
+        except OSError:
+            pass
+    return None
+
+
+def draw_avatar(cr, size, widget, pixbuf=None):
+    """An account picture in a circle of SIZE px at (0, 0): PIXBUF (square,
+    any size) when there is one, else KiteOS's one default picture for
+    everyone (A1-12): a head and shoulders in the accent colour on a pale
+    disc of it, the same on the login screen, the lock screen, Start and
+    Settings. Colours come from WIDGET's theme, never a fixed blue."""
+    r = size / 2.0
+    cr.save()
+    cr.arc(r, r, r, 0, 2 * math.pi)
+    cr.clip()
+    if pixbuf is not None:
+        scale = size / float(max(1, pixbuf.get_width()))
+        cr.scale(scale, scale)
+        Gdk.cairo_set_source_pixbuf(cr, pixbuf, 0, 0)
+        cr.paint()
+        cr.restore()
+        return
+    found, accent = widget.get_style_context().lookup_color("theme_selected_bg_color")
+    red, green, blue = (accent.red, accent.green, accent.blue) if found else (0.1, 0.45, 0.91)
+    cr.set_source_rgb(0.86 + 0.14 * red, 0.86 + 0.14 * green, 0.86 + 0.14 * blue)
+    cr.paint()
+    cr.set_source_rgb(red, green, blue)
+    cr.arc(r, size * 0.40, size * 0.17, 0, 2 * math.pi)      # head
+    cr.fill()
+    cr.arc(r, size * 1.02, size * 0.36, 0, 2 * math.pi)      # shoulders
+    cr.fill()
+    cr.restore()
+
+
+def square_pixbuf(pixbuf, px):
+    """The middle square of PIXBUF scaled to PX x PX."""
+    w, h = pixbuf.get_width(), pixbuf.get_height()
+    side = min(w, h)
+    sub = pixbuf.new_subpixbuf((w - side) // 2, (h - side) // 2, side, side)
+    return sub.scale_simple(px, px, GdkPixbuf.InterpType.BILINEAR)
+
+
+class Avatar(Gtk.DrawingArea):
+    """An account picture in a circle; KiteOS's default picture without one.
+    `set_file(path or None)` (a broken file shows the default),
+    `set_pixbuf(pixbuf or None)`. Sharp on a 2x screen."""
+
+    def __init__(self, size, path=None):
+        super().__init__()
+        self.size = size
+        self.pixbuf = None
+        self.set_size_request(size, size)
+        self.set_halign(Gtk.Align.CENTER)
+        self.set_valign(Gtk.Align.CENTER)
+        add_class(self, "kite-avatar")
+        self.connect("draw", lambda _w, cr: draw_avatar(cr, self.size, self, self.pixbuf) or False)
+        if path:
+            self.set_file(path)
+
+    def set_file(self, path):
+        pixbuf = None
+        if path:
+            try:
+                px = self.size * max(1, self.get_scale_factor())
+                image = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, px * 2, px * 2, True)
+                if min(image.get_width(), image.get_height()) < px:
+                    image = GdkPixbuf.Pixbuf.new_from_file(path)
+                pixbuf = square_pixbuf(image, px)
+            except Exception:                   # not a picture: the default one
+                pixbuf = None
+        self.pixbuf = pixbuf
+        self.queue_draw()
+
+    def set_pixbuf(self, pixbuf):
+        if pixbuf is not None:
+            pixbuf = square_pixbuf(pixbuf, self.size * max(1, self.get_scale_factor()))
+        self.pixbuf = pixbuf
+        self.queue_draw()
 
 
 # ------------------------------------------------------------------ work --

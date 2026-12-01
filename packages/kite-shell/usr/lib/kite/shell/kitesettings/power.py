@@ -131,3 +131,81 @@ def screen_off():
 
 def set_screen_off(seconds):
     return util.wf_set("idle", "dpms_timeout", int(seconds))
+
+
+# ------------------------------------------------- sleep, dim, screen off --
+# ~/.config/kite/idle.conf (KEY=SECONDS, 0 is never), read by kite-idle and
+# kite-idle-sleep (kiteshell/idlepolicy.py) and, for the screen, by the shell
+# (kiteshell/power.py), which gives the compositor the time for the power
+# source in force whenever the charger is plugged in or out.
+SLEEP_CHOICES = ((300, "5 minutes"), (600, "10 minutes"), (900, "15 minutes"), (1800, "30 minutes"),
+                 (3600, "1 hour"), (7200, "2 hours"), (0, "Never"))
+IDLE_DEFAULTS = {"SLEEP_ON_BATTERY": 1800, "SLEEP_PLUGGED_IN": 0, "DIM_ON_BATTERY": 120}
+DIM_AFTER = 120
+
+
+def idle_settings():
+    """The idle times in force: {SLEEP_ON_BATTERY, SLEEP_PLUGGED_IN,
+    DIM_ON_BATTERY, SCREEN_OFF_ON_BATTERY, SCREEN_OFF_PLUGGED_IN}; the
+    screen-off keys are None while the file has none (one time for both,
+    the compositor's own)."""
+    conf = util.read_conf(util.idle_path())
+    out = {}
+    for key, default in list(IDLE_DEFAULTS.items()) + [("SCREEN_OFF_ON_BATTERY", None),
+                                                       ("SCREEN_OFF_PLUGGED_IN", None)]:
+        try:
+            out[key] = max(0, int(conf[key])) if key in conf else default
+        except ValueError:
+            out[key] = default
+    return out
+
+
+def set_idle(**values):
+    """Write idle.conf keys (seconds, 0 never) and start kite-idle again so
+    the new times count at once."""
+    util.write_conf(util.idle_path(), **{k: int(v) for k, v in values.items()})
+    util.restart_idle()
+
+
+def screen_off_value(seconds):
+    """idle.conf's seconds (0 never) as the compositor's dpms_timeout (-1 never)."""
+    return int(seconds) if seconds and int(seconds) > 0 else -1
+
+
+def set_screen_off_times(on_battery_time, plugged_in_time, on_battery_now):
+    """Keep a screen-off time per power source and give the compositor the
+    one for the source in force now. Times in seconds; 0 or less is never."""
+    util.write_conf(util.idle_path(), SCREEN_OFF_ON_BATTERY=max(0, int(on_battery_time)),
+                    SCREEN_OFF_PLUGGED_IN=max(0, int(plugged_in_time)))
+    return set_screen_off(screen_off_value(on_battery_time if on_battery_now else plugged_in_time))
+
+
+# ----------------------------------------------- the power button, the lid --
+# ~/.config/kite/buttons.conf, read by the shell (kiteshell/power.py) when
+# the button is pressed or the lid closes.
+POWER_BUTTON_CHOICES = (("ask", "Ask me"), ("sleep", "Sleep"), ("hibernate", "Hibernate"),
+                        ("poweroff", "Shut down"), ("nothing", "Do nothing"))
+LID_CHOICES = (("sleep", "Sleep"), ("hibernate", "Hibernate"), ("poweroff", "Shut down"),
+               ("nothing", "Do nothing"))
+BUTTON_DEFAULTS = {"POWER_BUTTON": "ask", "LID_CLOSE": "sleep"}
+
+
+def buttons_path():
+    return os.path.join(util.config_dir(), "buttons.conf")
+
+
+def buttons():
+    """{"POWER_BUTTON": ..., "LID_CLOSE": ...}, unknown values as the default."""
+    conf = util.read_conf(buttons_path())
+    allowed = {"POWER_BUTTON": [c for c, _ in POWER_BUTTON_CHOICES], "LID_CLOSE": [c for c, _ in LID_CHOICES]}
+    return {key: (conf.get(key) if conf.get(key) in allowed[key] else default)
+            for key, default in BUTTON_DEFAULTS.items()}
+
+
+def set_button(key, value):
+    util.write_conf(buttons_path(), **{key: value})
+
+
+def choices_offered(choices, can_hibernate):
+    """Hibernate only where logind says it really works (CanHibernate yes)."""
+    return [(c, label) for c, label in choices if c != "hibernate" or can_hibernate == "yes"]

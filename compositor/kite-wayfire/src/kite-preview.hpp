@@ -655,8 +655,8 @@ class view_preview_t
 // ----------------------------------------------------------------- fades --
 
 // Time-based fade for a card; the owner drives it from a pre-render hook. It
-// follows the windows' own decelerate curve (kite-easing.hpp), so a card and a
-// window that move together feel the same.
+// eases in on the windows' decelerate curve (kite-easing.hpp), as windows
+// open, and out on the accelerate curve, as they leave.
 struct fade_t
 {
     double from = 0.0, to = 0.0;
@@ -678,10 +678,15 @@ struct fade_t
             return to;
         }
 
+        // In: Windows 11's decelerate (quick, then settling). Out: its
+        // accelerate, so a closing card stays solid and then goes at once;
+        // the decelerate curve would leave it a faint ghost for most of the
+        // fade (seen in the rig right after Alt was let go).
         static const cubic_bezier_t decelerate{0.1, 0.9, 0.2, 1.0};
+        static const cubic_bezier_t accelerate{0.7, 0.0, 1.0, 0.5};
         double t = (double)(wf::get_current_time() - start) / duration_ms;
         t = std::clamp(t, 0.0, 1.0);
-        return from + (to - from) * decelerate(t);
+        return from + (to - from) * ((to >= from) ? decelerate(t) : accelerate(t));
     }
 
     bool running() const

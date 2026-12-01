@@ -78,6 +78,12 @@ tooltip, tooltip.background, tooltip.background.csd {
     text-shadow: none;
 }
 tooltip label { color: @theme_fg_color; text-shadow: none; }
+/* About 400 px wide at most, as Windows 11's (A2-23, A5-21). GTK 3 wraps a
+ * tooltip at 70 characters and its CSS has no max-width, so the text is set
+ * at Windows' tooltip size, 9 pt, which brings those 70 characters to about
+ * 400 px (measured at text scale 1.0); shell and apps alike, as both read
+ * this file. */
+tooltip label { font-size: 9pt; }
 
 /* The theme draws a few buttons as pills (button.circular, button.close):
  * they are buttons, so rounded rectangles here (24 to 32 px: 4 px), like
