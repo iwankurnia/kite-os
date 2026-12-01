@@ -1,4 +1,5 @@
 """Settings > About: which KiteOS this is and what the computer is."""
+import shutil
 import subprocess
 
 import gi
@@ -17,10 +18,27 @@ def gather():
     the main loop."""
     release = sysinfo.os_release()
     total, free = sysinfo.disk("/")
-    return {"name": sysinfo.os_name(release), "version": release.get("VERSION") or release.get("VERSION_ID") or "",
-            "packages": sysinfo.kite_packages(), "model": sysinfo.model(), "processor": sysinfo.processor(),
+    packages = sysinfo.kite_packages()
+    return {"name": kite_name(packages), "version": kite_version(packages), "base": sysinfo.os_name(release),
+            "packages": packages, "model": sysinfo.model(), "processor": sysinfo.processor(),
             "memory": sysinfo.memory_label(sysinfo.memory_bytes()), "disk": (total, free),
             "kernel": sysinfo.kernel()}
+
+
+def kite_version(packages):
+    """KiteOS's own version, from its packages (A1-15): os-release names
+    Debian, which KiteOS is built on, not KiteOS."""
+    found = dict(packages)
+    for name in ("kite-shell", "kite-system", "kite-desktop"):
+        if found.get(name):
+            return found[name].split("-")[0].split("+")[0].split("~")[0]
+    return ""
+
+
+def kite_name(packages):
+    version = kite_version(packages)
+    short = ".".join(version.split(".")[:2]) if version else ""
+    return ("KiteOS " + short) if short else "KiteOS"
 
 
 class Page(BasePage):
@@ -31,6 +49,7 @@ class Page(BasePage):
                 "disk", "storage", "kernel", "linux", "system", "information")
     rows = (("updates", "Check for updates", "upgrade new version"),
             ("version", "KiteOS version"),
+            ("base", "Built on", "debian"),
             ("model", "Computer"),
             ("processor", "Processor", "cpu"),
             ("memory", "Memory", "ram"),
@@ -57,7 +76,7 @@ class Page(BasePage):
         top = self.anchor("updates", kiteui.card_box(head, padding=16))
 
         system = kiteui.Card()
-        for key in ("version", "kernel"):
+        for key in ("version", "base", "kernel"):
             self.values[key] = widgets.value_label("…")
             system.add_row(self.row(key, control=self.values[key]))
         self.packages = kiteui.Row("KiteOS packages", "")
@@ -78,7 +97,8 @@ class Page(BasePage):
     def fill(self, info):
         self.name.set_text(info["name"])
         self.model_line.set_text(info["model"] or "This computer")
-        self.values["version"].set_text(info["version"] or info["name"])
+        self.values["version"].set_text(info["version"] or "Not known")
+        self.values["base"].set_text(info["base"] or "Not known")
         self.values["kernel"].set_text(info["kernel"])
         self.values["model"].set_text(info["model"] or "Not known")
         self.values["processor"].set_text(info["processor"] or "Not known")
@@ -87,11 +107,22 @@ class Page(BasePage):
         self.values["disk"].set_text("%s, %s free" % (kiteui.format_size(total), kiteui.format_size(free))
                                      if total else "Not known")
         if info["packages"]:
-            self.packages.set_subtitle(",  ".join("%s %s" % p for p in info["packages"]))
+            # one package a line: a name is never broken at its hyphen
+            self.packages.set_subtitle("\n".join("%s %s" % p for p in info["packages"]))
         else:
             self.packages.set_subtitle("No KiteOS packages are installed here.")
 
     def on_update(self, _button):
+        """App Centre's Updates page, where KiteOS updates are shown as a card
+        (A4-11); a terminal only when App Centre is not installed."""
+        if shutil.which("kite-app-centre"):
+            try:
+                subprocess.Popen(["kite-app-centre", "--page", "updates"], stdin=subprocess.DEVNULL,
+                                 start_new_session=True)
+                self.say("")
+                return
+            except OSError:
+                pass
         argv = sysinfo.terminal_command(
             "sudo kite-update; echo; printf 'Press Enter to close this window. '; read _")
         if argv is None:

@@ -106,9 +106,9 @@ class Page(BasePage):
 
     def build(self):
         self.busy = False
-        self.avatar = widgets.Picture(AVATAR)
         name = GLib.get_real_name()
         name = name if name and name != "Unknown" else GLib.get_user_name()
+        self.avatar = widgets.Picture(AVATAR, initial=name)
         self.choose = kiteui.pill_button("Choose a picture…", icon="folder-pictures-symbolic")
         self.choose.connect("clicked", self.on_choose_picture)
         self.remove = kiteui.pill_button("Remove", flat=True)

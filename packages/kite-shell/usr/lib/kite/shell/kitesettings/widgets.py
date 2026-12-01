@@ -13,7 +13,8 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 import kiteui  # noqa: E402
 
@@ -412,11 +413,12 @@ def load_cover(path, w, h):
 class Picture(Gtk.DrawingArea):
     """A picture with rounded corners; RADIUS None draws a circle."""
 
-    def __init__(self, width, height=None, radius=None):
+    def __init__(self, width, height=None, radius=None, initial=None):
         super().__init__()
         self.w, self.h = width, height or width
         self.radius = radius
         self.pixbuf = None
+        self.initial = (initial or "").strip()[:1].upper()   # shown on an empty picture (A4-36)
         self.set_size_request(self.w, self.h)
         self.set_halign(Gtk.Align.CENTER)
         self.set_valign(Gtk.Align.CENTER)
@@ -444,6 +446,22 @@ class Picture(Gtk.DrawingArea):
         if self.pixbuf is not None:
             Gdk.cairo_set_source_pixbuf(cr, self.pixbuf, 0, 0)
             cr.paint()
+        elif self.initial:
+            # As Windows 11: the first letter on a disc tinted with the accent.
+            ctx = self.get_style_context()
+            found, accent = ctx.lookup_color("theme_selected_bg_color")
+            if not found:
+                accent = ctx.get_color(Gtk.StateFlags.NORMAL)
+            cr.set_source_rgba(accent.red, accent.green, accent.blue, 0.16)
+            cr.paint()
+            layout = self.create_pango_layout(self.initial)
+            desc = Pango.FontDescription.from_string("Inter Semi-Bold")
+            desc.set_absolute_size(h * 0.42 * Pango.SCALE)
+            layout.set_font_description(desc)
+            tw, th = layout.get_pixel_size()
+            cr.set_source_rgba(accent.red, accent.green, accent.blue, 1.0)
+            cr.move_to((w - tw) / 2, (h - th) / 2)
+            PangoCairo.show_layout(cr, layout)
         else:
             colour = self.get_style_context().get_color(Gtk.StateFlags.NORMAL)
             cr.set_source_rgba(colour.red, colour.green, colour.blue, 0.10)

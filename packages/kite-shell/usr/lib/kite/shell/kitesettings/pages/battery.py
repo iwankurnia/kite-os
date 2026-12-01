@@ -71,6 +71,17 @@ class Page(BasePage):
             ("lock-after", "Lock the screen after", "idle lock password"),
             ("what", "What the power modes do", "explain battery saver balanced"))
 
+    def __init__(self, window=None):
+        super().__init__(window)
+        # A computer without a battery calls this page Power, as Windows
+        # does (A4-39); its id stays "battery" (the contract).
+        try:
+            if not sysinfo.has_battery():
+                self.title = "Power"
+                self.icon = "system-shutdown-symbolic"
+        except Exception:
+            pass
+
     def build(self):
         self.file_monitor = None
         self.upower = None

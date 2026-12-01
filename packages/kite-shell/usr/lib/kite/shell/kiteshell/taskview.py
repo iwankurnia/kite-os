@@ -50,7 +50,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from . import desktops, wf  # noqa: E402
+from . import desktops, tips, wf  # noqa: E402
 
 NAMESPACE = "kite-taskview"
 SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
@@ -257,8 +257,12 @@ class Card:
         self.area = Gtk.DrawingArea()
         self.area.set_size_request(*view.thumb)
         self.area.connect("draw", self.draw)
-        self.label = Gtk.Label(label=name, xalign=0.5, ellipsize=Pango.EllipsizeMode.END, max_width_chars=16)
+        # The name is as wide as the picture, cut inside it, so every card
+        # has the same width (A3-15); the whole name on hover.
+        self.label = Gtk.Label(label=name, xalign=0.5, ellipsize=Pango.EllipsizeMode.END, max_width_chars=1)
+        self.label.set_size_request(view.thumb[0], -1)
         self.label.get_style_context().add_class("tv-name")
+        tips.when_cut(self.box, self.label)
         self.entry = None
         self.name_slot = Gtk.Box()
         self.name_slot.set_size_request(-1, 22)      # the rename field's height: no jump
@@ -441,7 +445,9 @@ class TaskView:
     # scale, so they go through Task view's own steps then.
     def key_new(self):
         if not self.open:
-            self.model.add(then_switch=True)
+            if self.model.add(then_switch=True) is None:
+                # Not without a word (A3-22).
+                self.show_osd(-1, text="%d desktops at most" % desktops.MAX_DESKTOPS)
         elif self.chain is None:
             index = self.model.add()
             if index is not None:
@@ -937,7 +943,7 @@ class TaskView:
         return self.pictures[key]
 
     # ---- the desktop's name when switching by keys ----
-    def show_osd(self, index):
+    def show_osd(self, index, text=None):
         if self.osd is None:
             import cairo
             load_css()
@@ -950,7 +956,9 @@ class TaskView:
             self.osd.add(pill)
             pill.show_all()
         names = self.model.names()
-        self.osd_label.set_text(names[index] if 0 <= index < len(names) else desktops.default_name(index))
+        if text is None:
+            text = names[index] if 0 <= index < len(names) else desktops.default_name(index)
+        self.osd_label.set_text(text)
         if self.osd_timer:
             GLib.source_remove(self.osd_timer)
         self.osd_timer = GLib.timeout_add(OSD_MS, self.hide_osd)

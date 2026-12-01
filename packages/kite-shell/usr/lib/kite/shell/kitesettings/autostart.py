@@ -59,6 +59,24 @@ def _listed(entry):
     return True
 
 
+# System plumbing, not apps: listed nowhere, as Windows keeps them out of its
+# Start-up apps (A1-16). Switching the password agent off would break every
+# password prompt.
+PLUMBING = {"polkit-mate-authentication-agent-1.desktop", "polkit-gnome-authentication-agent-1.desktop",
+            "lxpolkit.desktop", "xfce-polkit.desktop", "xdg-user-dirs.desktop", "xdg-user-dirs-kde.desktop",
+            "gnome-keyring-pkcs11.desktop", "gnome-keyring-secrets.desktop", "gnome-keyring-ssh.desktop",
+            "at-spi-dbus-bus.desktop", "pulseaudio.desktop", "print-applet.desktop",
+            "geoclue-demo-agent.desktop", "user-dirs-update-gtk.desktop", "spice-vdagent.desktop"}
+
+
+def is_plumbing(file, entry):
+    """Part of the system rather than an app a person started."""
+    if file in PLUMBING or file.startswith("org.gnome.SettingsDaemon."):
+        return True
+    text = " ".join((entry.get("Exec", ""), entry.get("Name", ""))).lower()
+    return "polkit" in text or "authentication agent" in text
+
+
 def entries():
     """[{file, name, comment, icon, enabled}] sorted by name."""
     skipped = skip_list()
@@ -85,7 +103,7 @@ def entries():
         own = read_entry(path)
         base = read_entry(system[name]) if name in system and system[name] != path else {}
         info = dict(base, **own)
-        if not _listed(info):
+        if not _listed(info) or is_plumbing(name, info):
             continue
         enabled = own.get("Hidden", "false").lower() != "true" and \
             info.get("X-GNOME-Autostart-enabled", "true").lower() != "false"

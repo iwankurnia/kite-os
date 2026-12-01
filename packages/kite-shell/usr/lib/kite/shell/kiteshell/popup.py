@@ -122,6 +122,14 @@ def toasts(show):
         print("kiteshell.popup: notification pop-ups: %s" % e)
 
 
+def set_tip(button, text):
+    """A bar button's tooltip, kept aside while its card is open."""
+    if button.get_style_context().has_class("open"):
+        button.kite_tip = text
+    else:
+        button.set_tooltip_text(text)
+
+
 class Popup:
     name = "popup"
 
@@ -131,9 +139,15 @@ class Popup:
         old = getattr(self, "anchor", None)
         if old is not None and old is not anchor:
             old.get_style_context().remove_class("open")
+            set_tip(old, getattr(old, "kite_tip", None))
         self.anchor = anchor
-        if anchor is not None:
+        if anchor is not None and not anchor.get_style_context().has_class("open"):
+            # No tooltip over its own open card (A1-14): kept aside, back
+            # when the card closes.
+            anchor.kite_tip = anchor.get_tooltip_text()
             anchor.get_style_context().add_class("open")
+            anchor.set_tooltip_text(None)
+            anchor.trigger_tooltip_query()
 
     def __init__(self, app):
         self.app = app

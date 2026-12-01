@@ -129,7 +129,7 @@ def main(argv):
             self.save_button = kiteui.pill_button("Save", icon="document-save-symbolic", suggested=True)
             self.copy_button = kiteui.pill_button("Copy", icon="edit-copy-symbolic")
             self.open_button = kiteui.pill_button("Open in Images", icon="image-x-generic-symbolic")
-            self.save_as_button = kiteui.pill_button("Save as…", flat=True)
+            self.save_as_button = kiteui.pill_button("Save as…")         # a button like its neighbours (A4-32)
             self.save_button.connect("clicked", lambda *_: self.save())
             self.copy_button.connect("clicked", lambda *_: self.copy())
             self.open_button.connect("clicked", lambda *_: self.open_in_images())

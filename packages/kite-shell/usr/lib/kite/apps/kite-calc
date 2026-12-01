@@ -67,6 +67,7 @@ def main(argv):
             self.entry.set_max_length(200)
             self.entry.connect("changed", self.on_changed)
             self.entry.connect("key-press-event", self.on_key)
+            self.entry.connect("size-allocate", lambda *_: self.fit_text())
             self.preview = kiteui.label("", "kite-calc-preview", xalign=1.0)
             self.preview.set_ellipsize(Pango.EllipsizeMode.START)
             display.pack_start(self.entry, False, False, 0)
@@ -155,6 +156,33 @@ def main(argv):
                 self.entry.set_position(pos)
                 self.busy = False
             self.update_preview(pretty)
+            self.fit_text()
+
+        SIZES = ("", "kite-calc-s1", "kite-calc-s2", "kite-calc-s3")
+
+        def fit_text(self):
+            """A long number gets smaller type, step by step down to about 60 %,
+            before it has to scroll (A4-20), as Windows' Calculator does."""
+            ctx = self.entry.get_style_context()
+            room = self.entry.get_allocated_width() - 12
+            if room <= 0:
+                return
+            text = self.entry.get_text() or "0"
+            layout = self.entry.create_pango_layout(text)
+            desc = self.entry.get_pango_context().get_font_description().copy()
+            chosen = self.SIZES[-1]
+            for size, points in zip(self.SIZES, (24, 20, 17, 14.5)):   # apps.css
+                desc.set_size(int(points * Pango.SCALE))
+                layout.set_font_description(desc)
+                if layout.get_pixel_size()[0] <= room:
+                    chosen = size
+                    break
+            ctx = self.entry.get_style_context()
+            for other in self.SIZES[1:]:
+                if other != chosen:
+                    ctx.remove_class(other)
+            if chosen and not ctx.has_class(chosen):
+                ctx.add_class(chosen)
 
         def update_preview(self, text, final_error=None):
             self.preview.get_style_context().remove_class("error")
@@ -201,8 +229,11 @@ def main(argv):
             self.busy = False
             self.entry.set_position(-1)
             self.update_preview(result)
-            self.preview.set_text("= " + result if text.strip() != result else result)
+            # After "=": the sum, small, above; the answer, big, once (A4-20)
+            self.preview.set_text(text.strip() + " =" if text.strip() != result else "")
             self.last_value = result
+            self.copy_button.set_sensitive(True)
+            self.fit_text()
 
         def clear(self):
             self.entry.set_text("")

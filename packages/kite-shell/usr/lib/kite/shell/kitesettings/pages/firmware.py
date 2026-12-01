@@ -20,7 +20,7 @@ from ..page import BasePage  # noqa: E402
 class Page(BasePage):
     id = "firmware"
     title = "Firmware"
-    icon = "software-update-available-symbolic"
+    icon = "media-flash-symbolic"          # a flash chip, not the update arrow again (A4-18)
     keywords = ("firmware", "bios", "uefi", "update", "fwupd", "lvfs", "dock", "ssd", "maker")
     rows = (("check", "Check for updates", "lvfs maker bios update"),
             ("devices", "Devices", "bios ssd dock"))
@@ -93,7 +93,8 @@ class Page(BasePage):
                            if updatable else "None of them gets updates through this service.")
         for d in found:
             self.devices.add_row(kiteui.Row(d["name"], firmware.device_line(d),
-                                            icon="emblem-ok-symbolic" if d["updatable"] else "drive-harddisk-symbolic"))
+                                            # a device icon, never a tick before any check (A4-38)
+                                            icon="cpu-symbolic" if d["updatable"] else "drive-harddisk-symbolic"))
         self.devices.show_all()
         widgets.show(self.device_section, bool(found))
 

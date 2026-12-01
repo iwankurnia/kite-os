@@ -252,6 +252,7 @@ class PowerButton:
     def pressed(self):
         what = press_action(self.locked(), self.dialog is not None and self.dialog.is_open())
         if what == "sleep":
+            log("pressed while locked: sleep")
             self.run(["systemctl", "suspend"])
         elif what == "menu":
             self.show_menu()

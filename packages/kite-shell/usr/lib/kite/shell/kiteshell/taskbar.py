@@ -349,6 +349,11 @@ class Taskbar:
             self.overflow_card().toggle(button)
 
     def on_active_changed(self):
+        from . import popup
+        if popup.current() is not None and self.screen.get_active_window() is not None:
+            # A window came forward (Settings opened from quick settings,
+            # say): the open card steps aside, as Windows' do (A1-23).
+            popup.close_all()
         if self.slots is not None and len(self.buttons) > self.slots:
             self.sync()                         # the focused app comes out of the card
         else:
@@ -715,7 +720,8 @@ class AppButton:
                 context.remove_class(name)
         tip = self.name()
         if len(self.windows) == 1:
-            title = short(self.windows[0].get_name())
+            # the whole title: GTK wraps a long tooltip (A5-20)
+            title = " ".join((self.windows[0].get_name() or "").split())
             if title and title != tip:
                 tip = title
         elif len(self.windows) > 1:
@@ -873,6 +879,9 @@ class AppButton:
         menu.get_style_context().add_class("kite-menu")
         menu.set_reserve_toggle_size(False)
         menu.attach_to_widget(self.button, None)
+        top = menu.get_toplevel()
+        if top is not None and top is not menu:
+            top.get_style_context().add_class("kite-menu-window")
         return menu
 
     def window_list(self):
@@ -918,6 +927,9 @@ class AppButton:
         menu = Gtk.Menu()
         menu.get_style_context().add_class("kite-menu")
         menu.set_reserve_toggle_size(False)
+        top = menu.get_toplevel()
+        if top is not None and top is not menu:
+            top.get_style_context().add_class("kite-menu-window")
         return menu
 
     def desktop_items(self, menu, window):

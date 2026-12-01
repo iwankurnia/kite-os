@@ -60,6 +60,21 @@ def main(argv):
     scheme = scheme_manager.get_scheme("kate") or scheme_manager.get_scheme("classic")
     lang_manager = GtkSource.LanguageManager.get_default()
 
+    def match_style(view):
+        """Search matches in a light tint of the accent, not the scheme's pure
+        yellow (A4-16): a quarter of the accent over the page."""
+        ctx = view.get_style_context()
+        ok_a, accent = ctx.lookup_color("theme_selected_bg_color")
+        ok_b, base = ctx.lookup_color("theme_base_color")
+        if not (ok_a and ok_b):
+            return None
+
+        def mix(x, y):
+            return int(round((x * 0.25 + y * 0.75) * 255))
+        colour = "#%02x%02x%02x" % (mix(accent.red, base.red), mix(accent.green, base.green),
+                                    mix(accent.blue, base.blue))
+        return GtkSource.Style(background=colour, background_set=True)
+
     class Doc(Gtk.Box):
         """One open file: a view, its buffer, the bar for changes on disk."""
 
@@ -108,6 +123,7 @@ def main(argv):
             self.search_settings = GtkSource.SearchSettings(wrap_around=True)
             self.search = GtkSource.SearchContext.new(self.buffer, self.search_settings)
             self.search.set_highlight(True)
+            self.search.set_match_style(match_style(view))
             self.buffer.connect("modified-changed", lambda *_: win.doc_state_changed(self))
             self.buffer.connect("notify::cursor-position", lambda *_: win.cursor_moved(self))
             self.search.connect("notify::occurrences-count", lambda *_: win.update_find_count(self))

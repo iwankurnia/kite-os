@@ -731,6 +731,7 @@ def _make_card(app):
     gi.require_version("Gtk", "3.0")
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
+    from . import tips
     from . import mpris, popup
 
     def image(name, size=16):
@@ -815,6 +816,7 @@ def _make_card(app):
             line.pack_start(text, True, True, 0)
             line.pack_end(self.badge, False, False, 0)
             self.head.add(line)
+            tips.when_cut(self.head, self.name)          # a long network or device name (A2-6)
             self.head.connect("clicked", lambda _b: page.toggle_row(self))
             self.pack_start(self.head, False, False, 0)
             self.revealer = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN,

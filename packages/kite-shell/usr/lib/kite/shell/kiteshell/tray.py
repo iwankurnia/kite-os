@@ -542,6 +542,7 @@ class Item:
             self.menu = DbusmenuGtk3.Menu.new(self.name, path)
             self.menu.get_style_context().add_class("kite-menu")
             self.menu.set_reserve_toggle_size(False)
+            menu_window(self.menu)
             self.menu.attach_to_widget(self.button, None)
             self.menu.connect("hide", self.on_menu_hidden)
             # Its entries arrive a moment later, not always with a
@@ -572,6 +573,9 @@ class Item:
             self.wait = 0
         self.wanted = False
         event, self.pending = self.pending, None
+        # No empty column for icons and ticks the menu does not have (A2-15):
+        # dbusmenu turns it back on as it builds the items.
+        menu.set_reserve_toggle_size(needs_toggle_room(menu))
         menu.set_property("rect-anchor-dy", -4)
         menu.popup_at_widget(self.button, Gdk.Gravity.NORTH, Gdk.Gravity.SOUTH, event)
         return True
@@ -588,6 +592,25 @@ class Item:
             self.menu.destroy()
             self.menu = None
         return False
+
+
+def needs_toggle_room(menu):
+    """Whether any item of MENU has a tick, a radio dot or an icon."""
+    from gi.repository import Gtk
+    for child in menu.get_children():
+        if isinstance(child, Gtk.CheckMenuItem):
+            return True
+        if isinstance(child, Gtk.ImageMenuItem) and child.get_image() is not None                 and child.get_image().get_visible():
+            return True
+    return False
+
+
+def menu_window(menu):
+    """The menu's own pop-up window: round corners and the shell's soft
+    shadow, as the desktop's menus (shell.css: window.kite-menu-window)."""
+    top = menu.get_toplevel()
+    if top is not None and top is not menu:
+        top.get_style_context().add_class("kite-menu-window")
 
 
 INLINE = 3                      # more icons than this go behind the chevron

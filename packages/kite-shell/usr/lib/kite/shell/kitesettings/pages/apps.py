@@ -36,7 +36,7 @@ class Page(BasePage):
     rows = tuple(("default-" + key, title, "default open with") for key, title, _k, _ks in looks.DEFAULT_APPS) + (
         ("startup", "Start-up apps", "autostart login boot run"),
         ("automount", "Make drives ready automatically", "usb removable mount card open plugged in"),
-        ("automount-open", "Show a drive's files when it is mounted", "usb removable open window"))
+        ("automount-open", "Show a drive's files when it is plugged in", "usb removable open window mounted"))
 
     def build(self):
         self.drops = {}

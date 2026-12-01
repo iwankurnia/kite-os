@@ -249,7 +249,7 @@ def main(argv):
             kiteui.add_class(pop, "kite-menu")
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
             box.set_border_width(12)
-            box.pack_start(kiteui.section_label("TEXT SIZE"), False, False, 0)
+            box.pack_start(kiteui.section_label("Text size"), False, False, 0)
             row = Gtk.Box(spacing=8)
             minus = kiteui.round_button("list-remove-symbolic", "Smaller", flat=False)
             plus = kiteui.round_button("list-add-symbolic", "Larger", flat=False)
@@ -261,7 +261,7 @@ def main(argv):
             row.pack_start(self.size_label, True, True, 0)
             row.pack_start(plus, False, False, 0)
             box.pack_start(row, False, False, 0)
-            box.pack_start(kiteui.section_label("COLOURS"), False, False, 0)
+            box.pack_start(kiteui.section_label("Colours"), False, False, 0)
             self.palette_group = kiteui.pill_group([("dark", "Dark"), ("light", "Light")], self.set_palette,
                                                    active=state["prefs"]["palette"])
             box.pack_start(self.palette_group, False, False, 0)

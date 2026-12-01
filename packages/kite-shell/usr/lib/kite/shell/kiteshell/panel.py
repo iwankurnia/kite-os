@@ -658,7 +658,7 @@ class Panel:
             tips.append("%d new notification%s" % (count, "" if count == 1 else "s"))
         if dnd:
             tips.append("Do not disturb is on")
-        self.clock_button.set_tooltip_text("\n".join(tips) or None)
+        popup.set_tip(self.clock_button, "\n".join(tips) or None)
 
     def show_layouts(self):
         labels = layout_labels(wayfire_layouts())
@@ -686,7 +686,7 @@ class Panel:
                 image.show()
             else:
                 image.hide()
-        self.quick_button.set_tooltip_text(status.tooltip() if status else "Quick settings")
+        popup.set_tip(self.quick_button, status.tooltip() if status else "Quick settings")
 
 
 def start(app):

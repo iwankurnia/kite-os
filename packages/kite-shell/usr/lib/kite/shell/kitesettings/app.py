@@ -140,6 +140,7 @@ class SettingsWindow(kiteui.Window):
         self.sidebar.connect("row-selected", self.on_row_selected)
         self.sidebar.connect("row-activated", self.on_row_activated)
         self.sidebar.connect("key-press-event", self.on_sidebar_key)
+        self.sidebar.connect("button-press-event", lambda *_: self.mark(None))
         self.side_scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.side_scroller.add(self.sidebar)
         # keyboard focus moving down the list scrolls it along
@@ -209,6 +210,14 @@ class SettingsWindow(kiteui.Window):
         self.no_hits.set_visible(not hits)
         self.filling = False
 
+    def mark(self, row=None):
+        """Ring the side-bar row the keyboard is on (GTK 3 gives a list row
+        no :focus state to draw one by, A4-3); None clears it."""
+        for other in self.sidebar.get_children():
+            other.get_style_context().remove_class("kite-keyfocus")
+        if row is not None:
+            row.get_style_context().add_class("kite-keyfocus")
+
     def on_search(self, entry):
         self.fill_sidebar(search.search(self.index, entry.get_text()))
 
@@ -240,10 +249,13 @@ class SettingsWindow(kiteui.Window):
         if step is not None and rows:
             target = rows[max(0, min(len(rows) - 1, (here if here >= 0 else 0) + step))]
             target.grab_focus()
+            self.mark(target)
             return True
         if keys in (Gdk.KEY_Tab, Gdk.KEY_KP_Tab) and not event.state & Gdk.ModifierType.SHIFT_MASK:
+            self.mark(None)
             return self.focus_page()
         if keys == Gdk.KEY_ISO_Left_Tab or (keys == Gdk.KEY_Tab and event.state & Gdk.ModifierType.SHIFT_MASK):
+            self.mark(None)
             self.search.grab_focus()
             return True
         return False
@@ -255,6 +267,7 @@ class SettingsWindow(kiteui.Window):
             if rows:
                 target = self.sidebar.get_selected_row() or rows[0]
                 target.grab_focus()
+                self.mark(target)
                 return True
         return False
 

@@ -431,6 +431,19 @@ def ask_text(parent, title, text=None, value="", ok="OK", placeholder=None, pass
                                text=title, secondary_text=text)
     entry = Gtk.Entry(text=value, activates_default=True, visibility=not password)
     add_class(entry, "kite-field")
+    if password:
+        # an eye to see what was typed, as Windows has (A4-37)
+        entry.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY, "view-reveal-symbolic")
+        entry.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY, "Show the password")
+
+        def eye(e, _pos, _event):
+            shown = not e.get_visibility()
+            e.set_visibility(shown)
+            e.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY,
+                                      "view-conceal-symbolic" if shown else "view-reveal-symbolic")
+            e.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY,
+                                    "Hide the password" if shown else "Show the password")
+        entry.connect("icon-press", eye)
     if placeholder:
         entry.set_placeholder_text(placeholder)
     dialog.get_message_area().pack_end(entry, False, False, 0)

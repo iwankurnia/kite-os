@@ -208,10 +208,10 @@ def make_agent_class():
             self.owner.cancel(connection_path, setting_name)
 
         def do_save_secrets(self, connection, connection_path, callback, data=None):
-            callback(self, connection, None, data)          # nothing kept by the agent itself
+            callback(self, connection, None)          # nothing kept by the agent itself
 
         def do_delete_secrets(self, connection, connection_path, callback, data=None):
-            callback(self, connection, None, data)
+            callback(self, connection, None)
 
     return Agent
 
@@ -247,7 +247,7 @@ class Request:
                 s: {k: (GLib.Variant("a{ss}", v) if isinstance(v, dict) else GLib.Variant("s", v))
                     for k, v in keys.items()} for s, keys in secrets.items()})
         try:
-            self.callback(self.agent, self.connection, variant, error, self.data)
+            self.callback(self.agent, self.connection, variant, error)
         except Exception as e:
             log("answer: %s: %s" % (type(e).__name__, e))
 
@@ -280,7 +280,7 @@ class Secrets:
     def stop(self):
         for req in [self.current] + self.queue:
             if req is not None:
-                req.reply(error=agent_error(_nm().SecretAgentError.AGENT_CANCELED, "The desktop is closing"))
+                req.reply(error=agent_error(_nm().SecretAgentError.AGENTCANCELED, "The desktop is closing"))
         self.queue = []
         self.current = None
         if self.dialog is not None:
@@ -296,7 +296,7 @@ class Secrets:
         NM = _nm()
         req = Request(agent, connection, path, setting_name, hints, flags, callback, data)
         if not flags & NM.SecretAgentGetSecretsFlags.ALLOW_INTERACTION:
-            req.reply(error=agent_error(NM.SecretAgentError.NO_SECRETS, "No secrets stored by the desktop"))
+            req.reply(error=agent_error(NM.SecretAgentError.NOSECRETS, "No secrets stored by the desktop"))
             return
         log("%s asks for %s" % (connection.get_id(), setting_name))
         self.queue.append(req)
@@ -307,7 +307,7 @@ class Secrets:
         for req in list(self.queue):
             if req.path == path and req.setting_name == setting_name:
                 self.queue.remove(req)
-                req.reply(error=agent_error(NM.SecretAgentError.AGENT_CANCELED, "Cancelled"))
+                req.reply(error=agent_error(NM.SecretAgentError.AGENTCANCELED, "Cancelled"))
         req = self.current
         if req is not None and req.path == path and req.setting_name == setting_name:
             if req.process is not None:
@@ -315,7 +315,7 @@ class Secrets:
                     req.process.force_exit()
                 except Exception:
                     pass
-            req.reply(error=agent_error(NM.SecretAgentError.AGENT_CANCELED, "Cancelled"))
+            req.reply(error=agent_error(NM.SecretAgentError.AGENTCANCELED, "Cancelled"))
             self.finish()
 
     def next(self):
@@ -355,7 +355,7 @@ class Secrets:
         dialog = info.lookup_property("GNOME", "auth-dialog") if info is not None else None
         if not dialog:
             log("no VPN plug-in for %s" % service)
-            req.reply(error=agent_error(NM.SecretAgentError.NO_SECRETS,
+            req.reply(error=agent_error(NM.SecretAgentError.NOSECRETS,
                                         "The VPN plug-in for %s is not installed" % service))
             self.finish()
             return
@@ -383,7 +383,7 @@ class Secrets:
         lines = []
 
         def give_up(text):
-            req.reply(error=agent_error(NM.SecretAgentError.USER_CANCELED, text))
+            req.reply(error=agent_error(NM.SecretAgentError.USERCANCELED, text))
             self.finish()
 
         def on_line(stream, result):
@@ -421,7 +421,7 @@ class Secrets:
                 if got:
                     req.reply({"vpn": {"secrets": got}})
                 else:
-                    req.reply(error=agent_error(NM.SecretAgentError.USER_CANCELED, "Cancelled"))
+                    req.reply(error=agent_error(NM.SecretAgentError.USERCANCELED, "Cancelled"))
                 self.finish()
                 return
             stream.read_line_async(GLib.PRIORITY_DEFAULT, None, on_line)
@@ -502,7 +502,7 @@ class Secrets:
 
         def on_cancel(*_a):
             NM = _nm()
-            req.reply(error=agent_error(NM.SecretAgentError.USER_CANCELED, "Cancelled"))
+            req.reply(error=agent_error(NM.SecretAgentError.USERCANCELED, "Cancelled"))
             self.finish()
 
         connect.connect("clicked", on_connect)

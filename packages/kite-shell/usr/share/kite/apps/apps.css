@@ -28,6 +28,9 @@ textview.kite-editor border, textview.kite-editor border.left { background-color
 
 /* ---- Calculator ---- */
 entry.kite-calc-entry { font-size: 24pt; font-weight: 600; min-height: 52px; padding: 0 4px; background: none; border: none; box-shadow: none; }
+entry.kite-calc-entry.kite-calc-s1 { font-size: 20pt; }
+entry.kite-calc-entry.kite-calc-s2 { font-size: 17pt; }
+entry.kite-calc-entry.kite-calc-s3 { font-size: 14.5pt; }
 label.kite-calc-preview { font-size: 13pt; color: @kite_muted; margin: 0 6px 2px 6px; min-height: 24px; }
 label.kite-calc-preview.error { color: @kite_danger; }
 button.kite-key {

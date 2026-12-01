@@ -40,7 +40,7 @@ def survey():
 class Page(BasePage):
     id = "drivers"
     title = "Drivers"
-    icon = "applications-engineering-symbolic"
+    icon = "preferences-system-drivers-symbolic"   # not a drafting compass (A4-18)
     keywords = ("firmware", "wi-fi", "wifi", "bluetooth", "graphics", "sound", "hardware", "missing", "install",
                 "usb stick", "microcode", "device")
     rows = (("status", "Firmware status", "missing needed installed"),
@@ -86,7 +86,7 @@ class Page(BasePage):
         for child in self.empty.get_children():
             self.empty.remove(child)
         if data is None:
-            self.empty.pack_start(kiteui.empty_state("applications-engineering-symbolic",
+            self.empty.pack_start(kiteui.empty_state("cpu-symbolic",
                                                      "Drivers cannot be checked here",
                                                      "kite-drivers is not installed on this computer."),
                                   True, True, 0)
@@ -95,8 +95,10 @@ class Page(BasePage):
                 widgets.show(part, False)
             return
         widgets.show(self.empty, False)
-        for part in (self.summary, self.card_section, self.how):
+        for part in (self.summary, self.card_section):
             widgets.show(part)
+        # the install hint only beside the install button (A4-15)
+        widgets.show(self.how, bool(data["missing"]) and not data["no_list"])
         if data["no_list"]:
             self.head.set_text("The firmware list is missing")
             self.line.set_text("Plug in the KiteOS USB stick and press “Check again”.")
@@ -117,7 +119,11 @@ class Page(BasePage):
         widgets.show(self.card_section, bool(data["rows"]))
         for child in self.notes.get_children():
             self.notes.remove(child)
-        for note in [n for n in data["notes"] if not n.startswith(("Missing:", "Nothing is missing"))]:
+        # One sentence per state (A4-15, A1-26): kite-drivers' own lines are
+        # for its terminal; the card already says what they say.
+        notes = [] if data["no_list"] else data["notes"]
+        for note in [n for n in notes if not n.startswith(("Missing:", "Nothing is missing"))
+                     and "run this again" not in n.lower() and "no firmware list" not in n.lower()]:
             self.notes.pack_start(widgets.note(note), False, False, 0)
         self.notes.show_all()
         self.notes.set_visible(bool(self.notes.get_children()))

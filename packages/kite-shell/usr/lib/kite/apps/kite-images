@@ -934,6 +934,10 @@ def main(argv):
                 win = Viewer(self)
                 win.show_all()
                 win.strip_pill.hide()
+                # show_all() made the picture page and the zoom chip visible
+                # again: no picture means the Open state, no chip (A1-18)
+                win.stack.set_visible_child_name("empty")
+                win.update_ui()
                 win.present()
                 return 0
             for a in args[:1]:

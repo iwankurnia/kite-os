@@ -4,8 +4,9 @@
  * The design language is in docs/DESKTOP2.md. Every colour comes from the
  * theme (kite-accent recolours Fluent-Light from the wallpaper), so a dark
  * theme needs no new rules: the accent is @theme_selected_bg_color. Buttons
- * and highlights are rounded rectangles, never pills (4 px, 32 px high in the
- * bar), menus 8 px, cards and pop-ups 8 px with a 1 px @borders line,
+ * and highlights are rounded rectangles, never pills (the bar's app buttons
+ * 40 x 36 with 5 px corners, its other buttons 32 px high with 4 px), menus
+ * 8 px, cards and pop-ups 8 px with a 1 px @borders line,
  * motion is 120 ms or less.
  */
 
@@ -182,6 +183,12 @@ menu.kite-menu menuitem:hover { background-color: @shell_fill_hover; color: @the
 menu.kite-menu menuitem.current label { font-weight: 600; color: @shell_accent; }
 menu.kite-menu menuitem:disabled { color: alpha(@theme_fg_color, 0.38); }
 menu.kite-menu separator { margin: 4px 8px; min-height: 1px; background-color: @borders; }
+/* The menus' own pop-up windows: 8 px corners and the soft shadow of every
+ * card (no square patches outside the rounded menu: A2-15). */
+window.kite-menu-window decoration {
+    border-radius: 8px;
+    box-shadow: 0 8px 24px alpha(black, 0.14), 0 2px 6px alpha(black, 0.08);
+}
 
 /* ---------------------------------------------------------------- pop-ups */
 
@@ -603,3 +610,5 @@ menu.kite-menu menuitem:focus {
 }
 /* The Show desktop sliver is too thin for a ring inside it. */
 window.kite-panel button.show-desktop:focus { outline-offset: 0; }
+/* On an accent fill (a tile that is on) the ring is the text colour on it. */
+.kite-quick .tile-face.on button:focus { outline-color: @shell_on_accent; outline-offset: -3px; }
