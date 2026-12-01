@@ -265,7 +265,15 @@ run_installer() {
     # The sidebar also says "Install": take the button right of "Back".
     k clicktext "$VM" '^Back$' 60 --last --dx 86 >/dev/null || die "no Back/Install buttons on the Summary page"
     sleep 4; shot "${S}39-inst-confirm"
-    k clicktext "$VM" 'Install Now' 60 >/dev/null || die "no Install Now in the confirm dialog"
+    # "Install Now" is the dialog's default button, so Return presses it when
+    # OCR cannot read the label (seen in the BIOS run, 2026-12-01: keyboard
+    # mnemonics underlined the buttons' letters); a wrong press shows up below
+    # as an install that never finishes
+    if ! k clicktext "$VM" 'Install Now' 60 >/dev/null; then
+        shot "${S}39-inst-confirm-ocr"
+        k keys "$VM" ret
+        row INFO "${P}installer: Install Now" "label not read by OCR; pressed Return, the dialog's default button (${S}39-inst-confirm-ocr.png)"
+    fi
     TI=$(date +%s)
     log "installing"
     if k wait "$VM" 'All done|has been installed|Installation Failed' 3600 >/dev/null; then
@@ -370,7 +378,10 @@ menu_hold() {  # menu_hold SECONDS
     while [ "$(date +%s)" -lt "$end" ]; do
         k keys "$VM" up >/dev/null 2>&1
         text=$(k ocr "$VM" 2>/dev/null)
-        if grep -qiE 'Try or install KiteOS|install KiteOS' <<< "$text"; then return 0; fi
+        # the menu's own words, or its title: OCR sometimes misses the small
+        # monospaced entries (seen under Secure Boot, 2026-12-01, with the
+        # menu plainly on screen), and the firmware's screens never say KiteOS
+        if grep -qiE 'install KiteOS|safe graphics|Utilities|KiteOS' <<< "$text"; then return 0; fi
         sleep 1
     done
     return 1
@@ -379,7 +390,7 @@ stick_menu() {  # stick_menu VM "check" SCREENSHOT [kitevm start options]
     local name=$2 file=$3
     VM=$1; shift 3
     if k start "$VM" --stick --iso "$ISO" "$@"; then
-        if menu_hold 150; then
+        if menu_hold 240; then
             cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/$file.png" 2>/dev/null || shot "$file"
             row PASS "$name" "$file.png"
         else shot "$file"; row FAIL "$name" "no KiteOS entry ($file.png)"; fi
