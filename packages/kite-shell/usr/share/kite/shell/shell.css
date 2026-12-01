@@ -210,6 +210,11 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
     background-color: transparent;
     color: @theme_fg_color;
 }
+.kite-calendar-box > calendar > calendar.view {
+    border: none;
+    box-shadow: none;
+    background: transparent;
+}
 .kite-calendar-box > calendar > calendar.header {
     border: none;
     box-shadow: none;

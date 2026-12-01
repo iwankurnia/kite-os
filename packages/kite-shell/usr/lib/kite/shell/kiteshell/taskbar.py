@@ -495,6 +495,7 @@ class AppButton:
             return
         menu.show_all()
         menu.connect("hide", self.on_menu_hidden)
+        menu.set_property("rect-anchor-dy", -4)
         menu.popup_at_widget(self.button, Gdk.Gravity.NORTH_WEST, Gdk.Gravity.SOUTH_WEST, event)
 
     def on_menu_hidden(self, menu):

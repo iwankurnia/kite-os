@@ -1,0 +1,634 @@
+"""The tray: icons of programs that run in the background (StatusNotifierItem).
+
+The shell is the host, and the watcher too (`org.kde.StatusNotifierWatcher`
+on the session bus) unless another program already is: then it registers
+with that one, and takes the name over when it goes.
+
+    icon            by name (symbolic when the theme has one) or by pixmap
+    tooltip         the item's ToolTip, else its Title
+    left click      Activate; items that are only a menu show the menu
+    middle click    SecondaryActivate
+    right click     the item's menu, through Dbusmenu
+    scroll          Scroll
+
+The menu is built when it is asked for and dropped a moment after it closes,
+so the shell does not follow the menus of every background program.
+
+Costs nothing while idle: it waits for D-Bus signals (an item appears, goes,
+or changes its icon).
+
+Try it: `python3 -m kiteshell.tray --test-item` shows a test icon in a
+running shell's tray (it prints what is clicked).
+"""
+import os
+import re
+
+WATCHER = "org.kde.StatusNotifierWatcher"
+WATCHER_PATH = "/StatusNotifierWatcher"
+ITEM = "org.kde.StatusNotifierItem"
+DEFAULT_PATH = "/StatusNotifierItem"
+ICON = 16
+NO_MENU = ("", "/", "/NO_DBUSMENU")
+
+WATCHER_XML = """
+<node>
+  <interface name="org.kde.StatusNotifierWatcher">
+    <method name="RegisterStatusNotifierItem"><arg type="s" direction="in" name="service"/></method>
+    <method name="RegisterStatusNotifierHost"><arg type="s" direction="in" name="service"/></method>
+    <property name="RegisteredStatusNotifierItems" type="as" access="read"/>
+    <property name="IsStatusNotifierHostRegistered" type="b" access="read"/>
+    <property name="ProtocolVersion" type="i" access="read"/>
+    <signal name="StatusNotifierItemRegistered"><arg type="s" name="service"/></signal>
+    <signal name="StatusNotifierItemUnregistered"><arg type="s" name="service"/></signal>
+    <signal name="StatusNotifierHostRegistered"/>
+    <signal name="StatusNotifierHostUnregistered"/>
+  </interface>
+</node>
+"""
+
+
+# ---------------------------------------------------------------- data
+
+def item_address(service, sender=None):
+    """(bus name, object path) of an item from what it registered with: a
+    bus name, an object path (then the name is the sender's) or both glued
+    together, as a watcher lists them (":1.42/StatusNotifierItem")."""
+    service = service or ""
+    if service.startswith("/"):
+        return sender or "", service
+    if "/" in service:
+        name, path = service.split("/", 1)
+        return name, "/" + path
+    return service, DEFAULT_PATH
+
+
+def item_id(name, path):
+    return "%s%s" % (name, path)
+
+
+def plain(text):
+    """A tooltip's text without its markup."""
+    text = re.sub(r"<[^>]+>", "", text or "")
+    for entity, char in (("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", '"'), ("&apos;", "'")):
+        text = text.replace(entity, char)
+    return text.strip()
+
+
+def tooltip_text(props):
+    """What to show under the pointer: the ToolTip's title and text, else
+    the item's Title, else its Id."""
+    tip = props.get("ToolTip")
+    if isinstance(tip, (tuple, list)) and len(tip) >= 4:
+        title, body = plain(tip[2]), plain(tip[3])
+        if title and body and body != title:
+            return "%s\n%s" % (title, body)
+        if title or body:
+            return title or body
+    return plain(props.get("Title")) or plain(props.get("Id")) or ""
+
+
+def icon_choice(props):
+    """("name", icon name) or ("pixmap", [(width, height, bytes)]) or
+    ("none", None). An item that asks for attention shows its attention icon."""
+    order = [("IconName", "IconPixmap")]
+    if props.get("Status") == "NeedsAttention":
+        order.insert(0, ("AttentionIconName", "AttentionIconPixmap"))
+    for name_key, pixmap_key in order:
+        if props.get(name_key):
+            return "name", props[name_key]
+        if props.get(pixmap_key):
+            return "pixmap", props[pixmap_key]
+    return "none", None
+
+
+def pick_pixmap(pixmaps, size):
+    """The smallest picture that is at least SIZE wide, else the largest."""
+    good = [p for p in pixmaps if p[0] > 0 and p[1] > 0 and len(p[2]) >= p[0] * p[1] * 4]
+    if not good:
+        return None
+    enough = [p for p in good if p[0] >= size]
+    return min(enough, key=lambda p: p[0]) if enough else max(good, key=lambda p: p[0])
+
+
+def argb_to_rgba(data):
+    """StatusNotifierItem pixmaps are ARGB in network byte order; GdkPixbuf
+    wants RGBA."""
+    data = bytes(data)
+    out = bytearray(len(data) - len(data) % 4)
+    n = len(out)
+    out[0::4] = data[1:n:4]
+    out[1::4] = data[2:n:4]
+    out[2::4] = data[3:n:4]
+    out[3::4] = data[0:n:4]
+    return bytes(out)
+
+
+def read_properties(variant):
+    """An a{sv} of an item as a plain dict; pixmaps become
+    [(width, height, bytes)] without unpacking every byte into a Python int."""
+    out = {}
+    for i in range(variant.n_children()):
+        entry = variant.get_child_value(i)
+        key = entry.get_child_value(0).get_string()
+        value = entry.get_child_value(1).get_variant()
+        out[key] = read_value(key, value)
+    return out
+
+
+def read_value(key, value):
+    if key.endswith("Pixmap"):
+        pixmaps = []
+        if value.get_type_string() == "a(iiay)":
+            for j in range(value.n_children()):
+                one = value.get_child_value(j)
+                pixmaps.append((one.get_child_value(0).get_int32(), one.get_child_value(1).get_int32(),
+                                one.get_child_value(2).get_data_as_bytes().get_data() or b""))
+        return pixmaps
+    if key == "ToolTip":
+        if value.get_type_string() == "(sa(iiay)ss)":
+            return ("", [], value.get_child_value(2).get_string(), value.get_child_value(3).get_string())
+        return None
+    return value.unpack()
+
+
+# ---------------------------------------------------------------- the host
+
+class Tray:
+    def __init__(self, app):
+        import gi
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gio, Gtk
+        self.app = app
+        self.widget = Gtk.Box(spacing=0)
+        self.widget.get_style_context().add_class("tray")
+        self.items = {}                         # item id -> Item
+        self.watching = {}                      # bus name -> subscription
+        self.foreign = []                       # subscriptions on another watcher
+        self.is_watcher = False
+        self.bus = app.get_dbus_connection() or Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        node = Gio.DBusNodeInfo.new_for_xml(WATCHER_XML)
+        self.registration = self.bus.register_object(WATCHER_PATH, node.interfaces[0],
+                                                     self.on_call, self.on_get, None)
+        self.owner = Gio.bus_own_name_on_connection(self.bus, WATCHER, Gio.BusNameOwnerFlags.NONE,
+                                                    self.on_acquired, self.on_lost)
+
+    # ---- being the watcher ----
+    def on_acquired(self, _bus, _name):
+        self.is_watcher = True
+        for sub in self.foreign:
+            self.bus.signal_unsubscribe(sub)
+        self.foreign = []
+        for key in list(self.items):
+            self.remove(key)                    # they register again with the new watcher
+        self.emit("StatusNotifierHostRegistered", None)
+
+    def on_lost(self, _bus, _name):
+        """Somebody else is the watcher: be a host of theirs."""
+        from gi.repository import Gio, GLib
+        self.is_watcher = False
+        if self.foreign:
+            return
+        for signal, handler in (("StatusNotifierItemRegistered", self.on_foreign_added),
+                                ("StatusNotifierItemUnregistered", self.on_foreign_removed)):
+            self.foreign.append(self.bus.signal_subscribe(WATCHER, WATCHER, signal, WATCHER_PATH, None,
+                                                          Gio.DBusSignalFlags.NONE, handler))
+        self.bus.call(WATCHER, WATCHER_PATH, WATCHER, "RegisterStatusNotifierHost",
+                      GLib.Variant("(s)", (self.bus.get_unique_name(),)), None,
+                      Gio.DBusCallFlags.NONE, 5000, None, None)
+        self.bus.call(WATCHER, WATCHER_PATH, "org.freedesktop.DBus.Properties", "Get",
+                      GLib.Variant("(ss)", (WATCHER, "RegisteredStatusNotifierItems")),
+                      GLib.VariantType.new("(v)"), Gio.DBusCallFlags.NONE, 5000, None, self.on_foreign_items)
+
+    def on_foreign_items(self, bus, result):
+        from gi.repository import GLib
+        try:
+            services = bus.call_finish(result).unpack()[0]
+        except GLib.Error:
+            return
+        for service in services:
+            self.add(*item_address(service))
+
+    def on_foreign_added(self, _bus, _sender, _path, _iface, _signal, params):
+        self.add(*item_address(params.unpack()[0]))
+
+    def on_foreign_removed(self, _bus, _sender, _path, _iface, _signal, params):
+        self.remove(item_id(*item_address(params.unpack()[0])))
+
+    def emit(self, signal, params):
+        from gi.repository import GLib
+        try:
+            self.bus.emit_signal(None, WATCHER_PATH, WATCHER, signal, params)
+        except GLib.Error:
+            pass
+
+    def on_call(self, _bus, sender, _path, _iface, method, params, invocation):
+        from gi.repository import GLib
+        if method == "RegisterStatusNotifierItem":
+            name, path = item_address(params.unpack()[0], sender)
+            invocation.return_value(None)
+            if name and self.add(name, path):
+                self.emit("StatusNotifierItemRegistered", GLib.Variant("(s)", (item_id(name, path),)))
+        elif method == "RegisterStatusNotifierHost":
+            invocation.return_value(None)
+            self.emit("StatusNotifierHostRegistered", None)
+        else:
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+
+    def on_get(self, _bus, _sender, _path, _iface, prop):
+        from gi.repository import GLib
+        if prop == "RegisteredStatusNotifierItems":
+            return GLib.Variant("as", sorted(self.items))
+        if prop == "IsStatusNotifierHostRegistered":
+            return GLib.Variant("b", True)
+        if prop == "ProtocolVersion":
+            return GLib.Variant("i", 0)
+        return None
+
+    # ---- items ----
+    def add(self, name, path):
+        from gi.repository import Gio
+        key = item_id(name, path)
+        if not name or key in self.items:
+            return False
+        if name not in self.watching:
+            self.watching[name] = self.bus.signal_subscribe(
+                "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+                "/org/freedesktop/DBus", name, Gio.DBusSignalFlags.NONE, self.on_owner_changed)
+        item = Item(self, name, path)
+        self.items[key] = item
+        self.widget.pack_start(item.button, False, False, 0)
+        return True
+
+    def remove(self, key):
+        from gi.repository import GLib
+        item = self.items.pop(key, None)
+        if item is None:
+            return
+        item.destroy()
+        if not any(i.name == item.name for i in self.items.values()):
+            sub = self.watching.pop(item.name, None)
+            if sub is not None:
+                self.bus.signal_unsubscribe(sub)
+        if self.is_watcher:
+            self.emit("StatusNotifierItemUnregistered", GLib.Variant("(s)", (key,)))
+
+    def on_owner_changed(self, _bus, _sender, _path, _iface, _signal, params):
+        name, _old, new = params.unpack()
+        if not new:
+            for key in [k for k, i in self.items.items() if i.name == name]:
+                self.remove(key)
+
+
+class Item:
+    WANTED = ("Id", "Title", "Status", "IconName", "IconPixmap", "AttentionIconName",
+              "AttentionIconPixmap", "ToolTip", "ItemIsMenu", "Menu", "IconThemePath")
+
+    def __init__(self, tray, name, path):
+        from gi.repository import Gdk, Gio, Gtk
+        self.tray = tray
+        self.bus = tray.bus
+        self.name, self.path = name, path
+        self.props = {}
+        self.loading = False
+        self.again = False
+        self.menu = None
+        self.menu_drop = 0
+        self.pending = None
+        self.wait = 0
+        self.alive = True
+        self.button = Gtk.Button()
+        self.button.set_valign(Gtk.Align.CENTER)
+        self.button.get_style_context().add_class("tray-item")
+        self.image = Gtk.Image()
+        self.image.set_pixel_size(ICON)
+        self.button.add(self.image)
+        self.button.add_events(Gdk.EventMask.SCROLL_MASK)
+        self.button.connect("button-press-event", self.on_press)
+        self.button.connect("clicked", self.on_clicked)
+        self.button.connect("scroll-event", self.on_scroll)
+        self.subscription = self.bus.signal_subscribe(name, ITEM, None, path, None,
+                                                      Gio.DBusSignalFlags.NONE, self.on_signal)
+        self.load()
+
+    def destroy(self):
+        from gi.repository import GLib
+        self.alive = False
+        self.bus.signal_unsubscribe(self.subscription)
+        if self.menu_drop:
+            GLib.source_remove(self.menu_drop)
+            self.menu_drop = 0
+        if self.menu is not None:
+            self.menu.destroy()
+            self.menu = None
+        self.button.destroy()
+
+    # ---- what the item says ----
+    def load(self):
+        from gi.repository import Gio, GLib
+        if self.loading:
+            self.again = True
+            return
+        self.loading = True
+        self.bus.call(self.name, self.path, "org.freedesktop.DBus.Properties", "GetAll",
+                      GLib.Variant("(s)", (ITEM,)), GLib.VariantType.new("(a{sv})"),
+                      Gio.DBusCallFlags.NONE, 5000, None, self.on_loaded)
+
+    def on_loaded(self, bus, result):
+        from gi.repository import GLib
+        self.loading = False
+        if not self.alive:
+            return
+        try:
+            self.props = read_properties(bus.call_finish(result).get_child_value(0))
+        except GLib.Error:
+            self.load_one_by_one()              # some items cannot answer GetAll
+            return
+        self.update()
+        if self.again:
+            self.again = False
+            self.load()
+
+    def load_one_by_one(self):
+        from gi.repository import Gio, GLib
+        for key in self.WANTED:
+            self.bus.call(self.name, self.path, "org.freedesktop.DBus.Properties", "Get",
+                          GLib.Variant("(ss)", (ITEM, key)), GLib.VariantType.new("(v)"),
+                          Gio.DBusCallFlags.NONE, 5000, None, self.on_one, key)
+
+    def on_one(self, bus, result, key):
+        from gi.repository import GLib
+        if not self.alive:
+            return
+        try:
+            value = bus.call_finish(result).get_child_value(0).get_variant()
+        except GLib.Error:
+            return
+        self.props[key] = read_value(key, value)
+        self.update()
+
+    def on_signal(self, _bus, _sender, _path, _iface, signal, params):
+        if signal == "NewStatus" and params is not None and params.n_children():
+            self.props["Status"] = params.unpack()[0]
+            self.update()
+        else:
+            self.load()
+
+    def update(self):
+        from gi.repository import Gtk
+        kind, value = icon_choice(self.props)
+        shown = False
+        if kind == "name":
+            shown = self.show_named(value)
+        if not shown and self.props.get("IconPixmap"):
+            shown = self.show_pixmap(self.props["IconPixmap"])
+        elif not shown and kind == "pixmap":
+            shown = self.show_pixmap(value)
+        if not shown:
+            self.image.set_from_icon_name("application-x-executable-symbolic", Gtk.IconSize.MENU)
+        self.image.set_pixel_size(ICON)
+        self.button.set_tooltip_text(tooltip_text(self.props) or None)
+        self.button.show_all()
+
+    def show_named(self, name):
+        from gi.repository import GdkPixbuf, GLib, Gtk
+        theme = Gtk.IconTheme.get_default()
+        if os.path.isabs(name):
+            try:
+                scale = self.image.get_scale_factor()
+                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(name, ICON * scale, ICON * scale, True)
+            except GLib.Error:
+                return False
+            self.show_pixbuf(pixbuf)
+            return True
+        folder = self.props.get("IconThemePath")
+        if folder and os.path.isdir(folder) and folder not in theme.get_search_path():
+            theme.append_search_path(folder)
+        for candidate in ((name,) if name.endswith("-symbolic") else (name + "-symbolic", name)):
+            if theme.has_icon(candidate):
+                self.image.set_from_icon_name(candidate, Gtk.IconSize.MENU)
+                return True
+        return False
+
+    def show_pixmap(self, pixmaps):
+        from gi.repository import GdkPixbuf, GLib
+        scale = self.image.get_scale_factor()
+        best = pick_pixmap(pixmaps, ICON * scale)
+        if best is None:
+            return False
+        width, height, data = best
+        pixbuf = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(argb_to_rgba(data[:width * height * 4])),
+                                                 GdkPixbuf.Colorspace.RGB, True, 8, width, height, width * 4)
+        if width != ICON * scale or height != ICON * scale:
+            pixbuf = pixbuf.scale_simple(ICON * scale, ICON * scale, GdkPixbuf.InterpType.BILINEAR)
+        self.show_pixbuf(pixbuf)
+        return True
+
+    def show_pixbuf(self, pixbuf):
+        from gi.repository import Gdk
+        surface = Gdk.cairo_surface_create_from_pixbuf(pixbuf, self.image.get_scale_factor(),
+                                                       self.image.get_window())
+        self.image.set_from_surface(surface)
+
+    # ---- clicks ----
+    def call(self, method, params, on_error=None):
+        from gi.repository import Gio, GLib
+
+        def done(bus, result):
+            try:
+                bus.call_finish(result)
+            except GLib.Error:
+                if on_error is not None and self.alive:
+                    on_error()
+        self.bus.call(self.name, self.path, ITEM, method, params, None,
+                      Gio.DBusCallFlags.NONE, 5000, None, done)
+
+    def on_clicked(self, _button):
+        from gi.repository import GLib, Gtk
+        event = Gtk.get_current_event()
+        if self.props.get("ItemIsMenu"):
+            self.show_menu(event)
+        else:
+            self.call("Activate", GLib.Variant("(ii)", (0, 0)), lambda: self.show_menu(event))
+
+    def on_press(self, _button, event):
+        from gi.repository import GLib
+        if event.button == 2:
+            self.call("SecondaryActivate", GLib.Variant("(ii)", (0, 0)))
+            return True
+        if event.button == 3:
+            self.show_menu(event)
+            return True
+        return False
+
+    def on_scroll(self, _button, event):
+        from gi.repository import Gdk, GLib
+        step = {Gdk.ScrollDirection.UP: -1, Gdk.ScrollDirection.DOWN: 1}.get(event.direction)
+        if step is None and event.direction == Gdk.ScrollDirection.SMOOTH:
+            step = int(round(event.delta_y)) or None
+        if step:
+            self.call("Scroll", GLib.Variant("(is)", (step * 120, "vertical")))
+        return True
+
+    # ---- the menu ----
+    def show_menu(self, event=None):
+        from gi.repository import GLib
+        path = self.props.get("Menu") or ""
+        if path in NO_MENU:
+            self.call("ContextMenu", GLib.Variant("(ii)", (0, 0)))
+            return
+        if self.menu_drop:
+            GLib.source_remove(self.menu_drop)
+            self.menu_drop = 0
+        self.pending = event.copy() if event is not None else None
+        if self.menu is None:
+            import gi
+            gi.require_version("DbusmenuGtk3", "0.4")
+            from gi.repository import DbusmenuGtk3
+            self.menu = DbusmenuGtk3.Menu.new(self.name, path)
+            self.menu.get_style_context().add_class("kite-menu")
+            self.menu.attach_to_widget(self.button, None)
+            self.menu.connect("hide", self.on_menu_hidden)
+            # Its entries arrive a moment later.
+            self.menu.connect("add", lambda *_a: GLib.idle_add(self.popup_menu))
+            self.wait = GLib.timeout_add(400, self.popup_menu)
+        else:
+            self.popup_menu()
+
+    def popup_menu(self):
+        from gi.repository import Gdk, GLib
+        if self.wait:
+            GLib.source_remove(self.wait)
+            self.wait = 0
+        menu = self.menu
+        if menu is None or not self.alive or menu.get_visible() or not menu.get_children():
+            return False
+        event, self.pending = self.pending, None
+        menu.popup_at_widget(self.button, Gdk.Gravity.NORTH, Gdk.Gravity.SOUTH, event)
+        return False
+
+    def on_menu_hidden(self, _menu):
+        from gi.repository import GLib
+        if not self.menu_drop:
+            self.menu_drop = GLib.timeout_add_seconds(3, self.drop_menu)
+
+    def drop_menu(self):
+        self.menu_drop = 0
+        if self.menu is not None and not self.menu.get_visible():
+            self.menu.destroy()
+            self.menu = None
+        return False
+
+
+def start(app):
+    """Run alone (python3 -m kiteshell.tray): the tray in a small window."""
+    from gi.repository import Gtk
+    tray = Tray(app)
+    window = Gtk.Window(title="Tray")
+    window.add(tray.widget)
+    window.show_all()
+    app.add_window(window)
+    return tray
+
+
+# ---------------------------------------------------------------- a test item
+
+TEST_ITEM_XML = """
+<node>
+  <interface name="org.kde.StatusNotifierItem">
+    <method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+    <method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+    <method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+    <method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>
+    <property name="Category" type="s" access="read"/>
+    <property name="Id" type="s" access="read"/>
+    <property name="Title" type="s" access="read"/>
+    <property name="Status" type="s" access="read"/>
+    <property name="IconName" type="s" access="read"/>
+    <property name="IconPixmap" type="a(iiay)" access="read"/>
+    <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
+    <property name="ItemIsMenu" type="b" access="read"/>
+    <property name="Menu" type="o" access="read"/>
+    <signal name="NewIcon"/>
+    <signal name="NewToolTip"/>
+    <signal name="NewStatus"><arg type="s"/></signal>
+  </interface>
+</node>
+"""
+
+
+def test_pixmap(size=32, colour=(0x1A, 0x9E, 0x6A)):
+    """A filled circle as ARGB bytes (network order)."""
+    data = bytearray()
+    middle = (size - 1) / 2.0
+    for y in range(size):
+        for x in range(size):
+            inside = (x - middle) ** 2 + (y - middle) ** 2 <= (size / 2.0 - 1) ** 2
+            data += bytes((0xFF if inside else 0,) + (colour if inside else (0, 0, 0)))
+    return size, size, bytes(data)
+
+
+def test_item(icon_name=None):
+    """A StatusNotifierItem with a pixmap (or a named icon), a tooltip and a
+    two-entry menu. Prints what happens to it."""
+    import gi
+    gi.require_version("Dbusmenu", "0.4")
+    from gi.repository import Dbusmenu, Gio, GLib
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    loop = GLib.MainLoop()
+    clicks = {"n": 0}
+
+    def say(text):
+        print("test item: %s" % text, flush=True)
+
+    def on_call(_bus, _sender, _path, _iface, method, params, invocation):
+        say("%s %s" % (method, params.unpack()))
+        invocation.return_value(None)
+        if method == "Activate":
+            clicks["n"] += 1
+            bus.emit_signal(None, DEFAULT_PATH, ITEM, "NewToolTip", None)
+
+    def on_get(_bus, _sender, _path, _iface, prop):
+        width, height, data = test_pixmap()
+        pixmaps = [] if icon_name else [(width, height, data)]
+        values = {
+            "Category": GLib.Variant("s", "ApplicationStatus"),
+            "Id": GLib.Variant("s", "kite-test-item"),
+            "Title": GLib.Variant("s", "Test item"),
+            "Status": GLib.Variant("s", "Active"),
+            "IconName": GLib.Variant("s", icon_name or ""),
+            "IconPixmap": GLib.Variant("a(iiay)", pixmaps),
+            "ToolTip": GLib.Variant("(sa(iiay)ss)", ("", [], "Test item", "Clicked %d times" % clicks["n"])),
+            "ItemIsMenu": GLib.Variant("b", False),
+            "Menu": GLib.Variant("o", "/MenuBar"),
+        }
+        return values.get(prop)
+
+    node = Gio.DBusNodeInfo.new_for_xml(TEST_ITEM_XML)
+    bus.register_object(DEFAULT_PATH, node.interfaces[0], on_call, on_get, None)
+    server = Dbusmenu.Server.new("/MenuBar")
+    root = Dbusmenu.Menuitem.new()
+    for label, action in (("Say hello", lambda *_a: say("menu: hello")),
+                          ("Quit the test item", lambda *_a: (say("menu: quit"), loop.quit()))):
+        entry = Dbusmenu.Menuitem.new()
+        entry.property_set(Dbusmenu.MENUITEM_PROP_LABEL, label)
+        entry.connect("item-activated", action)
+        root.child_append(entry)
+    server.set_root(root)
+    try:
+        bus.call_sync(WATCHER, WATCHER_PATH, WATCHER, "RegisterStatusNotifierItem",
+                      GLib.Variant("(s)", (DEFAULT_PATH,)), None, Gio.DBusCallFlags.NONE, 5000, None)
+    except GLib.Error as e:
+        say("no tray to register with: %s" % e.message)
+        return 1
+    say("registered as %s" % bus.get_unique_name())
+    loop.run()
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    if "--test-item" in sys.argv:
+        names = [a for a in sys.argv[1:] if not a.startswith("-")]
+        sys.exit(test_item(names[0] if names else None))
+    from kiteshell import app as _app
+    sys.exit(_app.run_alone("tray"))
