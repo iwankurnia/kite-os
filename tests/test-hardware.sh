@@ -1,0 +1,294 @@
+#!/bin/bash
+# shellcheck disable=SC2016  # the tests match literal $... text
+# Tests for running on many computers: the firmware a computer needs
+# (kite-drivers), settings before the drivers load (kite-hardware), the boot
+# files with and without Secure Boot, the lid where hibernation is refused,
+# and the ISO's package lists. Safe: works only inside a temp directory, with
+# stand-ins for modinfo, dpkg-query, apt-get, dmesg and systemctl.
+set -uo pipefail
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+pass=0; fail=0
+ok()   { echo "  ok   $*"; pass=$((pass + 1)); }
+bad()  { echo "  FAIL $*"; fail=$((fail + 1)); }
+check() { local msg=$1; shift; if "$@"; then ok "$msg"; else bad "$msg"; fi; }
+
+KD=$REPO/packages/kite-system/usr/sbin/kite-drivers
+LISTS=$REPO/live/config/package-lists
+H=$T/hw; mkdir -p "$H/bin" "$H/modinfo" "$H/params"
+
+# Stand-ins, driven by files under $H
+cat > "$H/bin/modinfo" <<EOF
+#!/bin/sh
+if [ "\$1" = -F ]; then shift 2; for m in "\$@"; do cat "$H/modinfo/\$m" 2>/dev/null; done; exit 0; fi
+if [ "\$1" = -p ]; then cat "$H/params/\$2" 2>/dev/null || exit 1; fi
+EOF
+cat > "$H/bin/dpkg-query" <<EOF
+#!/bin/sh
+while read -r p; do echo "\$p ii "; done < "$H/installed"
+exit 1      # as the real one does when any package asked about is unknown to it
+EOF
+cat > "$H/bin/apt-get" <<EOF
+#!/bin/sh
+echo "apt-get \$*" >> "$H/calls"
+case "\$1" in
+    purge) shift; for p in "\$@"; do case "\$p" in -*) ;; *) grep -vx "\$p" "$H/installed" > "$H/installed.new"; mv "$H/installed.new" "$H/installed" ;; esac; done ;;
+    install) shift; for p in "\$@"; do case "\$p" in -*) ;; */*) b=\${p##*/}; echo "\${b%%_*}" >> "$H/installed" ;; *) echo "\$p" >> "$H/installed" ;; esac; done ;;
+esac
+EOF
+cat > "$H/bin/dpkg" <<EOF
+#!/bin/sh
+echo "dpkg \$*" >> "$H/calls"
+shift; for p in "\$@"; do b=\${p##*/}; echo "\${b%%_*}" >> "$H/installed"; done
+EOF
+printf '#!/bin/sh\ncat "%s/klog" 2>/dev/null\n' "$H" > "$H/bin/dmesg"
+printf '#!/bin/sh\necho "systemctl $*" >> "%s/calls"\n' "$H" > "$H/bin/systemctl"
+printf '#!/bin/sh\nexit 0\n' > "$H/bin/lsblk"
+chmod 755 "$H"/bin/*
+
+ALL="intel-microcode amd64-microcode firmware-intel-graphics firmware-amd-graphics firmware-nvidia-graphics firmware-iwlwifi firmware-realtek firmware-atheros firmware-mediatek firmware-brcm80211 firmware-sof-signed firmware-misc-nonfree"
+printf '%s\n' \
+    "firmware-iwlwifi	iwlwifi-9000-pu-b0-jf-b0-46.ucode" "firmware-iwlwifi	intel/ibt-17-16-1.sfi" \
+    "firmware-intel-graphics	i915/glk_dmc_ver1_04.bin" "firmware-intel-graphics	i915/mtl_dmc.bin" \
+    "firmware-sof-signed	intel/sof/sof-glk.ri" "firmware-atheros	ath10k/QCA6174/hw3.0/board-2.bin" \
+    "firmware-amd-graphics	amdgpu/yellow_carp_dmcub.bin" "firmware-nvidia-graphics	nvidia/gp108/acr/bl.bin" \
+    "firmware-mediatek	mediatek/WIFI_RAM_CODE_MT7961_1.bin" "firmware-realtek	rtl_nic/rtl8168h-2.fw" \
+    "firmware-brcm80211	brcm/brcmfmac43455-sdio.bin" "firmware-misc-nonfree	misc/thing.bin" \
+    "intel-microcode	intel-ucode/06-7a-08" "amd64-microcode	amd-ucode/microcode_amd_fam17h.bin" | gzip > "$H/index.gz"
+
+# machine MODULES... : a computer with these drivers loaded, everything installed
+machine() {
+    rm -rf "$H/sys" "$H/proc" "$H/calls" "$H/klog" "$H/stick"; mkdir -p "$H/proc"
+    printf 'vendor_id\t: %s\n' "$1" > "$H/proc/cpuinfo"; shift
+    for m in "$@"; do mkdir -p "$H/sys/module/$m"; echo live > "$H/sys/module/$m/initstate"; done
+    mkdir -p "$H/sys/module/builtin_thing"                  # built in: no initstate, not asked about
+    # shellcheck disable=SC2086
+    printf '%s\n' $ALL > "$H/installed"
+}
+echo "i915/glk_dmc_ver1_04.bin" > "$H/modinfo/i915"
+echo "iwlwifi-9000-pu-b0-jf-b0-46.ucode" > "$H/modinfo/iwlwifi"
+echo "amdgpu/yellow_carp_dmcub.bin" > "$H/modinfo/amdgpu"
+echo "mediatek/WIFI_RAM_CODE_MT7961_1.bin" > "$H/modinfo/mt7921e"
+echo "nvidia/gp108/acr/bl.bin" > "$H/modinfo/nouveau"
+echo 'brcm/brcmfmac*-sdio.bin' > "$H/modinfo/brcmfmac"
+echo "regulatory.db" > "$H/modinfo/cfg80211"
+kd() { KITE_SYS="$H/sys" KITE_PROC="$H/proc" KITE_FW_INDEX="${INDEX:-$H/index.gz}" KITE_STICK="${STICK:-$H/no-stick}" PATH="$H/bin:$PATH" python3 "$KD" "$@"; }
+has() { grep -qx "$1" "$H/installed"; }
+root() { [ "$(id -u)" = 0 ]; }
+
+echo "== kite-drivers: the firmware a computer needs"
+machine GenuineIntel i915 iwlwifi cfg80211
+echo "[    5.1] bluetooth hci0: firmware: direct-loading firmware intel/ibt-17-16-1.sfi" > "$H/klog"
+check "the Chromebook (Intel graphics and Wi-Fi): nothing missing, the unused big sets named" bash -c \
+    "$(declare -f kd); H='$H' KD='$KD'; out=\$(kd); echo \"\$out\" | grep -q 'Nothing is missing' && echo \"\$out\" | grep -q -E 'firmware-atheros *installed(, not used here)?\$' && echo \"\$out\" | grep -q 'firmware-iwlwifi *needed, installed'"
+if root; then
+    kd trim >/dev/null
+    check "trim on the Chromebook: Atheros, AMD, NVIDIA, MediaTek sets and AMD's processor updates go" bash -c \
+        "! grep -qxE 'firmware-(atheros|amd-graphics|nvidia-graphics|mediatek)|amd64-microcode' '$H/installed'"
+    check "what it uses stays: Intel Wi-Fi, graphics, processor updates" bash -c \
+        "grep -qx firmware-iwlwifi '$H/installed' && grep -qx firmware-intel-graphics '$H/installed' && grep -qx intel-microcode '$H/installed'"
+    check "the small sets always stay (a common USB adapter works without the stick), and the sound set" bash -c \
+        "grep -qx firmware-realtek '$H/installed' && grep -qx firmware-brcm80211 '$H/installed' && grep -qx firmware-misc-nonfree '$H/installed' && grep -qx firmware-sof-signed '$H/installed'"
+    check "one apt-get purge, nothing else" bash -c "[ \"\$(wc -l < '$H/calls')\" = 1 ] && grep -q '^apt-get purge -y ' '$H/calls'"
+    kd trim >/dev/null
+    check "a second trim finds nothing to remove" bash -c "[ \"\$(wc -l < '$H/calls')\" = 1 ]"
+
+    machine AuthenticAMD amdgpu mt7921e
+    kd trim >/dev/null
+    check "an AMD laptop with MediaTek Wi-Fi: Intel's sets and processor updates go, AMD's and MediaTek's stay" bash -c \
+        "! grep -qxE 'firmware-(iwlwifi|intel-graphics|atheros|nvidia-graphics)|intel-microcode' '$H/installed' && grep -qx firmware-amd-graphics '$H/installed' && grep -qx firmware-mediatek '$H/installed' && grep -qx amd64-microcode '$H/installed'"
+
+    machine GenuineIntel i915 nouveau iwlwifi
+    kd trim >/dev/null
+    check "Intel with an NVIDIA chip (open driver loaded): NVIDIA's set stays" has firmware-nvidia-graphics
+
+    machine GenuineIntel
+    kd trim >/dev/null
+    check "hardware not readable (no drivers seen): nothing is removed" bash -c "[ ! -e '$H/calls' ] && [ \"\$(wc -l < '$H/installed')\" = 12 ]"
+    machine GenuineIntel i915 iwlwifi
+    INDEX=$H/none.gz kd trim >/dev/null
+    check "no firmware list: nothing is removed" bash -c "[ ! -e '$H/calls' ]"
+    kd trim --dry-run > "$H/dry"
+    check "trim --dry-run only says what would go" bash -c "grep -q 'would remove' '$H/dry' && [ ! -e '$H/calls' ] && grep -qx firmware-atheros '$H/installed'"
+    machine SomeOtherMaker i915
+    kd trim >/dev/null
+    check "an unknown processor maker keeps both processor update sets" bash -c "grep -qx intel-microcode '$H/installed' && grep -qx amd64-microcode '$H/installed'"
+else
+    echo "  (skipped: trim and install need root)"
+fi
+
+machine GenuineIntel i915 iwlwifi brcmfmac
+grep -vx firmware-brcm80211 "$H/installed" > "$H/i2"; mv "$H/i2" "$H/installed"
+check "a driver that names its firmware with a pattern (brcmfmac*-sdio.bin) is matched" bash -c \
+    "$(declare -f kd); H='$H' KD='$KD'; kd | grep -q 'firmware-brcm80211 *NEEDED, MISSING'"
+check "built-in drivers and files outside the firmware sets (regulatory.db) are not reported" bash -c \
+    "$(declare -f kd); H='$H' KD='$KD'; ! kd | grep -q -E 'regulatory|builtin_thing'"
+
+# a new Wi-Fi card: the kernel looked for its firmware and did not find it
+machine GenuineIntel i915 iwlwifi
+grep -vx firmware-atheros "$H/installed" > "$H/i2"; mv "$H/i2" "$H/installed"
+printf '%s\n' "[   12.3] ath10k_pci 0000:02:00.0: firmware: failed to load ath10k/QCA6174/hw3.0/board-2.bin (-2)" \
+    "[   12.4] ath10k_pci 0000:02:00.0: firmware: failed to load ath10k/unknown/thing.bin (-2)" > "$H/klog"
+check "a new Wi-Fi card: its set is reported missing, with what to run" bash -c \
+    "$(declare -f kd); H='$H' KD='$KD'; out=\$(kd); echo \"\$out\" | grep -q 'firmware-atheros *NEEDED, MISSING' && echo \"\$out\" | grep -q 'sudo kite-drivers install'"
+check "a file no package has is named, once" bash -c \
+    "$(declare -f kd); H='$H' KD='$KD'; [ \"\$(kd | grep -c 'ath10k/unknown/thing.bin: no package')\" = 1 ]"
+if root; then
+    mkdir -p "$H/stick/kite/firmware"; cp "$H/index.gz" "$H/stick/kite/firmware/"; : > "$H/stick/kite/firmware/firmware-atheros_20250410-2_all.deb"
+    STICK=$H/stick kd install > "$H/out"
+    check "with the KiteOS USB stick plugged in: installed from the stick with dpkg, offline (apt-get is not used at all)" bash -c \
+        "grep -q 'from the KiteOS USB stick' '$H/out' && grep -qx \"dpkg -i $H/stick/kite/firmware/firmware-atheros_20250410-2_all.deb\" '$H/calls' && ! grep -q 'apt-get' '$H/calls'"
+    check "then nothing is missing" bash -c "$(declare -f kd); H='$H' KD='$KD'; kd | grep -q 'Nothing is missing'"
+    grep -vx firmware-atheros "$H/installed" > "$H/i2"; mv "$H/i2" "$H/installed"; rm -f "$H/calls"
+    kd install > "$H/out"
+    check "without the stick: from Debian online (apt-get update, then the package by name)" bash -c \
+        "grep -q 'from Debian (online)' '$H/out' && [ \"\$(sed -n 1p '$H/calls')\" = 'apt-get update -q' ] && grep -qx 'apt-get install -y --no-install-recommends firmware-atheros' '$H/calls'"
+    rm -f "$H/calls"; kd install > "$H/out"
+    check "nothing missing: install does nothing" bash -c "grep -q 'Nothing is missing' '$H/out' && [ ! -e '$H/calls' ]"
+    machine GenuineIntel i915; printf '%s\n' intel-microcode firmware-intel-graphics > "$H/installed"
+    mkdir -p "$H/stick/kite/firmware"; cp "$H/index.gz" "$H/stick/kite/firmware/"; : > "$H/stick/kite/firmware/firmware-iwlwifi_1_all.deb"
+    STICK=$H/stick kd install --all > "$H/out"
+    check "install --all with a stick that lacks some packages falls back to Debian online for the lot" bash -c "grep -q 'from Debian (online)' '$H/out'"
+    # Intel's processor updates need a helper package: the stick has it, and it goes in first
+    machine GenuineIntel i915; printf '%s\n' firmware-intel-graphics > "$H/installed"
+    mkdir -p "$H/stick/kite/firmware"; cp "$H/index.gz" "$H/stick/kite/firmware/"; : > "$H/stick/kite/firmware/intel-microcode_3.2_amd64.deb"; : > "$H/stick/kite/firmware/iucode-tool_2.3.1-3_amd64.deb"
+    STICK=$H/stick kd install > "$H/out"
+    check "a package firmware depends on (iucode-tool) comes from the stick too, before it" bash -c \
+        "grep -qx \"dpkg -i $H/stick/kite/firmware/iucode-tool_2.3.1-3_amd64.deb $H/stick/kite/firmware/intel-microcode_3.2_amd64.deb\" '$H/calls' && ! grep -q 'apt-get' '$H/calls'"
+    rm -f "$H/calls"; grep -vx intel-microcode "$H/installed" > "$H/i2"; mv "$H/i2" "$H/installed"; STICK=$H/stick kd install > "$H/out"
+    check "and is not installed again when it is already there" grep -qx "dpkg -i $H/stick/kite/firmware/intel-microcode_3.2_amd64.deb" "$H/calls"
+fi
+check "kite-drivers install and trim need root; an unknown word is refused with the commands" bash -c \
+    "$(declare -f kd); H='$H' KD='$KD'; kd nonsense 2>&1 | grep -q 'kite-drivers install' ; [ \"\$(kd nonsense >/dev/null 2>&1; echo \$?)\" = 2 ]"
+check "Settings > Drivers: launcher runs the window, installing asks for an administrator's password" bash -c \
+    "grep -qx 'Exec=/usr/sbin/kite-drivers --window' '$REPO/packages/kite-system/usr/share/applications/kite-drivers.desktop' && grep -q '<allow_active>auth_admin_keep</allow_active>' '$REPO/packages/kite-system/usr/share/polkit-1/actions/org.kiteos.drivers.policy' && grep -q 'exec.path\">/usr/sbin/kite-drivers<' '$REPO/packages/kite-system/usr/share/polkit-1/actions/org.kiteos.drivers.policy'"
+
+echo "== the ISO's lists: firmware for many computers, kept in one place"
+fw() { sed 's/#.*//' "$LISTS/kite-firmware.list.chroot" | tr -d ' \t\r' | grep .; }
+check "firmware list: Intel and AMD processors and graphics, NVIDIA, the common Wi-Fi makers, sound" bash -c \
+    "$(declare -f fw); LISTS='$LISTS'; for p in intel-microcode amd64-microcode firmware-intel-graphics firmware-amd-graphics firmware-nvidia-graphics firmware-iwlwifi firmware-realtek firmware-atheros firmware-mediatek firmware-brcm80211 firmware-sof-signed firmware-cirrus firmware-misc-nonfree; do fw | grep -qx \"\$p\" || { echo \"missing \$p\"; exit 1; }; done"
+check "one package per line, no doubles" bash -c "$(declare -f fw); LISTS='$LISTS'; [ -z \"\$(fw | sort | uniq -d)\" ] && ! fw | grep -q '[^a-z0-9.+-]'"
+check "firmware and processor updates are in that list only (not in the base list)" bash -c \
+    "! grep -v '^#' '$LISTS/kite-base.list.chroot' | grep -qE '^(firmware-|intel-microcode|amd64-microcode)'"
+check "every big set kite-drivers may remove is on the list, and every listed set has a plain name" bash -c \
+    "export LISTS='$LISTS'; python3 - '$KD' <<'PY'
+import importlib.machinery, importlib.util, subprocess, sys, os
+l = importlib.machinery.SourceFileLoader('kd', sys.argv[1]); s = importlib.util.spec_from_loader('kd', l); kd = importlib.util.module_from_spec(s); l.exec_module(kd)
+listed = [x.split('#')[0].strip() for x in open(os.environ['LISTS'] + '/kite-firmware.list.chroot')]
+listed = [x for x in listed if x]
+assert set(kd.TRIM) <= set(listed), set(kd.TRIM) - set(listed)
+assert set(kd.MICROCODE.values()) <= set(listed)
+assert not [p for p in listed if p not in kd.NAMES], [p for p in listed if p not in kd.NAMES]
+assert 'firmware-sof-signed' not in kd.TRIM      # kite-chromebook depends on it
+PY"
+check "video decoding for Intel (new and old) and AMD" bash -c \
+    "grep -qx intel-media-va-driver '$LISTS/kite-base.list.chroot' && grep -qx i965-va-driver '$LISTS/kite-base.list.chroot' && grep -qx mesa-va-drivers '$LISTS/kite-base.list.chroot'"
+check "build: the stick gets the firmware packages and their index (fetch-firmware.sh), not kept in git" bash -c \
+    "grep -q '^scripts/fetch-firmware.sh\$' '$REPO/build.sh' && grep -qx 'live/config/includes.binary/kite/firmware/' '$REPO/.gitignore' && grep -qx 'live/config/includes.chroot/usr/share/kite/firmware/' '$REPO/.gitignore'"
+check "installer: unused firmware goes after the packages step and before the initramfs is built; never fails the install" bash -c \
+    "python3 - '$REPO/live/config/includes.chroot/etc/calamares' <<'PY'
+import sys, yaml
+d = sys.argv[1]
+s = yaml.safe_load(open(d + '/settings.conf'))
+seq = [x for step in s['sequence'] for x in step.get('exec', [])]
+i = seq.index('shellprocess@kite-drivers')
+assert seq.index('packages') < i < seq.index('initramfs') and i < seq.index('shellprocess@kite-finish'), seq
+assert any(x['id'] == 'kite-drivers' and x['config'] == 'shellprocess-kite-drivers.conf' for x in s['instances'])
+c = yaml.safe_load(open(d + '/modules/shellprocess-kite-drivers.conf'))
+assert c['dontChroot'] is False and c['script'][0]['command'] == '-/usr/sbin/kite-drivers trim', c
+PY"
+check "peripherals: printers and scanners, Thunderbolt, firmware updates, fingerprint readers" bash -c \
+    "for p in cups ipp-usb system-config-printer sane-airscan simple-scan bolt fwupd fprintd libpam-fprintd; do grep -qx \"\$p\" '$LISTS/kite-peripherals.list.chroot' || exit 1; done"
+PH=$REPO/live/config/hooks/normal/0700-kite-peripherals.hook.chroot
+check "battery first: printing and printer discovery start on request, no daily firmware check, no printer browser" bash -c \
+    "grep -q 'systemctl disable cups.service' '$PH' && grep -q 'systemctl enable cups.socket cups.path' '$PH' && grep -q 'systemctl disable avahi-daemon.service' '$PH' && grep -q 'systemctl enable avahi-daemon.socket' '$PH' && grep -q 'systemctl mask fwupd-refresh.timer' '$PH' && ! grep -q cups-browsed '$LISTS/kite-peripherals.list.chroot'"
+check "Thunderbolt docks authorised only where the firmware protects memory (IOMMU)" bash -c \
+    "grep -q 'SUBSYSTEM==\"thunderbolt\".*ATTR{authorized}==\"0\".*ATTRS{iommu_dma_protection}==\"1\".*ATTR{authorized}=\"1\"' '$REPO/packages/kite-system/usr/lib/udev/rules.d/90-kite-thunderbolt.rules'"
+
+echo "== kite-hardware: settings before the drivers load"
+KH=$REPO/packages/kite-system/usr/lib/kite/kite-hardware
+QUIRKS=$REPO/packages/kite-system/usr/share/kite/hardware/quirks
+dmi() { rm -rf "$H/dmi"; mkdir -p "$H/dmi"; echo "$1" > "$H/dmi/sys_vendor"; echo "$2" > "$H/dmi/product_name"; echo "$3" > "$H/dmi/product_family"; }
+kh() { KITE_DMI="$H/dmi" KITE_QUIRKS="${Q:-$QUIRKS}" KITE_MODPROBE_OUT="$H/run/modprobe.d/kite-hardware.conf" PATH="$H/bin:$PATH" sh "$KH"; }
+rm -f "$H"/params/*; echo "hda_model:Use the given HDA board model. (charp)" > "$H/params/snd-sof-intel-hda-generic"
+dmi LENOVO 83CV "Yoga Slim 7 14IMH9"; kh >/dev/null
+check "Lenovo Yoga Slim 7 14IMH9: the woofers are routed, for this start" grep -qx 'options snd-sof-intel-hda-generic hda_model=alc287-yoga9-bass-spk-pin' "$H/run/modprobe.d/kite-hardware.conf"
+rm -f "$H"/params/*; echo "hda_model:x" > "$H/params/snd-sof-intel-hda-common"; kh >/dev/null
+check "the option follows the driver to the module that has it in this kernel" grep -qx 'options snd-sof-intel-hda-common hda_model=alc287-yoga9-bass-spk-pin' "$H/run/modprobe.d/kite-hardware.conf"
+rm -f "$H"/params/*; kh >/dev/null
+check "no module says it has the option: the first one named gets it" grep -qx 'options snd-sof-intel-hda-generic hda_model=alc287-yoga9-bass-spk-pin' "$H/run/modprobe.d/kite-hardware.conf"
+dmi HP "HP Chromebook 11 G8 EE" "Google_Octopus"; kh >/dev/null
+check "any other computer (the Chromebook): nothing is set, an old file goes" test ! -e "$H/run/modprobe.d/kite-hardware.conf"
+check "no leftovers beside the file" bash -c "[ -z \"\$(ls -A '$H/run/modprobe.d')\" ]"
+dmi LENOVO 83CV x; Q=$H/no-quirks kh
+check "no quirks file: nothing happens" test ! -e "$H/run/modprobe.d/kite-hardware.conf"
+check "quirks file: every entry has three fields with one tab between them, lower-case patterns" bash -c \
+    "! grep -v '^#' '$QUIRKS' | grep . | grep -vqP '^[^\t A-Z]+\t[a-z0-9_,-]+\t\S.*\$'"
+check "runs before udev loads the drivers, at every start, and is enabled with the package and by the installer" bash -c \
+    "grep -qx 'Before=systemd-udev-trigger.service sysinit.target' '$REPO/packages/kite-system/usr/lib/systemd/system/kite-hardware.service' && grep -qx 'DefaultDependencies=no' '$REPO/packages/kite-system/usr/lib/systemd/system/kite-hardware.service' && grep -q 'systemctl enable kite-hardware.service' '$REPO/packages/kite-system/DEBIAN/postinst' && grep -q 'kite-hardware.service' '$REPO/live/config/includes.chroot/usr/lib/kite/installer/finish-install'"
+
+echo "== boot files: Secure Boot on or off"
+FI=$REPO/live/config/includes.chroot/usr/lib/kite/installer/finish-install
+efi() { rm -rf "$H/efi"; mkdir -p "$H/efi/$1"; echo grub > "$H/efi/$1/grubx64.efi"; }
+fin() { KITE_EFI_DIR="$H/efi" PATH="$H/bin:$PATH" sh "$FI"; }
+printf '#!/bin/sh\ncase "$1" in --target=fs_uuid) echo 1234-ABCD ;; esac\n' > "$H/bin/grub-probe"
+printf '#!/bin/sh\necho /boot/grub\n' > "$H/bin/grub-mkrelpath"; chmod 755 "$H/bin/grub-probe" "$H/bin/grub-mkrelpath"
+check "the stick is built to start with Secure Boot, and the installed system gets Debian's signed boot files" bash -c \
+    "grep -q -- '--uefi-secure-boot enable' '$REPO/live/auto/config' && grep -qx shim-signed '$LISTS/kite-base.list.chroot' && grep -qx grub-efi-amd64-signed '$LISTS/kite-base.list.chroot'"
+efi KiteOS; echo shim > "$H/efi/KiteOS/shimx64.efi"; echo mm > "$H/efi/KiteOS/mmx64.efi"; echo pointer > "$H/efi/KiteOS/grub.cfg"; rm -f "$H/calls"; fin
+check "signed boot loader: GRUB's pointer is also where the signed GRUB looks (EFI/debian)" bash -c "[ \"\$(cat '$H/efi/debian/grub.cfg')\" = pointer ]"
+check "fallback path: the shim, with GRUB and the key manager beside it" bash -c \
+    "[ \"\$(cat '$H/efi/BOOT/BOOTX64.EFI')\" = shim ] && [ \"\$(cat '$H/efi/BOOT/grubx64.efi')\" = grub ] && [ \"\$(cat '$H/efi/BOOT/mmx64.efi')\" = mm ]"
+check "given a boot folder, the script touches nothing else (no systemctl, no live-session clean-up)" test ! -e "$H/calls"
+echo mine > "$H/efi/debian/grub.cfg"; fin
+check "an existing EFI/debian pointer is left alone" bash -c "[ \"\$(cat '$H/efi/debian/grub.cfg')\" = mine ]"
+efi KiteOS; echo shim > "$H/efi/KiteOS/shimx64.efi"; fin
+check "no pointer in the boot folder: one is written (file system by UUID, then /boot/grub/grub.cfg)" bash -c \
+    "grep -qx 'search.fs_uuid 1234-ABCD root' '$H/efi/debian/grub.cfg' && grep -qx \"set prefix=(\\\$root)'/boot/grub'\" '$H/efi/debian/grub.cfg' && grep -qx 'configfile \$prefix/grub.cfg' '$H/efi/debian/grub.cfg'"
+efi KiteOS; fin
+check "no signed boot loader (as before): GRUB itself at the fallback path, nothing in EFI/debian" bash -c \
+    "[ \"\$(cat '$H/efi/BOOT/BOOTX64.EFI')\" = grub ] && [ ! -e '$H/efi/debian' ] && [ ! -e '$H/efi/BOOT/grubx64.efi' ]"
+efi debian; echo shim > "$H/efi/debian/shimx64.efi"; echo pointer > "$H/efi/debian/grub.cfg"; fin
+check "installed under EFI/debian: fallback path filled, pointer already in place" bash -c "[ \"\$(cat '$H/efi/BOOT/BOOTX64.EFI')\" = shim ] && [ \"\$(cat '$H/efi/debian/grub.cfg')\" = pointer ]"
+rm -rf "$H/efi"; mkdir -p "$H/efi/Other"; fin
+check "no GRUB found: nothing is written" test ! -e "$H/efi/BOOT"
+
+echo "== the lid where the kernel refuses to hibernate (Secure Boot on)"
+KP=$REPO/packages/kite-system/usr/sbin/kite-power
+kp_py() { KITE_SYS="$H/psys" KITE_RUN="$H/prun" KITE_ETC="$H/petc" KITE_VAR="$H/pvar" KITE_TLP_BOOST="$H/61.conf" KITE_HIBERNATE_CONF="$H/70-kite-hibernate.conf" KITE_LID_SLEEP="$H/logind/90-kite-no-hibernate.conf" PATH="$H/bin:$PATH" python3 - "$KP" <<KPEOF
+import importlib.machinery, importlib.util, os, shutil, sys
+loader = importlib.machinery.SourceFileLoader("kp", sys.argv[1])
+spec = importlib.util.spec_from_loader("kp", loader); kp = importlib.util.module_from_spec(spec); loader.exec_module(kp)
+S = os.environ["KITE_SYS"]
+for d in (S, os.path.dirname(kp.LID_SLEEP), os.environ["KITE_RUN"]): shutil.rmtree(d, ignore_errors=True)
+for f in (kp.HIBERNATE_CONF, "$H/calls"):
+    if os.path.exists(f): os.remove(f)
+def put(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True); open(path, "wb" if isinstance(data, bytes) else "w").write(data)
+def lockdown(text): put(S + "/kernel/security/lockdown", text + "\n")
+def calls(): return open("$H/calls").read().splitlines() if os.path.exists("$H/calls") else []
+$1
+KPEOF
+}
+check "kernel lockdown read: [none] = free, [integrity] or [confidentiality] = no hibernation" kp_py \
+    'lockdown("[none] integrity confidentiality"); assert not kp.locked_down(); lockdown("none [integrity] confidentiality"); assert kp.locked_down(); lockdown("none integrity [confidentiality]"); assert kp.locked_down()'
+check "where lockdown is not readable (the installer): the firmware's SecureBoot variable" kp_py \
+    'assert not kp.locked_down(); v = S + "/" + kp.SECURE_BOOT_VAR; put(v, bytes([6, 0, 0, 0, 1])); assert kp.locked_down(); put(v, bytes([6, 0, 0, 0, 0])); assert not kp.locked_down()'
+check "hibernation set up + Secure Boot on: the lid sleeps for this start, logind told" kp_py \
+    'put(kp.HIBERNATE_CONF, "[Login]\nHandleLidSwitch=suspend-then-hibernate\n"); lockdown("none [integrity] confidentiality"); assert kp.no_hibernation()
+assert kp.tune_lid() == "lid: sleep only (Secure Boot is on, no hibernation)"; t = open(kp.LID_SLEEP).read()
+assert "HandleLidSwitch=suspend\n" in t and "HandleLidSwitchExternalPower=suspend\n" in t and os.path.basename(kp.LID_SLEEP) > os.path.basename(kp.HIBERNATE_CONF)
+assert calls() == ["systemctl kill --signal=HUP systemd-logind.service"], calls(); assert kp.tune_lid() is None and len(calls()) == 1
+assert kp.sleep_report()[0].startswith("Hibernation is off while Secure Boot is on"), kp.sleep_report()'
+check "Secure Boot switched off again: the drop-in goes, hibernation is back" kp_py \
+    'put(kp.HIBERNATE_CONF, "x"); put(kp.LID_SLEEP, "x"); lockdown("[none] integrity confidentiality"); assert kp.tune_lid() == "lid: sleep, then hibernate" and not os.path.exists(kp.LID_SLEEP) and len(calls()) == 1'
+check "hibernation never set up, or no Secure Boot: nothing is touched (the Chromebook)" kp_py \
+    'lockdown("none [integrity] confidentiality"); assert kp.tune_lid() is None; put(kp.HIBERNATE_CONF, "x"); lockdown("[none] integrity confidentiality"); assert kp.tune_lid() is None and not os.path.exists(kp.LID_SLEEP) and calls() == [] and not kp.sleep_report()[0].startswith("Hibernation is off")'
+check "apply at start sets the lid too" kp_py \
+    'put(kp.HIBERNATE_CONF, "x"); lockdown("none [integrity] confidentiality"); kp.apply(); assert os.path.exists(kp.LID_SLEEP)'
+
+echo
+echo "hardware tests: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

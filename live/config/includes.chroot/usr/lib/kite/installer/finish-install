@@ -2,19 +2,56 @@
 # Runs inside the newly installed system (from Calamares) to remove the
 # live-session leftovers.
 set -e
-rm -f /usr/share/applications/kite-install.desktop /usr/bin/kite-install /etc/xdg/autostart/kite-live-nolock.desktop
-rm -f /etc/fstab.orig.calamares
-systemctl set-default graphical.target >/dev/null 2>&1 || true
-systemctl enable kite-zswap.service kite-chromebook-setup.service keyd.service earlyoom.service fstrim.timer >/dev/null 2>&1 || true
-# Belt and braces: make sure GRUB is also at the removable-media fallback
-# path (EFI/BOOT/BOOTX64.EFI), which every UEFI firmware (including
-# MrChromebox's) boots when its own boot entries are lost or reset.
-if [ -d /boot/efi/EFI ]; then
-    for src in /boot/efi/EFI/KiteOS/grubx64.efi /boot/efi/EFI/debian/grubx64.efi; do
-        if [ -f "$src" ]; then
-            mkdir -p /boot/efi/EFI/BOOT
-            cp -f "$src" /boot/efi/EFI/BOOT/BOOTX64.EFI
-            break
-        fi
+if [ -z "${KITE_EFI_DIR:-}" ]; then
+    rm -f /usr/share/applications/kite-install.desktop /usr/bin/kite-install /etc/xdg/autostart/kite-live-nolock.desktop
+    rm -f /etc/fstab.orig.calamares
+    systemctl set-default graphical.target >/dev/null 2>&1 || true
+    systemctl enable kite-zswap.service kite-chromebook-setup.service kite-hardware.service keyd.service earlyoom.service fstrim.timer >/dev/null 2>&1 || true
+fi
+
+# Boot files on the EFI partition.
+EFI=${KITE_EFI_DIR:-/boot/efi/EFI}
+
+# The pointer GRUB reads first: where the real grub.cfg is.
+write_grub_pointer() {
+    uuid=$(grub-probe --target=fs_uuid /boot/grub 2>/dev/null) || return 0
+    rel=$(grub-mkrelpath /boot/grub 2>/dev/null) || rel=/boot/grub
+    {
+        printf 'search.fs_uuid %s root\n' "$uuid"
+        printf "set prefix=(\$root)'%s'\n" "$rel"
+        # shellcheck disable=SC2016
+        printf 'configfile $prefix/grub.cfg\n'
+    } > "$1"
+}
+
+if [ -d "$EFI" ]; then
+    dir=
+    for d in "$EFI/KiteOS" "$EFI/debian"; do
+        if [ -f "$d/grubx64.efi" ]; then dir=$d; break; fi
     done
+    if [ -n "$dir" ] && [ -f "$dir/shimx64.efi" ]; then
+        # Debian's signed boot loader (it starts with Secure Boot on or off):
+        # the shim starts GRUB, and that GRUB looks for its pointer in
+        # EFI/debian only, whatever folder it was installed in.
+        if [ ! -f "$EFI/debian/grub.cfg" ]; then
+            mkdir -p "$EFI/debian"
+            if [ -f "$dir/grub.cfg" ]; then
+                cp -f "$dir/grub.cfg" "$EFI/debian/grub.cfg"
+            else
+                write_grub_pointer "$EFI/debian/grub.cfg"
+            fi
+        fi
+        # Belt and braces: the removable-media fallback path
+        # (EFI/BOOT/BOOTX64.EFI), which every UEFI firmware (including
+        # MrChromebox's) boots when its own boot entries are lost or reset:
+        # the shim there, with GRUB and the key manager beside it.
+        mkdir -p "$EFI/BOOT"
+        cp -f "$dir/shimx64.efi" "$EFI/BOOT/BOOTX64.EFI"
+        cp -f "$dir/grubx64.efi" "$EFI/BOOT/grubx64.efi"
+        if [ -f "$dir/mmx64.efi" ]; then cp -f "$dir/mmx64.efi" "$EFI/BOOT/mmx64.efi"; fi
+    elif [ -n "$dir" ]; then
+        # No signed boot loader: GRUB itself at the fallback path.
+        mkdir -p "$EFI/BOOT"
+        cp -f "$dir/grubx64.efi" "$EFI/BOOT/BOOTX64.EFI"
+    fi
 fi

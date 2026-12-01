@@ -7,7 +7,13 @@
    sudo dd if=out/kiteos-*.iso of=/dev/sdX bs=4M status=progress conv=fsync
    ```
    (Or use balenaEtcher / GNOME Disks.) Replace `/dev/sdX` with the stick, not your disk!
-2. Plug it into the Chromebook, power on, press **Esc**, choose the USB drive.
+2. Plug it in and start the computer from the stick: on the Chromebook press
+   **Esc** at power-on and choose the USB drive; on other computers it is
+   usually **F12**, **F9**, **Esc** or **F2** (Lenovo: **F12**, or the small
+   Novo button). **Secure Boot** may stay on: the stick and the installed
+   system start either way. With it on, Debian's kernel does not hibernate,
+   so the lid only sleeps; switch Secure Boot off in the firmware settings
+   if you want hibernation (the Chromebook has none to switch).
 3. The live desktop starts by itself (no password needed; if the screen
    ever asks, the live password is `live`). Check that Wi-Fi,
    sound, the touchpad and the keyboard work.
@@ -19,6 +25,10 @@
 
    The pages run Welcome, Location, Keyboard, Partitions, Users, Summary,
    Install, Finish.
+   Near the end the installer removes the big firmware sets this computer
+   does not use (Wi-Fi, graphics); they stay on the stick. Keep the stick:
+   when you change a part or add an adapter, plug it in and open
+   **Settings → Drivers** (or `sudo kite-drivers install`).
 5. Reboot when asked and remove the USB stick.
 
 ## After installing: check-list
@@ -37,6 +47,9 @@
 | Battery saving | Unplug: `kite-power` → "On battery: saving power"; `kite-power` → "CPU boost: kept on battery (low-end CPU, 2 logical CPUs)"; `sudo tlp-stat -p` → EPP `balance_power`, `no_turbo = 0`, `hwp_dynamic_boost = 1`, and `grep MHz /proc/cpuinfo` above 1100 while a page loads; `sudo tlp-stat -e` → runtime PM `auto`; `cat /sys/class/drm/card0/gt_max_freq_mhz` lower than plugged in; window animations keep going. Plug in: all back. Power mode slider (battery pop-up and Settings → Battery): Batt, Bal and Pow each switch at once, `kite-power` names the mode, and plugging in or unplugging ends the choice; in Balanced `sudo tlp-stat -p` → EPP `balance_performance` and `gt_max_freq_mhz` is not lowered. `sudo powertop` (if installed) or the battery's `power_now` for the discharge rate, saving vs full speed |
 | Screen and idle devices | On battery: `sudo kite-power` → "Screen: self refresh on" (or "the panel does not offer it"), frame-buffer compression and the display idle states; watch for flicker or a lagging pointer for a few minutes (`PANEL_SELF_REFRESH=0` in `/etc/kite/display.conf` if so); "Idle devices" lists what may sleep: touchpad, keyboard and touch screen must still answer at once after a minute untouched (`IDLE_DEVICES_SKIP` in `/etc/kite/power.conf` if not) |
 | Sleep cost | Unplugged, close the lid for 15 minutes or more, open it: `kite-power sleep` → time asleep, % of the battery used, the sleep type and, where the firmware counts it, the share of time in the deepest idle state |
+| Drivers | `kite-drivers` → "Nothing is missing", and the sets marked "needed, installed" are this computer's (Wi-Fi, graphics, processor); Wi-Fi, Bluetooth, sound, touchpad, touch screen and webcam all work. With the stick plugged in, `sudo kite-drivers install` says there is nothing to do |
+| Secure Boot (other laptops) | `mokutil --sb-state`; with it enabled: the system starts, `kite-power sleep` says hibernation is off and closing the lid sleeps; with it disabled: the lid sleeps, then hibernates |
+| Speakers (Lenovo Yoga Slim 7 14IMH9) | `cat /run/modprobe.d/kite-hardware.conf` names the woofer routing; music has bass |
 | Desktop kept in memory | `systemctl show lightdm -p MemoryLow -p MemorySwapMax` → 268435456 / 0; `systemctl status kite-ui-$(id -u).scope` lists xfwm4 and picom (also after unplugging with `ANIMATIONS_ON_BATTERY=0` and plugging in again); `cat /sys/kernel/mm/lru_gen/enabled /sys/kernel/mm/lru_gen/min_ttl_ms` → `0x0007`, `1000`. Open Brave tabs until swap is in use (`free -m`): the pointer and Alt+Tab stay smooth; `journalctl -k | grep -i oom` shows what was ended, if anything |
 
 If something fails, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).

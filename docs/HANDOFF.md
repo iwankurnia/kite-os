@@ -730,6 +730,87 @@ request: a third power mode, and three items from a list of further savings.
 - Rule from the owner the same day, now in CLAUDE.md: **battery first** for
   every new feature.
 
+## Many computers (2026-12-01, kite-system 1.3.0; written on the Windows laptop, no ISO built yet)
+
+Owner's direction: KiteOS should run on many laptops and desktop computers,
+Intel and AMD, with good battery management on all of them, and keep working
+on the Chromebook. Step 1 is hardware support (this section); step 2, not
+started, is battery tuning per driver (to-do 10). His second machine is the
+Windows laptop itself, a **Lenovo Yoga Slim 7 14IMH9** (83CV: Core Ultra 7
+155H, Arc graphics, Wi-Fi AX211, SOF audio with a Realtek ALC287, Goodix
+touch screen, ELAN touchpad, WD SN740 NVMe, Secure Boot on).
+
+- **Firmware for everything on the ISO, only what is used on the disk**
+  (his choice over "same set everywhere"). `kite-firmware.list.chroot` (21
+  packages: both makers' processor updates, Intel/AMD/NVIDIA graphics, Intel,
+  Realtek, Qualcomm/Atheros, MediaTek, Broadcom, Marvell, TI Wi-Fi, SOF,
+  Cirrus) is installed in the live system. `scripts/fetch-firmware.sh` (run
+  by build.sh) downloads the same packages to `kite/firmware/` on the ISO
+  (156 MB, live-build's includes.binary) and builds `index.gz`, "package TAB
+  firmware file" (4,588 lines), which is on the stick and in the installed
+  system (`/usr/share/kite/firmware/index.gz`). Neither is in git.
+- **`kite-drivers`** (kite-system; Settings > Drivers is `--window`): what a
+  computer asks for = the firmware names its loaded drivers declare
+  (`modinfo -F firmware`) plus what the kernel logged ("firmware:
+  direct-loading firmware X" and "failed to load X", a Debian kernel
+  message), looked up in the index. `trim` (Calamares step
+  `shellprocess@kite-drivers`, in the target, after `packages` and before the
+  initramfs) purges the six big sets nothing asks for (iwlwifi, atheros,
+  amd-graphics, nvidia-graphics, mediatek, intel-graphics) and the other
+  maker's processor updates. The small sets always stay (a common USB adapter
+  works without the stick), and so does firmware-sof-signed (kite-chromebook
+  depends on it). It removes nothing when it cannot read the hardware or the
+  index. `install` brings back what is missing: from a plugged-in KiteOS
+  stick (found mounted, or mounted read-only by label "KiteOS"), offline, else
+  from Debian online. Checked against the real 6.12.118 kernel's modules and
+  the real index for six kinds of computer: the Chromebook and the Lenovo
+  both keep iwlwifi + intel-graphics and lose the other four (about 293 MB).
+  The Chromebook's existing install is not touched by any of this (firmware
+  is in the ISO's list, on purpose not in a kite package's Depends).
+- **Secure Boot: the stick and the installed system start either way** (his
+  choice). `lb config --uefi-secure-boot enable`; shim-signed and
+  grub-efi-amd64-signed are installed, so Debian's grub-install uses the shim
+  layout on every install, the Chromebook's included. Debian's signed GRUB
+  has the prefix `/EFI/debian` built in (seen in the binary), while Calamares
+  installs into `EFI/KiteOS` (branding's bootloaderEntryName): finish-install
+  copies GRUB's pointer `grub.cfg` to `EFI/debian/` (or writes one), and puts
+  the shim, GRUB and the key manager at the fallback path `EFI/BOOT`. **None
+  of the boot chain has been run**: the next ISO build and its VM test are the
+  first proof (the VM test checks the shim and the pointer; it does not yet
+  boot with Secure Boot switched on in OVMF).
+- **Hibernation under Secure Boot.** Debian's kernel refuses to hibernate
+  under lockdown, and logind then ignores a lid set to
+  suspend-then-hibernate. `kite-power apply` (at every start) writes
+  `/run/systemd/logind.conf.d/90-kite-no-hibernate.conf` (lid = sleep) when
+  hibernation is configured and the kernel is locked down (the lockdown file,
+  or the SecureBoot EFI variable), tells logind, and removes it when Secure
+  Boot is off again. `kite-power sleep` and Settings > Battery say why.
+- **`kite-hardware`** (kite-system): a oneshot before udev loads drivers
+  writes `/run/modprobe.d/kite-hardware.conf` from
+  `/usr/share/kite/hardware/quirks` (tab-separated: DMI pattern, module
+  candidates, options). One entry: the Lenovo's woofers
+  (`hda_model=alc287-yoga9-bass-spk-pin`; the option is on
+  snd-sof-intel-hda-generic in Debian's 6.12 kernel, checked; the fix itself
+  is from the owner's Linux Mint kit for the same laptop). It runs in the
+  live session too, so the stick itself should have full sound.
+- **Peripherals** (`kite-peripherals.list.chroot`, his picks): driverless
+  printing and scanning (CUPS started by its socket, avahi by its socket, no
+  cups-browsed), bolt with a udev rule that authorises Thunderbolt devices
+  only under IOMMU DMA protection, fwupd with its daily check masked, fprintd.
+  Hook 0700 does the service switching; only an ISO build can prove it.
+- Also: amd64-microcode, mesa-va-drivers and i965-va-driver for video
+  decoding beyond recent Intel; installer slides and docs no longer say
+  "Chromebook" where they mean any computer.
+- **Asked for, not done: face login** with the Lenovo's infrared camera
+  ("like Windows Hello"). Debian has no package for it; the known project is
+  Howdy (GitHub, PAM module, dlib models). It is its own piece of work and a
+  security decision (weaker than Windows Hello; third-party code in the login
+  path), so it waits for the owner's word.
+- **Not covered:** computers without UEFI (the ISO is UEFI-only), NVIDIA's
+  own driver (the open nouveau driver only), Broadcom chips that need the
+  closed `wl` driver, fingerprint enrolment and firmware updates have no
+  window yet (command line only).
+
 ## Open to-do list
 
 0. **Next session:** nothing is waiting to be released. **v1.5.16**
@@ -796,12 +877,27 @@ request: a third power mode, and three items from a list of further savings.
    installed-system run takes ~7 min (the install itself 161 s; 38 min in an
    emulated cloud VM). Since 2026-11-25 it runs on its own after the ISO build
    on every `v*` tag (the `vm-test` job in `build-iso.yml`); it can still be
-   run by hand with `gh workflow run vm-test.yml -f tag=<tag>`. A failed check
+   run by hand with `gh workflow run vm-test.yml -f tag=<tag>`. Since
+   2026-12-01 a manual build (`gh workflow run build-iso.yml`, no tag, no
+   release) is VM-tested too, on the ISO that run built (the `kiteos-iso`
+   artifact): the way to try a change before releasing it. A failed check
    fails that job, not the release. It checks settings, not pixels, so a look
    at its screenshots is still needed. The boot-menu screenshot is the frame the
    OCR matched (GRUB boots after 5 s, so a fresh shot was black); `03-splash`
    usually shows the desktop already under KVM.
 9. ~~Installer Summary cannot show the Desktop choice~~: the Desktop page is gone.
+10. **Many computers, step 2: battery tuning per driver** (owner, 2026-12-01),
+    after step 1 is built and tried. Candidates: charge limit where the
+    laptop offers one (the Lenovo: ideapad conservation mode; ThinkPads and
+    others through TLP), AMD panel power saving and GPU, Intel's newer `xe`
+    graphics driver (kite-power's GPU cap knows only i915's files), thermald
+    on Intel (its unit skips VMs), SATA link power, a second graphics chip
+    kept off when idle, 60 Hz on battery for fast screens, Wi-Fi power
+    schemes per driver. Everything through `kite-power`, by detection.
+11. **First ISO with step 1:** build it on GitHub (`gh workflow run
+    build-iso.yml`, or a tag), read the VM test (boot through the shim,
+    firmware trim, peripherals hook), then try the stick on the Lenovo with
+    Secure Boot on (live session only: Windows stays) and on the Chromebook.
 
 ## How it was built and tested (so you can repeat it)
 

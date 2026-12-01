@@ -104,6 +104,20 @@ SLEEP_LOG = os.path.join(VAR, "sleep-log")
 SLEEP_KEEP = 30                 # sleeps remembered
 SLEEP_COUNT = 10                # the newest this many make the average
 SLEEP_MIN = 600                 # shorter sleeps say little about the drain
+# Hibernation and Secure Boot: Debian's kernel refuses to hibernate while
+# Secure Boot is on (lockdown). The lid is set to sleep-then-hibernate once
+# hibernation is configured (kite-hibernate-setup's file below); where the
+# kernel refuses, logind would do nothing at all when the lid closes, so a
+# drop-in for this start sets the lid back to plain sleep.
+HIBERNATE_CONF = os.environ.get("KITE_HIBERNATE_CONF", "/etc/systemd/logind.conf.d/70-kite-hibernate.conf")
+LID_SLEEP = os.environ.get("KITE_LID_SLEEP", "/run/systemd/logind.conf.d/90-kite-no-hibernate.conf")
+LID_SLEEP_TEXT = """# Written by kite-power for this start: Secure Boot is on, so the kernel
+# does not hibernate. The lid sleeps (it would do nothing otherwise).
+[Login]
+HandleLidSwitch=suspend
+HandleLidSwitchExternalPower=suspend
+"""
+SECURE_BOOT_VAR = "firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 
 
 def read(path, default=""):
@@ -450,6 +464,43 @@ def awake_platform():
 
 # --- sleep ---------------------------------------------------------------------------
 
+def locked_down():
+    """True when the kernel refuses to hibernate because Secure Boot is on:
+    its lockdown says so, or (where that is not readable) the firmware's
+    SecureBoot variable does."""
+    found = re.search(r"\[(\w+)\]", read(os.path.join(SYS, "kernel/security/lockdown")))
+    if found:
+        return found.group(1) != "none"
+    try:
+        with open(os.path.join(SYS, SECURE_BOOT_VAR), "rb") as f:
+            data = f.read()
+        return len(data) >= 5 and data[4] == 1      # four attribute bytes, then the value
+    except OSError:
+        return False
+
+
+def no_hibernation():
+    """Hibernation was set up but cannot happen on this start."""
+    return os.path.exists(HIBERNATE_CONF) and locked_down()
+
+
+def tune_lid():
+    """Keep the lid working where hibernation is refused: a drop-in for this
+    start sets it to plain sleep, and goes when hibernation is possible
+    again (Secure Boot switched off). Returns what was done."""
+    want = no_hibernation()
+    if want == os.path.exists(LID_SLEEP):
+        return None
+    if want:
+        os.makedirs(os.path.dirname(LID_SLEEP), exist_ok=True)
+        if not write(LID_SLEEP, LID_SLEEP_TEXT):
+            return None
+    else:
+        remove(LID_SLEEP)
+    run("systemctl", "kill", "--signal=HUP", "systemd-logind.service")      # logind reads its settings again
+    return "lid: sleep only (Secure Boot is on, no hibernation)" if want else "lid: sleep, then hibernate"
+
+
 def battery_wh():
     """(energy now, energy when full) of the laptop battery in Wh, or None."""
     for d in sorted(glob.glob(os.path.join(SYS, "class/power_supply/*"))):
@@ -563,6 +614,10 @@ def sleep_drain():
 def sleep_report():
     """What sleeping costs, in a sentence or two (Settings > Battery shows it)."""
     out = []
+    if no_hibernation():
+        out.append("Hibernation is off while Secure Boot is on: closing the lid only sleeps, and a sleeping "
+                   "laptop keeps using the battery. To get hibernation, switch Secure Boot off in the "
+                   "computer's firmware settings.")
     drain = sleep_drain()
     if drain:
         out.append("Asleep with the lid closed, the laptop uses about %.1f %% of the battery an hour "
@@ -608,7 +663,7 @@ def apply(rerun=False):
                      ("gt_max_freq_mhz", "gt_boost_freq_mhz")):
             write(os.path.join(d, name), top)
         done.append("GPU %s up to %d MHz" % (os.path.basename(d), top))
-    done += [x for x in (tune_panel(m), tune_devices(m)) if x]
+    done += [x for x in (tune_panel(m), tune_devices(m), tune_lid()) if x]
     print("kite-power: " + ", ".join(done))
     return 0
 

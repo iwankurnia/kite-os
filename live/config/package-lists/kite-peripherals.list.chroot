@@ -1,0 +1,27 @@
+# Peripherals beyond what the kernel drives by itself (owner's choice,
+# 2026-12-01). Battery first: none of these runs all the time; see
+# hooks/normal/0700-kite-peripherals.hook.chroot.
+
+# Printers and scanners, driverless (IPP Everywhere / AirPrint, eSCL / WSD):
+# cupsd starts when something prints and stops when idle; avahi finds
+# network printers and is started on request.
+cups
+cups-filters
+ipp-usb
+avahi-daemon
+system-config-printer
+sane-airscan
+simple-scan
+
+# Thunderbolt / USB4 docks: authorised when plugged in (boltd starts on
+# request; /usr/lib/udev/rules.d/90-kite-thunderbolt.rules)
+bolt
+
+# Firmware updates from the makers (BIOS, SSD, docks): "fwupdmgr refresh",
+# then "fwupdmgr update". Its daily check is switched off.
+fwupd
+
+# Fingerprint readers: enrol with "fprintd-enroll", then the login screen,
+# the lock screen and sudo take a finger
+fprintd
+libpam-fprintd

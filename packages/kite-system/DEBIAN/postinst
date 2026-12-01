@@ -32,6 +32,8 @@ case "$1" in
         # udev rule); kite-power adds KiteOS's part at boot and on each switch.
         systemctl enable tlp.service >/dev/null 2>&1 || true
         systemctl enable kite-power.service >/dev/null 2>&1 || true
+        # Settings a few computers need before their drivers load
+        systemctl enable kite-hardware.service >/dev/null 2>&1 || true
         if [ -d /run/systemd/system ]; then
             udevadm control --reload-rules >/dev/null 2>&1 || true
             systemctl restart tlp.service >/dev/null 2>&1 || true

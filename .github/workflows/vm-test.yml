@@ -1,7 +1,8 @@
 name: VM test
 
-# Boots a released ISO in QEMU with KVM (GitHub's Linux runners have it),
-# installs it, boots the installed system and checks it.
+# Boots an ISO in QEMU with KVM (GitHub's Linux runners have it), installs
+# it, boots the installed system and checks it: a released ISO (by tag), or,
+# called from "Build ISO" with no tag, the ISO that run has just built.
 # Screenshots, logs and report.md are attached to the run.
 on:
   workflow_dispatch:
@@ -12,8 +13,9 @@ on:
   workflow_call:
     inputs:
       tag:
-        required: true
+        required: false
         type: string
+        default: ''
 
 jobs:
   vm:
@@ -32,7 +34,17 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils ovmf \
             imagemagick tesseract-ocr xorriso
-      - name: Download the ISO
+      - name: Download the ISO (the one this run built)
+        if: inputs.tag == ''
+        uses: actions/download-artifact@v4
+        with:
+          name: kiteos-iso
+          path: iso
+      - name: Check the built ISO
+        if: inputs.tag == ''
+        run: cd iso && sha256sum -c ./*.sha256
+      - name: Download the ISO (from the release)
+        if: inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
@@ -50,7 +62,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: vm-test-${{ inputs.tag }}
+          name: vm-test-${{ inputs.tag || 'build' }}
           path: |
             vm-out/*.png
             vm-out/*.md

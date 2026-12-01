@@ -12,6 +12,9 @@ live/*.packages
 live/config/archives/*.key.*
 live/config/archives/*.list.*
 live/config/packages.chroot/*.deb
+# made by scripts/fetch-firmware.sh
+live/config/includes.binary/kite/firmware/
+live/config/includes.chroot/usr/share/kite/firmware/
 live/config/binary
 live/config/bootstrap
 live/config/chroot

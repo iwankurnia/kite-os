@@ -1,8 +1,13 @@
 # KiteOS
 
-A lightweight, ChromeOS-style Linux distribution based on **Debian 13 "trixie"**,
-built for the **HP Chromebook 11 G8 EE** (board `VORTICON`, Intel Celeron N4020
-"Gemini Lake", 4 GB RAM, 32 GB eMMC).
+A lightweight Linux distribution based on **Debian 13 "trixie"** for laptops
+and desktop computers with Intel or AMD processors. It began on the **HP
+Chromebook 11 G8 EE** (board `VORTICON`, Intel Celeron N4020 "Gemini Lake",
+4 GB RAM, 32 GB eMMC), which it still fits, and is also set up for the Lenovo
+Yoga Slim 7 14IMH9. The USB stick starts with Secure Boot on or off and
+carries firmware for the common Wi-Fi, Bluetooth, graphics and sound chips;
+installing keeps what the computer uses, and **Drivers** adds more from the
+stick later.
 
 | | |
 |---|---|

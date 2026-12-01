@@ -184,6 +184,33 @@ hour of that.
 `ANIMATIONS_ON_BATTERY=0` in `~/.config/kite/display.conf` turns window
 animations off while saving power (shadows stay).
 
+## Drivers and devices
+
+Linux's drivers are all in the kernel; what differs between computers is the
+**firmware** their chips load. The KiteOS USB stick carries it for Intel and
+AMD processors and graphics, NVIDIA graphics (the open driver) and the common
+Wi-Fi, Bluetooth and sound chips. Installing keeps the big sets only where
+the computer uses them (the small ones always stay, so a common USB adapter
+just works).
+
+- **Settings → Drivers** (or `kite-drivers`) lists what this computer asks
+  for and whether anything is missing.
+- **Changed a part or added an adapter?** Plug the KiteOS USB stick in again
+  (or go online) and press **Install what is missing** (`sudo kite-drivers
+  install`). `sudo kite-drivers install --all` puts every set on, for a disk
+  that moves between computers.
+- **Printers and scanners** that speak the driverless standards (nearly all
+  from the last ten years, by USB or network) appear in **Settings → Print
+  Settings** and in **Document Scanner**. Nothing for them runs until you
+  print or scan.
+- **Thunderbolt / USB4 docks** work when plugged in, on computers whose
+  firmware protects memory from such devices; on older ones use
+  `boltctl enroll`.
+- **Fingerprint reader:** `fprintd-enroll`, then the login screen, the lock
+  screen and `sudo` take a finger.
+- **Firmware updates from the maker** (BIOS, SSD, dock): `fwupdmgr refresh`,
+  then `fwupdmgr update`. KiteOS does not check in the background.
+
 ## Apps on an external disk
 
 Open **App Centre** (a pinned app, or from the menu). The sidebar has four pages

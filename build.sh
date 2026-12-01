@@ -36,6 +36,8 @@ echo "==> Debian packages with KiteOS patches (patches/)"
 scripts/build-patched.sh out/debs
 echo "==> Brave, ONLYOFFICE and VS Code repositories"
 scripts/fetch-vendor-keys.sh live/config
+echo "==> firmware packages for the stick (kite/firmware) and their index"
+scripts/fetch-firmware.sh
 
 rm -f live/config/packages.chroot/*.deb
 cp out/debs/*.deb live/config/packages.chroot/

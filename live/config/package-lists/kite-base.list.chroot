@@ -1,14 +1,12 @@
-# Kernel and firmware for the HP Chromebook 11 G8 EE (Gemini Lake, Intel
-# Wi-Fi 9560, SOF audio) — only what this hardware needs, to keep it small.
+# Kernel and graphics for Intel and AMD computers. The firmware is in
+# kite-firmware.list.chroot (the installer keeps what a computer uses).
 linux-image-amd64
-firmware-linux-free
-firmware-iwlwifi
-firmware-sof-signed
-firmware-intel-graphics
-firmware-intel-misc
-intel-microcode
-intel-media-va-driver
 libgl1-mesa-dri
+# Hardware video decoding (VA-API): Intel from 2014 on, older Intel, and AMD
+# (Mesa's, which is also the open NVIDIA driver's)
+intel-media-va-driver
+i965-va-driver
+mesa-va-drivers
 
 # Core system
 systemd-sysv
@@ -36,6 +34,11 @@ dosfstools
 exfatprogs
 grub-efi-amd64
 efibootmgr
+# Debian's signed boot files: the installed system starts with Secure Boot
+# on or off (the stick does too: --uefi-secure-boot enable in auto/config)
+shim-signed
+grub-efi-amd64-signed
+mokutil
 
 # Network, Bluetooth, sound, power
 network-manager

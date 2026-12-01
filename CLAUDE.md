@@ -1,9 +1,12 @@
 # KiteOS: notes for Claude Code
 
-KiteOS is a lightweight, ChromeOS-style Debian 13 ("trixie") distribution for
-the owner's **HP Chromebook 11 G8 EE** (board VORTICON, Gemini Lake N4020,
-4 GB RAM, 32 GB eMMC, MrChromebox UEFI firmware). It is built as a live/installer
-ISO with live-build and Calamares.
+KiteOS is a lightweight Debian 13 ("trixie") distribution for laptops and
+desktop computers with Intel or AMD processors, with good battery life as a
+goal on all of them. It began on, and must keep working on, the owner's
+**HP Chromebook 11 G8 EE** (board VORTICON, Gemini Lake N4020, 4 GB RAM,
+32 GB eMMC, MrChromebox UEFI firmware); his **Lenovo Yoga Slim 7 14IMH9**
+(83CV, Core Ultra 7 155H, Secure Boot on) is the second machine it is checked
+on. It is built as a live/installer ISO with live-build and Calamares.
 
 **Read [docs/HANDOFF.md](docs/HANDOFF.md) first.** It has the full history,
 decisions, test results, known issues and the open to-do list from the session
@@ -11,6 +14,11 @@ that built this.
 
 ## Conventions
 - Prose, UI text, comments and docs use **British English**. Code identifiers stay as they are.
+- **Many computers, by detection** (owner, 2026-12-01): nothing may assume the Chromebook. Find out what
+  the hardware is and has (`/sys`, DMI, the drivers loaded) and act on that; a setting for one model goes
+  in a table that does nothing elsewhere (`/usr/share/kite/hardware/quirks`, `kite-chromebook`). Firmware
+  for all hardware is on the ISO (`kite-firmware.list.chroot`); the installer keeps what a computer uses
+  (`kite-drivers`). Every change still has to leave the Chromebook as it was.
 - Keep the system light: no Recommends, no docs, nothing always-on that the owner didn't ask for.
 - **Battery first** (owner, 2026-12-01): every new feature is built with the battery in mind. Wait for events
   (D-Bus signals, udev, inotify, `xfconf-query -m`) instead of polling on a timer; no new always-running
@@ -31,6 +39,7 @@ tests/vm/kitevm.py --help             # drive a QEMU test VM (boot, click, type,
 
 ## Layout
 - `packages/kite-*`: the four KiteOS .deb packages (system, chromebook, desktop, storage), built by `scripts/build-packages.sh`
+- `live/config/package-lists/`: what the ISO carries: base, firmware (also read by `scripts/fetch-firmware.sh`), peripherals, desktop, apps
 - `patches/<package>/`: KiteOS patches to Debian packages, built by `scripts/build-patched.sh` under a kite-* name (kite-docklike = xfce4-docklike-plugin with fixed-height previews)
 - `live/`: live-build config: package lists, hooks, Calamares config and branding, boot menu theme
 - `artwork/`: SVG sources; `render.sh` renders PNGs

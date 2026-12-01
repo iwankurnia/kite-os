@@ -268,6 +268,10 @@ has   "installed: xfwm4 compositor off while picom runs" "$GUI"' xfconf-query -c
 has   "installed: hibernation ready" 'grep -o "resume=[^ ]*" /proc/cmdline' 'resume='
 # Calamares 3.3 reads mount options from mount.conf; up to v1.5.1 they sat in fstab.conf and were ignored.
 has   "installed: / mounted noatime (eMMC)" 'findmnt -no OPTIONS /' '(^|,)noatime(,|$)'
+# A VM has no Wi-Fi or graphics chip that loads firmware: the big sets must be gone, the small ones kept.
+lacks "installed: unused big firmware sets removed by the installer" 'dpkg-query -W -f "\${Package} \${db:Status-Abbrev}\n" firmware-atheros firmware-amd-graphics firmware-nvidia-graphics firmware-mediatek 2>/dev/null' ' ii'
+has   "installed: the small firmware sets stay, and kite-drivers finds nothing missing" 'dpkg-query -W -f "\${db:Status-Abbrev}" firmware-realtek; /usr/sbin/kite-drivers | tail -n 3' 'Nothing is missing'
+has   "installed: started through Debian's signed boot loader, with GRUB's pointer where it looks" "echo '$PASS' | sudo -S sh -c 'ls /boot/efi/EFI/*/ | tr \"\\n\" \" \"; test -f /boot/efi/EFI/debian/grub.cfg && echo POINTER' 2>&1" 'shimx64.efi.*POINTER'
 has   "installed: ESP mounted umask=0077" 'findmnt -no OPTIONS /boot/efi' 'fmask=0077,dmask=0077'
 has   "installed: login screen = lightdm-gtk-greeter, KiteOS-Login theme" 'grep -h "^theme-name" /usr/share/lightdm/lightdm-gtk-greeter.conf.d/50-kite.conf' 'KiteOS-Login'
 vm 'tail -n 80 ~/.xsession-errors 2>/dev/null' 30 > "$OUT/installed-xsession-errors.txt"
