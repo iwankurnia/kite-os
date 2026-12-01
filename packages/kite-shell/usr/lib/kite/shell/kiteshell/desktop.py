@@ -62,13 +62,19 @@ INTERNAL = "application/x-kite-desktop-icons"
 URI_LIST = "text/uri-list"
 RESCAN_MS = 120
 LAUNCHER = "application/x-desktop"
-DEBUG = bool(os.environ.get("KITE_DESKTOP_DEBUG"))
+DEBUG = bool(os.environ.get("KITE_DESKTOP_DEBUG")) or os.path.exists("/tmp/kite-desktop-debug")  # TEMP
 
 _desktop = None
 
 
 def log(text):
     print("kiteshell.desktop: %s" % text, flush=True)
+    if DEBUG:
+        try:
+            with open("/tmp/kite-desktop-%d.log" % os.getuid(), "a", encoding="utf-8") as f:
+                f.write(text + "\n")
+        except OSError:
+            pass
 
 
 def spawn(argv):
@@ -145,6 +151,7 @@ class Desktop:
         self.menu_point = None         # where the menu was asked for
         self.rename_id = None
         self.rename_after = None
+        self.save_later = False
         self.rescan_id = 0
         self.icon_cache = {}
         self.thumb_queue = []
@@ -417,14 +424,30 @@ class Desktop:
                 width, height = geo.width, geo.height - self.area.get_margin_bottom()
         return data.grid_size(width, height, self.cell)
 
+    def settled(self):
+        """The layer has its monitor's size (GTK first gives a window 1 x 1,
+        then its default size, before the compositor's configure)."""
+        if self.host is None:
+            return False
+        geo = self.host.get_geometry()
+        return (self.area.get_allocated_width() == geo.width and
+                self.area.get_allocated_height() == geo.height - self.area.get_margin_bottom())
+
     def relayout(self, save=False):
         cols, rows = self.grid()
+        if DEBUG:
+            log("relayout %dx%d grid %dx%d save=%s" % (self.area.get_allocated_width(),
+                                                       self.area.get_allocated_height(), cols, rows, save))
         self.order = self.ordered_ids()
         places = data.layout(self.order, self.settings["positions"], cols, rows,
                              self.settings["auto_arrange"], self.settings["align"])
         changed = places != self.places
         self.places = places
-        if save:
+        if not self.settled():
+            # Not on screen at its size yet: a guess, never kept.
+            self.save_later = self.save_later or save
+        elif save or self.save_later:
+            self.save_later = False
             self.remember()
         if changed:
             self.area.queue_draw()
@@ -553,6 +576,12 @@ class Desktop:
         layout.set_wrap(Pango.WrapMode.WORD_CHAR)
         layout.set_ellipsize(Pango.EllipsizeMode.END)
         layout.set_height(-lines)
+        attrs = Pango.AttrList()
+        try:
+            attrs.insert(Pango.attr_insert_hyphens_new(False))   # no "Calculato-r"
+        except (AttributeError, TypeError):
+            pass
+        layout.set_attributes(attrs)
         layout.set_text(text, -1)
         return layout
 
@@ -609,6 +638,17 @@ class Desktop:
                 cr.set_source_rgba(r, g, b, fill)
                 cr.fill_preserve()
                 cr.set_source_rgba(r, g, b, edge)
+                cr.set_line_width(1)
+                cr.stroke()
+            if bottom > y + h - 1:
+                # The whole name of the one selected icon runs over the icon
+                # below: under the name it is a solid accent tag, so the
+                # neighbour does not show through the words.
+                r, g, b = accent
+                rounded(cr, x + 1.5, text_y - 2.5, w - 3, bottom - text_y + 1, self.radius())
+                cr.set_source_rgba(r * 0.82, g * 0.82, b * 0.82, 0.96)
+                cr.fill_preserve()
+                cr.set_source_rgba(r, g, b, 0.9)
                 cr.set_line_width(1)
                 cr.stroke()
             if self.keyboard and ident == self.focus:
@@ -1475,9 +1515,17 @@ class Desktop:
         return False
 
     def set_option(self, **changes):
+        reflow = "size" in changes and changes["size"] != self.settings["size"]
         self.settings.update(changes)
-        if "size" in changes:
+        if reflow:
+            # A new size: the icons keep their order, down the columns of the
+            # new grid (as Windows does), instead of crowding where they were.
             self.apply_size()
+            cols, rows = self.grid()
+            order = data.reading_order({k: v for k, v in self.places.items() if k in self.items})
+            order += [i for i in self.order if i not in order]
+            self.settings["positions"] = {k: list(v) for k, v in
+                                          data.layout(order, {}, cols, rows, True).items()}
         self.save()
         self.relayout(save=True)
         self.area.queue_draw()

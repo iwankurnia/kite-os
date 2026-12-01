@@ -117,7 +117,9 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
             return false;
         }
 
+        on_unmapped.disconnect();
         drop_card();
+        state = CLOSED;
         collect();
         if (items.empty())
         {
@@ -468,8 +470,11 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
                 // Not inside the hook itself.
                 idle_drop.run_once([this] ()
                 {
-                    on_unmapped.disconnect();
-                    drop_card();
+                    if (state == CLOSING)
+                    {
+                        on_unmapped.disconnect();
+                        drop_card();
+                    }
                 });
             }
         }

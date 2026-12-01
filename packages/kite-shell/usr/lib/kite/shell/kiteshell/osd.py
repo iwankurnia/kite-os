@@ -8,7 +8,7 @@ keys call through `/usr/bin/kite-shell-action NAME`:
     brightness-up, brightness-down    5 % steps, never to a dark screen
 
 Each changes the value through `kiteshell.media` and shows a pop-up for 1.5 s,
-centred above the taskbar: icon, bar and number (8 px corners). It is a layer-shell
+centred above the taskbar: icon, bar and number in a capsule. It is a layer-shell
 surface (layer OVERLAY, namespace `kite-osd`) that takes no input and no
 keyboard focus; clicks go through it.
 

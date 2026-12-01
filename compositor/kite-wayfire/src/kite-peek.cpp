@@ -1,0 +1,1109 @@
+// kite-peek: the pop-up above a taskbar button, drawn by the compositor
+// because a Wayland panel cannot get pictures of other windows.
+//
+// As Windows 11 (and KiteOS's X11 taskbar pop-up before it): a light grey
+// card just above the button, centred on it and kept on the screen, with one
+// tile per window: its app icon and title at the top, a live preview 120 px
+// high and 160 to 264 px wide by the window's shape. A tile turns grey under
+// the pointer and shows a close button; a click goes to that window (restoring
+// it if minimised) and closes the pop-up; a middle click closes the window.
+// Resting on a tile for 300 ms peeks: the window is shown at its place in
+// front of the others, which fade away, and everything is put back when the
+// pointer leaves without a click. Minimised windows are dimmed.
+//
+// The pop-up closes 300 ms after the pointer has left both the button (the
+// shell says so with kite-peek/hide) and the card, at once on a click
+// anywhere else, and when its last window closes.
+//
+// IPC (wayfire's ipc plug-in; coordinates are output-local, logical pixels):
+//   kite-peek/show   {"view_ids": [ids], "anchor": {"x","y","width","height"},
+//                     "output": name (optional, default the focused output)}
+//                    shows or updates the pop-up; answers {"result": "ok",
+//                    "view_ids": [ids shown]}. Calling it again cancels a hide
+//                    that is waiting out its grace time.
+//   kite-peek/hide   {"now": bool (optional)}: hides after the grace time (not
+//                    while the pointer is on the card), or at once
+//   kite-peek/watch  {}: this connection then receives the events
+//                    {"event": "kite-peek/clicked", "view_id": id} and
+//                    {"event": "kite-peek/closed"}
+//   kite-peek/state  {"shown", "view_ids", "hovered", "peeking"} (ids or null)
+//
+// Cost: nothing while hidden (no hook, no signal). While shown, a preview is
+// drawn again only after its window reported damage; a fade runs a
+// pre-render hook only while it lasts.
+#include "kite-preview.hpp"
+
+#include <wayfire/core.hpp>
+#include <wayfire/option-wrapper.hpp>
+#include <wayfire/output-layout.hpp>
+#include <wayfire/output.hpp>
+#include <wayfire/plugin.hpp>
+#include <wayfire/plugins/common/shared-core-data.hpp>
+#include <wayfire/plugins/ipc/ipc-method-repository.hpp>
+#include <wayfire/render-manager.hpp>
+#include <wayfire/scene-input.hpp>
+#include <wayfire/scene-operations.hpp>
+#include <wayfire/seat.hpp>
+#include <wayfire/signal-definitions.hpp>
+#include <wayfire/toplevel-view.hpp>
+#include <wayfire/util.hpp>
+#include <wayfire/view-helpers.hpp>
+#include <wayfire/view-transform.hpp>
+#include <wayfire/window-manager.hpp>
+#include <wayfire/workspace-set.hpp>
+
+#include <linux/input-event-codes.h>
+
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <set>
+#include <vector>
+
+namespace kite
+{
+namespace
+{
+constexpr int CARD_PAD  = 6;   // card edge to the tiles
+constexpr int TILE_PAD  = 8;   // tile edge to its contents
+constexpr int TILE_GAP  = 2;
+constexpr int TITLE_H   = 20;
+constexpr int TITLE_GAP = 8;
+constexpr int ICON      = 16;
+constexpr int CLOSE     = 20;  // the close button, square
+constexpr int SHADOW    = 20;
+constexpr int GAP       = 8;   // between the button and the card
+constexpr int EDGE      = 8;   // the card keeps this far from the screen's edges
+constexpr int CARD_RADIUS  = 8;
+constexpr int TILE_RADIUS  = 6;
+constexpr int CLOSE_RADIUS = 4;
+constexpr int PIC_RADIUS   = 4;
+constexpr int FADE_MS = 100;
+constexpr int PEEK_FADE_MS = 150;
+constexpr float MINIMISED_ALPHA = 0.5f;
+}
+
+class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interaction_t
+{
+  public:
+    void init() override
+    {
+        ipc->register_method("kite-peek/show", on_show);
+        ipc->register_method("kite-peek/hide", on_hide);
+        ipc->register_method("kite-peek/watch", on_watch);
+        ipc->register_method("kite-peek/state", [this] (auto) { return state_json(); });
+        ipc->connect(&on_client_gone);
+        wf::get_core().output_layout->connect(&on_output_removed);
+    }
+
+    void fini() override
+    {
+        hide(true, false);
+        end_peek(false);
+        drop_peek_layer();
+        for (auto m : {"show", "hide", "watch", "state"})
+        {
+            ipc->unregister_method(std::string("kite-peek/") + m);
+        }
+
+        watchers.clear();
+    }
+
+  private:
+    wf::option_wrapper_t<wf::color_t> card_color{"kite-peek/card_color"};
+    wf::option_wrapper_t<wf::color_t> text_color{"kite-peek/text_color"};
+    wf::option_wrapper_t<std::string> font{"kite-peek/font"};
+    wf::option_wrapper_t<int> preview_height{"kite-peek/preview_height"};
+    wf::option_wrapper_t<int> min_width{"kite-peek/preview_min_width"};
+    wf::option_wrapper_t<int> max_width{"kite-peek/preview_max_width"};
+    wf::option_wrapper_t<int> hide_delay{"kite-peek/hide_delay"};
+    wf::option_wrapper_t<int> peek_delay{"kite-peek/peek_delay"};
+
+    wf::shared_data::ref_ptr_t<wf::ipc::method_repository_t> ipc;
+    std::set<wf::ipc::client_interface_t*> watchers;
+
+    struct tile_t
+    {
+        std::unique_ptr<preview::view_preview_t> preview;
+        wf::geometry_t tile{0, 0, 0, 0};
+        wf::geometry_t space{0, 0, 0, 0};
+        wf::geometry_t pic{0, 0, 0, 0};
+        wf::geometry_t close{0, 0, 0, 0};
+        wf::signal::connection_t<wf::view_title_changed_signal> on_title;
+        wf::signal::connection_t<wf::view_geometry_changed_signal> on_geometry;
+    };
+
+    wf::output_t *output = nullptr; // where the card is (or was last)
+    std::vector<std::unique_ptr<tile_t>> tiles;
+    std::vector<wayfire_view> shown_ids;
+    wf::geometry_t anchor{0, 0, 0, 0};
+    std::shared_ptr<preview::card_node_t> node;
+    bool closing = false;
+    preview::fade_t fade;
+    wf::geometry_t card{0, 0, 0, 0}, box{0, 0, 0, 0};
+    wf::simple_texture_t base_tex, overlay_tex;
+    bool base_dirty = true;
+    float drawn_scale = 0;
+
+    int hovered = -1;
+    bool close_hovered = false;
+    int pressed = -1;
+    bool pressed_close = false;
+    bool inside = false;
+    wf::wl_timer<false> hide_timer, peek_timer;
+    wf::wl_idle_call idle;
+
+    // ---------------------------------------------------------------- IPC --
+
+    wf::ipc::method_callback on_show = [this] (nlohmann::json data)
+    {
+        WFJSON_EXPECT_FIELD(data, "view_ids", array);
+        WFJSON_EXPECT_FIELD(data, "anchor", object);
+        auto& a = data["anchor"];
+        for (auto f : {"x", "y", "width", "height"})
+        {
+            if (!a.count(f) || !a[f].is_number())
+            {
+                return wf::ipc::json_error(std::string("anchor needs a number \"") + f + "\"");
+            }
+        }
+
+        wf::output_t *out = wf::get_core().seat->get_active_output();
+        if (data.count("output"))
+        {
+            out = nullptr;
+            for (auto o : wf::get_core().output_layout->get_outputs())
+            {
+                if ((data["output"].is_string() && (o->to_string() == data["output"].get<std::string>())) ||
+                    (data["output"].is_number() && ((int)o->get_id() == data["output"].get<int>())))
+                {
+                    out = o;
+                }
+            }
+        }
+
+        if (!out)
+        {
+            return wf::ipc::json_error("no such output");
+        }
+
+        std::vector<wayfire_toplevel_view> views;
+        for (auto& id : data["view_ids"])
+        {
+            if (!id.is_number_integer())
+            {
+                continue;
+            }
+
+            for (auto& v : wf::get_core().get_all_views())
+            {
+                auto t = wf::toplevel_cast(v);
+                if (t && (v->get_id() == id.get<uint32_t>()) && v->is_mapped() &&
+                    (std::find(views.begin(), views.end(), t) == views.end()))
+                {
+                    views.push_back(t);
+                }
+            }
+        }
+
+        wf::geometry_t anc{(int)a["x"].get<double>(), (int)a["y"].get<double>(),
+            std::max(1, (int)a["width"].get<double>()), std::max(1, (int)a["height"].get<double>())};
+        show(out, views, anc);
+        auto r = wf::ipc::json_ok();
+        r["view_ids"] = nlohmann::json::array();
+        for (auto& t : tiles)
+        {
+            r["view_ids"].push_back(t->preview->view->get_id());
+        }
+
+        return r;
+    };
+
+    wf::ipc::method_callback on_hide = [this] (nlohmann::json data)
+    {
+        const bool now = data.count("now") && data["now"].is_boolean() && data["now"].get<bool>();
+        if (now)
+        {
+            hide(true, true);
+        } else if (!inside)
+        {
+            schedule_hide();
+        }
+
+        return wf::ipc::json_ok();
+    };
+
+    wf::ipc::method_callback_full on_watch = [this] (nlohmann::json, wf::ipc::client_interface_t *client)
+    {
+        if (client)
+        {
+            watchers.insert(client);
+        }
+
+        return wf::ipc::json_ok();
+    };
+
+    wf::signal::connection_t<wf::ipc::client_disconnected_signal> on_client_gone =
+        [this] (wf::ipc::client_disconnected_signal *ev) { watchers.erase(ev->client); };
+
+    void emit(nlohmann::json event)
+    {
+        for (auto c : watchers)
+        {
+            c->send_json(event);
+        }
+    }
+
+    nlohmann::json state_json() const
+    {
+        nlohmann::json j;
+        j["shown"]    = node && !closing;
+        j["view_ids"] = nlohmann::json::array();
+        if (node && !closing)
+        {
+            for (auto& t : tiles)
+            {
+                j["view_ids"].push_back(t->preview->view->get_id());
+            }
+        }
+
+        j["hovered"] = (node && !closing && (hovered >= 0) && (hovered < (int)tiles.size())) ?
+            nlohmann::json(tiles[hovered]->preview->view->get_id()) : nlohmann::json(nullptr);
+        j["peeking"] = peek_target ? nlohmann::json(peek_target->get_id()) : nlohmann::json(nullptr);
+        return j;
+    }
+
+    // ----------------------------------------------------------- the card --
+
+    void show(wf::output_t *out, const std::vector<wayfire_toplevel_view>& views, wf::geometry_t anc)
+    {
+        hide_timer.disconnect();
+        if (views.empty())
+        {
+            hide(true, true);
+            return;
+        }
+
+        bool same = node && !closing && (out == output) && (views.size() == tiles.size());
+        for (size_t i = 0; same && i < views.size(); i++)
+        {
+            same = (tiles[i]->preview->view == views[i]);
+        }
+
+        if (same && (anc == anchor))
+        {
+            return;
+        }
+
+        if (node && (out != output))
+        {
+            hide(true, false);
+        }
+
+        if (!same)
+        {
+            end_peek(true);
+            peek_timer.disconnect();
+            hovered = -1;
+            pressed = -1;
+            tiles.clear();
+            for (auto& v : views)
+            {
+                add_tile(v);
+            }
+        }
+
+        if (node)
+        {
+            damage_all();
+        }
+
+        output = out;
+        anchor = anc;
+        layout();
+        if (!node || closing)
+        {
+            if (!node)
+            {
+                node = std::make_shared<preview::card_node_t>();
+                node->bbox    = [this] () { return box; };
+                node->paint   = [this] (const wf::render_target_t& t, const wf::region_t& d) { paint(t, d); };
+                node->pointer = this;
+                wf::scene::add_front(output->node_for_layer(wf::scene::layer::OVERLAY), node);
+                fade.set(0.0, 0);
+            }
+
+            closing = false;
+            fade.set(1.0, FADE_MS);
+            start_hook();
+            wf::get_core().connect(&on_unmapped);
+            wf::get_core().connect(&on_any_button);
+        }
+
+        damage_all();
+    }
+
+    void add_tile(wayfire_toplevel_view v)
+    {
+        auto t   = std::make_unique<tile_t>();
+        auto raw = t.get();
+        t->preview = std::make_unique<preview::view_preview_t>(v, [this, raw] ()
+        {
+            if (node && !closing)
+            {
+                node->damage(raw->pic);
+            }
+        });
+        t->on_title = [this] (auto)
+        {
+            base_dirty = true;
+            damage_all();
+        };
+        t->on_geometry = [this] (auto)
+        {
+            if (node && !closing)
+            {
+                damage_all();
+                layout();
+                damage_all();
+            }
+        };
+        v->connect(&t->on_title);
+        v->connect(&t->on_geometry);
+        tiles.push_back(std::move(t));
+    }
+
+    // Starts closing; NOW skips the fade, EMIT_CLOSED tells the watchers.
+    void hide(bool now, bool emit_closed)
+    {
+        hide_timer.disconnect();
+        peek_timer.disconnect();
+        if (!node)
+        {
+            return;
+        }
+
+        const bool was_open = !closing;
+        end_peek(!now);
+        on_any_button.disconnect();
+        hovered = -1;
+        pressed = -1;
+        inside  = false;
+        if (now)
+        {
+            drop_card();
+        } else if (!closing)
+        {
+            closing = true;
+            fade.set(0.0, FADE_MS);
+            start_hook();
+        }
+
+        if (was_open && emit_closed)
+        {
+            emit({{"event", "kite-peek/closed"}});
+        }
+    }
+
+    void schedule_hide()
+    {
+        if (!node || closing)
+        {
+            return;
+        }
+
+        hide_timer.set_timeout(std::max(0, (int)hide_delay), [this] ()
+        {
+            if (!inside)
+            {
+                hide(false, true);
+            }
+        });
+    }
+
+    void drop_card()
+    {
+        if (node)
+        {
+            damage_all();
+            wf::scene::remove_child(node);
+            node = nullptr;
+        }
+
+        on_unmapped.disconnect();
+        on_any_button.disconnect();
+        closing = false;
+        tiles.clear();
+        base_tex.release();
+        overlay_tex.release();
+        drawn_scale = 0;
+        maybe_stop_hook();
+    }
+
+    void layout()
+    {
+        const auto og = output->get_relative_geometry();
+        const int n   = tiles.size();
+        double s = 1.0;
+        std::vector<int> widths(n);
+        int ph = 0, total = 0;
+        for (; s > 0.3; s -= 0.05)
+        {
+            ph = std::max(40, (int)(std::max(40, (int)preview_height) * s));
+            const int lo = std::max(40, (int)(std::max(40, (int)min_width) * s));
+            const int hi = std::max(lo, (int)(std::max(40, (int)max_width) * s));
+            total = 2 * CARD_PAD + (n - 1) * TILE_GAP;
+            for (int i = 0; i < n; i++)
+            {
+                auto ws = tiles[i]->preview->window_size();
+                int w   = (ws.height > 0) ? (int)std::round((double)ph * ws.width / ws.height) : lo;
+                widths[i] = std::clamp(w, lo, hi);
+                total += widths[i] + 2 * TILE_PAD;
+            }
+
+            if (total <= og.width - 2 * EDGE)
+            {
+                break;
+            }
+        }
+
+        const int th = TILE_PAD + TITLE_H + TITLE_GAP + ph + TILE_PAD;
+        card.width  = total;
+        card.height = th + 2 * CARD_PAD;
+        card.x = anchor.x + anchor.width / 2 - card.width / 2;
+        card.x = std::clamp(card.x, og.x + EDGE, std::max(og.x + EDGE, og.x + og.width - EDGE - card.width));
+        card.y = anchor.y - GAP - card.height;
+        if (card.y < og.y + EDGE)
+        {
+            // A bar at the top of the screen: below the button instead.
+            card.y = anchor.y + anchor.height + GAP;
+        }
+
+        box = {card.x - SHADOW, card.y - SHADOW, card.width + 2 * SHADOW, card.height + 2 * SHADOW};
+        int x = card.x + CARD_PAD;
+        for (int i = 0; i < n; i++)
+        {
+            auto& t = *tiles[i];
+            t.tile  = {x, card.y + CARD_PAD, widths[i] + 2 * TILE_PAD, th};
+            t.space = {x + TILE_PAD, t.tile.y + TILE_PAD + TITLE_H + TITLE_GAP, widths[i], ph};
+            t.pic   = preview::fit_rect(t.preview->window_size(), t.space);
+            t.close = {t.tile.x + t.tile.width - TILE_PAD - CLOSE + 2, t.tile.y + TILE_PAD, CLOSE, CLOSE};
+            x += t.tile.width + TILE_GAP;
+        }
+
+        base_dirty = true;
+    }
+
+    void damage_all()
+    {
+        if (node)
+        {
+            node->damage(box);
+        }
+    }
+
+    // A tile's background colour: the card's, a little darker under the pointer.
+    wf::color_t tile_color(int i) const
+    {
+        wf::color_t c = card_color;
+        if (i == hovered)
+        {
+            const double k = (i == pressed) ? 0.91 : 0.94;
+            c.r *= k;
+            c.g *= k;
+            c.b *= k;
+        }
+
+        return c;
+    }
+
+    void draw_base(float scale)
+    {
+        preview::canvas_t cv(box.width, box.height, scale);
+        auto cr = cv.cr;
+        cairo_translate(cr, -box.x, -box.y);
+        preview::soft_shadow(cr, card.x, card.y, card.width, card.height, CARD_RADIUS, 0.16, 3, 12);
+        cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+        preview::rounded_rect(cr, card.x, card.y, card.width, card.height, CARD_RADIUS);
+        cairo_fill(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+        preview::set_source(cr, card_color);
+        preview::rounded_rect(cr, card.x, card.y, card.width, card.height, CARD_RADIUS);
+        cairo_fill(cr);
+        cairo_set_source_rgba(cr, 0, 0, 0, 0.10);
+        cairo_set_line_width(cr, 1.0);
+        preview::rounded_rect(cr, card.x + 0.5, card.y + 0.5, card.width - 1, card.height - 1,
+            CARD_RADIUS - 0.5);
+        cairo_stroke(cr);
+
+        for (int i = 0; i < (int)tiles.size(); i++)
+        {
+            auto& t = *tiles[i];
+            if (i == hovered)
+            {
+                preview::set_source(cr, tile_color(i));
+                preview::rounded_rect(cr, t.tile.x, t.tile.y, t.tile.width, t.tile.height, TILE_RADIUS);
+                cairo_fill(cr);
+            }
+
+            auto view = t.preview->view;
+            double x  = t.tile.x + TILE_PAD;
+            const double cy = t.tile.y + TILE_PAD + TITLE_H / 2.0;
+            if (preview::draw_icon(cr, view->get_app_id(), x, cy - ICON / 2.0, ICON, scale))
+            {
+                x += ICON + 8;
+            }
+
+            const int right = (i == hovered) ? t.close.x - 4 : t.tile.x + t.tile.width - TILE_PAD;
+            preview::draw_text(cr, font, view->get_title(), x, cy, right - (int)x, text_color);
+
+            if (i == hovered)
+            {
+                // The close button: a square fill on hover, red under the pointer.
+                const auto& c = t.close;
+                if (close_hovered)
+                {
+                    if (pressed_close && (pressed == i))
+                    {
+                        cairo_set_source_rgba(cr, 0xa8 / 255.0, 0x25 / 255.0, 0x18 / 255.0, 1.0);
+                    } else
+                    {
+                        cairo_set_source_rgba(cr, 0xc4 / 255.0, 0x2b / 255.0, 0x1c / 255.0, 1.0);
+                    }
+
+                    preview::rounded_rect(cr, c.x, c.y, c.width, c.height, CLOSE_RADIUS);
+                    cairo_fill(cr);
+                    cairo_set_source_rgba(cr, 1, 1, 1, 1);
+                } else
+                {
+                    preview::set_source(cr, text_color);
+                }
+
+                const double m = c.width / 2.0, r = 4.5;
+                cairo_set_line_width(cr, 1.0);
+                cairo_move_to(cr, c.x + m - r, c.y + m - r);
+                cairo_line_to(cr, c.x + m + r, c.y + m + r);
+                cairo_move_to(cr, c.x + m + r, c.y + m - r);
+                cairo_line_to(cr, c.x + m - r, c.y + m + r);
+                cairo_stroke(cr);
+            }
+        }
+
+        cv.upload(base_tex);
+    }
+
+    void draw_overlay(float scale)
+    {
+        preview::canvas_t cv(box.width, box.height, scale);
+        auto cr = cv.cr;
+        cairo_translate(cr, -box.x, -box.y);
+        for (int i = 0; i < (int)tiles.size(); i++)
+        {
+            const auto& p = tiles[i]->pic;
+            if ((p.width <= 0) || (p.height <= 0))
+            {
+                continue;
+            }
+
+            cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+            cairo_rectangle(cr, p.x, p.y, p.width, p.height);
+            preview::rounded_rect(cr, p.x, p.y, p.width, p.height, PIC_RADIUS);
+            auto c = tile_color(i);
+            cairo_set_source_rgba(cr, c.r, c.g, c.b, 1.0);
+            cairo_fill(cr);
+            cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
+            cairo_set_source_rgba(cr, 0, 0, 0, 0.08);
+            cairo_set_line_width(cr, 1.0);
+            preview::rounded_rect(cr, p.x + 0.5, p.y + 0.5, p.width - 1, p.height - 1, PIC_RADIUS - 0.5);
+            cairo_stroke(cr);
+        }
+
+        cv.upload(overlay_tex);
+    }
+
+    void paint(const wf::render_target_t& target, const wf::region_t& damage)
+    {
+        const float alpha = fade.value();
+        if (alpha <= 0.0f)
+        {
+            return;
+        }
+
+        if (drawn_scale != target.scale)
+        {
+            base_dirty  = true;
+            drawn_scale = target.scale;
+        }
+
+        if (base_dirty)
+        {
+            draw_base(target.scale);
+            draw_overlay(target.scale);
+            base_dirty = false;
+        }
+
+        preview::draw_texture(base_tex, target, box, damage, alpha);
+        for (auto& t : tiles)
+        {
+            wf::region_t d = damage & t->pic;
+            if (!d.empty())
+            {
+                const float a = t->preview->view->minimized ? MINIMISED_ALPHA : 1.0f;
+                t->preview->draw(target, t->pic, d, alpha * a);
+            }
+        }
+
+        preview::draw_texture(overlay_tex, target, box, damage, alpha);
+    }
+
+    // ------------------------------------------------------------ pointer --
+
+    wf::point_t cursor() const
+    {
+        auto at = wf::get_core().get_cursor_position();
+        auto og = output ? output->get_layout_geometry() : wf::geometry_t{0, 0, 0, 0};
+        return {(int)std::floor(at.x) - og.x, (int)std::floor(at.y) - og.y};
+    }
+
+    void update_hover()
+    {
+        const auto p = cursor();
+        int h = -1;
+        for (int i = 0; i < (int)tiles.size(); i++)
+        {
+            if (tiles[i]->tile & p)
+            {
+                h = i;
+            }
+        }
+
+        const bool ch = (h >= 0) && (tiles[h]->close & p);
+        if ((h == hovered) && (ch == close_hovered))
+        {
+            return;
+        }
+
+        const int before = hovered;
+        hovered = h;
+        close_hovered = ch;
+        base_dirty    = true;
+        damage_all();
+        if (h == before)
+        {
+            return;
+        }
+
+        peek_timer.disconnect();
+        if (h < 0)
+        {
+            end_peek(true);
+        } else if (peek_target)
+        {
+            start_peek(tiles[h]->preview->view);
+        } else
+        {
+            auto v = tiles[h]->preview->view;
+            peek_timer.set_timeout(std::max(0, (int)peek_delay), [this, v] ()
+            {
+                if ((hovered >= 0) && (hovered < (int)tiles.size()) && (tiles[hovered]->preview->view == v))
+                {
+                    start_peek(v);
+                }
+            });
+        }
+    }
+
+    void handle_pointer_enter(wf::pointf_t) override
+    {
+        if (!node || closing)
+        {
+            return;
+        }
+
+        inside = true;
+        hide_timer.disconnect();
+        update_hover();
+    }
+
+    void handle_pointer_motion(wf::pointf_t, uint32_t) override
+    {
+        if (node && !closing)
+        {
+            update_hover();
+        }
+    }
+
+    void handle_pointer_leave() override
+    {
+        inside = false;
+        if (!node || closing)
+        {
+            return;
+        }
+
+        peek_timer.disconnect();
+        if (hovered >= 0)
+        {
+            hovered    = -1;
+            base_dirty = true;
+            damage_all();
+        }
+
+        end_peek(true);
+        schedule_hide();
+    }
+
+    void handle_pointer_button(const wlr_pointer_button_event& ev) override
+    {
+        if (!node || closing)
+        {
+            return;
+        }
+
+        update_hover();
+        if (ev.state == WL_POINTER_BUTTON_STATE_PRESSED)
+        {
+            pressed = hovered;
+            pressed_close = close_hovered;
+            base_dirty    = true;
+            damage_all();
+            return;
+        }
+
+        const int i = pressed;
+        const bool on_close = pressed_close;
+        pressed = -1;
+        base_dirty = true;
+        damage_all();
+        if ((i < 0) || (i != hovered) || (i >= (int)tiles.size()))
+        {
+            return;
+        }
+
+        auto view = tiles[i]->preview->view;
+        if ((ev.button == BTN_MIDDLE) || ((ev.button == BTN_LEFT) && on_close && close_hovered))
+        {
+            view->close();
+        } else if (ev.button == BTN_LEFT)
+        {
+            end_peek(false);
+            emit({{"event", "kite-peek/clicked"}, {"view_id", view->get_id()}});
+            wf::get_core().default_wm->focus_raise_view(view, true);
+            hide(false, true);
+        }
+    }
+
+    // A press anywhere but on the card closes it.
+    wf::signal::connection_t<wf::post_input_event_signal<wlr_pointer_button_event>> on_any_button =
+        [this] (wf::post_input_event_signal<wlr_pointer_button_event> *ev)
+    {
+        if (!node || closing || (ev->event->state != WL_POINTER_BUTTON_STATE_PRESSED))
+        {
+            return;
+        }
+
+        if (!(card & cursor()))
+        {
+            // Not inside this signal handler: the press is still going round.
+            idle.run_once([this] () { hide(false, true); });
+        }
+    };
+
+    wf::signal::connection_t<wf::view_unmapped_signal> on_unmapped = [this] (wf::view_unmapped_signal *ev)
+    {
+        if (peek_target && (ev->view.get() == peek_target.get()))
+        {
+            end_peek(false);
+        }
+
+        faded.erase(ev->view.get());
+        auto it = std::find_if(tiles.begin(), tiles.end(),
+            [&] (auto& t) { return t->preview->view.get() == ev->view.get(); });
+        if (it == tiles.end())
+        {
+            return;
+        }
+
+        damage_all();
+        tiles.erase(it);
+        hovered = -1;
+        pressed = -1;
+        if (tiles.empty())
+        {
+            hide(false, true);
+            return;
+        }
+
+        if (!closing)
+        {
+            layout();
+            damage_all();
+            update_hover();
+        }
+    };
+
+    wf::signal::connection_t<wf::output_pre_remove_signal> on_output_removed = [this] (wf::output_pre_remove_signal *ev)
+    {
+        if (ev->output == output)
+        {
+            hide(true, true);
+            end_peek(false);
+            drop_peek_layer();
+            output = nullptr;
+        }
+    };
+
+    // --------------------------------------------------------------- peek --
+    //
+    // The peeked window is drawn at its place in a layer of our own under the
+    // card (so it needs no raising and nothing to undo, and a minimised window
+    // can be shown without being restored); every other window on the screen
+    // fades out through a 2D transformer named "kite-peek".
+
+    wayfire_toplevel_view peek_target = nullptr;
+    std::unique_ptr<preview::view_preview_t> peek_picture;
+    std::shared_ptr<preview::card_node_t> peek_node;
+    preview::fade_t peek_fade;
+    wf::geometry_t peek_box{0, 0, 0, 0};
+
+    struct faded_t
+    {
+        std::shared_ptr<wf::view_interface_t> ref;
+        std::shared_ptr<wf::scene::view_2d_transformer_t> tr;
+        preview::fade_t fade;
+    };
+    std::map<wf::view_interface_t*, faded_t> faded;
+
+    void start_peek(wayfire_toplevel_view v)
+    {
+        if (!output || (peek_target == v))
+        {
+            return;
+        }
+
+        peek_target = v;
+        peek_picture = std::make_unique<preview::view_preview_t>(v, [this] ()
+        {
+            if (peek_node)
+            {
+                peek_node->damage(peek_box);
+            }
+        });
+        if (peek_node)
+        {
+            peek_node->damage(peek_box);
+        }
+
+        peek_box = v->get_geometry();
+        if (!peek_node)
+        {
+            peek_node = std::make_shared<preview::card_node_t>();
+            peek_node->bbox  = [this] () { return peek_picture ? peek_box : wf::geometry_t{0, 0, 0, 0}; };
+            peek_node->paint = [this] (const wf::render_target_t& t, const wf::region_t& d)
+            {
+                if (peek_picture)
+                {
+                    peek_picture->draw(t, peek_box, d, peek_fade.value());
+                }
+            };
+            // Under the card, over everything else.
+            wf::scene::add_back(output->node_for_layer(wf::scene::layer::OVERLAY), peek_node);
+            peek_fade.set(0.0, 0);
+        }
+
+        peek_fade.set(1.0, PEEK_FADE_MS);
+        peek_node->damage(peek_box);
+
+        // Fade every other window out, and this one (and its dialogs) back in.
+        std::set<wf::view_interface_t*> family;
+        for (auto& f : v->enumerate_views(false))
+        {
+            family.insert(f.get());
+        }
+
+        auto views = output->wset()->get_views(wf::WSET_MAPPED_ONLY | wf::WSET_EXCLUDE_MINIMIZED);
+        for (auto& w : views)
+        {
+            fade_view(w, family.count(w.get()) ? 1.0 : 0.0);
+        }
+
+        start_hook();
+    }
+
+    void fade_view(wayfire_toplevel_view w, double to)
+    {
+        auto it = faded.find(w.get());
+        if (it == faded.end())
+        {
+            if (to >= 1.0)
+            {
+                return;
+            }
+
+            faded_t f;
+            f.ref = w->shared_from_this();
+            f.tr  = std::make_shared<wf::scene::view_2d_transformer_t>(w);
+            w->get_transformed_node()->add_transformer(f.tr, wf::TRANSFORMER_2D, "kite-peek");
+            f.fade.set(1.0, 0);
+            it = faded.emplace(w.get(), std::move(f)).first;
+        }
+
+        it->second.fade.set(to, PEEK_FADE_MS);
+    }
+
+    // Puts the windows back: fading when ANIMATE, else at once.
+    void end_peek(bool animate)
+    {
+        peek_timer.disconnect();
+        if (!peek_target && faded.empty())
+        {
+            return;
+        }
+
+        peek_target = nullptr;
+        if (!animate)
+        {
+            for (auto& [view, f] : faded)
+            {
+                auto tv = wf::toplevel_cast(f.ref.get());
+                if (tv && tv->get_transformed_node())
+                {
+                    tv->get_transformed_node()->rem_transformer("kite-peek");
+                }
+            }
+
+            faded.clear();
+            drop_peek_layer();
+            return;
+        }
+
+        for (auto& [view, f] : faded)
+        {
+            f.fade.set(1.0, PEEK_FADE_MS);
+        }
+
+        peek_fade.set(0.0, PEEK_FADE_MS);
+        start_hook();
+    }
+
+    void drop_peek_layer()
+    {
+        if (peek_node)
+        {
+            peek_node->damage(peek_box);
+            wf::scene::remove_child(peek_node);
+            peek_node = nullptr;
+        }
+
+        peek_picture.reset();
+        maybe_stop_hook();
+    }
+
+    // -------------------------------------------------------------- fades --
+
+    wf::output_t *hook_output = nullptr;
+    wf::effect_hook_t hook = [this] ()
+    {
+        bool busy = false;
+        if (node)
+        {
+            damage_all();
+            busy |= fade.running();
+        }
+
+        if (peek_node)
+        {
+            peek_node->damage(peek_box);
+            busy |= peek_fade.running();
+        }
+
+        for (auto& [view, f] : faded)
+        {
+            const float a = f.fade.value();
+            if (f.tr->alpha != a)
+            {
+                auto tv = wf::toplevel_cast(f.ref.get());
+                tv->get_transformed_node()->begin_transform_update();
+                f.tr->alpha = a;
+                tv->get_transformed_node()->end_transform_update();
+            }
+
+            busy |= f.fade.running();
+        }
+
+        if (!busy)
+        {
+            // Settle on the next idle, never inside the hook itself.
+            idle_settle.run_once([this] () { settle(); });
+        }
+    };
+    wf::wl_idle_call idle_settle;
+
+    void settle()
+    {
+        if (node && closing && !fade.running())
+        {
+            drop_card();
+        }
+
+        for (auto it = faded.begin(); it != faded.end();)
+        {
+            if (!it->second.fade.running() && (it->second.fade.value() >= 1.0))
+            {
+                auto tv = wf::toplevel_cast(it->second.ref.get());
+                tv->get_transformed_node()->rem_transformer("kite-peek");
+                it = faded.erase(it);
+            } else
+            {
+                ++it;
+            }
+        }
+
+        if (!peek_target && peek_node && !peek_fade.running())
+        {
+            drop_peek_layer();
+        }
+
+        maybe_stop_hook();
+    }
+
+    void start_hook()
+    {
+        if (!output)
+        {
+            return;
+        }
+
+        if (hook_output != output)
+        {
+            if (hook_output)
+            {
+                hook_output->render->rem_effect(&hook);
+            }
+
+            output->render->add_effect(&hook, wf::OUTPUT_EFFECT_PRE);
+            hook_output = output;
+        }
+
+        output->render->schedule_redraw();
+    }
+
+    void maybe_stop_hook()
+    {
+        // Only while something fades: a steady card or peek repaints nothing.
+        bool busy = (node && fade.running()) || (peek_node && peek_fade.running());
+        for (auto& [view, f] : faded)
+        {
+            busy |= f.fade.running();
+        }
+
+        if (!busy && hook_output)
+        {
+            hook_output->render->rem_effect(&hook);
+            hook_output = nullptr;
+        }
+    }
+};
+}
+
+DECLARE_WAYFIRE_PLUGIN(kite::kite_peek_t);

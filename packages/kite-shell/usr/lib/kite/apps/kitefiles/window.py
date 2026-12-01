@@ -203,7 +203,6 @@ class FilesWindow(kiteui.Window):
         tb.path.connect("typed", lambda _p, text: self._path_typed(text))
         tb.path.connect("cancelled", lambda *_: self.view.widget.grab_focus())
         tb.search.connect("search-changed", self._search_changed)
-        tb.search.connect("activate", lambda *_: self._search_deep())
         tb.search.connect("stop-search", lambda *_: self.end_search())
         outer.pack_start(tb, False, False, 0)
 
@@ -580,6 +579,7 @@ class FilesWindow(kiteui.Window):
         writable = self.is_folder() and os.access(self.location, os.W_OK)
         for name in ("new-folder", "new-text-file", "paste"):
             self._enable(name, writable)
+        self.toolbar.new.set_sensitive(writable)       # its menu would offer nothing
         for name in ("terminal-here", "bookmark", "properties-here"):
             self._enable(name, self.is_folder())
         self._enable("empty-trash", not trash.is_empty())
@@ -767,9 +767,12 @@ class FilesWindow(kiteui.Window):
         self._enable("open-new-tab", any(e.is_dir for e in entries))
         self._enable("select-none", has)
         if self.preview.get_visible():
-            folder = Entry(self.location) if self.is_folder() and not entries else None
-            if folder is not None and self.location == HOME:
-                folder.name = "Home"
+            folder = None
+            if not entries:
+                where = page.search_root if page.search_mode else self.location
+                folder = Entry(where) if where and where.startswith("/") else None
+                if folder is not None:
+                    folder.name = ("Results in %s" if page.search_mode else "%s") % self._tab_title(where)
             self.preview.show_items(entries, folder, total)
 
     def select_all(self):
@@ -1012,13 +1015,22 @@ class FilesWindow(kiteui.Window):
             (K.KEY_F5, 0): self.reload, (K.KEY_r, ctrl): self.reload,
             (K.KEY_Left, alt): self.go_back, (K.KEY_Right, alt): self.go_forward,
             (K.KEY_Up, alt): self.go_up, (K.KEY_Home, alt): self.go_home,
-            (K.KEY_h, ctrl): lambda: self.activate_action("show-hidden", None),
-            (K.KEY_p, alt): lambda: self.activate_action("preview", None),
+            (K.KEY_h, ctrl): lambda: self._toggle("show-hidden"),
+            (K.KEY_p, alt): lambda: self._toggle("preview"),
         }
         fn = table.get((key, mods))
         if fn is not None:
             fn()
             return True
+        # Enter in the two fields (also where an input method keeps the entry
+        # from emitting "activate").
+        if in_entry and key in (K.KEY_Return, K.KEY_KP_Enter) and not mods:
+            if focus is self.toolbar.path.entry:
+                self._path_typed(focus.get_text())
+                return True
+            if focus is self.toolbar.search:
+                self._search_deep()
+                return True
         if in_entry:
             return False
         table = {
@@ -1043,6 +1055,10 @@ class FilesWindow(kiteui.Window):
         if focus is not self.view.widget:
             return self.view._key(self.view.widget, event)
         return False
+
+    def _toggle(self, name):
+        action = self.lookup_action(name)
+        action.change_state(GLib.Variant.new_boolean(not action.get_state().get_boolean()))
 
     @staticmethod
     def _base_keyval(event):

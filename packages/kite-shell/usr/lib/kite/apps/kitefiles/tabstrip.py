@@ -23,6 +23,7 @@ TAB_MIN, TAB_MAX = 96, 216
 TAB_TARGET = "application/x-kite-files-tab"
 URI_TARGET = "text/uri-list"
 HOVER_OPEN_MS = 700
+DRAG_ROOM = 48
 
 
 class TabButton(Gtk.EventBox):
@@ -62,6 +63,8 @@ class TabButton(Gtk.EventBox):
         body.pack_start(self.icon, False, False, 0)
         body.pack_start(self.label, True, True, 0)
         body.pack_end(self.close, False, False, 0)
+        self.close.set_no_show_all(True)
+        self.close.get_child().show()
         outer.pack_start(foot_l, False, False, 0)
         outer.pack_start(body, True, True, 0)
         outer.pack_start(foot_r, False, False, 0)
@@ -103,6 +106,13 @@ class TabButton(Gtk.EventBox):
         self.set_tooltip_text(title)
         ctx = self.outer.get_style_context()
         (ctx.add_class if active else ctx.remove_class)("active")
+        self._show_close()
+
+    def _show_close(self):
+        """The close button takes room only on the chosen tab and under the
+        pointer, so narrow tabs keep more of their names."""
+        ctx = self.outer.get_style_context()
+        self.close.set_visible(ctx.has_class("active") or ctx.has_class("hover"))
 
     def set_before_active(self, on):
         ctx = self.outer.get_style_context()
@@ -130,11 +140,13 @@ class TabButton(Gtk.EventBox):
 
     def _enter(self, _w, event):
         self.outer.get_style_context().add_class("hover")
+        self._show_close()
         return False
 
     def _leave(self, _w, event):
         if event.detail != Gdk.NotifyType.INFERIOR:
             self.outer.get_style_context().remove_class("hover")
+            self._show_close()
         return False
 
     # ------------------------------------------------------ drag and drop --
@@ -222,6 +234,10 @@ class TabStrip(Gtk.Box):
         self.plus.set_can_focus(False)
         self.plus.connect("clicked", lambda *_: self.on_new())
         self.pack_start(self.plus, False, False, 0)
+        # Room to grab the window by, as Windows keeps beside its tabs.
+        grip = Gtk.Box()
+        grip.set_size_request(DRAG_ROOM, -1)
+        self.pack_start(grip, False, False, 0)
         self._scroll_source = 0
 
     def sync(self, model, title_of, icon_of):

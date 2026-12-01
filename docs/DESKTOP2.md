@@ -221,6 +221,44 @@ Start's canvas, and the current KiteOS desktop.
   taskbar search if it ever exists, Start's search); slider tracks and
   thumbs (round); progress bars. Everything that is clicked as a button, a
   tile, a list row or a text field in a form stays a rounded rectangle.
+
+  The steps (named in `kite-ui.css`'s header; height ÷ 8, rounded to the
+  nearest step): **xs 3 px** (up to 27 px), **s 4 px** (28 to 35 px), **m 5
+  px** (36 to 43 px), **l 6 px** (44 to 59 px), **panel 8 px** (cards, menus,
+  pop-ups, dialogs, windows), **surface 12 px** (Start, quick settings, the
+  lock card), **pill 999 px**. A filled thing inside a padded one stays
+  concentric: outer = inner + padding. Decisions, element by element:
+
+  | Element | Height | Corners |
+  |---|---|---|
+  | Button (`kite-pill`, `kite-round`), text field, drop-down list | 36 px | 5 px |
+  | Compact button, drop-down (Settings), dialog button, menu item | 28 to 34 px | 4 px |
+  | Header-bar button and field | 28 px | 4 px |
+  | Segmented control: track / chosen part | 36 / 30 px | 7 / 4 px (header: 28 / 24 px, 5 / 3 px) |
+  | Side-bar row (Settings, Task Manager, App Centre, Files) | 36 to 38 px | 5 px |
+  | Small icon button (notification close, tab close) | 20 to 24 px | 3 px |
+  | Terminal tab, notification action | 28 to 30 px | 4 px |
+  | Image Viewer dock button | 38 px | 5 px |
+  | Task Manager performance tile (two lines) | about 48 px | 6 px |
+  | Calculator key | 52 px | 6 px |
+  | Banner, wallpaper and login-background thumbnail | 40 to 86 px | 6 px |
+  | Picture tile round a thumbnail (thumbnail 6 + 4 px padding) | about 95 px | 10 px |
+  | Start app tile (hover and selection fill) | about 90 px | 8 px |
+  | Start folder icon (2 x 2 icons) | 47 px | 6 px |
+  | Card, list frame, menu, pop-over, dialog, notification card, window top, Image Viewer dock | any | 8 px |
+  | Tooltip | 26 to 40 px | 5 px |
+  | Task Manager graph (drawn) | any | height ÷ 8, 3 to 8 px |
+  | Start drawer, lock card (quick settings: the panel agent) | large | 12 px |
+  | Key cap in a shortcut list (it is read as a key, not a tag) | 22 px | 3 px |
+  | Lock screen: password box, arrow, corner buttons | 40 px | 5 px |
+  | Toggle switch, slider track, progress bar, scroll-bar thumb | any | pill |
+  | Slider thumb: a 20 px white disc, accent dot that grows on hover/press | 20 px | round |
+  | Check box (accent, bold white tick) / radio button (grey disc; accent, white dot) | 20 px | 4 px / round |
+  | Status tag, small label (`kite-chip`, `kite-tag`: "Needed", zoom "100 %", App Centre badges, Drivers states, lock battery) | 24 to 40 px | pill |
+  | Counter (`kite-badge`, accent fill) | 18 px | pill |
+  | Volume and brightness pop-up | 42 px | pill (a capsule, as Windows 11's) |
+  | Start's search field (`entry.kite-search-bar` for any other standalone search) | 36 px | pill |
+  | Search field of a page or a find bar (Settings, Task Manager, Text Editor, App Centre) | 28 to 36 px | 4 to 5 px, a field like any other, as in Windows 11's Settings and Notepad |
 - **Type**: Inter. Page titles large and bold (the family's "expressive"
   headline: 24 to 28 px), section labels small and muted, body 10 pt.
 - **Tone: professional** (owner, 2026-12-01, on the first icon sheets: "we

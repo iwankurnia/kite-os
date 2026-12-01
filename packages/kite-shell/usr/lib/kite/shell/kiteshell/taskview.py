@@ -1,0 +1,725 @@
+"""Task view: search by typing and a strip of desktops, as in Windows 11.
+
+The window pictures are the compositor's (Wayfire's `scale`, with KiteOS's
+white pill labels). While scale is on, the shell adds two layer-shell
+surfaces (namespace `kite-taskview`, layer OVERLAY):
+
+* the **search field**, a white pill at the top centre. It holds the
+  keyboard, so what is typed shows there; Wayfire's `scale-title-filter`
+  hears the same keys and hides the windows whose title and app id do not
+  hold the text. Backspace takes a letter off, Escape clears the text (a
+  second Escape closes Task view), Enter opens the first window that
+  matches (the most recently used one).
+* the **desktop strip** above the taskbar: one card per desktop (a small
+  picture of its wallpaper and windows, its name), the current one marked
+  with the accent, "New desktop" at the end, a close button on the card
+  under the pointer. Click switches (Task view then shows that desktop's
+  windows), right-click renames in place.
+
+scale cannot open on a desktop without windows; Task view then shows the
+strip alone over a dimmed screen with "No windows on this desktop".
+
+Switching desktops with the keys (Ctrl+Super+Left/Right, vswitch) shows the
+desktop's name for a moment in the middle of the screen.
+
+Actions of org.kiteos.Shell (`kite-shell-action NAME`): `task-view`
+(open/close, also on a desktop without windows), `desktop-new` (add one and
+go there), `desktop-close` (close the one on screen), `desktop-left`,
+`desktop-right`.
+
+Battery: while Task view is closed nothing runs but the shell's one
+compositor watch, which is silent until a plug-in starts or stops or the
+desktop changes. The surfaces are built on first use and only hidden after.
+
+    python3 -m kiteshell.taskview      run it alone (testing)
+"""
+import os
+import sys
+import time
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
+
+from . import desktops, wf  # noqa: E402
+
+NAMESPACE = "kite-taskview"
+SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
+SHADOW = 12              # px round a floating card for its shadow
+OSD_MS = 900
+BOUNCE_S = 0.3           # scale on and off this fast: it found no windows
+WATCHDOG_MS = 1200       # a step of a switch that never reports back
+EVENTS = ["plugin-activation-state-changed", "wset-workspace-changed"]
+
+
+# ------------------------------------------------------------ pure logic --
+
+def thumb_size(output_width, output_height, count, has_new):
+    """Size of one desktop's picture in the strip: at most 176 px wide, all
+    cards and gaps inside 90 % of the screen, the screen's shape."""
+    cards = count + (1 if has_new else 0)
+    room = int(output_width * 0.9) - 2 * SHADOW - 24 - (cards - 1) * 12 - cards * 12
+    width = max(96, min(176, room // max(cards, 1)))
+    ratio = (output_height / output_width) if output_width > 0 else 0.5625
+    return width, max(40, int(round(width * ratio)))
+
+
+def first_match(views, text):
+    """The window Enter opens: the most recently used one that matches."""
+    found = [v for v in wf.order_views(views) if desktops.match(v, text)] if text else wf.order_views(views)
+    return found[0] if found else None
+
+
+def typed(keyval, state):
+    """The character a key adds to the search, or None."""
+    if state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK
+                | Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.MOD4_MASK):
+        return None
+    code = Gdk.keyval_to_unicode(keyval)
+    if code < 32 or code == 127:
+        return None
+    return chr(code)
+
+
+# -------------------------------------------------------------------- UI --
+
+_css_loaded = False
+
+
+def load_css():
+    global _css_loaded
+    if _css_loaded:
+        return
+    _css_loaded = True
+    path = os.path.join(SHARE, "taskview.css")
+    screen = Gdk.Screen.get_default()
+    if screen is None or not os.path.exists(path):
+        return
+    provider = Gtk.CssProvider()
+    try:
+        provider.load_from_path(path)
+    except GLib.Error as e:
+        print("kiteshell.taskview: %s" % e.message, file=sys.stderr)
+        return
+    Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+def layer_window(title, css, layer="OVERLAY", anchors=(), margins=None, keyboard="NONE", exclusive=False):
+    gi.require_version("GtkLayerShell", "0.1")
+    from gi.repository import GtkLayerShell as L
+    win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL, decorated=False, resizable=False)
+    win.set_title(title)
+    if L.is_supported():
+        L.init_for_window(win)
+        L.set_namespace(win, NAMESPACE)
+        L.set_layer(win, getattr(L.Layer, layer))
+        for edge in anchors:
+            L.set_anchor(win, getattr(L.Edge, edge), True)
+        for edge, px in (margins or {}).items():
+            L.set_margin(win, getattr(L.Edge, edge), px)
+        L.set_keyboard_mode(win, getattr(L.KeyboardMode, keyboard))
+        if exclusive:            # scale lays the windows out in what is left
+            L.auto_exclusive_zone_enable(win)
+    win.set_app_paintable(True)
+    visual = win.get_screen().get_rgba_visual()
+    if visual is not None:
+        win.set_visual(visual)
+    win.get_style_context().add_class(css)
+    win.connect("delete-event", lambda *_: True)
+    return win
+
+
+def set_keyboard(win, mode):
+    from gi.repository import GtkLayerShell as L
+    if L.is_supported() and L.is_layer_window(win):
+        L.set_keyboard_mode(win, getattr(L.KeyboardMode, mode))
+
+
+def accent(widget):
+    ok, colour = widget.get_style_context().lookup_color("theme_selected_bg_color")
+    return colour if ok else Gdk.RGBA(0.1, 0.45, 0.9, 1)
+
+
+def rounded(cr, x, y, w, h, r):
+    import math
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+    cr.close_path()
+
+
+class Card:
+    """One desktop in the strip."""
+
+    def __init__(self, view, index, name):
+        self.view = view
+        self.index = index
+        self.box = Gtk.EventBox(visible_window=False)
+        self.box.get_style_context().add_class("tv-card")
+        self.box.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK
+                            | Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK)
+        overlay = Gtk.Overlay()
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.area = Gtk.DrawingArea()
+        self.area.set_size_request(*view.thumb)
+        self.area.connect("draw", self.draw)
+        self.label = Gtk.Label(label=name, xalign=0.5, ellipsize=Pango.EllipsizeMode.END, max_width_chars=16)
+        self.label.get_style_context().add_class("tv-name")
+        self.entry = None
+        self.name_slot = Gtk.Box()
+        self.name_slot.set_center_widget(self.label)
+        column.pack_start(self.area, False, False, 0)
+        column.pack_start(self.name_slot, False, False, 0)
+        overlay.add(column)
+        self.close = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU)
+        self.close.set_tooltip_text("Close desktop")
+        self.close.get_style_context().add_class("tv-close")
+        self.close.set_halign(Gtk.Align.END)
+        self.close.set_valign(Gtk.Align.START)
+        self.close.set_margin_top(4)
+        self.close.set_margin_end(4)
+        self.close.set_no_show_all(True)
+        self.close.connect("clicked", lambda _b: view.on_close_desktop(index))
+        overlay.add_overlay(self.close)
+        self.box.add(overlay)
+        if index == view.current:
+            self.box.get_style_context().add_class("current")
+        self.box.connect("enter-notify-event", self.on_enter)
+        self.box.connect("leave-notify-event", self.on_leave)
+        self.box.connect("button-release-event", self.on_release)
+
+    def on_enter(self, *_a):
+        self.box.get_style_context().add_class("hover")
+        if self.view.model.count > 1:
+            self.close.show()
+        self.area.queue_draw()
+
+    def on_leave(self, _w, event):
+        if event.detail == Gdk.NotifyType.INFERIOR:
+            return
+        self.box.get_style_context().remove_class("hover")
+        self.close.hide()
+        self.area.queue_draw()
+
+    def on_release(self, _w, event):
+        if self.entry is not None:
+            return False
+        if event.button == 1:
+            self.view.on_pick_desktop(self.index)
+        elif event.button == 3:
+            self.start_rename()
+        return True
+
+    # ---- rename in place ----
+    def start_rename(self):
+        if self.view.renaming is not None:
+            self.view.renaming.finish(save=True)
+        self.view.renaming = self
+        self.entry = Gtk.Entry(text=self.label.get_text(), width_chars=14, max_length=40)
+        self.entry.get_style_context().add_class("tv-rename")
+        self.entry.connect("activate", lambda _e: self.finish(save=True))
+        self.entry.connect("key-press-event", self.on_key)
+        self.entry.connect("focus-out-event", lambda *_a: self.finish(save=True) and False)
+        self.label.hide()
+        self.name_slot.set_center_widget(self.entry)
+        self.entry.show()
+        self.view.keyboard_to_strip(True)
+        self.entry.grab_focus()
+
+    def on_key(self, _e, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.finish(save=False)
+            return True
+        return False
+
+    def finish(self, save):
+        if self.entry is None:
+            return False
+        text, entry = self.entry.get_text(), self.entry
+        self.entry = None
+        self.view.renaming = None
+        entry.destroy()
+        self.name_slot.set_center_widget(self.label)
+        self.label.show()
+        self.view.keyboard_to_strip(False)
+        if save:
+            self.view.model.rename(self.index, text)    # the model's listener rebuilds the strip
+        return False
+
+    # ---- the picture ----
+    def draw(self, area, cr):
+        w, h = area.get_allocated_width(), area.get_allocated_height()
+        view = self.view
+        radius = 6
+        rounded(cr, 0.5, 0.5, w - 1, h - 1, radius)
+        cr.save()
+        cr.clip()
+        picture = view.wallpaper(w, h)
+        if picture is not None:
+            Gdk.cairo_set_source_pixbuf(cr, picture, 0, 0)
+            cr.paint()
+        else:
+            cr.set_source_rgba(0.85, 0.87, 0.9, 1)
+            cr.paint()
+        sx = w / float(view.out_w or 1)
+        sy = h / float(view.out_h or 1)
+        for v, d in view.placed:
+            if d != self.index or v.get("minimized"):
+                continue
+            g = v.get("geometry") or {}
+            x = (g.get("x", 0) - (d - view.current) * view.out_w) * sx
+            y = g.get("y", 0) * sy
+            ww, hh = max(4, g.get("width", 0) * sx), max(3, g.get("height", 0) * sy)
+            rounded(cr, x + 0.5, y + 0.5, ww - 1, hh - 1, 2)
+            cr.set_source_rgba(1, 1, 1, 0.94)
+            cr.fill_preserve()
+            cr.set_source_rgba(0, 0, 0, 0.18)
+            cr.set_line_width(1)
+            cr.stroke()
+        cr.restore()
+        current = self.index == view.current
+        hover = self.box.get_style_context().has_class("hover")
+        if current or hover:
+            colour = accent(area) if current else Gdk.RGBA(0, 0, 0, 0.25)
+            rounded(cr, 1, 1, w - 2, h - 2, radius)
+            cr.set_source_rgba(colour.red, colour.green, colour.blue, colour.alpha)
+            cr.set_line_width(2)
+            cr.stroke()
+        else:
+            rounded(cr, 0.5, 0.5, w - 1, h - 1, radius)
+            cr.set_source_rgba(0, 0, 0, 0.12)
+            cr.set_line_width(1)
+            cr.stroke()
+        return True
+
+
+class TaskView:
+    def __init__(self, app):
+        self.app = app
+        self.model = desktops.get()
+        self.model.connect(self.on_model_changed)
+        self.open = False
+        self.mode = None                  # "scale" | "alone"
+        self.scale_on = False
+        self.scale_since = 0.0
+        self.chain = None                 # a switch in steps: {"kind", "stage", ...}
+        self.watchdog = 0
+        self.text = ""
+        self.renaming = None
+        self.search = self.strip = self.backdrop = self.osd = None
+        self.placed, self.current = [], 0
+        self.out_w, self.out_h = 1366, 768
+        self.thumb = (160, 90)
+        self.pictures = {}                # (path, w, h) -> pixbuf
+        self.osd_timer = 0
+        for name, handler in (("task-view", lambda *_a: self.toggle()),
+                              ("desktop-new", lambda *_a: self.model.add(then_switch=True)),
+                              ("desktop-close", lambda *_a: self.model.close(self.model.current())),
+                              ("desktop-left", lambda *_a: self.model.step(-1)),
+                              ("desktop-right", lambda *_a: self.model.step(1))):
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", handler)
+            app.add_action(action)
+        self.watch = wf.Watch(self.on_event, EVENTS)
+        GLib.idle_add(self.first_sync)
+
+    def first_sync(self):
+        self.model.sync_grid()
+        return False
+
+    # ---- the compositor's news ----
+    def on_event(self, event):
+        self.model.on_event(event)
+        kind = event.get("event")
+        if kind == "plugin-activation-state-changed":
+            plugin, state = event.get("plugin"), bool(event.get("state"))
+            if plugin == "scale":
+                self.on_scale(state)
+            elif plugin == "vswitch" and not state:
+                self.on_switched()
+        elif kind == "wset-workspace-changed":
+            if not self.open and self.chain is None:
+                x = (event.get("new-workspace") or {}).get("x")
+                if isinstance(x, int):
+                    self.show_osd(x)
+
+    def on_scale(self, on):
+        self.scale_on = on
+        if on:
+            self.scale_since = time.monotonic()
+            if self.chain is not None and self.chain["stage"] == "scale-on":
+                self.end_chain()
+            if not self.open or self.mode != "scale":
+                self.show("scale")
+            return
+        chain = self.chain
+        if chain is not None and chain["stage"] == "scale-off":
+            self.next_step()
+        elif chain is not None:
+            pass                           # its own step reports back
+        elif self.open and self.mode == "scale":
+            if time.monotonic() - self.scale_since < BOUNCE_S and not self.model.views_on(self.model.current()):
+                self.show("alone")
+            else:
+                self.hide()
+
+    def on_switched(self):
+        if self.chain is not None and self.chain["stage"] == "vswitch":
+            self.reopen()
+
+    # ---- open and close ----
+    def toggle(self):
+        if self.open:
+            self.close()
+        elif self.model.views_on(self.model.current()):
+            try:
+                wf.call("scale/toggle")
+            except wf.Error as e:
+                print("kiteshell.taskview: %s" % e)
+        else:
+            self.show("alone")
+
+    def close(self):
+        self.end_chain()
+        if self.scale_on:
+            try:
+                wf.call("scale/toggle")
+            except wf.Error:
+                pass
+        self.hide()
+
+    def show(self, mode):
+        self.build()
+        self.open, self.mode = True, mode
+        self.set_text("")
+        self.refresh()
+        if mode == "scale":
+            if self.backdrop.get_visible():
+                self.backdrop.hide()
+            set_keyboard(self.search, "EXCLUSIVE")
+            self.search.show()
+        else:
+            self.search.hide()
+            self.backdrop.show_all()
+        self.strip.show()
+
+    def hide(self):
+        self.open, self.mode = False, None
+        if self.renaming is not None:
+            self.renaming.finish(save=True)
+        for win in (self.search, self.strip, self.backdrop):
+            if win is not None:
+                win.hide()
+        self.text = ""
+
+    # ---- switching desktops from the strip, step by step ----
+    def start_chain(self, kind, **data):
+        self.end_chain()
+        self.chain = dict(kind=kind, **data)
+        self.set_text("")
+        self.watchdog = GLib.timeout_add(WATCHDOG_MS, self.on_watchdog)
+        if self.scale_on:
+            self.chain["stage"] = "scale-off"
+            try:
+                wf.call("scale/toggle")
+            except wf.Error:
+                self.next_step()
+        else:
+            self.next_step()
+
+    def next_step(self):
+        chain = self.chain
+        kind = chain["kind"]
+        if kind == "switch":
+            if chain["target"] == self.model.current():
+                self.reopen()
+            else:
+                chain["stage"] = "vswitch"
+                self.model.switch(chain["target"])
+        elif kind == "close":
+            chain["stage"] = "closing"
+            if not self.model.close(chain["target"], done=self.reopen):
+                self.reopen()
+        elif kind == "restart":
+            self.reopen()
+        elif kind == "focus":
+            self.end_chain()
+            try:
+                wf.call("window-rules/focus-view", {"id": chain["view"]})
+            except wf.Error:
+                pass
+            self.hide()
+
+    def reopen(self):
+        """After a step: scale again on the desktop now on screen, or the
+        strip alone when it has no windows."""
+        if self.chain is None:
+            return
+        self.refresh()
+        if self.model.views_on(self.model.current()):
+            self.chain["stage"] = "scale-on"
+            try:
+                wf.call("scale/toggle")
+            except wf.Error:
+                self.end_chain()
+        else:
+            self.end_chain()
+            self.show("alone")
+
+    def end_chain(self):
+        self.chain = None
+        if self.watchdog:
+            GLib.source_remove(self.watchdog)
+            self.watchdog = 0
+
+    def on_watchdog(self):
+        self.watchdog = 0
+        if self.chain is not None:
+            stage = self.chain["stage"]
+            if stage in ("vswitch", "scale-off"):
+                self.reopen() if stage == "vswitch" else self.next_step()
+                if self.chain is not None:
+                    self.watchdog = GLib.timeout_add(WATCHDOG_MS, self.on_watchdog)
+            else:
+                self.end_chain()
+                if not self.scale_on and self.open and self.mode == "scale":
+                    self.show("alone")
+        return False
+
+    # ---- what the strip asks ----
+    def on_pick_desktop(self, index):
+        if self.chain is not None:
+            return
+        if index == self.current and self.mode == "scale":
+            return
+        self.start_chain("switch", target=index)
+
+    def on_new_desktop(self, *_a):
+        if self.chain is None:
+            self.model.add()
+
+    def on_close_desktop(self, index):
+        if self.chain is None:
+            self.start_chain("close", target=index)
+
+    def on_model_changed(self):
+        if self.open and self.renaming is None:
+            self.refresh()
+
+    # ---- the search field ----
+    def set_text(self, text):
+        self.text = text
+        if self.search is None:
+            return
+        if text:
+            self.query.set_text(text)
+            self.query.get_style_context().remove_class("placeholder")
+        else:
+            self.query.set_text("Type to search windows")
+            self.query.get_style_context().add_class("placeholder")
+        views = [v for v, d in self.placed if d in (self.current, -1)] if text else []
+        none = bool(text) and not any(desktops.match(v, text) for v in views)
+        self.note.set_visible(none)
+
+    def on_search_key(self, _w, event):
+        key = event.keyval
+        if key == Gdk.KEY_Escape:
+            if self.text:
+                # scale-title-filter forgets its text only when scale ends
+                self.start_chain("restart")
+            else:
+                self.close()
+        elif key == Gdk.KEY_BackSpace:
+            if self.text:
+                self.set_text(self.text[:-1])
+        elif key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            views = [v for v, d in self.placed if d in (self.current, -1)]
+            target = first_match(views, self.text)
+            if target is not None:
+                self.start_chain("focus", view=target["id"])
+            elif not self.text:
+                self.close()
+        else:
+            char = typed(key, event.state)
+            if char is not None:
+                self.set_text(self.text + char)
+        return True
+
+    def keyboard_to_strip(self, on):
+        set_keyboard(self.strip, "EXCLUSIVE" if on else "NONE")
+        if self.mode == "scale":
+            set_keyboard(self.search, "NONE" if on else "EXCLUSIVE")
+        else:
+            set_keyboard(self.backdrop, "NONE" if on else "EXCLUSIVE")
+
+    # ---- building ----
+    def build(self):
+        if self.search is not None:
+            return
+        load_css()
+        self.search = layer_window("KiteOS Task view search", "kite-taskview",
+                                   anchors=("TOP",), margins={"TOP": 20 - SHADOW}, keyboard="EXCLUSIVE",
+                                   exclusive=True)
+        pill = Gtk.Box(spacing=10, margin=SHADOW)
+        pill.get_style_context().add_class("tv-search")
+        icon = Gtk.Image.new_from_icon_name("system-search-symbolic", Gtk.IconSize.MENU)
+        self.query = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        self.query.get_style_context().add_class("query")
+        self.query.set_hexpand(True)
+        self.note = Gtk.Label(label="No matches")
+        self.note.get_style_context().add_class("note")
+        self.note.set_no_show_all(True)
+        pill.pack_start(icon, False, False, 0)
+        pill.pack_start(self.query, True, True, 0)
+        pill.pack_end(self.note, False, False, 0)
+        pill.set_size_request(360, -1)
+        self.search.add(pill)
+        pill.show_all()
+        self.search.connect("key-press-event", self.on_search_key)
+
+        self.strip = layer_window("KiteOS desktops", "kite-taskview",
+                                  anchors=("BOTTOM",), margins={"BOTTOM": 16 - SHADOW}, exclusive=True)
+        self.row = Gtk.Box(spacing=12, margin=SHADOW)
+        self.row.get_style_context().add_class("tv-strip")
+        self.strip.add(self.row)
+        self.row.show()
+
+        self.backdrop = layer_window("KiteOS Task view", "kite-taskview-backdrop", layer="TOP",
+                                     anchors=("TOP", "BOTTOM", "LEFT", "RIGHT"), keyboard="EXCLUSIVE")
+        empty = Gtk.Label(label="No windows on this desktop", halign=Gtk.Align.CENTER,
+                          valign=Gtk.Align.CENTER)
+        empty.get_style_context().add_class("tv-empty")
+        self.backdrop.add(empty)
+        self.backdrop.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.backdrop.connect("button-press-event", lambda *_a: self.close() or True)
+        self.backdrop.connect("key-press-event", self.on_backdrop_key)
+
+    def on_backdrop_key(self, _w, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.close()
+        return True
+
+    def refresh(self):
+        """Read where the windows are (one list-views) and redraw the strip."""
+        if self.strip is None:
+            return
+        info = self.model.focused_output()
+        geo = info.get("geometry") or {}
+        self.out_w, self.out_h = geo.get("width") or self.out_w, geo.get("height") or self.out_h
+        self.current = (info.get("workspace") or {}).get("x", 0)
+        self.placed = self.model.placed_views()
+        count = self.model.count
+        has_new = count < desktops.MAX_DESKTOPS
+        self.thumb = thumb_size(self.out_w, self.out_h, count, has_new)
+        for child in self.row.get_children():
+            child.destroy()
+        for i, name in enumerate(self.model.names()):
+            card = Card(self, i, name)
+            self.row.pack_start(card.box, False, False, 0)
+        if has_new:
+            self.row.pack_start(self.new_card(), False, False, 0)
+        self.row.show_all()
+        self.strip.resize(1, 1)
+        self.set_text(self.text)
+
+    def new_card(self):
+        box = Gtk.EventBox(visible_window=False)
+        box.get_style_context().add_class("tv-card")
+        box.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.ENTER_NOTIFY_MASK
+                       | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        frame = Gtk.Box()
+        frame.get_style_context().add_class("tv-new")
+        frame.set_size_request(*self.thumb)
+        plus = Gtk.Image.new_from_icon_name("list-add-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
+        frame.set_center_widget(plus)
+        label = Gtk.Label(label="New desktop")
+        label.get_style_context().add_class("tv-name")
+        column.pack_start(frame, False, False, 0)
+        column.pack_start(label, False, False, 0)
+        box.add(column)
+        box.connect("enter-notify-event", lambda *_a: frame.get_style_context().add_class("hover"))
+        box.connect("leave-notify-event", lambda *_a: frame.get_style_context().remove_class("hover"))
+        box.connect("button-release-event", lambda _b, e: e.button == 1 and self.on_new_desktop())
+        return box
+
+    def wallpaper(self, w, h):
+        from . import wallpaper
+        path = wallpaper.wallpaper_path()
+        key = (path, w, h)
+        if key not in self.pictures:
+            self.pictures.clear()
+            try:
+                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, w * 3, h * 3, True)
+                sw, sh, left, top = wallpaper.cover(pb.get_width(), pb.get_height(), w, h)
+                pb = pb.scale_simple(sw, sh, GdkPixbuf.InterpType.BILINEAR)
+                self.pictures[key] = pb.new_subpixbuf(left, top, w, h)
+            except (GLib.Error, ValueError):
+                self.pictures[key] = None
+        return self.pictures[key]
+
+    # ---- the desktop's name when switching by keys ----
+    def show_osd(self, index):
+        if self.osd is None:
+            import cairo
+            load_css()
+            self.osd = layer_window("KiteOS desktop name", "kite-taskview")
+            self.osd.connect("realize", lambda w: w.input_shape_combine_region(cairo.Region()))
+            pill = Gtk.Box(margin=SHADOW)
+            pill.get_style_context().add_class("tv-osd")
+            self.osd_label = Gtk.Label()
+            pill.set_center_widget(self.osd_label)
+            self.osd.add(pill)
+            pill.show_all()
+        names = self.model.names()
+        self.osd_label.set_text(names[index] if 0 <= index < len(names) else desktops.default_name(index))
+        if self.osd_timer:
+            GLib.source_remove(self.osd_timer)
+        self.osd_timer = GLib.timeout_add(OSD_MS, self.hide_osd)
+        self.osd.resize(1, 1)
+        self.osd.show()
+
+    def hide_osd(self):
+        self.osd_timer = 0
+        if self.osd is not None:
+            self.osd.hide()
+        return False
+
+
+_state = None
+
+
+def start(app):
+    """Called once by kite-shell after its application has started."""
+    global _state
+    if _state is None:
+        _state = TaskView(app)
+    return _state
+
+
+def stop(_app):
+    if _state is not None and _state.watch is not None:
+        _state.watch.close()
+
+
+def main(argv=None):
+    argv = sys.argv if argv is None else argv
+    if len(argv) > 1 and argv[1] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    app = Gtk.Application(application_id=os.environ.get("KITE_SHELL_APP_ID", "org.kiteos.Shell.Test.Taskview"))
+
+    def startup(a):
+        a.hold()
+        start(a)
+    app.connect("startup", startup)
+    app.connect("activate", lambda a: None)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, app.quit)
+    return app.run(argv[:1])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

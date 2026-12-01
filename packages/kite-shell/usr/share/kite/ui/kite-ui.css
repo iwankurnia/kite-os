@@ -120,6 +120,15 @@ button.kite-pill.suggested-action:hover, button.kite-round.suggested-action:hove
     background-color: shade(@kite_accent, 1.08);
 }
 button.kite-pill.suggested-action:active { background-color: shade(@kite_accent, 0.92); }
+/* Switched off, an accent button is a plain grey one (Windows 11 does the
+ * same), not a washed-out accent that reads as a glitch. */
+button.kite-pill.suggested-action:disabled, button.kite-round.suggested-action:disabled {
+    opacity: 1;
+    background-color: @kite_fill;
+    color: alpha(@theme_fg_color, 0.40);
+}
+button.kite-pill.suggested-action:disabled image, button.kite-pill.suggested-action:disabled label,
+button.kite-round.suggested-action:disabled image { color: alpha(@theme_fg_color, 0.40); }
 button.kite-pill.destructive-action { background-color: @kite_danger; color: #ffffff; }
 button.kite-pill.destructive-action:hover { background-color: shade(@kite_danger, 1.1); }
 
@@ -316,6 +325,75 @@ scale slider {
 scale slider:hover { min-width: 14px; min-height: 14px; border-width: 3px; }
 scale slider:active { min-width: 16px; min-height: 16px; border-width: 2px; }
 scale slider:disabled { background-color: alpha(@theme_fg_color, 0.30); }
+/* Check boxes and radio buttons (owner, 2026-12-01, with a reference
+ * picture: tests/rig/out/ref-checkbox-radio.png). 20 px. A check box is a
+ * rounded square with 4 px corners: white with a 1 px grey line when clear,
+ * solid accent with a bold white tick when ticked. A radio button is a
+ * circle: a flat light grey disc when clear, solid accent with a white dot
+ * (40 % of it) when chosen. Hover a little darker, pressed darker still;
+ * switched off at about 45 %. The tick and the dot are white SVGs next to
+ * this file (assets/), drawn at the box's size, so they stay crisp. The same
+ * rules are in gtk-apps.css for every other GTK app. */
+check, radio,
+checkbutton check, radiobutton radio,
+menuitem check, menuitem radio,
+treeview.view check, treeview.view radio,
+list row check, list row radio {
+    min-width: 18px;
+    min-height: 18px;
+    padding: 0;
+    border: 1px solid alpha(@theme_fg_color, 0.45);
+    border-radius: 4px;
+    box-shadow: none;
+    outline: none;
+    background-image: none;
+    background-color: @theme_base_color;
+    color: #ffffff;
+    -gtk-icon-source: none;
+    -gtk-icon-shadow: none;
+    transition: background-color 100ms ease-out, border-color 100ms ease-out;
+}
+checkbutton check, radiobutton radio { margin: 0 8px 0 0; }
+checkbutton check:dir(rtl), radiobutton radio:dir(rtl) { margin: 0 0 0 8px; }
+menuitem check, menuitem radio { margin: 0 8px 0 0; }
+check:hover { background-color: shade(@theme_base_color, 0.96); border-color: alpha(@theme_fg_color, 0.55); }
+check:active { background-color: shade(@theme_base_color, 0.91); }
+check:checked, check:indeterminate {
+    border-color: @kite_accent;
+    background-color: @kite_accent;
+    -gtk-icon-source: url("assets/kite-check.svg");
+}
+check:indeterminate { -gtk-icon-source: url("assets/kite-dash.svg"); }
+check:checked:hover, check:indeterminate:hover { border-color: shade(@kite_accent, 0.92); background-color: shade(@kite_accent, 0.92); }
+check:checked:active, check:indeterminate:active { border-color: shade(@kite_accent, 0.84); background-color: shade(@kite_accent, 0.84); }
+/* Radio: the clear one is a flat filled disc (no separate ring), its line the
+ * same colour as its fill so both states are the same size. */
+radio, checkbutton radio, radiobutton radio, menuitem radio, treeview.view radio, list row radio {
+    border-radius: 999px;
+    border-color: shade(@theme_base_color, 0.83);
+    background-color: shade(@theme_base_color, 0.83);
+}
+radio:hover { border-color: shade(@theme_base_color, 0.77); background-color: shade(@theme_base_color, 0.77); }
+radio:active { border-color: shade(@theme_base_color, 0.70); background-color: shade(@theme_base_color, 0.70); }
+radio:checked {
+    border-color: @kite_accent;
+    background-color: @kite_accent;
+    -gtk-icon-source: url("assets/kite-dot.svg");
+}
+radio:checked:hover { border-color: shade(@kite_accent, 0.92); background-color: shade(@kite_accent, 0.92); }
+radio:checked:active { border-color: shade(@kite_accent, 0.84); background-color: shade(@kite_accent, 0.84); }
+/* Switched off: the same shapes, faded to about 45 %. */
+check:disabled { border-color: alpha(@theme_fg_color, 0.20); background-color: @theme_base_color; }
+radio:disabled { border-color: alpha(@theme_fg_color, 0.08); background-color: alpha(@theme_fg_color, 0.08); }
+check:checked:disabled, check:indeterminate:disabled, radio:checked:disabled {
+    border-color: alpha(@kite_accent, 0.45);
+    background-color: alpha(@kite_accent, 0.45);
+}
+checkbutton:disabled label, radiobutton:disabled label { color: alpha(@theme_fg_color, 0.45); }
+/* In a menu the highlighted row must not hide the box. */
+menuitem:hover check:not(:checked) { background-color: @theme_base_color; }
+menuitem:hover radio:not(:checked) { background-color: shade(@theme_base_color, 0.83); }
+
 /* A scale with marks keeps the same thumb (the theme draws an arrow there). */
 scale.marks-before slider, scale.marks-after slider { border-radius: 999px; }
 progressbar trough, progressbar progress { border-radius: 999px; min-height: 6px; }

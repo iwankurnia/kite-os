@@ -41,7 +41,7 @@ SPECIALS = (COMPUTER, TRASH)
 # icon px, cell width, cell height (the highlight fills the cell less 1 px
 # on each side; the name is two lines of 9 pt under the icon).
 SIZES = {
-    "small": (32, 64, 74),
+    "small": (32, 72, 74),     # as wide as medium: names need the room
     "medium": (48, 72, 90),
     "large": (96, 112, 138),
 }

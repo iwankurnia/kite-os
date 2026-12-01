@@ -25,7 +25,7 @@ MAX_PARTS = 6
 def _icon_button(icon, tooltip, action=None):
     b = kiteui.round_button(icon, tooltip, compact=True)
     kiteui.add_class(b, "kite-files-tool")
-    b.set_can_focus(False)
+    b.set_focus_on_click(False)       # Tab reaches it; a click leaves the keys with the files
     if action:
         b.set_action_name(action)
     return b
@@ -36,7 +36,7 @@ def menu_button(label, icon, model, tooltip=None, chevron=True):
     an ordinary menu (the same as the right-click menus)."""
     b = Gtk.MenuButton()
     b.set_use_popover(False)
-    b.set_can_focus(False)
+    b.set_focus_on_click(False)       # Tab reaches it; a click leaves the keys with the files
     kiteui.add_class(b, "kite-round", "flat", "compact", "kite-files-tool",
                      "labelled" if label else None)
     box = Gtk.Box(spacing=6)
@@ -96,7 +96,6 @@ class PathBar(Gtk.Stack):
         self.add_named(event, "parts")
         self.entry = Gtk.Entry()
         kiteui.add_class(self.entry, "kite-files-address-entry")
-        self.entry.connect("activate", lambda e: self.emit("typed", e.get_text()))
         self.entry.connect("focus-out-event", lambda *_: (self.show_parts(), False)[1])
         self.entry.connect("key-press-event", self._entry_key)
         self.add_named(self.entry, "entry")
@@ -120,7 +119,7 @@ class PathBar(Gtk.Stack):
             text.set_max_width_chars(22)
             b.add(text)
             b.set_relief(Gtk.ReliefStyle.NONE)
-            b.set_can_focus(False)
+            b.set_can_focus(False)            # Ctrl+L / Alt+D edits the path from the keyboard
             kiteui.add_class(b, "kite-files-crumb", "current" if i == len(shown) - 1 else None)
             b.set_tooltip_text(loc if loc.startswith("/") else None)
             b.connect("clicked", lambda _b, loc=loc: self.emit("go", loc))

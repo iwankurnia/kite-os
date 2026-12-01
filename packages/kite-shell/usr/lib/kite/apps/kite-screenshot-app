@@ -50,7 +50,7 @@ def main(argv):
 
     class Shooter(kiteui.Window):
         def __init__(self, app):
-            super().__init__(application=app, title="Screenshot", default_size=(560, 290))
+            super().__init__(application=app, title="Screenshot", default_size=(640, 290))     # wide enough for the three tabs to sit in the true centre
             self.set_icon_name("kite-screenshot")
             self.mode = "screen"
             self.delay = 0

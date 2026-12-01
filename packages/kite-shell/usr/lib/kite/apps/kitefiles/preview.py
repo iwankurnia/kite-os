@@ -80,6 +80,12 @@ class PreviewPane(Gtk.Box):
                     lambda _err: None)
             elif entries and _is_text(e):
                 kiteui.run_async(lambda p=e.path: _head(p), lambda t: self._text(token, t), lambda _err: None)
+        elif not entries:
+            self.stack.set_visible_child_name("picture")
+            self.picture.set_from_icon_name("folder-symbolic", Gtk.IconSize.DIALOG)
+            self.picture.set_pixel_size(64)
+            self.name.set_text("%d item%s" % (count, "" if count == 1 else "s"))
+            rows.append(("Selected", "nothing"))
         else:
             self.stack.set_visible_child_name("picture")
             self.picture.set_from_icon_name("edit-select-all-symbolic", Gtk.IconSize.DIALOG)

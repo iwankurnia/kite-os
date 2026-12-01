@@ -1,0 +1,107 @@
+/* Task view: the search field, the desktop strip, the desktop's name when
+   switching (kiteshell/taskview.py). The search field and the name are
+   white pills with a soft shadow and dark text, like the window labels the
+   compositor draws (kite-scale-titles); the strip is a floating card. */
+
+window.kite-taskview {
+    background: none;
+}
+window.kite-taskview-backdrop {
+    background-color: alpha(black, 0.18);
+}
+
+/* ---- the search field (top centre) ---- */
+.tv-search {
+    min-height: 40px;
+    padding: 0 18px 0 16px;
+    background-color: #ffffff;
+    color: #1b1b1b;
+    border-radius: 999px;
+    box-shadow: 0 2px 10px alpha(black, 0.18), 0 0 0 1px alpha(black, 0.05);
+}
+.tv-search image {
+    color: alpha(#1b1b1b, 0.7);
+}
+.tv-search .query {
+    font-size: 11pt;
+}
+.tv-search .query.placeholder {
+    color: alpha(#1b1b1b, 0.55);
+}
+.tv-search .note {
+    font-size: 9pt;
+    color: alpha(#1b1b1b, 0.55);
+}
+
+/* ---- the desktop strip (above the taskbar) ---- */
+.tv-strip {
+    padding: 12px 14px 10px 14px;
+    background-color: mix(@theme_bg_color, @theme_base_color, 0.5);
+    color: @theme_fg_color;
+    border-radius: 12px;
+    box-shadow: 0 4px 16px alpha(black, 0.18), 0 0 0 1px alpha(black, 0.06);
+}
+.tv-card .tv-name {
+    font-size: 9pt;
+    color: alpha(@theme_fg_color, 0.85);
+}
+.tv-card.current .tv-name {
+    font-weight: 600;
+    color: @theme_fg_color;
+}
+.tv-new {
+    border-radius: 6px;
+    background-color: alpha(@theme_fg_color, 0.05);
+    color: alpha(@theme_fg_color, 0.7);
+}
+.tv-new.hover {
+    background-color: alpha(@theme_fg_color, 0.09);
+}
+
+/* the close button on the card under the pointer: Windows' close, small */
+button.tv-close {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background-image: none;
+    background-color: #ffffff;
+    color: #1b1b1b;
+    box-shadow: 0 1px 3px alpha(black, 0.25);
+}
+button.tv-close:hover {
+    background-color: #c42b1c;
+    color: #ffffff;
+}
+
+entry.tv-rename {
+    min-height: 24px;
+    padding: 0 6px;
+    border-radius: 4px;
+    font-size: 9pt;
+}
+
+/* ---- "No windows on this desktop" ---- */
+.tv-empty {
+    min-height: 40px;
+    padding: 0 20px;
+    background-color: #ffffff;
+    color: alpha(#1b1b1b, 0.7);
+    border-radius: 999px;
+    box-shadow: 0 2px 10px alpha(black, 0.18);
+    font-size: 10.5pt;
+}
+
+/* ---- the desktop's name when switching by keys (middle of the screen) ---- */
+.tv-osd {
+    min-height: 44px;
+    min-width: 120px;
+    padding: 0 22px;
+    background-color: #ffffff;
+    color: #1b1b1b;
+    border-radius: 999px;
+    box-shadow: 0 2px 10px alpha(black, 0.18), 0 0 0 1px alpha(black, 0.05);
+    font-size: 11pt;
+    font-weight: 600;
+}

@@ -90,3 +90,72 @@ headerbar.default-decoration, headerbar.default-decoration:backdrop,
 /* A menu bar under the title bar (Mousepad, Thunar) is part of the same
  * header: Fluent's line under it goes too; the white page below is the edge. */
 menubar, .menubar { box-shadow: none; border-bottom: none; }
+
+/* Check boxes and radio buttons (owner, 2026-12-01, with a reference
+ * picture: tests/rig/out/ref-checkbox-radio.png). 20 px. A check box is a
+ * rounded square with 4 px corners: white with a 1 px grey line when clear,
+ * solid accent with a bold white tick when ticked. A radio button is a
+ * circle: a flat light grey disc when clear, solid accent with a white dot
+ * (40 % of it) when chosen. Hover a little darker, pressed darker still;
+ * switched off at about 45 %. The tick and the dot are white SVGs next to
+ * kite-ui.css (ui/assets/), drawn at the box's size, so they stay crisp. The
+ * same rules are in kite-ui.css for the KiteOS apps. */
+check, radio,
+checkbutton check, radiobutton radio,
+menuitem check, menuitem radio,
+treeview.view check, treeview.view radio,
+list row check, list row radio {
+    min-width: 18px;
+    min-height: 18px;
+    padding: 0;
+    border: 1px solid alpha(@theme_fg_color, 0.45);
+    border-radius: 4px;
+    box-shadow: none;
+    outline: none;
+    background-image: none;
+    background-color: @theme_base_color;
+    color: #ffffff;
+    -gtk-icon-source: none;
+    -gtk-icon-shadow: none;
+    transition: background-color 100ms ease-out, border-color 100ms ease-out;
+}
+checkbutton check, radiobutton radio { margin: 0 8px 0 0; }
+checkbutton check:dir(rtl), radiobutton radio:dir(rtl) { margin: 0 0 0 8px; }
+menuitem check, menuitem radio { margin: 0 8px 0 0; }
+check:hover { background-color: shade(@theme_base_color, 0.96); border-color: alpha(@theme_fg_color, 0.55); }
+check:active { background-color: shade(@theme_base_color, 0.91); }
+check:checked, check:indeterminate {
+    border-color: @theme_selected_bg_color;
+    background-color: @theme_selected_bg_color;
+    -gtk-icon-source: url("../ui/assets/kite-check.svg");
+}
+check:indeterminate { -gtk-icon-source: url("../ui/assets/kite-dash.svg"); }
+check:checked:hover, check:indeterminate:hover { border-color: shade(@theme_selected_bg_color, 0.92); background-color: shade(@theme_selected_bg_color, 0.92); }
+check:checked:active, check:indeterminate:active { border-color: shade(@theme_selected_bg_color, 0.84); background-color: shade(@theme_selected_bg_color, 0.84); }
+/* Radio: the clear one is a flat filled disc (no separate ring), its line the
+ * same colour as its fill so both states are the same size. */
+radio, checkbutton radio, radiobutton radio, menuitem radio, treeview.view radio, list row radio {
+    border-radius: 999px;
+    border-color: shade(@theme_base_color, 0.83);
+    background-color: shade(@theme_base_color, 0.83);
+}
+radio:hover { border-color: shade(@theme_base_color, 0.77); background-color: shade(@theme_base_color, 0.77); }
+radio:active { border-color: shade(@theme_base_color, 0.70); background-color: shade(@theme_base_color, 0.70); }
+radio:checked {
+    border-color: @theme_selected_bg_color;
+    background-color: @theme_selected_bg_color;
+    -gtk-icon-source: url("../ui/assets/kite-dot.svg");
+}
+radio:checked:hover { border-color: shade(@theme_selected_bg_color, 0.92); background-color: shade(@theme_selected_bg_color, 0.92); }
+radio:checked:active { border-color: shade(@theme_selected_bg_color, 0.84); background-color: shade(@theme_selected_bg_color, 0.84); }
+/* Switched off: the same shapes, faded to about 45 %. */
+check:disabled { border-color: alpha(@theme_fg_color, 0.20); background-color: @theme_base_color; }
+radio:disabled { border-color: alpha(@theme_fg_color, 0.08); background-color: alpha(@theme_fg_color, 0.08); }
+check:checked:disabled, check:indeterminate:disabled, radio:checked:disabled {
+    border-color: alpha(@theme_selected_bg_color, 0.45);
+    background-color: alpha(@theme_selected_bg_color, 0.45);
+}
+checkbutton:disabled label, radiobutton:disabled label { color: alpha(@theme_fg_color, 0.45); }
+/* In a menu the highlighted row must not hide the box. */
+menuitem:hover check:not(:checked) { background-color: @theme_base_color; }
+menuitem:hover radio:not(:checked) { background-color: shade(@theme_base_color, 0.83); }

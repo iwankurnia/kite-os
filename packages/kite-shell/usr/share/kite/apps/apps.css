@@ -13,15 +13,18 @@ notebook.kite-tabs > header > tabs > tab:hover { background-color: @kite_fill; }
 notebook.kite-tabs > header > tabs > tab:checked { background-color: @kite_surface; color: @theme_fg_color; box-shadow: 0 1px 2px alpha(black, 0.12); }
 button.kite-tab-close { min-height: 20px; min-width: 20px; padding: 0; border-radius: 3px; border: none; background-image: none; background-color: transparent; box-shadow: none; }
 button.kite-tab-close:hover { background-color: @kite_fill_active; }
-.kite-find-bar { padding: 6px 10px; background-color: @kite_page; border-top: 1px solid @kite_line; }
+.kite-find-bar { padding: 6px 10px; background-color: @kite_page; }     /* no line: the colour change parts it */
 vte-terminal { padding: 6px 8px; }
 scrollbar.kite-term-scroll { background-color: transparent; }
 scrolledwindow.kite-term-scroll { border: none; }
 scrolledwindow.kite-term-scroll scrollbar.vertical slider { min-width: 6px; border-radius: 999px; background-color: alpha(#ffffff, 0.35); }
 
 /* ---- Text Editor ---- */
-.kite-statusbar { padding: 4px 14px; background-color: @kite_page; border-top: 1px solid @kite_line; }
+.kite-statusbar { padding: 4px 14px; background-color: @kite_page; }     /* the page colour parts it from the text: no line */
 .kite-doc-banner { border-radius: 0; }
+/* The line numbers sit on the page itself, as in Windows 11's Notepad: no grey
+   band beside the text (the "kate" scheme's own gutter colour). */
+textview.kite-editor border, textview.kite-editor border.left { background-color: @kite_surface; }
 
 /* ---- Calculator ---- */
 entry.kite-calc-entry { font-size: 24pt; font-weight: 600; min-height: 52px; padding: 0 4px; background: none; border: none; box-shadow: none; }
