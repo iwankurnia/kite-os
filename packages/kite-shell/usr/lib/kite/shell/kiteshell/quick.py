@@ -186,6 +186,102 @@ def session_end_commands(session_id):
     return commands
 
 
+# ---- the Wi-Fi and Bluetooth choosers (data only) ----
+
+def ap_secured(flags=0, wpa_flags=0, rsn_flags=0):
+    """An access point asks for a key when it has the privacy flag or any
+    WPA/RSN flags (NetworkManager's NM80211ApFlags / ApSecurityFlags)."""
+    return bool((flags or 0) & 0x1 or wpa_flags or rsn_flags)
+
+
+def merge_networks(aps, active_ssid=None):
+    """APS: [{"ssid", "strength", "secured", "path"}], one per access point
+    (several per network for meshes and 2.4/5 GHz pairs). One entry per
+    network name, with the strongest access point's path and strength,
+    secured when any of its access points is. Hidden networks (no name) are
+    left out. The network in use first, then by strength, then by name."""
+    best = {}
+    for ap in aps:
+        ssid = ap.get("ssid") or ""
+        if not ssid.strip():
+            continue
+        strength = int(ap.get("strength") or 0)
+        net = best.get(ssid)
+        if net is None:
+            net = best[ssid] = {"ssid": ssid, "strength": strength, "secured": bool(ap.get("secured")),
+                                "path": ap.get("path"), "active": False}
+        else:
+            net["secured"] = net["secured"] or bool(ap.get("secured"))
+            if strength > net["strength"]:
+                net["strength"], net["path"] = strength, ap.get("path")
+    for net in best.values():
+        net["active"] = active_ssid is not None and net["ssid"] == active_ssid
+        net["icon"] = wifi_icon(net["strength"])
+    return sorted(best.values(), key=lambda n: (not n["active"], -n["strength"], n["ssid"].casefold()))
+
+
+def network_subtitle(net, connecting=False):
+    if net.get("active"):
+        return "Connected, secured" if net.get("secured") else "Connected"
+    if connecting:
+        return "Connecting…"
+    return "Secured" if net.get("secured") else "Open"
+
+
+def password_ok(text, secured):
+    """WPA keys are 8 to 63 characters (or 64 hexadecimal digits)."""
+    if not secured:
+        return True
+    text = text or ""
+    return 8 <= len(text) <= 63 or (len(text) == 64 and all(c in "0123456789abcdefABCDEF" for c in text))
+
+
+BT_ICONS = {
+    "audio-headphones": "audio-headphones-symbolic", "audio-headset": "audio-headset-symbolic",
+    "audio-card": "audio-speakers-symbolic", "input-keyboard": "input-keyboard-symbolic",
+    "input-mouse": "input-mouse-symbolic", "input-tablet": "input-tablet-symbolic",
+    "input-gaming": "input-gaming-symbolic", "phone": "smartphone-symbolic",
+    "computer": "computer-symbolic",
+}
+
+
+def bluetooth_devices(objects):
+    """From BlueZ's GetManagedObjects: [{"path", "name", "icon", "paired",
+    "connected"}], connected first, then paired, then the others, by name.
+    Devices nearby without a name (only an address) come last."""
+    out = []
+    for path, interfaces in (objects or {}).items():
+        dev = interfaces.get("org.bluez.Device1")
+        if dev is None:
+            continue
+        name = dev.get("Alias") or dev.get("Name") or dev.get("Address") or "Device"
+        named = bool(dev.get("Name") or (dev.get("Alias") and dev.get("Alias") != dev.get("Address")))
+        out.append({"path": path, "name": name, "named": named,
+                    "icon": BT_ICONS.get(dev.get("Icon") or "", "bluetooth-symbolic"),
+                    "paired": bool(dev.get("Paired")), "connected": bool(dev.get("Connected"))})
+    return sorted(out, key=lambda d: (not d["connected"], not d["paired"], not d["named"],
+                                      d["name"].casefold()))
+
+
+def device_state_text(dev, busy=None):
+    if busy:
+        return busy
+    if dev.get("connected"):
+        return "Connected"
+    if dev.get("paired"):
+        return "Paired"
+    return "Not paired"
+
+
+def device_action(dev):
+    """The button an expanded device row offers."""
+    if dev.get("connected"):
+        return "Disconnect"
+    if dev.get("paired"):
+        return "Connect"
+    return "Pair"
+
+
 # ---------------------------------------------------------------- always on
 
 class Status:
@@ -388,7 +484,9 @@ def status():
 # ---------------------------------------------------------------- while open
 
 class Bluetooth:
-    """BlueZ on the system bus, listened to only between start() and stop()."""
+    """BlueZ on the system bus, listened to only between start() and stop().
+    Discovery (looking for new devices) runs only while the Bluetooth page
+    of the card is shown (discover(True) / discover(False))."""
 
     def __init__(self, on_change):
         self.on_change = on_change
@@ -396,7 +494,10 @@ class Bluetooth:
         self.subscriptions = []
         self.objects = {}
         self.state = bluetooth_state({})
+        self.devices = []
         self.active = False
+        self.discovering = False
+        self.reading = 0
 
     def start(self):
         from gi.repository import Gio
@@ -407,10 +508,15 @@ class Bluetooth:
             self.subscribe()
 
     def stop(self):
+        from gi.repository import GLib
+        self.discover(False)
         self.active = False
         for sub in self.subscriptions:
             self.bus.signal_unsubscribe(sub)
         self.subscriptions = []
+        if self.reading:
+            GLib.source_remove(self.reading)
+            self.reading = 0
 
     def on_bus(self, _source, result):
         from gi.repository import Gio, GLib
@@ -430,11 +536,25 @@ class Bluetooth:
                               ("org.freedesktop.DBus.Properties", "PropertiesChanged")):
             self.subscriptions.append(self.bus.signal_subscribe(
                 BLUEZ, iface, signal, None, None, Gio.DBusSignalFlags.NONE,
-                lambda *_a: self.read()))
+                lambda *_a: self.read_soon()))
         self.read()
+
+    def read_soon(self):
+        """While discovering, devices report their signal strength often:
+        read the whole list at most every 300 ms."""
+        from gi.repository import GLib
+        if not self.reading:
+            self.reading = GLib.timeout_add(300, self.on_read_due)
+
+    def on_read_due(self):
+        self.reading = 0
+        self.read()
+        return False
 
     def read(self):
         from gi.repository import Gio, GLib
+        if self.bus is None:
+            return
         self.bus.call(BLUEZ, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", None,
                       GLib.VariantType.new("(a{oa{sa{sv}}})"), Gio.DBusCallFlags.NO_AUTO_START,
                       2000, None, self.on_objects)
@@ -446,8 +566,9 @@ class Bluetooth:
         except GLib.Error:
             self.objects = {}                   # no BlueZ: no tile
         state = bluetooth_state(self.objects)
-        if state != self.state:
-            self.state = state
+        devices = bluetooth_devices(self.objects)
+        if state != self.state or devices != self.devices:
+            self.state, self.devices = state, devices
             if self.active:
                 self.on_change()
 
@@ -467,6 +588,38 @@ class Bluetooth:
         except GLib.Error as e:
             print("kiteshell.quick: Bluetooth: %s" % e.message)
         self.read()
+
+    def discover(self, on):
+        from gi.repository import Gio
+        if self.bus is None or on == self.discovering or (on and not self.state["powered"]):
+            return
+        self.discovering = on
+        for path in self.state["adapters"]:
+            self.bus.call(BLUEZ, path, "org.bluez.Adapter1", "StartDiscovery" if on else "StopDiscovery",
+                          None, None, Gio.DBusCallFlags.NO_AUTO_START, 5000, None, self.on_quiet)
+
+    @staticmethod
+    def on_quiet(bus, result):
+        from gi.repository import GLib
+        try:
+            bus.call_finish(result)
+        except GLib.Error:
+            pass                                # not discovering, or no adapter: nothing to do
+
+    def device_call(self, path, method, done):
+        """Connect, Disconnect or Pair a device; DONE(error text or None)."""
+        from gi.repository import Gio, GLib
+
+        def finish(bus, result):
+            try:
+                bus.call_finish(result)
+                error = None
+            except GLib.Error as e:
+                error = e.message.split(":")[-1].strip() or "It did not work"
+            self.read()
+            done(error)
+        self.bus.call(BLUEZ, path, "org.bluez.Device1", method, None, None,
+                      Gio.DBusCallFlags.NO_AUTO_START, 30000, None, finish)
 
 
 def run(argv):

@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=KiteOS (Wayland)
+Name=KiteOS
 Comment=The KiteOS desktop on Wayland: its own shell, lock screen and Settings
 Exec=/usr/lib/kite/shell/kite-session
 TryExec=wayfire
