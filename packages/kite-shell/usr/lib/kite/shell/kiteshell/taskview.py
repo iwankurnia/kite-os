@@ -35,7 +35,7 @@ Actions of org.kiteos.Shell (`kite-shell-action NAME`): `task-view`
 go there), `desktop-close` (close the one on screen), `desktop-left`,
 `desktop-right`.
 
-Battery: while Task view is closed nothing runs but the shell's one
+Battery: while Task view is closed nothing runs but its own
 compositor watch, which is silent until a plug-in starts or stops or the
 desktop changes. The surfaces are built on first use and only hidden after.
 

@@ -900,24 +900,43 @@ class AppButton:
             self.bar.card.close()
         self.focus(window)
 
-    def context_menu(self):
+    def menu_row(self, label, icon=None, gicon=None):
+        """A menu row with a 16 px icon before its label, as the desktop's
+        menus (A2-25)."""
         Gtk = self.bar.Gtk
+        item = Gtk.MenuItem()
+        box = Gtk.Box(spacing=12)
+        if gicon is not None:
+            image = Gtk.Image.new_from_gicon(gicon, Gtk.IconSize.MENU)
+        else:
+            image = Gtk.Image.new_from_icon_name(icon or "", Gtk.IconSize.MENU)
+        image.set_pixel_size(16)
+        image.set_size_request(16, 16)
+        box.pack_start(image, False, False, 0)
+        box.pack_start(Gtk.Label(label=label, xalign=0), True, True, 0)
+        item.add(box)
+        return item
+
+    def context_menu(self):
         menu = self.new_menu()
         if self.info is not None:
-            item = Gtk.MenuItem(label="New window" if self.windows else "Open")
+            # First the app itself (its own icon): a new window, or open it.
+            item = self.menu_row("New window" if self.windows else "Open %s" % self.name(),
+                                 gicon=self.info.get_icon())
             item.connect("activate", lambda _i: self.launch(new_window=True))
             menu.append(item)
             pinned = self.key in self.bar.pins
-            item = Gtk.MenuItem(label="Unpin from taskbar" if pinned else "Pin to taskbar")
+            item = self.menu_row("Unpin from taskbar" if pinned else "Pin to taskbar", "view-pin-symbolic")
             item.connect("activate", lambda _i: self.bar.toggle_pin(self.key))
             menu.append(item)
         move = self.move_menu()
         if move is not None:
-            item = Gtk.MenuItem(label="Move to")
+            item = self.menu_row("Move to", "go-next-symbolic")
             item.set_submenu(move)
             menu.append(item)
         if self.windows:
-            item = Gtk.MenuItem(label="Close" if len(self.windows) == 1 else "Close all windows")
+            item = self.menu_row("Close window" if len(self.windows) == 1 else "Close all windows",
+                                 "window-close-symbolic")
             item.connect("activate", lambda _i: self.close_windows())
             menu.append(item)
         return menu

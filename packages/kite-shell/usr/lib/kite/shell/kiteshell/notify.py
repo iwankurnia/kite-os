@@ -152,6 +152,20 @@ def plain_text(body):
         return body or ""
 
 
+def text_xalign(text):
+    """0 for text that reads left to right, 1 for Arabic or Hebrew (the
+    first letter with a direction decides), so it starts at its own edge
+    (A2-28)."""
+    import unicodedata
+    for ch in text or "":
+        kind = unicodedata.bidirectional(ch)
+        if kind in ("R", "AL"):
+            return 1.0
+        if kind == "L":
+            return 0.0
+    return 0.0
+
+
 def parse_actions(actions):
     """The Notify call's flat list [key, label, key, label ...]:
     (is there a "default" action, [(key, label)] of the others)."""
@@ -618,6 +632,7 @@ def _make_server(app):
             width = CARD_WIDTH - 2 * 14 - (IMAGE + 12 if picture is not None else 0)
             if note.summary:
                 summary = self.label(note.summary, 2, width)
+                summary.set_xalign(text_xalign(note.summary))
                 summary.get_style_context().add_class("summary")
                 text.pack_start(summary, False, False, 0)
             if note.body:
@@ -629,6 +644,7 @@ def _make_server(app):
                     words.set_markup(markup)
                 except GLib.Error:
                     words.set_text(plain_text(note.body))
+                words.set_xalign(text_xalign(plain_text(note.body)))
                 words.get_style_context().add_class("body")
                 words.connect("activate-link", self.on_link)
                 text.pack_start(words, False, False, 0)

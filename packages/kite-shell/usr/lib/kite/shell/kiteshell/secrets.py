@@ -23,7 +23,6 @@ connection failed in silence. This module is the agent:
 Costs nothing while idle: a name on the system bus; nothing runs until
 NetworkManager asks.
 """
-import os
 import sys
 
 from gi.repository import GLib
@@ -402,8 +401,6 @@ class Secrets:
                         self.finish()
                         return
                     asked = dict(what, fields=fields, message=message or what["message"])
-                    if title:
-                        asked["title"] = title
                     req.process = None
                     self.show(req, asked, vpn=True)
                 else:

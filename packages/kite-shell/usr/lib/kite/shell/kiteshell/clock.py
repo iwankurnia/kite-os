@@ -166,6 +166,11 @@ def app_label(note):
 _calendar = None
 
 
+def notify_xalign(text):
+    from .notify import text_xalign
+    return text_xalign(text)
+
+
 def note_clickable(note):
     """Whether a click on a note in the list can do anything: it has a
     default action, or the app that sent it is known."""
@@ -351,7 +356,7 @@ def _make_calendar(app):
             summary = note.get("summary") or ""
             summary_label = None
             if summary:
-                label = Gtk.Label(label=summary, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+                label = Gtk.Label(label=summary, xalign=notify_xalign(summary), ellipsize=Pango.EllipsizeMode.END)
                 label.set_max_width_chars(30)
                 label.get_style_context().add_class("note-summary")
                 text.pack_start(label, False, False, 0)
@@ -359,7 +364,7 @@ def _make_calendar(app):
             body = " ".join((note.get("body") or "").split())
             body_label = None
             if body:
-                label = Gtk.Label(label=body, xalign=0, wrap=True, lines=3,
+                label = Gtk.Label(label=body, xalign=notify_xalign(body), wrap=True, lines=3,
                                   ellipsize=Pango.EllipsizeMode.END)
                 label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
                 label.set_max_width_chars(34)

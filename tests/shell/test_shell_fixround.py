@@ -248,3 +248,12 @@ def test_note_clickable():
     assert clock.note_clickable({"actions": [], "desktop_entry": "kite-files"})
     assert not clock.note_clickable({"actions": [("reply", "Reply")]})
     assert not clock.note_clickable({})
+
+
+def test_text_xalign():
+    from kiteshell import notify
+    assert notify.text_xalign("Hello") == 0.0
+    assert notify.text_xalign("مرحبا بك") == 1.0                  # Arabic
+    assert notify.text_xalign("שלום") == 1.0                       # Hebrew
+    assert notify.text_xalign("123 مرحبا") == 1.0                 # digits have no direction
+    assert notify.text_xalign("") == 0.0

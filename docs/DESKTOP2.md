@@ -506,6 +506,16 @@ should gaps in `6-settings-gap.md`, owner said "must and should"); A1-12
 shared default account picture (Start + Settings); merge the audit files into
 `docs/AUDIT-desktop2.md`; re-look; refresh kite2-iwan; four small 1.5.16
 losses (A1-5, A1-7, A1-8, A1-10) to put to the owner to accept.
+System-side gap build FINISHED (power button card, low battery, idle
+dim/sleep via `kite-idle-sleep` + `~/.config/kite/idle.conf`, docked lid via
+UPower LidIsClosed, NM secret agent `kiteshell/secrets.py`, earlyoom list).
+For the Settings-pages build: Battery rows "Put the computer to sleep after"
+(battery / plugged in → `SLEEP_ON_BATTERY` / `SLEEP_PLUGGED_IN`) and "Dim
+the screen on battery" (`DIM_ON_BATTERY`), restart kite-idle after saving;
+a "When I press the power button" choice (needs a new key; today fixed to
+ask); 802.1X/VPN pages set secret flags 0 or 2; the ISO needs VPN plug-ins
+(`network-manager-openvpn-gnome` pulls many packages: ask the owner); a
+separate screen-off time on mains (wayfire.ini dpms_timeout) is still open.
 
 **2026-12-02, 00:30 (checkpoint 34).** All build packages done, integrated
 and committed. Running: the full audit (five Opus reviewers writing
