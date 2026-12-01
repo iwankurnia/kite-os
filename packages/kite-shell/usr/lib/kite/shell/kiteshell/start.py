@@ -823,6 +823,7 @@ def _make_start(app):
             win.connect("button-press-event", self.on_press)
             win.connect("focus-out-event", self.on_focus_out)
             win.connect("notify::is-active", self.on_active)
+            win.connect("set-focus", self.on_focus_widget)
             if DEBUG:
                 def show_event(_w, e):
                     if e.type not in (Gdk.EventType.MOTION_NOTIFY, Gdk.EventType.KEY_RELEASE):
@@ -1501,6 +1502,22 @@ def _make_start(app):
                 self.entry.set_position(pos + len(event.string))
                 return True
             return False
+
+        def on_focus_widget(self, _window, widget):
+            """The arrow keys select the tile they land on; when the focus
+            goes elsewhere (back to the search box, to another group), that
+            tile must not stay marked. While searching, the first match is
+            marked whenever the search box has the focus: Enter opens it."""
+            flows = list(self.flows)
+            if self.folder_flow is not None:
+                flows.append(self.folder_flow)
+            for fb in flows:
+                if widget is None or not widget.is_ancestor(fb):
+                    fb.unselect_all()
+            if widget is self.entry and self.entry.get_text().strip() and self.flows:
+                first = self.flows[0].get_child_at_index(0)
+                if first is not None:
+                    self.flows[0].select_child(first)
 
         def on_active(self, window, *_):
             # GTK on Wayland does not always send focus-out-event when the

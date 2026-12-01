@@ -1,0 +1,79 @@
+"""The shell's one soft shadow (work package B): Start's drawer and its open
+folder, the volume pop-up and each notification card carry the same shadow as
+the panel's pop-ups, and each keeps enough clear room for it. No screen."""
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr")
+SHELL = os.path.join(ROOT, "lib", "kite", "shell")
+SHARE = os.path.join(ROOT, "share", "kite", "shell")
+sys.path.insert(0, os.path.abspath(SHELL))
+
+from kiteshell import notify, start  # noqa: E402
+
+SHADOW = "0 8px 24px alpha(black, 0.14), 0 2px 6px alpha(black, 0.08)"
+
+
+def css(name):
+    with open(os.path.join(SHARE, name), encoding="utf-8") as f:
+        return re.sub(r"/\*.*?\*/", "", f.read(), flags=re.S)
+
+
+def rule(sheet, selector):
+    """The declarations of the rule whose selector list has SELECTOR."""
+    for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", sheet):
+        if selector in [s.strip() for s in selectors.split(",")]:
+            return body
+    raise AssertionError("no rule for %s" % selector)
+
+
+def shadow_of(sheet, selector):
+    found = re.search(r"box-shadow:\s*([^;]+);", rule(sheet, selector))
+    return " ".join(found.group(1).split()) if found else None
+
+
+def test_same_shadow_as_the_panels_popups():
+    # shell.css is the panel's; ours must say the same.
+    panel = os.path.join(SHARE, "shell.css")
+    if os.path.exists(panel):
+        assert SHADOW in " ".join(css("shell.css").split())
+    assert shadow_of(css("start.css"), ".kite-start") == SHADOW
+    assert shadow_of(css("start.css"), ".kite-start .folder") == SHADOW
+    assert shadow_of(css("notify.css"), ".kite-osd .pill") == SHADOW
+    assert shadow_of(css("notify.css"), ".kite-notify .card-shadow") == SHADOW
+
+
+def test_the_card_leaves_its_shadow_to_the_painter():
+    # A card slides in inside a clipping box: its shadow is painted on the
+    # window (notify.py, draw_shadows), not by the card.
+    assert shadow_of(css("notify.css"), ".kite-notify .card") == "none"
+    assert "border-radius: 8px" in rule(css("notify.css"), ".kite-notify .card-shadow")
+
+
+def test_shadows_are_never_animated():
+    for sheet in (css("start.css"), css("notify.css")):
+        for _selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", sheet):
+            for found in re.findall(r"transition:\s*([^;]+);", body):
+                assert "box-shadow" not in found and not found.strip().startswith("all")
+
+
+def test_room_for_the_shadow():
+    # GTK draws a 24 px blur some 40 px wide; less room shows as a straight edge.
+    assert notify.ROOM >= 40
+    with open(os.path.join(SHELL, "kiteshell", "osd.py"), encoding="utf-8") as f:
+        assert int(re.search(r"^ROOM = (\d+)", f.read(), flags=re.M).group(1)) >= 40
+    top, side, bottom = start.FOLDER_ROOM
+    assert side >= 34 and top >= 26 and bottom >= top + 8
+    # the folder card with its room still fits the drawer
+    assert start.PANEL_W + 2 * side <= start.WIDTH - 2
+
+
+def test_radius_steps():
+    # kite-ui.css names the steps: Start a surface (12 px), cards and the open
+    # folder panels (8 px), the volume pop-up a capsule.
+    assert "border-radius: 12px" in rule(css("start.css"), ".kite-start")
+    assert "border-radius: 8px" in rule(css("start.css"), ".kite-start .folder")
+    assert "border-radius: 8px" in rule(css("notify.css"), ".kite-notify .card")
+    assert "border-radius: 999px" in rule(css("notify.css"), ".kite-osd .pill")
