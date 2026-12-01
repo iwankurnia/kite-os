@@ -23,6 +23,13 @@ menu.kite-desktop-menu menuitem .dot {
     border-radius: 3px;
     background-color: @theme_fg_color;
 }
+/* The shell's pop-up shadow (shell.css's cards): soft and wide, on the
+ * menu's own pop-up window, so GTK draws it once when the menu opens. */
+window.kite-desktop-menu-window decoration {
+    border-radius: 8px;
+    box-shadow: 0 8px 24px alpha(black, 0.14), 0 2px 6px alpha(black, 0.08);
+}
+
 /* The submenu arrow: quiet. */
 menu.kite-desktop-menu menuitem arrow {
     min-width: 12px;

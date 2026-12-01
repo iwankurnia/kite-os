@@ -58,19 +58,93 @@ inline void rounded_rect(cairo_t *cr, double x, double y, double w, double h, do
     cairo_close_path(cr);
 }
 
-// A soft shadow under a rounded rectangle: rings of rounded rectangles,
-// widest and faintest first (no blur pass; drawn once per layout).
-inline void soft_shadow(cairo_t *cr, double x, double y, double w, double h, double r,
-    double alpha, double dy, int spread)
+// Three box blurs of radius R over an A8 image: close to a Gaussian.
+inline void blur_a8(cairo_surface_t *img, int r)
 {
-    for (int i = spread; i >= 1; i--)
+    if (r <= 0)
     {
-        const double a = alpha * (1.0 - (double)i / (spread + 1)) * 2.0 / spread;
-        cairo_set_source_rgba(cr, 0, 0, 0, a);
-        rounded_rect(cr, x - i, y + dy - i, w + 2 * i, h + 2 * i, r + i);
-        cairo_fill(cr);
+        return;
     }
+
+    cairo_surface_flush(img);
+    const int w = cairo_image_surface_get_width(img), h = cairo_image_surface_get_height(img);
+    const int stride = cairo_image_surface_get_stride(img);
+    unsigned char *data = cairo_image_surface_get_data(img);
+    std::vector<unsigned char> tmp(std::max(w, h));
+    auto pass = [&] (unsigned char *line, int n, int step)
+    {
+        for (int i = 0; i < n; i++)
+        {
+            tmp[i] = line[i * step];
+        }
+
+        int sum = 0;
+        const int win = 2 * r + 1;
+        for (int i = -r; i <= r; i++)
+        {
+            sum += (i >= 0 && i < n) ? tmp[i] : 0;
+        }
+
+        for (int i = 0; i < n; i++)
+        {
+            line[i * step] = (unsigned char)(sum / win);
+            const int out = i - r, in = i + r + 1;
+            sum -= (out >= 0 && out < n) ? tmp[out] : 0;
+            sum += (in >= 0 && in < n) ? tmp[in] : 0;
+        }
+    };
+    for (int k = 0; k < 3; k++)
+    {
+        for (int y = 0; y < h; y++)
+        {
+            pass(data + y * stride, w, 1);
+        }
+
+        for (int x = 0; x < w; x++)
+        {
+            pass(data + x, h, stride);
+        }
+    }
+
+    cairo_surface_mark_dirty(img);
 }
+
+// A CSS-like box-shadow (offset DY, blur BLUR px, black at ALPHA) of a
+// rounded rectangle, painted with a real blur so it fades to nothing.
+// SCALE is the canvas's own scale (the blur is done in device pixels).
+inline void box_shadow(cairo_t *cr, double x, double y, double w, double h, double r,
+    double dy, double blur, double alpha, float scale)
+{
+    const int pad = (int)std::ceil(blur * scale) + 2;
+    const int iw  = (int)std::ceil(w * scale) + 2 * pad, ih = (int)std::ceil(h * scale) + 2 * pad;
+    auto mask = cairo_image_surface_create(CAIRO_FORMAT_A8, iw, ih);
+    auto mc   = cairo_create(mask);
+    cairo_scale(mc, scale, scale);
+    rounded_rect(mc, pad / scale, pad / scale, w, h, r);
+    cairo_set_source_rgba(mc, 0, 0, 0, 1);
+    cairo_fill(mc);
+    cairo_destroy(mc);
+    // CSS blur B is a Gaussian with sigma B/2; three boxes of radius ~sigma.
+    blur_a8(mask, (int)std::round(blur * scale / 2.0));
+    cairo_save(cr);
+    cairo_translate(cr, x - pad / scale, y + dy - pad / scale);
+    cairo_scale(cr, 1.0 / scale, 1.0 / scale);
+    cairo_set_source_rgba(cr, 0, 0, 0, alpha);
+    cairo_mask_surface(cr, mask, 0, 0);
+    cairo_restore(cr);
+    cairo_surface_destroy(mask);
+}
+
+// The floating-card shadow of the design (Windows 11's flyouts):
+// 0 8px 24px black at 14 % plus 0 2px 6px black at 8 %.
+inline void card_shadow(cairo_t *cr, double x, double y, double w, double h, double r, float scale)
+{
+    box_shadow(cr, x, y, w, h, r, 8, 24, 0.14, scale);
+    box_shadow(cr, x, y, w, h, r, 2, 6, 0.08, scale);
+}
+
+// Room a card needs around it for card_shadow.
+constexpr int CARD_SHADOW_ROOM = 34;
 
 inline void set_source(cairo_t *cr, const wf::color_t& c)
 {

@@ -64,7 +64,7 @@ constexpr int ITEM_GAP  = 4;   // between items
 constexpr int TITLE_H   = 20;  // the icon and title row
 constexpr int TITLE_GAP = 8;   // title row to the picture
 constexpr int ICON      = 16;
-constexpr int SHADOW    = 24;  // room around the card for its shadow
+constexpr int SHADOW    = preview::CARD_SHADOW_ROOM; // room around the card for its shadow
 constexpr int MARGIN    = 32;  // the card keeps this far from the work area's edges
 constexpr int CARD_RADIUS  = 12;
 constexpr int FRAME_RADIUS = 8;
@@ -525,7 +525,7 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
         preview::canvas_t cv(box.width, box.height, scale);
         auto cr = cv.cr;
         cairo_translate(cr, -box.x, -box.y);
-        preview::soft_shadow(cr, card.x, card.y, card.width, card.height, CARD_RADIUS, 0.16, 4, 16);
+        preview::card_shadow(cr, card.x, card.y, card.width, card.height, CARD_RADIUS, scale);
         // Clear the shadow from under the card: the card is see-through.
         cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
         preview::rounded_rect(cr, card.x, card.y, card.width, card.height, CARD_RADIUS);

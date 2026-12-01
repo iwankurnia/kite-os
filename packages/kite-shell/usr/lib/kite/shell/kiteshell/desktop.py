@@ -1495,6 +1495,11 @@ class Desktop:
         menu = Gtk.Menu()
         menu.get_style_context().add_class("kite-menu")
         menu.get_style_context().add_class("kite-desktop-menu")
+        # The menu's own pop-up window carries the shell's soft shadow
+        # (desktop.css), drawn by GTK once per opening.
+        top = menu.get_toplevel()
+        if top is not None and top is not menu:
+            top.get_style_context().add_class("kite-desktop-menu-window")
         menu.set_reserve_toggle_size(False)
         return menu
 

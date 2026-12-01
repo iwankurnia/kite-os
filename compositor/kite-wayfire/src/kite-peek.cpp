@@ -72,7 +72,7 @@ constexpr int TITLE_H   = 20;
 constexpr int TITLE_GAP = 8;
 constexpr int ICON      = 16;
 constexpr int CLOSE     = 20;  // the close button, square
-constexpr int SHADOW    = 20;
+constexpr int SHADOW    = preview::CARD_SHADOW_ROOM;
 constexpr int GAP       = 8;   // between the button and the card
 constexpr int EDGE      = 8;   // the card keeps this far from the screen's edges
 constexpr int CARD_RADIUS  = 8;
@@ -536,7 +536,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         preview::canvas_t cv(box.width, box.height, scale);
         auto cr = cv.cr;
         cairo_translate(cr, -box.x, -box.y);
-        preview::soft_shadow(cr, card.x, card.y, card.width, card.height, CARD_RADIUS, 0.16, 3, 12);
+        preview::card_shadow(cr, card.x, card.y, card.width, card.height, CARD_RADIUS, scale);
         cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
         preview::rounded_rect(cr, card.x, card.y, card.width, card.height, CARD_RADIUS);
         cairo_fill(cr);
