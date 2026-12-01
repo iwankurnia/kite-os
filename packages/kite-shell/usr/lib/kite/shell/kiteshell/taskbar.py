@@ -11,15 +11,24 @@ the program.
                     it is the focused one; with several windows, a small
                     list of their titles
     middle click    a new window
-    right click     New window, Pin or Unpin, Close
+    right click     New window, Pin or Unpin, Move to (another desktop),
+                    Close
+
+Only the windows on the desktop on screen have buttons (kiteshell/desktops.py);
+pinned apps are on every desktop. While the compositor's preview pop-up
+(kite-peek) is up for a button, that button shows no tooltip, as in Windows:
+it would sit under the pop-up as a dark band.
 
 A short grey line sits under a running app, a longer accent-coloured one under
 the focused one. Pins are kept in ~/.config/kite/taskbar.json; until the person
 pins or unpins something, the pins are KiteOS's own (see DEFAULT_PINS).
-There are no window previews: this compositor gives clients no thumbnails.
+Resting the pointer on a button shows its windows' previews through the
+compositor's kite-peek plug-in when it is there.
 
 Costs nothing while idle: it waits for the compositor's window events, a
-Gio monitor on taskbar.json and the "apps installed or removed" signal.
+Gio monitor on taskbar.json, the "apps installed or removed" signal and the
+desktops model's "changed" (a switch, a new or closed desktop, a moved
+window).
 """
 import json
 import os
@@ -249,6 +258,9 @@ class Taskbar:
         self.peek_watch = None
         self.peek_for = None                    # the button the pop-up is up for
         self.hover_due = 0
+        from . import desktops
+        self.desktops = desktops.get()
+        self.desktops.connect(self.sync)
         self.screen = Xfw.Screen.get_default()
         self.screen.connect("window-opened", self.on_opened)
         self.screen.connect("window-closed", self.on_closed)
@@ -323,15 +335,15 @@ class Taskbar:
     def sync(self):
         """Make the buttons match the pins and the windows."""
         groups = {}
-        for window in self.windows:
-            if window.is_skip_tasklist():
-                continue
+        listed = [w for w in self.windows if not w.is_skip_tasklist()]
+        for window in self.desktops.windows_here(listed):
             groups.setdefault(self.key_of(window), []).append(window)
         wanted = order(self.pins, list(groups))
         for key in [k for k in self.buttons if k not in wanted]:
             gone = self.buttons.pop(key)
             if self.peek_for is gone:
                 self.hide_peek(now=True)
+            gone.quiet = False
             gone.button.destroy()
         for position, key in enumerate(wanted):
             item = self.buttons.get(key)
@@ -396,11 +408,11 @@ class Taskbar:
             return
         try:
             wf.call("kite-peek/show", {"view_ids": ids, "anchor": rect})
-            self.peek_for = item
+            self.set_peek_for(item)
         except wf.Error as e:
             print("kiteshell.taskbar: kite-peek: %s" % e)
             self.peek = None
-            self.peek_for = None
+            self.set_peek_for(None)
 
     def hide_peek(self, now=True):
         self.cancel_hover()
@@ -408,16 +420,25 @@ class Taskbar:
             return
         from . import wf
         if now:
-            self.peek_for = None
+            self.set_peek_for(None)
         try:
             wf.call("kite-peek/hide", {"now": bool(now)})
         except wf.Error as e:
             print("kiteshell.taskbar: kite-peek: %s" % e)
-            self.peek_for = None
+            self.set_peek_for(None)
 
     def on_peek_event(self, event):
         if event.get("event") in ("kite-peek/closed", "kite-peek/clicked"):
-            self.peek_for = None
+            self.set_peek_for(None)
+
+    def set_peek_for(self, item):
+        """The button the pop-up is up for: it keeps its tooltip down until
+        the pop-up has gone (or moved to another button)."""
+        before, self.peek_for = self.peek_for, item
+        if before is not None and before is not item:
+            before.set_quiet(False)
+        if item is not None:
+            item.set_quiet(True)
 
 
 class AppButton:
@@ -428,6 +449,8 @@ class AppButton:
         self.windows = []
         self.info = bar.infos.get(key)
         self.menu = None
+        self.tip = None
+        self.quiet = False                      # kite-peek is up for it: no tooltip
         self.button = Gtk.Button()
         self.button.set_valign(Gtk.Align.CENTER)
         self.button.get_style_context().add_class("task")
@@ -539,7 +562,24 @@ class AppButton:
                 tip = title
         elif len(self.windows) > 1:
             tip = "%s (%d windows)" % (tip, len(self.windows))
-        self.button.set_tooltip_text(tip)
+        self.tip = tip
+        if not self.quiet:
+            self.button.set_tooltip_text(tip)
+
+    def set_quiet(self, on):
+        """No tooltip while the preview pop-up is up for this button (it
+        would show under the pop-up); back once the pop-up has gone."""
+        if on == self.quiet:
+            return
+        self.quiet = on
+        try:
+            if on:
+                self.button.set_has_tooltip(False)
+                self.button.trigger_tooltip_query()      # take down one already up
+            elif self.tip is not None:
+                self.button.set_tooltip_text(self.tip)
+        except Exception as e:                           # the button may be going
+            print("kiteshell.taskbar: tooltip: %s" % e)
 
     # ---- doing ----
     def launch(self, new_window=False):
@@ -685,11 +725,54 @@ class AppButton:
             item = Gtk.MenuItem(label="Unpin from taskbar" if pinned else "Pin to taskbar")
             item.connect("activate", lambda _i: self.bar.toggle_pin(self.key))
             menu.append(item)
+        move = self.move_menu()
+        if move is not None:
+            item = Gtk.MenuItem(label="Move to")
+            item.set_submenu(move)
+            menu.append(item)
         if self.windows:
             item = Gtk.MenuItem(label="Close" if len(self.windows) == 1 else "Close all windows")
             item.connect("activate", lambda _i: self.close_windows())
             menu.append(item)
         return menu
+
+    def sub_menu(self):
+        Gtk = self.bar.Gtk
+        menu = Gtk.Menu()
+        menu.get_style_context().add_class("kite-menu")
+        menu.set_reserve_toggle_size(False)
+        return menu
+
+    def desktop_items(self, menu, window):
+        """The desktops WINDOW can go to, as items of MENU."""
+        Gtk = self.bar.Gtk
+        model = self.bar.desktops
+        ids = list(window.get_class_ids() or [])
+        title = window.get_name() or ""
+        for index, name in model.targets(ids, title):
+            item = Gtk.MenuItem(label=name)
+            item.connect("activate", lambda _i, i=index: model.move_window(ids, title, i))
+            menu.append(item)
+
+    def move_menu(self):
+        """Move to: the other desktops and a new one. With several windows,
+        one entry per window, each with its own list."""
+        if not self.windows:
+            return None
+        menu = self.sub_menu()
+        if len(self.windows) == 1:
+            self.desktop_items(menu, self.windows[0])
+        else:
+            Gtk = self.bar.Gtk
+            for window in self.windows:
+                sub = self.sub_menu()
+                self.desktop_items(sub, window)
+                if not sub.get_children():
+                    continue
+                item = Gtk.MenuItem(label=short(window.get_name()) or self.name())
+                item.set_submenu(sub)
+                menu.append(item)
+        return menu if menu.get_children() else None
 
     def show_menu(self, menu, event=None):
         from gi.repository import Gdk

@@ -8,8 +8,9 @@
 //      shows.
 //   2. For every floating window, client-side or server-side decorated: the
 //      top edge is never above the work area, the top 32 px never below it,
-//      and at least keep_visible (100) px of its width stays inside it. This
-//      is checked when it opens, when its geometry changes (the app resizes
+//      and at least keep_visible (100) px of its width stays inside it (the
+//      work area of the desktop the window is on, not of the one on screen).
+//      This is checked when it opens, when its geometry changes (the app resizes
 //      itself or asks to move), when it changes output, and when the work
 //      area changes.
 //   3. While the user drags a window (the move plug-in), it may leave the
@@ -196,8 +197,21 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
         }
 
         const bool dragging = output->is_plugin_active("move");
-        const auto wa = output->workarea->get_workarea();
-        const auto g  = view->get_geometry();
+        const auto g = view->get_geometry();
+        // The work area of the desktop (workspace) the window is on: its
+        // coordinates are relative to the one on screen, so a window on
+        // another desktop is kept inside that desktop, never pulled onto this
+        // one (switching desktops moves every window by a screen's width).
+        auto wa = output->workarea->get_workarea();
+        if (auto wset = output->wset())
+        {
+            const auto screen = output->get_screen_size();
+            const auto mine   = wset->get_view_main_workspace(view);
+            const auto here   = wset->get_current_workspace();
+            wa.x += (mine.x - here.x) * screen.width;
+            wa.y += (mine.y - here.y) * screen.height;
+        }
+
         int x = g.x, y = g.y;
 
         if (auto fit = view->get_data<fitting_t>(); fit && !dragging &&

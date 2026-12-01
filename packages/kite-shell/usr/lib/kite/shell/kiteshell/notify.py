@@ -67,7 +67,10 @@ EXPIRED, DISMISSED, CLOSED, UNDEFINED = 1, 2, 3, 4      # NotificationClosed rea
 NAMESPACE = "kite-notify"
 CARD_WIDTH = 360
 GAP = 8                  # px between cards, and to the taskbar and the screen's edge
-SHADOW = 10              # px round each card for its soft shadow
+ROOM = 48                # px of clear window above and left of the stack: the room the
+                         # cards' soft shadow needs (GTK draws a 24 px blur over 40 px wide;
+                         # the taskbar and the screen's edge, GAP away, cut it below and
+                         # on the right, as they do the panel's pop-ups)
 IMAGE = 48
 ANIMATE_MS = 150
 MAX_IMAGE_BYTES = 16 * 1024 * 1024
@@ -845,8 +848,6 @@ def _make_server(app):
                 GtkLayerShell.set_layer(win, GtkLayerShell.Layer.TOP)
                 GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.BOTTOM, True)
                 GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.RIGHT, True)
-                GtkLayerShell.set_margin(win, GtkLayerShell.Edge.BOTTOM, GAP - SHADOW)
-                GtkLayerShell.set_margin(win, GtkLayerShell.Edge.RIGHT, GAP - SHADOW)
                 GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
             win.set_app_paintable(True)
             visual = win.get_screen().get_rgba_visual()
@@ -854,14 +855,44 @@ def _make_server(app):
                 win.set_visual(visual)
             win.get_style_context().add_class("kite-notify")
             win.connect("delete-event", lambda *_: True)
-            # The room round the stack is for the cards' soft shadows (a shadow
-            # may fall on the gap to the next card, never outside the window).
-            self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=GAP, margin=SHADOW)
+            # The clear room round the stack is for the cards' soft shadows
+            # (draw_shadows); only the cards take the pointer (shape).
+            self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=GAP,
+                               margin_top=ROOM, margin_start=ROOM, margin_end=GAP, margin_bottom=GAP)
             self.box.connect("size-allocate", self.shape)
+            # What a card's shadow looks like comes from notify.css
+            # (.kite-notify .card-shadow), through a style of its own.
+            path = Gtk.WidgetPath()
+            path.append_type(Gtk.Window)
+            path.iter_set_object_name(0, "window")
+            path.iter_add_class(0, "kite-notify")
+            path.append_type(Gtk.Box)
+            path.iter_set_object_name(1, "box")
+            path.iter_add_class(1, "card-shadow")
+            self.shadow = Gtk.StyleContext()
+            self.shadow.set_path(path)
+            self.shadow.set_screen(win.get_screen())
+            win.connect("draw", self.draw_shadows)
             self.box.show()
             win.add(self.box)
             self.win = win
             return win
+
+        def draw_shadows(self, _win, cr):
+            """The soft shadow under each card, painted before the cards. A
+            card sits in a revealer, which clips what it holds, so a shadow
+            of the card's own would be cut off at the card's edge; this one
+            follows the revealer (the part of the card that shows while it
+            slides in). Painted when the window is, never on a timer."""
+            if self.box is None:
+                return False
+            for revealer in self.box.get_children():
+                if not revealer.get_mapped():
+                    continue
+                area = revealer.get_allocation()
+                if area.width > 16 and area.height > 16:
+                    Gtk.render_background(self.shadow, cr, area.x, area.y, area.width, area.height)
+            return False
 
         def shape(self, *_):
             """Only the cards take the pointer; the clear room between and

@@ -143,7 +143,6 @@ class Osd:
             GtkLayerShell.set_namespace(win, NAMESPACE)
             GtkLayerShell.set_layer(win, GtkLayerShell.Layer.OVERLAY)
             GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.BOTTOM, True)
-            GtkLayerShell.set_margin(win, GtkLayerShell.Edge.BOTTOM, GAP - SHADOW)
             GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
         win.set_app_paintable(True)
         visual = win.get_screen().get_rgba_visual()
@@ -154,7 +153,10 @@ class Osd:
         win.connect("realize", lambda w: w.input_shape_combine_region(cairo.Region()))
         win.connect("delete-event", lambda *_: True)
 
-        pill = Gtk.Box(spacing=12, margin=SHADOW)
+        # Clear room round it for its soft shadow; below, the taskbar (GAP
+        # away) cuts the shadow, as it does under the panel's pop-ups.
+        pill = Gtk.Box(spacing=12, margin_top=ROOM, margin_start=ROOM, margin_end=ROOM,
+                       margin_bottom=GAP)
         pill.get_style_context().add_class("pill")
         self.icon = Gtk.Image(pixel_size=20)
         self.bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER)
@@ -225,7 +227,8 @@ class Osd:
         return False
 
 
-SHADOW = 10              # px round the pill for its soft shadow
+ROOM = 48                # px of clear window round the pop-up for its soft shadow
+                         # (GTK draws a 24 px blur over 40 px wide)
 _state = None
 
 

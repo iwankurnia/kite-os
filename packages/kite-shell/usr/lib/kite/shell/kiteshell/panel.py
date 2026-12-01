@@ -9,10 +9,12 @@ moves left just enough. `"taskbar_align": "left"` in ~/.config/kite/desktop.json
 puts the group at the left end instead (re-read when the file changes).
 
 Start activates the shell's own `start` action when the shell has one (Start
-is a part of the shell), else it runs `kite-start`. Task view is the
-compositor's (`scale/toggle`). The quick-settings pill always shows the
-network and volume icons, and the battery's when there is one; the clock
-opens the calendar with the notifications above it.
+is a part of the shell), else it runs `kite-start`. Task view is the shell's
+`task-view` action (kiteshell/taskview.py: search and desktops over the
+compositor's `scale`), or `scale/toggle` alone without it. The
+quick-settings pill always shows the network and volume icons, and the
+battery's when there is one; the clock opens the calendar with the
+notifications above it.
 
 The bar is a layer-shell surface (namespace `kite-panel`, exclusive zone 40)
 with a 1 px line along its top. When its monitor goes away it moves to the
@@ -379,6 +381,9 @@ class Panel:
     def on_task_view(self, _button):
         from . import wf
         popup.close_all()
+        if self.app.lookup_action("task-view") is not None:
+            self.app.activate_action("task-view", None)
+            return
         try:
             wf.call("scale/toggle")
         except wf.Error as e:

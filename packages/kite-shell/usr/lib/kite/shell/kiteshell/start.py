@@ -16,8 +16,9 @@ actions:
                     either way)
 
 /usr/bin/kite-start calls them (`kite-shell-action start`). It closes on
-Escape, on a click outside it, when it loses the keyboard focus (another
-window was activated) and when one of the panel's pop-ups opens.
+Escape, on a click outside it (the taskbar and other monitors included), when
+it loses the keyboard focus (another window was activated) and when one of the
+panel's pop-ups opens.
 
 How: one layer-shell surface (namespace `kite-start`, layer TOP) covers the
 first monitor above the taskbar and is see-through; the drawer is a card in
@@ -52,6 +53,7 @@ DESKTOP_JSON = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expandu
 SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
 DEBUG = bool(os.environ.get("KITE_START_DEBUG"))
 NAMESPACE = "kite-start"
+BAR_NAMESPACE = "kite-panel"   # the taskbar's layer-shell namespace (docs/DESKTOP2.md, contracts)
 COLUMNS = 5
 WIDTH, HEIGHT = 580, 600
 GAP = 8                  # px to the screen's left edge and to the taskbar
@@ -408,6 +410,10 @@ SEARCH_HINT = "Search apps and settings"
 FOLDER_COLUMNS = 4      # an open folder shows 4 x 3 apps, then scrolls
 FOLDER_SPACING = (8, 14)  # px between rows, columns of apps in an open folder
 PANEL_W, PANEL_H = 480, 370
+# Clear room round an open folder for its soft shadow (GTK draws a 24 px blur
+# some 40 px wide, and the shadow hangs 8 px low): top, sides, bottom. What is
+# cut beyond that is under half a per cent, on the dimmed drawer.
+FOLDER_ROOM = (28, 36, 44)
 FOLDER_ICON = 36        # app icons in an open folder (compact tiles)
 APP_ICON = 42
 
@@ -516,6 +522,9 @@ def _make_start(app):
             self.flows = []
             self.main_flow = None
             self.folder_flow = None
+            self.bars = {}               # the taskbar's window(s) -> our press listener on it
+            self.bar_closed = False      # the press now held on the taskbar closed Start
+            self.catchers = []           # see-through surfaces on the other monitors while open
             for name, handler in (("start", lambda *_: self.toggle()),
                                   ("start-search", lambda *_: self.toggle(search=True))):
                 action = Gio.SimpleAction.new(name, None)
@@ -576,6 +585,70 @@ def _make_start(app):
             self.entry.grab_focus()
             self.animate(1.0, OPEN_MS)
             self.watch_windows(True)
+            self.watch_outside(display, monitor)
+
+        def watch_outside(self, display, mine):
+            """Two places Start's own surface does not cover, where a press
+            is a click outside all the same: the taskbar (the surface ends
+            where the bar begins) and the other monitors."""
+            try:
+                for win in Gtk.Window.list_toplevels():
+                    if win in self.bars or win is self.window:
+                        continue
+                    if not (GtkLayerShell.is_layer_window(win)
+                            and GtkLayerShell.get_namespace(win) == BAR_NAMESPACE):
+                        continue
+                    gesture = Gtk.GestureMultiPress(widget=win, button=0)
+                    gesture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+                    gesture.connect("pressed", self.on_bar_press)
+                    gesture.connect("released", self.on_bar_release)
+                    self.bars[win] = gesture
+                    win.connect("destroy", lambda w: self.bars.pop(w, None))
+                for i in range(display.get_n_monitors()):
+                    monitor = display.get_monitor(i)
+                    if monitor is None or monitor == mine:
+                        continue
+                    win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL, decorated=False)
+                    style(win, "kite-start-window")
+                    visual = win.get_screen().get_rgba_visual()
+                    if visual is not None:
+                        win.set_visual(visual)
+                    win.set_app_paintable(True)
+                    GtkLayerShell.init_for_window(win)
+                    GtkLayerShell.set_namespace(win, NAMESPACE)
+                    GtkLayerShell.set_layer(win, GtkLayerShell.Layer.TOP)
+                    for edge in (GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT,
+                                 GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM):
+                        GtkLayerShell.set_anchor(win, edge, True)
+                    GtkLayerShell.set_exclusive_zone(win, 0)
+                    GtkLayerShell.set_monitor(win, monitor)
+                    GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
+                    win.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+                    win.connect("button-press-event", lambda *_a: self.close() or True)
+                    win.show()
+                    self.catchers.append(win)
+            except Exception as e:           # Start works without them
+                print("kiteshell.start: %s" % e, file=sys.stderr)
+
+        def unwatch_outside(self):
+            for win in self.catchers:
+                win.destroy()
+            self.catchers = []
+
+        def on_bar_press(self, *_):
+            """A press anywhere on the taskbar while Start is open closes
+            it. On the Start button the same click then asks for Start
+            again (on release), which must not open it straight back: see
+            on_bar_release and toggle."""
+            self.bar_closed = False
+            if self.is_open and self.busy == 0:
+                self.bar_closed = True
+                self.close(by_focus=True)
+
+        def on_bar_release(self, *_):
+            if self.bar_closed:
+                self.bar_closed = False
+                self.closed_by_focus = time.monotonic()     # however long the button was held
 
         def watch_windows(self, on):
             """While open: an app window that maps or takes the focus (a
@@ -602,6 +675,7 @@ def _make_start(app):
                 return
             self.is_open = False
             self.watch_windows(False)
+            self.unwatch_outside()
             if self.folder is not None:
                 self.rename_folder()
                 self.folder = None
@@ -616,6 +690,7 @@ def _make_start(app):
 
         def stop(self):
             self.watch_windows(False)
+            self.unwatch_outside()
             self.stop_animation()
             for name in ("prepare_id", "focus_id", "hold_timer"):
                 if getattr(self, name):
@@ -821,7 +896,11 @@ def _make_start(app):
             self.frev = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.CROSSFADE,
                                      transition_duration=120, halign=Gtk.Align.CENTER,
                                      valign=Gtk.Align.CENTER)
-            fcard = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "folder")
+            # The revealer clips what it holds: the clear margin is the room
+            # for the card's soft shadow.
+            fcard = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=FOLDER_ROOM[0],
+                                  margin_start=FOLDER_ROOM[1], margin_end=FOLDER_ROOM[1],
+                                  margin_bottom=FOLDER_ROOM[2]), "folder")
             fcard.set_size_request(PANEL_W, PANEL_H)
             root = Gtk.EventBox()                       # drop on empty space: the folder's end
             root.set_visible_window(False)

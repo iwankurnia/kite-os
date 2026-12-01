@@ -8,9 +8,12 @@ org.kiteos.Switcher at /org/kiteos/Switcher, with one of
 In the X11 session kite-switcher answers. Here the shell does, and passes
 them to the compositor:
 
-    up / down     scale (Task view) on / off. Whether it is on is heard from
-                  the compositor's events, so a swipe down while it is off
-                  does nothing, and closing it with a click is noticed.
+    up / down     Task view on / off: the shell's `task-view` action
+                  (kiteshell/taskview.py, with its search and desktops), or
+                  the compositor's scale alone without it. A swipe down
+                  while it is off does nothing, nor a swipe up while it is
+                  on; for scale alone, whether it is on is heard from the
+                  compositor's events, so closing it with a click is noticed.
     sideways      the compositor's Alt+Tab card (kite-switcher) opens on the
                   first step, each step moves its frame, lifting the fingers
                   goes there, a cancelled swipe closes it. Without that
@@ -42,7 +45,8 @@ def pick(order, steps):
 
 
 class Gestures:
-    def __init__(self):
+    def __init__(self, app=None):
+        self.app = app
         self.scale_on = False
         self.steps = 0
         self.switcher = None                # kite-switcher there? asked on the first swipe
@@ -57,9 +61,21 @@ class Gestures:
         if event.get("event") == "plugin-activation-state-changed" and event.get("plugin") == "scale":
             self.scale_on = bool(event.get("state"))
 
+    def task_view(self, on):
+        """Task view on or off. True when the shell's own Task view did it."""
+        app = self.app
+        view = (getattr(app, "parts", None) or {}).get("taskview") if app is not None else None
+        if view is None or app.lookup_action("task-view") is None:
+            return False
+        if bool(getattr(view, "open", False)) != on:
+            app.activate_action("task-view", None)
+        return True
+
     def swipe(self, kind):
         try:
-            if kind == "up" and not self.scale_on:
+            if kind in ("up", "down") and self.task_view(kind == "up"):
+                pass
+            elif kind == "up" and not self.scale_on:
                 wf.call("scale/toggle")
             elif kind == "down" and self.scale_on:
                 wf.call("scale/toggle")
@@ -89,7 +105,7 @@ _state = None
 def start(app):
     """Answer org.kiteos.Switcher on the shell's session-bus connection."""
     global _state
-    _state = Gestures()
+    _state = Gestures(app)
     group = Gio.SimpleActionGroup()
     action = Gio.SimpleAction.new("swipe", GLib.VariantType.new("s"))
     action.connect("activate", lambda _a, param: _state.swipe(param.get_string()))

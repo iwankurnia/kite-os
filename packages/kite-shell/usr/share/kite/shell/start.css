@@ -68,8 +68,17 @@ window.kite-start-window {
 }
 .kite-start .tile label { font-size: 9pt; color: @theme_fg_color; }
 .kite-start .tile.hover { background-color: alpha(@theme_fg_color, 0.06); }
-.kite-start flowboxchild:selected .tile,
-.kite-start flowboxchild:focus .tile { background-color: alpha(@theme_selected_bg_color, 0.12); }
+.kite-start flowboxchild:selected .tile { background-color: alpha(@theme_selected_bg_color, 0.12); }
+/* Keyboard focus: the 2 px accent ring every KiteOS app has (kite-ui.css),
+ * here just inside the tile. GTK 3 draws it only while the keyboard is in
+ * use, so opening a folder with the mouse marks no tile. */
+.kite-start flowboxchild:focus {
+    outline-color: @theme_selected_bg_color;
+    outline-style: solid;
+    outline-width: 2px;
+    outline-offset: -2px;
+    -gtk-outline-radius: 8px;
+}
 .kite-start .tile.dragged { opacity: 0.25; }
 .kite-start .tile.ghost { opacity: 0.45; }
 .kite-start .tile.drop-into { background-color: alpha(@theme_selected_bg_color, 0.20); }
@@ -137,6 +146,14 @@ window.kite-start-window {
     transition: background-color 100ms ease-out;
 }
 .kite-start button.round:hover { background-color: alpha(@theme_fg_color, 0.10); }
+.kite-start button.round:focus,
+popover.kite-start-popover button.menu-row:focus {
+    outline-color: @theme_selected_bg_color;
+    outline-style: solid;
+    outline-width: 2px;
+    outline-offset: -2px;
+    -gtk-outline-radius: 4px;
+}
 .kite-start button.round:active,
 .kite-start button.round:checked { background-color: alpha(@theme_fg_color, 0.16); }
 

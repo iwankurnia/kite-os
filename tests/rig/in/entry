@@ -13,8 +13,11 @@ chmod 666 /dev/dri/* 2>/dev/null || true
 mkdir -p /run/user/1000 /run/dbus /run/kite
 chown kite:kite /run/user/1000
 chmod 700 /run/user/1000
-if [ ! -S /run/dbus/system_bus_socket ]; then
-    rm -f /run/dbus/pid
+# The system bus. After a restart of Docker the old socket is still there but
+# nobody answers on it: start a new one then too.
+if ! dbus-send --system --print-reply --dest=org.freedesktop.DBus / \
+        org.freedesktop.DBus.GetId >/dev/null 2>&1; then
+    rm -f /run/dbus/pid /run/dbus/system_bus_socket
     dbus-daemon --system --fork 2>/dev/null || true
 fi
 exec sleep infinity

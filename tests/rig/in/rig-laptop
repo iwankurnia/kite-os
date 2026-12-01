@@ -85,7 +85,15 @@ case ${1:-start} in
 esac
 
 stop_all
-mkdir -p "$STATE" /etc/kite-rig /usr/local/lib/kite-rig /run/kite
+mkdir -p "$STATE" /etc/kite-rig /usr/local/lib/kite-rig /run/kite /run/dbus
+
+# The system bus must answer (after a restart of Docker the container keeps
+# a dead socket from before, and the entry script may be an older copy).
+if ! dbus-send --system --print-reply --dest=org.freedesktop.DBus / \
+        org.freedesktop.DBus.GetId >/dev/null 2>&1; then
+    rm -f /run/dbus/pid /run/dbus/system_bus_socket
+    dbus-daemon --system --fork 2>/dev/null || true
+fi
 
 # ---- system bus: let root own the three names, everyone talk to them -------
 cat > "$BUSCONF" <<'EOF'

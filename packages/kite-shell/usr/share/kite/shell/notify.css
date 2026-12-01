@@ -21,7 +21,16 @@ window.kite-osd {
     border: 1px solid @borders;
     border-radius: 8px;
     padding: 8px 8px 14px 14px;
-    box-shadow: 0 2px 8px alpha(black, 0.14);
+    box-shadow: none;                /* its shadow is .card-shadow, below */
+}
+/* The shell's one soft shadow (as on the panel's pop-ups, shell.css), under
+   each card. A card slides in inside a clipping box, which would cut a shadow
+   of its own off; so notify.py paints this one on the window, round the part
+   of the card that shows, in the see-through room round the stack. Painted
+   with the cards, never animated on its own. */
+.kite-notify .card-shadow {
+    border-radius: 8px;
+    box-shadow: 0 8px 24px alpha(black, 0.14), 0 2px 6px alpha(black, 0.08);
 }
 .kite-notify .card.critical {
     border-color: alpha(@error_color, 0.65);
@@ -84,7 +93,9 @@ window.kite-osd {
     border: none;
     border-radius: 4px;
     box-shadow: none;
-    background-image: none;
+    /* a little depth, never glossy: a touch lighter at the top, as every
+       KiteOS button (kite-ui.css) */
+    background-image: linear-gradient(to bottom, alpha(white, 0.40), alpha(white, 0.05));
     background-color: alpha(@theme_fg_color, 0.07);
     color: @theme_fg_color;
     font-weight: 500;
@@ -94,6 +105,7 @@ window.kite-osd {
     background-color: alpha(@theme_fg_color, 0.12);
 }
 .kite-notify button.pill:active {
+    background-image: none;
     background-color: alpha(@theme_fg_color, 0.18);
 }
 .kite-notify .actions button.pill:first-child {
@@ -111,7 +123,8 @@ window.kite-osd {
     color: @theme_fg_color;
     border: 1px solid @borders;
     border-radius: 999px;
-    box-shadow: 0 2px 8px alpha(black, 0.14);
+    /* the shell's one soft shadow (as on the panel's pop-ups, shell.css) */
+    box-shadow: 0 8px 24px alpha(black, 0.14), 0 2px 6px alpha(black, 0.08);
 }
 .kite-osd .pill .value {
     font-weight: 600;
