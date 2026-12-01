@@ -3,6 +3,8 @@
     wf.call("scale/toggle")                 one request, one answer
     wf.views()                              the open app windows, newest focus first
     watch = wf.Watch(callback, ["plugin-activation-state-changed"])
+    peek = wf.Watch(callback, method="kite-peek/watch")     # another plug-in's events
+    wf.methods()                            # what the compositor offers
     watch.close()
 
 `Watch` keeps one connection open and calls `callback(event_dict)` from the
@@ -79,10 +81,20 @@ def views():
     return order_views(call("window-rules/list-views"))
 
 
+def methods():
+    """The IPC methods this compositor offers (a set; empty when it cannot
+    tell), to see whether an optional plug-in such as kite-peek is there."""
+    try:
+        answer = call("list-methods")
+    except Error:
+        return set()
+    return set(answer.get("methods", [])) if isinstance(answer, dict) else set()
+
+
 class Watch:
     """Events from the compositor, delivered in the GLib main loop."""
 
-    def __init__(self, callback, events=None):
+    def __init__(self, callback, events=None, method="window-rules/events/watch"):
         self.callback = callback
         self.sock = None
         self.source = None
@@ -94,7 +106,7 @@ class Watch:
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self.sock.settimeout(2.0)
             self.sock.connect(path)
-            _send(self.sock, "window-rules/events/watch", {"events": events} if events else {})
+            _send(self.sock, method, {"events": events} if events else {})
             _receive(self.sock)                      # the "ok" answer
             self.source = GLib.io_add_watch(self.sock.fileno(), GLib.PRIORITY_DEFAULT,
                                             GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self._ready)

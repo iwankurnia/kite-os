@@ -24,18 +24,30 @@ def matcher(query):
     return match
 
 
-def walk(root, query, cancel=None, show_hidden=False, batch=200, limit=20000):
+def walk(root, query, cancel=None, show_hidden=False, batch=200, limit=20000, skip=None,
+         max_folders=50000):
     """Yield lists of matching paths below ROOT (breadth first, so near
     things come first), BATCH at a time. Symbolic links are listed but never
-    entered (no loops). Unreadable folders are passed over."""
+    entered (no loops). Unreadable folders are passed over. Folders on the
+    pseudo file systems in SKIP (mount points: /proc, /sys, /dev ...) are
+    never entered: they are endless and some block when read. At most
+    MAX_FOLDERS folders are looked in, so a search always ends."""
+    from .places import is_pseudo
+    skip = frozenset(skip or ())
     match = matcher(query)
     queue = [root]
     found = []
     count = 0
+    looked = 0
     while queue:
         folder = queue.pop(0)
         if cancel is not None and cancel.is_set():
             return
+        if folder != root and is_pseudo(folder, skip):
+            continue
+        looked += 1
+        if looked > max_folders:
+            break
         try:
             it = os.scandir(folder)
         except OSError:

@@ -36,6 +36,7 @@ DEFAULT_PINS = (
     ("kite-settings",),
 )
 SUFFIX = ".desktop"
+PEEK_DELAY_MS = 400            # resting on a button this long shows its windows' previews
 
 
 # ---------------------------------------------------------------- data
@@ -170,6 +171,41 @@ def order(pins, running):
     return out
 
 
+def match_views(windows, views):
+    """The compositor's view ids for the taskbar's WINDOWS ([(app ids, title,
+    pid)], as Libxfce4windowing gives them), in that order, from VIEWS
+    (wf.views(): dicts with "id", "app-id", "title", "pid"). Matched on app id
+    and pid and title; a window without an exact match takes a view of the
+    same app (and pid when known) that is still free. Each view is used once;
+    windows that match nothing are left out."""
+    free = list(views or [])
+    ids = []
+
+    def same_app(window_ids, view):
+        app = (view.get("app-id") or "").lower()
+        return bool(app) and any((a or "").lower() == app for a in window_ids)
+
+    def same_pid(pid, view):
+        return not pid or not view.get("pid") or int(view["pid"]) == int(pid)
+
+    unmatched = []
+    for app_ids, title, pid in windows:
+        hit = next((v for v in free if same_app(app_ids, v) and same_pid(pid, v)
+                    and (v.get("title") or "") == (title or "")), None)
+        if hit is None:
+            unmatched.append((len(ids), app_ids, pid))
+            ids.append(None)
+        else:
+            free.remove(hit)
+            ids.append(hit["id"])
+    for position, app_ids, pid in unmatched:
+        hit = next((v for v in free if same_app(app_ids, v) and same_pid(pid, v)), None)
+        if hit is not None:
+            free.remove(hit)
+            ids[position] = hit["id"]
+    return [i for i in ids if i is not None]
+
+
 def short(title, limit=48):
     title = " ".join((title or "").split())
     return title if len(title) <= limit else title[:limit - 1].rstrip() + "…"
@@ -209,6 +245,10 @@ class Taskbar:
         self.pin_monitor = Gio.File.new_for_path(self.path).monitor_file(Gio.FileMonitorFlags.NONE, None)
         self.pin_monitor.connect("changed", self.on_pins_changed)
 
+        self.peek = None                        # kite-peek in the compositor? (asked on first hover)
+        self.peek_watch = None
+        self.peek_for = None                    # the button the pop-up is up for
+        self.hover_due = 0
         self.screen = Xfw.Screen.get_default()
         self.screen.connect("window-opened", self.on_opened)
         self.screen.connect("window-closed", self.on_closed)
@@ -289,7 +329,10 @@ class Taskbar:
             groups.setdefault(self.key_of(window), []).append(window)
         wanted = order(self.pins, list(groups))
         for key in [k for k in self.buttons if k not in wanted]:
-            self.buttons.pop(key).button.destroy()
+            gone = self.buttons.pop(key)
+            if self.peek_for is gone:
+                self.hide_peek(now=True)
+            gone.button.destroy()
         for position, key in enumerate(wanted):
             item = self.buttons.get(key)
             if item is None:
@@ -304,6 +347,77 @@ class Taskbar:
     def update_states(self):
         for item in self.buttons.values():
             item.update()
+
+    # ---- the compositor's preview pop-up (kite-peek) ----
+    def has_peek(self):
+        """Whether the compositor has kite-peek (asked once, again after an
+        error); its events are watched from then on."""
+        if self.peek is None:
+            from . import wf
+            self.peek = "kite-peek/show" in wf.methods()
+            if self.peek and self.peek_watch is None:
+                self.peek_watch = wf.Watch(self.on_peek_event, method="kite-peek/watch")
+        return self.peek
+
+    def hover(self, item):
+        """The pointer came onto a button with windows: the pop-up after
+        PEEK_DELAY_MS, or at once when it is already up (moving along the bar)."""
+        from gi.repository import GLib
+        self.cancel_hover()
+        if not self.has_peek():
+            return
+        if self.peek_for is not None:
+            self.show_peek(item)
+        else:
+            self.hover_due = GLib.timeout_add(PEEK_DELAY_MS, self.on_hover_due, item)
+
+    def on_hover_due(self, item):
+        self.hover_due = 0
+        self.show_peek(item)
+        return False
+
+    def unhover(self, _item):
+        self.cancel_hover()
+        if self.peek_for is not None:
+            self.hide_peek(now=False)           # the compositor waits 300 ms, and not while it is pointed at
+
+    def cancel_hover(self):
+        from gi.repository import GLib
+        if self.hover_due:
+            GLib.source_remove(self.hover_due)
+            self.hover_due = 0
+
+    def show_peek(self, item):
+        from . import wf
+        ids = match_views(item.window_facts(), wf.views()) if item.windows else []
+        rect = item.output_rect()
+        if not ids or rect is None:
+            self.hide_peek(now=True)
+            return
+        try:
+            wf.call("kite-peek/show", {"view_ids": ids, "anchor": rect})
+            self.peek_for = item
+        except wf.Error as e:
+            print("kiteshell.taskbar: kite-peek: %s" % e)
+            self.peek = None
+            self.peek_for = None
+
+    def hide_peek(self, now=True):
+        self.cancel_hover()
+        if self.peek_for is None:
+            return
+        from . import wf
+        if now:
+            self.peek_for = None
+        try:
+            wf.call("kite-peek/hide", {"now": bool(now)})
+        except wf.Error as e:
+            print("kiteshell.taskbar: kite-peek: %s" % e)
+            self.peek_for = None
+
+    def on_peek_event(self, event):
+        if event.get("event") in ("kite-peek/closed", "kite-peek/clicked"):
+            self.peek_for = None
 
 
 class AppButton:
@@ -328,6 +442,8 @@ class AppButton:
         self.button.add(overlay)
         self.button.connect("clicked", self.on_clicked)
         self.button.connect("button-press-event", self.on_press)
+        self.button.connect("enter-notify-event", self.on_enter)
+        self.button.connect("leave-notify-event", self.on_leave)
         # Where the button is, for the compositor's minimise animation (the
         # window shrinks towards it): sent after each move of the button.
         self.geometry_due = 0
@@ -469,6 +585,16 @@ class AppButton:
                 print("kiteshell.taskbar: %s" % e.message)
 
     def on_clicked(self, _button):
+        bar = self.bar
+        if len(self.windows) > 1 and bar.has_peek():
+            # Several windows: the compositor's pop-up of previews (at once,
+            # and a second click puts it away).
+            if bar.peek_for is self:
+                bar.hide_peek(now=True)
+            else:
+                bar.show_peek(self)
+            return
+        bar.hide_peek(now=True)
         if not self.windows:
             self.launch()
         elif len(self.windows) == 1:
@@ -478,9 +604,48 @@ class AppButton:
             else:
                 self.focus(window)
         else:
-            self.show_menu(self.window_list())
+            self.show_menu(self.window_list())         # no kite-peek: the list of titles
+
+    # ---- the preview pop-up (kite-peek) ----
+    def on_enter(self, _button, _event):
+        if self.windows:
+            self.bar.hover(self)
+        return False
+
+    def on_leave(self, _button, _event):
+        self.bar.unhover(self)
+        return False
+
+    def window_facts(self):
+        """[(app ids, title, pid)] for match_views."""
+        out = []
+        for window in self.windows:
+            pid = 0
+            try:
+                application = window.get_application()
+                pid = application.get_pid() if application is not None else 0
+            except (AttributeError, TypeError):
+                pid = 0
+            out.append((list(window.get_class_ids() or []), window.get_name() or "", pid or 0))
+        return out
+
+    def output_rect(self):
+        """The button's rectangle in its output's logical coordinates."""
+        from gi.repository import Gdk
+        top = self.button.get_toplevel()
+        surface = top.get_window() if top is not None else None
+        spot = self.button.translate_coordinates(top, 0, 0) if surface is not None else None
+        if spot is None:
+            return None
+        monitor = Gdk.Display.get_default().get_monitor_at_window(surface)
+        height = monitor.get_geometry().height if monitor is not None else top.get_allocated_height()
+        # The bar is anchored to the bottom, left and right edges of the output.
+        return {"x": int(spot[0]), "y": int(height - top.get_allocated_height() + spot[1]),
+                "width": self.button.get_allocated_width(), "height": self.button.get_allocated_height()}
 
     def on_press(self, _button, event):
+        if event.button in (2, 3):
+            self.bar.hide_peek(now=True)
         if event.button == 2:
             self.launch(new_window=True)
             return True

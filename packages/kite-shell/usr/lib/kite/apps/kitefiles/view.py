@@ -16,7 +16,7 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango  # noqa
 
 import kiteui  # noqa: E402
 
-from . import names, search, thumbs  # noqa: E402
+from . import names, places, search, thumbs  # noqa: E402
 
 (COL_NAME, COL_SHORT, COL_PATH, COL_PIX, COL_SMALL, COL_SIZE, COL_TYPE, COL_DATE, COL_IS_DIR,
  COL_DIM) = range(10)
@@ -40,6 +40,9 @@ ATTRS = ",".join((
     "standard::content-type", "standard::fast-content-type", "standard::icon", "standard::is-hidden",
     "standard::is-backup", "standard::is-symlink", "standard::symlink-target", "time::modified",
     "access::can-write", "standard::target-uri"))
+# On pseudo file systems (/proc, /sys, /dev): names and types only, never a
+# look inside a "file" to guess its kind (it may never end or never answer).
+FAST_ATTRS = ATTRS.replace("standard::content-type,", "")
 
 
 class Entry:
@@ -67,7 +70,8 @@ class Entry:
         self.size = info.get_size()
         mt = info.get_modification_date_time()
         self.mtime = mt.to_unix() if mt is not None else 0
-        ct = info.get_content_type() or info.get_attribute_string("standard::fast-content-type") or ""
+        ct = (info.get_content_type() if info.has_attribute("standard::content-type") else None) \
+            or info.get_attribute_string("standard::fast-content-type") or ""
         self.content_type = ct
         self.type_name = "Folder" if self.is_dir else (Gio.content_type_get_description(ct) if ct else "File")
         self.gicon = info.get_icon() or Gio.ThemedIcon.new("text-x-generic")
@@ -83,7 +87,8 @@ class Entry:
 def query(path, follow=True):
     try:
         flags = Gio.FileQueryInfoFlags.NONE if follow else Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS
-        info = Gio.File.new_for_path(path).query_info(ATTRS, flags, None)
+        attrs = FAST_ATTRS if places.on_pseudo(path) else ATTRS
+        info = Gio.File.new_for_path(path).query_info(attrs, flags, None)
     except GLib.Error:
         if follow:
             return query(path, follow=False)     # a broken link
@@ -191,6 +196,7 @@ class FolderView(Gtk.Box):
         self.grid_icon, self.grid_thumb, _w = GRID_SIZES["large" if self.mode == "large" else "icons"]
         self.sort_key, self.sort_desc, self.show_hidden = "name", False, False
         self.folder = None
+        self.pseudo = False        # the folder is on /proc, /sys, /dev ...
         self.entries = {}          # path -> Entry
         self.order = []            # entries in shown order (hidden ones left out)
         self.rows = {}             # path -> Gtk.TreeRowReference into the store
@@ -448,6 +454,7 @@ class FolderView(Gtk.Box):
 
     def _reset(self):
         self.stop()
+        self.pseudo = False
         self.entries = {}
         self.order = []
         self.rows = {}
@@ -468,13 +475,16 @@ class FolderView(Gtk.Box):
         self._cancellable = Gio.Cancellable()
         gfile = Gio.File.new_for_path(folder)
         self._gfile = gfile
-        gfile.enumerate_children_async(ATTRS, Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_DEFAULT,
-                                       self._cancellable, self._enumerated, gen)
-        try:
-            self.monitor = gfile.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
-            self.monitor.connect("changed", self._monitor_changed, gen)
-        except GLib.Error:
-            self.monitor = None
+        self.pseudo = places.on_pseudo(folder)
+        gfile.enumerate_children_async(FAST_ATTRS if self.pseudo else ATTRS, Gio.FileQueryInfoFlags.NONE,
+                                       GLib.PRIORITY_DEFAULT, self._cancellable, self._enumerated, gen)
+        self.monitor = None
+        if not self.pseudo:            # the kernel's own folders: no watch (it cannot follow them anyway)
+            try:
+                self.monitor = gfile.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
+                self.monitor.connect("changed", self._monitor_changed, gen)
+            except GLib.Error:
+                self.monitor = None
 
     def _enumerated(self, gfile, result, gen):
         if gen != self.generation:
@@ -662,6 +672,8 @@ class FolderView(Gtk.Box):
 
     # ------------------------------------------------------- thumbnails --
     def _queue_thumbs(self, entries):
+        if self.pseudo:
+            return
         todo = [e for e in entries if e.is_picture and not e.is_dir]
         if not todo:
             return
@@ -723,7 +735,8 @@ class FolderView(Gtk.Box):
         show_hidden = self.show_hidden
 
         def work():
-            for batch in search.walk(root, query, cancel, show_hidden=show_hidden):
+            for batch in search.walk(root, query, cancel, show_hidden=show_hidden,
+                                     skip=places.system_pseudo()):
                 found = []
                 for path in batch:
                     e = Entry(path)

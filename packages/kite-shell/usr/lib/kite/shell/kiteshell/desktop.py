@@ -450,11 +450,26 @@ class Desktop:
             self.save_later = self.save_later or save
         elif save or self.save_later:
             self.save_later = False
-            self.remember()
+            self.remember_new()
         if changed:
             self.area.queue_draw()
             if self.rename_id is not None:
                 self.place_entry()
+
+    def remember_new(self):
+        """Keep a place for icons that have none yet (so a new file does not
+        push others about later) and forget icons that are gone. Places
+        already kept stay as they are, even when a smaller screen shows the
+        icon elsewhere for now: they come back on the bigger one."""
+        kept = self.settings["positions"]
+        positions = {k: list(v) for k, v in kept.items() if k in self.items}
+        for k, v in self.places.items():
+            if k not in positions:
+                positions[k] = [v[0], v[1]]
+        if positions == {k: list(v) for k, v in kept.items()}:
+            return
+        self.settings["positions"] = positions
+        self.save()
 
     def remember(self, places=None):
         """Keep where every icon is (and forget icons that are gone)."""
@@ -604,6 +619,8 @@ class Desktop:
         clip = clip[1] if isinstance(clip, tuple) else clip
         cut = set(self.clipboard.cut_paths()) if self.clipboard is not None else set()
         accent = self.accent()
+        soft = tuple(c + (1 - c) * 0.40 for c in accent)
+        light = tuple(c + (1 - c) * 0.55 for c in accent)
         single = len(self.selected) == 1
         # The one selected icon shows its whole name over its neighbours, so
         # it is drawn last.
@@ -625,21 +642,22 @@ class Desktop:
             top = y + 4
             text_y = top + self.px + 3
             bottom = max(y + h - 1, text_y + logical.height + 4) if lines > 2 else y + h - 1
-            # The accent, see-through, with a firmer edge: it reads on a light
-            # wallpaper and on a dark one (white alone vanished on light ones).
+            # The accent lifted toward white, see-through, with a firmer edge:
+            # it reads on a light wallpaper and on a dark one (white alone
+            # vanished on light ones, the accent alone on dark ones, where
+            # kite-accent makes the accent dark too).
             fill = edge = 0.0
             if ident == self.drop_target or (selected and ident == self.hover):
-                fill, edge = 0.40, 0.80
+                fill, edge = 0.52, 0.95
             elif selected:
-                fill, edge = 0.30, 0.70
+                fill, edge = 0.44, 0.90
             elif ident == self.hover:
-                fill, edge = 0.16, 0.40
+                fill, edge = 0.20, 0.50
             if fill:
-                r, g, b = accent
                 rounded(cr, x + 1.5, y + 1.5, w - 3, bottom - y - 2, self.radius())
-                cr.set_source_rgba(r, g, b, fill)
+                cr.set_source_rgba(*(soft + (fill,)))
                 cr.fill_preserve()
-                cr.set_source_rgba(r, g, b, edge)
+                cr.set_source_rgba(*(light + (edge,)))
                 cr.set_line_width(1)
                 cr.stroke()
             if bottom > y + h - 1:

@@ -73,8 +73,8 @@ def remove_bookmark(uri):
 class PlaceRow(Gtk.ListBoxRow):
     def __init__(self, kind, label, icon, location=None, obj=None, eject=None, tooltip=None):
         super().__init__()
-        self.kind = kind              # place, trash, recent, mount, volume, bookmark, network
-        self.location = location      # a path, "trash:", "recent:" or a URI
+        self.kind = kind              # place, computer, trash, recent, mount, volume, bookmark, network
+        self.location = location      # a path, "computer:", "trash:", "recent:" or a URI
         self.obj = obj                # Gio.Mount / Gio.Volume
         box = Gtk.Box(spacing=12)
         image = kiteui.icon_image(icon, 16)
@@ -181,7 +181,9 @@ class Sidebar(Gtk.Box):
                            "trash:"))
 
         # Devices
-        add("Devices", PlaceRow("place", "Computer", "drive-harddisk-symbolic", "/",
+        add("Devices", PlaceRow("computer", "Computer", "computer-symbolic", "computer:",
+                                tooltip="Your folders and drives"))
+        add("Devices", PlaceRow("place", "File system", "drive-harddisk-symbolic", "/",
                                 tooltip="The whole file system"))
         network_rows = []
         seen_volumes = set()
@@ -339,7 +341,7 @@ class Sidebar(Gtk.Box):
         if row.location and row.kind not in ("volume", "network"):
             item("Open", lambda: self.emit("open", row.location))
             item("Open in new tab", lambda: self.emit("open-tab", row.location))
-            if row.kind not in ("trash", "recent"):
+            if row.kind not in ("trash", "recent", "computer"):
                 item("Open in new window", lambda: Gio.Application.get_default().open_window(row.location))
         if row.kind == "trash":
             item("Empty Trash", lambda: self.get_toplevel().activate_action("empty-trash", None))

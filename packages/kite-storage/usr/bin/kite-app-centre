@@ -910,7 +910,7 @@ class AppCentre:
         outer.pack_start(right, True, True, 0)
         self.win.add(outer)
         self.win.show_all()
-        self.show_disc("home")                 # after show_all: the results wait for a search
+
         self.stack.set_visible_child_name(page)
         self.on_page()
         for row in self.nav.get_children():
@@ -990,47 +990,46 @@ class AppCentre:
 
     def build_discover(self):
         """Home: the shop. Featured cards and rows of tiles; a search turns
-        the page into a list of results (and clearing it brings Home back)."""
-        scroller, box = page_box()
+        the page into a list of results (and clearing it brings Home back).
+        The title and search stay put; Home and the results each scroll."""
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         row, self.disc_search = header("Home", "Search for apps, for example “video editor”")
-        self.disc_search.set_width_chars(34)
+        for side, px in (("top", 24), ("start", 32), ("end", 32), ("bottom", 8)):
+            getattr(row, "set_margin_" + side)(px)
+        self.disc_search.set_width_chars(30)
         self.disc_search.connect("activate", lambda _e: self.search())
         self.disc_search.connect("search-changed", self.on_search_changed)
         self.search_timer = None
-        box.pack_start(row, False, False, 0)
-        # Home and the results take turns (plain boxes: a GtkStack here lost its
-        # height when the page was first shown hidden)
-        self.disc_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        outer.pack_start(row, False, False, 0)
+        self.disc_view = Gtk.Stack()           # no cross-fade: results replace Home at once
+        outer.pack_start(self.disc_view, True, True, 0)
         # Home
-        self.home = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        scroller, self.home = page_box()
+        self.home.set_margin_top(4)
         self.home_note = label("Looking at what can be installed…", dim=True, wrap=True)
         self.home.pack_start(self.home_note, False, False, 0)
         self.featured = Gtk.Box(spacing=12, homogeneous=True)
         self.home.pack_start(self.featured, False, False, 0)
         self.shelves = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.home.pack_start(self.shelves, False, False, 0)
-        self.disc_view.pack_start(self.home, False, False, 0)
+        self.disc_view.add_named(scroller, "home")
         # Results
-        results = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        scroller, results = page_box()
+        results.set_margin_top(4)
         self.disc_status = label("", dim=True, wrap=True)
         results.pack_start(self.disc_status, False, False, 0)
         self.disc_list = list_card()
         results.pack_start(self.disc_list, False, False, 0)
-        self.disc_results = results
-        self.disc_view.pack_start(results, False, False, 0)
-        box.pack_start(self.disc_view, False, False, 4)
+        self.disc_view.add_named(scroller, "results")
         self.home_loaded = False
-        return scroller
+        return outer
 
     def show_disc(self, which):
         """Home or the search results."""
-        self.home.set_visible(which == "home")
-        if which == "results":
-            self.disc_results.show()
-            self.disc_list.set_visible(bool(self.disc_list.get_children()))   # no empty card
-        else:
-            self.disc_results.hide()
-        self.disc_view.queue_resize()
+        self.disc_view.set_visible_child_name(which)
+        # GTK 3 on Wayland left the newly shown view unallocated until the next
+        # relayout (seen in the rig): ask for one
+        self.win.queue_resize()
 
     def on_search_changed(self, entry):
         """Search as you type (as the Store does), after a short pause; an
@@ -1088,6 +1087,7 @@ class AppCentre:
                                 "Nothing can be installed right now: the computer is offline or the "
                                 "app lists have not been downloaded yet (Updates > Check for updates).")
         self.featured.show_all()
+        self.win.queue_resize()                 # see show_disc
         self.shelves.show_all()
         return False
 
@@ -1647,6 +1647,7 @@ class AppCentre:
         for child in self.disc_list.get_children():        # the card itself is no_show_all
             child.show_all()
         mark_last(self.disc_list)
+        self.win.queue_resize()                 # see show_disc
         return False
 
     def install(self, pkg):

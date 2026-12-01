@@ -174,6 +174,7 @@ class Card:
         self.label.get_style_context().add_class("tv-name")
         self.entry = None
         self.name_slot = Gtk.Box()
+        self.name_slot.set_size_request(-1, 22)      # the rename field's height: no jump
         self.name_slot.set_center_widget(self.label)
         column.pack_start(self.area, False, False, 0)
         column.pack_start(self.name_slot, False, False, 0)
@@ -223,7 +224,7 @@ class Card:
         if event.button == 1:
             self.view.on_pick_desktop(self.index)
         elif event.button == 3:
-            self.start_rename()
+            self.view.on_rename(self.index)
         return True
 
     # ---- rename in place ----
@@ -262,6 +263,7 @@ class Card:
         self.view.keyboard_to_strip(False)
         if save:
             self.view.model.rename(self.index, text)    # the model's listener rebuilds the strip
+        self.view.after_rename()
         return False
 
     # ---- the picture ----
@@ -326,6 +328,7 @@ class TaskView:
         self.renaming = None
         self.search = self.strip = self.backdrop = self.osd = None
         self.placed, self.current = [], 0
+        self.cards = []
         self.out_w, self.out_h = 1366, 768
         self.thumb = (160, 90)
         self.pictures = {}                # (path, w, h) -> pixbuf
@@ -458,6 +461,16 @@ class TaskView:
             chain["stage"] = "closing"
             if not self.model.close(chain["target"], done=self.reopen):
                 self.reopen()
+        elif kind == "rename":
+            chain["stage"] = "renaming"
+            if self.watchdog:
+                GLib.source_remove(self.watchdog)
+                self.watchdog = 0
+            self.mode = "alone"
+            self.search.hide()
+            self.empty.hide()
+            self.backdrop.show()
+            self.cards[chain["target"]].start_rename()
         elif kind == "restart":
             self.reopen()
         elif kind == "focus":
@@ -565,10 +578,31 @@ class TaskView:
 
     def keyboard_to_strip(self, on):
         set_keyboard(self.strip, "EXCLUSIVE" if on else "NONE")
-        if self.mode == "scale":
-            set_keyboard(self.search, "NONE" if on else "EXCLUSIVE")
+        if on:
+            set_keyboard(self.search, "NONE")
+            set_keyboard(self.backdrop, "NONE")
+        elif self.mode == "scale":
+            set_keyboard(self.search, "EXCLUSIVE")
         else:
-            set_keyboard(self.backdrop, "NONE" if on else "EXCLUSIVE")
+            set_keyboard(self.backdrop, "EXCLUSIVE")
+
+    # ---- renaming a desktop ----
+    def on_rename(self, index):
+        """Right-click on a card. scale-title-filter hears every key, so
+        the name is typed with scale off (the strip over the dimmed screen)
+        and Task view comes back after."""
+        if self.chain is not None or not 0 <= index < len(self.cards):
+            return
+        if self.scale_on:
+            self.start_chain("rename", target=index)
+        else:
+            self.cards[index].start_rename()
+
+    def after_rename(self):
+        if self.chain is not None and self.chain["kind"] == "rename":
+            self.empty.show()
+            self.watchdog = GLib.timeout_add(WATCHDOG_MS, self.on_watchdog)
+            self.reopen()
 
     # ---- building ----
     def build(self):
@@ -607,6 +641,7 @@ class TaskView:
                           valign=Gtk.Align.CENTER)
         empty.get_style_context().add_class("tv-empty")
         self.backdrop.add(empty)
+        self.empty = empty
         self.backdrop.connect("draw", self.draw_backdrop)
         self.backdrop.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         self.backdrop.connect("button-press-event", lambda *_a: self.close() or True)
@@ -641,8 +676,10 @@ class TaskView:
         self.thumb = thumb_size(self.out_w, self.out_h, count, has_new)
         for child in self.row.get_children():
             child.destroy()
+        self.cards = []
         for i, name in enumerate(self.model.names()):
             card = Card(self, i, name)
+            self.cards.append(card)
             self.row.pack_start(card.root, False, False, 0)
         if has_new:
             self.row.pack_start(self.new_card(), False, False, 0)

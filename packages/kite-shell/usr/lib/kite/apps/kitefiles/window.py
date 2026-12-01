@@ -22,7 +22,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from . import archive, dialogs, engine, jobs, names, openwith, tabs, trash  # noqa: E402
+from . import archive, dialogs, engine, jobs, names, openwith, places, tabs, trash  # noqa: E402
 from .preview import PreviewPane  # noqa: E402
 from .sidebar import DIR_ICONS, Sidebar, add_bookmark, user_dirs  # noqa: E402
 from .tabstrip import TabStrip  # noqa: E402
@@ -482,7 +482,7 @@ class FilesWindow(kiteui.Window):
         if location is None or tab is None:
             return False
         page = tab.page
-        if location not in ("trash:", "recent:"):
+        if location not in places.SPECIAL:
             location = os.path.normpath(location)
             if not os.path.isdir(location):
                 if os.path.lexists(location):
@@ -509,6 +509,8 @@ class FilesWindow(kiteui.Window):
         page.view.set_empty_text("This folder is empty", "Drop files here, or paste with Ctrl+V.")
         if location == "trash:":
             self._show_trash(page)
+        elif location == "computer:":
+            self._show_computer(page)
         elif location == "recent:":
             self._show_recent(page)
         else:
@@ -600,14 +602,15 @@ class FilesWindow(kiteui.Window):
         return places
 
     def _render_crumbs(self):
-        if self.location == "trash:":
-            parts = [("Trash", "trash:")]
-        elif self.location == "recent:":
-            parts = [("Recent", "recent:")]
+        if self.location in places.SPECIAL:
+            parts = [(self._tab_title(self.location), self.location)]
         else:
             parts = names.crumbs(self.location, places=self._places)
-            if parts and parts[0][0] == "/":
-                parts[0] = ("Computer", "/")
+            if parts and parts[0][1] != HOME:
+                # Outside Home the path starts at Computer, as Explorer's at This PC.
+                if parts[0][0] == "/":
+                    parts[0] = ("File system", "/")
+                parts.insert(0, ("Computer", "computer:"))
         self.toolbar.path.set_parts(parts, self._tab_icon(self.location))
 
     def edit_path(self):
@@ -684,6 +687,54 @@ class FilesWindow(kiteui.Window):
                         self._update_header()
                 return False
             p.trash_timer = GLib.timeout_add(300, again)
+
+    def _show_computer(self, page):
+        """Explorer's This PC: the person's folders, then the drives with how
+        much room is left (asked off the main loop, so a slow drive cannot
+        hold the window)."""
+        view = page.view
+        view.set_empty_text("Nothing here", "No folders or drives were found.", "computer-symbolic")
+        entries = []
+        for key, label, path in user_dirs():
+            e = Entry(path)
+            e.name = label
+            entries.append(e)
+        drives = [("File system", "/")]
+        for mount in Gio.VolumeMonitor.get().get_mounts():
+            root = mount.get_root().get_path()
+            if root and root != "/" and not mount.is_shadowed():
+                drives.append((mount.get_name(), root))
+        for label, path in drives:
+            e = Entry(path)
+            e.name = label
+            e.type_name = "Storage drive"         # sorts after "Folder"
+            e.subtitle = "Drive"
+            e.gicon = Gio.ThemedIcon.new("drive-harddisk")
+            entries.append(e)
+        view._reset()
+        view.folder = None
+        view.loading = False
+        saved = view.sort_key, view.sort_desc
+        view.sort_key, view.sort_desc = "type", False
+        view.set_entries(entries)
+        view.sort_key, view.sort_desc = saved
+        for e in entries[-len(drives):]:
+            self._drive_space(page, e)
+
+    def _drive_space(self, page, e):
+        def done(f, result):
+            try:
+                info = f.query_filesystem_info_finish(result)
+            except GLib.Error:
+                return
+            if page.tab.page is not page or page.tab.location != "computer:":
+                return
+            free = info.get_attribute_uint64("filesystem::free")
+            size = info.get_attribute_uint64("filesystem::size")
+            e.subtitle = "%s free of %s" % (names.format_size(free), names.format_size(size)) if size else "Drive"
+            page.view.update_entry(e)
+        Gio.File.new_for_path(e.path).query_filesystem_info_async("filesystem::free,filesystem::size",
+                                                                  GLib.PRIORITY_LOW, None, done)
 
     def _show_recent(self, page):
         view = page.view
@@ -765,6 +816,9 @@ class FilesWindow(kiteui.Window):
         self._enable("restore", has and in_trash)
         self._enable("rename", len(paths) == 1 and not in_trash)
         self._enable("open-new-tab", any(e.is_dir for e in entries))
+        if self.location == "computer:":     # places and drives, not files: nothing to cut or delete
+            for name in ("cut", "trash", "remove", "delete", "rename", "duplicate", "compress"):
+                self._enable(name, False)
         self._enable("select-none", has)
         if self.preview.get_visible():
             folder = None
@@ -873,6 +927,17 @@ class FilesWindow(kiteui.Window):
                 section(("Restore", "win.restore"))
                 section(("Delete for ever…", "win.delete"))
                 section(("Properties", "win.properties"))
+        elif self.location == "computer:":
+            if path is None:
+                section(submenus=[("View", self._view_submenu())])
+                section(("Refresh", "win.reload"))
+            else:
+                e = self.view.selected_entries()[0] if self.view.selected_entries() else None
+                if e is not None and e.is_dir:
+                    section(("Open", "win.open"), ("Open in new tab", "win.open-new-tab"),
+                            ("Open in new window", "win.open-new-window"),
+                            submenus=[("Open with", self._folder_open_with(e.path))])
+                section(("Copy path", "win.copy-path"), ("Properties", "win.properties"))
         elif path is None:
             subs = [("Sort by", self._sort_submenu()), ("View", self._view_submenu())]
             section(submenus=subs)

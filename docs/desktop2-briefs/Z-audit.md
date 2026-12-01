@@ -67,6 +67,33 @@ do not fix. Fix agents follow, then the reviewers' screens are looked at again.
      cards, menus, dialogs, icons, type sizes) and reports every mismatch.
    Each also lists where KiteOS is already better than Windows 11 and where it
    could be (owner: Windows 11 is the floor).
+3b. **Overflow stress test** (owner: "on final audit, please do stress test
+   to element that possibly have overflow"). One reviewer feeds every
+   element that shows variable content the worst case and screenshots it at
+   1366 x 768 and at text scale 1.25: very long names and titles (60+
+   characters, no spaces, mixed scripts such as Indonesian, German compound
+   words, Chinese, Arabic right-to-left, emoji), many items (40 windows on the
+   taskbar and in Alt+Tab and Task view, 12 tray icons, 30 notifications,
+   200 Start apps and full folders, 15 Wi-Fi networks with long SSIDs, 20
+   Bluetooth devices, 10 sound outputs, 9 tabs in Files and 30 in a stress
+   run, 5,000-file folders, 100 desktop icons, 10 desktops), long values
+   (battery "100 % · 10 h 59 min left", huge file sizes and dates, a 40-digit
+   number in the calculator, a 300-character notification body with a long
+   URL, a long keyboard-layout name), small and large windows (minimum sizes
+   and maximised), and empty values. Expected everywhere: text ellipsised
+   with a tooltip, or wrapped where wrapping is right; scrolling instead of
+   growing past the screen; nothing clipped, overlapped or pushed off its
+   card; buttons never squeezed below their size; a centred group stays
+   centred until it truly cannot. **Named by the owner, so each gets its own
+   screenshots**: Alt+Tab (1, 12, 40 windows, very long titles, tiny and
+   huge windows, minimised ones), **tooltips** (every tooltip in the shell
+   and apps with very long text: wrapped to a sensible width, never off the
+   screen edge, never covering its own anchor at the screen bottom), **Task
+   view** (40 windows, long titles on the pill labels, the search field with
+   a long query and no match, the desktop strip with 10 desktops and long
+   names), and the taskbar hover previews (8 windows of one app, long
+   titles). Every failure is a finding with a screenshot. Stand-ins may be extended for this (more networks, devices,
+   outputs in `rig-laptop`).
 4. **Fluid check** (reviewer B or a separate one): frame bursts of every
    animation; anything blocking the main loop (an open, a search, a Settings
    page) timed; idle CPU and wake-ups of the shell with nothing on screen

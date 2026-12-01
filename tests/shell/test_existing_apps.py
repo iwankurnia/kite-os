@@ -81,6 +81,32 @@ def test_app_centre_loads_without_gtk_or_toolkit(monkeypatch):
     assert ac.ICON == "kite-apps" and ac.ICON_FALLBACK == "system-software-install"
 
 
+def test_app_centre_home_and_installed_helpers(monkeypatch):
+    monkeypatch.setenv("KITE_NO_GTK", "1")
+    ac = load(AC, "ac_helpers")
+    policy = ("gimp:\n  Installed: (none)\n  Candidate: 2.10.38-1\n  Version table:\n"
+              "kdenlive:\n  Installed: (none)\n  Candidate: (none)\n")
+    assert ac.parse_policy(policy) == {"gimp": "2.10.38-1", "kdenlive": None}
+    assert ac.parse_sizes("foot\t678\nthunar\t1300\nbroken\tx\n") == {"foot": 678 * 1024, "thunar": 1300 * 1024}
+    assert [ac.size_text(n) for n in (0, 940_000, 2_000_000, 12_400_000, 1_200_000_000)] == \
+        ["", "940 KB", "2.0 MB", "12 MB", "1.2 GB"]
+    pkgs = ac.shop_packages()
+    assert len(pkgs) == len(set(pkgs)) and "gimp" in pkgs and len(ac.FEATURED) == 3
+    for _title, apps in ac.CATEGORIES:
+        assert all(len(a) == 4 and a[1] and a[2] for a in apps)
+
+
+def test_app_centre_installed_rows_have_one_action():
+    """Installed: Open plus a "…" menu (move, uninstall, details), no row of buttons."""
+    text = read(AC)
+    start = text.index("    def show_installed")
+    body = text[start:text.index("    def more_button", start)]
+    assert body.count('button("') == 1 and 'button("Open"' in body
+    menu = text[text.index("    def more_button"):text.index("    def app_details")]
+    for item in ("Move to the external disk", "Bring back to this computer", "Uninstall", "Details"):
+        assert item in menu
+
+
 def test_app_centre_help_and_bad_arguments():
     env = dict(os.environ, KITE_NO_GTK="1")
     r = subprocess.run([sys.executable, AC, "--help"], env=env, stdout=subprocess.PIPE, universal_newlines=True)

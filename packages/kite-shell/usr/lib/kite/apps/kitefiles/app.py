@@ -11,6 +11,7 @@ from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
+from . import places  # noqa: E402
 from .clipboard import Clipboard  # noqa: E402
 
 CSS = os.environ.get("KITE_FILES_CSS", "/usr/share/kite/apps/files.css")
@@ -18,6 +19,8 @@ USAGE = """Usage: kite-files [FOLDER|FILE|URI ...]
 
 KiteOS Files, the file manager. Opens a window on each FOLDER (your home
 folder when none is given). A FILE opens its folder with the file selected.
+computer:/// opens Computer (your folders and drives), trash:/// the Trash,
+recent:/// the files you opened lately.
 
   -h, --help     show this help
   --new-window   always open a new window (the default)
@@ -43,6 +46,10 @@ class FilesApp(Gtk.Application):
 
     def do_open(self, files, _n, _hint):
         for f in files:
+            special = places.special_location(f.get_uri())
+            if special:
+                self.open_window(special)
+                continue
             path = f.get_path()
             if path is None:
                 uri = f.get_uri()
@@ -78,7 +85,7 @@ class FilesApp(Gtk.Application):
     def open_window(self, location):
         from .window import FilesWindow
         select = None
-        if location and os.path.lexists(location) and not os.path.isdir(location):
+        if location and location not in places.SPECIAL and os.path.lexists(location) and not os.path.isdir(location):
             select = [location]
             location = os.path.dirname(location)
         win = FilesWindow(self, location, select)
@@ -95,7 +102,10 @@ def main(argv):
     # Paths relative to where we were started, before GApplication sees them.
     fixed = [argv[0]]
     for a in args:
-        if "://" in a:
+        special = places.special_location(a)
+        if special:
+            fixed.append(special + "///")           # computer: -> computer:/// (a URI GApplication keeps)
+        elif "://" in a:
             fixed.append(a)
         else:
             fixed.append(os.path.abspath(os.path.expanduser(a)))

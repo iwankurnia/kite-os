@@ -11,9 +11,12 @@ them to the compositor:
     up / down     scale (Task view) on / off. Whether it is on is heard from
                   the compositor's events, so a swipe down while it is off
                   does nothing, and closing it with a click is noticed.
-    sideways      when the fingers lift, the window that many steps back in
-                  "last used" order gets the focus (one flick right: the
-                  previous window, as a quick Alt+Tab does).
+    sideways      the compositor's Alt+Tab card (kite-switcher) opens on the
+                  first step, each step moves its frame, lifting the fingers
+                  goes there, a cancelled swipe closes it. Without that
+                  plug-in: when the fingers lift, the window that many steps
+                  back in "last used" order gets the focus (one flick right:
+                  the previous window, as a quick Alt+Tab does).
 
 Costs nothing while idle: one D-Bus name on the shell's own connection and
 one open socket to the compositor that is silent until a plug-in starts or
@@ -24,6 +27,9 @@ from gi.repository import Gio, GLib
 from . import wf
 
 BUS_NAME = "org.kiteos.Switcher"
+# A sideways swipe, step by step, as the Alt+Tab card's own calls.
+SWITCHER = {"h-begin": "kite-switcher/next", "h-next": "kite-switcher/next", "h-prev": "kite-switcher/prev",
+            "h-end": "kite-switcher/commit", "h-cancel": "kite-switcher/cancel"}
 PATH = "/org/kiteos/Switcher"
 
 
@@ -39,7 +45,13 @@ class Gestures:
     def __init__(self):
         self.scale_on = False
         self.steps = 0
+        self.switcher = None                # kite-switcher there? asked on the first swipe
         self.watch = wf.Watch(self.on_event, ["plugin-activation-state-changed"])
+
+    def has_switcher(self):
+        if self.switcher is None:
+            self.switcher = "kite-switcher/next" in wf.methods()
+        return self.switcher
 
     def on_event(self, event):
         if event.get("event") == "plugin-activation-state-changed" and event.get("plugin") == "scale":
@@ -51,6 +63,8 @@ class Gestures:
                 wf.call("scale/toggle")
             elif kind == "down" and self.scale_on:
                 wf.call("scale/toggle")
+            elif kind.startswith("h-") and self.has_switcher():
+                wf.call(SWITCHER[kind])
             elif kind == "h-begin":
                 self.steps = 0
             elif kind == "h-next":
@@ -65,6 +79,7 @@ class Gestures:
                 if target is not None:
                     wf.call("window-rules/focus-view", {"id": target})
         except wf.Error as e:
+            self.switcher = None                # ask again next time (a plug-in may have gone)
             print("kiteshell.gestures: %s" % e)
 
 

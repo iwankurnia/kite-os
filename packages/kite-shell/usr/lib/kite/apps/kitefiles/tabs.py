@@ -183,6 +183,8 @@ def title_for(location, home=None, places=None):
         return "Trash"
     if location == "recent:":
         return "Recent"
+    if location == "computer:":
+        return "Computer"
     if not location:
         return "Files"
     if location.rstrip("/") == home:
@@ -190,7 +192,7 @@ def title_for(location, home=None, places=None):
     if places and location in places:
         return places[location]
     if location == "/":
-        return "Computer"
+        return "File system"
     return os.path.basename(location.rstrip("/")) or location
 
 
@@ -202,6 +204,8 @@ def icon_for(location, home=None, special=None):
         return "user-trash-symbolic"
     if location == "recent:":
         return "document-open-recent-symbolic"
+    if location == "computer:":
+        return "computer-symbolic"
     if location and location.rstrip("/") == home:
         return "user-home-symbolic"
     if location == "/":
