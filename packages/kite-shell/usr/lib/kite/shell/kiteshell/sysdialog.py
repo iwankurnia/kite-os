@@ -63,10 +63,9 @@ class Dialog:
         load_style()
         if self.window is None:
             self._build()
-        child = self.card.get_child()
-        if child is not None:
+        for child in self.card.get_children():
             self.card.remove(child)
-        self.card.add(widget)
+        self.card.pack_start(widget, True, True, 0)
 
     def _build(self):
         win = Gtk.Window()
@@ -88,12 +87,17 @@ class Dialog:
         win.connect("button-press-event", self._on_press)
         win.connect("delete-event", lambda *_a: (self.cancel(), True)[1])
 
-        self.card = Gtk.EventBox(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        # The card is a box (GTK 3 draws a box's CSS background, border and
+        # padding; an event box draws none) inside an event box that keeps a
+        # press on the card from counting as "outside".
+        catcher = Gtk.EventBox(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        catcher.set_visible_window(False)
+        catcher.connect("button-press-event", lambda *_a: True)
+        self.card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.card.get_style_context().add_class("kite-dialog-card")
         self.card.get_style_context().add_class(self.name)
-        # A press on the card is the card's, not "outside".
-        self.card.connect("button-press-event", lambda *_a: True)
-        win.add(self.card)
+        catcher.add(self.card)
+        win.add(catcher)
         self.window = win
 
     def present(self, focus=None):

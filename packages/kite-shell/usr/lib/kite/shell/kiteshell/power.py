@@ -81,7 +81,7 @@ def press_action(locked, dialog_open):
 
 
 def binding_request(key=KEY):
-    return {"binding": key, "exec-always": True, "mode": "press"}
+    return {"binding": key, "exec-always": True}
 
 
 def is_our_event(event, binding_id):

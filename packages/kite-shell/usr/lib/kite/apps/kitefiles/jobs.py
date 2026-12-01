@@ -242,6 +242,7 @@ class JobManager:
         dialog.add_button("Skip", 3)
         kiteui.add_class(dialog.add_button("Try again", 4), "suggested-action")
         dialog.set_default_response(3)
+        kiteui.dialog_look(dialog)
         answers = {1: engine.CANCEL, 2: engine.SKIP_ALL, 3: engine.SKIP, 4: engine.RETRY}
 
         def respond(d, r):
@@ -268,8 +269,9 @@ class ConflictDialog(Gtk.Dialog):
     other clashes'."""
 
     def __init__(self, parent, c, reply):
-        super().__init__(transient_for=parent, modal=True, title="")
+        super().__init__(transient_for=parent, modal=True, title="Same name")
         kiteui.add_class(self, "kite-files-conflict")
+        kiteui.dialog_look(self)
         self.reply = reply
         self.c = c
         self.set_default_size(520, -1)
@@ -283,8 +285,9 @@ class ConflictDialog(Gtk.Dialog):
         what = "folder" if c.dst_is_dir else "file"
         area.pack_start(kiteui.label("A %s with this name is already in %s" % (what, folder),
                                      "kite-title", "small", wrap=True), False, False, 0)
-        area.pack_start(kiteui.label("%s · clash %d" % (c.name, c.index), "kite-muted", ellipsize=True),
-                        False, False, 0)
+        # just the name; from the second clash on, how many so far (A4-26, A1-28)
+        line = c.name if c.index <= 1 else "%s · %d files with the same name so far" % (c.name, c.index)
+        area.pack_start(kiteui.label(line, "kite-muted", ellipsize=True), False, False, 0)
         row = Gtk.Box(spacing=10, homogeneous=True)
         newer = c.newer()
         row.pack_start(self._side("Already there", c.dst_is_dir, c.dst_size, c.dst_mtime, newer == "dst"),
@@ -303,7 +306,7 @@ class ConflictDialog(Gtk.Dialog):
         elif c.kind == "mixed":
             area.pack_start(kiteui.label("One is a folder and one is a file, so it cannot be replaced.",
                                          "kite-muted", wrap=True), False, False, 0)
-        self.all = Gtk.CheckButton(label="Do the same for the other clashes")
+        self.all = Gtk.CheckButton(label="Do the same for any other files with the same name")
         area.pack_start(self.all, False, False, 0)
 
         self.add_button("Stop", 0)
@@ -325,7 +328,7 @@ class ConflictDialog(Gtk.Dialog):
     def _side(self, title, is_dir, size, mtime, is_newer):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         kiteui.add_class(box, "kite-card", "kite-files-compare")
-        box.pack_start(kiteui.label(title.upper(), "kite-section"), False, False, 0)
+        box.pack_start(kiteui.label(title, "kite-section"), False, False, 0)     # sentence case (A4-25)
         box.pack_start(kiteui.label("Folder" if is_dir else names.format_size(size)), False, False, 0)
         box.pack_start(kiteui.label(names.format_date(mtime)), False, False, 0)
         tag = kiteui.label("Newer" if is_newer else "", "kite-chip", "accent")

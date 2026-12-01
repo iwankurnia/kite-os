@@ -92,6 +92,8 @@ class Wallpaper:
         self.monitor = Gio.File.new_for_path(self.config).monitor_file(Gio.FileMonitorFlags.NONE, None)
         self.monitor.set_rate_limit(200)
         self.monitor.connect("changed", self.on_config_changed)
+        # At login kite-accent is run by the session's set-up (kite-shell-init),
+        # so it is not run again here (A1-7).
 
     # ---- monitors ----
     def add(self, monitor):

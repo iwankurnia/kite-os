@@ -79,7 +79,15 @@ def test_empty_password_is_never_checked(monkeypatch):
 def test_broken_pam_does_not_unlock(monkeypatch):
     fake_pampy(monkeypatch, True, 0, raises=OSError("libpam gone"))
     ok, why = auth.check("kite", "kite")
-    assert ok is False and "OSError" in why and "kite" not in why
+    # Plain words on the screen: no Python error name, never the password
+    # (the detail goes to the log).
+    assert ok is False and why and "OSError" not in why and "kite" not in why
+
+
+def test_pam_reason_stays_off_the_screen(monkeypatch):
+    fake_pampy(monkeypatch, False, 99, "pam_unix(kite-lock:auth): odd module text")
+    ok, why = auth.check("kite", "kite")
+    assert ok is False and why == auth.WRONG
 
 
 def test_expired_password_still_unlocks_but_other_codes_do_not(monkeypatch):

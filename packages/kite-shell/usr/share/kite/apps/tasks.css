@@ -55,4 +55,4 @@ flowbox.kite-tasks-stats flowboxchild { padding: 0; }
 .kite-tasks-rail list.kite-sidebar { padding: 4px 6px; }
 .kite-tasks-rail list.kite-sidebar > row { padding: 0 12px; min-height: 38px; }
 .kite-tasks-rail list.kite-sidebar > row:selected { background-image: none; box-shadow: none; border: none; }
-.kite-tasks-page-title { font-size: 15pt; font-weight: 700; }
+.kite-tasks-page-title { font-size: 20pt; font-weight: 700; letter-spacing: -0.3px; }   /* = kite-title (A5-16) */

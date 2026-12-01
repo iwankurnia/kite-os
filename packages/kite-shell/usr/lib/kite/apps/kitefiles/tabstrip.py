@@ -248,6 +248,7 @@ class TabStrip(Gtk.Box):
         for arrow, step in ((self.left, -1), (self.right, 1)):
             kiteui.add_class(arrow, "kite-files-tab-scroll")
             arrow.set_can_focus(False)
+            arrow.get_child().show()
             arrow.set_no_show_all(True)
             arrow.connect("clicked", lambda _b, d=step: self._nudge(d))
         self.pack_start(self.left, False, False, 0)

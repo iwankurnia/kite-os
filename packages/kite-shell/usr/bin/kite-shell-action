@@ -3,6 +3,8 @@
 # (org.kiteos.Shell), for the compositor's keys and for other programs.
 #
 #   quick-settings, calendar, close-popups           the panel's pop-ups
+#   taskbar                                          the taskbar takes the keys
+#                                                    (arrows, Enter, Escape)
 #   volume-up, volume-down, volume-mute, mic-mute    change it and show the pop-up
 #   brightness-up, brightness-down
 #   start                                            KiteOS Start
@@ -14,7 +16,7 @@
 # 2 wrong use.
 case "${1:-}" in
     ""|-h|--help)
-        sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
         [ -n "${1:-}" ] && exit 0
         exit 2 ;;
 esac

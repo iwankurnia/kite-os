@@ -72,8 +72,10 @@ headerbar.kite-header button.titlebutton:backdrop {
     background-image: none; background-color: transparent;
     transition: background-color 80ms ease-out;
 }
-headerbar.kite-header button.titlebutton:hover { background-color: @kite_fill_hover; box-shadow: none; }
-headerbar.kite-header button.titlebutton:active { background-color: @kite_fill_active; box-shadow: none; }
+/* A flat thing under the pointer: 6 %; pressed: 10 % (the same two tints in
+ * gtk-apps.css for every other app; A5-24). */
+headerbar.kite-header button.titlebutton:hover { background-color: @kite_fill; box-shadow: none; }
+headerbar.kite-header button.titlebutton:active { background-color: @kite_fill_hover; box-shadow: none; }
 headerbar.kite-header button.titlebutton.close { margin-right: -6px; border-top-right-radius: 8px; }
 .maximized headerbar.kite-header button.titlebutton.close,
 .tiled headerbar.kite-header button.titlebutton.close { border-radius: 0; }
@@ -193,11 +195,13 @@ button.kite-pill.compact:focus, button.kite-round.compact:focus,
     border-radius: 4px;
     padding: 0 14px;
     background-color: transparent;
-    color: @kite_muted;
+    background-image: none;
+    color: @theme_fg_color;         /* not muted: an unchosen part is not switched off (A4-24) */
 }
 .kite-pill-group > button:checked {
     background-color: @kite_surface;
     color: @theme_fg_color;
+    font-weight: 600;
     box-shadow: 0 1px 2px alpha(black, 0.12);
 }
 
@@ -205,16 +209,19 @@ button.kite-pill.compact:focus, button.kite-round.compact:focus,
  * search field of a page or a find bar is a field like any other, as in
  * Windows 11's Settings and Notepad; only a search field that stands alone
  * in a bar (Start's, a taskbar search) is a pill: entry.kite-search-bar. ---- */
+/* One look for every field and page search (A5-13; Windows 11's): white,
+ * a 1 px line, the accent line when it has the focus. kite-pill (the old
+ * name kiteui.search_entry() gives) and kite-field are the same. */
 entry.kite-pill {
     min-height: 36px;
     border-radius: 5px;
-    padding: 0 14px;
-    border: 1px solid transparent;
+    padding: 0 12px;
+    border: 1px solid @kite_line;
     box-shadow: none;
     background-image: none;
-    background-color: @kite_fill;
+    background-color: @kite_surface;
 }
-entry.kite-pill:focus { border-color: @kite_accent; background-color: @kite_surface; }
+entry.kite-pill:focus { border-color: @kite_accent; box-shadow: inset 0 -1px @kite_accent; }
 entry.kite-field {
     min-height: 36px;
     border-radius: 5px;
@@ -224,7 +231,7 @@ entry.kite-field {
     background-image: none;
     background-color: @kite_surface;
 }
-entry.kite-field:focus { border-color: @kite_accent; }
+entry.kite-field:focus { border-color: @kite_accent; box-shadow: inset 0 -1px @kite_accent; }
 entry.kite-pill.kite-search-bar, entry.kite-search-bar {
     border-radius: 999px;
     padding: 0 16px;
@@ -277,6 +284,14 @@ list.kite-card > row:selected, list.kite-card > row:selected:focus {
     box-shadow: none;
 }
 list.kite-sidebar > row:selected image { color: @kite_accent; }
+/* the row the keyboard is on (the arrows walk a side bar without opening) */
+list.kite-sidebar > row:focus {
+    outline-color: @kite_accent;
+    outline-style: solid;
+    outline-width: 2px;
+    outline-offset: -2px;
+    -gtk-outline-radius: 5px;
+}
 
 /* ---- small labels: pills, as Windows 11 draws its tags and counters ----
  * kite-chip / kite-tag: a status tag or small label that is read, not
@@ -435,28 +450,57 @@ progressbar progress { background-color: @kite_accent; background-image: none; b
 popover.kite-menu { border-radius: 8px; padding: 6px; }
 popover.kite-menu modelbutton { border-radius: 4px; min-height: 32px; padding: 0 10px; }
 
-/* ---- dialogs and menus (every KiteOS app's confirm, message, context menu) ---- */
+/* ---- dialogs (every KiteOS app's confirm, message, rename, clash ...) ----
+ * One pattern, as Windows 11's (A4-10): no title strip, the title the first
+ * line, title and text on the left, the buttons at the right of a footer
+ * band in the page colour; 8 px corners all round (A5-18; the content has
+ * no edge-to-edge child that would need clipping). Its buttons are the same
+ * slightly graded buttons as everywhere else (A5-17: no flat Cancel beside
+ * a graded Save), with the same 2 px accent focus ring (A4-9). */
 .kite-window ~ dialog, messagedialog, dialog { border-radius: 8px; }
+messagedialog decoration, dialog decoration, messagedialog.csd, dialog.csd,
+dialog.kite-dialog, messagedialog.kite-dialog { border-radius: 8px; }
+.kite-dialog .kite-dialog-strip { min-height: 0; padding: 0; background: none; border: none; box-shadow: none; }
+messagedialog.kite-dialog .message-area label.title { font-size: 13pt; font-weight: 600; }
+messagedialog .message-area { padding: 20px 24px 16px 24px; }
 messagedialog .dialog-action-area, dialog .dialog-action-area { margin: 0; padding: 8px 12px 12px 12px; }
+.kite-dialog .dialog-action-area {
+    padding: 14px 20px;
+    background-color: @kite_page;
+    border-top: none;
+    border-radius: 0 0 8px 8px;
+}
 messagedialog .dialog-action-area button, dialog .dialog-action-area button {
     min-height: 32px;
+    min-width: 72px;
     border-radius: 4px;
     border: none;
     box-shadow: none;
-    background-image: none;
     background-color: @kite_fill;
     padding: 0 16px;
-    margin: 0 4px;
+    margin: 0;
     font-weight: 500;
 }
-messagedialog .dialog-action-area button:hover, dialog .dialog-action-area button:hover { background-color: @kite_fill_hover; }
+messagedialog .dialog-action-area button:hover, dialog .dialog-action-area button:hover {
+    background-color: @kite_fill_hover;
+    background-image: linear-gradient(to bottom, alpha(white, 0.30), alpha(white, 0.02));
+}
 messagedialog .dialog-action-area button.suggested-action, dialog .dialog-action-area button.suggested-action {
     background-color: @kite_accent;
     color: @kite_on_accent;
 }
 messagedialog .dialog-action-area button.destructive-action, dialog .dialog-action-area button.destructive-action {
     background-color: @kite_danger;
+    background-image: linear-gradient(to bottom, shade(@kite_danger, 1.06), @kite_danger);
     color: #ffffff;
+}
+messagedialog .dialog-action-area button:focus, dialog .dialog-action-area button:focus,
+.kite-dialog button:focus {
+    outline-color: @kite_accent;
+    outline-style: solid;
+    outline-width: 2px;
+    outline-offset: 1px;
+    -gtk-outline-radius: 6px;
 }
 menu, .context-menu { border-radius: 8px; padding: 4px; }
 menu menuitem { border-radius: 4px; min-height: 28px; padding: 2px 10px; }

@@ -43,7 +43,7 @@ def test_press_action(locked, open_, want):
 
 def test_binding_request_and_events():
     req = power.binding_request()
-    assert req == {"binding": "KEY_POWER", "exec-always": True, "mode": "press"}
+    assert req == {"binding": "KEY_POWER", "exec-always": True}
     assert power.is_our_event({"event": "command-binding", "binding-id": 3}, 3)
     assert not power.is_our_event({"event": "command-binding", "binding-id": 4}, 3)
     assert not power.is_our_event({"event": "view-mapped"}, 3)

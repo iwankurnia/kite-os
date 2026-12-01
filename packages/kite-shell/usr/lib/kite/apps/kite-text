@@ -667,6 +667,7 @@ def main(argv):
             kiteui.add_class(dialog.add_button("Don’t save", Gtk.ResponseType.REJECT), "destructive-action")
             kiteui.add_class(dialog.add_button("Save", Gtk.ResponseType.OK), "suggested-action")
             dialog.set_default_response(Gtk.ResponseType.OK)
+            kiteui.dialog_look(dialog)
             answer = dialog.run()
             dialog.destroy()
             return {Gtk.ResponseType.OK: "save", Gtk.ResponseType.REJECT: "discard"}.get(answer, "cancel")

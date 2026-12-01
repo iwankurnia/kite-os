@@ -348,6 +348,60 @@ def banner(text, kind=None, button=None):
 
 
 # ---------------------------------------------------------------- dialogs --
+def dialog_look(dialog):
+    """One dialog pattern for every KiteOS app (A4-10), as Windows 11's:
+    no title strip (the title is the first line of the dialog), title and
+    text left-aligned, the buttons at the right of a footer band, 8 px
+    corners all round. Call before the dialog is shown."""
+    add_class(dialog, "kite-dialog")
+    if not isinstance(dialog, Gtk.MessageDialog) and not dialog.get_realized():
+        header = dialog.get_header_bar() if hasattr(dialog, "get_header_bar") else None
+        if header is None and dialog.get_titlebar() is None:
+            strip = Gtk.Box()                    # an empty title bar: no strip is drawn
+            strip.set_size_request(-1, 0)
+            add_class(strip, "kite-dialog-strip")
+            dialog.set_titlebar(strip)
+    if isinstance(dialog, Gtk.MessageDialog):
+        for child in dialog.get_message_area().get_children():
+            if isinstance(child, Gtk.Label):
+                child.set_xalign(0.0)
+                child.set_halign(Gtk.Align.FILL)
+                child.set_justify(Gtk.Justification.LEFT)
+                child.set_max_width_chars(56)
+    area = dialog.get_action_area() if hasattr(dialog, "get_action_area") else None
+    if isinstance(area, Gtk.ButtonBox):
+        area.set_layout(Gtk.ButtonBoxStyle.END)
+        area.set_homogeneous(False)
+        area.set_spacing(8)
+        dialog.connect("show", _footer_to_edges, area)
+    return dialog
+
+
+def _footer_to_edges(dialog, footer):
+    """GTK 3 keeps the buttons inside the content box, so the margins an app
+    gives that box would inset the footer band: move them onto the other
+    children, once, so the band runs to the dialog's edges."""
+    if getattr(dialog, "kite_spread", False):
+        return
+    dialog.kite_spread = True
+    box = dialog.get_content_area()
+    border = box.get_border_width()
+    top, bottom = box.get_margin_top() + border, box.get_margin_bottom() + border
+    start, end = box.get_margin_start() + border, box.get_margin_end() + border
+    if not (top or bottom or start or end):
+        return
+    box.set_border_width(0)
+    for side in ("top", "bottom", "start", "end"):
+        getattr(box, "set_margin_" + side)(0)
+    kids = [c for c in box.get_children() if c is not footer]
+    for child in kids:
+        child.set_margin_start(child.get_margin_start() + start)
+        child.set_margin_end(child.get_margin_end() + end)
+    if kids:
+        kids[0].set_margin_top(kids[0].get_margin_top() + top)
+        kids[-1].set_margin_bottom(kids[-1].get_margin_bottom() + bottom)
+
+
 def confirm(parent, title, text=None, ok="OK", cancel="Cancel", destructive=False):
     """Ask; True when the person chose OK."""
     dialog = Gtk.MessageDialog(transient_for=parent, modal=True, message_type=Gtk.MessageType.QUESTION,
@@ -356,6 +410,7 @@ def confirm(parent, title, text=None, ok="OK", cancel="Cancel", destructive=Fals
     button = dialog.add_button(ok, Gtk.ResponseType.OK)
     add_class(button, "destructive-action" if destructive else "suggested-action")
     dialog.set_default_response(Gtk.ResponseType.CANCEL if destructive else Gtk.ResponseType.OK)
+    dialog_look(dialog)
     answer = dialog.run()
     dialog.destroy()
     return answer == Gtk.ResponseType.OK
@@ -365,6 +420,7 @@ def message(parent, title, text=None, error=False):
     dialog = Gtk.MessageDialog(transient_for=parent, modal=True,
                                message_type=Gtk.MessageType.ERROR if error else Gtk.MessageType.INFO,
                                buttons=Gtk.ButtonsType.CLOSE, text=title, secondary_text=text)
+    dialog_look(dialog)
     dialog.run()
     dialog.destroy()
 
@@ -381,6 +437,7 @@ def ask_text(parent, title, text=None, value="", ok="OK", placeholder=None, pass
     dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
     add_class(dialog.add_button(ok, Gtk.ResponseType.OK), "suggested-action")
     dialog.set_default_response(Gtk.ResponseType.OK)
+    dialog_look(dialog)
     dialog.show_all()
     answer = dialog.run()
     result = entry.get_text() if answer == Gtk.ResponseType.OK else None

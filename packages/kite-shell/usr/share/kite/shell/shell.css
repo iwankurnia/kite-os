@@ -574,3 +574,32 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
     box-shadow: 0 8px 24px alpha(black, 0.14), 0 2px 6px alpha(black, 0.08);
 }
 .kite-popup-card.kite-stack { box-shadow: none; }
+
+/* ---------------------------------------------------------------- keyboard focus */
+
+/* The 2 px accent ring every KiteOS app and Start have (kite-ui.css,
+ * start.css), on whatever the keyboard is on: the bar's buttons (Super+T),
+ * and every button, tile, row, switch, slider and the calendar in the
+ * pop-ups. GTK draws an outline only after a key has moved the focus, so a
+ * click never shows it (A2-4). Last in the file, so it wins over the
+ * "outline: none" of the rules above. */
+window.kite-panel button:focus,
+.kite-popup-card button:focus,
+.kite-popup-card switch:focus,
+.kite-popup-card entry:focus,
+.kite-popup-card calendar:focus,
+.kite-popup-card row:focus,
+popover.kite-popover button:focus,
+menu.kite-menu menuitem:focus {
+    outline-color: @shell_accent;
+    outline-style: solid;
+    outline-width: 2px;
+    outline-offset: -2px;
+    -gtk-outline-radius: 4px;
+}
+/* A slider shows it round its thumb. */
+.kite-popup-card scale:focus slider {
+    box-shadow: 0 0 0 2px @shell_accent, 0 1px 2px alpha(black, 0.10);
+}
+/* The Show desktop sliver is too thin for a ring inside it. */
+window.kite-panel button.show-desktop:focus { outline-offset: 0; }

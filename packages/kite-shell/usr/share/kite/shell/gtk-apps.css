@@ -31,8 +31,10 @@ headerbar button.titlebutton:backdrop {
     transition: background-color 80ms ease-out;
 }
 headerbar.default-decoration button.titlebutton { min-height: 30px; }
-headerbar button.titlebutton:hover { background-color: alpha(@theme_fg_color, 0.08); box-shadow: none; }
-headerbar button.titlebutton:active { background-color: alpha(@theme_fg_color, 0.14); box-shadow: none; }
+/* the same two tints as every flat thing in KiteOS: 6 % under the pointer,
+ * 10 % pressed (A5-24) */
+headerbar button.titlebutton:hover { background-color: alpha(@theme_fg_color, 0.06); box-shadow: none; }
+headerbar button.titlebutton:active { background-color: alpha(@theme_fg_color, 0.10); box-shadow: none; }
 headerbar button.titlebutton.close { margin-right: -6px; border-top-right-radius: 8px; }
 .maximized headerbar button.titlebutton.close, .fullscreen headerbar button.titlebutton.close,
 .tiled headerbar button.titlebutton.close, .tiled-top headerbar button.titlebutton.close,
@@ -55,6 +57,8 @@ headerbar separator.titlebutton {
  * square when maximised, full screen or tiled. The close button follows the
  * corner (see the caption buttons above). */
 decoration { border-radius: 8px 8px 0 0; }
+/* A dialog is rounded all round (A5-18): nothing in it runs to its edge. */
+messagedialog decoration, dialog decoration, messagedialog.csd, dialog.csd { border-radius: 8px; }
 .titlebar { border-radius: 8px 8px 0 0; }
 .maximized decoration, .fullscreen decoration, .tiled decoration, .tiled-top decoration,
 .tiled-right decoration, .tiled-bottom decoration, .tiled-left decoration,
@@ -64,6 +68,16 @@ decoration { border-radius: 8px 8px 0 0; }
  * listed in kite-ui.css). A tooltip is a line or two of text, 26 to 40 px
  * high: 5 px. */
 tooltip, tooltip.background.csd, tooltip.csd decoration { border-radius: 5px; }
+/* Light tooltips on a light desktop, as Windows 11 draws them (A5-21): the
+ * page colour, the text colour, a hair line. */
+tooltip, tooltip.background, tooltip.background.csd {
+    background-color: @theme_base_color;
+    color: @theme_fg_color;
+    border: 1px solid alpha(@theme_fg_color, 0.14);
+    box-shadow: none;
+    text-shadow: none;
+}
+tooltip label { color: @theme_fg_color; text-shadow: none; }
 
 /* The theme draws a few buttons as pills (button.circular, button.close):
  * they are buttons, so rounded rectangles here (24 to 32 px: 4 px), like

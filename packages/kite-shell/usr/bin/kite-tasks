@@ -948,7 +948,7 @@ def main_ui(gtk_settings=None):
             # the search in the title bar's centre, a navigation rail on the
             # left (icons; the menu button shows the names), and each page
             # with its title and its own commands at the top.
-            self.search = kiteui.search_entry("Type a name to search")
+            self.search = kiteui.search_entry("Search processes")
             self.search.set_width_chars(26)
             self.search.connect("search-changed", self.on_search)
             self.search.connect("stop-search", lambda e: (e.set_text(""), self.tree.grab_focus()))

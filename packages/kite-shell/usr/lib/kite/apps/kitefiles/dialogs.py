@@ -19,6 +19,7 @@ from . import archive, engine, names  # noqa: E402
 def _dialog(parent, title, width=460):
     d = Gtk.Dialog(transient_for=parent, modal=True, title=title)
     kiteui.add_class(d, "kite-files-dialog")
+    kiteui.dialog_look(d)       # its title is the first line inside, as every KiteOS dialog
     d.set_default_size(width, -1)
     d.set_resizable(False)          # its own height, not the parent's
     area = d.get_content_area()

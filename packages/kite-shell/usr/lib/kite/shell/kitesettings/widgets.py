@@ -358,6 +358,7 @@ def keep_or_revert(parent, title, text, seconds=15, keep="Keep", revert="Go back
     dialog.add_button(revert, Gtk.ResponseType.CANCEL)
     kiteui.add_class(dialog.add_button(keep, Gtk.ResponseType.OK), "suggested-action")
     dialog.set_default_response(Gtk.ResponseType.CANCEL)
+    kiteui.dialog_look(dialog)
     left = {"seconds": seconds, "timer": 0}
 
     def say():

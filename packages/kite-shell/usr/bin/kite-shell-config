@@ -6,13 +6,18 @@
   kite-shell-config set SECTION KEY VALUE  choose a value (and build)
   kite-shell-config unset SECTION KEY      back to KiteOS's value (and build)
   kite-shell-config keys [chromebook|standard|auto]   window keys (and build)
+  kite-shell-config look ACCENT [SCALE]    the accent colour (#rrggbb) and the
+                                           text scale (1.0) the compositor's
+                                           cards and title bars follow (the
+                                           shell sets it when either changes)
   kite-shell-config list                   the user's own choices
 
 The file Wayfire reads is put together from, later ones winning:
   1. /usr/share/kite/shell/wayfire.ini             KiteOS's settings
   2. /usr/share/kite/shell/wayfire-KEYS.ini        the window keys in use
   3. the keyboard layout of /etc/default/keyboard
-  4. ~/.config/kite/shell.ini                      the user's choices
+  4. ~/.config/kite/look.ini                       accent colour and text scale
+  5. ~/.config/kite/shell.ini                      the user's choices
 Wayfire watches the file and applies a change at once. Nothing else should
 edit ~/.config/kite/wayfire.ini: it is rewritten on every build.
 """
@@ -24,6 +29,7 @@ DATA = os.environ.get("KITE_SHELL_DATA", "/usr/share/kite/shell")
 CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "kite")
 CHOICES = os.path.join(CONFIG, "shell.ini")
 OUTPUT = os.path.join(CONFIG, "wayfire.ini")
+LOOK = os.path.join(CONFIG, "look.ini")             # written by `look`
 KEYS_STATE = os.path.join(CONFIG, "keys")          # shared with kite-layout (X11 session)
 DMI = os.environ.get("KITE_DMI_DIR", "/sys/class/dmi/id")
 KEYBOARD = os.environ.get("KITE_KEYBOARD_FILE", "/etc/default/keyboard")
@@ -127,6 +133,49 @@ def keyboard_layer():
     return {"input": layer} if layer else {}
 
 
+# What the compositor draws with text of its own (Alt+Tab, hover previews,
+# Task view's labels, title bars): their fonts follow the text scale.
+FONT_SECTIONS = ("kite-switcher", "kite-peek", "kite-scale-titles", "kite-decor")
+FONT_FAMILY = "Inter"
+FONT_SIZE = 10
+
+
+def parse_colour(text):
+    """"#rrggbb", "#rgb" or "#rrggbbaa" (any case, the # optional) as
+    "RRGGBB", or None."""
+    text = (text or "").strip().replace("\\", "").lstrip("#")
+    if len(text) == 3:
+        text = "".join(c * 2 for c in text)
+    if len(text) == 8:
+        text = text[:6]
+    if len(text) != 6 or any(c not in "0123456789abcdefABCDEF" for c in text):
+        return None
+    return text.upper()
+
+
+def look_layer(accent=None, scale=None):
+    """The compositor's settings that follow the accent colour (Alt+Tab's
+    frame, the snap preview) and the text scale (its fonts), never a fixed
+    blue (A3-11, A3-12)."""
+    layer = {}
+    rgb = parse_colour(accent) if accent else None
+    if rgb:
+        # Wayfire wants "#" written "\#" in a value.
+        layer["kite-switcher"] = {"accent_color": "\\#%sFF" % rgb}
+        layer["move"] = {"preview_base_color": "\\#%s40" % rgb,
+                         "preview_base_border": "\\#%sAA" % rgb}
+    try:
+        factor = float(scale) if scale is not None else None
+    except ValueError:
+        factor = None
+    if factor and 0.5 <= factor <= 3.0:
+        size = round(FONT_SIZE * factor * 2) / 2.0
+        text = "%s %s" % (FONT_FAMILY, ("%g" % size))
+        for section in FONT_SECTIONS:
+            layer.setdefault(section, {})["font"] = text
+    return layer
+
+
 # KiteOS's own plug-ins (package kite-wayfire-plugins) and the stock one
 # each replaces; the last field says whether it is added when the list has
 # neither (animations: yes; a missing decoration was the user's choice: no).
@@ -178,6 +227,7 @@ def build():
     config = own_plugins(merge(read(os.path.join(DATA, "wayfire.ini")),
                                read(os.path.join(DATA, "wayfire-%s.ini" % key_style())),
                                keyboard_layer(),
+                               read(LOOK),
                                read(CHOICES)))
     header = ("# Written by kite-shell-config: do not edit, it is replaced on every change.\n"
               "# Your own choices go through `kite-shell-config set` (~/.config/kite/shell.ini).\n")
@@ -231,6 +281,20 @@ def main(args):
                 return 2
             build()
         print("window keys: %s" % key_style())
+    elif cmd == "look" and 1 <= len(rest) <= 2:
+        layer = look_layer(rest[0], rest[1] if len(rest) > 1 else None)
+        if parse_colour(rest[0]) is None:
+            print("kite-shell-config: the accent is a colour like #2760f2", file=sys.stderr)
+            return 2
+        text = render(layer)
+        try:
+            with open(LOOK, encoding="utf-8") as f:
+                same = f.read() == text
+        except OSError:
+            same = False
+        if not same:
+            write(LOOK, text)
+            build()
     elif cmd == "list" and not rest:
         sys.stdout.write(render(read(CHOICES)))
     else:

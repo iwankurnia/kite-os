@@ -59,6 +59,8 @@ OSD_MS = 900
 BOUNCE_S = 0.3           # scale on and off this fast: it found no windows
 WATCHDOG_MS = 1200       # a step of a switch that never reports back
 HOLES_MS = 240           # scale has laid the windows out (its duration is 180 ms)
+SEARCH_WIDTH = 400       # the search field's width (it never grows with the text)
+QUERY_CHARS = 28
 LABEL_BELOW = 16         # px of the window label (kite-scale-titles) below the window
 EVENTS = ["plugin-activation-state-changed", "wset-workspace-changed"]
 
@@ -80,6 +82,24 @@ def first_match(views, text):
     """The window Enter opens: the most recently used one that matches."""
     found = [v for v in wf.order_views(views) if desktops.match(v, text)] if text else wf.order_views(views)
     return found[0] if found else None
+
+
+def focused_view_id():
+    """The compositor's focused window, or None."""
+    try:
+        info = (wf.call("window-rules/get-focused-view") or {}).get("info") or {}
+    except wf.Error:
+        return None
+    return info.get("id") if info.get("role", "toplevel") == "toplevel" else None
+
+
+def focus_view(view_id):
+    if view_id is None:
+        return
+    try:
+        wf.call("window-rules/focus-view", {"id": view_id})
+    except wf.Error:
+        pass                        # it has closed meanwhile
 
 
 def is_close_key(keyval, state):
@@ -402,6 +422,9 @@ class TaskView:
         self.osd_timer = 0
         self.holes_timer = 0
         self.dim = True
+        self.none = False                 # typed text matches no window
+        self.return_view = None           # the window focused when Task view opened
+        self.refocus = None               # focus it again once scale has ended
         for name, handler in (("task-view", lambda *_a: self.toggle()),
                               ("desktop-new", lambda *_a: self.key_new()),
                               ("desktop-close", lambda *_a: self.key_close()),
@@ -465,6 +488,9 @@ class TaskView:
             if not self.open or self.mode != "scale":
                 self.show("scale")
             return
+        if self.refocus is not None:
+            view, self.refocus = self.refocus, None
+            focus_view(view)
         chain = self.chain
         if chain is not None and chain["stage"] == "scale-off":
             self.next_step()
@@ -485,6 +511,7 @@ class TaskView:
         if self.open:
             self.close()
         elif self.model.views_on(self.model.current()):
+            self.return_view = focused_view_id()
             try:
                 wf.call("scale/toggle")
             except wf.Error as e:
@@ -493,18 +520,24 @@ class TaskView:
             self.show("alone")
 
     def close(self):
+        """Escape, Super+W, a click on empty space: back to the window that
+        had the focus (scale gives it to its own selection as it ends:
+        A3-4)."""
         self.end_chain()
         if self.scale_on:
+            self.refocus = self.return_view
             try:
                 wf.call("scale/toggle")
             except wf.Error:
-                pass
+                self.refocus = None
         self.hide()
 
     def show(self, mode):
         self.build()
         if not self.open:
             self.model.reload()            # another program may have changed the desktops
+            if self.chain is None and self.return_view is None:
+                self.return_view = focused_view_id()
         self.open, self.mode = True, mode
         self.set_text("")
         self.refresh()
@@ -518,6 +551,7 @@ class TaskView:
 
     def hide(self):
         self.open, self.mode = False, None
+        self.return_view = None
         if self.renaming is not None:
             self.renaming.finish(save=True)
         if self.holes_timer:
@@ -567,7 +601,7 @@ class TaskView:
             return False
         a = self.backdrop.get_allocation()
         region = cairo.Region(cairo.RectangleInt(0, 0, max(a.width, 1), max(a.height, 1)))
-        for rect in window_holes(views, ox, oy):
+        for rect in ([] if self.none else window_holes(views, ox, oy)):
             region.subtract(cairo.RectangleInt(*rect))
         self.backdrop.input_shape_combine_region(region)
         self.backdrop.queue_draw()          # the new input region goes with the next commit
@@ -612,6 +646,9 @@ class TaskView:
             self.empty.hide()
             self.cards[chain["target"]].start_rename()
         elif kind == "restart":
+            # Escape on a search: scale went off to forget the text and gave
+            # the focus to its selection; give it back before it comes on.
+            focus_view(self.return_view)
             self.reopen()
         elif kind == "focus":
             self.end_chain()
@@ -691,6 +728,17 @@ class TaskView:
         views = [v for v, d in self.placed if d in (self.current, -1)] if text else []
         none = bool(text) and not any(desktops.match(v, text) for v in views)
         self.note.set_visible(none)
+        if none != self.none:
+            # scale-title-filter keeps showing the last windows that matched
+            # when nothing does: they are dimmed and say so, and a click on
+            # them is a click on empty space (A1-19).
+            self.none = none
+            if self.backdrop is not None:
+                self.empty.set_text("No windows match" if none else "No windows on this desktop")
+                if self.mode == "scale":
+                    self.dim = none
+                    self.empty.set_visible(none)
+                    self.backdrop.queue_draw()
         if self.open and self.mode == "scale" and self.backdrop is not None:
             self.schedule_holes()
 
@@ -764,7 +812,10 @@ class TaskView:
         pill = Gtk.Box(spacing=10, margin=SHADOW)
         pill.get_style_context().add_class("tv-search")
         icon = Gtk.Image.new_from_icon_name("system-search-symbolic", Gtk.IconSize.MENU)
-        self.query = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        # A fixed width; a long query is cut at its start, so what was just
+        # typed stays in sight (A3-5).
+        self.query = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.START,
+                               width_chars=QUERY_CHARS, max_width_chars=QUERY_CHARS)
         self.query.get_style_context().add_class("query")
         self.query.set_hexpand(True)
         self.note = Gtk.Label(label="No matches")
@@ -773,7 +824,7 @@ class TaskView:
         pill.pack_start(icon, False, False, 0)
         pill.pack_start(self.query, True, True, 0)
         pill.pack_end(self.note, False, False, 0)
-        pill.set_size_request(360, -1)
+        pill.set_size_request(SEARCH_WIDTH, -1)
         self.search.add(pill)
         pill.connect("size-allocate", input_to_card, self.search)
         pill.show_all()
@@ -804,7 +855,7 @@ class TaskView:
         over scale's windows."""
         import cairo
         cr.set_operator(cairo.OPERATOR_SOURCE)
-        cr.set_source_rgba(0, 0, 0, 0.14 if self.dim else 0)
+        cr.set_source_rgba(0, 0, 0, (0.45 if self.none else 0.14) if self.dim else 0)
         cr.paint()
         cr.set_operator(cairo.OPERATOR_OVER)
         return False

@@ -15,8 +15,11 @@ them to the compositor:
                   on; for scale alone, whether it is on is heard from the
                   compositor's events, so closing it with a click is noticed.
     sideways      the compositor's Alt+Tab card (kite-switcher) opens on the
-                  first step, each step moves its frame, lifting the fingers
-                  goes there, a cancelled swipe closes it. Without that
+                  first step (kite-gestures sends that step right after
+                  h-begin, so h-begin itself does nothing: one short swipe
+                  right lands on the previous window, one short swipe left on
+                  the oldest, as in 1.x), each further step moves its frame,
+                  lifting the fingers goes there, a cancelled swipe closes it. Without that
                   plug-in: when the fingers lift, the window that many steps
                   back in "last used" order gets the focus (one flick right:
                   the previous window, as a quick Alt+Tab does).
@@ -30,9 +33,28 @@ from gi.repository import Gio, GLib
 from . import wf
 
 BUS_NAME = "org.kiteos.Switcher"
-# A sideways swipe, step by step, as the Alt+Tab card's own calls.
-SWITCHER = {"h-begin": "kite-switcher/next", "h-next": "kite-switcher/next", "h-prev": "kite-switcher/prev",
+# A sideways swipe, step by step, as the Alt+Tab card's own calls. h-begin
+# has none: the first h-next / h-prev opens the card (A3-2: opening on
+# h-begin as well put the frame one window too far).
+SWITCHER = {"h-begin": None, "h-next": "kite-switcher/next", "h-prev": "kite-switcher/prev",
             "h-end": "kite-switcher/commit", "h-cancel": "kite-switcher/cancel"}
+
+
+def switcher_calls(kinds, steps_seen=False):
+    """The compositor calls for a run of swipe events KINDS (for tests): a
+    swipe that ends or is cancelled before any step calls nothing."""
+    calls = []
+    for kind in kinds:
+        if kind == "h-begin":
+            steps_seen = False
+            continue
+        if kind in ("h-next", "h-prev"):
+            steps_seen = True
+        elif not steps_seen:
+            continue
+        if SWITCHER.get(kind):
+            calls.append(SWITCHER[kind])
+    return calls
 PATH = "/org/kiteos/Switcher"
 
 
@@ -49,6 +71,7 @@ class Gestures:
         self.app = app
         self.scale_on = False
         self.steps = 0
+        self.stepped = False                # a sideways swipe has opened the card
         self.switcher = None                # kite-switcher there? asked on the first swipe
         self.watch = wf.Watch(self.on_event, ["plugin-activation-state-changed"])
 
@@ -80,7 +103,14 @@ class Gestures:
             elif kind == "down" and self.scale_on:
                 wf.call("scale/toggle")
             elif kind.startswith("h-") and self.has_switcher():
-                wf.call(SWITCHER[kind])
+                if kind == "h-begin":
+                    self.stepped = False
+                elif kind in ("h-next", "h-prev"):
+                    self.stepped = True
+                    wf.call(SWITCHER[kind])
+                elif self.stepped and SWITCHER.get(kind):
+                    self.stepped = False
+                    wf.call(SWITCHER[kind])
             elif kind == "h-begin":
                 self.steps = 0
             elif kind == "h-next":

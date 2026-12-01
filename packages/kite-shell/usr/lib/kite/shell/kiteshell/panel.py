@@ -122,6 +122,22 @@ def app_room(bar_width, right_width, fixed_width, gap=EDGE_GAP):
     return max(0, int(bar_width) - int(right_width) - int(fixed_width) - 2 * gap)
 
 
+def look_args(rgba, scale):
+    """kite-shell-config look's arguments for an accent colour (anything
+    with red, green and blue from 0 to 1) and a text scale: ("#rrggbb",
+    "1.25"), or None without a colour."""
+    if rgba is None:
+        return None
+    parts = [max(0, min(255, int(round(v * 255)))) for v in (rgba.red, rgba.green, rgba.blue)]
+    try:
+        scale = float(scale)
+    except (TypeError, ValueError):
+        scale = 1.0
+    if not 0.5 <= scale <= 3.0:
+        scale = 1.0
+    return ("#%02x%02x%02x" % tuple(parts), "%g" % round(scale, 2))
+
+
 def pick_icon(theme, names):
     """The first of NAMES the icon theme has (THEME: anything with
     has_icon()), else the last one."""
@@ -145,6 +161,7 @@ NAMESPACE = "kite-panel"
 HEIGHT = 40
 ICON = 16
 APP_ICON = 24
+KEYS_MODE = getattr(GtkLayerShell.KeyboardMode, "ON_DEMAND", GtkLayerShell.KeyboardMode.EXCLUSIVE)
 STATUS_ICON = 18                # the quick-settings button's icons (16 looked small beside the clock)
 # The group's own buttons look like the apps beside them: coloured 24 px
 # icons from the KiteOS theme, the first of these names the theme has.
@@ -337,6 +354,20 @@ class Panel:
 
         self.set_align(taskbar_align())
         self.watch_config()
+        self.look_sent = None
+        self.look_due = 0
+        self.interface = None
+        self.watch_look()
+
+        # The taskbar on the keyboard (Super+T, kite-shell-action taskbar):
+        # the bar takes the keys until Escape, a button is used or the focus
+        # goes elsewhere.
+        self.keyboard = False
+        action = Gio.SimpleAction.new("taskbar", None)
+        action.connect("activate", lambda *_a: self.take_keys())
+        app.add_action(action)
+        self.window.connect("key-press-event", self.on_key)
+        self.window.connect("focus-out-event", lambda *_a: self.drop_keys() or False)
         self.display.connect("monitor-added", lambda *_a: self.place())
         self.display.connect("monitor-removed", lambda *_a: self.place())
         # How many app buttons fit is worked out after each layout of the bar
@@ -409,6 +440,87 @@ class Panel:
             self.window.hide()
             GtkLayerShell.set_monitor(self.window, first)
         self.window.show()
+
+    # ---- the keyboard ----
+    def take_keys(self):
+        """Super+T: the keyboard goes to the bar, the focus ring on Start;
+        Left and Right (or Tab) move along the bar, Enter or Space uses the
+        button, the Menu key or Shift+F10 opens an app's menu, Escape gives
+        the keyboard back."""
+        if self.keyboard:
+            self.drop_keys()
+            return
+        popup.close_all()
+        self.keyboard = True
+        GtkLayerShell.set_keyboard_mode(self.window, KEYS_MODE)
+        self.window.set_focus_visible(True)
+        self.start_button.grab_focus()
+
+    def drop_keys(self):
+        if not self.keyboard:
+            return
+        self.keyboard = False
+        self.window.set_focus(None)
+        GtkLayerShell.set_keyboard_mode(self.window, GtkLayerShell.KeyboardMode.NONE)
+
+    def on_key(self, _window, event):
+        if not self.keyboard:
+            return False
+        key = event.keyval
+        if key == Gdk.KEY_Escape:
+            self.drop_keys()
+            return True
+        focus = self.window.get_focus()
+        if key in (Gdk.KEY_Left, Gdk.KEY_Right):
+            self.window.child_focus(Gtk.DirectionType.LEFT if key == Gdk.KEY_Left else Gtk.DirectionType.RIGHT)
+            return True
+        if key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space) and focus is not None:
+            # The button acts, then the keyboard goes back (to what it opens).
+            self.drop_keys()
+            if isinstance(focus, Gtk.Button):
+                focus.clicked()
+            return True
+        if (key == Gdk.KEY_Menu or (key == Gdk.KEY_F10 and event.state & Gdk.ModifierType.SHIFT_MASK)) \
+                and focus is not None:
+            fake = Gdk.Event.new(Gdk.EventType.BUTTON_PRESS)
+            fake.button.button = 3
+            fake.button.window = self.window.get_window()
+            fake.button.time = event.time
+            fake.button.device = event.get_device()
+            self.drop_keys()
+            focus.emit("button-press-event", fake.button)
+            return True
+        return False
+
+    # ---- the compositor's colours and fonts follow ours ----
+    def watch_look(self):
+        """Alt+Tab's frame, the snap preview and the compositor's fonts
+        (A3-11, A3-12) follow the accent and the text scale: told to
+        kite-shell-config once at start and after the theme or the text
+        size changes (signals only)."""
+        settings = Gtk.Settings.get_default()
+        if settings is not None:
+            settings.connect("notify::gtk-theme-name", lambda *_a: self.look_soon())
+        source = Gio.SettingsSchemaSource.get_default()
+        if source is not None and source.lookup("org.gnome.desktop.interface", True) is not None:
+            self.interface = Gio.Settings.new("org.gnome.desktop.interface")
+            self.interface.connect("changed::text-scaling-factor", lambda *_a: self.look_soon())
+        self.look_soon()
+
+    def look_soon(self):
+        if not self.look_due:
+            # after the new theme's style has been loaded
+            self.look_due = GLib.timeout_add(300, self.send_look)
+
+    def send_look(self):
+        self.look_due = 0
+        found, colour = self.window.get_style_context().lookup_color("theme_selected_bg_color")
+        scale = self.interface.get_double("text-scaling-factor") if self.interface is not None else 1.0
+        look = look_args(colour if found else None, scale)
+        if look is not None and look != self.look_sent:
+            self.look_sent = look
+            spawn(["kite-shell-config", "look"] + list(look))
+        return False
 
     # ---- how many app buttons fit ----
     def room_soon(self):

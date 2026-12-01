@@ -13,7 +13,7 @@ case $accent in
     \#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F])
         soft=""
         for at in 2 4 6; do
-            c=$(printf '%s' "$accent" | cut -c"$at"-"$((at + 1))")
+            c=$(printf "%s" "$accent" | cut -c "$at-$((at + 1))")
             soft="$soft$(printf '%02x' $((243 + (0x$c - 243) * 16 / 100)))"
         done
         sudo sed -i -e '/^ *SidebarBackgroundCurrent:/d' -e '/^ *SidebarTextCurrent:/d' \
