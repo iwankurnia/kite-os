@@ -232,11 +232,13 @@ class Desktop:
         self.entry = Gtk.Entry()
         self.entry.get_style_context().add_class("desktop-rename")
         self.entry.set_halign(Gtk.Align.START)
+        self.entry.set_alignment(0.5)              # centred under the icon, as in Windows
+        self.entry.set_width_chars(1)
         self.entry.set_valign(Gtk.Align.START)
         self.entry.set_no_show_all(True)
         self.entry.connect("activate", lambda *_a: self.finish_rename(True))
         self.entry.connect("key-press-event", self.on_entry_key)
-        self.entry.connect("focus-out-event", lambda *_a: self.finish_rename(True) and False)
+        self.entry.connect("focus-out-event", self.on_entry_focus_out)
         self.layer.add_overlay(self.entry)
         self.layer.show_all()
 
@@ -1244,6 +1246,8 @@ class Desktop:
     # ----------------------------------------------------------- renaming --
     def start_rename(self, ident):
         item = self.items.get(ident)
+        if DEBUG:
+            log("rename %s %s" % (ident, item.kind if item else None))
         if item is None or item.kind != "file":
             return False
         self.cancel_rename()
@@ -1262,12 +1266,25 @@ class Desktop:
         if rect is None:
             return
         x, y, w, _h = rect
-        width = max(w + 36, 110)
+        width = w + 28
         left = int(x + (w - width) / 2.0)
         left = max(2, min(left, self.area.get_allocated_width() - width - 2))
         self.entry.set_size_request(width, -1)
         self.entry.set_margin_start(left)
         self.entry.set_margin_top(int(y + 4 + self.px + 1))
+
+    def on_entry_focus_out(self, *_a):
+        """Focus went elsewhere: the name is kept, as in Windows. Not at once:
+        a keyboard that is plugged in (or a virtual one) makes the
+        compositor send a leave and an enter, and the box must survive that."""
+        ident = self.rename_id
+
+        def check():
+            if self.rename_id == ident and ident is not None and not self.entry.has_focus():
+                self.finish_rename(True)
+            return False
+        GLib.timeout_add(150, check)
+        return False
 
     def on_entry_key(self, _entry, event):
         if event.keyval == Gdk.KEY_Escape:
@@ -1372,6 +1389,8 @@ class Desktop:
     # ------------------------------------------------------------- keys --
     def on_key(self, _area, event):
         k = event.keyval
+        if DEBUG:
+            log("key %s" % Gdk.keyval_name(k))
         ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
         shift = bool(event.state & Gdk.ModifierType.SHIFT_MASK)
         alt = bool(event.state & Gdk.ModifierType.MOD1_MASK)
@@ -1497,16 +1516,51 @@ class Desktop:
         if menu.get_attach_widget() is None:
             menu.attach_to_widget(self.area, None)
         menu.connect("hide", lambda m: GLib.idle_add(self.drop_menu, m))
-        if event is not None:
+        # Where it opens. The compositor keeps pop-ups inside the screen but
+        # not out of the taskbar's zone, so the menu is turned upwards (or to
+        # the left) here when it would run under the bar or off the edge.
+        if event is not None and event.get_window() == self.area.get_window():
+            x, y = event.x, event.y
+        elif event is not None:
+            if DEBUG:
+                log("menu event window differs")
+            x = y = None
+        else:
+            rect = self.item_rect(self.focus) if self.focus else None
+            x, y = (rect[0] + rect[2] // 2, rect[1] + rect[3] // 2) if rect else (40, 40)
+        if x is None:
             menu.popup_at_pointer(event)
             return
-        rect = self.item_rect(self.focus) if self.focus else None
+        width, height = self.menu_size(menu)
+        room_w = self.area.get_allocated_width()
+        room_h = self.area.get_allocated_height()
+        up = y + height > room_h and y - height >= 0
+        if DEBUG:
+            log("menu at %s,%s size %dx%d room %dx%d up=%s" % (x, y, width, height, room_w, room_h, up))
+        left = x + width > room_w
+        gravity = {(False, False): Gdk.Gravity.NORTH_WEST, (True, False): Gdk.Gravity.SOUTH_WEST,
+                   (False, True): Gdk.Gravity.NORTH_EAST, (True, True): Gdk.Gravity.SOUTH_EAST}[(up, left)]
         spot = Gdk.Rectangle()
-        if rect:
-            spot.x, spot.y, spot.width, spot.height = rect[0] + rect[2] // 2, rect[1] + rect[3] // 2, 1, 1
-        else:
-            spot.x, spot.y, spot.width, spot.height = 40, 40, 1, 1
-        menu.popup_at_rect(self.area.get_window(), spot, Gdk.Gravity.NORTH_WEST, Gdk.Gravity.NORTH_WEST, None)
+        spot.x, spot.y, spot.width, spot.height = int(x), int(y), 1, 1
+        menu.set_property("anchor-hints", Gdk.AnchorHints.SLIDE | Gdk.AnchorHints.RESIZE)
+        menu.popup_at_rect(self.area.get_window(), spot, Gdk.Gravity.NORTH_WEST, gravity, event)
+
+    @staticmethod
+    def menu_size(menu):
+        """The menu's size before it is shown (Gtk.Menu says 1 x 1 until it is
+        mapped): its rows measured one by one, plus the card's padding."""
+        width = height = 0
+        for child in menu.get_children():
+            if not child.get_visible():
+                continue
+            height += child.get_preferred_height()[1]
+            width = max(width, child.get_preferred_width()[1])
+        style = menu.get_style_context()
+        state = style.get_state()
+        pad, border = style.get_padding(state), style.get_border(state)
+        width += pad.left + pad.right + border.left + border.right
+        height += pad.top + pad.bottom + border.top + border.bottom
+        return max(width, 1), max(height, 1)
 
     def drop_menu(self, menu):
         if self.menu is menu:
@@ -1609,7 +1663,7 @@ class Desktop:
         files = [i for i in items if i.kind == "file"]
         self.item(menu, "Open", "document-open-symbolic", lambda: self.open_ids(ids))
         if one is not None and one.kind == "file" and not one.is_dir and one.app is None:
-            self.item(menu, "Open with", "applications-system-symbolic", submenu=self.open_with_menu(one))
+            self.item(menu, "Open with", "view-app-grid-symbolic", submenu=self.open_with_menu(one))
         if one is not None and one.kind == "trash":
             self.separator(menu)
             self.item(menu, "Empty Trash", "user-trash-symbolic", self.empty_trash, sensitive=self.trash_full)

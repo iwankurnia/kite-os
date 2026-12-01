@@ -605,8 +605,15 @@ def s_moon(cx=8.0, cy=8.0, r=5.6):
     return arcp(c1, p, q) + arcp(c2, p, q)
 
 
+def s_gear_ring():
+    """A gear in outline, 1 px like the rest of the set: the gear with a gear 1 unit
+    smaller taken out of it (a solid gear looked heavier than its neighbours)."""
+    return cut([gear(8, 8, 6.9, 5.2, 8, 0, top=0.36, root=0.66, r=0.45)],
+               gear(8, 8, 5.9, 4.2, 8, 0, top=0.32, root=0.66, r=0.35))
+
+
 def s_gear():
-    return gear(8, 8, 6.9, 5.2, 8, 2.3, top=0.36, root=0.66, r=0.45)
+    return [s_gear_ring(), ring(8, 8, 2, 1)]
 
 
 def s_info(mark):
@@ -715,8 +722,7 @@ sym("actions", "system-log-out",
 sym("actions", "system-switch-user",
     ring(5.2, 5.4, 2.1) + arc(5.2, 14.4, 4.4, -66, 66)
     + line(10.2, 6.3, 14.2, 6.3, 1.3) + pline([(12.5, 4.6), (14.2, 6.3), (12.5, 8)], 1.3))
-sym("actions", "system-run", gear(8, 8, 6.9, 5.2, 8, 0, top=0.36, root=0.66, r=0.45)
-    + rpoly([(6.7, 5.5), (10.9, 8), (6.7, 10.5)], 0.6, hole=True))
+sym("actions", "system-run", s_gear_ring(), rpoly([(6.9, 6), (10.3, 8), (6.9, 10)], 0.4))
 sym("actions", "kite-start", "".join(circle(x, y, 1.6) for y in (3, 8, 13) for x in (3, 8, 13)))
 sym("actions", "kite-search", s_lens())
 sym("actions", "kite-taskview", box(1.5, 4.5, 9.5, 9.5, 2.1) + rline([(5.3, 2.4), (13.6, 2.4), (13.6, 10.7)], 1.9))
@@ -973,6 +979,7 @@ def s_palette():
 
 sym("categories", "preferences-desktop-appearance", s_palette())
 sym("categories", "applications-system", s_gear())
+salias("categories/applications-system", "apps/kite-shell-settings")
 sym("apps", "utilities-terminal",
     box(1.25, 2.5, 13.5, 11, 2.1) + pline([(4.2, 6), (6.4, 8), (4.2, 10)], 1.3) + line(8, 10.2, 11.2, 10.2, 1.3))
 sym("apps", "accessories-text-editor",
@@ -1838,6 +1845,8 @@ alias("scalable/mimetypes/unknown", "application-octet-stream")
 
 def glyph(name, k=2.1, cx=54.0, cy=54.0, colour=W_):
     """A symbolic drawing reused in white (or `colour`), scaled about its middle."""
+    if name in ("applications-system", "emblem-system"):     # the outline gear: a solid white gear with a hole here
+        return shp(gear(cx, cy, 6.9 * k, 5.2 * k, 8, 2.3 * k, top=0.36, root=0.66, r=0.45 * k), colour, cast=False)
     return shp(sym_d(name), colour, transform=f"translate({f(cx - 8 * k)} {f(cy - 8 * k)}) scale({f(k)})", cast=False)
 
 

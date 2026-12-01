@@ -57,7 +57,7 @@ window.kite-panel button:active { background-color: alpha(@theme_fg_color, 0.12)
 
 /* The centred group: Start, Task view and the apps are all the same button,
  * 40 x 36 with a 24 px coloured icon (and, for apps, a mark under it). */
-window.kite-panel .panel-group button.task { min-width: 40px; min-height: 36px; }
+window.kite-panel .panel-group button.task { min-width: 40px; min-height: 36px; border-radius: 5px; }
 window.kite-panel button.task.focused { background-color: alpha(@theme_fg_color, 0.09); }
 window.kite-panel button.task.focused:hover { background-color: alpha(@theme_fg_color, 0.11); }
 /* Under an open app a short rounded grey line (16 px); under the active one
@@ -184,22 +184,22 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 /* After Windows 11's: 360 px wide, 20 px inside; tiles 96 x 48 three a row
  * with the label under them; thin sliders with a round thumb; a footer
  * strip. The Wi-Fi and Bluetooth choosers slide in inside the same card. */
-.kite-popup-card.kite-quick { padding: 0; }
-.kite-quick .quick-tiles { padding: 20px 20px 18px; }
+.kite-popup-card.kite-quick { padding: 0; border-radius: 12px; }
+.kite-quick .quick-tiles { padding: 16px 16px 14px; }
 .kite-quick .quick-line { min-height: 1px; background-color: alpha(@theme_fg_color, 0.08); }
-.kite-quick .quick-sliders { padding: 18px 20px 18px 16px; }
+.kite-quick .quick-sliders { padding: 14px 16px 14px 12px; }
 .kite-quick .quick-foot {
-    padding: 10px 14px 10px 20px;
+    padding: 8px 10px 8px 16px;
     border-top: 1px solid @borders;
-    border-radius: 0 0 8px 8px;
+    border-radius: 0 0 12px 12px;
     background-color: alpha(@theme_fg_color, 0.045);
 }
 
 /* Tiles: off = light neutral fill with a hairline; on = the accent. */
 .kite-quick .tile-face {
     min-height: 48px;
-    min-width: 118px;
-    border-radius: 4px;
+    min-width: 100px;
+    border-radius: 6px;
     border: 1px solid alpha(@theme_fg_color, 0.12);
     background-color: @theme_base_color;
     transition: background-color 120ms ease-out, border-color 120ms ease-out;
@@ -209,17 +209,14 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
     min-width: 0;
     padding: 0;
     border: none;
-    border-radius: 3px;
+    border-radius: 5px;
     box-shadow: none;
     background-image: none;
     background-color: transparent;
     color: @theme_fg_color;
 }
-.kite-quick .tile-face.split button.tile-main { border-radius: 3px 0 0 3px; }
-.kite-quick .tile-face button.tile-more {
-    border-radius: 0 3px 3px 0;
-    border-left: 1px solid alpha(@theme_fg_color, 0.10);
-}
+.kite-quick .tile-face.split button.tile-main { border-radius: 5px 0 0 5px; }
+.kite-quick .tile-face button.tile-more { min-width: 30px; border-radius: 0 5px 5px 0; }
 .kite-quick .tile-face button:hover { background-color: alpha(@theme_fg_color, 0.05); }
 .kite-quick .tile-face button:active { background-color: alpha(@theme_fg_color, 0.09); }
 .kite-quick .tile-face.on { background-color: @shell_accent; border-color: @shell_accent; }
@@ -227,7 +224,6 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 .kite-quick .tile-face.on image { color: @shell_on_accent; }
 .kite-quick .tile-face.on button:hover { background-color: alpha(@shell_on_accent, 0.12); }
 .kite-quick .tile-face.on button:active { background-color: alpha(@shell_on_accent, 0.20); }
-.kite-quick .tile-face.on button.tile-more { border-left-color: alpha(@shell_on_accent, 0.35); }
 .kite-quick .tile .tile-title { font-size: 9pt; }
 .kite-quick button.output-button { min-height: 32px; padding: 0 6px; }
 
@@ -250,31 +246,34 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
     padding: 0;
     margin: 0;
     border: none;
-    border-radius: 2px;
+    border-radius: 999px;
+    box-shadow: none;
     background-image: none;
-    background-color: alpha(@theme_fg_color, 0.30);
+    background-color: alpha(@theme_fg_color, 0.22);
 }
 .kite-quick scale.horizontal highlight {
     min-height: 4px;
     margin: 0;
     border: none;
-    border-radius: 2px;
+    border-radius: 999px;
     background-image: none;
     background-color: @shell_accent;
 }
 .kite-quick scale.horizontal slider {
-    min-width: 10px;
-    min-height: 10px;
+    /* as kite-ui.css: a 20 px white disc, an accent dot that grows under the pointer */
+    min-width: 12px;
+    min-height: 12px;
     margin: -8px;
-    border-radius: 50%;
-    border: 5px solid @theme_base_color;
-    box-shadow: 0 0 0 1px alpha(@theme_fg_color, 0.16), 0 1px 2px alpha(black, 0.12);
+    border-radius: 999px;
+    border: 4px solid @theme_base_color;
+    outline: none;
+    box-shadow: 0 0 0 1px alpha(@theme_fg_color, 0.16), 0 1px 2px alpha(black, 0.10);
     background-image: none;
     background-color: @shell_accent;
     transition: border-width 100ms ease-out;
 }
-.kite-quick scale.horizontal slider:hover { min-width: 12px; min-height: 12px; border-width: 4px; }
-.kite-quick scale.horizontal slider:active { min-width: 8px; min-height: 8px; border-width: 6px; }
+.kite-quick scale.horizontal slider:hover { min-width: 14px; min-height: 14px; border-width: 3px; }
+.kite-quick scale.horizontal slider:active { min-width: 16px; min-height: 16px; border-width: 2px; }
 
 /* The footer: battery left, three 32 x 32 buttons right. */
 .kite-quick .quick-value { font-size: 9pt; }
@@ -414,7 +413,7 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
     min-width: 364px;
 }
 .kite-subcard {
-    border-radius: 8px;
+    border-radius: 12px;
     border: 1px solid @borders;
     background-color: @shell_surface;
 }
@@ -454,3 +453,7 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 .kite-notes .note-body { font-size: 9.5pt; }
 .kite-notes button.note-close { min-width: 24px; min-height: 24px; padding: 0; }
 .kite-notes .notes-empty { padding: 18px 0 14px; color: @shell_muted; }
+
+/* Switches in the cards are pills, as in kite-ui.css. */
+.kite-popup-card switch,
+.kite-popup-card switch slider { border-radius: 999px; }

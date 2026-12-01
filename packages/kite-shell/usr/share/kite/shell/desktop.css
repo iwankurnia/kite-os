@@ -1,11 +1,11 @@
 /* The desktop's own bits (kiteshell.desktop), loaded by that module after
  * shell.css. The icons themselves are drawn by the module (white names
  * with a soft shadow, see-through highlights with corners scaled to the
- * cell: 6 px for small icons, 8 px for medium and large); here are the menus'
+ * cell: 8 px, the panel step of kite-ui.css); here are the menus'
  * extras and the box for renaming in place.
  *
- * Menus are shell.css's menu.kite-menu (8 px card, 4 px items, Windows 11's
- * order); every row has a 16 px slot on the left for an icon, a check mark
+ * Menus are shell.css's menu.kite-menu (8 px card, 4 px items: kite-ui.css's
+ * panel and s steps; Windows 11's order); every row has a 16 px slot on the left for an icon, a check mark
  * or the dot of the chosen option.
  */
 

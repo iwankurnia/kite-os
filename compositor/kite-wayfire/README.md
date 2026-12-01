@@ -164,3 +164,95 @@ when it moves. No hover look (yet). Options: `font`, `bg_color`,
 - kite-decor: no shadow, no app icon; dragging the bar and the frame was not
   driven in the rig (it has no press-and-hold pointer tool); the resize
   cursors and every button click were checked there.
+
+## kite-switcher
+
+Alt+Tab, in place of Wayfire's `switcher` (its sliding, turning carousel):
+as Windows 11 and KiteOS's X11 switcher, one light card centred in the work
+area with a row of live window previews (wrapping to more rows, then
+shrinking), each with its app icon (16 px, from the app's desktop file, the
+KiteOS icon theme first) and title (Inter 10, ellipsised) above it; the
+chosen one has a 2 px accent frame (8 px corners), the card 12 px corners,
+#F3F3F3 at 95 %, a 1 px line (#000 at 10 %) and a soft shadow. Minimised
+windows are included, dimmed. Nothing moves but the frame; the card fades in
+and out in 100 ms.
+
+Alt+Tab opens it on the previous window (last-used order), Tab / Shift+Tab /
+arrow keys move, letting go of Alt goes there (restoring a minimised
+window), Escape stays, Enter or Space go now, Delete closes the chosen
+window, a click goes to the window clicked. A quick Alt+Tab, let go within
+`show_delay` (150 ms), switches without showing the card.
+
+IPC, for the shell's three-finger swipe (each answers the state):
+`kite-switcher/next`, `/prev` (open, or move), `/commit`, `/cancel`, and
+`/state` → `{"open", "shown", "selected": id|null, "views": [ids]}`.
+
+Options: `next`, `prev` (`<alt> KEY_TAB`, `<alt> <shift> KEY_TAB`),
+`accent_color` (#1A73E8; the shell can set the theme's), `card_color`,
+`text_color`, `font`, `preview_max_width` (220), `preview_max_height` (150),
+`show_delay` (150).
+
+```
+[core]
+plugins = ... kite-switcher ...   (in place of switcher)
+
+[kite-switcher]
+next = <alt> KEY_TAB
+prev = <alt> <shift> KEY_TAB
+accent_color = \#1A73E8FF
+preview_max_width = 220
+preview_max_height = 150
+show_delay = 150
+```
+
+## kite-peek
+
+The pop-up above a taskbar button, which a Wayland panel cannot draw itself
+(it gets no pictures of other windows): as Windows 11 and the X11 taskbar's
+pop-up, a #ECECEC card (8 px corners, 1 px line, soft shadow) just above the
+button, centred on it and kept on the screen (below it for a bar at the top),
+one tile per window: icon and title at the top, a live preview 120 px high
+and 160 to 264 px wide by the window's shape (all shrink together when the
+screen is too narrow). Under the pointer a tile turns grey (6 px corners)
+and shows a close button (red under the pointer); a click goes to the window
+and closes the pop-up, a middle click closes the window. Resting on a tile
+300 ms peeks: the window is drawn at its place over the others, which fade
+out (150 ms), and all is put back when the pointer leaves without a click; a
+minimised window is shown the same way without being restored. Minimised
+windows' previews are dimmed. The pop-up closes 300 ms after the pointer has
+left the button (the shell calls `hide`) and the card, at once on a click
+anywhere else or when its last window closes.
+
+IPC contract (coordinates output-local, logical pixels):
+
+| Call | Data | Answer / effect |
+|---|---|---|
+| `kite-peek/show` | `{"view_ids": [ids], "anchor": {"x", "y", "width", "height"}, "output": name or id (optional)}` | shows or updates it; `{"result": "ok", "view_ids": [ids shown]}`; cancels a waiting hide |
+| `kite-peek/hide` | `{"now": bool}` (optional) | hides after the grace time (not while the pointer is on the card), or at once |
+| `kite-peek/watch` | `{}` | this connection then receives `{"event": "kite-peek/clicked", "view_id": id}` and `{"event": "kite-peek/closed"}` |
+| `kite-peek/state` | `{}` | `{"shown", "view_ids", "hovered", "peeking", "tiles": [...]}` |
+
+Options: `card_color`, `text_color`, `font`, `preview_height` (120),
+`preview_min_width` (160), `preview_max_width` (264), `hide_delay` (300),
+`peek_delay` (300). In `[core] plugins` it is added (no stock plug-in to
+replace).
+
+### How both stay cheap
+
+`src/kite-preview.hpp` is shared: a window's picture is rendered from its
+own surfaces into a small framebuffer twice the size shown and drawn scaled
+down, and rendered again only after that window reported damage; only its
+rectangle is repainted. The card's background, titles and icons are one
+cairo texture made when the layout, a title or the hover changes. Nothing is
+connected while the cards are hidden; a pre-render hook runs only while
+something fades. Building them needs `nlohmann-json3-dev` (IPC) and, for
+the icons, `libgdk-pixbuf-2.0-dev`; without the first they are skipped with
+a meson warning.
+
+### Not done (kite-switcher, kite-peek)
+
+- No hover look in the Alt+Tab card (Windows has one); clicks only.
+- The card is 95 % opaque without blur, so a busy window behind shows faintly.
+- Only the focused output's windows (current workspace) are listed.
+- Tested in the rig by injected keys and pointer (stipc), not on a device:
+  speed and battery cost on real hardware are unmeasured.

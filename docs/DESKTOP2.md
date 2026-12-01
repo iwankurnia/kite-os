@@ -488,6 +488,34 @@ drivers (`kite-drivers`), about. Mock services with python3-dbusmock.
 
 ## State and open points
 
+**2026-12-01, about 20:45 (checkpoint 25 and later).** Current state; the
+blocks below it are history.
+
+Done and committed: every package A-H2 and G, XFCE removed (kite-shell 2.0
+is the desktop; H1 proved install, boot, login, upgrade in containers), our
+compositor plug-ins (kite-animate, kite-decor, kite-place,
+kite-scale-titles, package kite-wayfire-plugins 0.4.0), icons at vividness
+3 and complete, Windows 11 shapes with radius by size and pills where they
+fit, check boxes and radios to the owner's reference, quick settings to his
+Windows 11 reference with Wi-Fi/Bluetooth/output choosers, no title-bar
+lines, the owner's 19-rule UI checklist (section above).
+
+In progress when this was written (Opus agents, each with a brief in its
+first message; resume by SendMessage, or start a new agent from the brief
+files and this list): Files round two (`docs/desktop2-briefs/F1b-*`), desktop
+icons and right-click menu, Alt+Tab card (`kite-switcher`) then taskbar
+hover previews (`kite-peek`), Task view search and desktops, quick settings
+narrower with bigger icons and no separator in split tiles, App Centre
+Store-like layout, icon fixes (outline gears, three missing names).
+
+Next: when those report, the full audit (`docs/desktop2-briefs/Z-audit.md`):
+installed packages, end-to-end walk, regression inventory against 1.5.x,
+six reviewers, fluid check, fix rounds. Known gaps for the audit: vivid
+colours on Wayland (needs owner's yes: costs GPU per frame), desktop kept in
+memory under pressure, XFCE-only keyboard layout not carried over. Rigs:
+`kite2-rig` (live view, port 6081) and `kite2-iwan` (the owner's, 6096,
+refresh on his word).
+
 **2026-12-01 evening, paused at 88 % of the 5-hour window (checkpoint 16).**
 This block is the current state; the older one below it is history.
 

@@ -165,10 +165,13 @@ def icon_px(size):
 
 
 def highlight_radius(height):
-    """Corners scaled to the element (the owner's shape rule): about a
-    twelfth of the cell's height, 3 px at least and 8 px at most (small 6,
-    medium and large 8: the card radius)."""
-    return max(3, min(8, int(round(height / 12.0))))
+    """Corners by size, in kite-ui.css's named steps (docs/DESKTOP2.md):
+    xs 3 px up to 27 px high, s 4 px to 35, m 5 px to 43, l 6 px to 59,
+    then panel 8 px. Every icon cell (74 to 138 px) is 8 px."""
+    for top, radius in ((27, 3), (35, 4), (43, 5), (59, 6)):
+        if height <= top:
+            return radius
+    return 8
 
 
 def grid_size(width, height, cell, margin=MARGIN):

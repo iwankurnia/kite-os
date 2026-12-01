@@ -703,8 +703,9 @@ _card = None
 TILE_COLUMNS = 3
 MODE_SETTLE_MS = 700            # clicks on the power tile settle before kite-power runs
 SLIDE_MS = 150
+GLYPH = 20                      # tile, slider and chooser-row icons
+FOOT_ICON = 18                  # the bottom strip's icons
 LIST_HEIGHT = 300               # the choosers' lists scroll beyond this
-SHELL_ICONS = os.path.join(os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell"), "icons")
 
 
 def _make_card(app):
@@ -744,18 +745,17 @@ def _make_card(app):
             css(self, "tile")
             self.face = css(Gtk.Box(), "tile-face")
             self.main = css(Gtk.Button(), "tile-main")
-            self.icon = image("image-missing")
+            self.icon = image("image-missing", GLYPH)
             self.main.add(self.icon)
             self.main.connect("clicked", lambda _b: on_toggle())
             self.face.pack_start(self.main, True, True, 0)
             if on_more is not None:
                 css(self.face, "split")
-                self.face.set_homogeneous(True)            # two equal halves, as on Windows
                 more = css(Gtk.Button(), "tile-more")
                 more.add(image("pan-end-symbolic"))
                 more.set_tooltip_text("Choose a %s" % ("network" if title == "Wi-Fi" else "device"))
                 more.connect("clicked", lambda _b: on_more())
-                self.face.pack_start(more, True, True, 0)
+                self.face.pack_start(more, False, False, 0)    # the › at the right, no line before it
             self.label = label(title, "tile-title", ellipsize=Pango.EllipsizeMode.END,
                                max_width_chars=11, justify=Gtk.Justification.CENTER)
             self.pack_start(self.face, False, False, 0)
@@ -763,7 +763,7 @@ def _make_card(app):
 
         def set(self, icon, text, on, tip=None):
             self.icon.set_from_icon_name(icon, Gtk.IconSize.MENU)
-            self.icon.set_pixel_size(16)
+            self.icon.set_pixel_size(GLYPH)
             self.label.set_text(text)
             self.main.set_tooltip_text(tip or text)
             ctx = self.face.get_style_context()
@@ -783,7 +783,7 @@ def _make_card(app):
             self.page = page
             self.head = css(Gtk.Button(), "row-head")
             line = Gtk.Box(spacing=12)
-            self.icon = image("image-missing")
+            self.icon = image("image-missing", GLYPH)
             self.icon.set_valign(Gtk.Align.CENTER)
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
             self.name = label("", "row-name", xalign=0, ellipsize=Pango.EllipsizeMode.END)
@@ -1261,11 +1261,6 @@ def _make_card(app):
 
         # ---- the card ----
         def build(self):
-            # The shell's own few symbolic icons (an outline gear that matches
-            # the lock and power glyphs of the KiteOS set).
-            theme = Gtk.IconTheme.get_default()
-            if os.path.isdir(SHELL_ICONS) and SHELL_ICONS not in theme.get_search_path():
-                theme.append_search_path(SHELL_ICONS)
             card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
                                    transition_duration=SLIDE_MS, hhomogeneous=True, vhomogeneous=False,
@@ -1285,14 +1280,14 @@ def _make_card(app):
 
             self.sliders = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), "quick-sliders")
             sun = css(Gtk.Box(), "slider-icon")
-            sun.pack_start(image("display-brightness-symbolic"), True, True, 0)
+            sun.pack_start(image("display-brightness-symbolic", GLYPH), True, True, 0)
             sun.set_tooltip_text("Brightness")
             self.bright = self.scale(1, 100, 5)
             self.bright.connect("value-changed", self.on_brightness)
             self.bright_row = self.slider_row(sun, self.bright)
             self.sliders.pack_start(self.bright_row, False, False, 0)
             self.mute = css(Gtk.Button(), "slider-icon", "slider-button")
-            self.mute_icon = image("audio-volume-high-symbolic")
+            self.mute_icon = image("audio-volume-high-symbolic", GLYPH)
             self.mute.add(self.mute_icon)
             self.mute.set_tooltip_text("Mute")
             self.mute.connect("clicked", self.on_mute)
@@ -1302,7 +1297,7 @@ def _make_card(app):
             # The sound output chooser, as Windows has it at the volume's end.
             self.output = css(Gtk.Button(), "slider-button", "output-button")
             out = Gtk.Box(spacing=2)
-            out.pack_start(image("audio-speakers-symbolic"), False, False, 0)
+            out.pack_start(image("audio-speakers-symbolic", GLYPH), False, False, 0)
             out.pack_start(image("pan-end-symbolic", 12), False, False, 0)
             self.output.add(out)
             self.output.set_tooltip_text("Choose a sound output")
@@ -1321,7 +1316,7 @@ def _make_card(app):
 
             foot = css(Gtk.Box(spacing=4), "quick-foot")
             self.battery_box = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
-            self.battery_icon = image("battery-level-100-symbolic")
+            self.battery_icon = image("battery-level-100-symbolic", FOOT_ICON)
             self.battery_label = label("", "quick-value", xalign=0, ellipsize=Pango.EllipsizeMode.END)
             self.battery_box.pack_start(self.battery_icon, False, False, 0)
             self.battery_box.pack_start(self.battery_label, True, True, 0)
@@ -1333,7 +1328,7 @@ def _make_card(app):
                                        ("kite-shell-settings-symbolic", "Settings",
                                         lambda _b: self.launch(["kite-settings"]))):
                 button = css(Gtk.Button(valign=Gtk.Align.CENTER), "foot-button")
-                button.add(image(icon))
+                button.add(image(icon, FOOT_ICON))
                 button.set_tooltip_text(tip)
                 button.connect("clicked", handler)
                 foot.pack_end(button, False, False, 0)

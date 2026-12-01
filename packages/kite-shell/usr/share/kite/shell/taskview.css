@@ -3,11 +3,9 @@
    white pills with a soft shadow and dark text, like the window labels the
    compositor draws (kite-scale-titles); the strip is a floating card. */
 
-window.kite-taskview {
-    background: none;
-}
+window.kite-taskview,
 window.kite-taskview-backdrop {
-    background-color: alpha(black, 0.18);
+    background: none;          /* the backdrop's dimming is drawn by the code */
 }
 
 /* ---- the search field (top centre) ---- */
@@ -35,11 +33,11 @@ window.kite-taskview-backdrop {
 
 /* ---- the desktop strip (above the taskbar) ---- */
 .tv-strip {
-    padding: 12px 14px 10px 14px;
+    padding: 10px 12px 8px 12px;
     background-color: mix(@theme_bg_color, @theme_base_color, 0.5);
     color: @theme_fg_color;
     border-radius: 12px;
-    box-shadow: 0 4px 16px alpha(black, 0.18), 0 0 0 1px alpha(black, 0.06);
+    box-shadow: 0 3px 12px alpha(black, 0.18), 0 0 0 1px alpha(black, 0.06);
 }
 .tv-card .tv-name {
     font-size: 9pt;

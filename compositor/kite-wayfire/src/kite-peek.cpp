@@ -26,7 +26,8 @@
 //   kite-peek/watch  {}: this connection then receives the events
 //                    {"event": "kite-peek/clicked", "view_id": id} and
 //                    {"event": "kite-peek/closed"}
-//   kite-peek/state  {"shown", "view_ids", "hovered", "peeking"} (ids or null)
+//   kite-peek/state  {"shown", "view_ids", "hovered", "peeking" (ids or null),
+//                    "tiles": [{"view_id", "x", "y", "width", "height", "close": {...}}]}
 //
 // Cost: nothing while hidden (no hook, no signal). While shown, a preview is
 // drawn again only after its window reported damage; a fade runs a
@@ -270,6 +271,19 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         j["hovered"] = (node && !closing && (hovered >= 0) && (hovered < (int)tiles.size())) ?
             nlohmann::json(tiles[hovered]->preview->view->get_id()) : nlohmann::json(nullptr);
         j["peeking"] = peek_target ? nlohmann::json(peek_target->get_id()) : nlohmann::json(nullptr);
+        // Where each tile and its close button are (output-local), for tests.
+        j["tiles"] = nlohmann::json::array();
+        if (node && !closing)
+        {
+            for (auto& t : tiles)
+            {
+                j["tiles"].push_back({{"view_id", t->preview->view->get_id()},
+                    {"x", t->tile.x}, {"y", t->tile.y}, {"width", t->tile.width}, {"height", t->tile.height},
+                    {"close", {{"x", t->close.x}, {"y", t->close.y}, {"width", t->close.width},
+                        {"height", t->close.height}}}});
+            }
+        }
+
         return j;
     }
 
@@ -722,6 +736,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
 
         inside = true;
         hide_timer.disconnect();
+        wf::get_core().set_cursor("default");
         update_hover();
     }
 

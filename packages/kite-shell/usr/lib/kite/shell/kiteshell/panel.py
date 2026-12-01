@@ -114,6 +114,7 @@ NAMESPACE = "kite-panel"
 HEIGHT = 40
 ICON = 16
 APP_ICON = 24
+STATUS_ICON = 18                # the quick-settings button's icons (16 looked small beside the clock)
 # The group's own buttons look like the apps beside them: coloured 24 px
 # icons from the KiteOS theme, the first of these names the theme has.
 START_ICONS = ("kite-start", "kiteos", "kite-start-symbolic")
@@ -407,13 +408,13 @@ class Panel:
         names = status_icons(status.network if status else None, status.volume if status else None,
                              status.battery if status else None)
         while len(self.status_images) < len(names):
-            image = symbolic("image-missing")
+            image = symbolic("image-missing", STATUS_ICON)
             self.icons_box.pack_start(image, False, False, 0)
             self.status_images.append(image)
         for i, image in enumerate(self.status_images):
             if i < len(names):
                 image.set_from_icon_name(names[i], Gtk.IconSize.MENU)
-                image.set_pixel_size(ICON)
+                image.set_pixel_size(STATUS_ICON)
                 image.show()
             else:
                 image.hide()

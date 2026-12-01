@@ -46,7 +46,7 @@ from . import desktops, wf  # noqa: E402
 
 NAMESPACE = "kite-taskview"
 SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
-SHADOW = 12              # px round a floating card for its shadow
+SHADOW = 20              # px round a floating card for its shadow
 OSD_MS = 900
 BOUNCE_S = 0.3           # scale on and off this fast: it found no windows
 WATCHDOG_MS = 1200       # a step of a switch that never reports back
@@ -56,11 +56,12 @@ EVENTS = ["plugin-activation-state-changed", "wset-workspace-changed"]
 # ------------------------------------------------------------ pure logic --
 
 def thumb_size(output_width, output_height, count, has_new):
-    """Size of one desktop's picture in the strip: at most 176 px wide, all
-    cards and gaps inside 90 % of the screen, the screen's shape."""
+    """Size of one desktop's picture in the strip: at most 128 px wide (the
+    strip then fits under scale's outer margin of 128 px), all cards and
+    gaps inside 90 % of the screen, the screen's shape."""
     cards = count + (1 if has_new else 0)
-    room = int(output_width * 0.9) - 2 * SHADOW - 24 - (cards - 1) * 12 - cards * 12
-    width = max(96, min(176, room // max(cards, 1)))
+    room = int(output_width * 0.9) - 2 * SHADOW - 28 - (cards - 1) * 12
+    width = max(80, min(128, room // max(cards, 1)))
     ratio = (output_height / output_width) if output_width > 0 else 0.5625
     return width, max(40, int(round(width * ratio)))
 
@@ -105,7 +106,7 @@ def load_css():
     Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 
-def layer_window(title, css, layer="OVERLAY", anchors=(), margins=None, keyboard="NONE", exclusive=False):
+def layer_window(title, css, layer="OVERLAY", anchors=(), margins=None, keyboard="NONE"):
     gi.require_version("GtkLayerShell", "0.1")
     from gi.repository import GtkLayerShell as L
     win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL, decorated=False, resizable=False)
@@ -119,8 +120,6 @@ def layer_window(title, css, layer="OVERLAY", anchors=(), margins=None, keyboard
         for edge, px in (margins or {}).items():
             L.set_margin(win, getattr(L.Edge, edge), px)
         L.set_keyboard_mode(win, getattr(L.KeyboardMode, keyboard))
-        if exclusive:            # scale lays the windows out in what is left
-            L.auto_exclusive_zone_enable(win)
     win.set_app_paintable(True)
     visual = win.get_screen().get_rgba_visual()
     if visual is not None:
@@ -157,11 +156,16 @@ class Card:
     def __init__(self, view, index, name):
         self.view = view
         self.index = index
+        self.hover = False
+        # The overlay is the card; the event box (the picture and the name)
+        # is its main child, the close button floats over it. (An event box
+        # round a GtkOverlay hears nothing: the overlay has its own window.)
+        self.root = Gtk.Overlay()
+        self.root.get_style_context().add_class("tv-card")
         self.box = Gtk.EventBox(visible_window=False)
-        self.box.get_style_context().add_class("tv-card")
         self.box.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK
                             | Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK)
-        overlay = Gtk.Overlay()
+        overlay = self.root
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.area = Gtk.DrawingArea()
         self.area.set_size_request(*view.thumb)
@@ -173,7 +177,8 @@ class Card:
         self.name_slot.set_center_widget(self.label)
         column.pack_start(self.area, False, False, 0)
         column.pack_start(self.name_slot, False, False, 0)
-        overlay.add(column)
+        self.box.add(column)
+        overlay.add(self.box)
         self.close = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU)
         self.close.set_tooltip_text("Close desktop")
         self.close.get_style_context().add_class("tv-close")
@@ -184,25 +189,33 @@ class Card:
         self.close.set_no_show_all(True)
         self.close.connect("clicked", lambda _b: view.on_close_desktop(index))
         overlay.add_overlay(self.close)
-        self.box.add(overlay)
         if index == view.current:
-            self.box.get_style_context().add_class("current")
+            self.root.get_style_context().add_class("current")
         self.box.connect("enter-notify-event", self.on_enter)
         self.box.connect("leave-notify-event", self.on_leave)
         self.box.connect("button-release-event", self.on_release)
+        self.close.connect("leave-notify-event", self.on_leave)
 
     def on_enter(self, *_a):
-        self.box.get_style_context().add_class("hover")
-        if self.view.model.count > 1:
-            self.close.show()
-        self.area.queue_draw()
+        if not self.hover:
+            self.hover = True
+            if self.view.model.count > 1:
+                self.close.show()
+            self.area.queue_draw()
+        return False
 
-    def on_leave(self, _w, event):
+    def on_leave(self, widget, event):
+        # Onto the close button (or back from it): still on the card.
         if event.detail == Gdk.NotifyType.INFERIOR:
-            return
-        self.box.get_style_context().remove_class("hover")
+            return False
+        ok, x, y = widget.translate_coordinates(self.root, int(event.x), int(event.y))
+        a = self.root.get_allocation()
+        if ok and 0 <= x < a.width and 0 <= y < a.height:
+            return False
+        self.hover = False
         self.close.hide()
         self.area.queue_draw()
+        return False
 
     def on_release(self, _w, event):
         if self.entry is not None:
@@ -281,7 +294,7 @@ class Card:
             cr.stroke()
         cr.restore()
         current = self.index == view.current
-        hover = self.box.get_style_context().has_class("hover")
+        hover = self.hover
         if current or hover:
             colour = accent(area) if current else Gdk.RGBA(0, 0, 0, 0.25)
             rounded(cr, 1, 1, w - 2, h - 2, radius)
@@ -561,8 +574,7 @@ class TaskView:
             return
         load_css()
         self.search = layer_window("KiteOS Task view search", "kite-taskview",
-                                   anchors=("TOP",), margins={"TOP": 20 - SHADOW}, keyboard="EXCLUSIVE",
-                                   exclusive=True)
+                                   anchors=("TOP",), margins={"TOP": 20 - SHADOW}, keyboard="EXCLUSIVE")
         pill = Gtk.Box(spacing=10, margin=SHADOW)
         pill.get_style_context().add_class("tv-search")
         icon = Gtk.Image.new_from_icon_name("system-search-symbolic", Gtk.IconSize.MENU)
@@ -581,7 +593,7 @@ class TaskView:
         self.search.connect("key-press-event", self.on_search_key)
 
         self.strip = layer_window("KiteOS desktops", "kite-taskview",
-                                  anchors=("BOTTOM",), margins={"BOTTOM": 16 - SHADOW}, exclusive=True)
+                                  anchors=("BOTTOM",), margins={"BOTTOM": 10 - SHADOW})
         self.row = Gtk.Box(spacing=12, margin=SHADOW)
         self.row.get_style_context().add_class("tv-strip")
         self.strip.add(self.row)
@@ -593,9 +605,20 @@ class TaskView:
                           valign=Gtk.Align.CENTER)
         empty.get_style_context().add_class("tv-empty")
         self.backdrop.add(empty)
+        self.backdrop.connect("draw", self.draw_backdrop)
         self.backdrop.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         self.backdrop.connect("button-press-event", lambda *_a: self.close() or True)
         self.backdrop.connect("key-press-event", self.on_backdrop_key)
+
+    @staticmethod
+    def draw_backdrop(win, cr):
+        """The screen dimmed a little, as behind scale's windows."""
+        import cairo
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0.14)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        return False
 
     def on_backdrop_key(self, _w, event):
         if event.keyval == Gdk.KEY_Escape:
@@ -618,7 +641,7 @@ class TaskView:
             child.destroy()
         for i, name in enumerate(self.model.names()):
             card = Card(self, i, name)
-            self.row.pack_start(card.box, False, False, 0)
+            self.row.pack_start(card.root, False, False, 0)
         if has_new:
             self.row.pack_start(self.new_card(), False, False, 0)
         self.row.show_all()

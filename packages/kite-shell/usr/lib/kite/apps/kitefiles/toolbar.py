@@ -84,9 +84,9 @@ class PathBar(Gtk.Stack):
         self.location = None
         self.parts = Gtk.Box(spacing=0)
         kiteui.add_class(self.parts, "kite-files-address")
-        self.place_icon = kiteui.icon_image("folder-symbolic", 16)
-        kiteui.add_class(self.place_icon, "kite-files-address-icon")
-        self.parts.pack_start(self.place_icon, False, False, 0)
+        self.place_image = kiteui.icon_image("folder-symbolic", 16)
+        kiteui.add_class(self.place_image, "kite-files-address-place")
+        self.parts.pack_start(self.place_image, False, False, 0)
         self.crumbs = Gtk.Box(spacing=0)
         self.parts.pack_start(self.crumbs, False, False, 0)
         event = Gtk.EventBox()
@@ -104,8 +104,8 @@ class PathBar(Gtk.Stack):
         """PARTS: [(label, location)] from the root to here; ICON: the place's."""
         for child in self.crumbs.get_children():
             child.destroy()
-        self.place_icon.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
-        self.place_icon.set_pixel_size(16)
+        self.place_image.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
+        self.place_image.set_pixel_size(16)
         shown = parts
         if len(parts) > MAX_PARTS:
             shown = parts[:1] + [("…", parts[-MAX_PARTS + 1][1])] + parts[-MAX_PARTS + 2:]
