@@ -20,7 +20,14 @@ stop() {
     for p in websockify wayvnc wayfire labwc kite-session; do pkill -u kite -x "$p" 2>/dev/null; done
     pkill -u kite -f '/usr/lib/kite/shell/' 2>/dev/null
     pkill -u kite -f 'dbus-daemon --session' 2>/dev/null
-    sleep 1
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        pgrep -u kite -x 'wayfire|labwc' >/dev/null || break
+        sleep 0.3
+    done
+    pkill -9 -u kite -x 'wayfire|labwc' 2>/dev/null
+    # whatever the old session left behind (apps, the shell's parts)
+    pkill -u kite -f 'kite-shell|kite-start|kite-settings|kite-lock|swayidle|thunar|xfce4-terminal|mousepad|nm-applet' 2>/dev/null
+    sleep 0.5
     rm -f "$XDG_RUNTIME_DIR"/wayland-* "$XDG_RUNTIME_DIR"/wayvncctl 2>/dev/null
 }
 stop

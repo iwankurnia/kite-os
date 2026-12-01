@@ -18,6 +18,7 @@ RUN printf 'path-exclude=/usr/share/doc/*\npath-exclude=/usr/share/man/*\n' \
     wayfire labwc xwayland wayvnc novnc websockify \
     # the session's plumbing
     dbus dbus-user-session dbus-x11 greetd cage swayidle swaybg wlr-randr brightnessctl \
+    libglib2.0-bin dconf-gsettings-backend dconf-cli gsettings-desktop-schemas slurp \
     libgl1-mesa-dri libegl1 libgles2 libgbm1 mesa-utils \
     # what the KiteOS shell is written with
     python3 python3-gi python3-gi-cairo python3-cairo python3-pam python3-dbus python3-dbusmock \

@@ -13,7 +13,7 @@ export WAYFIRE_SOCKET=/tmp/wayfire-$WAYLAND_DISPLAY.socket
 export XDG_DATA_DIRS=/usr/local/share:/usr/share/kite/shell/xdg:/usr/share/kite/xdg:/usr/share
 export KITE_START_APP=/usr/lib/kite/shell/kite-start
 # The session's D-Bus address, taken from the compositor's environment.
-pid=$(pgrep -u kite -x wayfire || pgrep -u kite -x labwc || true)
+pid=$(pgrep -n -u kite -x wayfire || pgrep -n -u kite -x labwc || true)
 if [ -n "$pid" ]; then
     addr=$(tr '\0' '\n' < "/proc/${pid%% *}/environ" 2>/dev/null | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')
     [ -n "$addr" ] && export DBUS_SESSION_BUS_ADDRESS=$addr

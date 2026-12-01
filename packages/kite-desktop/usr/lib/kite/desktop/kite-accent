@@ -134,6 +134,31 @@ def accent_for(path):
 
 
 # ------------------------------------------------------------ desktop --
+# The KiteOS Wayland session (kite-shell) keeps the wallpaper in
+# ~/.config/kite/desktop.json and the theme in GSettings; the X11 session
+# keeps both in xfconf.
+WAYLAND = os.environ.get("KITE_SESSION") == "wayland"
+DESKTOP_JSON = os.path.join(CONFIG, "kite", "desktop.json")
+
+
+def gsettings(key, value=None):
+    cmd = ["gsettings", "get" if value is None else "set", "org.gnome.desktop.interface", key]
+    if value is not None:
+        cmd.append(value)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip().strip("'") if r.returncode == 0 else None
+
+
+def theme_name(value=None):
+    """The GTK theme in use; with VALUE, switch to it."""
+    if WAYLAND:
+        return gsettings("gtk-theme", value)
+    return xfconf("xsettings", "/Net/ThemeName", value)
+
+
 def xfconf(channel, prop, value=None):
     cmd = ["xfconf-query", "-c", channel, "-p", prop]
     if value is not None:
@@ -147,6 +172,14 @@ def xfconf(channel, prop, value=None):
 
 def wallpaper():
     """The wallpaper on the primary screen (else on any screen)."""
+    if WAYLAND:
+        try:
+            import json
+            with open(DESKTOP_JSON, encoding="utf-8") as f:
+                v = json.load(f).get("wallpaper")
+        except (OSError, ValueError, AttributeError):
+            return None
+        return v if v and os.path.isfile(v) else None
     try:
         props = subprocess.run(["xfconf-query", "-c", "xfce4-desktop", "-l"], capture_output=True,
                                text=True, timeout=5).stdout.split()
@@ -261,7 +294,7 @@ def write_theme(slot, accent):
 
 
 def apply(accent, picture):
-    current = xfconf("xsettings", "/Net/ThemeName")
+    current = theme_name()
     if current not in (BASE_NAME,) + SLOTS:
         return "theme %s chosen in Settings: left alone" % current
     state = "%s %s" % (hexc(accent), picture or "-")
@@ -274,8 +307,8 @@ def apply(accent, picture):
         pass
     slot = SLOTS[1] if current == SLOTS[0] else SLOTS[0]
     write_theme(slot, accent)
-    xfconf("xsettings", "/Net/ThemeName", slot)
-    if xfconf("xfwm4", "/general/theme") in (BASE_NAME,) + SLOTS:
+    theme_name(slot)
+    if not WAYLAND and xfconf("xfwm4", "/general/theme") in (BASE_NAME,) + SLOTS:
         xfconf("xfwm4", "/general/theme", slot)
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     with open(STATE, "w") as f:

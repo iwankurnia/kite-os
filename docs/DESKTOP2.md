@@ -126,13 +126,110 @@ while something is connected to `changed`.
 the shell watches it with a Gio file monitor and runs
 `/usr/lib/kite/desktop/kite-accent` after a wallpaper change.
 
+## Work packages (what each part must do)
+
+Each is independent and meant for its own agent with its own rig container
+(`rig.sh up kite2-a 6082`, `kite2-b 6083`, `kite2-c 6084`, `kite2-d 6085`;
+screenshots prefixed `a-` ... `d-`). An agent edits only its files (ownership
+table), commits nothing, runs everything inside its container (the Windows
+host has no Python), and reports what it SAW working.
+
+**A. Shell process and panel.** `kite-shell`: `Gtk.Application`
+`org.kiteos.Shell`, loads `shell.css` (+ `notify.css`), calls `start(app)` of
+`wallpaper`, `panel`, `notify`, `osd`, `gestures`, each in try/except;
+actions `quick-settings`, `calendar`, `close-popups`; `/usr/bin/kite-shell-action NAME`
+(gdbus wrapper). `wallpaper.py`: BACKGROUND layer per monitor from
+desktop.json, cover-scaled, file monitor, runs kite-accent after a change.
+`panel.py`: 40 px bottom bar on the first monitor: Start (`kite-start`), Task
+view (`wf.call("scale/toggle")`), taskbar; right: tray, quick-settings button
+(network + volume + battery icons), clock. `taskbar.py`: pinned + running
+apps grouped per app through Libxfce4windowing, app id to .desktop matching
+(desktop id, then StartupWMClass), accent mark, click = start / focus /
+minimise, list of titles for several windows, middle click = new window,
+right click = New window / Pin / Unpin / Close; pins in
+`~/.config/kite/taskbar.json` (first run: kite-install, brave-browser,
+onlyoffice-desktopeditors, thunar, xfce4-terminal, kite-apps, kite-settings
+where installed). `tray.py`: StatusNotifierItem host with Dbusmenu menus.
+`clock.py`: one wake a minute; calendar pop-up styled like the X11 desktop's.
+`quick.py`: Wi-Fi tile (NM), Bluetooth tile (BlueZ, only with an adapter),
+volume and brightness sliders (`kiteshell.media`), power mode slider (as
+`kite-power-settings` does it), battery (UPower), Settings / Lock / power
+menu. `popup.py`: shared pop-up (Escape, click outside, one at a time).
+
+**B. Notifications, OSD, Start.** `media.py` (contract above; `pactl`,
+`/sys/class/backlight` + `brightnessctl`, `KITE_BACKLIGHT_DIR` for tests).
+`osd.py`: actions `volume-up/-down/-mute`, `mic-mute`, `brightness-up/-down`
+(5 % steps) + a 1.5 s OVERLAY pop-up above the taskbar. `notify.py`: the
+`org.freedesktop.Notifications` server (spec 1.2), pop-ups bottom right, three
+at most, 5 s, critical stays, hover pauses, actions, images, replaces_id,
+do-not-disturb, history of 50. `kite-start`: a copy of kite-desktop's
+KiteOS Start made to work on Wayland (layer surface bottom-left above the
+bar, keyboard focus, closes on Escape / outside click / focus loss, own
+opening animation, same `org.kiteos.Start` id and `toggle` action, same
+start.json). `kite-screenshot`: grim / slurp, clipboard, notification.
+
+**C. Lock and login.** `kite-lock` on GtkSessionLock: surface per monitor,
+softened wallpaper, clock, card with picture, password (python3-pam, service
+`kite-lock`, worker thread), wrong-password message, Caps Lock hint, battery,
+Sleep; `/usr/bin/kite-lock` returns once the screen is covered; nothing in
+memory while unlocked. `kite-idle` (sh, execs `swayidle -w`: lock after
+`LOCK_AFTER`, before sleep, on logind's lock signal). `kite-greeter` for
+greetd inside `cage -s`: same look, people list, session chooser, power
+buttons, greetd's JSON IPC incl. multi-step PAM; `greetd.toml` (user
+`_greetd`). `/usr/sbin/kite-session-switch wayland|x11|status` (root, never
+automatic: greetd drop-in + default-display-manager; `--root DIR` for tests).
+
+**D. Settings.** `kite-settings` (`org.kiteos.Settings`, `kite-settings
+[PAGE]`), sidebar with search + content cards; a page is
+`kitesettings/pages/NAME.py` with class `Page` (`id`, `title`, `icon`,
+`keywords`, `build()`, `shown()`, `hidden()`, optional `available()`); a
+broken page shows an error card. Pages: network (NM), bluetooth (BlueZ),
+display (`wlr-randr` + `kite-shell-config set output:NAME ...`, keep/revert
+dialog), sound (`pactl -f json`), appearance (wallpaper to desktop.json, text
+size, cursor size), battery (port of `kite-power-settings`), keyboard
+(layout, repeat, window keys, shortcut list), touchpad, datetime (timedated),
+users (port of `kite-login-settings`), apps (defaults, start-up apps),
+drivers (`kite-drivers`), about. Mock services with python3-dbusmock.
+
 ## State and open points
 
-**2026-12-01, first hours.** Checkpoint 1: the rig, the session and the
-compositor's settings work. In the rig the KiteOS session starts Wayfire with
-KiteOS's settings, apps come up in Fluent-Light with Papirus icons, the IPC
-answers (`kite-wf views`). The shell, Start, lock screen, login screen and
-Settings are being written in parallel (table above); none exists yet.
+**2026-12-01, paused at the usage limit (about 85 % of the 5-hour window).**
+Pushed as checkpoint 2 on `desktop2-wayland`.
+
+Done and seen working in the rig:
+- The rig (`tests/rig`): Wayfire 0.9 headless with software OpenGL in Docker
+  Desktop, noVNC, `rig-sync`, `rig-session`, `rig-env`, `rig-shot`, `rig-log`.
+- The session: `kite-session` starts Wayfire with the built config; first
+  login sets theme, icons and fonts in GSettings and `settings.ini`
+  (`kite-shell-init`), apps come up in Fluent-Light with Papirus icons.
+- `kite-shell-config` (build / get / set / unset / keys) and `kite-wf`.
+- Title bars: `preferred_decoration_mode = client`, so GTK apps draw Fluent's
+  own title bar (seen on Mousepad and Thunar); the compositor's bar (dark,
+  because Wayfire 0.9 writes titles in white) is only for apps without one.
+- Accent colour: `kite-accent` has a Wayland path (wallpaper from
+  desktop.json, theme switched through GSettings); seen switching to
+  `KiteOS-Accent-A`.
+- `kiteshell/wf.py` (IPC helper, event watch) and `kiteshell/gestures.py`
+  (answers kite-gestures.service's swipes: up/down = Task view, sideways =
+  earlier window). `wf.views()` and the pick logic ran in the rig; the D-Bus
+  side has not been exercised (it needs `kite-shell`, which does not exist).
+
+**Not started: work packages A, B, C and D.** Four agents were started on
+them and stopped about eight minutes later, before any of them had written a
+file, when the limit came close. So there is no taskbar, no Start, no lock or
+login screen and no Settings yet: the session shows a plain background with
+app windows. To continue: start one agent per work package with the text
+above plus the rules, then integrate (`kite-autostart` already starts
+`kite-shell`, `kite-start --background` and `kite-idle` when they exist),
+add `tests/test-shell.sh` to `tests/run-all.sh`, the `postinst`, the ISO
+package list, and run the VM test.
+
+To pick this up on another computer: `git fetch && git worktree add
+../kite-os-wt/desktop2 desktop2-wayland` (on Windows add `-c
+core.autocrlf=false` so the files keep Unix line endings), then
+`bash tests/rig/rig.sh build && bash tests/rig/rig.sh up`, and in the
+container `rig-sync && rig-session kite`; watch at
+`http://127.0.0.1:6081/vnc.html?autoconnect=1&resize=scale`.
 
 Found on the way:
 - **Wayfire in Docker Desktop**: the WSL kernel's virtual GPU (vgem) is on the
