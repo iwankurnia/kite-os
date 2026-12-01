@@ -28,7 +28,10 @@ firmware-libertas
 firmware-ti-connectivity
 firmware-ath9k-htc
 firmware-zd1211
-firmware-ipw2x00
+# Not here: firmware-ipw2x00 (Intel Wi-Fi of 2003-2006) and firmware-ivtv ask
+# for a licence agreement while installing, which an unattended build and
+# "kite-drivers install" cannot answer; those chips are older than any
+# computer this 64-bit UEFI system starts on.
 
 # Sound
 firmware-sof-signed

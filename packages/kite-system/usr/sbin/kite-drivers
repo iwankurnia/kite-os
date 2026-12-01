@@ -51,7 +51,6 @@ NAMES = {
     "firmware-ti-connectivity": "Texas Instruments Wi-Fi and Bluetooth",
     "firmware-ath9k-htc": "Atheros USB Wi-Fi (older)",
     "firmware-zd1211": "ZyDAS USB Wi-Fi (older)",
-    "firmware-ipw2x00": "Intel Wi-Fi (very old)",
     "firmware-intel-graphics": "Intel graphics",
     "firmware-amd-graphics": "AMD graphics",
     "firmware-nvidia-graphics": "NVIDIA graphics (open driver)",
