@@ -75,13 +75,13 @@ class FilesWindow(kiteui.Window):
     def _default_size(self):
         """Fits the screen it opens on (1366 x 768 with a 40 px taskbar
         leaves about 1366 x 728): never more than the work area."""
-        w, h = self.settings.get("width", 1080), self.settings.get("height", 640)
+        w, h = self.settings.get("width", 1180), self.settings.get("height", 680)
         display = Gdk.Display.get_default()
         mon = display.get_primary_monitor() or (display.get_monitor(0) if display.get_n_monitors() else None)
         if mon is not None:
             area = mon.get_workarea()
             w = min(w, max(640, area.width - 80))
-            h = min(h, max(420, area.height - 80))
+            h = min(h, max(420, area.height - 88))     # Wayland: no work area, so leave the 40 px bar
         return max(640, w), max(420, h)
 
     # ------------------------------------------------------------ header --
@@ -309,6 +309,9 @@ class FilesWindow(kiteui.Window):
             self._update_free(location)
         self._update_header()
         self.sidebar.select_location(location)
+        focus = self.get_focus()
+        if not isinstance(focus, Gtk.Entry):
+            self.view.widget.grab_focus()
 
     def _load_failed(self, message):
         kiteui.message(self, "Could not open this folder", message, error=True)
@@ -749,6 +752,10 @@ class FilesWindow(kiteui.Window):
         if fn is not None:
             fn()
             return True
+        # Type-ahead wherever the focus is (a button, the side bar), not only
+        # when the files have it.
+        if focus is not self.view.widget:
+            return self.view._key(self.view.widget, event)
         return False
 
     def _keyboard_menu(self):
@@ -980,6 +987,10 @@ class FilesWindow(kiteui.Window):
     def paste(self, into=None):
         dest = into or (self.location if self.is_folder() else None)
         if not dest:
+            return
+        if not os.access(dest, os.W_OK):
+            kiteui.message(self, "This folder is read-only",
+                           "You cannot add files to “%s”." % (os.path.basename(dest) or dest), error=True)
             return
 
         def got(op, paths):

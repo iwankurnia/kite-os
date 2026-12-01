@@ -27,17 +27,22 @@ def _words(value):
     return " ".join(value or ())
 
 
+def _with_joined(text):
+    """TEXT plus its words run together, so "wifi" finds "Wi-Fi"."""
+    return text + " " + text.replace(" ", "")
+
+
 def build_index(pages):
     """Entries for every page and every row it declares, in side bar order."""
     index = []
     for order, page in enumerate(pages):
         title = getattr(page, "title", "") or ""
-        text = normalise("%s %s %s" % (title, getattr(page, "id", ""), _words(getattr(page, "keywords", ()))))
+        text = _with_joined(normalise("%s %s %s" % (title, getattr(page, "id", ""), _words(getattr(page, "keywords", ())))))
         index.append(Entry(page.id, None, title, title, text, order))
         for row in getattr(page, "rows", ()) or ():
             key, row_title = row[0], row[1]
             extra = _words(row[2]) if len(row) > 2 else ""
-            index.append(Entry(page.id, key, row_title, title, normalise("%s %s" % (row_title, extra)), order))
+            index.append(Entry(page.id, key, row_title, title, _with_joined(normalise("%s %s" % (row_title, extra))), order))
     return index
 
 

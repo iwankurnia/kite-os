@@ -51,6 +51,13 @@ duplicated.
 - A second animation on the same view (close while opening, restore while
   minimising) starts from the pose the first one had reached.
 - Minimising a dialog that has a parent is not animated: Wayfire refuses it.
+  A minimised window closes unseen; one closed while it flies to its button
+  vanishes on the way there.
+- When an animation is dropped, the whole area it drew on is repainted once,
+  so no stale picture of the window can stay behind.
+- Build with `-Dcpp_args=-DKITE_ANIMATE_VERBOSE` to log each animation's
+  start and end (`kite-animate: start ID` / `drop ID`); otherwise these are
+  debug-level lines.
 
 ### wayfire.ini
 

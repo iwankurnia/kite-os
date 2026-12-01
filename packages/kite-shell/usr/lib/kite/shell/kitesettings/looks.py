@@ -21,7 +21,7 @@ def wallpapers(folder=None):
     without the login screen's own ("login-*"), by name."""
     folder = folder or backgrounds_dir()
     try:
-        names = sorted(os.listdir(folder))
+        names = sorted(os.listdir(folder), key=str.lower)
     except OSError:
         return []
     out = []

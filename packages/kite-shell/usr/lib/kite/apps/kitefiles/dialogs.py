@@ -251,7 +251,9 @@ def open_with(parent, entry, launch):
     chooser.set_show_default(True)
     chooser.set_show_recommended(True)
     chooser.set_show_fallback(True)
-    chooser.set_show_other(True)
+    ct = entry.content_type or "application/octet-stream"
+    # The apps that say they handle this kind first; every app on request.
+    chooser.set_show_other(not Gio.AppInfo.get_recommended_for_type(ct))
     chooser.set_size_request(-1, 300)
     frame = Gtk.Box()
     kiteui.add_class(frame, "kite-card", "kite-files-chooser")
@@ -259,7 +261,12 @@ def open_with(parent, entry, launch):
     area.pack_start(frame, True, True, 0)
     kind = Gio.content_type_get_description(entry.content_type) if entry.content_type else "this kind of file"
     always = Gtk.CheckButton(label="Always use it for %s" % kind)
-    area.pack_start(always, False, False, 0)
+    row = Gtk.Box(spacing=8)
+    row.pack_start(always, True, True, 0)
+    show_all = kiteui.pill_button("Show all apps", flat=True, compact=True)
+    show_all.connect("clicked", lambda b: (chooser.set_show_other(True), b.hide()))
+    row.pack_end(show_all, False, False, 0)
+    area.pack_start(row, False, False, 0)
     d.add_button("Cancel", Gtk.ResponseType.CANCEL)
     ok = d.add_button("Open", Gtk.ResponseType.OK)
     kiteui.add_class(ok, "suggested-action")
@@ -268,6 +275,7 @@ def open_with(parent, entry, launch):
     chooser.connect("application-selected", lambda *_: ok.set_sensitive(True))
     chooser.connect("application-activated", lambda *_: d.response(Gtk.ResponseType.OK))
     d.show_all()
+    show_all.set_visible(not chooser.get_show_other())
     r = d.run()
     app = chooser.get_app_info()
     keep = always.get_active()
