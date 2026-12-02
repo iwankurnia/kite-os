@@ -133,9 +133,13 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
   | ↳ `wallpaper_<OUTPUT>`, `wallpaper_fit`, `wallpaper_fit_<OUTPUT>` | Settings > Appearance | kiteshell/wallpaper.py | a picture for one screen (else desktop.json's); `fill` (default), `fit`, `stretch`, `centre`, `tile`, for every screen or one |
   | ↳ `slideshow_folder`, `slideshow_minutes` | Settings > Appearance | kiteshell/wallpaper.py | pictures in name order on every screen without its own; one timer at the interval (0: off), none in Battery saver, the change waits for the screen to be on and unlocked; the accent stays desktop.json's picture's |
   | ↳ `date_order` | Settings > Region and language (`kitesettings/locales.py` `set_date_order`) | kiteshell/clock.py (to wire: the short date under the time) | `dmy` (default, 02/12/2026), `mdy` (12/02/2026), `ymd` (2026-12-02). 12 or 24 hours stays GSettings `org.gnome.desktop.interface clock-format` |
-  | `kite-shell-config reset-desktop` | Settings | (a command) | puts back: taskbar pins (`taskbar.json`) and alignment, auto-hide, all desktops' apps, desktop icon places, Start's pins and folders (`start.json`), the wallpaper (desktop.json's, per screen, fit, slideshow) and the accent from it (a chosen accent goes), Fluent-Light and the KiteOS icons, one desktop (windows move to the first); then `kite-shell-action restart`. Files, apps' settings, the main screen, flight mode and reduce motion stay |
+  | ↳ `theme_mode` | `kite-shell-config mode light\|dark\|mixed` (= `set kite-shell theme_mode X`; Settings > Appearance "Choose your mode", the quick-settings tile through `kite-shell-action theme-mode light\|dark\|mixed\|toggle\|cycle`) | kiteshell/thememode.py; `kite-shell-config build` (the compositor's colours); kite-accent (the apps' theme and colour scheme) | `light` (default, also when missing), `dark`, `mixed`. See "Dark and mixed modes" |
+  | ↳ `theme_shell` | written with `theme_mode`, never on its own | the shell and Kite apps (agent B's kitetheme.py, through the shell's one watch) | `light` or `dark` (dark in dark and mixed mode): how the shell, Start, quick settings, notifications and title bars are drawn |
+  | ↳ `theme_last_dark` | written with a dark choice | the tile's click (`toggle`) | `dark` (default) or `mixed`: the dark choice a click on the tile goes back to |
+  | `kite-shell-config reset-desktop` | Settings | (a command) | puts back: taskbar pins (`taskbar.json`) and alignment, auto-hide, all desktops' apps, desktop icon places, Start's pins and folders (`start.json`), the wallpaper (desktop.json's, per screen, fit, slideshow) and the accent from it (a chosen accent goes), Fluent-Light and the KiteOS icons, light mode (`theme_mode`, `theme_shell` go; `theme_last_dark` stays), one desktop (windows move to the first); then `kite-shell-action restart`. Files, apps' settings, the main screen, flight mode and reduce motion stay |
   | `wayfire.ini` | `kite-shell-config build` | Wayfire | the built file: never edit |
-  | `look.ini` | `kite-shell-config look` (the shell, on an accent or text-scale change) | `kite-shell-config build` | compositor cards' accent and fonts |
+  | `look.ini` | `kite-shell-config look` (the shell, on an accent or text-scale change) | `kite-shell-config build` | `[kite-look] accent, scale` as the shell sent them (kept out of wayfire.ini) and the compositor cards' accent and fonts made from them; build makes them again for the mode, so in dark and mixed mode the compositor gets the dark-base accent |
+  | `accent`, `accent.lock` | kite-accent | kite-accent | the accent, mode and picture last applied (`#rrggbb MODE PICTURE`): nothing is written again while they are the same; the lock keeps two runs (wallpaper watch, Settings, a mode change) from writing at once |
   | `shortcuts.json` | `kite-shell-config shortcut` (Settings > Keyboard) | `kite-shell-config build` | your own shortcuts |
   | `idle.conf` | Settings > Power | `kite-idle`, `kite-idle-sleep`, kiteshell/power.py | `KEY=SECONDS` (0 never): `LOCK_AFTER`, `DIM_ON_BATTERY`, `SLEEP_ON_BATTERY`, `SLEEP_PLUGGED_IN`, `SCREEN_OFF_ON_BATTERY`, `SCREEN_OFF_PLUGGED_IN` (the shell gives the compositor's `dpms_timeout` the one for the power source in force) |
   | `buttons.conf` | Settings > Power | kiteshell/power.py | `POWER_BUTTON` (ask, sleep, hibernate, poweroff, nothing), `LID_CLOSE` |
@@ -153,6 +157,135 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
 - **Power state**: `/run/kite/power` (`saving`, `balanced`, `ac`, `full`) and
   `kite-power` (kite-system) are the only source; pkexec with the polkit
   actions that already exist.
+
+### Dark and mixed modes (owner, 2026-12-02)
+
+"Add support for dark mode; dark mode should also apply to non-Kite apps;
+accent colour should apply in dark mode as well but use dark as the base for
+the accent colour. Also add a mixed mode ... (title bar, Start menu, taskbar
+and other window elements dark while the app screen itself stays light).
+This mode can be toggled in quick settings."
+
+| Mode | Shell, Start, quick settings, notifications | Title bars (compositor's and the ones GTK apps draw) | Apps' contents |
+|---|---|---|---|
+| `light` | light | light | light |
+| `dark` | dark | dark | dark (every toolkit that follows the desktop) |
+| `mixed` | dark | dark | light |
+
+**One way in**: `kite-shell-config mode light|dark|mixed` (also reached as
+`kite-shell-config set kite-shell theme_mode X`). It writes `[kite-shell]
+theme_mode`, `theme_shell` (`dark` in dark and mixed) and, for a dark choice,
+`theme_last_dark` in shell.ini; builds wayfire.ini (the compositor's colours,
+below); and starts `kite-accent` in the background for the apps. The shell and
+Settings call it; `kite-shell-action theme-mode light|dark|mixed|toggle|cycle`
+is the shell's action `theme-mode` (works without the shell through
+`python3 -m kiteshell.thememode`). `kiteshell/thememode.py` holds the names,
+words, icons, the dark accent and the compositor colours for everyone; it has
+no GTK at import.
+
+**The apps (kite-accent)**, once per accent or mode change (the state file
+says what was last applied):
+- GTK 3 and GTK 4 (KiteOS apps, nm-connection-editor, pavucontrol, file
+  choosers, Brave's and VS Code's GTK dialogs): the theme copy. Dark mode
+  writes `KiteOS-Accent-Dark-A`/`-B` from Fluent-Light's own dark sheet
+  (`gtk-dark.css`) with the dark-base accent; light and mixed write
+  `KiteOS-Accent-A`/`-B`; mixed adds the dark sheet's title-bar and
+  header-bar rules (each selector list cut down to the selectors inside a
+  header bar) to the light sheet, so the title bars apps draw themselves are
+  dark and their contents light. Every copy's `gtk-dark.css` is the dark
+  sheet; every copy defines `@kite_accent_light`, `@kite_accent_dark` and
+  `@kite_on_accent_dark` (B's style sheets use them). Fluent's pictures in its
+  own blue (the slider's knob, the selected row's side line) are drawn with
+  the accent instead; links take the accent (Fluent's #1E88E5 read at 3.7:1).
+  The theme name changes with every write, so running GTK apps switch at once.
+- GSettings `org.gnome.desktop.interface color-scheme` (`prefer-dark` in
+  dark mode, else `default`) and `accent-color` (libadwaita's nearest of its
+  nine names); `gtk-application-prefer-dark-theme` and the theme name in
+  `~/.config/gtk-3.0/settings.ini`, the theme name in gtk-4.0's (not
+  prefer-dark there: libadwaita warns about it).
+- Through the settings portal (xdg-desktop-portal + its GTK back end, which
+  reports `color-scheme`; `/usr/share/xdg-desktop-portal/kiteos-portals.conf`
+  picks the back end for `XDG_CURRENT_DESKTOP=KiteOS`): libadwaita apps
+  (Document Scanner), Chromium/Brave and Electron apps (VS Code) switch live.
+  **Not on the ISO yet**: it adds 10 MB to download and 48 MB installed
+  (xdg-desktop-portal 2.2 MB, -gtk 0.7 MB, and their hard dependencies:
+  GStreamer base and good plug-ins 20 MB, iso-codes 23 MB, bubblewrap),
+  measured against the ISO's package lists in a clean Debian 13 container.
+  Both run only once an app asks (D-Bus activation) and then stay for the
+  session. Owner to decide; without it, libadwaita apps stay light and
+  Brave/Chromium take the mode only when they start (from the GTK theme).
+- Qt 6 (`QT_QPA_PLATFORMTHEME=gtk3`): follows the GTK theme live, accent
+  included. Qt 5 (VLC): Qt 5's GTK platform theme passes no colours, so
+  kite-accent also sets VLC's own `qt-dark-palette` in `~/.config/vlc/vlcrc`
+  (dark mode 1, else 0), which VLC reads when it starts.
+- KiteOS apps and the shell: B's style sheets (`kitetheme.py`,
+  `kite-palette.css`), on `theme_shell` and the theme copy.
+
+**The accent on a dark base** (`thememode.dark_accent`, as Windows' dark-mode
+accent, its "light 2" shade): the light-base accent (desktop.json's own or the
+wallpaper's) in HSV keeps its hue; saturation x 0.65; value at least 0.70;
+then the value rises in 0.01 steps to 1.0, and after that the saturation
+falls, until the colour reads at 5.5:1 on the darkest card (#2C2C2C; 6.3:1 on
+#202020). Text and symbols on it are black (8:1 or more). A colour that
+already reads at 4.5:1 on #2C2C2C is kept, so applying it twice changes
+nothing. Windows' blue #0078D4 becomes #53ABEE (Windows: #60CDFF); orange
+#CA5010 becomes #E98D5D; the KiteOS default from bloom.jpg #2760F2 becomes
+#7CA1FF. It is used in the dark copy, for the compositor in dark and mixed
+mode (`look.ini` is made again from what the shell sent), and as
+`@kite_accent_dark` for the shell in mixed mode.
+
+**The compositor's colours** (written by `kite-shell-config build` from
+`theme_mode`, after the base file and before the user's own choices; agent C's
+plug-ins read them live; `\#RRGGBBAA`):
+
+| Section | Key | Light | Dark and mixed |
+|---|---|---|---|
+| `kite-decor` | `active_color` / `inactive_color` | #F3F3F3 / #FAFAFA | #202020 / #2C2C2C |
+| | `text_color` / `inactive_text_color` | #1B1B1B / #6E6E6E | #FFFFFF / #9A9A9A |
+| | `border_color` | #000000 at 10 % | #FFFFFF at 8 % |
+| `kite-switcher` | `card_color`, `text_color` | #F3F3F3, #1B1B1B | #2C2C2C, #FFFFFF |
+| `kite-peek` | `card_color`, `text_color` | #ECECEC, #1B1B1B | #2C2C2C, #FFFFFF |
+| `kite-scale-titles` | `bg_color`, `text_color` | #FFFFFF, #1B1B1B | #2C2C2C, #FFFFFF |
+
+**Where it is chosen**: Settings > Appearance, first row "Choose your mode"
+(Light / Dark / Mixed, with a line saying what the choice does; it follows a
+change made elsewhere while the page is shown, one file monitor). Quick
+settings: the tile "Light mode" / "Dark mode" / "Mixed mode" (sun, moon, half
+circle, KiteOS icons `kite-theme-light|dark|mixed-symbolic`); a click goes
+between light and the last dark choice (Windows' one-click habit), its ›
+opens "Colour mode" with the three, the one in use marked. First login and
+Reset the desktop: light. The lock and login screens are not changed by it.
+
+**Battery**: nothing runs while idle. A switch is one `kite-shell-config`
+run (35 ms in the rig) and one `kite-accent` run in the background (0.3 s
+light, 0.4 s dark, 0.5 s mixed on the rig's desktop CPU; on the Chromebook's
+N4020 a few times that, once per switch); the shell already watches shell.ini.
+The portal, if added, is two processes started on first use.
+
+**Checked in the rig** (kite2-dm-a, 2026-12-02; screenshots
+`tests/rig/out/dm-a-*.png`; the portal, Chromium, VLC, PyQt5/6 and
+gir1.2-adw-1 were installed in that container only):
+
+| App or surface | Light | Dark | Mixed | Live switch |
+|---|---|---|---|---|
+| KiteOS apps (Settings, Files) | OK | OK | OK (Settings' bar dark; Files' tab bar stayed light: B's style sheet) | yes |
+| Shell: taskbar, quick settings, tile and chooser | OK | OK | OK | yes |
+| GTK 3 app (nm-connection-editor), widget sampler | OK | OK (black text on the accent, black switch knob, accent knob and line) | OK, own title bar dark | yes |
+| GTK 4 app (pavucontrol) | OK | OK | OK, own title bar dark | yes |
+| GTK file chooser, portal file chooser | OK | OK | OK, header bar dark | new dialogs |
+| libadwaita (Document Scanner, a test window) | OK | OK with the portal; stays light without it | light, title bar light too (libadwaita reads no GTK theme) | yes, with the portal |
+| Qt 6 (test window, gtk3 platform theme) | OK | OK, dark accent | light; Qt draws its own title bar, light | yes |
+| Qt 5 (test window) | OK | stays light (no palette from GTK in Qt 5) | light | no |
+| VLC (Qt 5, XWayland) | OK | OK through qt-dark-palette | light | at VLC's next start |
+| Chromium (stand-in for Brave; page with prefers-color-scheme) | OK | OK, page dark too | light, own title bar light | with the portal; without it only at start |
+| Compositor title bars, Alt+Tab, previews, Task view labels | values written (above) | values written | values written | the rig has no kite-wayfire-plugins: C checks them |
+| Firefox | not on the ISO | | | |
+| VS Code, ONLYOFFICE | not in the rig: VS Code follows the portal ("window.autoDetectColorScheme") or its own theme; ONLYOFFICE has its own theme setting | | | |
+
+Limitations: libadwaita apps keep their own light title bars in mixed mode;
+apps that draw their own title bars (Chromium/Brave, Qt) keep them light in
+mixed mode; Qt 5 apps other than VLC stay light; the lock screen's picture
+circle takes the accent of the theme in use (the dark one in dark mode).
 
 ## The test rig
 

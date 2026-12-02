@@ -9,6 +9,12 @@
  * 11's own) and the bars. No colour is fixed here except the shadows' black.
  */
 
+/* the shell's one soft shadow, named in shell.css too (dark mode: shell-dark.css) */
+@define-color shell_shadow alpha(black, 0.14);
+@define-color shell_shadow_near alpha(black, 0.08);
+@define-color shell_sheen_top alpha(white, 0.40);
+@define-color shell_sheen_bottom alpha(white, 0.05);
+
 window.kite-notify,
 window.kite-osd {
     background: none;
@@ -30,7 +36,7 @@ window.kite-osd {
    with the cards, never animated on its own. */
 .kite-notify .card-shadow {
     border-radius: 8px;
-    box-shadow: 0 8px 24px alpha(black, 0.14), 0 2px 6px alpha(black, 0.08);
+    box-shadow: 0 8px 24px @shell_shadow, 0 2px 6px @shell_shadow_near;
 }
 .kite-notify .card.critical {
     border-color: alpha(@error_color, 0.65);
@@ -95,7 +101,7 @@ window.kite-osd {
     box-shadow: none;
     /* a little depth, never glossy: a touch lighter at the top, as every
        KiteOS button (kite-ui.css) */
-    background-image: linear-gradient(to bottom, alpha(white, 0.40), alpha(white, 0.05));
+    background-image: linear-gradient(to bottom, @shell_sheen_top, @shell_sheen_bottom);
     background-color: alpha(@theme_fg_color, 0.07);
     color: @theme_fg_color;
     font-weight: 500;
@@ -120,7 +126,7 @@ window.kite-osd {
     border: 1px solid @borders;
     border-radius: 999px;
     /* the shell's one soft shadow (as on the panel's pop-ups, shell.css) */
-    box-shadow: 0 8px 24px alpha(black, 0.14), 0 2px 6px alpha(black, 0.08);
+    box-shadow: 0 8px 24px @shell_shadow, 0 2px 6px @shell_shadow_near;
 }
 .kite-osd .pill .value {
     font-weight: 600;

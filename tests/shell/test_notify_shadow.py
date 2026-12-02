@@ -13,7 +13,10 @@ sys.path.insert(0, os.path.abspath(SHELL))
 
 from kiteshell import notify, start  # noqa: E402
 
-SHADOW = "0 8px 24px alpha(black, 0.14), 0 2px 6px alpha(black, 0.08)"
+# Named since dark mode (shell-dark.css deepens it by name): the names and
+# their light values are the same in every sheet that uses them.
+SHADOW = "0 8px 24px @shell_shadow, 0 2px 6px @shell_shadow_near"
+SHADOW_NAMES = {"shell_shadow": "alpha(black, 0.14)", "shell_shadow_near": "alpha(black, 0.08)"}
 
 
 def css(name):
@@ -43,6 +46,10 @@ def test_same_shadow_as_the_panels_popups():
     assert shadow_of(css("start.css"), ".kite-start .folder") == SHADOW
     assert shadow_of(css("notify.css"), ".kite-osd .pill") == SHADOW
     assert shadow_of(css("notify.css"), ".kite-notify .card-shadow") == SHADOW
+    for name in ("shell.css", "start.css", "notify.css"):
+        defined = dict(re.findall(r"@define-color\s+(\w+)\s+([^;]+);", css(name)))
+        for colour, value in SHADOW_NAMES.items():
+            assert defined.get(colour) == value, (name, colour)
 
 
 def test_the_card_leaves_its_shadow_to_the_painter():

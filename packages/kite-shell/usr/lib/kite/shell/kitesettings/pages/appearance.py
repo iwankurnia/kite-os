@@ -1,8 +1,11 @@
-"""Settings > Appearance: the wallpaper (per screen, how it fits, a
-slideshow), the accent colour, the taskbar, fonts, pointer and icons, motion,
-and putting the desktop back as KiteOS sets it up.
+"""Settings > Appearance: light, dark or mixed mode, the wallpaper (per
+screen, how it fits, a slideshow), the accent colour, the taskbar, fonts,
+pointer and icons, motion, and putting the desktop back as KiteOS sets it up.
 
 Where each choice goes:
+  mode                   kite-shell-config mode light|dark|mixed (kite-shell theme_mode;
+                         kiteshell/thememode.py says what each means); the row follows a
+                         change made elsewhere (the quick-settings tile) while it is shown
   wallpaper              ~/.config/kite/desktop.json "wallpaper" (the shell watches it
                          and runs kite-accent after a change)
   wallpaper per screen   kite-shell-config set kite-shell wallpaper_<OUTPUT> PATH
@@ -29,6 +32,7 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 import kiteui  # noqa: E402
+from kiteshell import thememode  # noqa: E402  (no GTK at import: the modes' names and words)
 
 from .. import looks, randr, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
@@ -82,8 +86,9 @@ class Page(BasePage):
     icon = "preferences-desktop-wallpaper-symbolic"
     keywords = ("wallpaper", "background", "picture", "theme", "colour", "color", "accent", "font", "text size",
                 "cursor", "pointer", "icons", "look", "personalise", "personalize", "slideshow", "taskbar",
-                "animation", "motion", "reset")
-    rows = (("wallpaper", "Wallpaper", "background picture desktop"),
+                "animation", "motion", "reset", "dark", "light", "mixed", "mode", "night")
+    rows = (("mode", "Choose your mode", "dark mode light mode mixed theme colour scheme black night"),
+            ("wallpaper", "Wallpaper", "background picture desktop"),
             ("screen", "Choose for", "wallpaper each screen monitor second display"),
             ("fit", "Fit the picture", "fill fit stretch centre center tile wallpaper style"),
             ("slideshow", "Slideshow", "wallpaper change every pictures folder"),
@@ -108,6 +113,15 @@ class Page(BasePage):
         self.outputs = []
         self.shell = {}
         self.target = EVERY_SCREEN
+        self.mode_monitor = None
+
+        # ---- light, dark or mixed ----
+        self.mode_group = kiteui.pill_group([(m, thememode.NAMES[m]) for m in thememode.MODES], self.on_mode,
+                                            active="light")
+        self.mode_row = self.row("mode", thememode.DESCRIBE["light"], self.mode_group,
+                                 icon="kite-theme-mixed-symbolic")
+        mode_card = kiteui.Card()
+        mode_card.add_row(self.mode_row)
 
         # ---- wallpaper ----
         self.screen_drop = widgets.dropdown([(EVERY_SCREEN, "Every screen")], EVERY_SCREEN, self.on_target)
@@ -209,7 +223,8 @@ class Page(BasePage):
                                               "KiteOS sets them up", reset))
 
         self.wallpaper_section = widgets.section("Wallpaper", self.screen_card, box, background)
-        parts = [self.wallpaper_section, widgets.section("Colour", accent), widgets.section("Taskbar", taskbar),
+        parts = [widgets.section("Mode", mode_card),
+                 self.wallpaper_section, widgets.section("Colour", accent), widgets.section("Taskbar", taskbar),
                  widgets.section("Text, pointer and icons", sizes), widgets.section("Effects", effects),
                  widgets.section("Start again", start_again)]
         if self.settings is None:
@@ -230,7 +245,33 @@ class Page(BasePage):
         return button
 
     # ----------------------------------------------------------------- showing --
+    def show_mode(self, *_args):
+        mode = thememode.normalise(looks.shell_choices().get(thememode.KEY))
+        if self.mode_group.get_active_id() != mode:
+            self.mode_group.set_active_id(mode)
+        self.mode_row.set_subtitle(thememode.DESCRIBE[mode])
+
+    def on_mode(self, mode):
+        self.mode_row.set_subtitle(thememode.DESCRIBE[mode])
+        kiteui.run_async(lambda: util.run([util.shell_config(), "mode", mode], timeout=30))
+
+    def hidden(self):
+        if self.mode_monitor is not None:
+            self.mode_monitor.cancel()
+            self.mode_monitor = None
+
     def shown(self):
+        # the mode can change from quick settings while this page is open:
+        # one file monitor on shell.ini, only while the page is on screen
+        self.show_mode()
+        if self.mode_monitor is None:
+            try:
+                self.mode_monitor = Gio.File.new_for_path(looks.shell_ini_path()).monitor_file(
+                    Gio.FileMonitorFlags.NONE, None)
+                self.mode_monitor.set_rate_limit(200)
+                self.mode_monitor.connect("changed", lambda *_a: self.show_mode())
+            except GLib.Error:
+                self.mode_monitor = None
         desktop = util.read_desktop()
         self.align.set_active_id(desktop.get("taskbar_align", "center"))
         self.later(self.read_state, self.fill_state)

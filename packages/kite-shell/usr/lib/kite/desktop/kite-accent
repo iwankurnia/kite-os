@@ -19,16 +19,45 @@ the slot not in use and the desktop is switched to it.
     kite-accent --wallpaper   print the wallpaper's colour, whatever is chosen
     kite-accent --css PICTURE   print CSS giving PICTURE's colour as the
                            accent (kite-login-theme: the login screen's)
+    kite-accent --print-dark   print it and the accent for a dark base
+
+Light, dark and mixed mode (kite-shell theme_mode, kiteshell/thememode.py):
+in dark mode the copy is made from Fluent's dark style sheet instead
+(KiteOS-Accent-Dark-A or -B), with the accent made lighter for the dark base
+(thememode.dark_accent: Windows' dark-mode accent; text on it is black).
+Light and mixed mode use the light copy; in mixed mode the dark sheet's
+title-bar and header-bar rules are added to it (titlebar_rules), so the
+title bars GTK apps draw themselves are dark like the compositor's while
+their contents stay light (the shell is the shell's business). Every copy
+defines @kite_accent_light, @kite_accent_dark and
+@kite_on_accent_dark, so a light-themed shell in mixed mode has the
+dark-base accent too, and its gtk-dark.css (apps that ask GTK for dark) is
+the dark sheet with the dark accent. For apps that do not read the GTK
+theme it also sets GSettings org.gnome.desktop.interface color-scheme
+('prefer-dark' in dark mode, else 'default'; libadwaita, the settings
+portal, Chromium/Electron), accent-color (libadwaita's nearest named
+colour), gtk-application-prefer-dark-theme in ~/.config/gtk-3.0/settings.ini
+and the theme name there and in gtk-4.0's (GTK apps started before the session's settings are
+up). The copy is only written again when the colour or the mode changed.
 
 Started at login and whenever the wallpaper changes by kite-accent-watch.
-Nothing happens while the account uses a theme other than Fluent-Light (or
-one of these copies): a theme chosen in Settings is left alone.
+Nothing happens to the theme while the account uses one other than
+Fluent-Light (or one of these copies): a theme chosen in Settings is left
+alone (the colour scheme above still follows the mode).
 """
 import colorsys
 import os
+import re
 import subprocess
 import sys
 import time
+
+# the shell's library beside this folder (/usr/lib/kite/shell; the same in the source tree)
+SHELL_LIB = os.environ.get("KITE_SHELL_LIB") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "shell")
+if SHELL_LIB not in sys.path:
+    sys.path.insert(0, SHELL_LIB)
+from kiteshell import thememode  # noqa: E402
 
 BASE = os.environ.get("KITE_ACCENT_BASE", "/usr/share/themes/Fluent-Light")
 BASE_NAME = "Fluent-Light"
@@ -36,10 +65,19 @@ DATA = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
 THEMES = os.path.join(DATA, "themes")
 CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 STATE = os.path.join(CONFIG, "kite", "accent")
-SLOTS = ("KiteOS-Accent-A", "KiteOS-Accent-B")
+LIGHT_SLOTS = ("KiteOS-Accent-A", "KiteOS-Accent-B")
+DARK_SLOTS = ("KiteOS-Accent-Dark-A", "KiteOS-Accent-Dark-B")
+SLOTS = LIGHT_SLOTS + DARK_SLOTS
 FLUENT_BLUE = (0x1A, 0x73, 0xE8)       # Fluent's accent and its two shades
 FLUENT_HOVER = "#3181ea"
 FLUENT_PRESSED = "#1567d3"
+# Fluent's dark sheet: its accent, the hover (lighter) and press (darker)
+# shades, a checked suggested button, and its links.
+DARK_BLUE = "#3281ea"
+DARK_SHADES = (("#498fec", "hover"), ("#1b73e8", "pressed"), ("#1667d3", "pressed"),
+               ("#70a7f0", "checked"), ("#1e88e5", "link"))
+DARK_BLUE_RGBA = "rgba(50, 129, 234,"
+TINT_DARK = 0.0         # Windows' plain dark greys (#202020, #2B2B2B, #2C2C2C), as kite-palette.css; no accent tint
 WHITE = (255, 255, 255)
 BLACK = (0, 0, 0)
 # xfwm4: the title bar's background in Fluent's active images, and the close
@@ -253,9 +291,96 @@ def recolour_css(text, accent):
     r, g, b = accent
     for old, new in (("#1A73E8", hexc(accent)), ("#1a73e8", hexc(accent)),
                      (FLUENT_HOVER, hover), (FLUENT_PRESSED, pressed),
+                     # links: Fluent's #1E88E5 reads at only 3.7:1 on white; the accent at 4.5:1
+                     ("#1E88E5", hexc(accent)), ("#1e88e5", hexc(accent)),
                      ("rgba(26, 115, 232,", "rgba(%d, %d, %d," % (r, g, b))):
         text = text.replace(old, new)
-    return text
+    return drawn_not_pictured(text, accent, False) + named_colours(accent)
+
+
+SLIDER_ASSET = re.compile(r'background-image:\s*-gtk-scaled\(url\("assets/scale-slider'
+                          r'(-hover|-active|-disabled)?(?:-dark)?\.png"\)[^;]*;')
+LINE_ASSET = re.compile(r'background-image:\s*url\("assets/selected-line\.png"\)[^;]*;')
+
+
+def drawn_not_pictured(text, accent, dark):
+    """Fluent draws the slider's knob and the selected row's side line
+    with pictures in its own blue, whatever the accent: drawn instead with
+    the accent, as Windows 11's (a disc with an accent dot that grows on
+    hover and shrinks while pressed; a 3 px line)."""
+    disc = "#454545" if dark else "#ffffff"
+    ring = "rgba(255, 255, 255, 0.10)" if dark else "rgba(0, 0, 0, 0.12)"
+    dots = {None: "38%", "-hover": "46%", "-active": "31%", "-disabled": "38%"}
+
+    def slider(m):
+        state = m.group(1)
+        if state == "-disabled":
+            dot = "rgba(255, 255, 255, 0.3)" if dark else "rgba(0, 0, 0, 0.3)"
+        else:
+            dot = hexc(accent)
+        return ("background-image: radial-gradient(circle closest-side, %s %s, %s %s, %s 74%%, "
+                "%s 77%%, %s 81%%, transparent 84%%);" % (dot, dots[state], disc, dots[state], disc, ring, ring))
+    text = SLIDER_ASSET.sub(slider, text)
+    return LINE_ASSET.sub("background-image: image(%s); background-size: 3px 16px;" % hexc(accent), text)
+
+
+def named_colours(light):
+    """Both accents by name in every copy (shell.css uses the dark one on
+    its dark surfaces in mixed mode, where the theme itself is light)."""
+    return ("\n/* KiteOS (kite-accent): the accent on a light and on a dark base, and the text on the dark one */\n"
+            "@define-color kite_accent_light %s;\n@define-color kite_accent_dark %s;\n"
+            "@define-color kite_on_accent_dark %s;\n"
+            % (hexc(light), hexc(thememode.dark_accent(light)), hexc(thememode.ON_DARK_ACCENT)))
+
+
+def tint_dark_greys(text, accent):
+    """Fluent's dark greys (#1c1c1c to #4d4d4d: backgrounds, bars, cards)
+    with TINT_DARK of ACCENT, as Windows tints its dark surfaces faintly."""
+    def tinted(m):
+        v = m.group(0)[1:].lower()
+        if not (v[0:2] == v[2:4] == v[4:6]) or not 0x1C <= int(v[0:2], 16) <= 0x4D:
+            return m.group(0)
+        g = int(v[0:2], 16)
+        return hexc(mix((g, g, g), accent, TINT_DARK))
+    return re.sub(r"#[0-9a-fA-F]{6}\b", tinted, text)
+
+
+WHITE_TEXT = re.compile(r"(?<![-\w])color:\s*(?:white|#fff(?:fff)?)\s*;", re.I)
+BLOCK = re.compile(r"([^{}]*)\{([^{}]*)\}")
+
+
+def recolour_dark_css(text, light):
+    """Fluent's dark sheet with the dark-base accent made from LIGHT (the
+    light-base accent): Fluent's blue and its shades replaced, the dark
+    greys tinted, and white text and the switch's white knob on the accent
+    made black (thememode.ON_DARK_ACCENT), since the dark accent is light."""
+    accent = thememode.dark_accent(light)
+    shades = {"hover": hexc(mix(accent, thememode.DARK_BAR, 0.10)),
+              "pressed": hexc(mix(accent, thememode.DARK_BAR, 0.20)),
+              "checked": hexc(mix(accent, WHITE, 0.20)),
+              "link": hexc(accent)}
+    on = hexc(thememode.ON_DARK_ACCENT)
+    text = tint_dark_greys(text, accent)
+    text = re.sub(re.escape(DARK_BLUE), hexc(accent), text, flags=re.I)
+    for old, kind in DARK_SHADES:
+        text = re.sub(re.escape(old), shades[kind], text, flags=re.I)
+    r, g, b = accent
+    text = text.replace(DARK_BLUE_RGBA, "rgba(%d, %d, %d," % (r, g, b))
+    # what other toolkits read as "text on the selection" (Qt's gtk3
+    # platform theme: HighlightedText; KiteOS's own style sheets)
+    text = re.sub(r"(@define-color\s+theme(?:_unfocused)?_selected_fg_color\s+)[^;]+;", r"\g<1>%s;" % on, text)
+    fills =[hexc(accent)] + [shades[k] for k in ("hover", "pressed", "checked")]
+    fill = re.compile(r"background(?:-color|-image)?:[^;]*(?:%s)" % "|".join(fills), re.I)
+
+    def block(m):
+        selector, body = m.group(1), m.group(2)
+        if "switch:checked" in selector and ("slider" in selector):
+            body = re.sub(r"background-color:\s*white\s*;", "background-color: %s;" % on, body)
+            return selector + "{" + WHITE_TEXT.sub("color: %s;" % on, body) + "}"
+        if fill.search(body) and WHITE_TEXT.search(body):
+            return selector + "{" + WHITE_TEXT.sub("color: %s;" % on, body) + "}"
+        return m.group(0)
+    return drawn_not_pictured(BLOCK.sub(block, text), accent, True) + named_colours(light)
 
 
 def recolour_xfwm4(src, dst, accent):
@@ -291,7 +416,49 @@ def recolour_xfwm4(src, dst, accent):
         out.savev(os.path.join(dst, name), "png", [], [])
 
 
-def write_theme(slot, accent):
+TITLEBAR = re.compile(r"(?<![\w-])(?:headerbar|\.titlebar)(?![\w-])")
+NOT = re.compile(r":not\((?:[^()]|\([^()]*\))*\)")
+
+
+def titlebar_rules(dark_css):
+    """The rules of a (recoloured) dark sheet that draw title bars and
+    header bars, each selector list cut down to the selectors that sit in
+    one: appended to the light sheet in mixed mode, they make the title
+    bars GTK apps draw themselves dark (as the compositor's are) and leave
+    everything under them light. Keyframes and comments are left out."""
+    text = re.sub(r"/\*.*?\*/", "", dark_css, flags=re.S)
+    text = re.sub(r"@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", text)
+    out = []
+    for m in BLOCK.finditer(text):
+        head = m.group(1).strip()
+        if head.startswith("@") or ";" in head:
+            continue
+        keep = [s.strip() for s in head.split(",") if TITLEBAR.search(NOT.sub("", s))]
+        if keep:
+            out.append("%s {%s}" % (",\n".join(keep), m.group(2)))
+    return ("\n/* KiteOS (kite-accent), mixed mode: the dark sheet's title bars and header bars */\n"
+            + "\n".join(out) + "\n")
+
+
+def css_for(src, name, accent, dark, mixed=False):
+    """The text of style sheet NAME of the copy: gtk.css is the light or
+    (DARK) the dark sheet, gtk-dark.css (what an app asking GTK for dark
+    gets) always the dark one with the dark-base accent. MIXED: the light
+    gtk.css with the dark sheet's title bars (titlebar_rules)."""
+    dark_source = os.path.join(src, "gtk-dark.css")
+    have_dark = os.path.isfile(dark_source)
+    if name in ("gtk.css", "gtk-dark.css") and (dark or name == "gtk-dark.css") and have_dark:
+        with open(dark_source) as f:
+            return recolour_dark_css(f.read(), accent)
+    with open(os.path.join(src, name)) as f:
+        text = recolour_css(f.read(), accent)
+    if mixed and name == "gtk.css" and have_dark:
+        with open(dark_source) as f:
+            text += titlebar_rules(recolour_dark_css(f.read(), accent))
+    return text
+
+
+def write_theme(slot, accent, dark=False, mixed=False):
     import shutil
     path = os.path.join(THEMES, slot)
     tmp = path + ".new"
@@ -308,8 +475,7 @@ def write_theme(slot, accent):
         os.makedirs(os.path.join(tmp, gtk))
         for name in os.listdir(src):
             if name.endswith(".css"):
-                with open(os.path.join(src, name)) as f:
-                    text = recolour_css(f.read(), accent)
+                text = css_for(src, name, accent, dark, mixed)
                 with open(os.path.join(tmp, gtk, name), "w") as f:
                     f.write(text)
             else:
@@ -322,32 +488,151 @@ def write_theme(slot, accent):
     os.rename(tmp, path)
 
 
-def apply(accent, picture):
+def mode():
+    """The account's mode (light, dark, mixed); the X11 session is always
+    light (its window manager has no dark copy)."""
+    return thememode.read_mode() if WAYLAND else "light"
+
+
+def settings_ini(values, version="gtk-3.0"):
+    """KEY=VALUE lines in ~/.config/VERSION/settings.ini, the rest of the
+    file left as it is (GTK reads it at start; the session's GSettings win
+    while it runs)."""
+    for path in (os.path.join(CONFIG, version, "settings.ini"),):
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            text = ""
+        new = text if "[Settings]" in text else "[Settings]\n" + text
+        for key, value in values.items():
+            line = "%s=%s" % (key, value)
+            if re.search(r"(?m)^%s\s*=" % re.escape(key), new):
+                new = re.sub(r"(?m)^%s\s*=.*$" % re.escape(key), line, new)
+            else:
+                new = new.replace("[Settings]\n", "[Settings]\n" + line + "\n", 1)
+        if new == text:
+            continue
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".new", "w", encoding="utf-8") as f:
+            f.write(new)
+        os.replace(path + ".new", path)
+
+
+VLCRC = os.path.join(CONFIG, "vlc", "vlcrc")
+
+
+def vlc_dark(dark, path=None):
+    """VLC draws with Qt 5, whose GTK platform theme gives it GTK's fonts and
+    dialogs but not its colours, so VLC stays light in dark mode unless its
+    own "Use a dark palette" (qt-dark-palette in vlcrc) is on: set it with
+    the mode, for VLC's next start. A vlcrc is only made when dark is
+    wanted; the rest of the file is left as it is."""
+    path = path or VLCRC
+    want = "qt-dark-palette=%d" % (1 if dark else 0)
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
+            text = f.read()
+    except OSError:
+        if not dark:
+            return False
+        text = ""
+    if re.search(r"(?m)^#?\s*qt-dark-palette\s*=.*$", text):
+        new = re.sub(r"(?m)^#?\s*qt-dark-palette\s*=.*$", want, text, count=1)
+    elif re.search(r"(?m)^\[qt\]", text):
+        new = re.sub(r"(?m)^(\[qt\].*)$", lambda m: m.group(1) + "\n" + want, text, count=1)
+    else:
+        new = text + ("\n" if text and not text.endswith("\n") else "") + "[qt]\n" + want + "\n"
+    if new == text:
+        return False
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w", encoding="utf-8", errors="surrogateescape") as f:
+        f.write(new)
+    os.replace(path + ".new", path)
+    return True
+
+
+def colour_scheme(dark, accent, slot=None):
+    """What apps that do not read the GTK theme follow: GSettings
+    color-scheme (libadwaita, the settings portal, Chromium and Electron),
+    accent-color (libadwaita's nine names), and settings.ini's
+    prefer-dark for GTK 3 (and the theme name, when it is one of ours)."""
+    if not WAYLAND:
+        return
+    want = "prefer-dark" if dark else "default"
+    if gsettings("color-scheme") != want:
+        gsettings("color-scheme", want)
+    name = thememode.adwaita_accent(accent)
+    if gsettings("accent-color") not in (None, name):
+        gsettings("accent-color", name)
+    values = {"gtk-application-prefer-dark-theme": "1" if dark else "0"}
+    if slot:
+        values["gtk-theme-name"] = slot
+    settings_ini(values)
+    # GTK 4: the theme name only (libadwaita warns about prefer-dark there,
+    # and the dark copy is dark by itself)
+    if slot:
+        settings_ini({"gtk-theme-name": slot}, "gtk-4.0")
+    vlc_dark(dark)
+
+
+def take_lock():
+    """One run at a time decides, writes and switches (the shell's
+    wallpaper watch, Settings and a change of mode can start runs together):
+    an exclusive lock on ~/.config/kite/accent.lock, waited for."""
+    import fcntl
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    f = open(STATE + ".lock", "w")
+    fcntl.flock(f, fcntl.LOCK_EX)
+    return f
+
+
+def unlock(lock):
+    if lock is not None:
+        lock.close()
+
+
+def apply(accent, picture, lock=None):
+    now = mode()
+    dark = thememode.apps_scheme(now) == "dark"
+    mixed = now == "mixed"
+    slots = DARK_SLOTS if dark else LIGHT_SLOTS
     current = theme_name()
     if current not in (BASE_NAME,) + SLOTS:
-        return "theme %s chosen in Settings: left alone" % current
-    state = "%s %s" % (hexc(accent), picture or "-")
+        colour_scheme(dark, accent)
+        return "theme %s chosen in Settings: left alone (colour scheme %s)" % (
+            current, "dark" if dark else "light")
+    state = "%s %s %s" % (hexc(accent), now, picture or "-")
     try:
         with open(STATE) as f:
-            if f.read().strip() == state and current in SLOTS \
+            if f.read().strip() == state and current in slots \
                     and os.path.isdir(os.path.join(THEMES, current)):
+                colour_scheme(dark, accent, current)
                 return "unchanged: %s" % hexc(accent)
     except OSError:
         pass
-    slot = SLOTS[1] if current == SLOTS[0] else SLOTS[0]
-    write_theme(slot, accent)
+    slot = slots[1] if current == slots[0] else slots[0]
+    write_theme(slot, accent, dark, mixed)
+    # the theme and the colour scheme together, so every kind of app turns at once
     theme_name(slot)
+    colour_scheme(dark, accent, slot)
     if not WAYLAND and xfconf("xfwm4", "/general/theme") in (BASE_NAME,) + SLOTS:
         xfconf("xfwm4", "/general/theme", slot)
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     with open(STATE, "w") as f:
         f.write(state + "\n")
-    other = SLOTS[0] if slot == SLOTS[1] else SLOTS[1]
+    # another run (a quick second choice) may go ahead while this one waits
+    unlock(lock)
     if PRUNE_AFTER:
         time.sleep(PRUNE_AFTER)         # every app has loaded the new copy by then
-    if theme_name() != other:           # another run (a quick second choice) may be using it now
-        prune(other)
-    return "accent %s from %s" % (hexc(accent), picture or "no wallpaper")
+    lock = take_lock() if lock is not None else None
+    in_use = theme_name()               # and may be using another copy by now
+    for other in SLOTS:
+        if other not in (slot, in_use):
+            prune(other)
+    unlock(lock)
+    return "accent %s%s from %s" % (hexc(accent), " (dark %s)" % hexc(thememode.dark_accent(accent))
+                                    if dark else "", picture or "no wallpaper")
 
 
 def prune(slot):
@@ -384,9 +669,12 @@ def main(args):
         picture = wallpaper()
         print(hexc(accent_for(picture) if picture else FLUENT_BLUE), picture or "")
         return 0
-    if args not in ([], ["--print"]):
+    if args not in ([], ["--print"], ["--print-dark"]):
         print(__doc__.split("\n\n")[2], file=sys.stderr)
         return 2
+    # applying: what to apply is read under the lock, so a run that waited
+    # sees the latest choice (and finds nothing left to do)
+    lock = take_lock() if not args else None
     picture = wallpaper()
     own = chosen()
     if own is not None:
@@ -396,7 +684,13 @@ def main(args):
     if args == ["--print"]:
         print(hexc(accent), picture or "")
         return 0
-    print("kite-accent: " + apply(accent, picture))
+    if args == ["--print-dark"]:
+        print(hexc(accent), hexc(thememode.dark_accent(accent)), picture or "")
+        return 0
+    try:
+        print("kite-accent: " + apply(accent, picture, lock))
+    finally:
+        unlock(lock)
     return 0
 
 

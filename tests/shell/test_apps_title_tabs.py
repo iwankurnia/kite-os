@@ -143,3 +143,74 @@ def test_tab_css_is_shared():
                 "kite-title-tab-new", "kite-title-tabbed"):
         assert "." + cls in shared, cls
     assert not re.search(r"\.kite-files-tab\b", files)
+
+
+def test_app_css_leaves_the_tab_buttons_to_kite_ui():
+    """gtk-apps.css is a user style sheet (it wins over kite-ui.css): its
+    generic title-bar button size must leave the tab strip's close button,
+    "+" and scroll arrows alone."""
+    with open(os.path.join(ROOT, "..", "..", "share", "kite", "shell", "gtk-apps.css"), encoding="utf-8") as f:
+        css = re.sub(r"/\*.*?\*/", "", f.read(), flags=re.S)
+    rules = [r for r in re.findall(r"([^{}]+)\{([^}]*)\}", css) if "min-height: 26px" in r[1]]
+    assert rules
+    for selectors, _ in rules:
+        for sel in selectors.split(","):
+            if re.search(r"headerbar button\b", sel):
+                for cls in ("titlebutton", "kite-title-tab-close", "kite-title-tab-new", "kite-title-tab-scroll"):
+                    assert ":not(.%s)" % cls in sel, (sel, cls)
+
+
+# ------------------------------------- a tab let go of just under its strip --
+WINDOW = (26, 23, 1126, 723)        # left, top, right, bottom (the shadow outside)
+BAR = 23 + 36                       # the tab bar's lower edge
+
+
+def test_tear_tolerance_grows_with_the_text_scale():
+    assert kitetabs.TEAR_TOLERANCE == 50
+    assert kitetabs.tear_tolerance() == 50 and kitetabs.tear_tolerance(1.0) == 50
+    assert kitetabs.tear_tolerance(1.25) == 62 and kitetabs.tear_tolerance(1.5) == 75
+    assert kitetabs.tear_tolerance(0) == 50 and kitetabs.tear_tolerance("x") == 50 and kitetabs.tear_tolerance(None) == 50
+
+
+def test_a_drop_just_under_the_bar_stays_on_the_strip():
+    tol = kitetabs.tear_tolerance(1.0)
+    assert kitetabs.drop_on_strip(400, BAR + 30, WINDOW, BAR, tol)          # +30 px: stays
+    assert kitetabs.drop_on_strip(400, BAR + 50, WINDOW, BAR, tol)          # the line itself
+    assert not kitetabs.drop_on_strip(400, BAR + 51, WINDOW, BAR, tol)
+    assert not kitetabs.drop_on_strip(400, BAR + 80, WINDOW, BAR, tol)      # +80 px: a new window
+    assert kitetabs.drop_on_strip(1100, 30, WINDOW, BAR, tol)               # over the caption buttons
+    assert kitetabs.drop_on_strip(30, BAR + 10, WINDOW, BAR, tol)           # far left, still the window
+
+
+def test_a_drop_outside_the_window_always_tears_out():
+    tol = kitetabs.tear_tolerance(1.0)
+    assert not kitetabs.drop_on_strip(10, BAR + 10, WINDOW, BAR, tol)       # left of the window (shadow)
+    assert not kitetabs.drop_on_strip(1130, BAR + 10, WINDOW, BAR, tol)     # right of it
+    assert not kitetabs.drop_on_strip(400, 10, WINDOW, BAR, tol)            # above it
+    assert not kitetabs.drop_on_strip(None, None, WINDOW, BAR, tol)         # place unknown: as before
+    assert not kitetabs.drop_on_strip(400, -5, WINDOW, BAR, tol)
+
+
+def test_a_larger_text_scale_keeps_more_room():
+    assert not kitetabs.drop_on_strip(400, BAR + 60, WINDOW, BAR, kitetabs.tear_tolerance(1.0))
+    assert kitetabs.drop_on_strip(400, BAR + 60, WINDOW, BAR, kitetabs.tear_tolerance(1.25))
+
+
+def test_nearest_slot_along_the_row():
+    slots = [(30, 246), (246, 462), (462, 678)]
+    assert kitetabs.nearest_slot(100, slots) == 0
+    assert kitetabs.nearest_slot(300, slots) == 1                         # over a tab: that tab
+    assert kitetabs.nearest_slot(677, slots) == 2
+    assert kitetabs.nearest_slot(900, slots) == 2                         # past the last
+    assert kitetabs.nearest_slot(0, slots) == 0                           # before the first
+    assert kitetabs.nearest_slot(10, []) is None
+
+
+def test_the_strip_asks_before_tearing_out():
+    with open(os.path.join(ROOT, "ui", "kiteui.py"), encoding="utf-8") as f:
+        text = f.read()
+    failed = text[text.index("def _drag_failed"):text.index("def _drag_motion")]
+    assert failed.index("strip.dropped_back(ctx, self.tab)") < failed.index("strip.on_tear_out(self.tab)")
+    back = text[text.index("def dropped_back"):]
+    assert "kitetabs.tear_tolerance(text_scale())" in back and "kitetabs.drop_on_strip(" in back
+    assert "kitetabs.nearest_slot(" in back and "self.on_reorder(" in back

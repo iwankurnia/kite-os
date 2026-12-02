@@ -5,7 +5,8 @@
  * field, tile, row and highlight a rounded rectangle with subtle corners,
  * pills only where Windows 11 has them, cards with a 1 px line, large bold
  * page titles, short calm motion. No colour is fixed here: everything is
- * derived from the theme's named colours, so a dark theme needs no new rules.
+ * derived from the theme's named colours or named below, so dark mode
+ * (kite-dark.css, kitetheme.py) only points the names at its palette.
  *
  * Corner radius follows the element's size (docs/DESKTOP2.md, "Refinement:
  * radius by size, pills where they fit"): about an eighth of the height,
@@ -35,6 +36,15 @@
 @define-color kite_on_accent @theme_selected_fg_color;
 @define-color kite_accent_soft alpha(@theme_selected_bg_color, 0.14);
 @define-color kite_danger #c42b1c;
+/* Named so that dark mode (kite-dark.css) can give them its own values:
+ * red and amber words, a slider's disc, the slight sheen on buttons. */
+@define-color kite_danger_text @kite_danger;
+@define-color kite_warning_text #9d5d00;
+@define-color kite_thumb @theme_base_color;
+@define-color kite_sheen_top alpha(white, 0.40);
+@define-color kite_sheen_bottom alpha(white, 0.05);
+@define-color kite_sheen_hover_top alpha(white, 0.30);
+@define-color kite_sheen_hover_bottom alpha(white, 0.02);
 
 .kite-window { background-color: @kite_page; }
 
@@ -210,7 +220,7 @@ button.kite-pill.destructive-action:hover { background-color: shade(@kite_danger
  * a little darker. Flat and disabled buttons stay flat. */
 button.kite-pill, button.kite-round, .kite-pill-group > button,
 messagedialog .dialog-action-area button, dialog .dialog-action-area button {
-    background-image: linear-gradient(to bottom, alpha(white, 0.40), alpha(white, 0.05));
+    background-image: linear-gradient(to bottom, @kite_sheen_top, @kite_sheen_bottom);
 }
 button.kite-pill.flat, button.kite-round.flat,
 button.kite-pill:disabled, button.kite-round:disabled { background-image: none; }
@@ -369,7 +379,7 @@ list.kite-sidebar > row:selected.kite-keyfocus { box-shadow: inset 0 0 0 2px @ki
     font-size: 9pt;
 }
 .kite-chip.accent, .kite-tag.accent { background-color: @kite_accent_soft; color: @kite_accent; font-weight: 600; }
-.kite-chip.warning, .kite-tag.warning { background-color: alpha(@kite_danger, 0.12); color: @kite_danger; font-weight: 600; }
+.kite-chip.warning, .kite-tag.warning { background-color: alpha(@kite_danger, 0.12); color: @kite_danger_text; font-weight: 600; }
 .kite-badge {
     border-radius: 999px;
     padding: 0 6px;
@@ -427,7 +437,7 @@ scale slider {
     min-height: 12px;
     margin: -8px;
     border-radius: 999px;
-    border: 4px solid @theme_base_color;
+    border: 4px solid @kite_thumb;
     outline: none;
     box-shadow: 0 0 0 1px alpha(@theme_fg_color, 0.16), 0 1px 2px alpha(black, 0.10);
     background-image: none;
@@ -552,7 +562,7 @@ messagedialog .dialog-action-area button, dialog .dialog-action-area button {
 }
 messagedialog .dialog-action-area button:hover, dialog .dialog-action-area button:hover {
     background-color: @kite_fill_hover;
-    background-image: linear-gradient(to bottom, alpha(white, 0.30), alpha(white, 0.02));
+    background-image: linear-gradient(to bottom, @kite_sheen_hover_top, @kite_sheen_hover_bottom);
 }
 messagedialog .dialog-action-area button.suggested-action, dialog .dialog-action-area button.suggested-action {
     background-color: @kite_accent;
@@ -579,8 +589,8 @@ menu separator { margin: 4px 6px; }
  * stands over each field, small and semi-bold, as in Windows 11's forms. */
 .kite-dialog-title { font-size: 13pt; font-weight: 600; }
 .kite-field-label { font-size: 9pt; font-weight: 600; }
-.kite-error-text { color: @kite_danger; }
-.kite-warning-text { color: shade(#9d5d00, 1.0); }
+.kite-error-text { color: @kite_danger_text; }
+.kite-warning-text { color: @kite_warning_text; }
 /* a strength or level meter: a thin rounded bar (the progress bar's shape) */
 levelbar.kite-strength trough, levelbar.kite-meter trough {
     min-height: 4px;

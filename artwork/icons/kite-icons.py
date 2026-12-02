@@ -813,6 +813,10 @@ sym("status", "display-brightness",
 _p, _q = circles_meet((7.2, 9), 5.4, (10.2, 6), 4.4)
 sym("status", "night-light", arcp((7.2, 9), _p, _q) + arcp((10.2, 6), _p, _q)
     + line(12.9, 1.7, 12.9, 4.7, 1.2) + line(11.4, 3.2, 14.4, 3.2, 1.2))
+# Light, dark and mixed mode (quick settings' tile, Settings > Appearance):
+# the sun (an alias below), a crescent, and a ring half filled.
+sym("status", "kite-theme-dark", s_moon())
+sym("status", "kite-theme-mixed", ring(8, 8, 5.75), cut([circle(8, 8, 4.25)], poly([(2, 2), (8, 2), (8, 14), (2, 14)])))
 sym("status", "notifications", s_bell())
 sym("status", "notifications-disabled", slashed(s_bell()))
 sym("status", "power-profile-power-saver",
@@ -871,7 +875,7 @@ salias("status/battery-level-0", "battery-empty")
 salias("status/battery-level-0-charging", "battery-empty-charging")
 salias("status/battery-level-60", "categories/preferences-system-power")
 salias("status/display-brightness", "display-brightness-high", "display-brightness-medium",
-       "display-brightness-low", "weather-clear")
+       "display-brightness-low", "weather-clear", "kite-theme-light")
 salias("status/night-light", "night-light-disabled", "weather-clear-night")
 salias("status/notifications", "notification",
        "categories/preferences-system-notifications")

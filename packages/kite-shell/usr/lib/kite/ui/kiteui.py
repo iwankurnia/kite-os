@@ -85,7 +85,29 @@ def init(name=None, extra_css=None):
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     if not _loaded:
         _follow_contrast(screen)
+        _follow_theme(screen)
     _loaded = True
+
+
+def _follow_theme(screen):
+    """Light, dark or mixed mode (kite-shell theme_mode): the shared
+    kitetheme.py puts the dark style sheets on the screen and takes them
+    off as the mode changes; one file monitor for the process."""
+    try:
+        import kitetheme
+        kitetheme.follow("app", screen)
+    except Exception as e:                    # the app still runs, in light
+        print("kiteui: theme mode: %s" % e)
+
+
+def dark_content():
+    """True while this app's content is dark (dark mode; not mixed, where
+    only the title bar is dark). For code that draws its own colours."""
+    try:
+        import kitetheme
+        return kitetheme.is_dark()
+    except Exception:
+        return False
 
 
 CONTRAST_CSS = os.environ.get("KITE_UI_CONTRAST_CSS", "/usr/share/kite/ui/kite-ui-contrast.css")
@@ -930,11 +952,14 @@ class TitleTab(Gtk.EventBox):
     def _drag_get(self, _w, _ctx, data, _info, _time):
         data.set(Gdk.Atom.intern(TAB_TARGET, False), 8, str(self.tab.id).encode())
 
-    def _drag_failed(self, _w, _ctx, result):
+    def _drag_failed(self, _w, ctx, result):
         """Dropped where no tab strip of this app took it (the desktop,
         another app, the window's own content): the tab leaves for a window
         of its own, as Windows' File Explorer, Terminal and Notepad do. Not
-        when Esc stopped the drag or when it is the window's only tab.
+        when Esc stopped the drag or when it is the window's only tab, and
+        not when it was let go of within kitetabs.tear_tolerance() below
+        its own tab bar (TitleTabs.dropped_back): then it stays, or moves
+        to the nearest place along the row.
         Another hosted app's tab strip never takes it (the pointer shows
         "no drop" there; the compositor then cancels the drop, so it too
         ends in a new window); _refused covers a drop GTK still delivers
@@ -943,7 +968,13 @@ class TitleTab(Gtk.EventBox):
         if result == Gtk.DragResult.USER_CANCELLED or refused:
             return False
         strip = self.strip
-        if strip.on_tear_out is None or len(strip.buttons) < 2 or self.tab.id not in strip.buttons:
+        if self.tab.id not in strip.buttons:
+            return False
+        # Let go of just under the bar (or elsewhere high on its own
+        # window): back on the strip, not a new window (owner, 2026-12-02).
+        if strip.dropped_back(ctx, self.tab):
+            return True
+        if strip.on_tear_out is None or len(strip.buttons) < 2:
             return False
         GLib.idle_add(lambda: strip.on_tear_out(self.tab) and False)
         return True                          # no snap-back animation
@@ -1197,6 +1228,59 @@ class TitleTabs(Gtk.Box):
         kids = [b for b in self.row.get_children() if isinstance(b, TitleTab)]
         return kids[-1].tab if kids else None
 
+    def dropped_back(self, ctx, tab):
+        """TAB, dragged from this strip, was let go of where no strip took
+        it. When that place is on this strip's own window, no further than
+        kitetabs.tear_tolerance() below the tab bar, the tab stays where it
+        was, or moves to the nearest place along the row when it was
+        dragged sideways, and the answer is True. Below that, outside the
+        window or where the pointer cannot be found: False (a new window)."""
+        import kitetabs
+        top = self.get_toplevel()
+        gdkwin = top.get_window() if isinstance(top, Gtk.Window) else None
+        if gdkwin is None:
+            return False
+        x = y = None
+        device = ctx.get_device() if ctx is not None else None
+        if device is not None and device.get_source() == Gdk.InputSource.KEYBOARD:
+            device = device.get_associated_device()
+        if device is None:
+            seat = Gdk.Display.get_default().get_default_seat()
+            device = seat.get_pointer() if seat is not None else None
+        if device is not None:
+            try:
+                _w, x, y, _mask = gdkwin.get_device_position(device)
+            except (TypeError, ValueError):
+                x = y = None
+        def at(widget):
+            """WIDGET's top-left corner in the window's coordinates."""
+            spot = widget.translate_coordinates(top, 0, 0)
+            return (spot[-2], spot[-1]) if spot else (0, 0)
+        bar = top.get_titlebar() or self
+        bx, by = at(bar)
+        body = top.get_child() or bar
+        cy = at(body)[1]
+        window = (bx, by, bx + bar.get_allocated_width(), max(by + bar.get_allocated_height(),
+                                                             cy + body.get_allocated_height()))
+        bar_bottom = by + bar.get_allocated_height()
+        tolerance = kitetabs.tear_tolerance(text_scale())
+        back = kitetabs.drop_on_strip(x, y, window, bar_bottom, tolerance)
+        if os.environ.get("KITE_TABS_DEBUG"):
+            print("kiteui: tab let go of at %s,%s; window %s, bar bottom %s, tolerance %s: %s"
+                  % (x, y, window, bar_bottom, tolerance, "stays" if back else "new window"), flush=True)
+        if not back:
+            return False
+        kids = [b for b in self.row.get_children() if isinstance(b, TitleTab)]
+        slots = []
+        for b in kids:
+            tx = at(b)[0]
+            slots.append((tx, tx + b.get_allocated_width()))
+        i = kitetabs.nearest_slot(x, slots)
+        if i is not None and kids[i].tab.id != tab.id:
+            onto, tab_id = kids[i].tab, tab.id
+            GLib.idle_add(lambda: self.on_reorder(tab_id, onto) and False)
+        return True
+
     def popup_menu(self, event, items):
         """A small menu at the pointer: ITEMS is [(label, callback, enabled)]
         with None for a line between groups."""
@@ -1256,6 +1340,14 @@ class TitleTabs(Gtk.Box):
         step = (dx or dy) * TAB_MIN
         adj.set_value(max(0, min(adj.get_value() + step, adj.get_upper() - adj.get_page_size())))
         return True
+
+
+def text_scale():
+    """Settings' text size (1.0, 1.25 ...): GTK's font resolution
+    (gtk-xft-dpi, 1024ths of a dot per inch) over 96 dpi."""
+    settings = Gtk.Settings.get_default()
+    dpi = settings.get_property("gtk-xft-dpi") if settings is not None else 0
+    return dpi / (96.0 * 1024) if dpi and dpi > 0 else 1.0
 
 
 def tab_key(event, terminal=False):

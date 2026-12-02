@@ -10,6 +10,14 @@
                                            text scale (1.0) the compositor's
                                            cards and title bars follow (the
                                            shell sets it when either changes)
+  kite-shell-config mode [light|dark|mixed]
+                                           choose the mode and apply it (without
+                                           one: apply the mode chosen): kite-shell
+                                           theme_mode, theme_shell, theme_last_dark,
+                                           the compositor's colours, then
+                                           kite-accent for the apps' theme and
+                                           colour scheme (`set kite-shell
+                                           theme_mode X` does the same)
   kite-shell-config list                   the user's own choices
   kite-shell-config shortcut list          your own keyboard shortcuts (JSON)
   kite-shell-config shortcut add KEYS NAME COMMAND
@@ -37,7 +45,15 @@ The file Wayfire reads is put together from, later ones winning:
   4. ~/.config/kite/look.ini                       accent colour and text scale
   5. ~/.config/kite/shortcuts.json                 your own shortcuts ([command]
                                                    binding_own_N / command_own_N)
+     reduce motion and the mode's colours          (kite-shell reduce_motion, theme_mode:
+                                                   title bars, Alt+Tab, previews, Task view
+                                                   labels light or dark; kiteshell/thememode.py)
   6. ~/.config/kite/shell.ini                      the user's choices
+  7. the live session (boot=live on the kernel's   the screen is never switched
+     command line)                                 off for being idle ([idle]
+                                                   dpms_timeout -1): someone
+                                                   watching an install should
+                                                   not find a black screen
 Wayfire watches the file and applies a change at once. Nothing else should
 edit ~/.config/kite/wayfire.ini: it is rewritten on every build.
 
@@ -63,6 +79,7 @@ KEYS_STATE = os.path.join(CONFIG, "keys")          # shared with kite-layout (X1
 SHORTCUTS = os.path.join(CONFIG, "shortcuts.json")  # your own shortcuts (Settings > Keyboard)
 DMI = os.environ.get("KITE_DMI_DIR", "/sys/class/dmi/id")
 KEYBOARD = os.environ.get("KITE_KEYBOARD_FILE", "/etc/default/keyboard")
+CMDLINE = os.environ.get("KITE_CMDLINE", "/proc/cmdline")      # as kite-idle reads it
 KEY_STYLES = ("chromebook", "standard")
 SHELL_SECTIONS = ("kite-shell",)                   # the shell's, not the compositor's
 
@@ -184,12 +201,31 @@ def parse_colour(text):
     return text.upper()
 
 
-def look_layer(accent=None, scale=None):
+def thememode():
+    """kiteshell.thememode, from the shell's library beside this program
+    (/usr/bin/../lib/kite/shell; the same in the source tree)."""
+    lib = os.environ.get("KITE_SHELL_LIB") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib", "kite", "shell")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    from kiteshell import thememode as module
+    return module
+
+
+LOOK_RAW = "kite-look"      # look.ini: the accent and scale as the shell sent them
+
+
+def look_layer(accent=None, scale=None, scheme="light"):
     """The compositor's settings that follow the accent colour (Alt+Tab's
     frame, the snap preview) and the text scale (its fonts), never a fixed
-    blue (A3-11, A3-12)."""
+    blue (A3-11, A3-12). SCHEME dark (the shell and the title bars dark:
+    dark and mixed mode): the accent on a dark base (thememode.dark_accent),
+    whatever accent the shell's own theme gave."""
     layer = {}
     rgb = parse_colour(accent) if accent else None
+    if rgb and scheme == "dark":
+        tm = thememode()
+        rgb = tm.hexc(tm.dark_accent(tm.parse(rgb)))[1:].upper()
     if rgb:
         # Wayfire wants "#" written "\#" in a value.
         layer["kite-switcher"] = {"accent_color": "\\#%sFF" % rgb}
@@ -430,16 +466,64 @@ def plugin(rest):
     return 0
 
 
+def is_live():
+    """Running from the live stick (live-boot's boot=live)."""
+    try:
+        with open(CMDLINE) as f:
+            return "boot=live" in f.read().split()
+    except OSError:
+        return False
+
+
+def live_layer():
+    """The live session keeps its screen on: Wayfire's [idle] dpms_timeout
+    (300 s in KiteOS's settings) would switch it off in the middle of an
+    install, which looks like a crash. -1 is Wayfire's "never". Last, so a
+    screen-off time the shell sets for the power source cannot undo it; an
+    installed system (no boot=live) is left as it was."""
+    return {"idle": {"dpms_timeout": "-1"}} if is_live() else {}
+
+
+def theme_mode(choices):
+    """light, dark or mixed (kite-shell theme_mode)."""
+    return thememode().normalise(choices.get("kite-shell", {}).get("theme_mode"))
+
+
+def look_file(choices):
+    """look.ini's layer for the mode in force: rebuilt from the accent and
+    scale the shell sent ([kite-look]), so a change of mode alone gives the
+    compositor the accent for its new base."""
+    look = read(LOOK)
+    raw = look.pop(LOOK_RAW, None)
+    if not raw:
+        return look
+    return look_layer(raw.get("accent"), raw.get("scale"), thememode().shell_scheme(theme_mode(choices)))
+
+
+def theme_layer(choices):
+    """The compositor's own surfaces for the mode (title bars, Alt+Tab,
+    hover previews, Task view's labels): light or dark, from
+    thememode.COMPOSITOR. The user's own compositor choices still win."""
+    return thememode().compositor_layer(theme_mode(choices))
+
+
 def build():
     choices = read(CHOICES)
     config = own_plugins(merge(read(os.path.join(DATA, "wayfire.ini")),
                                read(os.path.join(DATA, "wayfire-%s.ini" % key_style())),
                                keyboard_layer(),
-                               read(LOOK),
+                               look_file(choices),
                                shortcuts_layer(),
                                motion_layer(choices),
-                               choices))
+                               theme_layer(choices),
+                               choices,
+                               live_layer()))
     config = extra_plugins(config)
+    # `get kite-shell theme_mode` / `theme_shell` answer even before a first choice
+    mode = theme_mode(choices)
+    shell = config.setdefault("kite-shell", {})
+    shell["theme_mode"] = mode
+    shell["theme_shell"] = thememode().shell_scheme(mode)
     header = ("# Written by kite-shell-config: do not edit, it is replaced on every change.\n"
               "# Your own choices go through `kite-shell-config set` (~/.config/kite/shell.ini).\n")
     text = render({k: v for k, v in config.items() if k not in SHELL_SECTIONS}, header)
@@ -460,7 +544,8 @@ SHELL_LIB = os.environ.get("KITE_SHELL_LIB", "/usr/lib/kite/shell")
 ACCENT = os.environ.get("KITE_ACCENT", "/usr/lib/kite/desktop/kite-accent")
 # The shell's choices that belong to the desktop's look and are put back;
 # main_output (the main screen), flight mode and reduce motion stay.
-RESET_SHELL_KEYS = ("taskbar_autohide", "taskbar_all_desktops", "slideshow_folder", "slideshow_minutes")
+RESET_SHELL_KEYS = ("taskbar_autohide", "taskbar_all_desktops", "slideshow_folder", "slideshow_minutes",
+                    "theme_mode", "theme_shell")           # back to light mode
 RESET_SHELL_PREFIXES = ("wallpaper_",)
 # desktop.json keys put back (the others, removable drives for one, stay).
 RESET_DESKTOP_KEYS = ("taskbar_align", "desktops", "accent")   # accent: a colour chosen in Appearance
@@ -588,6 +673,44 @@ def reset_desktop():
     return 0
 
 
+# ------------------------------------------------- light, dark, mixed mode --
+def run_accent():
+    """kite-accent in the background (it waits a few seconds before tidying
+    the old theme copy away): the apps' GTK theme and colour scheme."""
+    import subprocess
+    if not os.access(ACCENT, os.X_OK):
+        return False
+    try:
+        subprocess.Popen([ACCENT], env=dict(os.environ, KITE_SESSION="wayland"),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return False
+    return True
+
+
+def mode(rest):
+    """The `mode` subcommand (and `set kite-shell theme_mode X`): write the
+    mode's keys to shell.ini (the shell's watch and the compositor follow at
+    once), build, then kite-accent. Returns the exit status."""
+    tm = thememode()
+    choices = read(CHOICES)
+    shell = choices.setdefault("kite-shell", {})
+    if rest:
+        if len(rest) != 1 or rest[0] not in tm.MODES:
+            print("kite-shell-config: the mode is light, dark or mixed", file=sys.stderr)
+            return 2
+        keys = tm.choices_for(rest[0], shell)
+    else:
+        keys = tm.choices_for(shell.get(tm.KEY), shell)
+    if any(shell.get(k) != v for k, v in keys.items()):
+        shell.update(keys)
+        write(CHOICES, render(choices))
+    build()
+    run_accent()
+    return 0
+
+
 def main(args):
     if not args or args[0] in ("-h", "--help"):
         print(__doc__.strip())
@@ -600,6 +723,10 @@ def main(args):
         if value is None:
             return 1
         print(value)
+    elif cmd == "set" and len(rest) == 3 and rest[:2] == ["kite-shell", "theme_mode"]:
+        return mode(rest[2:])
+    elif cmd == "mode" and len(rest) <= 1:
+        return mode(rest)
     elif cmd == "set" and len(rest) == 3:
         choices = read(CHOICES)
         choices.setdefault(rest[0], {})[rest[1]] = rest[2]
@@ -628,10 +755,16 @@ def main(args):
             build()
         print("window keys: %s" % key_style())
     elif cmd == "look" and 1 <= len(rest) <= 2:
-        layer = look_layer(rest[0], rest[1] if len(rest) > 1 else None)
         if parse_colour(rest[0]) is None:
             print("kite-shell-config: the accent is a colour like #2760f2", file=sys.stderr)
             return 2
+        # what the shell sent, kept as it is ([kite-look], left out of
+        # wayfire.ini), and the layer it gives in light mode; build() makes
+        # the layer again for the mode in force (look_file)
+        raw = {"accent": "#" + parse_colour(rest[0])}
+        if len(rest) > 1:
+            raw["scale"] = rest[1]
+        layer = dict({LOOK_RAW: raw}, **look_layer(rest[0], rest[1] if len(rest) > 1 else None))
         text = render(layer)
         try:
             with open(LOOK, encoding="utf-8") as f:

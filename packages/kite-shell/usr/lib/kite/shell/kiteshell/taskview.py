@@ -284,6 +284,18 @@ def input_to_card(widget, alloc, win):
     GLib.idle_add(apply)
 
 
+def theme_modes():
+    """(apps' mode, the shell's) from kitetheme: ("light", "light") when it
+    is not loaded. The miniatures draw windows in the apps' colours and the
+    rings in the shell's."""
+    try:
+        import kitetheme
+        f = kitetheme.follower()
+        return f.state if f is not None and f.state else ("light", "light")
+    except Exception:
+        return ("light", "light")
+
+
 def accent(widget):
     ok, colour = widget.get_style_context().lookup_color("theme_selected_bg_color")
     return colour if ok else Gdk.RGBA(0.1, 0.45, 0.9, 1)
@@ -445,6 +457,8 @@ class Card:
             cr.restore()
         sx = w / float(view.out_w or 1)
         sy = h / float(view.out_h or 1)
+        apps_mode, shell_mode = theme_modes()
+        dark_apps = apps_mode == "dark"
         for v, d in ([] if mini is not None else view.placed):
             if d != self.index or v.get("minimized"):
                 continue
@@ -453,23 +467,32 @@ class Card:
             y = g.get("y", 0) * sy
             ww, hh = max(4, g.get("width", 0) * sx), max(3, g.get("height", 0) * sy)
             rounded(cr, x + 0.5, y + 0.5, ww - 1, hh - 1, 2)
-            cr.set_source_rgba(1, 1, 1, 0.94)
-            cr.fill_preserve()
-            cr.set_source_rgba(0, 0, 0, 0.18)
+            if dark_apps:                           # a dark window (kite-palette's card)
+                cr.set_source_rgba(0.17, 0.17, 0.17, 0.96)
+                cr.fill_preserve()
+                cr.set_source_rgba(1, 1, 1, 0.16)
+            else:
+                cr.set_source_rgba(1, 1, 1, 0.94)
+                cr.fill_preserve()
+                cr.set_source_rgba(0, 0, 0, 0.18)
             cr.set_line_width(1)
             cr.stroke()
         cr.restore()
         current = self.index == view.current
         hover = self.hover
         if current or hover:
-            colour = accent(area) if current else Gdk.RGBA(0, 0, 0, 0.25)
+            colour = accent(area) if current else (Gdk.RGBA(1, 1, 1, 0.30) if shell_mode == "dark"
+                                                   else Gdk.RGBA(0, 0, 0, 0.25))
             rounded(cr, 1, 1, w - 2, h - 2, radius)
             cr.set_source_rgba(colour.red, colour.green, colour.blue, colour.alpha)
             cr.set_line_width(2)
             cr.stroke()
         else:
             rounded(cr, 0.5, 0.5, w - 1, h - 1, radius)
-            cr.set_source_rgba(0, 0, 0, 0.12)
+            if shell_mode == "dark":
+                cr.set_source_rgba(1, 1, 1, 0.12)
+            else:
+                cr.set_source_rgba(0, 0, 0, 0.12)
             cr.set_line_width(1)
             cr.stroke()
         return True

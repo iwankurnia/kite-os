@@ -26,7 +26,7 @@ entry.kite-calc-entry.kite-calc-s1 { font-size: 20pt; }
 entry.kite-calc-entry.kite-calc-s2 { font-size: 17pt; }
 entry.kite-calc-entry.kite-calc-s3 { font-size: 14.5pt; }
 label.kite-calc-preview { font-size: 13pt; color: @kite_muted; margin: 0 6px 2px 6px; min-height: 24px; }
-label.kite-calc-preview.error { color: @kite_danger; }
+label.kite-calc-preview.error { color: @kite_danger_text; }
 /* A number too long even at the smallest size scrolls: a soft fade at the cut
  * edge (A4-20), not the theme's dashed undershoot line. */
 entry.kite-calc-entry undershoot.left, entry.kite-calc-entry undershoot.right {
@@ -64,7 +64,7 @@ button.kite-dock-button {
 button.kite-dock-button:hover { background-color: @kite_fill_hover; }
 button.kite-dock-button:active, button.kite-dock-button:checked { background-color: @kite_fill_active; }
 button.kite-dock-button:disabled { opacity: 0.35; }
-button.kite-dock-button.danger:hover { background-color: alpha(@kite_danger, 0.16); color: @kite_danger; }
+button.kite-dock-button.danger:hover { background-color: alpha(@kite_danger, 0.16); color: @kite_danger_text; }
 separator.kite-dock-sep { min-width: 1px; margin: 8px 0; background-color: @kite_line; }
 iconview.kite-strip { background-color: transparent; }
 iconview.kite-strip:selected { background-color: @kite_accent; border-radius: 4px; }

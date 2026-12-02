@@ -24,7 +24,7 @@ SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
 STYLES = ("shell.css", "notify.css", "start.css")
 # In this order: the wallpaper and the bar are on screen before the rest.
 MODULES = ("wallpaper", "panel", "desktop", "notify", "osd", "start", "gestures", "drives", "refresh", "taskview",
-           "power", "battery", "lid", "secrets", "flight", "polkitagent", "stickykeys")
+           "power", "battery", "lid", "secrets", "flight", "thememode", "polkitagent", "stickykeys")
 FIRST = ("wallpaper", "panel")
 DEBUG = bool(os.environ.get("KITE_SHELL_DEBUG"))
 
@@ -53,6 +53,23 @@ def load_styles(names=STYLES, folder=None):
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         loaded.append(name)
     return loaded
+
+
+def follow_theme():
+    """Light, dark or mixed mode (kite-shell theme_mode / theme_shell): the
+    shared kitetheme.py (/usr/lib/kite/ui) puts the shell's dark style
+    sheets on the screen while theme_shell is dark, through the shell's one
+    watch on shell.ini. Without it the shell stays light."""
+    lib = os.environ.get("KITE_UI_LIB", "/usr/lib/kite/ui")
+    try:
+        if os.path.isdir(lib) and lib not in sys.path:
+            sys.path.append(lib)
+        import kitetheme
+        from . import shellconf
+        return kitetheme.follow("shell", watch=shellconf.watch, getter=shellconf.values)
+    except Exception as e:                    # the shell runs on, light
+        log("theme mode: %s: %s" % (type(e).__name__, e))
+        return None
 
 
 def start_module(app, name):
@@ -88,6 +105,7 @@ class Shell(Gtk.Application):
         Gtk.Application.do_startup(self)
         self.hold()                            # no window of ours keeps it alive
         load_styles()
+        follow_theme()
         for name, handler in (("quick-settings", self.on_quick_settings),
                               ("calendar", self.on_calendar),
                               ("close-popups", self.on_close_popups),

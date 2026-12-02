@@ -68,7 +68,35 @@ def make_app():
 
     apply_zoom()
     scheme_manager = GtkSource.StyleSchemeManager.get_default()
-    scheme = scheme_manager.get_scheme("kate") or scheme_manager.get_scheme("classic")
+    scheme_manager.append_search_path(os.environ.get("KITE_TEXT_STYLES", "/usr/share/kite/apps/styles"))
+    import weakref
+    open_docs = weakref.WeakSet()           # every Doc, to recolour on a change of mode
+
+    def current_scheme():
+        """The page's colours: "kate" (light), or KiteOS's own dark scheme in
+        dark mode (not in mixed mode, where only the title bar is dark)."""
+        if kiteui.dark_content():
+            dark = scheme_manager.get_scheme("kite-dark") or scheme_manager.get_scheme("oblivion")
+            if dark is not None:
+                return dark
+        return scheme_manager.get_scheme("kate") or scheme_manager.get_scheme("classic")
+
+    scheme = current_scheme()
+
+    def follow_mode(*_args):
+        """The mode changed (kitetheme): every open document takes the new
+        colours, its search matches too (the theme's colours are new by now)."""
+        new = current_scheme()
+        for doc in list(open_docs):
+            if new is not None:
+                doc.buffer.set_style_scheme(new)
+            doc.search.set_match_style(match_style(doc.view))
+
+    try:
+        import kitetheme
+        kitetheme.connect(follow_mode)
+    except ImportError:
+        pass
     lang_manager = GtkSource.LanguageManager.get_default()
 
     def match_style(view):
@@ -101,8 +129,10 @@ def make_app():
             self.monitor = None
             self.buffer = GtkSource.Buffer()
             self.buffer.set_highlight_matching_brackets(True)
+            scheme = current_scheme()
             if scheme:
                 self.buffer.set_style_scheme(scheme)
+            open_docs.add(self)
             self.view = view = GtkSource.View(buffer=self.buffer)
             kiteui.add_class(view, "kite-editor")
             view.set_monospace(True)

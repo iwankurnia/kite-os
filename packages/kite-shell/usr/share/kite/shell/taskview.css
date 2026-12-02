@@ -3,6 +3,15 @@
    white pills with a soft shadow and dark text, like the window labels the
    compositor draws (kite-scale-titles); the strip is a floating card. */
 
+/* Named for dark mode (shell-dark.css): the pills are white with dark text
+ * on a light desktop, the dark palette's raised grey with white text in
+ * dark mode, as the compositor's own window labels. */
+@define-color tv_pill #ffffff;
+@define-color tv_pill_text #1b1b1b;
+@define-color tv_pill_shadow alpha(black, 0.18);
+@define-color tv_pill_edge alpha(black, 0.05);
+
+
 window.kite-taskview,
 window.kite-taskview-backdrop {
     background: none;          /* the backdrop's dimming is drawn by the code */
@@ -15,23 +24,23 @@ window.kite-taskview-backdrop {
 .tv-search {
     min-height: 36px;
     padding: 0 16px;
-    background-color: #ffffff;
-    color: #1b1b1b;
+    background-color: @tv_pill;
+    color: @tv_pill_text;
     border-radius: 999px;
-    box-shadow: 0 2px 10px alpha(black, 0.18), 0 0 0 1px alpha(black, 0.05);
+    box-shadow: 0 2px 10px @tv_pill_shadow, 0 0 0 1px @tv_pill_edge;
 }
 .tv-search image {
-    color: alpha(#1b1b1b, 0.7);
+    color: alpha(@tv_pill_text, 0.7);
 }
 .tv-search .query {
     font-size: 10pt;
 }
 .tv-search .query.placeholder {
-    color: alpha(#1b1b1b, 0.55);
+    color: alpha(@tv_pill_text, 0.55);
 }
 .tv-search .note {
     font-size: 9pt;
-    color: alpha(#1b1b1b, 0.55);
+    color: alpha(@tv_pill_text, 0.55);
 }
 
 /* ---- the desktop strip (above the taskbar) ---- */
@@ -40,7 +49,7 @@ window.kite-taskview-backdrop {
     background-color: mix(@theme_bg_color, @theme_base_color, 0.5);
     color: @theme_fg_color;
     border-radius: 12px;
-    box-shadow: 0 3px 12px alpha(black, 0.18), 0 0 0 1px alpha(black, 0.06);
+    box-shadow: 0 3px 12px @tv_pill_shadow, 0 0 0 1px @tv_pill_edge;
 }
 .tv-card .tv-name {
     font-size: 9pt;
@@ -67,8 +76,8 @@ button.tv-close {
     border: none;
     border-radius: 4px;
     background-image: none;
-    background-color: #ffffff;
-    color: #1b1b1b;
+    background-color: @tv_pill;
+    color: @tv_pill_text;
     box-shadow: 0 1px 3px alpha(black, 0.25);
 }
 button.tv-close:hover {
@@ -88,10 +97,10 @@ entry.tv-rename {
 .tv-empty {
     min-height: 40px;
     padding: 0 20px;
-    background-color: #ffffff;
-    color: alpha(#1b1b1b, 0.7);
+    background-color: @tv_pill;
+    color: alpha(@tv_pill_text, 0.7);
     border-radius: 999px;
-    box-shadow: 0 2px 10px alpha(black, 0.18);
+    box-shadow: 0 2px 10px @tv_pill_shadow;
     font-size: 10.5pt;
 }
 
@@ -100,10 +109,10 @@ entry.tv-rename {
     min-height: 44px;
     min-width: 120px;
     padding: 0 22px;
-    background-color: #ffffff;
-    color: #1b1b1b;
+    background-color: @tv_pill;
+    color: @tv_pill_text;
     border-radius: 999px;
-    box-shadow: 0 2px 10px alpha(black, 0.18), 0 0 0 1px alpha(black, 0.05);
+    box-shadow: 0 2px 10px @tv_pill_shadow, 0 0 0 1px @tv_pill_edge;
     font-size: 11pt;
     font-weight: 600;
 }

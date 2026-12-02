@@ -10,6 +10,10 @@
                       click connects the last one used (or disconnects), its
                       ">" opens a chooser of the VPNs, as Wi-Fi's does
     Do not disturb    only when the shell has a `do-not-disturb` action
+    Dark mode         always: named after the mode in use (Light, Dark or
+                      Mixed mode); a click switches between light and the
+                      last dark choice, its ">" opens a chooser of the three
+                      (kiteshell/thememode.py, kite-shell-config mode)
     Volume            slider and mute        } through kiteshell.media;
     Brightness        slider                 } hidden when it has none
     Power mode        a tile stepping Battery saver / Balanced / Best performance,
@@ -1466,6 +1470,38 @@ def _make_card(app):
             except GLib.Error as e:
                 print("kiteshell.quick: sound output: %s" % e.message)
 
+    class ThemePage(Page):
+        """Light, dark or mixed mode (kiteshell.thememode): a click picks one
+        at once; the one in use is marked, as the sound outputs are."""
+
+        def __init__(self, card):
+            super().__init__(card, "Colour mode", "appearance", "More appearance settings", switch=False)
+
+        def entered(self):
+            self.refresh()
+
+        def left(self):
+            self.clear()
+
+        def refresh(self):
+            from . import thememode
+            now = thememode.current()
+            for row, mode in zip(self.show_rows(list(thememode.MODES)), thememode.MODES):
+                row.icon.set_from_icon_name(thememode.ICONS[mode], Gtk.IconSize.MENU)
+                row.icon.set_pixel_size(GLYPH)
+                row.name.set_text(thememode.NAMES[mode])
+                row.sub.set_text(thememode.EXPLAIN[mode])
+                ctx = row.get_style_context()
+                if mode == now:
+                    ctx.add_class("current")
+                else:
+                    ctx.remove_class("current")
+
+        def toggle_row(self, row):
+            from . import thememode
+            if row.key != thememode.current():
+                thememode.switch(row.key)
+
     class Body(Gtk.Box):
         """The card's contents at QUICK_WIDTH (wider only if what is inside
         cannot shrink to it), so every page is the same width."""
@@ -1717,6 +1753,8 @@ def _make_card(app):
             self.flight = Tile("Flight mode", self.toggle_flight)
             self.vpn = Tile("VPN", self.toggle_vpn, lambda: self.show_page("vpn"), "Choose a VPN")
             self.dnd = Tile("Do not disturb", self.toggle_dnd)
+            # Light <-> the last dark choice; its › picks light, dark or mixed.
+            self.theme = Tile("Dark mode", self.toggle_theme, lambda: self.show_page("theme"), "Choose a mode")
             self.mode = Tile("Power mode", self.step_mode)
             body.pack_start(self.tiles, False, False, 0)
             self.tiles_line = css(Gtk.Box(), "quick-line")
@@ -1755,6 +1793,8 @@ def _make_card(app):
             self.bt_page = BluetoothPage(self)
             self.out_page = OutputPage(self)
             self.vpn_page = VpnPage(self)
+            self.theme_page = ThemePage(self)
+            self.stack.add_named(self.theme_page, "theme")
             self.stack.add_named(self.wifi_page, "wifi")
             self.stack.add_named(self.bt_page, "bluetooth")
             self.stack.add_named(self.vpn_page, "vpn")
@@ -1830,6 +1870,8 @@ def _make_card(app):
                 self.out_page.left()
             elif old == "vpn":
                 self.vpn_page.left()
+            elif old == "theme":
+                self.theme_page.left()
             T = Gtk.StackTransitionType
             from . import motion
             how = motion.stack(T.SLIDE_LEFT if name != "main" else T.SLIDE_RIGHT) if animate else T.NONE
@@ -1842,6 +1884,8 @@ def _make_card(app):
                 self.out_page.entered()
             elif name == "vpn":
                 self.vpn_page.entered()
+            elif name == "theme":
+                self.theme_page.entered()
             else:
                 self.refresh()
 
@@ -1966,6 +2010,10 @@ def _make_card(app):
                 self.dnd.set("notifications-disabled-symbolic" if dnd else "notifications-symbolic",
                              "Do not disturb", dnd)
                 wanted.append(self.dnd)
+            from . import thememode
+            theme = thememode.current()
+            self.theme.set(thememode.ICONS[theme], thememode.TILE_TEXT[theme], theme != "light")
+            wanted.append(self.theme)
             if self.mode_usable():
                 stop = self.mode_wanted if self.mode_wanted is not None else mode_stop(power_mode())
                 self.mode.set(stop_icon(stop), stop_name(stop), stop == SAVER)
@@ -2118,8 +2166,14 @@ def _make_card(app):
             flight.switch("toggle")
 
         def on_choices(self, keys):
-            if "flight_mode" in keys and self.is_open:
+            if ("flight_mode" in keys or "theme_mode" in keys) and self.is_open:
                 self.refresh_tiles()
+            if "theme_mode" in keys and self.is_open and self.page == "theme":
+                self.theme_page.refresh()
+
+        def toggle_theme(self):
+            from . import thememode
+            thememode.switch("toggle")
 
         def toggle_bluetooth(self):
             self.bluetooth.set_powered(not self.bluetooth.state["powered"])

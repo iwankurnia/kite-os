@@ -2,8 +2,9 @@
  * settings), loaded by kite-shell at application priority.
  *
  * The design language is in docs/DESKTOP2.md. Every colour comes from the
- * theme (kite-accent recolours Fluent-Light from the wallpaper), so a dark
- * theme needs no new rules: the accent is @theme_selected_bg_color. Buttons
+ * theme (kite-accent recolours Fluent-Light from the wallpaper) or is named
+ * here, so dark mode (kite-dark.css + shell-dark.css, kitetheme.py) only
+ * points the names at its palette: the accent is @theme_selected_bg_color. Buttons
  * and highlights are rounded rectangles, never pills (the bar's app buttons
  * 40 x 36 with 5 px corners, its other buttons 32 px high with 4 px; A2-30), menus
  * 8 px, cards and pop-ups 8 px with a 1 px @borders line,
@@ -18,6 +19,15 @@
 @define-color shell_fill_active alpha(@theme_fg_color, 0.16);
 @define-color shell_accent @theme_selected_bg_color;
 @define-color shell_on_accent @theme_selected_fg_color;
+/* Named for dark mode (shell-dark.css gives them its own values): the bar
+ * itself (a step under the cards in dark mode), the quick-settings tiles,
+ * a slider's disc, and the one soft shadow under every card. */
+@define-color shell_bar @theme_bg_color;
+@define-color shell_tile @theme_base_color;
+@define-color shell_tile_bottom shade(@theme_base_color, 0.97);
+@define-color shell_thumb @theme_base_color;
+@define-color shell_shadow alpha(black, 0.14);
+@define-color shell_shadow_near alpha(black, 0.08);
 
 /* ---------------------------------------------------------------- the bar */
 
@@ -30,7 +40,7 @@ window.kite-panel {
     font-size: 9.5pt;
 }
 window.kite-panel .panel-bar {
-    background-color: @shell_surface;
+    background-color: @shell_bar;
     border-top: 1px solid @borders;
     /* none: the bar's middle is the screen's (the centred group), the
      * Show desktop sliver ends it, left alignment adds its own 8 px */
@@ -197,7 +207,7 @@ menu.kite-menu separator { margin: 4px 8px; min-height: 1px; background-color: @
  * card (no square patches outside the rounded menu: A2-15). */
 window.kite-menu-window decoration {
     border-radius: 8px;
-    box-shadow: 0 8px 24px alpha(black, 0.14), 0 2px 6px alpha(black, 0.08);
+    box-shadow: 0 8px 24px @shell_shadow, 0 2px 6px @shell_shadow_near;
 }
 
 /* ---------------------------------------------------------------- pop-ups */
@@ -292,8 +302,8 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
     border-radius: 5px;
     border: 1px solid alpha(@theme_fg_color, 0.12);
     /* a little depth, never glossy: white to about #F7F7F7 */
-    background-color: @theme_base_color;
-    background-image: linear-gradient(to bottom, @theme_base_color, shade(@theme_base_color, 0.97));
+    background-color: @shell_tile;
+    background-image: linear-gradient(to bottom, @shell_tile, @shell_tile_bottom);
     transition: background-color 120ms ease-out, border-color 120ms ease-out;
 }
 .kite-quick .tile-face button {
@@ -363,7 +373,7 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
     min-height: 12px;
     margin: -8px;
     border-radius: 999px;
-    border: 4px solid @theme_base_color;
+    border: 4px solid @shell_thumb;
     outline: none;
     box-shadow: 0 0 0 1px alpha(@theme_fg_color, 0.16), 0 1px 2px alpha(black, 0.10);
     background-image: none;
@@ -432,6 +442,13 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 }
 .kite-quick .chooser button.action.suggested:hover { background-color: shade(@shell_accent, 1.08); }
 .kite-quick .chooser button.action:disabled { opacity: 0.5; }
+/* a switched-off accent button is plain grey (as kite-ui.css's), not a faded accent */
+.kite-quick .chooser button.action.suggested:disabled {
+    opacity: 1;
+    border-color: transparent;
+    background-color: alpha(@theme_fg_color, 0.06);
+    color: alpha(@theme_fg_color, 0.40);
+}
 .kite-quick .chooser entry.field { min-height: 32px; border-radius: 4px; }
 .kite-quick .chooser button.link-row {
     min-height: 36px;
@@ -586,7 +603,7 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
  * covers the screen above the bar and is see-through round the card. */
 .kite-popup-card,
 .kite-subcard {
-    box-shadow: 0 8px 24px alpha(black, 0.14), 0 2px 6px alpha(black, 0.08);
+    box-shadow: 0 8px 24px @shell_shadow, 0 2px 6px @shell_shadow_near;
 }
 .kite-popup-card.kite-stack { box-shadow: none; }
 

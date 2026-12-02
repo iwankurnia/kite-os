@@ -8,10 +8,15 @@
 headerbar { min-height: 36px; padding-top: 0; padding-bottom: 0; }
 headerbar.default-decoration { min-height: 30px; padding: 0 6px; }
 headerbar.default-decoration .title { font-size: 10pt; }
-/* (not the close button inside a title-bar tab: kite-ui.css sizes it, and
- * these 3 px margins made the tabs, and so the whole bar, 4 px too tall,
- * leaving a strip above and below the caption buttons) */
-headerbar entry, headerbar button:not(.titlebutton):not(.kite-title-tab-close) { min-height: 26px; margin-top: 3px; margin-bottom: 3px; }
+/* (not the buttons of the title-bar tabs: the close button inside a tab,
+ * the "+" and the scroll arrows. kite-ui.css sizes them, and this file, a
+ * user style sheet, would win: these 3 px margins made the tabs, and so the
+ * whole bar, 4 px too tall, leaving a strip above and below the caption
+ * buttons, and pushed the "+" and the arrows out of line with the tabs) */
+headerbar entry,
+headerbar button:not(.titlebutton):not(.kite-title-tab-close):not(.kite-title-tab-new):not(.kite-title-tab-scroll) {
+    min-height: 26px; margin-top: 3px; margin-bottom: 3px;
+}
 
 /* Caption buttons (minimise, maximise, close) as in Windows 11 (owner,
  * 2026-12-01): 46 px wide, the full height of the bar, flat, a square hover

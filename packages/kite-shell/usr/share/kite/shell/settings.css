@@ -21,7 +21,7 @@
 .kite-settings .kite-row image { color: @kite_muted; }
 .kite-settings .kite-row image.kite-accent-icon { color: @kite_accent; }
 .kite-settings .kite-error-card { border-color: alpha(@kite_danger, 0.45); }
-.kite-settings .kite-error-card image { color: @kite_danger; }
+.kite-settings .kite-error-card image { color: @kite_danger_text; }
 .kite-big-value { font-size: 15pt; font-weight: 700; }
 .kite-check image, image.kite-check { color: @kite_accent; }
 
@@ -32,7 +32,7 @@ combobox.kite-drop button.combo {
     border: none;
     box-shadow: none;
     /* the same slight gradient as every neutral button (A5-17) */
-    background-image: linear-gradient(to bottom, alpha(white, 0.40), alpha(white, 0.05));
+    background-image: linear-gradient(to bottom, @kite_sheen_top, @kite_sheen_bottom);
     background-color: @kite_fill;
     padding: 0 8px 0 14px;
     font-weight: 500;

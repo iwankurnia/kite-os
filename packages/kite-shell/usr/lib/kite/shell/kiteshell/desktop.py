@@ -628,10 +628,34 @@ class Desktop:
         return data.highlight_radius(self.cell[1])
 
     def accent(self):
+        # The icons sit on the wallpaper, not on the shell's dark surfaces:
+        # in dark and mixed mode they keep the wallpaper's own accent (the
+        # light-mode one), not the lightened one the dark cards use, so the
+        # white names still read on a selected icon's fill.
+        wall = self._wallpaper_accent()
+        if wall is not None:
+            return wall
         found, colour = self.area.get_style_context().lookup_color("theme_selected_bg_color")
         if found:
             return colour.red, colour.green, colour.blue
         return 0.0, 0.37, 0.72
+
+    def _wallpaper_accent(self):
+        try:
+            import kitetheme
+        except ImportError:
+            return None
+        follower = kitetheme.follower()
+        if follower is None:
+            return None
+        if not getattr(self, "_theme_hooked", False):
+            self._theme_hooked = True
+            kitetheme.connect(lambda *_: self.area.queue_draw())
+        if follower.dark_content() and follower.light:
+            rgb = kitetheme.parse_colour(follower.light)
+            if rgb is not None:
+                return tuple(c / 255.0 for c in rgb)
+        return None
 
     def on_draw(self, area, cr):
         if not self.settings["show"]:

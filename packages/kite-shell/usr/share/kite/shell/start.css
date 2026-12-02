@@ -8,6 +8,10 @@
  * Start. No colour is fixed here except the shadows' black.
  */
 
+/* the shell's one soft shadow, named in shell.css too (dark mode: shell-dark.css) */
+@define-color shell_shadow alpha(black, 0.14);
+@define-color shell_shadow_near alpha(black, 0.08);
+
 window.kite-start-window {
     background: none;
 }
@@ -21,7 +25,7 @@ window.kite-start-window {
     /* The shell's one soft shadow (as on the panel's pop-ups, shell.css): drawn
        with the card, never animated on its own. The surface is see-through
        round the drawer; the taskbar and the screen's edge cut it. */
-    box-shadow: 0 8px 24px alpha(black, 0.14), 0 2px 6px alpha(black, 0.08);
+    box-shadow: 0 8px 24px @shell_shadow, 0 2px 6px @shell_shadow_near;
     font-family: Inter, sans-serif;
     font-size: 10pt;
 }
@@ -97,7 +101,7 @@ window.kite-start-window {
     background-color: @theme_base_color;
     border: 1px solid @borders;
     border-radius: 8px;
-    box-shadow: 0 8px 24px alpha(black, 0.14), 0 2px 6px alpha(black, 0.08);
+    box-shadow: 0 8px 24px @shell_shadow, 0 2px 6px @shell_shadow_near;
 }
 .kite-start entry.folder-title {
     min-height: 32px;
