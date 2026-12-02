@@ -15,6 +15,12 @@ the pop-up is open one timer waits for midnight, when today's mark moves on;
 it also listens to the notification history (kiteshell.notify); closed, to
 nothing. Without the notify module the calendar is shown alone.
 
+Dates (A2-16): the order of day, month and year is `kite-shell date_order`
+in shell.ini (Settings > Region): dmy (the default, 02/12/2026), mdy
+(12/02/2026) or ymd (2026-12-02), followed through the shell's one shell.ini
+watch; the names of months and days are the language's (LC_TIME, which
+kite-session takes from ~/.config/kite/locale.conf), English without one.
+
 Costs while idle: one wake a minute.
 """
 import datetime
@@ -23,6 +29,51 @@ import time
 DAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August",
                "September", "October", "November", "December")
+ORDERS = ("dmy", "mdy", "ymd")
+_REFERENCE_MONDAY = datetime.date(2001, 1, 1)          # a Monday
+
+
+def date_order(value=None):
+    """shell.ini's date_order (or VALUE): "dmy", "mdy" or "ymd"."""
+    if value is None:
+        try:
+            from . import shellconf
+            value = shellconf.values().get("date_order")
+        except Exception:
+            value = None
+    value = str(value or "").strip().lower()
+    return value if value in ORDERS else "dmy"
+
+
+def _locale_name(fmt, when, fallback):
+    """strftime's name in the language in use; FALLBACK when it gives none
+    (or bytes it cannot decode)."""
+    try:
+        text = when.strftime(fmt).strip()
+    except (ValueError, UnicodeError):
+        text = ""
+    return text or fallback
+
+
+def month_name(month):
+    return _locale_name("%B", datetime.date(2001, month, 1), MONTH_NAMES[month - 1])
+
+
+def month_abbr(month):
+    return _locale_name("%b", datetime.date(2001, month, 1), MONTH_NAMES[month - 1][:3])
+
+
+def weekday_name(weekday):
+    """Monday is 0."""
+    return _locale_name("%A", _REFERENCE_MONDAY + datetime.timedelta(days=weekday), DAY_NAMES[weekday])
+
+
+def weekday_short(weekday):
+    """The calendar's column head: two letters where the language writes
+    in Latin letters ("Mo"), the language's own short name otherwise."""
+    name = _locale_name("%a", _REFERENCE_MONDAY + datetime.timedelta(days=weekday), DAY_NAMES[weekday][:3])
+    name = name.rstrip(".")
+    return name[:2] if name.isascii() else name
 
 
 # ---------------------------------------------------------------- data
@@ -35,22 +86,34 @@ def time_text(now, twenty_four=True):
     return "%d:%02d %s" % (hour, now.minute, "am" if now.hour < 12 else "pm")
 
 
-def date_text(now):
-    """The short date under the time, as on the X11 desktop: 01/12/2026."""
+def date_text(now, order=None):
+    """The short date under the time: 01/12/2026 (dmy), 12/01/2026 (mdy),
+    2026-12-01 (ymd)."""
+    order = date_order(order)
+    if order == "mdy":
+        return "%02d/%02d/%04d" % (now.month, now.day, now.year)
+    if order == "ymd":
+        return "%04d-%02d-%02d" % (now.year, now.month, now.day)
     return "%02d/%02d/%04d" % (now.day, now.month, now.year)
 
 
-def clock_text(now, twenty_four=True):
-    return time_text(now, twenty_four), date_text(now)
+def clock_text(now, twenty_four=True, order=None):
+    return time_text(now, twenty_four), date_text(now, order)
 
 
 def day_text(now):
-    return DAY_NAMES[now.weekday()]
+    return weekday_name(now.weekday())
 
 
-def long_date_text(now):
-    """"1 December 2026"."""
-    return "%d %s %d" % (now.day, MONTH_NAMES[now.month - 1], now.year)
+def long_date_text(now, order=None):
+    """"1 December 2026"; "December 1, 2026" (mdy); "2026 December 1" (ymd)."""
+    order = date_order(order)
+    month = month_name(now.month)
+    if order == "mdy":
+        return "%s %d, %d" % (month, now.day, now.year)
+    if order == "ymd":
+        return "%d %s %d" % (now.year, month, now.day)
+    return "%d %s %d" % (now.day, month, now.year)
 
 
 def ms_to_midnight(now):
@@ -81,8 +144,10 @@ def step_month(year, month, delta):
     return index // 12, index % 12 + 1
 
 
-def month_title(year, month):
-    return "%s %d" % (MONTH_NAMES[month - 1], year)
+def month_title(year, month, order=None):
+    if date_order(order) == "ymd":
+        return "%d %s" % (year, month_name(month))
+    return "%s %d" % (month_name(month), year)
 
 
 def ms_to_next_minute(now_seconds):
@@ -115,7 +180,14 @@ class Clock:
             self.settings = Gio.Settings.new("org.gnome.desktop.interface")
             self.settings.connect("changed::clock-format", lambda *_a: self.refresh())
         Gio.bus_get(Gio.BusType.SYSTEM, None, self.on_system_bus)
+        from . import shellconf
+        shellconf.watch(self.on_choices)
         self.refresh()
+
+    def on_choices(self, keys):
+        """Settings > Region changed the order of the date."""
+        if "date_order" in keys:
+            self.refresh()
 
     def twenty_four(self):
         return is_24h(self.settings.get_string("clock-format")) if self.settings else True
@@ -174,9 +246,9 @@ class Clock:
 
 # ---------------------------------------------------------------- notification text
 
-def ago_text(then, now, twenty_four=True):
+def ago_text(then, now, twenty_four=True, order=None):
     """When a notification came, as the list shows it: "Now", "12 min ago",
-    "14:05" (earlier today), "Yesterday", "28 Nov"."""
+    "14:05" (earlier today), "Yesterday", "28 Nov" ("Nov 28" for mdy)."""
     seconds = now - then
     if seconds < 60:
         return "Now"
@@ -188,7 +260,9 @@ def ago_text(then, now, twenty_four=True):
         return time_text(a, twenty_four)
     if (b.date() - a.date()).days == 1:
         return "Yesterday"
-    return "%d %s" % (a.day, MONTH_NAMES[a.month - 1][:3])
+    if date_order(order) == "mdy":
+        return "%s %d" % (month_abbr(a.month), a.day)
+    return "%d %s" % (a.day, month_abbr(a.month))
 
 
 def app_label(note):
@@ -379,8 +453,8 @@ def _make_calendar(app):
             box.pack_start(head, False, False, 0)
             self.grid = Gtk.Grid(column_homogeneous=True, row_spacing=2, column_spacing=2)
             self.grid.get_style_context().add_class("month-grid")
-            for col, name in enumerate(DAY_NAMES):
-                lab = Gtk.Label(label=name[:2])
+            for col in range(7):
+                lab = Gtk.Label(label=weekday_short(col))
                 lab.get_style_context().add_class("month-dayname")
                 self.grid.attach(lab, col, 0, 1, 1)
             self.cells = []

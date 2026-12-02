@@ -444,3 +444,64 @@ def test_config_table_documents_the_contracts():
     for key in ("flight_mode", "reduce_motion", "taskbar_autohide", "wallpaper_<OUTPUT>", "slideshow_folder",
                 "slideshow_minutes", "reset-desktop", "flight-mode on"):
         assert key in doc, key
+
+
+# ------------------------------------------- Region: date order, language --
+def test_date_order(config):
+    t = datetime.datetime(2026, 12, 2, 9, 5)
+    assert clock.date_text(t, "dmy") == "02/12/2026"
+    assert clock.date_text(t, "mdy") == "12/02/2026"
+    assert clock.date_text(t, "ymd") == "2026-12-02"
+    assert clock.date_text(t, "bogus") == "02/12/2026"
+    assert clock.long_date_text(t, "dmy") == "2 December 2026"
+    assert clock.long_date_text(t, "mdy") == "December 2, 2026"
+    assert clock.long_date_text(t, "ymd") == "2026 December 2"
+    assert clock.month_title(2026, 12, "ymd") == "2026 December"
+    config("[kite-shell]\ndate_order = mdy\n")
+    assert clock.date_order() == "mdy"
+    assert clock.clock_text(t) == ("09:05", "12/02/2026")
+    config("[kite-shell]\n")
+    assert clock.clock_text(t) == ("09:05", "02/12/2026")
+
+
+def test_names_come_from_the_language():
+    # In the C locale (no language chosen) they are English.
+    assert clock.month_name(12) == "December"
+    assert clock.month_abbr(11) == "Nov"
+    assert clock.weekday_name(0) == "Monday"
+    assert [clock.weekday_short(i) for i in range(7)] == ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+    now = datetime.datetime(2026, 12, 2, 12, 0).timestamp()
+    then = datetime.datetime(2026, 11, 28, 12, 0).timestamp()
+    assert clock.ago_text(then, now, order="dmy") == "28 Nov"
+    assert clock.ago_text(then, now, order="mdy") == "Nov 28"
+
+
+def test_names_follow_lc_time():
+    """Under another language's LC_TIME (when the system has it) the names
+    are that language's."""
+    code = ("import locale, sys; sys.path.insert(0, %r)\n"
+            "try:\n    locale.setlocale(locale.LC_TIME, 'de_DE.UTF-8')\n"
+            "except locale.Error:\n    print('skip'); raise SystemExit\n"
+            "from kiteshell import clock; print(clock.month_name(3), clock.weekday_short(2))" % SHELL)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30).stdout.strip()
+    if out == "skip":
+        pytest.skip("no de_DE locale here")
+    assert out == "März Mi"
+
+
+def test_session_takes_language_from_locale_conf(tmp_path):
+    script = read(os.path.join(SHELL, "kite-session"))
+    start = script.index('locale_conf="')
+    end = script.index("\nfi\n", start) + 4
+    block = script[start:end]
+    kite = tmp_path / "kite"
+    kite.mkdir()
+    (kite / "locale.conf").write_text('LANG="de_DE.UTF-8"\nLC_TIME=en_GB.UTF-8  # formats\n'
+                                      "PATH=/evil\nLC_MESSAGES=$(touch /tmp/x)\nFOO=bar\n# LC_ALL=C\n")
+    env = {"XDG_CONFIG_HOME": str(tmp_path), "HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    out = subprocess.run(["sh", "-c", block + "\nenv"], env=env, capture_output=True, text=True, timeout=30)
+    lines = dict(line.split("=", 1) for line in out.stdout.splitlines() if "=" in line)
+    assert lines.get("LANG") == "de_DE.UTF-8"
+    assert lines.get("LC_TIME") == "en_GB.UTF-8"
+    assert lines.get("PATH") == "/usr/bin:/bin"
+    assert "LC_MESSAGES" not in lines and "FOO" not in lines and "LC_ALL" not in lines
