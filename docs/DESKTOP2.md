@@ -43,7 +43,7 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
 - **Light**: the shell is one process. Do not add a process per feature.
 - **Look**: Fluent-Light with the user's accent (`@theme_selected_bg_color`,
   `@theme_bg_color`, `@theme_fg_color`, `@borders`: never a fixed blue), Inter,
-  Papirus-Light icons, symbolic icons in bars. Cards have an 8 px radius and a
+  KiteOS icons, symbolic icons in bars. Cards have an 8 px radius and a
   1 px `@borders` line. Animations are short (150 ms or less) and calm: fade,
   small slide or zoom; nothing bounces.
 - **Many computers**: no monitor names, no fixed 1366 x 768, no assumption of a
@@ -353,8 +353,8 @@ desktop:
   notices in the shell (thunar-volman). Task Manager and App Centre exist and
   get the new look.
 - **A KiteOS icon theme** of our own in the family style of the owner's
-  Android apps, complete for what KiteOS shows, inheriting Papirus-Light only
-  for the long tail of third-party apps.
+  Android apps, complete for what KiteOS shows, inheriting Adwaita and hicolor only
+  (Papirus removed 2026-12-02); third-party apps keep their own icons.
 
 ### Design language (learnt from the owner's other designs)
 
@@ -818,7 +818,11 @@ releases (1.x machines must NOT be moved to 2.0 automatically: mark the 2.0
 release as a pre-release or otherwise keep "latest" on 1.x, and say so in the
 notes). Notes: docs/release-notes/2.0.0.md. Done today: dark/mixed modes
 (52ec39c), settings portal on the ISO (70d9fbc), compositor 0.5.9 on
-kite2-iwan. Owner asked to use fewer tokens.
+kite2-iwan. Owner asked to use fewer tokens. First item of the audit (owner):
+KiteOS styling and window decoration for GTK 4 apps too (gtk-4.0/gtk.css:
+title bar, 46 px edge-to-edge caption buttons, tabs, accent, light/dark/
+mixed); seen on pavucontrol, which still had the stock title bar. Watch
+GitHub builds for stalls (investigate, cancel, fix, rerun).
 
 **2026-12-02, 22:30: phase 2 started (owner): dark mode + mixed mode.** Dark
 applies to KiteOS and non-Kite apps (GTK3/GTK4/Qt/Electron via the portal),
@@ -1002,7 +1006,7 @@ Done and seen working in the rig:
   Desktop, noVNC, `rig-sync`, `rig-session`, `rig-env`, `rig-shot`, `rig-log`.
 - The session: `kite-session` starts Wayfire with the built config; first
   login sets theme, icons and fonts in GSettings and `settings.ini`
-  (`kite-shell-init`), apps come up in Fluent-Light with Papirus icons.
+  (`kite-shell-init`), apps come up in Fluent-Light with KiteOS icons.
 - `kite-shell-config` (build / get / set / unset / keys) and `kite-wf`.
 - Title bars: `preferred_decoration_mode = client`, so GTK apps draw Fluent's
   own title bar (seen on Mousepad and Thunar); the compositor's bar (dark,
