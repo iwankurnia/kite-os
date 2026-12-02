@@ -675,6 +675,17 @@ drivers (`kite-drivers`), about. Mock services with python3-dbusmock.
 
 ## State and open points
 
+**2026-12-02, 22:30: phase 2 started (owner): dark mode + mixed mode.** Dark
+applies to KiteOS and non-Kite apps (GTK3/GTK4/Qt/Electron via the portal),
+accent on a dark base; mixed = shell and title bars dark, app content light;
+toggle in quick settings (and Settings > Appearance). Contract: `kite-shell
+theme_mode` light|dark|mixed, `theme_shell` light|dark, compositor colours
+written via kite-shell-config. Three agents: A engine/other apps/toggle, B
+shell + KiteOS app styles, C compositor (0.5.9). Also running: loose ends
+(polkit skip-line postinst — done in postinst —, tab strip "+"/arrows,
+installer sidebar text scale, live screen-off, 50 px tab tear-out
+tolerance) and ISO run 46906000862. Lock/login redesign 94fd3ef is on kite2-iwan.
+
 **2026-12-02, 21:45 (HEAD dbb7e74).** Committed since 2.0.0 notes: shared app
 host, footprint report (docs/FOOTPRINT-v1-v2.md), bell centred, taskbar apps
 from all desktops + desktop names in hover previews, Task view keeps tiles
