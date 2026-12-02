@@ -124,7 +124,14 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
 
   | File | Written by | Read by | What |
   |---|---|---|---|
-  | `shell.ini` | `kite-shell-config` | the same; kiteshell.screens | compositor choices; `[kite-shell] main_output` |
+  | `shell.ini` | `kite-shell-config` | the same; kiteshell/shellconf.py (the shell's one watch) | compositor choices; `[kite-shell]` keys below |
+  | ↳ `[kite-shell] main_output` | Settings > Display | kiteshell.screens | the main screen (connector name) |
+  | ↳ `flight_mode`, `flight_restore` | `kite-shell-action flight-mode on\|off\|toggle` (Settings, the quick-settings tile; without the shell `python3 -m kiteshell.flight`) | the taskbar (a plane in the quick-settings pill), the tile | `true`/`false`; the radios to switch back on (`wifi,wwan,bluetooth,rfkill-KIND`, `none`). On: NM WirelessEnabled/WwanEnabled false, BlueZ Powered false (rfkill soft block where NM or BlueZ is missing); Wi-Fi and Bluetooth may be switched on again one by one while it stays on; off: only the noted radios come back |
+  | ↳ `reduce_motion` | Settings | `kite-shell-config build` ([kite-animate] reduce_motion, fades for the stock animate, Task view 100 ms, desktop switch a cut); kiteshell/motion.py (pop-ups, Start, cards, quick settings' pages: fades only) | `true`/`false` |
+  | ↳ `taskbar_autohide` | Settings | kiteshell/panel.py, autohide.py | `false`; `true` (Windows' auto-hide: away when the pointer leaves, back from a 2 px strip at the bottom edge; stays up while a pop-up, Start, a menu, Super+T or notification cards hold it); `overlap` (hides only while a window covers its place). Pop-ups, Start, cards keep the bar's 40 px free |
+  | ↳ `wallpaper_<OUTPUT>`, `wallpaper_fit`, `wallpaper_fit_<OUTPUT>` | Settings > Appearance | kiteshell/wallpaper.py | a picture for one screen (else desktop.json's); `fill` (default), `fit`, `stretch`, `centre`, `tile`, for every screen or one |
+  | ↳ `slideshow_folder`, `slideshow_minutes` | Settings > Appearance | kiteshell/wallpaper.py | pictures in name order on every screen without its own; one timer at the interval (0: off), none in Battery saver, the change waits for the screen to be on and unlocked; the accent stays desktop.json's picture's |
+  | `kite-shell-config reset-desktop` | Settings | (a command) | puts back: taskbar pins (`taskbar.json`) and alignment, auto-hide, desktop icon places, Start's pins and folders (`start.json`), the wallpaper (desktop.json's, per screen, fit, slideshow) and the accent from it (a chosen accent goes), Fluent-Light and the KiteOS icons, one desktop (windows move to the first); then `kite-shell-action restart`. Files, apps' settings, the main screen, flight mode and reduce motion stay |
   | `wayfire.ini` | `kite-shell-config build` | Wayfire | the built file: never edit |
   | `look.ini` | `kite-shell-config look` (the shell, on an accent or text-scale change) | `kite-shell-config build` | compositor cards' accent and fonts |
   | `shortcuts.json` | `kite-shell-config shortcut` (Settings > Keyboard) | `kite-shell-config build` | your own shortcuts |

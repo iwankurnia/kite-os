@@ -611,8 +611,14 @@ def _make_start(app):
                 self.card.set_margin_start(drawer_x(taskbar_align(), geometry.width))
             else:
                 height = HEIGHT
+            from . import autohide, motion
+            self.slide = motion.slide(SLIDE)
+            # With auto-hide the bar has no exclusive zone: the drawer keeps
+            # its place free itself (the same height fits either way).
+            self.below = autohide.room()
             self.card.set_size_request(WIDTH, height)
             self.is_open = True
+            autohide.hold("start", True)
             self.was_active = False
             self.busy = 0
             self.closed_by_focus = 0.0
@@ -712,6 +718,8 @@ def _make_start(app):
             if not self.is_open:
                 return
             self.is_open = False
+            from . import autohide
+            autohide.hold("start", False)
             self.watch_windows(False)
             self.unwatch_outside()
             if self.folder is not None:
@@ -793,7 +801,8 @@ def _make_start(app):
         # ------------------------------------------------------ the fade --
         def apply_level(self):
             self.card.set_opacity(self.level)
-            self.card.set_margin_bottom(GAP - SLIDE + int(round(SLIDE * self.level)))
+            slide = getattr(self, "slide", SLIDE)
+            self.card.set_margin_bottom(GAP + getattr(self, "below", 0) - slide + int(round(slide * self.level)))
 
         def animate(self, target, duration):
             self.stop_animation()

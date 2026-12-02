@@ -1,24 +1,42 @@
-"""Settings > Appearance: the wallpaper, text size, pointer size, icons.
+"""Settings > Appearance: the wallpaper (per screen, how it fits, a
+slideshow), the accent colour, the taskbar, fonts, pointer and icons, motion,
+and putting the desktop back as KiteOS sets it up.
 
-The wallpaper goes into ~/.config/kite/desktop.json, which the shell
-watches; the shell then takes the accent colour from the picture. The other
-choices are GSettings keys (org.gnome.desktop.interface), which GTK reads at
-once; the pointer size is also given to the compositor.
+Where each choice goes:
+  wallpaper              ~/.config/kite/desktop.json "wallpaper" (the shell watches it
+                         and runs kite-accent after a change)
+  wallpaper per screen   kite-shell-config set kite-shell wallpaper_<OUTPUT> PATH
+  fit, slideshow         kite-shell wallpaper_fit (fill, fit, stretch, centre, tile),
+                         slideshow_folder, slideshow_minutes (0 = off)
+  accent colour          desktop.json "accent" ("#RRGGBB"; none: from the wallpaper),
+                         then kite-accent, which writes the theme every app follows;
+                         the shell passes the new colour on to the compositor
+                         (kite-shell-config look)
+  taskbar                desktop.json "taskbar_align"; kite-shell taskbar_autohide
+  text, fonts, pointer,  GSettings org.gnome.desktop.interface (GTK reads it at once);
+  icons                  the pointer also goes to the compositor ([input])
+  reduce motion          kite-shell reduce_motion (the compositor's animations) and
+                         GSettings enable-animations (GTK's own)
+  reset                  kite-shell-config reset-desktop
 """
 import os
 
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gio, GLib, Gtk  # noqa: E402
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import looks, util, widgets  # noqa: E402
+from .. import looks, randr, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
+from ..swatches import Swatches  # noqa: E402
 
 SCHEMA = "org.gnome.desktop.interface"
 THUMB = (136, 77)
+ACCENT_TOOL = "/usr/lib/kite/desktop/kite-accent"
+EVERY_SCREEN = "*"
 
 
 def interface_settings():
@@ -28,25 +46,70 @@ def interface_settings():
     return Gio.Settings.new(SCHEMA)
 
 
+def accent_tool():
+    return os.environ.get("KITE_ACCENT", ACCENT_TOOL)
+
+
+def wallpaper_accent():
+    """The colour kite-accent takes from the wallpaper ("#RRGGBB"), or None."""
+    tool = accent_tool()
+    if not os.access(tool, os.X_OK):
+        return None
+    rc, out = util.run([tool, "--wallpaper"], timeout=20)
+    return looks.parse_colour(out.split()[0]) if rc == 0 and out.strip() else None
+
+
+def run_accent():
+    """Apply the accent now (kite-accent writes the theme copy and switches
+    to it); detached, since it waits a few seconds before tidying up."""
+    tool = accent_tool()
+    if os.access(tool, os.X_OK):
+        util.run(["setsid", "-f", tool], timeout=10)
+
+
+def font_families(widget):
+    """[(name, name)] of the installed font families, Inter first."""
+    names = sorted({f.get_name() for f in PangoCairo.FontMap.get_default().list_families()}, key=str.lower)
+    return [(n, n) for n in sorted(names, key=lambda n: (n != "Inter", n.lower()))]
+
+
 class Page(BasePage):
     id = "appearance"
     title = "Appearance"
     icon = "preferences-desktop-wallpaper-symbolic"
     keywords = ("wallpaper", "background", "picture", "theme", "colour", "color", "accent", "font", "text size",
-                "cursor", "pointer", "icons", "look")
+                "cursor", "pointer", "icons", "look", "personalise", "personalize", "slideshow", "taskbar",
+                "animation", "motion", "reset")
     rows = (("wallpaper", "Wallpaper", "background picture desktop"),
-            ("accent", "Accent colour", "color theme highlight"),
+            ("screen", "Choose for", "wallpaper each screen monitor second display"),
+            ("fit", "Fit the picture", "fill fit stretch centre center tile wallpaper style"),
+            ("slideshow", "Slideshow", "wallpaper change every pictures folder"),
+            ("accent", "Accent colour", "color theme highlight wallpaper preset"),
+            ("taskbar-align", "Taskbar alignment", "taskbar start centre center left panel"),
+            ("autohide", "Automatically hide the taskbar", "taskbar autohide auto hide panel"),
             ("text-size", "Text size", "font bigger larger smaller"),
+            ("font", "Font", "interface font typeface inter"),
+            ("document-font", "Document font", "font documents reading"),
+            ("cursor-theme", "Pointer style", "cursor mouse arrow theme"),
             ("cursor-size", "Pointer size", "cursor mouse arrow bigger"),
             ("icons", "Icons", "icon theme papirus"),
-            ("taskbar-align", "Taskbar alignment", "taskbar start centre center left panel"))
+            ("motion", "Reduce motion", "animation effects animations zoom slide fade"),
+            ("reset", "Reset the desktop", "default restore start again layout"))
 
     def build(self):
         self.settings = interface_settings()
         self.children = {}              # wallpaper path -> its flow box child
         self.current = None
         self.loaded = False
+        self.outputs = []
+        self.shell = {}
+        self.target = EVERY_SCREEN
 
+        # ---- wallpaper ----
+        self.screen_drop = widgets.dropdown([(EVERY_SCREEN, "Every screen")], EVERY_SCREEN, self.on_target)
+        self.screen_card = kiteui.Card()
+        self.screen_card.add_row(self.row("screen", "A picture for every screen, or one for each",
+                                          self.screen_drop, icon="video-display-symbolic"))
         self.flow = Gtk.FlowBox()
         kiteui.add_class(self.flow, "kite-pictures")
         self.flow.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -68,47 +131,187 @@ class Page(BasePage):
         kiteui.add_class(box, "kite-card")
         self.anchor("wallpaper", box)
 
-        accent = kiteui.Card()
-        accent.add_row(self.row("accent", "Buttons, switches and highlights take their colour from the "
-                                "wallpaper. Choose another picture to change it.",
-                                icon="applications-graphics-symbolic"))
+        self.fit = widgets.dropdown(looks.FITS, "fill", self.on_fit)
+        self.slideshow = widgets.switch(False, self.on_slideshow)
+        self.folder_button = kiteui.pill_button("Choose a folder…", icon="folder-symbolic", compact=True)
+        self.folder_button.connect("clicked", self.on_folder)
+        self.minutes = widgets.dropdown([(str(m), label) for m, label in looks.SLIDESHOW_MINUTES], "30",
+                                        self.on_minutes)
+        background = kiteui.Card()
+        background.add_row(self.row("fit", "How the picture fills a screen of another shape", self.fit))
+        background.add_row(self.row("slideshow", "Show the pictures of a folder in turn", self.slideshow))
+        self.folder_row = background.add_row(kiteui.Row("Pictures from", None, control=self.folder_button))
+        self.minutes_row = background.add_row(kiteui.Row("Change the picture every", "Every change wakes the "
+                                                         "computer briefly; fewer changes save a little battery",
+                                                         control=self.minutes))
 
-        self.text_size = widgets.dropdown([("%.2f" % v, label) for v, label in looks.TEXT_SIZES], None,
-                                          self.on_text_size, width=170)
-        self.cursor_size = widgets.dropdown([(str(v), label) for v, label in looks.CURSOR_SIZES], None,
-                                            self.on_cursor_size, width=170)
-        self.icons = widgets.dropdown([], None, self.on_icons, width=220)
-        sizes = kiteui.Card()
-        sizes.add_row(self.row("text-size", "For every app that follows the system's setting", self.text_size))
-        sizes.add_row(self.row("cursor-size", "New windows show the new size", self.cursor_size))
-        sizes.add_row(self.row("icons", "The pictures of apps and files", self.icons))
+        # ---- accent colour ----
+        self.swatches = Swatches(self.on_swatch)
+        self.swatches.set_colours(looks.ACCENTS)
+        self.swatches.set_margin_end(14)
+        self.swatches.set_margin_bottom(12)
+        self.accent_row = self.row("accent", "", icon="applications-graphics-symbolic")
+        kiteui.add_class(self.accent_row, "kite-joined")      # no line between it and its swatches
+        holder = Gtk.ListBoxRow()
+        holder.set_activatable(False)
+        holder.set_selectable(False)
+        holder.set_can_focus(False)
+        holder.add(self.swatches)
+        self.swatches.set_margin_start(46)                    # under the row's text, past its icon
+        accent = kiteui.Card()
+        accent.add_row(self.accent_row)
+        accent.add_row(holder)
+
+        # ---- taskbar ----
         self.align = kiteui.pill_group((("center", "Centre"), ("left", "Left")), self.on_align,
                                        active=util.read_desktop().get("taskbar_align", "center"))
+        self.autohide = widgets.switch(False, lambda on: self.set_shell("taskbar_autohide", on))
         taskbar = kiteui.Card()
         taskbar.add_row(self.row("taskbar-align", "Where Start and the apps sit on the taskbar", self.align))
-        parts = [widgets.section("Wallpaper", box), accent, widgets.section("Taskbar", taskbar),
-                 widgets.section("Text, pointer and icons", sizes)]
+        taskbar.add_row(self.row("autohide", "The taskbar shows when the pointer reaches the bottom edge",
+                                 self.autohide))
+
+        # ---- text, pointer and icons ----
+        self.text_size = widgets.dropdown([("%.2f" % v, label) for v, label in looks.TEXT_SIZES], None,
+                                          self.on_text_size)
+        self.font_button = self.font_control("font-name", "Choose the font")
+        self.document_button = self.font_control("document-font-name", "Choose the document font")
+        self.cursor_theme = widgets.dropdown([], None, self.on_cursor_theme)
+        self.cursor_size = widgets.dropdown([(str(v), label) for v, label in looks.CURSOR_SIZES], None,
+                                            self.on_cursor_size)
+        self.icons = widgets.dropdown([], None, self.on_icons)
+        sizes = kiteui.Card()
+        sizes.add_row(self.row("text-size", "For every app that follows the system's setting", self.text_size))
+        sizes.add_row(self.row("font", "Menus, buttons and window titles", self.font_button))
+        sizes.add_row(self.row("document-font", "Apps that show documents to read", self.document_button))
+        sizes.add_row(self.row("cursor-theme", "How the mouse pointer looks", self.cursor_theme))
+        sizes.add_row(self.row("cursor-size", "New windows show the new size", self.cursor_size))
+        sizes.add_row(self.row("icons", "The pictures of apps and files", self.icons))
+
+        # ---- motion, reset ----
+        self.motion = widgets.switch(False, self.on_motion)
+        effects = kiteui.Card()
+        effects.add_row(self.row("motion", "Windows and menus appear and close with a short fade, without "
+                                           "zooming or sliding", self.motion))
+        reset = kiteui.pill_button("Reset…", compact=True)
+        reset.connect("clicked", self.on_reset)
+        start_again = kiteui.Card()
+        start_again.add_row(self.row("reset", "The wallpaper, colours, taskbar, Start and desktop icons as "
+                                              "KiteOS sets them up", reset))
+
+        self.wallpaper_section = widgets.section("Wallpaper", self.screen_card, box, background)
+        parts = [self.wallpaper_section, widgets.section("Colour", accent), widgets.section("Taskbar", taskbar),
+                 widgets.section("Text, pointer and icons", sizes), widgets.section("Effects", effects),
+                 widgets.section("Start again", start_again)]
         if self.settings is None:
-            for control in (self.text_size, self.cursor_size, self.icons):
+            for control in (self.text_size, self.cursor_size, self.cursor_theme, self.icons, self.font_button,
+                            self.document_button):
                 control.set_sensitive(False)
             parts.append(widgets.note("The desktop's settings store (gsettings-desktop-schemas) is not "
-                                      "installed, so sizes and icons cannot be changed here."))
+                                      "installed, so sizes, fonts and icons cannot be changed here."))
+        widgets.show(self.screen_card, False)
         return widgets.column(*parts)
+
+    def font_control(self, key, title):
+        # a button that opens a searchable list, as Date and time's time zone
+        button = kiteui.pill_button("Inter")
+        if isinstance(button.get_child(), Gtk.Label):
+            button.get_child().set_ellipsize(Pango.EllipsizeMode.END)
+        button.connect("clicked", lambda _b: self.on_font(key, title))
+        return button
 
     # ----------------------------------------------------------------- showing --
     def shown(self):
-        self.current = util.read_desktop().get("wallpaper")
-        self.align.set_active_id(util.read_desktop().get("taskbar_align", "center"))
+        desktop = util.read_desktop()
+        self.align.set_active_id(desktop.get("taskbar_align", "center"))
+        self.later(self.read_state, self.fill_state)
+        self.show_accent(desktop, None)
         if not self.loaded:
             self.loaded = True
+            self.current = desktop.get("wallpaper")
             self.later(self.load_thumbnails, self.fill_wallpapers)
-        else:
-            self.mark_current()
         if self.settings is not None:
             scale = self.settings.get_double("text-scaling-factor")
             self.text_size.set_quietly("%.2f" % looks.nearest(looks.TEXT_SIZES, scale))
             self.cursor_size.set_quietly(str(looks.nearest(looks.CURSOR_SIZES, self.settings.get_int("cursor-size"))))
-            self.later(looks.icon_themes, self.fill_icons)
+            self.motion.set_quietly(not self.settings.get_boolean("enable-animations"))
+            for key, button in (("font-name", self.font_button), ("document-font-name", self.document_button)):
+                family, size = looks.split_font(self.settings.get_string(key))
+                button.set_label(family)
+                button.set_tooltip_text("%s, %s pt" % (family, size))
+            self.later(lambda: (looks.icon_themes(), looks.cursor_themes()), self.fill_themes)
+
+    @staticmethod
+    def read_state():
+        """Off the main loop: the screens, the shell's choices, the
+        wallpaper's own colour."""
+        outputs = randr.read_outputs()
+        return outputs, looks.shell_choices(), wallpaper_accent()
+
+    def fill_state(self, state):
+        self.outputs, self.shell, wall_colour = state
+        names = [o["name"] for o in self.outputs]
+        if len(names) >= 2:
+            items = [(EVERY_SCREEN, "Every screen")] + [(o["name"], self.screen_title(o)) for o in self.outputs]
+            if self.target not in names:
+                self.target = EVERY_SCREEN
+            self.screen_drop.set_items(items, self.target)
+        else:
+            self.target = EVERY_SCREEN
+        widgets.show(self.screen_card, len(names) >= 2)
+        self.fit.set_quietly(self.shell.get("wallpaper_fit") if self.shell.get("wallpaper_fit") in
+                             dict(looks.FITS) else "fill")
+        try:
+            minutes = int(self.shell.get("slideshow_minutes", "0") or 0)
+        except ValueError:
+            minutes = 0
+        folder = self.shell.get("slideshow_folder") or ""
+        self.slideshow.set_quietly(minutes > 0 and bool(folder))
+        if minutes > 0:
+            self.minutes.set_quietly(str(looks.nearest([(m, l) for m, l in looks.SLIDESHOW_MINUTES], minutes)))
+        self.show_folder(folder)
+        self.show_slideshow_rows(minutes > 0 and bool(folder))
+        self.autohide.set_quietly(looks.truthy(self.shell.get("taskbar_autohide", "false")))
+        if self.settings is None:
+            self.motion.set_quietly(looks.truthy(self.shell.get("reduce_motion", "false")))
+        self.show_accent(util.read_desktop(), wall_colour)
+        self.mark_current()
+
+    @staticmethod
+    def screen_title(out):
+        title = randr.title(out)
+        return title if title == out["name"] else "%s (%s)" % (title, out["name"])
+
+    def show_folder(self, folder):
+        if folder:
+            self.folder_button.set_label(os.path.basename(folder.rstrip("/")) or folder)
+            self.folder_button.set_tooltip_text(folder)
+        else:
+            self.folder_button.set_label("Choose a folder…")
+            self.folder_button.set_tooltip_text(None)
+
+    def show_slideshow_rows(self, on):
+        widgets.show(self.folder_row, on)
+        widgets.show(self.minutes_row, on)
+
+    def show_accent(self, desktop, wall_colour):
+        own = looks.chosen_accent(desktop)
+        if wall_colour:
+            self.wall_colour = wall_colour
+            self.swatches.set_wallpaper_colour(wall_colour)
+        presets = [c for c, _ in looks.ACCENTS]
+        if own and own not in presets and not self.swatches.has(own):
+            self.swatches.set_colours(looks.ACCENTS, getattr(self, "wall_colour", None), custom=own)
+        self.swatches.set_chosen(own or "wallpaper")
+        if own:
+            name = dict(looks.ACCENTS).get(own, "your own colour")
+            self.accent_row.set_subtitle("Buttons, switches and highlights use %s. Choose “From wallpaper” "
+                                         "to follow the wallpaper again." % name.lower() if own in presets
+                                         else "Buttons, switches and highlights use your own colour (%s). "
+                                         "Choose “From wallpaper” to follow the wallpaper again." % own)
+        else:
+            self.accent_row.set_subtitle("From wallpaper: buttons, switches and highlights take the "
+                                         "wallpaper's colour and change with it. Or choose a colour.")
 
     def load_thumbnails(self):
         """[(path, name, pixbuf)] for KiteOS's wallpapers and, if it is not
@@ -145,30 +348,72 @@ class Page(BasePage):
         self.flow.add(child)
         return child
 
+    def target_picture(self):
+        """The picture of the screen being chosen for (else the shared one)."""
+        if self.target != EVERY_SCREEN:
+            own = self.shell.get(looks.wallpaper_key(self.target))
+            if own:
+                return own
+        return util.read_desktop().get("wallpaper")
+
     def mark_current(self):
+        current = self.target_picture()
+        if current and current not in self.children and os.path.isfile(current) and self.loaded:
+            try:
+                self.add_thumbnail(current, "Your picture", widgets.load_cover(current, *THUMB)).show_all()
+            except GLib.Error:
+                pass
         for path, child in self.children.items():
             context = child.get_style_context()
-            if path == self.current:
+            if path == current:
                 context.add_class("kite-chosen")
             else:
                 context.remove_class("kite-chosen")
 
-    def fill_icons(self, themes):
+    def fill_themes(self, found):
+        themes, cursors = found
         current = self.settings.get_string("icon-theme")
         if current and current not in [t[0] for t in themes]:
             themes = [(current, current)] + themes
         self.icons.set_items(themes, current)
-        self.icons.set_sensitive(len(themes) > 1)
+        cursor = self.settings.get_string("cursor-theme")
+        if cursor and cursor not in [t[0] for t in cursors]:
+            cursors = [(cursor, cursor)] + cursors
+        self.cursor_theme.set_items(cursors, cursor)
 
     # ----------------------------------------------------------------- changes --
+    def set_shell(self, key, value, then=None):
+        """A choice of the shell's (kite-shell-config set kite-shell KEY VALUE)."""
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        self.shell[key] = str(value)
+        kiteui.run_async(lambda: util.wf_set("kite-shell", key, value), then)
+
+    def on_target(self, value):
+        self.target = value
+        self.mark_current()
+
     def set_wallpaper(self, path):
+        if self.target != EVERY_SCREEN:
+            self.set_shell(looks.wallpaper_key(self.target), path)
+            self.mark_current()
+            return
         try:
             util.write_desktop(wallpaper=path)
         except OSError as e:
             kiteui.message(self.window, "The wallpaper could not be saved", str(e), error=True)
             return
+        # one picture for every screen: the screens' own ones go
+        own = [k for k in self.shell if k.startswith("wallpaper_") and k != "wallpaper_fit"]
+        for key in own:
+            self.shell.pop(key, None)
+        if own:
+            kiteui.run_async(lambda: [util.wf_unset("kite-shell", k) for k in own])
         self.current = path
         self.mark_current()
+        if looks.chosen_accent(util.read_desktop()) is None:
+            # the swatch "From wallpaper" shows the new picture's colour
+            self.later(wallpaper_accent, lambda colour: colour and self.swatches.set_wallpaper_colour(colour))
 
     def on_wallpaper(self, _flow, child):
         if getattr(child, "path", None):
@@ -186,8 +431,97 @@ class Page(BasePage):
                 return
         self.set_wallpaper(path)
 
+    def on_fit(self, value):
+        if value == "fill":
+            self.shell.pop("wallpaper_fit", None)
+            kiteui.run_async(lambda: util.wf_unset("kite-shell", "wallpaper_fit"))
+        else:
+            self.set_shell("wallpaper_fit", value)
+
+    def on_slideshow(self, on):
+        folder = self.shell.get("slideshow_folder")
+        if on and not folder:
+            folder = self.ask_folder()
+            if not folder:
+                self.slideshow.set_quietly(False)
+                return
+            self.set_shell("slideshow_folder", folder)
+            self.show_folder(folder)
+        self.set_shell("slideshow_minutes", (self.minutes.get_active_id() or "30") if on else "0")
+        self.show_slideshow_rows(on)
+
+    def ask_folder(self):
+        dialog = Gtk.FileChooserNative(title="Pictures for the slideshow", transient_for=self.window,
+                                       action=Gtk.FileChooserAction.SELECT_FOLDER, accept_label="Choose")
+        folder = self.shell.get("slideshow_folder") or GLib.get_user_special_dir(
+            GLib.UserDirectory.DIRECTORY_PICTURES)
+        if folder and os.path.isdir(folder):
+            dialog.set_current_folder(folder)
+        path = dialog.get_filename() if dialog.run() == Gtk.ResponseType.ACCEPT else None
+        dialog.destroy()
+        return path
+
+    def on_folder(self, _button):
+        folder = self.ask_folder()
+        if folder:
+            self.set_shell("slideshow_folder", folder)
+            self.show_folder(folder)
+
+    def on_minutes(self, value):
+        if self.slideshow.get_active():
+            self.set_shell("slideshow_minutes", value)
+
+    def on_swatch(self, key):
+        if key == "custom":
+            key = self.ask_colour()
+            if key is None:
+                return
+        colour = None if key == "wallpaper" else looks.parse_colour(key)
+        try:
+            util.write_desktop(accent=colour)
+        except OSError as e:
+            kiteui.message(self.window, "The colour could not be saved", str(e), error=True)
+            return
+        self.show_accent(util.read_desktop(), None)
+        kiteui.run_async(run_accent)
+
+    def ask_colour(self):
+        dialog = Gtk.ColorChooserDialog(title="Choose an accent colour", transient_for=self.window, modal=True)
+        kiteui.add_class(dialog, "kite-window")
+        own = looks.chosen_accent(util.read_desktop())
+        start = Gdk.RGBA()
+        start.parse(own or getattr(self, "wall_colour", None) or "#0078D4")
+        dialog.set_rgba(start)
+        dialog.set_use_alpha(False)
+        answer = dialog.run()
+        rgba = dialog.get_rgba()
+        dialog.destroy()
+        if answer != Gtk.ResponseType.OK:
+            return None
+        return "#%02X%02X%02X" % tuple(int(round(c * 255)) for c in (rgba.red, rgba.green, rgba.blue))
+
+    def on_align(self, value):
+        try:
+            util.write_desktop(taskbar_align=value)
+        except OSError as e:
+            kiteui.message(self.window, "The setting could not be saved", str(e), error=True)
+
     def on_text_size(self, value):
         self.settings.set_double("text-scaling-factor", float(value))
+
+    def on_font(self, key, title):
+        family, size = looks.split_font(self.settings.get_string(key))
+        chosen = widgets.choose_from_list(self.window, title, font_families(self.window), family,
+                                          placeholder="Search fonts")
+        if chosen:
+            self.settings.set_string(key, looks.join_font(chosen, size))
+            button = self.font_button if key == "font-name" else self.document_button
+            button.set_label(chosen)
+            button.set_tooltip_text("%s, %s pt" % (chosen, size))
+
+    def on_cursor_theme(self, value):
+        self.settings.set_string("cursor-theme", value)
+        kiteui.run_async(lambda: util.wf_set("input", "cursor_theme", value))
 
     def on_cursor_size(self, value):
         self.settings.set_int("cursor-size", int(value))
@@ -196,8 +530,30 @@ class Page(BasePage):
     def on_icons(self, theme):
         self.settings.set_string("icon-theme", theme)
 
-    def on_align(self, value):
-        try:
-            util.write_desktop(taskbar_align=value)
-        except OSError as e:
-            kiteui.message(self.window, "The setting could not be saved", str(e), error=True)
+    def on_motion(self, reduce):
+        if self.settings is not None:
+            self.settings.set_boolean("enable-animations", not reduce)
+        self.set_shell("reduce_motion", reduce)
+
+    def on_reset(self, _button):
+        if not kiteui.confirm(
+                self.window, "Reset the desktop?",
+                "These go back to how KiteOS sets them up:\n"
+                "•  the wallpaper (every screen and the slideshow) and the accent colour\n"
+                "•  the theme and icons\n"
+                "•  the taskbar: pinned apps, alignment and auto-hide\n"
+                "•  Start's pinned apps and folders\n"
+                "•  where the desktop icons are, and the number of desktops\n\n"
+                "Your files, your apps and their settings stay as they are. The taskbar and the desktop "
+                "start again, which takes a moment.",
+                ok="Reset", destructive=True):
+            return
+
+        def done(ok):
+            if not ok:
+                kiteui.message(self.window, "The desktop could not be reset",
+                               "kite-shell-config reset-desktop did not finish.", error=True)
+            elif self.on_screen:
+                self.shown()
+
+        kiteui.run_async(lambda: util.run([util.shell_config(), "reset-desktop"], timeout=60)[0] == 0, done)

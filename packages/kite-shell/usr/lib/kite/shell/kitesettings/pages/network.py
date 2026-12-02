@@ -11,6 +11,11 @@ connection or asked for every time by the shell's secret agent, secret flags
 0 or 2), a hidden network, the addresses and DNS of a connection (automatic
 or fixed, IPv4 and IPv6, metered) and the proxy apps are told about (GNOME's
 proxy settings, org.gnome.system.proxy). VPNs have their own page (vpn.py).
+
+Flight mode (the shell's: `kite-shell-action flight-mode on|off`, its state
+in shell.ini, watched with one Gio file monitor while the page is on screen)
+and the mobile hotspot (a NetworkManager connection in mode "ap", shared
+IPv4, WPA2; it never starts by itself) are at the top and the bottom.
 """
 import gi
 
@@ -19,7 +24,8 @@ from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import net, netconf, netdialogs, widgets  # noqa: E402
+from .. import hotspot, net, netconf, netdialogs, widgets  # noqa: E402
+from ..formdialog import FormDialog  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 try:
@@ -74,14 +80,18 @@ class Page(BasePage):
     title = "Network"
     icon = "network-wireless-symbolic"
     keywords = ("wifi", "wi-fi", "wireless", "internet", "ethernet", "wired", "lan", "ip", "address",
-                "password", "router", "dns", "hotspot", "connection")
-    rows = (("wifi", "Wi-Fi", "wireless on off"),
+                "password", "router", "dns", "hotspot", "connection", "flight", "airplane", "aeroplane",
+                "tethering", "share")
+    rows = (("flight", "Flight mode", "airplane aeroplane plane wireless off radio"),
+            ("wifi", "Wi-Fi", "wireless on off"),
             ("networks", "Wi-Fi networks", "connect password forget work enterprise 802.1x peap eduroam"),
             ("hidden", "Join a hidden network", "hidden ssid name not shown"),
             ("wired", "Wired network", "ethernet cable lan"),
             ("details", "Connection details", "ip address router gateway dns hardware mac"),
             ("ip-settings", "IP settings", "fixed static ip address dns manual dhcp metered ipv6"),
-            ("proxy", "Proxy", "proxy server pac script http"))
+            ("proxy", "Proxy", "proxy server pac script http"),
+            ("hotspot", "Mobile hotspot", "share internet tethering access point phone"),
+            ("hotspot-edit", "Hotspot name and password", "ssid password band 5 ghz"))
 
     def build(self):
         self.client = None
@@ -93,6 +103,13 @@ class Page(BasePage):
 
         self.message = Gtk.Box()
         widgets.show(self.message, False)
+        self.monitor = None
+        self.flight_busy = False
+
+        self.flight_switch = widgets.switch(False, self.on_flight)
+        self.flight_row = self.row("flight", "Off", control=self.flight_switch, icon="airplane-mode-symbolic")
+        self.flight_card = kiteui.Card()
+        self.flight_card.add_row(self.flight_row)
 
         self.wifi_switch = widgets.switch(False, self.on_wifi_switch)
         self.wifi_row = self.row("wifi", "", control=self.wifi_switch, icon="network-wireless-symbolic")
@@ -130,14 +147,35 @@ class Page(BasePage):
         self.proxy_section = widgets.section("Proxy", proxy_card)
         widgets.show(self.proxy_section, proxy_schema() is not None)
 
+        self.hotspot_busy = False
+        self.hotspot_switch = widgets.switch(False, self.on_hotspot)
+        self.hotspot_row = self.row("hotspot", "", control=self.hotspot_switch,
+                                    icon="network-wireless-hotspot-symbolic")
+        self.hotspot_name = kiteui.label("", "kite-muted", ellipsize=True)
+        self.hotspot_name.set_max_width_chars(24)
+        hotspot_edit = kiteui.pill_button("Edit", compact=True)
+        hotspot_edit.connect("clicked", self.on_hotspot_edit)
+        self.hotspot_edit_row = self.row("hotspot-edit", "", widgets.buttons(self.hotspot_name, hotspot_edit),
+                                         icon="dialog-password-symbolic", title="Name and password")
+        hotspot_card = kiteui.Card()
+        hotspot_card.add_row(self.hotspot_row)
+        hotspot_card.add_row(self.hotspot_edit_row)
+        self.hotspot_note = widgets.note("")
+        self.hotspot_section = self.anchor("hotspot", widgets.section("Mobile hotspot", hotspot_card,
+                                                                      self.hotspot_note))
+        self.anchor("hotspot-edit", self.hotspot_section)
+        widgets.show(self.hotspot_section, False)
+
         self.empty = Gtk.Box()
         widgets.show(self.empty, False)
-        return widgets.column(self.message, self.empty, self.wifi_section, self.networks_section,
-                              self.wired_section, self.details_section, self.proxy_section)
+        return widgets.column(self.message, self.flight_card, self.empty, self.wifi_section,
+                              self.networks_section, self.wired_section, self.details_section,
+                              self.hotspot_section, self.proxy_section)
 
     # ------------------------------------------------------------ life cycle --
     def shown(self):
         self.show_proxy()
+        self.watch_flight()
         if NM is None:
             self.show_empty("network-offline-symbolic", "Network settings are not available",
                             "The NetworkManager library for Python (gir1.2-nm-1.0) is not installed.")
@@ -181,6 +219,9 @@ class Page(BasePage):
                 self.watch(dev, "notify::carrier", self.queue_refresh)
 
     def hidden(self):
+        if self.monitor is not None:
+            self.monitor.cancel()
+            self.monitor = None
         if self.scan_timer:
             GLib.source_remove(self.scan_timer)
             self.scan_timer = 0
@@ -236,7 +277,8 @@ class Page(BasePage):
             self.empty.remove(child)
         self.empty.pack_start(kiteui.empty_state(icon, title, text), True, True, 0)
         widgets.show(self.empty)
-        for part in (self.wifi_section, self.networks_section, self.wired_section, self.details_section):
+        for part in (self.wifi_section, self.networks_section, self.wired_section, self.details_section,
+                     self.hotspot_section):
             widgets.show(part, False)
 
     def say(self, text, kind=None):
@@ -267,6 +309,7 @@ class Page(BasePage):
         self.show_wifi(wifi)
         self.show_wired(wired)
         self.show_details(wifi, wired)
+        self.show_hotspot(wifi, wired)
         return False
 
     def show_wifi(self, wifi):
@@ -283,6 +326,8 @@ class Page(BasePage):
             self.wifi_row.set_subtitle("Switched off by the computer's Wi-Fi key or switch")
         elif not on:
             self.wifi_row.set_subtitle("Off")
+        elif self.active_hotspot(wifi) is not None:
+            self.wifi_row.set_subtitle("In use for the mobile hotspot")
         elif active_name is not None:
             self.wifi_row.set_subtitle("Connected to %s" % (active_name or "a hidden network"))
         elif self.busy_ssid:
@@ -315,6 +360,9 @@ class Page(BasePage):
         NetworkManager names the connection but not the access point."""
         if wifi.get_state() != NM.DeviceState.ACTIVATED:
             return None, None
+        active = wifi.get_active_connection()
+        if active is not None and active.get_connection() is not None and nmconn.is_hotspot(active.get_connection()):
+            return None, None                       # this computer is the access point
         ap = wifi.get_active_access_point()
         if ap is not None:
             return ssid_text(ap), ap.get_path()
@@ -595,6 +643,198 @@ class Page(BasePage):
                 self.client.activate_connection_async(remote, dev, None, None, self.on_activated, remote.get_id())
         if self.on_screen:
             self.say("The new IP settings are in use.")
+        self.queue_refresh()
+
+    # ------------------------------------------------------------- flight mode --
+    def watch_flight(self):
+        """Show flight mode as the shell has it, and follow it while the page
+        is on screen (the quick-settings tile changes it too)."""
+        self.show_flight()
+        if self.monitor is None:
+            try:
+                self.monitor = Gio.File.new_for_path(hotspot.shell_ini()).monitor_file(Gio.FileMonitorFlags.NONE, None)
+                self.monitor.connect("changed", lambda *_: self.show_flight())
+            except GLib.Error:
+                self.monitor = None
+
+    def show_flight(self):
+        if self.flight_busy:
+            return
+        self.later(hotspot.flight_mode, self.fill_flight)
+
+    def fill_flight(self, on):
+        self.flight_switch.set_quietly(bool(on))
+        self.flight_row.set_subtitle("On: Wi-Fi, Bluetooth and mobile broadband are off" if on else
+                                     "Off. Turn it on to stop all wireless communication, as on a plane.")
+
+    def on_flight(self, on):
+        self.flight_busy = True
+        self.flight_row.set_subtitle("Turning on…" if on else "Turning off…")
+
+        def done(result):
+            ok, why = result
+            self.flight_busy = False
+            if not ok and self.on_screen:
+                self.say("Flight mode could not be turned %s: %s." % ("on" if on else "off", why), "error")
+            self.show_flight()
+            self.queue_refresh()
+
+        kiteui.run_async(lambda: hotspot.set_flight_mode(on), done,
+                         lambda e: done((False, str(e))))
+
+    # ---------------------------------------------------------- mobile hotspot --
+    def hotspot_connections(self):
+        if self.client is None:
+            return []
+        return [c for c in self.client.get_connections() if nmconn.is_hotspot(c)]
+
+    def active_hotspot(self, wifi):
+        active = wifi.get_active_connection() if wifi is not None else None
+        conn = active.get_connection() if active is not None else None
+        return active if conn is not None and nmconn.is_hotspot(conn) else None
+
+    def show_hotspot(self, wifi, wired):
+        can = wifi is not None and bool(wifi.get_capabilities() & NM.DeviceWifiCapabilities.AP)
+        widgets.show(self.hotspot_section, can)
+        if not can:
+            return
+        saved = self.hotspot_connections()
+        form = nmconn.hotspot_form(saved[0]) if saved else None
+        active = self.active_hotspot(wifi)
+        running = active is not None and wifi.get_state() == NM.DeviceState.ACTIVATED
+        starting = active is not None and not running
+        radio = self.client.wireless_get_enabled() and self.client.wireless_hardware_get_enabled()
+        self.hotspot_switch.set_quietly(active is not None)
+        self.hotspot_switch.set_sensitive(radio and not self.hotspot_busy)
+        if not radio:
+            words = "Turn Wi-Fi on to share a connection"
+        elif running:
+            words = "On: phones and other devices can join “%s”" % (form["ssid"] if form else "")
+        elif starting or self.hotspot_busy:
+            words = "Starting…"
+        else:
+            words = "Off. Share this computer's internet connection with phones and other devices."
+        self.hotspot_row.set_subtitle(words)
+        if form:
+            self.hotspot_name.set_text(form["ssid"])
+            self.hotspot_edit_row.set_subtitle("Band: %s" % hotspot.band_words(form["band"]))
+        else:
+            self.hotspot_name.set_text(hotspot.default_name())
+            self.hotspot_edit_row.set_subtitle("A password is made when you first turn it on")
+        cable = any(d.get_state() == NM.DeviceState.ACTIVATED for d in wired)
+        self.hotspot_note.set_text(
+            "This computer's Wi-Fi becomes the hotspot, so its own Wi-Fi connection is left while it is on; "
+            "the internet it shares comes from %s. A hotspot uses more battery." %
+            ("the wired connection" if cable else "a cable or a mobile modem"))
+
+    def on_hotspot(self, on):
+        wifi = self.wifi_device()
+        if self.client is None or wifi is None:
+            return
+        self.say("")
+        if not on:
+            active = self.active_hotspot(wifi)
+            if active is not None:
+                self.client.deactivate_connection_async(active, None, self.on_hotspot_stopped, None)
+            return
+        saved = self.hotspot_connections()
+        self.hotspot_busy = True
+        if saved:
+            self.client.activate_connection_async(saved[0], wifi, None, None, self.on_hotspot_started, None)
+        else:
+            form = {"ssid": hotspot.default_name(), "password": hotspot.new_password(), "band": ""}
+            self.client.add_and_activate_connection_async(nmconn.hotspot_connection(form), wifi, None, None,
+                                                          self.on_hotspot_added, None)
+        self.queue_refresh()
+
+    def on_hotspot_added(self, client, result, _data):
+        try:
+            client.add_and_activate_connection_finish(result)
+        except GLib.Error as e:
+            self.hotspot_failed(e.message)
+        self.hotspot_busy = False
+        self.queue_refresh()
+
+    def on_hotspot_started(self, client, result, _data):
+        try:
+            client.activate_connection_finish(result)
+        except GLib.Error as e:
+            self.hotspot_failed(e.message)
+        self.hotspot_busy = False
+        self.queue_refresh()
+
+    def on_hotspot_stopped(self, client, result, _data):
+        try:
+            client.deactivate_connection_finish(result)
+        except GLib.Error as e:
+            if self.on_screen:
+                self.say("The hotspot could not be turned off: %s" % e.message, "error")
+        self.queue_refresh()
+
+    def hotspot_failed(self, reason):
+        if self.on_screen:
+            self.say("The hotspot could not start: %s" % reason, "error")
+
+    def on_hotspot_edit(self, _button):
+        saved = self.hotspot_connections()
+        if not saved:
+            self.edit_hotspot(None, {"ssid": hotspot.default_name(), "password": hotspot.new_password(),
+                                     "band": ""})
+            return
+        remote = saved[0]
+
+        def got(conn, result, _data):
+            form = nmconn.hotspot_form(conn)
+            try:
+                secrets = conn.get_secrets_finish(result)
+                if secrets is not None:
+                    conn.update_secrets(NM.SETTING_WIRELESS_SECURITY_SETTING_NAME, secrets)
+                    form = nmconn.hotspot_form(conn)
+            except GLib.Error:
+                pass                                # the password is typed again
+            if self.on_screen:
+                self.edit_hotspot(conn, form)
+
+        remote.get_secrets_async(NM.SETTING_WIRELESS_SECURITY_SETTING_NAME, None, got, None)
+
+    def edit_hotspot(self, remote, current):
+        form = FormDialog(self.window, "Mobile hotspot",
+                          "Phones and other devices join the hotspot with this name and password.",
+                          ok="Save")
+        form.entry("ssid", "Network name", current["ssid"])
+        form.entry("password", "Password", current["password"], password=True,
+                   hint="At least 8 characters.")
+        form.drop("band", "Band", list(hotspot.BANDS), current.get("band") or "")
+        form.check = hotspot.check_hotspot
+        values = form.ask()
+        if values is None or self.client is None:
+            return
+        if remote is None:
+            conn = nmconn.hotspot_connection(values)
+            self.client.add_connection_async(conn, True, None, self.on_hotspot_saved, None)
+            return
+        nmconn.hotspot_connection(values, remote)
+        remote.commit_changes_async(True, None, self.on_hotspot_committed, None)
+
+    def on_hotspot_saved(self, client, result, _data):
+        try:
+            client.add_connection_finish(result)
+        except GLib.Error as e:
+            if self.on_screen:
+                self.say("The hotspot settings were not saved: %s" % e.message, "error")
+        self.queue_refresh()
+
+    def on_hotspot_committed(self, remote, result, _data):
+        try:
+            remote.commit_changes_finish(result)
+        except GLib.Error as e:
+            if self.on_screen:
+                self.say("The hotspot settings were not saved: %s" % e.message, "error")
+            return
+        wifi = self.wifi_device()
+        if wifi is not None and self.active_hotspot(wifi) is not None and self.client is not None:
+            # a running hotspot takes the new name and password by starting again
+            self.client.activate_connection_async(remote, wifi, None, None, self.on_hotspot_started, None)
         self.queue_refresh()
 
     # ------------------------------------------------------------------ proxy --

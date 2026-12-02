@@ -66,7 +66,8 @@ PLUMBING = {"polkit-mate-authentication-agent-1.desktop", "polkit-gnome-authenti
             "lxpolkit.desktop", "xfce-polkit.desktop", "xdg-user-dirs.desktop", "xdg-user-dirs-kde.desktop",
             "gnome-keyring-pkcs11.desktop", "gnome-keyring-secrets.desktop", "gnome-keyring-ssh.desktop",
             "at-spi-dbus-bus.desktop", "pulseaudio.desktop", "print-applet.desktop",
-            "geoclue-demo-agent.desktop", "user-dirs-update-gtk.desktop", "spice-vdagent.desktop"}
+            "geoclue-demo-agent.desktop", "user-dirs-update-gtk.desktop", "spice-vdagent.desktop",
+            "kite-nightlight.desktop"}            # Settings > Display > Night light
 
 
 def is_plumbing(file, entry):

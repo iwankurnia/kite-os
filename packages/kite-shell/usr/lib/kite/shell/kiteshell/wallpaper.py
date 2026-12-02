@@ -13,9 +13,33 @@ monitor. `hooks` are called as HOOK(monitor, overlay, window, added) when a
 monitor's surface comes or goes. A press on the bare wallpaper (any
 monitor) closes the shell's pop-ups and Start.
 
+Per screen and slideshow (`[kite-shell]` in shell.ini, kiteshell/shellconf.py):
+
+    wallpaper_<OUTPUT>    a picture for that screen alone (wallpaper_HDMI-A-1);
+                          the others keep desktop.json's
+    wallpaper_fit         how a picture fills a screen of another shape: fill
+                          (the default: covers it, the rest cut evenly), fit
+                          (whole, bands of the accent darkened round it),
+                          stretch, centre (its own size), tile
+    wallpaper_fit_<OUTPUT>  the same for one screen
+    slideshow_folder      a folder of pictures shown in turn (name order) on
+    slideshow_minutes     every screen without a picture of its own, every N
+                          minutes; 0 or missing: no slideshow
+
+The slideshow is one GLib timeout at that interval. It does not run in
+Battery saver (/run/kite/power says "saving"; watched only while a slideshow
+is set) and it waits while the screen is off or locked: when the time comes
+the next picture is put up from the wallpaper's next frame, and the
+compositor sends no frames to a screen that is off, so the timer is set
+again only once the screen shows; nothing is decoded for a screen nobody
+sees. The accent colour stays the one of desktop.json's picture (a theme
+written every few minutes would restyle every app each time).
+
 Costs nothing while idle: the picture is decoded once per monitor size, kept
 as one surface, and drawn only when the compositor asks for the background.
-One inotify watch on ~/.config/kite.
+One inotify watch on ~/.config/kite, and the shell's one on shell.ini. With
+a slideshow: one wake every N minutes (none in Battery saver) and one
+picture decoded per screen at each change.
 """
 import json
 import os
@@ -23,6 +47,12 @@ import os
 DEFAULT = "/usr/share/backgrounds/kite/bloom.jpg"
 NAMESPACE = "kite-wallpaper"
 ACCENT = "/usr/lib/kite/desktop/kite-accent"
+POWER_STATE = os.environ.get("KITE_POWER_STATE", "/run/kite/power")
+PICTURES = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff")
+SCREEN_KEY = "wallpaper_"
+FIT_KEY = "wallpaper_fit"
+FITS = ("fill", "fit", "stretch", "centre", "tile")
+LOCK_NAME = "org.kiteos.Lock"
 
 
 def config_path():
@@ -41,6 +71,94 @@ def wallpaper_path(config=None, default=DEFAULT):
     if isinstance(value, str) and value.strip():
         return os.path.expanduser(value.strip())
     return default
+
+
+def screen_keys(choices):
+    """The per-screen picture keys of CHOICES (not the fit keys)."""
+    return [k for k in (choices or {}) if k.startswith(SCREEN_KEY) and not k.startswith(FIT_KEY)]
+
+
+def fit_mode(choices, output=None):
+    """How the picture fills screen OUTPUT: wallpaper_fit_<OUTPUT>, else
+    wallpaper_fit, else "fill". "center" is taken as "centre"."""
+    for key in ((FIT_KEY + "_" + output) if output else None, FIT_KEY):
+        value = str((choices or {}).get(key) or "").strip().lower() if key else ""
+        if value == "center":
+            value = "centre"
+        if value in FITS:
+            return value
+    return "fill"
+
+
+def placement(mode, image_width, image_height, width, height):
+    """Where the picture goes on a WIDTH x HEIGHT screen for MODE (not
+    tile): (scaled width, scaled height, x, y) with x and y the picture's
+    top left corner on the screen (negative where it is cut)."""
+    if image_width <= 0 or image_height <= 0 or width <= 0 or height <= 0:
+        return max(width, 0), max(height, 0), 0, 0
+    if mode == "stretch":
+        return width, height, 0, 0
+    if mode == "centre":
+        w, h = image_width, image_height
+    else:
+        ratio = (min if mode == "fit" else max)(width / image_width, height / image_height)
+        w = max(1, int(round(image_width * ratio)))
+        h = max(1, int(round(image_height * ratio)))
+        if mode != "fit":
+            w, h = max(width, w), max(height, h)
+    return w, h, (width - w) // 2, (height - h) // 2
+
+
+def screen_picture(choices, output, fallback):
+    """The picture for screen OUTPUT: CHOICES' wallpaper_<OUTPUT> when it
+    names a file that is there, else FALLBACK."""
+    if output and output != "fit" and not output.startswith("fit_"):
+        value = (choices or {}).get(SCREEN_KEY + output)
+        if value:
+            value = os.path.expanduser(value.strip())
+            if os.path.isfile(value):
+                return value
+    return fallback
+
+
+def slideshow_pictures(folder):
+    """The pictures in FOLDER, in name order (case aside); [] if none."""
+    try:
+        names = os.listdir(os.path.expanduser(folder))
+    except (OSError, TypeError):
+        return []
+    found = [n for n in names if n.lower().endswith(PICTURES) and not n.startswith(".")]
+    return [os.path.join(os.path.expanduser(folder), n) for n in sorted(found, key=lambda n: n.casefold())]
+
+
+def next_picture(pictures, current):
+    """The one after CURRENT in PICTURES (round to the first), or the first."""
+    if not pictures:
+        return None
+    try:
+        return pictures[(pictures.index(current) + 1) % len(pictures)]
+    except ValueError:
+        return pictures[0]
+
+
+def slideshow_settings(choices):
+    """(folder, minutes) from shell.ini's choices; minutes 0: no slideshow."""
+    folder = (choices or {}).get("slideshow_folder") or ""
+    try:
+        minutes = int(float((choices or {}).get("slideshow_minutes") or 0))
+    except ValueError:
+        minutes = 0
+    if not folder.strip() or minutes <= 0:
+        return None, 0
+    return folder.strip(), max(1, minutes)
+
+
+def saving(path=None):
+    try:
+        with open(path or POWER_STATE, encoding="utf-8") as f:
+            return f.read().strip() == "saving"
+    except OSError:
+        return False
 
 
 def cover(image_width, image_height, width, height):
@@ -79,8 +197,17 @@ class Wallpaper:
         self.hooks = []                         # HOOK(monitor, overlay, window, added)
         self.windows = {}                       # monitor -> window
         self.overlays = {}                      # monitor -> Gtk.Overlay
-        self.cache = {}                         # (width, height, scale) -> surface
+        self.cache = {}                         # (path, width, height, scale) -> surface
+        self.choices = {}                       # shell.ini's [kite-shell]
+        self.slide = None                       # the slideshow's picture now, or None
+        self.slide_timer = 0
+        self.slide_tick = None                  # (window, tick id) waiting for a frame
+        self.slide_minutes = 0
+        self.power_monitor = None
         self.display = Gdk.Display.get_default()
+        from . import shellconf
+        self.choices = shellconf.values()
+        shellconf.watch(self.on_choices)
         self.display.connect("monitor-added", lambda _d, m: self.add(m))
         self.display.connect("monitor-removed", lambda _d, m: self.remove(m))
         for i in range(self.display.get_n_monitors()):
@@ -94,6 +221,7 @@ class Wallpaper:
         self.monitor.connect("changed", self.on_config_changed)
         # At login kite-accent is run by the session's set-up (kite-shell-init),
         # so it is not run again here (A1-7).
+        self.setup_slideshow()
 
     # ---- monitors ----
     def add(self, monitor):
@@ -114,6 +242,7 @@ class Wallpaper:
         GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
         from gi.repository import Gdk
         area = Gtk.DrawingArea()
+        area.kite_monitor = monitor
         area.connect("draw", self.on_draw)
         area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         area.connect("button-press-event", lambda *_a: close_popups(self.app) and False)
@@ -151,39 +280,93 @@ class Wallpaper:
     def trim_cache(self):
         """Forget pictures in sizes no monitor has any more."""
         sizes = set()
-        for win in self.windows.values():
+        for monitor, win in self.windows.items():
             child = self.picture_area(win)
             if child is not None:
-                sizes.add((child.get_allocated_width(), child.get_allocated_height(),
-                           child.get_scale_factor()))
+                path, mode = self.picture_for(monitor)
+                size = (path, child.get_allocated_width(), child.get_allocated_height(), child.get_scale_factor())
+                sizes.add(size if mode == "fill" else size + (mode,))
         for key in [k for k in self.cache if k not in sizes]:
             del self.cache[key]
 
     # ---- the picture ----
-    def render(self, width, height, scale, window):
+    def path_for(self, monitor):
+        """The picture for MONITOR: its own (wallpaper_<OUTPUT>), else the
+        slideshow's, else desktop.json's."""
+        return self.picture_for(monitor)[0]
+
+    def cache_key(self, monitor, width, height, scale):
+        """The key the picture drawn on MONITOR at that size is kept under
+        (the desktop icons read it to see how light the picture is)."""
+        path, mode = self.picture_for(monitor)
+        key = (path, width, height, scale)
+        return key if mode == "fill" else key + (mode,)
+
+    def picture_for(self, monitor):
+        """(picture, fit) for MONITOR."""
+        fallback = self.slide or self.path
+        keys = [k for k in self.choices if k.startswith(SCREEN_KEY)]
+        if not keys:
+            return fallback, "fill"
+        from . import screens
+        try:
+            name = screens.output_name(monitor)
+        except Exception:
+            name = None
+        return screen_picture(self.choices, name, fallback), fit_mode(self.choices, name)
+
+    def render(self, width, height, scale, window, picture=None, mode="fill", backdrop=(0.11, 0.16, 0.23)):
         from gi.repository import Gdk, GdkPixbuf, GLib
-        for path in (self.path, DEFAULT):
+        W, H = width * scale, height * scale
+        for path in (picture or self.path, self.path, DEFAULT):
             try:
                 info = GdkPixbuf.Pixbuf.get_file_info(path)
                 if info is None or info[0] is None:
                     continue
                 _format, image_width, image_height = info
-                w, h, x, y = cover(image_width, image_height, width * scale, height * scale)
-                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, w, h, False)
-                x = min(x, max(0, pixbuf.get_width() - width * scale))
-                y = min(y, max(0, pixbuf.get_height() - height * scale))
-                pixbuf = pixbuf.new_subpixbuf(x, y, min(width * scale, pixbuf.get_width()),
-                                              min(height * scale, pixbuf.get_height()))
-                return Gdk.cairo_surface_create_from_pixbuf(pixbuf, scale, window)
+                if mode == "fill":
+                    w, h, x, y = cover(image_width, image_height, W, H)
+                    pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, w, h, False)
+                    x = min(x, max(0, pixbuf.get_width() - W))
+                    y = min(y, max(0, pixbuf.get_height() - H))
+                    pixbuf = pixbuf.new_subpixbuf(x, y, min(W, pixbuf.get_width()), min(H, pixbuf.get_height()))
+                    return Gdk.cairo_surface_create_from_pixbuf(pixbuf, scale, window)
+                # The other fits: the picture on a backdrop of the accent, darkened.
+                canvas = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, W, H)
+                r, g, b = (max(0, min(255, int(c * 255))) for c in backdrop)
+                canvas.fill((r << 24) | (g << 16) | (b << 8) | 0xFF)
+                if mode == "tile":
+                    tile = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, image_width * scale,
+                                                                   image_height * scale, True)
+                    tw, th = tile.get_width(), tile.get_height()
+                    for ty in range(0, H, th):
+                        for tx in range(0, W, tw):
+                            tile.copy_area(0, 0, min(tw, W - tx), min(th, H - ty), canvas, tx, ty)
+                else:
+                    w, h, x, y = placement(mode, image_width * (scale if mode == "centre" else 1),
+                                           image_height * (scale if mode == "centre" else 1), W, H)
+                    pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, w, h, False)
+                    sx, sy = max(0, -x), max(0, -y)
+                    dx, dy = max(0, x), max(0, y)
+                    cw, ch = min(w - sx, W - dx), min(h - sy, H - dy)
+                    if cw > 0 and ch > 0:
+                        pixbuf.composite(canvas, dx, dy, cw, ch, x, y, 1.0, 1.0,
+                                         GdkPixbuf.InterpType.NEAREST, 255)
+                return Gdk.cairo_surface_create_from_pixbuf(canvas, scale, window)
             except GLib.Error as e:
                 print("kiteshell.wallpaper: %s: %s" % (path, e.message))
         return None
 
     def on_draw(self, area, cr):
         width, height = area.get_allocated_width(), area.get_allocated_height()
-        key = (width, height, area.get_scale_factor())
+        path, mode = self.picture_for(getattr(area, "kite_monitor", None))
+        key = (path, width, height, area.get_scale_factor()) if mode == "fill" else \
+            (path, width, height, area.get_scale_factor(), mode)
         if key not in self.cache:
-            self.cache[key] = self.render(width, height, key[2], area.get_window())
+            found, colour = area.get_style_context().lookup_color("theme_selected_bg_color")
+            backdrop = (colour.red * 0.45, colour.green * 0.45, colour.blue * 0.45) if found else \
+                (0.11, 0.16, 0.23)
+            self.cache[key] = self.render(width, height, key[3], area.get_window(), path, mode, backdrop)
             self.trim_cache()
         surface = self.cache.get(key)
         if surface is not None:
@@ -210,10 +393,115 @@ class Wallpaper:
         if new == self.stamp:
             return
         self.path, self.stamp = path, new
+        self.redraw()
+        self.run_accent()
+
+    def redraw(self):
         self.cache.clear()
         for win in self.windows.values():
             win.queue_draw()
-        self.run_accent()
+
+    def on_choices(self, keys):
+        """shell.ini changed: a screen's own picture, the slideshow."""
+        from . import shellconf
+        self.choices = shellconf.values()
+        if any(k.startswith(SCREEN_KEY) for k in keys):        # a screen's picture, a fit
+            self.redraw()
+        if keys & {"slideshow_folder", "slideshow_minutes"}:
+            self.setup_slideshow()
+
+    # ---- the slideshow ----
+    def setup_slideshow(self):
+        from gi.repository import Gio, GLib
+        folder, minutes = slideshow_settings(self.choices)
+        self.stop_slideshow()
+        self.slide_minutes = minutes
+        if not minutes:
+            if self.slide is not None:
+                self.slide = None
+                self.redraw()
+            return
+        pictures = slideshow_pictures(folder)
+        if self.slide not in pictures:
+            self.slide = self.path if self.path in pictures else (pictures[0] if pictures else None)
+            self.redraw()
+        if os.path.exists(POWER_STATE):
+            try:
+                self.power_monitor = Gio.File.new_for_path(POWER_STATE).monitor_file(Gio.FileMonitorFlags.NONE, None)
+                self.power_monitor.connect("changed", lambda *_a: self.arm_slideshow())
+            except GLib.Error:
+                self.power_monitor = None
+        self.arm_slideshow()
+
+    def stop_slideshow(self):
+        from gi.repository import GLib
+        if self.slide_timer:
+            GLib.source_remove(self.slide_timer)
+            self.slide_timer = 0
+        if self.slide_tick is not None:
+            win, tick = self.slide_tick
+            try:
+                win.remove_tick_callback(tick)
+            except Exception:
+                pass
+            self.slide_tick = None
+        if self.power_monitor is not None:
+            self.power_monitor.cancel()
+            self.power_monitor = None
+
+    def arm_slideshow(self):
+        """One timeout at the interval; none in Battery saver."""
+        from gi.repository import GLib
+        if self.slide_timer:
+            GLib.source_remove(self.slide_timer)
+            self.slide_timer = 0
+        if not self.slide_minutes or saving() or self.slide_tick is not None:
+            return
+        self.slide_timer = GLib.timeout_add_seconds(self.slide_minutes * 60, self.on_slide_due)
+
+    def on_slide_due(self):
+        """Time for the next picture: put it up on the next frame (none
+        comes while the screen is off), unless the screen is locked."""
+        self.slide_timer = 0
+        app = self.app
+        conn = app.get_dbus_connection() if app is not None else None
+        if conn is None:
+            self.wait_for_frame()
+            return False
+        from gi.repository import Gio, GLib
+        conn.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
+                  GLib.Variant("(s)", (LOCK_NAME,)), GLib.VariantType.new("(b)"), Gio.DBusCallFlags.NONE,
+                  1000, None, self.on_lock_answer)
+        return False
+
+    def on_lock_answer(self, conn, result):
+        from gi.repository import GLib
+        try:
+            locked = conn.call_finish(result).unpack()[0]
+        except GLib.Error:
+            locked = False
+        if locked:
+            self.arm_slideshow()                 # not now: again after the interval
+        else:
+            self.wait_for_frame()
+
+    def wait_for_frame(self):
+        win = next((w for w in self.windows.values() if w.get_mapped()), None)
+        if win is None:
+            self.arm_slideshow()
+            return
+        self.slide_tick = (win, win.add_tick_callback(self.on_slide_frame))
+        win.queue_draw()
+
+    def on_slide_frame(self, _widget, _clock):
+        self.slide_tick = None
+        folder, minutes = slideshow_settings(self.choices)
+        nxt = next_picture(slideshow_pictures(folder), self.slide) if minutes else None
+        if nxt and nxt != self.slide:
+            self.slide = nxt
+            self.redraw()
+        self.arm_slideshow()
+        return False
 
     @staticmethod
     def run_accent():

@@ -132,3 +132,110 @@ def set_default_app(desktop_id, kinds):
         except GLib.Error:
             failed.append(kind)
     return failed
+
+
+# ------------------------------------------------------------ accent colour --
+# Preset accents, as Windows 11 offers a palette: calm, professional colours,
+# each dark enough for white text on a button (4.5:1, WCAG AA), so kite-accent
+# uses them unchanged. desktop.json "accent" holds the one chosen; without it
+# the accent comes from the wallpaper.
+ACCENTS = (("#0078D4", "Blue"), ("#2D7D9A", "Steel blue"), ("#038387", "Teal"), ("#107C10", "Green"),
+           ("#986F0B", "Gold"), ("#CA5010", "Orange"), ("#D13438", "Red"), ("#C30052", "Raspberry"),
+           ("#B146C2", "Orchid"), ("#744DA9", "Purple"), ("#515C6B", "Slate"))
+
+
+def parse_colour(text):
+    """"#rrggbb" or "#rgb" (any case, # optional) as "#RRGGBB", or None."""
+    text = (text or "").strip().lstrip("#")
+    if len(text) == 3:
+        text = "".join(c * 2 for c in text)
+    if len(text) != 6 or any(c not in "0123456789abcdefABCDEF" for c in text):
+        return None
+    return "#" + text.upper()
+
+
+def contrast_with_white(colour):
+    """The contrast ratio of white text on COLOUR ("#RRGGBB")."""
+    def lin(c):
+        c = c / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    rgb = [int(colour[i:i + 2], 16) for i in (1, 3, 5)]
+    lum = 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
+    return 1.05 / (lum + 0.05)
+
+
+def chosen_accent(desktop):
+    """The accent chosen in Settings ("#RRGGBB"), or None: from the wallpaper."""
+    return parse_colour(desktop.get("accent")) if isinstance(desktop.get("accent"), str) else None
+
+
+# ------------------------------------------------------------ pointer, fonts --
+def cursor_themes(dirs=None):
+    """[(id, name)] of the installed mouse pointer themes (an icon theme
+    folder with a cursors/ folder), Adwaita first."""
+    found = {}
+    for folder in dirs or icon_dirs():
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            if name in found or name == "default" or not os.path.isdir(os.path.join(folder, name, "cursors")):
+                continue
+            found[name] = read_index(os.path.join(folder, name, "index.theme")).get("Name") or name
+    return sorted(found.items(), key=lambda item: (item[0] != "Adwaita", item[1].lower()))
+
+
+FONT_SIZES = (9, 10, 11, 12, 13)
+
+
+def split_font(text, default=("Inter", 10)):
+    """A GSettings font ("Inter Semi-Bold 10") as (family and style, size)."""
+    parts = (text or "").strip().rsplit(" ", 1)
+    if len(parts) == 2:
+        try:
+            size = float(parts[1])
+            return parts[0], int(size) if size == int(size) else size
+        except ValueError:
+            pass
+    return (text or "").strip() or default[0], default[1]
+
+
+def join_font(family, size):
+    return "%s %s" % (family, ("%g" % float(size)))
+
+
+# ----------------------------------------------------------- the desktop --
+# The shell's own choices (kite-shell-config set kite-shell KEY VALUE; the
+# shell reads them from shell.ini).
+FITS = (("fill", "Fill"), ("fit", "Fit"), ("stretch", "Stretch"), ("centre", "Centre"), ("tile", "Tile"))
+SLIDESHOW_MINUTES = ((1, "1 minute"), (10, "10 minutes"), (30, "30 minutes"), (60, "1 hour"),
+                     (360, "6 hours"), (1440, "1 day"))
+
+
+def shell_ini_path():
+    return os.path.join(util.config_dir(), "shell.ini")
+
+
+def shell_choices(path=None):
+    """The [kite-shell] keys of shell.ini (the user's choices; defaults are
+    left to the reader)."""
+    out, inside = {}, False
+    for raw in util.read_text(path or shell_ini_path()).splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            inside = line[1:-1].strip() == "kite-shell"
+        elif inside and "=" in line:
+            key, value = line.split("=", 1)
+            out[key.strip()] = value.strip()
+    return out
+
+
+def truthy(value):
+    return str(value).strip().lower() in ("true", "1", "yes", "on")
+
+
+def wallpaper_key(output):
+    return "wallpaper_%s" % output

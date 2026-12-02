@@ -28,7 +28,7 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import randr, refreshrate, util, widgets  # noqa: E402
+from .. import nightpanel, randr, refreshrate, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 SETTLE = 0.7                    # seconds the compositor gets to apply a change
@@ -161,7 +161,8 @@ class Page(BasePage):
             ("arrangement", "Several screens", "arrangement left right mirror duplicate extend external "
                                                 "projector second screen only this screen only win+p"),
             ("main", "Main screen", "primary main display taskbar start notifications desktop icons"),
-            ("saver_rate", "Lower refresh rate in Battery saver", "60 hz battery saver power 120 hz"))
+            ("saver_rate", "Lower refresh rate in Battery saver", "60 hz battery saver power 120 hz")) + \
+        nightpanel.ROWS
 
     def build(self):
         self.outputs = []
@@ -170,6 +171,10 @@ class Page(BasePage):
         self.monitor_handlers = []
         self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         self.body.pack_start(widgets.spinner_label("Reading the screens…"), False, False, 0)
+        # Night light: its own card under the screens (nightpanel.py), kept
+        # across the page's rebuilds.
+        self.night = nightpanel.NightPanel(self)
+        self.night_anchors = {k: self.anchors[k] for k, _t, _w in nightpanel.ROWS}
         return self.body
 
     def shown(self):
@@ -178,11 +183,23 @@ class Page(BasePage):
             for signal in ("monitor-added", "monitor-removed"):
                 self.monitor_handlers.append((display, display.connect(signal, self.on_monitors)))
         self.reload()
+        self.night.refresh()
 
     def hidden(self):
         for display, handler in self.monitor_handlers:
             display.disconnect(handler)
         self.monitor_handlers = []
+
+    def remeasure(self):
+        """The page's column keeps the height it had before the screens were
+        filled in, so its last card (Night light) could not be scrolled to:
+        have it measured again once this round of changes is done."""
+        def again():
+            parent = self.body.get_parent()
+            if parent is not None:
+                parent.queue_resize()
+            return False
+        GLib.idle_add(again)
 
     def on_monitors(self, *_):
         # a screen was plugged in or taken out: give the compositor a moment
@@ -197,13 +214,17 @@ class Page(BasePage):
         for child in self.body.get_children():
             self.body.remove(child)
         self.anchors.clear()
+        self.anchors.update(self.night_anchors)
         enabled = [o for o in self.outputs if o["enabled"]]
         if not self.outputs:
             text = ("wlr-randr is not installed." if not util.which("wlr-randr")
                     else "The compositor did not answer. Display settings work in the KiteOS session.")
             self.body.pack_start(kiteui.empty_state("video-display-symbolic",
                                                     "The screens could not be read", text), False, False, 0)
+            self.body.pack_start(self.night.widget, False, False, 0)
             self.body.show_all()
+            self.night.show_rows()
+            self.remeasure()
             return
         if len(self.outputs) >= 2:
             self.body.pack_start(self.arrangement_section(), False, False, 0)
@@ -224,7 +245,10 @@ class Page(BasePage):
         self.body.pack_start(widgets.note(
             "A change is tried first: if you do not confirm it within 15 seconds, it is undone."),
             False, False, 0)
+        self.body.pack_start(self.night.widget, False, False, 0)
         self.body.show_all()
+        self.night.show_rows()
+        self.remeasure()
 
     def output_card(self, out, enabled_count):
         card = kiteui.Card()

@@ -158,7 +158,7 @@ has   "live: login screen is greetd (KiteOS login screen chosen)" 'echo "greetd=
 has   "live: logged in without a password through greetd, a Wayland session" 'for s in $(loginctl list-sessions --no-legend | awk '"'"'$3 == "kite" { print $1 }'"'"'); do loginctl show-session "$s" -p Service -p Type --value | tr "\n" " "; echo; done' 'greetd wayland'
 has   "live: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf /usr/lib/kite/shell/kite-shell)"' '^wayfire=1 shell=1$'
 has   "live: the taskbar is on screen (layer surface kite-panel)" "$GUI"' kite-wf call window-rules/list-views | grep -c "\"kite-panel\""' '^[1-9]'
-has   "live: a polkit agent answers password prompts" 'pgrep -af polkit-mate-authentication-agent-1' 'polkit-mate-authentication-agent-1'
+has   "live: the shell's polkit agent answers password prompts" 'grep -h "polkitagent: registered" ~/.cache/kite/shell.log' 'registered for session'
 has   "live: no lock for being idle (nobody knows the live password)" 'kite-idle --print' '^swayidle -w before-sleep'
 lacks "live: no XFCE, LightDM or picom installed" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" "xfce4*" xfwm4 "lightdm*" picom 2>/dev/null' '^ii '
 has   "live: VLC plays audio and video by default" "$GUI"' echo "$(xdg-mime query default video/mp4) $(xdg-mime query default audio/mpeg) $(command -v vlc)"' '^vlc.desktop vlc.desktop /usr/bin/vlc$'
@@ -312,7 +312,7 @@ has   "installed: login screen = greetd with the KiteOS login screen" 'echo "gre
 has   "installed: logged in at the login screen, through greetd, a Wayland session" 'for s in $(loginctl list-sessions --no-legend | awk '"'"'$3 == "'"$LOGIN"'" { print $1 }'"'"'); do loginctl show-session "$s" -p Service -p Type --value | tr "\n" " "; echo; done' 'greetd wayland'
 lacks "installed: the live system's automatic login and idle setting are gone" 'cat /etc/kite/greetd.toml ~/.config/kite/idle.conf /etc/skel/.config/kite/idle.conf 2>/dev/null' 'initial_session|KiteOS live session'
 has   "installed: the screen locks after a while (kite-idle)" 'kite-idle --print' '^swayidle -w timeout [0-9]+ /usr/bin/kite-lock'
-has   "installed: a polkit agent answers password prompts" 'pgrep -af polkit-mate-authentication-agent-1' 'polkit-mate-authentication-agent-1'
+has   "installed: the shell's polkit agent answers password prompts" 'grep -h "polkitagent: registered" ~/.cache/kite/shell.log' 'registered for session'
 lacks "installed: no XFCE, LightDM or picom" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" "xfce4*" xfwm4 "lightdm*" picom 2>/dev/null' '^ii '
 lacks "installed: the installer's Qt Wayland plug-in removed with it" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" qt6-wayland calamares 2>/dev/null' '^ii '
 vm 'tail -n 80 ~/.local/state/kite/session.log 2>/dev/null' 30 > "$OUT/installed-session-log.txt"

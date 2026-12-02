@@ -440,7 +440,8 @@ class Item:
         if not shown:
             self.image.set_from_icon_name("application-x-executable-symbolic", Gtk.IconSize.MENU)
         self.image.set_pixel_size(ICON)
-        self.button.set_tooltip_text(tooltip_text(self.props) or None)
+        from . import tips
+        tips.set_text(self.button, tooltip_text(self.props) or None)
         self.button.show_all()
 
     def show_named(self, name):

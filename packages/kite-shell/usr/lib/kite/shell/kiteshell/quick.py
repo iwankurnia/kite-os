@@ -3,6 +3,9 @@
     Wi-Fi tile        state, on/off, and a way into Settings > Network
                       (NetworkManager; shown only with a Wi-Fi device)
     Bluetooth tile    only with an adapter (BlueZ)
+    Flight mode       only with a radio (Wi-Fi, Bluetooth or mobile): every
+                      radio off and back as it was (kiteshell/flight.py); the
+                      Wi-Fi and Bluetooth tiles still switch their own radio
     VPN tile          only when a VPN connection exists (NetworkManager): a
                       click connects the last one used (or disconnects), its
                       ">" opens a chooser of the VPNs, as Wi-Fi's does
@@ -18,6 +21,12 @@
 
 The VPN tile listens to NetworkManager's connection list and its active
 connections only while the card is open.
+
+A Wi-Fi connection that fails says why in the chooser, in plain words, from
+NetworkManager's reason for the device's failure (A2-18): wrong password, no
+IP address, the network went away, timed out. A wrong password for a
+network just added takes the saved connection away again, so the row asks
+for the password anew.
 
 `Status` is the small always-on part: it tells the panel which three icons
 to show. It only waits for signals (NetworkManager, UPower, the volume's
@@ -277,6 +286,38 @@ def network_subtitle(net, connecting=False):
     if connecting:
         return "Connecting…"
     return "Secured" if net.get("secured") else "Open"
+
+
+# NetworkManager's NMDeviceStateReason, by nick, in plain words (A2-18).
+WIFI_REASONS = (
+    (("no-secrets", "supplicant-disconnect", "supplicant-config-failed"), "Wrong password"),
+    (("supplicant-timeout",), "Timed out: the network did not answer"),
+    (("ip-config-unavailable", "ip-config-expired", "dhcp-start-failed", "dhcp-error", "dhcp-failed",
+      "autoip-start-failed", "autoip-error", "autoip-failed", "ip-method-unsupported",
+      "ip-address-duplicate"), "No IP address from the network"),
+    (("ssid-not-found", "carrier", "removed", "device-disconnected", "supplicant-available"),
+     "The network went away"),
+    (("rfkill", "sleeping", "unmanaged", "now-unmanaged"), "Wi-Fi was switched off"),
+)
+WIFI_REASON_NUMBERS = {7: "no-secrets", 8: "supplicant-disconnect", 9: "supplicant-config-failed",
+                       11: "supplicant-timeout", 5: "ip-config-unavailable", 6: "ip-config-expired",
+                       17: "dhcp-start-failed", 18: "dhcp-error", 19: "dhcp-failed", 53: "ssid-not-found",
+                       36: "removed", 40: "carrier", 39: "device-disconnected"}
+WRONG_PASSWORD = "Wrong password"
+
+
+def wifi_failure_text(reason):
+    """What to say when connecting failed, for NetworkManager's device
+    state reason (its nick, "no-secrets", or its number). "Could not
+    connect" when the reason says nothing useful."""
+    nick = WIFI_REASON_NUMBERS.get(reason, "") if isinstance(reason, int) else str(reason or "")
+    nick = nick.lower().replace("_", "-")
+    if nick.startswith("nm-device-state-reason-"):
+        nick = nick[len("nm-device-state-reason-"):]
+    for nicks, text in WIFI_REASONS:
+        if nick in nicks:
+            return text
+    return "Could not connect"
 
 
 def password_ok(text, secured):
@@ -830,7 +871,8 @@ def _make_card(app):
             self.icon.set_from_icon_name(icon, Gtk.IconSize.MENU)
             self.icon.set_pixel_size(GLYPH)
             self.label.set_text(text)
-            self.main.set_tooltip_text(tip or text)
+            from . import tips
+            tips.set_text(self.main, tip or text)
             ctx = self.face.get_style_context()
             if on:
                 ctx.add_class("on")
@@ -865,7 +907,8 @@ def _make_card(app):
             tips.when_cut(self.head, self.name)          # a long network or device name (A2-6)
             self.head.connect("clicked", lambda _b: page.toggle_row(self))
             self.pack_start(self.head, False, False, 0)
-            self.revealer = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN,
+            from . import motion
+            self.revealer = Gtk.Revealer(transition_type=motion.revealer(Gtk.RevealerTransitionType.SLIDE_DOWN),
                                          transition_duration=SLIDE_MS)
             self.body = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "row-body")
             self.revealer.add(self.body)
@@ -969,6 +1012,8 @@ def _make_card(app):
             self.nets = {}
             self.busy = {}                      # ssid -> "Connecting…"
             self.errors = {}                    # ssid -> what went wrong
+            self.added = {}                     # ssid -> the connection just made for it
+            self.ask_again = set()              # ssids whose password was wrong: ask for it
             self.due = 0
 
         # ---- while shown ----
@@ -984,6 +1029,8 @@ def _make_card(app):
                 for signal in ("access-point-added", "access-point-removed", "notify::active-access-point",
                                "notify::state"):
                     self.handlers.append(self.device.connect(signal, lambda *_a: self.refresh_soon()))
+                # Why a connection failed: NetworkManager's reason (A2-18).
+                self.handlers.append(self.device.connect("state-changed", self.on_device_state))
                 try:
                     self.device.request_scan_async(None, self.on_scanned)
                 except (AttributeError, TypeError):
@@ -1000,8 +1047,21 @@ def _make_card(app):
                 GLib.source_remove(self.due)
                 self.due = 0
             self.device = None
-            self.busy, self.errors = {}, {}
+            self.busy, self.errors, self.added, self.ask_again = {}, {}, {}, set()
             self.clear()
+
+        def on_device_state(self, _device, new, _old, reason):
+            """The Wi-Fi device failed while we were connecting: the reason,
+            in plain words, on the network's row."""
+            from gi.repository import NM
+            if new != NM.DeviceState.FAILED or not self.busy:
+                return
+            try:
+                nick = NM.DeviceStateReason(reason).value_nick
+            except (ValueError, TypeError, AttributeError):
+                nick = reason
+            for ssid in list(self.busy):
+                self.failed(ssid, "device failed: %s" % nick, wifi_failure_text(nick))
 
         @staticmethod
         def on_scanned(device, result):
@@ -1081,13 +1141,17 @@ def _make_card(app):
             else:
                 known = bool(self.saved(net["ssid"]))
                 entry = None
-                if net["secured"] and not known:
+                if net["secured"] and (not known or net["ssid"] in self.ask_again):
                     entry = css(Gtk.Entry(visibility=False, placeholder_text="Network password"), "field")
                     entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
                     body.pack_start(entry, False, False, 0)
                 auto = css(Gtk.CheckButton(label="Connect automatically", active=True), "check")
                 if not known:
                     body.pack_start(auto, False, False, 0)
+                error = self.errors.get(net["ssid"])
+                if error:
+                    body.pack_start(label(error, "row-error", xalign=0, wrap=True, max_width_chars=30),
+                                    False, False, 0)
                 go = css(Gtk.Button(label="Connect"), "action", "suggested")
                 go.connect("clicked", lambda _b: self.connect_to(net, entry, auto))
                 if entry is not None:
@@ -1110,7 +1174,16 @@ def _make_card(app):
             self.errors.pop(ssid, None)
             known = self.saved(ssid)
             try:
-                if known:
+                if known and ssid in self.ask_again and entry is not None:
+                    # A saved network whose password changed: the new one
+                    # goes into the saved connection, then it connects.
+                    self.ask_again.discard(ssid)
+                    conn = known[0]
+                    sec = conn.get_setting_wireless_security()
+                    if sec is not None:
+                        sec.set_property(NM.SETTING_WIRELESS_SECURITY_PSK, entry.get_text())
+                    conn.commit_changes_async(True, None, lambda c, r: self.after_commit(c, r, net, ssid))
+                elif known:
                     client.activate_connection_async(known[0], self.device, net["path"], None,
                                                      self.on_connected, ssid)
                 else:
@@ -1143,18 +1216,45 @@ def _make_card(app):
             except GLib.Error as e:
                 self.failed(ssid, e.message)
 
+        def after_commit(self, conn, result, net, ssid):
+            try:
+                conn.commit_changes_finish(result)
+            except GLib.Error as e:
+                self.failed(ssid, e.message)
+                return
+            client = self.card.status.client
+            if client is not None and self.device is not None:
+                client.activate_connection_async(conn, self.device, net["path"], None, self.on_connected, ssid)
+
         def on_added(self, client, result, ssid):
             try:
-                client.add_and_activate_connection_finish(result)
+                active = client.add_and_activate_connection_finish(result)
+                conn = active.get_connection() if active is not None else None
+                if conn is not None:
+                    self.added[ssid] = conn
             except GLib.Error as e:
                 self.failed(ssid, e.message)
 
-        def failed(self, ssid, text):
+        def failed(self, ssid, text, words=None):
             print("kiteshell.quick: Wi-Fi %s: %s" % (ssid, text))
             self.busy.pop(ssid, None)
-            self.errors[ssid] = "Could not connect"
+            words = words or "Could not connect"
+            self.errors[ssid] = words
+            if words == WRONG_PASSWORD:
+                self.ask_again.add(ssid)
+                conn = self.added.pop(ssid, None)
+                if conn is not None:
+                    # Just made with the wrong password: not kept, so the row
+                    # asks for it as for a new network.
+                    try:
+                        conn.delete_async(None, None, None)
+                    except (AttributeError, TypeError, GLib.Error):
+                        pass
             if self.card.is_open:
                 self.refresh()
+                row = self.rows.get(ssid)
+                if row is not None and words == WRONG_PASSWORD and not row.expanded():
+                    self.toggle_row(row)          # open, with the password field, as Windows asks again
 
         def disconnect(self):
             if self.device is None:
@@ -1616,6 +1716,7 @@ def _make_card(app):
             self.tiles = css(Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True), "quick-tiles")
             self.wifi = Tile("Wi-Fi", self.toggle_wifi, lambda: self.show_page("wifi"))
             self.bt = Tile("Bluetooth", self.toggle_bluetooth, lambda: self.show_page("bluetooth"))
+            self.flight = Tile("Flight mode", self.toggle_flight)
             self.vpn = Tile("VPN", self.toggle_vpn, lambda: self.show_page("vpn"), "Choose a VPN")
             self.dnd = Tile("Do not disturb", self.toggle_dnd)
             self.mode = Tile("Power mode", self.step_mode)
@@ -1733,7 +1834,8 @@ def _make_card(app):
             elif old == "vpn":
                 self.vpn_page.left()
             T = Gtk.StackTransitionType
-            how = (T.SLIDE_LEFT if name != "main" else T.SLIDE_RIGHT) if animate else T.NONE
+            from . import motion
+            how = motion.stack(T.SLIDE_LEFT if name != "main" else T.SLIDE_RIGHT) if animate else T.NONE
             self.stack.set_visible_child_full(name, how)
             if name == "wifi":
                 self.wifi_page.entered()
@@ -1781,11 +1883,15 @@ def _make_card(app):
                 self.dnd_handler = self.app.connect("action-state-changed::do-not-disturb",
                                                     lambda *_a: self.refresh_tiles())
             self.media.start()
+            from . import shellconf
+            shellconf.watch(self.on_choices)
             self.refresh()
 
         def hidden(self):
             self.show_page("main", animate=False)          # closing resets the card
             self.media.stop()
+            from . import shellconf
+            shellconf.unwatch(self.on_choices)
             self.status.unlisten(self.refresh)
             self.bluetooth.stop()
             self.unwatch_vpns()
@@ -1850,6 +1956,12 @@ def _make_card(app):
                 self.bt.set("bluetooth-active-symbolic" if on else "bluetooth-disabled-symbolic", text, on,
                             "Bluetooth: %s" % bluetooth_detail(bluetooth))
                 wanted.append(self.bt)
+            if self.has_radios(network, bluetooth):
+                from . import flight
+                on = flight.is_on()
+                self.flight.set("airplane-mode-symbolic",
+                                "Flight mode", on, "Flight mode: %s" % ("on" if on else "off"))
+                wanted.append(self.flight)
             vpn = vpn_state(self.vpns)
             if vpn is not None:
                 icon = "network-vpn-acquiring-symbolic" if vpn["busy"] else "network-vpn-symbolic"
@@ -2001,6 +2113,20 @@ def _make_card(app):
             except (GLib.Error, TypeError) as e:
                 if done is not None:
                     done(str(e))
+
+        @staticmethod
+        def has_radios(network, bluetooth):
+            """A Flight mode tile only where there is a radio to switch off."""
+            from . import flight
+            return bool((network and network["wifi"]) or bluetooth["adapters"] or flight.has_radios())
+
+        def toggle_flight(self):
+            from . import flight
+            flight.switch("toggle")
+
+        def on_choices(self, keys):
+            if "flight_mode" in keys and self.is_open:
+                self.refresh_tiles()
 
         def toggle_bluetooth(self):
             self.bluetooth.set_powered(not self.bluetooth.state["powered"])

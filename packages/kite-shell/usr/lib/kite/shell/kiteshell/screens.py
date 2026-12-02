@@ -63,6 +63,16 @@ def main_position(outputs, name):
     return int(geo.get("x", 0)), int(geo.get("y", 0))
 
 
+def output_name_at(outputs, x, y):
+    """The name of the output at (X, Y) in the layout (a GDK monitor's
+    position), from OUTPUTS as main_position() takes them; None if none."""
+    for o in outputs or []:
+        geo = o.get("geometry") if isinstance(o, dict) else None
+        if isinstance(geo, dict) and int(geo.get("x", 0)) == x and int(geo.get("y", 0)) == y:
+            return o.get("name") or None
+    return None
+
+
 def pick_index(positions, wanted):
     """The index in POSITIONS ([(x, y)] of the GDK monitors) of the one at
     WANTED, else 0 (the first). -1 when there is no monitor."""
@@ -88,13 +98,10 @@ class _State:
         self.valid = False
         self.display = Gdk.Display.get_default()
         self.geometry_handlers = {}
-        self.file_monitor = None
-        try:
-            self.file_monitor = Gio.File.new_for_path(choices_path()).monitor_file(Gio.FileMonitorFlags.NONE, None)
-            self.file_monitor.set_rate_limit(200)
-            self.file_monitor.connect("changed", self.on_file)
-        except GLib.Error as e:
-            print("kiteshell.screens: %s" % e.message)
+        self.outputs = None          # the compositor's output list, asked once per change
+        # The shell's one watch on shell.ini (kiteshell/shellconf.py).
+        from . import shellconf
+        shellconf.watch(self.on_choices)
         self.name = chosen_name()
         if self.display is not None:
             self.display.connect("monitor-added", self.on_added)
@@ -121,11 +128,8 @@ class _State:
             self.cached = None
         self.changed()
 
-    def on_file(self, _monitor, _file, _other, event):
-        from gi.repository import Gio
-        if event not in (Gio.FileMonitorEvent.CHANGES_DONE_HINT, Gio.FileMonitorEvent.CREATED,
-                         Gio.FileMonitorEvent.DELETED, Gio.FileMonitorEvent.MOVED_IN,
-                         Gio.FileMonitorEvent.RENAMED):
+    def on_choices(self, keys):
+        if KEY not in keys:
             return
         name = chosen_name()
         if name != self.name:
@@ -136,6 +140,7 @@ class _State:
         from gi.repository import GLib
         before = self.cached if self.valid else None
         self.valid = False
+        self.outputs = None
         # After the compositor has settled (a screen added is listed by GDK
         # and the compositor at slightly different moments).
         GLib.idle_add(self.tell, before)
@@ -165,15 +170,29 @@ class _State:
             positions.append((geo.x, geo.y))
         wanted = None
         if count > 1:
+            wanted = main_position(self.list_outputs(), self.name)
+        self.cached = monitors[pick_index(positions, wanted)]
+        self.valid = True
+        return self.cached
+
+    def list_outputs(self):
+        """The compositor's outputs, asked once after each change."""
+        if self.outputs is None:
             from . import wf
             try:
                 outputs = wf.call("window-rules/list-outputs")
             except wf.Error:
                 outputs = []
-            wanted = main_position(outputs if isinstance(outputs, list) else [], self.name)
-        self.cached = monitors[pick_index(positions, wanted)]
-        self.valid = True
-        return self.cached
+            self.outputs = outputs if isinstance(outputs, list) else []
+        return self.outputs
+
+    def name_of(self, monitor):
+        """MONITOR's connector name (HDMI-A-1), or None when the compositor
+        cannot tell."""
+        if monitor is None:
+            return None
+        geo = monitor.get_geometry()
+        return output_name_at(self.list_outputs(), geo.x, geo.y)
 
 
 def state():
@@ -186,6 +205,11 @@ def state():
 def main_monitor(display=None):
     """The Gdk.Monitor of the main screen, or None while there is none."""
     return state().main()
+
+
+def output_name(monitor):
+    """A Gdk.Monitor's connector name (HDMI-A-1, eDP-1), or None."""
+    return state().name_of(monitor)
 
 
 def watch(callback):

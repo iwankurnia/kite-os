@@ -150,14 +150,14 @@ LISTS=$REPO/live/config/package-lists
 CAL=$REPO/live/config/includes.chroot/etc/calamares
 dep() { sed -n '/^Depends:/,/^[A-Z][a-z]*:/p' "$SC" | sed 's/^Depends://' | tr ',' '\n' | sed 's/^ *//; s/ .*//' | grep -qx "$1"; }
 check "kite-shell 2.x takes the place of kite-desktop 1.x (Provides, Replaces, Breaks)" bash -c \
-    "grep -qx 'Provides: kite-desktop' '$SC' && grep -qx 'Replaces: kite-desktop (<< 2.0~)' '$SC' && grep -qx 'Breaks: kite-desktop (<< 2.0~)' '$SC' && grep -q '^Version: 2\.' '$SC'"
+    "grep -qE '^Provides: kite-desktop(, |\$)' '$SC' && grep -qx 'Replaces: kite-desktop (<< 2.0~)' '$SC' && grep -qx 'Breaks: kite-desktop (<< 2.0~)' '$SC' && grep -q '^Version: 2\.' '$SC'"
 check "kite-desktop is an empty transitional package that brings kite-shell" bash -c \
     "grep -q '^Version: 2\.' '$DC' && grep -q '^Recommends: kite-shell (>= 2' '$DC' && [ -z \"\$(cd '$REPO/packages/kite-desktop' && find . -type f ! -path './DEBIAN/*')\" ]"
 check "kite-desktop 2.0 removes the X11 settings files it shipped (rm_conffile in all three scripts)" bash -c \
     "for s in preinst postinst postrm; do grep -q 'rm_conffile /etc/xdg/autostart/kite-start.desktop 2.0~' '$REPO/packages/kite-desktop/DEBIAN/'\$s && grep -q 'rm_conffile /etc/lightdm/lightdm.conf.d/50-kite.conf' '$REPO/packages/kite-desktop/DEBIAN/'\$s || exit 1; done"
 check "no settings file removed that kite-shell now ships" bash -c \
     "! grep -o 'rm_conffile [^ ]*' '$REPO/packages/kite-desktop/DEBIAN/postinst' | cut -d' ' -f2 | while read -r c; do [ -e '$REPO/packages/kite-shell'\"\$c\" ] && echo \"\$c\"; done | grep ."
-for p in wayfire xwayland greetd cage swayidle kite-wayfire-plugins libglx-mesa0 librsvg2-common mate-polkit gnome-keyring libpam-gnome-keyring python3-pampy gir1.2-gtksessionlock-0.1 gir1.2-libxfce4windowing-0.0 libinput-tools; do
+for p in wayfire xwayland greetd cage swayidle kite-wayfire-plugins libglx-mesa0 librsvg2-common polkitd gir1.2-polkit-1.0 gnome-keyring libpam-gnome-keyring python3-pampy gir1.2-gtksessionlock-0.1 gir1.2-libxfce4windowing-0.0 libinput-tools; do
     check "kite-shell depends on $p" dep "$p"
 done
 check "kite-shell depends on nothing of XFCE, LightDM or X11 tools" bash -c \
@@ -598,8 +598,8 @@ check "card total: every interface but loopback, received + sent" kt_py \
     'import os; os.makedirs(os.path.join(kt.PROC, "net"), exist_ok=True); open(os.path.join(kt.PROC, "net/dev"), "w").write("h1\nh2\n    lo: 900 0 0 0 0 0 0 0 900 0 0 0 0 0 0 0\n wlan0: 1000 0 0 0 0 0 0 0 300 0 0 0 0 0 0 0\n  eth0: 50 0 0 0 0 0 0 0 7 0 0 0 0 0 0 0\n"); assert kt.net_total() == 1357, kt.net_total()'
 check "sizes read well" kt_py \
     'assert (kt.fmt_bytes(500), kt.fmt_bytes(1536 * 1024), kt.fmt_bytes(3 * 1024 ** 3)) == ("500 B", "1.5 MB", "3.0 GB")'
-check "startup apps: the KiteOS session's only (not XFCE's), the polkit agent marked essential" kt_py \
-    'e = {x["file"]: x for x in kt.startup_entries()}; assert set(e) == {"blueman.desktop", "polkit-mate-authentication-agent-1.desktop"}, set(e); assert e["polkit-mate-authentication-agent-1.desktop"]["essential"] and not e["blueman.desktop"]["essential"]'
+check "startup apps: the KiteOS session's only (not XFCE's, nor another desktop's polkit agent: the shell is the agent)" kt_py \
+    'e = {x["file"]: x for x in kt.startup_entries()}; assert set(e) == {"blueman.desktop"}, set(e); assert not e["blueman.desktop"]["essential"]'
 kt_py 'kt.set_startup("blueman.desktop", False)' >/dev/null
 check "switching one off writes Hidden=true to your own autostart" bash -c "grep -qx 'Hidden=true' '$FU/blueman.desktop' && grep -qx 'Name=Blueman Applet' '$FU/blueman.desktop'"
 check "and the list shows it off" kt_py \

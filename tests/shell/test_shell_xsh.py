@@ -1,0 +1,446 @@
+"""The shell's remaining items (2026-12-02): flight mode, Reset desktop,
+Reduce motion, taskbar auto-hide, wallpaper per screen / fit / slideshow,
+notification bursts and groups, the calendar's today, Wi-Fi failure
+reasons, tooltip width, the taskbar's group click. No screen."""
+import datetime
+import importlib.machinery
+import importlib.util
+import json
+import os
+import struct
+import subprocess
+import sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+SHELL = os.path.join(ROOT, "packages", "kite-shell", "usr", "lib", "kite", "shell")
+BIN = os.path.join(ROOT, "packages", "kite-shell", "usr", "bin")
+DATA = os.path.join(ROOT, "packages", "kite-shell", "usr", "share", "kite", "shell")
+sys.path.insert(0, SHELL)
+sys.path.insert(0, os.path.join(ROOT, "packages", "kite-shell", "usr", "lib", "kite", "ui"))
+
+from kiteshell import autohide, clock, flight, notify, shellconf, tips, wallpaper  # noqa: E402
+
+
+def load_script(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    spec = importlib.util.spec_from_loader(name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+@pytest.fixture
+def config(tmp_path, monkeypatch):
+    """A fresh ~/.config for shellconf (no watch: read from the file)."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(shellconf, "_watch", None)
+    os.makedirs(tmp_path / "kite", exist_ok=True)
+
+    def write(text):
+        (tmp_path / "kite" / "shell.ini").write_text(text, encoding="utf-8")
+    return write
+
+
+# ------------------------------------------------------------ shellconf --
+def test_shellconf_reads_only_its_section(config):
+    config("[core]\nvwidth = 2\n[kite-shell]\nflight_mode = true\nslideshow_minutes = 10\n# x = 1\n")
+    assert shellconf.values() == {"flight_mode": "true", "slideshow_minutes": "10"}
+    assert shellconf.get_bool("flight_mode") is True
+    assert shellconf.get_bool("reduce_motion") is False
+    assert shellconf.get_int("slideshow_minutes") == 10
+    assert shellconf.get("missing", "x") == "x"
+
+
+def test_shellconf_changed_keys():
+    assert shellconf.changed_keys({"a": "1", "b": "2"}, {"a": "1", "c": "3"}) == {"b", "c"}
+    assert shellconf.changed_keys({}, {}) == set()
+
+
+# ---------------------------------------------------------------- flight --
+def test_flight_on_off_toggle():
+    assert flight.want_on("toggle", False) is True
+    assert flight.want_on("toggle", True) is False
+    assert flight.want_on("on", True) is True
+    assert flight.want_on("off", True) is False
+
+
+def test_flight_notes_only_the_radios_that_are_on():
+    state = {"wifi": True, "wwan": None, "bluetooth": False, "rfkill": {"bluetooth": True}}
+    assert flight.to_restore(state) == "wifi,rfkill-bluetooth"
+    assert flight.restore_list("wifi,rfkill-bluetooth") == ["wifi", "rfkill-bluetooth"]
+    assert flight.restore_list("none") == ["none"]            # nothing was on: nothing comes back
+    assert flight.restore_list(None) == list(flight.RADIOS)   # never written: every radio
+
+
+def test_flight_rfkill_event_is_the_kernels_struct():
+    raw = flight.rfkill_event("bluetooth", True)
+    assert len(raw) == 8
+    assert struct.unpack("=IBBBB", raw) == (0, 2, 3, 1, 0)
+    assert struct.unpack("=IBBBB", flight.rfkill_event("wlan", False))[1:4] == (1, 3, 0)
+
+
+def test_flight_rfkill_state_and_radios(tmp_path):
+    for i, (kind, soft) in enumerate((("wlan", "0"), ("bluetooth", "1"), ("nfc", "0"))):
+        d = tmp_path / ("rfkill%d" % i)
+        d.mkdir()
+        (d / "type").write_text(kind + "\n")
+        (d / "soft").write_text(soft + "\n")
+    assert flight.rfkill_state(str(tmp_path)) == {"wlan": True, "bluetooth": False}
+    assert flight.has_radios(str(tmp_path))
+    assert not flight.has_radios(str(tmp_path / "none"))
+
+
+def test_flight_cli_status_without_the_shell(config):
+    config("[kite-shell]\nflight_mode = true\n")
+    out = subprocess.run([sys.executable, "-m", "kiteshell.flight", "status"], cwd=SHELL,
+                         capture_output=True, text=True, env=dict(os.environ), timeout=20)
+    assert out.returncode == 0 and out.stdout.strip() == "true"
+
+
+def test_shell_action_takes_a_value_and_falls_back_for_flight_mode():
+    text = read(os.path.join(BIN, "kite-shell-action"))
+    assert "flight-mode on|off|toggle" in text
+    assert "param=\"[<'$2'>]\"" in text
+    assert "python3 -m kiteshell.flight" in text
+    assert "restart" in text
+
+
+def test_shell_registers_flight_and_restart():
+    app = read(os.path.join(SHELL, "kiteshell", "app.py"))
+    assert '"flight"' in app and '("restart", self.on_restart)' in app and "os.execv" in app
+
+
+# ------------------------------------------------- kite-shell-config parts --
+@pytest.fixture(scope="module")
+def ksc():
+    return load_script("kite_shell_config_xsh", os.path.join(BIN, "kite-shell-config"))
+
+
+def test_reduce_motion_layer(ksc):
+    assert ksc.motion_layer({}) == {}
+    assert ksc.motion_layer({"kite-shell": {"reduce_motion": "false"}}) == {}
+    layer = ksc.motion_layer({"kite-shell": {"reduce_motion": "true"}})
+    assert layer["kite-animate"]["reduce_motion"] == "true"
+    assert layer["animate"]["open_animation"] == "fade"
+    assert int(layer["vswitch"]["duration"]) <= 1
+    assert int(layer["scale"]["duration"]) <= 120
+
+
+def test_reset_choices_keeps_what_is_not_the_look(ksc):
+    choices = {"kite-shell": {"main_output": "HDMI-A-1", "flight_mode": "true", "taskbar_autohide": "true",
+                              "wallpaper_HDMI-A-1": "/a.jpg", "wallpaper_fit": "tile",
+                              "slideshow_folder": "/p", "slideshow_minutes": "5"},
+               "core": {"vwidth": "3"}, "input": {"natural_scroll": "false"}}
+    out = ksc.reset_choices(choices)
+    assert out["kite-shell"] == {"main_output": "HDMI-A-1", "flight_mode": "true"}
+    assert "core" not in out
+    assert out["input"] == {"natural_scroll": "false"}
+    assert choices["core"] == {"vwidth": "3"}                  # the original is not changed
+
+
+def test_reset_desktop_json(ksc):
+    data = {"wallpaper": "/x.jpg", "taskbar_align": "left", "desktops": ["Work", None], "automount": False,
+            "icons": {"size": "large", "positions": {"::home": [3, 2]}}}
+    out = ksc.reset_desktop_json(data, "/default.jpg")
+    assert out["wallpaper"] == "/default.jpg"
+    assert "taskbar_align" not in out and "desktops" not in out
+    assert out["automount"] is False
+    assert out["icons"] == {"size": "large"}
+
+
+def test_reset_desktop_runs_without_a_session(tmp_path):
+    kite = tmp_path / "kite"
+    kite.mkdir()
+    (kite / "desktop.json").write_text(json.dumps({"wallpaper": "/x.jpg", "taskbar_align": "left",
+                                                   "desktops": [None, None]}))
+    (kite / "taskbar.json").write_text("{}")
+    (kite / "start.json").write_text("{}")
+    (kite / "shell.ini").write_text("[kite-shell]\ntaskbar_autohide = true\nmain_output = eDP-1\n"
+                                    "[core]\nvwidth = 2\n")
+    empty = tmp_path / "bin"
+    empty.mkdir()
+    env = {"XDG_CONFIG_HOME": str(tmp_path), "PATH": str(empty), "HOME": str(tmp_path),
+           "KITE_SHELL_DATA": DATA, "KITE_ACCENT": "/nonexistent", "KITE_SHELL_LIB": SHELL,
+           "KITE_WAYFIRE_PLUGINS": str(tmp_path / "none")}
+    out = subprocess.run([sys.executable, os.path.join(BIN, "kite-shell-config"), "reset-desktop"],
+                         env=env, capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    data = json.loads((kite / "desktop.json").read_text())
+    assert data["wallpaper"].endswith("bloom.jpg") and "desktops" not in data and "taskbar_align" not in data
+    assert not (kite / "taskbar.json").exists() and not (kite / "start.json").exists()
+    ini = (kite / "shell.ini").read_text()
+    assert "main_output = eDP-1" in ini and "taskbar_autohide" not in ini and "vwidth" not in ini
+    assert (kite / "wayfire.ini").exists()
+
+
+def test_set_reduce_motion_builds_the_compositor_file(tmp_path):
+    env = {"XDG_CONFIG_HOME": str(tmp_path), "PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path),
+           "KITE_SHELL_DATA": DATA, "KITE_WAYFIRE_PLUGINS": str(tmp_path / "none")}
+    subprocess.run([sys.executable, os.path.join(BIN, "kite-shell-config"), "set", "kite-shell",
+                    "reduce_motion", "true"], env=env, check=True, timeout=30)
+    built = (tmp_path / "kite" / "wayfire.ini").read_text()
+    assert "[kite-shell]" not in built
+    section = built.split("[kite-animate]")[1].split("[")[0]
+    assert "reduce_motion = true" in section
+    got = subprocess.run([sys.executable, os.path.join(BIN, "kite-shell-config"), "get", "kite-shell",
+                          "reduce_motion"], env=env, capture_output=True, text=True, timeout=30)
+    assert got.stdout.strip() == "true"
+
+
+def test_polkit_window_rule_is_gone():
+    assert "rule_polkit" not in read(os.path.join(DATA, "wayfire.ini"))
+
+
+# --------------------------------------------------------------- motion --
+def test_motion_follows_shell_ini(config):
+    from kiteshell import motion
+    config("[kite-shell]\nreduce_motion = true\n")
+    assert motion.reduced() and motion.slide(8) == 0
+    config("[kite-shell]\nreduce_motion = false\n")
+    assert not motion.reduced() and motion.slide(8) == 8
+
+
+# ------------------------------------------------------------- autohide --
+def test_autohide_modes(config):
+    assert autohide.parse_mode("true") == "always"
+    assert autohide.parse_mode("overlap") == "overlap"
+    assert autohide.parse_mode("false") == "off"
+    assert autohide.parse_mode("") == "off"
+    config("[kite-shell]\ntaskbar_autohide = true\n")
+    assert autohide.mode() == "always" and autohide.room() == autohide.HEIGHT
+    config("[kite-shell]\n")
+    assert autohide.room() == 0
+
+
+def test_autohide_when_to_show():
+    assert autohide.should_show("off", False, set(), True)
+    assert not autohide.should_show("always", False, set(), False)
+    assert autohide.should_show("always", True, set(), False)
+    assert autohide.should_show("always", False, {"popup"}, False)
+    assert autohide.should_show("overlap", False, set(), False)
+    assert not autohide.should_show("overlap", False, set(), True)
+
+
+def test_autohide_covers():
+    out = {"id": 1, "geometry": {"x": 0, "y": 0, "width": 1366, "height": 768}}
+    win = {"role": "toplevel", "mapped": True, "output-id": 1,
+           "geometry": {"x": 100, "y": 200, "width": 800, "height": 560}}
+    assert autohide.covers(win, out)
+    assert not autohide.covers(dict(win, geometry={"x": 100, "y": 60, "width": 800, "height": 500}), out)
+    assert not autohide.covers(dict(win, minimized=True), out)
+    assert not autohide.covers(dict(win, **{"output-id": 2}), out)
+    assert not autohide.covers(dict(win, geometry={"x": 1400, "y": 200, "width": 800, "height": 560}), out)
+    assert not autohide.covers(dict(win, role="desktop-environment"), out)
+
+
+def test_autohide_holds_reach_the_bar():
+    seen = []
+    autohide.set_handler(lambda: seen.append(autohide.held()))
+    try:
+        autohide.hold("popup", True)
+        autohide.hold("popup", False)
+    finally:
+        autohide.set_handler(None)
+    assert seen == [{"popup"}, set()]
+
+
+# ----------------------------------------------------------- wallpaper --
+def test_wallpaper_per_screen(tmp_path):
+    pic = tmp_path / "a.jpg"
+    pic.write_bytes(b"x")
+    choices = {"wallpaper_HDMI-A-1": str(pic), "wallpaper_eDP-1": "/missing.jpg", "wallpaper_fit": "tile"}
+    assert wallpaper.screen_picture(choices, "HDMI-A-1", "/d.jpg") == str(pic)
+    assert wallpaper.screen_picture(choices, "eDP-1", "/d.jpg") == "/d.jpg"
+    assert wallpaper.screen_picture(choices, None, "/d.jpg") == "/d.jpg"
+    assert wallpaper.screen_picture(choices, "fit", "/d.jpg") == "/d.jpg"      # the fit key is no screen
+    assert wallpaper.screen_keys(choices) == ["wallpaper_HDMI-A-1", "wallpaper_eDP-1"]
+
+
+def test_wallpaper_fit_modes():
+    assert wallpaper.fit_mode({}) == "fill"
+    assert wallpaper.fit_mode({"wallpaper_fit": "Center"}) == "centre"
+    assert wallpaper.fit_mode({"wallpaper_fit": "tile", "wallpaper_fit_HDMI-A-1": "fit"}, "HDMI-A-1") == "fit"
+    assert wallpaper.fit_mode({"wallpaper_fit": "bogus"}) == "fill"
+    assert wallpaper.placement("stretch", 100, 50, 200, 200) == (200, 200, 0, 0)
+    assert wallpaper.placement("fit", 200, 100, 100, 100) == (100, 50, 0, 25)
+    assert wallpaper.placement("centre", 50, 50, 100, 100) == (50, 50, 25, 25)
+    w, h, x, y = wallpaper.placement("fill", 200, 100, 100, 100)
+    assert (w, h) == (200, 100) and x == -50 and y == 0
+
+
+def test_slideshow(tmp_path):
+    for name in ("b.png", "A.jpg", "c.txt", ".hidden.jpg", "C.webp"):
+        (tmp_path / name).write_bytes(b"x")
+    pictures = wallpaper.slideshow_pictures(str(tmp_path))
+    assert [os.path.basename(p) for p in pictures] == ["A.jpg", "b.png", "C.webp"]
+    assert wallpaper.next_picture(pictures, pictures[0]) == pictures[1]
+    assert wallpaper.next_picture(pictures, pictures[-1]) == pictures[0]
+    assert wallpaper.next_picture(pictures, "/other.jpg") == pictures[0]
+    assert wallpaper.next_picture([], None) is None
+    assert wallpaper.slideshow_settings({"slideshow_folder": "/p", "slideshow_minutes": "10"}) == ("/p", 10)
+    assert wallpaper.slideshow_settings({"slideshow_folder": "/p", "slideshow_minutes": "0"}) == (None, 0)
+    assert wallpaper.slideshow_settings({"slideshow_minutes": "10"}) == (None, 0)
+
+
+def test_slideshow_stops_in_battery_saver(tmp_path):
+    state = tmp_path / "power"
+    state.write_text("saving\n")
+    assert wallpaper.saving(str(state))
+    state.write_text("balanced\n")
+    assert not wallpaper.saving(str(state))
+    assert not wallpaper.saving(str(tmp_path / "none"))
+
+
+# -------------------------------------------------------- notifications --
+def note(app, summary="s", urgency=notify.NORMAL):
+    return notify.Note(app=app, summary=summary, urgency=urgency)
+
+
+def test_burst_folds_into_one_summary():
+    store = notify.Store()
+    for i in range(3):
+        assert store.add(note("Chat", "m%d" % i)) == "shown"
+    assert store.add(note("Chat", "m3")) == "queued"          # one waiting: not a burst yet
+    assert store.add(note("Chat", "m4")) == "queued"          # two: one summary card
+    assert len(store.waiting) == 1 and store.waiting[0].count == 2
+    assert len(store.absorbed) == 2
+    for i in range(5, 8):
+        store.add(note("Chat", "m%d" % i))
+    summary = store.waiting[0]
+    assert summary.count == 5 and summary.summary == "5 new notifications from Chat"
+    assert summary.body == "m7"
+    assert len(store.history()) == 8                          # each one is in the list
+    assert all(r["summary"] != summary.summary for r in store.history())
+
+
+def test_burst_keeps_other_apps_and_critical_apart():
+    store = notify.Store()
+    for i in range(3):
+        store.add(note("Chat"))
+    store.add(note("Mail"))
+    store.add(note("Chat"))
+    store.add(note("Chat", urgency=notify.CRITICAL))
+    assert [n.app for n in store.waiting][:1] == ["Chat"]     # critical first
+    assert store.waiting[0].urgency == notify.CRITICAL
+    assert not any(n.count for n in store.waiting)
+
+
+def test_summary_on_screen_grows():
+    store = notify.Store(show_max=1)
+    store.add(note("Chat"))
+    store.add(note("Chat"))
+    store.add(note("Chat"))
+    summary = store.waiting[0]
+    store.close(store.shown[0].id)                            # the summary comes up
+    assert store.shown == [summary]
+    assert store.add(note("Chat", "late")) == "summarised"
+    assert summary.count == 3 and store.summary is summary
+
+
+def test_forget_many():
+    store = notify.Store()
+    ids = [store.add(note("Chat")) and store.last_id for _ in range(3)]
+    assert store.forget_many(ids[:2])
+    assert [r["id"] for r in store.history()] == [ids[2]]
+
+
+def test_file_hint_is_kept_in_the_history():
+    store = notify.Store()
+    store.add(notify.Note(app="Screenshot", summary="saved", file="/tmp/a.png"))
+    assert store.history()[0]["file"] == "/tmp/a.png"
+
+
+def test_screenshot_sends_the_file_hint_and_actions():
+    text = read(os.path.join(SHELL, "kite-screenshot"))
+    assert "x-kite-file" in text and "Show in folder" in text and '"int32 -1"' in text
+
+
+def test_rtl_alignment():
+    assert notify.text_xalign("مرحبا") == 1.0
+    assert notify.text_xalign("שלום") == 1.0
+    assert notify.text_xalign("Hello") == 0.0
+
+
+def test_neutral_toast_actions():
+    css = read(os.path.join(DATA, "notify.css"))
+    assert "alpha(@theme_selected_bg_color, 0.16)" not in css
+
+
+# ------------------------------------------------------------- calendar --
+def test_month_grid_starts_on_monday():
+    weeks = clock.month_grid(2026, 12)
+    assert len(weeks) == 6 and all(len(w) == 7 for w in weeks)
+    assert weeks[0][0] == (datetime.date(2026, 11, 30), False)
+    assert weeks[0][1] == (datetime.date(2026, 12, 1), True)
+    assert all(d.weekday() == 0 for d, _in in (w[0] for w in weeks))
+
+
+def test_month_steps_and_midnight():
+    assert clock.step_month(2026, 12, 1) == (2027, 1)
+    assert clock.step_month(2026, 1, -1) == (2025, 12)
+    assert clock.month_title(2026, 12) == "December 2026"
+    ms = clock.ms_to_midnight(datetime.datetime(2026, 12, 2, 23, 59, 30))
+    assert 30000 <= ms <= 30100
+
+
+def test_notes_grouped_by_app():
+    notes = [{"id": 3, "app": "Chat"}, {"id": 2, "app": "Mail"}, {"id": 1, "app": "Chat"},
+             {"id": 0, "app": "", "desktop_entry": ""}]
+    groups = clock.group_notes(notes)
+    assert [(k, label, [n["id"] for n in g]) for k, label, g in groups] == [
+        ("chat", "Chat", [3, 1]), ("mail", "Mail", [2]), ("notification", "Notification", [0])]
+
+
+# --------------------------------------------------------- Wi-Fi reasons --
+def test_wifi_failure_text():
+    from kiteshell import quick
+    assert quick.wifi_failure_text("no-secrets") == "Wrong password"
+    assert quick.wifi_failure_text(7) == "Wrong password"
+    assert quick.wifi_failure_text("NM_DEVICE_STATE_REASON_SUPPLICANT_TIMEOUT") == \
+        "Timed out: the network did not answer"
+    assert quick.wifi_failure_text("dhcp-failed") == "No IP address from the network"
+    assert quick.wifi_failure_text(53) == "The network went away"
+    assert quick.wifi_failure_text("user-requested") == "Could not connect"
+
+
+# -------------------------------------------------------------- tooltips --
+def test_tooltip_wrap():
+    text = "word " * 40
+    lines = tips.wrap(text.strip()).split("\n")
+    assert all(len(line) <= tips.WRAP for line in lines) and len(lines) > 1
+    path = "/home/kite/" + "very-long-folder-name/" * 6 + "file.txt"
+    assert all(len(line) <= tips.WRAP for line in tips.wrap(path).split("\n"))
+    assert tips.wrap(path).replace("\n", "") == path
+    assert tips.wrap("Two\nlines") == "Two\nlines"
+    assert tips.wrap(None) is None and tips.wrap("") == ""
+
+
+# ------------------------------------------------------ taskbar group click --
+def test_group_click_raises_then_minimises():
+    from kiteshell import taskbar
+    stamps = {4: 10, 6: 20, 8: 30, 10: 40}
+    # Another app on top: bring them forward, the least used first.
+    assert taskbar.group_action([(4, False), (6, False), (8, False)], [10, 8, 6, 4], stamps) == \
+        ("raise", [0, 1, 2])
+    # Already the top three: minimise them all.
+    assert taskbar.group_action([(4, False), (6, False), (8, False)], [8, 6, 4, 10], stamps)[0] == "minimise"
+    # One minimised: raise (it comes back).
+    assert taskbar.group_action([(4, True), (6, False)], [6, 10], stamps)[0] == "raise"
+    # A window the compositor cannot match is raised first.
+    assert taskbar.group_action([(None, False), (6, False)], [6, 10], stamps) == ("raise", [0, 1])
+
+
+# -------------------------------------------------------- the docs' table --
+def test_config_table_documents_the_contracts():
+    doc = read(os.path.join(ROOT, "docs", "DESKTOP2.md"))
+    for key in ("flight_mode", "reduce_motion", "taskbar_autohide", "wallpaper_<OUTPUT>", "slideshow_folder",
+                "slideshow_minutes", "reset-desktop", "flight-mode on"):
+        assert key in doc, key

@@ -16,6 +16,17 @@
                                            a new one ("<super> KEY_B"); prints its id
   kite-shell-config shortcut set ID KEYS NAME COMMAND
   kite-shell-config shortcut remove ID
+  kite-shell-config reset-desktop          put the desktop back as KiteOS sets it up:
+                                           taskbar pins and its settings, desktop
+                                           icon places, Start's pins and folders,
+                                           the wallpaper (per screen and slideshow
+                                           too), the accent colour, theme and icons,
+                                           one desktop; then the shell starts again.
+                                           Your files, apps and their settings stay.
+  kite-shell-config plugin list            Wayfire plug-ins switched on by choice
+  kite-shell-config plugin on|off NAME     switch one on or off (zoom: the
+                                           magnifier) and build; one that is
+                                           not installed is left out of the file
 
 The file Wayfire reads is put together from, later ones winning:
   1. /usr/share/kite/shell/wayfire.ini             KiteOS's settings
@@ -31,6 +42,9 @@ edit ~/.config/kite/wayfire.ini: it is rewritten on every build.
 Sections named in SHELL_SECTIONS are the shell's own choices (kite-shell
 main_output: the main screen, chosen in Settings > Display): kept in
 shell.ini and answered by `get`, but left out of the file Wayfire reads.
+Some of them also change the compositor's settings: `kite-shell
+reduce_motion true` puts [kite-animate] reduce_motion on and shortens the
+compositor's other moves (Task view, desktop switch, snap), see motion_layer.
 """
 import json
 import os
@@ -205,6 +219,25 @@ OWN_ADDONS = (("kite-place", "place"),             # title bars never off screen
               ("kite-keyboard", "ipc-rules"))      # the taskbar's keyboard layout
 
 
+TRUE = ("true", "1", "yes", "on")
+
+
+def motion_layer(choices):
+    """Reduce motion (`kite-shell reduce_motion true`): windows only fade
+    (kite-animate's reduce_motion, the stock plug-in's fade), Task view and
+    the snap preview are quick, and switching desktops is a cut. The user's
+    own compositor choices (shell.ini) still win over these."""
+    value = str(choices.get("kite-shell", {}).get("reduce_motion", "")).strip().lower()
+    if value not in TRUE:
+        return {}
+    return {"kite-animate": {"reduce_motion": "true"},
+            "animate": {"open_animation": "fade", "close_animation": "fade",
+                        "duration": "120", "fade_duration": "120"},
+            "scale": {"duration": "100"},
+            "grid": {"duration": "100", "type": "crossfade"},
+            "vswitch": {"duration": "1"}}
+
+
 def own_plugins(config):
     """KiteOS's own window animations and title bars take the place of
     Wayfire's `animate` and `decoration` when they are installed; without
@@ -328,13 +361,75 @@ def shortcut(rest):
     return 0
 
 
+# ------------------------------------------------- plug-ins chosen by the user --
+PLUGIN_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+PLUGINS_KEY = ("kite-shell", "extra_plugins")      # shell.ini: kept out of wayfire.ini
+
+
+def chosen_plugins(choices=None):
+    choices = read(CHOICES) if choices is None else choices
+    names = choices.get(PLUGINS_KEY[0], {}).get(PLUGINS_KEY[1], "").split()
+    return [n for n in names if PLUGIN_NAME.match(n)]
+
+
+def plugin_installed(name):
+    import glob
+    pattern = os.environ.get("KITE_WAYFIRE_PLUGINS", "/usr/lib/*/wayfire")
+    return any(os.path.isfile(os.path.join(d, "lib%s.so" % name)) for d in glob.glob(pattern))
+
+
+def extra_plugins(config):
+    """The plug-ins switched on in Settings (the magnifier: zoom) go at the
+    end of the list, when installed."""
+    core = config.setdefault("core", {})
+    plugins = core.get("plugins", "").split()
+    for name in chosen_plugins({k: v for k, v in config.items()}):
+        if name not in plugins and plugin_installed(name):
+            plugins.append(name)
+    core["plugins"] = " ".join(plugins)
+    return config
+
+
+def plugin(rest):
+    """The `plugin` subcommand; returns the exit status."""
+    if rest == ["list"]:
+        for name in chosen_plugins():
+            print(name)
+        return 0
+    if len(rest) != 2 or rest[0] not in ("on", "off") or not PLUGIN_NAME.match(rest[1]):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    choices = read(CHOICES)
+    names = chosen_plugins(choices)
+    if rest[0] == "on" and rest[1] not in names:
+        names.append(rest[1])
+    elif rest[0] == "off":
+        names = [n for n in names if n != rest[1]]
+    section = choices.setdefault(PLUGINS_KEY[0], {})
+    if names:
+        section[PLUGINS_KEY[1]] = " ".join(names)
+    else:
+        section.pop(PLUGINS_KEY[1], None)
+        if not section:
+            del choices[PLUGINS_KEY[0]]
+    write(CHOICES, render(choices))
+    build()
+    if rest[0] == "on" and not plugin_installed(rest[1]):
+        print("kite-shell-config: the plug-in %s is not installed" % rest[1], file=sys.stderr)
+        return 1
+    return 0
+
+
 def build():
+    choices = read(CHOICES)
     config = own_plugins(merge(read(os.path.join(DATA, "wayfire.ini")),
                                read(os.path.join(DATA, "wayfire-%s.ini" % key_style())),
                                keyboard_layer(),
                                read(LOOK),
                                shortcuts_layer(),
-                               read(CHOICES)))
+                               motion_layer(choices),
+                               choices))
+    config = extra_plugins(config)
     header = ("# Written by kite-shell-config: do not edit, it is replaced on every change.\n"
               "# Your own choices go through `kite-shell-config set` (~/.config/kite/shell.ini).\n")
     text = render({k: v for k, v in config.items() if k not in SHELL_SECTIONS}, header)
@@ -346,6 +441,141 @@ def build():
         pass
     write(OUTPUT, text)
     return config
+
+
+# ------------------------------------------------------ reset the desktop --
+DEFAULT_WALLPAPER = "/usr/share/backgrounds/kite/bloom.jpg"
+DEFAULT_THEME = {"gtk-theme": "Fluent-Light", "icon-theme": "KiteOS"}
+SHELL_LIB = os.environ.get("KITE_SHELL_LIB", "/usr/lib/kite/shell")
+ACCENT = os.environ.get("KITE_ACCENT", "/usr/lib/kite/desktop/kite-accent")
+# The shell's choices that belong to the desktop's look and are put back;
+# main_output (the main screen), flight mode and reduce motion stay.
+RESET_SHELL_KEYS = ("taskbar_autohide", "slideshow_folder", "slideshow_minutes")
+RESET_SHELL_PREFIXES = ("wallpaper_",)
+# desktop.json keys put back (the others, removable drives for one, stay).
+RESET_DESKTOP_KEYS = ("taskbar_align", "desktops", "accent")   # accent: a colour chosen in Appearance
+RESET_FILES = ("taskbar.json", "start.json")
+
+
+def reset_choices(choices):
+    """shell.ini's choices with the desktop's look taken out: the per-screen
+    wallpapers, the slideshow, taskbar auto-hide, and the number of
+    desktops ([core] vwidth). Returns a new dict."""
+    out = {s: dict(k) for s, k in choices.items()}
+    shell = out.get("kite-shell", {})
+    for key in list(shell):
+        if key in RESET_SHELL_KEYS or key.startswith(RESET_SHELL_PREFIXES):
+            del shell[key]
+    core = out.get("core", {})
+    core.pop("vwidth", None)
+    return {s: k for s, k in out.items() if k}
+
+
+def reset_desktop_json(data, wallpaper=DEFAULT_WALLPAPER):
+    """desktop.json with KiteOS's wallpaper, the taskbar in the centre, one
+    desktop and the desktop icons in their first places (their size, sort
+    order and whether they show stay). Returns a new dict."""
+    out = dict(data) if isinstance(data, dict) else {}
+    for key in RESET_DESKTOP_KEYS:
+        out.pop(key, None)
+    out["wallpaper"] = wallpaper
+    icons = out.get("icons")
+    if isinstance(icons, dict):
+        icons = dict(icons)
+        icons.pop("positions", None)
+        out["icons"] = icons
+    return out
+
+
+def one_desktop():
+    """Every window onto the first desktop, every screen showing it, so
+    nothing is left on a desktop that goes away. Only while the compositor
+    runs; quiet otherwise."""
+    if SHELL_LIB not in sys.path:
+        sys.path.insert(0, SHELL_LIB)
+    try:
+        from kiteshell import wf
+    except ImportError:
+        return
+    try:
+        outputs = wf.call("window-rules/list-outputs")
+        views = wf.call("window-rules/list-views")
+    except wf.Error:
+        return
+    by_id = {o.get("id"): o for o in outputs if isinstance(o, dict)}
+    for v in views if isinstance(views, list) else []:
+        if v.get("role") != "toplevel" or v.get("sticky"):
+            continue
+        o = by_id.get(v.get("output-id")) or {}
+        width = (o.get("geometry") or {}).get("width", 0)
+        current = (o.get("workspace") or {}).get("x", 0)
+        g = dict(v.get("geometry") or {})
+        if not width:
+            continue
+        here = current + int((g.get("x", 0) + g.get("width", 0) / 2.0) // width)
+        if here != 0:
+            g["x"] = g.get("x", 0) - here * width
+            try:
+                wf.call("window-rules/configure-view", {"id": v["id"], "geometry": g})
+            except wf.Error:
+                pass
+    for o in by_id.values():
+        try:
+            wf.call("vswitch/set-workspace", {"x": 0, "y": 0, "output-id": o.get("id")})
+        except wf.Error:
+            pass
+
+
+def gsettings_set(key, value):
+    import subprocess
+    try:
+        subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", key, value],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def reset_desktop():
+    import subprocess
+    one_desktop()
+    # desktop.json: whole file, renamed into place (the shell watches it).
+    path = os.path.join(CONFIG, "desktop.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    write(path, json.dumps(reset_desktop_json(data), indent=1, ensure_ascii=False) + "\n")
+    for name in RESET_FILES:
+        try:
+            os.remove(os.path.join(CONFIG, name))
+        except OSError:
+            pass
+    write(CHOICES, render(reset_choices(read(CHOICES))))
+    build()
+    for key, value in DEFAULT_THEME.items():
+        gsettings_set(key, value)
+    # The accent from KiteOS's wallpaper again (in the background: it waits
+    # a few seconds before tidying the old theme copy away).
+    try:
+        os.remove(os.path.join(CONFIG, "accent"))
+    except OSError:
+        pass
+    if os.access(ACCENT, os.X_OK):
+        try:
+            subprocess.Popen([ACCENT], env=dict(os.environ, KITE_SESSION="wayland"),
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            pass
+    # The shell reads everything again from the files (quietly nothing when
+    # it does not run).
+    try:
+        subprocess.run(["kite-shell-action", "restart"], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return 0
 
 
 def main(args):
@@ -405,6 +635,10 @@ def main(args):
         sys.stdout.write(render(read(CHOICES)))
     elif cmd == "shortcut" and rest:
         return shortcut(rest)
+    elif cmd == "reset-desktop" and not rest:
+        return reset_desktop()
+    elif cmd == "plugin" and rest:
+        return plugin(rest)
     else:
         print(__doc__.strip(), file=sys.stderr)
         return 2

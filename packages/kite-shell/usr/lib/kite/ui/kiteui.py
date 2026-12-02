@@ -58,7 +58,42 @@ def init(name=None, extra_css=None):
             continue
         Gtk.StyleContext.add_provider_for_screen(screen, provider,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    if not _loaded:
+        _follow_contrast(screen)
     _loaded = True
+
+
+CONTRAST_CSS = os.environ.get("KITE_UI_CONTRAST_CSS", "/usr/share/kite/ui/kite-ui-contrast.css")
+_contrast = {"provider": None}
+
+
+def _follow_contrast(screen):
+    """Settings > Accessibility > High contrast switches GTK's HighContrast
+    theme on; while it is in use our own greys (muted text, hair lines)
+    become strong too (kite-ui-contrast.css, above every app's own CSS).
+    A signal, no polling."""
+    settings = Gtk.Settings.get_default()
+    if settings is None or not os.path.isfile(CONTRAST_CSS):
+        return
+
+    def follow(*_args):
+        high = "highcontrast" in (settings.get_property("gtk-theme-name") or "").lower()
+        if high and _contrast["provider"] is None:
+            provider = Gtk.CssProvider()
+            try:
+                provider.load_from_path(CONTRAST_CSS)
+            except GLib.Error as e:
+                print("kiteui: %s: %s" % (CONTRAST_CSS, e.message))
+                return
+            Gtk.StyleContext.add_provider_for_screen(screen, provider,
+                                                     Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+            _contrast["provider"] = provider
+        elif not high and _contrast["provider"] is not None:
+            Gtk.StyleContext.remove_provider_for_screen(screen, _contrast["provider"])
+            _contrast["provider"] = None
+
+    settings.connect("notify::gtk-theme-name", follow)
+    follow()
 
 
 def add_class(widget, *names):
@@ -553,6 +588,28 @@ class Avatar(Gtk.DrawingArea):
             pixbuf = square_pixbuf(pixbuf, self.size * max(1, self.get_scale_factor()))
         self.pixbuf = pixbuf
         self.queue_draw()
+
+
+def round_choice(widget, size, tooltip=None):
+    """One item of a round picker (account pictures, colour swatches): a
+    FlowBoxChild holding WIDGET (SIZE px, round) inside a ring box, for a
+    FlowBox with the class "kite-round-picker" (kite-ui.css). Mark the
+    chosen one with the class "kite-chosen" on the child."""
+    ring = Gtk.Box()
+    add_class(ring, "kite-round-choice")
+    ring.set_halign(Gtk.Align.CENTER)
+    ring.set_valign(Gtk.Align.CENTER)
+    widget.set_halign(Gtk.Align.CENTER)
+    widget.set_valign(Gtk.Align.CENTER)
+    ring.pack_start(widget, False, False, 0)
+    side = size + 2 * (2 + 3)                       # padding 2 px + ring 3 px on each side
+    ring.set_size_request(side, side)
+    child = Gtk.FlowBoxChild()
+    child.set_halign(Gtk.Align.CENTER)
+    child.add(ring)
+    if tooltip:
+        child.set_tooltip_text(tooltip)
+    return child
 
 
 # ------------------------------------------------------------------ work --

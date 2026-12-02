@@ -175,3 +175,70 @@ def is_vpn(conn):
 def vpn_service(conn):
     setting = conn.get_setting_vpn()
     return setting.get_service_type() if setting is not None else ""
+
+
+# ------------------------------------------------------------- hotspot --
+def is_hotspot(conn):
+    """A connection that makes this computer an access point (mode "ap")."""
+    setting = conn.get_setting_wireless()
+    return setting is not None and setting.get_mode() == "ap"
+
+
+def hotspot_form(conn):
+    """{"ssid", "password", "band"} of a saved hotspot connection. The
+    password is asked for separately (conn.get_secrets), so it may be ""."""
+    form = {"ssid": "", "password": "", "band": ""}
+    setting = conn.get_setting_wireless()
+    if setting is not None:
+        if setting.get_ssid() is not None:
+            form["ssid"] = NM.utils_ssid_to_utf8(setting.get_ssid().get_data())
+        form["band"] = setting.get_band() or ""
+    security = conn.get_setting_wireless_security()
+    if security is not None:
+        form["password"] = security.get_psk() or ""
+    return form
+
+
+def hotspot_connection(form, conn=None):
+    """A hotspot (shared, WPA2 Personal) from FORM; with CONN, that saved
+    connection is changed in place instead. It never connects by itself:
+    the switch on the Network page starts it."""
+    if conn is None:
+        conn = NM.SimpleConnection.new()
+        s_con = NM.SettingConnection.new()
+        s_con.set_property(NM.SETTING_CONNECTION_ID, "Hotspot")
+        s_con.set_property(NM.SETTING_CONNECTION_UUID, str(uuid.uuid4()))
+        s_con.set_property(NM.SETTING_CONNECTION_TYPE, "802-11-wireless")
+        conn.add_setting(s_con)
+    s_con = conn.get_setting_connection()
+    s_con.set_property(NM.SETTING_CONNECTION_AUTOCONNECT, False)
+    s_wifi = conn.get_setting_wireless()
+    if s_wifi is None:
+        s_wifi = NM.SettingWireless.new()
+        conn.add_setting(s_wifi)
+    s_wifi.set_property(NM.SETTING_WIRELESS_SSID, GLib.Bytes.new(form["ssid"].encode("utf-8")))
+    s_wifi.set_property(NM.SETTING_WIRELESS_MODE, "ap")
+    s_wifi.set_property(NM.SETTING_WIRELESS_BAND, form.get("band") or None)
+    if not form.get("band"):
+        s_wifi.set_property(NM.SETTING_WIRELESS_CHANNEL, 0)
+    s_sec = conn.get_setting_wireless_security()
+    if s_sec is None:
+        s_sec = NM.SettingWirelessSecurity.new()
+        conn.add_setting(s_sec)
+    s_sec.set_property(NM.SETTING_WIRELESS_SECURITY_KEY_MGMT, "wpa-psk")
+    s_sec.set_property(NM.SETTING_WIRELESS_SECURITY_PSK, form["password"])
+    # WPA2 (RSN, CCMP) only: every phone joins it, nothing older is offered
+    s_sec.set_property(NM.SETTING_WIRELESS_SECURITY_PROTO, ["rsn"])
+    s_sec.set_property(NM.SETTING_WIRELESS_SECURITY_PAIRWISE, ["ccmp"])
+    s_sec.set_property(NM.SETTING_WIRELESS_SECURITY_GROUP, ["ccmp"])
+    s4 = conn.get_setting_ip4_config()
+    if s4 is None:
+        s4 = NM.SettingIP4Config.new()
+        conn.add_setting(s4)
+    s4.set_property(NM.SETTING_IP_CONFIG_METHOD, "shared")       # NAT + DHCP for the devices that join
+    s6 = conn.get_setting_ip6_config()
+    if s6 is None:
+        s6 = NM.SettingIP6Config.new()
+        conn.add_setting(s6)
+    s6.set_property(NM.SETTING_IP_CONFIG_METHOD, "ignore")
+    return conn

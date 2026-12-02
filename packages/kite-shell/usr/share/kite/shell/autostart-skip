@@ -19,3 +19,11 @@ xfce4-clipman-plugin-autostart.desktop
 pulseaudio.desktop
 # the quick-settings pill shows the network; Settings > Network connects and asks for passwords
 nm-applet.desktop
+# the shell is the polkit agent (kiteshell/polkitagent.py): other desktops'
+# agents would take the session's place first and show their own prompt
+polkit-mate-authentication-agent-1.desktop
+polkit-gnome-authentication-agent-1.desktop
+polkit-ukui-authentication-agent-1.desktop
+lxpolkit.desktop
+lxqt-policykit-agent.desktop
+xfce-polkit.desktop

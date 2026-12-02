@@ -19,6 +19,11 @@ the panel's to report (`pressed_on_bar`), because the bar is not covered.
     popup.current()            the open pop-up or None
     popup.opened_hooks         callables run when one of these opens (so that
                                other parts, Start for one, can close theirs)
+    popup.closed_hooks         callables run when one of these closes
+
+With Reduce motion (kiteshell/motion.py) the card only fades. With taskbar
+auto-hide (kiteshell/autohide.py) the card keeps the bar's height free below
+it, as the bar is then shown over the screen's bottom edge.
 
 Costs nothing while closed: the surfaces are unmapped and nothing listens.
 The animation runs on the frame clock for 120 ms and stops.
@@ -39,6 +44,7 @@ BAR = 40                # the panel's height, when the work area cannot tell
 _current = None
 _closed_by_press = None
 opened_hooks = []
+closed_hooks = []
 
 
 def current():
@@ -124,6 +130,8 @@ def toasts(show):
 
 def set_tip(button, text):
     """A bar button's tooltip, kept aside while its card is open."""
+    from .tips import wrap
+    text = wrap(text)
     if button.get_style_context().has_class("open"):
         button.kite_tip = text
     else:
@@ -159,6 +167,8 @@ class Popup:
         self.anim = None            # (start time, duration, from, to)
         self.level = 0.0            # 0 hidden .. 1 shown
         self.room = 600             # height a card may fill, set on opening
+        self.slide = SLIDE          # px it travels (0 with Reduce motion), set on opening
+        self.below = 0              # px kept free under it (the bar's, with auto-hide)
 
     # ---- for the pop-up itself ----
     def build(self):
@@ -214,6 +224,9 @@ class Popup:
         else:
             width = self.window.get_screen().get_width()
             self.room = self.window.get_screen().get_height() - BAR
+        from . import autohide, motion
+        self.slide = motion.slide(SLIDE)
+        self.below = autohide.room()
         # what a card may fill: the room above the bar, less the gaps
         self.room = max(200, self.room - 2 * GAP)
         self.card.show_all()
@@ -253,6 +266,11 @@ class Popup:
             self.hidden()
         except Exception as e:
             print("kiteshell.%s: %s" % (self.name, e))
+        for hook in list(closed_hooks):
+            try:
+                hook(self)
+            except Exception as e:
+                print("kiteshell.popup: %s" % e)
         if animate and self.window is not None and self.window.get_mapped():
             self.animate(0.0, CLOSE_MS)
         else:
@@ -311,7 +329,7 @@ class Popup:
     # ---- the fade and slide ----
     def apply_level(self):
         self.card.set_opacity(self.level)
-        self.card.set_margin_bottom(GAP - SLIDE + int(round(SLIDE * self.level)))
+        self.card.set_margin_bottom(GAP + self.below - self.slide + int(round(self.slide * self.level)))
 
     def animate(self, target, duration):
         self.stop_animation()

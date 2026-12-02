@@ -7,9 +7,11 @@ without regard to case (Brave's web-app windows carry their own id and
 StartupWMClass, so each web app gets its own button), then by the name of
 the program.
 
-    left click      start the app; or focus its window; or minimise it when
-                    it is the focused one; with several windows, a small
-                    list of their titles
+    left click      start the app; or bring all its windows on this desktop
+                    to the front (the last used focused), or minimise them
+                    all when they already are; windows only on another
+                    desktop: that desktop (one window is picked from the
+                    hover previews or the right-click menu)
     middle click    a new window
     right click     New window, Pin or Unpin, Move to (another desktop),
                     Close
@@ -213,6 +215,43 @@ def match_views(windows, views):
             free.remove(hit)
             ids[position] = hit["id"]
     return [i for i in ids if i is not None]
+
+
+def wf_apps(views):
+    """App windows of the compositor's list, the most recently used first."""
+    from . import wf
+    return wf.order_views(views if isinstance(views, list) else [])
+
+
+def group_action(mine, here_mru, stamps):
+    """What a left click on an app's button does to its windows on this
+    desktop (owner, 2026-12-02: "bring all window to the front, like when
+    only 1 window").
+
+    MINE: [(view id or None, minimised)] the app's windows, in the bar's
+    order; HERE_MRU: the view ids of every window on this desktop that is
+    not minimised, the most recently used first (the compositor raises what
+    it focuses, so this is the stacking order); STAMPS: {view id: last
+    focus time}.
+
+    Returns ("minimise", [indices into MINE]) when the app's windows are
+    already the top ones and none is minimised (the same toggle a single
+    window has), else ("raise", [indices]) in the order to bring them
+    forward: the least recently used first, so that they keep their own
+    order among themselves and the most recently used ends on top, focused."""
+    ids = [v for v, _m in mine]
+    known = [v for v in ids if v is not None]
+    minimised = any(m for _v, m in mine)
+    top = list(here_mru[:len(mine)])
+    if mine and not minimised and len(known) == len(mine) and set(top) == set(known):
+        return "minimise", list(range(len(mine)))
+    order = sorted(range(len(mine)), key=lambda i: (ids[i] is not None, stamps.get(ids[i], -1)))
+    return "raise", order
+
+
+def wrap_tip(text):
+    from .tips import wrap
+    return wrap(text)
 
 
 def short(title, limit=48):
@@ -728,7 +767,7 @@ class AppButton:
             tip = "%s (%d windows)" % (tip, len(self.windows))
         self.tip = tip
         if not self.quiet:
-            self.button.set_tooltip_text(tip)
+            self.button.set_tooltip_text(wrap_tip(tip))
 
     def set_quiet(self, on):
         """No tooltip while the preview pop-up is up for this button (it
@@ -741,7 +780,7 @@ class AppButton:
                 self.button.set_has_tooltip(False)
                 self.button.trigger_tooltip_query()      # take down one already up
             elif self.tip is not None:
-                self.button.set_tooltip_text(self.tip)
+                self.button.set_tooltip_text(wrap_tip(self.tip))
         except Exception as e:                           # the button may be going
             print("kiteshell.taskbar: tooltip: %s" % e)
 
@@ -789,32 +828,20 @@ class AppButton:
                 print("kiteshell.taskbar: %s" % e.message)
 
     def on_clicked(self, _button):
+        """A left click (owner, 2026-12-02): the app as one thing. Its
+        windows on this desktop all come to the front, in their own order,
+        the last used focused; when they are already the top ones they all
+        minimise. An app whose windows are only on other desktops: that
+        desktop, and its windows there in front. No windows: start it. One
+        window of several is picked from the hover previews or the
+        right-click menu."""
         bar = self.bar
-        if self.tucked:
-            # In the overflow card: several windows give the list of their
-            # titles (previews would open under the card); otherwise the app
-            # comes forward and the card closes.
-            if len(self.windows) > 1:
-                self.show_menu(self.window_list())
-                return
-            if bar.card is not None:
-                bar.card.close()
-            if not self.windows:
-                self.launch()
-            else:
-                self.focus(self.windows[0])
-            return
-        if len(self.windows) > 1 and bar.has_peek():
-            # Several windows: the compositor's pop-up of previews (at once,
-            # and a second click puts it away).
-            if bar.peek_for is self:
-                bar.hide_peek(now=True)
-            else:
-                bar.show_peek(self)
-            return
+        if self.tucked and bar.card is not None:
+            bar.card.close()
         bar.hide_peek(now=True)
         if not self.windows:
-            self.launch()
+            if not self.go_elsewhere():
+                self.launch()
         elif len(self.windows) == 1:
             window = self.windows[0]
             if window.is_active() and not window.is_minimized():
@@ -822,7 +849,84 @@ class AppButton:
             else:
                 self.focus(window)
         else:
-            self.show_menu(self.window_list())         # no kite-peek: the list of titles
+            self.toggle_group()
+
+    def my_views(self, views):
+        """The compositor's app windows of this button's app (several
+        windows of one app often share their title and process, so they
+        are told apart by the compositor's ids, not matched one by one)."""
+        index = self.bar.index
+        return [v for v in wf_apps(views) if group_key([v.get("app-id") or ""], index) == self.key]
+
+    def toggle_group(self, raise_only=False):
+        """Bring the app's windows on this desktop forward (the least used
+        first, so they keep their order and the last used ends on top,
+        focused), or minimise them all when they already are the top ones
+        (never with RAISE_ONLY). Through the compositor's IPC; without it,
+        through the windows themselves."""
+        from . import wf
+        try:
+            views = wf.call("window-rules/list-views")
+            outputs = wf.call("window-rules/list-outputs")
+        except wf.Error:
+            views = None
+        if views is None:
+            windows = list(self.windows)
+            active = any(w.is_active() for w in windows) and not any(w.is_minimized() for w in windows)
+            for window in windows:
+                if active and not raise_only:
+                    self.minimise(window)
+                else:
+                    self.focus(window)
+            return
+        apps = wf_apps(views)
+        widths = {o.get("id"): (o.get("geometry") or {}).get("width", 0) for o in outputs or []}
+
+        def here(v):
+            width = widths.get(v.get("output-id"), 0)
+            g = v.get("geometry") or {}
+            return not width or 0 <= g.get("x", 0) + g.get("width", 0) / 2.0 < width
+        on_screen = [v["id"] for v in apps if not v.get("minimized") and here(v)]
+        mine = [v for v in self.my_views(apps) if here(v)]
+        if not mine:
+            return
+        stamps = {v["id"]: v.get("last-focus-timestamp", 0) for v in apps}
+        how, order = group_action([(v["id"], bool(v.get("minimized"))) for v in mine], on_screen, stamps)
+        try:
+            if how == "minimise" and not raise_only:
+                for i in order:
+                    wf.call("wm-actions/set-minimized", {"view_id": mine[i]["id"], "state": True})
+                return
+            for i in order:
+                if mine[i].get("minimized"):
+                    wf.call("wm-actions/set-minimized", {"view_id": mine[i]["id"], "state": False})
+                wf.call("window-rules/focus-view", {"id": mine[i]["id"]})
+        except wf.Error as e:
+            print("kiteshell.taskbar: %s" % e)
+
+    def go_elsewhere(self):
+        """The app has no window here but has some on another desktop: go
+        to the desktop of the one used last and bring them forward there.
+        False when it has none anywhere."""
+        from . import wf
+        model = self.bar.desktops
+        try:
+            apps = wf_apps(wf.call("window-rules/list-views"))
+        except wf.Error:
+            return False
+        mine = {v["id"]: v for v in self.my_views(apps)}
+        if not mine:
+            return False
+        placed = [(mine[v["id"]].get("last-focus-timestamp", 0), d) for v, d in model.placed_views()
+                  if v["id"] in mine and d >= 0]
+        if not placed:
+            return False
+        target = max(placed)[1]
+        model.switch(target)
+        from gi.repository import GLib
+        from . import desktops
+        GLib.timeout_add(desktops.SWITCH_MS + 40, lambda: (self.toggle_group(raise_only=True), False)[1])
+        return True
 
     # ---- the preview pop-up (kite-peek) ----
     def on_enter(self, _button, _event):
@@ -919,6 +1023,18 @@ class AppButton:
 
     def context_menu(self):
         menu = self.new_menu()
+        if len(self.windows) > 1:
+            # Several windows: each one by its title, to pick just that one
+            # (a left click brings them all).
+            Gtk = self.bar.Gtk
+            for window in self.windows:
+                item = self.menu_row(short(window.get_name()) or self.name(), "application-x-executable",
+                                     gicon=self.info.get_icon() if self.info is not None else None)
+                if window.is_active():
+                    item.get_style_context().add_class("current")
+                item.connect("activate", lambda _i, w=window: self.focus_from_list(w))
+                menu.append(item)
+            menu.append(Gtk.SeparatorMenuItem())
         if self.info is not None:
             # First the app itself (its own icon): a new window, or open it.
             item = self.menu_row("New window" if self.windows else "Open %s" % self.name(),

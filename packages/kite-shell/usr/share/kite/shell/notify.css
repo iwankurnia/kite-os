@@ -108,12 +108,8 @@ window.kite-osd {
     background-image: none;
     background-color: alpha(@theme_fg_color, 0.18);
 }
-.kite-notify .actions button.pill:first-child {
-    background-color: alpha(@theme_selected_bg_color, 0.16);
-}
-.kite-notify .actions button.pill:first-child:hover {
-    background-color: alpha(@theme_selected_bg_color, 0.26);
-}
+/* Every action is a neutral button, as in Windows 11's toasts (A5-27): no
+   accent tint on the first. */
 
 /* ---- the volume and brightness pop-up: a 42 px capsule ---- */
 .kite-osd .pill {

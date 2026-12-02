@@ -67,8 +67,11 @@ def parse_devices(text, inputs=False):
 def parse_listing(text, inputs=False):
     """The same from the plain `LC_ALL=C pactl list sinks|sources`, which
     keeps every name as it is (see pactl.py)."""
-    return [{"name": d["name"], "description": d["description"], "percent": d["percent"],
-             "muted": d["mute"]}
+    return [{"name": d["name"], "description": d["description"],
+             "percent": pactl.level(d.get("channels") or [], d["percent"]),
+             "muted": d["mute"], "channels": d.get("channels") or [],
+             "balance": pactl.balance(d.get("channels") or []),
+             "card": (d.get("properties") or {}).get("device.description", "")}
             for d in pactl.parse_listing(text) if not (inputs and pactl.is_monitor(d))]
 
 
@@ -91,8 +94,9 @@ def read_state():
     env = pactl.env()
     sinks = parse_listing(util.run(["pactl", "list", "sinks"], timeout=5, env=env)[1])
     sources = parse_listing(util.run(["pactl", "list", "sources"], timeout=5, env=env)[1], inputs=True)
+    cards = pactl.parse_cards(util.run(["pactl", "list", "cards"], timeout=5, env=env)[1])
     return {"available": True, "sinks": sinks, "sources": sources,
-            "default_sink": sink, "default_source": source, "apps": read_apps(env)}
+            "default_sink": sink, "default_source": source, "apps": read_apps(env), "cards": cards}
 
 
 def read_apps(env=None):
@@ -126,9 +130,20 @@ def set_default(name, inputs=False):
     return util.run(["pactl", "set-default-source" if inputs else "set-default-sink", name], timeout=5)[0] == 0
 
 
-def set_volume(name, percent_value, inputs=False):
-    value = "%d%%" % max(0, min(100, int(percent_value)))
-    return util.run(["pactl", "set-source-volume" if inputs else "set-sink-volume", name, value], timeout=5)[0] == 0
+def set_volume(name, percent_value, inputs=False, channels=None, balance=0.0):
+    """Set a device's volume; with CHANNELS and a BALANCE away from the
+    centre, each channel gets its share so the balance is kept."""
+    percent_value = max(0, min(100, int(percent_value)))
+    if channels and abs(balance) > 0.005 and pactl.has_balance(channels):
+        values = ["%d%%" % v for v in pactl.balanced_volumes(channels, percent_value, balance)]
+    else:
+        values = ["%d%%" % percent_value]
+    return util.run(["pactl", "set-source-volume" if inputs else "set-sink-volume", name] + values,
+                    timeout=5)[0] == 0
+
+
+def set_card_profile(card, profile):
+    return util.run(["pactl", "set-card-profile", str(card), profile], timeout=10)[0] == 0
 
 
 def set_app_volume(index, percent_value):

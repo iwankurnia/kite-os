@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.2',
+    version: '0.5.3',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -32,14 +32,35 @@ shared_module('kite-place', 'src/kite-place.cpp',
     install: true,
     install_dir: plugin_dir)
 
-shared_module('kite-scale-titles', 'src/kite-scale-titles.cpp',
-    dependencies: [wayfire, wlroots, wfconfig, cairo, pango],
-    install: true,
-    install_dir: plugin_dir)
-
 install_data('metadata/kite-animate.xml', 'metadata/kite-decor.xml', 'metadata/kite-place.xml',
     'metadata/kite-scale-titles.xml',
     install_dir: metadata_dir)
+
+# kite-magnifier (Super+Plus/Minus/Esc) and kite-follow-focus (focus follows
+# the mouse) need nothing beyond Wayfire.
+foreach name : ['kite-magnifier', 'kite-follow-focus']
+    shared_module(name, 'src/' + name + '.cpp',
+        dependencies: [wayfire, wlroots, wfconfig],
+        install: true,
+        install_dir: plugin_dir)
+    install_data('metadata/' + name + '.xml', install_dir: metadata_dir)
+endforeach
+
+# kite-scale-titles answers the shell's Task view over IPC (the keyboard's
+# selection ring, desktop switching and desktop pictures) when
+# nlohmann-json3-dev is there; without it, it draws the labels only.
+json = dependency('nlohmann_json', required: false)
+scale_titles_deps = [wayfire, wlroots, wfconfig, cairo, pango]
+scale_titles_args = []
+if json.found()
+    scale_titles_deps += [json]
+    scale_titles_args += ['-DKITE_HAVE_IPC']
+endif
+shared_module('kite-scale-titles', 'src/kite-scale-titles.cpp',
+    dependencies: scale_titles_deps,
+    cpp_args: scale_titles_args,
+    install: true,
+    install_dir: plugin_dir)
 
 # The easing table check (meson test).
 easing_table = executable('easing-table', 'tests/easing-table.cpp',
@@ -50,7 +71,6 @@ test('easing-table', easing_table, args: ['--check'])
 # src/kite-preview.hpp; kite-keyboard tells the taskbar the keyboard layout.
 # They answer IPC calls, so they need nlohmann-json3-dev
 # (wayfire-dev does not pull it in); app icons need libgdk-pixbuf-2.0-dev.
-json = dependency('nlohmann_json', required: false)
 pixbuf = dependency('gdk-pixbuf-2.0', required: false)
 giounix = dependency('gio-unix-2.0', required: false)
 if json.found()

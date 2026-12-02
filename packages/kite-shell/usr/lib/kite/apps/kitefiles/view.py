@@ -16,7 +16,7 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango  # noqa
 
 import kiteui  # noqa: E402
 
-from . import names, places, search, thumbs  # noqa: E402
+from . import hug, names, places, search, thumbs  # noqa: E402
 
 (COL_NAME, COL_SHORT, COL_PATH, COL_PIX, COL_SMALL, COL_SIZE, COL_TYPE, COL_DATE, COL_IS_DIR,
  COL_BRIGHT) = range(10)    # COL_BRIGHT: False for an item that is cut (drawn faded until pasted)
@@ -170,6 +170,99 @@ def short_name(name, limit=42):
 
 # ------------------------------------------------------------- the view ----
 
+class HugPixbuf(Gtk.CellRendererPixbuf):
+    """The icon of an item in the grid, drawn over its highlight: a rounded
+    box round the icon and the name under it (hug.py), only as wide as the
+    wider of the two, from the states the view gives the cell (hover,
+    selected, the keyboard cursor). Measuring a name is kept per name, and
+    only the items on screen are drawn, so 5,000 files cost nothing more."""
+
+    label = GObject.Property(type=str, default="")
+
+    def __init__(self):
+        super().__init__()
+        self.wrap = 96
+        self.sizes = {}
+
+    def text_size(self, widget, text):
+        key = (text, self.wrap)
+        size = self.sizes.get(key)
+        if size is None:
+            if len(self.sizes) > 4000:
+                self.sizes.clear()
+            layout = widget.create_pango_layout(text)
+            layout.set_width(int(self.wrap * Pango.SCALE))
+            layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+            layout.set_alignment(Pango.Alignment.CENTER)
+            width = height = 0
+            for i in range(min(layout.get_line_count(), hug.MAX_LINES)):
+                _ink, logical = layout.get_line_readonly(i).get_pixel_extents()
+                width, height = max(width, logical.width), height + logical.height
+            size = self.sizes[key] = (width, height)
+        return size
+
+    def do_render(self, cr, widget, background, cell, flags):
+        self.box = None
+        states = Gtk.CellRendererState
+        selected = bool(flags & states.SELECTED)
+        hover = bool(flags & states.PRELIT)
+        focused = bool(flags & states.FOCUSED) and widget.has_focus()
+        if selected or hover or focused:
+            pixbuf = self.get_property("pixbuf")
+            scale = max(1, widget.get_scale_factor())
+            icon_w = pixbuf.get_width() / scale if pixbuf is not None else cell.width
+            icon_h = pixbuf.get_height() / scale if pixbuf is not None else cell.height
+            icon_top = cell.y + cell.height - self.get_property("ypad") - icon_h
+            text_w, text_h = self.text_size(widget, self.label or "")
+            # the name's cell follows this one (the view's spacing, then its own 2 px pad)
+            text_top = cell.y + cell.height + widget.get_spacing() + 2
+            x, y, w, h = hug.hug_box(background.x, background.width, icon_top, icon_w, icon_h,
+                                     text_top, text_w, text_h)
+            ctx = widget.get_style_context()
+            found, accent = ctx.lookup_color("theme_selected_bg_color")
+            fg = ctx.get_color(Gtk.StateFlags.NORMAL)
+            if not found:
+                accent = fg
+            # each cell may only draw inside its own part of the item, so the
+            # name's cell (HugText) draws the same box again for its part
+            self.box = (background.x, (x, y, w, h), selected, hover, focused, accent, fg)
+            paint_box(cr, self.box)
+        Gtk.CellRendererPixbuf.do_render(self, cr, widget, background, cell, flags)
+
+
+def paint_box(cr, box):
+    _cell_x, (x, y, w, h), selected, hover, focused, accent, fg = box
+    cr.save()
+    hug.rounded(cr, x + 0.5, y + 0.5, w - 1, h - 1)
+    if selected:
+        cr.set_source_rgba(accent.red, accent.green, accent.blue, 0.24 if hover else 0.16)
+        cr.fill_preserve()
+    elif hover:
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.06)
+        cr.fill_preserve()
+    if selected or focused:
+        cr.set_source_rgba(accent.red, accent.green, accent.blue, 0.7)
+        cr.set_line_width(1)
+        cr.stroke()
+    cr.new_path()
+    cr.restore()
+
+
+class HugText(Gtk.CellRendererText):
+    """The name under an icon in the grid: draws the rest of the highlight
+    box its icon's cell (HugPixbuf, drawn just before it) worked out."""
+
+    def __init__(self, icon_cell):
+        super().__init__()
+        self.icon_cell = icon_cell
+
+    def do_render(self, cr, widget, background, cell, flags):
+        box = getattr(self.icon_cell, "box", None)
+        if box is not None and box[0] == background.x:
+            paint_box(cr, box)
+        Gtk.CellRendererText.do_render(self, cr, widget, background, cell, flags)
+
+
 class FolderView(Gtk.Box):
     """Signals: activated(path), selection-changed(), menu(path_or_None, event),
     loaded(), dropped(paths, folder, action)."""
@@ -244,18 +337,22 @@ class FolderView(Gtk.Box):
     # ---------------------------------------------------------- widgets --
     def _build_grid(self):
         grid = Gtk.IconView(model=self.filter)
-        kiteui.add_class(grid, "kite-files-grid")
+        kiteui.add_class(grid, "kite-files-grid", "kite-files-icons")
         grid.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
         grid.set_item_padding(6)
         grid.set_row_spacing(4)
         grid.set_column_spacing(4)
         grid.set_margin(12)
         grid.set_activate_on_single_click(False)
-        pix = Gtk.CellRendererPixbuf()
+        # the icon's cell also draws the item's highlight, hugging the icon
+        # and its name (Windows 11), from the states the view gives it; the
+        # view's own full-cell fill is transparent (files.css .kite-files-icons)
+        pix = HugPixbuf()
         pix.set_property("yalign", 1.0)
         grid.pack_start(pix, False)
         grid.add_attribute(pix, "pixbuf", COL_PIX)
-        text = Gtk.CellRendererText()
+        grid.add_attribute(pix, "label", COL_SHORT)
+        text = HugText(pix)
         text.set_property("wrap-mode", Pango.WrapMode.WORD_CHAR)
         text.set_property("xalign", 0.5)
         text.set_property("alignment", Pango.Alignment.CENTER)
@@ -269,6 +366,7 @@ class FolderView(Gtk.Box):
         grid.connect("style-updated", self._fix_text_heights)
         self._size_grid()
         self._hook_iconview(grid)
+
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         scroller.add(grid)
         self.stack.add_named(scroller, "grid")
@@ -279,6 +377,7 @@ class FolderView(Gtk.Box):
         self.grid.set_item_width(width)
         self._grid_pix.set_fixed_size(-1, thumb)
         self._grid_text.set_property("wrap-width", width - 4)
+        self._grid_pix.wrap = width - 4
         self._fix_text_heights()
 
     def _fix_text_heights(self, *_):

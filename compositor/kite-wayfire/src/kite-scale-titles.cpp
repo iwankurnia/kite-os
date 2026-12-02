@@ -1,4 +1,5 @@
-// kite-scale-titles: KiteOS's window labels in Task view (Wayfire's scale).
+// kite-scale-titles: KiteOS's window labels in Task view (Wayfire's scale),
+// its keyboard selection ring, and two helpers the shell's Task view needs.
 //
 // The stock scale plug-in draws its title overlay with a small fixed rounding,
 // bold text and no shadow. With `[scale] title_overlay = never`, this plug-in
@@ -17,11 +18,50 @@
 // its whole title (up to MAX_FULL), so any title can be read in full. The
 // pointer is listened to only while Task view is open.
 //
+// Keyboard (A3-7), as in Windows 11: the shell's search field holds the
+// keyboard while Task view is open and forwards arrows, Tab, Enter and Delete
+// here. The chosen window gets an accent ring (3 px, 8 px radius, a 1 px light
+// line inside it so it shows on dark windows too) 3 px outside its picture,
+// drawn with its label so it follows scale's own moves, and the whole-title
+// label. The first key shows the ring on the window Enter would open; later
+// keys move it: Left/Right through the windows in reading order, Up/Down to
+// the nearest window in the row above or below, Tab/Shift+Tab round all of
+// them. Only windows scale shows count (the search's filter hides the others).
+// Last input wins: moving the pointer hides the ring and the pointer's window
+// is where the next key starts. scale-title-filter hears every key and adds
+// whatever text it makes, Tab, Delete and Ctrl+W included: control characters
+// no title holds, after which nothing matches and Task view would empty. Those
+// keys are Task view's own, so their character is taken off the filter again
+// (a BackSpace given to the filter alone, once its handler has run).
+//
+// IPC (each answers {"selected": id|null, "keyboard": bool, "views": [ids in
+// reading order]}; "selected" is null unless the ring is shown):
+//   kite-scale-titles/select   {"direction": left|right|up|down|next|prev,
+//                               "start": id}  show the ring or move it
+//   kite-scale-titles/state
+//   kite-scale-titles/close-selected   close the chosen window (Delete); the
+//                               ring then goes to its neighbour
+//   kite-scale-titles/workspace {"x", "y", "output-id"}   switch desktops
+//                               with Task view open: scale stays on and lays
+//                               out the new desktop's windows (vswitch's own
+//                               IPC refuses while scale holds the screen)
+//   kite-scale-titles/desktop-picture {"x", "y", "width", "height",
+//                               "output-id"}   a miniature of that desktop as
+//                               Task view shows it (its windows' pictures laid
+//                               out the way scale lays them out, on a clear
+//                               background for the shell's wallpaper), written
+//                               to $XDG_RUNTIME_DIR/kite-taskview/; answers
+//                               {"path", "windows"}
+//
 // Each label is drawn with cairo into a texture once when Task view opens,
 // again when the title changes or the picture's width changes by more than a
 // tenth (so not on every frame of scale's own animation). Its position follows
 // the picture after each frame scale draws anyway; damage is pushed only when
-// the label actually moved. Nothing runs while Task view is closed.
+// the label actually moved. Nothing runs while Task view is closed; the IPC
+// calls do their work only when called (the shell calls them only while Task
+// view is open).
+#include "kite-preview.hpp"
+
 #include <wayfire/core.hpp>
 #include <wayfire/opengl.hpp>
 #include <wayfire/output-layout.hpp>
@@ -32,6 +72,7 @@
 #include <wayfire/plugin.hpp>
 #include <wayfire/plugins/common/cairo-util.hpp>
 #include <wayfire/plugins/common/simple-texture.hpp>
+#include <wayfire/plugins/common/util.hpp>
 #include <wayfire/plugins/scale-signal.hpp>
 #include <wayfire/scene-operations.hpp>
 #include <wayfire/scene-render.hpp>
@@ -40,16 +81,32 @@
 #include <wayfire/toplevel-view.hpp>
 #include <wayfire/util.hpp>
 #include <wayfire/view-transform.hpp>
+#include <wayfire/workarea.hpp>
+#include <wayfire/workspace-set.hpp>
+
+#ifdef KITE_HAVE_IPC
+#include <wayfire/plugins/common/shared-core-data.hpp>
+#include <wayfire/plugins/ipc/ipc-helpers.hpp>
+#include <wayfire/plugins/ipc/ipc-method-repository.hpp>
+#endif
+
+#include <wayfire/nonstd/wlroots-full.hpp>
 
 #include <cairo.h>
+#include <linux/input-event-codes.h>
 #include <pango/pangocairo.h>
+#include <sys/stat.h>
+#include <xkbcommon/xkbcommon.h>
 
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace kite
 {
@@ -64,6 +121,10 @@ constexpr int MAX_LABEL = 280;  // a label's widest, however much room there is
 constexpr int LABEL_GAP = 12;   // kept between a label and the next picture's centre line
 constexpr int MAX_FULL  = 560;  // the whole-title label under the pointer
 constexpr int EDGE = 8;         // the whole-title label keeps this far from the screen's edges
+constexpr int RING_W   = 3;     // the selection ring: its width,
+constexpr int RING_GAP = 3;     // its distance from the picture,
+constexpr int RING_R   = 8;     // and its outer radius (frames are 8 px)
+constexpr int MAX_PICTURE = 1024; // a desktop picture's largest side, in pixels
 
 void rounded_pill(cairo_t *cr, double x, double y, double w, double h)
 {
@@ -72,6 +133,43 @@ void rounded_pill(cairo_t *cr, double x, double y, double w, double h)
     cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, M_PI / 2);
     cairo_arc(cr, x + r, y + r, r, M_PI / 2, 3 * M_PI / 2);
     cairo_close_path(cr);
+}
+
+bool empty_box(const wf::geometry_t& g)
+{
+    return (g.width <= 0) || (g.height <= 0);
+}
+
+wf::geometry_t join(const wf::geometry_t& a, const wf::geometry_t& b)
+{
+    if (empty_box(a))
+    {
+        return b;
+    }
+
+    if (empty_box(b))
+    {
+        return a;
+    }
+
+    const int x1 = std::min(a.x, b.x), y1 = std::min(a.y, b.y);
+    const int x2 = std::max(a.x + a.width, b.x + b.width), y2 = std::max(a.y + a.height, b.y + b.height);
+    return {x1, y1, x2 - x1, y2 - y1};
+}
+
+// The accent: the one the shell gives the compositor's cards (kite-switcher's
+// option, written by kite-shell-config look), or KiteOS's default blue.
+wf::color_t accent_colour()
+{
+    auto opt = wf::get_core().config.get_option<wf::color_t>("kite-switcher/accent_color");
+    return opt ? opt->get_value() : wf::color_t{0x27 / 255.0, 0x60 / 255.0, 0xF2 / 255.0, 1.0};
+}
+
+template<class T>
+T scale_option(const std::string& name, T fallback)
+{
+    auto opt = wf::get_core().config.get_option<T>("scale/" + name);
+    return opt ? opt->get_value() : fallback;
 }
 }
 
@@ -88,7 +186,9 @@ struct label_style_t
 };
 
 // One label, a scene node beside the scale transformer of its view (so it is
-// not scaled itself).
+// not scaled itself). The label of the chosen window also draws the
+// selection ring round the picture, so the ring follows the picture exactly
+// as the label does and lies under the label's pill.
 class label_node_t : public wf::scene::node_t
 {
   public:
@@ -102,6 +202,8 @@ class label_node_t : public wf::scene::node_t
         }
 
         view->connect(&on_title);
+        view->connect(&on_moved);
+        view->get_transformed_node()->connect(&on_transformed);
         follow.set_callback([this] () { update_geometry(); });
         follow.run_once();
     }
@@ -110,6 +212,7 @@ class label_node_t : public wf::scene::node_t
     {
         style->labels.erase(this);
         texture.release();
+        ring_tex.release();
     }
 
     wayfire_toplevel_view view;
@@ -125,6 +228,35 @@ class label_node_t : public wf::scene::node_t
         return geometry;
     }
 
+    // Where the picture is now (last_pic lags a frame behind scale's
+    // moves), and whether scale shows it (not hidden by the search).
+    wf::geometry_t picture_now() const
+    {
+        return picture();
+    }
+
+    bool scaled_now() const
+    {
+        return scale_transformer() && view->get_transformed_node()->is_enabled();
+    }
+
+    // The picture's centre where it is laid out now.
+    wf::point_t centre() const
+    {
+        const auto p = picture();
+        return {p.x + p.width / 2, p.y + p.height / 2};
+    }
+
+    void set_ring(bool on)
+    {
+        if (on != ring)
+        {
+            ring = on;
+            ring_dirty = true;
+            follow.run_once();
+        }
+    }
+
     label_node_t(const label_node_t&) = delete;
     label_node_t& operator =(const label_node_t&) = delete;
 
@@ -135,7 +267,7 @@ class label_node_t : public wf::scene::node_t
 
     wf::geometry_t get_bounding_box() override
     {
-        return shown ? geometry : wf::geometry_t{0, 0, 0, 0};
+        return shown ? bbox : wf::geometry_t{0, 0, 0, 0};
     }
 
     void gen_render_instances(std::vector<wf::scene::render_instance_uptr>& instances,
@@ -153,11 +285,32 @@ class label_node_t : public wf::scene::node_t
     float drawn_scale   = 0;
     wf::dimensions_t label_size{0, 0}; // the texture's size in logical pixels
     wf::geometry_t geometry{0, 0, 0, 0};
+    wf::geometry_t bbox{0, 0, 0, 0}; // the label and, when chosen, the ring
     wf::wl_idle_call follow;
+
+    bool ring = false;
+    bool ring_dirty = true;
+    wf::geometry_t ring_box{0, 0, 0, 0};
+    wf::dimensions_t ring_drawn{0, 0};
+    float ring_scale = 0;
+    wf::simple_texture_t ring_tex;
 
     wf::signal::connection_t<wf::view_title_changed_signal> on_title = [this] (auto)
     {
         dirty = true;
+        follow.run_once();
+    };
+
+    // The picture moved: scale's animation (its transform updates) or the
+    // window itself (a desktop switch moves windows off and on the screen).
+    // Following only after a frame drawn the label is not enough: a label
+    // left off the screen is never drawn again and would never come back.
+    wf::signal::connection_t<wf::view_geometry_changed_signal> on_moved = [this] (auto)
+    {
+        follow.run_once();
+    };
+    wf::signal::connection_t<wf::scene::node_damage_signal> on_transformed = [this] (auto)
+    {
         follow.run_once();
     };
 
@@ -293,14 +446,46 @@ class label_node_t : public wf::scene::node_t
         dirty = false;
     }
 
+    // The ring: the accent, with a thin light line on its inside so it
+    // reads on a dark window as well as on a light one.
+    void draw_ring(float scale)
+    {
+        const int w = ring_box.width, h = ring_box.height;
+        preview::canvas_t cv(w, h, scale);
+        auto cr = cv.cr;
+        const double half = RING_W / 2.0;
+        preview::set_source(cr, accent_colour());
+        cairo_set_line_width(cr, RING_W);
+        preview::rounded_rect(cr, half, half, w - RING_W, h - RING_W, RING_R - half);
+        cairo_stroke(cr);
+        cairo_set_source_rgba(cr, 1, 1, 1, 0.9);
+        cairo_set_line_width(cr, 1.0);
+        preview::rounded_rect(cr, RING_W + 0.5, RING_W + 0.5, w - 2 * RING_W - 1, h - 2 * RING_W - 1,
+            std::max(1.0, RING_R - RING_W - 0.5));
+        cairo_stroke(cr);
+        cv.upload(ring_tex);
+        ring_drawn = {w, h};
+        ring_scale = scale;
+        ring_dirty = false;
+    }
+
     // Follows the picture; runs on idle after a frame scale drew.
+    // On the desktop on screen (or on all of them): a desktop switch with
+    // Task view open leaves the last desktop's pictures transformed.
+    bool on_current_desktop() const
+    {
+        auto out = view->get_output();
+        return view->sticky || (out && (out->wset()->get_view_main_workspace(view) ==
+            out->wset()->get_current_workspace()));
+    }
+
     void update_geometry()
     {
-        if (!scale_transformer() || !view->get_transformed_node()->is_enabled())
+        if (!scale_transformer() || !view->get_transformed_node()->is_enabled() || !on_current_desktop())
         {
             if (shown)
             {
-                push_damage(geometry);
+                push_damage(bbox);
             }
 
             shown = false;
@@ -328,16 +513,24 @@ class label_node_t : public wf::scene::node_t
             g.x = std::clamp(g.x, og.x + EDGE - SHADOW,
                 std::max(og.x + EDGE - SHADOW, og.x + og.width - EDGE + SHADOW - g.width));
         }
-        if (!shown || (g != geometry) || dirty)
+
+        const int out = RING_GAP + RING_W;
+        const wf::geometry_t rb = ring ?
+            wf::geometry_t{pic.x - out, pic.y - out, pic.width + 2 * out, pic.height + 2 * out} :
+            wf::geometry_t{0, 0, 0, 0};
+        const wf::geometry_t b = join(g, rb);
+        if (!shown || (g != geometry) || (b != bbox) || dirty || ring_dirty)
         {
             if (shown)
             {
-                push_damage(geometry);
+                push_damage(bbox);
             }
 
             geometry = g;
+            ring_box = rb;
+            bbox     = b;
             shown    = true;
-            push_damage(geometry);
+            push_damage(bbox);
         }
     }
 
@@ -364,7 +557,7 @@ class label_node_t : public wf::scene::node_t
                 return;
             }
 
-            wf::region_t ours = damage & self->geometry;
+            wf::region_t ours = damage & self->bbox;
             if (!ours.empty())
             {
                 instructions.push_back(wf::scene::render_instruction_t{
@@ -390,6 +583,17 @@ class label_node_t : public wf::scene::node_t
                 alpha = tr->alpha;
             }
 
+            if (self->ring && !empty_box(self->ring_box))
+            {
+                if (self->ring_dirty || (self->ring_scale != target.scale) ||
+                    (self->ring_drawn != wf::dimensions_t{self->ring_box.width, self->ring_box.height}))
+                {
+                    self->draw_ring(target.scale);
+                }
+
+                preview::draw_texture(self->ring_tex, target, self->ring_box, region, alpha);
+            }
+
             OpenGL::render_begin(target);
             for (const auto& box : region)
             {
@@ -405,6 +609,178 @@ class label_node_t : public wf::scene::node_t
     };
 };
 
+// ------------------------------------------------------ desktop pictures --
+//
+// Where scale would put each window of a desktop: the same rows, slots and
+// fitting as scale's layout_slots() (Wayfire 0.9), in output coordinates.
+struct slot_t
+{
+    wayfire_toplevel_view view;
+    wf::geometry_t rect;
+};
+
+std::vector<slot_t> scale_layout(std::vector<wayfire_toplevel_view> views, wf::geometry_t workarea)
+{
+    std::vector<slot_t> out;
+    if (views.empty())
+    {
+        return out;
+    }
+
+    const int outer   = scale_option<int>("outer_margin", 0);
+    const int spacing = scale_option<int>("spacing", 50);
+    workarea.x += outer;
+    workarea.y += outer;
+    workarea.width  -= 2 * outer;
+    workarea.height -= 2 * outer;
+
+    const auto by_y = [] (const wayfire_toplevel_view& a, const wayfire_toplevel_view& b)
+    {
+        auto ga = a->get_geometry(), gb = b->get_geometry();
+        return std::vector<int>{ga.y, ga.height, ga.x, ga.width} <
+               std::vector<int>{gb.y, gb.height, gb.x, gb.width};
+    };
+    const auto by_x = [] (const wayfire_toplevel_view& a, const wayfire_toplevel_view& b)
+    {
+        auto ga = a->get_geometry(), gb = b->get_geometry();
+        return std::vector<int>{ga.x, ga.width, ga.y, ga.height} <
+               std::vector<int>{gb.x, gb.width, gb.y, gb.height};
+    };
+    std::sort(views.begin(), views.end(), [] (auto a, auto b) { return a.get() < b.get(); });
+    std::stable_sort(views.begin(), views.end(), by_y);
+    const int rows = std::max(1, (int)std::sqrt(views.size() + 1));
+    const int per_row = std::max(1, (int)std::ceil((double)views.size() / rows));
+    std::vector<std::vector<wayfire_toplevel_view>> grid;
+    for (size_t i = 0; i < views.size(); i += per_row)
+    {
+        grid.emplace_back(views.begin() + i, views.begin() + std::min(views.size(), i + per_row));
+        std::stable_sort(grid.back().begin(), grid.back().end(), by_x);
+    }
+
+    const double sh = std::max(1.0, (double)(workarea.height - ((int)grid.size() + 1) * spacing) / grid.size());
+    for (size_t i = 0; i < grid.size(); i++)
+    {
+        const int cols  = grid[i].size();
+        const double sw = std::max(1.0, (double)(workarea.width - (cols + 1) * spacing) / cols);
+        for (int j = 0; j < cols; j++)
+        {
+            const double x = workarea.x + spacing + (spacing + sw) * j;
+            const double y = workarea.y + spacing + (spacing + sh) * i;
+            auto g = grid[i][j]->get_geometry();
+            const double s = std::min({sw / std::max(1, g.width), sh / std::max(1, g.height), 1.0});
+            const double w = g.width * s, h = g.height * s;
+            out.push_back({grid[i][j], wf::geometry_t{
+                (int)std::round(x + (sw - w) / 2), (int)std::round(y + (sh - h) / 2),
+                std::max(1, (int)std::round(w)), std::max(1, (int)std::round(h))}});
+        }
+    }
+
+    return out;
+}
+
+// The windows Task view shows on desktop WS of OUTPUT, bottom first.
+std::vector<wayfire_toplevel_view> desktop_views(wf::output_t *output, wf::point_t ws)
+{
+    const bool minimised = scale_option<bool>("include_minimized", false);
+    std::vector<wayfire_toplevel_view> views;
+    auto all = output->wset()->get_views(wf::WSET_MAPPED_ONLY | wf::WSET_SORT_STACKING);
+    for (auto it = all.rbegin(); it != all.rend(); ++it)
+    {
+        auto v = *it;
+        if (v->parent || (v->minimized && !minimised))
+        {
+            continue;
+        }
+
+        if (v->sticky || (output->wset()->get_view_main_workspace(v) == ws))
+        {
+            views.push_back(v);
+        }
+    }
+
+    return views;
+}
+
+// Renders the miniature into an image file; returns its path (empty on
+// failure) and the number of windows in N.
+std::string render_desktop(wf::output_t *output, wf::point_t ws, int width, int height, int& n)
+{
+    const auto og = output->get_relative_geometry();
+    auto views    = desktop_views(output, ws);
+    n = views.size();
+    const double f = std::min((double)width / std::max(1, og.width), (double)height / std::max(1, og.height));
+    const double alpha_min = scale_option<double>("minimized_alpha", 0.45);
+
+    wf::render_target_t fb;
+    OpenGL::render_begin();
+    fb.allocate(width, height);
+    OpenGL::render_end();
+    fb.geometry = {0, 0, width, height};
+    fb.scale    = 1.0f;
+    OpenGL::render_begin(fb);
+    OpenGL::clear({0, 0, 0, 0});
+    OpenGL::render_end();
+
+    // Stacking order is kept for overlapping slots (there are none in
+    // scale's layout, but a window and its own picture never fight).
+    auto slots = scale_layout(views, output->workarea->get_workarea());
+    std::vector<std::unique_ptr<preview::view_preview_t>> previews;
+    for (auto& v : views)
+    {
+        for (auto& s : slots)
+        {
+            if (s.view != v)
+            {
+                continue;
+            }
+
+            const wf::geometry_t r{(int)std::round(s.rect.x * f), (int)std::round(s.rect.y * f),
+                std::max(1, (int)std::round(s.rect.width * f)), std::max(1, (int)std::round(s.rect.height * f))};
+            previews.push_back(std::make_unique<preview::view_preview_t>(v, nullptr));
+            previews.back()->draw(fb, r, wf::region_t{r}, v->minimized ? alpha_min : 1.0f);
+        }
+    }
+
+    std::vector<uint8_t> pixels((size_t)width * height * 4);
+    OpenGL::render_begin(fb);
+    GL_CALL(glBindFramebuffer(GL_READ_FRAMEBUFFER, fb.fb)); // render_begin binds it for drawing only
+    GL_CALL(glPixelStorei(GL_PACK_ALIGNMENT, 1));
+    GL_CALL(glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data()));
+    OpenGL::render_end();
+    previews.clear();
+    OpenGL::render_begin();
+    fb.release();
+    OpenGL::render_end();
+
+    // GL rows run bottom up; cairo wants premultiplied ARGB in native order
+    // (GL's output is premultiplied already).
+    auto img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+    const int stride = cairo_image_surface_get_stride(img);
+    uint8_t *data    = cairo_image_surface_get_data(img);
+    for (int y = 0; y < height; y++)
+    {
+        const uint8_t *src = pixels.data() + (size_t)(height - 1 - y) * width * 4;
+        auto dst = reinterpret_cast<uint32_t*>(data + (size_t)y * stride);
+        for (int x = 0; x < width; x++)
+        {
+            const uint8_t *p = src + x * 4;
+            dst[x] = ((uint32_t)p[3] << 24) | ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+        }
+    }
+
+    cairo_surface_mark_dirty(img);
+    const char *run = getenv("XDG_RUNTIME_DIR");
+    std::string dir = std::string(run && *run ? run : "/tmp") + "/kite-taskview";
+    mkdir(dir.c_str(), 0700);
+    const std::string path = dir + "/desktop-" + std::to_string(output->get_id()) + "-" +
+        std::to_string(ws.x) + "-" + std::to_string(ws.y) + ".png";
+    const std::string tmp = path + ".part";
+    const bool ok = (cairo_surface_write_to_png(img, tmp.c_str()) == CAIRO_STATUS_SUCCESS) &&
+        (std::rename(tmp.c_str(), path.c_str()) == 0);
+    cairo_surface_destroy(img);
+    return ok ? path : std::string();
+}
+
 class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_output_tracker_mixin_t<>
 {
     std::shared_ptr<label_style_t> style;
@@ -415,10 +791,20 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         style = std::make_shared<label_style_t>();
         init_output_tracking();
         wf::get_core().connect(&on_plugin_activation);
+#ifdef KITE_HAVE_IPC
+        register_ipc();
+#endif
     }
 
     void fini() override
     {
+#ifdef KITE_HAVE_IPC
+        for (auto m : {"select", "state", "close-selected", "workspace", "desktop-picture"})
+        {
+            ipc->unregister_method(IPC + m);
+        }
+
+#endif
         on_plugin_activation.disconnect();
         stop_hover();
         fini_output_tracking();
@@ -435,6 +821,7 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
     {
         output->connect(&on_added);
         output->connect(&on_removed);
+        output->connect(&on_filter);
     }
 
     void handle_output_removed(wf::output_t *output) override
@@ -443,6 +830,11 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         if (hover_output == output)
         {
             set_hover(nullptr, nullptr);
+        }
+
+        if (sel_output == output)
+        {
+            clear_selection();
         }
     }
 
@@ -491,14 +883,38 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
     wf::signal::connection_t<scale_transformer_removed_signal> on_removed =
         [this] (scale_transformer_removed_signal *ev)
     {
-        if (ev->view)
+        if (!ev->view)
         {
-            if (ev->view == hover_view)
+            return;
+        }
+
+        if (ev->view == hover_view)
+        {
+            set_hover(nullptr, nullptr);
+        }
+
+        if (ev->view == pointer_view)
+        {
+            pointer_view = nullptr;
+        }
+
+        if (ev->view == after_close)
+        {
+            after_close = nullptr;
+        }
+
+        remove_label(ev->view);
+        if (ev->view == selected)
+        {
+            // Closed (Delete) or gone: the ring goes to its neighbour.
+            selected    = after_close;
+            after_close = nullptr;
+            if (!selected)
             {
-                set_hover(nullptr, nullptr);
+                keyboard = false;
             }
 
-            remove_label(ev->view);
+            show_selection();
         }
     };
 
@@ -512,6 +928,14 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
     wayfire_toplevel_view hover_view = nullptr;
     wf::output_t *hover_output = nullptr;
     wf::wl_idle_call idle_hover;
+
+    // ------------------------------------------------ the keyboard's choice --
+    wayfire_toplevel_view selected    = nullptr; // the ring's window
+    wayfire_toplevel_view after_close = nullptr; // where the ring goes when it closes
+    wayfire_toplevel_view pointer_view = nullptr; // under the pointer after a real motion
+    wayfire_toplevel_view pointer_found = nullptr; // under the pointer, however found
+    wf::output_t *sel_output = nullptr;
+    bool keyboard = false;                         // the ring is shown (keys were last)
 
     wf::signal::connection_t<wf::output_plugin_activated_changed_signal> on_plugin_activation =
         [this] (wf::output_plugin_activated_changed_signal *ev)
@@ -527,16 +951,27 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
             {
                 wf::get_core().connect(&on_motion);
                 wf::get_core().connect(&on_motion_absolute);
+                wf::get_core().connect(&on_key);
             }
 
             scaling.insert(ev->output);
-            idle_hover.run_once([this] () { update_hover(); });
+            if (sel_output == ev->output)
+            {
+                clear_selection();
+            }
+
+            idle_hover.run_once([this] () { update_hover(false); });
         } else
         {
             scaling.erase(ev->output);
             if (hover_output == ev->output)
             {
                 set_hover(nullptr, nullptr);
+            }
+
+            if (sel_output == ev->output)
+            {
+                clear_selection();
             }
 
             if (scaling.empty())
@@ -547,41 +982,123 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
     };
 
     wf::signal::connection_t<wf::post_input_event_signal<wlr_pointer_motion_event>> on_motion =
-        [this] (auto) { idle_hover.run_once([this] () { update_hover(); }); };
+        [this] (auto) { idle_hover.run_once([this] () { update_hover(true); }); };
     wf::signal::connection_t<wf::post_input_event_signal<wlr_pointer_motion_absolute_event>> on_motion_absolute =
-        [this] (auto) { idle_hover.run_once([this] () { update_hover(); }); };
+        [this] (auto) { idle_hover.run_once([this] () { update_hover(true); }); };
+
+    // ------------------------------- keys the search's filter must not keep --
+    int unfilter = 0;   // control characters the filter took since the last idle
+    bool faking  = false;
+    wf::wl_idle_call idle_unfilter;
+
+    wf::signal::connection_t<wf::input_event_signal<wlr_keyboard_key_event>> on_key =
+        [this] (wf::input_event_signal<wlr_keyboard_key_event> *ev)
+    {
+        if (faking || !ev->event || (ev->event->state != WL_KEYBOARD_KEY_STATE_PRESSED))
+        {
+            return;
+        }
+
+        const uint32_t code = ev->event->keycode;
+        auto out = wf::get_core().seat->get_active_output();
+        if ((code == KEY_ESC) || (code == KEY_ENTER) || (code == KEY_BACKSPACE) || !out || !scaling.count(out))
+        {
+            return; // the filter ignores the first two itself
+        }
+
+        auto kb = wlr_seat_get_keyboard(wf::get_core().get_current_seat());
+        if (!kb || !kb->xkb_state)
+        {
+            return;
+        }
+
+        char text[8] = {0};
+        const int n = xkb_state_key_get_utf8(kb->xkb_state, code + 8, text, sizeof(text));
+        if ((n == 1) && (((unsigned char)text[0] < 0x20) || (text[0] == 0x7f)))
+        {
+            unfilter++;
+            idle_unfilter.run_once([this] () { take_back(); });
+        }
+    };
+
+    void take_back()
+    {
+        const int n = unfilter;
+        unfilter = 0;
+        auto kb  = wlr_seat_get_keyboard(wf::get_core().get_current_seat());
+        if (!kb)
+        {
+            return;
+        }
+
+        faking = true;
+        for (int i = 0; i < n; i++)
+        {
+            for (auto state : {WL_KEYBOARD_KEY_STATE_PRESSED, WL_KEYBOARD_KEY_STATE_RELEASED})
+            {
+                wlr_keyboard_key_event key{};
+                key.time_msec = wf::get_current_time();
+                key.keycode   = KEY_BACKSPACE;
+                key.update_state = false;
+                key.state = state;
+                wf::input_event_signal<wlr_keyboard_key_event> sig;
+                sig.event  = &key;
+                sig.device = &kb->base;
+                wf::get_core().emit(&sig);
+            }
+        }
+
+        faking = false;
+    }
 
     void stop_hover()
     {
         on_motion.disconnect();
         on_motion_absolute.disconnect();
+        on_key.disconnect();
+        idle_unfilter.disconnect();
+        unfilter = 0;
         idle_hover.disconnect();
         set_hover(nullptr, nullptr);
     }
 
-    void update_hover()
+    // MOVED: after a real pointer motion (the pointer then wins over the
+    // keys); otherwise only the label follows what lies under it.
+    void update_hover(bool moved)
     {
         const auto c = wf::get_core().get_cursor_position();
         auto out = wf::get_core().output_layout->get_output_at(c.x, c.y);
-        if (!out || !scaling.count(out))
-        {
-            set_hover(nullptr, nullptr);
-            return;
-        }
-
-        const auto og = out->get_layout_geometry();
-        const wf::point_t p{(int)std::floor(c.x) - og.x, (int)std::floor(c.y) - og.y};
         wayfire_toplevel_view found = nullptr;
-        for (auto label : style->labels)
+        if (out && scaling.count(out))
         {
-            if (label->is_shown() && (label->view->get_output() == out) &&
-                ((label->last_pic & p) || (label->label_geometry() & p)))
+            const auto og = out->get_layout_geometry();
+            const wf::point_t p{(int)std::floor(c.x) - og.x, (int)std::floor(c.y) - og.y};
+            for (auto label : style->labels)
             {
-                found = label->view;
+                if (label->is_shown() && (label->view->get_output() == out) &&
+                    ((label->last_pic & p) || (label->label_geometry() & p)))
+                {
+                    found = label->view;
+                }
             }
         }
 
-        set_hover(found, found ? out : nullptr);
+        pointer_found = found;
+        if (moved)
+        {
+            pointer_view = found;
+            if (keyboard)
+            {
+                keyboard = false;
+                show_selection();
+                return;
+            }
+        }
+
+        if (!keyboard)
+        {
+            set_hover(found, found ? out : nullptr);
+        }
     }
 
     void set_hover(wayfire_toplevel_view view, wf::output_t *out)
@@ -607,6 +1124,434 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
             wf::scene::add_front(out->node_for_layer(wf::scene::layer::OVERLAY), hover_node);
         }
     }
+
+    // ------------------------------------------------ keyboard selection --
+
+    label_node_t *label_of(wayfire_toplevel_view view) const
+    {
+        for (auto l : style->labels)
+        {
+            if (l->view == view)
+            {
+                return l;
+            }
+        }
+
+        return nullptr;
+    }
+
+    // The windows scale shows on OUT (on screen, not hidden by the search),
+    // in rows top to bottom, each left to right.
+    std::vector<std::vector<label_node_t*>> rows_on(wf::output_t *out) const
+    {
+        std::vector<label_node_t*> shown;
+        if (!out || !scaling.count(out))
+        {
+            return {};
+        }
+
+        // Only this desktop's windows: after a switch the last desktop's
+        // pictures keep their transformers, off the screen.
+        const auto og = out->get_relative_geometry();
+        const auto ws = out->wset()->get_current_workspace();
+        for (auto l : style->labels)
+        {
+            const auto pic = l->picture_now();
+            if (l->scaled_now() && (l->view->get_output() == out) && l->view->is_mapped() &&
+                (l->view->sticky || (out->wset()->get_view_main_workspace(l->view) == ws)) &&
+                !empty_box(pic) && (og & pic))
+            {
+                shown.push_back(l);
+            }
+        }
+
+        std::sort(shown.begin(), shown.end(), [] (label_node_t *a, label_node_t *b)
+        {
+            return a->centre().y < b->centre().y;
+        });
+        std::vector<std::vector<label_node_t*>> rows;
+        for (auto l : shown)
+        {
+            // scale centres each picture in its slot: one row, one centre line
+            if (!rows.empty())
+            {
+                auto first = rows.back().front();
+                const int tol = std::max(4, std::min(first->picture_now().height, l->picture_now().height) / 2);
+                if (std::abs(l->centre().y - first->centre().y) <= tol)
+                {
+                    rows.back().push_back(l);
+                    continue;
+                }
+            }
+
+            rows.push_back({l});
+        }
+
+        for (auto& row : rows)
+        {
+            std::sort(row.begin(), row.end(), [] (label_node_t *a, label_node_t *b)
+            {
+                return a->centre().x < b->centre().x;
+            });
+        }
+
+        return rows;
+    }
+
+    static std::vector<label_node_t*> flatten(const std::vector<std::vector<label_node_t*>>& rows)
+    {
+        std::vector<label_node_t*> flat;
+        for (auto& row : rows)
+        {
+            flat.insert(flat.end(), row.begin(), row.end());
+        }
+
+        return flat;
+    }
+
+    static int index_of(const std::vector<label_node_t*>& flat, wayfire_toplevel_view view)
+    {
+        for (size_t i = 0; i < flat.size(); i++)
+        {
+            if (flat[i]->view == view)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    // Where DIR goes from FROM.
+    static label_node_t *step(const std::vector<std::vector<label_node_t*>>& rows, label_node_t *from,
+        const std::string& dir)
+    {
+        const auto flat = flatten(rows);
+        const int i     = index_of(flat, from->view);
+        const int n     = flat.size();
+        if ((dir == "next") || (dir == "prev"))
+        {
+            return flat[((i + ((dir == "next") ? 1 : -1)) % n + n) % n];
+        }
+
+        if ((dir == "right") || (dir == "left"))
+        {
+            return flat[std::clamp(i + ((dir == "right") ? 1 : -1), 0, n - 1)];
+        }
+
+        int r = 0;
+        for (size_t k = 0; k < rows.size(); k++)
+        {
+            if (std::find(rows[k].begin(), rows[k].end(), from) != rows[k].end())
+            {
+                r = k;
+            }
+        }
+
+        const int target = r + ((dir == "down") ? 1 : -1);
+        if ((target < 0) || (target >= (int)rows.size()))
+        {
+            return from;
+        }
+
+        label_node_t *best = rows[target].front();
+        for (auto l : rows[target])
+        {
+            if (std::abs(l->centre().x - from->centre().x) < std::abs(best->centre().x - from->centre().x))
+            {
+                best = l;
+            }
+        }
+
+        return best;
+    }
+
+    void clear_selection()
+    {
+        selected = after_close = pointer_view = pointer_found = nullptr;
+        keyboard = false;
+        for (auto l : style->labels)
+        {
+            l->set_ring(false);
+        }
+
+        sel_output = nullptr;
+    }
+
+    // Puts the ring and the whole-title label where they belong now.
+    void show_selection()
+    {
+        for (auto l : style->labels)
+        {
+            l->set_ring(keyboard && (l->view == selected));
+        }
+
+        if (keyboard && selected)
+        {
+            set_hover(selected, selected->get_output());
+        } else
+        {
+            set_hover(pointer_found, pointer_found ? pointer_found->get_output() : nullptr);
+        }
+    }
+
+    void select(const std::string& dir, uint32_t start)
+    {
+        auto out  = wf::get_core().seat->get_active_output();
+        auto rows = rows_on(out);
+        auto flat = flatten(rows);
+        if (flat.empty())
+        {
+            return;
+        }
+
+        sel_output = out;
+        label_node_t *base = nullptr;
+        bool move = true;
+        if (!keyboard && pointer_view && (index_of(flat, pointer_view) >= 0))
+        {
+            base = flat[index_of(flat, pointer_view)];  // the pointer was last: start there
+        } else if (selected && (index_of(flat, selected) >= 0))
+        {
+            base = flat[index_of(flat, selected)];
+        }
+
+        if (!base)
+        {
+            // The first key shows the ring on the window Enter would open.
+            move = false;
+            for (auto l : flat)
+            {
+                if (l->view->get_id() == start)
+                {
+                    base = l;
+                }
+            }
+
+            base = base ? base : flat.front();
+        }
+
+        selected = (move ? step(rows, base, dir) : base)->view;
+        keyboard = true;
+        pointer_view = nullptr;
+        show_selection();
+    }
+
+    // To desktop WS of OUT with vswitch's slide. With Task view open, scale
+    // would end half way: Wayfire moves the windows one by one, and scale
+    // gives up the moment none is left on the desktop it shows. So one
+    // window it shows stays put (sticky) while the others move, and goes
+    // back to its own desktop straight after, before anything is drawn:
+    // scale stays on, slides out with the old desktop's pictures and lays
+    // out the new desktop's windows as they slide in (or ends, when that
+    // desktop has none: the shell then shows its strip alone).
+    void switch_desktop(wf::output_t *out, wf::point_t ws)
+    {
+        auto wset = out->wset();
+        const auto old = wset->get_current_workspace();
+        if (ws == old)
+        {
+            return;
+        }
+
+        wayfire_toplevel_view anchor = nullptr;
+        if (scaling.count(out))
+        {
+            if (sel_output == out)
+            {
+                clear_selection();
+            }
+
+            for (auto l : flatten(rows_on(out)))
+            {
+                if (!l->view->sticky && !l->view->minimized)
+                {
+                    anchor = l->view;
+                    break;
+                }
+            }
+        }
+
+        // scale keeps a window as its own choice, and when it ends it goes
+        // to that window's desktop: back to the one just left. Hidden by our
+        // filter once the new desktop is current, the old desktop's windows
+        // stop being scale's choice and scale takes the new desktop's last
+        // used window instead (they show again when their desktop comes
+        // back; meanwhile they fade out where they are, off the screen).
+        if (anchor)
+        {
+            for (auto& l : flatten(rows_on(out)))
+            {
+                hide_views.push_back(l->view);
+            }
+        }
+
+        if (anchor)
+        {
+            anchor->set_sticky(true);
+        }
+
+        hide_output = out;
+        hide_after  = ws;
+        wset->request_workspace(ws);
+        if (anchor)
+        {
+            anchor->set_sticky(false);
+            wset->move_to_workspace(anchor, old);
+        }
+
+        hide_views.clear();
+        hide_output = nullptr;
+    }
+
+    // Only while switch_desktop() runs.
+    std::vector<wayfire_toplevel_view> hide_views;
+    wf::output_t *hide_output = nullptr;
+    wf::point_t hide_after{0, 0};
+
+    wf::signal::connection_t<scale_filter_signal> on_filter = [this] (scale_filter_signal *ev)
+    {
+        // Not while the windows are still moving: scale would only pick
+        // another window of the old desktop.
+        if (hide_views.empty() || !hide_output || (hide_output->wset()->get_current_workspace() != hide_after))
+        {
+            return;
+        }
+
+        for (auto v : hide_views)
+        {
+            auto& shown = ev->views_shown;
+            shown.erase(std::remove(shown.begin(), shown.end(), v), shown.end());
+            if (std::find(ev->views_hidden.begin(), ev->views_hidden.end(), v) == ev->views_hidden.end())
+            {
+                ev->views_hidden.push_back(v);
+            }
+        }
+    };
+
+#ifdef KITE_HAVE_IPC
+    const std::string IPC = "kite-scale-titles/";
+    wf::shared_data::ref_ptr_t<wf::ipc::method_repository_t> ipc;
+
+    nlohmann::json state_json()
+    {
+        auto out  = wf::get_core().seat->get_active_output();
+        auto flat = flatten(rows_on(out));
+        nlohmann::json ids = nlohmann::json::array();
+        for (auto l : flat)
+        {
+            ids.push_back(l->view->get_id());
+        }
+
+        auto res = wf::ipc::json_ok();
+        const bool shown = keyboard && selected && (index_of(flat, selected) >= 0);
+        res["selected"] = shown ? nlohmann::json(selected->get_id()) : nlohmann::json(nullptr);
+        res["keyboard"] = shown;
+        res["views"]    = ids;
+        return res;
+    }
+
+    static wf::output_t *output_from(const nlohmann::json& data)
+    {
+        if (data.contains("output-id") && data["output-id"].is_number_integer())
+        {
+            return wf::ipc::find_output_by_id(data["output-id"].get<int>());
+        }
+
+        return wf::get_core().seat->get_active_output();
+    }
+
+    static int int_from(const nlohmann::json& data, const char *key, int fallback)
+    {
+        return (data.contains(key) && data[key].is_number_integer()) ? data[key].get<int>() : fallback;
+    }
+
+    void register_ipc()
+    {
+        ipc->register_method(IPC + "select", [this] (const nlohmann::json& data)
+        {
+            static const std::set<std::string> dirs{"left", "right", "up", "down", "next", "prev"};
+            if (!data.contains("direction") || !data["direction"].is_string() ||
+                !dirs.count(data["direction"].get<std::string>()))
+            {
+                return wf::ipc::json_error("direction: left, right, up, down, next or prev");
+            }
+
+            const uint32_t start = (data.contains("start") && data["start"].is_number_unsigned()) ?
+                data["start"].get<uint32_t>() : 0;
+            select(data["direction"].get<std::string>(), start);
+            return state_json();
+        });
+        ipc->register_method(IPC + "state", [this] (auto) { return state_json(); });
+        ipc->register_method(IPC + "close-selected", [this] (auto)
+        {
+            auto flat = flatten(rows_on(wf::get_core().seat->get_active_output()));
+            const int i = selected ? index_of(flat, selected) : -1;
+            if (keyboard && (i >= 0))
+            {
+                const int n = flat.size();
+                after_close = (n > 1) ? flat[(i + 1 < n) ? i + 1 : i - 1]->view : nullptr;
+                selected->close();
+            }
+
+            return state_json();
+        });
+        ipc->register_method(IPC + "workspace", [this] (const nlohmann::json& data)
+        {
+            auto out = output_from(data);
+            if (!out)
+            {
+                return wf::ipc::json_error("no such output");
+            }
+
+            const auto grid = out->wset()->get_workspace_grid_size();
+            const wf::point_t ws{int_from(data, "x", -1), int_from(data, "y", 0)};
+            if ((ws.x < 0) || (ws.y < 0) || (ws.x >= grid.width) || (ws.y >= grid.height))
+            {
+                return wf::ipc::json_error("no such desktop");
+            }
+
+            switch_desktop(out, ws);
+            auto res = wf::ipc::json_ok();
+            res["scale"] = (bool)scaling.count(out);
+            return res;
+        });
+        ipc->register_method(IPC + "desktop-picture", [this] (const nlohmann::json& data)
+        {
+            auto out = output_from(data);
+            if (!out)
+            {
+                return wf::ipc::json_error("no such output");
+            }
+
+            const auto grid = out->wset()->get_workspace_grid_size();
+            const wf::point_t ws{int_from(data, "x", -1), int_from(data, "y", 0)};
+            const int w = int_from(data, "width", 0), h = int_from(data, "height", 0);
+            if ((ws.x < 0) || (ws.y < 0) || (ws.x >= grid.width) || (ws.y >= grid.height))
+            {
+                return wf::ipc::json_error("no such desktop");
+            }
+
+            if ((w < 8) || (h < 8) || (w > MAX_PICTURE) || (h > MAX_PICTURE))
+            {
+                return wf::ipc::json_error("width and height: 8 to 1024");
+            }
+
+            int n = 0;
+            const auto path = render_desktop(out, ws, w, h, n);
+            if (path.empty())
+            {
+                return wf::ipc::json_error("could not write the picture");
+            }
+
+            auto res = wf::ipc::json_ok();
+            res["path"]    = path;
+            res["windows"] = n;
+            return res;
+        });
+    }
+
+#endif
 };
 }
 

@@ -25,9 +25,20 @@ with a 1 px line along its top. It is on the main screen (kiteshell.screens:
 the one chosen in Settings > Display, else the first) and moves when that
 changes or its screen goes away.
 
+Auto-hide (kiteshell/autohide.py, `kite-shell taskbar_autohide`): the bar
+gives up its exclusive zone and slides down out of sight, leaving a 2 px
+see-through strip along the bottom edge; the pointer on that strip brings it
+back. It stays up while something holds it (its pop-ups, Start, a menu, the
+keyboard, notification cards) and, in "overlap" mode, while no window covers
+its place (the compositor's window events say when that may have changed).
+
+Flight mode (kiteshell/flight.py) puts a plane in the quick-settings pill.
+
 Costs while idle: the clock's wake once a minute; everything else waits for
-signals (windows, tray items, network, battery, volume, desktop.json, the
-notification history, Do not disturb).
+signals (windows, tray items, network, battery, volume, desktop.json,
+shell.ini, the notification history, Do not disturb). Auto-hide adds one
+timer of half a second after the pointer leaves the bar; "overlap" mode adds
+the compositor's window events, read 100 ms after they settle.
 """
 import json
 import os
@@ -55,12 +66,22 @@ def taskbar_align(path=None):
     return value if value in ALIGNS else "center"
 
 
-def status_icons(network, volume, battery):
+PLANE = "airplane-mode-symbolic"
+
+
+def status_icons(network, volume, battery, flight=False):
     """The quick-settings pill's icons, left to right: the network and the
     volume always (offline or muted when there is no such service), the
-    battery only with one."""
-    icons = [network["icon"] if network else "network-offline-symbolic",
-             volume["icon"] if volume else "audio-volume-muted-symbolic"]
+    battery only with one. In flight mode a plane takes the network's place,
+    or stands before it when a connection is up again (Wi-Fi switched back
+    on in flight mode, a cable)."""
+    net = network["icon"] if network else "network-offline-symbolic"
+    if flight:
+        connected = bool(network) and network.get("detail") not in ("Off", "Not connected", "Connecting")
+        icons = [PLANE, net] if connected else [PLANE]
+    else:
+        icons = [net]
+    icons.append(volume["icon"] if volume else "audio-volume-muted-symbolic")
     if battery:
         icons.append(battery["icon"])
     return icons
@@ -192,10 +213,14 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell  # noqa: E402
 
-from . import popup  # noqa: E402
+from . import autohide, popup, shellconf  # noqa: E402
 
 NAMESPACE = "kite-panel"
 HEIGHT = 40
+# The compositor's events after which a window may cover the bar ("overlap").
+COVER_EVENTS = ["view-mapped", "view-unmapped", "view-geometry-changed", "view-minimized",
+                "view-fullscreen", "view-tiled", "view-set-output", "wset-workspace-changed",
+                "view-workspace-changed"]
 ICON = 16
 APP_ICON = 24
 KEYS_MODE = getattr(GtkLayerShell.KeyboardMode, "ON_DEMAND", GtkLayerShell.KeyboardMode.EXCLUSIVE)
@@ -237,12 +262,18 @@ class Panel:
         self.notes_server = None
         self.notes_handler = 0
         self.seen = 0.0                  # when the notifications were last on screen
+        self.flight = shellconf.get_bool("flight_mode")
 
         self.window = Gtk.Window()
         self.window.set_decorated(False)
         self.window.set_title("KiteOS taskbar")
         self.window.get_style_context().add_class("kite-panel")
         self.window.set_size_request(-1, HEIGHT)
+        # See-through, so that the hidden bar (auto-hide) is an invisible
+        # strip; the bar's own box carries the colour.
+        visual = self.window.get_screen().get_rgba_visual()
+        if visual is not None:
+            self.window.set_visual(visual)
         GtkLayerShell.init_for_window(self.window)
         GtkLayerShell.set_namespace(self.window, NAMESPACE)
         GtkLayerShell.set_layer(self.window, GtkLayerShell.Layer.TOP)
@@ -256,7 +287,26 @@ class Panel:
         # aside when it would overlap the ends: just what the group needs.
         self.bar = Gtk.Box()
         self.bar.get_style_context().add_class("panel-bar")
-        self.window.add(self.bar)
+        self.bar.set_size_request(-1, HEIGHT)
+        # The bar slides down out of sight with auto-hide (always shown without).
+        self.reveal = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_UP,
+                                   transition_duration=autohide.SLIDE_MS, reveal_child=True,
+                                   valign=Gtk.Align.END)
+        self.reveal.add(self.bar)
+        self.reveal.connect("notify::child-revealed", self.on_revealed)
+        self.window.add(self.reveal)
+        self.hide_mode = "off"
+        self.pointer_in = False
+        self.covered = False
+        self.hide_due = 0
+        self.cover_due = 0
+        self.cover_watch = None
+        self.window.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        self.window.connect("enter-notify-event", self.on_pointer, True)
+        self.window.connect("leave-notify-event", self.on_pointer, False)
+        # A menu of the bar (an app's, the tray's) takes a grab while it is
+        # open: the bar stays up until it closes.
+        self.bar.connect("grab-notify", lambda _w, was: autohide.hold("menu", not was))
 
         self.group = Gtk.Box(spacing=2)
         self.group.get_style_context().add_class("panel-group")
@@ -384,6 +434,7 @@ class Panel:
         self.app.connect("action-added::do-not-disturb", lambda *_a: GLib.idle_add(self.watch_notes))
         self.app.connect("action-state-changed::do-not-disturb", lambda *_a: self.show_bell())
         popup.opened_hooks.append(self.on_popup_opened)
+        popup.closed_hooks.append(lambda _p: autohide.hold("popup", popup.current() is not None))
         self.watch_notes()
 
         # A press anywhere on the bar closes an open pop-up; the button under
@@ -413,11 +464,14 @@ class Panel:
         self.window.connect("focus-out-event", lambda *_a: self.drop_keys() or False)
         from . import screens
         screens.watch(self.place)
+        shellconf.watch(self.on_choices)
+        autohide.set_handler(self.update_shown)
         # How many app buttons fit is worked out after each layout of the bar
         # (its width, the right end's), never on a timer.
         self.bar.connect("size-allocate", lambda *_a: self.room_soon())
-        self.bar.show_all()
+        self.reveal.show_all()
         self.place()
+        self.apply_autohide()
 
     @staticmethod
     def part_failed(name, error):
@@ -496,6 +550,7 @@ class Panel:
             return
         popup.close_all()
         self.keyboard = True
+        autohide.hold("keys", True)
         GtkLayerShell.set_keyboard_mode(self.window, KEYS_MODE)
         self.window.set_focus_visible(True)
         self.start_button.grab_focus()
@@ -506,6 +561,7 @@ class Panel:
         self.keyboard = False
         self.window.set_focus(None)
         GtkLayerShell.set_keyboard_mode(self.window, GtkLayerShell.KeyboardMode.NONE)
+        autohide.hold("keys", False)
 
     def on_key(self, _window, event):
         if not self.keyboard:
@@ -678,6 +734,7 @@ class Panel:
         return False
 
     def on_popup_opened(self, pop):
+        autohide.hold("popup", True)
         if getattr(pop, "name", "") == "calendar":
             self.seen = time.time()
             self.show_bell()
@@ -754,7 +811,7 @@ class Panel:
     def on_status(self):
         status = self.status
         names = status_icons(status.network if status else None, status.volume if status else None,
-                             status.battery if status else None)
+                             status.battery if status else None, self.flight)
         while len(self.status_images) < len(names):
             image = symbolic("image-missing", STATUS_ICON)
             self.icons_box.pack_start(image, False, False, 0)
@@ -766,7 +823,113 @@ class Panel:
                 image.show()
             else:
                 image.hide()
-        popup.set_tip(self.quick_button, status.tooltip() if status else "Quick settings")
+        tip = status.tooltip() if status else "Quick settings"
+        if self.flight:
+            tip = "Flight mode is on\n" + tip
+        popup.set_tip(self.quick_button, tip)
+
+    # ---- the shell's choices (shell.ini) ----
+    def on_choices(self, keys):
+        if "flight_mode" in keys:
+            self.flight = shellconf.get_bool("flight_mode")
+            self.on_status()
+        if autohide.KEY in keys:
+            self.apply_autohide()
+
+    # ---- auto-hide ----
+    def apply_autohide(self):
+        mode = autohide.mode()
+        if mode == self.hide_mode:
+            return
+        self.hide_mode = mode
+        GtkLayerShell.set_exclusive_zone(self.window, HEIGHT if mode == "off" else 0)
+        if mode == "overlap":
+            from . import wf
+            if self.cover_watch is None:
+                self.cover_watch = wf.Watch(lambda _e: self.cover_soon(), COVER_EVENTS)
+            self.cover_soon()
+        else:
+            if self.cover_watch is not None:
+                self.cover_watch.close()
+                self.cover_watch = None
+            self.covered = False
+        self.update_shown()
+
+    def on_pointer(self, _window, event, inside):
+        if event.detail == Gdk.NotifyType.INFERIOR:
+            return False                         # into or out of a button of the bar
+        self.pointer_in = inside
+        self.update_shown()
+        return False
+
+    def update_shown(self):
+        """Up or down, from the pointer, the holds and the windows."""
+        want = autohide.should_show(self.hide_mode, self.pointer_in, autohide.held(), self.covered)
+        if want:
+            if self.hide_due:
+                GLib.source_remove(self.hide_due)
+                self.hide_due = 0
+            self.show_bar()
+        elif not self.hide_due and self.reveal.get_reveal_child():
+            self.hide_due = GLib.timeout_add(autohide.HIDE_DELAY_MS, self.hide_bar)
+
+    def show_bar(self):
+        if self.reveal.get_reveal_child():
+            return
+        from . import motion
+        self.window.set_size_request(-1, HEIGHT)
+        self.reveal.set_transition_type(motion.revealer(Gtk.RevealerTransitionType.SLIDE_UP))
+        self.reveal.set_reveal_child(True)
+
+    def hide_bar(self):
+        self.hide_due = 0
+        if autohide.should_show(self.hide_mode, self.pointer_in, autohide.held(), self.covered):
+            return False
+        from . import motion
+        self.reveal.set_transition_type(motion.revealer(Gtk.RevealerTransitionType.SLIDE_DOWN))
+        self.reveal.set_reveal_child(False)
+        return False
+
+    def on_revealed(self, revealer, _pspec):
+        """Once the bar is out of sight, the surface shrinks to the strip
+        along the edge that brings it back."""
+        if not revealer.get_reveal_child() and not revealer.get_child_revealed():
+            self.window.set_size_request(-1, autohide.TRIGGER)
+            self.window.resize(1, autohide.TRIGGER)
+
+    def cover_soon(self):
+        if not self.cover_due:
+            self.cover_due = GLib.timeout_add(100, self.check_cover)
+
+    def check_cover(self):
+        """Overlap mode: does a window cover the bar's place on its screen?"""
+        from . import wf
+        self.cover_due = 0
+        covered = False
+        try:
+            outputs = wf.call("window-rules/list-outputs")
+            views = wf.call("window-rules/list-views")
+        except wf.Error:
+            outputs, views = [], []
+        mine = self.output_info(outputs)
+        if mine is not None:
+            covered = any(autohide.covers(v, mine) for v in views if isinstance(v, dict))
+        if covered != self.covered:
+            self.covered = covered
+            self.update_shown()
+        return False
+
+    def output_info(self, outputs):
+        """The compositor's entry for the bar's screen."""
+        if not isinstance(outputs, list) or not outputs:
+            return None
+        if self.monitor is not None:
+            geo = self.monitor.get_geometry()
+            for o in outputs:
+                g = o.get("geometry") or {}
+                if g.get("x") == geo.x and g.get("y") == geo.y:
+                    return o
+        return outputs[0]
 
 
 def start(app):

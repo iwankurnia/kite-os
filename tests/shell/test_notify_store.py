@@ -77,7 +77,7 @@ def test_icon_path():
 
 # ----------------------------------------------------------------- store --
 def test_three_shown_rest_queued_newest_last():
-    s = Store()
+    s = Store(burst=0)                    # one app's burst folds (test_shell_xsh.py): not here
     results = [s.add(note(str(i))) for i in range(5)]
     assert results == ["shown"] * 3 + ["queued"] * 2
     assert [n.summary for n in s.shown] == ["0", "1", "2"]
@@ -87,7 +87,7 @@ def test_three_shown_rest_queued_newest_last():
 
 
 def test_critical_jumps_the_queue():
-    s = Store()
+    s = Store(burst=0)
     for i in range(3):
         s.add(note(str(i)))
     s.add(note("a"))

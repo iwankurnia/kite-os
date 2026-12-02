@@ -12,6 +12,11 @@ The level meter records the microphone (parec, 16-bit mono at 8 kHz, about
 stops it. A Bluetooth headset's microphone is only measured after a click on
 Test, because recording from it switches the headset to its call mode, which
 also makes music sound flat.
+
+Also: the left/right balance of the output (each channel's share, kept when
+the volume changes), every device with its own "Set as default", and each
+sound card's mode (HDMI or analogue, a headset's music or call mode),
+pavucontrol's Configuration tab.
 """
 import time
 
@@ -22,7 +27,7 @@ from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import sound, widgets  # noqa: E402
+from .. import pactl, sound, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 HANDS_OFF = 0.6             # seconds a slider is left alone after the person moved it
@@ -42,6 +47,8 @@ class Side:
         self.percent = kiteui.label("0 %", "kite-muted", xalign=1.0)
         self.percent.set_width_chars(5)
         self.mute = widgets.switch(False, self.on_mute)
+        self.channels = []
+        self.balance = 0.0
         volume = Gtk.Box(spacing=10)
         volume.pack_start(self.slider, False, False, 0)
         volume.pack_start(self.percent, False, False, 0)
@@ -50,6 +57,17 @@ class Side:
         self.device_row = self.card.add_row(page.row(prefix + "-device", control=self.devices))
         self.volume_row = self.card.add_row(page.row(prefix + "-volume", control=volume, icon=self.icon))
         self.mute_row = self.card.add_row(page.row(prefix + "-mute", control=self.mute))
+        if not inputs:
+            self.balance_slider = widgets.slider(-100, 100, 1, 0, self.on_balance, settle_ms=60,
+                                                 width=160, marks=(0,))
+            self.balance_text = kiteui.label("Centre", "kite-muted", xalign=1.0)
+            self.balance_text.set_width_chars(9)
+            balance = Gtk.Box(spacing=8)
+            balance.pack_start(kiteui.label("Left", "kite-muted", "kite-small"), False, False, 0)
+            balance.pack_start(self.balance_slider, False, False, 0)
+            balance.pack_start(kiteui.label("Right", "kite-muted", "kite-small"), False, False, 0)
+            balance.pack_start(self.balance_text, False, False, 0)
+            self.balance_row = self.card.add_row(page.row("output-balance", control=balance))
         if inputs:
             self.meter = Gtk.LevelBar(min_value=0.0, max_value=1.0)
             kiteui.add_class(self.meter, "kite-meter")
@@ -80,10 +98,19 @@ class Side:
         self.device = chosen["name"]
         self.devices.set_items([(d["name"], d["description"]) for d in devices], chosen["name"])
         self.devices.set_sensitive(len(devices) > 1)
-        if time.monotonic() - self.touched > HANDS_OFF and not self.slider.is_settling():
+        self.channels = chosen.get("channels") or []
+        hands_off = time.monotonic() - self.touched > HANDS_OFF
+        if hands_off and not self.slider.is_settling():
             self.slider.set_quietly(min(100, chosen["percent"]))
             self.show_level(chosen["percent"], chosen["muted"])
         self.mute.set_quietly(chosen["muted"])
+        if not self.inputs:
+            can = pactl.has_balance(self.channels)
+            widgets.show(self.balance_row, can)
+            if can and hands_off and not self.balance_slider.is_settling():
+                self.balance = chosen.get("balance", 0.0)
+                self.balance_slider.set_quietly(round(self.balance * 100))
+                self.show_balance(self.balance)
 
     def show_level(self, percent, muted):
         self.percent.set_text("%d %%" % percent)
@@ -98,8 +125,28 @@ class Side:
             return
         self.touched = time.monotonic()
         percent, device = int(round(value)), self.device
+        channels, balance = list(self.channels), self.balance
         self.show_level(percent, self.mute.get_active())
-        kiteui.run_async(lambda: sound.set_volume(device, percent, self.inputs))
+        kiteui.run_async(lambda: sound.set_volume(device, percent, self.inputs, channels, balance))
+
+    def show_balance(self, value):
+        pc = int(round(abs(value) * 100))
+        if pc == 0:
+            self.balance_text.set_text("Centre")
+        else:
+            self.balance_text.set_text(("%d %% right" if value > 0 else "%d %% left") % pc)
+
+    def on_balance(self, value):
+        if self.device is None:
+            return
+        self.touched = time.monotonic()
+        # a little either side of the mark is the centre
+        self.balance = 0.0 if abs(value) < 3 else value / 100.0
+        self.show_balance(self.balance)
+        device, channels = self.device, list(self.channels)
+        balance = self.balance                     # the centre sets every channel to the same level
+        percent = int(round(self.slider.get_value()))
+        kiteui.run_async(lambda: sound.set_volume(device, percent, False, channels, balance))
 
     def on_mute(self, muted):
         if self.device is None:
@@ -211,6 +258,65 @@ class Apps:
         kiteui.run_async(lambda: sound.set_app_mute(index, muted))
 
 
+class Devices:
+    """Every output and input, each with Set as default, and each sound
+    card's mode. Rebuilt only when what is there changes, so an open
+    drop-down is not pulled away by a volume change."""
+
+    def __init__(self, page):
+        self.page = page
+        self.signature = None
+        self.devices = kiteui.Card()
+        self.cards = kiteui.Card()
+        self.cards_box = widgets.section("Device modes", self.cards,
+                                         widgets.note("What each sound card is used for: HDMI or the built-in "
+                                                      "speakers, a headset's music or call mode."))
+        self.section = page.anchor("devices", widgets.section("All sound devices", self.devices))
+        page.anchor("profiles", self.cards_box)
+
+    def fill(self, state):
+        outputs = [d for d in state["sinks"] if d["name"] != "auto_null"]
+        inputs = [d for d in state["sources"] if d["name"] != "auto_null"]
+        cards = [c for c in state.get("cards", []) if len(pactl.profile_choices(c)) > 2]
+        signature = (tuple((d["name"], d["description"]) for d in outputs + inputs),
+                     state["default_sink"], state["default_source"],
+                     tuple((c["name"], c["active"], tuple(pactl.profile_choices(c))) for c in cards))
+        if signature == self.signature:
+            return
+        self.signature = signature
+        self.devices.clear()
+        for device, is_input in [(d, False) for d in outputs] + [(d, True) for d in inputs]:
+            default = device["name"] == (state["default_source"] if is_input else state["default_sink"])
+            if default:
+                control = kiteui.label("Default", "kite-tag", "accent")
+            else:
+                control = kiteui.pill_button("Set as default", compact=True)
+                control.connect("clicked", lambda _b, n=device["name"], i=is_input: self.make_default(n, i))
+            icon = "audio-input-microphone-symbolic" if is_input else "audio-speakers-symbolic"
+            self.devices.add_row(kiteui.Row(device["description"], "Input" if is_input else "Output",
+                                            icon=icon, control=control))
+        widgets.show(self.section, len(outputs) + len(inputs) > 1)
+        self.cards.clear()
+        for card in cards:
+            drop = widgets.dropdown(pactl.profile_choices(card), card["active"],
+                                    lambda profile, c=card["name"]: self.set_profile(c, profile))
+            icon = "bluetooth-symbolic" if card.get("bus") == "bluetooth" else "audio-card-symbolic"
+            self.cards.add_row(kiteui.Row(card["description"], None, icon=icon, control=drop))
+        widgets.show(self.cards_box, bool(cards))
+        self.devices.show_all()
+        self.cards.show_all()
+
+    def make_default(self, name, inputs):
+        kiteui.run_async(lambda: sound.set_default(name, inputs), lambda _ok: self.page.queue_refresh())
+
+    def set_profile(self, card, profile):
+        def done(ok):
+            if not ok:
+                self.signature = None               # show what the card really has
+            self.page.queue_refresh()
+        kiteui.run_async(lambda: sound.set_card_profile(card, profile), done)
+
+
 class Page(BasePage):
     id = "sound"
     title = "Sound"
@@ -224,6 +330,9 @@ class Page(BasePage):
             ("input-volume", "Microphone volume", "mic level"),
             ("input-mute", "Mute the microphone", "mic silent"),
             ("input-level", "Input level", "microphone test meter loud"),
+            ("output-balance", "Balance", "left right channel stereo"),
+            ("devices", "All sound devices", "default output input set as default"),
+            ("profiles", "Device modes", "profile hdmi analogue analog headset a2dp hfp call mode card"),
             ("apps", "App volume", "mixer per app volume each app brave video"))
 
     def build(self):
@@ -237,12 +346,14 @@ class Page(BasePage):
         self.output = Side(self, inputs=False)
         self.apps = Apps(self)
         self.input = Side(self, inputs=True)
+        self.devices = Devices(self)
         self.empty = Gtk.Box()
         self.empty.pack_start(kiteui.empty_state(
             "audio-volume-muted-symbolic", "No sound devices",
             "The sound service is not running, so there is nothing to set here."), True, True, 0)
         widgets.show(self.empty, False)
-        self.parts = widgets.column(self.output.section, self.apps.section, self.input.section)
+        self.parts = widgets.column(self.output.section, self.apps.section, self.input.section,
+                                    self.devices.section, self.devices.cards_box)
         return widgets.column(self.empty, self.parts)
 
     # ------------------------------------------------------------ life cycle --
@@ -377,6 +488,7 @@ class Page(BasePage):
         self.output.fill(state["sinks"], state["default_sink"])
         self.apps.fill(state.get("apps", []))
         self.input.fill(state["sources"], state["default_source"])
+        self.devices.fill(state)
         if self.watcher is None:
             self.watch()
         self.start_meter()

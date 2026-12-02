@@ -24,7 +24,7 @@ SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
 STYLES = ("shell.css", "notify.css", "start.css")
 # In this order: the wallpaper and the bar are on screen before the rest.
 MODULES = ("wallpaper", "panel", "desktop", "notify", "osd", "start", "gestures", "drives", "refresh", "taskview",
-           "power", "battery", "lid", "secrets")
+           "power", "battery", "lid", "secrets", "flight", "polkitagent")
 FIRST = ("wallpaper", "panel")
 DEBUG = bool(os.environ.get("KITE_SHELL_DEBUG"))
 
@@ -82,6 +82,7 @@ class Shell(Gtk.Application):
         self.modules = tuple(modules)
         self.parts = {}                        # module name -> what its start() returned
         self.pending = []
+        self.restart_wanted = False            # the `restart` action: run again after quitting
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
@@ -89,7 +90,8 @@ class Shell(Gtk.Application):
         load_styles()
         for name, handler in (("quick-settings", self.on_quick_settings),
                               ("calendar", self.on_calendar),
-                              ("close-popups", self.on_close_popups)):
+                              ("close-popups", self.on_close_popups),
+                              ("restart", self.on_restart)):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", handler)
             self.add_action(action)
@@ -126,6 +128,13 @@ class Shell(Gtk.Application):
     def on_signal(self):
         self.quit()
         return GLib.SOURCE_REMOVE
+
+    def on_restart(self, _action, _param):
+        """`kite-shell-action restart` (kite-shell-config reset-desktop):
+        quit cleanly, then main() starts the shell again in the same
+        process (kite-shell-guard keeps waiting on it)."""
+        self.restart_wanted = True
+        GLib.idle_add(lambda: self.quit() and False)
 
     # The panel's pop-ups. They work without the panel too (opened in the
     # bottom right corner).
@@ -164,7 +173,13 @@ def main(argv):
         return 1
     if app.get_is_remote():
         log("already running")          # run() only wakes the first copy and returns
-    return app.run(argv[:1])
+    status = app.run(argv[:1])
+    if app.restart_wanted:
+        log("starting again")
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execv(sys.executable, [sys.executable] + sys.argv)
+    return status
 
 
 def run_alone(module_name, argv=None):

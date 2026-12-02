@@ -164,6 +164,16 @@ iconview.kite-files-grid.view {
     -gtk-outline-radius: 6px;
 }
 iconview.kite-files-compact.view { -gtk-outline-radius: 4px; }
+/* Icons and Large icons: the highlight hugs the icon and its name, as in
+ * Windows 11's Explorer; view.py draws it (hug.py), so the view's own
+ * full-cell fills and its cursor outline are switched off here. */
+iconview.kite-files-icons.view:hover,
+iconview.kite-files-icons.view:selected,
+iconview.kite-files-icons.view:selected:focus {
+    background-color: transparent;
+    color: @theme_fg_color;
+}
+iconview.kite-files-icons.view { outline-style: none; outline-width: 0; }
 
 /* Details: roomy rows; the column titles are quiet text, no rule under them. */
 treeview.kite-files-list { background-color: transparent; }

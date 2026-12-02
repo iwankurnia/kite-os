@@ -537,3 +537,43 @@ messagedialog .dialog-action-area button:disabled, dialog .dialog-action-area bu
     opacity: 0.45;
     background-image: none;
 }
+/* Round pickers (account pictures; accent swatches can share it): the item
+   is a circle; the chosen one gets a 3 px accent ring 2 px clear of it, as
+   in Windows 11. The flow box child itself draws nothing (no pill frame, no
+   theme focus bar); the ring is on a square box round the picture
+   (kiteui.round_choice), so every item is the same size and nothing shifts.
+   Hover is a soft round tint, keyboard focus the same ring in the text colour. */
+flowbox.kite-round-picker > flowboxchild,
+flowbox.kite-round-picker > flowboxchild:hover,
+flowbox.kite-round-picker > flowboxchild:focus,
+flowbox.kite-round-picker > flowboxchild:selected,
+flowbox.kite-round-picker > flowboxchild.kite-chosen {
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    outline: none;
+    box-shadow: none;
+    background: none;
+}
+.kite-round-choice {
+    border-radius: 999px;
+    padding: 2px;
+    border: 3px solid transparent;
+    transition: border-color 120ms ease-out, background-color 120ms ease-out;
+}
+flowboxchild:hover > .kite-round-choice { background-color: @kite_fill; }
+flowboxchild:focus > .kite-round-choice { border-color: alpha(@theme_fg_color, 0.55); }
+flowboxchild.kite-chosen > .kite-round-choice,
+flowboxchild:selected > .kite-round-choice { border-color: @kite_accent; background-color: transparent; }
+
+/* A card row that runs on into the next one (the accent colour and its
+   swatches, which use the round picker above) has no line under it. */
+list.kite-card > row.kite-joined { border-bottom: none; }
+/* A check box or radio with the keyboard focus: the same 2 px accent ring
+   as the buttons, round the box and its words (A4-9; the box itself has
+   outline: none above). GTK draws it only after a key press. */
+checkbutton:focus, radiobutton:focus {
+    outline: 2px solid @kite_accent;
+    outline-offset: 1px;
+    -gtk-outline-radius: 4px;
+}

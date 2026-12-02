@@ -12,8 +12,11 @@ little of the accent mixed in (TINT), as Windows tints its surfaces; white
 reload a theme only when its name changes, so each new colour is written to
 the slot not in use and the desktop is switched to it.
 
-    kite-accent            apply the wallpaper's colour (nothing if unchanged)
+    kite-accent            apply the wallpaper's colour (nothing if unchanged),
+                           or the one chosen in Settings > Appearance
+                           (desktop.json "accent": "#rrggbb")
     kite-accent --print    print the colour it would use, change nothing
+    kite-accent --wallpaper   print the wallpaper's colour, whatever is chosen
     kite-accent --css PICTURE   print CSS giving PICTURE's colour as the
                            accent (kite-login-theme: the login screen's)
 
@@ -170,6 +173,32 @@ def xfconf(channel, prop, value=None):
     return r.stdout.strip() if r.returncode == 0 else None
 
 
+def chosen():
+    """The accent chosen in Settings > Appearance (desktop.json "accent",
+    "#rrggbb") as (r, g, b), or None: take it from the wallpaper."""
+    try:
+        import json
+        with open(DESKTOP_JSON, encoding="utf-8") as f:
+            value = json.load(f).get("accent")
+    except (OSError, ValueError, AttributeError):
+        return None
+    value = (value or "").strip().lstrip("#") if isinstance(value, str) else ""
+    if len(value) != 6 or any(c not in "0123456789abcdefABCDEF" for c in value):
+        return None
+    return readable(tuple(int(value[i:i + 2], 16) for i in (0, 2, 4)))
+
+
+def readable(rgb):
+    """A chosen colour as it is, only darkened until white text reads on it
+    (4.5:1): Settings' presets already do; a colour of one's own may not."""
+    h, l, s = colorsys.rgb_to_hls(*(c / 255 for c in rgb))
+    out = rgb
+    while contrast(out, WHITE) < 4.5 and l > 0.05:
+        l -= 0.01
+        out = tuple(int(round(c * 255)) for c in colorsys.hls_to_rgb(h, l, s))
+    return out
+
+
 def wallpaper():
     """The wallpaper on the primary screen (else on any screen)."""
     if WAYLAND:
@@ -316,7 +345,8 @@ def apply(accent, picture):
     other = SLOTS[0] if slot == SLOTS[1] else SLOTS[1]
     if PRUNE_AFTER:
         time.sleep(PRUNE_AFTER)         # every app has loaded the new copy by then
-    prune(other)
+    if theme_name() != other:           # another run (a quick second choice) may be using it now
+        prune(other)
     return "accent %s from %s" % (hexc(accent), picture or "no wallpaper")
 
 
@@ -350,11 +380,19 @@ def main(args):
     if len(args) == 2 and args[0] == "--css":
         sys.stdout.write(login_css(args[1]))
         return 0
+    if args == ["--wallpaper"]:
+        picture = wallpaper()
+        print(hexc(accent_for(picture) if picture else FLUENT_BLUE), picture or "")
+        return 0
     if args not in ([], ["--print"]):
         print(__doc__.split("\n\n")[2], file=sys.stderr)
         return 2
     picture = wallpaper()
-    accent = accent_for(picture) if picture else FLUENT_BLUE
+    own = chosen()
+    if own is not None:
+        accent, picture = own, "your choice"
+    else:
+        accent = accent_for(picture) if picture else FLUENT_BLUE
     if args == ["--print"]:
         print(hexc(accent), picture or "")
         return 0

@@ -94,7 +94,7 @@ check "KiteOS's Wayfire plug-ins installed" bash -c "ls '$CH'/usr/lib/*/wayfire/
 check "SVG icons can be drawn (librsvg's pixbuf loader)" bash -c "ls '$CH'/usr/lib/*/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader-svg.so >/dev/null 2>&1 || ls '$CH'/usr/lib/*/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader_svg.so >/dev/null"
 check "every icon theme has its cache (KiteOS's own included)" test -f "$CH/usr/share/icons/KiteOS/icon-theme.cache" -a -f "$CH/usr/share/icons/Papirus-Light/icon-theme.cache"
 check "Mesa's GLX, not NVIDIA's from non-free (Wayfire asks for a GLX vendor)" bash -c "! chroot '$CH' dpkg-query -W -f='\${db:Status-Abbrev} \${Package}\n' '*nvidia*' 2>/dev/null | grep -q '^ii '"
-check "a polkit agent for password prompts (GTK 3, runs on Wayland)" test -x "$CH/usr/libexec/polkit-mate-authentication-agent-1"
+check "the shell's polkit agent for password prompts (and no other agent started)" test -f "$CH/usr/lib/kite/shell/kiteshell/polkitagent.py" -a -f "$CH/usr/lib/x86_64-linux-gnu/girepository-1.0/PolkitAgent-1.0.typelib" -a ! -e "$CH/usr/libexec/polkit-mate-authentication-agent-1"
 check "KiteOS Terminal answers x-terminal-emulator" test "$(readlink -f "$CH/etc/alternatives/x-terminal-emulator")" = /usr/bin/kite-terminal
 check "three-finger gestures service enabled" test -L "$CH/etc/systemd/system/graphical.target.wants/kite-gestures.service"
 check "nothing of XFCE, LightDM or picom came with it" bash -c "! chroot '$CH' dpkg-query -W -f='\${db:Status-Abbrev} \${Package}\n' 'xfce4*' xfwm4 'lightdm*' picom 2>/dev/null | grep -q '^ii '"

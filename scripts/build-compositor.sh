@@ -60,7 +60,11 @@ Description: KiteOS's own Wayfire plug-ins
  button when minimised. kite-decor draws a light title bar with Windows 11
  caption buttons and a soft shadow for windows that have none of their own.
  kite-place keeps every window's title bar on screen and on its own desktop.
- kite-scale-titles draws Task view's window labels as white pills.
+ kite-scale-titles draws Task view's window labels as white pills, its
+ keyboard selection ring and its desktop pictures.
+ kite-magnifier is the screen magnifier with Super+Plus, Super+Minus and
+ Super+Esc; kite-follow-focus gives the keyboard to the window under the
+ pointer.
  kite-switcher is the Alt+Tab card of live window previews, and kite-peek
  the taskbar's hover pop-up of previews. kite-keyboard tells the taskbar
  which keyboard layout is in use. Each is loaded when listed in

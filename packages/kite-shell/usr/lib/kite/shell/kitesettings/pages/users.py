@@ -13,6 +13,11 @@ lock screens and in Start (A1-12).
 
 The password is changed through passwd (password.py), so the system's own
 password rules apply; the current one is asked for first, as Windows does.
+
+Other people (Windows' "Other users"): the other accounts, each with its
+type (Standard or Administrator) and a Remove button, and Add account.
+AccountsService does the work (accounts.py) and polkit asks for an
+administrator's password; nothing listens while the page is hidden.
 """
 import os
 
@@ -24,7 +29,8 @@ from gi.repository import GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import password, util, widgets  # noqa: E402
+from .. import accounts, password, util, widgets  # noqa: E402
+from ..formdialog import FormDialog  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 CHOICES = (("frosted", "Frosted"), ("aurora", "Aurora"), ("dusk", "Dusk"))
@@ -101,14 +107,47 @@ def make_face(path):
     os.chmod(face_path(), 0o644)
 
 
+def auth_words(reason):
+    """polkit's refusal in plain words."""
+    low = (reason or "").lower()
+    if "not authorized" in low or "dismissed" in low or "cancel" in low:
+        return "no administrator's password was given"
+    if "authentication is required" in low:
+        return "it needs an administrator's password, and no password prompt could be shown"
+    return reason
+
+
+def preset_path():
+    """Which of KiteOS's pictures ~/.face was made from (so the picker can
+    mark it); a picture of your own leaves it empty."""
+    return os.path.join(util.config_dir(), "picture")
+
+
+def remember_preset(path):
+    try:
+        if path and os.path.dirname(os.path.abspath(path)) == os.path.abspath(avatars_dir()):
+            util.write_atomic(preset_path(), path + "\n")
+        elif os.path.exists(preset_path()):
+            os.remove(preset_path())
+    except OSError:
+        pass
+
+
+def chosen_preset():
+    path = util.read_text(preset_path()).strip()
+    return path or None
+
+
 class Page(BasePage):
     id = "users"
     title = "Your account"
     icon = "avatar-default-symbolic"
     keywords = ("user", "picture", "avatar", "photo", "login", "sign in", "lock screen", "face", "name",
-                "background", "account", "password")
+                "background", "account", "password", "accounts", "family", "other users", "people",
+                "administrator", "admin", "standard")
     rows = (("picture", "Your picture", "avatar photo face"),
             ("password", "Password", "change password passwd secret"),
+            ("others", "Other people", "add account remove delete user administrator standard type family"),
             ("login-background", "Login screen background", "sign in wallpaper"))
 
     def build(self):
@@ -124,6 +163,9 @@ class Page(BasePage):
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         text.set_valign(Gtk.Align.CENTER)
         text.pack_start(kiteui.label(name, "kite-big-value"), False, False, 0)
+        self.my_type = kiteui.label("", "kite-muted")
+        self.my_type.set_no_show_all(True)
+        text.pack_start(self.my_type, False, False, 0)
         text.pack_start(kiteui.label("Shown on the login screen and the lock screen.", "kite-muted"), False, False, 0)
         text.pack_start(widgets.buttons(self.choose, self.remove), False, False, 4)
         head = Gtk.Box(spacing=20)
@@ -131,10 +173,13 @@ class Page(BasePage):
         head.pack_start(text, True, True, 0)
 
         self.avatars = Gtk.FlowBox()
-        kiteui.add_class(self.avatars, "kite-pictures", "round")
+        kiteui.add_class(self.avatars, "kite-round-picker")
+        self.avatars.set_margin_top(6)
         self.avatars.set_selection_mode(Gtk.SelectionMode.NONE)
         self.avatars.set_activate_on_single_click(True)
         self.avatars.set_homogeneous(True)
+        self.avatars.set_column_spacing(6)
+        self.avatars.set_row_spacing(6)
         self.avatars.set_min_children_per_line(4)
         self.avatars.set_max_children_per_line(8)
         self.avatars.connect("child-activated", lambda _f, child: self.set_face(child.path))
@@ -185,13 +230,21 @@ class Page(BasePage):
         password_card.add_row(self.row("password", "Asked for when you sign in, unlock the screen or change "
                                        "the computer's settings", change, icon="dialog-password-symbolic",
                                        title="Your password"))
+        self.people = []
+        self.others = kiteui.Card()
+        self.others_message = widgets.note("")
+        self.others_message.set_no_show_all(True)
+        self.others_section = self.anchor("others", widgets.section("Other people", self.others,
+                                                                    self.others_message))
+        widgets.show(self.others_section, False)
         return widgets.column(widgets.section("Your picture", self.picture_card), self.status,
-                              widgets.section("Password", password_card),
+                              widgets.section("Password", password_card), self.others_section,
                               self.login_section, self.login_note)
 
     # ------------------------------------------------------------ life cycle --
     def shown(self):
         self.later(self.gather, self.fill)
+        self.load_people()
 
     def gather(self):
         pictures, backgrounds = [], []
@@ -229,10 +282,8 @@ class Page(BasePage):
             for path, name, pixbuf in info["avatars"]:
                 picture = widgets.Picture(52)
                 picture.set_pixbuf(widgets.square(pixbuf, 52))
-                child = Gtk.FlowBoxChild()
-                child.add(picture)
+                child = kiteui.round_choice(picture, 52, os.path.splitext(name)[0].capitalize())
                 child.path = path
-                child.set_tooltip_text(os.path.splitext(name)[0].capitalize())
                 self.avatars.add(child)
             for key, label, pixbuf in info["backgrounds"]:
                 picture = widgets.Picture(THUMB[0], THUMB[1], radius=6)
@@ -256,6 +307,13 @@ class Page(BasePage):
     def show_face(self, pixbuf, path):
         self.avatar.set_pixbuf(pixbuf)
         widgets.show(self.remove, bool(path))      # nothing to remove: no dead button
+        chosen = chosen_preset() if path else None
+        for child in self.avatars.get_children():
+            context = child.get_style_context()
+            if chosen and getattr(child, "path", None) == chosen:
+                context.add_class("kite-chosen")
+            else:
+                context.remove_class("kite-chosen")
 
     def mark_background(self, current):
         for key, child in self.backgrounds.items():
@@ -280,6 +338,7 @@ class Page(BasePage):
     def set_face(self, path):
         def work():
             make_face(path)
+            remember_preset(path)
             note = "Your picture is set."
             try:
                 set_icon_file(face_path())
@@ -297,6 +356,7 @@ class Page(BasePage):
         def work():
             if os.path.exists(face_path()):
                 os.remove(face_path())
+            remember_preset(None)
             try:
                 set_icon_file("")
             except RuntimeError:
@@ -339,6 +399,152 @@ class Page(BasePage):
     # ---------------------------------------------------------------- password --
     def on_change_password(self, _button):
         PasswordDialog(self.window, self.name, self.say).present()
+
+    # ------------------------------------------------------------ other people --
+    def load_people(self):
+        def work():
+            try:
+                return accounts.list_accounts()
+            except GLib.Error:
+                return None
+        self.later(work, self.fill_people)
+
+    def say_people(self, text):
+        self.others_message.set_text(text or "")
+        self.others_message.set_visible(bool(text))
+
+    def fill_people(self, people):
+        if people is None:                          # no AccountsService: the section is not offered
+            widgets.show(self.others_section, False)
+            return
+        self.people = people
+        me = next((p for p in people if p["me"]), None)
+        if me is not None:
+            self.my_type.set_text(accounts.type_words(me["admin"]))
+            self.my_type.set_visible(True)
+        self.others.clear()
+        for person in [p for p in people if not p["me"]]:
+            self.others.add_row(self.person_row(person))
+        add = kiteui.pill_button("Add account", icon="list-add-symbolic", compact=True)
+        add.connect("clicked", self.on_add_account)
+        self.others.add_row(kiteui.Row("Add someone", "A new account with its own files and settings",
+                                       icon="system-users-symbolic", control=add))
+        widgets.show(self.others_section)
+
+    def person_row(self, person):
+        avatar = kiteui.Avatar(32, person["icon"] or None)
+        kind = widgets.dropdown(accounts.TYPES, "admin" if person["admin"] else "standard",
+                                lambda value, p=person: self.on_type(p, value == "admin"))
+        remove = kiteui.round_button("user-trash-symbolic", "Remove this account", compact=True)
+        remove.connect("clicked", lambda *_: self.on_remove(person))
+        subtitle = person["name"] + (" · locked" if person["locked"] else "")
+        return kiteui.Row(person["real_name"], subtitle, icon=avatar, control=widgets.buttons(kind, remove))
+
+    def call_user(self, path, method, args, what, done=None):
+        """An AccountsService call that may ask for an administrator's
+        password (polkit); the answer comes back on the main loop."""
+        def finished(bus, result):
+            error = None
+            try:
+                bus.call_finish(result)
+            except GLib.Error as e:
+                error = e
+            if error is not None and self.on_screen:
+                reason = error.message.split(":", 2)[-1].strip()
+                reason = auth_words(reason)
+                self.say_people("%s: %s." % (what, reason))
+            if done is not None:
+                done(error)
+            self.load_people()
+
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        interface = accounts.USER if path != accounts.ACCOUNTS_PATH else accounts.ACCOUNTS
+        bus.call(accounts.ACCOUNTS, path, interface, method, args, None,
+                 Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, 120000, None, finished)
+
+    def on_type(self, person, admin):
+        if not admin and accounts.admins_left(self.people, person["uid"]) == 0:
+            self.say_people("%s is the only administrator: make someone else one first." % person["real_name"])
+            self.load_people()
+            return
+        self.say_people("")
+        self.call_user(person["path"], "SetAccountType",
+                       GLib.Variant("(i)", (accounts.ADMINISTRATOR if admin else accounts.STANDARD,)),
+                       "The account type was not changed")
+
+    def on_remove(self, person):
+        dialog = Gtk.MessageDialog(transient_for=self.window, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                   text="Remove %s's account?" % person["real_name"],
+                                   secondary_text="They can no longer sign in. Their files in /home/%s can be "
+                                                  "kept or removed with the account; removed files cannot be "
+                                                  "brought back." % person["name"])
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Keep their files", 1)
+        kiteui.add_class(dialog.add_button("Remove their files too", 2), "destructive-action")
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        kiteui.dialog_look(dialog)
+        answer = dialog.run()
+        dialog.destroy()
+        if answer not in (1, 2):
+            return
+        self.say_people("")
+        self.call_user(accounts.ACCOUNTS_PATH, "DeleteUser", GLib.Variant("(xb)", (person["uid"], answer == 2)),
+                       "The account was not removed")
+
+    def on_add_account(self, _button):
+        taken = {p["name"] for p in self.people}
+        form = FormDialog(self.window, "Add an account",
+                          "Each person gets their own files, settings and password. An administrator can also "
+                          "install apps and change the computer's settings.", ok="Add account")
+        full = form.entry("full_name", "Name", placeholder="Their full name")
+        user = form.entry("user_name", "User name", hint="Used to sign in and for their folder in /home.")
+        form.drop("type", "Account type", list(accounts.TYPES), "standard")
+        form.entry("password", "Password", password=True, hint="They can change it after they sign in.")
+        form.entry("again", "Password again", password=True)
+        typed = {"own": False}
+
+        def name_changed(*_):
+            if not typed["own"]:
+                user.handler_block_by_func(user_edited)
+                user.set_text(accounts.suggest_user_name(full.get_text(), taken))
+                user.handler_unblock_by_func(user_edited)
+
+        def user_edited(*_):
+            typed["own"] = bool(user.get_text())
+
+        full.connect("changed", name_changed)
+        user.connect("changed", user_edited)
+        form.check = lambda values: accounts.check_new_account(values, taken)
+        values = form.ask()
+        if values is None:
+            return
+        self.say_people("Adding %s…" % values["full_name"].strip())
+        admin = values["type"] == "admin"
+        try:
+            hashed = accounts.hash_password(values["password"])
+        except (OSError, RuntimeError) as e:
+            self.say_people("The account was not added: %s." % e)
+            return
+
+        def created(bus, result):
+            try:
+                path = bus.call_finish(result).unpack()[0]
+            except GLib.Error as e:
+                reason = e.message.split(":", 2)[-1].strip()
+                reason = auth_words(reason)
+                self.say_people("The account was not added: %s." % reason)
+                return
+            self.call_user(path, "SetPassword", GLib.Variant("(ss)", (hashed, "")),
+                           "The account was added, but its password was not set",
+                           lambda error: error is None and self.say_people(
+                               "%s can now sign in as “%s”." % (values["full_name"].strip(),
+                                                                 values["user_name"].strip())))
+
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        bus.call(accounts.ACCOUNTS, accounts.ACCOUNTS_PATH, accounts.ACCOUNTS, "CreateUser",
+                 GLib.Variant("(ssi)", (values["user_name"].strip(), values["full_name"].strip(),
+                                        accounts.ADMINISTRATOR if admin else accounts.STANDARD)),
+                 GLib.VariantType("(o)"), Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, 120000, None, created)
 
 
 class PasswordDialog(Gtk.Dialog):

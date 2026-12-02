@@ -26,6 +26,8 @@ _HEADER = re.compile(r"^(Sink|Source|Sink Input|Source Output) #(\d+)\s*$")
 _FIELD = re.compile(r"^\t([A-Za-z][A-Za-z ]*):\s?(.*)$")
 _PROP = re.compile(r'^\t\t([^\s=]+) = "(.*)"\s*$')
 _PERCENT = re.compile(r"(\d+)%")
+_CHANNEL = re.compile(r"([a-z0-9-]+):\s*\d+\s*/\s*(\d+)%")
+_PROFILE = re.compile(r"^\t\t(.+?): (.*) \(sinks: (\d+), sources: (\d+), priority: (\d+), available: (\w+)\)\s*$")
 
 
 def env():
@@ -67,7 +69,8 @@ def _blocks(data):
         head = _HEADER.match(line)
         if head:
             current = {"kind": head.group(1), "index": int(head.group(2)), "name": "", "description": "",
-                       "mute": False, "percent": 0, "properties": {}, "sink": None, "corked": False}
+                       "mute": False, "percent": 0, "properties": {}, "sink": None, "corked": False,
+                       "channels": [], "channel_map": []}
             devices.append(current)
             in_props = False
             continue
@@ -93,7 +96,10 @@ def _blocks(data):
             current["mute"] = value.lower() == "yes"
         elif key == "Volume" and not current.get("_volume_seen"):
             current["percent"] = volume_percent(value)
+            current["channels"] = channel_volumes(value)
             current["_volume_seen"] = True
+        elif key == "Channel Map":
+            current["channel_map"] = [c.strip() for c in value.split(",") if c.strip()]
         elif key == "Properties":
             in_props = True
         elif key == "Sink":
@@ -160,3 +166,125 @@ def parse_streams(data):
                     "mute": block["mute"], "percent": block["percent"], "sink": block["sink"],
                     "corked": block["corked"]})
     return out
+
+
+# ---------------------------------------------------------------- balance --
+def channel_volumes(line):
+    """[(channel, per cent)] from a "Volume:" line, in the device's order."""
+    return [(name, int(pc)) for name, pc in _CHANNEL.findall(line or "")]
+
+
+def _side(channel):
+    if "left" in channel:
+        return -1
+    if "right" in channel:
+        return 1
+    return 0
+
+
+def has_balance(channels):
+    """A device with a left and a right channel can be balanced."""
+    sides = {_side(name) for name, _pc in channels}
+    return -1 in sides and 1 in sides
+
+
+def level(channels, fallback=0):
+    """The device's volume as people set it: its loudest channel (a balance
+    turns the other side down, not the whole device)."""
+    return max((pc for _name, pc in channels), default=fallback)
+
+
+def balance(channels):
+    """-1.0 (all left) .. 0 (centre) .. 1.0 (all right), as pavucontrol
+    works it out: the quieter side against the louder one."""
+    left = [pc for name, pc in channels if _side(name) < 0]
+    right = [pc for name, pc in channels if _side(name) > 0]
+    if not left or not right:
+        return 0.0
+    lv, rv = sum(left) / len(left), sum(right) / len(right)
+    top = max(lv, rv)
+    if top <= 0 or lv == rv:
+        return 0.0
+    return (rv - lv) / top
+
+
+def balanced_volumes(channels, percent, bal):
+    """Per-channel per cents for a volume of PERCENT at balance BAL, in the
+    order of CHANNELS (what `pactl set-sink-volume NAME A% B% ...` takes)."""
+    bal = max(-1.0, min(1.0, bal))
+    out = []
+    for name, _pc in channels:
+        side = _side(name)
+        value = float(percent)
+        if side < 0 and bal > 0:
+            value *= 1.0 - bal
+        elif side > 0 and bal < 0:
+            value *= 1.0 + bal
+        out.append(int(round(value)))
+    return out
+
+
+# ------------------------------------------------------------------ cards --
+def parse_cards(data):
+    """The sound cards in `LC_ALL=C pactl list cards`:
+    [{"index", "name", "description", "active", "profiles": [{"name",
+    "description", "sinks", "sources", "priority", "available"}]}]."""
+    cards = []
+    current = None
+    section = None
+    for raw in text(data).splitlines():
+        line = raw.rstrip("\r")
+        if line.startswith("Card #"):
+            try:
+                index = int(line[6:].strip())
+            except ValueError:
+                index = len(cards)
+            current = {"index": index, "name": "", "description": "", "active": "", "profiles": [],
+                       "properties": {}}
+            cards.append(current)
+            section = None
+            continue
+        if current is None:
+            continue
+        if line.startswith("\t") and not line.startswith("\t\t"):
+            field = _FIELD.match(line)
+            section = None
+            if not field:
+                continue
+            key, value = field.group(1).strip(), field.group(2).strip()
+            if key == "Name":
+                current["name"] = value
+            elif key == "Active Profile":
+                current["active"] = value
+            elif key in ("Properties", "Profiles"):
+                section = key
+            continue
+        if section == "Properties":
+            prop = _PROP.match(line)
+            if prop:
+                current["properties"][prop.group(1)] = _unquote(prop.group(2))
+        elif section == "Profiles":
+            match = _PROFILE.match(line)
+            if match:
+                current["profiles"].append({
+                    "name": match.group(1), "description": match.group(2),
+                    "sinks": int(match.group(3)), "sources": int(match.group(4)),
+                    "priority": int(match.group(5)), "available": match.group(6) == "yes"})
+    for card in cards:
+        props = card.pop("properties")
+        card["description"] = props.get("device.description") or props.get("device.product.name") or card["name"]
+        card["bus"] = props.get("device.bus", "")
+    return cards
+
+
+def profile_choices(card):
+    """[(profile name, words)] a card offers: what is available now, and the
+    one in use; "Off" last."""
+    items = []
+    for profile in sorted(card["profiles"], key=lambda p: -p["priority"]):
+        if profile["name"] == "off":
+            continue
+        if profile["available"] or profile["name"] == card["active"]:
+            items.append((profile["name"], profile["description"]))
+    items.append(("off", "Off"))
+    return items

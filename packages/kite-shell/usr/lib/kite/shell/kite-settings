@@ -3,8 +3,8 @@
 
   kite-settings [PAGE]     open Settings (on PAGE: network, vpn, bluetooth,
                            printers, display, graphics, sound,
-                           notifications, appearance, battery, keyboard,
-                           touchpad, datetime, users,
+                           notifications, appearance, accessibility, battery, keyboard,
+                           touchpad, datetime, region, users,
                            signin, apps, drivers, firmware, about)
   kite-settings --list     the page ids
   kite-settings --help

@@ -4,6 +4,10 @@ The page watches BlueZ's objects and searches for devices only while it is
 on screen: shown() connects, registers a pairing agent and starts discovery;
 hidden() stops discovery, removes the agent and drops the connection to
 BlueZ's signals. A computer without an adapter gets a plain sentence.
+
+The computer's Bluetooth name (the adapter's Alias) can be changed here, and
+files sent and received (btfiles.py, through BlueZ's obexd when the package
+bluez-obexd is installed; nothing of it runs until Send or Receive is used).
 """
 import gi
 
@@ -12,7 +16,7 @@ from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import net, widgets  # noqa: E402
+from .. import btfiles, net, obex, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 BLUEZ = "org.bluez"
@@ -58,8 +62,10 @@ class Page(BasePage):
     title = "Bluetooth"
     icon = "bluetooth-symbolic"
     keywords = ("bluetooth", "pair", "headphones", "headset", "speaker", "mouse", "keyboard", "wireless",
-                "earbuds", "device")
+                "earbuds", "device", "send", "receive", "files", "obex", "name")
     rows = (("power", "Bluetooth", "on off"),
+            ("name", "Name of this computer", "rename alias visible as"),
+            ("files", "Send or receive files", "obex transfer share phone photo"),
             ("devices", "Your devices", "paired connect disconnect remove"),
             ("nearby", "Devices nearby", "pair search discover"))
 
@@ -79,6 +85,26 @@ class Page(BasePage):
         self.power_row = self.row("power", "", control=self.power, icon="bluetooth-symbolic")
         self.power_card = kiteui.Card()
         self.power_card.add_row(self.power_row)
+        self.alias = kiteui.label("", "kite-muted", ellipsize=True)
+        self.alias.set_max_width_chars(24)
+        rename = kiteui.pill_button("Rename", compact=True)
+        rename.connect("clicked", self.on_rename)
+        self.name_row = self.row("name", "Other devices see this name", widgets.buttons(self.alias, rename),
+                                 icon="computer-symbolic")
+        self.power_card.add_row(self.name_row)
+
+        self.send_button = kiteui.pill_button("Send…", compact=True)
+        self.send_button.connect("clicked", self.on_send)
+        self.receive_button = kiteui.pill_button("Receive…", compact=True)
+        self.receive_button.connect("clicked", self.on_receive)
+        files = kiteui.Card()
+        self.send_row = files.add_row(kiteui.Row("Send files", "To a paired phone, tablet or computer",
+                                                 icon="document-send-symbolic", control=self.send_button))
+        files.add_row(kiteui.Row("Receive files", "Received files are saved in Downloads",
+                                 icon="document-save-symbolic", control=self.receive_button))
+        self.files_section = self.anchor("files", widgets.section("Files", files))
+        widgets.show(self.files_section, False)
+        self.paired_devices = []
 
         self.paired = kiteui.Card()
         self.paired_section = self.anchor("devices", widgets.section("Your devices", self.paired))
@@ -97,7 +123,7 @@ class Page(BasePage):
         self.anchor("nearby", self.nearby_section)
         widgets.show(self.nearby_section, False)
         return widgets.column(self.message, self.empty, self.power_card, self.paired_section,
-                              self.nearby_section)
+                              self.files_section, self.nearby_section)
 
     # ------------------------------------------------------------ life cycle --
     def shown(self):
@@ -223,7 +249,7 @@ class Page(BasePage):
             "bluetooth-disabled-symbolic", "This computer has no Bluetooth",
             "A USB Bluetooth adapter will show up here when it is plugged in."), True, True, 0)
         widgets.show(self.empty)
-        for part in (self.power_card, self.paired_section, self.nearby_section):
+        for part in (self.power_card, self.paired_section, self.nearby_section, self.files_section):
             widgets.show(part, False)
 
     def say(self, text, kind=None):
@@ -254,6 +280,7 @@ class Page(BasePage):
                                     if powered else "Off")
         if powered and not props.get("Discovering"):
             self.discover(True)
+        self.alias.set_text(props.get("Alias") or props.get("Name") or "")
         if props.get("Discovering"):
             self.searching.start()
         else:
@@ -275,6 +302,11 @@ class Page(BasePage):
             self.nearby.add_row(kiteui.Row("Looking for devices…", icon="bluetooth-acquiring-symbolic"))
         widgets.show(self.paired_section, bool(mine))
         widgets.show(self.nearby_section, powered)
+        self.paired_devices = [(p.get("Address", ""), net.bluetooth_name(p)) for _path, p in mine if p.get("Address")]
+        widgets.show(self.files_section, powered and obex.available())
+        self.send_button.set_sensitive(bool(self.paired_devices))
+        self.send_row.set_subtitle("To a paired phone, tablet or computer" if self.paired_devices else
+                                   "Pair a device first")
         return False
 
     def device_row(self, adapter, path, props, proxy):
@@ -369,6 +401,50 @@ class Page(BasePage):
             self.queue_refresh()
 
         self.call(adapter, "RemoveDevice", GLib.Variant("(o)", (path,)), done=done)
+
+    # ------------------------------------------------------------ name, files --
+    def on_rename(self, _button):
+        _path, adapter = self.adapter()
+        if adapter is None:
+            return
+        current = self.props(adapter).get("Alias") or ""
+        name = kiteui.ask_text(self.window, "Rename this computer",
+                               "The name phones, headphones and other computers see.", value=current,
+                               ok="Rename", placeholder="Name")
+        if name is None or not name.strip() or name.strip() == current:
+            return
+        name = name.strip()
+        while len(name.encode("utf-8")) > 248:          # Bluetooth's limit
+            name = name[:-1]
+        self.set_property(adapter, "Alias", GLib.Variant("s", name),
+                          lambda e: self.say("The name could not be changed: %s." % clean_error(e), "error"))
+
+    def device_by_address(self, address):
+        """(name, paired) of the device with ADDRESS, for the Receive window."""
+        if self.manager is not None:
+            adapter_path, _adapter = self.adapter()
+            for _path, props, _proxy in self.devices(adapter_path or "/org/bluez/hci0"):
+                if props.get("Address", "").upper() == (address or "").upper():
+                    return net.bluetooth_name(props), bool(props.get("Paired"))
+        return (address or "A device"), False
+
+    def set_visible(self, on):
+        _path, adapter = self.adapter()
+        if adapter is not None:
+            self.set_property(adapter, "Discoverable", GLib.Variant("b", bool(on)))
+
+    def on_send(self, _button):
+        if not self.paired_devices:
+            return
+        btfiles.Sender(self.window, self.paired_devices).run()
+
+    def on_receive(self, _button):
+        _path, adapter = self.adapter()
+        name = self.props(adapter).get("Alias", "this computer") if adapter is not None else "this computer"
+        try:
+            btfiles.Receiver(self.window, name, self.device_by_address, self.set_visible).run()
+        except GLib.Error as e:
+            self.say("Receiving could not start: %s" % e.message, "error")
 
     # ------------------------------------------------------------------- agent --
     def register_agent(self):

@@ -1,0 +1,142 @@
+"""Settings > Accessibility: text and pointer size, high contrast, reduce
+motion, the magnifier; what the keyboard cannot do yet.
+
+  text size, pointer size   GSettings org.gnome.desktop.interface (as Appearance)
+  high contrast             GTK's own HighContrast theme (built into GTK 3: no
+                            package), org.gnome.desktop.a11y.interface
+                            high-contrast; off: Fluent-Light again, and
+                            kite-accent puts the accent colour back
+  reduce motion             kite-shell reduce_motion + GSettings enable-animations
+  magnifier                 Wayfire's zoom plug-in (kite-shell-config plugin
+                            on|off zoom): Super + scroll zooms in and out
+Sticky, slow and bounce keys need the compositor to offer them (XKB's
+AccessX); Wayfire 0.9 does not, so the page says so instead of showing
+switches that do nothing.
+"""
+import glob
+import os
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gio, Gtk  # noqa: E402
+
+import kiteui  # noqa: E402
+
+from .. import looks, util, widgets  # noqa: E402
+from ..page import BasePage  # noqa: E402
+
+INTERFACE = "org.gnome.desktop.interface"
+A11Y = "org.gnome.desktop.a11y.interface"
+HIGH_CONTRAST = "HighContrast"          # GTK 3's built-in light high-contrast theme
+NORMAL_THEME = "Fluent-Light"
+ACCENT_TOOL = "/usr/lib/kite/desktop/kite-accent"
+
+
+def settings_for(schema):
+    source = Gio.SettingsSchemaSource.get_default()
+    if source is None or source.lookup(schema, True) is None:
+        return None
+    return Gio.Settings.new(schema)
+
+
+def plugin_installed(name):
+    pattern = os.environ.get("KITE_WAYFIRE_PLUGINS", "/usr/lib/*/wayfire")
+    return any(os.path.isfile(os.path.join(d, "lib%s.so" % name)) for d in glob.glob(pattern))
+
+
+def magnifier_on():
+    rc, out = util.run([util.shell_config(), "plugin", "list"])
+    return rc == 0 and "zoom" in out.split()
+
+
+def set_magnifier(on):
+    return util.run([util.shell_config(), "plugin", "on" if on else "off", "zoom"])[0] == 0
+
+
+class Page(BasePage):
+    id = "accessibility"
+    title = "Accessibility"
+    icon = "preferences-desktop-accessibility-symbolic"
+    keywords = ("accessibility", "a11y", "vision", "contrast", "magnifier", "zoom", "larger", "bigger",
+                "text size", "pointer", "cursor", "motion", "animation", "sticky keys", "slow keys", "ease of access")
+    rows = (("a11y-text", "Text size", "font bigger larger"),
+            ("a11y-pointer", "Pointer size", "cursor mouse arrow bigger"),
+            ("contrast", "High contrast", "contrast colours colors black white theme"),
+            ("a11y-motion", "Reduce motion", "animation effects animations"),
+            ("magnifier", "Magnifier", "zoom magnify bigger screen"),
+            ("sticky", "Sticky keys and slow keys", "keyboard sticky slow bounce accessx modifier"))
+
+    def build(self):
+        self.interface = settings_for(INTERFACE)
+        self.a11y = settings_for(A11Y)
+        self.text_size = widgets.dropdown([("%.2f" % v, label) for v, label in looks.TEXT_SIZES], None,
+                                          lambda v: self.interface.set_double("text-scaling-factor", float(v)))
+        self.cursor_size = widgets.dropdown([(str(v), label) for v, label in looks.CURSOR_SIZES], None,
+                                            self.on_cursor_size)
+        self.contrast = widgets.switch(False, self.on_contrast)
+        self.motion = widgets.switch(False, self.on_motion)
+        vision = kiteui.Card()
+        vision.add_row(self.row("a11y-text", "Larger text in every app that follows the system's setting",
+                                self.text_size, icon="insert-text-symbolic"))
+        vision.add_row(self.row("a11y-pointer", "A larger mouse pointer is easier to find", self.cursor_size,
+                                icon="input-mouse-symbolic"))
+        vision.add_row(self.row("contrast", "Black text on white with strong outlines; the accent colour "
+                                            "returns when it is off", self.contrast,
+                                icon="preferences-desktop-display-symbolic"))
+        vision.add_row(self.row("a11y-motion", "Windows and menus appear without zooming or sliding",
+                                self.motion, icon="media-playback-pause-symbolic"))
+
+        self.magnifier = widgets.switch(False, self.on_magnifier)
+        zoom = kiteui.Card()
+        zoom.add_row(self.row("magnifier", "Hold the Windows key and scroll (mouse wheel or two fingers on the "
+                                           "touchpad) to zoom in and out where the pointer is",
+                              self.magnifier, icon="zoom-in-symbolic"))
+        self.zoom_section = widgets.section("Magnifier", zoom)
+
+        keys = kiteui.Card()
+        keys.add_row(self.row("sticky", "Sticky keys (press Ctrl, Shift or Alt, then the key), slow keys and "
+                                        "bounce keys are not available on this desktop yet: its compositor "
+                                        "does not offer them.", icon="input-keyboard-symbolic"))
+        parts = [widgets.section("Vision", vision), self.zoom_section, widgets.section("Keyboard", keys)]
+        if self.interface is None:
+            for control in (self.text_size, self.cursor_size, self.contrast, self.motion):
+                control.set_sensitive(False)
+            parts.append(widgets.note("The desktop's settings store (gsettings-desktop-schemas) is not "
+                                      "installed, so these cannot be changed here."))
+        return widgets.column(*parts)
+
+    def shown(self):
+        widgets.show(self.zoom_section, plugin_installed("zoom"))
+        if self.interface is not None:
+            scale = self.interface.get_double("text-scaling-factor")
+            self.text_size.set_quietly("%.2f" % looks.nearest(looks.TEXT_SIZES, scale))
+            self.cursor_size.set_quietly(str(looks.nearest(looks.CURSOR_SIZES,
+                                                           self.interface.get_int("cursor-size"))))
+            self.contrast.set_quietly(self.interface.get_string("gtk-theme") == HIGH_CONTRAST)
+            self.motion.set_quietly(not self.interface.get_boolean("enable-animations"))
+        self.later(magnifier_on, self.magnifier.set_quietly)
+
+    # ----------------------------------------------------------------- changes --
+    def on_cursor_size(self, value):
+        self.interface.set_int("cursor-size", int(value))
+        kiteui.run_async(lambda: util.wf_set("input", "cursor_size", int(value)))
+
+    def on_contrast(self, on):
+        if self.a11y is not None:
+            self.a11y.set_boolean("high-contrast", on)
+        if on:
+            self.interface.set_string("gtk-theme", HIGH_CONTRAST)
+            return
+        self.interface.set_string("gtk-theme", NORMAL_THEME)
+        tool = os.environ.get("KITE_ACCENT", ACCENT_TOOL)
+        if os.access(tool, os.X_OK):
+            # the accent colour's copy of Fluent-Light comes back
+            kiteui.run_async(lambda: util.run(["setsid", "-f", tool], timeout=10))
+
+    def on_motion(self, reduce):
+        self.interface.set_boolean("enable-animations", not reduce)
+        kiteui.run_async(lambda: util.wf_set("kite-shell", "reduce_motion", "true" if reduce else "false"))
+
+    def on_magnifier(self, on):
+        kiteui.run_async(lambda: set_magnifier(on))

@@ -21,6 +21,10 @@ brightnessctl
 grim
 slurp
 wl-clipboard
+# Night light (Settings > Display): warmer colours in the evening through the
+# compositor's gamma control; 14 KB, 45 KB installed, no Recommends; runs only
+# while night light is on and sleeps between the evening and morning change
+wlsunset
 # What KiteOS's shell, lock screen, Settings and apps are written with
 python3
 python3-gi
@@ -48,10 +52,11 @@ udisks2
 libarchive-tools
 # Touchpad gestures (kite-gestures reads libinput)
 libinput-tools
-# polkit agent first on purpose: it satisfies network-manager-applet's
-# "polkit-1-auth-agent" dependency (otherwise apt may pick a heavy one). A
-# GTK 3 program, so it shows its password prompts on Wayland too.
-mate-polkit
+# The polkit agent is the shell's own (kiteshell/polkitagent.py): kite-shell
+# Provides polkit-1-auth-agent, which satisfies network-manager-applet's
+# dependency (otherwise apt may pick a heavy one: ukui-polkit pulls Qt and
+# OpenCV). The agent's one library besides polkit's own:
+gir1.2-polkit-1.0
 # NetworkManager's connection editor (VPNs, advanced settings; its tray
 # icon is not started in KiteOS's session: the quick settings show the network)
 network-manager-applet

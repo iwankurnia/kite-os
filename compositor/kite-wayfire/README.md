@@ -192,6 +192,51 @@ view opens, again on a title change or when its room changes by more than a
 tenth; damage is pushed only when it moves. Options: `font`, `bg_color`,
 `text_color`.
 
+Since 0.5.3 it also serves the shell's Task view over IPC (built when
+nlohmann-json3-dev is there):
+
+- **Keyboard selection (A3-7).** `kite-scale-titles/select {"direction":
+  left|right|up|down|next|prev, "start": id}` shows an accent ring (3 px,
+  8 px outer radius, 3 px outside the picture, a 1 px light line inside,
+  under the label's pill; the accent is `kite-switcher/accent_color`) on
+  the window Enter would open, then moves it: Left/Right in reading order,
+  Up/Down to the nearest picture in the next row, Tab/Shift+Tab round.
+  `state` answers `{"selected", "keyboard", "views"}`; `close-selected`
+  closes the ringed window and the ring goes to its neighbour. Moving the
+  pointer hides the ring (last input wins). scale-title-filter adds the
+  control character of Tab, Delete or Ctrl+W to its text; the plug-in takes
+  it off again with a BackSpace given to the filter alone.
+- **Desktops with Task view open.** `workspace {"x", "y", "output-id"}`
+  switches with vswitch's slide while scale stays on: one window scale shows
+  is sticky while Wayfire moves the others (scale ends the moment its
+  desktop is empty) and goes back straight after; the old desktop's windows
+  are filtered out of scale once the new desktop is current, so scale's own
+  choice (where it goes when it ends) is on the new desktop. A desktop
+  without windows ends scale; the shell then shows its strip alone.
+- **Desktop pictures.** `desktop-picture {"x", "y", "width", "height",
+  "output-id"}` renders that desktop's windows laid out the way scale lays
+  them out (minimised ones faded) on a clear background into
+  `$XDG_RUNTIME_DIR/kite-taskview/desktop-OUTPUT-X-Y.png`, for the shell's
+  strip of desktops. Only when called.
+
+## kite-magnifier
+
+The screen magnifier with Windows' keys, in place of `zoom` (Super+scroll
+only): `zoom_in` (Super+= / Super+Shift+= / Super+keypad +), `zoom_out`
+(Super+- / Super+keypad -), `reset` (Super+Esc, only while magnified),
+`scroll_modifier` (Super), `step` (1.0 = 100 % a press), `max_level` (8),
+`scroll_speed`, `duration` (200 ms). zoom redraws every frame for as long as
+the screen is magnified; this one only while the level changes, when the
+pointer moves and when the screen changes anyway. Nothing at 100 %.
+
+## kite-follow-focus
+
+Focus follows the mouse: the window under the pointer gets the keyboard
+after the pointer rests on it for `delay` ms (250); `raise` (false) also
+brings it to the front. Shell surfaces that hold the keyboard (menus, Task
+view's search) and grabs (moves, Task view) are left alone. A motion only
+re-arms a timer; nothing runs while the pointer is still.
+
 ## Not done
 
 - The startup fade of `animate` (`startup_duration`) is not reproduced.

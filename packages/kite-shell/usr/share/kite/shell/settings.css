@@ -70,7 +70,6 @@ flowbox.kite-pictures > flowboxchild.kite-chosen {
     background-color: @kite_accent_soft;
     color: @theme_fg_color;
 }
-flowbox.kite-pictures.round > flowboxchild { border-radius: 999px; }  /* account pictures: a person is round */
 
 /* ---- the picture of the screens on the Display page ---- */
 .kite-screens { padding: 16px; }

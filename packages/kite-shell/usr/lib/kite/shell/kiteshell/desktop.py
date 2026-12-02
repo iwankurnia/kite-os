@@ -97,6 +97,10 @@ def _rect(values):
     return rect
 
 
+HUG_PAD = 7          # px round the icon or its name, whichever is wider
+HUG_RADIUS = 5       # the highlight's corners (a control, docs/DESKTOP2.md)
+
+
 def rounded(cr, x, y, w, h, r):
     r = min(r, w / 2.0, h / 2.0)
     cr.new_sub_path()
@@ -637,7 +641,6 @@ class Desktop:
         cut = set(self.clipboard.cut_paths()) if self.clipboard is not None else set()
         accent = self.accent()
         soft = tuple(c + (1 - c) * 0.40 for c in accent)
-        light = tuple(c + (1 - c) * 0.55 for c in accent)
         single = len(self.selected) == 1
         # The one selected icon shows its whole name over its neighbours, so
         # it is drawn last.
@@ -663,26 +666,35 @@ class Desktop:
             # it reads on a light wallpaper and on a dark one (white alone
             # vanished on light ones, the accent alone on dark ones, where
             # kite-accent makes the accent dark too).
+            # The highlight hugs the icon and its name (as Windows 11 and
+            # KiteOS Files): as wide as the wider of the two plus HUG_PAD a
+            # side, centred in the cell; the grid of cells stays as it is.
+            bw = min(w - 3, max(self.px, logical.width) + 2 * HUG_PAD)
+            bx = x + (w - bw) / 2.0
             fill = edge = 0.0
             if ident == self.drop_target or (selected and ident == self.hover):
                 fill, edge = 0.52, 0.95
             elif selected:
                 fill, edge = 0.44, 0.90
             elif ident == self.hover:
-                fill, edge = 0.20, 0.50
+                fill, edge = 0.20, 0.0
             if fill:
-                rounded(cr, x + 1.5, y + 1.5, w - 3, bottom - y - 2, self.radius())
+                rounded(cr, bx, y + 1.5, bw, bottom - y - 2, HUG_RADIUS)
                 cr.set_source_rgba(*(soft + (fill,)))
-                cr.fill_preserve()
-                cr.set_source_rgba(*(light + (edge,)))
-                cr.set_line_width(1)
-                cr.stroke()
+                if edge:
+                    # selected: the accent itself as a 1 px line round it
+                    cr.fill_preserve()
+                    cr.set_source_rgba(*(accent + (edge,)))
+                    cr.set_line_width(1)
+                    cr.stroke()
+                else:
+                    cr.fill()
             if bottom > y + h - 1:
                 # The whole name of the one selected icon runs over the icon
                 # below: under the name it is a solid accent tag, so the
                 # neighbour does not show through the words.
                 r, g, b = accent
-                rounded(cr, x + 1.5, text_y - 2.5, w - 3, bottom - text_y + 1, self.radius())
+                rounded(cr, bx, text_y - 2.5, bw, bottom - text_y + 1, HUG_RADIUS)
                 cr.set_source_rgba(r * 0.82, g * 0.82, b * 0.82, 0.96)
                 cr.fill_preserve()
                 cr.set_source_rgba(r, g, b, 0.9)
@@ -691,11 +703,11 @@ class Desktop:
             if self.keyboard and ident == self.focus:
                 # The keyboard's ring, dark outside and white inside, so it
                 # shows on any wallpaper.
-                rounded(cr, x - 0.5, y - 0.5, w + 1, bottom - y + 2, self.radius() + 2)
+                rounded(cr, bx - 2, y - 0.5, bw + 4, bottom - y + 2, HUG_RADIUS + 2)
                 cr.set_source_rgba(0, 0, 0, 0.55)
                 cr.set_line_width(1)
                 cr.stroke()
-                rounded(cr, x + 0.5, y + 0.5, w - 1, bottom - y, self.radius() + 1)
+                rounded(cr, bx - 1, y + 0.5, bw + 2, bottom - y, HUG_RADIUS + 1)
                 cr.set_source_rgba(1, 1, 1, 0.95)
                 cr.stroke()
             alpha = 0.5 if item.path and item.path in cut else 1.0
@@ -748,7 +760,8 @@ class Desktop:
         layout.set_height(-2)
         if not layout.is_ellipsized():
             return False
-        tooltip.set_text(item.label)
+        from . import tips
+        tooltip.set_text(tips.wrap(item.label))
         tooltip.set_tip_area(_rect(rect))
         return True
 
@@ -773,6 +786,9 @@ class Desktop:
             if picture is not None:
                 size = (picture.get_allocated_width(), picture.get_allocated_height(),
                         picture.get_scale_factor())
+                cache_key = getattr(wall, "cache_key", None)
+                if callable(cache_key):          # the wallpaper's cache is per picture and fit
+                    size = cache_key(getattr(picture, "kite_monitor", None), *size)
                 surface = wall.cache.get(size)
                 spot = self.area.translate_coordinates(picture, x, y)
                 if surface is not None and spot is not None:
