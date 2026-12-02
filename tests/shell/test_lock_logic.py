@@ -1,5 +1,6 @@
 """The lock screen's GTK-free parts (kitelock): clock, password check,
-people, wallpaper, login background, battery text."""
+people, wallpaper (the frosted picture and its cache), login background,
+battery and network text."""
 import os
 import sys
 import time
@@ -174,6 +175,98 @@ def test_cover():
     assert (w, h) == (1366, 1366) and (x, y) == (0, 299)
 
 
+def test_box_sizes_make_the_gaussian():
+    for sigma in (2.0, 5.04, 6.5, 12.0):
+        sizes = wallpaper.box_sizes(sigma)
+        assert len(sizes) == 3 and all(s % 2 == 1 for s in sizes)
+        # three boxes of width w have a variance of sum((w*w - 1) / 12)
+        variance = sum((s * s - 1) / 12.0 for s in sizes)
+        assert abs(variance ** 0.5 - sigma) < 0.5
+    assert wallpaper.box_sizes(0.2) == [1, 1, 1]
+
+
+def test_blur_keeps_the_light_and_smooths_a_step():
+    width, height = 40, 3
+    row = [0] * 20 + [255] * 20
+    channels, divisor = wallpaper.blur([row * height], width, height, 3.0)
+    out = [v / divisor for v in channels[0][:width]]
+    assert abs(out[0]) < 1e-9 and abs(out[-1] - 255) < 1e-9       # the ends are repeated outwards
+    assert all(b >= a for a, b in zip(out, out[1:]))               # still a rise, no ringing
+    assert max(b - a for a, b in zip(out, out[1:])) < 40           # spread over many pixels
+    assert abs(sum(out) - sum(row)) < 255                          # light neither made nor lost
+    flat, divisor = wallpaper.blur([[77] * 25], 5, 5, 2.0)
+    assert all(v == 77 * divisor for v in flat[0])
+
+
+def test_finish_darkens_a_light_picture_for_white_text():
+    n = 16
+    light = [250 * 9] * n                  # sums of a 3 x 3 blur (divisor 9)
+    data, lightness = wallpaper.finish(light, light, light, 9)
+    assert len(data) == 4 * n and data[3] == 255
+    assert 0.35 < lightness < 0.55
+    dark = [20 * 9] * n
+    _data, lightness = wallpaper.finish(dark, dark, dark, 9)
+    assert lightness < 0.2
+
+
+def test_frosted_cache(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    picture = tmp_path / "a.jpg"
+    picture.write_bytes(b"x")
+    path = wallpaper.cache_path(str(picture), 1366, 768)
+    assert path.startswith(str(tmp_path / "kite" / "lock-bg-")) and path.endswith("-1366x768.png")
+    assert path == wallpaper.cache_path(str(picture), 1366, 768)
+    assert path != wallpaper.cache_path(str(picture), 1920, 1080)
+    os.utime(picture, ns=(1, 1))
+    assert wallpaper.cache_path(str(picture), 1366, 768) != path          # a changed picture
+    assert not wallpaper.is_cached(str(picture), 1366, 768)
+    assert wallpaper.load_cached(str(picture), 1366, 768) is None
+    assert wallpaper.prepare(str(picture), [(1, 1)]) == {}                # too small: nothing
+
+
+def test_frosted_picture_is_smooth_and_kept(tmp_path, monkeypatch):
+    # The old way (a small copy enlarged) left steps; the frosted picture of
+    # a hard-edged checkerboard has none: no two neighbouring pixels differ
+    # by more than a Gaussian's steepest slope (255 / (sigma * 2.5)) allows,
+    # worked out at a quarter of the size and enlarged.
+    gi = pytest.importorskip("gi")
+    pytest.importorskip("cairo")
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import GdkPixbuf
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    board = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 64, 36)
+    board.fill(0x000000ff)
+    white = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 8, 9)
+    white.fill(0xffffffff)
+    for y in range(0, 36, 9):
+        for x in range(0, 64, 8):
+            if (x // 8 + y // 9) % 2:
+                white.copy_area(0, 0, 8, 9, board, x, y)
+    picture = str(tmp_path / "board.png")
+    board.savev(picture, "png", [], [])
+    monkeypatch.setattr(wallpaper, "NOISE_MIN_HEIGHT", 10 ** 6)         # no noise in the sums
+    width, height = 4 * wallpaper.WORK_HEIGHT * 16 // 9, 4 * wallpaper.WORK_HEIGHT
+    surface = wallpaper.acrylic(picture, width, height)
+    assert (surface.get_width(), surface.get_height()) == (width, height)
+    data, stride = bytes(surface.get_data()), surface.get_stride()
+    worst = 0
+    for y in range(0, height, 11):
+        line = data[y * stride:y * stride + width * 4]
+        worst = max(worst, max(abs(line[i] - line[i + 4]) for i in range(0, (width - 1) * 4, 4)))
+    sigma = wallpaper.SIGMA * height
+    assert 0 < worst <= 255 / (sigma * 2.5)
+    monkeypatch.undo()
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    assert wallpaper.prepare(picture, [(640, 180)]).keys() == {(640, 180)}
+    assert wallpaper.is_cached(picture, 640, 180)
+    assert wallpaper.load_cached(picture, 640, 180).get_width() == 640
+    assert wallpaper.prepare(picture, [(640, 180)]) == {}                 # kept: no work
+    other = str(tmp_path / "other.png")
+    board.savev(other, "png", [], [])
+    wallpaper.prepare(other, [(320, 180)])
+    assert not wallpaper.is_cached(picture, 640, 180)                     # the old picture's file went
+
+
 def test_login_background_and_accent(tmp_path):
     root = tmp_path
     default = root / "usr/share/backgrounds/kite/login-frosted.jpg"
@@ -209,3 +302,13 @@ def test_battery_text():
         (50, False, "battery-good-symbolic")
     assert system.battery_text({"IsPresent": True, "Type": 2, "Percentage": 12.0, "State": 1}) == \
         (12, True, "battery-caution-charging-symbolic")
+
+
+def test_network_text():
+    pytest.importorskip("gi")
+    from kitelock import system
+    assert system.network_text({}) is None
+    assert system.network_text({"State": 70, "PrimaryConnectionType": "802-11-wireless"}) ==         ("network-wireless-signal-good-symbolic", "Connected to Wi-Fi")
+    assert system.network_text({"State": 70, "PrimaryConnectionType": "802-3-ethernet"})[1] == "Connected by cable"
+    assert system.network_text({"State": 40})[1] == "Connecting"
+    assert system.network_text({"State": 20}) == ("network-offline-symbolic", "Not connected")

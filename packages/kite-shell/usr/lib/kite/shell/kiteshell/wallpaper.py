@@ -35,6 +35,13 @@ again only once the screen shows; nothing is decoded for a screen nobody
 sees. The accent colour stays the one of desktop.json's picture (a theme
 written every few minutes would restyle every app each time).
 
+The lock screen's frosted picture (kitelock/wallpaper.py) is made here
+ahead of time, so that locking only reads a file: after desktop.json's
+picture changes, after a monitor of a new size comes, and a minute
+after the shell starts, `kite-lock --prepare WxH ...` runs at the lowest
+priority (nice 19) for the sizes not kept yet; it ends when it is done (a
+fraction of a second per size). Nothing runs when the pictures are there.
+
 Costs nothing while idle: the picture is decoded once per monitor size, kept
 as one surface, and drawn only when the compositor asks for the background.
 One inotify watch on ~/.config/kite, and the shell's one on shell.ini. With
@@ -53,6 +60,9 @@ SCREEN_KEY = "wallpaper_"
 FIT_KEY = "wallpaper_fit"
 FITS = ("fill", "fit", "stretch", "centre", "tile")
 LOCK_NAME = "org.kiteos.Lock"
+LOCK_PREPARE = os.environ.get("KITE_LOCK_PREPARE", "/usr/lib/kite/shell/kite-lock")
+PREPARE_FIRST = 60              # seconds after the shell starts (the session is busy before)
+PREPARE_SETTLE = 3              # seconds after a change (several changes, one run)
 
 
 def config_path():
@@ -204,6 +214,8 @@ class Wallpaper:
         self.slide_tick = None                  # (window, tick id) waiting for a frame
         self.slide_minutes = 0
         self.power_monitor = None
+        self.prepare_timer = 0
+        self.preparing = None                   # the kite-lock --prepare that runs
         self.display = Gdk.Display.get_default()
         from . import shellconf
         self.choices = shellconf.values()
@@ -222,6 +234,7 @@ class Wallpaper:
         # At login kite-accent is run by the session's set-up (kite-shell-init),
         # so it is not run again here (A1-7).
         self.setup_slideshow()
+        self.prepare_lock(PREPARE_FIRST)
 
     # ---- monitors ----
     def add(self, monitor):
@@ -254,6 +267,8 @@ class Wallpaper:
         self.overlays[monitor] = overlay
         win.show_all()
         self.run_hooks(monitor, True)
+        if self.prepare_timer == 0 and self.preparing is None and hasattr(self, "monitor"):
+            self.prepare_lock(PREPARE_SETTLE)       # a monitor that came later
 
     def remove(self, monitor):
         win = self.windows.pop(monitor, None)
@@ -395,6 +410,7 @@ class Wallpaper:
         self.path, self.stamp = path, new
         self.redraw()
         self.run_accent()
+        self.prepare_lock(PREPARE_SETTLE)
 
     def redraw(self):
         self.cache.clear()
@@ -502,6 +518,56 @@ class Wallpaper:
             self.redraw()
         self.arm_slideshow()
         return False
+
+    # ---- the lock screen's frosted picture ----
+    def lock_sizes(self):
+        """The monitors' sizes in device pixels."""
+        sizes = set()
+        for monitor in self.windows:
+            geometry = monitor.get_geometry()
+            scale = max(1, monitor.get_scale_factor())
+            sizes.add((geometry.width * scale, geometry.height * scale))
+        return sorted(sizes)
+
+    def prepare_lock(self, delay):
+        """In DELAY seconds, make the frosted picture for the sizes that do
+        not have it yet (one run for several changes)."""
+        from gi.repository import GLib
+        if self.prepare_timer:
+            GLib.source_remove(self.prepare_timer)
+        self.prepare_timer = GLib.timeout_add_seconds(delay, self.on_prepare_due)
+
+    def on_prepare_due(self):
+        from gi.repository import Gio, GLib
+        self.prepare_timer = 0
+        if self.preparing is not None:          # once that one is done
+            self.prepare_lock(PREPARE_SETTLE)
+            return False
+        try:
+            from kitelock import wallpaper as lock_wallpaper
+            picture = lock_wallpaper.desktop_wallpaper()
+            missing = [s for s in self.lock_sizes() if not lock_wallpaper.is_cached(picture, *s)]
+        except Exception as e:
+            print("kiteshell.wallpaper: %s" % e)
+            return False
+        if not missing or not os.access(LOCK_PREPARE, os.X_OK):
+            return False
+        argv = ["nice", "-n", "19", LOCK_PREPARE, "--prepare"] + ["%dx%d" % s for s in missing]
+        try:
+            self.preparing = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_SILENCE |
+                                                Gio.SubprocessFlags.STDERR_SILENCE)
+        except GLib.Error as e:
+            print("kiteshell.wallpaper: %s" % e.message)
+            return False
+        self.preparing.wait_async(None, self.on_prepared)
+        return False
+
+    def on_prepared(self, process, result):
+        try:
+            process.wait_finish(result)
+        except Exception:
+            pass
+        self.preparing = None
 
     @staticmethod
     def run_accent():

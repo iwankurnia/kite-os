@@ -6,12 +6,14 @@
   kite-greeter --window  the same in an ordinary window (for looking at it)
   kite-greeter --help
 
-It looks like the lock screen (kitelock.ui): the login background with its
-accent colour (/etc/kite/login.conf, /var/lib/kite/login-accent.css; see
-kitelock/loginconf.py), a clock, a card with the people who can log in, a
-rounded box for what PAM asks (a password, then maybe a code), a
-session chooser when there is more than one session, and Sleep, Restart
-and Shut down (logind).
+It looks like the lock screen (kitelock.ui): the login background, frosted
+(kitelock/wallpaper.py; kept in this user's ~/.cache when it can be), with
+its accent colour (/etc/kite/login.conf, /var/lib/kite/login-accent.css; see
+kitelock/loginconf.py), a small clock, the sign-in (the chosen person's
+picture and name, a box for what PAM asks: a password, then maybe a code),
+the other people at the bottom left as on Windows 11, and at the bottom
+right a session chooser when there is more than one session, the network,
+the battery, and Sleep, Restart and Shut down (logind).
 
 A wrong password gives a message and a fresh attempt. Once someone is
 logged in, greetd is told which session to start and this program exits.
@@ -136,24 +138,23 @@ def run(windowed):
             card.on_retry = self.retry_signin
 
             if len(self.people) > 1:
-                # Up to three in a row, so that nine people still fit at 768 px;
-                # every row centred (a short last row too), every button the
-                # same width, and a long name cut short with an ellipsis so
-                # the card keeps its width whatever the names.
-                rows = ui.add_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
-                                            halign=Gtk.Align.CENTER), "kl-people")
+                # The people at the bottom left, one under the other, as on
+                # Windows 11: reached with Tab, a long name cut short with an
+                # ellipsis (the whole name shows while it is cut).
+                column = ui.add_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                                              valign=Gtk.Align.END), "kl-people")
                 same = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
-                shown = self.people[:9]
-                for start in range(0, len(shown), 3):
-                    row = Gtk.Box(spacing=4, halign=Gtk.Align.CENTER)
-                    for person in shown[start:start + 3]:
-                        button = self.person_button(person)
-                        same.add_widget(button)
-                        row.pack_start(button, False, False, 0)
-                    rows.pack_start(row, False, False, 0)
-                card.extra.pack_start(rows, False, False, 0)
+                for person in self.people[:9]:
+                    button = self.person_button(person)
+                    same.add_widget(button)
+                    column.pack_start(button, False, False, 0)
+                self.view.left.pack_start(column, False, False, 0)
             self.build_session_chooser()
             self.power_buttons = {}
+            self.network = system.Network(self.view.set_network)
+            self.network.start()
+            self.battery = system.Battery(self.view.set_battery)
+            self.battery.start()
             for action, _icon, _label in POWER:
                 system.can(action, lambda ok, a=action: ok and self.add_power(a))
             if windowed:
@@ -180,7 +181,7 @@ def run(windowed):
             names = [a for a, _i, _l in POWER]
             _a, icon, label = POWER[names.index(action)]
             self.power_buttons[action] = self.view.add_corner_button(icon, label, lambda: self.power(action))
-            place = 1
+            place = self.view.right.get_children().index(self.view.battery) + 1
             for name in names:
                 if name in self.power_buttons:
                     self.view.right.reorder_child(self.power_buttons[name], place)
@@ -190,12 +191,12 @@ def run(windowed):
             button = Gtk.ToggleButton()
             ui.add_class(button, "kl-person")
             box = Gtk.Box(spacing=8)
-            avatar = ui.Avatar(24)
+            avatar = ui.Avatar(32)
             avatar.set_file(people.picture(person))
             box.pack_start(avatar, False, False, 0)
             label = Gtk.Label(label=person.full_name, xalign=0)
             label.set_ellipsize(Pango.EllipsizeMode.END)
-            label.set_max_width_chars(14)
+            label.set_max_width_chars(20)
             box.pack_start(label, True, True, 0)
             button.add(box)
             # Reached with Tab or the arrow keys (the focus ring shows);
@@ -237,7 +238,8 @@ def run(windowed):
             button.set_popover(popover)
             button.get_accessible().set_name("Session")
             self.session_button = button
-            self.view.left.pack_start(button, False, False, 0)
+            self.view.right.pack_start(button, False, False, 0)
+            self.view.right.reorder_child(button, 0)
             self.show_session()
 
         def show_session(self):

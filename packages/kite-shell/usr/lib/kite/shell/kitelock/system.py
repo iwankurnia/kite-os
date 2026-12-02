@@ -1,9 +1,10 @@
-"""logind and UPower for the lock and login screens, over D-Bus (Gio).
+"""logind, UPower and NetworkManager for the lock and login screens, over D-Bus (Gio).
 
 Nothing here polls: every call is asynchronous and answers once, and the
 battery and the wake-from-sleep notice arrive as D-Bus signals. A computer
 without logind, without UPower or without a battery simply gets "no" or
-nothing, and the screens hide the matching button or label.
+nothing, and the screens hide the matching button or label. NetworkManager
+works the same way (Network: its state, pushed).
 """
 from gi.repository import Gio, GLib
 
@@ -133,6 +134,66 @@ class Battery:
                 if value is not None:
                     props[name] = value.unpack()
         self.changed(battery_text(props))
+
+    def stop(self):
+        self.cancel.cancel()
+        self.proxy = None
+
+
+NM = ("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager")
+NM_CONNECTING, NM_CONNECTED_LOCAL = 40, 50
+
+
+def network_text(props):
+    """(icon name, words) from NetworkManager's State and
+    PrimaryConnectionType, or None when NetworkManager is not there."""
+    if not props:
+        return None
+    state = int(props.get("State", 0))
+    kind = props.get("PrimaryConnectionType") or ""
+    if state >= NM_CONNECTED_LOCAL:
+        if kind == "802-11-wireless":
+            return "network-wireless-signal-good-symbolic", "Connected to Wi-Fi"
+        if kind == "802-3-ethernet":
+            return "network-wired-symbolic", "Connected by cable"
+        return "network-wired-symbolic", "Connected"
+    if state >= NM_CONNECTING:
+        return "network-wireless-acquiring-symbolic", "Connecting"
+    return "network-offline-symbolic", "Not connected"
+
+
+class Network:
+    """The network's state, pushed: changed((icon, words)) or changed(None),
+    at start and whenever NetworkManager says it changed. Nothing polls."""
+
+    def __init__(self, changed):
+        self.changed = changed
+        self.proxy = None
+        self.cancel = Gio.Cancellable()
+
+    def start(self):
+        if system_bus() is None:
+            return
+        Gio.DBusProxy.new(system_bus(), Gio.DBusProxyFlags.NONE, None, NM[0], NM[1], NM[2],
+                          self.cancel, self._ready)
+
+    def _ready(self, _source, result):
+        try:
+            self.proxy = Gio.DBusProxy.new_finish(result)
+        except GLib.Error:
+            return
+        self.proxy.connect("g-properties-changed", lambda *_a: self._tell())
+        self.proxy.connect("notify::g-name-owner", lambda *_a: self._tell())
+        self._tell()
+
+    def _tell(self):
+        props = {}
+        if self.proxy.get_name_owner():
+            for name in ("State", "PrimaryConnectionType"):
+                value = self.proxy.get_cached_property(name)
+                if value is not None:
+                    props[name] = value.unpack()
+        self.changed(network_text(props))
 
     def stop(self):
         self.cancel.cancel()

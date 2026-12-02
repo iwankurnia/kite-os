@@ -7,7 +7,8 @@ AccountsService (SetIconFile, allowed for your own account without a
 password); AccountsService keeps the copy the login and lock screens show,
 because the login screen cannot read your home folder. The login background
 is set by kite-login-theme through pkexec (one of KiteOS's three pictures, or
-your own); the lock screen shows the desktop wallpaper. Without a picture,
+your own), each shown frosted, as the login screen shows it (the same
+recipe, kitelock/wallpaper.py); the lock screen shows the desktop wallpaper. Without a picture,
 KiteOS's one default picture is shown (kiteui.Avatar), as on the login and
 lock screens and in Start (A1-12).
 
@@ -24,8 +25,9 @@ import os
 import gi
 
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
@@ -40,6 +42,19 @@ THUMB = (152, 86)
 
 def avatars_dir():
     return os.environ.get("KITE_AVATARS", "/usr/share/kite/avatars")
+
+
+def frosted(path, width, height):
+    """A login background as the login screen shows it (frosted), width x
+    height; the plain picture when the lock screen's code is missing."""
+    try:
+        from kitelock import wallpaper as login_picture
+        surface = login_picture.acrylic(path, width, height)
+        if surface is not None:
+            return Gdk.pixbuf_get_from_surface(surface, 0, 0, width, height)
+    except ImportError:
+        pass
+    return widgets.load_cover(path, width, height)
 
 
 def backgrounds_dir():
@@ -263,7 +278,7 @@ class Page(BasePage):
                 for key, label in CHOICES:
                     path = os.path.join(backgrounds_dir(), "login-%s.jpg" % key)
                     try:
-                        backgrounds.append((key, label, widgets.load_cover(path, *THUMB)))
+                        backgrounds.append((key, label, frosted(path, *THUMB)))
                     except GLib.Error:
                         continue
         picture = current_icon()

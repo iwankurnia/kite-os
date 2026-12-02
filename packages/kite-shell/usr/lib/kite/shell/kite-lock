@@ -4,6 +4,11 @@
   kite-lock                lock the screen now; return 0 once it is covered
   kite-lock --foreground   the same, but stay in the foreground until the
                            screen is unlocked (for looking at what it prints)
+  kite-lock --prepare [WxH ...]
+                           make the frosted picture of the wallpaper for these
+                           screen sizes (device pixels) and keep it in
+                           ~/.cache/kite; the shell runs this, at the lowest
+                           priority, after the wallpaper changes
   kite-lock --help
 
 It returns at once when the screen is locked already, and 1 when the screen
@@ -11,8 +16,10 @@ could not be locked (no Wayland session, or a compositor without the
 ext-session-lock-v1 protocol).
 
 The screen is covered through that protocol on every monitor, also ones
-plugged in later. It shows the softened wallpaper with a large clock; a key,
-a click or a touch brings the card with the password box. Only the right
+plugged in later. It shows the wallpaper with a large clock; a key, a click
+or a touch fades it into the frosted wallpaper (kitelock/wallpaper.py, made
+beforehand and kept) with the sign-in: the picture, the name, the password
+box. Only the right
 password unlocks, or a finger or a face where Settings > Sign-in options
 switched one on for the lock screen: then the card also tries that (PAM
 service kite-lock-signin, in a thread of its own, so the password box never
@@ -249,6 +256,7 @@ def screen(notify_fd):
             self.picture = wallpaper.desktop_wallpaper()
             self.twelve = twelve_hour()
             self.battery_state = None
+            self.network_state = None
             self.can_sleep = False
             self.last_input = time.monotonic()
             self.timer = 0
@@ -276,6 +284,8 @@ def screen(notify_fd):
             self.stop_wake = system.on_wake(self.arm_clock)
             self.battery = system.Battery(self.on_battery)
             self.battery.start()
+            self.network = system.Network(self.on_network)
+            self.network.start()
             system.can("sleep", self.on_can_sleep)
             if self.face is None:
                 threading.Thread(target=self.find_face, daemon=True).start()
@@ -318,6 +328,7 @@ def screen(notify_fd):
         def leave(self, result):
             self.result = result
             self.battery.stop()
+            self.network.stop()
             self.stop_wake()
             if self.timer:
                 GLib.source_remove(self.timer)
@@ -342,6 +353,7 @@ def screen(notify_fd):
             # No tooltips here: a lock surface cannot show them (no parent for a pop-up).
             view.card.on_retry = self.retry_signin
             view.set_battery(self.battery_state)
+            view.set_network(self.network_state)
             if self.can_sleep:
                 view.add_corner_button("weather-clear-night-symbolic", "Sleep", self.sleep)
             window.add(view)
@@ -519,6 +531,11 @@ def screen(notify_fd):
             for view in self.each():
                 view.set_battery(state)
 
+        def on_network(self, state):
+            self.network_state = state
+            for view in self.each():
+                view.set_network(state)
+
         def on_can_sleep(self, possible):
             self.can_sleep = possible
             if possible:
@@ -550,6 +567,24 @@ def screen(notify_fd):
     return locker.result
 
 
+def prepare(sizes):
+    """kite-lock --prepare WxH ...: the frosted wallpaper for those sizes,
+    made now and kept (nothing is done for a size already kept)."""
+    from kitelock import wallpaper
+    wanted = []
+    for size in sizes:
+        try:
+            width, height = (int(v) for v in size.lower().split("x"))
+        except ValueError:
+            print("kite-lock: not a size: %s (WIDTHxHEIGHT)" % size, file=sys.stderr)
+            return 2
+        wanted.append((width, height))
+    picture = wallpaper.desktop_wallpaper()
+    for (width, height), seconds in wallpaper.prepare(picture, wanted).items():
+        print("kite-lock: frosted %s at %dx%d in %.2f s" % (picture, width, height, seconds))
+    return 0
+
+
 def main(args):
     if args and args[0] in ("-h", "--help"):
         print(__doc__.strip())
@@ -557,6 +592,8 @@ def main(args):
     if args and args[0] in ("--watch", "--screen"):
         fd = int(args[1]) if len(args) > 1 and args[1].isdigit() else None
         return watch(fd) if args[0] == "--watch" else screen(fd)
+    if args and args[0] == "--prepare":
+        return prepare(args[1:])
     if args and args[0] == "--foreground":
         if lock_state() is True:
             return 0

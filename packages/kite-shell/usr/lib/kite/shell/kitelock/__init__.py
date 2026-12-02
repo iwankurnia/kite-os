@@ -7,10 +7,10 @@ Without GTK (tested without a screen):
   sessions   the sessions the login screen offers
   greetd     greetd's IPC: framing and the login conversation
   loginconf  the login screen's background and accent
-  wallpaper  the desktop's wallpaper, softened once
+  wallpaper  the desktop's wallpaper, sharp and frosted (acrylic, cached)
   auth       the password check (PAM)
-  system     logind and UPower over D-Bus (Gio only)
+  system     logind, UPower and NetworkManager over D-Bus (Gio only)
 
 With GTK:
-  ui         the backdrop, the clock, the card, the corner buttons
+  ui         the backdrop, the clock, the sign-in, the corners
 """
