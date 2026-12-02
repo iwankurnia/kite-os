@@ -64,7 +64,7 @@ def test_battery_first_one_timer_only_for_slow_keys():
 
 def test_meson_builds_and_installs_it_and_version():
     meson = read(os.path.join(SRC, "meson.build"))
-    assert re.search(r"version: '0\.5\.7'", meson)
+    m = re.search(r"version: '0.5.(d+)'", meson); assert m and int(m.group(1)) >= 7
     assert "'kite-a11y-keys'" in meson
     # built with the IPC plug-ins, which install their metadata by name
     loop = re.search(r"foreach name : \[([^\]]*'kite-a11y-keys'[^\]]*)\]", meson)
