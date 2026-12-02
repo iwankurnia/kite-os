@@ -49,23 +49,10 @@ volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
 
 ### Moving from KiteOS 1.x (XFCE)
 
-KiteOS 1.x and 2.x are separate release lines: `kite-update` on a 1.x
-computer stays on 1.x, and KiteOS 2.0 is installed from the 2.0 ISO. When the
-2.0 packages do come onto a 1.x system (installed by hand from the 2.0
-release), the KiteOS packages for the new desktop come in, and the login
-screen becomes the KiteOS one from the next start of the computer. Your wallpaper, theme, icons and fonts, your window-key choice,
-the keyboard layout you chose in XFCE (or the computer's own one from the
-installer) and your login screen background are kept, and so are the
-fingerprint and face sign-in choices. The XFCE packages stay installed until you
-remove them; once you have logged in to the new desktop, this removes them
-and what only they needed:
-
-```bash
-sudo apt purge $(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'xfce4*' xfwm4 xfdesktop4 xfconf 'thunar*' 'lightdm*' \
-    picom ristretto mousepad xarchiver exo-utils mate-polkit kite-docklike kite-screensaver kite-power-manager-plugins kite-desktop \
-    2>/dev/null | awk '/^ii/ { print $2 }')
-sudo apt autoremove --purge
-```
+KiteOS 1.x and 2.x are separate release lines. The only way from 1.x to
+2.0 is a new installation from the 2.0 ISO: `kite-update` on a 1.x computer
+stays on 1.x, and installing the 2.0 packages on a 1.x system by hand is not
+supported. Copy your files somewhere safe before installing.
 
 **Wallpaper:** KiteOS ships twenty, all 1920 × 1200 (sharp on 16:10 and 16:9
 screens): Bloom (the default), Aurora,
@@ -422,9 +409,9 @@ sudo apt update && sudo apt upgrade     # Debian, Brave, ONLYOFFICE and VS Code 
 App Centre → Updates shows the same check, with **Update KiteOS**.
 `kite-update` installs the newer KiteOS packages (`kite-system`, `kite-desktop`, …)
 attached to the newest KiteOS release of this computer's line on GitHub
-(1.x and 2.x are separate lines: a 1.x computer follows the 1.x releases, a
-2.x computer the newest 2.x release; moving from 1.x to 2.x is a new
-installation from the 2.0 ISO), after checking them against the
+(it follows the major version installed: a 1.x computer gets the newest 1.x
+release, a 2.x computer the newest 2.x release, never a pre-release; moving
+from 1.x to 2.x is only a new installation from the 2.0 ISO), after checking them against the
 release's checksum list, together with any new Debian packages they need. Your
 own changes to files under `/etc` are kept. Log out and in again afterwards.
 

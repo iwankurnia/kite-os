@@ -223,7 +223,7 @@ check "default apps: folders in Files, text in Text Editor, pictures in Image Vi
 check "every default app named exists (KiteOS's own, or Brave, ONLYOFFICE)" bash -c \
     "sed -n 's/^[^#[][^=]*=//p' '$M' | tr ';' '\n' | sort -u | while read -r d; do [ -z \"\$d\" ] && continue; ls '$REPO'/packages/*/usr/share/applications/\"\$d\" >/dev/null 2>&1 || case \$d in brave-browser.desktop|onlyoffice-desktopeditors.desktop) ;; *) echo \"\$d\"; exit 1 ;; esac; done"
 check "keyring for apps (VS Code, Brave), unlocked by the login password (greetd's PAM)" dep libpam-gnome-keyring
-check "kite-shell needs the kite-system that knows Balanced, the charge limit and the new desktop (earlyoom spares it)" grep -q 'kite-system (>= 1.4.0)' "$SC"
+check "kite-shell needs the kite-system that knows Balanced, the charge limit, the new desktop and the per-major kite-update (earlyoom spares it)" grep -q 'kite-system (>= 1.5.0)' "$SC"
 
 echo "== kite-login-theme (login screen background)"
 LT=$REPO/packages/kite-shell/usr/bin/kite-login-theme; G=$T/greeter/login.conf; GS=$T/greeter/store; LG=$T/greeter/legacy.conf
@@ -633,7 +633,7 @@ spec = importlib.util.spec_from_loader("ku", loader); ku = importlib.util.module
 from itertools import zip_longest
 def vkey(v): return [int(x) for x in v.split(".")]
 newer = lambda a, b: vkey(a) > vkey(b)          # dpkg isn't available everywhere the tests run
-ku.installed_version = lambda pkg: None         # a 1.x computer unless a check says otherwise
+ku.installed_version = {"kite-desktop": "1.4.13"}.get   # a 1.x computer unless a check says otherwise
 installed = {"kite-system": "1.0.0", "kite-desktop": "1.1.5", "kite-storage": "1.0.0"}.get
 release = {"tag_name": "v1.3", "assets": [
     {"name": "kiteos-1.3-amd64.iso"}, {"name": "kite-packages.sha256"},
@@ -646,7 +646,7 @@ check "offers only installed packages with a newer version" ku_py \
     'assert [(p, h, v) for p, h, v, _ in ku.plan(release, installed, newer)] == [("kite-system", "1.0.0", "1.1.0")]'
 check "nothing to do when up to date" ku_py \
     'assert ku.plan(release, {"kite-system": "1.1.0"}.get, newer) == []'
-check "KiteOS 2.0 from 1.x: kite-desktop (now empty) brings kite-shell, which brings the Wayfire plug-ins" ku_py \
+check "a package the update needs comes too: kite-desktop (empty on 2.x) brings kite-shell, which brings the Wayfire plug-ins" ku_py \
     'release["assets"] = [{"name": "kite-system_1.1.0_all.deb"}, {"name": "kite-desktop_2.0.0_all.deb"}, {"name": "kite-shell_2.0.0_all.deb"}, {"name": "kite-wayfire-plugins_0.1.0_amd64.deb"}, {"name": "kite-howdy_3.0.2+kite1_amd64.deb"}]
 p = ku.plan(release, {"kite-desktop": "1.4.13", "kite-system": "1.0.0"}.get, lambda a, b: a != b)
 assert [(x[0], x[1]) for x in p] == [("kite-desktop", "1.4.13"), ("kite-shell", "new, for kite-desktop"), ("kite-system", "1.0.0"), ("kite-wayfire-plugins", "new, for kite-shell")], p'
@@ -655,37 +655,60 @@ check "new packages are offered only to a system that needs them (kite-howdy nev
 assert ku.plan(release, {}.get, newer) == []'
 check "the XFCE packages KiteOS patched are no longer offered" bash -c "! grep -q 'kite-docklike\": \|kite-screensaver\": \|kite-power-manager-plugins\": ' '$KU'"
 ku_lines='
-import json
+import json, contextlib, io
 rels = [{"tag_name": "v1.6.0", "draft": False, "prerelease": False},
         {"tag_name": "v2.0.0", "draft": False, "prerelease": False},
         {"tag_name": "v2.1.0", "draft": False, "prerelease": True},
         {"tag_name": "v2.2.0", "draft": True, "prerelease": False},
+        {"tag_name": "v1.6.9", "draft": False, "prerelease": False},
+        {"tag_name": "v1.6.10", "draft": False, "prerelease": False},
+        {"tag_name": "v1.7.0", "draft": False, "prerelease": True},
         {"tag_name": "v2.0.10", "draft": False, "prerelease": False},
         {"tag_name": "v2.0.9", "draft": False, "prerelease": False},
+        {"tag_name": "v2.0.0-rc1", "draft": False, "prerelease": False},
         {"tag_name": "nightly", "draft": False, "prerelease": False}]
 urls = []
 def get(url):
     urls.append(url)
-    return json.dumps(rels[0] if url.endswith("/latest") else rels)
+    return json.dumps(rels)
+def check_run(installed):
+    ku.installed_version = installed.get
+    ku.fetch = lambda url, binary=False: get(url)
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err): rc = ku.main(["--check"])
+    return rc, out.getvalue().strip(), err.getvalue().strip()
 '
-check "release lines: a 1.x computer follows GitHub latest (1.6.0), never the 2.x list" ku_py "$ku_lines"'
-r = ku.find_release(1, get); assert r["tag_name"] == "v1.6.0" and urls == ["https://api.github.com/repos/" + ku.repo() + "/releases/latest"], (r, urls)'
-check "release lines: a 2.x computer takes the newest full v2.* (v2.0.10 > v2.0.9; pre-release and draft skipped)" ku_py "$ku_lines"'
-r = ku.find_release(2, get); assert r["tag_name"] == "v2.0.10" and urls[0].endswith("/releases?per_page=50"), (r, urls)'
-check "release lines: no 2.x release yet is reported, not an update to 1.x" ku_py "$ku_lines"'
-import contextlib, io
+check "own major: one release list for both lines, never GitHub latest" ku_py "$ku_lines"'
+ku.find_release(1, get); ku.find_release(2, get)
+assert urls == ["https://api.github.com/repos/" + ku.repo() + "/releases?per_page=100"] * 2, urls'
+check "own major: a 1.x computer stays on 1.x when a newer v2 exists (v1.6.10 > v1.6.9; pre-release v1.7.0 skipped)" ku_py "$ku_lines"'
+assert ku.find_release(1, get)["tag_name"] == "v1.6.10"'
+check "own major: a 2.x computer takes the newest full v2.* (v2.0.10 > v2.0.9; pre-release, draft and v2.0.0-rc1 skipped)" ku_py "$ku_lines"'
+assert ku.find_release(2, get)["tag_name"] == "v2.0.10"'
+check "own major: no newer release of the same major is up to date, though v2 is newer" ku_py "$ku_lines"'
+rels[:] = [dict(r, assets=[{"name": "kite-desktop_1.4.13_all.deb"}, {"name": "kite-system_1.3.4_all.deb"}]) if r["tag_name"] == "v1.6.10" else
+           dict(r, assets=[{"name": "kite-desktop_2.0.0_all.deb"}, {"name": "kite-shell_2.0.0_all.deb"}, {"name": "kite-system_1.5.0_all.deb"}]) for r in rels]
+ku.newer = newer
+rc, out, err = check_run({"kite-desktop": "1.4.13", "kite-system": "1.3.4"})
+assert rc == 0 and out == "KiteOS is up to date (latest release v1.6.10).", (rc, out, err)
+rc, out, err = check_run({"kite-shell": "2.0.0", "kite-system": "1.5.0"})
+assert rc == 0 and out == "KiteOS is up to date (latest release v2.0.10).", (rc, out, err)'
+check "own major: no release of this major yet is reported, not an update to another line" ku_py "$ku_lines"'
 rels[:] = [r for r in rels if not r["tag_name"].startswith("v2.") or r["draft"] or r["prerelease"]]
 assert ku.find_release(2, get) is None
-ku.line = lambda: 2; ku.fetch = lambda url, binary=False: get(url); err = io.StringIO()
-with contextlib.redirect_stderr(err): rc = ku.main(["--check"])
-assert rc == 1 and err.getvalue().strip() == "No KiteOS 2.x release on GitHub yet.", (rc, err.getvalue())'
-check "release lines: kite-shell 2.0 (or a 2.0~ build) makes a 2.x computer, 1.x kite-desktop alone does not" ku_py '
-ku.subprocess.run = lambda cmd, **k: type("R", (), {"returncode": 0 if cmd[2].startswith("2.") else 1})()
-ku.installed_version = {"kite-shell": "2.0~rc1"}.get; assert ku.line() == 2
-ku.installed_version = {"kite-desktop": "1.4.13"}.get; assert ku.line() == 1
-ku.installed_version = {"kite-shell": "1.9.0"}.get; assert ku.line() == 1'
-check "release lines: tags compare as numbers" ku_py \
-    'assert ku.tag_key("v2.10.0") > ku.tag_key("v2.9.3") and ku.tag_key("v2.0.0-rc1") is None and ku.tag_key("2.0.0") is None'
+rc, out, err = check_run({"kite-shell": "2.0.0"})
+assert rc == 1 and err == "No KiteOS 2.x release on GitHub yet.", (rc, err)'
+check "own major: read from kite-shell / kite-desktop (higher wins), not kite-system" ku_py '
+assert ku.line({"kite-desktop": "1.4.13", "kite-system": "1.5.0"}.get) == 1
+assert ku.line({"kite-shell": "2.0.0", "kite-desktop": "2.0.0", "kite-system": "1.5.0"}.get) == 2
+assert ku.line({"kite-shell": "2.0~rc1"}.get) == 2           # kite-desktop (empty on 2.x) removed
+assert ku.line({"kite-desktop": "1:3.1"}.get) == 3            # an epoch is skipped
+assert ku.line({"kite-system": "1.5.0"}.get) is None'
+check "own major: no desktop package installed is an error, not a guess" ku_py "$ku_lines"'
+rc, out, err = check_run({"kite-system": "1.5.0"})
+assert rc == 1 and err.startswith("Cannot tell which KiteOS line") and urls == [], (rc, err, urls)'
+check "own major: tags compare as numbers, malformed tags ignored" ku_py \
+    'assert ku.tag_key("v1.6.10") > ku.tag_key("v1.6.9") and ku.tag_key("v2.0.0-rc1") is None and ku.tag_key("2.0.0") is None and ku.tag_key(None) is None'
 check "reads the release checksum list" ku_py \
     'assert ku.checksums("a" * 64 + "  kite-system_1.1.0_all.deb" + chr(10) + "junk line") == {"kite-system_1.1.0_all.deb": "a" * 64}'
 check "update source is the KiteOS repository" grep -qx 'REPO=iwankurnia/kite-os' "$REPO/packages/kite-system/etc/kite/update.conf"
@@ -697,7 +720,7 @@ ku.plan = lambda r: [("kite-system", "1.0.0", "1.1.0", r["assets"][2])]
 ku.os.geteuid = lambda: 0
 def run(fail_on):
     def fetch(url, binary=False):
-        if url.startswith("https://api."): return __import__("json").dumps(release)
+        if url.startswith("https://api."): return __import__("json").dumps([release])
         if url.endswith(fail_on): raise urllib.error.URLError(ConnectionResetError("connection reset"))
         return "a" * 64 + "  kite-system_1.1.0_all.deb"
     ku.fetch = fetch; err = io.StringIO()
@@ -711,7 +734,7 @@ import contextlib, io
 release["assets"] = [dict(a, browser_download_url="https://x/" + a["name"]) for a in release["assets"]]
 ku.plan = lambda r: [("kite-system", "1.0.0", "1.1.0", r["assets"][2])]
 ku.os.geteuid = lambda: 0
-ku.fetch = lambda url, binary=False: __import__("json").dumps(release) if url.startswith("https://api.") else ("a" * 64 + "  kite-system_1.1.0_all.deb" if url.endswith(".sha256") else b"deb")
+ku.fetch = lambda url, binary=False: __import__("json").dumps([release]) if url.startswith("https://api.") else ("a" * 64 + "  kite-system_1.1.0_all.deb" if url.endswith(".sha256") else b"deb")
 ku.hashlib.sha256 = lambda d: type("H", (), {"hexdigest": lambda self: "a" * 64})()
 ku.subprocess.run = lambda *a, **k: type("R", (), {"returncode": 0})()
 calls = []
@@ -723,7 +746,7 @@ check "kite-update accepts --again (its own re-run), still rejects other options
 check "a release still building (no packages yet) says so, not up to date" ku_py '
 import contextlib, io
 release["assets"] = []
-ku.fetch = lambda url, binary=False: __import__("json").dumps(release)
+ku.fetch = lambda url, binary=False: __import__("json").dumps([release])
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
     rc = ku.main(["--check"])

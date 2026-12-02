@@ -5,11 +5,12 @@ KiteOS release of this computer's line on GitHub.
   kite-update            install the newer kite-* packages (asks for sudo)
   kite-update --check    only show what would be updated
 
-KiteOS 1.x and 2.x are separate lines. A 1.x computer follows the release
-GitHub marks as latest (the 1.x line); a 2.x computer (kite-shell 2.0 or
-later installed) follows the newest full v2.* release, which is not marked
-latest. Drafts and pre-releases are never offered. Moving from 1.x to 2.x
-is a new installation from the 2.0 ISO, not an update.
+KiteOS 1.x and 2.x are separate lines, and each follows its own major
+version: kite-update takes the newest full release whose tag has the major of
+the KiteOS installed here (v1.* on 1.x, v2.* on 2.x) and installs the kite-*
+packages it has in a newer version. Drafts and pre-releases are never
+offered, and it never crosses to another major: moving from 1.x to 2.x is a
+new installation from the 2.0 ISO.
 
 Each release carries the kite-*.deb files and kite-packages.sha256 (attached
 by the Build ISO workflow). Downloads are checked against that list; GitHub's
@@ -50,6 +51,10 @@ NETWORK_ERRORS = (urllib.error.URLError, OSError, http.client.HTTPException)
 UNREACHABLE = "Could not reach the KiteOS releases on GitHub: %s"
 NO_RELEASE = "No KiteOS %d.x release on GitHub yet."
 TAG = re.compile(r"^v(\d+(?:\.\d+)*)$")
+# The packages whose version marks the KiteOS line (see line()).
+DESKTOP = ("kite-desktop", "kite-shell")
+NO_LINE = ("Cannot tell which KiteOS line this computer is on: neither kite-desktop "
+           "nor kite-shell is installed.")
 
 
 def repo():
@@ -92,18 +97,29 @@ def tag_key(tag):
     return tuple(int(x) for x in m.group(1).split(".")) if m else None
 
 
-def line():
-    """2 when kite-shell 2.0 or later is installed (KiteOS 2.x), else 1."""
-    have = installed_version("kite-shell")
-    if have is None:
-        return 1
-    r = subprocess.run(["dpkg", "--compare-versions", have, "ge", "2.0~"])
-    return 2 if r.returncode == 0 else 1
+def line(installed=None):
+    """The major version of the KiteOS installed here (1 or 2), or None.
+
+    Read from the desktop packages, the one thing that marks a KiteOS line
+    on every installed system, old or new: KiteOS 1.x has kite-desktop 1.*
+    (the XFCE desktop) and no kite-shell; KiteOS 2.x has kite-shell 2.*
+    (kite-desktop there is an empty 2.* package that may have been removed).
+    The higher major of the two wins. Not used: kite-system's own version
+    (1.* on both lines), /etc/os-release (Debian's) and the installer's
+    branding (only on the ISO, never updated)."""
+    installed = installed or installed_version
+    majors = []
+    for pkg in DESKTOP:
+        m = re.match(r"(?:\d+:)?(\d+)", installed(pkg) or "")
+        if m:
+            majors.append(int(m.group(1)))
+    return max(majors) if majors else None
 
 
 def newest_of_line(releases, major):
     """The newest full release whose tag is v<major>.*: drafts and
-    pre-releases skipped, versions compared as numbers (v2.10 > v2.9)."""
+    pre-releases skipped, versions compared as numbers (v1.6.10 > v1.6.9),
+    other tags ignored. None when the line has no release."""
     best = None
     for rel in releases:
         if rel.get("draft") or rel.get("prerelease"):
@@ -115,13 +131,12 @@ def newest_of_line(releases, major):
 
 
 def find_release(major, get=None):
-    """The release this computer follows: 1.x takes GitHub's latest, 2.x the
-    newest v2.* from the release list. None when the line has no release."""
+    """The release this computer follows: the newest v<major>.* in GitHub's
+    release list (not "latest", which may belong to the other line). Never
+    one of another major: 1.x to 2.x is a new installation from the ISO."""
     get = get or fetch
-    base = "https://api.github.com/repos/%s/releases" % repo()
-    if major < 2:
-        return json.loads(get(base + "/latest"))
-    return newest_of_line(json.loads(get(base + "?per_page=50")), major)
+    url = "https://api.github.com/repos/%s/releases?per_page=100" % repo()
+    return newest_of_line(json.loads(get(url)), major)
 
 
 def plan(release, installed=installed_version, is_newer=newer):
@@ -171,6 +186,9 @@ def main(args):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
     major = line()
+    if major is None:
+        print(NO_LINE, file=sys.stderr)
+        return 1
     try:
         release = find_release(major)
     except Exception as e:  # network, rate limit, no release yet
