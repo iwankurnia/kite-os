@@ -825,7 +825,10 @@ mixed); seen on pavucontrol, which still had the stock title bar. Watch
 GitHub builds for stalls (investigate, cancel, fix, rerun). Also before the
 release (owner): more desktop wallpapers and more login-screen backgrounds
 (original artwork in artwork/, light and dark variants that suit each mode,
-sized for 1366×768 up to 4K, kept light on the ISO).
+sized for 1366×768 up to 4K, kept light on the ISO). The owner is happy for
+the styles to take inspiration from anything on the web (current wallpaper
+trends: soft 3D shapes, glass, gradients, minimal landscapes), but every
+picture must be KiteOS's own work: no copied images or traced designs.
 
 **2026-12-02, 22:30: phase 2 started (owner): dark mode + mixed mode.** Dark
 applies to KiteOS and non-Kite apps (GTK3/GTK4/Qt/Electron via the portal),
