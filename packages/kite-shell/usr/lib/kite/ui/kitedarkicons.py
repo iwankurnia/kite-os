@@ -35,9 +35,9 @@ import shutil
 import sys
 
 VARIANT = "Kite-Dark-Icons"
-VERSION = "3"                     # bump when the filter changes: every copy is made again
-SATURATE = 1.12
-BRIGHTEN = 1.06
+VERSION = "4"                     # bump when the filter changes: every copy is made again
+SATURATE = 1.22
+BRIGHTEN = 1.10
 DARK_BELOW = 0.36                 # average lightness of an icon's opaque pixels
 WHITE_ABOVE = 0.78
 CONTEXTS = {"Applications", "Places", "MimeTypes", "Devices", "Categories", "Status"}
