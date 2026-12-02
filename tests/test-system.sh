@@ -192,6 +192,8 @@ check "installer, \"Log in automatically\" ticked: greetd logs that person in at
 H=$REPO/live/config/hooks/normal/0500-kite-live-session.hook.chroot
 check "live system: greetd logs the live account in without a password, through its own greetd.toml" bash -c \
     "sh -n '$H' && grep -q 'user = \"kite\"' '$H' && grep -q 'username=kite' '$REPO/live/auto/config' && grep -q 'kite-session-switch wayland' '$H' && ! grep -q 'xfconf\|XFCE' '$H'"
+check "the session starts without a GPU driver too (Wayfire may use software OpenGL; a VM, nomodeset)" bash -c \
+    "S='$REPO/packages/kite-shell/usr/lib/kite/shell/kite-session'; sh -n \"\$S\" && grep -q '^export WLR_RENDERER_ALLOW_SOFTWARE=\"\${WLR_RENDERER_ALLOW_SOFTWARE:-1}\"' \"\$S\" && [ \"\$(grep -n 'WLR_RENDERER_ALLOW_SOFTWARE=' \"\$S\" | cut -d: -f1)\" -lt \"\$(grep -n '^exec wayfire' \"\$S\" | cut -d: -f1)\" ]"
 check "live system: no lock for being idle; the installer takes that out of the new account again" bash -c \
     "grep -q 'LOCK_AFTER=0' '$H' && grep -q '# KiteOS live session' '$H' && grep -q 'idle.conf' '$REPO/live/config/includes.chroot/usr/lib/kite/installer/finish-install'"
 check "Install KiteOS starts Calamares on the Wayland session (no xhost)" bash -c \
