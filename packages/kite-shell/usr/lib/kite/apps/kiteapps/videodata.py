@@ -111,6 +111,18 @@ def is_subtitle(path):
     return os.path.splitext(path)[1].lower() in SUBTITLE_EXTS
 
 
+# -------------------------------------------------------------- controls --
+CONTROLS_MAX = 720           # the control card's widest, in full screen and in a large window
+CONTROLS_MARGIN = 16         # its gap to the window's sides and bottom (video.css)
+
+
+def controls_width(window_width):
+    """Width of the control card with its side margins: the window's width
+    up to CONTROLS_MAX plus the margins, so a full screen of 1920 px gets a
+    calm centred card, not a bar from edge to edge."""
+    return max(0, min(int(window_width), CONTROLS_MAX + 2 * CONTROLS_MARGIN))
+
+
 # ---------------------------------------------------------------- drawing --
 GPU_DRIVERS = ("i915", "xe", "amdgpu", "radeon", "nouveau", "nvidia")
 

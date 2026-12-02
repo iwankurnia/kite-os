@@ -183,3 +183,15 @@ def test_no_vlc_on_the_iso():
     for pkg in ("gstreamer1.0-libav", "gstreamer1.0-gtk3", "gir1.2-gstreamer-1.0", "gstreamer1.0-plugins-good"):
         assert pkg in control
     assert "vlc" not in control
+
+
+# -------------------------------------------------------------- controls --
+def test_control_card_width():
+    full = videodata.CONTROLS_MAX + 2 * videodata.CONTROLS_MARGIN
+    assert videodata.controls_width(1920) == full          # full screen: centred, not edge to edge
+    assert videodata.controls_width(1366) == full
+    assert videodata.controls_width(600) == 600            # a small window: its width (margins inside)
+    assert videodata.controls_width(-5) == 0
+    assert 640 <= videodata.CONTROLS_MAX <= 720
+    css = read(SHELL, "usr", "share", "kite", "apps", "video.css")
+    assert "margin: 0 %dpx %dpx %dpx" % ((videodata.CONTROLS_MARGIN,) * 3) in css

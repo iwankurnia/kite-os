@@ -180,6 +180,8 @@ def make_app():
             self.revealer = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.CROSSFADE,
                                          transition_duration=120)
             self.revealer.set_valign(Gtk.Align.END)
+            self.revealer.set_halign(Gtk.Align.CENTER)       # width set by _sized (controls_width)
+            self.controls_w = 0
             # The hidden card's place still takes the pointer: a move there
             # must bring the controls back too.
             self.revealer.add_events(Gdk.EventMask.POINTER_MOTION_MASK)
@@ -619,6 +621,10 @@ def make_app():
             if px != self.sub_px:
                 self.sub_px = px
                 self.sub_css.load_from_data(("label { font-size: %dpx; }" % px).encode())
+            width = videodata.controls_width(alloc.width)
+            if width != self.controls_w:
+                self.controls_w = width
+                GLib.idle_add(lambda: (self.revealer.set_size_request(self.controls_w, -1), False)[1])
             self._place_texts()
 
         def _place_texts(self):
@@ -878,7 +884,7 @@ def make_app():
             return False
 
         def _set_cursor(self, visible):
-            win = self.area.get_window()
+            win = self.get_window()                  # the whole window: also over the card's empty place
             if win is not None:
                 win.set_cursor(None if visible else Gdk.Cursor.new_from_name(win.get_display(), "none"))
 
@@ -922,6 +928,8 @@ def make_app():
 
         def _key(self, _w, event):
             key = Gdk.keyval_to_lower(event.keyval)
+            if key != Gdk.KEY_Escape:
+                self._poke()                         # a key brings the controls back, as a move does
             ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
             if ctrl and key == Gdk.KEY_o:
                 self.open_dialog()
