@@ -446,7 +446,10 @@ After the audit (`docs/AUDIT-desktop2.md`, section 3):
   wallpaper slideshow keeps one accent colour (desktop.json's picture's),
   not a new one per picture; the rows that appear on both Appearance and
   Accessibility (text size, pointer size, reduce motion); desktop pictures
-  in Task view's layout.
+  in Task view's layout. Later the same day, also kept: Terminal's tab keys
+  Ctrl+Shift+T / Ctrl+Shift+W (Ctrl+T and Ctrl+W belong to the shell),
+  Terminal tabs named after the folder, Text Editor's command row under its
+  tabs, and sticky keys loaded by default with Shift ×5 asking first.
 - **OpenVPN** on the ISO: `network-manager-openvpn` and
   `network-manager-openvpn-gnome` (its auth dialog, which
   `kiteshell/secrets.py` runs with `--external-ui-mode`; also the OpenVPN
