@@ -1031,31 +1031,42 @@ In short:
 
 ## Open to-do list
 
-0. **Next session:** nothing is waiting to be released. **v1.5.16**
-   (2026-11-28, 3a43950) is the newest release; its tests, ISO build and VM
-   test are all green, and it carries the ISO and seven kite-*.deb files.
-   (v1.5.14 and v1.5.15 show a failed VM test job: the checks still expected
-   the old theme and layout names, e.g. "account layout = windows — got:
-   desktop"; the checks were corrected before 1.5.16, the releases are fine.)
-   Waiting for the device: the 2026-12-01 battery work above (Balanced mode,
-   panel self refresh, idle devices, sleep cost) was written and tested on
-   the Windows laptop only. Try it on the Chromebook first: both sliders with
-   the touchpad, `sudo kite-power` on battery (does self refresh come on, any
-   flicker, a blink when plugging in or out), the "Idle devices" line and the
-   touchpad after a minute untouched, and `kite-power sleep` after a
-   15-minute sleep on battery.
-   On the device, if not done yet: `sudo kite-update`, then `dpkg --verify
-   kite-system kite-desktop kite-storage kite-chromebook kite-docklike
-   kite-screensaver kite-power-manager-plugins` (no output = exactly the
-   released files), then log out and in once (KiteOS Start, the accent colour
-   and the window switcher are set up at login). After that, what is open:
-   the device checks in to-do 3 and 4, the keyring at a new install's first
-   login (gap described above), App Centre (to-do 7) and the optional ideas
-   (to-do 6).
-   Done since 2026-11-25: v1.5.0 to v1.5.16, each described above; the device
-   is installed on the eMMC and is where changes are tried first (request →
-   try on the device → owner's OK → commit, push, release → put the device
-   back → `kite-update` → `dpkg --verify`).
+0. **Next session:** nothing is waiting to be released. **v1.6.0**
+   (2026-12-02, tag on ee21a10) is the newest release: many computers
+   (firmware for every maker and kite-drivers, Secure Boot, legacy BIOS),
+   Balanced mode, the charge limit, screen scale, finger and face sign-in with
+   the sign-in card, two graphics chips. Its tests and ISO build are green and
+   the VM test of the release is fully green (run 46815681261, 0 failed
+   checks: UEFI, Secure Boot CD and stick, legacy BIOS stick and install). It
+   carries the ISO in two parts (GitHub's 2 GiB limit, see "Releasing"), the
+   ISO's .sha256, kite-packages.sha256 and nine kite-*.deb files. (The first
+   1.6.0 tag build failed on that limit; the release was deleted and made
+   again on ee21a10. 56d5375 then fixed a boot-menu check that flaked under
+   Secure Boot.)
+   **Nothing in 1.6.0 has run on real hardware yet.** Try it on the
+   Chromebook first. The stick's layout changed (it has a partition table
+   now): write it again. On the installed system: `sudo kite-update`, then
+   `dpkg --verify kite-system kite-desktop kite-storage kite-chromebook
+   kite-docklike kite-screensaver kite-power-manager-plugins kite-howdy`
+   (no output = exactly the released files; kite-howdy only where it is
+   installed), then log out and in once (the 60 Hz switch and the sign-in
+   card start at login). Then: the sign-in card with `sudo`; both power
+   sliders with the touchpad, Balanced included; `sudo kite-power` on battery
+   (does self refresh come on, any flicker, a blink when plugging in or out);
+   the "Idle devices" line and the touchpad after a minute untouched;
+   `kite-power sleep` after a 15-minute sleep on battery.
+   Then the **Lenovo Yoga Slim 7** (never tried): starting with Secure Boot
+   on (the lid only sleeps, and KiteOS says why), face sign-in with the
+   infrared camera, the 120 Hz screen at 60 Hz in Battery saver, the woofers,
+   Settings > Graphics and Settings > Drivers.
+   After that, what is open: the device checks in to-do 3 and 4, the keyring
+   at a new install's first login (gap described above), App Centre (to-do
+   7) and the optional ideas (to-do 6). Desktop 2 (Wayland) is a separate
+   line of work on the `desktop2-wayland` branch (docs/DESKTOP2.md there).
+   Done since 2026-11-25: v1.5.0 to v1.6.0, each described above; the
+   Chromebook is installed on the eMMC and is where changes are tried first
+   (request → try on the device → owner's OK → commit, push, release → put
+   the device back → `kite-update` → `dpkg --verify`).
 
 1. ~~Push to GitHub and release v1.0~~: done 2026-11-23.
 2. ~~Commit email~~: the owner kept the history as it is; new commits in this
