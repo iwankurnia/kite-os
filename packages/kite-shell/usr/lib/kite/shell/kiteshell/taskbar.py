@@ -15,6 +15,10 @@ the program.
     middle click    a new window
     right click     New window, Pin or Unpin, Move to (another desktop),
                     Close
+    drag held on it files, text or a tab held over a button for 700 ms bring
+                    the app's most recently used window to the front (on
+                    another desktop: that desktop), so the drag goes on
+                    into it; a drop on the button itself does nothing
 
 Apps with windows on any desktop have buttons (kiteshell/desktops.py), as
 Windows 11's "Show taskbar apps on: All desktops"; `kite-shell
@@ -36,7 +40,8 @@ compositor's kite-peek plug-in when it is there.
 Costs nothing while idle: it waits for the compositor's window events, a
 Gio monitor on taskbar.json, the "apps installed or removed" signal, the
 desktops model's "changed" (a switch, a new or closed desktop, a moved
-window) and the shell's one watch on shell.ini.
+window) and the shell's one watch on shell.ini. The 700 ms drag timer runs
+only while something is being dragged over a button.
 """
 import json
 import os
@@ -54,6 +59,7 @@ DEFAULT_PINS = (
 )
 SUFFIX = ".desktop"
 PEEK_DELAY_MS = 400            # resting on a button this long shows its windows' previews
+DRAG_RAISE_MS = 700            # a drag held over a button this long brings its app's window up
 ALL_DESKTOPS_KEY = "taskbar_all_desktops"   # kite-shell key: apps of every desktop (default) or this one's
 
 
@@ -292,6 +298,65 @@ def group_action(mine, here_mru, stamps):
     return "raise", order
 
 
+def drag_target(placed, current):
+    """Which window a drag held over an app's button brings forward
+    (Windows: hover a dragged file over a taskbar button and the app comes
+    up, so the drag goes on into it).
+
+    PLACED: [(view id, desktop, last focus time)] for the app's windows,
+    desktop -1 for a window on every desktop; CURRENT: the desktop on screen.
+    Returns (view id, desktop to switch to or None): the most recently used
+    window on this desktop, else the most recently used one elsewhere, with
+    its desktop; (None, None) when the app has no window."""
+    here = [p for p in placed if p[1] in (current, -1)]
+    pool = here or [p for p in placed if p[1] >= 0]
+    if not pool:
+        return None, None
+    view, desktop, _stamp = max(pool, key=lambda p: p[2])
+    return view, (None if here else desktop)
+
+
+class DragHover:
+    """The timer behind "hold a drag over a taskbar button and its app comes
+    up": the first drag-motion over a button starts one DRAG_RAISE_MS
+    timer; moving within the button leaves it running; another button
+    starts it again; drag-leave (and the drop) stops it. FIRE(key) runs once
+    per stay on a button. No timer while nothing is dragged.
+
+    ADD(ms, callback) and REMOVE(source) are GLib's timeout_add and
+    source_remove (given so the logic can be tested without a main loop)."""
+
+    def __init__(self, fire, add, remove, delay=None):
+        self.fire = fire
+        self.add, self.remove = add, remove
+        self.delay = DRAG_RAISE_MS if delay is None else delay
+        self.key = None                         # the button the drag is over
+        self.due = 0                            # the running timer, 0 for none
+
+    def motion(self, key):
+        if key == self.key:
+            return
+        self.stop()
+        self.key = key
+        self.due = self.add(self.delay, self.on_due)
+
+    def leave(self, key=None):
+        if key is None or key == self.key:
+            self.stop()
+            self.key = None
+
+    def stop(self):
+        if self.due:
+            self.remove(self.due)
+            self.due = 0
+
+    def on_due(self, *_args):
+        self.due = 0
+        if self.key is not None:
+            self.fire(self.key)
+        return False                            # one-shot
+
+
 def wrap_tip(text):
     from .tips import wrap
     return wrap(text)
@@ -403,6 +468,8 @@ class Taskbar:
         self.peek_watch = None
         self.peek_for = None                    # the button the pop-up is up for
         self.hover_due = 0
+        from gi.repository import GLib
+        self.drag = DragHover(self.on_drag_due, GLib.timeout_add, GLib.source_remove)
         from . import desktops, shellconf
         self.away = {}                          # window on another desktop -> that desktop
         self.everywhere = all_desktops(shellconf.values())
@@ -725,6 +792,13 @@ class Taskbar:
                 self.desktops.switch(desktop)
                 return
 
+    def on_drag_due(self, key):
+        """A drag has rested DRAG_RAISE_MS on KEY's button."""
+        item = self.buttons.get(key)
+        if item is not None:
+            self.hide_peek(now=True)
+            item.raise_for_drag()
+
     def set_peek_for(self, item):
         """The button the pop-up is up for: it keeps its tooltip down until
         the pop-up has gone (or moved to another button)."""
@@ -762,6 +836,14 @@ class AppButton:
         self.button.connect("button-press-event", self.on_press)
         self.button.connect("enter-notify-event", self.on_enter)
         self.button.connect("leave-notify-event", self.on_leave)
+        # A drag (files, text, a tab) held over the button brings the app's
+        # window up (Taskbar.drag). The button is a drop site that accepts
+        # nothing, so it hears the drag without a drop on it doing anything.
+        self.button.drag_dest_set(0, [], 0)
+        self.button.connect("drag-motion", self.on_drag_motion)
+        self.button.connect("drag-leave", self.on_drag_leave)
+        self.button.connect("drag-drop", self.on_drag_drop)
+        self.button.connect("destroy", lambda *_a: self.bar.drag.leave(self.key))
         # Where the button is, for the compositor's minimise animation (the
         # window shrinks towards it): sent after each move of the button.
         self.geometry_due = 0
@@ -1034,6 +1116,61 @@ class AppButton:
         from . import desktops
         GLib.timeout_add(desktops.SWITCH_MS + 40, lambda: (self.toggle_group(raise_only=True), False)[1])
         return True
+
+    # ---- a drag held over the button ----
+    def on_drag_motion(self, _button, context, _x, _y, time):
+        from gi.repository import Gdk
+        Gdk.drag_status(context, 0, time)       # no drop here
+        if self.bar.drag.key != self.key:
+            self.button.set_state_flags(self.bar.Gtk.StateFlags.PRELIGHT, False)
+            self.set_quiet(True)                # no tooltip over the window the drag goes to
+        self.bar.drag.motion(self.key)
+        return True
+
+    def on_drag_leave(self, _button, _context, _time):
+        self.button.unset_state_flags(self.bar.Gtk.StateFlags.PRELIGHT)
+        if self.bar.peek_for is not self:
+            self.set_quiet(False)
+        self.bar.drag.leave(self.key)
+
+    def on_drag_drop(self, _button, context, _x, _y, time):
+        self.on_drag_leave(None, context, time)
+        self.bar.Gtk.drag_finish(context, False, False, time)
+        return True
+
+    def raise_for_drag(self):
+        """Bring the app's most recently used window forward, on this
+        desktop if it has one here, else on the desktop of its most recently
+        used one (that desktop comes on screen), so the drag can go on into
+        it. Nothing for an app without windows."""
+        from gi.repository import GLib
+        from . import desktops, wf
+        model = self.bar.desktops
+        placed = model.placed_views()
+        if not placed:
+            window = self.active() or (self.windows[0] if self.windows else None)
+            if window is not None:
+                self.focus(window)
+            return
+        mine = {v["id"]: v for v in self.my_views([v for v, _d in placed])}
+        view_id, desktop = drag_target([(v["id"], d, v.get("last-focus-timestamp", 0))
+                                        for v, d in placed if v["id"] in mine], model.current())
+        if view_id is None:
+            return
+
+        def bring():
+            try:
+                if mine[view_id].get("minimized"):
+                    wf.call("wm-actions/set-minimized", {"view_id": view_id, "state": False})
+                wf.call("window-rules/focus-view", {"id": view_id})
+            except wf.Error as e:
+                print("kiteshell.taskbar: %s" % e)
+            return False
+        if desktop is None:
+            bring()
+        else:
+            model.switch(desktop)
+            GLib.timeout_add(desktops.SWITCH_MS + 40, bring)
 
     # ---- the preview pop-up (kite-peek) ----
     def on_enter(self, _button, _event):
