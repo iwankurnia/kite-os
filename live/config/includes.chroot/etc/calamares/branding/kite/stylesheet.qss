@@ -1,59 +1,258 @@
-/* KiteOS installer: the KiteOS light look (docs/DESKTOP2.md). Colours come
-   from the palette, which the Qt GTK platform theme fills from the desktop's
-   GTK theme (the accent from the wallpaper), so nothing here is a fixed
-   blue. Buttons as the desktop's dialog buttons: 32 px, 4 px corners, a
-   1 px line; the step that goes on ("Next", "Install") in the accent. */
+/* KiteOS installer: the KiteOS 2 look (docs/DESKTOP2.md, "Design language"
+   and the owner's UI checklist), as KiteOS Settings has it.
 
-#sidebarApp QPushButton,
-#aboutButton,
-#debugButton {
-    color: #1b1b1b;
-    background: transparent;
-    border: none;
-    border-radius: 4px;
-    padding: 6px 12px;
-}
-#sidebarApp QPushButton:hover,
-#aboutButton:hover,
-#debugButton:hover {
-    background: rgba(0, 0, 0, 0.06);
+   Colours: the palette, which Qt's GTK platform theme fills from the
+   desktop's theme, so the accent is the wallpaper's (palette(highlight))
+   and the page grey is the theme's (palette(window)). Two colours cannot
+   come from the palette (a style sheet has no alpha for palette colours):
+   the accent's soft fill and its focus ring. kite-install writes the
+   wallpaper's accent into the lines marked "accent-soft" before Calamares
+   starts; the values here are KiteOS's default blue.
+
+   Shapes (radius = height / 8, docs/DESKTOP2.md): 32 px buttons, fields and
+   drop-down lists with 4 px corners; cards and lists 8 px; check boxes 4 px;
+   radio buttons round; scroll bars thin pills. Type: Inter, body at the
+   desktop's size (10 pt), section headings 14 pt semibold. Images used here live beside this file
+   (absolute paths: Calamares reads the style sheet as text). */
+
+/* Inter everywhere; the size stays the desktop's (GTK's font, 10 pt, times
+   the text scale chosen in Settings), so the installer follows it. */
+QWidget {
+    font-family: "Inter";
 }
 
+/* ---- the page: the theme's grey; the side bar is QML (calamares-sidebar.qml) */
+#viewManagerStack {
+    margin: 12px 16px 0 4px;
+}
+
+/* ---- buttons: outlined secondary, accent primary ---- */
 QPushButton {
     min-height: 30px;
-    padding: 0 16px;
-    border: 1px solid rgba(0, 0, 0, 0.16);
+    min-width: 72px;
+    padding: 0 14px;
+    border: 1px solid rgba(0, 0, 0, 0.14);
+    border-bottom-color: rgba(0, 0, 0, 0.22);
     border-radius: 4px;
     background: #ffffff;
     color: #1b1b1b;
 }
-QPushButton:hover { background: #f5f5f5; }
-QPushButton:pressed { background: #ebebeb; }
-QPushButton:disabled { color: rgba(0, 0, 0, 0.38); background: #fafafa; border-color: rgba(0, 0, 0, 0.08); }
-QPushButton:focus { border: 2px solid palette(highlight); }
+QPushButton:hover { background: #f7f7f7; }
+QPushButton:pressed { background: #f0f0f0; color: rgba(0, 0, 0, 0.62); }
+QPushButton:disabled { color: rgba(0, 0, 0, 0.36); background: #fbfbfb; border-color: rgba(0, 0, 0, 0.08); }
+/* Focus: a 1 px accent line. A 2 px box hugging the words makes OCR (the
+   VM test) lose them ("Install Now"), and 1 px reads clearly enough. */
+QPushButton:focus { border: 1px solid palette(highlight); }
 
 #view-button-next,
 #view-button-install {
     background: palette(highlight);
     color: palette(highlighted-text);
     border: 1px solid palette(highlight);
+    font-weight: 600;
 }
 #view-button-next:hover,
-#view-button-install:hover { background: palette(highlight); border-color: palette(dark); }
+#view-button-install:hover { border-color: palette(dark); }
+#view-button-next:focus,
+#view-button-install:focus { border: 2px solid palette(dark); }
 #view-button-next:disabled {
-    background: #fafafa;
-    color: rgba(0, 0, 0, 0.38);
+    background: #fbfbfb;
+    color: rgba(0, 0, 0, 0.36);
     border-color: rgba(0, 0, 0, 0.08);
+    font-weight: normal;
 }
+/* The row of Back / Next / Cancel: away from the window's edges. */
+#view-button-back,
+#view-button-next,
+#view-button-install { margin-bottom: 12px; }
+#view-button-cancel { margin: 0 16px 12px 0; }
 
-/* Text fields as the desktop's. (Drop-down lists keep Qt's own drawing in
-   the GTK palette: a style sheet on them would lose their arrow.) */
-QLineEdit {
+/* ---- text fields and drop-down lists: 32 px, white, 4 px ---- */
+QLineEdit,
+QComboBox {
     min-height: 30px;
-    padding: 0 8px;
-    border: 1px solid rgba(0, 0, 0, 0.16);
+    padding: 0 10px;
+    border: 1px solid rgba(0, 0, 0, 0.14);
+    border-bottom-color: rgba(0, 0, 0, 0.30);
     border-radius: 4px;
     background: #ffffff;
     color: #1b1b1b;
+    selection-background-color: palette(highlight);
+    selection-color: palette(highlighted-text);
 }
-QLineEdit:focus { border: 2px solid palette(highlight); }
+QLineEdit:focus,
+QComboBox:focus { border: 1px solid rgba(0, 0, 0, 0.14); border-bottom: 2px solid palette(highlight); }
+QLineEdit:disabled,
+QComboBox:disabled { color: rgba(0, 0, 0, 0.36); background: #fbfbfb; }
+QComboBox { padding-right: 30px; }
+QComboBox:hover { background: #fbfbfb; }
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    width: 28px;
+    border: none;
+}
+QComboBox::down-arrow {
+    image: url(/etc/calamares/branding/kite/chevron-down.png);
+    width: 12px;
+    height: 12px;
+}
+QComboBox QAbstractItemView {
+    background: #ffffff;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    border-radius: 8px;
+    padding: 4px;
+    outline: none;
+    selection-background-color: #dde9fb; /* accent-soft */
+    selection-color: #1b1b1b;
+}
+
+/* ---- check boxes (accent, white tick, 4 px) and radio buttons ---- */
+QCheckBox,
+QRadioButton { spacing: 10px; color: #1b1b1b; }
+QCheckBox::indicator {
+    width: 18px;
+    height: 18px;
+    border: 1px solid rgba(0, 0, 0, 0.45);
+    border-radius: 4px;
+    background: #ffffff;
+}
+QCheckBox::indicator:hover { background: #f3f3f3; }
+QCheckBox::indicator:checked {
+    border: 1px solid palette(highlight);
+    background: palette(highlight);
+    image: url(/etc/calamares/branding/kite/check.png);
+}
+QCheckBox::indicator:disabled { border-color: rgba(0, 0, 0, 0.2); background: #fbfbfb; }
+QRadioButton::indicator {
+    width: 18px;
+    height: 18px;
+    border: 1px solid rgba(0, 0, 0, 0.45);
+    border-radius: 10px;
+    background: #ffffff;
+}
+QRadioButton::indicator:hover { background: #f3f3f3; }
+QRadioButton::indicator:checked {
+    border: 5px solid palette(highlight);
+    background: #ffffff;
+    width: 10px;
+    height: 10px;
+}
+
+/* ---- lists (keyboard layouts, time zones): white cards ---- */
+QListView,
+QTreeView,
+QTableView {
+    background: #ffffff;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 8px;
+    padding: 4px;
+    outline: none;
+    color: #1b1b1b;
+}
+QListView::item,
+QTreeView::item {
+    min-height: 30px;
+    padding: 0 8px;
+    border-radius: 4px;
+}
+QListView::item:hover,
+QTreeView::item:hover { background: rgba(0, 0, 0, 0.04); }
+QListView::item:selected,
+QTreeView::item:selected {
+    background: #dde9fb; /* accent-soft */
+    color: #1b1b1b;
+}
+QHeaderView::section {
+    background: #ffffff;
+    border: none;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+    padding: 6px 8px;
+    color: rgba(0, 0, 0, 0.62);
+    font-weight: 600;
+}
+
+/* ---- scroll bars: thin, a pill thumb, no arrows ---- */
+QScrollBar:vertical { width: 10px; background: transparent; margin: 2px; }
+QScrollBar:horizontal { height: 10px; background: transparent; margin: 2px; }
+QScrollBar::handle:vertical { min-height: 32px; border-radius: 3px; background: rgba(0, 0, 0, 0.30); }
+QScrollBar::handle:horizontal { min-width: 32px; border-radius: 3px; background: rgba(0, 0, 0, 0.30); }
+QScrollBar::handle:hover { background: rgba(0, 0, 0, 0.45); }
+QScrollBar::add-line,
+QScrollBar::sub-line { width: 0; height: 0; border: none; background: none; }
+QScrollBar::add-page,
+QScrollBar::sub-page { background: none; }
+QScrollArea { background: transparent; border: none; }
+QScrollArea > QWidget > QWidget { background: transparent; }
+
+/* ---- Welcome: the picture in a card ---- */
+#welcomeLogo {
+    background: #ffffff;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 8px;
+    padding: 8px;
+}
+
+/* ---- Partitions ---- */
+#m_previewBeforeFrame,
+#m_previewAfterFrame {
+    background: #ffffff;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 8px;
+}
+#m_itemsScrollArea { background: transparent; }
+
+/* ---- Summary: the sentence on top, then each part a heading and a card */
+#summaryTitle {
+    color: rgba(0, 0, 0, 0.62);
+    padding: 0 0 8px 0;
+}
+#summaryItemTitle {
+    font-size: 14pt;
+    font-weight: 600;
+    color: #1b1b1b;
+    padding: 8px 0 0 0;
+}
+#summaryItemBody,
+#summaryStep #qt_scrollarea_viewport > QWidget > QWidget > QWidget {
+    background: #ffffff;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 8px;
+    padding: 12px 16px;
+}
+#summaryStep #qt_scrollarea_viewport > QWidget > QWidget > QWidget QLabel { background: transparent; border: none; padding: 0; }
+
+/* ---- Install: the slides on the page's grey (show.qml draws the card),
+   the progress bar a pill, the step under it muted ---- */
+#slideshow,
+#qml,
+#slideshow QTabWidget::pane { border: none; background: transparent; }
+#exec-progress {
+    min-height: 6px;
+    max-height: 6px;
+    border: none;
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.10);
+    margin: 8px 16px;
+    text-align: center;
+    color: transparent;
+}
+#exec-progress::chunk { border-radius: 3px; background: palette(highlight); }
+#exec-message { color: rgba(0, 0, 0, 0.62); margin: 0 16px 8px 16px; }
+
+/* ---- the question before installing (and every message box): words on
+   the left, buttons on the right without icons. QMessageBox sizes itself
+   from its own text (a style sheet size on its label or icon would cut
+   the text off), so only the buttons are touched. ---- */
+QMessageBox { background: palette(window); }
+QDialogButtonBox { dialogbuttonbox-buttons-have-icons: 0; }
+QMessageBox QPushButton { min-width: 96px; }
+
+/* ---- tooltips ---- */
+QToolTip {
+    background: #ffffff;
+    color: #1b1b1b;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    border-radius: 5px;
+    padding: 6px 8px;
+}

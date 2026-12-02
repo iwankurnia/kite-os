@@ -13,7 +13,11 @@
   kitevm.py click NAME X Y [left|right|middle] [--double]
   kitevm.py move NAME X Y
   kitevm.py ocr NAME                   screenshot + print recognised text
-  kitevm.py wait NAME "text" [TIMEOUT] wait until text is on screen (OCR)
+  kitevm.py wait NAME "text" [TIMEOUT] [--nudge]
+                                       wait until text is on screen (OCR)
+                                       (--nudge: move the pointer a pixel
+                                       first each time, so a screen switched
+                                       off for being idle comes back)
   kitevm.py find NAME "regex" [--last] [--filled]
                                        print X Y of the text on screen (OCR), or exit 1
   kitevm.py clicktext NAME "regex" [TIMEOUT] [--last] [--filled] [--dx N] [--dy N]
@@ -271,10 +275,16 @@ def click_text(name, text, timeout=60, last=False, dx=0, dy=0, filled=False):
         time.sleep(3)
 
 
-def wait(name, text, timeout=600):
+def wait(name, text, timeout=600, nudge=False):
     end = time.time() + float(timeout)
     rx = re.compile(text, re.I)
+    step = 0
     while time.time() < end:
+        if nudge:
+            # Near the left edge, clear of windows and the taskbar.
+            step ^= 1
+            move(name, 4 + step, H // 3)
+            time.sleep(1)
         t = ocr(name)
         if rx.search(t):
             return True
@@ -427,7 +437,8 @@ def main():
     elif cmd == "ocr":
         print(ocr(name))
     elif cmd == "wait":
-        ok = wait(name, rest[0], rest[1] if len(rest) > 1 else 600)
+        args = [r for r in rest if r != "--nudge"]
+        ok = wait(name, args[0], args[1] if len(args) > 1 else 600, "--nudge" in rest)
         print("found" if ok else "TIMEOUT")
         return 0 if ok else 1
     elif cmd == "find":

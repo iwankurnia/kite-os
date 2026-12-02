@@ -64,6 +64,10 @@ export QT_QPA_PLATFORM="wayland;xcb"
 # Qt apps (VLC, ...) take GTK's look: colours, fonts, dialogs (the
 # qt5/qt6-gtk-platformtheme packages are on the ISO).
 export QT_QPA_PLATFORMTHEME=gtk3
+# Qt learns about client-side title bars late through xdg-decoration and then
+# squeezes its title bar into fixed-size dialogs (clipped buttons); telling it
+# from the start avoids that for every Qt app (kite-install does the same).
+export QT_WAYLAND_DISABLED_INTERFACES=zxdg_decoration_manager_v1
 export ELECTRON_OZONE_PLATFORM_HINT=auto
 export SDL_VIDEODRIVER="wayland,x11"
 export _JAVA_AWT_WM_NONREPARENTING=1

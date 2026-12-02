@@ -11,7 +11,10 @@ welcomeExpandingLogo: true
 # window cannot move itself up, so on a 768-pixel screen (the Chromebook's)
 # Back and Install ended up behind the taskbar.
 windowExpanding: noexpand
-windowSize: 800px,560px
+# As tall as fits above the 40 px taskbar on a 1366 x 768 screen with Qt's
+# own title bar (660 + 33 < 728); kite-place shrinks it to the work area on
+# a smaller (or scaled) screen, never below Calamares's 800 x 520.
+windowSize: 1100px,660px
 windowPlacement: center
 strings:
     productName:         KiteOS
@@ -26,7 +29,9 @@ strings:
     knownIssuesUrl:      https://github.com/iwankurnia/kite-os/issues
     releaseNotesUrl:     https://github.com/iwankurnia/kite-os/releases
     donateUrl:           https://github.com/iwankurnia/kite-os
-sidebar: widget
+# The side bar is calamares-sidebar.qml (KiteOS Settings' look); the
+# Back / Next / Cancel row stays Qt widgets (stylesheet.qss).
+sidebar: qml
 navigation: widget
 images:
     productLogo:         "kite-logo.png"

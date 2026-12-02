@@ -19,7 +19,8 @@
 # compositor ([idle] dpms_timeout). In the live session (boot=live on the
 # kernel's command line) nothing here locks the screen, not for being idle,
 # not before sleep and not when logind asks: nobody trying KiteOS from the
-# stick knows the live account's password.
+# stick knows the live account's password. Nor does it put the computer to
+# sleep: an install left running would stop half-way. Only dimming stays.
 #
 # This script ends by becoming swayidle, so one process remains. swayidle
 # sleeps until the compositor tells it that the seat is idle (the
@@ -32,7 +33,7 @@ DEFAULT=600
 ON_BATTERY=300
 
 case ${1:-} in
-    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --print) print=1 ;;
     "") print=0 ;;
     *) echo "kite-idle: unknown option $1 (see --help)" >&2; exit 2 ;;
@@ -61,7 +62,7 @@ fi
 
 live=0
 case " $(cat "${KITE_CMDLINE:-/proc/cmdline}" 2>/dev/null) " in
-    *" boot=live "*) live=1 lock_after=0 ;;
+    *" boot=live "*) live=1 lock_after=0 sleep_battery=0 sleep_plugged=0 ;;
 esac
 
 set -- -w

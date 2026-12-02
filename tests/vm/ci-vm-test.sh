@@ -202,7 +202,7 @@ has   "live: the shell's polkit agent answers password prompts" 'grep -h "polkit
 # Nothing locks the live session: not for being idle, not before sleep, not
 # when logind asks. Both what kite-idle would start and the swayidle that
 # kite-autostart did start.
-has   "live: no lock for being idle or sleep (nobody knows the live password)" 'o=$(/usr/lib/kite/shell/kite-idle --print 2>&1); r=$(pgrep -a swayidle); case "$o $r" in *kite-lock*) echo "LOCKS: $o / $r" ;; "swayidle -w"*swayidle\ -w*) echo "NO-LOCK: $r" ;; *) echo "UNEXPECTED: $o / ${r:-no swayidle running}" ;; esac' '^NO-LOCK: '
+has   "live: no lock and no sleep for being idle (nobody knows the live password; an install must not stop)" 'o=$(/usr/lib/kite/shell/kite-idle --print 2>&1); r=$(pgrep -a swayidle); case "$o $r" in *kite-lock*) echo "LOCKS: $o / $r" ;; *"kite-idle-sleep sleep"*) echo "SLEEPS: $o / $r" ;; "swayidle -w"*swayidle\ -w*) echo "NO-LOCK: $r" ;; *) echo "UNEXPECTED: $o / ${r:-no swayidle running}" ;; esac' '^NO-LOCK: '
 lacks "live: no XFCE, LightDM or picom installed" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" "xfce4*" xfwm4 "lightdm*" picom 2>/dev/null' '^ii '
 has   "live: VLC plays audio and video by default" "$GUI"' echo "$(xdg-mime query default video/mp4) $(xdg-mime query default audio/mpeg) $(command -v vlc)"' '^vlc.desktop vlc.desktop /usr/bin/vlc$'
 has   "live: folders open in KiteOS Files" "$GUI"' xdg-mime query default inode/directory' '^kite-files.desktop$'
@@ -297,18 +297,21 @@ run_installer() {
         k keys "$VM" alt-i && row INFO "installer: Install found" "pressed with Alt+I (OCR found no button)"
     } || die "no Back/Install buttons on the Summary page"
     sleep 4; shot "${S}39-inst-confirm"
-    # "Install Now" is the dialog's default button, so Return presses it when
-    # OCR cannot read the label (seen in the BIOS run, 2026-12-01: keyboard
-    # mnemonics underlined the buttons' letters); a wrong press shows up below
-    # as an install that never finishes
-    if ! k clicktext "$VM" 'Install Now' 60 >/dev/null; then
+    # When OCR cannot read "Install Now" (seen in the BIOS run, 2026-12-01,
+    # and with the accent focus line round it, 2026-12-02), its own keyboard
+    # mnemonic presses it: "&Install Now", Alt+I, whichever button has the
+    # focus (checked in the rig, 2026-12-02). A wrong press shows up below
+    # as an install that never finishes.
+    if ! k clicktext "$VM" 'Install Now' 30 >/dev/null; then
         shot "${S}39-inst-confirm-ocr"
-        k keys "$VM" ret
-        row INFO "${P}installer: Install Now" "label not read by OCR; pressed Return, the dialog's default button (${S}39-inst-confirm-ocr.png)"
+        k keys "$VM" alt-i
+        row INFO "${P}installer: Install Now" "label not read by OCR; pressed Alt+I, the button's mnemonic (${S}39-inst-confirm-ocr.png)"
     fi
     TI=$(date +%s)
     log "installing"
-    if k wait "$VM" 'All done|has been installed|Installation Failed' 3600 >/dev/null; then
+    # --nudge: the pointer moves before each look, so a screen the compositor
+    # switched off for being idle comes back on.
+    if k wait "$VM" 'All done|has been installed|Installation Failed' 3600 --nudge >/dev/null; then
         shot "${S}40-inst-finished"
         SUMMARY=$(k ocr "$VM")
         grep -qi 'Installation Failed' <<< "$SUMMARY" && die "installation failed (${S}40-inst-finished.png)"
@@ -344,7 +347,7 @@ k stop "$VM"; sleep 3
 
 # ------------------------------------------------------- installed system --
 k start "$VM" --disk "$KITEVM_DIR/emmc.qcow2" || die "installed system did not start"
-if k wait "$VM" "$FULL|Password" 600 >/dev/null; then
+if k wait "$VM" "$FULL|Password" 600 --nudge >/dev/null; then
     sleep 5; shot 50-login; row PASS "installed: login screen" "50-login.png"
 else shot 50-login; row FAIL "installed: login screen" "user not shown (50-login.png)"; fi
 k type "$VM" "$PASS"; k keys "$VM" ret

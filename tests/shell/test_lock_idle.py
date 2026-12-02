@@ -49,12 +49,17 @@ LIVE = "BOOT_IMAGE=/live/vmlinuz boot=live components quiet splash username=kite
 
 
 @pytest.mark.parametrize("power", [None, "saving"])
-def test_live_session_never_locks(tmp_path, power):
+def test_live_session_never_locks_or_sleeps(tmp_path, power):
     # Nobody trying KiteOS from the stick knows the live password: no lock
-    # for being idle, before sleep or on logind's lock signal; dimming and
-    # sleep stay.
+    # for being idle, before sleep or on logind's lock signal. No sleep
+    # either (an install left running would stop half-way): only dimming.
     out = run(tmp_path, power, None, cmdline=LIVE).stdout.strip()
-    assert out == "swayidle -w %s %s" % (DIM, SLEEP)
+    assert out == "swayidle -w %s" % DIM
+
+
+def test_live_session_never_sleeps_whatever_idle_conf_says(tmp_path):
+    out = run(tmp_path, None, "SLEEP_ON_BATTERY=60\nSLEEP_PLUGGED_IN=90\n", cmdline=LIVE).stdout
+    assert "sleep" not in out.replace("kite-idle-sleep", "")
 
 
 def test_live_session_never_locks_whatever_idle_conf_says(tmp_path):
