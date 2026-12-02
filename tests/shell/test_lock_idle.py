@@ -91,3 +91,40 @@ def test_quiet_without_swayidle(tmp_path):
         os.symlink(src, str(tmp_path / tool))
     result = subprocess.run(["/bin/sh", IDLE], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     assert result.returncode == 0 and result.stdout == b"" and result.stderr == b""
+
+
+# ------------------------------- the compositor's screen-off in the live session
+SHELL_CONFIG = os.path.abspath(os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr", "bin", "kite-shell-config"))
+DATA = os.path.abspath(os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr", "share", "kite", "shell"))
+
+
+def built(tmp_path, cmdline, *choice):
+    """Wayfire's [idle] section as kite-shell-config writes it for CMDLINE,
+    after `set` CHOICE (SECTION KEY VALUE) when given."""
+    (tmp_path / "cmdline").write_text(cmdline + "\n")
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp_path),
+           "XDG_CONFIG_HOME": str(tmp_path / "config"), "KITE_SHELL_DATA": DATA,
+           "KITE_CMDLINE": str(tmp_path / "cmdline"), "KITE_KEYBOARD_FILE": str(tmp_path / "none"),
+           "KITE_WAYFIRE_PLUGINS": str(tmp_path / "no-plugins"), "KITE_DMI_DIR": str(tmp_path / "no-dmi")}
+    args = ["set"] + list(choice) if choice else ["build"]
+    subprocess.run(["python3", SHELL_CONFIG] + args, env=env, check=True)
+    text = (tmp_path / "config" / "kite" / "wayfire.ini").read_text()
+    section = text.split("[idle]\n", 1)[1].split("\n[", 1)[0]
+    return dict(line.split(" = ", 1) for line in section.splitlines() if " = " in line)
+
+
+def test_installed_system_switches_the_screen_off_as_kiteos_ships_it(tmp_path):
+    idle = built(tmp_path, "BOOT_IMAGE=/boot/vmlinuz root=UUID=x ro quiet")
+    assert idle["dpms_timeout"] == "300" and idle["screensaver_timeout"] == "-1"
+
+
+def test_live_session_never_switches_the_screen_off(tmp_path):
+    # Wayfire's own screen-off would black the screen half-way through an
+    # install watched from the stick (owner, 2026-12-02).
+    assert built(tmp_path, LIVE)["dpms_timeout"] == "-1"
+
+
+def test_live_session_screen_stays_on_whatever_the_shell_sets(tmp_path):
+    # kiteshell.power sets a screen-off time per power source through `set`
+    assert built(tmp_path, LIVE, "idle", "dpms_timeout", "120")["dpms_timeout"] == "-1"
+    assert built(tmp_path, "root=UUID=x noboot=livex", "idle", "dpms_timeout", "120")["dpms_timeout"] == "120"

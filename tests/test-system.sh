@@ -172,6 +172,10 @@ check "ISO: the installer's Qt Wayland plug-in, removed after the install" bash 
     "grep -qx qt6-wayland '$LISTS/kite-live.list.chroot' && grep -q \"'qt6-wayland'\" '$CAL/modules/packages.conf'"
 check "ISO apps: VS Code (Microsoft repo, pinned key) and git" bash -c "grep -qx code '$LISTS/kite-apps.list.chroot' && grep -qx git '$LISTS/kite-apps.list.chroot' && grep -q '^\"vscode|https://packages.microsoft.com/keys/microsoft.asc|EB3E94ADBE1229CF|deb \[arch=amd64\] https://packages.microsoft.com/repos/code stable main\"' '$REPO/scripts/fetch-vendor-keys.sh'"
 check "installer has no Desktop page (one layout)" bash -c "! grep -q packagechooser '$CAL/settings.conf'"
+# QML's font has pointSize and pixelSize, no pointSizeF: the side bar read
+# "undefined" and stayed at 10 pt while the pages grew with the text scale.
+check "installer side bar and slides: text size from the pages' font (pointSize, no pointSizeF)" bash -c \
+    "for q in '$CAL/branding/kite/calamares-sidebar.qml' '$CAL/branding/kite/show.qml'; do ! grep -q '[A-Za-z]\.pointSizeF'\"\$q\" && grep -q 'appFont: Qt.application.font' \"\$q\" && grep -q 'appFont.pointSize > 0 ? appFont.pointSize' \"\$q\" || exit 1; done"
 check "installer: greetd instead of Debian's displaymanager step (LightDM)" bash -c \
     "! grep -q '^  - displaymanager' '$CAL/settings.conf' && [ ! -e '$CAL/modules/displaymanager.conf' ] && grep -q '^  - shellprocess@kite-login' '$CAL/settings.conf' && grep -q 'config:   shellprocess-kite-login.conf' '$CAL/settings.conf' && grep -q '/usr/lib/kite/installer/login-setup' '$CAL/modules/shellprocess-kite-login.conf'"
 check "installer: the login screen is set up after the person is made and before the boot loader" bash -c \

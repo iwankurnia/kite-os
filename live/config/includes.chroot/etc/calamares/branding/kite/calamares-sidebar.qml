@@ -41,8 +41,15 @@ Rectangle {
         return index < icons.length ? icons[index] : ""
     }
     readonly property color ink: pal.windowText
-    // The desktop's text size (GTK's font through Qt, with the text scale).
-    readonly property real base: Qt.application.font.pointSizeF > 0 ? Qt.application.font.pointSizeF : 10
+    // The desktop's text size: the font the pages' widgets and the style
+    // sheet use (GTK's, through Qt's GTK platform theme, so the text scale
+    // chosen in Settings is in it). QML's font has pointSize (a real) and
+    // pixelSize, no pointSizeF: reading that gave "undefined", so the side
+    // bar stayed at 10 pt while the pages grew. A font given in pixels is
+    // turned into points at 96 dpi.
+    readonly property font appFont: Qt.application.font
+    readonly property real base: appFont.pointSize > 0 ? appFont.pointSize
+                                 : (appFont.pixelSize > 0 ? appFont.pixelSize * 0.75 : 10)
     readonly property color soft: Qt.rgba(pal.highlight.r, pal.highlight.g, pal.highlight.b, 0.14)
 
     Row {

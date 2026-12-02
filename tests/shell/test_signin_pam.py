@@ -86,6 +86,57 @@ def test_off_also_clears_the_x11_desktops_file_and_migrate_carries_ticks(tmp_pat
     assert (pam / "greetd").read_text() == GREETD
 
 
+POLKIT = "#%PAM-1.0\n@include common-auth\n@include common-account\n@include common-password\n"
+
+
+def test_refresh_adds_the_skip_lines_to_an_old_admin_block(tmp_path, monkeypatch):
+    """An upgrade (kite-shell's postinst): a polkit-1 block written before the
+    "Use your password instead" lines gets them, for the methods already on,
+    and nothing else changes."""
+    tool, pam = load_tool(tmp_path, monkeypatch)
+    (tmp_path / "vendor" / "polkit-1").write_text(POLKIT)
+    (pam / "sudo").write_text("#%PAM-1.0\n@include common-auth\n@include common-account\n")
+    assert tool.refresh() == []                                          # nothing on: nothing changes
+    assert not (pam / "polkit-1").exists()
+    assert tool.switch("face", "admin", True) == 0 and tool.switch("fingerprint", "admin", True) == 0
+    today = (pam / "polkit-1").read_text()
+    sudo = (pam / "sudo").read_text()
+    assert today.count("kite-auth-notice skip-") == 2
+    old = "\n".join(row for row in today.split("\n") if "skip-" not in row)
+    (pam / "polkit-1").write_text(old)                                   # as an earlier kite-signin left it
+    os.chmod(str(pam / "polkit-1"), 0o644)
+    assert tool.refresh() == [str(pam / "polkit-1")]
+    assert (pam / "polkit-1").read_text() == today
+    assert oct(os.stat(str(pam / "polkit-1")).st_mode)[-3:] == "644"
+    assert (pam / "sudo").read_text() == sudo                            # already in today's form
+    assert tool.refresh() == []                                          # idempotent
+    text = (pam / "polkit-1").read_text()
+    assert text.index(tool.END) < text.index("@include common-auth")     # the password path stays
+    assert tool.state()[("face", "admin")] and tool.state()[("fingerprint", "admin")]
+
+
+def test_refresh_never_drops_a_method_whose_module_is_gone(tmp_path, monkeypatch):
+    tool, pam = load_tool(tmp_path, monkeypatch)
+    (tmp_path / "vendor" / "polkit-1").write_text(POLKIT)
+    assert tool.switch("face", "admin", True) == 0
+    old = "\n".join(row for row in (pam / "polkit-1").read_text().split("\n") if "skip-" not in row)
+    (pam / "polkit-1").write_text(old)
+    (tmp_path / "pam-configs" / "howdy").unlink()                        # Howdy removed since
+    assert tool.refresh() == []
+    assert (pam / "polkit-1").read_text() == old
+
+
+def test_postinst_refreshes_only_an_old_polkit_block():
+    with open(os.path.join(PKG, "DEBIAN", "postinst"), encoding="utf-8") as f:
+        post = f.read()
+    at = post.index("kite-signin --refresh")
+    guard = post[post.rindex("if [", 0, at):at]
+    assert "/etc/pam.d/polkit-1" in post[post.rindex("pk=", 0, at):at]
+    assert "grep -q '^# KiteOS sign-in (kite-signin): begin'" in guard   # a block is there
+    assert "! grep -q 'kite-auth-notice skip-'" in guard                 # without the skip lines
+    assert post.index('if [ "$1" = configure ]') < at
+
+
 def test_kind_of_messages():
     assert signin.kind_of("Place your right index finger on the fingerprint reader") == "fingerprint"
     assert signin.kind_of("Swipe your right index finger across the fingerprint reader") == "fingerprint"

@@ -21,7 +21,12 @@ Presentation
         onTriggered: presentation.goToNextSlide()
     }
 
-    readonly property real base: Qt.application.font.pointSizeF > 0 ? Qt.application.font.pointSizeF : 10
+    // The pages' text size (GTK's font with the text scale, through Qt).
+    // QML's font has pointSize and pixelSize, no pointSizeF (as in
+    // calamares-sidebar.qml).
+    readonly property font appFont: Qt.application.font
+    readonly property real base: appFont.pointSize > 0 ? appFont.pointSize
+                                 : (appFont.pixelSize > 0 ? appFont.pixelSize * 0.75 : 10)
 
     component Card: Rectangle {
         property alias title: heading.text

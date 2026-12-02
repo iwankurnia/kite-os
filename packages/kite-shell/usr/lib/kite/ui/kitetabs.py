@@ -157,3 +157,48 @@ def key_action(key, ctrl=False, shift=False, alt=False, terminal=False):
             return None
         return ("new",) if lower == "t" else ("close",)
     return None
+
+
+# ------------------------------------------- a tab dropped near its strip --
+# A tab let go of just under its own tab bar was meant to stay, not to leave
+# for a window of its own (owner, 2026-12-02): a drop up to this far below
+# the bar, anywhere across the window, counts as back on the strip. Only a
+# drop further down, or outside the window, opens a new window. Pixels at
+# text scale 1.0; it grows with the text scale, as the bar does.
+TEAR_TOLERANCE = 50
+
+
+def tear_tolerance(text_scale=1.0):
+    """The tolerance in pixels at TEXT_SCALE (Settings' text size)."""
+    try:
+        text_scale = float(text_scale)
+    except (TypeError, ValueError):
+        text_scale = 1.0
+    return int(round(TEAR_TOLERANCE * (text_scale if text_scale > 0 else 1.0)))
+
+
+def drop_on_strip(x, y, window, bar_bottom, tolerance):
+    """Does a tab let go of at (X, Y) count as back on its own strip?
+    WINDOW is the window's visible area (left, top, right, bottom) and
+    BAR_BOTTOM the tab bar's lower edge, all in the same coordinates as X
+    and Y. Yes inside the window from its top down to TOLERANCE below the
+    bar; no below that and anywhere outside the window. X or Y None (the
+    pointer's place unknown): no, a new window as before."""
+    if x is None or y is None:
+        return False
+    left, top, right, bottom = window
+    if not (left <= x < right and top <= y < bottom):
+        return False
+    return y <= bar_bottom + tolerance
+
+
+def nearest_slot(x, slots):
+    """The index of the tab nearest X along the row; SLOTS are the tabs'
+    (left, right) in order. A place over a tab is that tab; between or past
+    the tabs, the one whose middle is nearest. None when there are no tabs."""
+    if not slots:
+        return None
+    for i, (left, right) in enumerate(slots):
+        if left <= x < right:
+            return i
+    return min(range(len(slots)), key=lambda i: abs(x - (slots[i][0] + slots[i][1]) / 2.0))

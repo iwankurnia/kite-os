@@ -18,6 +18,13 @@ first.
                                      package; changes nothing where nothing
                                      was ticked
 
+  kite-signin --refresh              (root) rewrite each block that is
+                                     there in today's form, for the methods
+                                     it already has (the package, on an
+                                     upgrade: blocks written before the
+                                     "Use your password instead" lines);
+                                     changes nothing where nothing is on
+
 Settings > Sign-in options runs it through pkexec (polkit org.kiteos.signin:
 an administrator's password every time).
 
@@ -236,11 +243,39 @@ def migrate():
     return 0
 
 
+def refresh():
+    """Every block that is there, written again in today's form for the
+    methods it already has: a block from before the polkit-1 skip lines gets
+    them. Never switches a method on or off: a file whose block would lose a
+    method (its module gone) is left as it is, and a file without a block is
+    not touched. Returns the files changed."""
+    changed = []
+    for services in PLACES.values():
+        for service in services:
+            path = service_file(service)[0]
+            text = read(path) if path and os.path.exists(path) else None
+            on = methods_in(text)
+            if not on:
+                continue
+            new = with_block(text, service, on)
+            if new is None or new == text or methods_in(new) != on:
+                continue
+            with open(path + ".kite-new", "w") as f:
+                f.write(new)
+            shutil.copymode(path, path + ".kite-new")
+            os.replace(path + ".kite-new", path)
+            changed.append(path)
+    return changed
+
+
 def main(args):
-    if args == ["--migrate"]:
+    if args in (["--migrate"], ["--refresh"]):
         if os.geteuid() != 0:
             print("kite-signin: run it as root", file=sys.stderr)
             return 1
+        if args == ["--refresh"]:
+            refresh()
+            return 0
         return migrate()
     if not args:
         for (method, place), on in sorted(state().items()):

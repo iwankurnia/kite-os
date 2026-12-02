@@ -37,6 +37,16 @@ if [ "$1" = configure ]; then
     if [ -e /usr/share/icons/DMZ-White/cursor.theme ]; then
         update-alternatives --set x-cursor-theme /usr/share/icons/DMZ-White/cursor.theme >/dev/null 2>&1 || true
     fi
+    # Fingerprint or face for administrator tasks, switched on before the
+    # password prompt could leave them out ("Use your password instead"):
+    # the block in polkit-1 is written again with its skip lines, for the
+    # methods already on. Nothing on: nothing changes; the password stays.
+    pk=/etc/pam.d/polkit-1
+    if [ -f "$pk" ] && grep -q '^# KiteOS sign-in (kite-signin): begin' "$pk" \
+            && ! grep -q 'kite-auth-notice skip-' "$pk" && [ -x /usr/lib/kite/kite-signin ]; then
+        /usr/lib/kite/kite-signin --refresh || \
+            echo "kite-shell: the password prompt's fingerprint/face lines were not updated; switch them off and on in Settings > Sign-in options" >&2
+    fi
     systemctl set-default graphical.target >/dev/null 2>&1 || true
     # three-finger touchpad gestures (Task view, switching windows)
     systemctl enable kite-gestures.service >/dev/null 2>&1 || true
