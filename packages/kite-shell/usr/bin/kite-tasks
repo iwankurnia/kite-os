@@ -73,6 +73,10 @@ DESKTOP_SHELL = {"systemd", "(sd-pam)", "wayfire", "Xwayland", "kite-shell", "ki
                  "kite-idle", "swayidle", "kite-lock", "kite-greeter", "greetd", "cage", "dbus-run-sessio",
                  "dbus-daemon", "dbus-broker", "at-spi-bus-laun", "at-spi2-registr", "gnome-keyring-d"}
 INTERPRETERS = ("python", "perl", "ruby", "node", "sh", "bash", "dash")
+# One process that serves several KiteOS apps (Files, Text Editor, Settings
+# ...; /usr/lib/kite/apps/kite-apphost): its row says so, since ending it
+# closes all of them.
+APP_HOSTS = {"kite-apphost": {"name": "KiteOS apps (Files, Text Editor, Settings …)", "icon": "kite-start"}}
 # Startup entries KiteOS needs: password prompts (the polkit agent) and the
 # keyring. The lock screen, idle and lid handling are part of the session
 # itself (kite-autostart), not start-up entries. Shown, not switchable.
@@ -514,7 +518,9 @@ def group_processes(procs, uid, index, window_pids=None, admin=False, window_app
         mine = p.uid == uid
         shell = p.comm in DESKTOP_SHELL
         app = None
-        if mine and not shell:
+        if mine and not shell and prog in APP_HOSTS:
+            app = APP_HOSTS[prog]
+        elif mine and not shell:
             for pid in sorted(pids):
                 if window_apps and pid in window_apps:
                     app = index.find_id(window_apps[pid])

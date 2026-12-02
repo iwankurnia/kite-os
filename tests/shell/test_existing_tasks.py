@@ -166,6 +166,18 @@ def test_python_app_by_its_script(world):
     assert groups(kt, {460}, window_apps={460: "kite-text"})["Text Editor"]["icon"] == "kite-text"
 
 
+def test_the_app_host_is_named_for_what_it_holds(world):
+    """kite-apphost (started by D-Bus, under the session bus) serves Files,
+    Text Editor ... in one process: one row that says so, whatever window
+    the compositor names first."""
+    mk(os.environ["KITE_PROC"], 480, "kite-apphost", 50, 1000, "/usr/bin/python3.13",
+       ["/usr/bin/python3", "/usr/lib/kite/apps/kite-apphost"])
+    kt = load()
+    g = [g for g in kt.group_processes(kt.list_procs(), 1000, kt.AppIndex(), {480}, False, {480: "kite-files"})
+         if 480 in g["pids"]][0]
+    assert g["name"].startswith("KiteOS apps") and g["kind"] == "app" and g["endable"]
+
+
 # ------------------------------------------------------------- window list --
 def test_app_windows_from_views():
     kt = load()

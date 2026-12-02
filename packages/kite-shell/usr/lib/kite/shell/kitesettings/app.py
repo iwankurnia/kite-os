@@ -423,7 +423,7 @@ class SettingsWindow(kiteui.Window):
         return False
 
 
-class Settings(Gtk.Application):
+class Settings(kiteui.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.window = None
@@ -434,8 +434,6 @@ class Settings(Gtk.Application):
         action = Gio.SimpleAction.new("open-page", GLib.VariantType.new("s"))
         action.connect("activate", lambda _a, page: self.open(page.get_string()))
         self.add_action(action)
-        for sig in (signal.SIGTERM, signal.SIGINT):
-            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self.on_signal)
 
     def on_signal(self):
         for window in Gtk.Window.list_toplevels():     # an open dialog has its own loop: close it first
@@ -484,4 +482,8 @@ def main(argv):
         print("\n".join(PAGES))
         return 0
     GLib.set_prgname("kite-settings")
-    return Settings().run(argv)
+    app = Settings()
+    # (in kite-apphost the host handles the signals for all its apps)
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, app.on_signal)
+    return app.run(argv)

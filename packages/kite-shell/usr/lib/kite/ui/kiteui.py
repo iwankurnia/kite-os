@@ -37,16 +37,33 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
 CSS = os.environ.get("KITE_UI_CSS", "/usr/share/kite/ui/kite-ui.css")
 _loaded = False
+_css_files = set()          # each CSS file is put on the screen once (apps sharing kite-apphost)
+
+
+class Application(Gtk.Application):
+    """Gtk.Application for a KiteOS app. The same as Gtk.Application, except
+    that several of them can live in one process (kite-apphost): GTK 3
+    exports its profiler at the fixed path /org/gtk/Profiler for every
+    application, so a second one in a process fails to register. The
+    profiler (GTK Inspector's) is all that is left out."""
+
+    def do_dbus_register(self, connection, object_path):
+        return Gio.Application.do_dbus_register(self, connection, object_path)
+
+    def do_dbus_unregister(self, connection, object_path):
+        Gio.Application.do_dbus_unregister(self, connection, object_path)
 
 
 def init(name=None, extra_css=None):
     """Load the shared look (and an app's own CSS file after it). NAME becomes
     the program name, which is the window's app id on Wayland: the taskbar
-    finds NAME.desktop by it, so name the launcher file the same."""
+    finds NAME.desktop by it, so name the launcher file the same. (In
+    kite-apphost the host sets the program name for each window as it is
+    shown, so every window keeps its own app's id.)"""
     global _loaded
     if name:
         GLib.set_prgname(name)
@@ -55,8 +72,9 @@ def init(name=None, extra_css=None):
         return
     paths = ([] if _loaded else [CSS]) + ([extra_css] if extra_css else [])
     for path in paths:
-        if not os.path.isfile(path):
+        if path in _css_files or not os.path.isfile(path):
             continue
+        _css_files.add(path)
         provider = Gtk.CssProvider()
         try:
             provider.load_from_path(path)
@@ -908,6 +926,10 @@ class TitleTab(Gtk.EventBox):
             except (TypeError, ValueError):
                 Gtk.drag_finish(ctx, False, False, time)
                 return
+            if not same_app(Gtk.drag_get_source_widget(ctx), self):
+                # another app in the same process (kite-apphost): not our tab
+                Gtk.drag_finish(ctx, False, False, time)
+                return
             Gtk.drag_finish(ctx, True, False, time)
             self.strip.on_reorder(tab_id, self.tab)
             return
@@ -915,6 +937,31 @@ class TitleTab(Gtk.EventBox):
         Gtk.drag_finish(ctx, bool(uris), False, time)
         if uris:
             self.strip.on_drop(self.tab, uris, self)
+
+
+def window_app(widget):
+    """The Gtk.Application of WIDGET's window (or of the window a dialog
+    belongs to), or None."""
+    win = widget.get_toplevel() if widget is not None else None
+    for _ in range(8):
+        if not isinstance(win, Gtk.Window):
+            return None
+        app = win.get_application()
+        if app is not None:
+            return app
+        win = win.get_transient_for() or win.get_attached_to()
+        win = win.get_toplevel() if win is not None else None
+    return None
+
+
+def same_app(a, b):
+    """True when widgets A and B belong to the same app. Drag targets with
+    Gtk.TargetFlags.SAME_APP mean the same process, which several apps share
+    in kite-apphost."""
+    if a is None or b is None:
+        return False
+    app_a, app_b = window_app(a), window_app(b)
+    return app_a is None or app_b is None or app_a is app_b
 
 
 class TitleTabs(Gtk.Box):

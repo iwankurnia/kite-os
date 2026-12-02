@@ -1,5 +1,7 @@
 """The Gtk.Application: org.kiteos.Files, one process for all windows, gone
-when the last window closes (no background service)."""
+when the last window closes (no background service). Usually it lives in
+kite-apphost with the other KiteOS apps (host_command is the way in); run
+on its own (as root, or when the host cannot start) it is the same app."""
 import faulthandler
 import os
 import signal
@@ -29,7 +31,7 @@ recent:/// the files you opened lately.
 """
 
 
-class FilesApp(Gtk.Application):
+class FilesApp(kiteui.Application):
     def __init__(self):
         super().__init__(application_id="org.kiteos.Files",
                          flags=Gio.ApplicationFlags.HANDLES_OPEN)
@@ -79,6 +81,25 @@ class FilesApp(Gtk.Application):
                 continue
             self.open_window(path)
 
+    def host_command(self, argv, cwd):
+        """A command line handed over by kite-apphost: (exit status, message
+        for the person). The same as main() does on its own."""
+        args = [a for a in argv[1:] if a != "--new-window"]
+        if args and args[0] == "--properties":
+            if not args[1:]:
+                return 2, "kite-files: --properties needs a PATH"
+            path = command_args(args[1:2], cwd)[0]
+            if not os.path.lexists(path):
+                return 1, "kite-files: %s is not there" % path
+            self.show_properties(path)
+            return 0, ""
+        fixed = command_args(args, cwd)
+        if fixed:
+            self.open([Gio.File.new_for_commandline_arg_and_cwd(a, cwd or "/") for a in fixed], "")
+        else:
+            self.activate()
+        return 0, ""
+
     def stop_now(self):
         """SIGTERM: stop running copies (each removes its temporary file),
         close every window and dialog (also one inside a nested run loop),
@@ -123,15 +144,7 @@ def main(argv):
     if args and args[0] == "--properties":
         return properties_main(args[1:])
     # Paths relative to where we were started, before GApplication sees them.
-    fixed = [argv[0]]
-    for a in args:
-        special = places.special_location(a)
-        if special:
-            fixed.append(special + "///")           # computer: -> computer:/// (a URI GApplication keeps)
-        elif "://" in a:
-            fixed.append(a)
-        else:
-            fixed.append(os.path.abspath(os.path.expanduser(a)))
+    fixed = [argv[0]] + command_args(args, os.getcwd())
     app = FilesApp()
     # `kill -USR2 PID` prints every thread's Python stack to stderr (the
     # session log): how a hang is found on a real computer. Costs nothing.
@@ -140,6 +153,22 @@ def main(argv):
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: (app.stop_now(), False)[1])
     return app.run(fixed)
 
+
+
+def command_args(args, cwd):
+    """Command-line words as the URIs and paths GApplication keeps: paths
+    from CWD (a relative one as the person meant it), computer: as
+    computer:///."""
+    out = []
+    for a in args:
+        special = places.special_location(a)
+        if special:
+            out.append(special + "///")             # computer: -> computer:/// (a URI GApplication keeps)
+        elif "://" in a:
+            out.append(a)
+        else:
+            out.append(os.path.normpath(os.path.join(cwd or "/", os.path.expanduser(a))))
+    return out
 
 
 def properties_main(paths):

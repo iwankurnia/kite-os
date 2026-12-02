@@ -473,6 +473,87 @@ After the audit (`docs/AUDIT-desktop2.md`, section 3):
 - **Tabs** in the title bar for Files, Terminal and Text Editor (A4-17,
   A5-14).
 
+## The shared app host (kite-apphost, 2026-12-02)
+
+Approved by the owner after `docs/FOOTPRINT-v1-v2.md`: each KiteOS app was
+its own Python + GTK process (35–40 MiB PSS each) and took 0.35–0.58 s to
+show a window. Now most of them share one process, and the measurements
+before and after are in that file ("After the shared app host").
+
+- **One host, D-Bus activated**: `/usr/lib/kite/apps/kite-apphost` owns
+  `org.kiteos.Apps` (`/org/kiteos/Apps`, method `Launch(s app, as argv,
+  s cwd, a{ss} env) → (i status, s message)`, and `Status`), started by
+  D-Bus (`/usr/share/dbus-1/services/org.kiteos.Apps.service`) on the
+  first launch, not at sign-in. It imports GTK and `kiteui` once; an app's
+  own code on that app's first launch (`kiteapps/apphost.py` `APPS`).
+- **Each app stays itself**: its own `Gtk.Application` (id, single
+  instance, actions, keyboard shortcuts, `window-added`), registered on the
+  bus under its own name, so `gdbus call ... org.kiteos.Settings ...
+  org.gtk.Actions.Activate open-page` and a second start of the app on its
+  own still reach it. Its own Wayland app id: GTK sends the program name as
+  the app id when a window is mapped, so the host sets the program name of
+  the window's app in an emission hook on `map` (before GTK creates the
+  surface; about 165 calls and well under 1 ms per Files window). The
+  taskbar, pins, Alt+Tab and the .desktop files see `kite-files`,
+  `kite-text` ... as before. Apps derive from `kiteui.Application`, which
+  leaves out GTK 3's profiler export (a fixed object path that lets only one
+  `Gtk.Application` register per process).
+- **Launchers are clients**: `/usr/bin/kite-files` ... `exec
+  /usr/lib/kite/apps/kite-app APP STANDALONE "$@"`, a bash script that hands
+  the arguments (unchanged, quoted for GVariant), the current folder and
+  `XDG_ACTIVATION_TOKEN` / `DESKTOP_STARTUP_ID` over with one `gdbus call`
+  (no Python, no GTK: 5–7 ms in the rig) and prints what the app says
+  (`kite-settings nopage`, `kite-files --properties /missing`) with its exit
+  status. It runs the app on its own (`exec STANDALONE`) as root (pkexec,
+  sudo: never the person's host), with `KITE_APPHOST=0`, without a session
+  bus or gdbus, for `--help`/`--list`, and when the host cannot start or
+  answers 75 (the app is already running on its own, or the host failed to
+  load it). The host answers once the app has handled the command line, or
+  after 1 s at the latest when the app is in a modal dialog (a nested main
+  loop), so a client never waits for a dialog. The standalone programs are
+  unchanged and still work alone.
+- **Which apps**: Files, Text Editor, Calculator, Images, Screenshot and
+  Settings. **Not** Terminal (VTE and the shells in it: a crash of the host
+  would end every running shell, and its shells would get the host's
+  environment), Task Manager (it must stay usable when the host hangs, and
+  restarts itself as administrator), App Centre (long installs through
+  pkexec; another package). Settings is in by measurement (see the footprint
+  file): in the host it adds 7.3 MiB against 39.2 MiB as its own process,
+  and opens in 65–150 ms instead of 300 ms when the host is warm; the polkit agent names the app of the focused
+  window when a request comes from the host (`polkitagent.focused_app`), so
+  its prompts still say "Settings wants to …".
+- **Lifetime and battery**: it stays while any of its windows is open, and
+  exits 10 minutes after the last one closed (2 minutes when
+  `/run/kite/power` says `saving`, read when the last window closes;
+  `KITE_APPHOST_IDLE=SECONDS` in the activation environment overrides it).
+  One `timeout_add_seconds` exists only while it idles; nothing polls; with
+  no window open it runs `gc.collect()` and `malloc_trim(0)` once. Started
+  but never asked, it leaves after the same time. When the idle time runs
+  out it gives up its bus name first, so a launch from then on starts a new
+  host. SIGTERM: Files stops its copies cleanly (as on its own), then every
+  window closes and the host ends.
+- **Crash isolation, the trade-off**: a Python exception in one app is
+  caught by PyGObject (printed, the others go on), as before. A hard crash
+  (a segfault in GTK or a library) or a hang in one hosted app takes the
+  others' windows with it: unsaved text in Text Editor is lost when Files
+  crashes the host. The next launch starts a fresh host (D-Bus activation);
+  windows are not brought back. `faulthandler` writes the stack of a crash
+  to the session log, `kill -USR2 PID` the stacks of a hang. Terminal and
+  Task Manager are kept out for exactly this reason.
+- **What changed for the person**: `kite-text FILE` in a terminal returns
+  at once (the window is open) instead of waiting until the window is closed
+  when no Text Editor was open; use `KITE_APPHOST=0 kite-text FILE` for the
+  old waiting. Task Manager shows the host as one row, "KiteOS apps (Files,
+  Text Editor, Settings …)": ending it closes all of them. Child processes
+  an app starts (Open with, Open in Terminal) get the D-Bus activation
+  environment (kite-autostart's session variables, LANG) and start in the
+  home folder, not the launcher's environment and folder. GTK's
+  `SAME_APP` drag targets mean the same process: tab drags check the app
+  (`kiteui.same_app`), so a Text Editor tab cannot be dropped on Files'
+  tabs. Each CSS file is put on the screen once (`kiteui.init`); `files.css`
+  is now also loaded beside Text Editor's windows (its rules are classed
+  `kite-files-*`, except the rubber band's accent colour).
+
 ## Rules for an agent working on a package
 
 - Edit only the files your package owns, plus `tests/shell/test_<area>_*.py`.

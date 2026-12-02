@@ -256,7 +256,11 @@ KNOWN = {
     "kite-terminal": ("Terminal", "utilities-terminal"),
     "kite-text": ("Text Editor", "accessories-text-editor"),
     "kite-update": ("KiteOS Update", "system-software-update"),
+    "kite-apphost": ("KiteOS apps", "kite-start"),
 }
+# One process serving several apps (Files, Text Editor, Settings ...): the app
+# that asks is the one of its windows that has the focus.
+HOSTS = {"kite-apphost"}
 
 
 def program_name(argv):
@@ -348,12 +352,13 @@ def _shown(argv):
     return argv
 
 
-def app_from_chain(chain, index):
+def app_from_chain(chain, index, host_app=None):
     """{"name", "icon", "program"} of the app behind a request: the first
     program in CHAIN (nearest first) that is not a shell or a helper. A
     command-line tool typed in a terminal (nmcli, pkexec's program) is put
     down to the terminal app it was typed in. Name None when only the
-    session itself is found."""
+    session itself is found. HOST_APP() gives the app id of the focused
+    window when the request comes from kite-apphost (None: not known)."""
     found = None
     shell_seen = False
     for argv in chain:
@@ -366,6 +371,10 @@ def app_from_chain(chain, index):
             shell_seen = True
         if prog in PASS_ON:
             continue
+        if prog in HOSTS and host_app is not None:
+            hosted = host_app()
+            if hosted and (hosted in KNOWN or hosted in index):
+                prog, argv = hosted, [hosted]
         name, icon = KNOWN.get(prog) or index.get(prog) or (None, "")
         if found is None:
             found = dict(name=name, icon=icon, program=" ".join(_shown(argv)))
@@ -381,6 +390,17 @@ def app_from_chain(chain, index):
     prog = program_name(found["program"].split()) or "app"
     name = prog.replace("-", " ").replace("_", " ")
     return dict(found, name=name[:1].upper() + name[1:])
+
+
+def focused_app():
+    """The app id of the window with the focus (the compositor's list), or
+    None."""
+    try:
+        from . import wf
+        views = wf.order_views(wf.views() or [])
+    except Exception:            # noqa: BLE001 - no compositor: the host's own name is shown
+        return None
+    return (views[0].get("app-id") or None) if views else None
 
 
 # ---- who may allow it ----
@@ -638,7 +658,7 @@ class Prompt:
         self.person = self.people[0] if self.people else None
         pid = req.details.get("polkit.subject-pid")
         self.index = desktop_index(data_dirs())
-        self.app = app_from_chain(read_chain(pid), self.index)
+        self.app = app_from_chain(read_chain(pid), self.index, focused_app)
 
     # ---- the card ----
     def name_of(self, program):

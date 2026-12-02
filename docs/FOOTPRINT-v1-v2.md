@@ -285,3 +285,78 @@ desktop overhead.
   Python's start-up (KiteOS 2's apps) more than a fast laptop does.
 - **Memory pressure**: how each behaves with Brave open on the 4 GB
   Chromebook (zswap, earlyoom, the protected UI slice).
+
+## After the shared app host
+
+Measured on 2026-12-02 in a container of my own from `kite2-rig` (the same
+set-up as above: the branch's desktop list installed, kite-wayfire-plugins
+built, `--cpus 2 --memory 4g --init`, 1366×768, `balanced`), KiteOS 2 at
+549d92e as it was (**before**) and with the shared app host (**after**,
+`kite-apphost` and the `kite-app` clients; design in `docs/DESKTOP2.md`,
+"The shared app host"). The host serves Files, Text Editor and Settings of
+the four apps here; Terminal stays its own process. Each RAM run starts from
+a fresh session (every process of the user ended first), settles 85 s,
+then opens Files, Terminal, Text Editor and Settings one after another
+(8 s each), waits 12 s and takes three samples 30 s apart (they were
+identical). For the runs the host's idle time was set to 60 s
+(`KITE_APPHOST_IDLE`, so "after it exits" could be measured; the default is
+10 minutes) and the rig's headless variables (`NO_AT_BRIDGE`,
+`LIBGL_ALWAYS_SOFTWARE`, `GDK_BACKEND`) were put in the D-Bus activation
+environment, as kite-autostart does with the session's own on the device.
+
+RAM, PSS in MiB:
+
+| Measure | Before | After | Difference |
+|---|---:|---:|---:|
+| Session, no apps open | 199.8 | 200.2 | 0 |
+| Session, the four apps open | 378.9 | 335.4 | **−43.5 (−11 %)** |
+| What opening the four apps added | +179.1 | +135.2 | **−43.9 (−25 %)** |
+| The same without Wayfire (window buffers vary by ±10–20 MiB between runs) | +129.0 | +79.0 | −50.0 |
+| The apps' own processes | 149.6 (4 processes) | 95.7 (host 55.2 + Terminal 40.5) | −53.9 |
+| Files + Text Editor + Settings | 113.0 (39.5 + 34.9 + 38.6) | 55.2 (one host) | **−57.8 (−51 %)** |
+| Sum of RSS, session | 619.4 | 495.6 | −123.8 |
+| Processes in the session | 13 | 11 | −2 |
+| A second Files window (the app's process) | +4.5 | +6.2 (the host) | about the same: both were one process per app already |
+| All windows closed, 10 s later | 261.0 | 304.9 (host idling: 54.6) | +43.9 until the host exits |
+| After the host's idle exit | | 263.1 | as before (Wayfire keeps some of its buffers in both) |
+
+Opened one by one, the host grows by what each app adds: Files first 49.1
+(Files on its own: 48.0; the first app carries Python, GTK and the
+toolkit), then Text Editor +3.4 and Settings +7.3, against 36.3 and 39.2
+for them as their own processes. (Opening Terminal, a separate process,
+made the host's PSS fall by 4.6: PSS splits the shared libraries between
+the processes that map them.)
+
+Launch to a mapped window, ms (median of five, min–max), measured as above
+(`wlrctl toplevel find app_id:` every 25 ms from the spawn, the window
+closed and 6 s quiet between). **Cold**: no host running (killed before the
+launch), so it includes D-Bus starting the host and its GTK import.
+**Warm**: the host running (the app's window was closed 6 s before). Two
+runs after, one before; a second "before" run, taken while another
+container was running the test suite, was 358 / 215 / 261 / 352 ms and is
+left out as disturbed.
+
+| App | Before | After, cold host | After, warm host |
+|---|---:|---:|---:|
+| Files | 276 (247–392) | 352 (310–436); 296 (294–332) | **61 (61–66); 82 (60–257)** |
+| Text Editor | 209 (166–254) | 193 (187–250); 221 (214–250) | **31 (31–56); 35 (34–37)** |
+| Settings | 301 (296–343) | 335 (294–440); 353 (335–643) | **65 (62–165); 152 (64–157)** |
+| Terminal (not hosted) | 193 (167–245) | 163 (161–239); 222 (188–252) | 169; 192 (no host involved) |
+
+The client itself (`sh` → `kite-app` (bash) → `gdbus call`, the app
+already open so the host only raises it) took 5–7 ms; forwarding to an open
+app the old way (a second Python process importing GTK, then GApplication's
+own D-Bus call) took 150–165 ms. A cold host is about as quick as a
+standalone app was (it does the same imports, plus the D-Bus start and
+`gdbus`'s introspection round trip: Files and Settings 20–75 ms slower in
+these runs, within the noise of Text Editor's); every later launch within
+the idle time is 4–9 times quicker.
+
+Battery: with Files and Text Editor open and no input the host made no
+measurable wake-ups in 60 s (0 CPU ticks), and none in 30 s with no window
+open (one GLib timeout is armed then, for the idle exit; no timerfd while
+windows are open). It costs memory, not wake-ups, while it idles: about
+55 MiB PSS for up to 10 minutes after the last window closes (2 minutes in
+Battery saver), against nothing before. The device numbers to check: the
+cold start on the Chromebook's eMMC (Python's start-up dominates there),
+and whether 10 minutes is the right idle time on the 4 GB machine.
