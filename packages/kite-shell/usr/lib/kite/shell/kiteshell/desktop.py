@@ -1104,13 +1104,31 @@ class Desktop:
         action = context.get_selected_action()
         if folder is not None:
             self.into(folder, paths, action, are_paths=True)
+        elif action == Gdk.DragAction.LINK:
+            self.link_here(paths, (x, y))
         else:
-            op = "copy" if action == Gdk.DragAction.COPY else "move"
-            if action == Gdk.DragAction.LINK:
-                self.link_here(paths, (x, y))
-            else:
-                self.transfer(op, paths, at=(x, y))
+            self.transfer(self.drop_op(paths, self.dir), paths, at=(x, y))
         Gtk.drag_finish(context, True, False, time)
+
+    def drop_op(self, paths, dest):
+        """What a drop of PATHS on the folder DEST does, as in Files and
+        Windows: Shift moves, Ctrl copies, a plain drop moves on the same
+        drive and copies across drives. (GTK's suggested action is COPY
+        for every plain drag, so it is not asked.)"""
+        mods = 0
+        win = self.area.get_window()
+        seat = Gdk.Display.get_default().get_default_seat() if win is not None else None
+        if seat is not None:
+            mods = win.get_device_position(seat.get_pointer())[3]
+        if mods & Gdk.ModifierType.SHIFT_MASK and not mods & Gdk.ModifierType.CONTROL_MASK:
+            return "move"
+        if mods & Gdk.ModifierType.CONTROL_MASK:
+            return "copy"
+        try:
+            same = os.lstat(paths[0]).st_dev == os.stat(dest).st_dev
+        except OSError:
+            same = False
+        return "move" if same else "copy"
 
     def moved(self, ids, x, y):
         """Our own icons dropped on the desktop: where they now go."""
@@ -1141,7 +1159,7 @@ class Desktop:
         if folder.kind == "trash":
             self.trash_paths(paths)
         else:
-            self.transfer("copy" if action == Gdk.DragAction.COPY else "move", paths, dest=folder.path)
+            self.transfer(self.drop_op(paths, folder.path), paths, dest=folder.path)
 
     def link_here(self, paths, at):
         made = []

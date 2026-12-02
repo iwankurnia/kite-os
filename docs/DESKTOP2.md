@@ -493,8 +493,8 @@ before and after are in that file ("After the shared app host").
   org.gtk.Actions.Activate open-page` and a second start of the app on its
   own still reach it. Its own Wayland app id: GTK sends the program name as
   the app id when a window is mapped, so the host sets the program name of
-  the window's app in an emission hook on `map` (before GTK creates the
-  surface; about 165 calls and well under 1 ms per Files window). The
+  the window's app in an emission hook on `realize` (before the first map;
+  a hook on `map` runs after GTK has already sent the id; about 165 calls and well under 1 ms per Files window). The
   taskbar, pins, Alt+Tab and the .desktop files see `kite-files`,
   `kite-text` ... as before. Apps derive from `kiteui.Application`, which
   leaves out GTK 3's profiler export (a fixed object path that lets only one
@@ -551,7 +551,10 @@ before and after are in that file ("After the shared app host").
   home folder, not the launcher's environment and folder. GTK's
   `SAME_APP` drag targets mean the same process: tab drags check the app
   (`kiteui.same_app`), so a Text Editor tab cannot be dropped on Files'
-  tabs. Each CSS file is put on the screen once (`kiteui.init`); `files.css`
+  tabs. Tabs move between windows of the same app: dropped on another
+  window's strip they join it (a window's last tab closes that window),
+  dropped anywhere else they open in a new window (Files, Text Editor with
+  its unsaved text and undo, Terminal with the running program). Each CSS file is put on the screen once (`kiteui.init`); `files.css`
   is now also loaded beside Text Editor's windows (its rules are classed
   `kite-files-*`, except the rubber band's accent colour).
 

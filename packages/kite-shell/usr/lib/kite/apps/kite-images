@@ -362,6 +362,10 @@ def make_app():
 
             self.connect("key-press-event", self.on_key)
             self.connect("window-state-event", self._state)
+            # A picture (or a folder of them) dropped on the window opens here
+            self.drag_dest_set(Gtk.DestDefaults.ALL, [], Gdk.DragAction.COPY)
+            self.drag_dest_add_uri_targets()
+            self.connect("drag-data-received", self._dropped)
             self.stack.set_visible_child_name("empty")
             self.update_ui()
 
@@ -481,6 +485,13 @@ def make_app():
                 self.open_path(path)
             else:
                 dialog.destroy()
+
+        def _dropped(self, _w, ctx, _x, _y, data, _info, time):
+            paths = [Gio.File.new_for_uri(u).get_path() for u in data.get_uris() or []]
+            paths = [p for p in paths if p]
+            Gtk.drag_finish(ctx, bool(paths), False, time)
+            if paths:
+                GLib.idle_add(lambda: self.open_path(paths[0]) and False)
 
         def open_path(self, path):
             path = os.path.abspath(path)

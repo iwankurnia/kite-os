@@ -28,6 +28,13 @@ class Clipboard:
     def put(self, op, paths):
         self.op, self.paths = op, list(paths)
         sel = Gdk.SELECTION_CLIPBOARD
+        # Own the clipboard before adding the targets: on Wayland GDK makes a
+        # new data source for each target added while another owner is on
+        # record, so a Copy or Cut while Files did not own the clipboard
+        # (the first one, or after another app copied) offered only
+        # text/plain and STRING: a Cut pasted as a copy, and other apps saw
+        # no files.
+        Gtk.selection_owner_set(self.owner, sel, Gdk.CURRENT_TIME)
         Gtk.selection_clear_targets(self.owner, sel)
         for name, info in TARGETS:
             Gtk.selection_add_target(self.owner, sel, Gdk.Atom.intern(name, False), info)

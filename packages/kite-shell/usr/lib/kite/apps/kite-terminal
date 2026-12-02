@@ -4,6 +4,7 @@
     kite-terminal [--working-directory DIR] [--hold] [-T TITLE] [-e CMD ARGS...]
 """
 import os
+import shlex
 import warnings
 import sys
 
@@ -14,6 +15,7 @@ sys.path.insert(0, HERE)
 from kiteapps import common, termargs  # noqa: E402
 
 APP_ID = "org.kiteos.Terminal"
+DROP_URIS, DROP_TEXT = 1, 2        # target info: files or text dropped on a terminal
 
 
 def _after_command(args):
@@ -90,8 +92,17 @@ def main(argv):
             self.url_tag = term.match_add_regex(regex, 0)
             term.match_set_cursor_name(self.url_tag, "pointer")
             term.connect("child-exited", self._child_exited)
-            term.connect("window-title-changed", lambda *_: win.tab_title_changed(self))
+            # self.win, not win: a tab can move to another window
+            term.connect("window-title-changed", lambda *_: self.win.tab_title_changed(self))
             term.connect("button-press-event", self._button)
+            # Files dropped here are typed in as their paths, quoted for the
+            # shell (as Windows Terminal does); text dragged here is pasted.
+            term.drag_dest_set(Gtk.DestDefaults.ALL, [], Gdk.DragAction.COPY)
+            targets = Gtk.TargetList.new([])
+            targets.add_uri_targets(DROP_URIS)
+            targets.add_text_targets(DROP_TEXT)
+            term.drag_dest_set_target_list(targets)
+            term.connect("drag-data-received", self._dropped)
             scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
             kiteui.add_class(scroller, "kite-term-scroll")
             scroller.add(term)
@@ -103,6 +114,18 @@ def main(argv):
             argv = command or [termargs.user_shell()]
             term.spawn_async(Vte.PtyFlags.DEFAULT, cwd or os.path.expanduser("~"), argv, env,
                              GLib.SpawnFlags.SEARCH_PATH, None, None, -1, None, self._spawned)
+
+        def _dropped(self, term, ctx, _x, _y, data, info, time):
+            if info == DROP_URIS:
+                paths = [Gio.File.new_for_uri(u).get_path() or u for u in data.get_uris() or []]
+                text = " ".join(shlex.quote(p) for p in paths) + " " if paths else ""
+            else:
+                text = data.get_text() or ""
+            Gtk.drag_finish(ctx, bool(text), False, time)
+            if text:
+                term.paste_text(text)
+                self.win.present()
+                term.grab_focus()
 
         def _spawned(self, term, pid, error):
             if error is not None:
@@ -222,6 +245,8 @@ def main(argv):
             self.strip.on_close = lambda tab: self.close_tab(tab)
             self.strip.on_new = lambda: self.new_tab()
             self.strip.on_reorder = self._tab_reordered
+            self.strip.on_take = self._tab_taken
+            self.strip.on_tear_out = self._tab_torn_out
             self.strip.on_menu = self._tab_menu
             self.set_title_tabs(self.strip)
             self.apply_layer()
@@ -355,6 +380,43 @@ def main(argv):
             if tab is not None and onto in self.model.tabs:
                 self.model.move(self.model.index(tab), self.model.index(onto))
                 self.sync_strip()
+
+        # ---- tabs between windows (as Windows Terminal): the terminal and
+        # what runs in it move with the tab ----
+        def _give(self, tab):
+            self.model.close(self.model.index(tab))
+            self.pages.remove(tab)
+            if not len(self.model):
+                self.destroy()
+            else:
+                self.show_current()
+
+        def _adopt(self, tab, onto=None):
+            tab.win = self
+            tab.term.set_font_scale(self.scale)
+            self.pages.add(tab)
+            self.model.add(tab)
+            if onto is not None and onto in self.model.tabs:
+                self.model.move(self.model.index(tab), self.model.index(onto))
+            self.show_current()
+
+        def _tab_taken(self, src_strip, tab_id, onto):
+            src = src_strip.get_toplevel()
+            tab = src.model.find(tab_id) if isinstance(src, TermWindow) and src is not self else None
+            if tab is None:
+                return
+            src._give(tab)
+            self._adopt(tab, onto)
+            self.present()
+
+        def _tab_torn_out(self, tab):
+            if tab not in self.model.tabs or len(self.model) < 2:
+                return
+            self._give(tab)
+            win = TermWindow(self.get_application(), dict(self.opts, command=None, title=None))
+            win._adopt(tab)
+            win.show_all()
+            win.present()
 
         def _tab_menu(self, tab, event):
             others = [t for t in self.model if t is not tab]

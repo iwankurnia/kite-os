@@ -143,6 +143,35 @@ class Window(Gtk.ApplicationWindow):
         add_class(self.header, "kite-header")
         self.set_titlebar(self.header)
         self.set_title(title)
+        self._caption_fix_queued = False
+        self.header.connect("size-allocate", self._caption_buttons_allocated)
+
+    def _caption_buttons_allocated(self, header, _allocation):
+        # GTK centres the caption buttons (minimise, maximise, close) in the
+        # bar; when the bar is taller than they are (tabs, larger text), a
+        # strip is left above and below their hover fill. Windows 11 fills
+        # the cell from the window's top edge to the bar's foot: make them
+        # fill the bar. GTK rebuilds them when the window is maximised or
+        # restored, so this looks each time the bar is laid out; it changes
+        # something (on the next idle, outside the layout) only then.
+        if self._caption_fix_queued:
+            return
+        boxes = []
+        header.forall(lambda child: boxes.append(child) if isinstance(child, Gtk.Box) else None)
+        pending = [button for box in boxes for button in box.get_children()
+                   if isinstance(button, Gtk.Button)
+                   and button.get_style_context().has_class("titlebutton")
+                   and button.get_valign() != Gtk.Align.FILL]
+        if not pending:
+            return
+        self._caption_fix_queued = True
+
+        def fill():
+            self._caption_fix_queued = False
+            for button in pending:
+                button.set_valign(Gtk.Align.FILL)
+            return False
+        GLib.idle_add(fill)
 
     def set_centre(self, widget):
         self.header.set_custom_title(widget)
@@ -797,6 +826,8 @@ class TitleTab(Gtk.EventBox):
                              Gdk.DragAction.MOVE)
         self.connect("drag-begin", self._drag_begin)
         self.connect("drag-data-get", self._drag_get)
+        self.connect("drag-failed", self._drag_failed)
+        self._refused = False
         targets = [Gtk.TargetEntry.new(TAB_TARGET, Gtk.TargetFlags.SAME_APP, 1)]
         if strip.accept_files:
             targets.append(Gtk.TargetEntry.new(URI_TARGET, 0, 0))
@@ -885,6 +916,7 @@ class TitleTab(Gtk.EventBox):
 
     # ------------------------------------------------------ drag and drop --
     def _drag_begin(self, _w, ctx):
+        self._refused = False
         alloc = self.get_allocation()
         try:
             import cairo
@@ -898,8 +930,30 @@ class TitleTab(Gtk.EventBox):
     def _drag_get(self, _w, _ctx, data, _info, _time):
         data.set(Gdk.Atom.intern(TAB_TARGET, False), 8, str(self.tab.id).encode())
 
-    def _drag_motion(self, _w, ctx, _x, _y, _time):
+    def _drag_failed(self, _w, _ctx, result):
+        """Dropped where no tab strip of this app took it (the desktop,
+        another app, the window's own content): the tab leaves for a window
+        of its own, as Windows' File Explorer, Terminal and Notepad do. Not
+        when Esc stopped the drag or when it is the window's only tab.
+        Another hosted app's tab strip never takes it (the pointer shows
+        "no drop" there; the compositor then cancels the drop, so it too
+        ends in a new window); _refused covers a drop GTK still delivers
+        there."""
+        refused, self._refused = self._refused, False
+        if result == Gtk.DragResult.USER_CANCELLED or refused:
+            return False
+        strip = self.strip
+        if strip.on_tear_out is None or len(strip.buttons) < 2 or self.tab.id not in strip.buttons:
+            return False
+        GLib.idle_add(lambda: strip.on_tear_out(self.tab) and False)
+        return True                          # no snap-back animation
+
+    def _drag_motion(self, _w, ctx, _x, _y, time):
         target = self.drag_dest_find_target(ctx, None)
+        if target is not None and target.name() == TAB_TARGET \
+                and not same_app(Gtk.drag_get_source_widget(ctx), self):
+            Gdk.drag_status(ctx, 0, time)    # another app's tab (kite-apphost): not here
+            return True
         if target is not None and target.name() == URI_TARGET and not self._hover_timer \
                 and not self.is_active():
             self._hover_timer = GLib.timeout_add(TAB_HOVER_OPEN_MS, self._hover_open)
@@ -926,12 +980,7 @@ class TitleTab(Gtk.EventBox):
             except (TypeError, ValueError):
                 Gtk.drag_finish(ctx, False, False, time)
                 return
-            if not same_app(Gtk.drag_get_source_widget(ctx), self):
-                # another app in the same process (kite-apphost): not our tab
-                Gtk.drag_finish(ctx, False, False, time)
-                return
-            Gtk.drag_finish(ctx, True, False, time)
-            self.strip.on_reorder(tab_id, self.tab)
+            self.strip.tab_dropped(ctx, tab_id, self.tab, time)
             return
         uris = data.get_uris() or []
         Gtk.drag_finish(ctx, bool(uris), False, time)
@@ -970,7 +1019,16 @@ class TitleTabs(Gtk.Box):
     on_reorder(tab_id, onto_tab), on_menu(tab, event) and, with
     ACCEPT_FILES, on_drop(tab, uris, widget). A tab is any object with an
     `id`; `sync()` shows a kitetabs.TabList (or anything with the same
-    `current` and iteration)."""
+    `current` and iteration).
+
+    Between windows of one app, as Windows' Explorer, Terminal and Notepad:
+    with on_take(source_strip, tab_id, onto_tab) set, a tab dropped on this
+    strip from another window of the same app moves here (before ONTO_TAB,
+    or at the end when it is None; the window takes it out of
+    source_strip's window, closing that window when it was its last tab);
+    with on_tear_out(tab) set, a tab dropped where no strip of the app takes
+    it (the desktop, another app, the window's own content) moves to a new
+    window. Both are left out (None) by an app that cannot move its tabs."""
 
     def __init__(self, new_tooltip="New tab (Ctrl+T)", close_tooltip="Close tab (Ctrl+W)",
                  accept_files=False):
@@ -984,7 +1042,15 @@ class TitleTabs(Gtk.Box):
         self.on_select = self.on_close = self.on_reorder = self.on_drop = self.on_menu = \
             lambda *a: None
         self.on_new = lambda: None
+        self.on_take = self.on_tear_out = None
         self._layer = None
+        # The strip itself (past the last tab, the + button, the grip) takes
+        # a tab at the end; the tabs take it in their own place.
+        self.drag_dest_set(Gtk.DestDefaults.ALL,
+                           [Gtk.TargetEntry.new(TAB_TARGET, Gtk.TargetFlags.SAME_APP, 1)],
+                           Gdk.DragAction.MOVE)
+        self.connect("drag-motion", self._strip_drag_motion)
+        self.connect("drag-data-received", self._strip_drag_received)
 
         self.row = Gtk.Box(homogeneous=False)
         add_class(self.row, "kite-title-tab-row")
@@ -1090,6 +1156,46 @@ class TitleTabs(Gtk.Box):
             provider.load_from_data("\n".join(css).encode())
         except GLib.Error as e:
             print("kiteui: tab layer colour: %s" % e.message)
+
+    # ------------------------------------------- tabs between windows --
+    def _strip_drag_motion(self, _w, ctx, _x, _y, time):
+        if not same_app(Gtk.drag_get_source_widget(ctx), self):
+            Gdk.drag_status(ctx, 0, time)
+        return True
+
+    def _strip_drag_received(self, _w, ctx, _x, _y, data, _info, time):
+        try:
+            tab_id = int(bytes(data.get_data()).decode())
+        except (TypeError, ValueError):
+            Gtk.drag_finish(ctx, False, False, time)
+            return
+        self.tab_dropped(ctx, tab_id, None, time)
+
+    def tab_dropped(self, ctx, tab_id, onto, time):
+        """A tab (TAB_ID, dragged from the TitleTab that is the drag's source)
+        dropped on ONTO (None: past the last tab) of this strip."""
+        src = Gtk.drag_get_source_widget(ctx)
+        ours = isinstance(src, TitleTab) and same_app(src, self) and src.tab.id == tab_id
+        if not ours or (src.strip is not self and self.on_take is None):
+            # another app in the same process (kite-apphost): not our tab
+            if isinstance(src, TitleTab):
+                src._refused = True
+            Gtk.drag_finish(ctx, False, False, time)
+            return
+        Gtk.drag_finish(ctx, True, False, time)
+        if src.strip is self:
+            if onto is None:
+                onto = self._last_tab()
+            if onto is not None and onto.id != tab_id:
+                self.on_reorder(tab_id, onto)
+        else:
+            # after GTK has finished with the drag: the source tab (and its
+            # window, for a last tab) may go
+            GLib.idle_add(lambda: self.on_take(src.strip, tab_id, onto) and False)
+
+    def _last_tab(self):
+        kids = [b for b in self.row.get_children() if isinstance(b, TitleTab)]
+        return kids[-1].tab if kids else None
 
     def popup_menu(self, event, items):
         """A small menu at the pointer: ITEMS is [(label, callback, enabled)]

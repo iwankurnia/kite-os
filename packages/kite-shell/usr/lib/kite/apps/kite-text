@@ -14,6 +14,7 @@ sys.path.insert(0, HERE)
 from kiteapps import common, textio  # noqa: E402
 
 APP_ID = "org.kiteos.TextEditor"
+DROP_URIS = 0x4B17                  # target info: files dropped on the text
 BIG_FILE = 3 * 1000 * 1000          # above this, no syntax colours (keeps typing quick)
 
 
@@ -113,6 +114,12 @@ def make_app():
             view.set_right_margin(8)
             view.set_top_margin(6)
             view.set_bottom_margin(6)
+            # Files dropped on the text open in tabs, as in Notepad (the
+            # view keeps its own text drops: a selection dragged in or about)
+            targets = view.drag_dest_get_target_list()
+            if targets is not None:
+                targets.add_uri_targets(DROP_URIS)
+                view.connect("drag-data-received", self._uris_dropped)
             self.scroller = Gtk.ScrolledWindow()
             self.scroller.add(view)
             # changes-on-disk bar
@@ -135,12 +142,24 @@ def make_app():
             self.search = GtkSource.SearchContext.new(self.buffer, self.search_settings)
             self.search.set_highlight(True)
             self.search.set_match_style(match_style(view))
-            self.buffer.connect("modified-changed", lambda *_: win.doc_state_changed(self))
-            self.buffer.connect("notify::cursor-position", lambda *_: win.cursor_moved(self))
-            self.search.connect("notify::occurrences-count", lambda *_: win.update_find_count(self))
+            # self.win, not win: a tab can move to another window
+            self.buffer.connect("modified-changed", lambda *_: self.win.doc_state_changed(self))
+            self.buffer.connect("notify::cursor-position", lambda *_: self.win.cursor_moved(self))
+            self.search.connect("notify::occurrences-count", lambda *_: self.win.update_find_count(self))
             self.apply_prefs()
             self.show_all()
             self.banner.hide()
+
+        def _uris_dropped(self, view, ctx, _x, _y, data, info, time):
+            if info != DROP_URIS:
+                return
+            view.stop_emission_by_name("drag-data-received")
+            paths = [Gio.File.new_for_uri(u).get_path() for u in data.get_uris() or []]
+            paths = [p for p in paths if p and os.path.isfile(p)]
+            Gtk.drag_finish(ctx, bool(paths), False, time)
+            win = self.win
+            for p in paths:
+                GLib.idle_add(lambda p=p: win.open_path(p) and False)
 
         def apply_prefs(self):
             self.view.set_show_line_numbers(prefs["numbers"])
@@ -281,6 +300,8 @@ def make_app():
             self.strip.on_close = lambda doc: self.close_doc(doc)
             self.strip.on_new = lambda: self.new_doc()
             self.strip.on_reorder = self._tab_reordered
+            self.strip.on_take = self._tab_taken
+            self.strip.on_tear_out = self._tab_torn_out
             self.strip.on_menu = self._tab_menu
             self.set_title_tabs(self.strip)
             self.connect("key-press-event", self._key)
@@ -636,6 +657,46 @@ def make_app():
             if doc is not None and onto in self.model.tabs:
                 self.model.move(self.model.index(doc), self.model.index(onto))
                 self.sync_strip()
+
+        # ---- tabs between windows (as Notepad) ----
+        def _give(self, doc):
+            """Take DOC out of this window, unsaved changes, undo and all,
+            for another window; a window left without tabs closes."""
+            self.model.close(self.model.index(doc))
+            self.pages.remove(doc)
+            if not len(self.model):
+                self.destroy()
+            else:
+                self.show_current()
+
+        def _adopt(self, doc, onto=None):
+            doc.win = self
+            self.pages.add(doc)
+            self.model.add(doc)
+            if onto is not None and onto in self.model.tabs:
+                self.model.move(self.model.index(doc), self.model.index(onto))
+            self.show_current()
+
+        def _tab_taken(self, src_strip, doc_id, onto):
+            src = src_strip.get_toplevel()
+            doc = src.model.find(doc_id) if isinstance(src, Editor) and src is not self else None
+            if doc is None:
+                return
+            src._give(doc)
+            self._adopt(doc, onto)
+            self.present()
+
+        def _tab_torn_out(self, doc):
+            if doc not in self.model.tabs or len(self.model) < 2:
+                return
+            self._give(doc)
+            win = Editor(self.get_application())
+            win._adopt(doc)
+            win.show_all()
+            win.find_bar.hide()
+            win.goto_bar.hide()
+            win.replace_row.hide()
+            win.present()
 
         def _tab_menu(self, doc, event):
             others = [d for d in self.model if d is not doc]

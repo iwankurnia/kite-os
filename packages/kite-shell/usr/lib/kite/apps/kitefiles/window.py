@@ -203,6 +203,8 @@ class FilesWindow(kiteui.Window):
         self.strip.on_new = lambda: self.new_tab(HOME)
         self.strip.on_reorder = self._tab_reordered
         self.strip.on_drop = self._tab_dropped
+        self.strip.on_take = self._tab_taken
+        self.strip.on_tear_out = self._tab_torn_out
         self.strip.on_menu = self._tab_menu
         self.set_title_tabs(self.strip)
 
@@ -357,8 +359,7 @@ class FilesWindow(kiteui.Window):
         v.connect("selection-changed", mine(lambda *_: self._selection_changed()))
         v.connect("menu", mine(self._context_menu))
         v.connect("loaded", mine(lambda *_: self._selection_changed()))
-        v.connect("dropped", lambda _v, paths, folder, op: self.jobs.transfer(op, paths, folder,
-                                                                              self._after_transfer))
+        v.connect("dropped", lambda _v, paths, folder, op: self._drop_transfer(op, paths, folder))
         v.connect("failed", mine(lambda _v, msg: self._load_failed(msg)))
 
     def select_tab(self, tab):
@@ -436,7 +437,12 @@ class FilesWindow(kiteui.Window):
         op = drop_operation(paths, loc, pointer_mods(widget))
         if op == "move" and all(os.path.dirname(p) == loc for p in paths):
             return
-        self.jobs.transfer(op, paths, loc, self._after_transfer)
+        self._drop_transfer(op, paths, loc)
+
+    def _drop_transfer(self, op, paths, folder):
+        """A drop: the undo record and the status line say what it did
+        (a move is undone by moving back, not by trashing the moved file)."""
+        self.jobs.transfer(op, paths, folder, lambda res, err: self._after_transfer(res, err, op=op))
 
     def _tab_menu(self, tab, event):
         menu = Gio.Menu()
@@ -473,11 +479,43 @@ class FilesWindow(kiteui.Window):
         self._show_tab()
 
     def _tab_to_window(self):
-        tab = self._menu_tab
+        self._tab_torn_out(self._menu_tab)
+
+    def _tab_torn_out(self, tab):
+        """TAB moves to a window of its own (dragged out of the strip, or
+        "Move to new window"), with its Back and Forward."""
+        if tab is None or tab not in self.model.tabs or len(self.model) < 2:
+            return
         loc = tab.location
-        if len(self.model) > 1:
-            self.close_tab(tab)
-            self.app.open_window(loc if loc and loc.startswith("/") else None)
+        self.close_tab(tab)
+        win = self.app.open_window(loc if loc and loc.startswith("/") else None)
+        if win is not None and win.tab is not None and win.location == loc:
+            win.tab.history.back = list(tab.history.back)
+            win.tab.history.forward = list(tab.history.forward)
+            win._update_header()
+
+    def _tab_taken(self, src_strip, tab_id, onto):
+        """A tab of another Files window dropped on this window's tabs (before
+        ONTO, or at the end): it moves here, with its Back and Forward; a
+        window left without tabs closes, as in File Explorer."""
+        src = src_strip.get_toplevel()
+        tab = src.model.find(tab_id) if isinstance(src, FilesWindow) and src is not self else None
+        if tab is None:
+            return
+        new = self.new_tab(tab.location)
+        if new is None:
+            return
+        new.history.back = list(tab.history.back)
+        new.history.forward = list(tab.history.forward)
+        if onto is not None and onto in self.model.tabs:
+            self.model.move(self.model.index(new), self.model.index(onto))
+        self._sync_strip()
+        self._update_header()
+        if len(src.model) > 1:
+            src.close_tab(tab)
+        else:
+            src.close()
+        self.present()
 
     def open_in_new_tab(self, path, background=True):
         if path:
@@ -1827,7 +1865,7 @@ class FilesWindow(kiteui.Window):
                 return
             self.move_to_trash(paths)
             return
-        self.jobs.transfer(op, paths, location, self._after_transfer)
+        self._drop_transfer(op, paths, location)
 
     # ------------------------------------------------------------ closing --
     def _closing(self, *_):

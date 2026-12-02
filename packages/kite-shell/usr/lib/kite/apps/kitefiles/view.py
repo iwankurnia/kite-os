@@ -1163,8 +1163,10 @@ class FolderView(Gtk.Box):
         if isinstance(widget, (Gtk.IconView, Gtk.TreeView)):
             tree_path = None
             if isinstance(widget, Gtk.IconView):
+                # PyGObject's override gives (path, position) or None, as
+                # TreeView.get_dest_row_at_pos does (not GTK's bool first)
                 item = widget.get_dest_item_at_pos(x, y)
-                tree_path = item[1] if item and item[0] else None
+                tree_path = item[0] if item else None
             else:
                 hit = widget.get_dest_row_at_pos(x, y)
                 tree_path = hit[0] if hit else None

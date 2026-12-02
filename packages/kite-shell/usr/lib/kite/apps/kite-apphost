@@ -124,9 +124,13 @@ def main(argv):
             self.life = apphost.Lifetime(self._arm, self._disarm, self.loop.quit)
             # Every toplevel takes the app id of the app it belongs to: GTK
             # sends the program name as the app id when a window is shown
-            # (mapped), so it is set just before. An emission hook runs before
-            # the window's own map handler, which creates the Wayland surface.
-            GObject.add_emission_hook(Gtk.Window, "map", self._on_map)
+            # (mapped, where GDK makes the xdg toplevel), so it is set just
+            # before. GObject runs emission hooks AFTER a RUN_FIRST signal's
+            # class handler, so a hook on "map" came too late (the window
+            # got the app id of the last launch: Files' Ctrl+N after a Text
+            # Editor launch showed as Text Editor); "realize" comes before
+            # the first map.
+            GObject.add_emission_hook(Gtk.Window, "realize", self._on_map)
 
         # ---- the idle timer ----
         def _arm(self, seconds):
