@@ -1,6 +1,6 @@
 # KiteOS desktop 2: our own desktop on Wayland
 
-Branch `desktop2-wayland` (owner's request, 2026-12-01: "build our own desktop
+Branch `v2.x` (owner's request, 2026-12-01: "build our own desktop
 env so everything is more fluid ... our own window compositor, login and lock
 screen ... our own settings app"). This file is the design, the contract
 between the parts, and the hand-off. Read it with [HANDOFF.md](HANDOFF.md).
@@ -911,7 +911,7 @@ anyone who installs it. 1.x computers that had VLC keep it.
 ## State and open points
 
 **2026-12-03: release decided (owner).** v2.0.0 goes out from
-`desktop2-wayland` as a **full release** (not a pre-release) that is **not
+`v2.x` as a **full release** (not a pre-release) that is **not
 marked latest**; `main` (1.x, latest 1.6.0) is not touched or merged. 1.x
 and 2.x are separate lines (owner's rules, 2026-12-03). `kite-update` reads
 the installed major from the desktop package (kite-shell 2.* on 2.x,
@@ -943,7 +943,7 @@ video should still play: not checked, no sample file could be made in the rig).
 **2026-12-02, 23:40: owner's plan to finish.** When the icon agent is done
 (dark-mode icon boost on dark surfaces only — mixed: shell/title bars only —
 and Papirus removed): run one audit/check-and-fix pass (economical), commit,
-push, then RELEASE v2.0.0 from branch desktop2-wayland WITHOUT merging into
+push, then RELEASE v2.0.0 from branch v2.x WITHOUT merging into
 main: the owner wants 1.x (main) and 2.x to exist side by side until he is
 sure about v2. Before tagging, check how kite-update and build-iso.yml pick
 releases (1.x machines must NOT be moved to 2.0 automatically: mark the 2.0
@@ -993,7 +993,7 @@ sleeps, installer inhibits sleep, confirm dialog not clipped, then a full
 KiteOS restyle of Calamares (sidebar like Settings, cards, type scale, taller
 window) — the ISO VM test last failed at "install did not finish within an
 hour" because the live system slept. Next: commit each, refresh kite2-iwan,
-rebuild the ISO (gh workflow run build-iso.yml --ref desktop2-wayland) and
+rebuild the ISO (gh workflow run build-iso.yml --ref v2.x) and
 watch the VM test; then the Chromebook. Small follow-up: gtk-apps.css still
 oversizes the tab strip's "+" and scroll arrows.
 
@@ -1137,7 +1137,7 @@ Owner's decisions so far that differ from Windows are listed in each agent's
 report as "for the owner to veto"; none vetoed yet.
 
 **Earlier: 2026-12-01 afternoon, first pause (about 85 % of the window).**
-Pushed as checkpoint 2 on `desktop2-wayland`.
+Pushed as checkpoint 2 on `v2.x`.
 
 Done and seen working in the rig:
 - The rig (`tests/rig`): Wayfire 0.9 headless with software OpenGL in Docker
@@ -1168,7 +1168,7 @@ add `tests/test-shell.sh` to `tests/run-all.sh`, the `postinst`, the ISO
 package list, and run the VM test.
 
 To pick this up on another computer: `git fetch && git worktree add
-../kite-os-wt/desktop2 desktop2-wayland` (on Windows add `-c
+../kite-os-wt/desktop2 v2.x` (on Windows add `-c
 core.autocrlf=false` so the files keep Unix line endings), then
 `bash tests/rig/rig.sh build && bash tests/rig/rig.sh up`, and in the
 container `rig-sync && rig-session kite`; watch at

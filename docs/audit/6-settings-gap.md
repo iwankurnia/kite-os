@@ -3,7 +3,7 @@
 Owner's question, 2026-12-02: "please compare xfce setting apps with kite, is
 there any gap in feature?"
 
-Read-only research, 2026-12-02, from the code on `desktop2-wayland`
+Read-only research, 2026-12-02, from the code on `v2.x`
 (checkpoint 35, 6159e9d) and `main` (b155a74, KiteOS 1.5.16). Nothing was run:
 every "Kite 2 has" is what the code does, not what was seen on screen. Where a
 behaviour depends on the compositor or logind at run time it says "to check".

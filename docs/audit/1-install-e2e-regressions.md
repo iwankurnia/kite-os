@@ -1,7 +1,7 @@
 # Audit, reviewer 1: install, end-to-end walk, regressions against 1.5.16
 
 Reviewer 1 of the full audit (`docs/desktop2-briefs/Z-audit.md`, steps 1, 2
-and 2b), 2026-12-01/02, branch `desktop2-wayland` at `ed7b089` (checkpoint
+and 2b), 2026-12-01/02, branch `v2.x` at `ed7b089` (checkpoint
 34). Reviewer 1 did not build any of it. Findings only: nothing was fixed.
 Screenshots are in `tests/rig/out/au1-*.png` (not in git).
 

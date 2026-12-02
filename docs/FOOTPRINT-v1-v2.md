@@ -2,7 +2,7 @@
 
 Measured on 2026-12-02 in Docker containers on the owner's Windows laptop.
 KiteOS 1.x is `main` at 97603b4 (v1.6.0: XFCE on X11, picom, kite-desktop
-1.4.13). KiteOS 2 is `desktop2-wayland` at 2c04f92 (Wayfire 0.9 + kite-shell
+1.4.13). KiteOS 2 is `v2.x` at 2c04f92 (Wayfire 0.9 + kite-shell
 2.0.0 + kite-wayfire-plugins 0.5.5). Raw numbers were kept as `footprint-v1-v2.csv` in the measuring session's
 scratch folder (not in git); nothing here was measured on real hardware.
 

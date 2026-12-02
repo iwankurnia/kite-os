@@ -1,6 +1,6 @@
 # Audit of KiteOS desktop 2: outcome
 
-Branch `desktop2-wayland`, 2026-12-02. This is the closing record of the full
+Branch `v2.x`, 2026-12-02. This is the closing record of the full
 audit (`docs/desktop2-briefs/Z-audit.md`): what the six reviewers found, what
 the fix rounds did about it, and what is left. The reviewers' own reports stay
 in `docs/audit/1-install-e2e-regressions.md` to `6-settings-gap.md`; finding
