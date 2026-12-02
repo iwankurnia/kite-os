@@ -1,9 +1,14 @@
 #!/usr/bin/python3
-"""Update the KiteOS packages (kite-system, kite-desktop, ...) from the latest
-KiteOS release on GitHub.
+"""Update the KiteOS packages (kite-system, kite-desktop, ...) from the newest
+KiteOS release of this computer's line on GitHub.
 
   kite-update            install the newer kite-* packages (asks for sudo)
   kite-update --check    only show what would be updated
+
+KiteOS 1.x stays on 1.x: kite-update takes the newest full v1.* release
+(FOLLOW_MAJOR) and installs the kite-* packages it has in a newer version,
+even when a 2.x release is newer. Drafts and pre-releases are never offered.
+Moving from 1.x to 2.x is a new installation from the 2.0 ISO.
 
 Each release carries the kite-*.deb files and kite-packages.sha256 (attached
 by the Build ISO workflow). Downloads are checked against that list; GitHub's
@@ -35,6 +40,17 @@ SUMS = "kite-packages.sha256"
 # and ssl.SSLError are all OSErrors; a body cut short is an HTTPException.
 NETWORK_ERRORS = (urllib.error.URLError, OSError, http.client.HTTPException)
 UNREACHABLE = "Could not reach the KiteOS releases on GitHub: %s"
+NO_RELEASE = "No KiteOS %d.x release on GitHub yet."
+TAG = re.compile(r"^v(\d+(?:\.\d+)*)$")
+# Which releases kite-update may move to. 1: only v1.* releases, the newest
+# full one; KiteOS 1.x is pinned to its own line, and 2.0 is a new
+# installation from its ISO, never an update. (None would mean the newest
+# release of the installed major or any later one, never an older major.)
+FOLLOW_MAJOR = 1
+# The packages whose version marks the KiteOS line (see line()).
+DESKTOP = ("kite-desktop", "kite-shell")
+NO_LINE = ("Cannot tell which KiteOS line this computer is on: neither kite-desktop "
+           "nor kite-shell is installed.")
 
 
 def repo():
@@ -71,6 +87,57 @@ def newer(a, b):
     return subprocess.run(["dpkg", "--compare-versions", a, "gt", b]).returncode == 0
 
 
+def tag_key(tag):
+    """v2.0.10 -> (2, 0, 10); None for a tag that is not a plain version."""
+    m = TAG.match(tag or "")
+    return tuple(int(x) for x in m.group(1).split(".")) if m else None
+
+
+def line(installed=None):
+    """The major version of the KiteOS installed here (1 or 2), or None.
+
+    Read from the desktop packages, the one thing that marks a KiteOS line
+    on every installed system, old or new: KiteOS 1.x has kite-desktop 1.*
+    (the XFCE desktop) and no kite-shell; KiteOS 2.x has kite-shell 2.*
+    (kite-desktop there is an empty 2.* package that may have been removed).
+    The higher major of the two wins. Not used: kite-system's own version
+    (1.* on both lines), /etc/os-release (Debian's) and the installer's
+    branding (only on the ISO, never updated)."""
+    installed = installed or installed_version
+    majors = []
+    for pkg in DESKTOP:
+        m = re.match(r"(?:\d+:)?(\d+)", installed(pkg) or "")
+        if m:
+            majors.append(int(m.group(1)))
+    return max(majors) if majors else None
+
+
+def newest_of_line(releases, major):
+    """The release a computer on KiteOS <major>.x moves to: the newest full
+    release whose major is FOLLOW_MAJOR (when set) or, with FOLLOW_MAJOR None,
+    any major from <major> up, never an older one. Drafts and pre-releases
+    skipped, versions compared as numbers (v1.6.10 > v1.6.9), other tags
+    ignored. None when there is no such release."""
+    best = None
+    for rel in releases:
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        key = tag_key(rel.get("tag_name"))
+        if not key or key[0] < major or (FOLLOW_MAJOR is not None and key[0] != FOLLOW_MAJOR):
+            continue
+        if best is None or key > best[0]:
+            best = (key, rel)
+    return best[1] if best else None
+
+
+def find_release(major, get=None):
+    """The release this computer follows (see newest_of_line), from GitHub's
+    release list, not "latest", which may belong to another line."""
+    get = get or fetch
+    url = "https://api.github.com/repos/%s/releases?per_page=100" % repo()
+    return newest_of_line(json.loads(get(url)), major)
+
+
 def plan(release, installed=installed_version, is_newer=newer):
     """[(package, installed version, new version, asset)] for installed kite-*
     packages that the release has in a newer version."""
@@ -103,10 +170,17 @@ def main(args):
     if any(a not in ("--check", "--again") for a in args):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
+    major = line()
+    if major is None:
+        print(NO_LINE, file=sys.stderr)
+        return 1
     try:
-        release = json.loads(fetch("https://api.github.com/repos/%s/releases/latest" % repo()))
-    except Exception as e:  # network, rate limit, no release yet
+        release = find_release(major)
+    except Exception as e:  # network, rate limit
         print(UNREACHABLE % e, file=sys.stderr)
+        return 1
+    if release is None:
+        print(NO_RELEASE % major, file=sys.stderr)
         return 1
     tag = release.get("tag_name", "?")
     # A new release is published before its build has attached the packages.

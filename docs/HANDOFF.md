@@ -1031,7 +1031,15 @@ In short:
 
 ## Open to-do list
 
-0. **Next session:** nothing is waiting to be released. **v1.6.0**
+0. **Next session:** **v1.6.1 is prepared** on branch `v1-kite-update-major`
+   (not merged, not tagged): `kite-update` takes the newest full v1.* release
+   from GitHub's release list (`FOLLOW_MAJOR = 1`), never "latest" and never
+   2.x; the line is read from kite-desktop (1.*) / kite-shell (2.*);
+   kite-system 1.3.4; notes in docs/release-notes/1.6.1.md. Merge it to main,
+   then `gh release create v1.6.1 --title "KiteOS 1.6.1" --notes-file
+   docs/release-notes/1.6.1.md --latest` before v2.0.0 is published (not
+   marked latest): 1.x computers on 1.6.0 or older follow "latest" until they
+   have 1.6.1. **v1.6.0**
    (2026-12-02, tag on ee21a10) is the newest release: many computers
    (firmware for every maker and kite-drivers, Secure Boot, legacy BIOS),
    Balanced mode, the charge limit, screen scale, finger and face sign-in with
