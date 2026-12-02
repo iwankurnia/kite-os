@@ -1,7 +1,7 @@
 """Calculator: a safe expression parser with decimal arithmetic (no GTK, no eval).
 
     evaluate("0.1 + 0.2")      -> Decimal("0.3")
-    format_number(Decimal(1) / 3)  -> "0.333333333333"
+    format_number(Decimal(1) / 3)  -> "0.3333333333333333"
 
 Grammar (lowest binding first):
     expr    = term { ("+" | "-") term }
@@ -17,7 +17,7 @@ A percentage after a plus or minus is a share of the left side: 200 + 10% is
 from decimal import Context, Decimal, DivisionByZero, InvalidOperation, Overflow, ROUND_HALF_EVEN
 
 CTX = Context(prec=40, rounding=ROUND_HALF_EVEN, Emax=999999, Emin=-999999)
-DISPLAY_DIGITS = 12
+DISPLAY_DIGITS = 16              # as Windows' Calculator shows (it works with more)
 MAX_EXPONENT = 100000
 
 
@@ -256,7 +256,7 @@ def format_number(value, digits=DISPLAY_DIGITS):
         return "0"
     rounded = Context(prec=digits, rounding=ROUND_HALF_EVEN, Emax=999999, Emin=-999999).plus(value)
     exp10 = rounded.adjusted()
-    if exp10 >= 15 or exp10 <= -10:
+    if exp10 >= digits or exp10 <= -10:
         mant = rounded.scaleb(-exp10)
         mant_text = format(mant.normalize(), "f")
         sign = "+" if exp10 > 0 else "-"

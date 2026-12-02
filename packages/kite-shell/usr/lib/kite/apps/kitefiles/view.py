@@ -165,7 +165,11 @@ def pointer_mods(widget):
 
 
 def short_name(name, limit=42):
-    return names.short_name(name, limit)
+    return names.ltr_name(names.short_name(name, limit))
+
+
+def _name_text(_layout, cell, model, it, _data):
+    cell.set_property("text", names.ltr_name(model.get_value(it, COL_NAME) or ""))
 
 
 # ------------------------------------------------------------- the view ----
@@ -202,7 +206,7 @@ class HugPixbuf(Gtk.CellRendererPixbuf):
         return size
 
     def do_render(self, cr, widget, background, cell, flags):
-        self.box = None
+        self.highlight = None
         states = Gtk.CellRendererState
         selected = bool(flags & states.SELECTED)
         hover = bool(flags & states.PRELIT)
@@ -225,8 +229,8 @@ class HugPixbuf(Gtk.CellRendererPixbuf):
                 accent = fg
             # each cell may only draw inside its own part of the item, so the
             # name's cell (HugText) draws the same box again for its part
-            self.box = (background.x, (x, y, w, h), selected, hover, focused, accent, fg)
-            paint_box(cr, self.box)
+            self.highlight = (background.x, (x, y, w, h), selected, hover, focused, accent, fg)
+            paint_box(cr, self.highlight)
         Gtk.CellRendererPixbuf.do_render(self, cr, widget, background, cell, flags)
 
 
@@ -252,14 +256,14 @@ class HugText(Gtk.CellRendererText):
     """The name under an icon in the grid: draws the rest of the highlight
     box its icon's cell (HugPixbuf, drawn just before it) worked out."""
 
-    def __init__(self, icon_cell):
+    def __init__(self, picture_cell):
         super().__init__()
-        self.icon_cell = icon_cell
+        self.first_cell = picture_cell
 
     def do_render(self, cr, widget, background, cell, flags):
-        box = getattr(self.icon_cell, "box", None)
-        if box is not None and box[0] == background.x:
-            paint_box(cr, box)
+        drawn = getattr(self.first_cell, "highlight", None)
+        if drawn is not None and drawn[0] == background.x:
+            paint_box(cr, drawn)
         Gtk.CellRendererText.do_render(self, cr, widget, background, cell, flags)
 
 
@@ -423,7 +427,7 @@ class FolderView(Gtk.Box):
         view.add_attribute(pix, "sensitive", COL_BRIGHT)
         text = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, xalign=0.0)
         view.pack_start(text, True)
-        view.add_attribute(text, "text", COL_NAME)
+        view.set_cell_data_func(text, _name_text, None)      # a right-to-left name keeps its extension at the end (A4-28)
         self._hook_iconview(view)
         self.compact = view
         self._compact_text = text
@@ -454,7 +458,7 @@ class FolderView(Gtk.Box):
         col.add_attribute(pix, "sensitive", COL_BRIGHT)
         text = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.MIDDLE)
         col.pack_start(text, True)
-        col.add_attribute(text, "text", COL_NAME)
+        col.set_cell_data_func(text, _name_text, None)
         col.set_expand(True)
         col.set_resizable(True)
         col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)

@@ -171,12 +171,16 @@ def main(argv):
             layout = self.entry.create_pango_layout(text)
             desc = self.entry.get_pango_context().get_font_description().copy()
             chosen = self.SIZES[-1]
+            fits = False
             for size, points in zip(self.SIZES, (24, 20, 17, 14.5)):   # apps.css
                 desc.set_size(int(points * Pango.SCALE))
                 layout.set_font_description(desc)
                 if layout.get_pixel_size()[0] <= room:
                     chosen = size
+                    fits = True
                     break
+            # still too long at the smallest size: it scrolls, the whole of it in a tooltip
+            self.entry.set_tooltip_text(None if fits else text)
             ctx = self.entry.get_style_context()
             for other in self.SIZES[1:]:
                 if other != chosen:

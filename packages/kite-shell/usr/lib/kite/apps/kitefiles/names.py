@@ -201,6 +201,33 @@ def short_name(name, limit=42):
     return _cut(stem, head) + "…" + _cut(stem, keep - head, from_end=True) + ext
 
 
+LRM = "‎"
+
+
+def ltr_name(name, rtl_desktop=None):
+    """NAME as a left-to-right desktop shows it: a name in Arabic or Hebrew
+    letters keeps its extension at the end ("تقرير.txt", not "txt.تقرير",
+    A4-28), as Windows shows it. A left-to-right mark in front makes the line
+    left-to-right; the letters themselves still run right to left. Nothing
+    changes for other names, or when the desktop itself is right-to-left."""
+    import unicodedata
+    if rtl_desktop is None:
+        rtl_desktop = _desktop_is_rtl()
+    if rtl_desktop or not name or name.startswith(LRM):
+        return name
+    if any(unicodedata.bidirectional(ch) in ("R", "AL") for ch in name):
+        return LRM + name
+    return name
+
+
+def _desktop_is_rtl():
+    try:
+        from gi.repository import Gtk
+        return Gtk.Widget.get_default_direction() == Gtk.TextDirection.RTL
+    except Exception:
+        return False
+
+
 def numbered_name(name, n, is_dir=False):
     """The Nth name in the 'Keep both' row: 'Invoice (2).pdf'. A name that
     already ends in '(k)' gets its number replaced, not a second one."""

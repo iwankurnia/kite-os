@@ -111,8 +111,11 @@ def test_falls_back_to_the_name():
 def test_sources_leave_monitors_out():
     mics = sound.parse_listing(SOURCES, inputs=True)
     assert [m["name"] for m in mics] == ["alsa_input.pci.mic"]
-    assert mics[0] == {"name": "alsa_input.pci.mic", "description": "Mikrofon (eingebaut)",
-                       "percent": 61, "muted": False}
+    shown = {key: mics[0][key] for key in ("name", "description", "percent", "muted")}
+    assert shown == {"name": "alsa_input.pci.mic", "description": "Mikrofon (eingebaut)",
+                     "percent": 61, "muted": False}
+    # the channels behind it (for the balance), centred
+    assert mics[0]["channels"] and mics[0]["balance"] == 0.0
     assert len(sound.parse_listing(SOURCES)) == 2
 
 

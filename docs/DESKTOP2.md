@@ -131,6 +131,7 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
   | ↳ `taskbar_autohide` | Settings | kiteshell/panel.py, autohide.py | `false`; `true` (Windows' auto-hide: away when the pointer leaves, back from a 2 px strip at the bottom edge; stays up while a pop-up, Start, a menu, Super+T or notification cards hold it); `overlap` (hides only while a window covers its place). Pop-ups, Start, cards keep the bar's 40 px free |
   | ↳ `wallpaper_<OUTPUT>`, `wallpaper_fit`, `wallpaper_fit_<OUTPUT>` | Settings > Appearance | kiteshell/wallpaper.py | a picture for one screen (else desktop.json's); `fill` (default), `fit`, `stretch`, `centre`, `tile`, for every screen or one |
   | ↳ `slideshow_folder`, `slideshow_minutes` | Settings > Appearance | kiteshell/wallpaper.py | pictures in name order on every screen without its own; one timer at the interval (0: off), none in Battery saver, the change waits for the screen to be on and unlocked; the accent stays desktop.json's picture's |
+  | ↳ `date_order` | Settings > Region and language (`kitesettings/locales.py` `set_date_order`) | kiteshell/clock.py (to wire: the short date under the time) | `dmy` (default, 02/12/2026), `mdy` (12/02/2026), `ymd` (2026-12-02). 12 or 24 hours stays GSettings `org.gnome.desktop.interface clock-format` |
   | `kite-shell-config reset-desktop` | Settings | (a command) | puts back: taskbar pins (`taskbar.json`) and alignment, auto-hide, desktop icon places, Start's pins and folders (`start.json`), the wallpaper (desktop.json's, per screen, fit, slideshow) and the accent from it (a chosen accent goes), Fluent-Light and the KiteOS icons, one desktop (windows move to the first); then `kite-shell-action restart`. Files, apps' settings, the main screen, flight mode and reduce motion stay |
   | `wayfire.ini` | `kite-shell-config build` | Wayfire | the built file: never edit |
   | `look.ini` | `kite-shell-config look` (the shell, on an accent or text-scale change) | `kite-shell-config build` | compositor cards' accent and fonts |
@@ -140,6 +141,8 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
   | `notifications.conf` | the shell (an app's first notification), Settings > Notifications | kiteshell/notify.py | one app per line, tab-separated: on or off, name, icon (kiteshell/notifyprefs.py); off = not shown at all, not kept in the list |
   | `notifications.json` | the shell | the shell | Do not disturb |
   | `desktop.json`, `taskbar.json`, `start.json` | Settings, the shell | the shell | wallpaper and taskbar alignment, pins, Start's layout |
+  | `locale.conf` | Settings > Region and language | `kite-session` at sign-in (to wire: `set -a; . file; set +a` before Wayfire) | `LANG=` your language; `LC_TIME`, `LC_NUMERIC`, `LC_MONETARY`, `LC_MEASUREMENT`, `LC_PAPER` = your formats; only locales in `locale -a`. The whole computer's is `/etc/default/locale` (localed, polkit) |
+  | `picture` | Settings > Your account | the same | which of KiteOS's pictures `~/.face` was made from (the picker marks it) |
 
 - **The shell's guard**: `kite-autostart` runs
   `/usr/lib/kite/shell/kite-shell-guard`, which runs `kite-shell` and starts

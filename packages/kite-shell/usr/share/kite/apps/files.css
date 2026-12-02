@@ -231,3 +231,17 @@ list.kite-files-apps > row { padding: 0 10px; min-height: 36px; border-radius: 5
     min-height: 34px;
     padding: 0 16px;
 }
+
+/* Computer (This PC, A4-29): tiles for the folders and drives; a drive's bar
+ * in the accent, in the danger colour past 90 % full. */
+.kite-files-computer, .kite-files-computer viewport { background: transparent; border: none; }
+flowbox.kite-files-tiles > flowboxchild { padding: 8px 10px; border-radius: 6px; }
+flowbox.kite-files-tiles > flowboxchild:hover { background-color: @kf_fill; }
+flowbox.kite-files-tiles > flowboxchild:selected {
+    background-color: @kf_accent_soft;
+    color: @theme_fg_color;
+    box-shadow: inset 0 0 0 1px @kf_accent_line;
+}
+flowbox.kite-files-tiles > flowboxchild:focus { outline: none; box-shadow: inset 0 0 0 1px @kf_accent_line; }
+levelbar.kite-files-drive-bar block { min-height: 6px; }
+levelbar.kite-files-drive-bar.kite-full block.filled { background-color: #c42b1c; }

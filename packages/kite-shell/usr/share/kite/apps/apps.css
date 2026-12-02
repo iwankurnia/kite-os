@@ -33,6 +33,13 @@ entry.kite-calc-entry.kite-calc-s2 { font-size: 17pt; }
 entry.kite-calc-entry.kite-calc-s3 { font-size: 14.5pt; }
 label.kite-calc-preview { font-size: 13pt; color: @kite_muted; margin: 0 6px 2px 6px; min-height: 24px; }
 label.kite-calc-preview.error { color: @kite_danger; }
+/* A number too long even at the smallest size scrolls: a soft fade at the cut
+ * edge (A4-20), not the theme's dashed undershoot line. */
+entry.kite-calc-entry undershoot.left, entry.kite-calc-entry undershoot.right {
+    min-width: 22px; border: none; outline: none;
+    background-image: linear-gradient(to right, @kite_surface, alpha(@kite_surface, 0));
+}
+entry.kite-calc-entry undershoot.right { background-image: linear-gradient(to left, @kite_surface, alpha(@kite_surface, 0)); }
 button.kite-key {
     min-height: 52px; border-radius: 6px; border: none; box-shadow: none; background-image: none;
     background-color: @kite_surface; color: @theme_fg_color; font-size: 14pt; font-weight: 500;

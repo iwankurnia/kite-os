@@ -1006,7 +1006,8 @@ def main_ui(gtk_settings=None):
             names = []
             for key, label, icon in (("processes", "Processes", "view-list-symbolic"),
                                      ("performance", "Performance", "utilities-system-monitor-symbolic"),
-                                     ("startup", "Start-up apps", "system-run-symbolic")):
+                                     # "starts": a gear read as Settings (A4-33)
+                                     ("startup", "Start-up apps", "media-playback-start-symbolic")):
                 row = Gtk.ListBoxRow()
                 row.key = key
                 row.set_tooltip_text(label)
@@ -1025,6 +1026,23 @@ def main_ui(gtk_settings=None):
                 for n in names:
                     n.set_visible(button.get_active())
             menu.connect("toggled", toggled)
+
+            def reserve(*_):
+                """Keep room for the rail with its names open, so opening them
+                never widens the window or moves the search (A4-33)."""
+                shown = menu.get_active()
+                for n in names:
+                    n.show()
+                opened = rail.get_preferred_width()[0]
+                for n in names:
+                    n.set_visible(shown)
+                content = self.stack.get_preferred_width()[0]
+                self.set_size_request(opened + content, -1)
+                width, height = self.get_size()
+                if width < opened + content:            # a mapped window takes it only when asked
+                    self.resize(opened + content, height)
+                return False
+            self.connect("map", lambda *_: GLib.idle_add(reserve))
             return rail
 
         def page(self, title, body, *commands):

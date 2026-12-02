@@ -23,10 +23,11 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 import kiteui  # noqa: E402
 
 from . import archive, dialogs, engine, jobs, names, openwith, places, tabs, trash, undo  # noqa: E402
+from .computer import ComputerView, home_and_folders  # noqa: E402
 from .preview import PreviewPane  # noqa: E402
 from .sidebar import DIR_ICONS, Sidebar, add_bookmark, user_dirs  # noqa: E402
 from .tabstrip import TabStrip  # noqa: E402
-from .toolbar import Toolbar, menus  # noqa: E402
+from .toolbar import Toolbar, menu_item, menus, submenu_item  # noqa: E402
 from .view import Entry, FolderView, drop_operation, mode_from_setting, pointer_mods  # noqa: E402
 
 SETTINGS = os.path.expanduser("~/.config/kite/files.json")
@@ -88,6 +89,20 @@ class Page:
         self.recent_handler = 0
         self.trash_monitor = None
         self.trash_timer = 0
+        self.computer = None              # Computer's tiles (computer.py), made the first time
+
+    def show_computer(self, on, open_path=None):
+        """Computer shows tiles in place of the file list (A4-29)."""
+        if on and self.computer is None:
+            self.computer = ComputerView(open_path)
+            self.box.pack_start(self.computer, True, True, 0)
+        if self.computer is not None:
+            self.computer.set_no_show_all(not on)       # a later show_all() keeps the hidden one hidden
+            self.computer.set_visible(on)
+            if not on:
+                self.computer.stop()
+        self.view.set_no_show_all(on)
+        self.view.set_visible(not on)
 
     def banner(self, text=None, buttons=()):
         for child in self.banner_buttons.get_children():
@@ -503,6 +518,7 @@ class FilesWindow(kiteui.Window):
         else:
             tab.history.location = location
         page.stop_special()
+        page.show_computer(location == "computer:", self.go)
         page.view.columns["date"].set_title("Deleted" if location == "trash:" else
                                             "Opened" if location == "recent:" else "Modified")
         # The third column says what it holds here (A4-7): a file's type in a
@@ -725,6 +741,21 @@ class FilesWindow(kiteui.Window):
         view.sort_key, view.sort_desc = saved
         for e in entries[-len(drives):]:
             self._drive_space(page, e)
+        if page.computer is not None:
+            folder_icons = {"DESKTOP": "user-desktop", "DOCUMENTS": "folder-documents",
+                            "DOWNLOAD": "folder-download", "MUSIC": "folder-music",
+                            "PICTURES": "folder-pictures", "VIDEOS": "folder-videos",
+                            "TEMPLATES": "folder-templates", "PUBLICSHARE": "folder-publicshare"}
+            keys = {path: key for key, _label, path in user_dirs()}
+            folders = [(label, path, Gio.ThemedIcon.new("user-home" if label == "Home" else
+                                                        folder_icons.get(keys.get(path), "folder")))
+                       for label, path in home_and_folders(user_dirs())]
+            tiles = [("File system", "/", Gio.ThemedIcon.new("drive-harddisk-system"))]
+            for mount in Gio.VolumeMonitor.get().get_mounts():
+                root = mount.get_root().get_path()
+                if root and root != "/" and not mount.is_shadowed():
+                    tiles.append((mount.get_name(), root, mount.get_icon() or Gio.ThemedIcon.new("drive-harddisk")))
+            page.computer.show_places(folders, tiles)
 
     def _drive_space(self, page, e):
         def done(f, result):
@@ -919,9 +950,9 @@ class FilesWindow(kiteui.Window):
             s = Gio.Menu()
             for label, action in items:
                 if label:
-                    s.append(label, action)
+                    s.append_item(menu_item(label, action))      # with its icon and key (A4-27)
             for label, sub in submenus:
-                s.append_submenu(label, sub)
+                s.append_item(submenu_item(label, sub))
             if s.get_n_items():
                 menu.append_section(None, s)
 
@@ -1738,7 +1769,7 @@ class FilesWindow(kiteui.Window):
         def shown(entries):
             dialogs.archive_contents(self, path, entries, lambda: self.extract_here(path),
                                      lambda: self.extract_to(path))
-        kiteui.run_async(lambda: archive.list_entries(path), shown,
+        kiteui.run_async(lambda: archive.list_details(path), shown,
                          lambda err: kiteui.message(self, "Could not read the archive", str(err), error=True))
 
     def compress(self):

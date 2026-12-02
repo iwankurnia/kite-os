@@ -1,5 +1,7 @@
 """Archives through bsdtar (libarchive-tools): list, extract, compress. No
-GTK: tested by tests/shell/test_files_archive.py.
+GTK: tested by tests/shell/test_files_archive.py and test_files_x2.py. The
+contents window's listing (list_details) reads zip and tar with Python's
+own zipfile and tarfile, sizes and dates included, and bsdtar -tv otherwise.
 
 Extracting goes into a hidden temporary folder beside the target first and
 is moved into place at the end, so a failed or cancelled extraction leaves
@@ -58,6 +60,110 @@ def list_entries(path, timeout=60):
     if out.returncode != 0:
         raise OSError(out.stderr.decode("utf-8", "replace").strip() or "This archive could not be read.")
     return [l for l in out.stdout.decode("utf-8", "surrogateescape").splitlines() if l]
+
+
+def list_details(path, limit=20000, timeout=60):
+    """What is inside, with sizes and dates, for the contents window (A4-30):
+    [{"name": "a/b.txt", "size": 12, "dir": False, "mtime": 1764660000.0}].
+    Zip and tar archives are read by Python itself (zipfile, tarfile: no
+    process); anything else through `bsdtar -tvf`, names only when that
+    cannot be parsed. At most LIMIT entries."""
+    import tarfile
+    import time
+    import zipfile
+    out = []
+    try:
+        if zipfile.is_zipfile(path):
+            with zipfile.ZipFile(path) as z:
+                for info in z.infolist()[:limit]:
+                    try:
+                        stamp = time.mktime(info.date_time + (0, 0, -1))
+                    except (OverflowError, ValueError):
+                        stamp = 0.0
+                    out.append({"name": info.filename, "size": info.file_size, "dir": info.is_dir(),
+                                "mtime": stamp})
+            return out
+        if tarfile.is_tarfile(path):
+            with tarfile.open(path) as t:
+                for member in t:
+                    if len(out) >= limit:
+                        break
+                    out.append({"name": member.name + ("/" if member.isdir() else ""), "size": member.size,
+                                "dir": member.isdir(), "mtime": float(member.mtime)})
+            return out
+    except (OSError, EOFError, zipfile.BadZipFile, tarfile.TarError):
+        out = []
+    proc = subprocess.run([BSDTAR, "-tvf", path], capture_output=True, timeout=timeout)
+    if proc.returncode != 0:
+        raise OSError(proc.stderr.decode("utf-8", "replace").strip() or "This archive could not be read.")
+    for line in proc.stdout.decode("utf-8", "surrogateescape").splitlines()[:limit]:
+        out.append(parse_verbose_line(line))
+    return [e for e in out if e["name"]]
+
+
+def parse_verbose_line(line):
+    """One line of `bsdtar -tvf` ("-rw-r--r--  0 me me 1234 Dec  2 10:00 a/b.txt")."""
+    parts = line.split(None, 8)
+    if len(parts) == 9 and parts[4].isdigit():
+        name = parts[8]
+        is_dir = parts[0].startswith("d") or name.endswith("/")
+        return {"name": name, "size": int(parts[4]), "dir": is_dir, "mtime": 0.0}
+    return {"name": line.strip(), "size": 0, "dir": line.strip().endswith("/"), "mtime": 0.0}
+
+
+def build_tree(details):
+    """The entries as folders and files: [{"name", "path", "dir", "size",
+    "mtime", "children"}], folders first, then by name; folders that are
+    only implied by a file's path are made too. A folder's size is what is
+    inside it."""
+    root = {"children": {}}
+    for entry in details:
+        clean = entry["name"].replace("\\", "/")
+        while clean.startswith("./"):
+            clean = clean[2:]
+        parts = [p for p in clean.strip("/").split("/") if p and p != "."]
+        if not parts:
+            continue
+        node = root
+        for depth, part in enumerate(parts):
+            last = depth == len(parts) - 1
+            child = node["children"].get(part)
+            if child is None:
+                child = {"name": part, "path": "/".join(parts[:depth + 1]), "dir": not last or entry["dir"],
+                         "size": 0, "mtime": 0.0, "children": {}}
+                node["children"][part] = child
+            if last:
+                child["dir"] = child["dir"] or entry["dir"]
+                if not entry["dir"]:
+                    child["size"] = entry["size"]
+                child["mtime"] = entry["mtime"] or child["mtime"]
+            node = child
+
+    def finish(node):
+        items = []
+        for child in node["children"].values():
+            kids = finish(child)
+            if child["dir"]:
+                child["size"] = sum(k["size"] for k in kids)
+            items.append(dict(child, children=kids))
+        return sorted(items, key=lambda n: (not n["dir"], n["name"].lower()))
+    return finish(root)
+
+
+def summary(details):
+    """(files, folders, bytes unpacked) of a listing."""
+    tree = build_tree(details)
+    files = folders = size = 0
+    stack = list(tree)
+    while stack:
+        node = stack.pop()
+        if node["dir"]:
+            folders += 1
+            stack.extend(node["children"])
+        else:
+            files += 1
+            size += node["size"]
+    return files, folders, size
 
 
 def top_level(entries):

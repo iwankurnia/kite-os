@@ -791,6 +791,9 @@ S_PLANE = [(8, 0.9), (9.1, 2.3), (9.1, 5.7), (14.9, 9.3), (14.9, 10.9), (9.1, 9.
            (10.9, 14.7), (8, 13.9), (5.1, 14.7), (5.1, 13.5), (6.9, 12.1), (6.9, 9.3), (1.1, 10.9), (1.1, 9.3),
            (6.9, 5.7), (6.9, 2.3)]
 sym("status", "airplane-mode", xf(rpoly(S_PLANE, 0.5), "rotate(45 8 8)"))
+# Mobile hotspot (Settings > Network): a point sending out waves to both sides, as Windows 11's
+sym("status", "network-wireless-hotspot", circle(8, 8, 1.6),
+    arc(8, 8, 4.1, 225, 315), arc(8, 8, 4.1, 45, 135), arc(8, 8, 6.7, 232, 308), arc(8, 8, 6.7, 52, 128))
 S_RUNE = pline([(4.4, 4.9), (11.4, 10.9), (8, 13.9), (8, 2.1), (11.4, 5.1), (4.4, 11.1)], 1.4)
 sym("status", "bluetooth-active", S_RUNE)
 sym("status", "bluetooth-disabled", slashed(S_RUNE))
@@ -957,6 +960,13 @@ salias("devices/printer", "printer-network")
 
 # Settings pages and apps -----------------------------------------------
 sym("categories", "preferences-system-time", s_clock())
+# Region and language: a globe (outline, one meridian, the equator)
+sym("categories", "preferences-desktop-locale", ring(8, 8, 6.2),
+    cut([ellipse(8, 8, 3.0, 6.2)], ellipse(8, 8, 1.6, 4.8)), line(2.2, 8, 13.8, 8))
+salias("categories/preferences-desktop-locale", "globe")
+# A calendar page with two rings and two days marked (Region > Short date)
+sym("apps", "office-calendar", box(2, 2.5, 12, 11.5, 2), line(2.6, 6.3, 13.4, 6.3),
+    line(5, 1.3, 5, 3.6), line(11, 1.3, 11, 3.6), rrect(4.6, 8.6, 2, 2, 0.5), rrect(9.4, 8.6, 2, 2, 0.5))
 sym("categories", "preferences-system-users",
     ring(5.6, 5.2, 2.2) + arc(5.6, 14.6, 4.9, -64, 64)
     + arc(11.1, 5.2, 2.2, -20, 200) + arc(11.1, 14.6, 4.9, 8, 64))

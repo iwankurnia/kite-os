@@ -9,7 +9,7 @@ import threading
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 import kiteui  # noqa: E402
 
@@ -422,20 +422,69 @@ def compress(parent, paths):
 
 # ------------------------------------------------------- archive contents ---
 
+def _entry_icon(name, is_dir):
+    if is_dir:
+        return "folder"
+    try:
+        guessed, _uncertain = Gio.content_type_guess(name, None)
+        return Gio.content_type_get_generic_icon_name(guessed) or "text-x-generic"
+    except (GLib.Error, TypeError):
+        return "text-x-generic"
+
+
 def archive_contents(parent, path, entries, extract_here, extract_to):
-    d, area = _dialog(parent, "Archive", 480)
+    """What is inside an archive, read-only, as Explorer opens a zip: folders
+    that open, each file's icon, size and date (A4-30); Extract here and
+    Extract to. ENTRIES is archive.list_details() (or plain names)."""
+    if entries and isinstance(entries[0], str):
+        entries = [{"name": e, "size": 0, "dir": e.endswith("/"), "mtime": 0.0} for e in entries]
+    d, area = _dialog(parent, "Archive", 600)
     area.pack_start(kiteui.label(os.path.basename(path), "kite-title", "small", wrap=True), False, False, 0)
-    files = [e for e in entries if not e.endswith("/")]
-    area.pack_start(kiteui.label("%d file%s inside" % (len(files), "" if len(files) == 1 else "s"),
-                                 "kite-muted"), False, False, 0)
-    store = Gtk.ListStore(str)
-    for e in entries[:5000]:
-        store.append([e])
-    tree = Gtk.TreeView(model=store, headers_visible=False)
+    files, folders, size = archive.summary(entries)
+    words = "%d file%s" % (files, "" if files == 1 else "s")
+    if folders:
+        words += " in %d folder%s" % (folders, "" if folders == 1 else "s")
+    if size:
+        words += " · %s unpacked" % names.format_size(size)
+    area.pack_start(kiteui.label(words, "kite-muted"), False, False, 0)
+    # icon name, name, size text, date text, size (for sorting), is a folder
+    store = Gtk.TreeStore(str, str, str, str, GObject.TYPE_INT64, bool)
+
+    budget = [5000]                                 # rows at most: a huge archive stays quick
+
+    def add(parent_iter, nodes):
+        for node in nodes:
+            if budget[0] <= 0:
+                return
+            budget[0] -= 1
+            it = store.append(parent_iter, [_entry_icon(node["name"], node["dir"]), node["name"],
+                                            names.format_size(node["size"]) if (node["size"] or not node["dir"])
+                                            else "", names.format_date(node["mtime"]) if node["mtime"] else "",
+                                            int(node["size"]), node["dir"]])
+            add(it, node["children"])
+    add(None, archive.build_tree(entries))
+    tree = Gtk.TreeView(model=store, headers_visible=True, enable_tree_lines=False)
+    kiteui.add_class(tree, "kite-files-list")
+    name_col = Gtk.TreeViewColumn("Name")
+    picture = Gtk.CellRendererPixbuf(stock_size=Gtk.IconSize.LARGE_TOOLBAR)
+    name_col.pack_start(picture, False)
+    name_col.add_attribute(picture, "icon-name", 0)       # column 0: a themed name
     cell = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.MIDDLE)
-    tree.append_column(Gtk.TreeViewColumn("Name", cell, text=0))
+    name_col.pack_start(cell, True)
+    name_col.add_attribute(cell, "text", 1)
+    name_col.set_expand(True)
+    name_col.set_sort_column_id(1)
+    tree.append_column(name_col)
+    for title, column, sort in (("Size", 2, 4), ("Modified", 3, 3)):
+        right = Gtk.CellRendererText(xalign=1.0 if column == 2 else 0.0, xpad=10)
+        col = Gtk.TreeViewColumn(title, right, text=column)
+        col.set_sort_column_id(sort)
+        tree.append_column(col)
+    tree.set_expander_column(name_col)
+    if store.iter_n_children(None) == 1:            # one folder at the top: open it
+        tree.expand_row(Gtk.TreePath.new_first(), False)
     scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-    scroller.set_size_request(-1, 300)
+    scroller.set_size_request(-1, 320)
     scroller.add(tree)
     frame = Gtk.Box()
     kiteui.add_class(frame, "kite-card", "kite-files-chooser")

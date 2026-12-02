@@ -47,6 +47,10 @@ class FilesApp(Gtk.Application):
     def do_startup(self):
         Gtk.Application.do_startup(self)
         kiteui.init("kite-files", CSS)
+        # the menus show their commands' icons (A4-27; GTK 3 hides them by default)
+        settings = Gtk.Settings.get_default()
+        if settings is not None:
+            settings.set_property("gtk-menu-images", True)
         self.clipboard = Clipboard()
 
     def do_activate(self):

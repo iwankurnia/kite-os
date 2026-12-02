@@ -13,7 +13,7 @@ actions ("win.cut" ...), so they are greyed out exactly when the action is
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, Gio, GObject, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 import kiteui  # noqa: E402
 
@@ -21,6 +21,72 @@ SORT_LABELS = (("name", "Name"), ("date", "Date modified"), ("type", "Type"), ("
 VIEW_LABELS = (("large", "Large icons"), ("icons", "Icons"), ("list", "List"), ("details", "Details"))
 MAX_PARTS = 6
 SEARCH_WIDTH = 280
+
+# The menus' icons and keys (A4-27): the common commands carry their icon
+# and every command with a key shows it at the right, as in Windows 11.
+# The keys are the ones FilesWindow._key answers.
+MENU_DECOR = {
+    "win.open": ("document-open-symbolic", "Return"),
+    "win.open-new-tab": ("tab-new-symbolic", "<Control>Return"),
+    "win.open-new-window": ("window-new-symbolic", None),
+    "win.cut": ("edit-cut-symbolic", "<Control>x"),
+    "win.copy": ("edit-copy-symbolic", "<Control>c"),
+    "win.paste": ("edit-paste-symbolic", "<Control>v"),
+    "win.paste-into": ("edit-paste-symbolic", None),
+    "win.duplicate": ("edit-copy-symbolic", None),
+    "win.rename": ("document-edit-symbolic", "F2"),
+    "win.trash": ("user-trash-symbolic", "Delete"),
+    "win.delete": ("edit-delete-symbolic", "<Shift>Delete"),
+    "win.restore": ("edit-undo-symbolic", None),
+    "win.empty-trash": ("user-trash-symbolic", None),
+    "win.properties": ("document-properties-symbolic", "<Alt>Return"),
+    "win.properties-here": ("document-properties-symbolic", "<Alt>Return"),
+    "win.copy-path": ("insert-link-symbolic", "<Control><Shift>c"),
+    "win.open-folder": ("folder-open-symbolic", None),
+    "win.extract-here": ("package-x-generic-symbolic", None),
+    "win.extract-to": ("package-x-generic-symbolic", None),
+    "win.wallpaper": ("preferences-desktop-wallpaper-symbolic", None),
+    "win.new-text-file": ("document-new-symbolic", None),
+    "win.folder-with": (None, None),
+    "win.select-all": ("edit-select-all-symbolic", "<Control>a"),
+    "win.reload": ("view-refresh-symbolic", "F5"),
+    "win.new-folder": ("folder-new-symbolic", "<Control><Shift>n"),
+    "win.new-window": ("window-new-symbolic", "<Control>n"),
+    "win.bookmark": ("starred-symbolic", "<Control>d"),
+    "win.terminal-here": ("utilities-terminal-symbolic", None),
+    "win.terminal": ("utilities-terminal-symbolic", None),
+    "win.compress": ("package-x-generic-symbolic", None),
+    "win.show-contents": ("package-x-generic-symbolic", None),
+    "win.show-hidden": (None, "<Control>h"),
+    "win.preview": (None, "<Alt>p"),
+}
+
+
+def menu_item(label, action):
+    """A Gio.MenuItem with its icon and key from MENU_DECOR."""
+    item = Gio.MenuItem.new(label, action)
+    icon, accel = MENU_DECOR.get((action or "").split("::")[0], (None, None))
+    if icon:
+        item.set_icon(Gio.ThemedIcon.new(icon))
+    if accel:
+        item.set_attribute_value("accel", GLib.Variant.new_string(accel))
+    return item
+
+
+def add(menu, label, action):
+    menu.append_item(menu_item(label, action))
+
+
+SUBMENU_ICONS = {"Open with": "view-app-grid-symbolic", "Sort by": "view-sort-ascending-symbolic",
+                 "View": "view-grid-symbolic", "New": "document-new-symbolic"}
+
+
+def submenu_item(label, submenu):
+    """A submenu entry with its icon, so its words line up with the others."""
+    item = Gio.MenuItem.new_submenu(label, submenu)
+    if label in SUBMENU_ICONS:
+        item.set_icon(Gio.ThemedIcon.new(SUBMENU_ICONS[label]))
+    return item
 
 
 def _icon_button(icon, tooltip, action=None):
@@ -223,8 +289,8 @@ class Toolbar(Gtk.Box):
 def menus():
     """The command row's menus (Gio.Menu models on the window's actions)."""
     new = Gio.Menu()
-    new.append("Folder", "win.new-folder")
-    new.append("Text file", "win.new-text-file")
+    add(new, "Folder", "win.new-folder")
+    add(new, "Text file", "win.new-text-file")
 
     sort = Gio.Menu()
     keys = Gio.Menu()
@@ -232,8 +298,8 @@ def menus():
         keys.append(label, "win.sort::" + key)
     sort.append_section(None, keys)
     order = Gio.Menu()
-    order.append("Ascending", "win.sort-order::ascending")
-    order.append("Descending", "win.sort-order::descending")
+    add(order, "Ascending", "win.sort-order::ascending")
+    add(order, "Descending", "win.sort-order::descending")
     sort.append_section(None, order)
 
     view = Gio.Menu()
@@ -242,24 +308,24 @@ def menus():
         layouts.append(label, "win.view::" + key)
     view.append_section(None, layouts)
     show = Gio.Menu()
-    show.append("Show hidden files", "win.show-hidden")
-    show.append("Preview pane", "win.preview")
+    add(show, "Show hidden files", "win.show-hidden")
+    add(show, "Preview pane", "win.preview")
     view.append_section(None, show)
 
     more = Gio.Menu()
     sel = Gio.Menu()
-    sel.append("Select all", "win.select-all")
-    sel.append("Select none", "win.select-none")
-    sel.append("Invert selection", "win.invert-selection")
+    add(sel, "Select all", "win.select-all")
+    add(sel, "Select none", "win.select-none")
+    add(sel, "Invert selection", "win.invert-selection")
     more.append_section(None, sel)
     here = Gio.Menu()
-    here.append("Open in Terminal", "win.terminal-here")
-    here.append("Copy path", "win.copy-path")
-    here.append("Add to bookmarks", "win.bookmark")
-    here.append("New window", "win.new-window")
+    add(here, "Open in Terminal", "win.terminal-here")
+    add(here, "Copy path", "win.copy-path")
+    add(here, "Add to bookmarks", "win.bookmark")
+    add(here, "New window", "win.new-window")
     more.append_section(None, here)
     last = Gio.Menu()
-    last.append("Empty Trash", "win.empty-trash")
-    last.append("Properties", "win.properties-here")
+    add(last, "Empty Trash", "win.empty-trash")
+    add(last, "Properties", "win.properties-here")
     more.append_section(None, last)
     return new, sort, view, more

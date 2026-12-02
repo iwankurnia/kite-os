@@ -687,21 +687,18 @@ list.kite-ac-nav > row:selected image { color: @theme_selected_bg_color; }
 .kite-ac-usage-title { font-size: 9pt; font-weight: 600; color: alpha(@theme_fg_color, 0.62); }
 .kite-ac-usage-note { font-size: 9pt; }
 .kite-content { background-color: transparent; }
-.kite-card { background-color: @theme_base_color; border-radius: 8px;
-             border: 1px solid alpha(@theme_fg_color, 0.12); padding: 12px 16px; }
+/* Cards, tags, buttons and fields are kite-shell's own (kite-ui.css: one look
+   for every app, A5-28); App Centre adds only the room inside its cards and
+   the colour of an app kept on the external disk. */
+.kite-card.kite-ac-card { padding: 12px 16px; }
 .kite-ac-title { font-size: 20pt; font-weight: bold; }
 .kite-ac-heading { font-size: 12pt; font-weight: bold; }
-.kite-badge { border-radius: 999px; padding: 2px 10px; font-weight: 600; font-size: 9pt; }
-/* where an app is kept: this computer is the ordinary case (neutral), the
-   external disk stands out a little */
-.kite-badge-internal { color: alpha(@theme_fg_color, 0.75); background-color: alpha(@theme_fg_color, 0.07); }
+/* where an app is kept: this computer is the ordinary case (the plain tag),
+   the external disk stands out a little */
 .kite-badge-external { color: @kite_violet; background-color: alpha(@kite_violet, 0.14); }
-.kite-badge-installed { color: @theme_fg_color; background-color: alpha(@theme_fg_color, 0.08); }
-button.kite-ac-button { border-radius: 4px; padding: 0 14px; min-height: 32px; }
 button.kite-remove { color: @kite_red; background-image: none; box-shadow: none;
                      background-color: alpha(@kite_red, 0.08); border-color: alpha(@kite_red, 0.25); }
 button.kite-remove:hover { background-color: alpha(@kite_red, 0.16); }
-entry.kite-ac-search { border-radius: 4px; padding: 0 12px; min-height: 32px; }
 progressbar.kite-bar trough, progressbar.kite-bar progress { min-height: 6px; border-radius: 999px; }
 progressbar.kite-internal progress { background-image: none; background-color: @theme_selected_bg_color;
                                      border-color: @theme_selected_bg_color; }
@@ -719,13 +716,24 @@ expander title { padding: 2px 0; }
 /* the selected page: the soft fill only, no theme marker (as in Settings) */
 list.kite-ac-nav > row:selected { background-image: none; box-shadow: none; border: none; }
 /* Home: featured cards and tiles (Microsoft Store); 8 px cards (the panel step) */
-.kite-ac-feature { padding: 18px 18px 16px 18px; background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.06); }
-.kite-ac-tile { padding: 14px; min-height: 140px; }
+.kite-card.kite-ac-feature { padding: 18px 18px 16px 18px; background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.06); }
+.kite-card.kite-ac-tile { padding: 14px; min-height: 140px; }
 .kite-ac-tile-name { font-weight: 600; }
 .kite-ac-feature .kite-ac-tile-name { font-size: 13pt; }
 .kite-ac-shelf { font-size: 12pt; font-weight: bold; margin-top: 6px; }
-.kite-ac-kiteos { padding: 12px 14px; }
+.kite-card.kite-ac-kiteos { padding: 12px 14px; }
 flowbox.kite-ac-grid flowboxchild { padding: 0; }
+"""
+
+# Only without kite-shell's toolkit (kite-storage does not depend on it): the
+# same shapes as kite-ui.css in plain GTK.
+PLAIN_CSS = b"""
+.kite-card { background-color: @theme_base_color; border-radius: 8px;
+             border: 1px solid alpha(@theme_fg_color, 0.12); }
+.kite-tag { border-radius: 999px; padding: 2px 10px; font-weight: 600; font-size: 9pt;
+            background-color: alpha(@theme_fg_color, 0.07); }
+button.kite-ac-button { border-radius: 4px; padding: 0 14px; min-height: 32px; }
+entry.kite-ac-search { border-radius: 4px; padding: 0 12px; min-height: 32px; }
 """
 
 
@@ -762,7 +770,8 @@ def heading(text):
 
 
 def badge(text, kind):
-    w = label(text, cls="kite-badge")
+    """A tag that is read, not clicked: the toolkit's kite-tag (A5-28)."""
+    w = label(text, cls="kite-tag")
     w.get_style_context().add_class("kite-badge-" + kind)
     w.set_valign(Gtk.Align.CENTER)
     return w
@@ -781,7 +790,8 @@ def button(text, callback, *args, cls=None):
 def card(spacing=12, vertical=False):
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL,
                   spacing=spacing)
-    box.get_style_context().add_class("kite-card")
+    for c in ("kite-card", "kite-ac-card"):
+        box.get_style_context().add_class(c)
     return box
 
 
@@ -2075,7 +2085,7 @@ def main(argv):
         Gtk.Window.set_default_icon_name(app_icon())
         provider = Gtk.CssProvider()
         try:
-            provider.load_from_data(CSS)
+            provider.load_from_data(CSS if kiteui else CSS + PLAIN_CSS)
             Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
                                                      Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         except GLib.Error as e:                  # a theme without a colour: plain look
