@@ -220,6 +220,27 @@ says what was last applied):
   (dark mode 1, else 0), which VLC reads when it starts.
 - KiteOS apps and the shell: B's style sheets (`kitetheme.py`,
   `kite-palette.css`), on `theme_shell` and the theme copy.
+- GTK 4 and libadwaita look (2026-12-03): `kite-shell-init` puts two
+  imports at the top of `~/.config/gtk-4.0/gtk.css` (GTK 4 takes imports only
+  before any rule; the user's own rules stay below):
+  `/usr/share/kite/shell/gtk4-apps.css`, the GTK 4 twin of `gtk-apps.css`
+  (36 px header bars, 30 px plain ones, caption buttons 46 px wide, full
+  height, no gap, the last one at the window's edge with its 8 px corner,
+  hover 6 %, pressed 10 %, close #c42b1c with a white glyph, the themes'
+  round glyph patch removed, 8 px window corners, no line under the bar,
+  AdwTabBar's chosen tab a piece of the page, KiteOS check boxes and radio
+  buttons, tooltips; colours only through currentColor and the theme's
+  names), and `kite-colours.css` beside it, written by kite-accent for
+  libadwaita only (libadwaita's own named colours, which Fluent never uses):
+  `accent_bg_color`/`accent_fg_color` (light-base accent and white, or in
+  dark mode the dark-base accent and black) and in mixed mode the
+  `headerbar_*` colours of the compositor's dark bar plus AdwToolbarView's
+  flat top bars. Plain GTK 4 apps (pavucontrol) take their colours and mixed
+  title bars from the theme copy, live. GTK 4.18 reads the user style sheet
+  only when an app starts and knows no `@media (prefers-color-scheme)`, so a
+  running libadwaita app keeps its accent and mixed-mode title bars until it
+  is started again (its light/dark still switches live through the portal).
+  Checked in the rig: `tests/rig/out/gtk4-sheet.png`.
 
 **Icons on dark surfaces** (owner, 2026-12-02: "use the same icon pack but
 apply a filter to it, so other 3rd party icons or other icon packs still
@@ -299,7 +320,7 @@ gir1.2-adw-1 were installed in that container only):
 | GTK 3 app (nm-connection-editor), widget sampler | OK | OK (black text on the accent, black switch knob, accent knob and line) | OK, own title bar dark | yes |
 | GTK 4 app (pavucontrol) | OK | OK | OK, own title bar dark | yes |
 | GTK file chooser, portal file chooser | OK | OK | OK, header bar dark | new dialogs |
-| libadwaita (Document Scanner, a test window) | OK | OK with the portal; stays light without it | light, title bar light too (libadwaita reads no GTK theme) | yes, with the portal |
+| libadwaita (Document Scanner, a test window) | OK, KiteOS accent and caption buttons | OK with the portal (dark-base accent); stays light without it | light, title and tab bars dark (kite-colours.css) | light/dark yes, with the portal; accent and mixed bars at the app's next start |
 | Qt 6 (test window, gtk3 platform theme) | OK | OK, dark accent | light; Qt draws its own title bar, light | yes |
 | Qt 5 (test window) | OK | stays light (no palette from GTK in Qt 5) | light | no |
 | VLC (Qt 5, XWayland) | OK | OK through qt-dark-palette | light | at VLC's next start |
@@ -308,8 +329,8 @@ gir1.2-adw-1 were installed in that container only):
 | Firefox | not on the ISO | | | |
 | VS Code, ONLYOFFICE | not in the rig: VS Code follows the portal ("window.autoDetectColorScheme") or its own theme; ONLYOFFICE has its own theme setting | | | |
 
-Limitations: libadwaita apps keep their own light title bars in mixed mode;
-apps that draw their own title bars (Chromium/Brave, Qt) keep them light in
+Limitations: libadwaita apps take a change of accent or of mixed mode at their
+next start (GTK 4 reads the user style sheet once); apps that draw their own title bars (Chromium/Brave, Qt) keep them light in
 mixed mode; Qt 5 apps other than VLC stay light; the lock screen's picture
 circle takes the accent of the theme in use (the dark one in dark mode).
 

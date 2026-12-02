@@ -38,7 +38,10 @@ theme it also sets GSettings org.gnome.desktop.interface color-scheme
 portal, Chromium/Electron), accent-color (libadwaita's nearest named
 colour), gtk-application-prefer-dark-theme in ~/.config/gtk-3.0/settings.ini
 and the theme name there and in gtk-4.0's (GTK apps started before the session's settings are
-up). The copy is only written again when the colour or the mode changed.
+up). libadwaita apps read no GTK theme: ~/.config/gtk-4.0/kite-colours.css
+(imported by the account's gtk-4.0/gtk.css, kite-shell-init) gives them the
+exact accent for the mode and, in mixed mode, dark title bars (gtk4_colours).
+The copy is only written again when the colour or the mode changed.
 
 Started at login and whenever the wallpaper changes by kite-accent-watch.
 Nothing happens to the theme while the account uses one other than
@@ -552,13 +555,85 @@ def vlc_dark(dark, path=None):
     return True
 
 
-def colour_scheme(dark, accent, slot=None):
+GTK4_COLOURS = os.path.join(CONFIG, "gtk-4.0", "kite-colours.css")
+# Mixed mode's title bars for libadwaita: the compositor's dark title bar
+# (thememode.COMPOSITOR "dark" kite-decor), active and in the background.
+MIXED_BAR = {"bg": "#202020", "backdrop": "#2c2c2c", "fg": "#ffffff"}
+
+
+def gtk4_colours(accent, dark=False, mixed=False):
+    """The text of kite-colours.css, which the account's gtk-4.0/gtk.css
+    imports (kite-shell-init). Only libadwaita apps read it: it sets
+    libadwaita's own variables, which the GTK themes (and so plain GTK 4
+    apps such as pavucontrol, which follow the theme copy live) never use.
+    libadwaita reads no GTK theme, so this is how it gets KiteOS's exact
+    accent (GSettings accent-color only knows nine names): the light-base
+    accent with white text on it, or in DARK mode the dark-base one with
+    black text, as in the theme's dark copy; libadwaita derives the accent
+    for text (--accent-color) from it for whichever scheme it is in. MIXED:
+    libadwaita's header bars (title bars and the bars under them, tab bars
+    included) dark like the compositor's, the window's contents light.
+
+    GTK 4.18 (Debian 13) reads its user style sheet once, when an app
+    starts, and has no @media (prefers-color-scheme) in it ("Unknown @
+    rule"), so the file says what the mode is now: a libadwaita app that is
+    running keeps its accent and title bars until it is started again (its
+    light or dark switches live through the settings portal; either accent
+    reads on either scheme: white text on the light-base one, black on the
+    dark-base one)."""
+    if dark:
+        bg, on = thememode.dark_accent(accent), thememode.ON_DARK_ACCENT
+    else:
+        bg, on = accent, WHITE
+    text = ("/* Written by kite-accent: KiteOS's accent (and mixed mode's dark title bars)\n"
+            " * for libadwaita apps, as libadwaita's own named colours (its variables and\n"
+            " * --accent-color follow them). Plain GTK 4 apps never use these names. */\n"
+            "@define-color accent_bg_color %s;\n"
+            "@define-color accent_fg_color %s;\n") % (hexc(bg), hexc(on))
+    if mixed:
+        text += ("/* mixed mode: dark title bars, light contents */\n"
+                 "@define-color headerbar_bg_color %(bg)s;\n"
+                 "@define-color headerbar_fg_color %(fg)s;\n"
+                 "@define-color headerbar_backdrop_color %(backdrop)s;\n"
+                 "@define-color headerbar_border_color %(fg)s;\n"
+                 "@define-color headerbar_shade_color rgba(0, 0, 0, 0.36);\n"
+                 "@define-color headerbar_darker_shade_color rgba(0, 0, 0, 0.9);\n"
+                 "/* AdwToolbarView's bars are flat (the window's colour) unless raised */\n"
+                 "toolbarview > .top-bar { background-color: @headerbar_bg_color; color: @headerbar_fg_color; }\n"
+                 "toolbarview > .top-bar:backdrop { background-color: @headerbar_backdrop_color; }\n"
+                 "headerbar, tabbar > revealer > box {\n"
+                 "    --accent-bg-color: %(accent)s;\n"
+                 "    --accent-fg-color: %(on)s;\n"
+                 "    --accent-color: %(accent)s;\n"
+                 "}\n") % dict(MIXED_BAR, accent=hexc(thememode.dark_accent(accent)),
+                               on=hexc(thememode.ON_DARK_ACCENT))
+    return text
+
+
+def write_gtk4_colours(accent, dark=False, mixed=False):
+    """kite-colours.css, written only when it changes."""
+    text = gtk4_colours(accent, dark, mixed)
+    try:
+        with open(GTK4_COLOURS) as f:
+            if f.read() == text:
+                return
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(GTK4_COLOURS), exist_ok=True)
+    with open(GTK4_COLOURS + ".new", "w") as f:
+        f.write(text)
+    os.replace(GTK4_COLOURS + ".new", GTK4_COLOURS)
+
+
+def colour_scheme(dark, accent, slot=None, mixed=False):
     """What apps that do not read the GTK theme follow: GSettings
     color-scheme (libadwaita, the settings portal, Chromium and Electron),
-    accent-color (libadwaita's nine names), and settings.ini's
+    accent-color (libadwaita's nine names), libadwaita's exact accent and
+    mixed mode's title bars (kite-colours.css), and settings.ini's
     prefer-dark for GTK 3 (and the theme name, when it is one of ours)."""
     if not WAYLAND:
         return
+    write_gtk4_colours(accent, dark, mixed)
     want = "prefer-dark" if dark else "default"
     if gsettings("color-scheme") != want:
         gsettings("color-scheme", want)
@@ -599,7 +674,7 @@ def apply(accent, picture, lock=None):
     slots = DARK_SLOTS if dark else LIGHT_SLOTS
     current = theme_name()
     if current not in (BASE_NAME,) + SLOTS:
-        colour_scheme(dark, accent)
+        colour_scheme(dark, accent, mixed=mixed)
         return "theme %s chosen in Settings: left alone (colour scheme %s)" % (
             current, "dark" if dark else "light")
     state = "%s %s %s" % (hexc(accent), now, picture or "-")
@@ -607,7 +682,7 @@ def apply(accent, picture, lock=None):
         with open(STATE) as f:
             if f.read().strip() == state and current in slots \
                     and os.path.isdir(os.path.join(THEMES, current)):
-                colour_scheme(dark, accent, current)
+                colour_scheme(dark, accent, current, mixed)
                 return "unchanged: %s" % hexc(accent)
     except OSError:
         pass
@@ -615,7 +690,7 @@ def apply(accent, picture, lock=None):
     write_theme(slot, accent, dark, mixed)
     # the theme and the colour scheme together, so every kind of app turns at once
     theme_name(slot)
-    colour_scheme(dark, accent, slot)
+    colour_scheme(dark, accent, slot, mixed)
     if not WAYLAND and xfconf("xfwm4", "/general/theme") in (BASE_NAME,) + SLOTS:
         xfconf("xfwm4", "/general/theme", slot)
     os.makedirs(os.path.dirname(STATE), exist_ok=True)

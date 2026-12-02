@@ -22,8 +22,8 @@ Once per account (marker ~/.config/kite/shell-setup):
   very first login.
 
 Every login (cheap, and they reach accounts set up before they existed):
-the window buttons (minimise, maximise, close), the gtk.css import of
-KiteOS's touches for GTK apps, and kite-accent in the background (as 1.x
+the window buttons (minimise, maximise, close), the gtk.css imports of
+KiteOS's touches for GTK 3 and GTK 4 apps, and kite-accent in the background (as 1.x
 did at every login; it changes nothing when the wallpaper's colour is the
 one in use).
 """
@@ -197,8 +197,14 @@ def settings_ini(values):
 
 
 BUTTONS = ":minimize,maximize,close"
-APPS_CSS = "/usr/share/kite/shell/gtk-apps.css"
+APPS_CSS = os.environ.get("KITE_GTK3_APPS_CSS", "/usr/share/kite/shell/gtk-apps.css")
 IMPORT = '@import url("%s");' % APPS_CSS
+# GTK 4 (libadwaita too, which reads no GTK theme but does read the
+# account's gtk.css): the GTK 4 twin, and the colours kite-accent writes
+# beside gtk.css (kite-colours.css: libadwaita's accent for both modes, and
+# the dark title bars of mixed mode).
+APPS4_CSS = os.environ.get("KITE_GTK4_APPS_CSS", "/usr/share/kite/shell/gtk4-apps.css")
+IMPORTS4 = ('@import url("%s");' % APPS4_CSS, '@import url("kite-colours.css");')
 
 
 def window_buttons():
@@ -228,20 +234,35 @@ def window_buttons():
 
 
 def apps_css():
-    """KiteOS's touches for every GTK app (low title bars): one @import line
-    in the account's own gtk.css, which stays the user's file otherwise. GTK 3
-    accepts the import at the end of the file."""
+    """KiteOS's touches for every GTK app (low title bars, caption buttons):
+    @import lines in the account's own gtk.css for GTK 3 and GTK 4, which
+    stays the user's file otherwise. GTK 3 accepts the import at the end of
+    the file; GTK 4 only before any rule, so there they go first."""
     path = os.path.join(CONFIG, "gtk-3.0/gtk.css")
+    text = _read(path)
+    if APPS_CSS not in text and os.path.isfile(APPS_CSS):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text + ("" if text.endswith("\n") or not text else "\n") + IMPORT + "\n")
+    path = os.path.join(CONFIG, "gtk-4.0/gtk.css")
+    text = _read(path)
+    missing = [line for line in IMPORTS4 if line not in text]
+    if missing and os.path.isfile(APPS4_CSS):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        colours = os.path.join(os.path.dirname(path), "kite-colours.css")
+        if not os.path.exists(colours):         # kite-accent fills it in
+            with open(colours, "w", encoding="utf-8") as f:
+                f.write("/* KiteOS (kite-accent): the accent for libadwaita apps */\n")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("".join(line + "\n" for line in missing) + text)
+
+
+def _read(path):
     try:
         with open(path, encoding="utf-8") as f:
-            text = f.read()
+            return f.read()
     except OSError:
-        text = ""
-    if APPS_CSS in text or not os.path.isfile(APPS_CSS):
-        return
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text + ("" if text.endswith("\n") or not text else "\n") + IMPORT + "\n")
+        return ""
 
 
 def main(args):
