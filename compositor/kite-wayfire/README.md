@@ -105,10 +105,12 @@ KiteOS's GTK title bars and Windows 11:
 - minimise, maximise/restore and close on the right, 46 px wide and as
   high as the bar, 1 px glyphs drawn with cairo, a square hover fill (#000 at
   6 %, pressed 9 %), close red #c42b1c with a white glyph (pressed darker);
+  the buttons run edge to edge, the last one to the window's right edge (a
+  lit cell covers the frame line, so the red follows the rounded corner);
   dialogs with a parent get no minimise button;
 - a 1 px frame in `border_color` (#000 at 10 %); the frame and a 6 px
   invisible margin outside it resize (with the resize cursors), as does the
-  top 3 px of the bar; drag the bar to move it, double click it to maximise
+  top 3 px of the bar outside the caption buttons; drag the bar to move it, double click it to maximise
   or restore; right click does nothing (Wayfire has no window menu);
 - `ignore_views` (a matcher, `none`) lists windows that get no bar.
 

@@ -640,9 +640,11 @@ sym("actions", "go-home", s_home())
 sym("actions", "list-add", line(8, 2.9, 8, 13.1) + line(2.9, 8, 13.1, 8))
 sym("actions", "list-remove", line(2.9, 8, 13.1, 8))
 sym("actions", "window-close", line(3.9, 3.9, 12.1, 12.1) + line(12.1, 3.9, 3.9, 12.1))
-sym("actions", "window-minimize", line(3.5, 12, 12.5, 12))
+# The caption glyphs share one 10 px box (3..13), as Windows 11's do: the
+# minimise line in its middle (not at its foot), the restore pair filling it.
+sym("actions", "window-minimize", line(3.5, 8, 12.5, 8))
 sym("actions", "window-maximize", box(3, 3, 10, 10, 2.1))
-sym("actions", "window-restore", box(2.5, 5, 8.5, 8.5, 1.9) + rline([(5.6, 2.9), (13.1, 2.9), (13.1, 10.4)], 1.7))
+sym("actions", "window-restore", box(3, 5, 8, 8, 1.6) + rline([(5.5, 3.5), (12.5, 3.5), (12.5, 10.5)], 1.6))
 sym("actions", "edit-copy", box(5.25, 5.25, 9, 9, 2) + rline([(10.4, 2.75), (2.75, 2.75), (2.75, 10.4)], 1.7))
 sym("actions", "edit-cut", ring(4.1, 11.9, 1.9) + ring(11.9, 11.9, 1.9)
     + line(5.3, 10.4, 11.4, 2.6) + line(10.7, 10.4, 4.6, 2.6))

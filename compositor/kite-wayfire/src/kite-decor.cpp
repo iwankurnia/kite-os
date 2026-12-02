@@ -419,9 +419,16 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
     void damage_bar()
     {
-        auto box = get_bounding_box();
-        box.height = std::min(box.height, top());
-        wf::scene::damage_node(shared_from_this(), box);
+        // The bar itself: the bounding box starts at the shadow's outer edge
+        // on a floating window, so its top strip would miss most of the bar
+        // (a hover fill then stayed half drawn).
+        if (hidden)
+        {
+            return;
+        }
+
+        const wf::point_t o = offset();
+        wf::scene::damage_node(shared_from_this(), wf::geometry_t{o.x, o.y, size.width, top()});
     }
 
     void damage_all()
@@ -483,10 +490,22 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         }
     }
 
+    // As in Windows 11, the cells run edge to edge, from the window's top
+    // edge to the bar's foot, and the last one to the window's right edge
+    // (over the frame's line; the close button's red follows the rounded
+    // corner).
     wf::geometry_t button_box(int i) const
     {
-        const int right = size.width - BORDER;
-        return {right - (i + 1) * BUTTON_WIDTH, 0, BUTTON_WIDTH, top()};
+        return {size.width - (i + 1) * BUTTON_WIDTH, 0, BUTTON_WIDTH, top()};
+    }
+
+    // Whether p (inside the window) is on a caption button: they reach the
+    // edges, so there the button wins over the resize edge (which stays
+    // just outside the window).
+    bool on_buttons(wf::pointf_t p) const
+    {
+        return (p.y >= 0) && (p.y < top()) && (p.x < size.width) &&
+               (p.x >= button_box(button_count() - 1).x);
     }
 
     hit_t hit_test(wf::pointf_t p) const
@@ -500,7 +519,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
         const bool floating = !is_tiled();
         uint32_t edges = 0;
-        if (floating)
+        if (floating && !on_buttons(p))
         {
             const bool near_left = p.x < BORDER, near_right = p.x >= w - BORDER;
             const bool near_top  = p.y < RESIZE_TOP, near_bottom = p.y >= h - BORDER;
@@ -760,8 +779,22 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             }
         }
 
-        // The frame's line along the top and the sides of the bar.
+        // The frame's line along the top and the sides of the bar, except
+        // over a lit button: its fill runs to the window's edge.
         cairo_reset_clip(cr);
+        cairo_rectangle(cr, 0, 0, w, h);
+        for (int i = 0; i < button_count(); i++)
+        {
+            const button_t b = button_at_index(i);
+            if ((b == hovered) || (b == pressed))
+            {
+                const auto box = button_box(i);
+                cairo_rectangle(cr, box.x, box.y, box.width, box.height);
+            }
+        }
+
+        cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+        cairo_clip(cr);
         shape(0.5);
         cairo_set_line_width(cr, 1.0);
         set_source(cr, line);

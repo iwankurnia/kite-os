@@ -8,7 +8,10 @@
 headerbar { min-height: 36px; padding-top: 0; padding-bottom: 0; }
 headerbar.default-decoration { min-height: 30px; padding: 0 6px; }
 headerbar.default-decoration .title { font-size: 10pt; }
-headerbar entry, headerbar button:not(.titlebutton) { min-height: 26px; margin-top: 3px; margin-bottom: 3px; }
+/* (not the close button inside a title-bar tab: kite-ui.css sizes it, and
+ * these 3 px margins made the tabs, and so the whole bar, 4 px too tall,
+ * leaving a strip above and below the caption buttons) */
+headerbar entry, headerbar button:not(.titlebutton):not(.kite-title-tab-close) { min-height: 26px; margin-top: 3px; margin-bottom: 3px; }
 
 /* Caption buttons (minimise, maximise, close) as in Windows 11 (owner,
  * 2026-12-01): 46 px wide, the full height of the bar, flat, a square hover
@@ -35,7 +38,20 @@ headerbar.default-decoration button.titlebutton { min-height: 30px; }
  * 10 % pressed (A5-24) */
 headerbar button.titlebutton:hover { background-color: alpha(@theme_fg_color, 0.06); box-shadow: none; }
 headerbar button.titlebutton:active { background-color: alpha(@theme_fg_color, 0.10); box-shadow: none; }
+/* The glyphs (the KiteOS icon theme's: 10 px, 1 px lines, centred) are the
+ * text colour whether the pointer is on them or not, as Windows 11 draws
+ * them; greyed in a window in the background until hovered. */
+headerbar button.titlebutton, headerbar button.titlebutton:hover,
+headerbar button.titlebutton:active { color: @theme_fg_color; }
+headerbar button.titlebutton:backdrop { color: alpha(@theme_fg_color, 0.45); }
+headerbar button.titlebutton:backdrop:hover { color: @theme_fg_color; }
 headerbar button.titlebutton.close { margin-right: -6px; border-top-right-radius: 8px; }
+/* Edge to edge, as in Windows 11: the header bar puts its 6 px spacing
+ * between the caption buttons too, so each one after the first takes it
+ * back (GTK 3 has no CSS for a box's spacing; the hover fill and the
+ * pointer area follow the margin). KiteOS apps also make them the bar's full
+ * height when the bar grows (kiteui.Window); CSS cannot. */
+headerbar button.titlebutton + button.titlebutton { margin-left: -6px; }
 .maximized headerbar button.titlebutton.close, .fullscreen headerbar button.titlebutton.close,
 .tiled headerbar button.titlebutton.close, .tiled-top headerbar button.titlebutton.close,
 .tiled-right headerbar button.titlebutton.close { border-radius: 0; }

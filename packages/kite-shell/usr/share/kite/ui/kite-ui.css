@@ -77,6 +77,9 @@ headerbar.kite-header button.titlebutton:backdrop {
 headerbar.kite-header button.titlebutton:hover { background-color: @kite_fill; box-shadow: none; }
 headerbar.kite-header button.titlebutton:active { background-color: @kite_fill_hover; box-shadow: none; }
 headerbar.kite-header button.titlebutton.close { margin-right: -6px; border-top-right-radius: 8px; }
+/* edge to edge: each takes back the bar's 6 px spacing before it (and
+ * kiteui.Window makes them the bar's full height) */
+headerbar.kite-header button.titlebutton + button.titlebutton { margin-left: -6px; }
 .maximized headerbar.kite-header button.titlebutton.close,
 .tiled headerbar.kite-header button.titlebutton.close { border-radius: 0; }
 headerbar.kite-header button.titlebutton.close:hover,
