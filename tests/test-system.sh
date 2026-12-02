@@ -558,7 +558,7 @@ os.makedirs(os.path.join(proc, "self"), exist_ok=True)
 open(os.path.join(proc, "self/mounts"), "w").write(
     "/dev/mmcblk0p2 / ext4 rw 0 0\n/dev/sda1 /media/kite/USB\\040STICK vfat rw 0 0\nproc /proc proc rw 0 0\n")
 DISKS_FIXTURE
-kt_py() { KITE_PROC=$FP KITE_SYS=$T/tasks/sys KITE_APP_DIRS=$FA KITE_AUTOSTART_SYSTEM=$FS KITE_AUTOSTART_USER=$FU python3 - "$KT" <<TASKS_PY
+kt_py() { KITE_AUTOSTART_SKIP=$REPO/packages/kite-shell/usr/share/kite/shell/autostart-skip KITE_PROC=$FP KITE_SYS=$T/tasks/sys KITE_APP_DIRS=$FA KITE_AUTOSTART_SYSTEM=$FS KITE_AUTOSTART_USER=$FU python3 - "$KT" <<TASKS_PY
 import importlib.machinery, importlib.util, sys
 loader = importlib.machinery.SourceFileLoader("kt", sys.argv[1])
 spec = importlib.util.spec_from_loader("kt", loader); kt = importlib.util.module_from_spec(spec); loader.exec_module(kt)

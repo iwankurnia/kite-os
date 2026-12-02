@@ -41,7 +41,7 @@ export LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=wayland NO_AT_BRIDGE=1
 # Laptop stand-ins: rig-laptop writes the variables that point the session at
 # them (fake backlight and sysfs, stand-in kite-power); absent otherwise.
 if [ -r /etc/kite-rig/laptop.env ]; then set -a; . /etc/kite-rig/laptop.env; set +a; fi
-cd "$HOME"
+cd "$HOME" || exit 1
 
 case $what in
     kite)    cmd=/usr/lib/kite/shell/kite-session ;;
@@ -54,7 +54,11 @@ setsid -f dbus-run-session -- $cmd >"$LOG/session.log" 2>&1
 
 # Wait for the compositor's socket, then size the output and attach the viewer.
 for _ in $(seq 50); do
-    sock=$(ls "$XDG_RUNTIME_DIR" 2>/dev/null | grep -m1 '^wayland-[0-9]*$') && break
+    sock=
+    for s in "$XDG_RUNTIME_DIR"/wayland-[0-9]*; do
+        case ${s##*/} in *.lock) ;; *) [ -S "$s" ] && { sock=${s##*/}; break; } ;; esac
+    done
+    [ -n "$sock" ] && break
     sleep 0.2
 done
 if [ -z "${sock:-}" ]; then echo "no Wayland socket; see $LOG/session.log" >&2; tail -20 "$LOG/session.log" >&2; exit 1; fi

@@ -18,5 +18,5 @@ if [ -n "$pid" ]; then
     addr=$(tr '\0' '\n' < "/proc/${pid%% *}/environ" 2>/dev/null | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')
     [ -n "$addr" ] && export DBUS_SESSION_BUS_ADDRESS=$addr
 fi
-cd "$HOME"
+cd "$HOME" || exit 1
 exec "$@"
