@@ -460,7 +460,7 @@ SHELL_LIB = os.environ.get("KITE_SHELL_LIB", "/usr/lib/kite/shell")
 ACCENT = os.environ.get("KITE_ACCENT", "/usr/lib/kite/desktop/kite-accent")
 # The shell's choices that belong to the desktop's look and are put back;
 # main_output (the main screen), flight mode and reduce motion stay.
-RESET_SHELL_KEYS = ("taskbar_autohide", "slideshow_folder", "slideshow_minutes")
+RESET_SHELL_KEYS = ("taskbar_autohide", "taskbar_all_desktops", "slideshow_folder", "slideshow_minutes")
 RESET_SHELL_PREFIXES = ("wallpaper_",)
 # desktop.json keys put back (the others, removable drives for one, stay).
 RESET_DESKTOP_KEYS = ("taskbar_align", "desktops", "accent")   # accent: a colour chosen in Appearance
@@ -469,7 +469,7 @@ RESET_FILES = ("taskbar.json", "start.json")
 
 def reset_choices(choices):
     """shell.ini's choices with the desktop's look taken out: the per-screen
-    wallpapers, the slideshow, taskbar auto-hide, and the number of
+    wallpapers, the slideshow, taskbar auto-hide and desktops, and the number of
     desktops ([core] vwidth). Returns a new dict."""
     out = {s: dict(k) for s, k in choices.items()}
     shell = out.get("kite-shell", {})

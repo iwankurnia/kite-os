@@ -136,7 +136,7 @@ def test_reduce_motion_layer(ksc):
 
 def test_reset_choices_keeps_what_is_not_the_look(ksc):
     choices = {"kite-shell": {"main_output": "HDMI-A-1", "flight_mode": "true", "taskbar_autohide": "true",
-                              "wallpaper_HDMI-A-1": "/a.jpg", "wallpaper_fit": "tile",
+                              "taskbar_all_desktops": "false", "wallpaper_HDMI-A-1": "/a.jpg", "wallpaper_fit": "tile",
                               "slideshow_folder": "/p", "slideshow_minutes": "5"},
                "core": {"vwidth": "3"}, "input": {"natural_scroll": "false"}}
     out = ksc.reset_choices(choices)
@@ -455,11 +455,43 @@ def test_group_click_raises_then_minimises():
     assert taskbar.group_action([(None, False), (6, False)], [6, 10], stamps) == ("raise", [0, 1])
 
 
+# ------------------------------------------------ taskbar: every desktop --
+def test_taskbar_all_desktops_choice():
+    from kiteshell import taskbar
+    assert taskbar.all_desktops({}) is True                      # the default, as Windows 11
+    assert taskbar.all_desktops({"taskbar_all_desktops": ""}) is True
+    assert taskbar.all_desktops({"taskbar_all_desktops": "false"}) is False
+    assert taskbar.all_desktops({"taskbar_all_desktops": "True"}) is True
+
+
+def test_taskbar_split_by_desktop():
+    from kiteshell import taskbar
+    windows, places = ["a", "b", "c", "d"], [0, 1, 0, 2]
+    shown, away = taskbar.split_by_desktop(windows, places, 0)
+    assert shown == ["a", "b", "c", "d"] and away == {"b": 1, "d": 2}
+    shown, away = taskbar.split_by_desktop(windows, places, 0, everywhere=False)
+    assert shown == ["a", "c"] and away == {}
+    shown, away = taskbar.split_by_desktop(windows, places, 1)
+    assert shown == windows and away == {"a": 0, "c": 0, "d": 2}
+
+
+def test_taskbar_tips_and_labels_name_the_desktop():
+    from kiteshell import taskbar
+    assert taskbar.button_tip("Files", []) == "Files"
+    assert taskbar.button_tip("Files", [("Home", None)]) == "Home"
+    assert taskbar.button_tip("Files", [("Home", "Desktop 2")]) == "Home (Desktop 2)"
+    assert taskbar.button_tip("Files", [("", None), ("b", None)]) == "Files (2 windows)"
+    assert taskbar.button_tip("Files", [("a", None), ("b", "Work"), ("c", "Work")]) == "Files (3 windows, 2 on Work)"
+    assert taskbar.button_tip("Files", [("a", "Work"), ("b", "Desktop 3")]) ==         "Files (2 windows, 2 on other desktops)"
+    assert taskbar.window_label("Home", "Work", "Files") == "Home (Work)"
+    assert taskbar.window_label("", None, "Files") == "Files"
+
+
 # -------------------------------------------------------- the docs' table --
 def test_config_table_documents_the_contracts():
     doc = read(os.path.join(ROOT, "docs", "DESKTOP2.md"))
-    for key in ("flight_mode", "reduce_motion", "taskbar_autohide", "wallpaper_<OUTPUT>", "slideshow_folder",
-                "slideshow_minutes", "reset-desktop", "flight-mode on"):
+    for key in ("flight_mode", "reduce_motion", "taskbar_autohide", "taskbar_all_desktops", "wallpaper_<OUTPUT>",
+                "slideshow_folder", "slideshow_minutes", "reset-desktop", "flight-mode on"):
         assert key in doc, key
 
 

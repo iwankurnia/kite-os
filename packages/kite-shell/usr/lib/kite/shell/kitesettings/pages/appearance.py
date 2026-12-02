@@ -12,7 +12,8 @@ Where each choice goes:
                          then kite-accent, which writes the theme every app follows;
                          the shell passes the new colour on to the compositor
                          (kite-shell-config look)
-  taskbar                desktop.json "taskbar_align"; kite-shell taskbar_autohide
+  taskbar                desktop.json "taskbar_align"; kite-shell taskbar_autohide,
+                         taskbar_all_desktops (true: apps of every desktop, the default)
   text, fonts, pointer,  GSettings org.gnome.desktop.interface (GTK reads it at once);
   icons                  the pointer also goes to the compositor ([input])
   reduce motion          kite-shell reduce_motion (the compositor's animations) and
@@ -37,6 +38,8 @@ SCHEMA = "org.gnome.desktop.interface"
 THUMB = (136, 77)
 ACCENT_TOOL = "/usr/lib/kite/desktop/kite-accent"
 EVERY_SCREEN = "*"
+# Show taskbar apps on (Windows 11): kite-shell taskbar_all_desktops true / false
+TASKBAR_DESKTOPS = (("all", "All desktops"), ("current", "Only the desktop I'm using"))
 
 
 def interface_settings():
@@ -87,6 +90,7 @@ class Page(BasePage):
             ("accent", "Accent colour", "color theme highlight wallpaper preset"),
             ("taskbar-align", "Taskbar alignment", "taskbar start centre center left panel"),
             ("autohide", "Automatically hide the taskbar", "taskbar autohide auto hide panel"),
+            ("taskbar-desktops", "Show taskbar apps on", "taskbar desktops all virtual workspaces apps windows"),
             ("text-size", "Text size", "font bigger larger smaller"),
             ("font", "Font", "interface font typeface inter"),
             ("document-font", "Document font", "font documents reading"),
@@ -166,10 +170,15 @@ class Page(BasePage):
         self.align = kiteui.pill_group((("center", "Centre"), ("left", "Left")), self.on_align,
                                        active=util.read_desktop().get("taskbar_align", "center"))
         self.autohide = widgets.switch(False, lambda on: self.set_shell("taskbar_autohide", on))
+        self.taskbar_desktops = widgets.dropdown(TASKBAR_DESKTOPS, "all",
+                                                 lambda value: self.set_shell("taskbar_all_desktops",
+                                                                              value == "all"))
         taskbar = kiteui.Card()
         taskbar.add_row(self.row("taskbar-align", "Where Start and the apps sit on the taskbar", self.align))
         taskbar.add_row(self.row("autohide", "The taskbar shows when the pointer reaches the bottom edge",
                                  self.autohide))
+        taskbar.add_row(self.row("taskbar-desktops", "Apps with windows on another desktop have a shorter, "
+                                                     "fainter line", self.taskbar_desktops))
 
         # ---- text, pointer and icons ----
         self.text_size = widgets.dropdown([("%.2f" % v, label) for v, label in looks.TEXT_SIZES], None,
@@ -271,6 +280,8 @@ class Page(BasePage):
         self.show_folder(folder)
         self.show_slideshow_rows(minutes > 0 and bool(folder))
         self.autohide.set_quietly(looks.truthy(self.shell.get("taskbar_autohide", "false")))
+        self.taskbar_desktops.set_quietly("all" if looks.truthy(self.shell.get("taskbar_all_desktops") or "true")
+                                          else "current")
         if self.settings is None:
             self.motion.set_quietly(looks.truthy(self.shell.get("reduce_motion", "false")))
         self.show_accent(util.read_desktop(), wall_colour)

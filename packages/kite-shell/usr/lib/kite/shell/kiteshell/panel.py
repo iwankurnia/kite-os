@@ -402,8 +402,11 @@ class Panel:
         bell_space = Gtk.Box()
         bell_space.get_style_context().add_class("clock-bell")
         self.bell = symbolic("notifications-symbolic", ICON)
-        self.bell.set_halign(Gtk.Align.START)      # low left, so the badge only
-        self.bell.set_valign(Gtk.Align.END)        # covers its top right corner
+        # Left and centred in a box as high as the bar's 32 px row (shell.css),
+        # so it is centred on the time and date and the badge, in the box's
+        # top right corner, only covers the bell's top right corner.
+        self.bell.set_halign(Gtk.Align.START)
+        self.bell.set_valign(Gtk.Align.CENTER)
         bell_space.pack_start(self.bell, True, True, 0)
         bell.add(bell_space)
         self.badge = Gtk.Label(halign=Gtk.Align.END, valign=Gtk.Align.START)

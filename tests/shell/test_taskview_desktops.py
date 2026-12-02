@@ -253,6 +253,29 @@ def test_windows_here(tmp_path, monkeypatch):
     assert m.windows_here([a, b, c]) == [b, c]
 
 
+def test_place_windows_pairs_in_turn():
+    rows = [("a1", ("t", "x"), True), ("a2", ("t", "x"), True), ("b", ("u", "y"), True), ("c", ("v", "z"), False)]
+    # two views of t/x: one on desktop 2, one on the desktop on screen (1); u/y on every desktop
+    placed = [(("t", "x"), 2), (("t", "x"), 1), (("u", "y"), -1)]
+    assert desktops.place_windows(rows, placed, 1) == [1, 2, 1, 1]
+
+
+def test_where(tmp_path, monkeypatch):
+    fake = FakeWf(grid=2, current=1)
+    fake.add(1, 0, app="kite-text", title="Untitled")
+    fake.add(2, 1, app="kite-calc", title="Calculator")
+    m = model(tmp_path, monkeypatch, fake, [None, None])
+    a, b, c = XfwWindow("kite-text", "Untitled"), XfwWindow("kite-calc", "Calculator"), XfwWindow("x", "new")
+    assert m.where([a, b, c]) == (1, [0, 1, 1])
+
+
+def test_where_one_desktop_asks_nothing(tmp_path, monkeypatch):
+    fake = FakeWf(grid=1)
+    m = model(tmp_path, monkeypatch, fake, [None])
+    assert m.where([XfwWindow("kite-text", "Untitled")]) == (0, [0])
+    assert fake.calls == []
+
+
 def test_windows_here_one_desktop_is_everything(tmp_path, monkeypatch):
     fake = FakeWf(grid=1)
     m = model(tmp_path, monkeypatch, fake, [None])

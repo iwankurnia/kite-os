@@ -67,7 +67,9 @@ window.kite-panel .panel-group button.task { min-width: 40px; min-height: 36px; 
 window.kite-panel button.task.focused { background-color: alpha(@theme_fg_color, 0.09); }
 window.kite-panel button.task.focused:hover { background-color: alpha(@theme_fg_color, 0.11); }
 /* Under an open app a short rounded grey line (16 px); under the active one
- * the accent, a little longer (20 px), as in Windows 11. */
+ * the accent, a little longer (20 px), as in Windows 11. An app whose windows
+ * are all on other desktops (kite-shell taskbar_all_desktops) has a shorter,
+ * fainter grey line (6 px): open, but not here. */
 window.kite-panel button.task .mark {
     min-width: 0;
     min-height: 3px;
@@ -77,6 +79,7 @@ window.kite-panel button.task .mark {
     transition: min-width 120ms ease-out, background-color 120ms ease-out;
 }
 window.kite-panel button.task.running .mark { min-width: 16px; background-color: alpha(@theme_fg_color, 0.45); }
+window.kite-panel button.task.elsewhere .mark { min-width: 6px; background-color: alpha(@theme_fg_color, 0.28); }
 window.kite-panel button.task.focused .mark { min-width: 20px; background-color: @shell_accent; }
 /* "…" (Windows 11's taskbar overflow): the same 40 x 36 button; its mark
  * shows that apps in its card are running. It is never the focused one
@@ -112,6 +115,7 @@ window.kite-panel button.task.more.focused .mark { min-width: 16px; background-c
     background-color: transparent;
 }
 .kite-taskbar-more button.task.running .mark { min-width: 16px; background-color: alpha(@theme_fg_color, 0.45); }
+.kite-taskbar-more button.task.elsewhere .mark { min-width: 6px; background-color: alpha(@theme_fg_color, 0.28); }
 .kite-taskbar-more button.task.focused .mark { min-width: 20px; background-color: @shell_accent; }
 
 /* The right end: tray (inline icons or a chevron), the quick-settings button
@@ -125,8 +129,11 @@ window.kite-panel button.clock { padding: 0 10px; }
 window.kite-panel .clock-time { font-size: 9pt; font-weight: 600; }
 window.kite-panel .clock-date { font-size: 8.5pt; color: @shell_muted; }
 /* The bell beside the time and date, in the same button; the count of new
- * notifications on an accent badge at its top right. */
-window.kite-panel .clock-bell { min-width: 24px; min-height: 24px; }
+ * notifications on an accent badge at its top right. The bell's box is the
+ * button's full 32 px, with the 16 px icon centred in it (kiteshell/panel.py):
+ * centred on the two lines, and the badge, an overlay at the box's top right,
+ * overlaps only the icon's corner and never moves it. */
+window.kite-panel .clock-bell { min-width: 24px; min-height: 32px; }
 window.kite-panel .clock-badge {
     min-width: 12px;
     min-height: 12px;

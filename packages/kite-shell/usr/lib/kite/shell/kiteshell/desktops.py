@@ -19,6 +19,7 @@ For the taskbar (kiteshell/taskbar.py):
     model = desktops.get()                     # one shared model
     model.connect(callback)                    # after a switch, add, close, move, rename
     model.windows_here(xfw_windows)            # those on the desktop on screen
+    model.where(xfw_windows)                   # (desktop on screen, [each one's desktop])
     model.targets(app_ids, title)              # [(index, name)] for "Move to"
     model.move_window(app_ids, title, index)   # index == count: a new desktop
 
@@ -160,6 +161,25 @@ def pick_here(windows, here):
         elif left.get(pair, 0) > 0:
             left[pair] -= 1
             out.append(window)
+    return out
+
+
+def place_windows(rows, placed, current):
+    """Which desktop each of the taskbar's windows is on. ROWS: [(window,
+    pair, known)] as for pick_here; PLACED: [(pair, desktop)] for the
+    compositor's views (desktop -1: on every desktop). Windows that share a
+    pair take that pair's desktops in turn, the one on screen first (as
+    pick_here counts them); a window the compositor does not know, or one on
+    every desktop, is on CURRENT. Returns [desktop] in ROWS' order."""
+    pools = {}
+    for pair, desktop in placed:
+        pools.setdefault(pair, []).append(current if desktop < 0 else desktop)
+    for pool in pools.values():
+        pool.sort(key=lambda d: d != current)          # stable: the one on screen first
+    out = []
+    for _window, pair, known in rows:
+        pool = pools.get(pair) if known else None
+        out.append(pool.pop(0) if pool else current)
     return out
 
 
@@ -399,6 +419,24 @@ class Desktops:
             pair = (((w.get_class_ids() or [""])[0]) or "", w.get_name() or "")
             rows.append((w, pair, pair in known))
         return pick_here(rows, here)
+
+    def where(self, windows):
+        """(the desktop on screen, [the desktop of each of Libxfce4windowing's
+        WINDOWS]), matched as windows_here does. With one desktop, or without
+        the compositor, all are on the one on screen."""
+        if self.count <= 1:
+            return 0, [0] * len(windows)
+        placed = self.placed_views()
+        current = self.current()
+        if not placed:
+            return current, [current] * len(windows)
+        known = {(v.get("app-id") or "", v.get("title") or "") for v, _d in placed}
+        rows = []
+        for w in windows:
+            pair = (((w.get_class_ids() or [""])[0]) or "", w.get_name() or "")
+            rows.append((w, pair, pair in known))
+        pairs = [((v.get("app-id") or "", v.get("title") or ""), d) for v, d in placed]
+        return current, place_windows(rows, pairs, current)
 
     def find_view(self, app_ids, title):
         """The compositor's view for a taskbar window (the most recently used

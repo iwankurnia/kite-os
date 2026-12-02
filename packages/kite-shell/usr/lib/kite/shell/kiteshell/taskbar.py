@@ -16,21 +16,27 @@ the program.
     right click     New window, Pin or Unpin, Move to (another desktop),
                     Close
 
-Only the windows on the desktop on screen have buttons (kiteshell/desktops.py);
-pinned apps are on every desktop. While the compositor's preview pop-up
-(kite-peek) is up for a button, that button shows no tooltip, as in Windows:
-it would sit under the pop-up as a dark band.
+Apps with windows on any desktop have buttons (kiteshell/desktops.py), as
+Windows 11's "Show taskbar apps on: All desktops"; `kite-shell
+taskbar_all_desktops = false` (Settings > Appearance > Taskbar, read live)
+keeps to the desktop on screen. Pinned apps are on every desktop. The hover
+previews and the right-click list show the app's windows on every desktop,
+those on another desktop with its name in the list; picking one goes there.
+While the compositor's preview pop-up (kite-peek) is up for a button, that
+button shows no tooltip, as in Windows: it would sit under the pop-up as a
+dark band.
 
 A short grey line sits under a running app, a longer accent-coloured one under
-the focused one. Pins are kept in ~/.config/kite/taskbar.json; until the person
+the focused one, and a shorter, fainter grey one under an app whose windows
+are all on other desktops. Pins are kept in ~/.config/kite/taskbar.json; until the person
 pins or unpins something, the pins are KiteOS's own (see DEFAULT_PINS).
 Resting the pointer on a button shows its windows' previews through the
 compositor's kite-peek plug-in when it is there.
 
 Costs nothing while idle: it waits for the compositor's window events, a
-Gio monitor on taskbar.json, the "apps installed or removed" signal and the
+Gio monitor on taskbar.json, the "apps installed or removed" signal, the
 desktops model's "changed" (a switch, a new or closed desktop, a moved
-window).
+window) and the shell's one watch on shell.ini.
 """
 import json
 import os
@@ -48,6 +54,30 @@ DEFAULT_PINS = (
 )
 SUFFIX = ".desktop"
 PEEK_DELAY_MS = 400            # resting on a button this long shows its windows' previews
+ALL_DESKTOPS_KEY = "taskbar_all_desktops"   # kite-shell key: apps of every desktop (default) or this one's
+
+
+def all_desktops(values):
+    """shell.ini's [kite-shell] VALUES: whether the taskbar shows the apps of
+    every desktop (the default, as Windows 11) or only the one on screen."""
+    value = (values or {}).get(ALL_DESKTOPS_KEY)
+    if value is None or str(value).strip() == "":
+        return True
+    return str(value).strip().lower() in ("true", "1", "yes", "on")
+
+
+def split_by_desktop(windows, places, current, everywhere=True):
+    """WINDOWS (in the order they opened) and PLACES (each one's desktop) ->
+    {window: desktop} for those on another desktop that the bar shows, and
+    the shown windows in order. Without EVERYWHERE only CURRENT's."""
+    away, shown = {}, []
+    for window, desktop in zip(windows, places):
+        if desktop == current:
+            shown.append(window)
+        elif everywhere:
+            away[window] = desktop
+            shown.append(window)
+    return shown, away
 
 
 # ---------------------------------------------------------------- data
@@ -259,6 +289,30 @@ def short(title, limit=48):
     return title if len(title) <= limit else title[:limit - 1].rstrip() + "…"
 
 
+def window_label(title, desktop, fallback):
+    """A window's row in the right-click list: its title, and the name of
+    the other desktop it is on."""
+    text = short(title) or fallback
+    return "%s (%s)" % (text, desktop) if desktop else text
+
+
+def button_tip(name, windows):
+    """An app button's tooltip. WINDOWS: [(title, the other desktop's name or
+    None)], this desktop's first. One window: its whole title (GTK wraps a
+    long tooltip, A5-20); several: how many, and how many are elsewhere."""
+    if not windows:
+        return name
+    if len(windows) == 1:
+        title = " ".join((windows[0][0] or "").split())
+        tip = title or name
+        return "%s (%s)" % (tip, windows[0][1]) if windows[0][1] else tip
+    away = [d for _t, d in windows if d]
+    if not away:
+        return "%s (%d windows)" % (name, len(windows))
+    where = away[0] if len(set(away)) == 1 else "other desktops"
+    return "%s (%d windows, %d on %s)" % (name, len(windows), len(away), where)
+
+
 def slots_for(room, button, spacing=0):
     """How many buttons BUTTON px wide, SPACING px apart, fit in ROOM px
     (at least one); None (no limit) when the room is not known yet."""
@@ -336,7 +390,10 @@ class Taskbar:
         self.peek_watch = None
         self.peek_for = None                    # the button the pop-up is up for
         self.hover_due = 0
-        from . import desktops
+        from . import desktops, shellconf
+        self.away = {}                          # window on another desktop -> that desktop
+        self.everywhere = all_desktops(shellconf.values())
+        shellconf.watch(self.on_choices)
         self.desktops = desktops.get()
         self.desktops.connect(self.sync)
         self.screen = Xfw.Screen.get_default()
@@ -481,6 +538,16 @@ class Taskbar:
             self.read_pins()
             self.sync()
 
+    def on_choices(self, keys):
+        """shell.ini changed: follow "Show taskbar apps on" at once."""
+        if ALL_DESKTOPS_KEY not in keys:
+            return
+        from . import shellconf
+        everywhere = all_desktops(shellconf.values())
+        if everywhere != self.everywhere:
+            self.everywhere = everywhere
+            self.sync()
+
     def toggle_pin(self, desktop_id):
         self.saved = toggle_pin(self.pins, desktop_id)
         try:
@@ -519,7 +586,9 @@ class Taskbar:
         """Make the buttons match the pins and the windows."""
         groups = {}
         listed = [w for w in self.windows if not w.is_skip_tasklist()]
-        for window in self.desktops.windows_here(listed):
+        current, places = self.desktops.where(listed)
+        shown, self.away = split_by_desktop(listed, places, current, self.everywhere)
+        for window in shown:
             groups.setdefault(self.key_of(window), []).append(window)
         wanted = order(self.pins, list(groups))
         for key in [k for k in self.buttons if k not in wanted]:
@@ -538,7 +607,8 @@ class Taskbar:
                 item = AppButton(self, key)
                 self.buttons[key] = item
                 item.button.show_all()
-            item.set_windows(groups.get(key, []))
+            mine = groups.get(key, [])
+            item.set_windows([w for w in mine if w not in self.away], [w for w in mine if w in self.away])
             if focused is None and item.active() is not None:
                 focused = key
         shown, tucked = split_overflow(wanted, self.slots, focused)
@@ -591,7 +661,7 @@ class Taskbar:
 
     def show_peek(self, item):
         from . import wf
-        ids = match_views(item.window_facts(), wf.views()) if item.windows else []
+        ids = match_views(item.window_facts(), wf.views()) if item.all_windows() else []
         rect = item.output_rect()
         if not ids or rect is None:
             self.hide_peek(now=True)
@@ -620,6 +690,21 @@ class Taskbar:
     def on_peek_event(self, event):
         if event.get("event") in ("kite-peek/closed", "kite-peek/clicked"):
             self.set_peek_for(None)
+        if event.get("event") == "kite-peek/clicked" and self.away:
+            # A window on another desktop: the compositor raises it; the
+            # desktop it is on comes on screen with it.
+            self.go_to_view(event.get("view_id"))
+
+    def go_to_view(self, view_id):
+        """Switch to the desktop of the compositor's view VIEW_ID when it is
+        not the one on screen."""
+        if view_id is None:
+            return
+        current = self.desktops.current()
+        for view, desktop in self.desktops.placed_views():
+            if view.get("id") == view_id and desktop >= 0 and desktop != current:
+                self.desktops.switch(desktop)
+                return
 
     def set_peek_for(self, item):
         """The button the pop-up is up for: it keeps its tooltip down until
@@ -636,7 +721,8 @@ class AppButton:
         Gtk = bar.Gtk
         self.bar = bar
         self.key = key
-        self.windows = []
+        self.windows = []                       # its windows on the desktop on screen
+        self.elsewhere = []                     # ... and on the other desktops (all-desktops bar)
         self.info = bar.infos.get(key)
         self.menu = None
         self.tip = None
@@ -695,7 +781,7 @@ class AppButton:
         rect.x, rect.y = spot
         rect.width = widget.get_allocated_width()
         rect.height = widget.get_allocated_height()
-        for window in self.windows:
+        for window in self.all_windows():
             try:
                 window.set_button_geometry(surface, rect)
             except (GLib.Error, AttributeError, TypeError) as e:
@@ -707,7 +793,7 @@ class AppButton:
     def name(self):
         if self.info is not None:
             return self.info.get_display_name() or self.info.get_name()
-        for window in self.windows:
+        for window in self.all_windows():
             ids = window.get_class_ids() or []
             if ids:
                 return ids[-1]
@@ -717,7 +803,7 @@ class AppButton:
         Gtk = self.bar.Gtk
         icon = self.info.get_icon() if self.info is not None else None
         if icon is None:
-            for window in self.windows:
+            for window in self.all_windows():
                 try:
                     icon = window.get_gicon()
                 except Exception:
@@ -730,14 +816,28 @@ class AppButton:
             self.image.set_from_icon_name("application-x-executable", Gtk.IconSize.LARGE_TOOLBAR)
         self.image.set_pixel_size(self.bar.ICON)
 
-    def set_windows(self, windows):
-        had = bool(self.windows)
-        new = [w for w in windows if w not in self.windows]
+    def set_windows(self, windows, elsewhere=()):
+        """WINDOWS on the desktop on screen, ELSEWHERE on the others."""
+        had = self.all_windows()
+        new = [w for w in list(windows) + list(elsewhere) if w not in had]
         self.windows = list(windows)
-        if self.info is None and not had and self.windows:
+        self.elsewhere = list(elsewhere)
+        if self.info is None and not had and self.all_windows():
             self.set_icon()
         if new:
             self.geometry_soon()
+
+    def all_windows(self):
+        """Its windows on every desktop the bar shows, this desktop's first."""
+        return self.windows + self.elsewhere
+
+    def desktop_name(self, window):
+        """The name of the other desktop WINDOW is on, or None."""
+        index = self.bar.away.get(window)
+        if index is None:
+            return None
+        names = self.bar.desktops.names()
+        return names[index] if 0 <= index < len(names) else None
 
     def active(self):
         for window in self.windows:
@@ -747,22 +847,15 @@ class AppButton:
 
     def update(self):
         context = self.button.get_style_context()
-        for name, on in (("running", bool(self.windows)), ("focused", self.active() is not None)):
+        for name, on in (("running", bool(self.windows)), ("focused", self.active() is not None),
+                         ("elsewhere", not self.windows and bool(self.elsewhere))):
             if on:
                 context.add_class(name)
             else:
                 context.remove_class(name)
-        tip = self.name()
-        if len(self.windows) == 1:
-            # the whole title: GTK wraps a long tooltip (A5-20)
-            title = " ".join((self.windows[0].get_name() or "").split())
-            if title and title != tip:
-                tip = title
-        elif len(self.windows) > 1:
-            tip = "%s (%d windows)" % (tip, len(self.windows))
-        self.tip = tip
+        self.tip = button_tip(self.name(), [(w.get_name(), self.desktop_name(w)) for w in self.all_windows()])
         if not self.quiet:
-            self.button.set_tooltip_text(wrap_tip(tip))
+            self.button.set_tooltip_text(wrap_tip(self.tip))
 
     def set_quiet(self, on):
         """No tooltip while the preview pop-up is up for this button (it
@@ -816,7 +909,7 @@ class AppButton:
     def close_windows(self):
         from gi.repository import GLib
         stamp = self.bar.Gtk.get_current_event_time()
-        for window in list(self.windows):
+        for window in self.all_windows():
             try:
                 window.close(stamp)
             except GLib.Error as e:
@@ -925,7 +1018,7 @@ class AppButton:
 
     # ---- the preview pop-up (kite-peek) ----
     def on_enter(self, _button, _event):
-        if self.windows and not self.tucked:
+        if self.all_windows() and not self.tucked:
             self.bar.hover(self)
         return False
 
@@ -934,9 +1027,9 @@ class AppButton:
         return False
 
     def window_facts(self):
-        """[(app ids, title, pid)] for match_views."""
+        """[(app ids, title, pid)] for match_views, this desktop's first."""
         out = []
-        for window in self.windows:
+        for window in self.all_windows():
             pid = 0
             try:
                 application = window.get_application()
@@ -997,7 +1090,15 @@ class AppButton:
     def focus_from_list(self, window):
         if self.tucked and self.bar.card is not None:
             self.bar.card.close()
-        self.focus(window)
+        desktop = self.bar.away.get(window)
+        if desktop is None:
+            self.focus(window)
+            return
+        # On another desktop: go there, then bring it forward.
+        from gi.repository import GLib
+        from . import desktops
+        self.bar.desktops.switch(desktop)
+        GLib.timeout_add(desktops.SWITCH_MS + 40, lambda: (self.focus(window), False)[1])
 
     def menu_row(self, label, icon=None, gicon=None):
         """A menu row with a 16 px icon before its label, as the desktop's
@@ -1018,12 +1119,15 @@ class AppButton:
 
     def context_menu(self):
         menu = self.new_menu()
-        if len(self.windows) > 1:
-            # Several windows: each one by its title, to pick just that one
-            # (a left click brings them all).
+        windows = self.all_windows()
+        if len(windows) > 1 or self.elsewhere:
+            # Several windows, or one on another desktop: each one by its
+            # title (and that desktop's name), to pick just that one (a left
+            # click brings this desktop's all).
             Gtk = self.bar.Gtk
-            for window in self.windows:
-                item = self.menu_row(short(window.get_name()) or self.name(), "application-x-executable",
+            for window in windows:
+                item = self.menu_row(window_label(window.get_name(), self.desktop_name(window), self.name()),
+                                     "application-x-executable",
                                      gicon=self.info.get_icon() if self.info is not None else None)
                 if window.is_active():
                     item.get_style_context().add_class("current")
@@ -1032,7 +1136,7 @@ class AppButton:
             menu.append(Gtk.SeparatorMenuItem())
         if self.info is not None:
             # First the app itself (its own icon): a new window, or open it.
-            item = self.menu_row("New window" if self.windows else "Open %s" % self.name(),
+            item = self.menu_row("New window" if windows else "Open %s" % self.name(),
                                  gicon=self.info.get_icon())
             item.connect("activate", lambda _i: self.launch(new_window=True))
             menu.append(item)
@@ -1045,8 +1149,8 @@ class AppButton:
             item = self.menu_row("Move to", "go-next-symbolic")
             item.set_submenu(move)
             menu.append(item)
-        if self.windows:
-            item = self.menu_row("Close window" if len(self.windows) == 1 else "Close all windows",
+        if windows:
+            item = self.menu_row("Close window" if len(windows) == 1 else "Close all windows",
                                  "window-close-symbolic")
             item.connect("activate", lambda _i: self.close_windows())
             menu.append(item)
@@ -1076,19 +1180,20 @@ class AppButton:
     def move_menu(self):
         """Move to: the other desktops and a new one. With several windows,
         one entry per window, each with its own list."""
-        if not self.windows:
+        windows = self.all_windows()
+        if not windows:
             return None
         menu = self.sub_menu()
-        if len(self.windows) == 1:
-            self.desktop_items(menu, self.windows[0])
+        if len(windows) == 1:
+            self.desktop_items(menu, windows[0])
         else:
             Gtk = self.bar.Gtk
-            for window in self.windows:
+            for window in windows:
                 sub = self.sub_menu()
                 self.desktop_items(sub, window)
                 if not sub.get_children():
                     continue
-                item = Gtk.MenuItem(label=short(window.get_name()) or self.name())
+                item = Gtk.MenuItem(label=window_label(window.get_name(), self.desktop_name(window), self.name()))
                 item.set_submenu(sub)
                 menu.append(item)
         return menu if menu.get_children() else None
