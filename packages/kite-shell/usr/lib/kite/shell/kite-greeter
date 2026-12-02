@@ -201,7 +201,8 @@ def run(windowed):
             # Reached with Tab or the arrow keys (the focus ring shows);
             # Space or Enter picks the person and the box takes the keyboard.
             button.set_focus_on_click(False)
-            button.set_tooltip_text(person.full_name)
+            from kiteshell import tips
+            tips.when_cut(button, label)             # the whole name only while it is cut
             button.get_accessible().set_name(person.full_name)
             button.connect("toggled", self.on_person_toggled, person.name)
             self.toggles[person.name] = button

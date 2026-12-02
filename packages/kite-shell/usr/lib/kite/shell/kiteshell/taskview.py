@@ -34,7 +34,8 @@ strip alone over a dimmed screen with "No windows on this desktop".
 A click on empty space closes Task view, as in Windows (scale itself
 ignores it): a clear surface (layer TOP) lies over the screen and takes
 clicks everywhere but where scale shows a window, worked out from the
-windows' bounding boxes once scale has laid them out.
+windows' bounding boxes once scale has laid them out (and again after
+each switch of desktop: right away, and once more a little later).
 
 The desktop keys (Ctrl+Super+Left/Right/D/F4) are the shell's actions, not
 vswitch's: inside Task view they switch through Task view's own steps
@@ -73,6 +74,8 @@ SHADOW = 20              # px round a floating card for its shadow
 OSD_MS = 900
 WATCHDOG_MS = 1200       # a step of a switch that never reports back
 HOLES_MS = 240           # scale has laid the windows out (its duration is 180 ms)
+SLIDE_HOLES_MS = 60      # after a switch inside Task view (the windows are laid out already)
+HOLES_AGAIN_MS = 600     # and once more, for a slow computer that drew its frames late
 SEARCH_WIDTH = 400       # the search field's width (it never grows with the text)
 QUERY_CHARS = 28
 LABEL_BELOW = 16         # px of the window label (kite-scale-titles) below the window
@@ -168,18 +171,24 @@ def view_id(view):
     return view.get("id") if view is not None else None
 
 
-def window_holes(views, ox=0, oy=0):
+def window_holes(views, ox=0, oy=0, size=None):
     """Where scale shows windows, as (x, y, width, height) on the output.
     "bbox" follows scale's transform but holds the app's shadow too
     (client-side decorations); "base-geometry" is the same box untransformed
     and "geometry" the window itself, so the window's part of the box is
-    taken at bbox's scale. A click on a shadow is a click on empty space."""
+    taken at bbox's scale. A click on a shadow is a click on empty space.
+    SIZE (the output's width, height): a box larger than the screen is no
+    picture of Task view's and is left out (kite-wayfire-plugins before 0.5.4
+    stretched a hidden window's box to the screen's corner, so after a switch
+    to the left one window covered the screen and no click closed Task view)."""
     out = []
     for v in views:
         if v.get("role") != "toplevel" or not v.get("mapped", True):
             continue
         b = v.get("bbox") or {}
         if b.get("width", 0) <= 0 or b.get("height", 0) <= 0:
+            continue
+        if size and (b["width"] > size[0] or b["height"] > size[1]):
             continue
         x, y, w, h = b.get("x", 0), b.get("y", 0), b["width"], b["height"]
         base, g = v.get("base-geometry") or {}, v.get("geometry") or {}
@@ -484,6 +493,7 @@ class TaskView:
         self.pictures = {}                # (path, w, h) -> pixbuf
         self.osd_timer = 0
         self.holes_timer = 0
+        self.holes_again = False
         self.dim = True
         self.none = False                 # typed text matches no window
         self.return_view = None           # the window focused when Task view opened
@@ -672,14 +682,22 @@ class TaskView:
 
     def schedule_holes(self, ms=HOLES_MS):
         """After scale has laid the windows out (and again after each
-        letter typed: it lays them out anew), let clicks on them through."""
+        letter typed, and after each switch of desktop: it lays them out
+        anew), let clicks on them through, and take clicks everywhere else.
+        Worked out twice: once when scale should be done, and once more a
+        little later, so a computer that drew the move late (or a slide that
+        ran long) does not leave the holes where the windows were before."""
         if self.holes_timer:
             GLib.source_remove(self.holes_timer)
+        self.holes_again = True
         self.holes_timer = GLib.timeout_add(ms, self.update_holes)
 
     def update_holes(self):
         import cairo
         self.holes_timer = 0
+        if self.holes_again:
+            self.holes_again = False
+            self.holes_timer = GLib.timeout_add(HOLES_AGAIN_MS, self.update_holes)
         if not (self.open and self.mode == "scale") or self.backdrop is None:
             return False
         geo = self.model.focused_output().get("geometry") or {}
@@ -690,7 +708,8 @@ class TaskView:
             return False
         a = self.backdrop.get_allocation()
         region = cairo.Region(cairo.RectangleInt(0, 0, max(a.width, 1), max(a.height, 1)))
-        for rect in ([] if self.none else window_holes(views, ox, oy)):
+        size = (geo.get("width") or self.out_w, geo.get("height") or self.out_h)
+        for rect in ([] if self.none else window_holes(views, ox, oy, size)):
             region.subtract(cairo.RectangleInt(*rect))
         self.backdrop.input_shape_combine_region(region)
         self.backdrop.queue_draw()          # the new input region goes with the next commit
@@ -831,7 +850,10 @@ class TaskView:
         self.return_view = view_id(first_match(here, ""))
         self.refresh()
         if self.open and self.mode == "scale":
-            self.schedule_holes()
+            # kite-scale-titles (0.5.4) lays the new desktop's windows out
+            # before the slide starts: their places are known now, and the
+            # old desktop's places must stop letting clicks through at once.
+            self.schedule_holes(SLIDE_HOLES_MS)
 
     def on_new_desktop(self, *_a):
         if self.chain is None:

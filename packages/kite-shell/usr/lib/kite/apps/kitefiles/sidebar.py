@@ -71,7 +71,7 @@ def remove_bookmark(uri):
 
 
 class PlaceRow(Gtk.ListBoxRow):
-    def __init__(self, kind, label, icon, location=None, obj=None, eject=None, tooltip=None):
+    def __init__(self, kind, label, icon, location=None, obj=None, eject=None):
         super().__init__()
         self.kind = kind              # place, computer, trash, recent, mount, volume, bookmark, network
         self.location = location      # a path, "computer:", "trash:", "recent:" or a URI
@@ -86,9 +86,7 @@ class PlaceRow(Gtk.ListBoxRow):
             kiteui.add_class(button, "kite-files-eject")
             button.connect("clicked", lambda *_: eject())
             box.pack_end(button, False, False, 0)
-        self.add(box)
-        if tooltip:
-            self.set_tooltip_text(tooltip)
+        self.add(box)                 # the name's tooltip only while it is cut short (kiteui.label)
 
 
 class Sidebar(Gtk.Box):
@@ -181,10 +179,8 @@ class Sidebar(Gtk.Box):
                            "trash:"))
 
         # Devices
-        add("Devices", PlaceRow("computer", "Computer", "computer-symbolic", "computer:",
-                                tooltip="Your folders and drives"))
-        add("Devices", PlaceRow("place", "File system", "drive-harddisk-symbolic", "/",
-                                tooltip="The whole file system"))
+        add("Devices", PlaceRow("computer", "Computer", "computer-symbolic", "computer:"))
+        add("Devices", PlaceRow("place", "File system", "drive-harddisk-symbolic", "/"))
         network_rows = []
         seen_volumes = set()
         for mount in self.volumes.get_mounts():
@@ -204,17 +200,16 @@ class Sidebar(Gtk.Box):
             location = path or uri
             if not uri.startswith("file://") or (path and path.startswith(os.path.join(
                     os.environ.get("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid()), "gvfs"))):
-                network_rows.append(PlaceRow("mount", label, icon, location, mount, eject, tooltip=uri))
+                network_rows.append(PlaceRow("mount", label, icon, location, mount, eject))
             else:
-                add("Devices", PlaceRow("mount", label, icon, location, mount, eject, tooltip=path))
+                add("Devices", PlaceRow("mount", label, icon, location, mount, eject))
         for volume in self.volumes.get_volumes():
             if volume in seen_volumes or volume.get_mount() is not None:
                 continue
             if not volume.can_mount():
                 continue
             icon = _symbolic(volume.get_symbolic_icon() or volume.get_icon(), "drive-harddisk-symbolic")
-            add("Devices", PlaceRow("volume", volume.get_name(), icon, None, volume,
-                                    tooltip="Not mounted: click to open"))
+            add("Devices", PlaceRow("volume", volume.get_name(), icon, None, volume))
 
         # Network: GVfs bookmarks and network mounts. Bookmarks: local folders.
         local, remote = [], []
@@ -222,9 +217,9 @@ class Sidebar(Gtk.Box):
             path = names.uri_to_path(uri)
             if path is not None:
                 if os.path.isdir(path):
-                    local.append(PlaceRow("bookmark", label, "folder-symbolic", path, tooltip=path))
+                    local.append(PlaceRow("bookmark", label, "folder-symbolic", path))
             else:
-                remote.append(PlaceRow("network", label, "folder-remote-symbolic", uri, tooltip=uri))
+                remote.append(PlaceRow("network", label, "folder-remote-symbolic", uri))
         for row in network_rows + remote:
             add("Network", row)
         for row in local:

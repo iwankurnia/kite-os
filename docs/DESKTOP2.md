@@ -437,6 +437,39 @@ smooth and consistent; nothing waits on the main loop) and **one design**
 (every surface looks like it came from the same hand: shapes, spacing, type,
 icons, colours, motion, wording).
 
+## Decided 2026-12-02 (owner)
+
+After the audit (`docs/AUDIT-desktop2.md`, section 3):
+
+- **Kept as built**: the extra auto-hide mode `overlap` (the taskbar hides
+  only while a window covers its place) beside Windows' on/off; the
+  wallpaper slideshow keeps one accent colour (desktop.json's picture's),
+  not a new one per picture; the rows that appear on both Appearance and
+  Accessibility (text size, pointer size, reduce motion); desktop pictures
+  in Task view's layout.
+- **OpenVPN** on the ISO: `network-manager-openvpn` and
+  `network-manager-openvpn-gnome` (its auth dialog, which
+  `kiteshell/secrets.py` runs with `--external-ui-mode`; also the OpenVPN
+  page of the connection editor). 958 KB + 151 KB to download, 4.3 MB
+  installed; nothing GNOME Shell or Evolution.
+- **Bluetooth file transfer** on the ISO: `bluez-obexd` (Settings >
+  Bluetooth > Files appears when it is there). 4.7 MB to download, 21 MB
+  installed (Evolution's address-book libraries, libsoup 3, libphonenumber;
+  about 10 MB of it translations and docs); started by D-Bus only when used.
+- **The white pointer**: `dmz-cursor-theme`, DMZ-White the default for new
+  accounts (`kite-shell-init`, GSettings and `kite-shell-config set input
+  cursor_theme`), the login and lock screens
+  (`60_kite-cursor.gschema.override`), Wayfire (`wayfire.ini` [input]) and
+  X11 apps (the `x-cursor-theme` alternative, ISO hook
+  `0610-kite-cursor.hook.chroot`; Wayfire also passes XCURSOR_THEME on).
+  Adwaita where DMZ-White is not installed. 192 KB to download, 3.5 MB
+  installed.
+- **The calendar's weeks** start on Sunday when `kite-shell date_order` is
+  `mdy`, on Monday otherwise (`kiteshell/clock.py` `first_weekday`); an open
+  calendar follows a change at once.
+- **Tabs** in the title bar for Files, Terminal and Text Editor (A4-17,
+  A5-14).
+
 ## Rules for an agent working on a package
 
 - Edit only the files your package owns, plus `tests/shell/test_<area>_*.py`.

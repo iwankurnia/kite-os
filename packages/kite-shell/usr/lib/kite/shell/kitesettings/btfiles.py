@@ -97,7 +97,7 @@ def file_row(name, detail, icon="text-x-generic-symbolic"):
     """A row for one file: its name, a line of detail and a progress bar."""
     row = kiteui.Row(name, detail, icon=icon)
     row.title.set_max_width_chars(34)              # a long name is cut, the window keeps its width
-    row.set_tooltip_text(name)
+    kiteui.tooltip_when_cut(row.title)             # ... and shown whole only while it is cut
     bar = Gtk.ProgressBar()
     kiteui.add_class(bar, "kite-meter")
     bar.set_size_request(140, -1)

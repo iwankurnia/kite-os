@@ -241,8 +241,10 @@ def test_scale_titles_needs_json_only_for_ipc():
     assert SCALE_TITLES.count("#ifdef KITE_HAVE_IPC") >= 2
 
 
-def test_version_is_0_5_3():
-    assert re.search(r"version: '0\.5\.3'", read(SRC, "meson.build"))
+def test_version_has_the_task_view_ipc():
+    # The IPC calls came in 0.5.3; later versions keep them.
+    m = re.search(r"version: '(\d+)\.(\d+)\.(\d+)'", read(SRC, "meson.build"))
+    assert m and tuple(int(x) for x in m.groups()) >= (0, 5, 3)
 
 
 @pytest.mark.parametrize("name", ["kite-magnifier", "kite-follow-focus"])

@@ -8,12 +8,17 @@ Ctrl+T adds a tab at the end; a folder opened "in a new tab" (middle click,
 the menu) lands right after the current tab, a second one after that, and so
 on, without taking the focus; closing the chosen tab chooses its right-hand
 neighbour (the left one when it was the last); Ctrl+1..8 choose the first to
-eighth tab and Ctrl+9 the last one."""
-import itertools
+eighth tab and Ctrl+9 the last one (kitetabs, the same in every app)."""
 import os
+import sys
+
+try:
+    import kitetabs
+except ImportError:                   # run from the source tree or a test
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "ui"))
+    import kitetabs
 
 HISTORY_LIMIT = 100
-_ids = itertools.count(1)
 
 
 class History:
@@ -61,7 +66,7 @@ class History:
 
 class Tab:
     def __init__(self, location):
-        self.id = next(_ids)
+        self.id = kitetabs.new_id()
         self.history = History(location)
         self.page = None              # the window's widgets for this tab
 
@@ -73,107 +78,19 @@ class Tab:
         return "Tab(%d, %r)" % (self.id, self.location)
 
 
-class Tabs:
+class Tabs(kitetabs.TabList):
     """An ordered list of tabs and the chosen one (`current`, an index, -1
-    when there are none)."""
-
-    def __init__(self):
-        self.tabs = []
-        self.current = -1
-        self._insert_at = None        # where the next background tab goes
-
-    def __len__(self):
-        return len(self.tabs)
-
-    def __iter__(self):
-        return iter(self.tabs)
-
-    def __getitem__(self, i):
-        return self.tabs[i]
-
-    @property
-    def active(self):
-        return self.tabs[self.current] if 0 <= self.current < len(self.tabs) else None
-
-    def index(self, tab):
-        return self.tabs.index(tab)
+    when there are none); the order rules are kitetabs.TabList's, shared
+    with Terminal and Text Editor."""
 
     def new(self, location, select=True):
         """A new tab at the end (Ctrl+T, the + button, a new window)."""
-        tab = Tab(location)
-        self.tabs.append(tab)
-        if select or self.current < 0:
-            self.select(len(self.tabs) - 1)
-        return tab
+        return self.add(Tab(location), select)
 
     def open_beside(self, location, select=False):
         """A folder opened in a new tab from the current one: after the
         current tab, and after the tabs opened from it just before."""
-        tab = Tab(location)
-        if self.current < 0:
-            return self.new(location)
-        at = self._insert_at if self._insert_at is not None else self.current + 1
-        at = max(0, min(at, len(self.tabs)))
-        self.tabs.insert(at, tab)
-        if at <= self.current:
-            self.current += 1
-        if select:
-            self.select(at)
-        else:
-            self._insert_at = at + 1
-        return tab
-
-    def select(self, index):
-        if not self.tabs:
-            self.current = -1
-            return None
-        index = max(0, min(index, len(self.tabs) - 1))
-        if index != self.current:
-            self._insert_at = None
-        self.current = index
-        return self.tabs[index]
-
-    def select_next(self, step=1):
-        if self.tabs:
-            self.select((self.current + step) % len(self.tabs))
-        return self.active
-
-    def select_number(self, n):
-        """Ctrl+N: N = 1..8 is that tab (if there is one), 9 the last tab."""
-        if not self.tabs or n < 1:
-            return None
-        if n == 9:
-            return self.select(len(self.tabs) - 1)
-        if n > len(self.tabs):
-            return None
-        return self.select(n - 1)
-
-    def close(self, index):
-        """Remove the tab at INDEX; returns it. The chosen tab moves to the
-        right-hand neighbour when the chosen one closes."""
-        tab = self.tabs.pop(index)
-        if self._insert_at is not None and index < self._insert_at:
-            self._insert_at -= 1
-        if not self.tabs:
-            self.current = -1
-            self._insert_at = None
-        elif index < self.current:
-            self.current -= 1
-        elif index == self.current:
-            self.current = min(index, len(self.tabs) - 1)
-            self._insert_at = None
-        return tab
-
-    def move(self, old, new):
-        """Drag a tab from OLD to NEW (indices); the chosen tab stays chosen."""
-        new = max(0, min(new, len(self.tabs) - 1))
-        if old == new:
-            return
-        chosen = self.active
-        tab = self.tabs.pop(old)
-        self.tabs.insert(new, tab)
-        self.current = self.tabs.index(chosen)
-        self._insert_at = None
+        return self.add_beside(Tab(location), select)
 
 
 def title_for(location, home=None, places=None):

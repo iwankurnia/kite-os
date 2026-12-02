@@ -399,8 +399,35 @@ class FolderView(Gtk.Box):
         if getattr(self, "_compact_text", None) is not None:
             self._compact_text.set_fixed_size(-1, int(line + 3))
 
+    def _name_tooltip(self, view, x, y, keyboard, tooltip):
+        """A file's whole name as a tooltip, only when the view shows it cut
+        short (owner, 2026-12-02: tooltips only where they are needed): in
+        the grid when the name was shortened to fit its three lines, in List
+        and Details when it is wider than its place."""
+        ok, _x, _y, model, path, it = view.get_tooltip_context(x, y, keyboard)
+        if not ok or it is None:
+            return False
+        name = model.get_value(it, COL_NAME) or ""
+        if view is getattr(self, "grid", None):
+            cut = (model.get_value(it, COL_SHORT) or "") != name
+        else:
+            if view is getattr(self, "tree", None):
+                room = self.columns["name"].get_width() - (LIST_ICON + 12) - 12
+            else:
+                room = view.get_item_width() - LIST_ICON - view.get_spacing() - 2 * view.get_item_padding() - 8
+            cut = view.create_pango_layout(name).get_pixel_size()[0] > room
+        if not cut:
+            return False
+        tooltip.set_text(name)
+        if view is getattr(self, "tree", None):
+            view.set_tooltip_row(tooltip, path)
+        else:
+            view.set_tooltip_item(tooltip, path)
+        return True
+
     def _hook_iconview(self, view):
-        view.set_tooltip_column(COL_NAME)
+        view.set_has_tooltip(True)
+        view.connect("query-tooltip", self._name_tooltip)
         view.connect("item-activated", lambda v, p: self._activate(p))
         view.connect("selection-changed", self._selection_moved)
         view.connect("button-press-event", self._pressed)
@@ -446,7 +473,8 @@ class FolderView(Gtk.Box):
         # never measures each of 5,000 rows to lay itself out (A3-3)
         tree.set_fixed_height_mode(False)
         tree.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
-        tree.set_tooltip_column(COL_NAME)
+        tree.set_has_tooltip(True)
+        tree.connect("query-tooltip", self._name_tooltip)
         self.columns = {}
 
         col = Gtk.TreeViewColumn("Name")

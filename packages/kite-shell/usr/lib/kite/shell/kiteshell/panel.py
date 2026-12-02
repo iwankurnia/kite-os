@@ -112,7 +112,8 @@ def layout_view(codes, state=None):
     xkb_layout ("us,de"); STATE: kite-keyboard/state's answer ({"index",
     "layouts": names}) or None without that plug-in. Returns a dict:
     "visible" (more than one layout), "label" (the layout in use, "ENG"),
-    "next" (the one a click switches to, or None), "tip"."""
+    "next" (the one a click switches to, or None), "tip" (the layout's
+    name: the label is only its first three letters)."""
     labels = layout_labels(codes)
     names = []
     index = -1
@@ -136,10 +137,9 @@ def layout_view(codes, state=None):
         if live:
             nxt = (current + 1) % count
             out["next"] = labels[nxt]
-            out["tip"] = "Keyboard layout: %s\nClick to switch to %s; right-click for keyboard settings" % (
-                name, names[nxt] if nxt < len(names) else labels[nxt])
+            out["tip"] = name
         else:
-            out["tip"] = "Keyboard layouts: %s\nClick for keyboard settings" % ", ".join(labels)
+            out["tip"] = "Keyboard layout"
     return out
 
 

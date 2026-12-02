@@ -85,6 +85,32 @@ def test_layout_and_accent_are_run_at_first_login(tmp_path, monkeypatch):
     assert [line.split()[0] for line in log.read_text().splitlines()] == ["accent"]
 
 
+def test_white_pointer_by_default(tmp_path, monkeypatch):
+    """New accounts get DMZ-White (owner, 2026-12-02), in GSettings' values
+    and for the compositor; Adwaita where DMZ-White is not installed."""
+    icons = tmp_path / "icons"
+    for name in ("Adwaita", "DMZ-White"):
+        (icons / name / "cursors").mkdir(parents=True)
+    monkeypatch.setenv("KITE_ICONS_DIR", str(icons))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    log = tmp_path / "calls"
+    tool = tmp_path / "fake-config"
+    tool.write_text("#!/bin/sh\necho \"$@\" >> %s\n" % log)
+    tool.chmod(0o755)
+    monkeypatch.setenv("KITE_SHELL_CONFIG", str(tool))      # read when the script loads
+    monkeypatch.setenv("KITE_ACCENT", str(tmp_path / "no-accent"))
+    init = load_init(tmp_path, monkeypatch)
+    assert init.interface()["cursor-theme"] == "DMZ-White"
+    (icons / "DMZ-White" / "cursors").rmdir()
+    assert init.interface()["cursor-theme"] == "Adwaita"
+    (icons / "DMZ-White" / "cursors").mkdir()
+    monkeypatch.setenv("PATH", "/nonexistent")
+    assert init.main([]) == 0
+    assert "set input cursor_theme DMZ-White" in log.read_text().splitlines()
+    ini = (tmp_path / "config" / "gtk-3.0" / "settings.ini").read_text()
+    assert "gtk-cursor-theme-name=DMZ-White" in ini
+
+
 def test_signin_words_fit_one_line_and_offer_a_retry_link():
     for kind in ("fingerprint", "face"):
         assert len(signin.prompt_words(kind)) <= 34

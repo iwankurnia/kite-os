@@ -238,7 +238,6 @@ class Page(BasePage):
             for key, button in (("font-name", self.font_button), ("document-font-name", self.document_button)):
                 family, size = looks.split_font(self.settings.get_string(key))
                 button.set_label(family)
-                button.set_tooltip_text("%s, %s pt" % (family, size))
             self.later(lambda: (looks.icon_themes(), looks.cursor_themes()), self.fill_themes)
 
     @staticmethod
@@ -285,10 +284,8 @@ class Page(BasePage):
     def show_folder(self, folder):
         if folder:
             self.folder_button.set_label(os.path.basename(folder.rstrip("/")) or folder)
-            self.folder_button.set_tooltip_text(folder)
         else:
             self.folder_button.set_label("Choose a folder…")
-            self.folder_button.set_tooltip_text(None)
 
     def show_slideshow_rows(self, on):
         widgets.show(self.folder_row, on)
@@ -342,7 +339,6 @@ class Page(BasePage):
         child = Gtk.FlowBoxChild()
         child.add(picture)
         child.path = path
-        child.set_tooltip_text(name)
         child.set_halign(Gtk.Align.CENTER)
         self.children[path] = child
         self.flow.add(child)
@@ -517,7 +513,6 @@ class Page(BasePage):
             self.settings.set_string(key, looks.join_font(chosen, size))
             button = self.font_button if key == "font-name" else self.document_button
             button.set_label(chosen)
-            button.set_tooltip_text("%s, %s pt" % (chosen, size))
 
     def on_cursor_theme(self, value):
         self.settings.set_string("cursor-theme", value)

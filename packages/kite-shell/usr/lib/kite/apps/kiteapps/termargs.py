@@ -2,6 +2,7 @@
 import argparse
 import os
 import pwd
+import re
 
 from . import common
 
@@ -108,3 +109,24 @@ PALETTE_COLOURS = {
                     "#6b7280", "#d9534f", "#3aa86a", "#b8860b", "#3b82f6", "#a855c7", "#22a2ad", "#f3f4f6"],
     },
 }
+
+
+_PROMPT_TITLE = re.compile(r"^[^@\s:]+@[^:\s]+:\s*(\S.*)$")
+
+
+def tab_title(window_title):
+    """A tab's name from the title the shell gives the terminal, as Files
+    names its tabs: bash's "user@host: ~/notes" becomes "notes" ("~" at
+    home, "/" at the top), since every tab of a window has the same user
+    and host and only the folder tells them apart in a narrow tab (the
+    whole title is the tab's tooltip); any other title (a program's own,
+    "htop") is kept as it is."""
+    if not window_title:
+        return window_title
+    m = _PROMPT_TITLE.match(window_title)
+    if not m:
+        return window_title
+    folder = m.group(1).strip()
+    if folder in ("~", "/"):
+        return folder
+    return os.path.basename(folder.rstrip("/")) or folder

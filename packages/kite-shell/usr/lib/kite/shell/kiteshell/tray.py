@@ -173,7 +173,7 @@ class Tray:
         chevron = Gtk.Image.new_from_icon_name("pan-up-symbolic", Gtk.IconSize.MENU)
         chevron.set_pixel_size(ICON)
         self.more.add(chevron)
-        self.more.set_tooltip_text("Show the other icons")
+        self.more.set_tooltip_text("Show hidden icons")
         self.more.connect("clicked", lambda b: overflow(self).toggle(b))
         self.widget.pack_start(self.more, False, False, 0)
         self.more.show_all()

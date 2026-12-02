@@ -60,6 +60,24 @@ gir1.2-polkit-1.0
 # NetworkManager's connection editor (VPNs, advanced settings; its tray
 # icon is not started in KiteOS's session: the quick settings show the network)
 network-manager-applet
+# VPN: OpenVPN for NetworkManager (owner, 2026-12-02): an .ovpn file imports
+# in Settings > VPN, and the -gnome part brings the password prompt that the
+# shell's secret agent runs in external-UI mode (kiteshell/secrets.py) and
+# the OpenVPN page of the connection editor. No Recommends: 958 KB to
+# download, 3.4 MB installed (openvpn, libpkcs11-helper1), plus 151 KB and
+# 0.8 MB for -gnome (libnma-gtk4-0; GTK 4 is already here for pavucontrol).
+# Nothing GNOME Shell or Evolution. openvpn runs only while NetworkManager
+# has a VPN up (its boot unit is a one-shot /bin/true for /etc/openvpn
+# configs, of which there are none).
+network-manager-openvpn
+network-manager-openvpn-gnome
+# Bluetooth file transfer (owner, 2026-12-02): Settings > Bluetooth > Files
+# sends to and receives from a phone through obexd, started on request in the
+# session (D-Bus activation, obex.service): nothing runs until it is used.
+# Not light: its phone-book support pulls Evolution's address-book libraries
+# (no Evolution itself), libsoup 3 and libphonenumber; 4.7 MB to download,
+# 21 MB installed (about 10 MB of it translations and docs).
+bluez-obexd
 pavucontrol
 accountsservice
 gnome-keyring
@@ -68,6 +86,11 @@ libpam-gnome-keyring
 librsvg2-common
 papirus-icon-theme
 adwaita-icon-theme
+# The white pointer, as on Windows (owner, 2026-12-02): DMZ-White, the
+# default for new accounts, the login and lock screens and X11 apps
+# (hooks/normal/0610-kite-cursor.hook.chroot, kite-shell-init); 192 KB to
+# download, 3.5 MB installed (DMZ-Black comes with it)
+dmz-cursor-theme
 fonts-dejavu-core
 fonts-roboto
 fonts-inter

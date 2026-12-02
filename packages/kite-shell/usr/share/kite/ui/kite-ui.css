@@ -88,6 +88,71 @@ headerbar.kite-header separator.titlebutton { min-width: 0; margin: 0 0 0 4px; b
 headerbar.kite-header .subtitle { color: @kite_muted; }
 .kite-window:backdrop headerbar.kite-header { background-color: @kite_page; border: none; box-shadow: none; }
 
+/* ---- tabs in the title bar (kiteui.TitleTabs: Files, Terminal, Text
+ * Editor; owner, 2026-12-02) ----
+ * Three bands told apart by colour, never by a line, as Windows 11's File
+ * Explorer, Terminal and Notepad: the tab row one step darker than the page
+ * (Windows' darker Mica behind its tabs); the chosen tab the colour of what
+ * is under the bar (the page colour by default; TitleTabs.set_layer() for a
+ * terminal's own background), running into it with small curves at its
+ * foot; then the window's content. A tab fills the bar's lower 32 px; its
+ * body is 28 px tall when idle (a 4 px rounded fill on hover) and 32 px when
+ * chosen (8 px top corners). The 4 px of padding under the chosen tab's text
+ * keep the text where it was: nothing moves. */
+@define-color kite_tabbar shade(@theme_bg_color, 0.97);
+.kite-title-tabbed headerbar.kite-header,
+.kite-title-tabbed headerbar.kite-header:backdrop,
+.kite-title-tabbed.kite-window:backdrop headerbar.kite-header { background-color: @kite_tabbar; }
+headerbar.kite-header .kite-title-tabs { margin: 0; padding: 0; }
+.kite-title-tabs scrolledwindow, .kite-title-tabs viewport,
+.kite-title-tabs scrolledwindow undershoot, .kite-title-tabs scrolledwindow overshoot {
+    background: none; border: none; box-shadow: none;
+}
+.kite-title-tab { min-height: 32px; margin-top: 4px; }
+.kite-title-tab-body {
+    min-height: 28px;
+    margin-bottom: 4px;
+    padding: 0 3px 0 10px;
+    border-radius: 4px;
+    color: alpha(@theme_fg_color, 0.86);
+    transition: background-color 80ms ease-out;
+}
+.kite-title-tab.hover .kite-title-tab-body { background-color: alpha(@theme_fg_color, 0.09); }
+.kite-title-tab.active .kite-title-tab-body {
+    margin-bottom: 0;
+    padding-bottom: 4px;
+    border-radius: 8px 8px 0 0;
+    background-color: @kite_page;
+    color: @theme_fg_color;
+}
+/* Windows 11's small curves where the chosen tab meets what is under it. */
+.kite-title-tab-foot { min-width: 6px; min-height: 6px; }
+.kite-title-tab.active .kite-title-tab-foot.left {
+    background-image: radial-gradient(circle 6px at 0 0, transparent 5.5px, @kite_page 6px);
+}
+.kite-title-tab.active .kite-title-tab-foot.right {
+    background-image: radial-gradient(circle 6px at 100% 0, transparent 5.5px, @kite_page 6px);
+}
+.kite-title-tab label { font-size: 9.5pt; }
+.kite-title-tab.active label { font-weight: 500; }
+/* the close button (22 px: 3 px corners) and the unsaved dot share a slot */
+button.kite-title-tab-close {
+    min-width: 22px; min-height: 22px; padding: 0; margin: 0;
+    border: none; border-radius: 3px; box-shadow: none; background: none;
+    transition: background-color 80ms ease-out;
+}
+button.kite-title-tab-close:hover { background-color: alpha(@theme_fg_color, 0.09); }
+button.kite-title-tab-close:active { background-color: alpha(@theme_fg_color, 0.14); }
+.kite-title-tab-dot-slot { min-width: 22px; min-height: 22px; }
+.kite-title-tab-dot { min-width: 8px; min-height: 8px; border-radius: 999px; background-color: alpha(@theme_fg_color, 0.72); }
+scrolledwindow.kite-title-tab-scroller scrollbar { opacity: 0; min-height: 0; min-width: 0; }
+/* the arrows at the ends of a tab row that does not fit (24 px: 3 px) */
+headerbar.kite-header button.kite-title-tab-scroll {
+    min-height: 24px; min-width: 24px; margin: 6px 2px 0 2px; border-radius: 3px;
+}
+headerbar.kite-header button.kite-title-tab-scroll:disabled { opacity: 0.35; }
+headerbar.kite-header button.kite-title-tab-new { min-height: 28px; min-width: 28px; margin: 4px 0 0 4px; }
+
 /* ---- buttons: rounded rectangles (the class names kite-pill and kite-round
  * are kept for the code; neither draws a pill or a circle any more). 36 px
  * high: 5 px corners; compact (32 px) and header (28 px) ones: 4 px. ---- */

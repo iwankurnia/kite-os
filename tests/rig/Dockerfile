@@ -2,7 +2,7 @@
 # shown in a browser through wayvnc + noVNC. Software OpenGL (llvmpipe), so it
 # proves behaviour and looks, never speed or battery use.
 #
-#   tests/rig/rig.sh build       # this image (about 1.5 GB)
+#   tests/rig/rig.sh build       # this image (about 2.1 GB unpacked)
 #   tests/rig/rig.sh up [name] [port]
 #
 # Nothing here is installed on the host; the image and its containers are
@@ -30,20 +30,25 @@ RUN printf 'path-exclude=/usr/share/doc/*\npath-exclude=/usr/share/man/*\n' \
     gir1.2-dbusmenu-gtk3-0.4 gir1.2-accountsservice-1.0 gir1.2-pango-1.0 gir1.2-rsvg-2.0 \
     gir1.2-notify-0.7 librsvg2-common \
     # looks
-    papirus-icon-theme adwaita-icon-theme fonts-inter fonts-jetbrains-mono fonts-noto-color-emoji \
-    # apps to have windows to manage
-    thunar xfce4-terminal mousepad foot pavucontrol network-manager-applet \
+    papirus-icon-theme adwaita-icon-theme dmz-cursor-theme fonts-inter fonts-jetbrains-mono fonts-noto-color-emoji \
+    # windows to manage come from KiteOS's own apps (Files, Terminal, Text
+    # Editor): no XFCE apps or foot here, so the rig shows what the ISO ships
+    pavucontrol network-manager-applet \
     # services the Settings pages talk to (mocked or real, never started by default)
-    network-manager upower accountsservice bluez pipewire pipewire-pulse wireplumber pulseaudio-utils \
+    network-manager upower accountsservice bluez bluez-obexd pipewire pipewire-pulse wireplumber pulseaudio-utils \
+    network-manager-openvpn network-manager-openvpn-gnome \
     libnotify-bin polkitd pkexec \
     # driving and checking
     grim wtype wlrctl wl-clipboard imagemagick procps psmisc curl ca-certificates git sudo \
     shellcheck libxml2-utils python3-yaml python3-pytest xz-utils jq less file \
+    # building rig-keys (real key codes for the compositor's bindings)
+    gcc libc6-dev libwayland-dev libwayland-bin libxkbcommon-dev pkg-config \
  && rm -rf /var/lib/apt/lists/*
 
-# The Fluent theme, exactly as the ISO hook installs it.
+# The Fluent theme and the white pointer, exactly as the ISO hooks set them.
 COPY 0600-kite-layout-themes.hook.chroot /tmp/themes.hook
-RUN sh /tmp/themes.hook && rm /tmp/themes.hook \
+COPY 0610-kite-cursor.hook.chroot /tmp/cursor.hook
+RUN sh /tmp/themes.hook && sh /tmp/cursor.hook && rm /tmp/themes.hook /tmp/cursor.hook \
  && for t in /usr/share/icons/*/; do \
         [ -f "$t/index.theme" ] && gtk-update-icon-cache -q -f "$t" || true; done
 
@@ -53,7 +58,7 @@ RUN useradd -m -u 1000 -s /bin/bash -G video,audio,sudo kite \
  && mkdir -p /run/user/1000 && chown kite:kite /run/user/1000 && chmod 700 /run/user/1000
 
 COPY in/ /rig/
-RUN chmod +x /rig/*
+RUN chmod +x /rig/* && /rig/rig-keys --build
 ENV PATH=/rig:$PATH
 EXPOSE 6080
 CMD ["/rig/entry"]

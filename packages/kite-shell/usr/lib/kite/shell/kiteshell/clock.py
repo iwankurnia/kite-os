@@ -8,10 +8,10 @@ cannot leave it a minute behind: logind's "woke up" signal sets it again).
 The pop-up (as on Windows 11) has the notifications on top, grouped by the
 app that sent them (a header with its icon and name and a button that clears
 that app's; the app with the newest first), with Clear all and Do not
-disturb, and the calendar under them: the shell's own month grid (Monday
-first), today filled with the accent as a circle (A2-27, A5-26), the day
-picked with a quiet ring, so today keeps its mark whatever is clicked. While
-the pop-up is open one timer waits for midnight, when today's mark moves on;
+disturb, and the calendar under them: the shell's own month grid, today
+filled with the accent as a circle (A2-27, A5-26), the day picked with a
+quiet ring, so today keeps its mark whatever is clicked. While the pop-up is
+open one timer waits for midnight, when today's mark moves on;
 it also listens to the notification history (kiteshell.notify); closed, to
 nothing. Without the notify module the calendar is shown alone.
 
@@ -20,6 +20,9 @@ in shell.ini (Settings > Region): dmy (the default, 02/12/2026), mdy
 (12/02/2026) or ymd (2026-12-02), followed through the shell's one shell.ini
 watch; the names of months and days are the language's (LC_TIME, which
 kite-session takes from ~/.config/kite/locale.conf), English without one.
+The calendar's weeks start on Sunday with mdy (as in the United States) and
+on Monday otherwise (owner, 2026-12-02); an open calendar follows a change
+at once (its own shellconf watch, only while it is open).
 
 Costs while idle: one wake a minute.
 """
@@ -77,6 +80,11 @@ def weekday_short(weekday):
 
 
 # ---------------------------------------------------------------- data
+
+def first_weekday(order=None):
+    """The calendar's first column: 6 (Sunday) for mdy, else 0 (Monday)."""
+    return 6 if date_order(order) == "mdy" else 0
+
 
 def time_text(now, twenty_four=True):
     """"14:05", or "2:05 pm" on a 12-hour clock."""
@@ -453,10 +461,12 @@ def _make_calendar(app):
             box.pack_start(head, False, False, 0)
             self.grid = Gtk.Grid(column_homogeneous=True, row_spacing=2, column_spacing=2)
             self.grid.get_style_context().add_class("month-grid")
+            self.heads = []
             for col in range(7):
-                lab = Gtk.Label(label=weekday_short(col))
+                lab = Gtk.Label()
                 lab.get_style_context().add_class("month-dayname")
                 self.grid.attach(lab, col, 0, 1, 1)
+                self.heads.append(lab)
             self.cells = []
             for row in range(6):
                 for col in range(7):
@@ -472,8 +482,11 @@ def _make_calendar(app):
 
         def show_month(self):
             year, month = self.page
+            first = first_weekday()
+            for col, lab in enumerate(self.heads):
+                lab.set_text(weekday_short((first + col) % 7))
             self.month_label.set_text(month_title(year, month))
-            days = [d for week in month_grid(year, month) for d in week]
+            days = [d for week in month_grid(year, month, first) for d in week]
             for cell, (day, inside) in zip(self.cells, days):
                 cell.kite_date = day
                 cell.get_child().set_text(str(day.day))
@@ -517,8 +530,21 @@ def _make_calendar(app):
             self.midnight = GLib.timeout_add(ms_to_midnight(datetime.datetime.now()), self.on_midnight)
             return False
 
+        def on_choices(self, keys):
+            """Settings > Region changed the date order while the calendar
+            is open: the long date, the month's title and the first day of
+            the week follow at once."""
+            if "date_order" in keys and self.page is not None:
+                self.set_today()
+                self.show_month()
+
         # ---- opening and closing ----
         def shown(self):
+            try:
+                from . import shellconf
+                shellconf.watch(self.on_choices)
+            except Exception as e:
+                print("kiteshell.clock: %s" % e)
             self.set_today()
             self.picked = None
             self.page = (self.today.year, self.today.month)
@@ -548,6 +574,11 @@ def _make_calendar(app):
             self.fill()
 
         def hidden(self):
+            try:
+                from . import shellconf
+                shellconf.unwatch(self.on_choices)
+            except Exception:
+                pass
             if self.midnight:
                 GLib.source_remove(self.midnight)
                 self.midnight = 0
@@ -604,7 +635,7 @@ def _make_calendar(app):
             clear = Gtk.Button()
             clear.get_style_context().add_class("note-close")
             clear.add(image("window-close-symbolic", 12))
-            tips.set_text(clear, "Clear all from %s" % label_text)
+            clear.set_tooltip_text("Clear all")
             ids = [n.get("id") for n in group]
             clear.connect("clicked", lambda _b: self.dismiss_many(ids))
             head.pack_end(clear, False, False, 0)
@@ -749,8 +780,7 @@ def _make_calendar(app):
             self.dnd_busy = False
             self.dnd_icon.set_from_icon_name("notifications-disabled-symbolic" if on else
                                              "preferences-system-notifications-symbolic", Gtk.IconSize.MENU)
-            self.dnd.set_tooltip_text("Do not disturb is on: only urgent notifications come up"
-                                      if on else "Do not disturb")
+            self.dnd.set_tooltip_text("Do not disturb")
 
         def on_dnd_toggled(self, button):
             if getattr(self, "dnd_busy", False) or self.app.lookup_action("do-not-disturb") is None:

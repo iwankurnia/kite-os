@@ -88,3 +88,13 @@ def test_window_holes_skip_layers_and_follow_the_output():
              {"role": "toplevel", "mapped": False, "bbox": {"x": 0, "y": 0, "width": 9, "height": 9}},
              {"role": "toplevel", "bbox": {"x": 1400, "y": 10, "width": 100, "height": 50}}]
     assert taskview.window_holes(views, ox=1366) == [(34, 10, 100, 50 + taskview.LABEL_BELOW)]
+
+
+def test_window_holes_leave_out_a_box_larger_than_the_screen():
+    # a window of the desktop just left, its box stretched to (0, 0) by an
+    # older kite-scale-titles: it must not let every click through
+    views = [{"role": "toplevel", "bbox": {"x": 0, "y": 0, "width": 2350, "height": 599}},
+             {"role": "toplevel", "bbox": {"x": 160, "y": 160, "width": 500, "height": 400}}]
+    holes = taskview.window_holes(views, size=(1366, 768))
+    assert holes == [(160, 160, 500, 400 + taskview.LABEL_BELOW)]
+    assert len(taskview.window_holes(views)) == 2      # no size given: as before

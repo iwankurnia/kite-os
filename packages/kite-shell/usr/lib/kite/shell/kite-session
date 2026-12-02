@@ -42,6 +42,15 @@ export XDG_CURRENT_DESKTOP=KiteOS
 export XDG_SESSION_DESKTOP=kite
 export KITE_SESSION=wayland
 
+# Wayfire 0.9 only draws with OpenGL, and wlroots refuses software OpenGL
+# (Mesa's llvmpipe) unless this is set: Wayfire then aborts at once and greetd
+# shows the login screen again (cage, the login screen, falls back to pixman,
+# so it still shows). A computer with a working GPU driver is not affected (the
+# hardware renderer is chosen first); one without (a VM's plain VGA, nomodeset,
+# a GPU Mesa does not know yet) gets a slower desktop instead of none. The
+# session log then says "Using software rendering".
+export WLR_RENDERER_ALLOW_SOFTWARE="${WLR_RENDERER_ALLOW_SOFTWARE:-1}"
+
 # Launchers KiteOS hides or replaces: the Wayland session's own first, then
 # the ones both sessions share; after /usr/local/share (apps moved to an
 # external disk), before /usr/share.

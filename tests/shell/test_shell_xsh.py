@@ -383,6 +383,23 @@ def test_month_grid_starts_on_monday():
     assert all(d.weekday() == 0 for d, _in in (w[0] for w in weeks))
 
 
+def test_weeks_start_on_sunday_for_mdy(config):
+    assert clock.first_weekday("mdy") == 6
+    assert clock.first_weekday("dmy") == 0 and clock.first_weekday("ymd") == 0
+    assert clock.first_weekday("bogus") == 0
+    weeks = clock.month_grid(2026, 12, clock.first_weekday("mdy"))
+    assert weeks[0][0] == (datetime.date(2026, 11, 29), False)       # a Sunday
+    assert weeks[0][2] == (datetime.date(2026, 12, 1), True)
+    assert all(d.weekday() == 6 for d, _in in (w[0] for w in weeks))
+    # The column heads run Sunday to Saturday.
+    assert [clock.weekday_short((6 + c) % 7) for c in range(7)] == ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
+    # The key, as Settings > Region writes it.
+    config("[kite-shell]\ndate_order = mdy\n")
+    assert clock.first_weekday() == 6
+    config("[kite-shell]\ndate_order = ymd\n")
+    assert clock.first_weekday() == 0
+
+
 def test_month_steps_and_midnight():
     assert clock.step_month(2026, 12, 1) == (2027, 1)
     assert clock.step_month(2026, 1, -1) == (2025, 12)

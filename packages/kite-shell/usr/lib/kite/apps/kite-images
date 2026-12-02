@@ -408,7 +408,7 @@ def main(argv):
             btn("object-rotate-left-symbolic", "Rotate left (Shift+R)", lambda: self.rotate(-90))
             btn("object-rotate-right-symbolic", "Rotate right (R)", lambda: self.rotate(90))
             sep()
-            self.zoom_button = btn("zoom-fit-best-symbolic", "Actual size / fit to window (double-click)",
+            self.zoom_button = btn("zoom-fit-best-symbolic", "Actual size (double-click)",
                                    lambda: self.canvas.toggle_fit())
             self.info_button = Gtk.MenuButton()
             self.info_button.add(kiteui.icon_image("dialog-information-symbolic"))

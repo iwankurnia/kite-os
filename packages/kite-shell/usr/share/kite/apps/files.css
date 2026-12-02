@@ -19,7 +19,6 @@
  * above it one step darker (Windows 11's darker Mica behind Explorer's
  * tabs), so the three bands read without a line between them. */
 @define-color kf_layer mix(@theme_bg_color, @theme_base_color, 0.35);
-@define-color kf_tabbar shade(@theme_bg_color, 0.97);
 @define-color kf_line alpha(@theme_fg_color, 0.12);
 @define-color kf_muted alpha(@theme_fg_color, 0.62);
 @define-color kf_fill alpha(@theme_fg_color, 0.06);
@@ -28,63 +27,10 @@
 @define-color kf_accent_soft alpha(@theme_selected_bg_color, 0.16);
 @define-color kf_accent_line alpha(@theme_selected_bg_color, 0.55);
 
-/* ---- title bar: tabs ---- */
-.kite-files headerbar.kite-header,
-.kite-files headerbar.kite-header:backdrop,
-.kite-files.kite-window:backdrop headerbar.kite-header { background-color: @kf_tabbar; }
-headerbar.kite-header .kite-files-tabs { margin: 0; padding: 0; }
-.kite-files-tabs scrolledwindow, .kite-files-tabs viewport,
-.kite-files-tabs scrolledwindow undershoot, .kite-files-tabs scrolledwindow overshoot {
-    background: none; border: none; box-shadow: none;
-}
-/* A tab fills the bar's lower 32 px; its body is 28 px tall when idle (a
- * 4 px rounded fill on hover) and 32 px when chosen (8 px top corners, the
- * toolbar's colour, flowing into the toolbar). The 4 px of padding under
- * the chosen tab's text keep the text where it was: nothing moves. */
-.kite-files-tab { min-height: 32px; margin-top: 4px; }
-.kite-files-tab-body {
-    min-height: 28px;
-    margin-bottom: 4px;
-    padding: 0 3px 0 10px;
-    border-radius: 4px;
-    color: alpha(@theme_fg_color, 0.86);
-    transition: background-color 80ms ease-out;
-}
-.kite-files-tab.hover .kite-files-tab-body { background-color: @kf_fill_hover; }
-.kite-files-tab.active .kite-files-tab-body {
-    margin-bottom: 0;
-    padding-bottom: 4px;
-    border-radius: 8px 8px 0 0;
-    background-color: @kf_layer;
-    color: @theme_fg_color;
-}
-/* Windows 11's small curves where the chosen tab meets the toolbar. */
-.kite-files-tab-foot { min-width: 6px; min-height: 6px; }
-.kite-files-tab.active .kite-files-tab-foot.left {
-    background-image: radial-gradient(circle 6px at 0 0, transparent 5.5px, @kf_layer 6px);
-}
-.kite-files-tab.active .kite-files-tab-foot.right {
-    background-image: radial-gradient(circle 6px at 100% 0, transparent 5.5px, @kf_layer 6px);
-}
-.kite-files-tab label { font-size: 9.5pt; }
-.kite-files-tab.active label { font-weight: 500; }
-button.kite-files-tab-close {
-    min-width: 22px; min-height: 22px; padding: 0; margin: 0;
-    border: none; border-radius: 3px; box-shadow: none; background: none;
-    opacity: 0;
-    transition: opacity 80ms ease-out, background-color 80ms ease-out;
-}
-.kite-files-tab.hover button.kite-files-tab-close,
-.kite-files-tab.active button.kite-files-tab-close { opacity: 1; }
-button.kite-files-tab-close:hover { background-color: @kf_fill_hover; }
-scrolledwindow.kite-files-tab-scroller scrollbar { opacity: 0; min-height: 0; min-width: 0; }
-/* the arrows at the ends of a tab row that does not fit (24 px: 3 px) */
-headerbar.kite-header button.kite-files-tab-scroll {
-    min-height: 24px; min-width: 24px; margin: 6px 2px 0 2px; border-radius: 3px;
-}
-headerbar.kite-header button.kite-files-tab-scroll:disabled { opacity: 0.35; }
-button.kite-files-tab-close:active { background-color: alpha(@theme_fg_color, 0.14); }
-headerbar.kite-header button.kite-files-tab-new { min-height: 28px; min-width: 28px; margin: 4px 0 0 4px; }
+/* ---- title bar: tabs ----
+ * kiteui.TitleTabs, styled in kite-ui.css (the same tabs as Terminal and
+ * Text Editor); the chosen tab takes the toolbar's colour, @kite_page,
+ * which is kf_layer here. */
 
 /* ---- the toolbar: address row and command row ---- */
 .kite-files-toolbar { background-color: @kf_layer; }

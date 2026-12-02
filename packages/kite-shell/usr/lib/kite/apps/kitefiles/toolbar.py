@@ -89,6 +89,25 @@ def submenu_item(label, submenu):
     return item
 
 
+def show_submenu_icons(menu):
+    """GTK 3 draws a model's icon on ordinary items only, never on an item
+    that opens a submenu ("Open with", "Sort by", "View", "New"), whose words
+    then start left of the others' (A4-27). Give those items the icon here,
+    through the menu item's own "icon" property, in MENU and its submenus."""
+    for child in menu.get_children():
+        sub = child.get_submenu() if isinstance(child, Gtk.MenuItem) else None
+        if sub is None:
+            continue
+        try:
+            text = child.get_property("text")
+        except TypeError:                    # not a model item: leave it
+            text = None
+        if text in SUBMENU_ICONS:
+            child.set_property("icon", Gio.ThemedIcon.new(SUBMENU_ICONS[text]))
+        show_submenu_icons(sub)
+    return menu
+
+
 def _icon_button(icon, tooltip, action=None):
     b = kiteui.round_button(icon, tooltip, compact=True)
     kiteui.add_class(b, "kite-files-tool")
@@ -100,7 +119,8 @@ def _icon_button(icon, tooltip, action=None):
 
 def menu_button(label, icon, model, tooltip=None, chevron=True):
     """A command-row menu button: icon, label, a small arrow; MODEL opens as
-    an ordinary menu (the same as the right-click menus)."""
+    an ordinary menu (the same as the right-click menus). TOOLTIP only for
+    one without a LABEL (its words are on screen otherwise)."""
     b = Gtk.MenuButton()
     b.set_use_popover(False)
     b.set_focus_on_click(False)       # Tab reaches it; a click leaves the keys with the files
@@ -121,7 +141,7 @@ def menu_button(label, icon, model, tooltip=None, chevron=True):
     menu = b.get_popup()
     if menu is not None:
         kiteui.add_class(menu, "kite-files-menu")
-    if tooltip:
+    if tooltip and not label:
         b.set_tooltip_text(tooltip)
     return b
 
@@ -159,7 +179,6 @@ class PathBar(Gtk.Stack):
         event = Gtk.EventBox()
         event.add(self.parts)
         event.connect("button-press-event", self._pressed)
-        event.set_tooltip_text("Click here or press Ctrl+L to type a path")
         self.add_named(event, "parts")
         self.entry = Gtk.Entry()
         kiteui.add_class(self.entry, "kite-files-address-entry")
@@ -188,7 +207,10 @@ class PathBar(Gtk.Stack):
             b.set_relief(Gtk.ReliefStyle.NONE)
             b.set_can_focus(False)            # Ctrl+L / Alt+D edits the path from the keyboard
             kiteui.add_class(b, "kite-files-crumb", "current" if i == len(shown) - 1 else None)
-            b.set_tooltip_text(loc if loc.startswith("/") else None)
+            if label == "…":                 # the folders left out: say which
+                b.set_tooltip_text(loc if loc.startswith("/") else None)
+            else:
+                kiteui.tooltip_when_cut(text)   # a long name, only while it is cut short
             b.connect("clicked", lambda _b, loc=loc: self.emit("go", loc))
             self.crumbs.pack_start(b, False, False, 0)
         self.crumbs.show_all()
@@ -235,7 +257,7 @@ class Toolbar(Gtk.Box):
         nav = Gtk.Box(spacing=2)
         self.back = _icon_button("go-previous-symbolic", "Back (Alt+Left)", "win.back")
         self.forward = _icon_button("go-next-symbolic", "Forward (Alt+Right)", "win.forward")
-        self.up = _icon_button("go-up-symbolic", "Up to the folder this is in (Alt+Up)", "win.up")
+        self.up = _icon_button("go-up-symbolic", "Up (Alt+Up)", "win.up")
         self.refresh = _icon_button("view-refresh-symbolic", "Refresh (F5)", "win.reload")
         for b in (self.back, self.forward, self.up, self.refresh):
             nav.pack_start(b, False, False, 0)
@@ -254,7 +276,7 @@ class Toolbar(Gtk.Box):
         # Command row.
         cmd = Gtk.Box(spacing=2)
         kiteui.add_class(cmd, "kite-files-command-row")
-        self.new = menu_button("New", "list-add-symbolic", new_menu, "Make a folder or a file here")
+        self.new = menu_button("New", "list-add-symbolic", new_menu)
         cmd.pack_start(self.new, False, False, 0)
         cmd.pack_start(separator(), False, False, 0)
         for icon, tip, action in (("edit-cut-symbolic", "Cut (Ctrl+X)", "win.cut"),
@@ -264,12 +286,12 @@ class Toolbar(Gtk.Box):
                                   ("edit-delete-symbolic", "Delete (Delete)", "win.remove")):
             cmd.pack_start(_icon_button(icon, tip, action), False, False, 0)
         cmd.pack_start(separator(), False, False, 0)
-        self.sort = menu_button("Sort", "view-sort-ascending-symbolic", sort_menu, "Sort the items")
-        self.view = menu_button("View", "view-grid-symbolic", view_menu, "Change how the items are shown")
+        self.sort = menu_button("Sort", "view-sort-ascending-symbolic", sort_menu)
+        self.view = menu_button("View", "view-grid-symbolic", view_menu)
         cmd.pack_start(self.sort, False, False, 0)
         cmd.pack_start(self.view, False, False, 0)
         cmd.pack_start(separator(), False, False, 0)
-        self.more = menu_button(None, "view-more-horizontal-symbolic", more_menu, "See more", chevron=False)
+        self.more = menu_button(None, "view-more-horizontal-symbolic", more_menu, "More", chevron=False)
         cmd.pack_start(self.more, False, False, 0)
         self.pack_start(cmd, False, False, 0)
 

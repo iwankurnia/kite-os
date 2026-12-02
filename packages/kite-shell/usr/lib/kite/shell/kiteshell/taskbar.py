@@ -451,11 +451,6 @@ class Taskbar:
                 context.add_class(name)
             else:
                 context.remove_class(name)
-        names = [self.buttons[k].name() for k in self.tucked if k in self.buttons]
-        tip = "More apps"
-        if names:
-            tip += ": " + ", ".join(names[:6]) + (" …" if len(names) > 6 else "")
-        self.more.set_tooltip_text(tip)
 
     # ---- apps and pins ----
     def read_apps(self):

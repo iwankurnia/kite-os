@@ -456,7 +456,7 @@ class Secrets:
                 entry.set_visibility(False)
                 entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
                 entry.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY, "view-reveal-symbolic")
-                entry.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY, "Show the password")
+                entry.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY, "Show password")
                 entry.connect("icon-press", self.on_peek)
             form.pack_start(entry, False, False, 0)
             entries.append(entry)

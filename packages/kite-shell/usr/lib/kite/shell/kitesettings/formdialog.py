@@ -179,7 +179,6 @@ class FormDialog(Gtk.Dialog):
             for widget in child.get_children() if isinstance(child, Gtk.Box) else []:
                 if isinstance(widget, Gtk.Label):
                     widget.set_text(text)
-            button.set_tooltip_text(state["path"] or None)
 
         def choose(_button):
             chooser = Gtk.FileChooserNative(title=title, transient_for=self, action=Gtk.FileChooserAction.OPEN,
@@ -262,7 +261,6 @@ class FormDialog(Gtk.Dialog):
                 part.set_visible(shown)
         problem = self.check(self.shown_values()) if self.check else ""
         self.ok.set_sensitive(not problem)
-        self.ok.set_tooltip_text(problem or None)
 
     def shown_values(self):
         """The values of the fields on show (a hidden field counts as empty)."""

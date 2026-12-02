@@ -123,6 +123,7 @@ def main(argv):
             box.pack_start(frame, True, True, 0)
             self.caption = kiteui.label("", "kite-muted", xalign=0.5)
             self.caption.set_ellipsize(1)
+            kiteui.tooltip_when_cut(self.caption)      # the whole line only while it is cut short
             box.pack_start(self.caption, False, False, 0)
             row = Gtk.Box(spacing=8)
             row.set_halign(Gtk.Align.CENTER)
@@ -240,7 +241,6 @@ def main(argv):
                 return None
             self.saved_path = target
             self.caption.set_text("Saved as %s" % os.path.basename(target))
-            self.caption.set_tooltip_text(target)
             self.save_button.set_sensitive(False)
             return target
 

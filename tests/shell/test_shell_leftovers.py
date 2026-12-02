@@ -115,7 +115,7 @@ def panel():
 def test_layout_view_without_the_plugin(panel):
     view = panel.layout_view("us,de")
     assert view == {"visible": True, "label": "ENG", "next": None,
-                    "tip": "Keyboard layouts: ENG, DEU\nClick for keyboard settings"}
+                    "tip": "Keyboard layout"}
     assert not panel.layout_view("us")["visible"]
 
 
@@ -123,7 +123,7 @@ def test_layout_view_follows_the_layout_in_use(panel):
     state = {"index": 1, "layouts": ["English (US)", "German"]}
     view = panel.layout_view("us,de", state)
     assert view["label"] == "DEU" and view["next"] == "ENG" and view["visible"]
-    assert view["tip"].startswith("Keyboard layout: German\nClick to switch to English (US)")
+    assert view["tip"] == "German"           # the layout's name, no sentence (the label is "DEU")
     assert panel.layout_view("us,de", {"index": 0, "layouts": ["English (US)", "German"]})["label"] == "ENG"
     # no keyboard yet (index -1): as without the plug-in
     assert panel.layout_view("us,de", {"index": -1, "layouts": []})["next"] is None

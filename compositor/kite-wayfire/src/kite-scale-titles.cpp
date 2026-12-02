@@ -56,10 +56,11 @@
 // Each label is drawn with cairo into a texture once when Task view opens,
 // again when the title changes or the picture's width changes by more than a
 // tenth (so not on every frame of scale's own animation). Its position follows
-// the picture after each frame scale draws anyway; damage is pushed only when
-// the label actually moved. Nothing runs while Task view is closed; the IPC
-// calls do their work only when called (the shell calls them only while Task
-// view is open).
+// the picture in the same frame (a damage hook, run after scale has moved
+// its pictures for that frame, while Task view is open, and only when the
+// screen draws one); damage is pushed only when the label actually moved.
+// Nothing runs while Task view is closed; the IPC calls do their work only
+// when called (the shell calls them only while Task view is open).
 #include "kite-preview.hpp"
 
 #include <wayfire/core.hpp>
@@ -70,6 +71,7 @@
 #include <wayfire/output.hpp>
 #include <wayfire/per-output-plugin.hpp>
 #include <wayfire/plugin.hpp>
+#include <wayfire/render-manager.hpp>
 #include <wayfire/plugins/common/cairo-util.hpp>
 #include <wayfire/plugins/common/simple-texture.hpp>
 #include <wayfire/plugins/common/util.hpp>
@@ -80,6 +82,7 @@
 #include <wayfire/signal-definitions.hpp>
 #include <wayfire/toplevel-view.hpp>
 #include <wayfire/util.hpp>
+#include <wayfire/util/duration.hpp>
 #include <wayfire/view-transform.hpp>
 #include <wayfire/workarea.hpp>
 #include <wayfire/workspace-set.hpp>
@@ -103,6 +106,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -183,6 +187,9 @@ struct label_style_t
     // Every window's label (not the whole-title one), so each can see how
     // much room its neighbours leave it.
     std::set<label_node_t*> labels;
+    // The windows of a desktop Task view is sliding away from: their labels
+    // stay on and slide out with them.
+    std::set<const wf::toplevel_view_interface_t*> sliding;
 };
 
 // One label, a scene node beside the scale transformer of its view (so it is
@@ -247,6 +254,13 @@ class label_node_t : public wf::scene::node_t
         return {p.x + p.width / 2, p.y + p.height / 2};
     }
 
+    // Follows the picture now: called before each frame is drawn while
+    // Task view is open (after scale has moved its pictures for that frame).
+    void sync()
+    {
+        update_geometry();
+    }
+
     void set_ring(bool on)
     {
         if (on != ring)
@@ -267,7 +281,30 @@ class label_node_t : public wf::scene::node_t
 
     wf::geometry_t get_bounding_box() override
     {
-        return shown ? bbox : wf::geometry_t{0, 0, 0, 0};
+        if (shown)
+        {
+            return bbox;
+        }
+
+        // Hidden: an empty box where the picture is. Wayfire joins the boxes
+        // of a node's children by their corners, empty ones too, so an empty
+        // box at (0, 0) stretched the window's box from wherever its picture
+        // was to the screen's corner (after a switch to the left, the old
+        // desktop's windows then covered the whole screen, and the shell's
+        // click catcher let every click through: Task view did not close).
+        if (full || !view->get_transformed_node())
+        {
+            return {0, 0, 0, 0}; // the whole-title label is a layer's child, not the window's
+        }
+
+        if (auto tr = scale_transformer())
+        {
+            const auto b = tr->get_bounding_box();
+            return {b.x, b.y, 0, 0};
+        }
+
+        const auto g = view->get_geometry();
+        return {g.x, g.y, 0, 0};
     }
 
     void gen_render_instances(std::vector<wf::scene::render_instance_uptr>& instances,
@@ -469,14 +506,14 @@ class label_node_t : public wf::scene::node_t
         ring_dirty = false;
     }
 
-    // Follows the picture; runs on idle after a frame scale drew.
-    // On the desktop on screen (or on all of them): a desktop switch with
+    // Follows the picture: before each frame while Task view is open (the
+    // plug-in's frame hook), else on idle after a change. On the desktop on screen (or on all of them): a desktop switch with
     // Task view open leaves the last desktop's pictures transformed.
     bool on_current_desktop() const
     {
         auto out = view->get_output();
-        return view->sticky || (out && (out->wset()->get_view_main_workspace(view) ==
-            out->wset()->get_current_workspace()));
+        return view->sticky || style->sliding.count(view.get()) ||
+               (out && (out->wset()->get_view_main_workspace(view) == out->wset()->get_current_workspace()));
     }
 
     void update_geometry()
@@ -603,8 +640,6 @@ class label_node_t : public wf::scene::node_t
             }
 
             OpenGL::render_end();
-            // The picture may still be moving (scale's animation).
-            self->follow.run_once();
         }
     };
 };
@@ -807,6 +842,23 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
 #endif
         on_plugin_activation.disconnect();
         stop_hover();
+        for (auto& [out, fh] : frame_hooks)
+        {
+            if (fh->on)
+            {
+                out->render->rem_effect(&fh->hook);
+            }
+        }
+
+        frame_hooks.clear();
+        end_fast_layout();
+        while (!slides.empty())
+        {
+            release_slide(slides.front().output);
+        }
+
+        slides.clear();
+        style->sliding.clear();
         fini_output_tracking();
         for (auto& view : wf::get_core().get_all_views())
         {
@@ -826,6 +878,9 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
 
     void handle_output_removed(wf::output_t *output) override
     {
+        stop_frames(output);
+        frame_hooks.erase(output);
+        release_slide(output);
         scaling.erase(output);
         if (hover_output == output)
         {
@@ -940,13 +995,25 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
     wf::signal::connection_t<wf::output_plugin_activated_changed_signal> on_plugin_activation =
         [this] (wf::output_plugin_activated_changed_signal *ev)
     {
-        if (!ev->output || (ev->plugin_name != "scale"))
+        if (!ev->output)
+        {
+            return;
+        }
+
+        if ((ev->plugin_name == "vswitch") && !ev->activated)
+        {
+            release_slide(ev->output); // the slide is over
+            return;
+        }
+
+        if (ev->plugin_name != "scale")
         {
             return;
         }
 
         if (ev->activated)
         {
+            start_frames(ev->output);
             if (scaling.empty())
             {
                 wf::get_core().connect(&on_motion);
@@ -964,6 +1031,7 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         } else
         {
             scaling.erase(ev->output);
+            release_slide(ev->output);
             if (hover_output == ev->output)
             {
                 set_hover(nullptr, nullptr);
@@ -985,6 +1053,220 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         [this] (auto) { idle_hover.run_once([this] () { update_hover(true); }); };
     wf::signal::connection_t<wf::post_input_event_signal<wlr_pointer_motion_absolute_event>> on_motion_absolute =
         [this] (auto) { idle_hover.run_once([this] () { update_hover(true); }); };
+
+    // ------------------------------------------------------ the frame hook --
+    //
+    // Labels follow their pictures in the same frame: scale moves the
+    // pictures in its pre-render hook, so the labels are placed in a damage
+    // hook (run after every pre-render hook, before the frame is drawn) of
+    // each output Task view is open on, for as long as it has labels. An
+    // idle call after the frame would draw them a frame behind. Effects run
+    // only when the output draws a frame: nothing runs while it is still.
+
+    struct frame_hook_t
+    {
+        wf::effect_hook_t hook;
+        bool on = false;
+    };
+    std::map<wf::output_t*, std::unique_ptr<frame_hook_t>> frame_hooks;
+
+    void start_frames(wf::output_t *out)
+    {
+        auto& fh = frame_hooks[out];
+        if (!fh)
+        {
+            fh = std::make_unique<frame_hook_t>();
+            fh->hook = [this, out] () { on_frame(out); };
+        }
+
+        if (!fh->on)
+        {
+            out->render->add_effect(&fh->hook, wf::OUTPUT_EFFECT_DAMAGE);
+            fh->on = true;
+        }
+    }
+
+    void stop_frames(wf::output_t *out)
+    {
+        auto it = frame_hooks.find(out);
+        if ((it != frame_hooks.end()) && it->second->on)
+        {
+            out->render->rem_effect(&it->second->hook);
+            it->second->on = false;
+        }
+    }
+
+    void on_frame(wf::output_t *out)
+    {
+        hold_slides(out);
+        bool labels = false;
+        for (auto l : style->labels)
+        {
+            if (l->view->get_output() == out)
+            {
+                l->sync();
+                labels = true;
+            }
+        }
+
+        if (hover_node && (hover_output == out))
+        {
+            hover_node->sync();
+        }
+
+        // Task view has closed and its pictures are back in place.
+        if (!labels && !scaling.count(out))
+        {
+            stop_frames(out);
+        }
+    }
+
+    // ----------------------------------- the desktop Task view slides from --
+    //
+    // When Task view switches desktops, scale lets go of the old desktop's
+    // windows (our filter hides them, see switch_desktop), and scale sends a
+    // window it hides back to full size while fading it out: the pictures
+    // would grow and fade as their desktop slides away. Instead each keeps
+    // the picture it had (size, place, opacity) and slides out with its
+    // desktop: before each frame, after scale's own update, its transform is
+    // put back (and shown again if scale already hid it). Held until vswitch's
+    // slide ends (or Task view closes); by then the desktop is off the screen.
+    //
+    // The new desktop's windows arrive already laid out: for the switch,
+    // scale's duration is 1 ms, so the pictures it lays out for that desktop
+    // are in their places before the first frame of the slide (instead of
+    // shrinking from the windows' own places as the desktop slides in). The
+    // duration goes back once scale's own duration has passed: by then every
+    // move started for the switch has run its course at either length.
+
+    std::string saved_duration;  // scale/duration as the user set it, during a switch
+    bool fast_layout = false;
+    wf::wl_timer<false> fast_timer;
+
+    void start_fast_layout()
+    {
+        auto opt = wf::get_core().config.get_option("scale/duration");
+        if (!opt)
+        {
+            return;
+        }
+
+        int length = 300;
+        if (auto typed = std::dynamic_pointer_cast<wf::config::option_t<wf::animation_description_t>>(opt))
+        {
+            length = typed->get_value().length_ms;
+        }
+
+        if (!fast_layout)
+        {
+            saved_duration = opt->get_value_str();
+            fast_layout    = true;
+            fast_ms = length;
+            opt->set_value_str("1");
+        }
+
+        fast_timer.set_timeout(std::max(1, fast_ms) + 40, [this] () { end_fast_layout(); });
+    }
+
+    int fast_ms = 0;
+
+    void end_fast_layout()
+    {
+        fast_timer.disconnect();
+        if (!fast_layout)
+        {
+            return;
+        }
+
+        fast_layout = false;
+        if (auto opt = wf::get_core().config.get_option("scale/duration"))
+        {
+            opt->set_value_str(saved_duration);
+        }
+    }
+
+    struct slide_t
+    {
+        std::weak_ptr<wf::view_interface_t> view;
+        wf::output_t *output;
+        double scale_x, scale_y, translation_x, translation_y, alpha;
+        bool shown_again = false; // scale hid it (its fade ran out): shown until the slide ends
+    };
+    std::vector<slide_t> slides;
+
+    void hold_slides(wf::output_t *out)
+    {
+        for (auto& s : slides)
+        {
+            auto v = s.view.lock();
+            auto view = v ? wf::toplevel_cast(v.get()) : nullptr;
+            if (!view || (s.output != out))
+            {
+                continue;
+            }
+
+            auto tr = view->get_transformed_node()->get_transformer<wf::scene::view_2d_transformer_t>("scale");
+            if (tr && !s.shown_again && !view->get_transformed_node()->is_enabled())
+            {
+                wf::scene::set_node_enabled(view->get_transformed_node(), true);
+                s.shown_again = true;
+            }
+
+            if (!tr || ((tr->scale_x == s.scale_x) && (tr->scale_y == s.scale_y) &&
+                        (tr->translation_x == s.translation_x) && (tr->translation_y == s.translation_y) &&
+                        (tr->alpha == s.alpha)))
+            {
+                continue;
+            }
+
+            view->get_transformed_node()->begin_transform_update();
+            tr->scale_x = s.scale_x;
+            tr->scale_y = s.scale_y;
+            tr->translation_x = s.translation_x;
+            tr->translation_y = s.translation_y;
+            tr->alpha = s.alpha;
+            view->get_transformed_node()->end_transform_update();
+        }
+    }
+
+    void release_slide(wf::output_t *out)
+    {
+        bool any = false;
+        for (auto it = slides.begin(); it != slides.end();)
+        {
+            if (it->output != out)
+            {
+                ++it;
+                continue;
+            }
+
+            if (auto v = it->view.lock())
+            {
+                auto view = wf::toplevel_cast(v.get());
+                style->sliding.erase(view.get());
+                if (it->shown_again)
+                {
+                    // Hidden again, as scale left it (balances our enable).
+                    wf::scene::set_node_enabled(view->get_transformed_node(), false);
+                }
+            }
+
+            it  = slides.erase(it);
+            any = true;
+        }
+
+        if (any)
+        {
+            // Their labels go (the next frame would do it too, if one comes).
+            for (auto l : style->labels)
+            {
+                if (l->view->get_output() == out)
+                {
+                    l->sync();
+                }
+            }
+        }
+    }
 
     // ------------------------------- keys the search's filter must not keep --
     int unfilter = 0;   // control characters the filter took since the last idle
@@ -1378,11 +1660,22 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         // stop being scale's choice and scale takes the new desktop's last
         // used window instead (they show again when their desktop comes
         // back; meanwhile they fade out where they are, off the screen).
+        std::vector<slide_t> leaving;
         if (anchor)
         {
             for (auto& l : flatten(rows_on(out)))
             {
                 hide_views.push_back(l->view);
+                for (auto v : l->view->enumerate_views(false))
+                {
+                    auto tr = v->get_transformed_node()->get_transformer<wf::scene::view_2d_transformer_t>(
+                        "scale");
+                    if (tr)
+                    {
+                        leaving.push_back({v->weak_from_this(), out, tr->scale_x, tr->scale_y,
+                            tr->translation_x, tr->translation_y, tr->alpha});
+                    }
+                }
             }
         }
 
@@ -1393,6 +1686,11 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
 
         hide_output = out;
         hide_after  = ws;
+        if (anchor)
+        {
+            start_fast_layout();
+        }
+
         wset->request_workspace(ws);
         if (anchor)
         {
@@ -1402,6 +1700,24 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
 
         hide_views.clear();
         hide_output = nullptr;
+
+        // Only while vswitch slides (with it, the old desktop is drawn as it
+        // leaves the screen; without it, it is gone at once).
+        if (!leaving.empty() && out->is_plugin_active("vswitch") && scaling.count(out))
+        {
+            for (auto& s : leaving)
+            {
+                if (auto v = s.view.lock())
+                {
+                    style->sliding.insert(wf::toplevel_cast(v.get()).get());
+                }
+
+                slides.push_back(std::move(s));
+            }
+
+            start_frames(out);
+            hold_slides(out);
+        }
     }
 
     // Only while switch_desktop() runs.

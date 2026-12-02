@@ -1,8 +1,13 @@
 """Tooltips for the shell.
 
-Text the shell had to cut ("…"): Start's tiles, the rows of quick settings'
-choosers, the notification list, Task view's desktop names, the desktop's
-icons (A2-6, A5-20):
+As in Windows 11, a tooltip only where it is needed (owner, 2026-12-02):
+(a) a control with an icon and no words (the taskbar's apps, the tray, Start,
+Task view, the footer of quick settings, the chevrons, Show desktop), with a
+short name, never a sentence; (b) text the shell had to cut ("…") and only
+while it is cut: Start's tiles and user name, quick settings' tiles, the rows
+of its choosers and the media title, the notification list and pop-ups, Task
+view's desktop names, the desktop's icons, the people on the sign-in screen
+(A2-6, A5-20). A label that shows its whole text has no tooltip:
 
     tips.when_cut(widget, label)          the label's full text as WIDGET's
                                           tooltip, only while it is cut

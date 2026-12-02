@@ -214,7 +214,7 @@ def vpn_state(vpns):
     """What the VPN tile shows for VPNS (vpn_list's): None (no tile) without
     a VPN, else {"on", "busy", "name" (connected or connecting, else the
     last used), "target" (the uuid a click acts on), "action" ("connect" or
-    "disconnect"), "detail", "tip"}."""
+    "disconnect"), "detail"}."""
     if not vpns:
         return None
     live = [v for v in vpns if v.get("state") in (VPN_ON, VPN_BUSY)]
@@ -223,13 +223,10 @@ def vpn_state(vpns):
         busy = v["state"] == VPN_BUSY
         detail = "Connecting" if busy else (v.get("name") or "Connected")
         return {"on": True, "busy": busy, "name": v.get("name") or "VPN", "target": v.get("uuid"),
-                "action": "disconnect", "detail": detail,
-                "tip": "VPN: %s %s (click to disconnect)" % (v.get("name") or "VPN",
-                                                            "connecting" if busy else "connected")}
+                "action": "disconnect", "detail": detail}
     last = vpns[0]
     return {"on": False, "busy": False, "name": last.get("name") or "VPN", "target": last.get("uuid"),
-            "action": "connect", "detail": "VPN",
-            "tip": "VPN: not connected (click to connect %s)" % (last.get("name") or "the last one")}
+            "action": "connect", "detail": "VPN"}
 
 
 def vpn_subtitle(vpn, busy_text=None):
@@ -866,13 +863,13 @@ def _make_card(app):
                                justify=Gtk.Justification.CENTER)
             self.pack_start(self.face, False, False, 0)
             self.pack_start(self.label, False, False, 0)
+            # The name is under the tile: a tooltip only while it is cut.
+            tips.when_cut(self, self.label)
 
-        def set(self, icon, text, on, tip=None):
+        def set(self, icon, text, on):
             self.icon.set_from_icon_name(icon, Gtk.IconSize.MENU)
             self.icon.set_pixel_size(GLYPH)
             self.label.set_text(text)
-            from . import tips
-            tips.set_text(self.main, tip or text)
             ctx = self.face.get_style_context()
             if on:
                 ctx.add_class("on")
@@ -1526,6 +1523,8 @@ def _make_card(app):
                                max_width_chars=1)
             self.artist = label("", "media-artist", xalign=0, ellipsize=Pango.EllipsizeMode.END,
                                 max_width_chars=1)
+            tips.when_cut(self.title, self.title)
+            tips.when_cut(self.artist, self.artist)
             column.pack_start(self.title, False, False, 0)
             column.pack_start(self.artist, False, False, 0)
             buttons = Gtk.Box(spacing=4, valign=Gtk.Align.END, vexpand=True)
@@ -1567,7 +1566,6 @@ def _make_card(app):
             self.app_label.set_text(name)
             self.set_app_icon(player)
             self.title.set_text(player["title"])
-            self.title.set_tooltip_text(player["title"])
             self.artist.set_text(player["artist"])
             self.artist.set_visible(bool(player["artist"]))
             playing = player["status"] == "Playing"
@@ -1747,7 +1745,7 @@ def _make_card(app):
             out.pack_start(image("audio-speakers-symbolic", GLYPH), False, False, 0)
             out.pack_start(image("pan-end-symbolic", 12), False, False, 0)
             self.output.add(out)
-            self.output.set_tooltip_text("Choose a sound output")
+            self.output.set_tooltip_text("Sound output")
             self.output.connect("clicked", lambda _b: self.show_page("output"))
             self.volume_row = SliderRow(self.sliders, 1, self.mute, self.volume, self.output)
             body.pack_start(self.sliders, False, False, 0)
@@ -1772,7 +1770,6 @@ def _make_card(app):
             # The battery line opens Settings > Battery, as on Windows.
             self.battery_button = css(Gtk.Button(valign=Gtk.Align.CENTER), "foot-button", "battery-button")
             self.battery_button.add(self.battery_box)
-            self.battery_button.set_tooltip_text("Battery settings")
             self.battery_button.connect("clicked", lambda _b: self.launch(["kite-settings", "battery"]))
             for signal, name in (("enter-notify-event", "pointer"), ("leave-notify-event", None)):
                 self.battery_button.connect(signal, self.on_battery_hover, name)
@@ -1945,37 +1942,33 @@ def _make_card(app):
             if network and network["wifi"]:
                 on = network["wifi_on"]
                 text = network["detail"] if on and network["detail"] not in ("On", "Not connected") else "Wi-Fi"
-                self.wifi.set(network["icon"] if on else "network-wireless-disabled-symbolic", text, on,
-                              "Wi-Fi: %s" % network["detail"])
+                self.wifi.set(network["icon"] if on else "network-wireless-disabled-symbolic", text, on)
                 wanted.append(self.wifi)
             bluetooth = self.bluetooth.state
             if bluetooth["adapters"]:
                 on = bluetooth["powered"]
                 text = ((bluetooth_detail(bluetooth) if bluetooth["connected"] else "Not connected")
                     if on else "Bluetooth")
-                self.bt.set("bluetooth-active-symbolic" if on else "bluetooth-disabled-symbolic", text, on,
-                            "Bluetooth: %s" % bluetooth_detail(bluetooth))
+                self.bt.set("bluetooth-active-symbolic" if on else "bluetooth-disabled-symbolic", text, on)
                 wanted.append(self.bt)
             if self.has_radios(network, bluetooth):
                 from . import flight
                 on = flight.is_on()
-                self.flight.set("airplane-mode-symbolic",
-                                "Flight mode", on, "Flight mode: %s" % ("on" if on else "off"))
+                self.flight.set("airplane-mode-symbolic", "Flight mode", on)
                 wanted.append(self.flight)
             vpn = vpn_state(self.vpns)
             if vpn is not None:
                 icon = "network-vpn-acquiring-symbolic" if vpn["busy"] else "network-vpn-symbolic"
-                self.vpn.set(icon, vpn["detail"], vpn["on"], vpn["tip"])
+                self.vpn.set(icon, vpn["detail"], vpn["on"])
                 wanted.append(self.vpn)
             dnd = self.dnd_state()
             if dnd is not None:
                 self.dnd.set("notifications-disabled-symbolic" if dnd else "notifications-symbolic",
-                             "Do not disturb", dnd, "Do not disturb: %s" % ("on" if dnd else "off"))
+                             "Do not disturb", dnd)
                 wanted.append(self.dnd)
             if self.mode_usable():
                 stop = self.mode_wanted if self.mode_wanted is not None else mode_stop(power_mode())
-                self.mode.set(stop_icon(stop), stop_name(stop), stop == SAVER,
-                              "Power mode: %s (click for the next)" % stop_name(stop))
+                self.mode.set(stop_icon(stop), stop_name(stop), stop == SAVER)
                 wanted.append(self.mode)
             if wanted != self.laid_out:
                 self.laid_out = wanted

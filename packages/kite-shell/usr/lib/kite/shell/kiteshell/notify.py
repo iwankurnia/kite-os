@@ -758,9 +758,8 @@ def _make_server(app):
             # natural width, the card's fixed one decides.
             who = Gtk.Label(label=name, xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=1)
             who.get_style_context().add_class("app")
-            if len(name) > 30:
-                from . import tips
-                tips.set_text(who, name)
+            from . import tips
+            tips.when_cut(who, who)
             head.pack_start(who, True, True, 0)
             close = Gtk.Button(relief=Gtk.ReliefStyle.NONE, valign=Gtk.Align.CENTER, can_focus=False)
             close.add(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU))

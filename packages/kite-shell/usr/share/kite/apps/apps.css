@@ -1,18 +1,10 @@
 /* Styles of the KiteOS basic apps, loaded after the shared kite-ui.css.
- * Corners by size (kite-ui.css lists the steps): 28 px tabs 4 px, 20 px tab
- * close buttons 3 px, 38 px dock buttons 5 px, 52 px calculator keys 6 px,
+ * Corners by size (kite-ui.css lists the steps; the tabs are there too):
+ * 38 px dock buttons 5 px, 52 px calculator keys 6 px,
  * the floating dock and strip 8 px; the zoom label and scroll bars pills. */
 
 /* ---- Terminal ---- */
-notebook.kite-tabs > header { background-color: @kite_page; border: none; padding: 4px 8px; box-shadow: none; }
-notebook.kite-tabs > header > tabs > tab {
-    border-radius: 4px; padding: 2px 6px 2px 12px; margin: 0 2px; min-height: 28px;
-    border: none; background-color: transparent; color: @kite_muted; box-shadow: none;
-}
-notebook.kite-tabs > header > tabs > tab:hover { background-color: @kite_fill; }
-notebook.kite-tabs > header > tabs > tab:checked { background-color: @kite_surface; color: @theme_fg_color; box-shadow: 0 1px 2px alpha(black, 0.12); }
-button.kite-tab-close { min-height: 20px; min-width: 20px; padding: 0; border-radius: 3px; border: none; background-image: none; background-color: transparent; box-shadow: none; }
-button.kite-tab-close:hover { background-color: @kite_fill_active; }
+/* Its tabs are in the title bar: kiteui.TitleTabs, styled in kite-ui.css. */
 .kite-find-bar { padding: 6px 10px; background-color: @kite_page; }     /* no line: the colour change parts it */
 vte-terminal { padding: 6px 8px; }
 scrollbar.kite-term-scroll { background-color: transparent; }
@@ -20,6 +12,8 @@ scrolledwindow.kite-term-scroll { border: none; }
 scrolledwindow.kite-term-scroll scrollbar.vertical slider { min-width: 6px; border-radius: 999px; background-color: alpha(#ffffff, 0.35); }
 
 /* ---- Text Editor ---- */
+/* the command row under the title bar's tabs (the chosen tab runs into it) */
+.kite-text-commands { padding: 2px 8px 4px 8px; background-color: @kite_page; }
 .kite-statusbar { padding: 4px 14px; background-color: @kite_page; }     /* the page colour parts it from the text: no line */
 .kite-doc-banner { border-radius: 0; }
 /* The line numbers sit on the page itself, as in Windows 11's Notepad: no grey

@@ -73,7 +73,6 @@ class ComputerView(Gtk.ScrolledWindow):
         child = Gtk.FlowBoxChild()
         child.path = path
         child.set_size_request(flow.min_width, -1)
-        child.set_tooltip_text(path)
         row = Gtk.Box(spacing=12)
         kiteui.add_class(row, "kite-files-tile")
         image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.DIALOG)

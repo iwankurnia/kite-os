@@ -279,19 +279,18 @@ class Page(BasePage):
     def fill(self, info):
         if not self.loaded:
             self.loaded = True
-            for path, name, pixbuf in info["avatars"]:
+            for path, _name, pixbuf in info["avatars"]:
                 picture = widgets.Picture(52)
                 picture.set_pixbuf(widgets.square(pixbuf, 52))
-                child = kiteui.round_choice(picture, 52, os.path.splitext(name)[0].capitalize())
+                child = kiteui.round_choice(picture, 52)
                 child.path = path
                 self.avatars.add(child)
-            for key, label, pixbuf in info["backgrounds"]:
+            for key, _label, pixbuf in info["backgrounds"]:
                 picture = widgets.Picture(THUMB[0], THUMB[1], radius=6)
                 picture.set_pixbuf(pixbuf)
                 child = Gtk.FlowBoxChild()
                 child.add(picture)
                 child.key = key
-                child.set_tooltip_text(label)
                 self.backgrounds[key] = child
                 self.flow.add(child)
             self.avatars.show_all()

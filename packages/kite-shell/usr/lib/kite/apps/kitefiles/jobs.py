@@ -133,8 +133,6 @@ class JobManager:
             card.detail.set_text(" · ".join(parts))
         else:
             card.detail.set_text("%d of %d items" % (min(p.done_items, p.total_items), p.total_items))
-        if p.current:
-            card.bar.set_tooltip_text(p.current)
 
     def _finished(self, rec, result, error, done):
         if rec in self.jobs:

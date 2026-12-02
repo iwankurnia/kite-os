@@ -176,6 +176,7 @@ class SettingsWindow(kiteui.Window):
 
     def on_text_size(self):
         self.side.set_size_request(self.side_width(), -1)
+        self.refit()
         return False
 
     def fill_sidebar(self, hits):
@@ -369,10 +370,33 @@ class SettingsWindow(kiteui.Window):
                 adj.set_value(adj.get_lower())
             self.stack.set_visible_child_name(page_id)
             self.call(page, "shown")
+            GLib.idle_add(self.refit, page_id)
         self.select_in_sidebar(page_id)
         if row_key:
             GLib.idle_add(self.jump_to, page, row_key)
         return True
+
+    def refit(self, page_id=None):
+        """Make the page's column measure itself again, so that it scrolls to
+        its last row (at text scale 1.25 and 1.5 a page could keep the height
+        it had before it filled in, or before the text size changed, and lose
+        its last row under the window's edge). GTK 3 stops passing a "size
+        changed" up the widget tree at a widget that is already marked, and a
+        page that is not on screen is never laid out, so a mark can stay on
+        a row of it while the rows above keep their old sizes. Marking every
+        widget of the page clears that. Runs when a page comes on screen,
+        after it fills in (BasePage.later) and on a text-size change: a walk
+        over one page's widgets, nothing while idle."""
+        scroller = self.built.get(page_id or self.current)
+        if scroller is None:
+            return False
+
+        def mark(widget):
+            widget.queue_resize()
+            if isinstance(widget, Gtk.Container):
+                widget.forall(mark)
+        mark(scroller)
+        return False
 
     def jump_to(self, page, row_key):
         """Scroll a row into view and mark it for a moment."""

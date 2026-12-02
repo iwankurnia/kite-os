@@ -683,7 +683,7 @@ class Prompt:
         self.entry.set_placeholder_text("Password")
         self.entry.get_style_context().add_class("kite-dialog-entry")
         self.entry.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY, "view-reveal-symbolic")
-        self.entry.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY, "Show the password")
+        self.entry.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY, "Show password")
         self.entry.connect("icon-press", self.on_peek)
         self.entry.connect("changed", self.on_changed)
         self.entry.connect("activate", lambda *_a: self.on_allow())          # Enter allows
@@ -961,7 +961,7 @@ class Prompt:
         entry.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY,
                                       "view-conceal-symbolic" if show else "view-reveal-symbolic")
         entry.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY,
-                                    "Hide the password" if show else "Show the password")
+                                    "Hide password" if show else "Show password")
 
     def set_checking(self, on):
         self.checking = on

@@ -27,10 +27,11 @@ def main(argv):
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     gi.require_version("GtkSource", "4")
-    from gi.repository import Gdk, Gio, GLib, GObject, Gtk, GtkSource, Pango
+    from gi.repository import Gdk, Gio, GLib, GObject, Gtk, GtkSource
 
     common.use_toolkit()
     import kiteui
+    import kitetabs
 
     kiteui.init("kite-text", extra_css=common.APPS_CSS)
     GLib.set_application_name("Text Editor")
@@ -81,6 +82,7 @@ def main(argv):
         def __init__(self, win, path=None):
             super().__init__(orientation=Gtk.Orientation.VERTICAL)
             self.win = win
+            self.id = kitetabs.new_id()
             self.path = path
             self.encoding = "utf-8"
             self.newline = "\n"
@@ -260,41 +262,27 @@ def main(argv):
             super().__init__(application=app, title="Text Editor", default_size=(900, 620))
             self.set_icon_name("kite-text")
             self.find_replace = False
-            self.notebook = nb = Gtk.Notebook()
-            kiteui.add_class(nb, "kite-tabs")
-            nb.set_scrollable(True)
-            nb.set_show_border(False)
-            nb.set_show_tabs(False)
-            nb.connect("switch-page", lambda _n, page, _i: self.page_switched(page))
-            nb.connect("page-removed", lambda *_: nb.set_show_tabs(nb.get_n_pages() > 1))
-            nb.connect("page-added", lambda *_: nb.set_show_tabs(nb.get_n_pages() > 1))
+            # Tabs in the title bar, as Files and Terminal have them
+            # (kiteui.TitleTabs): a dot on a tab with unsaved changes, as
+            # Notepad. The chosen tab runs into the command row under it.
+            self.model = kitetabs.TabList()
+            self.pages = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE)
+            self.strip = kiteui.TitleTabs()
+            self.strip.on_select = lambda doc: self.select_doc(doc)
+            self.strip.on_close = lambda doc: self.close_doc(doc)
+            self.strip.on_new = lambda: self.new_doc()
+            self.strip.on_reorder = self._tab_reordered
+            self.strip.on_menu = self._tab_menu
+            self.set_title_tabs(self.strip)
+            self.connect("key-press-event", self._key)
 
             body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            body.pack_start(nb, True, True, 0)
+            body.pack_start(self._build_commands(), False, False, 0)
+            body.pack_start(self.pages, True, True, 0)
             self._build_find(body)
             self._build_goto(body)
             self._build_status(body)
             self.add(body)
-
-            # header: lone round buttons on the edges
-            new = kiteui.round_button("tab-new-symbolic", "New tab (Ctrl+N)")
-            new.set_action_name("win.new")
-            op = kiteui.pill_button("Open", icon="document-open-symbolic", tooltip="Open a file (Ctrl+O)")
-            op.set_action_name("win.open")
-            self.header.pack_start(new)
-            self.header.pack_start(op)
-            self.save_button = kiteui.pill_button("Save", suggested=True, tooltip="Save (Ctrl+S)")
-            self.save_button.set_action_name("win.save")
-            menu = Gtk.MenuButton()
-            menu.add(kiteui.icon_image("open-menu-symbolic"))
-            kiteui.add_class(menu, "kite-round", "flat")
-            menu.set_tooltip_text("Menu")
-            menu.set_popover(self._build_menu())
-            find = kiteui.round_button("edit-find-symbolic", "Find (Ctrl+F)")
-            find.set_action_name("win.find")
-            self.header.pack_end(menu)
-            self.header.pack_end(find)
-            self.header.pack_end(self.save_button)
 
             actions = {"new": lambda: self.new_doc(), "open": self.open_dialog, "save": self.save,
                        "save-as": self.save_as, "close-tab": lambda: self.close_doc(self.current()),
@@ -312,7 +300,31 @@ def main(argv):
             self.connect("delete-event", lambda *_: not self.close_all())
             self.connect("destroy", lambda *_: state["windows"].remove(self) if self in state["windows"] else None)
             state["windows"].append(self)
-            self.header.set_title("Text Editor")
+
+        def _build_commands(self):
+            """The command row under the tabs, as Notepad's and File
+            Explorer's: the file commands on the left, Find and the menu on
+            the right (one job per row: tabs, commands, the text)."""
+            row = Gtk.Box(spacing=4)
+            kiteui.add_class(row, "kite-text-commands")
+            op = kiteui.pill_button("Open", icon="document-open-symbolic",
+                                    flat=True, compact=True)
+            op.set_action_name("win.open")
+            self.save_button = kiteui.pill_button("Save", icon="document-save-symbolic",
+                                                  flat=True, compact=True)
+            self.save_button.set_action_name("win.save")
+            menu = Gtk.MenuButton()
+            menu.add(kiteui.icon_image("open-menu-symbolic"))
+            kiteui.add_class(menu, "kite-round", "flat", "compact")
+            menu.set_tooltip_text("Menu")
+            menu.set_popover(self._build_menu())
+            find = kiteui.round_button("edit-find-symbolic", "Find (Ctrl+F)", compact=True)
+            find.set_action_name("win.find")
+            row.pack_start(op, False, False, 0)
+            row.pack_start(self.save_button, False, False, 0)
+            row.pack_end(menu, False, False, 0)
+            row.pack_end(find, False, False, 0)
+            return row
 
         # ---- find, replace, go to line ----
         def _build_find(self, body):
@@ -581,31 +593,65 @@ def main(argv):
 
         # ---- documents ----
         def docs(self):
-            return [self.notebook.get_nth_page(i) for i in range(self.notebook.get_n_pages())]
+            return list(self.model)
 
         def current(self):
-            return self.notebook.get_nth_page(self.notebook.get_current_page())
+            return self.model.active
 
         def add_doc(self, doc):
-            label = Gtk.Box(spacing=4)
-            text = Gtk.Label(label=doc.name(), xalign=0.0)
-            text.set_ellipsize(Pango.EllipsizeMode.END)
-            text.set_max_width_chars(24)
-            text.set_width_chars(10)
-            close = Gtk.Button()
-            close.add(kiteui.icon_image("window-close-symbolic", 12))
-            kiteui.add_class(close, "kite-tab-close")
-            close.set_relief(Gtk.ReliefStyle.NONE)
-            close.connect("clicked", lambda *_: self.close_doc(doc))
-            label.pack_start(text, True, True, 0)
-            label.pack_end(close, False, False, 0)
-            label.show_all()
-            doc.tab_text = text
-            idx = self.notebook.append_page(doc, label)
-            self.notebook.set_tab_reorderable(doc, True)
-            self.notebook.set_current_page(idx)
-            doc.view.grab_focus()
+            self.pages.add(doc)
+            self.model.add(doc)
+            self.show_current()
             return doc
+
+        def sync_strip(self):
+            self.strip.sync(self.model, lambda d: d.name(), lambda _d: "text-x-generic-symbolic",
+                            modified_of=lambda d: d.modified(), tooltip_of=lambda d: d.path or d.name())
+
+        def show_current(self):
+            doc = self.current()
+            if doc is None:
+                return
+            if self.pages.get_visible_child() is not doc:
+                self.pages.set_visible_child(doc)
+            self.sync_strip()
+            self.page_switched(doc)
+
+        def select_doc(self, doc):
+            if doc is not None and doc is not self.current() and doc in self.model.tabs:
+                self.model.select(self.model.index(doc))
+                self.show_current()
+
+        def _tab_reordered(self, doc_id, onto):
+            doc = self.model.find(doc_id)
+            if doc is not None and onto in self.model.tabs:
+                self.model.move(self.model.index(doc), self.model.index(onto))
+                self.sync_strip()
+
+        def _tab_menu(self, doc, event):
+            others = [d for d in self.model if d is not doc]
+
+            def close_others():
+                for d in others:
+                    if not self.close_doc(d):
+                        return
+            self.strip.popup_menu(event, [("New tab", self.new_doc, True), None,
+                                          ("Close tab", lambda: self.close_doc(doc), True),
+                                          ("Close other tabs", close_others, bool(others))])
+
+        def _key(self, _w, event):
+            what = kiteui.tab_key(event)
+            if what is None:
+                return False
+            if what[0] == "new":
+                self.new_doc()
+            elif what[0] == "close":
+                self.close_doc(self.current())
+            elif what[0] == "step":
+                self.step_tab(what[1])
+            elif what[0] == "number" and self.model.select_number(what[1]) is not None:
+                self.show_current()
+            return True
 
         def new_doc(self):
             return self.add_doc(Doc(self))
@@ -614,9 +660,9 @@ def main(argv):
             path = os.path.abspath(path)
             for d in self.docs():
                 if d.path and textio.same_file(d.path, path):
-                    self.notebook.set_current_page(self.notebook.page_num(d))
+                    self.select_doc(d)
                     return d
-            cur = self.current() if self.notebook.get_n_pages() else None
+            cur = self.current()
             if not os.path.exists(path):
                 doc = Doc(self, path)               # a new file with this name
                 doc.set_language()
@@ -624,7 +670,7 @@ def main(argv):
             if cur and not cur.path and not cur.modified() and cur.buffer.get_char_count() == 0:
                 doc = cur
                 doc.path = path
-                doc.tab_text.set_text(doc.name())
+                self.sync_strip()
             else:
                 doc = self.add_doc(Doc(self, path))
             doc.path = path
@@ -691,27 +737,37 @@ def main(argv):
         def close_doc(self, doc):
             if doc is None:
                 return True
+            if doc not in self.model.tabs:
+                return True
             if doc.modified():
-                self.notebook.set_current_page(self.notebook.page_num(doc))
+                self.select_doc(doc)
                 answer = self.ask_save(doc)
                 if answer == "cancel":
                     return False
                 if answer == "save" and not self.save():
                     return False
-            doc.unwatch()
-            self.notebook.remove_page(self.notebook.page_num(doc))
-            doc.destroy()
-            if self.notebook.get_n_pages() == 0:
+            self._remove(doc)
+            if not len(self.model):
                 self.destroy()
+                return True
+            self.show_current()
             return True
+
+        def _remove(self, doc):
+            doc.unwatch()
+            self.model.close(self.model.index(doc))
+            self.pages.remove(doc)
+            doc.destroy()
 
         def discard(self, doc):
             """Drop a tab that never opened (the file could not be read)."""
-            doc.unwatch()
-            self.notebook.remove_page(self.notebook.page_num(doc))
-            doc.destroy()
-            if self.notebook.get_n_pages() == 0:
+            if doc not in self.model.tabs:
+                return
+            self._remove(doc)
+            if not len(self.model):
                 self.new_doc()
+            else:
+                self.show_current()
 
         def close_all(self):
             for d in self.docs():
@@ -720,22 +776,20 @@ def main(argv):
             return True
 
         def step_tab(self, d):
-            n = self.notebook.get_n_pages()
-            self.notebook.set_current_page((self.notebook.get_current_page() + d) % n)
+            if len(self.model) > 1:
+                self.model.select_next(d)
+                self.show_current()
 
         # ---- state shown to the person ----
         def doc_state_changed(self, doc):
-            mark = "• " if doc.modified() else ""
-            doc.tab_text.set_text(mark + doc.name())
-            doc.tab_text.set_tooltip_text(doc.path or doc.name())
+            if doc in self.model.tabs:
+                self.sync_strip()
             if doc is self.current():
                 self.refresh_title(doc)
 
         def refresh_title(self, doc):
             mark = "• " if doc.modified() else ""
             self.set_title("%s%s — Text Editor" % (mark, doc.name()))
-            self.header.set_title("%s%s" % (mark, doc.name()))
-            self.header.set_subtitle(os.path.dirname(doc.path) if doc.path else None)
             lang = doc.buffer.get_language()
             self.status_lang.set_text(lang.get_name() if lang else "Plain text")
             self.status_enc.set_text({"utf-8": "UTF-8", "utf-8-sig": "UTF-8 with BOM", "utf-16": "UTF-16",

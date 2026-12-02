@@ -8,14 +8,19 @@
 #   rig-keys down:alt tab sleep:2000 up:alt     hold a key (Alt+Tab's card)
 #
 # Names are xkb key names (any case: Right, F4, space, Escape, d) plus ctrl,
-# super (logo), alt and shift. The helper is compiled on first use into
-# /tmp/rig/rig-keys-bin (gcc, libwayland-dev, libxkbcommon-dev; installed
-# with apt when missing). Runs in the session as user kite (like rig-env).
+# super (logo), alt and shift. The helper is built into the image
+# (/usr/local/lib/rig/rig-keys-bin, by "rig-keys --build" in the Dockerfile);
+# an older image compiles it on first use into /tmp/rig/rig-keys-bin (gcc,
+# libwayland-dev, libxkbcommon-dev; installed with apt when missing). Runs in
+# the session as user kite (like rig-env).
 set -eu
-if [ "$(id -u)" = 0 ]; then exec sudo -u kite -H env PATH="$PATH" "$0" "$@"; fi
-[ $# -gt 0 ] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+BUILT=/usr/local/lib/rig/rig-keys-bin
+BIN=$BUILT
+[ -x "$BIN" ] || BIN=/tmp/rig/rig-keys-bin
+if [ "${1:-}" = --build ]; then BIN=$BUILT; rm -f "$BIN"
+elif [ "$(id -u)" = 0 ]; then exec sudo -u kite -H env PATH="$PATH" "$0" "$@"; fi
+[ $# -gt 0 ] || { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
-BIN=/tmp/rig/rig-keys-bin
 if [ ! -x "$BIN" ]; then
     if ! command -v gcc >/dev/null || ! command -v wayland-scanner >/dev/null \
         || [ ! -f /usr/include/xkbcommon/xkbcommon.h ]; then
@@ -182,4 +187,5 @@ C
     mkdir -p "$(dirname "$BIN")"
     gcc -O2 -o "$BIN" -I"$work" "$work/keys.c" "$work/vk.c" -lwayland-client -lxkbcommon
 fi
+[ "${1:-}" = --build ] && { echo "built $BIN"; exit 0; }
 exec rig-env "$BIN" "$@"

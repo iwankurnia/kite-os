@@ -15,6 +15,8 @@ A page is kitesettings/pages/NAME.py with a class `Page(BasePage)`:
               listening. A page that is not on screen does nothing.
     available()   optional: False keeps the page out of the side bar
 """
+from gi.repository import GLib
+
 import kiteui
 
 
@@ -66,6 +68,9 @@ class BasePage:
         def finished(result):
             if self.on_screen:
                 done(result)
+                refit = getattr(self.window, "refit", None)
+                if refit is not None:
+                    GLib.idle_add(refit, self.id)   # the rows it filled in get their room
 
         def failed(error):
             print("kite-settings: %s: %s" % (self.id, error))

@@ -9,9 +9,10 @@ motion, the magnifier; what the keyboard cannot do yet.
   reduce motion             kite-shell reduce_motion + GSettings enable-animations
   magnifier                 Wayfire's zoom plug-in (kite-shell-config plugin
                             on|off zoom): Super + scroll zooms in and out
-Sticky, slow and bounce keys need the compositor to offer them (XKB's
-AccessX); Wayfire 0.9 does not, so the page says so instead of showing
-switches that do nothing.
+  sticky keys, slow keys    the compositor's kite-a11y-keys plug-in, loaded
+                            only while one of them is on (a11ykeys.py); the
+                            switches show only where it is installed
+Bounce keys need the compositor too and are not offered yet.
 """
 import glob
 import os
@@ -23,7 +24,7 @@ from gi.repository import Gio, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import looks, util, widgets  # noqa: E402
+from .. import a11ykeys, looks, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 INTERFACE = "org.gnome.desktop.interface"
@@ -65,7 +66,11 @@ class Page(BasePage):
             ("contrast", "High contrast", "contrast colours colors black white theme"),
             ("a11y-motion", "Reduce motion", "animation effects animations"),
             ("magnifier", "Magnifier", "zoom magnify bigger screen"),
-            ("sticky", "Sticky keys and slow keys", "keyboard sticky slow bounce accessx modifier"))
+            ("sticky", "Sticky keys", "keyboard modifier shift ctrl alt one at a time accessx"),
+            ("sticky-shortcut", "Shift five times for sticky keys", "keyboard shortcut shift sticky"),
+            ("slow", "Slow keys", "keyboard hold delay accidental taps accessx"),
+            ("slow-delay", "How long to hold a key", "slow keys delay milliseconds"),
+            ("keys-missing", "Sticky keys and slow keys", "keyboard sticky slow bounce accessx"))
 
     def build(self):
         self.interface = settings_for(INTERFACE)
@@ -94,11 +99,36 @@ class Page(BasePage):
                               self.magnifier, icon="zoom-in-symbolic"))
         self.zoom_section = widgets.section("Magnifier", zoom)
 
+        # Sticky keys and slow keys: the compositor's kite-a11y-keys plug-in.
+        self.keys_state = dict(a11ykeys.DEFAULTS, installed=False, on=False)
+        self.sticky = widgets.switch(False, lambda on: self.on_keys("sticky", on))
+        self.shortcut = widgets.switch(True, lambda on: self.on_keys("shortcut_sticky", on))
+        self.slow = widgets.switch(False, lambda on: self.on_keys("slow", on))
+        self.delay = widgets.slider(a11ykeys.DELAY_MIN, a11ykeys.DELAY_MAX, 50, a11ykeys.DELAY_DEFAULT,
+                                    self.on_delay, settle_ms=400, width=200)
+        self.delay_label = widgets.value_label(self.delay_words(a11ykeys.DELAY_DEFAULT))
+        self.delay_label.set_size_request(64, -1)
+        self.delay.connect("value-changed", lambda s: self.delay_label.set_text(self.delay_words(s.get_value())))
         keys = kiteui.Card()
-        keys.add_row(self.row("sticky", "Sticky keys (press Ctrl, Shift or Alt, then the key), slow keys and "
-                                        "bounce keys are not available on this desktop yet: its compositor "
-                                        "does not offer them.", icon="input-keyboard-symbolic"))
-        parts = [widgets.section("Vision", vision), self.zoom_section, widgets.section("Keyboard", keys)]
+        keys.add_row(self.row("sticky", "Press Shift, Ctrl, Alt or the Windows key, let go, then press the "
+                                        "next key: no need to hold them together. Press one twice to keep "
+                                        "it down until you press it again.", self.sticky,
+                              icon="input-keyboard-symbolic"))
+        self.shortcut_row = keys.add_row(self.row("sticky-shortcut", "Turns sticky keys on or off from "
+                                                                     "anywhere", self.shortcut))
+        keys.add_row(self.row("slow", "A key counts only after it has been held for a moment, so brief "
+                                      "or accidental taps are ignored", self.slow, icon="input-keyboard-symbolic"))
+        self.delay_row = keys.add_row(self.row("slow-delay", "Shorter taps than this are ignored",
+                                               widgets.buttons(self.delay, self.delay_label)))
+        self.keys_section = widgets.section("Keyboard", keys)
+        missing = kiteui.Card()
+        missing.add_row(self.row("keys-missing", "Sticky keys and slow keys need the compositor's "
+                                                 "kite-a11y-keys plug-in, which is not installed on this "
+                                                 "computer.", icon="input-keyboard-symbolic"))
+        self.keys_missing = widgets.section("Keyboard", missing)
+        for part in (self.keys_section, self.keys_missing, self.shortcut_row, self.delay_row):
+            widgets.show(part, False)
+        parts = [widgets.section("Vision", vision), self.zoom_section, self.keys_section, self.keys_missing]
         if self.interface is None:
             for control in (self.text_size, self.cursor_size, self.contrast, self.motion):
                 control.set_sensitive(False)
@@ -116,6 +146,7 @@ class Page(BasePage):
             self.contrast.set_quietly(self.interface.get_string("gtk-theme") == HIGH_CONTRAST)
             self.motion.set_quietly(not self.interface.get_boolean("enable-animations"))
         self.later(magnifier_on, self.magnifier.set_quietly)
+        self.later(a11ykeys.read_state, self.fill_keys)
 
     # ----------------------------------------------------------------- changes --
     def on_cursor_size(self, value):
@@ -140,3 +171,38 @@ class Page(BasePage):
 
     def on_magnifier(self, on):
         kiteui.run_async(lambda: set_magnifier(on))
+
+    # ------------------------------------------------- sticky and slow keys --
+    @staticmethod
+    def delay_words(ms):
+        return "%d ms" % a11ykeys.clamp_delay(ms)
+
+    def fill_keys(self, state):
+        self.keys_state = state
+        widgets.show(self.keys_section, state["installed"])
+        widgets.show(self.keys_missing, not state["installed"])
+        self.sticky.set_quietly(state["sticky"])
+        self.shortcut.set_quietly(state["shortcut_sticky"])
+        self.slow.set_quietly(state["slow"])
+        self.delay.set_quietly(state["slow_delay"])
+        self.delay_label.set_text(self.delay_words(state["slow_delay"]))
+        self.show_key_options()
+
+    def show_key_options(self):
+        """The shortcut row only while sticky keys are on, the delay only
+        while slow keys are: an option of something that is off is noise."""
+        widgets.show(self.shortcut_row, self.sticky.get_active())
+        widgets.show(self.delay_row, self.slow.get_active())
+
+    def on_keys(self, option, on):
+        state = self.keys_state
+        self.keys_state = dict(state, **{option: on})
+        if option in ("sticky", "slow"):
+            self.keys_state["on"] = on or bool(state.get("slow" if option == "sticky" else "sticky"))
+        self.show_key_options()
+        kiteui.run_async(lambda: a11ykeys.apply(state, option, on))
+
+    def on_delay(self, value):
+        state = self.keys_state
+        self.keys_state = dict(state, slow_delay=a11ykeys.clamp_delay(value))
+        kiteui.run_async(lambda: a11ykeys.apply(state, "slow_delay", value))

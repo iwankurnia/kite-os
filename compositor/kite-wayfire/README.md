@@ -213,6 +213,24 @@ nlohmann-json3-dev is there):
   are filtered out of scale once the new desktop is current, so scale's own
   choice (where it goes when it ends) is on the new desktop. A desktop
   without windows ends scale; the shell then shows its strip alone.
+- **The slide between desktops** (0.5.4). The labels are placed in a damage
+  hook (`OUTPUT_EFFECT_DAMAGE`, run after every pre-render hook, so after
+  scale has moved its pictures for that frame) of each output Task view is
+  open on, so they move in the same frame as their pictures instead of one
+  frame behind; the hook runs only when the output draws a frame and goes
+  when the last label goes. The old desktop's windows keep the picture they
+  had (size, place, opacity) and their labels, and slide out with their
+  desktop: scale would send a window it hides back to full size while
+  fading it, so their transforms are put back before each frame until
+  vswitch's slide ends (only while vswitch slides). The new desktop's
+  windows arrive already in their tiles: for the switch scale's duration is
+  1 ms (put back once its own duration has passed), so scale lays them out
+  before the first frame of the slide instead of shrinking them from their
+  real places. Coming back to a desktop, its tiles slide in as tiles too.
+  A hidden label's box is an empty box at its picture, no longer at (0, 0):
+  Wayfire joins children's boxes by their corners, so the old box stretched
+  a window of the desktop just left over the whole screen after a switch to
+  the left, and the shell's click catcher then let every click through.
 - **Desktop pictures.** `desktop-picture {"x", "y", "width", "height",
   "output-id"}` renders that desktop's windows laid out the way scale lays
   them out (minimised ones faded) on a clear background into
@@ -373,3 +391,47 @@ Changes come from each keyboard's own `modifiers` and `keymap` signals
 keyboard plugged in); an event goes out only when the index or the names
 changed. No timer; nothing runs while no key is pressed.
 `kite-shell-config` adds the plug-in after `ipc-rules` when it is installed.
+
+## kite-a11y-keys
+
+Sticky Keys and Slow Keys, as in Windows (0.5.4). Switched on with
+`kite-shell-config plugin on kite-a11y-keys`; each part has its own option
+(`kite-shell-config set kite-a11y-keys KEY VALUE`, applied at once):
+
+| Option (default) | What it does |
+|---|---|
+| `sticky` (false) | Shift, Ctrl, Alt or Super pressed and let go on its own stays on for the next key or click (Shift then a types "A", Ctrl then C copies); pressed twice it locks, a third time it is off. Several can be latched together. A latched one is also let go when the keyboard goes to another window (Super on its own opens Start: the next letter is a search). |
+| `slow` (false) | a key counts only after it has been held `slow_delay` ms; a shorter tap is dropped (press and release). A second key pressed while one waits takes its place. |
+| `slow_delay` (300) | Slow Keys' delay, 50 to 2000 ms |
+| `shortcut_sticky` (true) | Shift pressed five times in a row (each within 2 s of the last, nothing else between) turns Sticky Keys on or off, and keeps the choice (`kite-shell-config set kite-a11y-keys sticky ...`) |
+
+The modifiers are the keyboard's own xkb state: a latched one goes in the
+keyboard's latched mods, a locked one in its locked mods, so the window and
+Wayfire's key bindings both see it (Super latched then D works). A virtual
+keyboard (on-screen keyboard, `rig-keys`) sends its whole modifier state
+after every key; the plug-in puts its bits back each time (in Wayfire's
+modifier signal, before the state reaches the window). Slow Keys drops a
+key in Wayfire's `input_event_signal` (mode IGNORE) and, once it has been
+held long enough, emits the press on the keyboard's own key signal, so
+Wayfire handles it as a fresh press (bindings, input method, window).
+
+IPC: `kite-a11y-keys/state` answers `{"sticky", "slow", "slow_delay",
+"shortcut_sticky", "latched": ["shift", "ctrl", "alt", "super"...], "locked":
+[...], "waiting"}` ("waiting": a key is held under Slow Keys);
+`kite-a11y-keys/watch` makes the connection receive `{"event":
+"kite-a11y-keys/state", ...the same but "waiting"..., "reason":
+"keys"|"options"|"shortcut"}` whenever any of it changes (the shell can show
+the latched keys, or a note when the shortcut toggled Sticky Keys).
+
+What Wayfire 0.9 does not let a plug-in do cleanly: wlroots has already
+counted a key as held, and for a real keyboard updates its xkb state after
+the signal whatever the plug-in decides. So under Slow Keys a modifier counts
+as held from the moment it is pressed (it changes nothing until an accepted
+key comes with it), and a dropped key stays in wlroots' list of held keys
+until it is let go. Not done: Windows' "turn off when two keys are pressed
+at once", sounds, and a confirmation before the shortcut toggles.
+
+Cost: with all three switches off nothing is connected. Otherwise a handler
+per key event and per modifier change (a comparison or two); a click and a
+focus handler only while a modifier is latched; one timer only while a key
+is held under Slow Keys. Nothing runs while no key is pressed.

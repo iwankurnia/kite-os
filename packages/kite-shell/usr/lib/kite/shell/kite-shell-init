@@ -6,7 +6,11 @@ Once per account (marker ~/.config/kite/shell-setup):
 * theme, icons, fonts and cursor in GSettings (what GTK reads on Wayland),
   taken from the X11 session's choices when the account has them
   (xsettings.xml: Net/ThemeName, Net/IconThemeName, Gtk/FontName ...), else
-  KiteOS's defaults;
+  KiteOS's defaults (the pointer: DMZ-White, white like Windows', owner
+  2026-12-02; Adwaita where it is not installed);
+* the same pointer for the compositor and the X11 apps in XWayland
+  (kite-shell-config set input cursor_theme ..., which Wayfire passes on as
+  XCURSOR_THEME);
 * the wallpaper in ~/.config/kite/desktop.json, taken from the X11 session's
   (xfce4-desktop.xml, last-image), else KiteOS's default;
 * the keyboard layout the X11 session used (keyboard-layout.xml, when it
@@ -40,7 +44,7 @@ THEMES = os.environ.get("KITE_THEMES_DIR", "/usr/share/themes")
 WALLPAPER = "/usr/share/backgrounds/kite/bloom.jpg"
 DEFAULTS = {"gtk-theme": "Fluent-Light", "icon-theme": "KiteOS", "font-name": "Inter 10",
             "document-font-name": "Inter 10",       # GNOME's default, Cantarell, is not shipped
-            "monospace-font-name": "JetBrains Mono 10", "cursor-theme": "Adwaita", "cursor-size": "24"}
+            "monospace-font-name": "JetBrains Mono 10", "cursor-theme": "DMZ-White", "cursor-size": "24"}
 ACCENT = os.environ.get("KITE_ACCENT", "/usr/lib/kite/desktop/kite-accent")
 SHELL_CONFIG = os.environ.get("KITE_SHELL_CONFIG", "/usr/bin/kite-shell-config")
 XSETTINGS = {"gtk-theme": ("Net", "ThemeName"), "icon-theme": ("Net", "IconThemeName"),
@@ -105,10 +109,11 @@ def x11_keyboard():
     return found
 
 
-def carry_keyboard():
+def compositor_input(values):
+    """Settings for the compositor's [input] (kite-shell-config's shell.ini)."""
     if not os.access(SHELL_CONFIG, os.X_OK):
         return
-    for key, value in x11_keyboard().items():
+    for key, value in values.items():
         subprocess.run([SHELL_CONFIG, "set", "input", key, value], stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, timeout=20, check=False)
 
@@ -139,11 +144,20 @@ def icon_theme_exists(name):
     return any(os.path.isfile(os.path.join(d, name, "index.theme")) for d in folders)
 
 
+def cursor_theme_exists(name):
+    """A pointer theme: a folder with cursors/ in one of the icon folders."""
+    folders = (os.path.expanduser("~/.local/share/icons"), os.path.expanduser("~/.icons"),
+               os.environ.get("KITE_ICONS_DIR", "/usr/share/icons"))
+    return any(os.path.isdir(os.path.join(d, name, "cursors")) for d in folders)
+
+
 def interface():
     values = dict(DEFAULTS)
     values.update(x11_interface())
     if not theme_exists(values["gtk-theme"]):
         values["gtk-theme"] = "Fluent-Light" if theme_exists("Fluent-Light") else "Adwaita"
+    if not cursor_theme_exists(values["cursor-theme"]):
+        values["cursor-theme"] = next((t for t in ("DMZ-White", "Adwaita") if cursor_theme_exists(t)), "Adwaita")
     # KiteOS's own icons, whatever the X11 session used (Papirus-Light, which
     # KiteOS inherits from, so nothing an app shows goes missing).
     values["icon-theme"] = next((t for t in ("KiteOS", "Papirus-Light", "Adwaita")
@@ -253,7 +267,9 @@ def main(args):
     if shutil.which("kite-scale"):
         subprocess.run(["kite-scale", "--first-login"], stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, timeout=20, check=False)
-    carry_keyboard()
+    # The pointer the GTK apps have, for the compositor and XWayland too, and
+    # the keyboard layout the X11 session used.
+    compositor_input(dict(x11_keyboard(), cursor_theme=values["cursor-theme"]))
     accent(wait=True)
     with open(MARKER, "w", encoding="utf-8") as f:
         f.write("1\n")

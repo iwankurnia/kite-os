@@ -20,8 +20,10 @@ hostpath() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else e
 cmd=${1:-}
 case $cmd in
 build)
-    cp "$REPO/live/config/hooks/normal/0600-kite-layout-themes.hook.chroot" "$HERE/"
-    trap 'rm -f "$HERE/0600-kite-layout-themes.hook.chroot"' EXIT
+    for h in 0600-kite-layout-themes 0610-kite-cursor; do
+        cp "$REPO/live/config/hooks/normal/$h.hook.chroot" "$HERE/"
+    done
+    trap 'rm -f "$HERE"/06[01]0-kite-*.hook.chroot' EXIT
     docker build -t "$IMAGE" "$(hostpath "$HERE")"
     ;;
 up)

@@ -42,6 +42,7 @@ def main(argv):
 
     common.use_toolkit()
     import kiteui
+    import kitetabs
 
     kiteui.init("kite-terminal", extra_css=common.APPS_CSS)
     GLib.set_application_name("Terminal")
@@ -72,6 +73,7 @@ def main(argv):
         def __init__(self, win, cwd, command, title=None):
             super().__init__(orientation=Gtk.Orientation.VERTICAL)
             self.win = win
+            self.id = kitetabs.new_id()
             self.pid = None
             self.fixed_title = title
             self.term = term = Vte.Terminal()
@@ -114,6 +116,9 @@ def main(argv):
         def title(self):
             t = self.fixed_title or self.term.get_window_title()
             return t or os.path.basename(termargs.user_shell())
+
+        def tab_title(self):
+            return self.fixed_title or termargs.tab_title(self.title())
 
         def running(self):
             """True when something other than the shell runs in the foreground."""
@@ -205,19 +210,23 @@ def main(argv):
             self.set_icon_name("kite-terminal")
             self.scale = 1.0
             self.opts = opts
-            self.notebook = nb = Gtk.Notebook()
-            kiteui.add_class(nb, "kite-tabs")
-            nb.set_scrollable(True)
-            nb.set_show_border(False)
-            nb.set_show_tabs(False)
-            nb.connect("switch-page", self._switched)
-            nb.connect("page-removed", lambda *_: nb.set_show_tabs(nb.get_n_pages() > 1))
-            nb.connect("page-added", lambda *_: nb.set_show_tabs(nb.get_n_pages() > 1))
-            self.add(nb)
+            # Tabs in the title bar, as Files and Text Editor have them
+            # (kiteui.TitleTabs); the chosen tab is the terminal's own
+            # background colour and runs into it, as in Windows Terminal.
+            self.model = kitetabs.TabList()
+            self.pages = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE)
+            self.add(self.pages)
+            self.strip = kiteui.TitleTabs(new_tooltip="New tab (Ctrl+Shift+T)",
+                                          close_tooltip="Close tab (Ctrl+Shift+W)")
+            self.strip.on_select = lambda tab: self.select_tab(tab)
+            self.strip.on_close = lambda tab: self.close_tab(tab)
+            self.strip.on_new = lambda: self.new_tab()
+            self.strip.on_reorder = self._tab_reordered
+            self.strip.on_menu = self._tab_menu
+            self.set_title_tabs(self.strip)
+            self.apply_layer()
+            self.connect("key-press-event", self._key)
 
-            new = kiteui.round_button("list-add-symbolic", "New tab (Ctrl+Shift+T)")
-            new.set_action_name("win.new-tab")
-            self.header.pack_start(new)
             self.menu_button = Gtk.MenuButton()
             self.menu_button.add(kiteui.icon_image("open-menu-symbolic"))
             kiteui.add_class(self.menu_button, "kite-round", "flat")
@@ -282,75 +291,107 @@ def main(argv):
             termargs.save_prefs(state["prefs"])
             for w in state["windows"]:
                 w.each_term(apply_palette)
+                w.apply_layer()
                 if w.palette_group.get_active_id() != name:
                     w.palette_group.set_active_id(name)
 
         # ---- tabs ----
+        def apply_layer(self):
+            p = termargs.PALETTE_COLOURS[state["prefs"]["palette"]]
+            self.strip.set_layer(p["bg"], p["fg"])
+
         def tabs(self):
-            return [self.notebook.get_nth_page(i) for i in range(self.notebook.get_n_pages())]
+            return list(self.model)
 
         def each_term(self, func):
             for t in self.tabs():
                 func(t.term)
 
         def current(self):
-            return self.notebook.get_nth_page(self.notebook.get_current_page())
+            return self.model.active
 
         def new_tab(self, cwd=None, command=None, title=None):
             if cwd is None:
-                cur = self.current() if self.notebook.get_n_pages() else None
+                cur = self.current()
                 cwd = (cur.cwd() if cur else None) or self.opts.get("working_directory")
             tab = Tab(self, cwd, command, title)
             tab.term.set_font_scale(self.scale)
-            label = Gtk.Box(spacing=4)
-            kiteui.add_class(label, "kite-tab-label")
-            text = Gtk.Label(label=tab.title(), xalign=0.0)
-            text.set_ellipsize(Pango.EllipsizeMode.END)
-            text.set_max_width_chars(26)
-            text.set_width_chars(16)
-            close = Gtk.Button()
-            close.add(kiteui.icon_image("window-close-symbolic", 12))
-            kiteui.add_class(close, "kite-tab-close")
-            close.set_relief(Gtk.ReliefStyle.NONE)
-            close.connect("clicked", lambda *_: self.close_tab(tab))
-            label.pack_start(text, True, True, 0)
-            label.pack_end(close, False, False, 0)
-            label.show_all()
-            tab.tab_text = text
-            idx = self.notebook.append_page(tab, label)
-            self.notebook.set_tab_reorderable(tab, True)
-            self.notebook.set_current_page(idx)
-            tab.term.grab_focus()
+            self.pages.add(tab)
+            self.model.add(tab)
+            self.show_current()
             return tab
 
-        def tab_title_changed(self, tab):
-            tab.tab_text.set_text(tab.title())
-            tab.tab_text.set_tooltip_text(tab.title())
-            if tab is self.current():
-                self.set_title(tab.title())
-                self.header.set_title(tab.title())
+        def sync_strip(self):
+            self.strip.sync(self.model, lambda t: t.tab_title(), lambda _t: "utilities-terminal-symbolic",
+                            tooltip_of=lambda t: t.title())
 
-        def _switched(self, _nb, page, _n):
-            self.set_title(page.title())
-            self.header.set_title(page.title())
-            GLib.idle_add(page.term.grab_focus)
+        def show_current(self):
+            tab = self.current()
+            if tab is None:
+                return
+            self.pages.set_visible_child(tab)
+            self.set_title(tab.title())
+            self.sync_strip()
+            GLib.idle_add(tab.term.grab_focus)
+
+        def select_tab(self, tab):
+            if tab is not None and tab is not self.current():
+                self.model.select(self.model.index(tab))
+                self.show_current()
+
+        def tab_title_changed(self, tab):
+            if tab in self.model.tabs:
+                self.sync_strip()
+                if tab is self.current():
+                    self.set_title(tab.title())
 
         def step_tab(self, d):
-            n = self.notebook.get_n_pages()
-            self.notebook.set_current_page((self.notebook.get_current_page() + d) % n)
+            if len(self.model) > 1:
+                self.model.select_next(d)
+                self.show_current()
+
+        def _tab_reordered(self, tab_id, onto):
+            tab = self.model.find(tab_id)
+            if tab is not None and onto in self.model.tabs:
+                self.model.move(self.model.index(tab), self.model.index(onto))
+                self.sync_strip()
+
+        def _tab_menu(self, tab, event):
+            others = [t for t in self.model if t is not tab]
+            self.strip.popup_menu(event, [("New tab", self.new_tab, True), None,
+                                          ("Close tab", lambda: self.close_tab(tab), True),
+                                          ("Close other tabs", lambda: [self.close_tab(t) for t in others],
+                                           bool(others))])
+
+        def _key(self, _w, event):
+            what = kiteui.tab_key(event, terminal=True)
+            if what is None:
+                return False
+            if what[0] == "new":
+                self.new_tab()
+            elif what[0] == "close":
+                self.close_tab(self.current())
+            elif what[0] == "step":
+                self.step_tab(what[1])
+            elif what[0] == "number" and self.model.select_number(what[1]) is not None:
+                self.show_current()
+            return True
 
         def close_tab(self, tab, ask=True):
-            if tab is None or tab.get_parent() is None:
+            if tab is None or tab not in self.model.tabs:
                 return
             if ask and tab.running():
                 if not kiteui.confirm(self, "Close this tab?",
                                       "A program is still running in it. Closing the tab will stop it.",
                                       ok="Close tab", destructive=True):
                     return
-            self.notebook.remove_page(self.notebook.page_num(tab))
+            self.model.close(self.model.index(tab))
+            self.pages.remove(tab)
             tab.destroy()
-            if self.notebook.get_n_pages() == 0:
+            if not len(self.model):
                 self.destroy()
+                return
+            self.show_current()
 
         def _delete(self, *_):
             if any(t.running() for t in self.tabs()):
@@ -414,7 +455,7 @@ def main(argv):
 
         def _new_window(self, *_):
             win = self.get_active_window()
-            cwd = win.current().cwd() if win and win.notebook.get_n_pages() else None
+            cwd = win.current().cwd() if win and win.current() else None
             self.open_window({"working_directory": cwd, "hold": False, "title": None, "command": None})
 
         def open_window(self, opts):

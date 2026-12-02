@@ -26,13 +26,13 @@ from . import archive, dialogs, engine, jobs, names, openwith, places, tabs, tra
 from .computer import ComputerView, home_and_folders  # noqa: E402
 from .preview import PreviewPane  # noqa: E402
 from .sidebar import DIR_ICONS, Sidebar, add_bookmark, user_dirs  # noqa: E402
-from .tabstrip import TabStrip  # noqa: E402
-from .toolbar import Toolbar, menu_item, menus, submenu_item  # noqa: E402
+from .toolbar import Toolbar, menu_item, menus, show_submenu_icons, submenu_item  # noqa: E402
 from .view import Entry, FolderView, drop_operation, mode_from_setting, pointer_mods  # noqa: E402
 
 SETTINGS = os.path.expanduser("~/.config/kite/files.json")
 DESKTOP_JSON = os.path.expanduser("~/.config/kite/desktop.json")
 HOME = os.path.expanduser("~")
+CHOOSE_APP_ICON = "system-search-symbolic"      # "Choose another app…" in Open with
 
 
 def load_settings():
@@ -197,14 +197,14 @@ class FilesWindow(kiteui.Window):
 
     # ------------------------------------------------------------ header --
     def _build_header(self):
-        self.strip = TabStrip()
+        self.strip = kiteui.TitleTabs(accept_files=True)
         self.strip.on_select = lambda tab: self.select_tab(tab)
         self.strip.on_close = lambda tab: self.close_tab(tab)
         self.strip.on_new = lambda: self.new_tab(HOME)
         self.strip.on_reorder = self._tab_reordered
         self.strip.on_drop = self._tab_dropped
         self.strip.on_menu = self._tab_menu
-        self.set_centre(self.strip)
+        self.set_title_tabs(self.strip)
 
     def _build_body(self):
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -892,6 +892,16 @@ class FilesWindow(kiteui.Window):
                 item = Gio.MenuItem.new(label, None)
                 item.set_action_and_target_value("win.folder-with",
                                                  GLib.Variant("(sss)", (kind, app_id or "", folder)))
+                icon = None
+                if kind == "app" and app_id:
+                    info = Gio.DesktopAppInfo.new(app_id)
+                    icon = info.get_icon() if info is not None else None
+                elif kind == "terminal":
+                    icon = Gio.ThemedIcon.new("utilities-terminal-symbolic")
+                elif kind == "choose":
+                    icon = Gio.ThemedIcon.new(CHOOSE_APP_ICON)
+                if icon is not None:
+                    item.set_icon(icon)
                 s.append_item(item)
             sub.append_section(None, s)
         return sub
@@ -903,11 +913,15 @@ class FilesWindow(kiteui.Window):
             for app in Gio.AppInfo.get_recommended_for_type(e.content_type)[:6]:
                 item = Gio.MenuItem.new(app.get_display_name(), None)
                 item.set_action_and_target_value("win.open-app", GLib.Variant.new_string(app.get_id() or ""))
+                if app.get_icon() is not None:
+                    item.set_icon(app.get_icon())
                 apps.append_item(item)
         if apps.get_n_items():
             sub.append_section(None, apps)
         choose = Gio.Menu()
-        choose.append("Choose another app…", "win.open-with")
+        item = Gio.MenuItem.new("Choose another app…", "win.open-with")
+        item.set_icon(Gio.ThemedIcon.new(CHOOSE_APP_ICON))
+        choose.append_item(item)
         sub.append_section(None, choose)
         return sub
 
@@ -1054,6 +1068,7 @@ class FilesWindow(kiteui.Window):
 
     def _popup(self, model, event):
         menu = Gtk.Menu.new_from_model(model)
+        show_submenu_icons(menu)
         kiteui.add_class(menu, "kite-files-menu")
         menu.attach_to_widget(self, None)
         menu.connect("deactivate", lambda m: GLib.idle_add(m.destroy))

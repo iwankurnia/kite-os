@@ -85,12 +85,24 @@ finish() {
     cp -f "$KITEVM_DIR"/*.serial.log "$OUT"/ 2>/dev/null || true
     exit "${1:-$FAILS}"
 }
+# KiteOS's shell (the taskbar) is "python3 /usr/lib/kite/shell/kite-shell";
+# the pattern leaves out kite-shell-guard (which keeps it running) and the
+# other kite-shell-* helpers, so a guard alone does not count as the shell.
 wait_desktop() {  # until the compositor and KiteOS's shell (the taskbar) run
     for _ in $(seq 90); do
-        vm 'pgrep -x wayfire >/dev/null && pgrep -f /usr/lib/kite/shell/kite-shell >/dev/null && echo UP' 15 | grep -q UP && return 0
+        vm 'pgrep -x wayfire >/dev/null && pgrep -f "/usr/lib/kite/shell/kite-shell( |\$)" >/dev/null && echo UP' 15 | grep -q UP && return 0
         sleep 2
     done
     return 1
+}
+# Why the desktop is not there, saved to OUTDIR/FILE (uploaded with the
+# screenshots): what runs, greetd's journal and the session's own log, where
+# kite-session's output and Wayfire's errors go.
+desktop_evidence() {  # desktop_evidence FILE
+    vm 'echo "== processes"; pgrep -a "wayfire|cage|greetd|kite-"
+        echo "== greetd (journal)"
+        printf "%s\n" "'"$PASS"'" | sudo -S -p "" journalctl -b --no-pager -o short-monotonic -u greetd 2>&1 | tail -n 60
+        echo "== ~/.local/state/kite/session.log"; tail -n 80 ~/.local/state/kite/session.log 2>&1' 60 > "$OUT/$1"
 }
 
 {
@@ -149,14 +161,14 @@ APPEND="boot=live components quiet splash username=kite user-fullname=KiteOS hos
 k start "$VM" --iso "$ISO" --disk "$KITEVM_DIR/emmc.qcow2" --kernel "$KITEVM_DIR/vmlinuz" \
         --initrd "$KITEVM_DIR/initrd.img" --append "$APPEND" || die "live VM did not start"
 k login "$VM" kite live >/dev/null || die "no serial login in the live session"
-wait_desktop || die "live desktop did not come up"
+wait_desktop || { desktop_evidence live-desktop-failed.txt; die "live desktop did not come up (live-desktop-failed.txt)"; }
 log "live desktop up"
 sleep 8; shot 10-live-desktop
 # The KiteOS desktop: greetd logged the live account in (initial_session),
 # Wayfire and KiteOS's shell run, nothing of XFCE or LightDM is there.
 has   "live: login screen is greetd (KiteOS login screen chosen)" 'echo "greetd=$(systemctl is-active greetd) switch=$(kite-session-switch status | cut -d: -f1)"' '^greetd=active switch=wayland$'
 has   "live: logged in without a password through greetd, a Wayland session" 'for s in $(loginctl list-sessions --no-legend | awk '"'"'$3 == "kite" { print $1 }'"'"'); do loginctl show-session "$s" -p Service -p Type --value | tr "\n" " "; echo; done' 'greetd wayland'
-has   "live: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf /usr/lib/kite/shell/kite-shell)"' '^wayfire=1 shell=1$'
+has   "live: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf "/usr/lib/kite/shell/kite-shell( |\$)")"' '^wayfire=1 shell=1$'
 has   "live: the taskbar is on screen (layer surface kite-panel)" "$GUI"' kite-wf call window-rules/list-views | grep -c "\"kite-panel\""' '^[1-9]'
 has   "live: the shell's polkit agent answers password prompts" 'grep -h "polkitagent: registered" ~/.cache/kite/shell.log' 'registered for session'
 has   "live: no lock for being idle (nobody knows the live password)" 'kite-idle --print' '^swayidle -w before-sleep'
@@ -285,9 +297,10 @@ if k wait "$VM" "$FULL|Password" 600 >/dev/null; then
 else shot 50-login; row FAIL "installed: login screen" "user not shown (50-login.png)"; fi
 k type "$VM" "$PASS"; k keys "$VM" ret
 k login "$VM" "$LOGIN" "$PASS" >/dev/null || die "no serial login on the installed system"
-wait_desktop || row FAIL "installed: desktop came up" "no compositor / shell"
+wait_desktop || { desktop_evidence installed-desktop-failed.txt
+                  row FAIL "installed: desktop came up" "no compositor / shell (installed-desktop-failed.txt)"; }
 sleep 8; shot 51-desktop
-has   "installed: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf /usr/lib/kite/shell/kite-shell)"' '^wayfire=1 shell=1$'
+has   "installed: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf "/usr/lib/kite/shell/kite-shell( |\$)")"' '^wayfire=1 shell=1$'
 has   "installed: no failed services" 'n=$(systemctl --failed --no-legend --plain | grep -vc serial-getty); echo failed=$n; systemctl --failed --no-legend --plain' 'failed=0'
 has   "installed: KiteOS's own window animations loaded (kite-animate)" 'grep -E "^plugins *=" ~/.config/kite/wayfire.ini' 'kite-animate'
 # kite-power must start at boot (v1.5.0 lost it to an ordering cycle): it writes the mode.
@@ -427,7 +440,7 @@ if [ "${KITE_VM_BIOS_INSTALL:-1}" != 1 ]; then
     row INFO "BIOS: install" "not tested: KITE_VM_BIOS_INSTALL=${KITE_VM_BIOS_INSTALL:-}"
     k stop "$VM"; finish
 fi
-wait_desktop || die "live desktop did not come up"
+wait_desktop || { desktop_evidence bios-live-desktop-failed.txt; die "live desktop did not come up (bios-live-desktop-failed.txt)"; }
 sleep 8; shot 73-bios-live-desktop
 run_installer "BIOS: " "bios-"
 mount_installed

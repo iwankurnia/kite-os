@@ -15,6 +15,13 @@ The look itself is /usr/share/kite/ui/kite-ui.css (class names start with
 "kite-"); the design language is described in docs/DESKTOP2.md. Nothing here
 runs on its own or keeps a process alive.
 
+Tooltips (owner, 2026-12-02: "just put tooltip in place that really need
+it"), as Windows 11: only on a control that shows no words (an icon button,
+a colour swatch), and on text while it is cut short with "…"
+(tooltip_when_cut; kiteui.label(ellipsize=True) does it by itself). Never
+on a button, row, tile or switch whose words are already on screen. A
+tooltip is short: what the control does and its key, no sentence.
+
 Shapes: every button, field and group is a rounded rectangle (4 px corners;
 menus and cards 8 px), never a pill or a circle; only a toggle switch stays
 pill-shaped. The names pill_button, round_button and pill_group and the
@@ -124,6 +131,13 @@ class Window(Gtk.ApplicationWindow):
         if widget is not None:
             widget.show_all()
 
+    def set_title_tabs(self, tabs):
+        """Put a TitleTabs strip in the title bar: it fills the bar from the
+        left up to what is packed at the end, and the bar takes the tab
+        row's slightly darker colour (the chosen tab runs into the window)."""
+        self.set_centre(tabs)
+        add_class(self, "kite-title-tabbed")
+
 
 # ---------------------------------------------------------------- buttons --
 def icon_image(name, size=16):
@@ -135,7 +149,8 @@ def icon_image(name, size=16):
 def pill_button(label=None, icon=None, tooltip=None, suggested=False, destructive=False,
                 flat=False, compact=False):
     """A text button (optionally with an icon before the text): a rounded
-    rectangle with 4 px corners."""
+    rectangle with 4 px corners. TOOLTIP is used only when there is no
+    LABEL (an icon-only button): words on screen need no tooltip."""
     button = Gtk.Button()
     if icon and label:
         box = Gtk.Box(spacing=8)
@@ -151,7 +166,7 @@ def pill_button(label=None, icon=None, tooltip=None, suggested=False, destructiv
               "destructive-action" if destructive else None, "flat" if flat else None,
               "compact" if compact else None)
     button.set_valign(Gtk.Align.CENTER)
-    if tooltip:
+    if tooltip and not label:
         button.set_tooltip_text(tooltip)
     return button
 
@@ -235,8 +250,30 @@ def label(text="", *classes, wrap=False, selectable=False, xalign=0.0, ellipsize
         widget.set_max_width_chars(60)
     if ellipsize:
         widget.set_ellipsize(Pango.EllipsizeMode.END)
+        tooltip_when_cut(widget)
     widget.set_selectable(selectable)
     return add_class(widget, *classes)
+
+
+def tooltip_when_cut(widget, text=None):
+    """Give the label WIDGET a tooltip only while its text is cut short with
+    "…" (checked on every new size and new text), never while it is shown
+    whole. TEXT is what the tooltip says (a callable or a string); by
+    default the label's own text."""
+    def check(*_args):
+        layout = widget.get_layout()
+        cut = layout is not None and layout.is_ellipsized()
+        full = (text() if callable(text) else text) or widget.get_text()
+        if cut and full:
+            if widget.get_tooltip_text() != full:
+                widget.set_tooltip_text(full)
+        elif widget.get_has_tooltip():
+            widget.set_tooltip_text(None)
+            widget.set_has_tooltip(False)
+    widget.connect("size-allocate", check)
+    widget.connect("notify::label", lambda *_a: GLib.idle_add(lambda: (check(), False)[1]))
+    widget.recheck_tooltip = check
+    return widget
 
 
 def page_title(text, subtitle=None):
@@ -594,7 +631,8 @@ def round_choice(widget, size, tooltip=None):
     """One item of a round picker (account pictures, colour swatches): a
     FlowBoxChild holding WIDGET (SIZE px, round) inside a ring box, for a
     FlowBox with the class "kite-round-picker" (kite-ui.css). Mark the
-    chosen one with the class "kite-chosen" on the child."""
+    chosen one with the class "kite-chosen" on the child. TOOLTIP only for
+    what cannot be read off the picture (a colour's name), not a picture's."""
     ring = Gtk.Box()
     add_class(ring, "kite-round-choice")
     ring.set_halign(Gtk.Align.CENTER)
@@ -640,3 +678,447 @@ def format_size(n):
             return ("%.1f %s" % (n, unit)) if n < 10 else ("%d %s" % (round(n), unit))
         n /= 1000.0
     return "%d TB" % n
+
+
+# ------------------------------------------------------------ title tabs --
+# Tabs in the title bar, one look and one behaviour for Files, Terminal and
+# Text Editor (owner, 2026-12-02; A4-17, A5-14), as in Windows 11's File
+# Explorer, Terminal and Notepad: each tab an icon, its name and a close
+# button (on the chosen tab and under the pointer), a "+" after the last
+# tab, the caption buttons at the right end of the bar.
+#
+# Tabs are as wide as TAB_MAX while they fit, narrower (down to TAB_MIN, the
+# name shortened) when there are many; the chosen tab never goes under
+# TAB_ACTIVE_MIN, so it keeps the most of its name (A4-6); only the chosen
+# tab and the one under the pointer give room to a close button, as Edge
+# does. Past that the row scrolls: arrows at its ends show that tabs are
+# hidden and scroll it, and the chosen tab is kept in view. The chosen tab is
+# the colour of what is under the title bar (set_layer) and runs into it,
+# with Windows' small curves at its foot; the others are only text on the
+# bar until the pointer is over them. A tab with unsaved changes shows a dot
+# where its close button goes, the close button again under the pointer (as
+# Notepad). Middle-click closes a tab, a drag along the row reorders, and a
+# right-click asks the window for a menu. The order and the keys are
+# kitetabs' (GTK-free, tested).
+TAB_MIN, TAB_MAX = 96, 216
+TAB_ACTIVE_MIN = 150
+TAB_TARGET = "application/x-kite-tab"
+URI_TARGET = "text/uri-list"
+TAB_HOVER_OPEN_MS = 700
+TAB_DRAG_ROOM = 48
+_layer_ids = iter(range(1, 1 << 30))
+
+
+class TitleTab(Gtk.EventBox):
+    """One tab. Asks for TAB_MIN (TAB_ACTIVE_MIN when chosen) .. TAB_MAX
+    whatever its name, so that the tabs share the width alike."""
+
+    def __init__(self, strip, tab):
+        super().__init__()
+        self.strip = strip
+        self.tab = tab
+        self.modified = False
+        self.set_visible_window(False)
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
+                        | Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        outer = Gtk.Box()
+        add_class(outer, "kite-title-tab")
+        self.outer = outer
+        foot_l, foot_r = Gtk.Box(), Gtk.Box()
+        add_class(foot_l, "kite-title-tab-foot", "left")
+        add_class(foot_r, "kite-title-tab-foot", "right")
+        for foot in (foot_l, foot_r):
+            foot.set_valign(Gtk.Align.END)
+        body = Gtk.Box(spacing=8)
+        add_class(body, "kite-title-tab-body")
+        self.icon = icon_image("text-x-generic-symbolic", 16)
+        self.icon.set_no_show_all(True)
+        self.label = Gtk.Label(xalign=0.0)
+        self.label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.label.set_width_chars(1)
+        self.full_name = ""
+        tooltip_when_cut(self.label, lambda: self.full_name)
+        # The close button and the unsaved dot share one slot, so the name
+        # does not move when one takes the other's place.
+        slot = Gtk.Box()
+        slot.set_valign(Gtk.Align.CENTER)
+        self.close = Gtk.Button()
+        self.close.add(icon_image("window-close-symbolic", 16))
+        self.close.set_relief(Gtk.ReliefStyle.NONE)
+        self.close.set_focus_on_click(False)
+        self.close.set_can_focus(False)
+        self.close.set_valign(Gtk.Align.CENTER)
+        self.close.set_tooltip_text(strip.close_tooltip)
+        add_class(self.close, "kite-title-tab-close")
+        self.close.connect("clicked", lambda *_: strip.on_close(self.tab))
+        self.close.set_no_show_all(True)
+        self.close.get_child().show()
+        self.dot = Gtk.Box()
+        add_class(self.dot, "kite-title-tab-dot")
+        self.dot.set_halign(Gtk.Align.CENTER)
+        self.dot.set_valign(Gtk.Align.CENTER)
+        self.dot_slot = Gtk.Box()
+        add_class(self.dot_slot, "kite-title-tab-dot-slot")
+        self.dot_slot.set_center_widget(self.dot)
+        self.dot_slot.set_no_show_all(True)
+        self.dot.show()
+        slot.pack_start(self.close, False, False, 0)
+        slot.pack_start(self.dot_slot, False, False, 0)
+        body.pack_start(self.icon, False, False, 0)
+        body.pack_start(self.label, True, True, 0)
+        body.pack_end(slot, False, False, 0)
+        outer.pack_start(foot_l, False, False, 0)
+        outer.pack_start(body, True, True, 0)
+        outer.pack_start(foot_r, False, False, 0)
+        self.add(outer)
+
+        # Drag to reorder (registered before our own press handler, which
+        # must not stop GTK seeing the start of a drag).
+        self.drag_source_set(Gdk.ModifierType.BUTTON1_MASK,
+                             [Gtk.TargetEntry.new(TAB_TARGET, Gtk.TargetFlags.SAME_APP, 1)],
+                             Gdk.DragAction.MOVE)
+        self.connect("drag-begin", self._drag_begin)
+        self.connect("drag-data-get", self._drag_get)
+        targets = [Gtk.TargetEntry.new(TAB_TARGET, Gtk.TargetFlags.SAME_APP, 1)]
+        if strip.accept_files:
+            targets.append(Gtk.TargetEntry.new(URI_TARGET, 0, 0))
+        self.drag_dest_set(Gtk.DestDefaults.ALL, targets, Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
+        self.connect("drag-data-received", self._drag_received)
+        self.connect("drag-motion", self._drag_motion)
+        self.connect("drag-leave", self._drag_leave)
+        self._hover_timer = 0
+
+        self.connect("button-press-event", self._pressed)
+        self.connect("button-release-event", self._released)
+        self.connect("enter-notify-event", self._enter)
+        self.connect("leave-notify-event", self._leave)
+        self.connect("destroy", lambda *_: self._stop_hover())
+
+    # Every tab asks for the same width (see the section's comment).
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.CONSTANT_SIZE
+
+    def do_get_preferred_width(self):
+        return (TAB_ACTIVE_MIN if self.is_active() else TAB_MIN), TAB_MAX
+
+    def is_active(self):
+        return self.outer.get_style_context().has_class("active")
+
+    def set_state(self, title, icon, active, modified=False, tooltip=None):
+        self.label.set_text(title)
+        if icon:
+            self.icon.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
+            self.icon.set_pixel_size(16)
+        self.icon.set_visible(bool(icon))
+        self.full_name = tooltip or title          # shown only while the name is cut short
+        self.label.recheck_tooltip()
+        ctx = self.outer.get_style_context()
+        was = ctx.has_class("active")
+        (ctx.add_class if active else ctx.remove_class)("active")
+        (ctx.add_class if modified else ctx.remove_class)("modified")
+        self.modified = bool(modified)
+        if was != active:
+            self.queue_resize()
+        self._show_close()
+
+    def _show_close(self):
+        """The close button takes room only on the chosen tab and under the
+        pointer, so narrow tabs keep more of their names; a tab with unsaved
+        changes shows its dot there until the pointer comes."""
+        ctx = self.outer.get_style_context()
+        hover = ctx.has_class("hover")
+        self.close.set_visible(hover or (ctx.has_class("active") and not self.modified))
+        self.dot_slot.set_visible(self.modified and not hover)
+
+    def set_before_active(self, on):
+        ctx = self.outer.get_style_context()
+        (ctx.add_class if on else ctx.remove_class)("before-active")
+
+    # ------------------------------------------------------------- mouse --
+    def _pressed(self, _w, event):
+        if event.type != Gdk.EventType.BUTTON_PRESS:
+            return True                      # no double-click maximise on a tab
+        if event.button == 1:
+            self.strip.on_select(self.tab)
+            return False                     # a drag may follow
+        if event.button == 2:
+            return True
+        if event.button == 3:
+            self.strip.on_menu(self.tab, event)
+            return True
+        return False
+
+    def _released(self, _w, event):
+        if event.button == 2:
+            self.strip.on_close(self.tab)
+            return True
+        return False
+
+    def _enter(self, _w, _event):
+        self.outer.get_style_context().add_class("hover")
+        self._show_close()
+        return False
+
+    def _leave(self, _w, event):
+        if event.detail != Gdk.NotifyType.INFERIOR:
+            self.outer.get_style_context().remove_class("hover")
+            self._show_close()
+        return False
+
+    # ------------------------------------------------------ drag and drop --
+    def _drag_begin(self, _w, ctx):
+        alloc = self.get_allocation()
+        try:
+            import cairo
+            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, alloc.width, alloc.height)
+            cr = cairo.Context(surface)
+            self.draw(cr)
+            Gtk.drag_set_icon_surface(ctx, surface)
+        except Exception:                     # no pycairo: GTK's default icon
+            pass
+
+    def _drag_get(self, _w, _ctx, data, _info, _time):
+        data.set(Gdk.Atom.intern(TAB_TARGET, False), 8, str(self.tab.id).encode())
+
+    def _drag_motion(self, _w, ctx, _x, _y, _time):
+        target = self.drag_dest_find_target(ctx, None)
+        if target is not None and target.name() == URI_TARGET and not self._hover_timer \
+                and not self.is_active():
+            self._hover_timer = GLib.timeout_add(TAB_HOVER_OPEN_MS, self._hover_open)
+        return False
+
+    def _hover_open(self):
+        self._hover_timer = 0
+        self.strip.on_select(self.tab)
+        return False
+
+    def _stop_hover(self):
+        if self._hover_timer:
+            GLib.source_remove(self._hover_timer)
+            self._hover_timer = 0
+
+    def _drag_leave(self, *_):
+        self._stop_hover()
+
+    def _drag_received(self, _w, ctx, _x, _y, data, info, time):
+        self._stop_hover()
+        if info == 1:
+            try:
+                tab_id = int(bytes(data.get_data()).decode())
+            except (TypeError, ValueError):
+                Gtk.drag_finish(ctx, False, False, time)
+                return
+            Gtk.drag_finish(ctx, True, False, time)
+            self.strip.on_reorder(tab_id, self.tab)
+            return
+        uris = data.get_uris() or []
+        Gtk.drag_finish(ctx, bool(uris), False, time)
+        if uris:
+            self.strip.on_drop(self.tab, uris, self)
+
+
+class TitleTabs(Gtk.Box):
+    """The row of tabs for a window's title bar (Window.set_title_tabs).
+    The window sets the callbacks: on_select(tab), on_close(tab), on_new(),
+    on_reorder(tab_id, onto_tab), on_menu(tab, event) and, with
+    ACCEPT_FILES, on_drop(tab, uris, widget). A tab is any object with an
+    `id`; `sync()` shows a kitetabs.TabList (or anything with the same
+    `current` and iteration)."""
+
+    def __init__(self, new_tooltip="New tab (Ctrl+T)", close_tooltip="Close tab (Ctrl+W)",
+                 accept_files=False):
+        super().__init__(spacing=0)
+        add_class(self, "kite-title-tabs")
+        self.set_hexpand(True)
+        self.set_valign(Gtk.Align.FILL)
+        self.close_tooltip = close_tooltip
+        self.accept_files = accept_files
+        self.buttons = {}                    # tab id -> TitleTab
+        self.on_select = self.on_close = self.on_reorder = self.on_drop = self.on_menu = \
+            lambda *a: None
+        self.on_new = lambda: None
+        self._layer = None
+
+        self.row = Gtk.Box(homogeneous=False)
+        add_class(self.row, "kite-title-tab-row")
+        # AUTOMATIC with its (overlay) scroll bar hidden by CSS, not EXTERNAL:
+        # an EXTERNAL scroller asks for its whole content as its minimum, so
+        # thirty tabs pushed the strip past the window's edge (A4-6).
+        self.scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
+                                           vscrollbar_policy=Gtk.PolicyType.NEVER)
+        add_class(self.scroller, "kite-title-tab-scroller")
+        self.scroller.set_overlay_scrolling(True)
+        self.scroller.set_min_content_width(TAB_ACTIVE_MIN + TAB_MIN)
+        self.scroller.set_propagate_natural_width(True)
+        self.scroller.set_shadow_type(Gtk.ShadowType.NONE)
+        self.scroller.set_valign(Gtk.Align.FILL)
+        self.scroller.add(self.row)
+        self.scroller.get_child().set_shadow_type(Gtk.ShadowType.NONE)
+        self.scroller.connect("scroll-event", self._wheel)
+        # Arrows at the ends of a row that does not fit: hidden tabs are
+        # never cut off without a sign (as Windows Terminal and Edge do).
+        self.left = round_button("go-previous-symbolic", "Earlier tabs", compact=True)
+        self.right = round_button("go-next-symbolic", "Later tabs", compact=True)
+        for arrow, step in ((self.left, -1), (self.right, 1)):
+            add_class(arrow, "kite-title-tab-scroll")
+            arrow.set_can_focus(False)
+            arrow.get_child().show()
+            arrow.set_no_show_all(True)
+            arrow.connect("clicked", lambda _b, d=step: self._nudge(d))
+        self.pack_start(self.left, False, False, 0)
+        self.pack_start(self.scroller, False, True, 0)
+        self.pack_start(self.right, False, False, 0)
+        adj = self.scroller.get_hadjustment()
+        adj.connect("changed", self._arrows)
+        adj.connect("value-changed", self._arrows)
+
+        self.plus = round_button("list-add-symbolic", new_tooltip, compact=True)
+        add_class(self.plus, "kite-title-tab-new")
+        self.plus.set_can_focus(False)
+        self.plus.connect("clicked", lambda *_: self.on_new())
+        self.pack_start(self.plus, False, False, 0)
+        # Room to grab the window by, as Windows keeps beside its tabs.
+        grip = Gtk.Box()
+        grip.set_size_request(TAB_DRAG_ROOM, -1)
+        self.pack_start(grip, False, False, 0)
+        self._scroll_source = 0
+
+    def sync(self, model, title_of, icon_of=None, modified_of=None, tooltip_of=None):
+        """Make the row show MODEL's tabs, in order, with their names (and
+        icons, unsaved dots and tooltips when those functions are given)."""
+        wanted = [t.id for t in model]
+        for tab_id in list(self.buttons):
+            if tab_id not in wanted:
+                self.buttons.pop(tab_id).destroy()
+        for i, tab in enumerate(model):
+            b = self.buttons.get(tab.id)
+            if b is None:
+                b = TitleTab(self, tab)
+                self.buttons[tab.id] = b
+                self.row.pack_start(b, True, True, 0)
+                b.show_all()
+            self.row.reorder_child(b, i)
+            b.set_state(title_of(tab), icon_of(tab) if icon_of else None, i == model.current,
+                        modified_of(tab) if modified_of else False,
+                        tooltip_of(tab) if tooltip_of else None)
+            b.set_before_active(i == model.current - 1)
+        self.keep_in_view()
+
+    def update(self, tab, title, icon=None, active=False, modified=False, tooltip=None):
+        b = self.buttons.get(tab.id)
+        if b is not None:
+            b.set_state(title, icon, active, modified, tooltip)
+
+    def set_layer(self, background, foreground=None):
+        """The colour of what is under the title bar (a CSS colour: "#1c1f26",
+        "@kite_surface"), which the chosen tab takes so that it runs into it;
+        FOREGROUND for its text and icons. Without a call the chosen tab is
+        the page colour (@kite_page), as the toolbars under the bar are."""
+        screen = Gdk.Screen.get_default()
+        if screen is None:
+            return
+        if self._layer is None:
+            name = "kite-tt-%d" % next(_layer_ids)
+            add_class(self, name)
+            self._layer = (name, Gtk.CssProvider())
+            Gtk.StyleContext.add_provider_for_screen(screen, self._layer[1],
+                                                     Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+            self.connect("destroy", lambda *_: Gtk.StyleContext.remove_provider_for_screen(
+                screen, self._layer[1]))
+        name, provider = self._layer
+        sel = ".kite-title-tabs.%s .kite-title-tab.active" % name
+        css = ["%s .kite-title-tab-body { background-color: %s; }" % (sel, background),
+               "%s .kite-title-tab-foot.left { background-image: radial-gradient(circle 6px at 0 0, "
+               "transparent 5.5px, %s 6px); }" % (sel, background),
+               "%s .kite-title-tab-foot.right { background-image: radial-gradient(circle 6px at 100%% 0, "
+               "transparent 5.5px, %s 6px); }" % (sel, background)]
+        if foreground:
+            css += ["%s .kite-title-tab-body, %s label, %s image { color: %s; }" % (sel, sel, sel, foreground),
+                    "%s button.kite-title-tab-close:hover { background-color: alpha(%s, 0.16); }"
+                    % (sel, foreground),
+                    "%s button.kite-title-tab-close:active { background-color: alpha(%s, 0.24); }"
+                    % (sel, foreground),
+                    "%s .kite-title-tab-dot { background-color: alpha(%s, 0.8); }" % (sel, foreground)]
+        try:
+            provider.load_from_data("\n".join(css).encode())
+        except GLib.Error as e:
+            print("kiteui: tab layer colour: %s" % e.message)
+
+    def popup_menu(self, event, items):
+        """A small menu at the pointer: ITEMS is [(label, callback, enabled)]
+        with None for a line between groups."""
+        menu = Gtk.Menu()
+        add_class(menu, "kite-title-tab-menu")
+        for item in items:
+            if item is None:
+                menu.append(Gtk.SeparatorMenuItem())
+                continue
+            text, callback, enabled = item
+            entry = Gtk.MenuItem(label=text)
+            entry.set_sensitive(bool(enabled))
+            entry.connect("activate", lambda *_a, cb=callback: cb())
+            menu.append(entry)
+        menu.attach_to_widget(self, None)
+        menu.connect("deactivate", lambda m: GLib.idle_add(m.destroy))
+        menu.show_all()
+        menu.popup_at_pointer(event)
+
+    def keep_in_view(self):
+        if not self._scroll_source:
+            self._scroll_source = GLib.idle_add(self._scroll_to_active)
+
+    def _scroll_to_active(self):
+        self._scroll_source = 0
+        adj = self.scroller.get_hadjustment()
+        for b in self.buttons.values():
+            if b.is_active():
+                a = b.get_allocation()
+                if a.x < adj.get_value():
+                    adj.set_value(a.x)
+                elif a.x + a.width > adj.get_value() + adj.get_page_size():
+                    adj.set_value(a.x + a.width - adj.get_page_size())
+        return False
+
+    def _arrows(self, adj):
+        over = adj.get_upper() - adj.get_page_size() > 1
+        self.left.set_visible(over)
+        self.right.set_visible(over)
+        self.left.set_sensitive(over and adj.get_value() > 0.5)
+        self.right.set_sensitive(over and adj.get_value() < adj.get_upper() - adj.get_page_size() - 0.5)
+
+    def _nudge(self, direction):
+        adj = self.scroller.get_hadjustment()
+        adj.set_value(max(0, min(adj.get_value() + direction * TAB_MAX,
+                                 adj.get_upper() - adj.get_page_size())))
+
+    def _wheel(self, _w, event):
+        adj = self.scroller.get_hadjustment()
+        if adj.get_upper() <= adj.get_page_size():
+            return False
+        ok, dx, dy = event.get_scroll_deltas()
+        if not ok:
+            dy = {Gdk.ScrollDirection.UP: -1, Gdk.ScrollDirection.LEFT: -1,
+                  Gdk.ScrollDirection.DOWN: 1, Gdk.ScrollDirection.RIGHT: 1}.get(event.direction, 0)
+            dx = 0
+        step = (dx or dy) * TAB_MIN
+        adj.set_value(max(0, min(adj.get_value() + step, adj.get_upper() - adj.get_page_size())))
+        return True
+
+
+def tab_key(event, terminal=False):
+    """What a key press does to a window's tabs (kitetabs.key_action): None,
+    ("new",), ("close",), ("step", 1 or -1) or ("number", n). The key is
+    read without Shift whatever the layout (Ctrl+Shift+2 is "2", not "@")."""
+    import kitetabs
+    mods = event.state & Gtk.accelerator_get_default_mod_mask()
+    keyval = event.keyval
+    if keyval != Gdk.KEY_ISO_Left_Tab:
+        keymap = Gdk.Keymap.get_for_display(Gdk.Display.get_default())
+        ok, base, _g, _l, _c = keymap.translate_keyboard_state(event.hardware_keycode,
+                                                                Gdk.ModifierType(0), event.group)
+        if ok:
+            keyval = base
+    name = Gdk.keyval_name(keyval) or ""
+    return kitetabs.key_action(name, ctrl=bool(mods & Gdk.ModifierType.CONTROL_MASK),
+                               shift=bool(mods & Gdk.ModifierType.SHIFT_MASK),
+                               alt=bool(mods & Gdk.ModifierType.MOD1_MASK), terminal=terminal)
