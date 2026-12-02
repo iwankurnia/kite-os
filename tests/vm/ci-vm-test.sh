@@ -129,6 +129,29 @@ row INFO "boot: screen while Linux loads" "02-boot-loading.png (a black rectangl
 sleep 25; shot 03-splash
 k stop "$VM"; sleep 2
 
+# Wait for the stick's boot menu and hold its countdown: any key stops it,
+# and Up on the first entry changes nothing else. Up goes in every second
+# from a loop of its own: one OCR pass takes 3-5 s, so pressing once per pass
+# let GRUB's 5 s countdown run out now and then (Secure Boot, CD on
+# 2026-12-01, stick on 2026-12-02).
+menu_hold() {  # menu_hold SECONDS
+    local end=$(( $(date +%s) + $1 )) text presser rc=1 stop="$KITEVM_DIR/$VM.menu-held"
+    rm -f "$stop"
+    ( while [ ! -e "$stop" ]; do k keys "$VM" up >/dev/null 2>&1; sleep 1; done ) &
+    presser=$!
+    while [ "$(date +%s)" -lt "$end" ]; do
+        text=$(k ocr "$VM" 2>/dev/null)
+        # the menu's entries or its countdown line: OCR sometimes misses the
+        # small monospaced entries (seen under Secure Boot, 2026-12-01). Not
+        # the bare title: the splash says KiteOS too, and taking that for the
+        # menu let the countdown run out (BIOS run, 2026-12-02)
+        if grep -qiE 'install KiteOS|safe graphics|Utilities|Starts automatically' <<< "$text"; then rc=0; break; fi
+        sleep 1
+    done
+    # let the last Up land before the caller types anything
+    touch "$stop"; wait "$presser" 2>/dev/null; rm -f "$stop"
+    return "$rc"
+}
 # -------------------------------------------- boot menu, Secure Boot on --
 # The same stick on a firmware that enforces Secure Boot with Microsoft's
 # keys, as a new laptop does: it only runs the signed shim, which only runs
@@ -137,7 +160,9 @@ SB=0
 if [ -f /usr/share/OVMF/OVMF_CODE_4M.secboot.fd ] && [ -f /usr/share/OVMF/OVMF_VARS_4M.ms.fd ]; then
     SB=1; VM=kitesb
     if k start "$VM" --secure-boot --iso "$ISO"; then
-        if k wait "$VM" 'Try or install KiteOS|install KiteOS' 120 >/dev/null; then
+        # (held by menu_hold: its countdown is a few seconds, and OCR once
+        # missed it, so the live desktop came up instead, 2026-12-01)
+        if menu_hold 240; then
             cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/04-secure-boot-menu.png" 2>/dev/null || shot 04-secure-boot-menu
             row PASS "Secure Boot on: the stick's boot menu" "the firmware ran the shim and GRUB (04-secure-boot-menu.png)"
         else shot 04-secure-boot-menu; row FAIL "Secure Boot on: the stick's boot menu" "no KiteOS entry (04-secure-boot-menu.png)"; fi
@@ -266,7 +291,15 @@ run_installer() {
         k clicktext "$VM" '\bBack\b' 40 --last --dx 86 >/dev/null ||
         die "no Back/Install buttons on the Summary page"
     sleep 4; shot "${S}39-inst-confirm"
-    k clicktext "$VM" 'Install Now' 60 >/dev/null || die "no Install Now in the confirm dialog"
+    # "Install Now" is the dialog's default button, so Return presses it when
+    # OCR cannot read the label (seen in the BIOS run, 2026-12-01: keyboard
+    # mnemonics underlined the buttons' letters); a wrong press shows up below
+    # as an install that never finishes
+    if ! k clicktext "$VM" 'Install Now' 60 >/dev/null; then
+        shot "${S}39-inst-confirm-ocr"
+        k keys "$VM" ret
+        row INFO "${P}installer: Install Now" "label not read by OCR; pressed Return, the dialog's default button (${S}39-inst-confirm-ocr.png)"
+    fi
     TI=$(date +%s)
     log "installing"
     if k wait "$VM" 'All done|has been installed|Installation Failed' 3600 >/dev/null; then
@@ -280,9 +313,10 @@ run_installer() {
 # From the live session: mount the system just installed on the disk at
 # /mnt/t (its files can be checked there), then give it a serial console
 # (test plumbing; $1: file name for the output) and unmount it.
+DISKDEV=/dev/nvme0n1            # the disk installed to (the BIOS part uses a SATA disk)
 mount_installed() {
     local rootp
-    rootp=$(vm 'lsblk -pnlo NAME,FSTYPE /dev/nvme0n1 | awk '"'"'$2 == "ext4" { print $1 }'"'"' | head -n1' 30 | grep '^/dev/' | head -n1)
+    rootp=$(vm "lsblk -pnlo NAME,FSTYPE $DISKDEV"' | awk '"'"'$2 == "ext4" { print $1 }'"'"' | head -n1' 30 | grep '^/dev/' | head -n1)
     vm "sudo mkdir -p /mnt/t && sudo mount $rootp /mnt/t && echo MOUNTED" 60 | grep -q MOUNTED || die "could not mount the installed system ($rootp)"
 }
 serial_console() {
@@ -367,23 +401,11 @@ fi
 # USB stick is started through its partition table instead: the EFI
 # partition on UEFI, the boot sector on a computer without UEFI.
 #
-# Wait for the stick's boot menu and hold its countdown: any key stops it,
-# and Up on the first entry changes nothing else.
-menu_hold() {  # menu_hold SECONDS
-    local end=$(( $(date +%s) + $1 )) text
-    while [ "$(date +%s)" -lt "$end" ]; do
-        k keys "$VM" up >/dev/null 2>&1
-        text=$(k ocr "$VM" 2>/dev/null)
-        if grep -qiE 'Try or install KiteOS|install KiteOS' <<< "$text"; then return 0; fi
-        sleep 1
-    done
-    return 1
-}
 stick_menu() {  # stick_menu VM "check" SCREENSHOT [kitevm start options]
     local name=$2 file=$3
     VM=$1; shift 3
     if k start "$VM" --stick --iso "$ISO" "$@"; then
-        if menu_hold 150; then
+        if menu_hold 240; then
             cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/$file.png" 2>/dev/null || shot "$file"
             row PASS "$name" "$file.png"
         else shot "$file"; row FAIL "$name" "no KiteOS entry ($file.png)"; fi
@@ -410,6 +432,9 @@ for f in /usr/share/seabios/bios-256k.bin /usr/share/qemu/bios-256k.bin /usr/sha
     if [ -f "$f" ]; then SEABIOS=$f; fi
 done
 PHASE=bios; VM=kitebios
+# A computer without UEFI has a SATA disk, and the runner's SeaBIOS does not
+# offer an NVMe disk to start from (it went straight to "No bootable device").
+export KITEVM_DISK=sata; DISKDEV=/dev/sda
 DISK2=$KITEVM_DIR/emmc-bios.qcow2
 qemu-img create -q -f qcow2 "$DISK2" 32G
 if ! k start "$VM" --bios --stick --iso "$ISO" --disk "$DISK2"; then
@@ -455,6 +480,9 @@ fi
 wait_desktop || { desktop_evidence bios-live-desktop-failed.txt; die "live desktop did not come up (bios-live-desktop-failed.txt)"; }
 sleep 8; shot 73-bios-live-desktop
 run_installer "BIOS: " "bios-"
+# the SATA disk by its transport, not its letter (the USB stick is a disk too)
+d=$(vm 'lsblk -dpno NAME,TRAN | awk '"'"'$2 == "sata" { print $1; exit }'"'"'' 30 | grep '^/dev/' | head -n1)
+DISKDEV=${d:-$DISKDEV}
 mount_installed
 serial_console bios-serial-setup.txt
 k stop "$VM"; sleep 3
@@ -464,7 +492,7 @@ k start "$VM" --bios --disk "$DISK2" || die "the installed system did not start 
 if timeout 600 "$HERE/kitevm.py" login "$VM" "$LOGIN" "$PASS" >/dev/null 2>&1; then
     shot 74-bios-installed
     has   "BIOS: the installed system starts without UEFI" 'echo "firmware=$([ -d /sys/firmware/efi ] && echo uefi || echo bios)"' '^firmware=bios$'
-    has   "BIOS: MBR partition table" 'echo "table=$(lsblk -dno PTTYPE /dev/nvme0n1) flags=$(lsblk -no PARTFLAGS /dev/nvme0n1 | tr -d " \n")"' '^table=dos'
+    has   "BIOS: MBR partition table" 'd=$(lsblk -npo PKNAME "$(findmnt -no SOURCE /)" | head -n1); echo "table=$(lsblk -dno PTTYPE "$d") flags=$(lsblk -no PARTFLAGS "$d" | tr -d " \n")"' '^table=dos'
     has   "BIOS: Debian's BIOS boot loader package is installed" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev} " grub-pc grub-pc-bin 2>/dev/null' 'grub-pc=ii '
     lacks "BIOS: the UEFI boot loader package made way for it" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev} " grub-efi-amd64 2>/dev/null' 'grub-efi-amd64=ii'
     has   "BIOS: GRUB updates know their disk" "echo '$PASS' | sudo -S sh -c 'debconf-show grub-pc' 2>&1 | grep 'install_devices:'" 'install_devices: /dev/'

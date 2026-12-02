@@ -134,9 +134,14 @@ def start(name, argv):
     if a.disk:
         # The Chromebook's eMMC shows up as mmcblk0; emulate it with an SD/MMC host.
         cmd += ["-drive", f"id=d0,if=none,format=qcow2,file={a.disk},cache=unsafe,discard=unmap"]
-        if os.environ.get("KITEVM_DISK", "nvme") == "sd":
+        kind = os.environ.get("KITEVM_DISK", "nvme")
+        if kind == "sd":
             # eMMC-like naming (mmcblk0), but QEMU's SD host writes out discards: very slow
             cmd += ["-device", "sdhci-pci,id=sdhci", "-device", "sd-card,drive=d0"]
+        elif kind == "sata":
+            # a SATA disk, as computers without UEFI have: the runner's SeaBIOS
+            # did not offer an NVMe disk to start from at all (2026-12-01)
+            cmd += ["-device", "ide-hd,drive=d0,bus=ahci.1,bootindex=1"]
         else:
             cmd += ["-device", "nvme,serial=kite-emmc,drive=d0,bootindex=1"]
     if a.usb:

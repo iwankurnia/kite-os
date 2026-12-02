@@ -50,7 +50,14 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           mkdir -p iso && cd iso
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p 'kiteos-*-amd64.iso' -p 'kiteos-*-amd64.iso.sha256'
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p 'kiteos-*-amd64.iso*'
+          # An ISO over 2 GiB is on the release in parts: join them.
+          for p in kiteos-*-amd64.iso.part00; do
+            [ -e "$p" ] || continue
+            name=${p%.part00}
+            cat "$name".part* > "$name" && rm -f "$name".part*
+          done
+          ls -l
           sha256sum -c ./*.sha256
       - name: Run the VM test
         run: |
