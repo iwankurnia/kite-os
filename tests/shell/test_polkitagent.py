@@ -222,3 +222,106 @@ def test_package_provides_the_agent_and_drops_mate():
         with open(os.path.join(lists, name), encoding="utf-8") as f:
             words = [line.strip() for line in f if line.strip() and not line.startswith("#")]
         assert "mate-polkit" not in words, name
+
+
+# ------------------------------------------------- a finger or a face first
+POLKIT_ON = """#%PAM-1.0
+# KiteOS sign-in (kite-signin): begin. Do not edit between these lines; use Settings.
+auth	[success=4 default=ignore]	pam_exec.so quiet /usr/lib/kite/kite-auth-notice skip-face
+auth	optional	pam_exec.so quiet /usr/lib/kite/kite-auth-notice face
+auth	[success=ok default=1]	/lib/security/howdy/pam_howdy.so
+auth	[success=done default=ignore]	pam_exec.so quiet /usr/lib/kite/kite-auth-notice face-ok
+auth	optional	pam_exec.so quiet /usr/lib/kite/kite-auth-notice face-failed
+auth	[success=4 default=ignore]	pam_exec.so quiet /usr/lib/kite/kite-auth-notice skip-fingerprint
+auth	optional	pam_exec.so quiet /usr/lib/kite/kite-auth-notice fingerprint
+auth	[success=ok default=1]	pam_fprintd.so max-tries=1 timeout=10
+auth	[success=done default=ignore]	pam_exec.so quiet /usr/lib/kite/kite-auth-notice fingerprint-ok
+auth	optional	pam_exec.so quiet /usr/lib/kite/kite-auth-notice fingerprint-failed
+# KiteOS sign-in (kite-signin): end
+@include common-auth
+"""
+
+
+def test_methods_come_from_the_password_prompts_pam_file(tmp_path):
+    assert pa.pam_text(str(tmp_path)) == ""                       # the vendor's file: password only
+    assert pa.admin_methods("") == [] and not pa.can_skip("")
+    (tmp_path / "polkit-1").write_text(POLKIT_ON)
+    text = pa.pam_text(str(tmp_path))
+    assert pa.admin_methods(text) == ["face", "fingerprint"]      # PAM's order: a face needs no touch
+    assert pa.can_skip(text)
+    old = "\n".join(line for line in POLKIT_ON.splitlines() if "skip-" not in line)
+    assert pa.admin_methods(old) == ["face", "fingerprint"] and not pa.can_skip(old)
+    finger = "\n".join(line for line in POLKIT_ON.splitlines() if "howdy" not in line)
+    assert pa.admin_methods(finger) == ["fingerprint"]
+
+
+@pytest.mark.parametrize("text,current,want", [
+    ("Place your right index finger on the fingerprint reader", None, ("wait", "fingerprint")),
+    ("Swipe your right index finger across the fingerprint reader", None, ("wait", "fingerprint")),
+    ("Failed to match fingerprint", None, ("failed", "fingerprint")),
+    ("Verification timed out", "fingerprint", ("timeout", "fingerprint")),
+    ("Attempting facial authentication", None, ("wait", "face")),
+    ("Unknown face", None, ("failed", "face")),
+    ("Face detection timeout reached", None, ("timeout", "face")),
+    ("Verification timed out", None, (None, None)),               # about nothing known
+    ("You are required to change your password immediately", "fingerprint", (None, None)),
+    ("", "face", (None, None)),
+])
+def test_pam_messages_about_a_finger_or_a_face(text, current, want):
+    assert pa.bio_event(text, current) == want
+
+
+def test_what_a_choice_leaves_out():
+    both = ["face", "fingerprint"]
+    assert pa.skip_for(None, both) == []                           # PAM's order, all of them
+    assert pa.skip_for("password", both) == both
+    assert pa.skip_for("fingerprint", both) == ["face"]
+    assert pa.skip_for("face", both) == ["fingerprint"]
+    assert pa.skip_for("password", []) == []
+
+
+def test_the_link_to_the_other_ways_in():
+    assert pa.switch_label("password", []) is None                 # nothing switched on: no link at all
+    assert pa.switch_label("bio", ["fingerprint"]) == "Use your password instead"
+    assert pa.switch_label("password", ["fingerprint"]) == "Use your fingerprint instead"
+    assert pa.switch_label("password", ["face"]) == "Use your face instead"
+    assert pa.switch_label("bio", ["face", "fingerprint"]) == "More choices"
+    assert pa.switch_label("password", ["face", "fingerprint"]) == "More choices"
+    assert pa.BIO_WAIT == {"fingerprint": "Touch the fingerprint reader", "face": "Looking for your face…"}
+    assert pa.BIO_FAILED["fingerprint"] == "Fingerprint not recognised"
+
+
+def test_the_skip_file(tmp_path):
+    path = str(tmp_path / "kite-polkit-skip")
+    pa.write_skip(["face", "fingerprint"], path, pid=4242)
+    assert open(path).read() == "4242 face fingerprint\n"
+    assert oct(os.stat(path).st_mode)[-3:] == "644"
+    pa.write_skip([], path)
+    assert not os.path.exists(path)
+    pa.write_skip([], path)                                        # gone already: fine
+
+
+NOTICE = os.path.join(REPO, "packages", "kite-shell", "usr", "lib", "kite", "kite-auth-notice")
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="needs /proc")
+def test_kite_auth_notice_leaves_out_only_what_the_prompt_asked(tmp_path):
+    """The PAM lines' question: yes only when the process that started the
+    helper (here: this test, the script's parent) wrote the file and named
+    the method; anything else is no, and PAM tries the method."""
+    def ask(method, service="polkit-1"):
+        env = dict(os.environ, PAM_SERVICE=service, KITE_RUNTIME_DIR=str(tmp_path),
+                   KITE_AUTH_HELPER=str(os.getpid()))
+        return subprocess.run(["sh", NOTICE, "skip-" + method], env=env).returncode
+    agent = os.getppid()                  # the helper's parent = this process's parent
+    skip = tmp_path / "kite-polkit-skip"
+    assert ask("face") == 1                                        # no file: try it
+    skip.write_text("%d fingerprint\n" % agent)
+    assert ask("fingerprint") == 0 and ask("face") == 1
+    skip.write_text("%d face fingerprint\n" % agent)
+    assert ask("face") == 0 and ask("fingerprint") == 0
+    assert ask("face", service="sudo") == 1                        # only the password prompts
+    skip.write_text("%d face fingerprint\n" % (agent + 100000))
+    assert ask("face") == 1                                        # another process's wish
+    skip.write_text("garbage")
+    assert ask("face") == 1

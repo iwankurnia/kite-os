@@ -766,6 +766,27 @@ def parse_session_args(argv):
     return opts
 
 
+# pkexec's own exit statuses (pkexec(1)): 126 the password prompt was
+# dismissed, 127 not allowed: wrong password too often, an account that may
+# not, or no password prompt at all (no polkit agent registered for the
+# session, and no terminal for pkexec's own text prompt).
+PKEXEC_DISMISSED, PKEXEC_REFUSED = 126, 127
+ADMIN_NOT_GIVEN = "Administrator rights weren't given."
+ADMIN_NO_PROMPT = "No password prompt is available. Try signing out and in again."
+_NO_PROMPT = re.compile(r"authentication agent|/dev/tty|controlling terminal", re.I)
+
+
+def admin_refusal(status, stderr=""):
+    """What to say in the window when "Run as administrator" came back
+    without an administrator window: None when nothing needs saying (the
+    prompt was cancelled, or the administrator window ran and was closed)."""
+    if status != PKEXEC_REFUSED:
+        return None
+    if _NO_PROMPT.search(stderr or ""):
+        return "%s %s" % (ADMIN_NOT_GIVEN, ADMIN_NO_PROMPT)
+    return ADMIN_NOT_GIVEN
+
+
 def owned_socket(path, uid):
     import stat
     try:
@@ -963,7 +984,13 @@ def main_ui(gtk_settings=None):
             self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
             body = Gtk.Box()
             body.pack_start(self.build_rail(), False, False, 0)
-            body.pack_start(self.stack, True, True, 0)
+            # A note across the top of the pages ("Administrator rights
+            # weren't given."), hidden until there is something to say.
+            self.notice = Gtk.Box(margin_start=12, margin_end=12, margin_top=10, no_show_all=True)
+            right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            right.pack_start(self.notice, False, False, 0)
+            right.pack_start(self.stack, True, True, 0)
+            body.pack_start(right, True, True, 0)
             self.add(body)
 
             self.end_btn = kiteui.pill_button("End task", icon="window-close-symbolic",
@@ -1085,25 +1112,53 @@ def main_ui(gtk_settings=None):
                 return True
             return False
 
+        def say(self, text):
+            """Show TEXT in the note at the top (an error, with a button to
+            dismiss it), or hide the note when TEXT is empty."""
+            for child in self.notice.get_children():
+                self.notice.remove(child)
+            if text:
+                close = kiteui.round_button("window-close-symbolic", "Dismiss", compact=True)
+                close.set_valign(Gtk.Align.CENTER)
+                close.connect("clicked", lambda *_: self.say(""))
+                note = kiteui.banner(text, "error", close)
+                note.show_all()
+                self.notice.pack_start(note, True, True, 0)
+            self.notice.set_visible(bool(text))
+
         def on_run_as_admin(self, _btn):
-            """Start again through pkexec; come back if that is cancelled."""
+            """Start again through pkexec; come back if that is cancelled,
+            saying why when the rights were not given."""
+            self.say("")
             try:
                 proc = Gio.Subprocess.new(["pkexec", os.path.realpath(sys.argv[0])] + session_args(),
-                                          Gio.SubprocessFlags.NONE)
+                                          Gio.SubprocessFlags.STDERR_PIPE)
             except GLib.Error as e:
-                self.set_title("Task Manager: could not start pkexec (%s)" % e.message)
+                self.say("%s pkexec could not be started (%s)." % (ADMIN_NOT_GIVEN, e.message))
                 return
             self.hide()
 
             def done(pr, res):
-                pr.wait_finish(res)
-                # 126/127: password dialog cancelled or refused; else the
-                # administrator window was closed, and this one is done too
-                if pr.get_if_exited() and pr.get_exit_status() in (126, 127):
+                try:
+                    _ok, _out, err = pr.communicate_finish(res)
+                    err = err.get_data().decode("utf-8", "replace") if err is not None else ""
+                except GLib.Error as e:
+                    err = e.message
+                status = pr.get_exit_status() if pr.get_if_exited() else -1
+                if status in (PKEXEC_DISMISSED, PKEXEC_REFUSED):
+                    # cancelled (126: nothing to say) or refused (127): back
+                    # to this window, with the reason for a refusal
+                    if err.strip():
+                        sys.stderr.write(err if err.endswith("\n") else err + "\n")
+                    self.say(admin_refusal(status, err) or "")
                     self.show()
+                    self.present()
                 else:
+                    # the administrator window was closed: this one is done too
+                    if err.strip():
+                        sys.stderr.write(err)
                     self.destroy()
-            proc.wait_async(None, done)
+            proc.communicate_async(None, None, done)
 
         # --------------------------------------------------------- pages --
         def on_page(self):

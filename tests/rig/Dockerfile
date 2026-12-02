@@ -37,7 +37,9 @@ RUN printf 'path-exclude=/usr/share/doc/*\npath-exclude=/usr/share/man/*\n' \
     # services the Settings pages talk to (mocked or real, never started by default)
     network-manager upower accountsservice bluez bluez-obexd pipewire pipewire-pulse wireplumber pulseaudio-utils \
     network-manager-openvpn network-manager-openvpn-gnome \
-    libnotify-bin polkitd pkexec \
+    # polkit, and the typelibs the shell's own polkit agent needs (rig-logind
+    # stands in for logind so polkitd sees an active session)
+    libnotify-bin polkitd pkexec gir1.2-polkit-1.0 \
     # driving and checking
     grim wtype wlrctl wl-clipboard imagemagick procps psmisc curl ca-certificates git sudo \
     shellcheck libxml2-utils python3-yaml python3-pytest xz-utils jq less file \
@@ -58,7 +60,7 @@ RUN useradd -m -u 1000 -s /bin/bash -G video,audio,sudo kite \
  && mkdir -p /run/user/1000 && chown kite:kite /run/user/1000 && chmod 700 /run/user/1000
 
 COPY in/ /rig/
-RUN chmod +x /rig/* && /rig/rig-keys --build
+RUN chmod +x /rig/* && /rig/rig-keys --build && /rig/rig-drag --build
 ENV PATH=/rig:$PATH
 EXPOSE 6080
 CMD ["/rig/entry"]

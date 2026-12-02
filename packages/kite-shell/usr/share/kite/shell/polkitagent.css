@@ -57,3 +57,23 @@ entry.kite-dialog-entry.error:focus {
 
 .kite-polkit-method { color: alpha(@theme_fg_color, 0.72); }
 .kite-polkit-detail { font-size: 9pt; color: alpha(@theme_fg_color, 0.62); }
+
+/* A finger or a face first (Windows Hello): the method's picture in the
+ * accent colour, what to do under it; red when it did not let you in. */
+.kite-polkit-bio { margin: 6px 0 2px 0; }
+.kite-polkit-bio-icon { color: @theme_selected_bg_color; }
+.kite-polkit-bio-text { font-size: 11pt; }
+.kite-polkit-bio.failed .kite-polkit-bio-icon,
+.kite-polkit-bio.failed .kite-polkit-bio-text { color: @polkit_danger; }
+.kite-polkit-bio-text link { color: @theme_selected_bg_color; }
+.kite-polkit-switch { margin-top: -4px; }
+/* "More choices": one rounded button per way in, the one shown tinted. */
+button.kite-polkit-choice {
+    padding: 4px 10px;
+    border-radius: 6px;
+}
+button.kite-polkit-choice.current,
+button.kite-polkit-choice.current:disabled {
+    background-color: alpha(@theme_selected_bg_color, 0.14);
+    color: @theme_fg_color;
+}

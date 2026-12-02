@@ -454,6 +454,129 @@ def prompt_label(prompt):
     return text[:1].upper() + text[1:]
 
 
+# ---- a finger or a face first (as Windows Hello) ----
+#
+# Settings > Sign-in options > Administrator tasks puts a fingerprint or a
+# face into /etc/pam.d/polkit-1 (kite-signin), before the password: PAM tries
+# them first, each with its own time limit (pam_fprintd timeout=10, Howdy's
+# own), and asks for the password when they do not let the person in. The
+# card follows PAM: it opens on the first method that is switched on ("Touch
+# the fingerprint reader"), shows what PAM says about it, and shows the
+# password field when PAM asks for the password.
+#
+# "Use your password instead" (or the other method) cannot answer a PAM
+# module that is waiting for a finger: the card ends that conversation and
+# starts a new one, and before it writes which methods to leave out to
+# $XDG_RUNTIME_DIR/kite-polkit-skip ("PID METHOD ..."). kite-signin's lines in
+# polkit-1 ask kite-auth-notice "skip-METHOD" before each method; it answers
+# yes only for a helper started by this process (the PID). The file can only
+# make PAM leave a method out and ask for the password, never skip the
+# password. polkit-1 files from before these lines have none: then the card
+# still shows the password field at once, and the typed password is answered
+# when PAM asks for it (after the method's time limit).
+
+PAM_SERVICE = "polkit-1"
+ORDER = ("face", "fingerprint")           # kite-signin's order: a face needs no touch
+SKIP_FILE = "kite-polkit-skip"
+SKIP_MARK = "kite-auth-notice skip-"      # kite-signin's lines that can leave a method out
+BIO_WAIT = {"fingerprint": "Touch the fingerprint reader", "face": "Looking for your face…"}
+BIO_FAILED = {"fingerprint": "Fingerprint not recognised", "face": "Face not recognised"}
+BIO_ASK = {"fingerprint": "Use your fingerprint to allow this.", "face": "Use your face to allow this."}
+BIO_TIMEOUT = {"fingerprint": "The fingerprint reader stopped waiting. Type your password instead.",
+               "face": "Your face wasn't seen in time. Type your password instead."}
+BIO_ICONS = {"fingerprint": "auth-fingerprint-symbolic", "face": "auth-face-symbolic"}
+USE_PASSWORD = "Use your password instead"
+USE_METHOD = {"fingerprint": "Use your fingerprint instead", "face": "Use your face instead"}
+MORE_CHOICES = "More choices"
+CHOICE_NAMES = {"face": "Face", "fingerprint": "Fingerprint", "password": "Password"}
+CHOICE_ICONS = dict(BIO_ICONS, password="dialog-password-symbolic")
+RETRY_LINK = "retry"
+_TIMEOUT = re.compile(r"\btim(?:e|ed)[ -]?out\b|\btimeout\b", re.I)
+
+
+def pam_text(folder=None):
+    """/etc/pam.d/polkit-1 as text, or "" (the vendor's own file has no
+    methods in it)."""
+    folder = folder or os.environ.get("KITE_PAM_DIR", "/etc/pam.d")
+    try:
+        with open(os.path.join(folder, PAM_SERVICE), encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def admin_methods(text):
+    """The methods PAM tries before the password for administrator tasks, in
+    its order (the lock screen's reading of kite-signin's block)."""
+    from kitelock import signin
+    on = signin.methods_in(text)
+    return [m for m in ORDER if m in on]
+
+
+def can_skip(text):
+    """Whether polkit-1 lets the card leave a method out (kite-signin's
+    skip lines are there)."""
+    return SKIP_MARK in (text or "")
+
+
+def skip_for(choice, methods):
+    """The methods to leave out for a choice: None tries them all, "password"
+    none, a method only that one."""
+    if choice is None:
+        return []
+    if choice == "password":
+        return list(methods)
+    return [m for m in methods if m != choice]
+
+
+def bio_event(text, current=None):
+    """("wait" | "failed" | "timeout", method) for a PAM message about a
+    finger or a face, else (None, None). A failure or a time-out that names
+    no method ("Verification timed out") is about CURRENT."""
+    from kitelock import signin
+    timeout = bool(_TIMEOUT.search(text or ""))
+    failed = signin.is_failure(text)
+    kind = signin.kind_of(text) or (current if (timeout or failed) else None)
+    if kind not in BIO_WAIT:
+        return None, None
+    if timeout:
+        return "timeout", kind
+    if failed:
+        return "failed", kind
+    return "wait", kind
+
+
+def switch_label(mode, methods):
+    """The link under the card that changes the way in: None when there is
+    no other way."""
+    if not methods:
+        return None
+    if len(methods) > 1:
+        return MORE_CHOICES
+    return USE_PASSWORD if mode == "bio" else USE_METHOD[methods[0]]
+
+
+def skip_path():
+    return os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid(), SKIP_FILE)
+
+
+def write_skip(skip, path=None, pid=None):
+    """Tell kite-signin's PAM lines which methods to leave out for this
+    process's next helper (nothing to leave out: the file goes)."""
+    path = path or skip_path()
+    try:
+        if not skip:
+            os.remove(path)
+            return
+        tmp = path + ".new"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("%d %s\n" % (pid or os.getpid(), " ".join(skip)))
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
 # ---------------------------------------------------------------- the agent
 
 class Request:
@@ -659,6 +782,15 @@ class Prompt:
         pid = req.details.get("polkit.subject-pid")
         self.index = desktop_index(data_dirs())
         self.app = app_from_chain(read_chain(pid), self.index, focused_app)
+        # A finger or a face first, when Settings switched one on for
+        # administrator tasks; nothing changes when none is.
+        text = pam_text()
+        self.methods = admin_methods(text)
+        self.skippable = can_skip(text)
+        self.choice = None               # None: PAM's order; "password"; or one method
+        self.mode = "password"           # what the card shows: "bio" or "password"
+        self.bio_kind = None
+        self.bio_state = None            # "wait" or "failed"
 
     # ---- the card ----
     def name_of(self, program):
@@ -697,7 +829,23 @@ class Prompt:
             row.get_style_context().add_class("kite-polkit-person-single")
             box.pack_start(row, False, False, 0)
 
-        form = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        # The finger or the face (Windows Hello): a picture and what to do,
+        # in the card's middle; shown instead of the password field.
+        self.bio = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, no_show_all=True)
+        self.bio.get_style_context().add_class("kite-polkit-bio")
+        self.bio_icon = Gtk.Image()
+        self.bio_icon.set_pixel_size(48)
+        self.bio_icon.get_style_context().add_class("kite-polkit-bio-icon")
+        self.bio_icon.show()
+        self.bio_text = Gtk.Label(justify=Gtk.Justification.CENTER, wrap=True, max_width_chars=40)
+        self.bio_text.get_style_context().add_class("kite-polkit-bio-text")
+        self.bio_text.connect("activate-link", self.on_bio_link)
+        self.bio_text.show()
+        self.bio.pack_start(self.bio_icon, False, False, 0)
+        self.bio.pack_start(self.bio_text, False, False, 0)
+        box.pack_start(self.bio, False, False, 0)
+
+        form = self.form = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.entry = Gtk.Entry(visibility=False)
         self.entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
         self.entry.set_placeholder_text("Password")
@@ -723,6 +871,38 @@ class Prompt:
         self.error = Gtk.Label(xalign=0, wrap=True, max_width_chars=44, no_show_all=True)
         self.error.get_style_context().add_class("kite-polkit-error")
         form.pack_start(self.error, False, False, 0)
+        box.pack_start(form, False, False, 0)
+
+        # "Use your password instead" / "More choices" (both methods on):
+        # the other ways in, as Windows' sign-in options.
+        self.switch = sysdialog.button(USE_PASSWORD)
+        self.switch.get_style_context().add_class("kite-dialog-link")
+        self.switch.get_style_context().add_class("kite-polkit-switch")
+        self.switch.set_halign(Gtk.Align.START)
+        self.switch.set_no_show_all(True)
+        self.switch.connect("clicked", self.on_switch)
+        # the links and what they open, close together under the card's body
+        tail = self.tail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        tail.pack_start(self.switch, False, False, 0)
+        self.choices = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN,
+                                    transition_duration=120)
+        row = Gtk.Box(spacing=8, margin_top=6)
+        self.choice_buttons = {}
+        for choice in [m for m in ORDER if m in self.methods] + ["password"]:
+            button = Gtk.Button()
+            button.get_style_context().add_class("kite-polkit-choice")
+            inner = Gtk.Box(spacing=6)
+            icon = Gtk.Image.new_from_icon_name(CHOICE_ICONS[choice], Gtk.IconSize.BUTTON)
+            icon.set_pixel_size(16)
+            inner.pack_start(icon, False, False, 0)
+            inner.pack_start(Gtk.Label(label=CHOICE_NAMES[choice]), False, False, 0)
+            button.add(inner)
+            button.set_tooltip_text(CHOICE_NAMES[choice])
+            button.connect("clicked", lambda _b, c=choice: self.choose(c))
+            row.pack_start(button, False, False, 0)
+            self.choice_buttons[choice] = button
+        self.choices.add(row)
+        tail.pack_start(self.choices, False, False, 0)
 
         # Details: what exactly was asked (Windows' "Show more details").
         self.more = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN,
@@ -743,8 +923,8 @@ class Prompt:
             line.get_style_context().add_class("kite-polkit-detail")
             more.pack_start(line, False, False, 0)
         self.more.add(more)
-        form.pack_start(self.more, False, False, 0)
-        box.pack_start(form, False, False, 0)
+        tail.pack_start(self.more, False, False, 0)
+        box.pack_start(tail, False, False, 0)
 
         foot = Gtk.Box(spacing=8)
         details = sysdialog.button("Show details")
@@ -769,6 +949,7 @@ class Prompt:
         self.dialog.present(focus=self.entry)
         self.on_changed()
         self.begin()
+        GLib.idle_add(lambda: (self.set_mode(self.mode, focus=True) if not self.closed else None, False)[1])
 
     def icon_name(self):
         from gi.repository import Gtk
@@ -831,6 +1012,17 @@ class Prompt:
             return
         self.waiting = False
         self.method.hide()                    # PAM says again if a finger or face is tried
+        # Which methods PAM tries this time, and what the card shows first.
+        skip = skip_for(self.choice, self.methods) if self.skippable else []
+        tried = [m for m in self.methods if m not in skip]
+        write_skip(skip if self.methods else [])
+        if tried and self.choice != "password":
+            self.bio_kind = self.choice if self.choice in tried else tried[0]
+            self.bio_state = "wait"
+            self.set_mode("bio")
+        else:
+            self.bio_state = None
+            self.set_mode("password")
         self.session = PolkitAgent.Session.new(Polkit.UnixUser.new(self.person["uid"]), self.req.cookie)
         self.session.connect("request", self.on_request)
         self.session.connect("show-info", self.on_info)
@@ -852,6 +1044,10 @@ class Prompt:
         self.waiting = True
         self.entry.set_visibility(bool(echo_on))
         self.entry.set_placeholder_text(prompt_label(prompt))
+        if self.mode == "bio" and self.bio_state != "failed":
+            # the methods are over without a word (no reader, nothing
+            # added): the password, as if nothing else were switched on
+            self.set_mode("password")
         if self.queued is not None:
             text, self.queued = self.queued, None
             self.answer(text)
@@ -861,16 +1057,121 @@ class Prompt:
     def on_info(self, session, text):
         if session is not self.session:
             return
-        self.show_method(text)
+        if not self.on_bio(text):
+            self.show_method(text)
 
     def on_pam_error(self, session, text):
         if session is not self.session:
+            return
+        if self.on_bio(text):
             return
         from kitelock import signin
         if signin.kind_of(text) or signin.is_failure(text):
             self.show_method(text, failed=True)
         else:
             log("PAM: %s" % text)
+
+    def on_bio(self, text):
+        """A PAM message about a finger or a face, on the card. False when
+        the message is about something else."""
+        event, kind = bio_event(text, self.bio_kind)
+        if event is None:
+            return False
+        if self.mode != "bio":
+            # the password is shown (chosen, or an old polkit-1 that cannot
+            # leave the method out): the method's line under the field
+            self.show_method(text, failed=event != "wait")
+            return True
+        if event in ("wait", "failed"):
+            self.bio_kind, self.bio_state = kind, event
+            self.set_mode("bio", focus=False)
+            if event == "failed":
+                self.shake()
+        else:
+            # timed out: the password field, at once
+            self.choose("password")
+            self.method_icon.set_from_icon_name(BIO_ICONS[kind], 1)
+            self.method_text.set_text(BIO_TIMEOUT[kind])
+            self.method.show()
+        return True
+
+    # ---- the way in: a finger, a face or the password ----
+    def set_mode(self, mode, focus=True):
+        self.mode = mode
+        bio = mode == "bio"
+        self.bio.set_visible(bio)
+        self.form.set_visible(not bio)
+        self.allow.set_visible(not bio)
+        if bio and self.bio_kind:
+            self.show_bio(self.bio_kind, self.bio_state or "wait")
+            self.sub.set_text(BIO_ASK[self.bio_kind])
+        else:
+            self.sub.set_text(ask_line(self.person))
+        label = switch_label(mode, self.methods)
+        # no empty row (and no gap) under the field when there is nothing in it
+        self.tail.set_visible(bool(self.methods) or self.more.get_reveal_child())
+        self.switch.set_visible(label is not None)
+        if label:
+            self.switch.set_label(label)
+        for choice, button in self.choice_buttons.items():
+            current = choice == ("password" if not bio else self.bio_kind)
+            button.set_sensitive(not current)
+            ctx = button.get_style_context()
+            (ctx.add_class if current else ctx.remove_class)("current")
+        if not bio and focus and self.entry.get_sensitive():
+            self.entry.grab_focus()
+
+    def show_bio(self, kind, state):
+        self.bio_kind, self.bio_state = kind, state
+        self.bio_icon.set_from_icon_name(BIO_ICONS[kind], 6)          # Gtk.IconSize.DIALOG
+        self.bio_icon.set_pixel_size(48)
+        ctx = self.bio.get_style_context()
+        if state == "failed":
+            ctx.add_class("failed")
+            self.bio_text.set_markup('%s — <a href="%s">try again</a>' % (
+                GLib.markup_escape_text(BIO_FAILED[kind]), RETRY_LINK))
+        else:
+            ctx.remove_class("failed")
+            self.bio_text.set_text(BIO_WAIT[kind])
+        if self.mode == "bio":
+            self.sub.set_text(BIO_ASK[kind])
+
+    def on_bio_link(self, _label, uri):
+        if uri == RETRY_LINK:
+            self.choose(self.bio_kind)
+        return True
+
+    def on_switch(self, _button):
+        if len(self.methods) > 1:
+            self.choices.set_reveal_child(not self.choices.get_reveal_child())
+        elif self.mode == "bio":
+            self.choose("password")
+        else:
+            self.choose(self.methods[0])
+
+    def choose(self, choice):
+        """Change the way in: the password field at once, or a new PAM
+        conversation that tries only the chosen method."""
+        self.choices.set_reveal_child(False)
+        self.error.hide()
+        if choice == "password":
+            self.choice = "password"
+            self.method.hide()
+            if self.waiting or not self.skippable:
+                # PAM asks for the password already (the method is over),
+                # or cannot leave it out: the typed password waits for it
+                self.bio_state = None
+                self.set_mode("password")
+            else:
+                self.begin()
+            return
+        if choice not in self.methods:
+            return
+        self.choice = choice
+        self.queued = None
+        self.set_checking(False)
+        self.entry.set_text("")
+        self.begin()
 
     def on_completed(self, session, gained):
         if session is not self.session:
@@ -883,7 +1184,15 @@ class Prompt:
             self.req.reply()
             self.agent.finish()
             return
-        # Wrong password (or a finger that did not match): say so, try again.
+        if self.mode == "bio":
+            # PAM gave up without asking for the password: the password
+            self.choice = "password"
+            self.begin()
+            return
+        # Wrong password (or a finger that did not match): say so, try again,
+        # with the password straight away (as Windows stays on the PIN).
+        if self.methods:
+            self.choice = "password"
         self.set_checking(False)
         self.say_error(WRONG)
         self.entry.set_text("")
@@ -969,6 +1278,7 @@ class Prompt:
     def on_details(self, button):
         show = not self.more.get_reveal_child()
         self.more.set_reveal_child(show)
+        self.tail.set_visible(bool(self.methods) or show)
         button.set_label("Hide details" if show else "Show details")
         if self.entry.get_sensitive():
             self.entry.grab_focus()           # typing goes on into the password
@@ -1027,6 +1337,8 @@ class Prompt:
             return
         self.closed = True
         self.end_session()
+        if self.methods:
+            write_skip([])
         if self.dialog is not None:
             self.dialog.on_cancel = None
             self.dialog.close()

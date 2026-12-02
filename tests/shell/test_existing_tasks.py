@@ -347,6 +347,37 @@ def test_not_root_takes_no_session(world, monkeypatch):
     assert os.environ["WAYLAND_DISPLAY"] == "wayland-9"
 
 
+def test_admin_refusal_says_why(world):
+    """pkexec 126 (prompt dismissed): nothing to say; 127 (refused): "not
+    given", with the sign-out hint when no password prompt could be shown."""
+    kt = load()
+    assert kt.admin_refusal(126, "") is None
+    assert kt.admin_refusal(0, "") is None                    # the administrator window ran
+    assert kt.admin_refusal(1, "Traceback ...") is None
+    assert kt.admin_refusal(127, "Error executing command as another user: Not authorized\n") == \
+        "Administrator rights weren't given."
+    no_tty = ("Error creating textual authentication agent: Error opening current controlling terminal "
+              "for the process (`/dev/tty'): No such device or address\n")
+    no_agent = "Error executing command as another user: No authentication agent found.\n"
+    for err in (no_tty, no_agent):
+        text = kt.admin_refusal(127, err)
+        assert text.startswith("Administrator rights weren't given.")
+        assert text.endswith("No password prompt is available. Try signing out and in again.")
+    assert kt.admin_refusal(127, None) == "Administrator rights weren't given."
+
+
+def test_run_as_admin_reports_a_refusal():
+    """The window keeps pkexec's error output and says it in its note (not
+    silently in the title), and comes back for 126 and 127 only."""
+    with open(KT, encoding="utf-8") as f:
+        src = f.read()
+    body = src[src.index("def on_run_as_admin"):src.index("# --------------------------------------------------------- pages --")]
+    assert "STDERR_PIPE" in body and "communicate_async" in body
+    assert "self.say(admin_refusal(status, err)" in body
+    assert "(PKEXEC_DISMISSED, PKEXEC_REFUSED)" in body
+    assert "set_title(" not in body
+
+
 def test_gtk_settings_of_the_person(tmp_path):
     kt = load()
     (tmp_path / ".config/gtk-3.0").mkdir(parents=True)

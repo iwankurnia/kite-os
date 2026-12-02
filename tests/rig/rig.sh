@@ -7,7 +7,8 @@
 #   tests/rig/rig.sh sh NAME 'command'     run a root shell command in it
 #   tests/rig/rig.sh down [NAME]           stop and remove the container
 #
-# In the container: rig-sync, rig-session, rig-env, rig-shot (tests/rig/in).
+# In the container: rig-sync, rig-session, rig-env, rig-shot, rig-logind, rig-keys,
+# rig-drag (tests/rig/in).
 # Watch: http://127.0.0.1:PORT/vnc.html?autoconnect=1&resize=scale
 set -euo pipefail
 export MSYS_NO_PATHCONV=1

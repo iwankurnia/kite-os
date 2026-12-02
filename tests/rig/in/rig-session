@@ -7,6 +7,8 @@
 #     wayfire  a bare Wayfire with its stock settings
 #     labwc    a bare labwc
 #   rig-session stop
+# Before the session starts, rig-logind writes a stand-in for logind's session
+# files (session 1, active on seat0), so polkit prompts reach the shell's agent.
 set -u
 what=${1:-kite}
 res=${2:-1366x768}
@@ -31,12 +33,14 @@ stop() {
     rm -f "$XDG_RUNTIME_DIR"/wayland-* "$XDG_RUNTIME_DIR"/wayvncctl 2>/dev/null
 }
 stop
-[ "$what" = stop ] && exit 0
+if [ "$what" = stop ]; then sudo -n /rig/rig-logind stop 2>/dev/null; exit 0; fi
+sudo -n /rig/rig-logind >/dev/null 2>&1 || echo "rig-logind failed: polkit prompts will not work" >&2
 
 export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER_ALLOW_SOFTWARE=1
 export WLR_HEADLESS_OUTPUTS=1 WLR_RENDER_DRM_DEVICE=/dev/dri/card0
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KiteOS
 export KITE_RIG=1 KITE_RIG_RES=$res
+export XDG_SESSION_ID=1 XDG_SEAT=seat0 XDG_VTNR=1 XDG_SESSION_CLASS=user
 export LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=wayland NO_AT_BRIDGE=1
 # Laptop stand-ins: rig-laptop writes the variables that point the session at
 # them (fake backlight and sysfs, stand-in kite-power); absent otherwise.

@@ -19,7 +19,41 @@
 # Everything happens in the background and this always returns success at
 # once: it can never delay or fail a sign-in, and where there is no desktop
 # session (a console, SSH) it does nothing.
+#
+# One question as well, from the lines kite-signin puts before each method in
+# the password prompts' file (polkit-1):
+#   kite-auth-notice skip-face|skip-fingerprint
+# succeeds only when KiteOS's prompt that started this sign-in asked to leave
+# that method out ("Use your password instead", or the other method chosen):
+# it wrote "PID METHOD ..." to $XDG_RUNTIME_DIR/kite-polkit-skip, and PID is
+# the process that started polkit's helper (this script's parent). Anything
+# else fails, and PAM tries the method. A yes only jumps over a finger or a
+# face to the password: it can make a sign-in ask more, never less.
+# KiteOS's own prompt shows a try on its card, so the sign-in card is not
+# sent for it.
 event=${1:-}
+
+asker() {   # the process that started polkit's helper, for polkit-1 only
+    [ "${PAM_SERVICE:-}" = polkit-1 ] || return 0
+    sed -n 's/^.*) [A-Za-z] \([0-9][0-9]*\) .*$/\1/p' "/proc/${KITE_AUTH_HELPER:-$PPID}/stat" 2>/dev/null
+}
+case "$event" in
+    skip-face|skip-fingerprint)
+        agent=$(asker)
+        [ -n "$agent" ] || exit 1
+        owner=$(stat -c %u "/proc/$agent" 2>/dev/null) || exit 1
+        file=${KITE_RUNTIME_DIR:-/run/user/$owner}/kite-polkit-skip
+        [ -f "$file" ] || exit 1
+        read -r pid skip < "$file" || exit 1
+        [ "$pid" = "$agent" ] || exit 1
+        case " $skip " in *" ${event#skip-} "*) exit 0 ;; esac
+        exit 1 ;;
+esac
+agent=$(asker)
+if [ -n "$agent" ] && tr '\0' ' ' < "/proc/$agent/cmdline" 2>/dev/null | grep -q 'kite-shell'; then
+    exit 0          # KiteOS's own prompt shows the finger or the face itself
+fi
+
 user=${PAM_USER:-}
 [ -n "$user" ] || exit 0
 uid=$(id -u "$user" 2>/dev/null) || exit 0

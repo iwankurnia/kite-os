@@ -479,12 +479,13 @@ check "the X11 desktop's choices: off clears them too; --migrate carries a tick 
     'installed("fingerprint", "face"); open(os.path.join(si.PAM, "lightdm"), "w").write(si.with_block(FILES["lightdm"], "lightdm", {"fingerprint"}))
 assert not si.state()[("fingerprint", "login")] and si.migrate() == 0 and si.state()[("fingerprint", "login")] and not si.state()[("face", "login")]
 si.switch("fingerprint", "login", False); assert text("lightdm") == FILES["lightdm"] and text("greetd") == FILES["greetd"]'
-check "administrator tasks: sudo, sudo -i and the password prompts, with the lines that tell the sign-in card how it went" si_py \
+check "administrator tasks: sudo, sudo -i and the password prompts, with the lines that tell the sign-in card how it went; the prompts' lines can be left out by KiteOS's prompt" si_py \
     'installed("fingerprint"); assert si.switch("fingerprint", "admin", True) == 0
 N = "pam_exec.so quiet /usr/lib/kite/kite-auth-notice fingerprint"
 CARD = [si.BEGIN, "auth\toptional\t" + N, "auth\t[success=ok default=1]\tpam_fprintd.so max-tries=1 timeout=10", "auth\t[success=done default=ignore]\t" + N + "-ok", "auth\toptional\t" + N + "-failed", si.END]
 for n in ("sudo", "sudo-i"): assert text(n).split("\n")[2:8] == CARD and text(n).split("\n")[8] == "@include common-auth", text(n)
-p = text("polkit-1").split("\n"); assert p[:2] == ["#%PAM-1.0", si.COPY % os.path.join(si.VENDOR, "polkit-1")] and p[2:8] == CARD and p[8] == "@include common-auth", p
+SKIP = "auth\t[success=4 default=ignore]\tpam_exec.so quiet /usr/lib/kite/kite-auth-notice skip-fingerprint"
+p = text("polkit-1").split("\n"); assert p[:2] == ["#%PAM-1.0", si.COPY % os.path.join(si.VENDOR, "polkit-1")] and p[2:9] == CARD[:1] + [SKIP] + CARD[1:] and p[9] == "@include common-auth", p
 assert open(os.path.join(si.VENDOR, "polkit-1")).read() == POLKIT and si.state()[("fingerprint", "admin")]'
 check "administrator tasks off: sudo as shipped, and the password prompts back on the vendor file (KiteOS copy removed)" si_py \
     'installed("fingerprint"); si.switch("fingerprint", "admin", True); si.switch("fingerprint", "admin", False)

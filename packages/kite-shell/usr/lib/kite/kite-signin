@@ -54,6 +54,17 @@ A match goes on to the "ok" line, which ends the sign-in with success;
 anything else skips that line, tells the card, and goes on to the password.
 Should the "ok" line itself fail (the script gone), the password is asked
 for: it can make a sign-in ask more, never less.
+
+The password prompts (polkit-1) have one more line before each method, so
+that KiteOS's prompt can leave a method out when the person chooses "Use
+your password instead" (or the other method) while PAM waits for a finger:
+
+    auth [success=4 default=ignore]      pam_exec.so quiet NOTICE skip-face
+
+kite-auth-notice says yes only when the prompt that started this sign-in
+asked for it; then the method's four lines are jumped over and the password
+is asked for. Anything else (no, an error, the script gone) tries the method.
+It can only leave a finger or a face out, never the password.
 """
 import os
 import re
@@ -74,6 +85,7 @@ PLACES = {"login": ["greetd"], "lock": ["kite-lock-signin"], "admin": ["sudo", "
 # them, and "off" clears them too, so nothing is left switched on there.
 LEGACY = {"login": ["lightdm"], "lock": ["xfce4-screensaver"]}
 NOTICED = ("sudo", "sudo-i", "polkit-1")    # where a desktop is there to show a notice on
+SKIPPABLE = ("polkit-1",)                   # where KiteOS's prompt may leave a method out
 PASSWORD = re.compile(r"^\s*(@include|auth\s+include)\s+common-auth\b")
 # A file whose password comes from Debian's whole login stack (greetd)
 LOGIN_STACK = re.compile(r"^\s*(@include|auth\s+(include|substack))\s+login\b")
@@ -130,6 +142,8 @@ def with_block(text, service, on):
     lines = []
     for m in METHODS:
         if m in on and module(m):
+            if service in SKIPPABLE:      # the four lines below, left out on the prompt's word
+                lines.append("auth\t[success=4 default=ignore]\tpam_exec.so quiet %s skip-%s" % (NOTICE, m))
             if service in NOTICED:
                 lines += ["auth\toptional\tpam_exec.so quiet %s %s" % (NOTICE, m),
                           "auth\t[success=ok default=1]\t%s" % module(m),
