@@ -822,7 +822,10 @@ kite2-iwan. Owner asked to use fewer tokens. First item of the audit (owner):
 KiteOS styling and window decoration for GTK 4 apps too (gtk-4.0/gtk.css:
 title bar, 46 px edge-to-edge caption buttons, tabs, accent, light/dark/
 mixed); seen on pavucontrol, which still had the stock title bar. Watch
-GitHub builds for stalls (investigate, cancel, fix, rerun).
+GitHub builds for stalls (investigate, cancel, fix, rerun). Also before the
+release (owner): more desktop wallpapers and more login-screen backgrounds
+(original artwork in artwork/, light and dark variants that suit each mode,
+sized for 1366×768 up to 4K, kept light on the ISO).
 
 **2026-12-02, 22:30: phase 2 started (owner): dark mode + mixed mode.** Dark
 applies to KiteOS and non-Kite apps (GTK3/GTK4/Qt/Electron via the portal),
