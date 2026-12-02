@@ -33,8 +33,13 @@ volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
 - **Animations:** windows grow in and fade, shrink away when they close and
   fly to the taskbar when minimised; menus and pop-ups fade. They are short
   on purpose (150 ms or less).
-- **Music and video** open in **VLC**, folders in **Files**, text in **Text
-  Editor**, pictures in **Image Viewer**.
+- **Videos** open in **Video**, **music** in **Music**, folders in **Files**,
+  text in **Text Editor**, pictures in **Image Viewer**. Video finds a
+  subtitle file with the video's name beside it (`.srt`, `.ass`, `.vtt` ...),
+  lets you choose subtitles and the audio track, and starts where you left
+  off. Space plays or pauses, Left/Right skip 5 s (Ctrl: 60 s), Up/Down
+  change the volume, F or a double-click is full screen. VLC is in App
+  Centre if you want it.
 - **Passwords saved by apps** (VS Code, Brave, Git credential helpers) go into
   the GNOME keyring, which your login password unlocks when you log in; no
   extra password prompt. If you change your password with `passwd`, the

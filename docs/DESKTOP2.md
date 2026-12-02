@@ -215,9 +215,10 @@ says what was last applied):
   session. Owner to decide; without it, libadwaita apps stay light and
   Brave/Chromium take the mode only when they start (from the GTK theme).
 - Qt 6 (`QT_QPA_PLATFORMTHEME=gtk3`): follows the GTK theme live, accent
-  included. Qt 5 (VLC): Qt 5's GTK platform theme passes no colours, so
-  kite-accent also sets VLC's own `qt-dark-palette` in `~/.config/vlc/vlcrc`
-  (dark mode 1, else 0), which VLC reads when it starts.
+  included. Qt 5 (VLC, no longer on the ISO since 2026-12-03, still in App
+  Centre): Qt 5's GTK platform theme passes no colours, so kite-accent also
+  sets VLC's own `qt-dark-palette` in `~/.config/vlc/vlcrc` (dark mode 1,
+  else 0), which VLC reads when it starts.
 - KiteOS apps and the shell: B's style sheets (`kitetheme.py`,
   `kite-palette.css`), on `theme_shell` and the theme copy.
 - GTK 4 and libadwaita look (2026-12-03): `kite-shell-init` puts two
@@ -853,7 +854,69 @@ size, cursor size), battery (port of `kite-power-settings`), keyboard
 users (port of `kite-login-settings`), apps (defaults, start-up apps),
 drivers (`kite-drivers`), about. Mock services with python3-dbusmock.
 
+## Video and Music (2026-12-03): VLC leaves the ISO
+
+`kite-video` (Video, `org.kiteos.Video`, `kite-video.desktop`) and
+`kite-music` (Music, `kite-music.desktop`) take VLC's place as the players
+for video and audio files (mimeapps.list). Both are Python + GTK 3 on
+GStreamer and both run as **their own process, not in kite-apphost**: a
+pipeline holds decoders, GL and audio, and a crash there must not close
+Files or the Text Editor. VLC stays one click away in App Centre (like
+GIMP, with its storage entry); kite-accent still sets its dark palette for
+anyone who installs it. 1.x computers that had VLC keep it.
+
+- **Packages**: kite-shell Depends on `gir1.2-gstreamer-1.0`,
+  `gir1.2-gst-plugins-base-1.0`, `gstreamer1.0-plugins-base`, `-good`,
+  `-ugly` (WMA, ASF/WMV), `gstreamer1.0-libav` (H.264, H.265, VP9, MPEG ...),
+  `gstreamer1.0-gtk3`, `gstreamer1.0-gl`. The ISO adds
+  `gstreamer1.0-plugins-bad` (kite-apps list): MPEG-TS/PS demuxers (.ts,
+  .mts, .m2ts, .mpg, .vob), AV1 (aom) and the `va` plug-in for VA-API
+  hardware decoding; it drags in about 160 MB (oneDNN and ONNX Runtime for
+  plug-ins KiteOS never uses), so it is kept off Depends and can be removed
+  (the player then says which part of a file it cannot read).
+  `gstreamer1.0-vaapi` is not used (deprecated upstream; `va` replaces it).
+  Installed size on a clean trixie with GTK: VLC + qt5-gtk-platformtheme
+  230 MB; the GStreamer set 253 MB, 420 MB with plugins-bad; so about
+  +190 MB against VLC (+23 MB without plugins-bad).
+- **Video**: playbin; picture through gtkglsink (GPU scaling) when an
+  Intel, AMD or NVIDIA driver has a render node, gtksink (cairo) otherwise
+  or with `LIBGL_ALWAYS_SOFTWARE` (GL on Mesa's software renderer cost 14
+  times as much in the rig), and back to cairo if GL fails;
+  `KITE_VIDEO_SINK=gl|cairo`. VA decoders are ranked first when they
+  register; `KITE_VIDEO_HW=0` turns them off. Software decoders get at most
+  4 threads (one per core held 465 MB at 1080p on a 22-thread CPU; 234 MB
+  with 4). Subtitles: files beside the video with its name (`film.srt`,
+  `film.en.srt`, `.ass`, `.ssa`, `.vtt`, `.sub`; the first is loaded),
+  embedded tracks, a file chosen from the menu, Off; drawn by the app over
+  the picture (white, outlined, sized by the window's height, lifted above
+  the controls). Audio-track menu, seek bar, volume, full screen
+  (double-click, F, F11, Esc), keys (Space, Left/Right 5 s, Ctrl 60 s,
+  Up/Down volume, M, Home, Ctrl+O), drag and drop (a subtitle file dropped
+  on a playing video is loaded as subtitles), resume after 30 s up to 95 %
+  (`~/.config/kite/video.json`, written on pause and close, with a "Resumed
+  at … · Start over" chip), MPRIS `org.mpris.MediaPlayer2.kitevideo`.
+- **Screen stays on while it plays**: a Wayland idle inhibitor on the
+  window (zwp_idle_inhibit_manager_v1 through libwayland-client with
+  ctypes, `kiteapps/awake.py`; GTK 3 has no API) stops swayidle's dim and
+  lock and Wayfire's screen-off, and a logind `idle` inhibitor plus the
+  MPRIS "Playing" state keep kite-idle-sleep away. Released on pause, end,
+  close. Not `sleep`: the lid and Sleep still work.
+- **Battery**: while playing, one 250 ms timer for the seek bar only while
+  the controls are on screen; when they hide (2.5 s of a still pointer) no
+  timer runs, subtitles are cleared by one-shot timers at each line's end.
+  Paused: nothing runs. Rig (software decoding, cairo, 1080p30 H.264, desktop
+  CPU): 34 % of one core for kite-video; 0 % paused. The Chromebook's
+  N4020 with VA-API is to be measured on the device.
+
 ## State and open points
+
+**2026-12-03: Video and Music, VLC off the ISO.** `kite-video` and
+`kite-music` are the default players (see "Video and Music"); VLC is in App
+Centre only. Open: hardware decoding (VA-API), the GL picture path and CPU on
+the Chromebook and the Yoga are not measured (the rig has no GPU); the
+`gstreamer1.0-plugins-bad` size (+160 MB) is the owner's call; embedded
+embedded picture subtitles (DVD/Blu-ray VobSub, PGS) are skipped, not shown (the
+video should still play: not checked, no sample file could be made in the rig).
 
 **2026-12-02, 23:40: owner's plan to finish.** When the icon agent is done
 (dark-mode icon boost on dark surfaces only — mixed: shell/title bars only —

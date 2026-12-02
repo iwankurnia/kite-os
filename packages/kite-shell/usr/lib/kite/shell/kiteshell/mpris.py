@@ -43,7 +43,7 @@ def read_metadata(metadata):
 
 
 def app_name(bus_name):
-    """org.mpris.MediaPlayer2.vlc.instance42 -> "vlc"."""
+    """org.mpris.MediaPlayer2.kitevideo -> "kitevideo"; ...brave.instance42 -> "brave"."""
     rest = bus_name[len(PREFIX):] if bus_name.startswith(PREFIX) else bus_name
     return rest.split(".")[0]
 

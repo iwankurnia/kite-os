@@ -11,9 +11,9 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 
 | status | names |
 |---|---|
-| alias | 167 |
-| left to the app | 9 |
-| present | 344 |
+| alias | 169 |
+| left to the app | 8 |
+| present | 350 |
 
 | name | status | wanted by |
 |---|---|---|
@@ -282,6 +282,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `kite-drivers` | present | (a) kite-system |
 | `kite-files` | present | (a) kite-shell |
 | `kite-images` | present | (a) kite-shell |
+| `kite-music` | present | (a) kite-shell |
 | `kite-screenshot` | present | (a) kite-shell |
 | `kite-shell-settings-symbolic` | alias | (a) kite-shell |
 | `kite-start-symbolic` | present | (a) kite-shell |
@@ -290,6 +291,10 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `kite-taskview-symbolic` | present | (a) kite-shell |
 | `kite-terminal` | present | (a) kite-shell |
 | `kite-text` | present | (a) kite-shell |
+| `kite-theme-dark-symbolic` | present | (a) kite-shell |
+| `kite-theme-light-symbolic` | alias | (a) kite-shell |
+| `kite-theme-mixed-symbolic` | present | (a) kite-shell |
+| `kite-video` | present | (a) kite-shell |
 | `list-add-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
 | `list-remove-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
 | `locked-symbolic` | alias | (a) kite-shell |
@@ -316,19 +321,21 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `media-floppy` | present | (d) spec devices |
 | `media-floppy-symbolic` | present | (d) spec devices |
 | `media-optical` | present | (d) spec devices |
-| `media-optical-symbolic` | present | (d) spec devices |
+| `media-optical-symbolic` | present | (a) kite-shell, (d) spec devices |
 | `media-playback-pause-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
 | `media-playback-start-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
 | `media-playback-stop-symbolic` | present | (d) spec actions |
-| `media-playlist-repeat-symbolic` | present | (d) spec status |
-| `media-playlist-shuffle-symbolic` | present | (d) spec status |
+| `media-playlist-repeat-song-symbolic` | present | (a) kite-shell |
+| `media-playlist-repeat-symbolic` | present | (a) kite-shell, (d) spec status |
+| `media-playlist-shuffle-symbolic` | present | (a) kite-shell, (d) spec status |
 | `media-record-symbolic` | present | (d) spec actions |
-| `media-seek-backward-symbolic` | present | (d) spec actions |
-| `media-seek-forward-symbolic` | present | (d) spec actions |
+| `media-seek-backward-symbolic` | present | (a) kite-shell, (d) spec actions |
+| `media-seek-forward-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `media-skip-backward-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `media-skip-forward-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `media-tape` | present | (d) spec devices |
 | `media-tape-symbolic` | present | (d) spec devices |
+| `media-view-subtitles-symbolic` | present | (a) kite-shell |
 | `microphone-sensitivity-high-symbolic` | present | (a) kite-shell |
 | `microphone-sensitivity-muted-symbolic` | present | (a) kite-shell |
 | `modem` | present | (d) spec devices |
@@ -495,6 +502,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `video-mp4` | alias | (e) .mp4 |
 | `video-webm` | alias | (e) .webm |
 | `video-x-generic` | present | (d) spec mimetypes |
+| `video-x-generic-symbolic` | alias | (a) kite-shell |
 | `video-x-matroska` | alias | (e) .mkv |
 | `view-app-grid-symbolic` | alias | (a) kite-shell, (a) kite-storage |
 | `view-conceal-symbolic` | present | (a) kite-shell, (c) GTK 3 |
@@ -505,11 +513,10 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `view-more-symbolic` | present | (a) kite-shell, (a) kite-storage, (c) GTK 3 |
 | `view-pin-symbolic` | alias | (a) kite-shell |
 | `view-refresh-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
-| `view-restore-symbolic` | present | (d) spec actions |
+| `view-restore-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `view-reveal-symbolic` | present | (a) kite-shell, (c) GTK 3 |
 | `view-sort-ascending-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `view-sort-descending-symbolic` | present | (a) kite-shell, (d) spec actions |
-| `vlc` | left to the app | (b) ISO list: vlc (brand) |
 | `vscode` | left to the app | (b) ISO list: code (brand) |
 | `weather-clear-night-symbolic` | alias | (a) kite-shell, (d) spec status |
 | `weather-clear-symbolic` | alias | (d) spec status |

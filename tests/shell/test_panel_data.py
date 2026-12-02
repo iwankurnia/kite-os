@@ -479,7 +479,8 @@ def test_mpris_metadata_and_pick():
     md = {"xesam:title": " Song ", "xesam:artist": ["A", "B"], "mpris:artUrl": "file:///tmp/a.png"}
     assert mpris.read_metadata(md) == {"title": "Song", "artist": "A, B", "album": "", "art": "file:///tmp/a.png"}
     assert mpris.read_metadata(None)["title"] == ""
-    assert mpris.app_name("org.mpris.MediaPlayer2.vlc.instance42") == "vlc"
+    assert mpris.app_name("org.mpris.MediaPlayer2.brave.instance42") == "brave"
+    assert mpris.app_name("org.mpris.MediaPlayer2.kitevideo") == "kitevideo"
     p = mpris.apply(mpris.new_player("org.mpris.MediaPlayer2.x"),
                     {"PlaybackStatus": "Playing", "Metadata": md, "CanGoNext": 1, "Identity": "X"})
     assert p["status"] == "Playing" and p["can_next"] is True and p["identity"] == "X"

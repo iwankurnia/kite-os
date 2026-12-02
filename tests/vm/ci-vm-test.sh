@@ -204,7 +204,7 @@ has   "live: the shell's polkit agent answers password prompts" 'grep -h "polkit
 # kite-autostart did start.
 has   "live: no lock and no sleep for being idle (nobody knows the live password; an install must not stop)" 'o=$(/usr/lib/kite/shell/kite-idle --print 2>&1); r=$(pgrep -a swayidle); case "$o $r" in *kite-lock*) echo "LOCKS: $o / $r" ;; *"kite-idle-sleep sleep"*) echo "SLEEPS: $o / $r" ;; "swayidle -w"*swayidle\ -w*) echo "NO-LOCK: $r" ;; *) echo "UNEXPECTED: $o / ${r:-no swayidle running}" ;; esac' '^NO-LOCK: '
 lacks "live: no XFCE, LightDM or picom installed" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" "xfce4*" xfwm4 "lightdm*" picom 2>/dev/null' '^ii '
-has   "live: VLC plays audio and video by default" "$GUI"' echo "$(xdg-mime query default video/mp4) $(xdg-mime query default audio/mpeg) $(command -v vlc)"' '^vlc.desktop vlc.desktop /usr/bin/vlc$'
+has   "live: Video and Music play video and audio by default" "$GUI"' echo "$(xdg-mime query default video/mp4) $(xdg-mime query default audio/mpeg) $(command -v kite-video)"' '^kite-video.desktop kite-music.desktop /usr/bin/kite-video$'
 has   "live: folders open in KiteOS Files" "$GUI"' xdg-mime query default inode/directory' '^kite-files.desktop$'
 lacks "live: no add-calamares-desktop-icon error" 'cat ~/.local/state/kite/session.log 2>/dev/null' 'add-calamares'
 lacks "live: ONLYOFFICE finds all its libraries" 'cd /opt/onlyoffice/desktopeditors && LD_LIBRARY_PATH=$PWD:$PWD/converter ldd DesktopEditors' 'not found'

@@ -15,14 +15,16 @@ Depends: kite-system (>= 1.4.0), kite-wayfire-plugins, dmz-cursor-theme, libglx-
  wlr-randr, brightnessctl, grim, slurp, wl-clipboard, pulseaudio-utils, libnotify-bin, libinput-tools,
  libarchive-tools, gvfs, udisks2, polkitd, pkexec, gir1.2-polkit-1.0, procps,
  gnome-keyring, libpam-gnome-keyring, libspa-0.2-bluetooth, libxcb-shape0,
- librsvg2-common, adwaita-icon-theme, hicolor-icon-theme, fonts-inter, fonts-jetbrains-mono
+ librsvg2-common, adwaita-icon-theme, hicolor-icon-theme, fonts-inter, fonts-jetbrains-mono,
+ gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good,
+ gstreamer1.0-plugins-ugly, gstreamer1.0-libav, gstreamer1.0-gtk3, gstreamer1.0-gl
 Recommends: gvfs-fuse, gvfs-backends, fonts-roboto | fonts-dejavu-core, brave-browser, onlyoffice-desktopeditors
 Description: KiteOS desktop
  The KiteOS desktop on Wayland: the Wayfire compositor with KiteOS's
  settings and its own window animations (kite-wayfire-plugins), and KiteOS's
  own shell (taskbar, Start, tray, clock and calendar, quick settings,
  notifications), lock screen, login screen (greetd), Settings, and the apps
- Files, Terminal, Text Editor, Image Viewer, Calculator, Screenshot and Task
- Manager, written in Python and GTK 3. Also the wallpapers, account
+ Files, Terminal, Text Editor, Image Viewer, Video, Music, Calculator,
+ Screenshot and Task Manager, written in Python and GTK 3. Also the wallpapers, account
  pictures, the KiteOS icon theme and the Brave wrapper with KiteOS's flags.
  Takes the place of the XFCE desktop of kite-desktop 1.x.

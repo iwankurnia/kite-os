@@ -218,10 +218,10 @@ check "every icon theme gets its cache (Papirus, gone since 2026-12-02, had none
 check "KiteOS Terminal answers x-terminal-emulator (and leaves when removed)" bash -c \
     "grep -q 'x-terminal-emulator /usr/bin/kite-terminal' '$REPO/packages/kite-shell/DEBIAN/postinst' && grep -q 'remove x-terminal-emulator /usr/bin/kite-terminal' '$REPO/packages/kite-shell/DEBIAN/prerm'"
 M=$REPO/packages/kite-shell/etc/xdg/mimeapps.list
-check "default apps: folders in Files, text in Text Editor, pictures in Image Viewer" bash -c \
-    "grep -qx 'inode/directory=kite-files.desktop' '$M' && grep -qx 'text/plain=kite-text.desktop' '$M' && grep -qx 'image/png=kite-images.desktop' '$M' && ! grep -q 'thunar\|mousepad\|ristretto' '$M'"
-check "every default app named exists (KiteOS's own, or Brave, ONLYOFFICE, VLC)" bash -c \
-    "sed -n 's/^[^#[][^=]*=//p' '$M' | tr ';' '\n' | sort -u | while read -r d; do [ -z \"\$d\" ] && continue; ls '$REPO'/packages/*/usr/share/applications/\"\$d\" >/dev/null 2>&1 || case \$d in brave-browser.desktop|onlyoffice-desktopeditors.desktop|vlc.desktop) ;; *) echo \"\$d\"; exit 1 ;; esac; done"
+check "default apps: folders in Files, text in Text Editor, pictures in Image Viewer, video in Video, music in Music" bash -c \
+    "grep -qx 'inode/directory=kite-files.desktop' '$M' && grep -qx 'text/plain=kite-text.desktop' '$M' && grep -qx 'image/png=kite-images.desktop' '$M' && grep -qx 'video/mp4=kite-video.desktop' '$M' && grep -qx 'audio/mpeg=kite-music.desktop' '$M' && ! grep -q 'thunar\|mousepad\|ristretto\|vlc' '$M'"
+check "every default app named exists (KiteOS's own, or Brave, ONLYOFFICE)" bash -c \
+    "sed -n 's/^[^#[][^=]*=//p' '$M' | tr ';' '\n' | sort -u | while read -r d; do [ -z \"\$d\" ] && continue; ls '$REPO'/packages/*/usr/share/applications/\"\$d\" >/dev/null 2>&1 || case \$d in brave-browser.desktop|onlyoffice-desktopeditors.desktop) ;; *) echo \"\$d\"; exit 1 ;; esac; done"
 check "keyring for apps (VS Code, Brave), unlocked by the login password (greetd's PAM)" dep libpam-gnome-keyring
 check "kite-shell needs the kite-system that knows Balanced, the charge limit and the new desktop (earlyoom spares it)" grep -q 'kite-system (>= 1.4.0)' "$SC"
 
@@ -825,11 +825,11 @@ check "dpkg-query -S: shared files, arch suffix, diversions" ac_py \
 check "installed apps: desktop parts hidden, launcher named after the package wins" ac_py '
 A = "/usr/share/applications/"
 owners = [("thunar", A + "thunar-bulk-rename.desktop"), ("thunar", A + "thunar.desktop"), ("kite-desktop", A + "kite-x.desktop"),
-          ("xfce4-terminal", A + "xfce4-terminal.desktop"), ("vlc", A + "vlc.desktop"), ("ghost", A + "ghost.desktop")]
+          ("xfce4-terminal", A + "xfce4-terminal.desktop"), ("audacity", A + "audacity.desktop"), ("ghost", A + "ghost.desktop")]
 entries = {A + "thunar-bulk-rename.desktop": {"Name": "Bulk Rename"}, A + "thunar.desktop": {"Name": "Files", "Comment": "Browse"},
-           A + "kite-x.desktop": {"Name": "X"}, A + "xfce4-terminal.desktop": {"Name": "Terminal"}, A + "vlc.desktop": {"Name": "VLC media player", "GenericName": "Media player", "Icon": "vlc"}}
+           A + "kite-x.desktop": {"Name": "X"}, A + "xfce4-terminal.desktop": {"Name": "Terminal"}, A + "audacity.desktop": {"Name": "Audacity", "GenericName": "Sound editor", "Icon": "audacity"}}
 r = ac.pick_installed_apps(owners, entries)
-assert [(a["pkg"], a["name"], a["summary"]) for a in r] == [("thunar", "Files", "Browse"), ("vlc", "VLC media player", "Media player")], r'
+assert [(a["pkg"], a["name"], a["summary"]) for a in r] == [("audacity", "Audacity", "Sound editor"), ("thunar", "Files", "Browse")], r'
 check "apt-get -s remove: packages that would go" ac_py \
     'assert ac.parse_simulated_removal("NOTE: This is only a simulation!\nRemv gimp [2.10.38-1]\nRemv gimp-data [2.10.38-1]\n") == ["gimp", "gimp-data"]'
 check "set-up partitions: unpluggable disks only, never the system disk or live stick" ac_py '

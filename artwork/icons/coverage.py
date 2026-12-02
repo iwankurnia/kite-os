@@ -38,7 +38,7 @@ LEFT_TO_APP_PREFIXES = ("brave", "onlyoffice", "code", "vscode", "com.visualstud
 KNOWN_ISO = {
     "brave-browser": "ISO list: brave-browser (brand)", "code": "ISO list: code (brand)",
     "vscode": "ISO list: code (brand)", "onlyoffice-desktopeditors": "ISO list: onlyoffice (brand)",
-    "vlc": "ISO list: vlc (brand)", "blueman": "ISO list: blueman", "blueman-device": "ISO list: blueman",
+    "blueman": "ISO list: blueman", "blueman-device": "ISO list: blueman",
     "printer": "ISO list: system-config-printer", "org.gnome.SimpleScan": "ISO list: simple-scan (brand)",
     "calamares": "ISO list: calamares", "install-debian": "ISO list: calamares-settings-debian",
     "yad": "ISO list: yad (helper dialogs)", "fwupd": "ISO list: fwupd", "preferences-desktop-keyboard":
