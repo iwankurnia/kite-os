@@ -166,12 +166,18 @@ log "live desktop up"
 sleep 8; shot 10-live-desktop
 # The KiteOS desktop: greetd logged the live account in (initial_session),
 # Wayfire and KiteOS's shell run, nothing of XFCE or LightDM is there.
-has   "live: login screen is greetd (KiteOS login screen chosen)" 'echo "greetd=$(systemctl is-active greetd) switch=$(kite-session-switch status | cut -d: -f1)"' '^greetd=active switch=wayland$'
+# kite-session-switch is an administrator's tool in /usr/sbin, which is not
+# on a user's PATH (its status needs no root); kite-idle is the session's own
+# helper in /usr/lib/kite/shell.
+has   "live: login screen is greetd (KiteOS login screen chosen)" 'echo "greetd=$(systemctl is-active greetd) switch=$(/usr/sbin/kite-session-switch status | cut -d: -f1)"' '^greetd=active switch=wayland$'
 has   "live: logged in without a password through greetd, a Wayland session" 'for s in $(loginctl list-sessions --no-legend | awk '"'"'$3 == "kite" { print $1 }'"'"'); do loginctl show-session "$s" -p Service -p Type --value | tr "\n" " "; echo; done' 'greetd wayland'
 has   "live: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf "/usr/lib/kite/shell/kite-shell( |\$)")"' '^wayfire=1 shell=1$'
 has   "live: the taskbar is on screen (layer surface kite-panel)" "$GUI"' kite-wf call window-rules/list-views | grep -c "\"kite-panel\""' '^[1-9]'
 has   "live: the shell's polkit agent answers password prompts" 'grep -h "polkitagent: registered" ~/.cache/kite/shell.log' 'registered for session'
-has   "live: no lock for being idle (nobody knows the live password)" 'kite-idle --print' '^swayidle -w before-sleep'
+# Nothing locks the live session: not for being idle, not before sleep, not
+# when logind asks. Both what kite-idle would start and the swayidle that
+# kite-autostart did start.
+has   "live: no lock for being idle or sleep (nobody knows the live password)" 'o=$(/usr/lib/kite/shell/kite-idle --print 2>&1); r=$(pgrep -a swayidle); case "$o $r" in *kite-lock*) echo "LOCKS: $o / $r" ;; "swayidle -w"*swayidle\ -w*) echo "NO-LOCK: $r" ;; *) echo "UNEXPECTED: $o / ${r:-no swayidle running}" ;; esac' '^NO-LOCK: '
 lacks "live: no XFCE, LightDM or picom installed" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" "xfce4*" xfwm4 "lightdm*" picom 2>/dev/null' '^ii '
 has   "live: VLC plays audio and video by default" "$GUI"' echo "$(xdg-mime query default video/mp4) $(xdg-mime query default audio/mpeg) $(command -v vlc)"' '^vlc.desktop vlc.desktop /usr/bin/vlc$'
 has   "live: folders open in KiteOS Files" "$GUI"' xdg-mime query default inode/directory' '^kite-files.desktop$'
@@ -197,6 +203,8 @@ vm 'sudo umount /mnt/kite-external 2>/dev/null; true' 30 >/dev/null
 k usb "$VM" del >/dev/null 2>&1 || true
 
 # ------------------------------------------------------------- installer --
+# "Next" is the accent-filled button (white words), which the screen-wide
+# OCR skips: kitevm.py's find then reads each filled button on its own.
 next() { k clicktext "$VM" 'Next' 60 --last >/dev/null || die "no Next button ($1)"; sleep "${2:-6}"; }
 # Click through the installer in the running live session and wait for it to
 # finish. $1 goes in front of the check names and $2 in front of the file
@@ -251,8 +259,9 @@ run_installer() {
         elif grep -q 'English (US)' <<< "$SUMMARY"; then row PASS "installer: keyboard stays English (US)" "on the Summary page"
         else row FAIL "installer: keyboard stays English (US)" "keyboard layout not read on the Summary page"; fi
     fi
-    # The sidebar also says "Install": take the button right of "Back".
-    k clicktext "$VM" '^Back$' 60 --last --dx 86 >/dev/null || die "no Back/Install buttons on the Summary page"
+    # The sidebar also says "Install": take the button right of "Back" (the
+    # word, should the OCR join it to its neighbours on one line).
+    k clicktext "$VM" '\bBack\b' 60 --last --dx 86 >/dev/null || die "no Back/Install buttons on the Summary page"
     sleep 4; shot "${S}39-inst-confirm"
     k clicktext "$VM" 'Install Now' 60 >/dev/null || die "no Install Now in the confirm dialog"
     TI=$(date +%s)
@@ -321,10 +330,10 @@ has   "installed: ESP mounted umask=0077" 'findmnt -no OPTIONS /boot/efi' 'fmask
 has   "installed: GPT partition table (UEFI)" 'lsblk -dno PTTYPE /dev/nvme0n1' '^gpt$'
 has   "installed: Debian's UEFI boot loader package kept, the installer's copy of the BIOS one gone" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev} " grub-efi-amd64 2>/dev/null; test -e /usr/share/kite/bios || echo COPY-GONE' 'grub-efi-amd64=ii .*COPY-GONE'
 lacks "installed: no BIOS boot loader package on a UEFI computer" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev} " grub-pc 2>/dev/null' 'grub-pc=ii'
-has   "installed: login screen = greetd with the KiteOS login screen" 'echo "greetd=$(systemctl is-active greetd) dm=$(cat /etc/X11/default-display-manager) switch=$(kite-session-switch status | cut -d: -f1)"' '^greetd=active dm=/usr/sbin/greetd switch=wayland$'
+has   "installed: login screen = greetd with the KiteOS login screen" 'echo "greetd=$(systemctl is-active greetd) dm=$(cat /etc/X11/default-display-manager) switch=$(/usr/sbin/kite-session-switch status | cut -d: -f1)"' '^greetd=active dm=/usr/sbin/greetd switch=wayland$'
 has   "installed: logged in at the login screen, through greetd, a Wayland session" 'for s in $(loginctl list-sessions --no-legend | awk '"'"'$3 == "'"$LOGIN"'" { print $1 }'"'"'); do loginctl show-session "$s" -p Service -p Type --value | tr "\n" " "; echo; done' 'greetd wayland'
 lacks "installed: the live system's automatic login and idle setting are gone" 'cat /etc/kite/greetd.toml ~/.config/kite/idle.conf /etc/skel/.config/kite/idle.conf 2>/dev/null' 'initial_session|KiteOS live session'
-has   "installed: the screen locks after a while (kite-idle)" 'kite-idle --print' '^swayidle -w timeout [0-9]+ /usr/bin/kite-lock'
+has   "installed: the screen locks after a while and before sleep (kite-idle)" 'pgrep -a swayidle' 'swayidle -w .*timeout [0-9]+ /usr/bin/kite-lock .*before-sleep /usr/bin/kite-lock'
 has   "installed: the shell's polkit agent answers password prompts" 'grep -h "polkitagent: registered" ~/.cache/kite/shell.log' 'registered for session'
 lacks "installed: no XFCE, LightDM or picom" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" "xfce4*" xfwm4 "lightdm*" picom 2>/dev/null' '^ii '
 lacks "installed: the installer's Qt Wayland plug-in removed with it" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" qt6-wayland calamares 2>/dev/null' '^ii '

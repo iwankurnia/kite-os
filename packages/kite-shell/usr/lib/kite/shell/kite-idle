@@ -16,7 +16,10 @@
 # as KiteOS 1.x had them. Whether to dim or sleep is decided when the time
 # comes (kite-idle-sleep): by the power source then, a logind inhibitor or a
 # playing media player keeping it awake. The screen is switched off by the
-# compositor ([idle] dpms_timeout).
+# compositor ([idle] dpms_timeout). In the live session (boot=live on the
+# kernel's command line) nothing here locks the screen, not for being idle,
+# not before sleep and not when logind asks: nobody trying KiteOS from the
+# stick knows the live account's password.
 #
 # This script ends by becoming swayidle, so one process remains. swayidle
 # sleeps until the compositor tells it that the seat is idle (the
@@ -29,7 +32,7 @@ DEFAULT=600
 ON_BATTERY=300
 
 case ${1:-} in
-    -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --print) print=1 ;;
     "") print=0 ;;
     *) echo "kite-idle: unknown option $1 (see --help)" >&2; exit 2 ;;
@@ -56,6 +59,11 @@ if [ -r "$conf" ]; then
     v=$(own SLEEP_PLUGGED_IN); [ -n "$v" ] && sleep_plugged=$v
 fi
 
+live=0
+case " $(cat "${KITE_CMDLINE:-/proc/cmdline}" 2>/dev/null) " in
+    *" boot=live "*) live=1 lock_after=0 ;;
+esac
+
 set -- -w
 [ "$dim" -gt 0 ] && set -- "$@" timeout "$dim" "$HELPER dim" resume "$HELPER undim"
 [ "$lock_after" -gt 0 ] && set -- "$@" timeout "$lock_after" "$LOCK"
@@ -65,7 +73,7 @@ first=$sleep_battery second=$sleep_plugged
 if [ "$second" -lt "$first" ]; then first=$sleep_plugged second=$sleep_battery; fi
 [ "$first" -gt 0 ] && set -- "$@" timeout "$first" "$HELPER sleep $first"
 [ "$second" -gt 0 ] && [ "$second" != "$first" ] && set -- "$@" timeout "$second" "$HELPER sleep $second"
-set -- "$@" before-sleep "$LOCK" lock "$LOCK"
+[ "$live" = 1 ] || set -- "$@" before-sleep "$LOCK" lock "$LOCK"
 
 if [ "$print" = 1 ]; then
     echo "swayidle $*"

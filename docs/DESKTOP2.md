@@ -566,7 +566,8 @@ softened wallpaper, clock, card with picture, password (python3-pam, service
 `kite-lock`, worker thread), wrong-password message, Caps Lock hint, battery,
 Sleep; `/usr/bin/kite-lock` returns once the screen is covered; nothing in
 memory while unlocked. `kite-idle` (sh, execs `swayidle -w`: lock after
-`LOCK_AFTER`, before sleep, on logind's lock signal). `kite-greeter` for
+`LOCK_AFTER`, before sleep, on logind's lock signal; none of the three in
+the live session, `boot=live`). `kite-greeter` for
 greetd inside `cage -s`: same look, people list, session chooser, power
 buttons, greetd's JSON IPC incl. multi-step PAM; `greetd.toml` (user
 `_greetd`). `/usr/sbin/kite-session-switch wayland|x11|status` (root, never

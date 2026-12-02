@@ -8,8 +8,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 IDLE = os.path.abspath(os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr", "lib", "kite", "shell", "kite-idle"))
 
 
-def run(tmp_path, power=None, conf=None, *args):
+def run(tmp_path, power=None, conf=None, *args, cmdline="BOOT_IMAGE=/boot/vmlinuz root=UUID=x ro quiet"):
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp_path)}
+    (tmp_path / "cmdline").write_text(cmdline + "\n")
+    env["KITE_CMDLINE"] = str(tmp_path / "cmdline")
     state = tmp_path / "power"
     if power is not None:
         state.write_text(power + "\n")
@@ -41,6 +43,28 @@ def test_own_time_wins(tmp_path):
 def test_zero_never_locks_for_idleness_but_still_before_sleep(tmp_path):
     out = run(tmp_path, None, "LOCK_AFTER=0\n").stdout.strip()
     assert out == "swayidle -w %s %s before-sleep %s lock %s" % (DIM, SLEEP, LOCK, LOCK)
+
+
+LIVE = "BOOT_IMAGE=/live/vmlinuz boot=live components quiet splash username=kite"
+
+
+@pytest.mark.parametrize("power", [None, "saving"])
+def test_live_session_never_locks(tmp_path, power):
+    # Nobody trying KiteOS from the stick knows the live password: no lock
+    # for being idle, before sleep or on logind's lock signal; dimming and
+    # sleep stay.
+    out = run(tmp_path, power, None, cmdline=LIVE).stdout.strip()
+    assert out == "swayidle -w %s %s" % (DIM, SLEEP)
+
+
+def test_live_session_never_locks_whatever_idle_conf_says(tmp_path):
+    out = run(tmp_path, None, "LOCK_AFTER=60\n", cmdline=LIVE).stdout
+    assert LOCK not in out
+
+
+def test_live_only_when_boot_live_is_a_whole_word(tmp_path):
+    out = run(tmp_path, None, None, cmdline="root=UUID=x noboot=livex").stdout
+    assert "before-sleep %s lock %s" % (LOCK, LOCK) in out
 
 
 def test_conf_is_read_not_run(tmp_path):

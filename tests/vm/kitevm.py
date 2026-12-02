@@ -165,11 +165,64 @@ def ocr(name):
 
 def find_text(name, text, last=False):
     """Screen position (x, y) of the middle of the first (or lowest) OCR line
-    part matching the regex TEXT, or None. tesseract reads a 2x grey copy."""
+    part matching the regex TEXT, or None. tesseract reads a 2x grey copy.
+
+    First the whole screen as sparse text (--psm 11), which reads scattered
+    labels best. That takes a button filled with a colour (KiteOS 2's accent
+    "Next" and "Install": white words on the accent) for a picture and skips
+    its words, so when it finds nothing, each such button is read on its own
+    (filled_buttons) and the middle of the button is returned."""
     out = p(name, "find.png")
     shot(name, out)
     big = p(name, "find-big.png")
     subprocess.run(["convert", out, "-resize", "200%", "-colorspace", "Gray", big], check=True)
+    hits = _find_in(big, text)
+    if not hits:
+        rx = re.compile(text, re.I)
+        hits = [(x + w // 2, y + h // 2) for x, y, w, h, words in filled_buttons(name, out, big)
+                if rx.search(words)]
+    if not hits:
+        return None
+    hits.sort(key=lambda h: (h[1], h[0]))
+    return hits[-1] if last else hits[0]
+
+
+def filled_buttons(name, out, big):
+    """(x, y, w, h, words) of every button-shaped patch of strong colour on the
+    screenshot OUT (an accent-filled button), its words read by tesseract
+    from BIG (the 2x grey copy) cut to the button and turned light-on-dark
+    into dark-on-light."""
+    # Saturation (HSB: the grey and the near-white window colours stay low),
+    # closed so the words do not cut holes in the patch.
+    r = subprocess.run(["convert", out, "-colorspace", "HSB", "-channel", "G", "-separate", "+channel",
+                        "-threshold", "40%", "-morphology", "Close", "Disk:3",
+                        "-define", "connected-components:verbose=true",
+                        "-define", "connected-components:area-threshold=300",
+                        "-connected-components", "8", "null:"], capture_output=True, text=True)
+    found = []
+    for line in r.stdout.splitlines():
+        m = re.match(r"\s*\d+: (\d+)x(\d+)\+(\d+)\+(\d+) \S+ (\d+)(?:\.\d*)? (\S+)", line)
+        # Patches only, not the holes between them (black: gray(0),
+        # srgb(0,0,0), black or #000000, as ImageMagick 6 or 7 writes it).
+        if not m or re.match(r"(s?gray\(0%?\)|s?rgba?\((0%?,){2,3}0%?\)|black|#0+)$", m.group(6)):
+            continue
+        w, h, x, y, area = (int(v) for v in m.groups()[:5])
+        # A button: wider than tall, a line of words high, nearly all colour
+        # (not a picture, the wallpaper or a taskbar icon).
+        if not (16 <= h <= 80 and 32 <= w <= 400 and w >= h and area >= 0.8 * w * h):
+            continue
+        crop = p(name, "button.png")
+        inset = 3
+        subprocess.run(["convert", big, "-crop", "%dx%d+%d+%d" % (2 * w - 4 * inset, 2 * h - 4 * inset,
+                                                              2 * x + 2 * inset, 2 * y + 2 * inset),
+                        "+repage", "-negate", crop], check=True)
+        t = subprocess.run(["tesseract", crop, "-", "--psm", "7"], capture_output=True, text=True)
+        found.append((x, y, w, h, " ".join(t.stdout.split())))
+    return found
+
+
+def _find_in(big, text):
+    """Screen positions of the OCR line parts of BIG (a 2x copy) matching TEXT."""
     r = subprocess.run(["tesseract", big, "-", "--psm", "11", "tsv"], capture_output=True, text=True)
     lines = {}
     for row in r.stdout.splitlines()[1:]:
@@ -195,10 +248,7 @@ def find_text(name, text, last=False):
         x0 = min(w[0] for w in sel); y0 = min(w[1] for w in sel)
         x1 = max(w[0] + w[2] for w in sel); y1 = max(w[1] + w[3] for w in sel)
         hits.append(((x0 + x1) // 4, (y0 + y1) // 4))
-    if not hits:
-        return None
-    hits.sort(key=lambda h: (h[1], h[0]))
-    return hits[-1] if last else hits[0]
+    return hits
 
 
 def click_text(name, text, timeout=60, last=False, dx=0, dy=0):
