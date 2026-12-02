@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <!-- "Kites": three faceted kites in a clear sky (light) -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9FD3FF"/><stop offset="0.65" stop-color="#D8ECFF"/><stop offset="1" stop-color="#FFF3E0"/></linearGradient>
+    <filter id="cl" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="26"/></filter>
+    <filter id="gw" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="40"/></filter>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <g fill="#FFFFFF" opacity=".85" filter="url(#cl)"><ellipse cx="380" cy="820" rx="420" ry="90"/><ellipse cx="560" cy="760" rx="240" ry="90"/><ellipse cx="1560" cy="900" rx="460" ry="100"/><ellipse cx="1420" cy="840" rx="220" ry="90"/><ellipse cx="1500" cy="260" rx="260" ry="50"/></g>
+  <circle cx="1120" cy="380" r="260" fill="#FFFFFF" opacity=".35" filter="url(#gw)"/>
+  <g transform="translate(1120 360) rotate(14) scale(0.95)"><path d="M0 -150 L100 -20 L0 -20 Z" fill="#7DD3FC"/><path d="M100 -20 L0 200 L0 -20 Z" fill="#2563EB"/><path d="M0 200 L-100 -20 L0 -20 Z" fill="#6366F1"/><path d="M-100 -20 L0 -150 L0 -20 Z" fill="#38BDF8"/><path d="M0 -150 L100 -20 L0 200 L-100 -20 Z" fill="none" stroke="#FFFFFF" stroke-opacity=".45" stroke-width="3" stroke-linejoin="round"/><path d="M0 200 C40 300 -60 380 10 470 C70 550 -30 620 20 700" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" opacity=".7"/></g>
+  <g transform="translate(1380 520) rotate(-10) scale(0.62)"><path d="M0 -150 L100 -20 L0 -20 Z" fill="#F9A8D4"/><path d="M100 -20 L0 200 L0 -20 Z" fill="#DB2777"/><path d="M0 200 L-100 -20 L0 -20 Z" fill="#A21CAF"/><path d="M-100 -20 L0 -150 L0 -20 Z" fill="#F472B6"/><path d="M0 -150 L100 -20 L0 200 L-100 -20 Z" fill="none" stroke="#FFFFFF" stroke-opacity=".45" stroke-width="3" stroke-linejoin="round"/><path d="M0 200 C40 300 -60 380 10 470 C70 550 -30 620 20 700" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" opacity=".6"/></g>
+  <g transform="translate(830 520) rotate(24) scale(0.45)"><path d="M0 -150 L100 -20 L0 -20 Z" fill="#FDE68A"/><path d="M100 -20 L0 200 L0 -20 Z" fill="#F59E0B"/><path d="M0 200 L-100 -20 L0 -20 Z" fill="#EA580C"/><path d="M-100 -20 L0 -150 L0 -20 Z" fill="#FCD34D"/><path d="M0 -150 L100 -20 L0 200 L-100 -20 Z" fill="none" stroke="#FFFFFF" stroke-opacity=".45" stroke-width="3" stroke-linejoin="round"/><path d="M0 200 C40 300 -60 380 10 470 C70 550 -30 620 20 700" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" opacity=".55"/></g>
+</svg>

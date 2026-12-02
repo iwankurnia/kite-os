@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <!-- Login "Tide": calm bands of sea (light) -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F0FBFF"/><stop offset="1" stop-color="#E0F7FA"/></linearGradient>
+    <filter id="s" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="6"/></filter>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#bg)"/>
+  <path d="M-50 520 C300 430 600 600 960 520 C1320 440 1620 590 1970 500 V1130 H-50 Z" fill="#E0F7FA" filter="url(#s)"/>
+  <path d="M-50 520 C300 430 600 600 960 520 C1320 440 1620 590 1970 500" fill="none" stroke="#FFFFFF" stroke-opacity=".6" stroke-width="3" filter="url(#s)"/>
+  <path d="M-50 630 C300 540 600 710 960 630 C1320 550 1620 700 1970 610 V1130 H-50 Z" fill="#B9EDF2" filter="url(#s)"/>
+  <path d="M-50 630 C300 540 600 710 960 630 C1320 550 1620 700 1970 610" fill="none" stroke="#FFFFFF" stroke-opacity=".6" stroke-width="3" filter="url(#s)"/>
+  <path d="M-50 740 C300 650 600 820 960 740 C1320 660 1620 810 1970 720 V1130 H-50 Z" fill="#8FDDE8" filter="url(#s)"/>
+  <path d="M-50 740 C300 650 600 820 960 740 C1320 660 1620 810 1970 720" fill="none" stroke="#FFFFFF" stroke-opacity=".6" stroke-width="3" filter="url(#s)"/>
+  <path d="M-50 850 C300 760 600 930 960 850 C1320 770 1620 920 1970 830 V1130 H-50 Z" fill="#62C6DA" filter="url(#s)"/>
+  <path d="M-50 850 C300 760 600 930 960 850 C1320 770 1620 920 1970 830" fill="none" stroke="#FFFFFF" stroke-opacity=".6" stroke-width="3" filter="url(#s)"/>
+  <path d="M-50 960 C300 870 600 1040 960 960 C1320 880 1620 1030 1970 940 V1130 H-50 Z" fill="#3AA9C9" filter="url(#s)"/>
+  <path d="M-50 960 C300 870 600 1040 960 960 C1320 880 1620 1030 1970 940" fill="none" stroke="#FFFFFF" stroke-opacity=".6" stroke-width="3" filter="url(#s)"/>
+</svg>

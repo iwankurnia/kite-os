@@ -1,7 +1,8 @@
 #!/bin/sh
 # Choose the login screen background (the KiteOS login screen, kite-greeter).
 #   kite-login-theme                    show the current one and the choices
-#   sudo kite-login-theme frosted|aurora|dusk
+#   sudo kite-login-theme frosted|aurora|dusk|haze|tide|ember|prism
+#                       (haze, tide, ember and prism also as NAME-dark)
 #   sudo kite-login-theme /path/to/picture.jpg     your own picture
 #   sudo kite-login-theme accent        the accent colour again, for the current one
 # The choice is one line, background=PICTURE, in /etc/kite/login.conf, which
@@ -66,9 +67,9 @@ case "${1:-}" in
             "$dir"/login-*.jpg) n=${bg#"$dir"/login-}; echo "login screen: ${n%.jpg}" ;;
             *) echo "login screen: own picture ($bg)" ;;
         esac
-        echo "choices: frosted (light), aurora (dark), dusk (evening), or a picture file"
+        echo "choices: frosted (light), aurora (dark), dusk (evening), haze, tide, ember, prism (each also NAME-dark), or a picture file"
         ;;
-    frosted|aurora|dusk)
+    frosted|aurora|dusk|haze|haze-dark|tide|tide-dark|ember|ember-dark|prism|prism-dark)
         need_root "$1"
         write_conf "$dir/login-$1.jpg"
         rm -f "$store"/login-background.*
@@ -79,7 +80,7 @@ case "${1:-}" in
         write_accent "$(current)"
         ;;
     -*)
-        echo "usage: kite-login-theme [frosted|aurora|dusk|PICTURE|accent]" >&2
+        echo "usage: kite-login-theme [frosted|aurora|dusk|haze|tide|ember|prism[-dark]|PICTURE|accent]" >&2
         exit 2
         ;;
     */*|*.jpg|*.jpeg|*.png|*.JPG|*.JPEG|*.PNG)
@@ -100,7 +101,7 @@ case "${1:-}" in
         echo "The login screen now uses your picture (from the next time it appears)."
         ;;
     *)
-        echo "usage: kite-login-theme [frosted|aurora|dusk|PICTURE|accent]" >&2
+        echo "usage: kite-login-theme [frosted|aurora|dusk|haze|tide|ember|prism[-dark]|PICTURE|accent]" >&2
         exit 2
         ;;
 esac

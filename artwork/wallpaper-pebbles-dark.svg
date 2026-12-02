@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <!-- "Pebbles": soft lit spheres and one glass bubble (dark) -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#1A1B2E"/><stop offset="1" stop-color="#0D0E17"/></linearGradient>
+    <filter id="shadow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="22"/></filter>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="80"/></filter>
+    <radialGradient id="gl" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFFFFF" stop-opacity=".9"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient>
+    <radialGradient id="b0" cx="0.5" cy="0.5" r="0.62" fx="0.34" fy="0.28"><stop offset="0" stop-color="#F472B6"/><stop offset="0.55" stop-color="#9D174D"/><stop offset="1" stop-color="#3B0A24"/></radialGradient>
+    <radialGradient id="b1" cx="0.5" cy="0.5" r="0.62" fx="0.34" fy="0.28"><stop offset="0" stop-color="#5EEAD4"/><stop offset="0.55" stop-color="#0F766E"/><stop offset="1" stop-color="#042F2E"/></radialGradient>
+    <radialGradient id="b2" cx="0.5" cy="0.5" r="0.62" fx="0.34" fy="0.28"><stop offset="0" stop-color="#FCD34D"/><stop offset="0.55" stop-color="#B45309"/><stop offset="1" stop-color="#3B1D06"/></radialGradient>
+    <radialGradient id="b3" cx="0.5" cy="0.5" r="0.62" fx="0.34" fy="0.28"><stop offset="0" stop-color="#A5B4FC"/><stop offset="0.55" stop-color="#4338CA"/><stop offset="1" stop-color="#1E1B4B"/></radialGradient>
+    <radialGradient id="b4" cx="0.5" cy="0.5" r="0.62" fx="0.34" fy="0.28"><stop offset="0" stop-color="#F9A8D4"/><stop offset="0.55" stop-color="#BE185D"/><stop offset="1" stop-color="#3B0A24"/></radialGradient>
+    <radialGradient id="glass" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0"/><stop offset="0.8" stop-color="#FFFFFF" stop-opacity=".10"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".5"/></radialGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#bg)"/>
+  <ellipse cx="1150" cy="600" rx="560" ry="340" fill="#6D28D9" opacity=".35" filter="url(#glow)"/>
+  <ellipse cx="1237" cy="778" rx="207" ry="50" fill="#000000" opacity=".55" filter="url(#shadow)"/>
+  <ellipse cx="1517" cy="572" rx="135" ry="33" fill="#000000" opacity=".55" filter="url(#shadow)"/>
+  <ellipse cx="930" cy="814" rx="108" ry="26" fill="#000000" opacity=".55" filter="url(#shadow)"/>
+  <ellipse cx="1443" cy="850" rx="85" ry="20" fill="#000000" opacity=".55" filter="url(#shadow)"/>
+  <ellipse cx="777" cy="486" rx="63" ry="15" fill="#000000" opacity=".55" filter="url(#shadow)"/>
+  <circle cx="1180" cy="560" r="230" fill="url(#b0)"/>
+  <ellipse cx="1106" cy="463" rx="73" ry="46" fill="url(#gl)" opacity=".55"/>
+  <circle cx="1480" cy="430" r="150" fill="url(#b1)"/>
+  <ellipse cx="1432" cy="367" rx="48" ry="30" fill="url(#gl)" opacity=".55"/>
+  <circle cx="900" cy="700" r="120" fill="url(#b2)"/>
+  <ellipse cx="861" cy="649" rx="38" ry="24" fill="url(#gl)" opacity=".55"/>
+  <circle cx="1420" cy="760" r="95" fill="url(#b3)"/>
+  <ellipse cx="1389" cy="720" rx="30" ry="19" fill="url(#gl)" opacity=".55"/>
+  <circle cx="760" cy="420" r="70" fill="url(#b4)"/>
+  <ellipse cx="737" cy="390" rx="22" ry="14" fill="url(#gl)" opacity=".55"/>
+  <circle cx="1010" cy="430" r="150" fill="url(#glass)" stroke="#FFFFFF" stroke-opacity=".45" stroke-width="2"/>
+  <path d="M920 340 A130 130 0 0 1 1060 300" fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round" opacity=".55"/>
+</svg>

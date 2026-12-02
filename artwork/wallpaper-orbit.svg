@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <!-- "Orbit": a planet's rim of light, rings and two moons (light) -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E8F1FF"/><stop offset="1" stop-color="#FDF2F8"/></linearGradient>
+    <radialGradient id="planet" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#F5F7FF"/><stop offset="0.88" stop-color="#D4DCFF"/><stop offset="0.97" stop-color="#8B95F5"/><stop offset="1" stop-color="#F9A8D4"/></radialGradient>
+    <filter id="halo" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="40"/></filter>
+    <filter id="soft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="2"/></filter>
+    <radialGradient id="moon" cx="0.5" cy="0.5" r="0.6" fx="0.32" fy="0.3"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.6" stop-color="#FBCFE8"/><stop offset="1" stop-color="#C084FC"/></radialGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#bg)"/>
+  <circle cx="960" cy="2050" r="1240" fill="none" stroke="#F0ABFC" stroke-width="40" opacity=".9" filter="url(#halo)"/>
+  <circle cx="960" cy="2050" r="1240" fill="url(#planet)"/>
+  <g fill="none" stroke="#818CF8" filter="url(#soft)"><ellipse cx="960" cy="620" rx="820" ry="150" stroke-width="2" opacity=".45" transform="rotate(-8 960 620)"/><ellipse cx="960" cy="620" rx="660" ry="118" stroke-width="1.5" opacity=".35" transform="rotate(-8 960 620)"/></g>
+  <circle cx="1440" cy="520" r="62" fill="url(#moon)"/>
+  <circle cx="520" cy="640" r="18" fill="url(#moon)" opacity=".9"/>
+</svg>

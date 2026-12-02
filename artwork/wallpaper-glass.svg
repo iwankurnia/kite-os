@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <!-- "Glass": frosted panes over colour (light) -->
+  <defs>
+    <filter id="b1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="70"/></filter>
+    <filter id="b2" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="140"/></filter>
+    <g id="blobs"><circle cx="520" cy="360" r="330" fill="#F9A8D4"/><circle cx="1380" cy="300" r="380" fill="#93C5FD"/><circle cx="1180" cy="820" r="340" fill="#99F6E4"/><circle cx="560" cy="860" r="280" fill="#C4B5FD"/><circle cx="960" cy="560" r="200" fill="#FDE68A"/></g>
+    <linearGradient id="sheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity=".5"/><stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".06"/></linearGradient>
+    <clipPath id="c0"><path d="M640 250 h560 a40 40 0 0 1 40 40 v420 a40 40 0 0 1 -40 40 h-560 a40 40 0 0 1 -40 -40 v-420 a40 40 0 0 1 40 -40 Z" transform="rotate(-8 920 500)"/></clipPath>
+    <clipPath id="c1"><path d="M1020 420 h420 a36 36 0 0 1 36 36 v330 a36 36 0 0 1 -36 36 h-420 a36 36 0 0 1 -36 -36 v-330 a36 36 0 0 1 36 -36 Z" transform="rotate(6 1230 620)"/></clipPath>
+    <clipPath id="c2"><path d="M420 560 h300 a30 30 0 0 1 30 30 v220 a30 30 0 0 1 -30 30 h-300 a30 30 0 0 1 -30 -30 v-220 a30 30 0 0 1 30 -30 Z" transform="rotate(-14 570 700)"/></clipPath>
+  </defs>
+  <rect width="1920" height="1080" fill="#EEF1FB"/>
+  <g filter="url(#b1)" opacity=".85"><use href="#blobs"/></g>
+  <g clip-path="url(#c0)"><rect width="1920" height="1080" fill="#EEF1FB"/><g filter="url(#b2)" opacity="1"><use href="#blobs"/></g></g>
+  <path d="M640 250 h560 a40 40 0 0 1 40 40 v420 a40 40 0 0 1 -40 40 h-560 a40 40 0 0 1 -40 -40 v-420 a40 40 0 0 1 40 -40 Z" transform="rotate(-8 920 500)" fill="#FFFFFF" fill-opacity=".28"/>
+  <path d="M640 250 h560 a40 40 0 0 1 40 40 v420 a40 40 0 0 1 -40 40 h-560 a40 40 0 0 1 -40 -40 v-420 a40 40 0 0 1 40 -40 Z" transform="rotate(-8 920 500)" fill="url(#sheen)" stroke="#FFFFFF" stroke-opacity=".9" stroke-width="2"/>
+  <g clip-path="url(#c1)"><rect width="1920" height="1080" fill="#EEF1FB"/><g filter="url(#b2)" opacity="1"><use href="#blobs"/></g></g>
+  <path d="M1020 420 h420 a36 36 0 0 1 36 36 v330 a36 36 0 0 1 -36 36 h-420 a36 36 0 0 1 -36 -36 v-330 a36 36 0 0 1 36 -36 Z" transform="rotate(6 1230 620)" fill="#FFFFFF" fill-opacity=".28"/>
+  <path d="M1020 420 h420 a36 36 0 0 1 36 36 v330 a36 36 0 0 1 -36 36 h-420 a36 36 0 0 1 -36 -36 v-330 a36 36 0 0 1 36 -36 Z" transform="rotate(6 1230 620)" fill="url(#sheen)" stroke="#FFFFFF" stroke-opacity=".9" stroke-width="2"/>
+  <g clip-path="url(#c2)"><rect width="1920" height="1080" fill="#EEF1FB"/><g filter="url(#b2)" opacity="1"><use href="#blobs"/></g></g>
+  <path d="M420 560 h300 a30 30 0 0 1 30 30 v220 a30 30 0 0 1 -30 30 h-300 a30 30 0 0 1 -30 -30 v-220 a30 30 0 0 1 30 -30 Z" transform="rotate(-14 570 700)" fill="#FFFFFF" fill-opacity=".28"/>
+  <path d="M420 560 h300 a30 30 0 0 1 30 30 v220 a30 30 0 0 1 -30 30 h-300 a30 30 0 0 1 -30 -30 v-220 a30 30 0 0 1 30 -30 Z" transform="rotate(-14 570 700)" fill="url(#sheen)" stroke="#FFFFFF" stroke-opacity=".9" stroke-width="2"/>
+</svg>

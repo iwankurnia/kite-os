@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <!-- Login "Ember": a glow rising behind hills (light) -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE4D6"/><stop offset="0.6" stop-color="#FFC9B5"/><stop offset="1" stop-color="#FF9F8A"/></linearGradient>
+    <radialGradient id="g" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFF7D6" stop-opacity=".95"/><stop offset="0.45" stop-color="#FFB38A" stop-opacity=".45"/><stop offset="1" stop-color="#FFB38A" stop-opacity="0"/></radialGradient>
+    <filter id="s" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="4"/></filter>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <circle cx="960" cy="900" r="720" fill="url(#g)"/>
+  <path d="M-50 780 C400 660 700 820 1000 770 S1600 690 1970 790 V1130 H-50 Z" fill="#F79C8C" filter="url(#s)"/>
+  <path d="M-50 870 C400 750 700 910 1000 860 S1600 810 1970 880 V1130 H-50 Z" fill="#E7778A" filter="url(#s)"/>
+  <path d="M-50 960 C400 840 700 1000 1000 950 S1600 930 1970 970 V1130 H-50 Z" fill="#C85A84" filter="url(#s)"/>
+</svg>

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <!-- "Peaks": layered ridges under a low sun (light) -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#BFD7FF"/><stop offset="0.55" stop-color="#FBD5E0"/><stop offset="1" stop-color="#FFE7C7"/></linearGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFD39A" stop-opacity=".9"/><stop offset="1" stop-color="#FFD39A" stop-opacity="0"/></radialGradient>
+    <filter id="mist" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="30"/></filter>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <circle cx="840" cy="380" r="340" fill="url(#sun)"/>
+  <circle cx="840" cy="380" r="75" fill="#FFF7E0"/>
+  <path d="M0 610 L140 560 L260 600 L400 500 L520 560 L660 470 L800 540 L930 450 L1060 520 L1200 470 L1340 540 L1480 480 L1620 560 L1780 500 L1920 560 V1080 H0 Z" fill="#C9C3F0" stroke="#C9C3F0" stroke-width="6" stroke-linejoin="round"/>
+  <rect x="-100" y="670" width="2120" height="60" fill="#FFFFFF" opacity=".45" filter="url(#mist)"/>
+  <path d="M0 690 L180 620 L320 660 L470 580 L610 650 L760 590 L900 660 L1080 560 L1230 640 L1380 600 L1540 670 L1700 610 L1920 680 V1080 H0 Z" fill="#A9A3E3" stroke="#A9A3E3" stroke-width="6" stroke-linejoin="round"/>
+  <rect x="-100" y="750" width="2120" height="60" fill="#FFFFFF" opacity=".45" filter="url(#mist)"/>
+  <path d="M0 770 L200 700 L380 760 L560 680 L720 750 L900 700 L1060 770 L1260 690 L1440 760 L1640 710 L1920 770 V1080 H0 Z" fill="#8580CF" stroke="#8580CF" stroke-width="6" stroke-linejoin="round"/>
+  <rect x="-100" y="830" width="2120" height="60" fill="#FFFFFF" opacity=".45" filter="url(#mist)"/>
+  <path d="M0 860 L260 790 L520 850 L760 800 L1000 860 L1260 800 L1520 860 L1760 810 L1920 850 V1080 H0 Z" fill="#6461B4" stroke="#6461B4" stroke-width="6" stroke-linejoin="round"/>
+  <rect x="-100" y="920" width="2120" height="60" fill="#FFFFFF" opacity=".45" filter="url(#mist)"/>
+  <path d="M0 960 L320 900 L700 950 L1060 905 L1420 955 L1720 915 L1920 945 V1080 H0 Z" fill="#454594" stroke="#454594" stroke-width="6" stroke-linejoin="round"/>
+</svg>

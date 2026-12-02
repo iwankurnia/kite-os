@@ -35,7 +35,10 @@ from .. import accounts, password, util, widgets  # noqa: E402
 from ..formdialog import FormDialog  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
-CHOICES = (("frosted", "Frosted"), ("aurora", "Aurora"), ("dusk", "Dusk"))
+# kite-login-theme's names; the newer pictures come as light and dark pairs.
+CHOICES = (("frosted", "Frosted"), ("aurora", "Aurora"), ("dusk", "Dusk"),
+           ("haze", "Haze"), ("haze-dark", "Haze dark"), ("tide", "Tide"), ("tide-dark", "Tide dark"),
+           ("ember", "Ember"), ("ember-dark", "Ember dark"), ("prism", "Prism"), ("prism-dark", "Prism dark"))
 AVATAR = 96
 THUMB = (152, 86)
 
@@ -332,7 +335,8 @@ class Page(BasePage):
     def mark_background(self, current):
         for key, child in self.backgrounds.items():
             context = child.get_style_context()
-            if current.startswith(key) or ("login-%s" % key) in current:
+            # "haze (default)" or "haze"; exact, so "haze" is not also "haze-dark"
+            if current.split(" (", 1)[0] == key or current.endswith("/login-%s.jpg)" % key):
                 context.add_class("kite-chosen")
             else:
                 context.remove_class("kite-chosen")

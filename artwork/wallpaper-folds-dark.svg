@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <!-- "Folds": layered paper curves from two corners (dark) -->
+  <defs>
+    <filter id="ds" x="-10%" y="-10%" width="120%" height="120%"><feDropShadow dx="10" dy="-10" stdDeviation="16" flood-color="#000000" flood-opacity=".45"/></filter>
+    <filter id="ds2" x="-10%" y="-10%" width="120%" height="120%"><feDropShadow dx="-10" dy="10" stdDeviation="16" flood-color="#000000" flood-opacity=".45"/></filter>
+    <linearGradient id="lit" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity=".08"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="#082A2B"/>
+  <path d="M-40 100 C525 51 825 541 1080 590 C1380 639 1530 933 1500 1120 L-40 1120 Z" fill="#0B3B3C" filter="url(#ds)"/>
+  <path d="M-40 100 C525 51 825 541 1080 590 C1380 639 1530 933 1500 1120 L-40 1120 Z" fill="url(#lit)"/>
+  <path d="M-40 237 C451 195 709 616 928 658 C1186 700 1315 953 1290 1120 L-40 1120 Z" fill="#0E4F4F" filter="url(#ds)"/>
+  <path d="M-40 237 C451 195 709 616 928 658 C1186 700 1315 953 1290 1120 L-40 1120 Z" fill="url(#lit)"/>
+  <path d="M-40 374 C378 339 594 691 777 727 C993 762 1101 974 1080 1120 L-40 1120 Z" fill="#126363" filter="url(#ds)"/>
+  <path d="M-40 374 C378 339 594 691 777 727 C993 762 1101 974 1080 1120 L-40 1120 Z" fill="url(#lit)"/>
+  <path d="M-40 511 C304 483 478 767 626 795 C800 824 887 994 869 1120 L-40 1120 Z" fill="#17797A" filter="url(#ds)"/>
+  <path d="M-40 511 C304 483 478 767 626 795 C800 824 887 994 869 1120 L-40 1120 Z" fill="url(#lit)"/>
+  <path d="M-40 648 C230 627 362 842 475 864 C607 885 673 1015 659 1120 L-40 1120 Z" fill="#1E9090" filter="url(#ds)"/>
+  <path d="M-40 648 C230 627 362 842 475 864 C607 885 673 1015 659 1120 L-40 1120 Z" fill="url(#lit)"/>
+  <path d="M-40 786 C157 771 247 918 323 933 C413 947 458 1035 449 1120 L-40 1120 Z" fill="#2BA7A2" filter="url(#ds)"/>
+  <path d="M-40 786 C157 771 247 918 323 933 C413 947 458 1035 449 1120 L-40 1120 Z" fill="url(#lit)"/>
+  <path d="M1960 620 C1650 651 1425 310 1245 279 C1065 248 1002 62 1020 -40 L1960 -40 Z" fill="#0E4F4F" filter="url(#ds2)"/>
+  <path d="M1960 496 C1704 520 1524 248 1380 223 C1236 198 1185 49 1200 -40 L1960 -40 Z" fill="#126363" filter="url(#ds2)"/>
+  <path d="M1960 372 C1758 390 1623 186 1515 167 C1407 148 1369 37 1380 -40 L1960 -40 Z" fill="#17797A" filter="url(#ds2)"/>
+  <path d="M1960 247 C1812 260 1722 123 1650 111 C1578 99 1552 24 1560 -40 L1960 -40 Z" fill="#1E9090" filter="url(#ds2)"/>
+</svg>
