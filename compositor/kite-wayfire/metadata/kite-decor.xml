@@ -2,7 +2,7 @@
 <wayfire>
 	<plugin name="kite-decor">
 		<_short>KiteOS title bars</_short>
-		<_long>A light title bar with Windows 11 caption buttons and a thin frame for windows that do not draw their own.</_long>
+		<_long>A title bar with Windows 11 caption buttons and a thin frame for windows that do not draw their own. Light by default; the shell writes dark colours in dark and mixed mode, and hover fills and the shadow follow the bar colour.</_long>
 		<category>Effects</category>
 		<option name="font" type="string">
 			<_short>Title font</_short>

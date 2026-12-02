@@ -137,12 +137,59 @@ inline void box_shadow(cairo_t *cr, double x, double y, double w, double h, doub
     cairo_surface_destroy(mask);
 }
 
-// The floating-card shadow of the design (Windows 11's flyouts):
-// 0 8px 24px black at 14 % plus 0 2px 6px black at 8 %.
-inline void card_shadow(cairo_t *cr, double x, double y, double w, double h, double r, float scale)
+// ------------------------------------------------------------ dark mode --
+//
+// The plug-ins have no "dark" switch of their own: the shell's theme engine
+// (kite-shell theme_mode / theme_shell) writes dark surface colours into
+// their options, and whatever is not an option (hairlines, hover fills, the
+// shadow's strength, the resting close button) follows the surface it is
+// drawn on. So light options give exactly the light look of before.
+
+// Whether a surface colour is dark (relative luminance of its sRGB values).
+inline bool is_dark(const wf::color_t& c)
 {
-    box_shadow(cr, x, y, w, h, r, 8, 24, 0.14, scale);
-    box_shadow(cr, x, y, w, h, r, 2, 6, 0.08, scale);
+    return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b < 0.5;
+}
+
+// Ink for hairlines and hover fills on SURFACE: black at LIGHT_ALPHA on a
+// light surface, white at DARK_ALPHA on a dark one (Windows 11's
+// "subtle fill" and "card stroke" in each theme).
+inline void set_ink(cairo_t *cr, const wf::color_t& surface, double light_alpha, double dark_alpha)
+{
+    if (is_dark(surface))
+    {
+        cairo_set_source_rgba(cr, 1, 1, 1, dark_alpha);
+    } else
+    {
+        cairo_set_source_rgba(cr, 0, 0, 0, light_alpha);
+    }
+}
+
+// SURFACE with AMOUNT of that ink laid over it, opaque: a hovered tile
+// (a little darker on a light card, a little lighter on a dark one).
+inline wf::color_t tinted(const wf::color_t& surface, double amount)
+{
+    const double ink = is_dark(surface) ? 1.0 : 0.0;
+    return {surface.r + (ink - surface.r) * amount, surface.g + (ink - surface.g) * amount,
+        surface.b + (ink - surface.b) * amount, surface.a};
+}
+
+// How much stronger shadows are on a dark surface: a light-mode shadow is
+// all but invisible against a dark desktop (Windows 11's dark flyouts and
+// windows use about twice the alpha).
+inline double shadow_strength(bool dark)
+{
+    return dark ? 1.8 : 1.0;
+}
+
+// The floating-card shadow of the design (Windows 11's flyouts):
+// 0 8px 24px black at 14 % plus 0 2px 6px black at 8 % (stronger in dark).
+inline void card_shadow(cairo_t *cr, double x, double y, double w, double h, double r, float scale,
+    bool dark = false)
+{
+    const double k = shadow_strength(dark);
+    box_shadow(cr, x, y, w, h, r, 8, 24, 0.14 * k, scale);
+    box_shadow(cr, x, y, w, h, r, 2, 6, 0.08 * k, scale);
 }
 
 // Room a card needs around it for card_shadow.
@@ -151,6 +198,18 @@ constexpr int CARD_SHADOW_ROOM = 34;
 inline void set_source(cairo_t *cr, const wf::color_t& c)
 {
     cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a);
+}
+
+// Windows 11's close red (#C42B1C) and its pressed shade (#A82518).
+inline void set_close_red(cairo_t *cr, bool pressed)
+{
+    if (pressed)
+    {
+        cairo_set_source_rgba(cr, 0xa8 / 255.0, 0x25 / 255.0, 0x18 / 255.0, 1.0);
+    } else
+    {
+        cairo_set_source_rgba(cr, 0xc4 / 255.0, 0x2b / 255.0, 0x1c / 255.0, 1.0);
+    }
 }
 
 // A one-line Pango layout, ellipsised at MAX_WIDTH logical pixels. Window

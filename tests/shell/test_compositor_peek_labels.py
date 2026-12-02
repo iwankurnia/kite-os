@@ -21,7 +21,8 @@ def test_peek_takes_labels_and_draws_them_muted():
     code = read(PEEK)
     assert 'data.count("labels") && data["labels"].is_object()' in code
     assert "void draw_title(cairo_t *cr, wayfire_toplevel_view view" in code
-    assert "muted.a *= 0.66;" in code
+    # muted: 66 % of the title colour on the light card (0.5.9: 55 % on a dark one)
+    assert "muted.a *= preview::is_dark(card_color) ? 0.55 : 0.66;" in code
     # a label change alone redraws the card once (nothing runs per frame)
     assert "if (new_labels != labels)" in code and "base_dirty = true;" in code
 

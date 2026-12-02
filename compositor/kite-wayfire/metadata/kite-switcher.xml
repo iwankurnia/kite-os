@@ -2,7 +2,7 @@
 <wayfire>
 	<plugin name="kite-switcher">
 		<_short>KiteOS Alt+Tab</_short>
-		<_long>Alt+Tab as in Windows 11: one light card with live previews of the windows, the chosen one framed in the accent colour. Use in place of switcher.</_long>
+		<_long>Alt+Tab as in Windows 11: one card (light, or dark in dark and mixed mode) with live previews of the windows, the chosen one framed in the accent colour. Use in place of switcher.</_long>
 		<category>Desktop</category>
 		<option name="next" type="key">
 			<_short>Next window</_short>

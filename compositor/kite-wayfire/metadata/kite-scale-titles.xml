@@ -2,7 +2,7 @@
 <wayfire>
 	<plugin name="kite-scale-titles">
 		<_short>KiteOS Task view labels</_short>
-		<_long>Window labels in Task view (scale): a white pill with a soft shadow and the title in regular weight. Use with [scale] title_overlay = never.</_long>
+		<_long>Window labels in Task view (scale): a pill (white, or dark in dark and mixed mode) with a soft shadow and the title in regular weight. Use with [scale] title_overlay = never.</_long>
 		<category>Effects</category>
 		<option name="font" type="string">
 			<_short>Label font</_short>

@@ -180,7 +180,10 @@ def test_task_view_tile_close_button():
     code = read(TITLES)
     # a circle (the owner: "rounded"), at the picture's top right corner, with a shadow
     assert "constexpr int CLOSE_D     = 30;" in code and "cairo_arc(cr, cx, cy, r, 0, 2 * M_PI);" in code
-    assert "0xc4 / 255.0, 0x2b / 255.0, 0x1c / 255.0" in code      # the title bar's close red
+    # the title bar's close red (0.5.9: one helper in kite-preview.hpp for both cards)
+    preview = read(os.path.join(SRC, "src", "kite-preview.hpp"))
+    assert "preview::set_close_red(cr, close_state == CLOSE_PRESSED);" in code
+    assert "0xc4 / 255.0, 0x2b / 255.0, 0x1c / 255.0" in preview
     # its click is never scale's (it would open the window) and closes the window
     button = code[code.index("on_button =\n"):]
     button = button[:button.index("\n    };\n")]

@@ -7,6 +7,57 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## Dark and mixed mode (0.5.9)
+
+The plug-ins have no dark switch of their own. The shell's theme engine
+(`kite-shell theme_mode` light|dark|mixed, `theme_shell` light|dark;
+kiteshell/thememode.py) writes the colours through kite-shell-config, and
+mixed mode is the dark set for these surfaces (title bars and overlays dark,
+app content light):
+
+| Option | Light (default) | Dark |
+|---|---|---|
+| `[kite-decor] active_color` / `inactive_color` | #F3F3F3 / #FAFAFA | #202020 / #2B2B2B |
+| `[kite-decor] text_color` / `inactive_text_color` | #1B1B1B / #6E6E6E | #FFFFFF / #9A9A9A |
+| `[kite-decor] border_color` | #000 at 10 % | #FFF at 8 % |
+| `[kite-switcher] card_color` / `text_color` (+ `accent_color`) | #F3F3F3 / #1B1B1B | #2C2C2C / #FFFFFF |
+| `[kite-peek] card_color` / `text_color` | #ECECEC / #1B1B1B | #2C2C2C / #FFFFFF |
+| `[kite-scale-titles] bg_color` / `text_color` | #FFFFFF / #1B1B1B | #2C2C2C / #FFFFFF |
+
+Colours in wayfire.ini are written `\#RRGGBBAA`: an unescaped `#` starts a
+comment and Wayfire keeps the old value.
+
+Every option is watched (an option-changed callback): a change marks the
+textures dirty and damages what is on screen, so each bar, card or label is
+drawn again once, at the next frame, and nothing at all while it is hidden.
+No timer, no polling. Whatever is not an option follows the surface it is
+drawn on (`kite::preview::is_dark`, relative luminance under 0.5), so the
+light defaults give exactly the light look of 0.5.8:
+
+- hover and pressed fills: black at 6 / 9 % on a light surface, white at
+  6 / 9 % on a dark one (caption buttons; a hovered peek tile is the card
+  lightened instead of darkened);
+- hairlines (the cards' 1 px line, the pictures' edges, the tile close
+  button's ring): black at 8-10 % on light, white at 8-10 % on dark;
+- shadows (window, cards, Task view pills and close button) 1.8 times as
+  strong on dark, as Windows 11's dark flyouts, since a light-mode shadow is
+  lost against a dark desktop; kite-decor's two shared shadow pictures are
+  made again only when the scheme flips;
+- Task view's tile close button rests as a #3A3A3A circle with a white X on
+  a dark pill (#F3F3F3 with a #1B1B1B X on light); red #C42B1C under the
+  pointer and #A82518 pressed in both, as the title bar's close and the peek
+  close button;
+- the selection ring's inner 1 px line is the pill colour (white, or #2C2C2C);
+  the ring itself is the accent, which also redraws live;
+- minimised pictures fade towards the card colour, whatever it is; the
+  muted desktop label in the peek card is the title colour at 66 % (light)
+  or 55 % (dark: #A0A0A0 on #2C2C2C).
+
+kite-animate draws no colour of its own (it fades and scales the window with
+its bar), so there is no light flash on open or close in dark mode;
+kite-magnifier draws nothing; the Task view desktop pictures are rendered on
+a clear background, so the shell's strip behind them sets their colour.
+
 ## kite-animate
 
 Windows 11's window motion, in place of Wayfire's `animate`:
@@ -116,7 +167,8 @@ KiteOS's GTK title bars and Windows 11:
 
 The bar is drawn with cairo into a texture only when its title, focus, size,
 tiling, hovered or pressed button, or an option changes, and only the bar is
-damaged then. Nothing runs per frame. Options apply live.
+damaged then. Nothing runs per frame. Options apply live (dark mode: see
+"Dark and mixed mode" above).
 
 A floating window gets a soft shadow, the same as GTK's own windows with
 the Fluent theme (`decoration`: 0 1 3 / 0 16 18 / 0 11 23 px at 10, 15 and

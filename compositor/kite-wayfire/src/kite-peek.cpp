@@ -41,6 +41,11 @@
 //   kite-peek/state  {"shown", "view_ids", "hovered", "peeking" (ids or null),
 //                    "tiles": [{"view_id", "x", "y", "width", "height", "close": {...}}]}
 //
+// Dark mode (0.5.9): card_color and text_color are written by the shell's
+// theme engine and apply live; the card's line, the hovered tile (lighter on
+// a dark card), the pictures' hairlines, the muted desktop labels and the
+// shadow follow the card colour. The close button stays red under the pointer.
+//
 // Cost: nothing while hidden (no hook, no signal). While shown, a preview is
 // drawn again only after its window reported damage; a fade runs a
 // pre-render hook only while it lasts.
@@ -116,6 +121,20 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         ipc->register_method("kite-peek/state", [this] (auto) { return state_json(); });
         ipc->connect(&on_client_gone);
         wf::get_core().output_layout->connect(&on_output_removed);
+        // Dark or light (the shell's theme engine writes these): the card is
+        // drawn again once, at the next frame, if it is shown.
+        auto restyle = [this] ()
+        {
+            base_dirty   = true;
+            shadow_dirty = true; // stronger on a dark card
+            if (node && !closing)
+            {
+                damage_all();
+            }
+        };
+        card_color.set_callback(restyle);
+        text_color.set_callback(restyle);
+        font.set_callback(restyle);
     }
 
     void fini() override
@@ -623,16 +642,15 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         }
     }
 
-    // A tile's background colour: the card's, a little darker under the pointer.
+    // A tile's background colour: the card's, under the pointer a little
+    // darker on a light card (6 %, pressed 9 %) and a little lighter on a
+    // dark one.
     wf::color_t tile_color(int i) const
     {
-        wf::color_t c = card_color;
+        const wf::color_t c = card_color;
         if (i == hovered)
         {
-            const double k = (i == pressed) ? 0.91 : 0.94;
-            c.r *= k;
-            c.g *= k;
-            c.b *= k;
+            return preview::tinted(c, (i == pressed) ? 0.09 : 0.06);
         }
 
         return c;
@@ -645,7 +663,8 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         preview::canvas_t cv(box.width, box.height, scale);
         auto cr = cv.cr;
         cairo_translate(cr, -box.x, -box.y);
-        preview::card_shadow(cr, card.x, card.y, card.width, card.height, CARD_RADIUS, scale);
+        preview::card_shadow(cr, card.x, card.y, card.width, card.height, CARD_RADIUS, scale,
+            preview::is_dark(card_color));
         cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
         preview::rounded_rect(cr, card.x, card.y, card.width, card.height, CARD_RADIUS);
         cairo_fill(cr);
@@ -674,7 +693,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         g_object_unref(tl);
         preview::draw_text(cr, font, view->get_title(), x, cy, std::max(1, room - lw), text_color);
         wf::color_t muted = text_color;
-        muted.a *= 0.66;
+        muted.a *= preview::is_dark(card_color) ? 0.55 : 0.66; // #A0A0A0 on #2C2C2C, #626262 on #ECECEC
         preview::draw_text(cr, font, suffix, x + tw, cy, std::min(lw, room - tw), muted, PANGO_ELLIPSIZE_END);
     }
 
@@ -683,10 +702,11 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         preview::canvas_t cv(card.width, card.height, scale);
         auto cr = cv.cr;
         cairo_translate(cr, -card.x, -card.y);
-        preview::set_source(cr, card_color);
+        const wf::color_t surface = card_color;
+        preview::set_source(cr, surface);
         preview::rounded_rect(cr, card.x, card.y, card.width, card.height, CARD_RADIUS);
         cairo_fill(cr);
-        cairo_set_source_rgba(cr, 0, 0, 0, 0.10);
+        preview::set_ink(cr, surface, 0.10, 0.08); // the card's line
         cairo_set_line_width(cr, 1.0);
         preview::rounded_rect(cr, card.x + 0.5, card.y + 0.5, card.width - 1, card.height - 1,
             CARD_RADIUS - 0.5);
@@ -719,14 +739,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
                 const auto& c = t.close;
                 if (close_hovered)
                 {
-                    if (pressed_close && (pressed == i))
-                    {
-                        cairo_set_source_rgba(cr, 0xa8 / 255.0, 0x25 / 255.0, 0x18 / 255.0, 1.0);
-                    } else
-                    {
-                        cairo_set_source_rgba(cr, 0xc4 / 255.0, 0x2b / 255.0, 0x1c / 255.0, 1.0);
-                    }
-
+                    preview::set_close_red(cr, pressed_close && (pressed == i));
                     preview::rounded_rect(cr, c.x, c.y, c.width, c.height, CLOSE_RADIUS);
                     cairo_fill(cr);
                     cairo_set_source_rgba(cr, 1, 1, 1, 1);
@@ -768,7 +781,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
             cairo_set_source_rgba(cr, c.r, c.g, c.b, 1.0);
             cairo_fill(cr);
             cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
-            cairo_set_source_rgba(cr, 0, 0, 0, 0.08);
+            preview::set_ink(cr, c, 0.08, 0.10);
             cairo_set_line_width(cr, 1.0);
             preview::rounded_rect(cr, p.x + 0.5, p.y + 0.5, p.width - 1, p.height - 1, PIC_RADIUS - 0.5);
             cairo_stroke(cr);

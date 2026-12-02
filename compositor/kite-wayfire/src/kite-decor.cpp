@@ -16,6 +16,12 @@
 // window looks the same whoever draws its title bar. None when maximised,
 // tiled or full screen.
 //
+// Dark and mixed mode (0.5.9): the shell's theme engine writes dark colours
+// into the options (bar #202020 / #2B2B2B, title #FFFFFF / #9A9A9A, frame
+// white at 8 %); a dark bar then gets white hover fills (6 %, pressed 9 %)
+// and a stronger shadow. The options apply live: the bars are redrawn once,
+// at the next frame.
+//
 // Battery: the bar is drawn into a texture with cairo only when the title,
 // the focus, the size, the tiling or the hovered/pressed button change; then
 // only the bar is damaged. The shadow is two small textures (focused and
@@ -197,21 +203,31 @@ struct theme_t
     // scale and shared by every window.
     wf::simple_texture_t shadow[2];
     float shadow_scale = 0;
+    bool shadow_dark   = false;
+
+    // Dark title bars (the shell's dark or mixed mode wrote dark colours):
+    // white hover fills and a stronger shadow.
+    bool dark() const
+    {
+        return kite::preview::is_dark(active_color);
+    }
 
     void ensure_shadows(float scale)
     {
-        if ((shadow_scale == scale) && (shadow[0].tex != (GLuint)-1))
+        const bool want_dark = dark();
+        if ((shadow_scale == scale) && (shadow_dark == want_dark) && (shadow[0].tex != (GLuint)-1))
         {
             return;
         }
 
+        const double k = kite::preview::shadow_strength(want_dark);
         for (int active = 0; active < 2; active++)
         {
             kite::preview::canvas_t cv(SHADOW_IMG, SHADOW_IMG, scale);
             for (const auto& l : (active ? ACTIVE_SHADOW : INACTIVE_SHADOW))
             {
                 kite::preview::box_shadow(cv.cr, SHADOW_ROOM, SHADOW_ROOM, SHADOW_K, SHADOW_K, RADIUS,
-                    l.dy, l.blur, l.alpha, scale);
+                    l.dy, l.blur, std::min(1.0, l.alpha * k), scale);
             }
 
             // Nothing under the window itself (a see-through window must
@@ -223,6 +239,7 @@ struct theme_t
         }
 
         shadow_scale = scale;
+        shadow_dark  = want_dark;
     }
 };
 
@@ -740,6 +757,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             wf::color_t glyph = fg;
             if (b == button_t::CLOSE && (is_hov || is_pr))
             {
+                // Close red in both themes, white glyph.
                 const double k = is_pr ? 0.9 : 1.0;
                 cairo_set_source_rgba(cr, 0xc4 / 255.0 * k, 0x2b / 255.0 * k, 0x1c / 255.0 * k, 1.0);
                 cairo_rectangle(cr, box.x, box.y, box.width, box.height);
@@ -747,7 +765,8 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
                 glyph = {1.0, 1.0, 1.0, 1.0};
             } else if (is_hov || is_pr)
             {
-                cairo_set_source_rgba(cr, 0, 0, 0, is_pr ? 0.09 : 0.06);
+                // Black on a light bar, white on a dark one: 6 %, pressed 9 %.
+                kite::preview::set_ink(cr, bg, is_pr ? 0.09 : 0.06, is_pr ? 0.09 : 0.06);
                 cairo_rectangle(cr, box.x, box.y, box.width, box.height);
                 cairo_fill(cr);
             }

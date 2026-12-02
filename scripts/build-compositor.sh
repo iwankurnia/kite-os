@@ -57,10 +57,11 @@ Maintainer: KiteOS <6760806+iwankurnia@users.noreply.github.com>
 Description: KiteOS's own Wayfire plug-ins
  kite-animate gives app windows Windows 11's motion: they grow in and fade
  when they open, shrink and fade when they close, and fly to their taskbar
- button when minimised. kite-decor draws a light title bar with Windows 11
- caption buttons and a soft shadow for windows that have none of their own.
+ button when minimised. kite-decor draws a title bar with Windows 11
+ caption buttons and a soft shadow for windows that have none of their own,
+ light or dark as the shell's theme mode sets it (live, like every card).
  kite-place keeps every window's title bar on screen and on its own desktop.
- kite-scale-titles draws Task view's window labels as white pills, its
+ kite-scale-titles draws Task view's window labels as pills, its
  keyboard selection ring and its desktop pictures.
  kite-magnifier is the screen magnifier with Super+Plus, Super+Minus and
  Super+Esc; kite-follow-focus gives the keyboard to the window under the

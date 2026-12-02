@@ -61,6 +61,11 @@
 // screen draws one); damage is pushed only when the label actually moved.
 // Nothing runs while Task view is closed; the IPC calls do their work only
 // when called (the shell calls them only while Task view is open).
+//
+// Dark mode (0.5.9): bg_color and text_color are written by the shell's theme
+// engine (dark pills #2C2C2C with white text) and apply live, as does the
+// accent; the pills' shadow, the ring's inner line and the tile close button
+// (#3A3A3A with a white X at rest) follow the pill colour.
 #include "kite-preview.hpp"
 
 #include <wayfire/core.hpp>
@@ -165,11 +170,12 @@ wf::geometry_t join(const wf::geometry_t& a, const wf::geometry_t& b)
 }
 
 // The accent: the one the shell gives the compositor's cards (kite-switcher's
-// option, written by kite-shell-config look), or KiteOS's default blue.
+// option, written by kite-shell-config look), or KiteOS's default blue (the
+// same as that option's default).
 wf::color_t accent_colour()
 {
     auto opt = wf::get_core().config.get_option<wf::color_t>("kite-switcher/accent_color");
-    return opt ? opt->get_value() : wf::color_t{0x27 / 255.0, 0x60 / 255.0, 0xF2 / 255.0, 1.0};
+    return opt ? opt->get_value() : wf::color_t{0x1A / 255.0, 0x73 / 255.0, 0xE8 / 255.0, 1.0};
 }
 
 template<class T>
@@ -263,6 +269,16 @@ class label_node_t : public wf::scene::node_t
     void sync()
     {
         update_geometry();
+    }
+
+    // The colours, the font or the accent changed (light/dark): drawn
+    // again once, at the next frame this label is on.
+    void restyle()
+    {
+        dirty = true;
+        ring_dirty  = true;
+        close_dirty = true;
+        follow.run_once();
     }
 
     void set_ring(bool on)
@@ -498,18 +514,20 @@ class label_node_t : public wf::scene::node_t
         const double px = SHADOW, py = SHADOW;
         const double pw = w - 2 * SHADOW, ph = h - 2 * SHADOW;
 
-        // A soft shadow: stacked pills, widest and faintest first.
+        // A soft shadow: stacked pills, widest and faintest first (stronger
+        // under a dark pill).
+        const wf::color_t bg = style->bg_color;
+        const double strength = preview::shadow_strength(preview::is_dark(bg));
         const int steps = 8;
         for (int i = steps; i >= 1; i--)
         {
             const double grow = i * 1.0;
-            const double a    = SHADOW_ALPHA * (1.0 - (double)i / (steps + 1)) / 3.0;
+            const double a    = strength * SHADOW_ALPHA * (1.0 - (double)i / (steps + 1)) / 3.0;
             cairo_set_source_rgba(cr, 0, 0, 0, a);
             rounded_pill(cr, px - grow / 2, py + SHADOW_DY - grow / 2, pw + grow, ph + grow);
             cairo_fill(cr);
         }
 
-        const wf::color_t bg = style->bg_color;
         cairo_set_source_rgba(cr, bg.r, bg.g, bg.b, bg.a);
         rounded_pill(cr, px, py, pw, ph);
         cairo_fill(cr);
@@ -531,8 +549,8 @@ class label_node_t : public wf::scene::node_t
         dirty = false;
     }
 
-    // The ring: the accent, with a thin light line on its inside so it
-    // reads on a dark window as well as on a light one.
+    // The ring: the accent, with a thin line of the label's colour on its
+    // inside (white, or #2C2C2C in dark mode) so it reads on any window.
     void draw_ring(float scale)
     {
         const int w = ring_box.width, h = ring_box.height;
@@ -543,7 +561,8 @@ class label_node_t : public wf::scene::node_t
         cairo_set_line_width(cr, RING_W);
         preview::rounded_rect(cr, half, half, w - RING_W, h - RING_W, RING_R - half);
         cairo_stroke(cr);
-        cairo_set_source_rgba(cr, 1, 1, 1, 0.9);
+        const wf::color_t inner = style->bg_color;
+        cairo_set_source_rgba(cr, inner.r, inner.g, inner.b, 0.9);
         cairo_set_line_width(cr, 1.0);
         preview::rounded_rect(cr, RING_W + 0.5, RING_W + 0.5, w - 2 * RING_W - 1, h - 2 * RING_W - 1,
             std::max(1.0, RING_R - RING_W - 0.5));
@@ -554,27 +573,32 @@ class label_node_t : public wf::scene::node_t
         ring_dirty = false;
     }
 
-    // The close button: a light circle with a soft shadow and a dark X; red
-    // with a white X under the pointer (the title bar's close red), darker
-    // while pressed.
+    // The close button: a light circle (#F3F3F3) with a soft shadow and a
+    // dark X, in dark mode a dark grey one (#3A3A3A) with a white X; red with
+    // a white X under the pointer (the title bar's close red), darker while
+    // pressed. Dark mode is the label's colour (bg_color) being dark.
     void draw_close(float scale)
     {
         preview::canvas_t cv(close_box.width, close_box.height, scale);
         auto cr = cv.cr;
         const double r = CLOSE_D / 2.0, cx = CLOSE_SHADOW + r, cy = CLOSE_SHADOW + r;
+        const wf::color_t surface = style->bg_color;
+        const bool dark = preview::is_dark(surface);
+        const double strength = preview::shadow_strength(dark);
         for (int i = CLOSE_SHADOW; i >= 1; i--)
         {
-            cairo_set_source_rgba(cr, 0, 0, 0, 0.16 * (1.0 - (double)i / (CLOSE_SHADOW + 1)) / 2.5);
+            cairo_set_source_rgba(cr, 0, 0, 0,
+                strength * 0.16 * (1.0 - (double)i / (CLOSE_SHADOW + 1)) / 2.5);
             cairo_arc(cr, cx, cy + 1.5, r + i * 0.8, 0, 2 * M_PI);
             cairo_fill(cr);
         }
 
-        if (close_state == CLOSE_PRESSED)
+        if (close_state != CLOSE_REST)
         {
-            cairo_set_source_rgba(cr, 0xa8 / 255.0, 0x25 / 255.0, 0x18 / 255.0, 1.0);
-        } else if (close_state == CLOSE_HOT)
+            preview::set_close_red(cr, close_state == CLOSE_PRESSED);
+        } else if (dark)
         {
-            cairo_set_source_rgba(cr, 0xc4 / 255.0, 0x2b / 255.0, 0x1c / 255.0, 1.0);
+            cairo_set_source_rgba(cr, 0x3a / 255.0, 0x3a / 255.0, 0x3a / 255.0, 1.0);
         } else
         {
             cairo_set_source_rgba(cr, 0xf3 / 255.0, 0xf3 / 255.0, 0xf3 / 255.0, 1.0);
@@ -584,11 +608,17 @@ class label_node_t : public wf::scene::node_t
         cairo_fill(cr);
         if (close_state == CLOSE_REST)
         {
-            cairo_set_source_rgba(cr, 0, 0, 0, 0.10);
+            preview::set_ink(cr, surface, 0.10, 0.08);
             cairo_set_line_width(cr, 1.0);
             cairo_arc(cr, cx, cy, r - 0.5, 0, 2 * M_PI);
             cairo_stroke(cr);
-            cairo_set_source_rgba(cr, 0x1b / 255.0, 0x1b / 255.0, 0x1b / 255.0, 1.0);
+            if (dark)
+            {
+                cairo_set_source_rgba(cr, 1, 1, 1, 1);
+            } else
+            {
+                cairo_set_source_rgba(cr, 0x1b / 255.0, 0x1b / 255.0, 0x1b / 255.0, 1.0);
+            }
         } else
         {
             cairo_set_source_rgba(cr, 1, 1, 1, 1);
@@ -949,6 +979,17 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
     void init() override
     {
         style = std::make_shared<label_style_t>();
+        // Light/dark (the shell's theme engine writes these) and the accent:
+        // every label on screen is drawn again once, at the next frame.
+        style->bg_color.set_callback(restyle);
+        style->text_color.set_callback(restyle);
+        style->font.set_callback(restyle);
+        if (auto accent = wf::get_core().config.get_option("kite-switcher/accent_color"))
+        {
+            accent_option = accent;
+            accent->add_updated_handler(&restyle);
+        }
+
         init_output_tracking();
         wf::get_core().connect(&on_plugin_activation);
 #ifdef KITE_HAVE_IPC
@@ -966,6 +1007,12 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
 
 #endif
         on_plugin_activation.disconnect();
+        if (accent_option)
+        {
+            accent_option->rem_updated_handler(&restyle);
+            accent_option.reset();
+        }
+
         stop_hover();
         for (auto& [out, fh] : frame_hooks)
         {
@@ -1122,6 +1169,20 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
 
     std::set<wf::output_t*> scaling;
     std::shared_ptr<label_node_t> hover_node;
+
+    std::shared_ptr<wf::config::option_base_t> accent_option;
+    wf::config::option_base_t::updated_callback_t restyle = [this] ()
+    {
+        for (auto label : style->labels)
+        {
+            label->restyle();
+        }
+
+        if (hover_node)
+        {
+            hover_node->restyle();
+        }
+    };
     wayfire_toplevel_view hover_view = nullptr;
     wf::output_t *hover_output = nullptr;
     wf::wl_idle_call idle_hover;

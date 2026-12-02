@@ -28,6 +28,11 @@
 //   kite-switcher/commit, kite-switcher/cancel
 //   kite-switcher/state   {"open", "shown", "selected": id|null, "views": [ids]}
 //
+// Dark mode (0.5.9): card_color, text_color (and accent_color) are written by
+// the shell's theme engine and apply live; the card's line, the pictures'
+// hairlines and the shadow follow the card colour (white lines on a dark
+// card, a stronger shadow). Minimised pictures fade towards the card colour.
+//
 // Cost: nothing at all while closed (no hook, no signal but the two key
 // bindings). While open, a window's picture is drawn again only after that
 // window reported damage, and only its rectangle is repainted; moving the
@@ -95,6 +100,18 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
             frame_dirty = true;
             damage_all();
         });
+        // Dark or light (the shell's theme engine writes these): the card is
+        // drawn again once, at the next frame, if it is open; else when it
+        // next opens.
+        auto restyle = [this] ()
+        {
+            base_dirty = true;
+            foot_dirty = true;
+            damage_all();
+        };
+        card_color.set_callback(restyle);
+        text_color.set_callback(restyle);
+        font.set_callback(restyle);
     }
 
     ~switcher_output_t()
@@ -596,16 +613,18 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
         preview::canvas_t cv(box.width, box.height, scale);
         auto cr = cv.cr;
         cairo_translate(cr, -box.x, -box.y);
-        preview::card_shadow(cr, card.x, card.y, card.width, card.height, CARD_RADIUS, scale);
+        const wf::color_t surface = card_color;
+        preview::card_shadow(cr, card.x, card.y, card.width, card.height, CARD_RADIUS, scale,
+            preview::is_dark(surface));
         // Clear the shadow from under the card: the card is see-through.
         cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
         preview::rounded_rect(cr, card.x, card.y, card.width, card.height, CARD_RADIUS);
         cairo_fill(cr);
         cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-        preview::set_source(cr, card_color);
+        preview::set_source(cr, surface);
         preview::rounded_rect(cr, card.x, card.y, card.width, card.height, CARD_RADIUS);
         cairo_fill(cr);
-        cairo_set_source_rgba(cr, 0, 0, 0, 0.10);
+        preview::set_ink(cr, surface, 0.10, 0.08); // the card's line
         cairo_set_line_width(cr, 1.0);
         preview::rounded_rect(cr, card.x + 0.5, card.y + 0.5, card.width - 1, card.height - 1,
             CARD_RADIUS - 0.5);
@@ -629,8 +648,8 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
     }
 
     // Rounds the pictures' corners (card-coloured corners over them) and
-    // gives them a hairline edge, so a white window on the light card still
-    // has a shape.
+    // gives them a hairline edge, so a white window on the light card (or a
+    // dark one on the dark card) still has a shape.
     void draw_overlay(float scale)
     {
         preview::canvas_t cv(box.width, box.height, scale);
@@ -651,7 +670,7 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
             cairo_set_source_rgba(cr, c.r, c.g, c.b, 1.0);
             cairo_fill(cr);
             cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
-            cairo_set_source_rgba(cr, 0, 0, 0, 0.08);
+            preview::set_ink(cr, c, 0.08, 0.10); // a dark window on the dark card keeps its shape
             cairo_set_line_width(cr, 1.0);
             preview::rounded_rect(cr, p.x + 0.5, p.y + 0.5, p.width - 1, p.height - 1, PIC_RADIUS - 0.5);
             cairo_stroke(cr);
