@@ -1314,6 +1314,19 @@ first; the workflow then only adds the files:
 gh release create v1.2 --title "KiteOS 1.2" --notes-file notes.md   # creates the tag, starts the build
 ```
 
+GitHub takes release files up to 2 GiB. Since 1.6.0 (2.37 GB, firmware for
+every maker and face sign-in) the ISO is bigger, so the workflow uploads it in
+parts of 1900 MiB (`kiteos-<version>-amd64.iso.part00`, `.part01`, ...); the
+`.sha256` is still the whole ISO's. Joining after download:
+
+```bash
+cat kiteos-1.6.0-amd64.iso.part* > kiteos-1.6.0-amd64.iso      # Linux, macOS
+cmd /c copy /b kiteos-1.6.0-amd64.iso.part00 + kiteos-1.6.0-amd64.iso.part01 kiteos-1.6.0-amd64.iso   # Windows
+```
+
+The VM test joins them itself before it boots the ISO. A smaller ISO goes up
+whole, as before.
+
 Every release also carries the four `kite-*.deb` files and
 `kite-packages.sha256`, which `kite-update` on installed systems uses. So a
 fix that needs a new Debian package must add it to a kite package's
