@@ -112,3 +112,7 @@ kite-system
 kite-chromebook
 kite-shell
 kite-storage
+
+# Settings portal: dark/light reaches libadwaita apps and Brave/Electron live (owner, 2026-12-02; +48 MB installed)
+xdg-desktop-portal
+xdg-desktop-portal-gtk
