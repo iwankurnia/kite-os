@@ -22,17 +22,24 @@
 #                                                    light <-> the last dark choice,
 #                                                    cycle: light, dark, mixed; the state:
 #                                                    kite-shell-config get kite-shell theme_mode
+#   media-play-pause, media-next, media-previous,    the media keys: sent to the MPRIS
+#   media-stop                                       player that plays (works without the shell)
 #   restart                                          start the shell again
 #
 # Exit status: 0 done, 1 the shell is not running or has no such action,
 # 2 wrong use.
 case "${1:-}" in
     ""|-h|--help)
-        sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
         [ -n "${1:-}" ] && exit 0
         exit 2 ;;
 esac
 name=$1
+# The media keys go straight to the player (kiteshell.mediakeys), not to the shell.
+case $name in
+    media-play-pause|media-next|media-previous|media-stop)
+        cd "${KITE_SHELL_LIB:-/usr/lib/kite/shell}" && exec python3 -m kiteshell.mediakeys "${name#media-}" ;;
+esac
 param='[]'
 if [ $# -ge 2 ]; then
     case $2 in
