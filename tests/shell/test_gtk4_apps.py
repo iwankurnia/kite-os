@@ -90,6 +90,41 @@ def test_tabs_and_check_boxes():
     assert os.path.isfile(os.path.join(USR, "share", "kite", "ui", "assets", "kite-check.svg"))
 
 
+def test_switch_is_the_gtk3_pill_and_round_thumb_however_tall():
+    """Owner, 2026-12-03 ("why switches looks weird?"): libadwaita stretches a
+    switch to its row, and a 999 px radius on the stretched thumb's box drew a
+    tall oval. The track (44 x 22) and the thumb (12 px) are fixed-size
+    gradients centred in their boxes, as the Fluent theme's GTK 3 switch."""
+    text = read(CSS4)
+    track = rule_for(text, "switch")
+    assert "background-color: transparent" in track and "box-shadow: none" in track
+    assert "padding: 0" in track                                      # libadwaita's 3 px gone
+    assert "background-repeat: no-repeat" in track
+    assert "background-size: 11px 22px, 11px 22px, calc(100% - 22px) 22px" in track
+    assert "background-position: left center, right center, center" in track
+    # two half circles (radius 11) and a band: off a hair line in the text colour
+    assert track.count("radial-gradient(circle 11px") == 2
+    assert "alpha(@theme_fg_color, 0.5)" in track
+    assert "alpha(@theme_fg_color, 0.7)" in rule_for(text, "switch:hover")
+    on = rule_for(text, "switch:checked")
+    assert on.count("@theme_selected_bg_color") == 4                 # the accent, filled
+    assert "alpha(@theme_selected_bg_color, 0.9)" in rule_for(text, "switch:checked:hover")
+    thumb = rule_for(text, "switch > slider")
+    for decl in ("min-width: 12px", "min-height: 12px", "margin: 5px", "background-color: transparent",
+                 "box-shadow: none", "background-size: 12px 12px", "background-position: center",
+                 "radial-gradient(circle 6px at center, alpha(@theme_fg_color, 0.7)"):
+        assert decl in thumb, decl
+    assert "@theme_selected_fg_color" in rule_for(text, "switch:checked > slider")
+    # no rule draws the thumb's (stretchable) box itself any more
+    for head, body in rules(text).items():
+        if "slider" in head and "switch" in head:
+            assert set(re.findall(r"background-color:\s*([^;]+);", body)) <= {"transparent"}, head
+    # the old pill radius on the thumb's box alone is gone; libadwaita's marks hidden
+    assert "switch, switch slider" not in text
+    assert "color: transparent" in rule_for(text, "switch > image")
+    assert "-8px" not in rule_for(text, "switch > image")
+
+
 # -------------------------------------------------------- kite-shell-init --
 def load_init(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
