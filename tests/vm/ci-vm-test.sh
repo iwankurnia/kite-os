@@ -287,9 +287,15 @@ run_installer() {
     # "Install" is the accent-filled button (--filled: not the side bar's
     # step of that name); else the button right of "Back". Both missing: the
     # window has grown under the taskbar (branding.desc: windowExpanding).
+    # The pointer is still where Next was, which is where Install now is: it
+    # covers the word and its hover changes the fill. Park it first.
+    k move "$VM" 4 4; sleep 1
     k clicktext "$VM" '^[^a-z]*Install[^a-z]*$' 20 --filled >/dev/null ||
-        k clicktext "$VM" '\bBack\b' 40 --last --dx 86 >/dev/null ||
-        die "no Back/Install buttons on the Summary page"
+        k clicktext "$VM" '\bBack\b' 40 --last --dx 86 >/dev/null || {
+        # Last resort: the button's own keyboard mnemonic (Alt+I), as shown
+        # underlined in the 2026-12-02 run's screenshot.
+        k keys "$VM" alt-i && row INFO "installer: Install found" "pressed with Alt+I (OCR found no button)"
+    } || die "no Back/Install buttons on the Summary page"
     sleep 4; shot "${S}39-inst-confirm"
     # "Install Now" is the dialog's default button, so Return presses it when
     # OCR cannot read the label (seen in the BIOS run, 2026-12-01: keyboard
