@@ -409,9 +409,9 @@ sudo apt update && sudo apt upgrade     # Debian, Brave, ONLYOFFICE and VS Code 
 App Centre → Updates shows the same check, with **Update KiteOS**.
 `kite-update` installs the newer KiteOS packages (`kite-system`, `kite-desktop`, …)
 attached to the newest KiteOS release of this computer's line on GitHub
-(it follows the major version installed: a 1.x computer gets the newest 1.x
-release, a 2.x computer the newest 2.x release, never a pre-release; moving
-from 1.x to 2.x is only a new installation from the 2.0 ISO), after checking them against the
+(a 2.x computer follows the newest release, 2.x or a later major, never
+1.x and never a pre-release; a 1.x computer stays on 1.x; moving from 1.x to
+2.x is only a new installation from the 2.0 ISO), after checking them against the
 release's checksum list, together with any new Debian packages they need. Your
 own changes to files under `/etc` are kept. Log out and in again afterwards.
 

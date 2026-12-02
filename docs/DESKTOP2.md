@@ -913,16 +913,18 @@ anyone who installs it. 1.x computers that had VLC keep it.
 **2026-12-03: release decided (owner).** v2.0.0 goes out from
 `desktop2-wayland` as a **full release** (not a pre-release) that is **not
 marked latest**; `main` (1.x, latest 1.6.0) is not touched or merged. 1.x
-and 2.x are separate lines, and `kite-update` follows its own major on
-both (owner's rule, 2026-12-03): it reads the installed line from the
-desktop package (kite-shell 2.* on 2.x, kite-desktop 1.* on 1.x; the
-higher major wins; neither installed is an error), takes the newest full
-release of that major from GitHub's release list (drafts, pre-releases and
-malformed tags skipped, `v1.6.10` > `v1.6.9`) and updates only packages
-newer than the installed ones. It never crosses majors: 2.0 is installed
-from its ISO, never by `kite-update` or by hand with apt. kite-system 1.5.0
-carries it on 2.x; v1.6.1 brings it to 1.x (kite-system 1.3.4, branch
-`v1-kite-update-major`). 1.x computers on 1.6.0 or older still follow
+and 2.x are separate lines (owner's rules, 2026-12-03). `kite-update` reads
+the installed major from the desktop package (kite-shell 2.* on 2.x,
+kite-desktop 1.* on 1.x; the higher major wins; neither installed is an
+error) and picks from GitHub's release list (drafts, pre-releases and
+malformed tags skipped, `v1.6.10` > `v1.6.9`), updating only packages newer
+than the installed ones. 2.x (`FOLLOW_MAJOR = None`, kite-system 1.5.0)
+takes the newest release of its major or any later one, so a v3 would reach
+2.x computers by update, and never an older major (v1.* ignored). 1.x
+(`FOLLOW_MAJOR = 1`, kite-system 1.3.4 in v1.6.1, branch
+`v1-kite-update-major`) stays on v1.*. A later major that must not be
+reached by update pins the line before it with that one constant. 2.0 is
+installed from its ISO, never by `kite-update` or by hand with apt. 1.x computers on 1.6.0 or older still follow
 GitHub's "latest", so "latest" stays on the newest 1.x: release v1.6.1
 first, then publish v2.0.0 not marked latest (the Build ISO workflow does
 `--latest=false` for a release it creates; a release made by hand needs

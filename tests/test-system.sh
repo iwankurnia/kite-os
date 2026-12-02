@@ -223,7 +223,7 @@ check "default apps: folders in Files, text in Text Editor, pictures in Image Vi
 check "every default app named exists (KiteOS's own, or Brave, ONLYOFFICE)" bash -c \
     "sed -n 's/^[^#[][^=]*=//p' '$M' | tr ';' '\n' | sort -u | while read -r d; do [ -z \"\$d\" ] && continue; ls '$REPO'/packages/*/usr/share/applications/\"\$d\" >/dev/null 2>&1 || case \$d in brave-browser.desktop|onlyoffice-desktopeditors.desktop) ;; *) echo \"\$d\"; exit 1 ;; esac; done"
 check "keyring for apps (VS Code, Brave), unlocked by the login password (greetd's PAM)" dep libpam-gnome-keyring
-check "kite-shell needs the kite-system that knows Balanced, the charge limit, the new desktop and the per-major kite-update (earlyoom spares it)" grep -q 'kite-system (>= 1.5.0)' "$SC"
+check "kite-shell needs the kite-system that knows Balanced, the charge limit, the new desktop and the kite-update that picks its release by major (earlyoom spares it)" grep -q 'kite-system (>= 1.5.0)' "$SC"
 
 echo "== kite-login-theme (login screen background)"
 LT=$REPO/packages/kite-shell/usr/bin/kite-login-theme; G=$T/greeter/login.conf; GS=$T/greeter/store; LG=$T/greeter/legacy.conf
@@ -665,6 +665,10 @@ rels = [{"tag_name": "v1.6.0", "draft": False, "prerelease": False},
         {"tag_name": "v1.7.0", "draft": False, "prerelease": True},
         {"tag_name": "v2.0.10", "draft": False, "prerelease": False},
         {"tag_name": "v2.0.9", "draft": False, "prerelease": False},
+        {"tag_name": "v3.0.0", "draft": False, "prerelease": False},
+        {"tag_name": "v3.1.0", "draft": False, "prerelease": True},
+        {"tag_name": "v4.0.0", "draft": True, "prerelease": False},
+        {"tag_name": "v1.9.0", "draft": False, "prerelease": False},
         {"tag_name": "v2.0.0-rc1", "draft": False, "prerelease": False},
         {"tag_name": "nightly", "draft": False, "prerelease": False}]
 urls = []
@@ -674,40 +678,43 @@ def get(url):
 def check_run(installed):
     ku.installed_version = installed.get
     ku.fetch = lambda url, binary=False: get(url)
+    ku.plan.__defaults__ = (installed.get, newer)
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err): rc = ku.main(["--check"])
     return rc, out.getvalue().strip(), err.getvalue().strip()
+v1_assets = [{"name": "kite-desktop_1.4.13_all.deb"}, {"name": "kite-system_1.3.4_all.deb"}]
+v2_assets = [{"name": "kite-desktop_2.0.0_all.deb"}, {"name": "kite-shell_2.0.0_all.deb"}, {"name": "kite-system_1.5.0_all.deb"}]
+rels[:] = [dict(r, assets=v1_assets if r["tag_name"].startswith("v1.") else v2_assets) for r in rels]
 '
-check "own major: one release list for both lines, never GitHub latest" ku_py "$ku_lines"'
+check "release choice: one release list, never GitHub latest" ku_py "$ku_lines"'
 ku.find_release(1, get); ku.find_release(2, get)
 assert urls == ["https://api.github.com/repos/" + ku.repo() + "/releases?per_page=100"] * 2, urls'
-check "own major: a 1.x computer stays on 1.x when a newer v2 exists (v1.6.10 > v1.6.9; pre-release v1.7.0 skipped)" ku_py "$ku_lines"'
-assert ku.find_release(1, get)["tag_name"] == "v1.6.10"'
-check "own major: a 2.x computer takes the newest full v2.* (v2.0.10 > v2.0.9; pre-release, draft and v2.0.0-rc1 skipped)" ku_py "$ku_lines"'
-assert ku.find_release(2, get)["tag_name"] == "v2.0.10"'
-check "own major: no newer release of the same major is up to date, though v2 is newer" ku_py "$ku_lines"'
-rels[:] = [dict(r, assets=[{"name": "kite-desktop_1.4.13_all.deb"}, {"name": "kite-system_1.3.4_all.deb"}]) if r["tag_name"] == "v1.6.10" else
-           dict(r, assets=[{"name": "kite-desktop_2.0.0_all.deb"}, {"name": "kite-shell_2.0.0_all.deb"}, {"name": "kite-system_1.5.0_all.deb"}]) for r in rels]
-ku.newer = newer
-rc, out, err = check_run({"kite-desktop": "1.4.13", "kite-system": "1.3.4"})
-assert rc == 0 and out == "KiteOS is up to date (latest release v1.6.10).", (rc, out, err)
-rc, out, err = check_run({"kite-shell": "2.0.0", "kite-system": "1.5.0"})
-assert rc == 0 and out == "KiteOS is up to date (latest release v2.0.10).", (rc, out, err)'
-check "own major: no release of this major yet is reported, not an update to another line" ku_py "$ku_lines"'
-rels[:] = [r for r in rels if not r["tag_name"].startswith("v2.") or r["draft"] or r["prerelease"]]
+check "release choice: 2.x follows the newest release of any later major (v3.0.0 over v2.0.10; pre-release v3.1.0, draft v4.0.0 skipped)" ku_py "$ku_lines"'
+assert ku.FOLLOW_MAJOR is None and ku.find_release(2, get)["tag_name"] == "v3.0.0"'
+check "release choice: 2.x never goes back to v1.*, even one listed newer by date" ku_py "$ku_lines"'
+rels[:] = [r for r in rels if r["tag_name"].startswith("v1.")]
 assert ku.find_release(2, get) is None
 rc, out, err = check_run({"kite-shell": "2.0.0"})
 assert rc == 1 and err == "No KiteOS 2.x release on GitHub yet.", (rc, err)'
-check "own major: read from kite-shell / kite-desktop (higher wins), not kite-system" ku_py '
+check "release choice: pinning a line is one constant (FOLLOW_MAJOR = 2: v2.0.10 > v2.0.9; 1: newest v1.*, never v2)" ku_py "$ku_lines"'
+ku.FOLLOW_MAJOR = 2; assert ku.find_release(2, get)["tag_name"] == "v2.0.10"
+ku.FOLLOW_MAJOR = 1; assert ku.find_release(1, get)["tag_name"] == "v1.9.0"
+rels[:] = [r for r in rels if r["tag_name"] != "v1.9.0"]; assert ku.find_release(1, get)["tag_name"] == "v1.6.10"'
+check "release choice: nothing newer is up to date" ku_py "$ku_lines"'
+rc, out, err = check_run({"kite-shell": "2.0.0", "kite-desktop": "2.0.0", "kite-system": "1.5.0"})
+assert rc == 0 and out == "KiteOS is up to date (latest release v3.0.0).", (rc, out, err)
+rc, out, err = check_run({"kite-shell": "2.0.0", "kite-system": "1.4.0"})
+assert rc == 0 and out.startswith("Updates in KiteOS v3.0.0:") and "kite-system      1.4.0 -> 1.5.0" in out, out'
+check "release choice: the line is read from kite-shell / kite-desktop (higher wins), not kite-system" ku_py '
 assert ku.line({"kite-desktop": "1.4.13", "kite-system": "1.5.0"}.get) == 1
 assert ku.line({"kite-shell": "2.0.0", "kite-desktop": "2.0.0", "kite-system": "1.5.0"}.get) == 2
 assert ku.line({"kite-shell": "2.0~rc1"}.get) == 2           # kite-desktop (empty on 2.x) removed
 assert ku.line({"kite-desktop": "1:3.1"}.get) == 3            # an epoch is skipped
 assert ku.line({"kite-system": "1.5.0"}.get) is None'
-check "own major: no desktop package installed is an error, not a guess" ku_py "$ku_lines"'
+check "release choice: no desktop package installed is an error, not a guess" ku_py "$ku_lines"'
 rc, out, err = check_run({"kite-system": "1.5.0"})
 assert rc == 1 and err.startswith("Cannot tell which KiteOS line") and urls == [], (rc, err, urls)'
-check "own major: tags compare as numbers, malformed tags ignored" ku_py \
+check "release choice: tags compare as numbers, malformed tags ignored" ku_py \
     'assert ku.tag_key("v1.6.10") > ku.tag_key("v1.6.9") and ku.tag_key("v2.0.0-rc1") is None and ku.tag_key("2.0.0") is None and ku.tag_key(None) is None'
 check "reads the release checksum list" ku_py \
     'assert ku.checksums("a" * 64 + "  kite-system_1.1.0_all.deb" + chr(10) + "junk line") == {"kite-system_1.1.0_all.deb": "a" * 64}'

@@ -5,12 +5,11 @@ KiteOS release of this computer's line on GitHub.
   kite-update            install the newer kite-* packages (asks for sudo)
   kite-update --check    only show what would be updated
 
-KiteOS 1.x and 2.x are separate lines, and each follows its own major
-version: kite-update takes the newest full release whose tag has the major of
-the KiteOS installed here (v1.* on 1.x, v2.* on 2.x) and installs the kite-*
-packages it has in a newer version. Drafts and pre-releases are never
-offered, and it never crosses to another major: moving from 1.x to 2.x is a
-new installation from the 2.0 ISO.
+KiteOS 2.x follows the newest full release of KiteOS 2 or later (a later
+major too, unless FOLLOW_MAJOR pins it) and installs the kite-* packages it
+has in a newer version; it never goes back to an older major, so v1.*
+releases are ignored. KiteOS 1.x stays on 1.x: moving from 1.x to 2.x is a
+new installation from the 2.0 ISO. Drafts and pre-releases are never offered.
 
 Each release carries the kite-*.deb files and kite-packages.sha256 (attached
 by the Build ISO workflow). Downloads are checked against that list; GitHub's
@@ -51,6 +50,12 @@ NETWORK_ERRORS = (urllib.error.URLError, OSError, http.client.HTTPException)
 UNREACHABLE = "Could not reach the KiteOS releases on GitHub: %s"
 NO_RELEASE = "No KiteOS %d.x release on GitHub yet."
 TAG = re.compile(r"^v(\d+(?:\.\d+)*)$")
+# Which releases kite-update may move to. None: the newest full release of
+# the installed major or any later one (KiteOS 2.x: a v3 would come by
+# update), never an older major. A number N: only vN.* releases (KiteOS 1.x
+# is pinned to 1: 2.0 is a new installation from its ISO). A later major
+# that must not be reached by update pins the line before it the same way.
+FOLLOW_MAJOR = None
 # The packages whose version marks the KiteOS line (see line()).
 DESKTOP = ("kite-desktop", "kite-shell")
 NO_LINE = ("Cannot tell which KiteOS line this computer is on: neither kite-desktop "
@@ -117,23 +122,26 @@ def line(installed=None):
 
 
 def newest_of_line(releases, major):
-    """The newest full release whose tag is v<major>.*: drafts and
-    pre-releases skipped, versions compared as numbers (v1.6.10 > v1.6.9),
-    other tags ignored. None when the line has no release."""
+    """The release a computer on KiteOS <major>.x moves to: the newest full
+    release whose major is FOLLOW_MAJOR (when set) or, with FOLLOW_MAJOR None,
+    any major from <major> up, never an older one. Drafts and pre-releases
+    skipped, versions compared as numbers (v1.6.10 > v1.6.9), other tags
+    ignored. None when there is no such release."""
     best = None
     for rel in releases:
         if rel.get("draft") or rel.get("prerelease"):
             continue
         key = tag_key(rel.get("tag_name"))
-        if key and key[0] == major and (best is None or key > best[0]):
+        if not key or key[0] < major or (FOLLOW_MAJOR is not None and key[0] != FOLLOW_MAJOR):
+            continue
+        if best is None or key > best[0]:
             best = (key, rel)
     return best[1] if best else None
 
 
 def find_release(major, get=None):
-    """The release this computer follows: the newest v<major>.* in GitHub's
-    release list (not "latest", which may belong to the other line). Never
-    one of another major: 1.x to 2.x is a new installation from the ISO."""
+    """The release this computer follows (see newest_of_line), from GitHub's
+    release list, not "latest", which may belong to another line."""
     get = get or fetch
     url = "https://api.github.com/repos/%s/releases?per_page=100" % repo()
     return newest_of_line(json.loads(get(url)), major)
