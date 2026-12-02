@@ -117,20 +117,27 @@ sleep 25; shot 03-splash
 k stop "$VM"; sleep 2
 
 # Wait for the stick's boot menu and hold its countdown: any key stops it,
-# and Up on the first entry changes nothing else.
+# and Up on the first entry changes nothing else. Up goes in every second
+# from a loop of its own: one OCR pass takes 3-5 s, so pressing once per pass
+# let GRUB's 5 s countdown run out now and then (Secure Boot, CD on
+# 2026-12-01, stick on 2026-12-02).
 menu_hold() {  # menu_hold SECONDS
-    local end=$(( $(date +%s) + $1 )) text
+    local end=$(( $(date +%s) + $1 )) text presser rc=1 stop="$KITEVM_DIR/$VM.menu-held"
+    rm -f "$stop"
+    ( while [ ! -e "$stop" ]; do k keys "$VM" up >/dev/null 2>&1; sleep 1; done ) &
+    presser=$!
     while [ "$(date +%s)" -lt "$end" ]; do
-        k keys "$VM" up >/dev/null 2>&1
         text=$(k ocr "$VM" 2>/dev/null)
         # the menu's entries or its countdown line: OCR sometimes misses the
         # small monospaced entries (seen under Secure Boot, 2026-12-01). Not
         # the bare title: the splash says KiteOS too, and taking that for the
         # menu let the countdown run out (BIOS run, 2026-12-02)
-        if grep -qiE 'install KiteOS|safe graphics|Utilities|Starts automatically' <<< "$text"; then return 0; fi
+        if grep -qiE 'install KiteOS|safe graphics|Utilities|Starts automatically' <<< "$text"; then rc=0; break; fi
         sleep 1
     done
-    return 1
+    # let the last Up land before the caller types anything
+    touch "$stop"; wait "$presser" 2>/dev/null; rm -f "$stop"
+    return "$rc"
 }
 # -------------------------------------------- boot menu, Secure Boot on --
 # The same stick on a firmware that enforces Secure Boot with Microsoft's
