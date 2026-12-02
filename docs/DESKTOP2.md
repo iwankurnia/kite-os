@@ -808,6 +808,18 @@ drivers (`kite-drivers`), about. Mock services with python3-dbusmock.
 
 ## State and open points
 
+**2026-12-02, 23:40: owner's plan to finish.** When the icon agent is done
+(dark-mode icon boost on dark surfaces only — mixed: shell/title bars only —
+and Papirus removed): run one audit/check-and-fix pass (economical), commit,
+push, then RELEASE v2.0.0 from branch desktop2-wayland WITHOUT merging into
+main: the owner wants 1.x (main) and 2.x to exist side by side until he is
+sure about v2. Before tagging, check how kite-update and build-iso.yml pick
+releases (1.x machines must NOT be moved to 2.0 automatically: mark the 2.0
+release as a pre-release or otherwise keep "latest" on 1.x, and say so in the
+notes). Notes: docs/release-notes/2.0.0.md. Done today: dark/mixed modes
+(52ec39c), settings portal on the ISO (70d9fbc), compositor 0.5.9 on
+kite2-iwan. Owner asked to use fewer tokens.
+
 **2026-12-02, 22:30: phase 2 started (owner): dark mode + mixed mode.** Dark
 applies to KiteOS and non-Kite apps (GTK3/GTK4/Qt/Electron via the portal),
 accent on a dark base; mixed = shell and title bars dark, app content light;
