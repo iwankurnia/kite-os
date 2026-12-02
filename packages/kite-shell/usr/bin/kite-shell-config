@@ -24,6 +24,8 @@
                                            one desktop; then the shell starts again.
                                            Your files, apps and their settings stay.
   kite-shell-config plugin list            Wayfire plug-ins switched on by choice
+                                           (until the first choice: DEFAULT_PLUGINS
+                                           that are installed, kite-a11y-keys)
   kite-shell-config plugin on|off NAME     switch one on or off (zoom: the
                                            magnifier) and build; one that is
                                            not installed is left out of the file
@@ -364,11 +366,24 @@ def shortcut(rest):
 # ------------------------------------------------- plug-ins chosen by the user --
 PLUGIN_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 PLUGINS_KEY = ("kite-shell", "extra_plugins")      # shell.ini: kept out of wayfire.ini
+# On until the user switches them off, when installed: kite-a11y-keys listens
+# for Shift five times (sticky keys), as Windows does from the first start.
+# Its cost with sticky and slow keys off is one handler per key (a comparison
+# or two), nothing while no key is pressed.
+DEFAULT_PLUGINS = ("kite-a11y-keys",)
 
 
 def chosen_plugins(choices=None):
+    """The plug-ins chosen in Settings. Before the first choice (no
+    `extra_plugins` key) that is DEFAULT_PLUGINS, those installed; once a
+    choice is made the key is always written, empty when all are off, so a
+    default switched off stays off."""
     choices = read(CHOICES) if choices is None else choices
-    names = choices.get(PLUGINS_KEY[0], {}).get(PLUGINS_KEY[1], "").split()
+    section = choices.get(PLUGINS_KEY[0], {})
+    if PLUGINS_KEY[1] in section:
+        names = section[PLUGINS_KEY[1]].split()
+    else:
+        names = [n for n in DEFAULT_PLUGINS if plugin_installed(n)]
     return [n for n in names if PLUGIN_NAME.match(n)]
 
 
@@ -405,13 +420,8 @@ def plugin(rest):
         names.append(rest[1])
     elif rest[0] == "off":
         names = [n for n in names if n != rest[1]]
-    section = choices.setdefault(PLUGINS_KEY[0], {})
-    if names:
-        section[PLUGINS_KEY[1]] = " ".join(names)
-    else:
-        section.pop(PLUGINS_KEY[1], None)
-        if not section:
-            del choices[PLUGINS_KEY[0]]
+    # kept even when empty: "none" is a choice, not "the defaults"
+    choices.setdefault(PLUGINS_KEY[0], {})[PLUGINS_KEY[1]] = " ".join(names)
     write(CHOICES, render(choices))
     build()
     if rest[0] == "on" and not plugin_installed(rest[1]):

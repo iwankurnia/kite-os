@@ -259,9 +259,12 @@ run_installer() {
         elif grep -q 'English (US)' <<< "$SUMMARY"; then row PASS "installer: keyboard stays English (US)" "on the Summary page"
         else row FAIL "installer: keyboard stays English (US)" "keyboard layout not read on the Summary page"; fi
     fi
-    # The sidebar also says "Install": take the button right of "Back" (the
-    # word, should the OCR join it to its neighbours on one line).
-    k clicktext "$VM" '\bBack\b' 60 --last --dx 86 >/dev/null || die "no Back/Install buttons on the Summary page"
+    # "Install" is the accent-filled button (--filled: not the side bar's
+    # step of that name); else the button right of "Back". Both missing: the
+    # window has grown under the taskbar (branding.desc: windowExpanding).
+    k clicktext "$VM" '^[^a-z]*Install[^a-z]*$' 20 --filled >/dev/null ||
+        k clicktext "$VM" '\bBack\b' 40 --last --dx 86 >/dev/null ||
+        die "no Back/Install buttons on the Summary page"
     sleep 4; shot "${S}39-inst-confirm"
     k clicktext "$VM" 'Install Now' 60 >/dev/null || die "no Install Now in the confirm dialog"
     TI=$(date +%s)

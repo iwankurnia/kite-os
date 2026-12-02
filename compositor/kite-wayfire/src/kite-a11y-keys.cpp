@@ -16,9 +16,23 @@
 // modifier state with every key; the plug-in puts its bits back each time.
 //
 // Shortcut (`shortcut_sticky`, on by default): Shift pressed five times in a
-// row (each within 2 s of the last, nothing else in between) turns Sticky Keys
-// on or off, as Windows does, and keeps the choice
-// (`kite-shell-config set kite-a11y-keys sticky true|false`).
+// row (each within 2 s of the last, nothing else in between), as in Windows.
+// With Sticky Keys off it asks first: a `kite-a11y-keys/shortcut` event goes
+// to the watchers and the shell shows "Turn on sticky keys?" (its Yes sets the
+// option). Nobody watching: it is turned on at once, as before. With Sticky
+// Keys on it is turned off at once (Windows does not ask either). The plug-in
+// keeps its own changes (`kite-shell-config set kite-a11y-keys sticky ...`).
+//
+// Two keys together (`off_on_two_keys`, on by default): a key pressed while
+// Shift, Ctrl, Alt or Super is held down on the same keyboard means the user
+// can hold keys together after all, and Sticky Keys turns off, as Windows'
+// "Turn off Sticky Keys when two keys are pressed at the same time".
+//
+// Sounds (`sound`, on by default): the watchers get a `kite-a11y-keys/sound`
+// event when a modifier latches ("latch"), locks ("lock") or is let go by its
+// third press ("unlock"), and when the plug-in itself turns Sticky Keys on or
+// off ("on", "off"); the shell plays them. A latched modifier used up by the
+// next key makes no sound.
 //
 // Slow Keys (`slow`): a key counts only after it has been held `slow_delay` ms
 // (300); a shorter tap is dropped, press and release both. While a key is held
@@ -39,17 +53,24 @@
 //   kite-a11y-keys/state  {}: {"sticky", "slow", "slow_delay",
 //                         "latched": ["shift", "ctrl", "alt", "super"...],
 //                         "locked": [...], "shortcut_sticky",
+//                         "off_on_two_keys", "sound",
 //                         "waiting": bool (a slow key is held; method only)}
 //   kite-a11y-keys/watch  {}: this connection then receives
 //                         {"event": "kite-a11y-keys/state", ...as above...,
-//                          "reason": "keys"|"options"|"shortcut"}
-//                         whenever any of it changes
+//                          "reason": "keys"|"options"|"shortcut"|"two_keys"}
+//                         whenever any of it changes,
+//                         {"event": "kite-a11y-keys/sound",
+//                          "sound": "latch"|"lock"|"unlock"|"on"|"off"}
+//                         while `sound` is on, and
+//                         {"event": "kite-a11y-keys/shortcut", "ask": "sticky"}
+//                         when Shift five times should turn Sticky Keys on
 //
-// Cost: with all three options off, nothing is connected. Otherwise one
-// signal handler per key event and per modifier change (a comparison or two);
-// a click handler and a focus handler only while a modifier is latched; one
+// Cost: with sticky, slow and shortcut_sticky off, nothing is connected.
+// Otherwise one signal handler per key event and per modifier change (a
+// comparison or two; with Sticky Keys on, a look at the few keys held); a
+// click handler and a focus handler only while a modifier is latched; one
 // timer only while a key is held under Slow Keys. Nothing runs while no key is
-// pressed.
+// pressed. A sound is one small message to the shell.
 #include <wayfire/core.hpp>
 #include <wayfire/input-device.hpp>
 #include <wayfire/nonstd/wlroots-full.hpp>
@@ -169,6 +190,21 @@ wlr_keyboard *keyboard_of(wlr_input_device *dev)
 {
     return (dev && (dev->type == WLR_INPUT_DEVICE_KEYBOARD)) ? wlr_keyboard_from_input_device(dev) : nullptr;
 }
+
+// True when one of the four modifiers other than KEYCODE is held down on KBD
+// (wlroots has counted KEYCODE's press already).
+bool other_modifier_held(wlr_keyboard *kbd, uint32_t keycode)
+{
+    for (size_t i = 0; i < kbd->num_keycodes; i++)
+    {
+        if ((kbd->keycodes[i] != keycode) && (modifier_of(kbd, kbd->keycodes[i]) >= 0))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
 }
 
 class kite_a11y_keys_t : public wf::plugin_interface_t
@@ -180,6 +216,8 @@ class kite_a11y_keys_t : public wf::plugin_interface_t
         slow.set_callback([this] () { options_changed("options"); });
         shortcut.set_callback([this] () { options_changed("options"); });
         slow_delay.set_callback([this] () { send_state("options"); });
+        two_keys.set_callback([this] () { send_state("options"); });
+        sound.set_callback([this] () { send_state("options"); });
         ipc->register_method("kite-a11y-keys/state", [this] (auto) { return state_json(); });
         ipc->register_method("kite-a11y-keys/watch", on_watch);
         ipc->connect(&on_client_gone);
@@ -215,6 +253,8 @@ class kite_a11y_keys_t : public wf::plugin_interface_t
     wf::option_wrapper_t<bool> slow{"kite-a11y-keys/slow"};
     wf::option_wrapper_t<int> slow_delay{"kite-a11y-keys/slow_delay"};
     wf::option_wrapper_t<bool> shortcut{"kite-a11y-keys/shortcut_sticky"};
+    wf::option_wrapper_t<bool> two_keys{"kite-a11y-keys/off_on_two_keys"};
+    wf::option_wrapper_t<bool> sound{"kite-a11y-keys/sound"};
 
     wf::shared_data::ref_ptr_t<wf::ipc::method_repository_t> ipc;
     std::set<wf::ipc::client_interface_t*> watchers;
@@ -402,8 +442,8 @@ class kite_a11y_keys_t : public wf::plugin_interface_t
                 if (shift_taps >= SHIFT_TAPS)
                 {
                     shift_taps = 0;
-                    toggle_sticky();
                     alone = -1; // this Shift's release latches nothing
+                    shortcut_pressed();
                     return;
                 }
             } else
@@ -419,6 +459,17 @@ class kite_a11y_keys_t : public wf::plugin_interface_t
 
         if (press)
         {
+            // A modifier held down while another key is pressed: the user
+            // can hold keys together, so Sticky Keys goes off (and with it
+            // whatever is latched or locked) before Wayfire sees the key.
+            if (two_keys && other_modifier_held(kbd, e->keycode))
+            {
+                alone = -1;
+                clear_after_key = false;
+                set_sticky(false, "two_keys");
+                return;
+            }
+
             // This keyboard must carry the latched modifiers before Wayfire
             // hands it the key (another keyboard may have latched them).
             if (latched || locked)
@@ -443,21 +494,26 @@ class kite_a11y_keys_t : public wf::plugin_interface_t
         {
             alone = -1;
             const unsigned bit = 1u << mod;
+            const char *what;
             if (locked & bit)
             {
                 locked &= ~bit;        // third press: off
+                what = "unlock";
             } else if (latched & bit)
             {
                 latched &= ~bit;       // second press: locked
                 locked  |= bit;
+                what = "lock";
             } else
             {
                 latched |= bit;        // first press: latched
+                what = "latch";
             }
 
             apply_all();
             update_latch_watch();
             send_state("keys");
+            play(what);
         } else if (mod >= 0)
         {
             alone = -1;
@@ -601,24 +657,57 @@ class kite_a11y_keys_t : public wf::plugin_interface_t
         }
     };
 
-    void toggle_sticky()
+    // Shift five times: off at once; on only once the user said yes (the
+    // shell asks and sets the option), or at once when nobody is there to ask.
+    void shortcut_pressed()
+    {
+        if (sticky)
+        {
+            set_sticky(false, "shortcut");
+        } else if (watchers.empty())
+        {
+            set_sticky(true, "shortcut");
+        } else
+        {
+            nlohmann::json event;
+            event["event"] = "kite-a11y-keys/shortcut";
+            event["ask"]   = "sticky";
+            broadcast(event);
+        }
+    }
+
+    void set_sticky(bool on, const std::string& reason)
     {
         auto opt = wf::get_core().config.get_option<bool>("kite-a11y-keys/sticky");
-        if (!opt)
+        if (!opt || (opt->get_value() == on))
         {
             return;
         }
 
-        const bool on = !opt->get_value();
-        toggle_reason = "shortcut";
+        toggle_reason = reason;
         opt->set_value(on); // calls options_changed
         toggle_reason.clear();
+        play(on ? "on" : "off");
         // Keep the choice: Settings and the next start read it from there.
         if (access(CONFIG_TOOL, X_OK) == 0)
         {
             wf::get_core().run(std::string(CONFIG_TOOL) + " set kite-a11y-keys sticky " +
                 (on ? "true" : "false") + " >/dev/null 2>&1");
         }
+    }
+
+    // The shell plays it (`sound` on, someone watching).
+    void play(const char *what)
+    {
+        if (!sound || watchers.empty())
+        {
+            return;
+        }
+
+        nlohmann::json event;
+        event["event"] = "kite-a11y-keys/sound";
+        event["sound"] = what;
+        broadcast(event);
     }
 
     // -------------------------------------------------------------- IPC --
@@ -630,6 +719,8 @@ class kite_a11y_keys_t : public wf::plugin_interface_t
         out["slow"]       = (bool)slow;
         out["slow_delay"] = (int)slow_delay;
         out["shortcut_sticky"] = (bool)shortcut;
+        out["off_on_two_keys"] = (bool)two_keys;
+        out["sound"]      = (bool)sound;
         out["latched"]    = names_of(latched);
         out["locked"]     = names_of(locked);
         out["waiting"]    = (held_kbd != nullptr);
@@ -650,6 +741,11 @@ class kite_a11y_keys_t : public wf::plugin_interface_t
         last_sent = key;
         event["event"]  = "kite-a11y-keys/state";
         event["reason"] = reason;
+        broadcast(event);
+    }
+
+    void broadcast(const nlohmann::json& event)
+    {
         for (auto c : watchers)
         {
             c->send_json(event);

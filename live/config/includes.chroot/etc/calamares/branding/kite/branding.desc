@@ -5,7 +5,12 @@
 componentName:  kite
 welcomeStyleCalamares: false
 welcomeExpandingLogo: true
-windowExpanding: normal
+# noexpand: the window keeps its size and a long page (Summary) scrolls.
+# With "normal" Calamares grows the window to fit the Summary, up to the
+# screen's height: under Wayland Qt does not know about the taskbar and the
+# window cannot move itself up, so on a 768-pixel screen (the Chromebook's)
+# Back and Install ended up behind the taskbar.
+windowExpanding: noexpand
 windowSize: 800px,560px
 windowPlacement: center
 strings:

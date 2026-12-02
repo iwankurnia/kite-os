@@ -14,10 +14,12 @@
   kitevm.py move NAME X Y
   kitevm.py ocr NAME                   screenshot + print recognised text
   kitevm.py wait NAME "text" [TIMEOUT] wait until text is on screen (OCR)
-  kitevm.py find NAME "regex"          print X Y of the text on screen (OCR), or exit 1
-  kitevm.py clicktext NAME "regex" [TIMEOUT] [--last] [--dx N] [--dy N]
+  kitevm.py find NAME "regex" [--last] [--filled]
+                                       print X Y of the text on screen (OCR), or exit 1
+  kitevm.py clicktext NAME "regex" [TIMEOUT] [--last] [--filled] [--dx N] [--dy N]
                                        wait for the text, then click its middle
-                                       (--last: the lowest match; --dx/--dy: offset)
+                                       (--last: the lowest match; --dx/--dy: offset;
+                                       --filled: only buttons filled with a colour)
   kitevm.py sh NAME "command" [TIMEOUT] run a command on the serial console (logged in)
   kitevm.py login NAME USER PASSWORD   log in on the serial console
   kitevm.py usb NAME add|del [IMG]     plug / unplug the virtual USB disk
@@ -163,7 +165,7 @@ def ocr(name):
     return r.stdout
 
 
-def find_text(name, text, last=False):
+def find_text(name, text, last=False, filled=False):
     """Screen position (x, y) of the middle of the first (or lowest) OCR line
     part matching the regex TEXT, or None. tesseract reads a 2x grey copy.
 
@@ -171,12 +173,13 @@ def find_text(name, text, last=False):
     labels best. That takes a button filled with a colour (KiteOS 2's accent
     "Next" and "Install": white words on the accent) for a picture and skips
     its words, so when it finds nothing, each such button is read on its own
-    (filled_buttons) and the middle of the button is returned."""
+    (filled_buttons) and the middle of the button is returned. FILLED: only
+    those buttons (Calamares's "Install" button, not the side bar's step)."""
     out = p(name, "find.png")
     shot(name, out)
     big = p(name, "find-big.png")
     subprocess.run(["convert", out, "-resize", "200%", "-colorspace", "Gray", big], check=True)
-    hits = _find_in(big, text)
+    hits = [] if filled else _find_in(big, text)
     if not hits:
         rx = re.compile(text, re.I)
         hits = [(x + w // 2, y + h // 2) for x, y, w, h, words in filled_buttons(name, out, big)
@@ -251,10 +254,10 @@ def _find_in(big, text):
     return hits
 
 
-def click_text(name, text, timeout=60, last=False, dx=0, dy=0):
+def click_text(name, text, timeout=60, last=False, dx=0, dy=0, filled=False):
     end = time.time() + float(timeout)
     while True:
-        pos = find_text(name, text, last)
+        pos = find_text(name, text, last, filled)
         if pos:
             click(name, pos[0] + dx, pos[1] + dy)
             return pos
@@ -423,19 +426,20 @@ def main():
         print("found" if ok else "TIMEOUT")
         return 0 if ok else 1
     elif cmd == "find":
-        pos = find_text(name, rest[0], "--last" in rest)
+        pos = find_text(name, rest[0], "--last" in rest, "--filled" in rest)
         if not pos:
             return 1
         print(*pos)
     elif cmd == "clicktext":
-        args = [r for r in rest if r != "--last"]
+        args = [r for r in rest if r not in ("--last", "--filled")]
         dx = dy = 0
         for flag in ("--dx", "--dy"):
             if flag in args:
                 i = args.index(flag)
                 val = int(args[i + 1]); del args[i:i + 2]
                 dx, dy = (val, dy) if flag == "--dx" else (dx, val)
-        pos = click_text(name, args[0], args[1] if len(args) > 1 else 60, "--last" in rest, dx, dy)
+        pos = click_text(name, args[0], args[1] if len(args) > 1 else 60, "--last" in rest, dx, dy,
+                         "--filled" in rest)
         if not pos:
             print("NOT FOUND: %s" % args[0], file=sys.stderr)
             return 1

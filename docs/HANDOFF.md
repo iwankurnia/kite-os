@@ -1314,6 +1314,10 @@ first; the workflow then only adds the files:
 gh release create v1.2 --title "KiteOS 1.2" --notes-file notes.md   # creates the tag, starts the build
 ```
 
+Since 2.0 the notes are kept in the repository first, one file per release:
+`docs/release-notes/<version>.md` ("KiteOS <version>: summary", then New /
+Changed / Improved / Fixed / Updating), passed as `--notes-file`.
+
 Every release also carries the four `kite-*.deb` files and
 `kite-packages.sha256`, which `kite-update` on installed systems uses. So a
 fix that needs a new Debian package must add it to a kite package's

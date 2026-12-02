@@ -3,16 +3,24 @@
 The compositor's kite-a11y-keys plug-in does the work (compositor/kite-wayfire);
 Settings only talks to it through kite-shell-config:
 
-    kite-shell-config plugin on|off kite-a11y-keys      loaded while either is on
+    kite-shell-config plugin on|off kite-a11y-keys      loaded while one of
+                                                    sticky, slow, shortcut_sticky is on
     kite-shell-config set kite-a11y-keys sticky true|false
     kite-shell-config set kite-a11y-keys slow true|false
     kite-shell-config set kite-a11y-keys slow_delay MS  (100 to 1000 here; 300)
     kite-shell-config set kite-a11y-keys shortcut_sticky true|false
                                                     (Shift five times; true)
+    kite-shell-config set kite-a11y-keys off_on_two_keys true|false
+                                                    (two keys together: off; true)
+    kite-shell-config set kite-a11y-keys sound true|false   (ticks; true)
 
-The plug-in is loaded only while one of the two is on, so with both off it
-costs nothing. With the plug-in off, both read as off, whatever shell.ini
-still says.
+The plug-in is loaded only while sticky keys, slow keys or the Shift-five-
+times shortcut is on (the shortcut must be listening to turn sticky keys on),
+so with all three off it costs nothing. kite-shell-config has it in its
+default plug-in list (DEFAULT_PLUGINS) when it is installed, so on a fresh
+account Shift five times works, as in Windows; switched off here it stays off. With the plug-in off, those three
+read as off, whatever shell.ini still says. The two-keys and sound options
+only matter while sticky keys are on.
 """
 import glob
 import os
@@ -21,7 +29,10 @@ from . import util
 
 PLUGIN = "kite-a11y-keys"
 DELAY_MIN, DELAY_MAX, DELAY_DEFAULT = 100, 1000, 300
-DEFAULTS = {"sticky": False, "slow": False, "slow_delay": DELAY_DEFAULT, "shortcut_sticky": True}
+DEFAULTS = {"sticky": False, "slow": False, "slow_delay": DELAY_DEFAULT, "shortcut_sticky": True,
+            "off_on_two_keys": True, "sound": True}
+SWITCHES = ("sticky", "slow", "shortcut_sticky", "off_on_two_keys", "sound")
+LOADERS = ("sticky", "slow", "shortcut_sticky")     # the plug-in is loaded while one of these is on
 
 
 def installed():
@@ -47,39 +58,41 @@ def _bool(text, default):
 
 def read_state():
     """{"installed", "on" (the plug-in loaded), "sticky", "slow", "slow_delay",
-    "shortcut_sticky"}: what the page shows. Runs kite-shell-config: call it
-    off the main loop."""
+    "shortcut_sticky", "off_on_two_keys", "sound"}: what the page shows. Runs
+    kite-shell-config: call it off the main loop."""
     state = dict(DEFAULTS, installed=installed(), on=False)
     if not state["installed"]:
         return state
     rc, out = util.run([util.shell_config(), "plugin", "list"])
     state["on"] = rc == 0 and PLUGIN in out.split()
-    for key in ("sticky", "slow", "shortcut_sticky"):
+    for key in SWITCHES:
         state[key] = _bool(util.wf_get(PLUGIN, key), DEFAULTS[key])
     state["slow_delay"] = clamp_delay(util.wf_get(PLUGIN, "slow_delay", DELAY_DEFAULT))
     if not state["on"]:
-        state["sticky"] = state["slow"] = False
+        for key in LOADERS:
+            state[key] = False
     return state
 
 
 def commands(state, option, value):
     """The kite-shell-config calls (argv lists, without the program) that make
-    OPTION ("sticky", "slow", "slow_delay" or "shortcut_sticky") VALUE, given
-    the page's STATE: the option first, then the plug-in on when one of the
-    two has just come on, off when both are now off. Turning one on while the
-    plug-in is off also writes the other as off, so an old choice left in
-    shell.ini does not come back unseen."""
+    OPTION (one of SWITCHES, or "slow_delay") VALUE, given the page's STATE:
+    the option first, then the plug-in on when one of LOADERS has just come
+    on, off when all three are now off. Loading the plug-in also writes
+    sticky and slow keys as off unless one is the option itself, so an old
+    choice left in shell.ini does not come back unseen."""
     if option == "slow_delay":
         return [["set", PLUGIN, "slow_delay", str(clamp_delay(value))]]
     text = "true" if value else "false"
     calls = [["set", PLUGIN, option, text]]
-    if option not in ("sticky", "slow"):
+    if option not in LOADERS:
         return calls
-    other = "slow" if option == "sticky" else "sticky"
-    wanted = bool(value) or bool(state.get(other))
+    others = [key for key in LOADERS if key != option]
+    wanted = bool(value) or any(state.get(key) for key in others)
     if wanted and not state.get("on"):
-        if not state.get(other):
-            calls.append(["set", PLUGIN, other, "false"])
+        for key in ("sticky", "slow"):
+            if key != option and not state.get(key):
+                calls.append(["set", PLUGIN, key, "false"])
         calls.append(["plugin", "on", PLUGIN])
     elif not wanted and state.get("on"):
         calls.append(["plugin", "off", PLUGIN])

@@ -23,7 +23,17 @@
 		</option>
 		<option name="shortcut_sticky" type="bool">
 			<_short>Shift five times for Sticky Keys</_short>
-			<_long>Pressing Shift five times in a row turns Sticky Keys on or off.</_long>
+			<_long>Pressing Shift five times in a row turns Sticky Keys off, or asks whether to turn them on (the shell's question; on at once when nothing is listening).</_long>
+			<default>true</default>
+		</option>
+		<option name="off_on_two_keys" type="bool">
+			<_short>Turn off when two keys are pressed together</_short>
+			<_long>A key pressed while Shift, Ctrl, Alt or Super is held down turns Sticky Keys off.</_long>
+			<default>true</default>
+		</option>
+		<option name="sound" type="bool">
+			<_short>Play a sound</_short>
+			<_long>Tell the shell to play a sound when a modifier latches, locks or is let go, and when Sticky Keys go on or off by a shortcut.</_long>
 			<default>true</default>
 		</option>
 	</plugin>

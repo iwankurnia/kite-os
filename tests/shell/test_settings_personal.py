@@ -224,3 +224,40 @@ def test_plugin_on_and_off(home, tmp_path):
     core = [line for line in built.splitlines() if line.startswith("plugins = ")][0]
     assert "zoom" not in core.split()
     assert config_cmd(home, plugins, "plugin", "on", "../evil").returncode == 2
+
+
+def test_sticky_keys_plugin_is_on_by_default_until_switched_off(home, tmp_path):
+    """Shift five times works from the first start (as in Windows): the
+    kite-a11y-keys plug-in is in the default list when it is installed, and
+    a user who switches it off keeps it off."""
+    plugins = tmp_path / "wayfire"
+    plugins.mkdir()
+    (plugins / "libzoom.so").write_text("")
+
+    def core():
+        built = (home / "config" / "kite" / "wayfire.ini").read_text()
+        return [line for line in built.splitlines() if line.startswith("plugins = ")][0].split()
+
+    # not installed: not a default
+    assert config_cmd(home, plugins, "build").returncode == 0
+    assert config_cmd(home, plugins, "plugin", "list").stdout.split() == []
+    assert "kite-a11y-keys" not in core()
+    # installed: on with no choice made
+    (plugins / "libkite-a11y-keys.so").write_text("")
+    assert config_cmd(home, plugins, "build").returncode == 0
+    assert config_cmd(home, plugins, "plugin", "list").stdout.split() == ["kite-a11y-keys"]
+    assert "kite-a11y-keys" in core()
+    # another choice keeps it
+    assert config_cmd(home, plugins, "plugin", "on", "zoom").returncode == 0
+    assert config_cmd(home, plugins, "plugin", "list").stdout.split() == ["kite-a11y-keys", "zoom"]
+    # switched off it stays off, also with nothing else chosen
+    assert config_cmd(home, plugins, "plugin", "off", "kite-a11y-keys").returncode == 0
+    assert config_cmd(home, plugins, "plugin", "off", "zoom").returncode == 0
+    assert config_cmd(home, plugins, "plugin", "list").stdout.split() == []
+    assert config_cmd(home, plugins, "build").returncode == 0
+    assert "kite-a11y-keys" not in core() and "zoom" not in core()
+    ini = (home / "config" / "kite" / "shell.ini").read_text()
+    assert "extra_plugins =" in ini                                # an empty choice, not "the defaults"
+    # and on again
+    assert config_cmd(home, plugins, "plugin", "on", "kite-a11y-keys").returncode == 0
+    assert "kite-a11y-keys" in core()

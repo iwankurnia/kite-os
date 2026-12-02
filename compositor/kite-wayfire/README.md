@@ -394,7 +394,8 @@ changed. No timer; nothing runs while no key is pressed.
 
 ## kite-a11y-keys
 
-Sticky Keys and Slow Keys, as in Windows (0.5.4). Switched on with
+Sticky Keys and Slow Keys, as in Windows (0.5.4; two keys, sounds and the
+shortcut's question 0.5.5). Switched on with
 `kite-shell-config plugin on kite-a11y-keys`; each part has its own option
 (`kite-shell-config set kite-a11y-keys KEY VALUE`, applied at once):
 
@@ -403,7 +404,9 @@ Sticky Keys and Slow Keys, as in Windows (0.5.4). Switched on with
 | `sticky` (false) | Shift, Ctrl, Alt or Super pressed and let go on its own stays on for the next key or click (Shift then a types "A", Ctrl then C copies); pressed twice it locks, a third time it is off. Several can be latched together. A latched one is also let go when the keyboard goes to another window (Super on its own opens Start: the next letter is a search). |
 | `slow` (false) | a key counts only after it has been held `slow_delay` ms; a shorter tap is dropped (press and release). A second key pressed while one waits takes its place. |
 | `slow_delay` (300) | Slow Keys' delay, 50 to 2000 ms |
-| `shortcut_sticky` (true) | Shift pressed five times in a row (each within 2 s of the last, nothing else between) turns Sticky Keys on or off, and keeps the choice (`kite-shell-config set kite-a11y-keys sticky ...`) |
+| `shortcut_sticky` (true) | Shift pressed five times in a row (each within 2 s of the last, nothing else between), as in Windows: with Sticky Keys on it turns them off at once; with them off it asks first (a `kite-a11y-keys/shortcut` event; the shell shows "Turn on sticky keys?" and its Yes sets the option). With nobody watching it turns them on at once. The plug-in keeps its own changes (`kite-shell-config set kite-a11y-keys sticky ...`) |
+| `off_on_two_keys` (true) | a key pressed while Shift, Ctrl, Alt or Super is held down on the same keyboard turns Sticky Keys off (Windows' "when two keys are pressed at the same time"): the user can hold keys together after all (0.5.5) |
+| `sound` (true) | a `kite-a11y-keys/sound` event for the shell to play: `latch` (first press), `lock` (second), `unlock` (third), and `on`/`off` when the shortcut or two keys switch Sticky Keys; a latched key used up by the next key is silent (0.5.5) |
 
 The modifiers are the keyboard's own xkb state: a latched one goes in the
 keyboard's latched mods, a locked one in its locked mods, so the window and
@@ -416,22 +419,28 @@ held long enough, emits the press on the keyboard's own key signal, so
 Wayfire handles it as a fresh press (bindings, input method, window).
 
 IPC: `kite-a11y-keys/state` answers `{"sticky", "slow", "slow_delay",
-"shortcut_sticky", "latched": ["shift", "ctrl", "alt", "super"...], "locked":
-[...], "waiting"}` ("waiting": a key is held under Slow Keys);
-`kite-a11y-keys/watch` makes the connection receive `{"event":
-"kite-a11y-keys/state", ...the same but "waiting"..., "reason":
-"keys"|"options"|"shortcut"}` whenever any of it changes (the shell can show
-the latched keys, or a note when the shortcut toggled Sticky Keys).
+"shortcut_sticky", "off_on_two_keys", "sound", "latched": ["shift", "ctrl",
+"alt", "super"...], "locked": [...], "waiting"}` ("waiting": a key is held
+under Slow Keys); `kite-a11y-keys/watch` makes the connection receive
+`{"event": "kite-a11y-keys/state", ...the same but "waiting"..., "reason":
+"keys"|"options"|"shortcut"|"two_keys"}` whenever any of it changes,
+`{"event": "kite-a11y-keys/sound", "sound": "latch"|"lock"|"unlock"|"on"|"off"}`
+while `sound` is on, and `{"event": "kite-a11y-keys/shortcut", "ask":
+"sticky"}` when Shift five times should turn Sticky Keys on. The shell's
+`kiteshell/stickykeys.py` watches it: it plays the sounds
+(`/usr/share/kite/sounds/sticky-*.wav` through `pw-play`, so the system's mute
+silences them; Do not disturb does not, as in Windows) and asks the question.
 
 What Wayfire 0.9 does not let a plug-in do cleanly: wlroots has already
 counted a key as held, and for a real keyboard updates its xkb state after
 the signal whatever the plug-in decides. So under Slow Keys a modifier counts
 as held from the moment it is pressed (it changes nothing until an accepted
 key comes with it), and a dropped key stays in wlroots' list of held keys
-until it is let go. Not done: Windows' "turn off when two keys are pressed
-at once", sounds, and a confirmation before the shortcut toggles.
+until it is let go.
 
-Cost: with all three switches off nothing is connected. Otherwise a handler
-per key event and per modifier change (a comparison or two); a click and a
-focus handler only while a modifier is latched; one timer only while a key
-is held under Slow Keys. Nothing runs while no key is pressed.
+Cost: with sticky, slow and shortcut_sticky off nothing is connected.
+Otherwise a handler per key event and per modifier change (a comparison or
+two; with Sticky Keys on, a look at the few keys held for "two keys"); a
+click and a focus handler only while a modifier is latched; one timer only
+while a key is held under Slow Keys. Nothing runs while no key is pressed. A
+sound is one IPC message and one short `pw-play` in the shell.

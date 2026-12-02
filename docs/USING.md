@@ -46,16 +46,16 @@ volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
 
 `sudo kite-update` brings KiteOS 2.0: the KiteOS packages for the new desktop
 come in, and the login screen becomes the KiteOS one from the next start of
-the computer. Your wallpaper, your window-key choice (`kite-layout keys`) and
-your login screen background are kept; a keyboard layout chosen only inside
-XFCE is not (choose it again in Settings → Keyboard; the computer's own
-layout from the installer is kept). The XFCE packages stay installed until you
+the computer. Your wallpaper, theme, icons and fonts, your window-key choice,
+the keyboard layout you chose in XFCE (or the computer's own one from the
+installer) and your login screen background are kept, and so are the
+fingerprint and face sign-in choices. The XFCE packages stay installed until you
 remove them; once you have logged in to the new desktop, this removes them
 and what only they needed:
 
 ```bash
 sudo apt purge $(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'xfce4*' xfwm4 xfdesktop4 xfconf 'thunar*' 'lightdm*' \
-    picom ristretto mousepad xarchiver exo-utils kite-docklike kite-screensaver kite-power-manager-plugins kite-desktop \
+    picom ristretto mousepad xarchiver exo-utils mate-polkit kite-docklike kite-screensaver kite-power-manager-plugins kite-desktop \
     2>/dev/null | awk '/^ii/ { print $2 }')
 sudo apt autoremove --purge
 ```

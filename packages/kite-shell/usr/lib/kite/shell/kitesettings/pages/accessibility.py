@@ -10,8 +10,12 @@ motion, the magnifier; what the keyboard cannot do yet.
   magnifier                 Wayfire's zoom plug-in (kite-shell-config plugin
                             on|off zoom): Super + scroll zooms in and out
   sticky keys, slow keys    the compositor's kite-a11y-keys plug-in, loaded
-                            only while one of them is on (a11ykeys.py); the
-                            switches show only where it is installed
+                            only while one of them or the Shift-five-times
+                            shortcut is on (a11ykeys.py); the switches show
+                            only where it is installed. Under sticky keys,
+                            while they are on: turn off when two keys are
+                            pressed together, and play a sound (the shell
+                            plays it, kiteshell/stickykeys.py)
 Bounce keys need the compositor too and are not offered yet.
 """
 import glob
@@ -68,6 +72,9 @@ class Page(BasePage):
             ("magnifier", "Magnifier", "zoom magnify bigger screen"),
             ("sticky", "Sticky keys", "keyboard modifier shift ctrl alt one at a time accessx"),
             ("sticky-shortcut", "Shift five times for sticky keys", "keyboard shortcut shift sticky"),
+            ("sticky-two-keys", "Turn off when two keys are pressed together",
+             "sticky keys hold together at the same time"),
+            ("sticky-sound", "Play a sound", "sticky keys tick beep audio modifier"),
             ("slow", "Slow keys", "keyboard hold delay accidental taps accessx"),
             ("slow-delay", "How long to hold a key", "slow keys delay milliseconds"),
             ("keys-missing", "Sticky keys and slow keys", "keyboard sticky slow bounce accessx"))
@@ -103,6 +110,8 @@ class Page(BasePage):
         self.keys_state = dict(a11ykeys.DEFAULTS, installed=False, on=False)
         self.sticky = widgets.switch(False, lambda on: self.on_keys("sticky", on))
         self.shortcut = widgets.switch(True, lambda on: self.on_keys("shortcut_sticky", on))
+        self.two_keys = widgets.switch(True, lambda on: self.on_keys("off_on_two_keys", on))
+        self.sound = widgets.switch(True, lambda on: self.on_keys("sound", on))
         self.slow = widgets.switch(False, lambda on: self.on_keys("slow", on))
         self.delay = widgets.slider(a11ykeys.DELAY_MIN, a11ykeys.DELAY_MAX, 50, a11ykeys.DELAY_DEFAULT,
                                     self.on_delay, settle_ms=400, width=200)
@@ -114,8 +123,15 @@ class Page(BasePage):
                                         "next key: no need to hold them together. Press one twice to keep "
                                         "it down until you press it again.", self.sticky,
                               icon="input-keyboard-symbolic"))
-        self.shortcut_row = keys.add_row(self.row("sticky-shortcut", "Turns sticky keys on or off from "
-                                                                     "anywhere", self.shortcut))
+        self.shortcut_row = keys.add_row(self.row("sticky-shortcut", "Asks whether to turn sticky keys on; "
+                                                                     "turns them off when they are on",
+                                                  self.shortcut))
+        self.two_keys_row = keys.add_row(self.row("sticky-two-keys", "Holding Shift, Ctrl, Alt or the Windows "
+                                                                     "key while pressing another key turns "
+                                                                     "sticky keys off", self.two_keys))
+        self.sound_row = keys.add_row(self.row("sticky-sound", "A tick when one of those keys is pressed and "
+                                                               "stays on, a lower one when it is let go",
+                                               self.sound))
         keys.add_row(self.row("slow", "A key counts only after it has been held for a moment, so brief "
                                       "or accidental taps are ignored", self.slow, icon="input-keyboard-symbolic"))
         self.delay_row = keys.add_row(self.row("slow-delay", "Shorter taps than this are ignored",
@@ -126,7 +142,7 @@ class Page(BasePage):
                                                  "kite-a11y-keys plug-in, which is not installed on this "
                                                  "computer.", icon="input-keyboard-symbolic"))
         self.keys_missing = widgets.section("Keyboard", missing)
-        for part in (self.keys_section, self.keys_missing, self.shortcut_row, self.delay_row):
+        for part in (self.keys_section, self.keys_missing, self.two_keys_row, self.sound_row, self.delay_row):
             widgets.show(part, False)
         parts = [widgets.section("Vision", vision), self.zoom_section, self.keys_section, self.keys_missing]
         if self.interface is None:
@@ -183,24 +199,35 @@ class Page(BasePage):
         widgets.show(self.keys_missing, not state["installed"])
         self.sticky.set_quietly(state["sticky"])
         self.shortcut.set_quietly(state["shortcut_sticky"])
+        self.two_keys.set_quietly(state["off_on_two_keys"])
+        self.sound.set_quietly(state["sound"])
         self.slow.set_quietly(state["slow"])
         self.delay.set_quietly(state["slow_delay"])
         self.delay_label.set_text(self.delay_words(state["slow_delay"]))
         self.show_key_options()
 
     def show_key_options(self):
-        """The shortcut row only while sticky keys are on, the delay only
-        while slow keys are: an option of something that is off is noise."""
-        widgets.show(self.shortcut_row, self.sticky.get_active())
+        """Two keys and the sound only while sticky keys are on, the delay
+        only while slow keys are: an option of something that is off is
+        noise. The shortcut always shows: it is what turns sticky keys on
+        (and the shell's question links here to turn it off)."""
+        widgets.show(self.two_keys_row, self.sticky.get_active())
+        widgets.show(self.sound_row, self.sticky.get_active())
         widgets.show(self.delay_row, self.slow.get_active())
 
     def on_keys(self, option, on):
         state = self.keys_state
         self.keys_state = dict(state, **{option: on})
-        if option in ("sticky", "slow"):
-            self.keys_state["on"] = on or bool(state.get("slow" if option == "sticky" else "sticky"))
+        loading = option in a11ykeys.LOADERS and not state.get("on")
+        if option in a11ykeys.LOADERS:
+            self.keys_state["on"] = on or any(state.get(k) for k in a11ykeys.LOADERS if k != option)
         self.show_key_options()
-        kiteui.run_async(lambda: a11ykeys.apply(state, option, on))
+        if loading and on:
+            # the plug-in comes on with its other choices as shell.ini keeps
+            # them (the shortcut is on unless it was turned off): show those
+            self.later(lambda: (a11ykeys.apply(state, option, on), a11ykeys.read_state())[1], self.fill_keys)
+        else:
+            kiteui.run_async(lambda: a11ykeys.apply(state, option, on))
 
     def on_delay(self, value):
         state = self.keys_state
