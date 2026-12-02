@@ -212,13 +212,14 @@ def order(pins, running):
     return out
 
 
-def match_views(windows, views):
+def match_views(windows, views, aligned=False):
     """The compositor's view ids for the taskbar's WINDOWS ([(app ids, title,
     pid)], as Libxfce4windowing gives them), in that order, from VIEWS
     (wf.views(): dicts with "id", "app-id", "title", "pid"). Matched on app id
     and pid and title; a window without an exact match takes a view of the
     same app (and pid when known) that is still free. Each view is used once;
-    windows that match nothing are left out."""
+    windows that match nothing are left out (ALIGNED: None in their place,
+    so the list lines up with WINDOWS)."""
     free = list(views or [])
     ids = []
 
@@ -244,7 +245,19 @@ def match_views(windows, views):
         if hit is not None:
             free.remove(hit)
             ids[position] = hit["id"]
-    return [i for i in ids if i is not None]
+    return ids if aligned else [i for i in ids if i is not None]
+
+
+def peek_labels(windows, ids, desktop_name):
+    """kite-peek's "labels": {view id (text): desktop name} for the WINDOWS
+    (lined up with their view IDS) that are on another desktop; the pop-up
+    draws it after the title ("Title · Desktop 2")."""
+    out = {}
+    for window, view in zip(windows, ids):
+        name = desktop_name(window) if view is not None else None
+        if name:
+            out[str(view)] = name
+    return out
 
 
 def wf_apps(views):
@@ -661,13 +674,19 @@ class Taskbar:
 
     def show_peek(self, item):
         from . import wf
-        ids = match_views(item.window_facts(), wf.views()) if item.all_windows() else []
+        windows = item.all_windows()
+        aligned = match_views(item.window_facts(), wf.views(), aligned=True) if windows else []
+        ids = [i for i in aligned if i is not None]
         rect = item.output_rect()
         if not ids or rect is None:
             self.hide_peek(now=True)
             return
+        data = {"view_ids": ids, "anchor": rect}
+        labels = peek_labels(windows, aligned, item.desktop_name)
+        if labels:
+            data["labels"] = labels                 # "Title · Desktop 2" (kite-wayfire-plugins 0.5.6)
         try:
-            wf.call("kite-peek/show", {"view_ids": ids, "anchor": rect})
+            wf.call("kite-peek/show", data)
             self.set_peek_for(item)
         except wf.Error as e:
             print("kiteshell.taskbar: kite-peek: %s" % e)

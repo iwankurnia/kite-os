@@ -231,6 +231,16 @@ nlohmann-json3-dev is there):
   Wayfire joins children's boxes by their corners, so the old box stretched
   a window of the desktop just left over the whole screen after a switch to
   the left, and the shell's click catcher then let every click through.
+- **Tiles to and from an empty desktop** (0.5.6). `switch {"x", "y",
+  "output-id"}` (`workspace` is the same call) answers `{"scale", "windows",
+  "parked"}`, and the windows are only ever shown as tiles. To a desktop
+  without windows, the anchor stays sticky and hidden ("parked", its picture
+  moved with its own desktop) until vswitch's slide is over, so scale stays
+  on and the old tiles slide out as tiles; then it goes home and scale ends
+  with the old desktop off the screen. From a desktop without windows (scale
+  off, the shell showing the empty desktop), the slide starts and scale is
+  switched on for the new desktop in the same call (its duration 1 ms), so
+  its windows arrive as tiles. No desktop picture shows the parked window.
 - **Desktop pictures.** `desktop-picture {"x", "y", "width", "height",
   "output-id"}` renders that desktop's windows laid out the way scale lays
   them out (minimised ones faded) on a clear background into
@@ -340,7 +350,7 @@ IPC contract (coordinates output-local, logical pixels):
 
 | Call | Data | Answer / effect |
 |---|---|---|
-| `kite-peek/show` | `{"view_ids": [ids], "anchor": {"x", "y", "width", "height"}, "output": name or id (optional)}` | shows or updates it; `{"result": "ok", "view_ids": [ids shown]}`; cancels a waiting hide |
+| `kite-peek/show` | `{"view_ids": [ids], "anchor": {"x", "y", "width", "height"}, "output": name or id (optional), "labels": {"id": "Desktop 2"} (optional, 0.5.6: drawn muted after that title, "Title · Desktop 2")}` | shows or updates it; `{"result": "ok", "view_ids": [ids shown]}`; cancels a waiting hide |
 | `kite-peek/hide` | `{"now": bool}` (optional) | hides after the grace time (not while the pointer is on the card), or at once |
 | `kite-peek/watch` | `{}` | this connection then receives `{"event": "kite-peek/clicked", "view_id": id}` and `{"event": "kite-peek/closed"}` |
 | `kite-peek/state` | `{}` | `{"shown", "view_ids", "hovered", "peeking", "tiles": [...]}` |

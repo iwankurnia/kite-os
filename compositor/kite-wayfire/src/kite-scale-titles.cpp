@@ -713,6 +713,10 @@ std::vector<slot_t> scale_layout(std::vector<wayfire_toplevel_view> views, wf::g
     return out;
 }
 
+// The window kept on screen (sticky, hidden) while Task view slides to a
+// desktop without windows (see switch_desktop): on no desktop's picture.
+const wf::view_interface_t *parked_window = nullptr;
+
 // The windows Task view shows on desktop WS of OUTPUT, bottom first.
 std::vector<wayfire_toplevel_view> desktop_views(wf::output_t *output, wf::point_t ws)
 {
@@ -722,7 +726,7 @@ std::vector<wayfire_toplevel_view> desktop_views(wf::output_t *output, wf::point
     for (auto it = all.rbegin(); it != all.rend(); ++it)
     {
         auto v = *it;
-        if (v->parent || (v->minimized && !minimised))
+        if (v->parent || (v->minimized && !minimised) || (v.get() == parked_window))
         {
             continue;
         }
@@ -834,7 +838,7 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
     void fini() override
     {
 #ifdef KITE_HAVE_IPC
-        for (auto m : {"select", "state", "close-selected", "workspace", "desktop-picture"})
+        for (auto m : {"select", "state", "close-selected", "workspace", "switch", "desktop-picture"})
         {
             ipc->unregister_method(IPC + m);
         }
@@ -852,6 +856,7 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
 
         frame_hooks.clear();
         end_fast_layout();
+        unpark();
         while (!slides.empty())
         {
             release_slide(slides.front().output);
@@ -881,6 +886,11 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         stop_frames(output);
         frame_hooks.erase(output);
         release_slide(output);
+        if (parked_output == output)
+        {
+            unpark();
+        }
+
         scaling.erase(output);
         if (hover_output == output)
         {
@@ -1003,6 +1013,11 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         if ((ev->plugin_name == "vswitch") && !ev->activated)
         {
             release_slide(ev->output); // the slide is over
+            if (parked_output == ev->output)
+            {
+                unpark(); // scale ends now, with the old desktop off the screen
+            }
+
             return;
         }
 
@@ -1032,6 +1047,13 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         {
             scaling.erase(ev->output);
             release_slide(ev->output);
+            if (parked_output == ev->output)
+            {
+                // Task view closed during the slide: the window goes home
+                // before scale shows it where it is.
+                unpark();
+            }
+
             if (hover_output == ev->output)
             {
                 set_hover(nullptr, nullptr);
@@ -1212,9 +1234,19 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
                 s.shown_again = true;
             }
 
+            // The parked window stays on the screen (sticky): its picture is
+            // moved by the distance to its own desktop, so it slides with it.
+            double tx = s.translation_x, ty = s.translation_y;
+            if (view.get() == parked_view().get())
+            {
+                const auto cur = out->wset()->get_current_workspace();
+                const auto og  = out->get_relative_geometry();
+                tx += (parked_home.x - cur.x) * og.width;
+                ty += (parked_home.y - cur.y) * og.height;
+            }
+
             if (!tr || ((tr->scale_x == s.scale_x) && (tr->scale_y == s.scale_y) &&
-                        (tr->translation_x == s.translation_x) && (tr->translation_y == s.translation_y) &&
-                        (tr->alpha == s.alpha)))
+                        (tr->translation_x == tx) && (tr->translation_y == ty) && (tr->alpha == s.alpha)))
             {
                 continue;
             }
@@ -1222,8 +1254,8 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
             view->get_transformed_node()->begin_transform_update();
             tr->scale_x = s.scale_x;
             tr->scale_y = s.scale_y;
-            tr->translation_x = s.translation_x;
-            tr->translation_y = s.translation_y;
+            tr->translation_x = tx;
+            tr->translation_y = ty;
             tr->alpha = s.alpha;
             view->get_transformed_node()->end_transform_update();
         }
@@ -1619,62 +1651,89 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         show_selection();
     }
 
-    // To desktop WS of OUT with vswitch's slide. With Task view open, scale
-    // would end half way: Wayfire moves the windows one by one, and scale
-    // gives up the moment none is left on the desktop it shows. So one
-    // window it shows stays put (sticky) while the others move, and goes
-    // back to its own desktop straight after, before anything is drawn:
-    // scale stays on, slides out with the old desktop's pictures and lays
-    // out the new desktop's windows as they slide in (or ends, when that
-    // desktop has none: the shell then shows its strip alone).
-    void switch_desktop(wf::output_t *out, wf::point_t ws)
+    // To desktop WS of OUT with vswitch's slide, Task view staying open and its
+    // windows shown only as Task view's tiles from the first frame to the last.
+    //
+    // * Both desktops with windows: scale would end half way (Wayfire moves
+    //   the windows one by one, and scale gives up the moment none is left on
+    //   the desktop it shows), so one window it shows (the anchor) stays put
+    //   (sticky) while the others move, and goes back to its own desktop
+    //   straight after, before anything is drawn. The old desktop's tiles
+    //   slide out as they were (hold_slides); the new desktop's windows are
+    //   laid out before the first frame (start_fast_layout).
+    // * To a desktop without windows: the anchor stays sticky and hidden
+    //   ("parked") for as long as the slide lasts, its picture moved with its
+    //   own desktop, so scale stays on and the old tiles slide out as tiles;
+    //   when the slide is over (the old desktop off the screen) it goes home
+    //   and scale ends there, unseen. The shell then shows the empty desktop.
+    // * From a desktop without windows (Task view open, scale off): the slide
+    //   starts and scale is switched on for the new desktop in the same call,
+    //   its windows laid out before the first frame.
+    // Answers how many windows the new desktop has.
+    int switch_desktop(wf::output_t *out, wf::point_t ws)
     {
         auto wset = out->wset();
         const auto old = wset->get_current_workspace();
+        const int windows = desktop_views(out, ws).size();
         if (ws == old)
         {
-            return;
+            return windows;
         }
 
-        wayfire_toplevel_view anchor = nullptr;
-        if (scaling.count(out))
+        if (!scaling.count(out))
         {
-            if (sel_output == out)
+            wset->request_workspace(ws);
+#ifdef KITE_HAVE_IPC
+            if (windows > 0)
             {
-                clear_selection();
+                start_fast_layout();
+                nlohmann::json data;
+                data["output-id"] = out->get_id();
+                ipc->call_method("scale/toggle", data);
             }
+#endif
+            return windows;
+        }
 
-            for (auto l : flatten(rows_on(out)))
+        if (sel_output == out)
+        {
+            clear_selection();
+        }
+
+        // The anchor: a window scale shows here (one not minimised if any),
+        // else the one already parked (a slide on from an empty desktop).
+        const auto shown = flatten(rows_on(out));
+        wayfire_toplevel_view anchor = nullptr;
+        for (auto l : shown)
+        {
+            if (!l->view->sticky && (!anchor || (anchor->minimized && !l->view->minimized)))
             {
-                if (!l->view->sticky && !l->view->minimized)
-                {
-                    anchor = l->view;
-                    break;
-                }
+                anchor = l->view;
             }
+        }
+
+        const bool was_parked = (anchor == nullptr) && (parked_view() != nullptr);
+        if (was_parked)
+        {
+            anchor = parked_view();
         }
 
         // scale keeps a window as its own choice, and when it ends it goes
         // to that window's desktop: back to the one just left. Hidden by our
         // filter once the new desktop is current, the old desktop's windows
         // stop being scale's choice and scale takes the new desktop's last
-        // used window instead (they show again when their desktop comes
-        // back; meanwhile they fade out where they are, off the screen).
+        // used window instead.
         std::vector<slide_t> leaving;
-        if (anchor)
+        for (auto& l : shown)
         {
-            for (auto& l : flatten(rows_on(out)))
+            hide_views.push_back(l->view);
+            for (auto v : l->view->enumerate_views(false))
             {
-                hide_views.push_back(l->view);
-                for (auto v : l->view->enumerate_views(false))
+                auto tr = v->get_transformed_node()->get_transformer<wf::scene::view_2d_transformer_t>("scale");
+                if (tr)
                 {
-                    auto tr = v->get_transformed_node()->get_transformer<wf::scene::view_2d_transformer_t>(
-                        "scale");
-                    if (tr)
-                    {
-                        leaving.push_back({v->weak_from_this(), out, tr->scale_x, tr->scale_y,
-                            tr->translation_x, tr->translation_y, tr->alpha});
-                    }
+                    leaving.push_back({v->weak_from_this(), out, tr->scale_x, tr->scale_y,
+                        tr->translation_x, tr->translation_y, tr->alpha});
                 }
             }
         }
@@ -1682,20 +1741,27 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         if (anchor)
         {
             anchor->set_sticky(true);
+            start_fast_layout();
         }
 
         hide_output = out;
         hide_after  = ws;
-        if (anchor)
+        if (anchor && (windows == 0) && !was_parked)
         {
-            start_fast_layout();
+            park(anchor, out, old); // hidden by our filter from now on
         }
 
         wset->request_workspace(ws);
-        if (anchor)
+        if (anchor && (windows > 0))
         {
-            anchor->set_sticky(false);
-            wset->move_to_workspace(anchor, old);
+            if (was_parked)
+            {
+                unpark();
+            } else
+            {
+                anchor->set_sticky(false);
+                wset->move_to_workspace(anchor, old);
+            }
         }
 
         hide_views.clear();
@@ -1703,20 +1769,69 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
 
         // Only while vswitch slides (with it, the old desktop is drawn as it
         // leaves the screen; without it, it is gone at once).
-        if (!leaving.empty() && out->is_plugin_active("vswitch") && scaling.count(out))
+        const bool sliding = out->is_plugin_active("vswitch") && scaling.count(out);
+        if (!leaving.empty() && sliding)
         {
-            for (auto& s : leaving)
+            for (auto& sl : leaving)
             {
-                if (auto v = s.view.lock())
+                if (auto v = sl.view.lock())
                 {
                     style->sliding.insert(wf::toplevel_cast(v.get()).get());
                 }
 
-                slides.push_back(std::move(s));
+                slides.push_back(std::move(sl));
             }
 
             start_frames(out);
             hold_slides(out);
+        }
+
+        if (!sliding && parked_view())
+        {
+            unpark(); // no slide to wait for
+        }
+
+        return windows;
+    }
+
+    // The parked window (see switch_desktop): sticky and hidden by our
+    // filter until the slide to a desktop without windows is over.
+    std::weak_ptr<wf::view_interface_t> parked;
+    wf::output_t *parked_output = nullptr;
+    wf::point_t parked_home{0, 0};
+
+    wayfire_toplevel_view parked_view() const
+    {
+        auto v = parked.lock();
+        return v ? wf::toplevel_cast(v.get()) : nullptr;
+    }
+
+    void park(wayfire_toplevel_view view, wf::output_t *out, wf::point_t home)
+    {
+        parked = view->weak_from_this();
+        parked_output = out;
+        parked_home   = home;
+        parked_window = view.get();
+    }
+
+    // Home again: scale then ends by itself (no window is left on the desktop
+    // it shows) and puts the old desktop's windows back, off the screen.
+    void unpark()
+    {
+        auto view = parked_view();
+        auto out  = parked_output;
+        parked.reset();
+        parked_output = nullptr;
+        parked_window = nullptr;
+        if (!view || !out)
+        {
+            return;
+        }
+
+        view->set_sticky(false);
+        if (view->is_mapped() && (view->get_output() == out))
+        {
+            out->wset()->move_to_workspace(view, parked_home);
         }
     }
 
@@ -1727,6 +1842,20 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
 
     wf::signal::connection_t<scale_filter_signal> on_filter = [this] (scale_filter_signal *ev)
     {
+        auto hide = [ev] (wayfire_toplevel_view v)
+        {
+            auto& shown = ev->views_shown;
+            shown.erase(std::remove(shown.begin(), shown.end(), v), shown.end());
+            if (std::find(ev->views_hidden.begin(), ev->views_hidden.end(), v) == ev->views_hidden.end())
+            {
+                ev->views_hidden.push_back(v);
+            }
+        };
+        if (auto p = parked_view())
+        {
+            hide(p);
+        }
+
         // Not while the windows are still moving: scale would only pick
         // another window of the old desktop.
         if (hide_views.empty() || !hide_output || (hide_output->wset()->get_current_workspace() != hide_after))
@@ -1736,12 +1865,7 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
 
         for (auto v : hide_views)
         {
-            auto& shown = ev->views_shown;
-            shown.erase(std::remove(shown.begin(), shown.end(), v), shown.end());
-            if (std::find(ev->views_hidden.begin(), ev->views_hidden.end(), v) == ev->views_hidden.end())
-            {
-                ev->views_hidden.push_back(v);
-            }
+            hide(v);
         }
     };
 
@@ -1812,7 +1936,15 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
 
             return state_json();
         });
-        ipc->register_method(IPC + "workspace", [this] (const nlohmann::json& data)
+        ipc->register_method(IPC + "workspace", on_switch);
+        ipc->register_method(IPC + "switch", on_switch);
+        ipc->register_method(IPC + "desktop-picture", on_picture);
+    }
+
+    // {"x", "y", "output-id"}: answers {"scale": on after the switch,
+    // "windows": how many the new desktop has, "parked": the id of the window
+    // kept hidden on the screen until the slide is over, or null}.
+    wf::ipc::method_callback on_switch = [this] (const nlohmann::json& data)
         {
             auto out = output_from(data);
             if (!out)
@@ -1827,12 +1959,16 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
                 return wf::ipc::json_error("no such desktop");
             }
 
-            switch_desktop(out, ws);
+            const int windows = switch_desktop(out, ws);
             auto res = wf::ipc::json_ok();
-            res["scale"] = (bool)scaling.count(out);
+            res["scale"]   = (bool)scaling.count(out);
+            res["windows"] = windows;
+            auto p = parked_view();
+            res["parked"] = p ? nlohmann::json(p->get_id()) : nlohmann::json(nullptr);
             return res;
-        });
-        ipc->register_method(IPC + "desktop-picture", [this] (const nlohmann::json& data)
+        };
+
+    wf::ipc::method_callback on_picture = [this] (const nlohmann::json& data)
         {
             auto out = output_from(data);
             if (!out)
@@ -1864,8 +2000,7 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
             res["path"]    = path;
             res["windows"] = n;
             return res;
-        });
-    }
+        };
 
 #endif
 };

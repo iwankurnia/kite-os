@@ -185,7 +185,7 @@ def test_slide_needs_the_plugin_and_scale(tv, monkeypatch):
 
 def test_end_of_slide_escape_stays_on_the_new_desktop(tv, monkeypatch):
     monkeypatch.setattr(taskview.GLib, "source_remove", lambda src: None)
-    monkeypatch.setattr(tv, "refresh", lambda: None, raising=False)
+    monkeypatch.setattr(tv, "refresh", lambda pictures=True: None, raising=False)
     monkeypatch.setattr(tv, "schedule_holes", lambda ms=0: None, raising=False)
     tv.chain = {"kind": "slide", "stage": "slide", "target": 1}
     tv.end_slide()

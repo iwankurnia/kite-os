@@ -26,7 +26,10 @@
 //
 // IPC (wayfire's ipc plug-in; coordinates are output-local, logical pixels):
 //   kite-peek/show   {"view_ids": [ids], "anchor": {"x","y","width","height"},
-//                     "output": name (optional, default the focused output)}
+//                     "output": name (optional, default the focused output),
+//                     "labels": {"id": "Desktop 2", ...} (optional: drawn after
+//                     that window's title in a muted colour, "Title · Desktop 2",
+//                     for the taskbar's windows on another desktop)}
 //                    shows or updates the pop-up; answers {"result": "ok",
 //                    "view_ids": [ids shown]}. Calling it again cancels a hide
 //                    that is waiting out its grace time.
@@ -65,6 +68,7 @@
 #include <linux/input-event-codes.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <set>
@@ -154,6 +158,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
     wf::output_t *output = nullptr; // where the card is (or was last)
     std::vector<std::unique_ptr<tile_t>> tiles;
     std::vector<wayfire_toplevel_view> requested; // what the shell asked for
+    std::map<uint32_t, std::string> labels;       // view id -> what follows its title
     bool list_mode = false;
     wf::geometry_t anchor{0, 0, 0, 0};
     std::shared_ptr<preview::card_node_t> node;
@@ -222,6 +227,30 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
                 {
                     views.push_back(t);
                 }
+            }
+        }
+
+        std::map<uint32_t, std::string> new_labels;
+        if (data.count("labels") && data["labels"].is_object())
+        {
+            for (auto& [key, value] : data["labels"].items())
+            {
+                char *end = nullptr;
+                const unsigned long id = std::strtoul(key.c_str(), &end, 10);
+                if (value.is_string() && end && !*end && !value.get<std::string>().empty())
+                {
+                    new_labels[(uint32_t)id] = value.get<std::string>();
+                }
+            }
+        }
+
+        if (new_labels != labels)
+        {
+            labels = std::move(new_labels);
+            base_dirty = true;
+            if (node && !closing)
+            {
+                damage_all();
             }
         }
 
@@ -623,6 +652,32 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         cv.upload(shadow_tex);
     }
 
+    // The title, and after it, muted, the shell's label for it ("Title ·
+    // Desktop 2"); the label keeps up to half the room, the title the rest.
+    void draw_title(cairo_t *cr, wayfire_toplevel_view view, double x, double cy, int room)
+    {
+        auto it = labels.find(view->get_id());
+        if (it == labels.end())
+        {
+            preview::draw_text(cr, font, view->get_title(), x, cy, room, text_color);
+            return;
+        }
+
+        const std::string suffix = " \u00b7 " + it->second;
+        auto ll = preview::text_layout(cr, font, suffix, room / 2, PANGO_ELLIPSIZE_END);
+        int lw, lh;
+        pango_layout_get_pixel_size(ll, &lw, &lh);
+        g_object_unref(ll);
+        auto tl = preview::text_layout(cr, font, view->get_title(), std::max(1, room - lw));
+        int tw, th;
+        pango_layout_get_pixel_size(tl, &tw, &th);
+        g_object_unref(tl);
+        preview::draw_text(cr, font, view->get_title(), x, cy, std::max(1, room - lw), text_color);
+        wf::color_t muted = text_color;
+        muted.a *= 0.66;
+        preview::draw_text(cr, font, suffix, x + tw, cy, std::min(lw, room - tw), muted, PANGO_ELLIPSIZE_END);
+    }
+
     void draw_base(float scale)
     {
         preview::canvas_t cv(card.width, card.height, scale);
@@ -656,7 +711,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
             }
 
             const int right = (i == hovered) ? t.close.x - 4 : t.tile.x + t.tile.width - TILE_PAD;
-            preview::draw_text(cr, font, view->get_title(), x, cy, right - (int)x, text_color);
+            draw_title(cr, view, x, cy, right - (int)x);
 
             if (i == hovered)
             {

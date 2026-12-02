@@ -24,8 +24,9 @@ surfaces (namespace `kite-taskview`, layer OVERLAY):
   shows it: the wallpaper and the windows' own pictures laid out the way
   scale lays them out (kite-scale-titles renders them; plain boxes without
   it), drawn again when windows open, close or move while Task view is
-  open. Click switches: Task view stays open, the desktops slide and the
-  new desktop's windows take their places (scale stays on); right-click
+  open. Click switches: Task view stays open and the desktops slide with
+  their windows shown as Task view's tiles all the way, to and from a
+  desktop without windows too (kite-scale-titles/switch); right-click
   renames in place.
 
 scale cannot open on a desktop without windows; Task view then shows the
@@ -84,6 +85,8 @@ EVENTS = ["plugin-activation-state-changed", "wset-workspace-changed"]
 VIEW_EVENTS = ["view-mapped", "view-unmapped", "view-geometry-changed", "view-workspace-changed",
                "view-minimized", "view-wset-changed"]
 PICTURES_MS = 150        # the desktop pictures are drawn again this long after the last change
+SLIDE_QUIET_MS = 450     # no pictures drawn while a switch slides (it moves every window)
+TILES_FIRST_MS = 40      # from an empty desktop: the empty state goes, then the slide starts
 PLUGIN = "kite-scale-titles/"
 
 
@@ -494,6 +497,8 @@ class TaskView:
         self.osd_timer = 0
         self.holes_timer = 0
         self.holes_again = False
+        self.parked = None                # see slide_to
+        self.slid_at = 0.0                # when the last switch inside Task view began
         self.dim = True
         self.none = False                 # typed text matches no window
         self.return_view = None           # the window focused when Task view opened
@@ -810,18 +815,41 @@ class TaskView:
             return
         if index == self.current and self.mode == "scale":
             return
-        if self.scale_on and self.mode == "scale" and "workspace" in self.plugin:
+        if "switch" in self.plugin and (self.mode == "alone" or self.scale_on):
+            # kite-wayfire-plugins 0.5.6: the windows stay tiles all the way,
+            # to and from a desktop without windows too
+            self.slide_to(index)
+        elif self.scale_on and self.mode == "scale" and "workspace" in self.plugin:
             self.slide_to(index)
         else:
             self.start_chain("switch", target=index)
 
     def slide_to(self, index):
-        """Another desktop with Task view open: scale stays on while the
-        desktops slide (kite-scale-titles/workspace on this screen, vswitch
-        on the others), then lays out that desktop's windows. A desktop
-        without windows ends scale: the strip alone (on_scale)."""
+        """Another desktop with Task view open: the desktops slide
+        (kite-scale-titles/switch on this screen, vswitch on the others) with
+        the windows shown as Task view's tiles from the first frame to the
+        last. To a desktop without windows, the old tiles slide out and scale
+        ends once the slide is over: the strip alone (on_scale). From one,
+        scale comes on for the new desktop before the slide's first frame.
+        (kite-scale-titles/workspace, before 0.5.6: only with scale on.)"""
         self.end_chain()
         self.chain = dict(kind="slide", stage="slide", target=index)
+        self.parked = None
+        self.slid_at = time.monotonic()
+        if self.mode == "alone" and "switch" in self.plugin and \
+                any(d == index for _v, d in self.placed):
+            # From an empty desktop to one with windows: its tiles come in
+            # from the slide's first frame, so the empty state ("No windows",
+            # the dimming) is taken away first, a frame or two before.
+            self.set_mode("scale")
+            GLib.timeout_add(TILES_FIRST_MS, lambda: self.switch_now(index) and False)
+            return
+        self.switch_now(index)
+
+    def switch_now(self, index):
+        if self.chain is None or self.chain.get("target") != index:
+            return
+        method = "switch" if "switch" in self.plugin else "workspace"
         self.watchdog = GLib.timeout_add(WATCHDOG_MS, self.on_watchdog)
         here = self.model.focused_output().get("id")
         try:
@@ -830,7 +858,10 @@ class TaskView:
                 if o.get("id") is not None:
                     data["output-id"] = o["id"]
                 if o.get("id") == here:
-                    wf.call(PLUGIN + "workspace", data)
+                    answer = wf.call(PLUGIN + method, data) or {}
+                    if isinstance(answer, dict):
+                        self.parked = answer.get("parked")
+                        self.after_switch(answer)
                 else:
                     try:
                         wf.call("vswitch/set-workspace", data)
@@ -841,14 +872,45 @@ class TaskView:
             self.end_chain()
             self.start_chain("switch", target=index)
 
+    def after_switch(self, answer):
+        """The new desktop's state at once (the compositor's news of scale
+        starting or ending comes a few frames later, and the windows are
+        already shown as tiles by then): its empty state, or its tiles."""
+        windows = answer.get("windows")
+        if not isinstance(windows, int) or not self.open:
+            return
+        if windows == 0 and self.mode == "scale":
+            self.set_mode("alone")
+        elif windows > 0 and self.mode == "alone" and answer.get("scale"):
+            self.scale_on = True
+            self.scale_since = time.monotonic()
+            self.set_mode("scale")
+        elif windows > 0 and self.mode == "scale" and not answer.get("scale"):
+            self.set_mode("alone")         # scale did not come on after all
+
+    def set_mode(self, mode):
+        """What show() does to a Task view already open, without reading
+        anything from the compositor: quick, so it lands with the slide."""
+        self.mode = mode
+        self.set_text("")
+        self.backdrop_mode(mode)
+        if mode == "scale":
+            set_keyboard(self.search, "EXCLUSIVE")
+            self.search.show()
+        else:
+            self.search.hide()
+
     def end_slide(self):
         """The desktop has changed under Task view: Escape now goes back to
         the last used window of this desktop, not of the one left."""
         target = self.chain["target"] if self.chain else None
         self.end_chain()
-        here = [v for v, d in self.model.placed_views() if d in (target, -1)]
+        # The window kite-scale-titles keeps on the screen (hidden) while it
+        # slides to a desktop without windows belongs to the desktop left.
+        here = [v for v, d in self.model.placed_views()
+                if d in (target, -1) and view_id(v) != getattr(self, "parked", None)]
         self.return_view = view_id(first_match(here, ""))
-        self.refresh()
+        self.refresh(pictures=False)
         if self.open and self.mode == "scale":
             # kite-scale-titles (0.5.4) lays the new desktop's windows out
             # before the slide starts: their places are known now, and the
@@ -997,7 +1059,9 @@ class TaskView:
         the pictures again once the burst is over."""
         if self.pictures_timer:
             GLib.source_remove(self.pictures_timer)
-        self.pictures_timer = GLib.timeout_add(PICTURES_MS, self.on_pictures_timer)
+        # A switch moves every window: not in the middle of its slide.
+        quiet = int(SLIDE_QUIET_MS - (time.monotonic() - getattr(self, "slid_at", 0.0)) * 1000)
+        self.pictures_timer = GLib.timeout_add(max(PICTURES_MS, quiet), self.on_pictures_timer)
 
     def on_pictures_timer(self):
         self.pictures_timer = 0
@@ -1105,8 +1169,11 @@ class TaskView:
         {"left": lambda: self.key_step(-1), "right": lambda: self.key_step(1),
          "new": self.key_new, "close": self.key_close}[what]()
 
-    def refresh(self):
-        """Read where the windows are (one list-views) and redraw the strip."""
+    def refresh(self, pictures=True):
+        """Read where the windows are (one list-views) and redraw the strip
+        (PICTURES: and ask the compositor for the desktops' pictures again;
+        not after a switch, which changes no desktop's windows, so nothing
+        is drawn for them while the desktops slide)."""
         if self.strip is None:
             return
         info = self.model.focused_output()
@@ -1116,8 +1183,10 @@ class TaskView:
         self.placed = self.model.placed_views()
         count = self.model.count
         has_new = count < desktops.MAX_DESKTOPS
-        self.thumb = thumb_size(self.out_w, self.out_h, count, has_new)
-        self.update_pictures()
+        thumb = thumb_size(self.out_w, self.out_h, count, has_new)
+        if pictures or thumb != self.thumb or not self.pictures_of:
+            self.thumb = thumb
+            self.update_pictures()
         for child in self.row.get_children():
             child.destroy()
         self.cards = []

@@ -1,4 +1,4 @@
-"""kite-wayfire 0.5.4/0.5.5: kite-a11y-keys (Sticky Keys, Slow Keys; two keys, sounds and the
+"""kite-wayfire 0.5.4-0.5.6: kite-a11y-keys (Sticky Keys, Slow Keys; two keys, sounds and the
 shortcut's question) and Task view's slide."""
 import os
 import re
@@ -64,7 +64,7 @@ def test_battery_first_one_timer_only_for_slow_keys():
 
 def test_meson_builds_and_installs_it_and_version():
     meson = read(os.path.join(SRC, "meson.build"))
-    assert re.search(r"version: '0\.5\.5'", meson)
+    assert re.search(r"version: '0\.5\.6'", meson)
     assert "'kite-a11y-keys'" in meson
     # built with the IPC plug-ins, which install their metadata by name
     loop = re.search(r"foreach name : \[([^\]]*'kite-a11y-keys'[^\]]*)\]", meson)
@@ -129,8 +129,10 @@ def test_task_view_old_desktop_slides_as_it_was():
     code = read(TITLES)
     assert "hold_slides" in code and "release_slide" in code
     assert '"vswitch"' in code and 'is_plugin_active("vswitch")' in code
-    for field in ("scale_x", "scale_y", "translation_x", "translation_y", "alpha"):
+    for field in ("scale_x", "scale_y", "alpha"):
         assert "tr->%s = s.%s;" % (field, field) in code, field
+    # the translation is held too (moved with its desktop for the parked window)
+    assert "tr->translation_x = tx;" in code and "tr->translation_y = ty;" in code
 
 
 def test_task_view_new_desktop_arrives_laid_out():
@@ -147,3 +149,27 @@ def test_hidden_label_box_is_not_at_the_corner():
     body = body[:body.index("\n    }\n")]
     assert "return shown ? bbox : wf::geometry_t{0, 0, 0, 0};" not in code
     assert "{b.x, b.y, 0, 0}" in body
+
+
+def test_task_view_tiles_to_and_from_an_empty_desktop():
+    code = read(TITLES)
+    # 0.5.6: switch answers the windows of the new desktop and the parked window
+    assert 'IPC + "switch", on_switch' in code and 'IPC + "workspace", on_switch' in code
+    assert 'res["windows"]' in code and 'res["parked"]' in code
+    # to an empty desktop: the anchor stays (sticky, hidden) until the slide is over
+    assert "park(anchor, out, old)" in code and "void unpark()" in code
+    on_vswitch = code[code.index('(ev->plugin_name == "vswitch") && !ev->activated'):]
+    assert "unpark();" in on_vswitch[:400]
+    # from an empty desktop: scale is switched on in the same call
+    assert 'ipc->call_method("scale/toggle", data)' in code
+    # no desktop picture shows the parked window
+    assert "v.get() == parked_window" in code
+
+
+def test_shell_uses_the_switch_and_shows_the_state_at_once():
+    path = os.path.join(REPO, "packages", "kite-shell", "usr", "lib", "kite", "shell", "kiteshell",
+                        "taskview.py")
+    code = read(path)
+    assert '"switch" if "switch" in self.plugin else "workspace"' in code
+    assert "def after_switch(self, answer):" in code and "def set_mode(self, mode):" in code
+    assert "self.refresh(pictures=False)" in code      # no pictures drawn during the slide
