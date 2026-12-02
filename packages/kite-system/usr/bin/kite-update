@@ -1,9 +1,15 @@
 #!/usr/bin/python3
-"""Update the KiteOS packages (kite-system, kite-shell, ...) from the latest
-KiteOS release on GitHub.
+"""Update the KiteOS packages (kite-system, kite-shell, ...) from the newest
+KiteOS release of this computer's line on GitHub.
 
   kite-update            install the newer kite-* packages (asks for sudo)
   kite-update --check    only show what would be updated
+
+KiteOS 1.x and 2.x are separate lines. A 1.x computer follows the release
+GitHub marks as latest (the 1.x line); a 2.x computer (kite-shell 2.0 or
+later installed) follows the newest full v2.* release, which is not marked
+latest. Drafts and pre-releases are never offered. Moving from 1.x to 2.x
+is a new installation from the 2.0 ISO, not an update.
 
 Each release carries the kite-*.deb files and kite-packages.sha256 (attached
 by the Build ISO workflow). Downloads are checked against that list; GitHub's
@@ -42,6 +48,8 @@ SUMS = "kite-packages.sha256"
 # and ssl.SSLError are all OSErrors; a body cut short is an HTTPException.
 NETWORK_ERRORS = (urllib.error.URLError, OSError, http.client.HTTPException)
 UNREACHABLE = "Could not reach the KiteOS releases on GitHub: %s"
+NO_RELEASE = "No KiteOS %d.x release on GitHub yet."
+TAG = re.compile(r"^v(\d+(?:\.\d+)*)$")
 
 
 def repo():
@@ -76,6 +84,44 @@ def installed_version(pkg):
 
 def newer(a, b):
     return subprocess.run(["dpkg", "--compare-versions", a, "gt", b]).returncode == 0
+
+
+def tag_key(tag):
+    """v2.0.10 -> (2, 0, 10); None for a tag that is not a plain version."""
+    m = TAG.match(tag or "")
+    return tuple(int(x) for x in m.group(1).split(".")) if m else None
+
+
+def line():
+    """2 when kite-shell 2.0 or later is installed (KiteOS 2.x), else 1."""
+    have = installed_version("kite-shell")
+    if have is None:
+        return 1
+    r = subprocess.run(["dpkg", "--compare-versions", have, "ge", "2.0~"])
+    return 2 if r.returncode == 0 else 1
+
+
+def newest_of_line(releases, major):
+    """The newest full release whose tag is v<major>.*: drafts and
+    pre-releases skipped, versions compared as numbers (v2.10 > v2.9)."""
+    best = None
+    for rel in releases:
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        key = tag_key(rel.get("tag_name"))
+        if key and key[0] == major and (best is None or key > best[0]):
+            best = (key, rel)
+    return best[1] if best else None
+
+
+def find_release(major, get=None):
+    """The release this computer follows: 1.x takes GitHub's latest, 2.x the
+    newest v2.* from the release list. None when the line has no release."""
+    get = get or fetch
+    base = "https://api.github.com/repos/%s/releases" % repo()
+    if major < 2:
+        return json.loads(get(base + "/latest"))
+    return newest_of_line(json.loads(get(base + "?per_page=50")), major)
 
 
 def plan(release, installed=installed_version, is_newer=newer):
@@ -124,10 +170,14 @@ def main(args):
     if any(a not in ("--check", "--again") for a in args):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
+    major = line()
     try:
-        release = json.loads(fetch("https://api.github.com/repos/%s/releases/latest" % repo()))
+        release = find_release(major)
     except Exception as e:  # network, rate limit, no release yet
         print(UNREACHABLE % e, file=sys.stderr)
+        return 1
+    if release is None:
+        print(NO_RELEASE % major, file=sys.stderr)
         return 1
     tag = release.get("tag_name", "?")
     # A new release is published before its build has attached the packages.

@@ -910,12 +910,23 @@ anyone who installs it. 1.x computers that had VLC keep it.
 
 ## State and open points
 
+**2026-12-03: release decided (owner).** v2.0.0 goes out from
+`desktop2-wayland` as a **full release** (not a pre-release) that is **not
+marked latest**; `main` (1.x, latest 1.6.0) is not touched or merged. 1.x
+and 2.x are separate lines: kite-system 1.5.0's `kite-update` follows
+GitHub's "latest" on a 1.x computer and the newest full `v2.*` release on a
+2.x computer (kite-shell 2.0 or later installed), so no 1.x computer is
+moved to 2.0; 2.0 is installed from its ISO. When publishing, untick "Set
+as the latest release" (or `gh release edit v2.0.0 --latest=false`) and
+check `/releases/latest` still answers v1.6.0. `gstreamer1.0-plugins-bad`
+stays on the ISO (+160 MB: VA-API hardware decoding, MPEG-TS/PS, AV1).
+
 **2026-12-03: Video and Music, VLC off the ISO.** `kite-video` and
 `kite-music` are the default players (see "Video and Music"); VLC is in App
 Centre only. Open: hardware decoding (VA-API), the GL picture path and CPU on
 the Chromebook and the Yoga are not measured (the rig has no GPU); the
 `gstreamer1.0-plugins-bad` size (+160 MB) is the owner's call; embedded
-embedded picture subtitles (DVD/Blu-ray VobSub, PGS) are skipped, not shown (the
+picture subtitles (DVD/Blu-ray VobSub, PGS) are skipped, not shown (the
 video should still play: not checked, no sample file could be made in the rig).
 
 **2026-12-02, 23:40: owner's plan to finish.** When the icon agent is done

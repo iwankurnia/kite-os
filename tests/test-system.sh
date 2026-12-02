@@ -633,6 +633,7 @@ spec = importlib.util.spec_from_loader("ku", loader); ku = importlib.util.module
 from itertools import zip_longest
 def vkey(v): return [int(x) for x in v.split(".")]
 newer = lambda a, b: vkey(a) > vkey(b)          # dpkg isn't available everywhere the tests run
+ku.installed_version = lambda pkg: None         # a 1.x computer unless a check says otherwise
 installed = {"kite-system": "1.0.0", "kite-desktop": "1.1.5", "kite-storage": "1.0.0"}.get
 release = {"tag_name": "v1.3", "assets": [
     {"name": "kiteos-1.3-amd64.iso"}, {"name": "kite-packages.sha256"},
@@ -653,6 +654,38 @@ check "new packages are offered only to a system that needs them (kite-howdy nev
     'release["assets"] += [{"name": "kite-shell_2.0.0_all.deb"}, {"name": "kite-wayfire-plugins_0.1.0_amd64.deb"}, {"name": "kite-howdy_3.0.2+kite1_amd64.deb"}]
 assert ku.plan(release, {}.get, newer) == []'
 check "the XFCE packages KiteOS patched are no longer offered" bash -c "! grep -q 'kite-docklike\": \|kite-screensaver\": \|kite-power-manager-plugins\": ' '$KU'"
+ku_lines='
+import json
+rels = [{"tag_name": "v1.6.0", "draft": False, "prerelease": False},
+        {"tag_name": "v2.0.0", "draft": False, "prerelease": False},
+        {"tag_name": "v2.1.0", "draft": False, "prerelease": True},
+        {"tag_name": "v2.2.0", "draft": True, "prerelease": False},
+        {"tag_name": "v2.0.10", "draft": False, "prerelease": False},
+        {"tag_name": "v2.0.9", "draft": False, "prerelease": False},
+        {"tag_name": "nightly", "draft": False, "prerelease": False}]
+urls = []
+def get(url):
+    urls.append(url)
+    return json.dumps(rels[0] if url.endswith("/latest") else rels)
+'
+check "release lines: a 1.x computer follows GitHub latest (1.6.0), never the 2.x list" ku_py "$ku_lines"'
+r = ku.find_release(1, get); assert r["tag_name"] == "v1.6.0" and urls == ["https://api.github.com/repos/" + ku.repo() + "/releases/latest"], (r, urls)'
+check "release lines: a 2.x computer takes the newest full v2.* (v2.0.10 > v2.0.9; pre-release and draft skipped)" ku_py "$ku_lines"'
+r = ku.find_release(2, get); assert r["tag_name"] == "v2.0.10" and urls[0].endswith("/releases?per_page=50"), (r, urls)'
+check "release lines: no 2.x release yet is reported, not an update to 1.x" ku_py "$ku_lines"'
+import contextlib, io
+rels[:] = [r for r in rels if not r["tag_name"].startswith("v2.") or r["draft"] or r["prerelease"]]
+assert ku.find_release(2, get) is None
+ku.line = lambda: 2; ku.fetch = lambda url, binary=False: get(url); err = io.StringIO()
+with contextlib.redirect_stderr(err): rc = ku.main(["--check"])
+assert rc == 1 and err.getvalue().strip() == "No KiteOS 2.x release on GitHub yet.", (rc, err.getvalue())'
+check "release lines: kite-shell 2.0 (or a 2.0~ build) makes a 2.x computer, 1.x kite-desktop alone does not" ku_py '
+ku.subprocess.run = lambda cmd, **k: type("R", (), {"returncode": 0 if cmd[2].startswith("2.") else 1})()
+ku.installed_version = {"kite-shell": "2.0~rc1"}.get; assert ku.line() == 2
+ku.installed_version = {"kite-desktop": "1.4.13"}.get; assert ku.line() == 1
+ku.installed_version = {"kite-shell": "1.9.0"}.get; assert ku.line() == 1'
+check "release lines: tags compare as numbers" ku_py \
+    'assert ku.tag_key("v2.10.0") > ku.tag_key("v2.9.3") and ku.tag_key("v2.0.0-rc1") is None and ku.tag_key("2.0.0") is None'
 check "reads the release checksum list" ku_py \
     'assert ku.checksums("a" * 64 + "  kite-system_1.1.0_all.deb" + chr(10) + "junk line") == {"kite-system_1.1.0_all.deb": "a" * 64}'
 check "update source is the KiteOS repository" grep -qx 'REPO=iwankurnia/kite-os' "$REPO/packages/kite-system/etc/kite/update.conf"

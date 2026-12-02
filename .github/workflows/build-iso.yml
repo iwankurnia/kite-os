@@ -84,7 +84,12 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $files --clobber
           else
-            gh release create "$TAG" $files --verify-tag \
+            # 1.x and 2.x are separate lines: "latest" stays on 1.x, which a
+            # 1.x computer's kite-update follows; a 2.x computer looks for the
+            # newest v2.* itself, so a 2.x release is never made latest.
+            latest=true
+            case $TAG in v1.*) ;; *) latest=false ;; esac
+            gh release create "$TAG" $files --verify-tag --latest="$latest" \
               --title "KiteOS ${TAG#v}" --generate-notes
           fi
 

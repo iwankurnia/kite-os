@@ -49,9 +49,11 @@ volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
 
 ### Moving from KiteOS 1.x (XFCE)
 
-`sudo kite-update` brings KiteOS 2.0: the KiteOS packages for the new desktop
-come in, and the login screen becomes the KiteOS one from the next start of
-the computer. Your wallpaper, theme, icons and fonts, your window-key choice,
+KiteOS 1.x and 2.x are separate release lines: `kite-update` on a 1.x
+computer stays on 1.x, and KiteOS 2.0 is installed from the 2.0 ISO. When the
+2.0 packages do come onto a 1.x system (installed by hand from the 2.0
+release), the KiteOS packages for the new desktop come in, and the login
+screen becomes the KiteOS one from the next start of the computer. Your wallpaper, theme, icons and fonts, your window-key choice,
 the keyboard layout you chose in XFCE (or the computer's own one from the
 installer) and your login screen background are kept, and so are the
 fingerprint and face sign-in choices. The XFCE packages stay installed until you
@@ -65,10 +67,11 @@ sudo apt purge $(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'xfce4*' xf
 sudo apt autoremove --purge
 ```
 
-**Wallpaper:** KiteOS ships twelve, all 1920 × 1200 (sharp on 16:10 and 16:9
+**Wallpaper:** KiteOS ships twenty, all 1920 × 1200 (sharp on 16:10 and 16:9
 screens): Bloom (the default), Aurora,
 Waves, Dunes, Lagoon, Nightfall, Horizon, Mist, Mirror, Cabin, Meadow and
-Coast. Open
+Coast, and Ripple, Pebbles, Peaks, Glass, Orbit, Folds, Kites and Contour,
+each of these eight in a light and a dark version. Open
 **Settings → Appearance** and pick one, or a picture of your own (the
 desktop itself has no right-click menu).
 
@@ -411,14 +414,17 @@ App Centre → Updates → **Update all**, or `sudo kite-storage update`
 ## Updating KiteOS
 
 ```bash
-kite-update --check     # what's new in the latest KiteOS release
+kite-update --check     # what's new in the newest KiteOS release of your line
 kite-update             # install it (asks for your password)
 sudo apt update && sudo apt upgrade     # Debian, Brave, ONLYOFFICE and VS Code updates
 ```
 
 App Centre → Updates shows the same check, with **Update KiteOS**.
 `kite-update` installs the newer KiteOS packages (`kite-system`, `kite-desktop`, …)
-attached to the latest release on GitHub, after checking them against the
+attached to the newest KiteOS release of this computer's line on GitHub
+(1.x and 2.x are separate lines: a 1.x computer follows the 1.x releases, a
+2.x computer the newest 2.x release; moving from 1.x to 2.x is a new
+installation from the 2.0 ISO), after checking them against the
 release's checksum list, together with any new Debian packages they need. Your
 own changes to files under `/etc` are kept. Log out and in again afterwards.
 

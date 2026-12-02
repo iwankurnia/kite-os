@@ -13,7 +13,7 @@ falls through to the theme in use, unchanged.
 Each copy is one SVG that draws the original (SVG or PNG, any theme: a
 third-party icon pack works the same) through an SVG filter, so librsvg
 filters it at whatever size GTK asks for:
-  - colour icons: saturation x 1.12 and brightness x 1.06;
+  - colour icons: saturation x 1.22 and brightness x 1.10;
   - near-white icons (the white pages of file-type icons): saturation only,
     no brightness, so they do not glare;
   - dark icons (average lightness under 0.3): also a very soft light edge,
