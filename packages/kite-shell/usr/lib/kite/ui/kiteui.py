@@ -878,8 +878,8 @@ class TitleTab(Gtk.EventBox):
     def set_state(self, title, icon, active, modified=False, tooltip=None):
         self.label.set_text(title)
         if icon:
-            self.icon.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
-            self.icon.set_pixel_size(16)
+            self._icon_name = icon
+            self._show_icon(active)
         self.icon.set_visible(bool(icon))
         self.full_name = tooltip or title          # shown only while the name is cut short
         self.label.recheck_tooltip()
@@ -891,6 +891,28 @@ class TitleTab(Gtk.EventBox):
         if was != active:
             self.queue_resize()
         self._show_close()
+
+    def _show_icon(self, active):
+        """A coloured icon in a tab that sits on the dark title bar (dark
+        and mixed mode, not the chosen tab, which belongs to the content)
+        goes through the dark-surface filter (kitetheme.dark_icon); a
+        symbolic one is left to the theme's colours."""
+        name = getattr(self, "_icon_name", None)
+        if not name:
+            return
+        try:
+            import kitetheme
+            if not getattr(self, "_theme_hooked", False) and kitetheme.follower() is not None:
+                self._theme_hooked = True
+                again = lambda *_: self._show_icon(self.is_active())      # noqa: E731
+                kitetheme.connect(again)
+                self.connect("destroy", lambda *_: again in kitetheme.follower().callbacks
+                             and kitetheme.follower().callbacks.remove(again))
+            kitetheme.dark_icon(self.icon, name, 16, kitetheme.chrome_dark() and not active
+                                and not name.endswith("-symbolic"))
+        except Exception:
+            self.icon.set_from_icon_name(name, Gtk.IconSize.BUTTON)
+            self.icon.set_pixel_size(16)
 
     def _show_close(self):
         """The close button takes room only on the chosen tab and under the

@@ -8,7 +8,7 @@ from . import util
 PICTURES = (".jpg", ".jpeg", ".png", ".webp")
 TEXT_SIZES = ((0.9, "Small"), (1.0, "Normal"), (1.1, "Large"), (1.25, "Larger"), (1.5, "Largest"))
 CURSOR_SIZES = ((24, "Normal"), (32, "Large"), (48, "Larger"), (64, "Largest"))
-PREFERRED_ICONS = ("KiteOS", "Papirus-Light", "Papirus", "Papirus-Dark")
+PREFERRED_ICONS = ("KiteOS", "Adwaita")
 HIDDEN_ICONS = {"hicolor", "default", "locolor", "HighContrast", "ContrastHigh"}
 
 
@@ -67,7 +67,7 @@ def read_index(path):
 
 def icon_themes(dirs=None):
     """[(id, name)] of the icon themes that hold app icons (not the ones
-    that are only mouse pointers): KiteOS's and Papirus first, then by name."""
+    that are only mouse pointers): KiteOS's and Adwaita first, then by name."""
     found = {}
     for folder in dirs or icon_dirs():
         try:

@@ -100,6 +100,6 @@ gotchas and to-do list. `CLAUDE.md` gives Claude Code the same pointers.
 - Audio UCM profiles from [WeirdTreeThing/alsa-ucm-conf-cros](https://github.com/WeirdTreeThing/alsa-ucm-conf-cros) (BSD-3-Clause, vendored at a pinned commit).
 - Keyboard mapping logic adapted from [WeirdTreeThing/cros-keyboard-map](https://github.com/WeirdTreeThing/cros-keyboard-map) (BSD-3-Clause).
 - Debian, Wayfire, greetd, cage, keyd, Calamares and Plymouth.
-- Fluent theme by [vinceliuice](https://github.com/vinceliuice) (GPL-3.0) and Papirus icons (the long tail of third-party app icons).
+- Fluent theme by [vinceliuice](https://github.com/vinceliuice) (GPL-3.0); icons are KiteOS's own (third-party apps keep their own icons).
 
 KiteOS is an unofficial personal build. It is not affiliated with Google, HP, Debian, Brave, ONLYOFFICE or Microsoft.

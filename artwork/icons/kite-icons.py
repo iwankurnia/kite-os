@@ -38,7 +38,7 @@ import os
 import sys
 
 THEME = "KiteOS"
-INHERITS = "Papirus-Light,Adwaita,hicolor"
+INHERITS = "Adwaita,hicolor"
 
 
 # ───────────────────────────── geometry ─────────────────────────────

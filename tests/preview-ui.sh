@@ -8,7 +8,7 @@
 #   tests/preview-ui.sh [output-dir]
 #
 # Needs: xvfb, xfwm4, xfce4-panel, xfdesktop4, xfce4-settings,
-#        python3-gi, gir1.2-gtk-3.0, papirus-icon-theme, imagemagick, dbus-x11,
+#        python3-gi, gir1.2-gtk-3.0, adwaita-icon-theme, imagemagick, dbus-x11,
 #        x11-xserver-utils
 set -euo pipefail
 

@@ -82,9 +82,9 @@ pavucontrol
 accountsservice
 gnome-keyring
 libpam-gnome-keyring
-# SVG icons (the KiteOS and Papirus themes are SVG): GTK draws nothing without it
+# SVG icons (the KiteOS theme is SVG): GTK draws nothing without it. No other
+# icon pack (Papirus went 2026-12-02, owner): KiteOS inherits Adwaita, hicolor
 librsvg2-common
-papirus-icon-theme
 adwaita-icon-theme
 # The white pointer, as on Windows (owner, 2026-12-02): DMZ-White, the
 # default for new accounts, the login and lock screens and X11 apps

@@ -1,7 +1,7 @@
 #!/bin/sh
 # The Fluent GTK + xfwm4 theme for the KiteOS desktop, which Debian does not
 # package, from the same pinned upstream release as docker-crd-vstunnel.
-# (Icons: Papirus-Light, from Debian.) Until KiteOS 1.3 this also installed
+# (Icons: KiteOS's own, packages/kite-shell.) Until KiteOS 1.3 this also installed
 # Qogir and WhiteSur for the mac layout, which is gone.
 # Theme updates come with a new ISO only (kite-update does not carry them).
 set -eu

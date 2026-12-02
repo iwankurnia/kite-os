@@ -15,7 +15,7 @@ Depends: kite-system (>= 1.4.0), kite-wayfire-plugins, dmz-cursor-theme, libglx-
  wlr-randr, brightnessctl, grim, slurp, wl-clipboard, pulseaudio-utils, libnotify-bin, libinput-tools,
  libarchive-tools, gvfs, udisks2, polkitd, pkexec, gir1.2-polkit-1.0, procps,
  gnome-keyring, libpam-gnome-keyring, libspa-0.2-bluetooth, libxcb-shape0,
- librsvg2-common, papirus-icon-theme, fonts-inter, fonts-jetbrains-mono
+ librsvg2-common, adwaita-icon-theme, hicolor-icon-theme, fonts-inter, fonts-jetbrains-mono
 Recommends: gvfs-fuse, gvfs-backends, fonts-roboto | fonts-dejavu-core, brave-browser, onlyoffice-desktopeditors
 Description: KiteOS desktop
  The KiteOS desktop on Wayland: the Wayfire compositor with KiteOS's

@@ -363,7 +363,7 @@ inline std::string find_icon_file(const std::string& name)
     }
 
     bases.push_back("/usr/share/icons");
-    static const char *themes[] = {"KiteOS", "Papirus-Light", "Papirus", "Adwaita", "hicolor"};
+    static const char *themes[] = {"KiteOS", "Adwaita", "hicolor"};
     static const char *dirs[]   = {
         "scalable/apps", "16x16/apps", "22x22/apps", "24x24/apps", "32x32/apps", "48x48/apps",
         "64x64/apps", "128x128/apps", "256x256/apps",

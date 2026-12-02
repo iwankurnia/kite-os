@@ -92,7 +92,7 @@ check "keyring unlocks at login (greetd's PAM) and follows password changes" bas
 check "the session, the shell and Start are there" test -x "$CH/usr/lib/kite/shell/kite-session" -a -x "$CH/usr/lib/kite/shell/kite-shell" -a -x "$CH/usr/bin/kite-start"
 check "KiteOS's Wayfire plug-ins installed" bash -c "ls '$CH'/usr/lib/*/wayfire/libkite-animate.so >/dev/null 2>&1 || chroot '$CH' dpkg-query -W -f='\${Version}' kite-wayfire-plugins | grep -q stub"
 check "SVG icons can be drawn (librsvg's pixbuf loader)" bash -c "ls '$CH'/usr/lib/*/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader-svg.so >/dev/null 2>&1 || ls '$CH'/usr/lib/*/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader_svg.so >/dev/null"
-check "every icon theme has its cache (KiteOS's own included)" test -f "$CH/usr/share/icons/KiteOS/icon-theme.cache" -a -f "$CH/usr/share/icons/Papirus-Light/icon-theme.cache"
+check "every icon theme has its cache (KiteOS's own included), and no Papirus" test -f "$CH/usr/share/icons/KiteOS/icon-theme.cache" -a -f "$CH/usr/share/icons/Adwaita/icon-theme.cache" -a ! -d "$CH/usr/share/icons/Papirus"
 check "Mesa's GLX, not NVIDIA's from non-free (Wayfire asks for a GLX vendor)" bash -c "! chroot '$CH' dpkg-query -W -f='\${db:Status-Abbrev} \${Package}\n' '*nvidia*' 2>/dev/null | grep -q '^ii '"
 check "the shell's polkit agent for password prompts (and no other agent started)" test -f "$CH/usr/lib/kite/shell/kiteshell/polkitagent.py" -a -f "$CH/usr/lib/x86_64-linux-gnu/girepository-1.0/PolkitAgent-1.0.typelib" -a ! -e "$CH/usr/libexec/polkit-mate-authentication-agent-1"
 check "KiteOS Terminal answers x-terminal-emulator" test "$(readlink -f "$CH/etc/alternatives/x-terminal-emulator")" = /usr/bin/kite-terminal

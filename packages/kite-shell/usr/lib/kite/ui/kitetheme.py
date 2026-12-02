@@ -42,6 +42,14 @@ process (the shell passes its own shellconf.watch, so it has one in all);
 the accent is looked at again when the GTK theme changes (kite-accent
 writes a new copy of the theme for a new wallpaper). Nothing polls.
 
+Icons on dark surfaces (owner, 2026-12-02): GTK 3 cannot filter icons in
+CSS, so kitedarkicons.py makes a filtered copy of the icon theme in use
+(coloured icons only, a little more saturation and light, a soft light edge
+for dark ones, nothing for near-white pages) and a process whose surfaces
+are dark (icons_dark()) uses it as its own icon theme: the shell in dark and
+mixed mode, an app in dark mode. In mixed mode an app's content keeps the
+plain icons; its title bar's icons ask for the copy themselves (dark_icon()).
+
 The colour sums at the top need no GTK and are tested on their own
 (tests/shell/test_theme_modes.py).
 """
@@ -111,6 +119,19 @@ def modes(values):
     if shell not in ("light", "dark"):
         shell = "light" if mode == "light" else "dark"
     return mode, shell
+
+
+def icons_dark(scope, mode, shell):
+    """Whether a process's own icon theme is the dark-surface copy: the
+    shell while theme_shell is dark, an app in dark mode (in mixed mode only
+    its title bar is dark, and that asks for the copy icon by icon)."""
+    return shell == "dark" if scope == "shell" else mode == "dark"
+
+
+def wants_copy(scope, mode, shell):
+    """Whether the process needs the copy at all (also an app in mixed
+    mode, for its title bar)."""
+    return icons_dark(scope, mode, shell) or (scope == "app" and mode == "mixed")
 
 
 def layers(scope, mode, shell):
@@ -295,6 +316,13 @@ class Follower:
         self.monitor = None
         self.callbacks = []
         self._settings = Gtk.Settings.get_default()
+        self.icon_base = None       # the account's icon theme (GSettings)
+        self.icon_variant = None    # the dark-surface copy's folder, once made
+        self.icons_on = False       # this process uses the copy as its theme now
+        self._icon_job = None
+        self._interface = None
+        self._dark_theme = None     # a Gtk.IconTheme of the copy (title bars in mixed mode)
+        self._watch_icons()
         self._load(PALETTE, UI_SHARE, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION, add=True)
         if watch is not None:
             watch(self._keys_changed)
@@ -407,11 +435,108 @@ class Follower:
         if self._settings is not None:
             if bool(self._settings.get_property("gtk-application-prefer-dark-theme")) != prefer_dark:
                 self._settings.set_property("gtk-application-prefer-dark-theme", prefer_dark)
+        self._apply_icons()
+        self._notify()
+
+    def _notify(self):
+        mode, shell = self.state or ("light", "light")
         for callback in list(self.callbacks):
             try:
                 callback(mode, shell)
             except Exception as e:                    # one part must not stop the others
                 print("kitetheme: %s" % e, flush=True)
+
+    # -- icons on dark surfaces (kitedarkicons.py)
+    def _watch_icons(self):
+        try:
+            from gi.repository import Gio
+            source = Gio.SettingsSchemaSource.get_default()
+            if source is not None and source.lookup("org.gnome.desktop.interface", True) is not None:
+                self._interface = Gio.Settings.new("org.gnome.desktop.interface")
+                self.icon_base = self._interface.get_string("icon-theme") or None
+                self._interface.connect("changed::icon-theme", self._icon_theme_changed)
+        except Exception as e:
+            print("kitetheme: icons: %s" % e, flush=True)
+        if not self.icon_base and self._settings is not None:
+            self.icon_base = self._settings.get_property("gtk-icon-theme-name")
+
+    def _icon_theme_changed(self, settings, _key):
+        # once this process set its own theme, GTK no longer follows the
+        # setting by itself: the new theme is put on here, and copied
+        self.icon_base = settings.get_string("icon-theme") or self.icon_base
+        self.icon_variant = None
+        self._dark_theme = None
+        self.icons_on = False
+        self._set_icon_theme(self.icon_base)
+        self._apply_icons()
+
+    def _set_icon_theme(self, name):
+        if self._settings is not None and name and self._settings.get_property("gtk-icon-theme-name") != name:
+            self._settings.set_property("gtk-icon-theme-name", name)
+
+    def _apply_icons(self):
+        """The copy as this process's icon theme while its surfaces are dark
+        (made in the background first when missing or stale); the account's
+        theme again when they are not."""
+        mode, shell = self.state or ("light", "light")
+        whole = icons_dark(self.scope, mode, shell)
+        if wants_copy(self.scope, mode, shell) and self.icon_variant is None:
+            self._make_copy()
+            whole = False
+        if whole and not self.icons_on:
+            from gi.repository import Gtk
+            Gtk.IconTheme.get_default().rescan_if_needed()
+            self.icons_on = True
+            self._set_icon_theme(os.path.basename(self.icon_variant))
+        elif not whole and self.icons_on:
+            self.icons_on = False
+            self._set_icon_theme(self.icon_base)
+
+    def _make_copy(self):
+        if self._icon_job is not None or not self.icon_base:
+            return
+        from gi.repository import Gio, GLib
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kitedarkicons.py")
+        try:
+            proc = Gio.Subprocess.new(["/usr/bin/python3", "-I", script, "--theme", self.icon_base],
+                                      Gio.SubprocessFlags.STDOUT_PIPE)
+        except GLib.Error as e:
+            print("kitetheme: icons: %s" % e.message, flush=True)
+            return
+        self._icon_job = proc
+        proc.communicate_utf8_async(None, None, self._copy_made)
+
+    def _copy_made(self, proc, result):
+        from gi.repository import GLib, Gtk
+        self._icon_job = None
+        try:
+            _ok, out, _err = proc.communicate_utf8_finish(result)
+        except GLib.Error as e:
+            print("kitetheme: icons: %s" % e.message, flush=True)
+            return
+        folder = (out or "").strip()
+        if not proc.get_successful() or not os.path.isdir(folder):
+            return
+        parent = os.path.dirname(folder)
+        theme = Gtk.IconTheme.get_default()
+        if parent not in (theme.get_search_path() or []):
+            theme.prepend_search_path(parent)
+        self.icon_variant = folder
+        self._dark_theme = None
+        self._apply_icons()
+        self._notify()                    # title bars in mixed mode draw their icons again
+
+    def dark_icon_theme(self):
+        """A Gtk.IconTheme of the copy (None until it is made)."""
+        if self.icon_variant is None:
+            return None
+        if self._dark_theme is None:
+            from gi.repository import Gtk
+            theme = Gtk.IconTheme.new()
+            theme.prepend_search_path(os.path.dirname(self.icon_variant))
+            theme.set_custom_theme(os.path.basename(self.icon_variant))
+            self._dark_theme = theme
+        return self._dark_theme
 
     def dark_content(self):
         """True when this process's content is dark now (apps: dark mode;
@@ -444,6 +569,34 @@ def follower():
 def is_dark():
     """This process's content is dark now (False before follow())."""
     return _follower.dark_content() if _follower is not None else False
+
+
+def chrome_dark():
+    """An app's title bar is dark now (dark and mixed mode)."""
+    mode, _shell = (_follower.state if _follower is not None and _follower.state else ("light", "light"))
+    return mode in ("dark", "mixed")
+
+
+def dark_icon(image, name, px, on_dark):
+    """Show icon NAME at PX pixels in IMAGE, through the dark-surface filter
+    when ON_DARK and the process does not use the filtered theme already
+    (an app's title bar in mixed mode). True when it was filtered."""
+    f = _follower
+    if on_dark and name and f is not None and not f.icons_on and f.icon_variant is not None:
+        try:
+            theme = f.dark_icon_theme()
+            scale = image.get_scale_factor() or 1
+            info = theme.lookup_icon_for_scale(name, px, scale, 0)
+            if info is not None and (info.get_filename() or "").startswith(f.icon_variant + os.sep):
+                from gi.repository import Gdk
+                image.set_from_surface(Gdk.cairo_surface_create_from_pixbuf(info.load_icon(), scale, None))
+                return True
+        except Exception as e:
+            print("kitetheme: icon %s: %s" % (name, e), flush=True)
+    from gi.repository import Gtk
+    image.set_from_icon_name(name, Gtk.IconSize.BUTTON)
+    image.set_pixel_size(px)
+    return False
 
 
 def connect(callback):

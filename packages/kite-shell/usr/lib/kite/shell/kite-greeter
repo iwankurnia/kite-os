@@ -89,9 +89,9 @@ def run(windowed):
                 pass
         # The greeter's user has no settings of its own: the KiteOS look,
         # with the desktop's and the lock screen's icons (KiteOS inherits
-        # Papirus-Light, so nothing goes missing).
+        # Adwaita and hicolor).
         settings = Gtk.Settings.get_default()
-        icons = "KiteOS" if os.path.isfile("/usr/share/icons/KiteOS/index.theme") else "Papirus-Light"
+        icons = "KiteOS" if os.path.isfile("/usr/share/icons/KiteOS/index.theme") else "Adwaita"
         settings.set_property("gtk-icon-theme-name", icons)
         settings.set_property("gtk-font-name", "Inter 10")
 

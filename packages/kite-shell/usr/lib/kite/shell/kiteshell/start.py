@@ -574,6 +574,9 @@ def _make_start(app):
             # deleted) shows in the drawer without a restart.
             self.monitor = Gio.AppInfoMonitor.get()
             self.monitor.connect("changed", self.on_apps_changed)
+            # A new icon theme (Settings, or the dark-surface copy that
+            # kitetheme.py puts on in dark and mixed mode): tiles drawn again.
+            Gtk.IconTheme.get_default().connect("changed", self.on_apps_changed)
             self.prepare()
             # One of the panel's pop-ups opening closes Start.
             try:

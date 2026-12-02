@@ -30,7 +30,7 @@ RUN printf 'path-exclude=/usr/share/doc/*\npath-exclude=/usr/share/man/*\n' \
     gir1.2-dbusmenu-gtk3-0.4 gir1.2-accountsservice-1.0 gir1.2-pango-1.0 gir1.2-rsvg-2.0 \
     gir1.2-notify-0.7 librsvg2-common \
     # looks
-    papirus-icon-theme adwaita-icon-theme dmz-cursor-theme fonts-inter fonts-jetbrains-mono fonts-noto-color-emoji \
+    adwaita-icon-theme dmz-cursor-theme fonts-inter fonts-jetbrains-mono fonts-noto-color-emoji \
     # windows to manage come from KiteOS's own apps (Files, Terminal, Text
     # Editor): no XFCE apps or foot here, so the rig shows what the ISO ships
     pavucontrol network-manager-applet \

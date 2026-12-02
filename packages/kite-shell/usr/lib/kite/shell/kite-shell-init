@@ -158,9 +158,9 @@ def interface():
         values["gtk-theme"] = "Fluent-Light" if theme_exists("Fluent-Light") else "Adwaita"
     if not cursor_theme_exists(values["cursor-theme"]):
         values["cursor-theme"] = next((t for t in ("DMZ-White", "Adwaita") if cursor_theme_exists(t)), "Adwaita")
-    # KiteOS's own icons, whatever the X11 session used (Papirus-Light, which
-    # KiteOS inherits from, so nothing an app shows goes missing).
-    values["icon-theme"] = next((t for t in ("KiteOS", "Papirus-Light", "Adwaita")
+    # KiteOS's own icons, whatever the X11 session used (KiteOS 1.x used
+    # Papirus-Light, no longer installed; KiteOS inherits Adwaita and hicolor).
+    values["icon-theme"] = next((t for t in ("KiteOS", "Adwaita")
                                  if icon_theme_exists(t)), "Adwaita")
     return values
 

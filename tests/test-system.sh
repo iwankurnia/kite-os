@@ -213,7 +213,7 @@ check "postinst: a LightDM login background of KiteOS 1.x becomes the KiteOS log
     grep -q '90-kite-login-background.conf' "$REPO/packages/kite-shell/DEBIAN/postinst"
 check "postinst: sign-in choices made for LightDM and the XFCE lock screen carried over, once (kite-signin --migrate)" bash -c \
     "grep -q '/usr/lib/kite/kite-signin --migrate' '$REPO/packages/kite-shell/DEBIAN/postinst' && grep -q -- '--migrate' '$REPO/packages/kite-shell/usr/lib/kite/kite-signin'"
-check "every icon theme gets its cache (Papirus had none: GTK apps scanned 43,000 files)" bash -c \
+check "every icon theme gets its cache (Papirus, gone since 2026-12-02, had none: GTK apps scanned 43,000 files)" bash -c \
     "grep -q 'for t in /usr/share/icons/\\*/' '$REPO/packages/kite-shell/DEBIAN/postinst' && grep -q 'for t in /usr/share/icons/\\*/' '$H'"
 check "KiteOS Terminal answers x-terminal-emulator (and leaves when removed)" bash -c \
     "grep -q 'x-terminal-emulator /usr/bin/kite-terminal' '$REPO/packages/kite-shell/DEBIAN/postinst' && grep -q 'remove x-terminal-emulator /usr/bin/kite-terminal' '$REPO/packages/kite-shell/DEBIAN/prerm'"

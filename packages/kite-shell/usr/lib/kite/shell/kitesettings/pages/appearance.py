@@ -101,7 +101,7 @@ class Page(BasePage):
             ("document-font", "Document font", "font documents reading"),
             ("cursor-theme", "Pointer style", "cursor mouse arrow theme"),
             ("cursor-size", "Pointer size", "cursor mouse arrow bigger"),
-            ("icons", "Icons", "icon theme papirus"),
+            ("icons", "Icons", "icon theme pack"),
             ("motion", "Reduce motion", "animation effects animations zoom slide fade"),
             ("reset", "Reset the desktop", "default restore start again layout"))
 

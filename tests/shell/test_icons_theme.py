@@ -151,7 +151,7 @@ def test_index_theme_lists_every_directory(theme):
     cfg.read(os.path.join(theme, "index.theme"), encoding="utf-8")
     head = cfg["Icon Theme"]
     assert head["Name"] == "KiteOS"
-    assert head["Inherits"] == "Papirus-Light,Adwaita,hicolor"
+    assert head["Inherits"] == "Adwaita,hicolor"
     listed = head["Directories"].split(",")
     on_disk = sorted({rel.rsplit("/", 1)[0] for rel in files_of(theme) if rel.endswith(".svg")})
     assert sorted(listed) == on_disk
