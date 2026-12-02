@@ -128,6 +128,9 @@ constexpr int EDGE = 8;         // the whole-title label keeps this far from the
 constexpr int RING_W   = 3;     // the selection ring: its width,
 constexpr int RING_GAP = 3;     // its distance from the picture,
 constexpr int RING_R   = 8;     // and its outer radius (frames are 8 px)
+constexpr int CLOSE_D     = 30; // the close button: a circle this wide,
+constexpr int CLOSE_INSET = 6;  // this far inside the picture's top right corner,
+constexpr int CLOSE_SHADOW = 6; // with a soft shadow round it
 constexpr int MAX_PICTURE = 1024; // a desktop picture's largest side, in pixels
 
 void rounded_pill(cairo_t *cr, double x, double y, double w, double h)
@@ -220,6 +223,7 @@ class label_node_t : public wf::scene::node_t
         style->labels.erase(this);
         texture.release();
         ring_tex.release();
+        close_tex.release();
     }
 
     wayfire_toplevel_view view;
@@ -269,6 +273,44 @@ class label_node_t : public wf::scene::node_t
             ring_dirty = true;
             follow.run_once();
         }
+    }
+
+    // The close button (the whole-title label only): 0 resting, 1 under the
+    // pointer (red), 2 pressed.
+    enum close_state_t
+    {
+        CLOSE_REST    = 0,
+        CLOSE_HOT     = 1,
+        CLOSE_PRESSED = 2,
+    };
+
+    void set_close_state(int state)
+    {
+        if (full && (state != close_state))
+        {
+            close_state = state;
+            close_dirty = true;
+            push_damage(close_box);
+        }
+    }
+
+    // The button's circle, output-local; empty when not shown.
+    wf::geometry_t close_geometry() const
+    {
+        return (shown && full) ? close_hit : wf::geometry_t{0, 0, 0, 0};
+    }
+
+    bool on_close(wf::pointf_t p) const
+    {
+        const auto c = close_geometry();
+        if (empty_box(c))
+        {
+            return false;
+        }
+
+        const double r  = c.width / 2.0;
+        const double dx = p.x - (c.x + r), dy = p.y - (c.y + r);
+        return dx * dx + dy * dy <= (r + 1) * (r + 1);
     }
 
     label_node_t(const label_node_t&) = delete;
@@ -326,6 +368,12 @@ class label_node_t : public wf::scene::node_t
     wf::wl_idle_call follow;
 
     bool ring = false;
+    int close_state  = 0;
+    bool close_dirty = true;
+    float close_scale = 0;
+    wf::geometry_t close_box{0, 0, 0, 0}; // the texture: the circle and its shadow
+    wf::geometry_t close_hit{0, 0, 0, 0}; // the circle
+    wf::simple_texture_t close_tex;
     bool ring_dirty = true;
     wf::geometry_t ring_box{0, 0, 0, 0};
     wf::dimensions_t ring_drawn{0, 0};
@@ -506,6 +554,59 @@ class label_node_t : public wf::scene::node_t
         ring_dirty = false;
     }
 
+    // The close button: a light circle with a soft shadow and a dark X; red
+    // with a white X under the pointer (the title bar's close red), darker
+    // while pressed.
+    void draw_close(float scale)
+    {
+        preview::canvas_t cv(close_box.width, close_box.height, scale);
+        auto cr = cv.cr;
+        const double r = CLOSE_D / 2.0, cx = CLOSE_SHADOW + r, cy = CLOSE_SHADOW + r;
+        for (int i = CLOSE_SHADOW; i >= 1; i--)
+        {
+            cairo_set_source_rgba(cr, 0, 0, 0, 0.16 * (1.0 - (double)i / (CLOSE_SHADOW + 1)) / 2.5);
+            cairo_arc(cr, cx, cy + 1.5, r + i * 0.8, 0, 2 * M_PI);
+            cairo_fill(cr);
+        }
+
+        if (close_state == CLOSE_PRESSED)
+        {
+            cairo_set_source_rgba(cr, 0xa8 / 255.0, 0x25 / 255.0, 0x18 / 255.0, 1.0);
+        } else if (close_state == CLOSE_HOT)
+        {
+            cairo_set_source_rgba(cr, 0xc4 / 255.0, 0x2b / 255.0, 0x1c / 255.0, 1.0);
+        } else
+        {
+            cairo_set_source_rgba(cr, 0xf3 / 255.0, 0xf3 / 255.0, 0xf3 / 255.0, 1.0);
+        }
+
+        cairo_arc(cr, cx, cy, r, 0, 2 * M_PI);
+        cairo_fill(cr);
+        if (close_state == CLOSE_REST)
+        {
+            cairo_set_source_rgba(cr, 0, 0, 0, 0.10);
+            cairo_set_line_width(cr, 1.0);
+            cairo_arc(cr, cx, cy, r - 0.5, 0, 2 * M_PI);
+            cairo_stroke(cr);
+            cairo_set_source_rgba(cr, 0x1b / 255.0, 0x1b / 255.0, 0x1b / 255.0, 1.0);
+        } else
+        {
+            cairo_set_source_rgba(cr, 1, 1, 1, 1);
+        }
+
+        const double a = 5.0; // half the X
+        cairo_set_line_width(cr, 1.25);
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_move_to(cr, cx - a, cy - a);
+        cairo_line_to(cr, cx + a, cy + a);
+        cairo_move_to(cr, cx + a, cy - a);
+        cairo_line_to(cr, cx - a, cy + a);
+        cairo_stroke(cr);
+        cv.upload(close_tex);
+        close_scale = scale;
+        close_dirty = false;
+    }
+
     // Follows the picture: before each frame while Task view is open (the
     // plug-in's frame hook), else on idle after a change. On the desktop on screen (or on all of them): a desktop switch with
     // Task view open leaves the last desktop's pictures transformed.
@@ -555,7 +656,16 @@ class label_node_t : public wf::scene::node_t
         const wf::geometry_t rb = ring ?
             wf::geometry_t{pic.x - out, pic.y - out, pic.width + 2 * out, pic.height + 2 * out} :
             wf::geometry_t{0, 0, 0, 0};
-        const wf::geometry_t b = join(g, rb);
+        wf::geometry_t hit{0, 0, 0, 0}, cb{0, 0, 0, 0};
+        if (full)
+        {
+            // As Windows 11: at the picture's top right corner, inside it.
+            hit = {pic.x + pic.width - CLOSE_INSET - CLOSE_D, pic.y + CLOSE_INSET, CLOSE_D, CLOSE_D};
+            cb  = {hit.x - CLOSE_SHADOW, hit.y - CLOSE_SHADOW, CLOSE_D + 2 * CLOSE_SHADOW,
+                CLOSE_D + 2 * CLOSE_SHADOW};
+        }
+
+        const wf::geometry_t b = join(join(g, rb), cb);
         if (!shown || (g != geometry) || (b != bbox) || dirty || ring_dirty)
         {
             if (shown)
@@ -563,9 +673,11 @@ class label_node_t : public wf::scene::node_t
                 push_damage(bbox);
             }
 
-            geometry = g;
-            ring_box = rb;
-            bbox     = b;
+            geometry  = g;
+            ring_box  = rb;
+            close_box = cb;
+            close_hit = hit;
+            bbox = b;
             shown    = true;
             push_damage(bbox);
         }
@@ -640,6 +752,15 @@ class label_node_t : public wf::scene::node_t
             }
 
             OpenGL::render_end();
+            if (self->full && !empty_box(self->close_box))
+            {
+                if (self->close_dirty || (self->close_scale != target.scale))
+                {
+                    self->draw_close(target.scale);
+                }
+
+                preview::draw_texture(self->close_tex, target, self->close_box, region, alpha);
+            }
         }
     };
 };
@@ -963,6 +1084,17 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
             pointer_view = nullptr;
         }
 
+        if (ev->view == close_pressed)
+        {
+            close_pressed = nullptr;
+        }
+
+        // The tiles flow again: what lies under the pointer may change.
+        if (!scaling.empty())
+        {
+            idle_hover.run_once([this] () { update_hover(false); });
+        }
+
         if (ev->view == after_close)
         {
             after_close = nullptr;
@@ -1034,6 +1166,7 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
                 wf::get_core().connect(&on_motion);
                 wf::get_core().connect(&on_motion_absolute);
                 wf::get_core().connect(&on_key);
+                wf::get_core().connect(&on_button);
             }
 
             scaling.insert(ev->output);
@@ -1370,6 +1503,8 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         on_motion.disconnect();
         on_motion_absolute.disconnect();
         on_key.disconnect();
+        on_button.disconnect();
+        close_pressed = nullptr;
         idle_unfilter.disconnect();
         unfilter = 0;
         idle_hover.disconnect();
@@ -1413,6 +1548,106 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         {
             set_hover(found, found ? out : nullptr);
         }
+
+        update_close_state();
+    }
+
+    // ---------------------------------------------- the tile's close button --
+    //
+    // Drawn by the whole-title label (on the window under the pointer, or the
+    // one the keyboard chose). A left click on it closes that window, as
+    // Delete and a middle click do; scale never sees that click, so it does
+    // not open the window. Pointer buttons are heard only while scale runs.
+
+    wayfire_toplevel_view close_pressed = nullptr; // pressed on its button, not let go yet
+
+    // The pointer, output-local, if it is on OUT.
+    static bool pointer_on(wf::output_t *out, wf::pointf_t& p)
+    {
+        const auto c = wf::get_core().get_cursor_position();
+        if (!out || (wf::get_core().output_layout->get_output_at(c.x, c.y) != out))
+        {
+            return false;
+        }
+
+        const auto og = out->get_layout_geometry();
+        p = {c.x - og.x, c.y - og.y};
+        return true;
+    }
+
+    bool pointer_on_close()
+    {
+        wf::pointf_t p;
+        return hover_node && pointer_on(hover_output, p) && hover_node->on_close(p);
+    }
+
+    void update_close_state()
+    {
+        if (!hover_node)
+        {
+            return;
+        }
+
+        if (!hover_node->is_shown())
+        {
+            hover_node->sync(); // just made: place it now, not on the next idle
+        }
+
+        const bool on = pointer_on_close();
+        hover_node->set_close_state(!on ? label_node_t::CLOSE_REST :
+            ((close_pressed == hover_view) ? label_node_t::CLOSE_PRESSED : label_node_t::CLOSE_HOT));
+    }
+
+    wf::signal::connection_t<wf::input_event_signal<wlr_pointer_button_event>> on_button =
+        [this] (wf::input_event_signal<wlr_pointer_button_event> *ev)
+    {
+        if (!ev->event || (ev->event->button != BTN_LEFT))
+        {
+            return;
+        }
+
+        if (ev->event->state == WL_POINTER_BUTTON_STATE_PRESSED)
+        {
+            if (pointer_on_close())
+            {
+                ev->mode = wf::input_event_processing_mode_t::IGNORE;
+                close_pressed = hover_view;
+                update_close_state();
+            }
+
+            return;
+        }
+
+        if (!close_pressed)
+        {
+            return;
+        }
+
+        // The release of a press on a button: never scale's.
+        ev->mode = wf::input_event_processing_mode_t::IGNORE;
+        auto view = close_pressed;
+        close_pressed = nullptr;
+        if (pointer_on_close() && (hover_view == view))
+        {
+            close_window(view);
+        }
+
+        update_close_state();
+    };
+
+    // Closes VIEW from Task view; when it is the keyboard's choice, the ring
+    // goes to its neighbour (Delete does the same through close-selected).
+    void close_window(wayfire_toplevel_view view)
+    {
+        auto flat   = flatten(rows_on(view->get_output()));
+        const int i = index_of(flat, view);
+        if (keyboard && (view == selected) && (i >= 0))
+        {
+            const int n = flat.size();
+            after_close = (n > 1) ? flat[(i + 1 < n) ? i + 1 : i - 1]->view : nullptr;
+        }
+
+        view->close();
     }
 
     void set_hover(wayfire_toplevel_view view, wf::output_t *out)
@@ -1603,6 +1838,7 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         if (keyboard && selected)
         {
             set_hover(selected, selected->get_output());
+            update_close_state();
         } else
         {
             set_hover(pointer_found, pointer_found ? pointer_found->get_output() : nullptr);
@@ -1929,9 +2165,7 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
             const int i = selected ? index_of(flat, selected) : -1;
             if (keyboard && (i >= 0))
             {
-                const int n = flat.size();
-                after_close = (n > 1) ? flat[(i + 1 < n) ? i + 1 : i - 1]->view : nullptr;
-                selected->close();
+                close_window(selected);
             }
 
             return state_json();

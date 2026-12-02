@@ -1,4 +1,4 @@
-"""kite-wayfire 0.5.4-0.5.6: kite-a11y-keys (Sticky Keys, Slow Keys; two keys, sounds and the
+"""kite-wayfire 0.5.4-0.5.7: kite-a11y-keys (Sticky Keys, Slow Keys; two keys, sounds and the
 shortcut's question) and Task view's slide."""
 import os
 import re
@@ -64,7 +64,7 @@ def test_battery_first_one_timer_only_for_slow_keys():
 
 def test_meson_builds_and_installs_it_and_version():
     meson = read(os.path.join(SRC, "meson.build"))
-    assert re.search(r"version: '0\.5\.6'", meson)
+    assert re.search(r"version: '0\.5\.7'", meson)
     assert "'kite-a11y-keys'" in meson
     # built with the IPC plug-ins, which install their metadata by name
     loop = re.search(r"foreach name : \[([^\]]*'kite-a11y-keys'[^\]]*)\]", meson)
@@ -173,3 +173,19 @@ def test_shell_uses_the_switch_and_shows_the_state_at_once():
     assert '"switch" if "switch" in self.plugin else "workspace"' in code
     assert "def after_switch(self, answer):" in code and "def set_mode(self, mode):" in code
     assert "self.refresh(pictures=False)" in code      # no pictures drawn during the slide
+
+
+def test_task_view_tile_close_button():
+    code = read(TITLES)
+    # a circle (the owner: "rounded"), at the picture's top right corner, with a shadow
+    assert "constexpr int CLOSE_D     = 30;" in code and "cairo_arc(cr, cx, cy, r, 0, 2 * M_PI);" in code
+    assert "0xc4 / 255.0, 0x2b / 255.0, 0x1c / 255.0" in code      # the title bar's close red
+    # its click is never scale's (it would open the window) and closes the window
+    button = code[code.index("on_button =\n"):]
+    button = button[:button.index("\n    };\n")]
+    assert button.count("ev->mode = wf::input_event_processing_mode_t::IGNORE;") == 2
+    assert "close_window(view);" in button
+    # heard only while scale runs (connected with the pointer, dropped with it)
+    assert "wf::get_core().connect(&on_button);" in code and "on_button.disconnect();" in code
+    # Delete and the button close the same way (the ring goes to the neighbour)
+    assert code.count("close_window(") >= 3

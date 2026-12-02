@@ -241,6 +241,18 @@ nlohmann-json3-dev is there):
   off, the shell showing the empty desktop), the slide starts and scale is
   switched on for the new desktop in the same call (its duration 1 ms), so
   its windows arrive as tiles. No desktop picture shows the parked window.
+- **Close button on the tiles** (0.5.7). The window under the pointer, or
+  the one the keyboard chose, gets a close button at its picture's top right
+  corner, 6 px inside: a 30 px circle, light (#F3F3F3) with a soft shadow and
+  a dark X, red (#C42B1C, the title bar's close) with a white X under the
+  pointer, darker while pressed. It is drawn by the whole-title label, so it
+  is over every picture. A left click on it closes that window, as Delete
+  and a middle click do: the press and the release are taken from scale
+  (`input_event_signal` with mode IGNORE), so the click never opens the
+  window; Task view stays open and the others flow again (the last one
+  closed: the shell shows the empty desktop). The button lies inside the
+  picture, so the shell's click catcher already lets its clicks through.
+  Pointer buttons are heard only while scale runs.
 - **Desktop pictures.** `desktop-picture {"x", "y", "width", "height",
   "output-id"}` renders that desktop's windows laid out the way scale lays
   them out (minimised ones faded) on a clear background into
