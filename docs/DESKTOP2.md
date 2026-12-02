@@ -675,6 +675,30 @@ drivers (`kite-drivers`), about. Mock services with python3-dbusmock.
 
 ## State and open points
 
+**2026-12-02, 21:45 (HEAD dbb7e74).** Committed since 2.0.0 notes: shared app
+host, footprint report (docs/FOOTPRINT-v1-v2.md), bell centred, taskbar apps
+from all desktops + desktop names in hover previews, Task view keeps tiles
+across every desktop switch (empty ones too), round close button on Task view
+tiles, caption buttons edge to edge (kite-wayfire-plugins 0.5.8, .deb built
+locally), drag and drop between windows (tabs move between windows of one
+app; rig-drag test tool), drag-hover over a taskbar button raises the app.
+Owner decisions today: keep Terminal Ctrl+Shift+T/W, folder-named tabs, Text
+Editor command row, sticky keys on by default; open: whether a tab dropped
+outside a strip should always open a new window. Running when written
+(uncommitted in the worktree): (1) Run as administrator — rig-logind stand-in,
+gir1.2-polkit-1.0 in the rig, Task Manager message on 126/127, then
+fingerprint/face first in the admin prompt with "Use password instead"
+(PAM for polkit-1); it will install 0.5.8 + HEAD on kite2-iwan; (2) lock and
+login screens: smooth cached acrylic blur, card-less Windows 11-style sign-in
+(big clock first on the lock screen); (3) installer: live session never
+sleeps, installer inhibits sleep, confirm dialog not clipped, then a full
+KiteOS restyle of Calamares (sidebar like Settings, cards, type scale, taller
+window) — the ISO VM test last failed at "install did not finish within an
+hour" because the live system slept. Next: commit each, refresh kite2-iwan,
+rebuild the ISO (gh workflow run build-iso.yml --ref desktop2-wayland) and
+watch the VM test; then the Chromebook. Small follow-up: gtk-apps.css still
+oversizes the tab strip's "+" and scroll arrows.
+
 **2026-12-02, 01:40 (checkpoint 38, 5-hour limit at 95 %).** Done since
 checkpoint 34: all five audits plus a sixth, the XFCE settings gap
 (`docs/audit/1`–`6-*.md`); Task view click-to-close and shell-owned desktop
