@@ -15,6 +15,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
+from kiteshell import flight, quick  # noqa: E402  (no GTK at import: rfkill and BlueZ's errors)
 
 from .. import btfiles, net, obex, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
@@ -345,9 +346,22 @@ class Page(BasePage):
         if adapter is None:
             return
         self.say("")
-        self.set_property(adapter, "Powered", GLib.Variant("b", bool(on)),
-                          lambda e: self.say("Bluetooth could not be switched %s: %s."
-                                             % ("on" if on else "off", clean_error(e)), "error"))
+        # Bluetooth switched off by itself (TLP on battery) is the kernel's
+        # soft block, which BlueZ cannot lift: lift it first.
+        if on and flight.unblock("bluetooth") == "hard":
+            self.say("Bluetooth is switched off by a switch or key on this computer.", "error")
+            self.queue_refresh()
+            return
+
+        def failed(error, retry=True):
+            if retry and on and quick.blocked_error(getattr(error, "message", str(error))):
+                # bluetoothd may not have read the unblock yet: once more, a moment later.
+                GLib.timeout_add(500, lambda: self.set_property(
+                    adapter, "Powered", GLib.Variant("b", True), lambda e: failed(e, False)))
+                return
+            self.say("Bluetooth could not be switched %s: %s." % ("on" if on else "off", clean_error(error)),
+                     "error")
+        self.set_property(adapter, "Powered", GLib.Variant("b", bool(on)), failed)
 
     def do(self, proxy, path, name, method, words):
         """Connect or Disconnect a device."""

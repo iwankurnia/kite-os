@@ -107,6 +107,47 @@ def has_radios(folder=None):
     return bool(rfkill_state(folder))
 
 
+def rfkill_blocks(kind, folder=None):
+    """(soft, hard) for the radios of KIND: whether any is soft-blocked and
+    whether any is hard-blocked (a switch or key on the computer)."""
+    folder = folder or RFKILL_SYS
+    soft = hard = False
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return soft, hard
+    for name in names:
+        try:
+            with open(os.path.join(folder, name, "type")) as f:
+                if f.read().strip() != kind:
+                    continue
+            with open(os.path.join(folder, name, "soft")) as f:
+                soft = soft or f.read().strip() == "1"
+            with open(os.path.join(folder, name, "hard")) as f:
+                hard = hard or f.read().strip() == "1"
+        except OSError:
+            continue
+    return soft, hard
+
+
+def unblock(kind, folder=None, device=None):
+    """Undo the kernel's soft block on KIND before switching it on. BlueZ
+    cannot power an adapter that is blocked ("Blocked through rfkill"), and
+    the block is how Bluetooth goes off by itself: TLP switches it off when
+    the computer is unplugged and nothing is connected
+    (DEVICES_TO_DISABLE_ON_BAT_NOT_IN_USE), systemd-rfkill brings the block
+    back at the next start, and flight mode uses it without BlueZ.
+    "free" (nothing was blocked), "unblocked", "hard" (a switch holds it
+    off: nothing software can do) or "failed" (/dev/rfkill refused)."""
+    soft, hard = rfkill_blocks(kind, folder)
+    written = write_rfkill(kind, False, device) if soft else None
+    if hard:
+        return "hard"
+    if written is None:
+        return "free"
+    return "unblocked" if written else "failed"
+
+
 def write_rfkill(kind, block, device=None):
     try:
         fd = os.open(device or RFKILL_DEV, os.O_WRONLY | os.O_CLOEXEC)
@@ -232,6 +273,8 @@ class Switch:
         if self.nm and "wwan" in names and self.state["wwan"] is not None:
             self.set_nm("WwanEnabled", True)
         if "bluetooth" in names:
+            if self.adapters:
+                unblock("bluetooth")            # switched off by TLP meanwhile
             for path in self.adapters:
                 self.set_powered(path, True)
         for name in names:

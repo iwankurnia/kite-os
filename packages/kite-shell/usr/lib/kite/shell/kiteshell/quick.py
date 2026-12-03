@@ -190,6 +190,13 @@ def bluetooth_state(objects):
     return {"adapters": adapters, "powered": powered, "connected": connected}
 
 
+def blocked_error(text):
+    """Whether BlueZ refused to power an adapter because of the kernel's
+    rfkill block ("org.bluez.Error.Blocked", "Blocked through rfkill")."""
+    text = (text or "").lower()
+    return "blocked" in text or "rfkill" in text
+
+
 def bluetooth_detail(state):
     if not state["powered"]:
         return "Off"
@@ -694,22 +701,38 @@ class Bluetooth:
             if self.active:
                 self.on_change()
 
-    def set_powered(self, on):
+    def set_powered(self, on, retry=True):
+        """Switch every adapter on or off. On first undoes the kernel's soft
+        block (flight.unblock), which is how Bluetooth went off by itself
+        (TLP on battery): BlueZ refuses Powered while it is there."""
         from gi.repository import Gio, GLib
+        from . import flight
         if self.bus is None:
             return
+        if on and flight.unblock("bluetooth") == "hard":
+            print("kiteshell.quick: Bluetooth: switched off by a switch or key on the computer")
         for path in self.state["adapters"]:
             self.bus.call(BLUEZ, path, "org.freedesktop.DBus.Properties", "Set",
                           GLib.Variant("(ssv)", ("org.bluez.Adapter1", "Powered", GLib.Variant("b", bool(on)))),
-                          None, Gio.DBusCallFlags.NO_AUTO_START, 5000, None, self.on_set)
+                          None, Gio.DBusCallFlags.NO_AUTO_START, 5000, None, self.on_set, (on, retry))
 
-    def on_set(self, bus, result):
+    def on_set(self, bus, result, asked=(False, False)):
         from gi.repository import GLib
+        on, retry = asked
         try:
             bus.call_finish(result)
         except GLib.Error as e:
+            if on and retry and blocked_error(e.message):
+                # bluetoothd may not have read the unblock from /dev/rfkill
+                # yet: one more try a moment later (once, not a poll).
+                GLib.timeout_add(500, self.retry_on)
+                return
             print("kiteshell.quick: Bluetooth: %s" % e.message)
         self.read()
+
+    def retry_on(self):
+        self.set_powered(True, retry=False)
+        return False
 
     def discover(self, on):
         from gi.repository import Gio
