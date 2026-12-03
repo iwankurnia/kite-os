@@ -1,5 +1,5 @@
 #!/bin/sh
-# TEST ONLY (KITE_FLAVOUR=vmtest): SSH and VMware Tools for the test bed.
+# TEST ONLY (KITE_FLAVOUR=vmtest): SSH, VMware Tools and no sleep for the test bed.
 # Copied into live/config only for that build. See docs/TESTING-VMWARE.md.
 set -e
 test -s /etc/ssh/kite-vmtest.keys
@@ -9,6 +9,7 @@ chmod 0755 /usr/local/bin/kite-vmtest
 rm -f /etc/ssh/ssh_host_*
 systemctl enable ssh.service
 systemctl enable open-vm-tools.service 2>/dev/null || true
+systemctl enable kite-vmtest-awake.service
 # Fail the build if sshd would refuse the config or still take passwords.
 mkdir -p /run/sshd
 k=$(mktemp -d)

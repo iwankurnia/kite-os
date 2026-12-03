@@ -24,7 +24,8 @@ changes: CI, `tests/run-all.sh` and release builds are as before
 | `includes.chroot/etc/ssh/sshd_config.d/kite-vmtest.conf` | root by public key only: no passwords, no keyboard-interactive |
 | `includes.chroot/etc/systemd/system/ssh.service.d/kite-vmtest.conf` | host keys made at boot (none on the ISO, so they change every boot) |
 | `includes.chroot/usr/local/bin/kite-vmtest` | the guest helper (below) |
-| `hooks/normal/0960-kite-vmtest.hook.chroot` | enables ssh and VMware Tools; fails the build if sshd would take passwords |
+| `includes.chroot/etc/systemd/system/kite-vmtest-awake.service` | a logind block inhibitor (idle, sleep, lid) for the whole boot, so the test VM never sleeps or suspends while the owner is away (owner, 2026-12-03) |
+| `hooks/normal/0960-kite-vmtest.hook.chroot` | enables ssh, VMware Tools and kite-vmtest-awake; fails the build if sshd would take passwords |
 
 The public key comes from `KITE_VMTEST_PUBKEY` at build time and is written to
 `/etc/ssh/kite-vmtest.keys` in the image; it is never in the repository.
