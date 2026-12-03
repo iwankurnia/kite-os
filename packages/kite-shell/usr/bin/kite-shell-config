@@ -442,6 +442,28 @@ def extra_plugins(config):
     return config
 
 
+OSK_PLUGIN = "input-method-v1"       # Wayfire's: tells the on-screen keyboard where the text focus is
+OSK_PROGRAM = os.environ.get("KITE_OSK_BIN", "/usr/lib/kite/shell/kite-osk")
+
+
+def osk_plugin(config, choices):
+    """Wayfire's stock input-method-v1 plug-in is in the list whenever the
+    on-screen keyboard (kite-osk) is installed, whether the Keyboard tile is
+    on or not. Why not only while the tile is on: a program binds the
+    compositor's text-input interface when it starts, and one that started
+    before the plug-in was loaded never sees it (GTK 3, GTK 4, Chromium), so
+    the keyboard would not appear in any window or in the Start menu that
+    was already open when the tile was switched on. The plug-in does nothing
+    until a program (kite-osk, which runs only while the tile is on) binds
+    the input method. It is stock Wayfire (the wayfire package)."""
+    core = config.setdefault("core", {})
+    plugins = [p for p in core.get("plugins", "").split() if p != OSK_PLUGIN]
+    if os.access(OSK_PROGRAM, os.X_OK) and plugin_installed(OSK_PLUGIN):
+        plugins.append(OSK_PLUGIN)
+    core["plugins"] = " ".join(plugins)
+    return config
+
+
 def plugin(rest):
     """The `plugin` subcommand; returns the exit status."""
     if rest == ["list"]:
@@ -520,6 +542,7 @@ def build():
                                choices,
                                live_layer()))
     config = extra_plugins(config)
+    config = osk_plugin(config, choices)
     # `get kite-shell theme_mode` / `theme_shell` answer even before a first choice
     mode = theme_mode(choices)
     shell = config.setdefault("kite-shell", {})

@@ -10,6 +10,8 @@
                       click connects the last one used (or disconnects), its
                       ">" opens a chooser of the VPNs, as Wi-Fi's does
     Do not disturb    only when the shell has a `do-not-disturb` action
+    Keyboard          always: the on-screen keyboard (kiteshell/osk.py); on,
+                      it slides up when a text field gets the focus
     Dark mode         always: named after the mode in use (Light, Dark or
                       Mixed mode); a click switches between light and the
                       last dark choice, its ">" opens a chooser of the three
@@ -1929,6 +1931,9 @@ def _make_card(app):
             self.flight = Tile("Flight mode", self.toggle_flight)
             self.vpn = Tile("VPN", self.toggle_vpn, lambda: self.show_page("vpn"), "Choose a VPN")
             self.dnd = Tile("Do not disturb", self.toggle_dnd)
+            from . import osk
+            self.osk = Tile(osk.TITLE, self.toggle_osk)       # On-screen keyboard
+            self.osk.set_tooltip_text(osk.TOOLTIP)
             # Light <-> the last dark choice; its › picks light, dark or mixed.
             self.theme = Tile("Dark mode", self.toggle_theme, lambda: self.show_page("theme"), "Choose a mode")
             # Battery saver <-> the last other choice; its › picks one of the three.
@@ -2193,6 +2198,9 @@ def _make_card(app):
                 self.dnd.set("notifications-disabled-symbolic" if dnd else "notifications-symbolic",
                              "Do not disturb", dnd)
                 wanted.append(self.dnd)
+            from . import osk
+            self.osk.set(osk.ICON, osk.TITLE, osk.is_on())
+            wanted.append(self.osk)
             from . import thememode
             theme = thememode.current()
             self.theme.set(thememode.ICONS[theme], thememode.TILE_TEXT[theme], theme != "light")
@@ -2350,7 +2358,7 @@ def _make_card(app):
             flight.switch("toggle")
 
         def on_choices(self, keys):
-            if ("flight_mode" in keys or "theme_mode" in keys) and self.is_open:
+            if ("flight_mode" in keys or "theme_mode" in keys or "osk" in keys) and self.is_open:
                 self.refresh_tiles()
             if "theme_mode" in keys and self.is_open and self.page == "theme":
                 self.theme_page.refresh()
@@ -2358,6 +2366,10 @@ def _make_card(app):
         def toggle_theme(self):
             from . import thememode
             thememode.switch("toggle")
+
+        def toggle_osk(self):
+            from . import osk
+            osk.switch("toggle")
 
         def toggle_bluetooth(self):
             self.bluetooth.set_powered(not self.bluetooth.state["powered"])

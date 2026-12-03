@@ -954,6 +954,18 @@ Music. Full notes in [CAMERA.md](CAMERA.md).
 
 ## State and open points
 
+**2026-12-04: on-screen keyboard (owner).** A Keyboard tile in quick settings
+(`[kite-shell] osk = true`) starts `kite-osk`, which slides a touch keyboard up
+when a text field gets the focus and away when it leaves (GTK, Brave, the
+Start menu). Own program over Wayfire 0.9's stock `input-method-v1` plug-in
+(text-input-v3 in, `commit_string` and virtual-keyboard out; no input-method-v2
+in 0.9), plain ctypes, nothing new installed. Exclusive zone shrinks maximised
+windows (floating ones are not moved). Not tied to tablet mode yet: hook
+`osk.set_condition()`. The plug-in is kept loaded whenever kite-osk is installed
+(programs bind text-input at start), so sign out and in once after updating.
+About 59 MB resident while on, no wake-ups. Touch not tried (no touch screen in
+the VM). Details: [KEYBOARD.md](KEYBOARD.md).
+
 **2026-12-03: a drag raises the window under it (owner).** Hold a drag (a
 file, text, a picture: anything dragged with the Wayland data device) over
 the part of a window that shows from behind others and after 700 ms (the

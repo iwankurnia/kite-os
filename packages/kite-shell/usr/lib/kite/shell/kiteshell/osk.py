@@ -1,0 +1,220 @@
+"""The on-screen keyboard's switch (part of kite-shell): the Keyboard tile in
+quick settings, and the program `kite-osk` that shows the keyboard.
+
+The choice is one key of ~/.config/kite/shell.ini, section [kite-shell]:
+
+    osk    true | false          (missing: off)
+
+written with `kite-shell-config set kite-shell osk true`. Wayfire's
+`input-method-v1` plug-in (what tells the keyboard that a text field has the
+focus) is in the compositor's plug-in list whenever kite-osk is installed,
+not only while the choice is on: programs bind the text-input interface when
+they start, so one started before the plug-in was loaded would never show the
+keyboard (kite-shell-config's osk_plugin says more). It does nothing until
+kite-osk binds the input method.
+
+While the choice is on, this module keeps `kite-osk` running (restarting it
+if it dies, at most three times a minute); when it is off, or the shell
+ends, `kite-osk` is stopped. While it is off there is no keyboard process, no
+timer and no animation; only the idle plug-in above stays loaded.
+
+The hook for a later step (the owner asked for none yet: no tablet-mode
+switch, no detached-keyboard event): `set_condition(NAME, bool)` records a
+named condition, and the keyboard runs only while the choice is on AND every
+recorded condition is true. With none recorded, the tile alone decides, which
+is today's behaviour. A later module that watches the kernel's tablet-mode
+switch would call `osk.set_condition("tablet", True/False)`.
+
+    kite-shell-action osk-toggle        (the shell's action) switch it
+    python3 -m kiteshell.osk status     on | off
+
+Costs while idle: the shell's shared file monitor on shell.ini (already
+there); one child process while on (about 35 MB of memory for Python and
+GTK, no wake-ups: it sleeps in poll until the compositor sends a focus
+change).
+"""
+import os
+import sys
+import time
+
+KEY = "osk"
+PROGRAM = os.environ.get("KITE_OSK_BIN", "/usr/lib/kite/shell/kite-osk")
+SHELL_CONFIG = os.environ.get("KITE_SHELL_CONFIG_BIN", "kite-shell-config")
+TITLE = "Keyboard"
+TOOLTIP = "On-screen keyboard"
+ICON = "input-keyboard-symbolic"
+MAX_RESTARTS, WINDOW_S = 3, 60.0
+
+
+# ------------------------------------------------------------ pure logic --
+def chosen(values):
+    """Whether the tile is on, from the shell.ini section VALUES."""
+    return str((values or {}).get(KEY, "")).strip().lower() in ("true", "1", "yes", "on")
+
+
+_conditions = {}
+
+
+def set_condition(name, ok):
+    """The hook: a named condition that must be true for the keyboard to run
+    (see the module text). Returns the new state of wanted()."""
+    _conditions[name] = bool(ok)
+    return wanted()
+
+
+def wanted(values=None, conditions=None):
+    """Whether kite-osk should be running."""
+    if values is None:
+        from . import shellconf
+        values = shellconf.values()
+    conds = _conditions if conditions is None else conditions
+    return chosen(values) and all(conds.values())
+
+
+def next_value(command, now_on):
+    """The value to write for COMMAND (on, off, toggle), or None."""
+    if command == "toggle":
+        return "false" if now_on else "true"
+    if command in ("on", "off"):
+        return "true" if command == "on" else "false"
+    return None
+
+
+class Backoff:
+    """At most MAX_RESTARTS starts inside WINDOW_S seconds: a keyboard that
+    cannot start does not spin."""
+
+    def __init__(self, limit=MAX_RESTARTS, window=WINDOW_S):
+        self.limit, self.window, self.times = limit, window, []
+
+    def allow(self, now):
+        self.times = [t for t in self.times if now - t < self.window]
+        if len(self.times) >= self.limit:
+            return False
+        self.times.append(now)
+        return True
+
+
+# ------------------------------------------------------------ the process --
+class Runner:
+    def __init__(self):
+        self.proc = None
+        self.backoff = Backoff()
+        self.stopping = False
+
+    def running(self):
+        return self.proc is not None
+
+    def start(self):
+        if self.proc is not None:
+            return True
+        if not os.access(PROGRAM, os.X_OK):
+            print("kiteshell.osk: %s is not installed" % PROGRAM, flush=True)
+            return False
+        if not self.backoff.allow(time.monotonic()):
+            print("kiteshell.osk: kite-osk keeps ending, left off until the tile is switched again", flush=True)
+            return False
+        from gi.repository import Gio, GLib
+        try:
+            self.proc = Gio.Subprocess.new([PROGRAM], Gio.SubprocessFlags.NONE)
+        except GLib.Error as e:
+            print("kiteshell.osk: %s" % e.message, flush=True)
+            return False
+        self.stopping = False
+        proc = self.proc
+        proc.wait_async(None, lambda p, r: self.on_exit(p, r))
+        return True
+
+    def on_exit(self, proc, result):
+        try:
+            proc.wait_finish(result)
+        except Exception:
+            pass
+        if proc is not self.proc:
+            return
+        self.proc = None
+        if not self.stopping and wanted():
+            self.start()                       # it died: once more (Backoff limits it)
+
+    def stop(self):
+        self.stopping = True
+        proc, self.proc = self.proc, None
+        if proc is not None:
+            import signal
+            try:
+                proc.send_signal(int(signal.SIGTERM))
+            except Exception:
+                pass
+
+    def apply(self):
+        if wanted():
+            self.start()
+        else:
+            self.stop()
+
+
+_runner = None
+
+
+def switch(command="toggle", done=None):
+    """Set the tile (kite-shell-config set kite-shell osk ...) without
+    blocking the shell; DONE(bool on) afterwards. False for a bad command."""
+    from . import shellconf
+    value = next_value(command, chosen(shellconf.values()))
+    if value is None:
+        return False
+    from gi.repository import Gio, GLib
+    try:
+        proc = Gio.Subprocess.new([SHELL_CONFIG, "set", "kite-shell", KEY, value],
+                                  Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
+    except GLib.Error as e:
+        print("kiteshell.osk: %s" % e.message, flush=True)
+        return False
+    proc.wait_async(None, lambda *_a: done(value == "true") if done is not None else None)
+    return True
+
+
+def is_on():
+    from . import shellconf
+    return chosen(shellconf.values())
+
+
+def start(app):
+    """The shell's actions `osk` (a string: on, off, toggle) and `osk-toggle`;
+    and the process while the choice is on."""
+    global _runner
+    from gi.repository import Gio, GLib
+    from . import shellconf
+    _runner = Runner()
+
+    def on_keys(keys):
+        if KEY in keys:
+            _runner.backoff = Backoff()        # a new switch gets a fresh start
+            _runner.apply()
+    shellconf.watch(on_keys)
+    action = Gio.SimpleAction.new("osk", GLib.VariantType.new("s"))
+    action.connect("activate", lambda _a, p: switch(p.get_string() if p is not None else "toggle"))
+    app.add_action(action)
+    plain = Gio.SimpleAction.new("osk-toggle", None)
+    plain.connect("activate", lambda *_a: switch("toggle"))
+    app.add_action(plain)
+    _runner.apply()
+    return _runner
+
+
+def stop(_app):
+    if _runner is not None:
+        _runner.stop()
+
+
+def main(argv):
+    if len(argv) == 2 and argv[1] == "status":
+        from . import shellconf
+        print("on" if chosen(shellconf.read()) else "off")
+        return 0
+    print(__doc__.strip())
+    return 0 if len(argv) == 2 and argv[1] in ("-h", "--help") else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

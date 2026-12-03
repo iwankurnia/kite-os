@@ -1,0 +1,657 @@
+"""The on-screen keyboard's window and keys (part of kite-shell; run as the
+program `kite-osk`, which osk.py starts while the Keyboard tile is on).
+
+One layer-shell window (namespace `kite-osk`, layer OVERLAY, anchored to the
+bottom, left and right, never taking the keyboard focus, so the field you are
+typing in keeps it). Its exclusive zone is the keyboard's height: maximised
+windows shrink above it, the taskbar moves up, and a window you have placed
+yourself (floating) is not moved, it can be covered (docs/KEYBOARD.md).
+The window is taller than the keyboard by one key's height of clear space
+for the pop-up that magnifies the key under a finger; only the keyboard
+itself takes the pointer or touch (input region), the clear space lets
+clicks through.
+
+Keys are drawn by hand in one Gtk.DrawingArea, so several fingers can type at
+once and a finger can slide from one key to another before it lifts. A
+character is typed when the finger lifts on it; Shift, the page keys, Hide
+and Backspace act when pressed. Backspace repeats while held.
+
+Colours come from the shell's style names (shell.css, shell-dark.css), so
+light, dark and mixed mode and the accent colour apply as everywhere else.
+
+Costs: nothing runs while it is hidden, no timer, no animation. Showing and
+hiding slide for 180 ms with the frame clock (a single jump with Reduce
+motion); a Backspace repeat timer exists only while the key is held.
+
+    kite-osk          run it (osk.py does this)
+"""
+import math
+import os
+import sys
+import time
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("Pango", "1.0")
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
+
+from . import oskmodel as M  # noqa: E402
+
+NAMESPACE = "kite-osk"
+SLIDE_MS = 180
+HIDE_DELAY_MS = 120          # a field to field move is deactivate then activate: do not blink
+RETRY_MS, RETRY_TIMES = 400, 15      # the compositor loads the plug-in just after the tile is switched on
+
+
+def log(text):
+    print("kite-osk: %s" % text, flush=True)
+
+
+def ease_out(t):
+    t = min(1.0, max(0.0, t))
+    return 1 - (1 - t) ** 3
+
+
+class Relay:
+    """Stands in for the Wayland client while it is still connecting."""
+
+    def __init__(self):
+        self.target = None
+
+    def commit_text(self, text):
+        return self.target.commit_text(text) if self.target else False
+
+    def tap(self, name):
+        return self.target.tap(name) if self.target else False
+
+
+class Press:
+    """A finger (or the mouse) down on the keyboard."""
+
+    def __init__(self, ident, cell):
+        self.ident, self.cell = ident, cell
+        self.repeat_delay = 0
+        self.repeat = 0
+
+
+class Board(Gtk.DrawingArea):
+    def __init__(self, send):
+        """SEND is the Wayland side (oskwl.ImeClient or a stand-in): the
+        board calls send.commit_text(str) and send.tap(name)/press/release."""
+        super().__init__()
+        self.send = send
+        self.get_style_context().add_class("kite-osk-board")
+        self.page = M.LETTERS
+        self.shift = M.Shift()
+        self.rows = M.layout(self.page)
+        self.sizes = M.board_size(1366, 768)
+        self.offset = 0.0
+        self.headroom = 70
+        self.presses = []
+        self.on_hide = lambda: None
+        self.colours = {}
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
+                        | Gdk.EventMask.BUTTON1_MOTION_MASK | Gdk.EventMask.TOUCH_MASK)
+        self.connect("draw", self.on_draw)
+        self.connect("button-press-event", self.on_button, True)
+        self.connect("button-release-event", self.on_button, False)
+        self.connect("motion-notify-event", self.on_motion)
+        self.connect("touch-event", self.on_touch)
+        self.connect("style-updated", lambda *_a: self.colours.clear())
+
+    # ---- state ----
+    def set_page(self, page):
+        self.page = page
+        self.rows = M.layout(page)
+        self.presses.clear()
+        self.queue_draw()
+
+    def reset(self, page=M.LETTERS):
+        self.cancel_presses()
+        self.shift.reset()
+        self.set_page(page)
+
+    def set_sizes(self, sizes):
+        self.sizes = sizes
+        key_h, _gap, _w, board_h = sizes
+        self.headroom = int(key_h * 1.5)
+        self.set_size_request(-1, self.headroom + board_h)
+        self.queue_draw()
+
+    # ---- geometry ----
+    def geometry(self, width):
+        """(x0, y0, rows_rects): the keyboard's left edge, its top (below
+        the clear space) and [(y, h, [(x, w)])] relative to them."""
+        key_h, gap, board_w, _h = self.sizes
+        x0 = max(0, (width - board_w) // 2)
+        pad = gap + 3
+        y0 = self.headroom + pad
+        out = []
+        for i, row in enumerate(self.rows):
+            out.append((i * (key_h + gap), key_h, M.row_rects(row, board_w, gap)))
+        return x0, y0, out
+
+    def cell_at(self, x, y):
+        x0, y0, rects = self.geometry(self.get_allocated_width())
+        return M.key_at(rects, x - x0, y - y0)
+
+    # ---- drawing ----
+    def colour(self, name, fallback):
+        c = self.colours.get(name)
+        if c is None:
+            found, rgba = self.get_style_context().lookup_color(name)
+            c = rgba if found else Gdk.RGBA(*fallback)
+            self.colours[name] = c
+        return c
+
+    @staticmethod
+    def rounded(cr, x, y, w, h, r):
+        r = min(r, w / 2, h / 2)
+        cr.new_sub_path()
+        cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+        cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+        cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+        cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+        cr.close_path()
+
+    @staticmethod
+    def paint(cr, rgba):
+        cr.set_source_rgba(rgba.red, rgba.green, rgba.blue, rgba.alpha)
+
+    def text(self, cr, label, x, y, w, h, size, rgba, bold=False):
+        layout = PangoCairo.create_layout(cr)
+        font = Pango.FontDescription(self.get_style_context().get_font(Gtk.StateFlags.NORMAL).to_string())
+        font.set_absolute_size(size * Pango.SCALE)
+        if bold:
+            font.set_weight(Pango.Weight.SEMIBOLD)
+        layout.set_font_description(font)
+        layout.set_text(label, -1)
+        tw, th = layout.get_pixel_size()
+        cr.move_to(x + (w - tw) / 2, y + (h - th) / 2)
+        self.paint(cr, rgba)
+        PangoCairo.show_layout(cr, layout)
+
+    def glyph(self, cr, kind, x, y, w, h, rgba, filled=False):
+        """The pictures on Shift, Backspace, Enter and Hide, drawn as paths."""
+        cx, cy, s = x + w / 2, y + h / 2, min(w, h) * 0.26
+        self.paint(cr, rgba)
+        cr.set_line_width(max(1.6, s / 5))
+        cr.set_line_cap(1)
+        cr.set_line_join(1)
+        if kind == M.SHIFT:
+            cr.move_to(cx, cy - s)
+            cr.line_to(cx + s, cy)
+            cr.line_to(cx + s * 0.45, cy)
+            cr.line_to(cx + s * 0.45, cy + s * 0.9)
+            cr.line_to(cx - s * 0.45, cy + s * 0.9)
+            cr.line_to(cx - s * 0.45, cy)
+            cr.line_to(cx - s, cy)
+            cr.close_path()
+            if filled:
+                cr.fill()
+            else:
+                cr.stroke()
+        elif kind == M.BACKSPACE:
+            cr.move_to(cx - s * 1.2, cy)
+            cr.line_to(cx - s * 0.5, cy - s * 0.85)
+            cr.line_to(cx + s * 1.2, cy - s * 0.85)
+            cr.line_to(cx + s * 1.2, cy + s * 0.85)
+            cr.line_to(cx - s * 0.5, cy + s * 0.85)
+            cr.close_path()
+            cr.stroke()
+            cr.move_to(cx - s * 0.1, cy - s * 0.35)
+            cr.line_to(cx + s * 0.7, cy + s * 0.35)
+            cr.move_to(cx + s * 0.7, cy - s * 0.35)
+            cr.line_to(cx - s * 0.1, cy + s * 0.35)
+            cr.stroke()
+        elif kind == M.ENTER:
+            cr.move_to(cx + s * 1.0, cy - s * 0.8)
+            cr.line_to(cx + s * 1.0, cy + s * 0.2)
+            cr.line_to(cx - s * 0.9, cy + s * 0.2)
+            cr.stroke()
+            cr.move_to(cx - s * 0.1, cy - s * 0.6)
+            cr.line_to(cx - s * 0.9, cy + s * 0.2)
+            cr.line_to(cx - s * 0.1, cy + s * 1.0)
+            cr.stroke()
+        elif kind == M.HIDE:
+            cr.move_to(cx - s * 0.9, cy - s * 0.35)
+            cr.line_to(cx, cy + s * 0.5)
+            cr.line_to(cx + s * 0.9, cy - s * 0.35)
+            cr.stroke()
+
+    def on_draw(self, _w, cr):
+        width = self.get_allocated_width()
+        key_h, gap, board_w, board_h = self.sizes
+        x0, y0, rects = self.geometry(width)
+        bar = self.colour("shell_surface", (0.95, 0.95, 0.96, 1))
+        key = self.colour("osk_key", (1, 1, 1, 1))
+        special = self.colour("osk_key_special", (0.82, 0.83, 0.85, 1))
+        down = self.colour("osk_key_down", (0.7, 0.75, 0.9, 1))
+        ink = self.colour("theme_fg_color", (0.1, 0.1, 0.1, 1))
+        accent = self.colour("shell_accent", (0.15, 0.4, 0.95, 1))
+        on_accent = self.colour("shell_on_accent", (1, 1, 1, 1))
+        edge = self.colour("osk_edge", (0, 0, 0, 0.12))
+
+        cr.translate(0, self.offset)
+        top = self.headroom
+        self.paint(cr, bar)
+        cr.rectangle(0, top, width, board_h)
+        cr.fill()
+        self.paint(cr, edge)
+        cr.rectangle(0, top, width, 1)
+        cr.fill()
+
+        held = {p.cell for p in self.presses}
+        popup = None
+        for r, (ry, rh, cells) in enumerate(rects):
+            for c, (cx, cw) in enumerate(cells):
+                k = self.rows[r][c]
+                x, y = x0 + cx, y0 + ry
+                is_down = (r, c) in held
+                plain = k.kind in (M.CHAR, M.SPACE)
+                if k.kind == M.ENTER:
+                    fill = accent
+                elif k.kind == M.SHIFT and self.shift.on:
+                    fill = accent
+                else:
+                    fill = key if plain else special
+                if is_down and not (k.kind == M.CHAR):
+                    fill = down
+                self.paint(cr, Gdk.RGBA(0, 0, 0, 0.10))
+                self.rounded(cr, x, y + 1.2, cw, rh, 8)
+                cr.fill()
+                self.paint(cr, down if (is_down and k.kind == M.CHAR) else fill)
+                self.rounded(cr, x, y, cw, rh, 8)
+                cr.fill()
+                on_fill = on_accent if fill is accent else ink
+                if k.kind == M.CHAR:
+                    self.text(cr, k.shown(self.shift.on), x, y, cw, rh, rh * 0.42, ink)
+                    if is_down:
+                        popup = (x, y, cw, rh, k.shown(self.shift.on))
+                elif k.kind == M.SPACE:
+                    pass
+                elif k.kind in (M.SHIFT, M.BACKSPACE, M.ENTER, M.HIDE):
+                    self.glyph(cr, k.kind, x, y, cw, rh, on_fill, filled=(self.shift.state == M.CAPS))
+                    if k.kind == M.SHIFT and self.shift.state == M.CAPS:
+                        self.paint(cr, on_accent)
+                        cr.rectangle(x + cw / 2 - rh * 0.14, y + rh * 0.78, rh * 0.28, 2.2)
+                        cr.fill()
+                else:
+                    self.text(cr, k.shown(), x, y, cw, rh, rh * 0.30, on_fill, bold=True)
+        if popup is not None:
+            x, y, cw, rh, label = popup
+            pw, ph = cw * 1.35, rh * 1.35
+            px = min(max(0, x + cw / 2 - pw / 2), width - pw)
+            py = y - ph - 6
+            self.paint(cr, Gdk.RGBA(0, 0, 0, 0.18))
+            self.rounded(cr, px, py + 2, pw, ph, 12)
+            cr.fill()
+            self.paint(cr, key)
+            self.rounded(cr, px, py, pw, ph, 12)
+            cr.fill()
+            self.text(cr, label, px, py, pw, ph, rh * 0.62, ink)
+        return False
+
+    # ---- fingers ----
+    def now(self):
+        return time.monotonic()
+
+    def begin(self, ident, x, y):
+        cell = self.cell_at(x, y)
+        if cell is None:
+            return
+        press = Press(ident, cell)
+        self.presses.append(press)
+        key = self.rows[cell[0]][cell[1]]
+        self.act_on_press(press, key)
+        self.queue_draw()
+
+    def act_on_press(self, press, key):
+        if key.kind == M.SHIFT:
+            self.shift.tap(self.now())
+        elif key.kind == M.PAGE:
+            self.presses.remove(press)
+            self.set_page(key.page)
+        elif key.kind == M.HIDE:
+            self.presses.remove(press)
+            self.on_hide()
+        elif key.kind == M.BACKSPACE:
+            self.send.tap("BackSpace")
+            press.repeat_delay = GLib.timeout_add(M.REPEAT_DELAY_MS, self.start_repeat, press)
+
+    def start_repeat(self, press):
+        press.repeat_delay = 0
+        press.repeat = GLib.timeout_add(M.REPEAT_MS, self.repeat_tick, press)
+        return GLib.SOURCE_REMOVE
+
+    def repeat_tick(self, press):
+        if press not in self.presses:
+            press.repeat = 0
+            return GLib.SOURCE_REMOVE
+        self.send.tap("BackSpace")
+        return GLib.SOURCE_CONTINUE
+
+    def stop_timers(self, press):
+        for attr in ("repeat_delay", "repeat"):
+            source = getattr(press, attr)
+            if source:
+                GLib.source_remove(source)
+                setattr(press, attr, 0)
+
+    def cancel_presses(self):
+        for p in self.presses:
+            self.stop_timers(p)
+        self.presses = []
+
+    def move(self, ident, x, y):
+        for p in self.presses:
+            if p.ident == ident:
+                key = self.rows[p.cell[0]][p.cell[1]]
+                if key.kind not in (M.CHAR, M.SPACE, M.ENTER):
+                    return
+                cell = self.cell_at(x, y)
+                if cell is not None and cell != p.cell:
+                    other = self.rows[cell[0]][cell[1]]
+                    if other.kind in (M.CHAR, M.SPACE, M.ENTER):
+                        p.cell = cell
+                        self.queue_draw()
+                return
+
+    def end(self, ident, cancelled=False):
+        for p in list(self.presses):
+            if p.ident == ident:
+                self.stop_timers(p)
+                self.presses.remove(p)
+                key = self.rows[p.cell[0]][p.cell[1]]
+                if not cancelled:
+                    self.act_on_release(key)
+                self.queue_draw()
+                return
+
+    def act_on_release(self, key):
+        text = key.types(self.shift.on)
+        if text is not None:
+            self.send.commit_text(text)
+            if key.kind == M.CHAR and self.shift.typed():
+                self.queue_draw()
+        elif key.kind == M.ENTER:
+            self.send.tap("Enter")
+
+    # ---- events: the mouse and touch (touch events replace the pointer's) ----
+    def on_button(self, _w, event, down):
+        if event.button != 1:
+            return False
+        device = event.get_source_device()
+        if device is not None and device.get_source() == Gdk.InputSource.TOUCHSCREEN:
+            return True                     # the touch handler has it
+        if down:
+            self.begin("pointer", event.x, event.y)
+        else:
+            self.end("pointer")
+        return True
+
+    def on_motion(self, _w, event):
+        device = event.get_source_device()
+        if device is not None and device.get_source() == Gdk.InputSource.TOUCHSCREEN:
+            return True
+        self.move("pointer", event.x, event.y)
+        return True
+
+    def on_touch(self, _w, event):
+        seq = event.sequence
+        kind = event.type
+        ident = ("touch", id(seq) if seq is None else self.seq_id(seq))
+        if kind == Gdk.EventType.TOUCH_BEGIN:
+            self.begin(ident, event.x, event.y)
+        elif kind == Gdk.EventType.TOUCH_UPDATE:
+            self.move(ident, event.x, event.y)
+        elif kind == Gdk.EventType.TOUCH_END:
+            self.end(ident)
+            self.forget_seq(seq)
+        elif kind == Gdk.EventType.TOUCH_CANCEL:
+            self.end(ident, cancelled=True)
+            self.forget_seq(seq)
+        return True
+
+    # Gdk.EventSequence wrappers differ per event: number them as they begin.
+    seqs = None
+
+    def seq_id(self, seq):
+        if self.seqs is None:
+            self.seqs = []
+        for i, s in enumerate(self.seqs):
+            if s == seq:
+                return i
+        self.seqs.append(seq)
+        return len(self.seqs) - 1
+
+    def forget_seq(self, seq):
+        if self.seqs:
+            self.seqs = [s for s in self.seqs if s != seq]
+
+
+class Keyboard:
+    """The window, the slide and the show/hide decisions."""
+
+    def __init__(self, send):
+        self.send = send
+        self.vis = M.Visibility()
+        self.win = None
+        self.board = None
+        self.shown = False
+        self.hide_timer = 0
+        self.tick = 0
+        self.leaving = False
+
+    # ---- called by the Wayland side ----
+    def activate(self, purpose=0):
+        self.cancel_hide_timer()
+        was = self.vis.shown
+        want = self.vis.activate()
+        if self.board is not None and not self.shown:
+            self.board.reset(M.page_for(purpose))
+        if want:
+            self.show(purpose, fresh=not was)
+
+    def content(self, purpose):
+        if self.board is not None and self.shown and not self.board.presses:
+            self.board.set_page(M.page_for(purpose))
+
+    def deactivate(self):
+        self.vis.deactivate()
+        if self.shown and not self.hide_timer:
+            self.hide_timer = GLib.timeout_add(HIDE_DELAY_MS, self.hide_due)
+
+    def hide_due(self):
+        self.hide_timer = 0
+        if not self.vis.shown:
+            self.hide()
+        return GLib.SOURCE_REMOVE
+
+    def cancel_hide_timer(self):
+        if self.hide_timer:
+            GLib.source_remove(self.hide_timer)
+            self.hide_timer = 0
+
+    def hide_key(self):
+        self.vis.hide_key()
+        self.hide()
+
+    # ---- window ----
+    def monitor_size(self):
+        display = Gdk.Display.get_default()
+        monitor = None
+        try:
+            from . import screens
+            monitor = screens.main_monitor()
+        except Exception:
+            monitor = None
+        if monitor is None and display is not None:
+            monitor = display.get_primary_monitor() or (display.get_monitor(0) if display.get_n_monitors() else None)
+        if monitor is None:
+            return 1366, 768
+        g = monitor.get_geometry()
+        return g.width, g.height
+
+    def build(self):
+        gi.require_version("GtkLayerShell", "0.1")
+        from gi.repository import GtkLayerShell as L
+        win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL, decorated=False, resizable=False,
+                         accept_focus=False, focus_on_map=False)
+        win.set_title("KiteOS on-screen keyboard")
+        win.get_style_context().add_class("kite-osk")
+        if L.is_supported():
+            L.init_for_window(win)
+            L.set_namespace(win, NAMESPACE)
+            L.set_layer(win, L.Layer.OVERLAY)
+            for edge in (L.Edge.BOTTOM, L.Edge.LEFT, L.Edge.RIGHT):
+                L.set_anchor(win, edge, True)
+            L.set_keyboard_mode(win, L.KeyboardMode.NONE)
+        win.set_app_paintable(True)
+        visual = win.get_screen().get_rgba_visual()
+        if visual is not None:
+            win.set_visual(visual)
+        win.connect("delete-event", lambda *_: True)
+        self.board = Board(self.send)
+        self.board.on_hide = self.hide_key
+        win.add(self.board)
+        self.win = win
+        self.L = L if L.is_supported() else None
+        win.connect("size-allocate", self.on_size)
+
+    def on_size(self, _w, alloc):
+        import cairo
+        _k, _g, _bw, board_h = self.board.sizes
+        region = cairo.Region(cairo.RectangleInt(0, self.board.headroom, alloc.width, board_h))
+        gdk = self.win.get_window()
+        if gdk is not None:
+            gdk.input_shape_combine_region(region, 0, 0)
+
+    def reduce_motion(self):
+        try:
+            from . import shellconf
+            return shellconf.get_bool("reduce_motion")
+        except Exception:
+            return False
+
+    def show(self, purpose, fresh=True):
+        if self.win is None:
+            self.build()
+        if self.shown and not self.leaving:
+            return
+        sw, sh = self.monitor_size()
+        sizes = M.board_size(sw, sh)
+        self.board.set_sizes(sizes)
+        if self.L is not None:
+            self.L.set_exclusive_zone(self.win, sizes[3])
+        self.win.set_size_request(-1, self.board.headroom + sizes[3])
+        self.board.set_page(M.page_for(purpose))
+        total = self.board.headroom + sizes[3]
+        self.leaving = False
+        if not self.shown:
+            self.board.offset = 0 if self.reduce_motion() else float(total)
+            self.shown = True
+            self.win.show_all()
+        self.slide(0.0)
+
+    def hide(self):
+        if not self.shown or self.leaving:
+            return
+        self.cancel_hide_timer()
+        self.board.cancel_presses()
+        total = self.board.headroom + self.board.sizes[3]
+        self.leaving = True
+        self.slide(float(total), then=self.unmap)
+
+    def unmap(self):
+        self.win.hide()
+        self.shown = False
+        self.leaving = False
+        self.board.offset = 0.0
+
+    def slide(self, target, then=None):
+        if self.tick:
+            self.board.remove_tick_callback(self.tick)
+            self.tick = 0
+        start = self.board.offset
+        if self.reduce_motion() or start == target:
+            self.board.offset = target
+            self.board.queue_draw()
+            if then:
+                then()
+            return
+        t0 = [None]
+
+        def step(widget, clock):
+            now = clock.get_frame_time()
+            if t0[0] is None:
+                t0[0] = now
+            t = (now - t0[0]) / 1000.0 / SLIDE_MS
+            self.board.offset = start + (target - start) * ease_out(t)
+            widget.queue_draw()
+            if t >= 1.0:
+                self.board.offset = target
+                self.tick = 0
+                if then:
+                    then()
+                return GLib.SOURCE_REMOVE
+            return GLib.SOURCE_CONTINUE
+        self.tick = self.board.add_tick_callback(step)
+
+
+def load_styles():
+    """shell.css (the colour names), osk.css and the mode's dark sheets."""
+    from . import app
+    app.load_styles(("shell.css", "osk.css"))
+    app.follow_theme()
+
+
+def run():
+    """Connect to the compositor (waiting a few seconds for the input-method
+    plug-in to be loaded), then serve until the connection or SIGTERM ends it."""
+    from . import oskwl
+    load_styles()
+    loop = GLib.MainLoop()
+    relay = Relay()
+    keyboard = Keyboard(relay)           # made first: a field that is already focused activates while connecting
+    client = None
+    for attempt in range(RETRY_TIMES):
+        try:
+            client = oskwl.ImeClient(lambda h, p: keyboard.activate(p), lambda: keyboard.deactivate())
+            break
+        except oskwl.Unavailable as e:
+            if attempt == RETRY_TIMES - 1:
+                log("cannot start: %s" % e)
+                return 3
+            time.sleep(RETRY_MS / 1000.0)
+    relay.target = client
+    client.on_content = lambda hint, purpose: keyboard.content(purpose)
+
+    def readable(_fd, _cond):
+        if not client.dispatch():
+            log("the compositor went away")
+            loop.quit()
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
+    GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, client.fd, GLib.IOCondition.IN | GLib.IOCondition.HUP
+                          | GLib.IOCondition.ERR, readable)
+    import signal
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, lambda: loop.quit() or GLib.SOURCE_REMOVE)
+    log("ready")
+    loop.run()
+    client.close()
+    return 0
+
+
+def main(argv):
+    if any(a in ("-h", "--help") for a in argv[1:]):
+        print(__doc__.strip())
+        return 0
+    return run()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
