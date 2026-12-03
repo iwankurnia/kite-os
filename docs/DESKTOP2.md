@@ -926,6 +926,32 @@ anyone who installs it. 1.x computers that had VLC keep it.
   CPU): 34 % of one core for kite-video; 0 % paused. The Chromebook's
   N4020 with VA-API is to be measured on the device.
 
+## Camera (2026-12-03)
+
+`kite-camera` (Camera, `kite-camera.desktop`): photos and videos from the
+laptop's camera, Python + GTK 3 on GStreamer, its own process like Video and
+Music. Full notes in [CAMERA.md](CAMERA.md).
+
+- **Window**: live picture; Photo/Video as a group on the picture above the
+  shutter; the shutter in the true centre with the timer and the camera
+  switch round it; the last photo or video on the left edge (opens in Preview
+  or Video), the microphone and its level on the right in Video mode;
+  "Camera on" / "Recording 0:12" tag at the title bar's start, settings (camera,
+  size, timer, mirror, sound) in the gear's menu. Calm pages for no camera,
+  busy, refused, disconnected and failed.
+- **Saved**: JPEG in `~/Pictures/Camera`, H.264 + AAC MP4 in
+  `~/Videos/Camera` (VA-API when there, else x264; fragmented while
+  recording, so a crash leaves a playable file).
+- **Battery**: the camera runs only while the window is in sight (Wayfire's
+  `view-minimized`, a frame-stall check, logind sleep); out of sight nothing
+  runs. Automatic size is Full HD in Best performance and on the charger, HD
+  in Balanced and Battery saver, followed live with a file monitor on
+  `/run/kite/power`. Test VM (test picture, 1080p, software drawing): about
+  86 % of one core in sight, 0 minimised. Real cameras on the Chromebook and
+  the Yoga are not measured yet (the VM has no camera).
+- **Packages**: nothing new (Video's GStreamer set). `KITE_CAMERA_TEST=videotestsrc[,2]`
+  shows a test picture in place of a camera.
+
 ## State and open points
 
 **2026-12-03: a drag raises the window under it (owner).** Hold a drag (a

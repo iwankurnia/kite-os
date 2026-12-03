@@ -128,3 +128,10 @@ headerbar.default-decoration button.titlebutton.close:hover,
 headerbar.default-decoration button.titlebutton.close:active { background-color: #c42b1c; color: #ffffff; }
 headerbar.default-decoration button.titlebutton.close:hover image,
 headerbar.default-decoration button.titlebutton.close:active image { color: #ffffff; }
+
+/* Status tags in the bar (Camera's "Camera on" / "Recording"): the dark
+ * palette's colours, readable on the dark bar (kite-ui.css's light ones are
+ * about 3:1 here). */
+headerbar.kite-header .kite-tag { background-color: @kite_dark_hover; color: @kite_dark_text_secondary; }
+headerbar.kite-header .kite-tag.accent { background-color: alpha(@kite_dark_accent, 0.16); color: @kite_dark_accent; }
+headerbar.kite-header .kite-tag.warning { background-color: alpha(@kite_dark_danger_text, 0.16); color: @kite_dark_danger_text; }

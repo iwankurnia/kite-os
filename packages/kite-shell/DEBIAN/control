@@ -25,7 +25,7 @@ Description: KiteOS desktop
  settings and its own window animations (kite-wayfire-plugins), and KiteOS's
  own shell (taskbar, Start, tray, clock and calendar, quick settings,
  notifications), lock screen, login screen (greetd), Settings, and the apps
- Files, Terminal, Text Editor, Preview (pictures and PDFs), Video, Music, Calculator,
- Screenshot and Task Manager, written in Python and GTK 3. Also the wallpapers, account
+ Files, Terminal, Text Editor, Preview (pictures and PDFs), Video, Music, Camera,
+ Calculator, Screenshot and Task Manager, written in Python and GTK 3. Also the wallpapers, account
  pictures, the KiteOS icon theme and the Brave wrapper with KiteOS's flags.
  Takes the place of the XFCE desktop of kite-desktop 1.x.

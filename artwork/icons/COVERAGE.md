@@ -11,9 +11,9 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 
 | status | names |
 |---|---|
-| alias | 170 |
+| alias | 171 |
 | left to the app | 8 |
-| present | 364 |
+| present | 368 |
 
 | name | status | wanted by |
 |---|---|---|
@@ -110,6 +110,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `calamares` | alias | (b) ISO list: calamares |
 | `call-start-symbolic` | alias | (d) spec actions |
 | `call-stop-symbolic` | present | (d) spec actions |
+| `camera-disabled-symbolic` | present | (a) kite-shell |
 | `camera-photo` | present | (d) spec devices |
 | `camera-photo-symbolic` | alias | (a) kite-shell, (d) spec devices |
 | `camera-video` | alias | (d) spec devices |
@@ -279,6 +280,9 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `install-debian` | alias | (b) ISO list: calamares-settings-debian |
 | `kite-apps` | present | (a) kite-storage |
 | `kite-calc` | present | (a) kite-shell |
+| `kite-camera` | present | (a) kite-shell |
+| `kite-camera-switch-symbolic` | present | (a) kite-shell |
+| `kite-camera-timer-symbolic` | present | (a) kite-shell |
 | `kite-drivers` | present | (a) kite-system |
 | `kite-files` | present | (a) kite-shell |
 | `kite-music` | present | (a) kite-shell |
@@ -339,11 +343,11 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `media-optical-symbolic` | present | (a) kite-shell, (d) spec devices |
 | `media-playback-pause-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
 | `media-playback-start-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
-| `media-playback-stop-symbolic` | present | (d) spec actions |
+| `media-playback-stop-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `media-playlist-repeat-song-symbolic` | present | (a) kite-shell |
 | `media-playlist-repeat-symbolic` | present | (a) kite-shell, (d) spec status |
 | `media-playlist-shuffle-symbolic` | present | (a) kite-shell, (d) spec status |
-| `media-record-symbolic` | present | (d) spec actions |
+| `media-record-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `media-seek-backward-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `media-seek-forward-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `media-skip-backward-symbolic` | present | (a) kite-shell, (d) spec actions |
@@ -351,6 +355,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `media-tape` | present | (d) spec devices |
 | `media-tape-symbolic` | present | (d) spec devices |
 | `media-view-subtitles-symbolic` | present | (a) kite-shell |
+| `microphone-disabled-symbolic` | alias | (a) kite-shell |
 | `microphone-sensitivity-high-symbolic` | present | (a) kite-shell |
 | `microphone-sensitivity-muted-symbolic` | present | (a) kite-shell |
 | `modem` | present | (d) spec devices |

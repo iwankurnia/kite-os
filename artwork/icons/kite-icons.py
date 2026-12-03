@@ -866,8 +866,14 @@ sym("status", "power-profile-balanced",
 sym("status", "power-profile-performance", rpoly(S_BOLT, 0.6))
 sym("status", "changes-prevent", s_padlock())
 sym("status", "changes-allow", s_padlock(True))
+# The warning triangle off the grid, so its point stays on the middle line
+# (snapping moves it half a pixel and bends the "!"); the "!" 2 px wide and
+# centred, the triangle filling the box from 2 to 14 (Camera, Video, dialogs).
+GRID = False
 sym("status", "dialog-warning",
-    rline([(8, 2.2), (14.4, 13.3), (1.6, 13.3)], 1.3, closed=True) + line(8, 6.3, 8, 9.3) + circle(8, 11.3, 0.85))
+    rline([(8, 2.0), (14.5, 13.5), (1.5, 13.5)], 1.3, 1.0, closed=True) + line(8, 6.3, 8, 9.2, 2.0)
+    + circle(8, 11.85, 1.0))
+GRID = True
 sym("status", "dialog-error", s_info(line(6, 6, 10, 10) + line(10, 6, 6, 10)))
 sym("status", "dialog-information", s_info(line(8, 7.5, 8, 11) + circle(8, 5.1, 0.9)))
 sym("status", "dialog-question",
@@ -1675,6 +1681,49 @@ app("kite-video", [
     shp("".join(rrect(x, y, 5, 4, 1) for x in (32.5, 42, 51.5, 61, 70.5) for y in (35.5, 68.5)), W_, 0.85,
         cast=False),
     shp(qpoly([(48.5, 46), (48.5, 62), (62, 54)], 2), W_, cast=False)])
+
+# Camera (kite-camera, 2026-12-03): a slate camera body (the Terminal's calm
+# slate, not the graphite of the device icon) with a light lens rim, blue
+# glass and a small red light, so it reads as "a camera that records" down
+# to 16 px. Its symbolic set: the shutter bar's timer and camera switch, and
+# the no-camera page's crossed-out camera.
+_cam_body = rpoly([(41, 38), (45, 31), (63, 31), (67, 38)], 1.6) + rrect(24, 37, 60, 41, 5)
+app("kite-camera", [
+    shp(_cam_body, hue(SLATE, 31, 78)),
+    shp(circle(54, 58, 15.5), LIGHT, cast=False),
+    shp(circle(54, 58, 11.5), lg(0, 46.5, 0, 69.5, "#7FB0EE", "#3F63CC"), cast=False),
+    shp(circle(54, 58, 5), "#2A3A7A", 0.55, cast=False),
+    shp(circle(49.5, 53.5, 2.6), W_, 0.75, cast=False),
+    shp(circle(75, 44.5, 2.4), RED, cast=False)])
+# The symbolic set is drawn on the pixel grid like the rest of it (the
+# coloured set above turned GRID off): 1 px lines.
+GRID = True
+_CAM_SYM = rline([(2.25, 4.75), (5, 4.75), (6.2, 2.9), (9.8, 2.9), (11, 4.75), (13.75, 4.75), (13.75, 12.75),
+                  (2.25, 12.75)], 1.4, closed=True)
+
+
+def _cam_turn(a0, a1, c=(8, 9), r=2.75, w=1.2, tip=1.6, half=1.45):
+    """One of the switch's two turning arrows: an arc clockwise from a0 to
+    a1 and a large head."""
+    e = polar(c[0], c[1], r, a1)
+    t = math.radians(a1)
+    d, n = (math.cos(t), math.sin(t)), (math.sin(t), -math.cos(t))
+    head = [(e[0] + tip * d[0], e[1] + tip * d[1]), (e[0] + half * n[0], e[1] + half * n[1]),
+            (e[0] - half * n[0], e[1] - half * n[1])]
+    return arc(c[0], c[1], r, a0, a1 - 6, w) + poly(head)
+
+
+# Switch camera, as phones and Windows draw it: a camera body (a little
+# taller than the plain one, for room) with two turning arrows inside it.
+# Shown at 20 px beside the shutter.
+_CAM_TALL = rline([(1.75, 4.25), (4.75, 4.25), (5.95, 2.25), (10.05, 2.25), (11.25, 4.25), (14.25, 4.25),
+                   (14.25, 13.75), (1.75, 13.75)], 1.4, closed=True)
+sym("actions", "kite-camera-switch", _CAM_TALL + _cam_turn(300, 75) + _cam_turn(120, 255))
+sym("actions", "kite-camera-timer",
+    ring(8, 9, 4.9, 1.4) + line(8, 9, 8, 6.3, 1.4) + line(6.2, 1.5, 9.8, 1.5, 1.6) + line(8, 1.5, 8, 3.4, 1.4)
+    + line(12.2, 4.3, 13.2, 5.3, 1.4))
+sym("status", "camera-disabled", slashed(_CAM_SYM + ring(8, 8.6, 2.2, 1.4)))
+GRID = False
 
 # The KiteOS mark, flat and calm: the logo's four facets and tail (artwork/logo.svg), in its 512 units.
 KITE_FACETS = [
