@@ -614,8 +614,9 @@ def status():
 
 class Bluetooth:
     """BlueZ on the system bus, listened to only between start() and stop().
-    Discovery (looking for new devices) runs only while the Bluetooth page
-    of the card is shown (discover(True) / discover(False))."""
+    Discovery (looking for new devices) runs only during a search of the
+    Bluetooth page (scan.BluetoothScan: 20 s when the page opens or Refresh
+    is pressed), never longer than the page is shown."""
 
     def __init__(self, on_change):
         self.on_change = on_change
@@ -735,13 +736,18 @@ class Bluetooth:
         return False
 
     def discover(self, on):
+        """Start or stop discovery on every adapter. For on: whether it is
+        running now (False: no BlueZ, no adapter, or Bluetooth is off)."""
         from gi.repository import Gio
-        if self.bus is None or on == self.discovering or (on and not self.state["powered"]):
-            return
+        if self.bus is None or (on and not (self.state["powered"] and self.state["adapters"])):
+            return False
+        if on == self.discovering:
+            return on
         self.discovering = on
         for path in self.state["adapters"]:
             self.bus.call(BLUEZ, path, "org.bluez.Adapter1", "StartDiscovery" if on else "StopDiscovery",
                           None, None, Gio.DBusCallFlags.NO_AUTO_START, 5000, None, self.on_quiet)
+        return on
 
     @staticmethod
     def on_quiet(bus, result):
@@ -953,7 +959,7 @@ def _make_card(app):
         """A chooser page: back arrow, title, switch; a list; a link into
         Settings at the bottom."""
 
-        def __init__(self, card, title, settings_page, settings_text, switch=True):
+        def __init__(self, card, title, settings_page, settings_text, switch=True, on_refresh=None):
             super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             css(self, "chooser")
             self.card = card
@@ -970,6 +976,22 @@ def _make_card(app):
             self.switch.connect("notify::active", self.on_switch)
             if switch:
                 head.pack_end(self.switch, False, False, 0)
+            # Refresh: one search for networks or devices (kiteshell.scan);
+            # a spinner on the button, which cannot be pressed meanwhile.
+            self.refresher = None
+            if on_refresh is not None:
+                self.refresher = css(Gtk.Button(valign=Gtk.Align.CENTER), "round", "flat-round", "refresh")
+                self.refresher.set_tooltip_text("Refresh")
+                self.refresh_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE)
+                self.refresh_spin = Gtk.Spinner()
+                self.refresh_spin.set_size_request(16, 16)
+                self.refresh_stack.add_named(image("view-refresh-symbolic"), "icon")
+                self.refresh_stack.add_named(self.refresh_spin, "spin")
+                self.refresher.add(self.refresh_stack)
+                self.refresher.connect("clicked", lambda _b: on_refresh())
+                self.refresher.show_all()
+                self.refresher.set_no_show_all(True)
+                head.pack_end(self.refresher, False, False, 0)
             self.pack_start(head, False, False, 0)
             self.scroller = Gtk.ScrolledWindow()
             self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -985,6 +1007,20 @@ def _make_card(app):
             more.add(label(settings_text, xalign=0))
             more.connect("clicked", lambda _b: card.launch(["kite-settings", settings_page]))
             self.pack_end(more, False, False, 0)
+
+        def searching(self, on):
+            """The Refresh button while a search runs: spinner, not pressable."""
+            if self.refresher is None:
+                return
+            self.refresh_stack.set_visible_child_name("spin" if on else "icon")
+            (self.refresh_spin.start if on else self.refresh_spin.stop)()
+            self.refresher.set_sensitive(not on)
+            self.refresher.set_tooltip_text("Searching…" if on else "Refresh")
+
+        def offer_refresh(self, on):
+            """Refresh only while there is a radio to search with (off: none)."""
+            if self.refresher is not None:
+                self.refresher.set_visible(on)
 
         def set_switch(self, on):
             self.switch_busy = True
@@ -1030,7 +1066,9 @@ def _make_card(app):
 
     class WifiPage(Page):
         def __init__(self, card):
-            super().__init__(card, "Wi-Fi", "network", "More Wi-Fi settings")
+            super().__init__(card, "Wi-Fi", "network", "More Wi-Fi settings", on_refresh=self.search)
+            from . import scan
+            self.scan = scan.WifiScan(self.searching, GLib.timeout_add_seconds, GLib.source_remove)
             self.device = None
             self.handlers = []
             self.nets = {}
@@ -1055,14 +1093,17 @@ def _make_card(app):
                     self.handlers.append(self.device.connect(signal, lambda *_a: self.refresh_soon()))
                 # Why a connection failed: NetworkManager's reason (A2-18).
                 self.handlers.append(self.device.connect("state-changed", self.on_device_state))
-                try:
-                    self.device.request_scan_async(None, self.on_scanned)
-                except (AttributeError, TypeError):
-                    pass
             self.card.status.listen(self.refresh_soon)
             self.refresh()
+            self.search()                       # one scan as the page opens, as before
+
+        def search(self):
+            network = self.card.status.network
+            if self.device is not None and network and network["wifi_on"]:
+                self.scan.start([self.device])
 
         def left(self):
+            self.scan.stop()
             for handler in self.handlers:
                 self.device.handler_disconnect(handler)   # NM.Device has its own disconnect()
             self.handlers = []
@@ -1087,13 +1128,6 @@ def _make_card(app):
             for ssid in list(self.busy):
                 self.failed(ssid, "device failed: %s" % nick, wifi_failure_text(nick))
 
-        @staticmethod
-        def on_scanned(device, result):
-            try:
-                device.request_scan_finish(result)
-            except GLib.Error:
-                pass                            # scanned a moment ago: the list is fresh
-
         def refresh_soon(self):
             if not self.due:
                 self.due = GLib.timeout_add(200, self.on_due)
@@ -1108,7 +1142,9 @@ def _make_card(app):
             network = self.card.status.network
             on = bool(network and network["wifi_on"])
             self.set_switch(on)
+            self.offer_refresh(self.device is not None and on)
             if self.device is None or not on:
+                self.scan.stop()
                 self.show_rows([])
                 self.message("Wi-Fi is off." if self.device is not None else "There is no Wi-Fi here.")
                 return
@@ -1300,15 +1336,26 @@ def _make_card(app):
 
     class BluetoothPage(Page):
         def __init__(self, card):
-            super().__init__(card, "Bluetooth", "bluetooth", "More Bluetooth settings")
+            super().__init__(card, "Bluetooth", "bluetooth", "More Bluetooth settings", on_refresh=self.search)
+            from . import scan
+            self.scan = scan.BluetoothScan(card.bluetooth.discover, self.searching,
+                                           GLib.timeout_add_seconds, GLib.source_remove)
             self.busy = {}                      # path -> "Connecting…"
             self.errors = {}
+            self.was_on = False
 
         def entered(self):
-            self.card.bluetooth.discover(True)
+            # A search as the page opens (it used to run for as long as the
+            # page was shown; now it stops after 20 s, Refresh starts another).
+            self.was_on = self.card.bluetooth.state["powered"]
+            self.search()
             self.refresh()
 
+        def search(self):
+            self.scan.start()
+
         def left(self):
+            self.scan.stop()
             self.card.bluetooth.discover(False)
             self.busy, self.errors = {}, {}
             self.clear()
@@ -1317,11 +1364,15 @@ def _make_card(app):
             bt = self.card.bluetooth
             on = bt.state["powered"]
             self.set_switch(on)
+            self.offer_refresh(on)
+            turned_on, self.was_on = on and not self.was_on, on
             if not on:
+                self.scan.stop()
                 self.show_rows([])
                 self.message("Bluetooth is off.")
                 return
-            bt.discover(True)
+            if turned_on:
+                self.search()                   # switched on here: look once, as on opening
             devices = bt.devices
             self.devs = {d["path"]: d for d in devices}
             self.message("" if devices else "Looking for devices…")
