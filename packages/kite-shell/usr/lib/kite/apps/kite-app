@@ -3,7 +3,7 @@
 #
 #   kite-app APP STANDALONE [ARGUMENT ...]
 #
-# APP is the host's name for it (files, text, calc, images, screenshot,
+# APP is the host's name for it (files, text, calc, screenshot,
 # settings); STANDALONE the app's own program. The arguments, the current
 # folder and the activation token (XDG_ACTIVATION_TOKEN, DESKTOP_STARTUP_ID)
 # go to the host in one D-Bus call (gdbus; D-Bus starts the host when it is

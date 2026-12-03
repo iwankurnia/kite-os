@@ -21,8 +21,8 @@ GENERATOR = os.path.join(ROOT, "artwork", "icons", "kite-icons.py")
 COMMITTED = os.path.join(ROOT, "packages", "kite-shell", "usr", "share", "icons", "KiteOS")
 SVG = "{http://www.w3.org/2000/svg}"
 
-APPS = """kite-start kite-taskview kite-files kite-terminal kite-text kite-images kite-calc kite-screenshot kite-settings kite-tasks
-kite-apps kite-drivers kiteos-install kiteos kite-lock kite-power kite-login-settings kite-music kite-video
+APPS = """kite-start kite-taskview kite-files kite-terminal kite-text kite-images kite-preview kite-calc kite-screenshot kite-settings kite-tasks
+kite-apps kite-drivers kiteos-install kiteos kite-lock kite-power kite-login-settings kite-music kite-video kite-camera
 kite-weather system-file-manager utilities-terminal accessories-text-editor accessories-calculator
 preferences-system preferences-desktop utilities-system-monitor system-software-install
 applets-screenshooter image-viewer multimedia-video-player multimedia-audio-player

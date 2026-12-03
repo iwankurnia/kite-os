@@ -219,7 +219,7 @@ check "KiteOS Terminal answers x-terminal-emulator (and leaves when removed)" ba
     "grep -q 'x-terminal-emulator /usr/bin/kite-terminal' '$REPO/packages/kite-shell/DEBIAN/postinst' && grep -q 'remove x-terminal-emulator /usr/bin/kite-terminal' '$REPO/packages/kite-shell/DEBIAN/prerm'"
 M=$REPO/packages/kite-shell/etc/xdg/mimeapps.list
 check "default apps: folders in Files, text in Text Editor, pictures in Image Viewer, video in Video, music in Music" bash -c \
-    "grep -qx 'inode/directory=kite-files.desktop' '$M' && grep -qx 'text/plain=kite-text.desktop' '$M' && grep -qx 'image/png=kite-images.desktop' '$M' && grep -qx 'video/mp4=kite-video.desktop' '$M' && grep -qx 'audio/mpeg=kite-music.desktop' '$M' && ! grep -q 'thunar\|mousepad\|ristretto\|vlc' '$M'"
+    "grep -qx 'inode/directory=kite-files.desktop' '$M' && grep -qx 'text/plain=kite-text.desktop' '$M' && grep -qx 'image/png=kite-preview.desktop' '$M' && grep -qx 'application/pdf=kite-preview.desktop' '$M' && grep -qx 'video/mp4=kite-video.desktop' '$M' && grep -qx 'audio/mpeg=kite-music.desktop' '$M' && ! grep -q 'thunar\|mousepad\|ristretto\|vlc' '$M'"
 check "every default app named exists (KiteOS's own, or Brave, ONLYOFFICE)" bash -c \
     "sed -n 's/^[^#[][^=]*=//p' '$M' | tr ';' '\n' | sort -u | while read -r d; do [ -z \"\$d\" ] && continue; ls '$REPO'/packages/*/usr/share/applications/\"\$d\" >/dev/null 2>&1 || case \$d in brave-browser.desktop|onlyoffice-desktopeditors.desktop) ;; *) echo \"\$d\"; exit 1 ;; esac; done"
 check "keyring for apps (VS Code, Brave), unlocked by the login password (greetd's PAM)" dep libpam-gnome-keyring

@@ -1,5 +1,4 @@
 #!/bin/sh
-# KiteOS Images: kite-images [FILE | FOLDER].
-# Runs in the shared app host (kite-apphost) through kite-app; on its own as
-# root or when the host cannot start. See /usr/lib/kite/apps/kite-app.
-exec /usr/lib/kite/apps/kite-app images /usr/lib/kite/apps/kite-images "$@"
+# The Image Viewer became Preview (2.x): the old name is kept for scripts,
+# pinned launchers and muscle memory.
+exec /usr/lib/kite/apps/kite-preview "$@"

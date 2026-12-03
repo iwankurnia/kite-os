@@ -568,11 +568,17 @@ def message(parent, title, text=None, error=False):
     dialog.destroy()
 
 
-def ask_text(parent, title, text=None, value="", ok="OK", placeholder=None, password=False):
-    """Ask for one line of text; None when cancelled."""
+def ask_text(parent, title, text=None, value="", ok="OK", placeholder=None, password=False, multiline=False):
+    """Ask for one line of text (MULTILINE: several, Enter starts a new line
+    and Ctrl+Enter is OK); None when cancelled. Enter in a one-line field
+    presses OK itself (a MessageDialog's default response is not always
+    reached from the field)."""
     dialog = Gtk.MessageDialog(transient_for=parent, modal=True, message_type=Gtk.MessageType.OTHER,
                                text=title, secondary_text=text)
-    entry = Gtk.Entry(text=value, activates_default=True, visibility=not password)
+    if multiline:
+        return _ask_lines(dialog, value, ok, placeholder)
+    entry = Gtk.Entry(text=value, activates_default=False, visibility=not password)
+    entry.connect("activate", lambda *_: dialog.response(Gtk.ResponseType.OK))
     add_class(entry, "kite-field")
     if password:
         # an eye to see what was typed, as Windows has (A4-37)
@@ -599,6 +605,83 @@ def ask_text(parent, title, text=None, value="", ok="OK", placeholder=None, pass
     result = entry.get_text() if answer == Gtk.ResponseType.OK else None
     dialog.destroy()
     return result
+
+
+def _ask_lines(dialog, value, ok, placeholder):
+    view = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, accepts_tab=False)
+    view.set_left_margin(8)
+    view.set_right_margin(8)
+    view.set_top_margin(6)
+    view.set_bottom_margin(6)
+    view.get_buffer().set_text(value or "")
+    scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+    add_class(scroller, "kite-field", "kite-field-lines")
+    scroller.set_size_request(360, 110)
+    scroller.add(view)
+    if placeholder:
+        view.set_tooltip_text(placeholder)
+
+    def key(_w, event):
+        if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and event.state & Gdk.ModifierType.CONTROL_MASK:
+            dialog.response(Gtk.ResponseType.OK)
+            return True
+        return False
+    view.connect("key-press-event", key)
+    dialog.get_message_area().pack_end(scroller, True, True, 0)
+    dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+    button = dialog.add_button(ok, Gtk.ResponseType.OK)
+    add_class(button, "suggested-action")
+    button.set_tooltip_text("Ctrl+Enter")
+    dialog_look(dialog)
+    dialog.show_all()
+    view.grab_focus()
+    answer = dialog.run()
+    buf = view.get_buffer()
+    result = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False) if answer == Gtk.ResponseType.OK else None
+    dialog.destroy()
+    return result
+
+
+def popup_menu(widget, event, items):
+    """The KiteOS context menu at the pointer, as Files and Music show it.
+    ITEMS: (label, callback, enabled[, icon name[, key hint]]) tuples, None
+    for a line between groups. A disabled entry stays in place, greyed. The
+    menu is destroyed once it closes."""
+    menu = Gtk.Menu()
+    add_class(menu, "kite-menu", "kite-context-menu")
+    any_icon = any(item and len(item) > 3 and item[3] for item in items)
+    last_was_line = True
+    for item in items:
+        if item is None:
+            if not last_was_line:
+                menu.append(Gtk.SeparatorMenuItem())
+            last_was_line = True
+            continue
+        text, callback, enabled = item[:3]
+        icon = item[3] if len(item) > 3 else None
+        hint = item[4] if len(item) > 4 else None
+        entry = Gtk.MenuItem()
+        row = Gtk.Box(spacing=10)
+        if any_icon:
+            image = icon_image(icon) if icon else Gtk.Box()
+            image.set_size_request(16, 16)
+            row.pack_start(image, False, False, 0)
+        row.pack_start(label(text), True, True, 0)
+        if hint:
+            row.pack_end(label(hint, "kite-muted", "kite-menu-key"), False, False, 0)
+        entry.add(row)
+        entry.set_sensitive(bool(enabled))
+        entry.connect("activate", lambda *_a, cb=callback: cb())
+        menu.append(entry)
+        last_was_line = False
+    kids = menu.get_children()
+    if kids and isinstance(kids[-1], Gtk.SeparatorMenuItem):
+        menu.remove(kids[-1])
+    menu.attach_to_widget(widget, None)
+    menu.connect("deactivate", lambda m: GLib.idle_add(m.destroy))
+    menu.show_all()
+    menu.popup_at_pointer(event)
+    return menu
 
 
 # ---------------------------------------------------------------- avatars --

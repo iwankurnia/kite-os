@@ -16,6 +16,7 @@ while their window is shown. When the last window closes the program ends.
 See docs/PREVIEW.md.
 """
 import collections
+import json
 import math
 import os
 import shutil
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import warnings
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
@@ -34,10 +36,9 @@ from kiteapps import common, imglist, preview as pv  # noqa: E402
 
 APP_ID = "org.kiteos.Preview"
 PRGNAME = "kite-preview"
-ICON = "kite-images"          # the Images icon until the theme has its own
+ICON = "kite-preview"         # artwork/icons/kite-icons.py: a page behind a picture
 PREVIEW_CSS = os.environ.get("KITE_PREVIEW_CSS", "/usr/share/kite/apps/preview.css")
-ICON_DIR = os.environ.get("KITE_PREVIEW_ICONS", "/usr/share/kite/apps/preview-icons")
-THUMB_W, THUMB_H = 120, 156   # the box a sidebar thumbnail fits in
+THUMB_W, THUMB_H = 104, 136   # the box a sidebar thumbnail fits in
 GAP = 16                      # between PDF pages
 ACTUAL = 96.0 / 72.0          # pixels per point at 100 %
 PAGE_TARGET = "application/x-kite-preview-page"
@@ -59,7 +60,6 @@ def main(argv):
 
 def make_app():
     """The Gtk.Application, not registered or run yet."""
-    import importlib.util
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
@@ -79,8 +79,6 @@ def make_app():
     kiteui.init(None, extra_css=PREVIEW_CSS)
     GLib.set_application_name("Preview")
     Gtk.Window.set_default_icon_name(ICON)
-    if os.path.isdir(ICON_DIR):
-        Gtk.IconTheme.get_default().append_search_path(ICON_DIR)
 
     readable_exts, writable = set(), set()
     for fmt in GdkPixbuf.Pixbuf.get_formats():
@@ -88,7 +86,6 @@ def make_app():
             readable_exts.add("." + ext.lower())
         if fmt.is_writable():
             writable.add(fmt.get_name())
-    have_numpy = importlib.util.find_spec("numpy") is not None      # imported on the first Adjust
     have_qpdf = shutil.which("qpdf") is not None
 
     R = GdkPixbuf.PixbufRotation
@@ -101,6 +98,29 @@ def make_app():
             return 1366, 768
         g = mon.get_geometry()
         return g.width, g.height
+
+    def fit_dialog(dialog, parent):
+        """Keep a file chooser inside the screen: GTK reopens it at the size it
+        last had (once 1096 x 856 on a 768 px screen), which ran past the
+        taskbar and hid the Export dialog's Format row (audit 6). The work
+        area is used where the compositor gives one, else the screen less
+        room for the taskbar."""
+        def fit(*_):
+            display = dialog.get_display()
+            gdk_win = parent.get_window() if parent is not None else None
+            mon = ((display.get_monitor_at_window(gdk_win) if gdk_win else None)
+                   or display.get_primary_monitor() or display.get_monitor(0))
+            if mon is None:
+                return False
+            area, geo = mon.get_workarea(), mon.get_geometry()
+            max_w = min(area.width, geo.width) - 48
+            max_h = min(area.height, geo.height - 64) - 48
+            w, h = dialog.get_size()
+            if w > max_w or h > max_h:
+                dialog.resize(max(480, min(w, max_w)), max(360, min(h, max_h)))
+            return False
+        dialog.connect_after("map", fit)
+        dialog.connect("realize", fit)
 
     def file_uri(path):
         return Gio.File.new_for_path(path).get_uri()
@@ -245,28 +265,29 @@ def make_app():
         return px
 
     def apply_adjust(px, adjust):
-        """Exposure, contrast and saturation over the whole picture (numpy,
-        in bands of rows so a big photo does not double its memory)."""
+        """Exposure, contrast and saturation over the whole picture, all in
+        C: exposure and contrast are one byte table (bytes.translate), the
+        saturation is GdkPixbuf's own. No numpy (it leaves installed
+        computers without a face sign-in camera)."""
         if pv.adjust_is_identity(adjust):
             return px
-        import numpy as np
         w, h, n, rs = px.get_width(), px.get_height(), px.get_n_channels(), px.get_rowstride()
-        raw = px.read_pixel_bytes().get_data()
-        if len(raw) < rs * h:
-            raw = raw + bytes(rs * h - len(raw))
-        arr = np.frombuffer(raw, dtype=np.uint8)[:rs * h].reshape(h, rs)[:, :w * n].reshape(h, w, n).copy()
-        lut = np.array(pv.adjust_lut(adjust[0], adjust[1]), dtype=np.uint8)
+        out = px
+        if abs(adjust[0]) > 1e-6 or abs(adjust[1]) > 1e-6:
+            raw = px.read_pixel_bytes().get_data()
+            new = bytearray(raw.translate(bytes(pv.adjust_lut(adjust[0], adjust[1]))))
+            if n == 4:                           # the alpha channel stays as it was
+                for y in range(h):
+                    row = y * rs
+                    new[row + 3:row + w * 4:4] = raw[row + 3:row + w * 4:4]
+            out = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(bytes(new)), GdkPixbuf.Colorspace.RGB,
+                                                  px.get_has_alpha(), 8, w, h, rs)
         f = pv.saturation_factor(adjust[2])
-        weights = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
-        for y0 in range(0, h, 256):
-            part = lut[arr[y0:y0 + 256, :, :3]]
-            if abs(f - 1.0) > 1e-6:
-                fp = part.astype(np.float32)
-                grey = (fp @ weights)[..., None]
-                part = np.clip(grey + (fp - grey) * f + 0.5, 0, 255).astype(np.uint8)
-            arr[y0:y0 + 256, :, :3] = part
-        return GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(arr.tobytes()), GdkPixbuf.Colorspace.RGB,
-                                               n == 4, 8, w, h, w * n)
+        if abs(f - 1.0) > 1e-6:
+            dest = out.copy()
+            out.saturate_and_pixelate(dest, f, False)
+            out = dest
+        return out
 
     def render_steps(base, steps, adjust):
         """(the picture after STEPS with ADJUST, the shapes still on top)."""
@@ -378,7 +399,12 @@ def make_app():
             kind = job[0]
             if kind == "image-thumb":
                 path = job[2]
-                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, THUMB_W * 2, THUMB_H * 2, True)
+                info = GdkPixbuf.Pixbuf.get_file_info(path)
+                small = info and len(info) == 3 and info[0] is not None and \
+                    info[1] <= THUMB_W * 2 and info[2] <= THUMB_H * 2
+                # a small picture is decoded as it is: never blown up past 1:1 (audit 28)
+                pb = GdkPixbuf.Pixbuf.new_from_file(path) if small else \
+                    GdkPixbuf.Pixbuf.new_from_file_at_scale(path, THUMB_W * 2, THUMB_H * 2, True)
                 pb = pb.apply_embedded_orientation() or pb
                 f = min(THUMB_W / float(pb.get_width()), THUMB_H / float(pb.get_height()), 1.0)
                 return pb.scale_simple(max(1, int(pb.get_width() * f)), max(1, int(pb.get_height() * f)),
@@ -423,7 +449,7 @@ def make_app():
             self.set_can_focus(True)
             self.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK |
                             Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
-                            Gdk.EventMask.POINTER_MOTION_MASK)
+                            Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.ENTER_NOTIFY_MASK)
             self.drag = Gtk.GestureDrag(widget=self)
             self.drag.connect("drag-begin", self._begin)
             self.drag.connect("drag-update", self._update)
@@ -434,6 +460,7 @@ def make_app():
             self.connect("scroll-event", self._scroll)
             self.connect("button-press-event", self._press)
             self.connect("motion-notify-event", self._motion)
+            self.connect("enter-notify-event", self._motion)     # the right pointer on arrival too
             self.connect("size-allocate", self._resized)
             self.connect("draw", self._draw)
             self.connect("unmap", lambda *_: self.stop_animation())
@@ -570,8 +597,18 @@ def make_app():
                 return True
             return False
 
+        def on_picture(self, x, y):
+            px, py = self.to_pic(x, y)
+            return self.pixbuf is not None and 0 <= px <= self.pic_w and 0 <= py <= self.pic_h
+
         def _motion(self, _w, event):
-            self.win.pointer_moved(event.y, self.get_allocated_height())
+            if self.win.tool == "text" and self.drag_mode is None:
+                # the I-beam only where text can go (audit 25)
+                cursor = "text" if self.on_picture(event.x, event.y) else None
+                win = self.get_window()
+                if win is not None and getattr(self, "_cursor", None) != cursor:
+                    self._cursor = cursor
+                    win.set_cursor(Gdk.Cursor.new_from_name(self.get_display(), cursor) if cursor else None)
             if self.win.tool == "select" and self.drag_mode is None:
                 rect = self.selection_on_screen()
                 handle = pv.handle_at(rect, event.x, event.y, 8) if rect else None
@@ -589,7 +626,7 @@ def make_app():
             if win is None:
                 return
             tool = self.win.tool
-            name = None if tool is None else ("text" if tool == "text" else "crosshair")
+            name = None if tool in (None, "text") else "crosshair"     # text: set by _motion over the picture
             self._cursor = name
             win.set_cursor(Gdk.Cursor.new_from_name(self.get_display(), name) if name else None)
 
@@ -645,7 +682,7 @@ def make_app():
 
         def _end(self, _g, dx, dy):
             mode, self.drag_mode = self.drag_mode, None
-            if mode == "text" and abs(dx) + abs(dy) < 6:
+            if mode == "text" and abs(dx) + abs(dy) < 6 and self.on_picture(*self.start):
                 px, py = self.to_pic(*self.start)
                 self.win.add_text(px, py, self.zoom)
             elif mode == "shape" and self.draft is not None:
@@ -752,6 +789,7 @@ def make_app():
             self.scale = ACTUAL
             self.mode = "width"            # "width", "page" or None (a zoom the person chose)
             self.layout = []               # per position: (x, y, W, H) in pixels
+            self.scales = []               # per position: pixels per point
             self.cache = collections.OrderedDict()
             self.anchor = None
             self.press = None
@@ -767,6 +805,7 @@ def make_app():
             self.connect("size-allocate", self._resized)
             self.get_vadjustment().connect("value-changed", self._scrolled)
             self._last_size = None
+            self._goal = None
 
         # -- layout --
         def page_dims(self, pos):
@@ -776,38 +815,64 @@ def make_app():
 
         def relayout(self, keep=True):
             pages = self.win.pdf_pages()
-            if keep and self.layout:
-                self.anchor = self._anchor()
+            if keep and self.layout and self.anchor is None:      # a place still to be reached wins
+                self.anchor = self._goal or self._anchor()
             vw = max(100, self.get_allocated_width())
             vh = max(100, self.get_allocated_height())
             dims = [pv.rotated_size(*self.page_dims(p)) for p in range(len(pages))]
             if not dims:
-                self.layout = []
+                self.layout, self.scales = [], []
                 self.area.set_size_request(-1, -1)
                 self.area.queue_draw()
                 return
-            max_w = max(d[0] for d in dims)
-            max_h = max(d[1] for d in dims)
             gap = 0 if self.win.slideshow_on else GAP
-            if self.mode == "width":
-                self.scale = max(0.05, (vw - 2 * gap - 14) / float(max_w))
-            elif self.mode == "page":
-                self.scale = max(0.05, min((vw - 2 * gap) / float(max_w), (vh - 2 * gap) / float(max_h)))
-            total_w = max(vw - 2, int(max_w * self.scale + 2 * gap))
+
+            # "Width" and "Page" fit each page on its own, so in a mixed PDF a
+            # portrait page fills the width and so does a landscape one,
+            # instead of every page taking the widest one's scale (audit 26).
+            # A zoom the person chose is one scale for every page.
+            def fit(W, H):
+                if self.mode == "width":
+                    return max(0.05, (vw - 2 * gap - 14) / float(W))
+                if self.mode == "page":
+                    return max(0.05, min((vw - 2 * gap) / float(W), (vh - 2 * gap) / float(H)))
+                return self.scale
+            self.scales = [fit(W, H) for W, H in dims]
+            focus = self.anchor[0] if self.anchor else (self.current_page() if self.layout else 0)
+            self.scale = self.scales[max(0, min(len(dims) - 1, focus))]   # the zoom label's and Zoom in's base
+            total_w = max(vw - 2, int(max(W * k for (W, H), k in zip(dims, self.scales)) + 2 * gap))
             y = gap
             self.layout = []
-            for W, H in dims:
-                pw, ph = W * self.scale, H * self.scale
+            for (W, H), k in zip(dims, self.scales):
+                pw, ph = W * k, H * k
                 self.layout.append(((total_w - pw) / 2.0, y, pw, ph))
                 y += ph + (vh if self.win.slideshow_on else gap)
+            same = tuple(self.area.get_size_request()) == (total_w, int(y))
             self.area.set_size_request(total_w, int(y))
+            if same and self.anchor is not None:
+                # no new size, so no new allocation to wait for: go there now
+                # (a place left waiting would be jumped to on some later resize)
+                self._area_allocated()
+            if self.mode is not None and total_w > vw:
+                # a wider (landscape) page makes the column wider than the
+                # view: centre it, so the page being read fills the view
+                # instead of sitting off to one side (audit 26)
+                GLib.idle_add(self._centre_across)
             self.area.queue_draw()
             self.win.zoom_changed()
 
+        def _centre_across(self):
+            hadj = self.get_hadjustment()
+            hadj.set_value(max(0.0, (hadj.get_upper() - hadj.get_page_size()) / 2.0))
+            return False
+
+        def page_scale(self, pos):
+            return self.scales[pos] if 0 <= pos < len(self.scales) else self.scale
+
         def _anchor(self):
-            """(page, fraction down it) at the top third of the view."""
+            """(page, fraction down it) at the top of the view."""
             vadj = self.get_vadjustment()
-            target = vadj.get_value() + vadj.get_page_size() / 3.0
+            target = vadj.get_value()
             pos = self.page_at_y(target)
             if pos is None:
                 return None
@@ -821,7 +886,15 @@ def make_app():
                 if pos < len(self.layout):
                     x, y, w, h = self.layout[pos]
                     vadj = self.get_vadjustment()
-                    GLib.idle_add(lambda: (vadj.set_value(y + frac * h - vadj.get_page_size() / 3.0), False)[1])
+                    # until the idle has scrolled there, a new layout aims for
+                    # the same place, not for where the view still is
+                    self._goal = (pos, frac)
+
+                    def go():
+                        vadj.set_value(max(0, y + frac * h))
+                        self._goal = None
+                        return False
+                    GLib.idle_add(go)
 
         def _resized(self, _w, alloc):
             size = (alloc.width, alloc.height)
@@ -863,7 +936,7 @@ def make_app():
             if rect is not None:                  # a search hit: put it a third of the way down
                 gw, gh, rot = self.page_dims(pos)
                 rx, ry = pv.rotate_point(rect[0], rect[1], rot, gw, gh)
-                target = y + ry * self.scale - vadj.get_page_size() / 3.0
+                target = y + ry * self.page_scale(pos) - vadj.get_page_size() / 3.0
             else:
                 target = y - (0 if self.win.slideshow_on else GAP / 2.0)
             vadj.set_value(max(0, min(vadj.get_upper() - vadj.get_page_size(), target)))
@@ -873,13 +946,15 @@ def make_app():
             """A point on the area -> the page's own coordinates (points)."""
             px, py, pw, ph = self.layout[pos]
             w, h, rot = self.page_dims(pos)
-            return pv.unrotate_point((x - px) / self.scale, (y - py) / self.scale, rot, w, h)
+            k = self.page_scale(pos)
+            return pv.unrotate_point((x - px) / k, (y - py) / k, rot, w, h)
 
         def page_ctx(self, cr, pos):
             px, py, pw, ph = self.layout[pos]
             w, h, rot = self.page_dims(pos)
             cr.translate(px, py)
-            cr.scale(self.scale, self.scale)
+            k = self.page_scale(pos)
+            cr.scale(k, k)
             rotate_ctx(cr, rot, w, h)
 
         # -- drawing --
@@ -912,11 +987,11 @@ def make_app():
             top, bottom = (clip.y, clip.y + clip.height) if ok else (0, area.get_allocated_height())
             pages = self.win.pdf_pages()
             sf = area.get_scale_factor()
-            q = round(self.scale * sf, 3)
             jobs, shown = [], []
             for pos, (x, y, w, h) in enumerate(self.layout):
                 if y + h < top or y > bottom:
                     continue
+                q = round(self.page_scale(pos) * sf, 3)
                 shown.append(pos)
                 src, idx, rot = pages[pos]
                 source = self.win.sources[src]
@@ -941,7 +1016,7 @@ def make_app():
                     cr.restore()
                 if not exact:
                     jobs.append(("pdf-page", base + (q,), source["path"], source["gen"], source["password"],
-                                 idx, rot, self.scale * sf))
+                                 idx, rot, self.page_scale(pos) * sf))
                 cr.save()
                 self.page_ctx(cr, pos)
                 self.win.draw_pdf_overlays(cr, pos, src, idx)
@@ -971,13 +1046,15 @@ def make_app():
             self.area.grab_focus()
             pos = self.page_at(event.x, event.y)
             if event.button == 3:
-                self.win.pdf_menu(event, pos)
+                # where the note goes is taken now: the event is gone once the menu closes (audit 2)
+                point = self.to_page(pos, event.x, event.y) if pos is not None else None
+                self.win.pdf_menu(event, pos, point)
                 return True
             if event.button != 1 or pos is None:
                 self.press = None
                 return False
             point = self.to_page(pos, event.x, event.y)
-            note = self.win.note_at(pos, point, 10 / self.scale)
+            note = self.win.note_at(pos, point, 10 / self.page_scale(pos))
             if note is not None:
                 self.press = None
                 self.win.edit_note(note)
@@ -995,7 +1072,6 @@ def make_app():
             return True
 
         def _motion(self, _w, event):
-            self.win.pointer_moved(event.y - self.get_vadjustment().get_value(), self.get_allocated_height())
             if self.press is None:
                 return False
             pos, start = self.press
@@ -1021,7 +1097,7 @@ def make_app():
             super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER)
             self.win = win
             kiteui.add_class(self, "kite-preview-sidebar")
-            self.set_size_request(THUMB_W + 44, -1)
+            self.set_size_request(THUMB_W + 40, -1)
             self.store = Gtk.ListStore(GdkPixbuf.Pixbuf, str)
             self.view = Gtk.IconView(model=self.store)
             kiteui.add_class(self.view, "kite-preview-thumbs")
@@ -1059,12 +1135,40 @@ def make_app():
                 self.view.unset_model_drag_dest()
 
         def _placeholder(self, w, h):
+            """A tile still to be drawn: a faint grey that reads on light and
+            dark alike (audit 16), not a fixed light grey."""
             key = (int(w), int(h))
             pb = self.blank.get(key)
             if pb is None:
-                pb = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, max(1, key[0]), max(1, key[1]))
-                pb.fill(0xF4F4F4FF)
+                pb = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, max(1, key[0]), max(1, key[1]))
+                pb.fill(0x8080802E)
                 self.blank[key] = pb
+            return pb
+
+        def broken(self):
+            """The tile of a picture that cannot be read: drawn once, kept, and
+            never asked for again (audit 10)."""
+            pb = self.blank.get("broken")
+            if pb is None:
+                w, h = THUMB_W, THUMB_W * 3 // 4
+                surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+                cr = cairo.Context(surf)
+                cr.set_source_rgba(0.5, 0.5, 0.5, 0.18)
+                cr.rectangle(0, 0, w, h)
+                cr.fill()
+                cr.set_source_rgba(0.5, 0.5, 0.5, 0.9)
+                cr.set_line_width(1.5)
+                cx, cy = w / 2.0, h / 2.0
+                cr.rectangle(cx - 12.25, cy - 9.25, 24.5, 18.5)         # a picture frame
+                cr.stroke()
+                cr.move_to(cx - 7, cy + 5)                               # with a crack through it
+                cr.line_to(cx - 1, cy - 2)
+                cr.line_to(cx + 2, cy + 2)
+                cr.line_to(cx + 8, cy - 5)
+                cr.stroke()
+                surf.flush()
+                pb = Gdk.pixbuf_get_from_surface(surf, 0, 0, w, h)
+                self.blank["broken"] = pb
             return pb
 
         def fill(self, rows):
@@ -1073,9 +1177,9 @@ def make_app():
             self.store.clear()
             self.keys = [r[0] for r in rows]
             self.have = set()
-            cache = self.win.thumb_cache
+            cache, failed = self.win.thumb_cache, self.win.thumb_failed
             for n, (key, text, size) in enumerate(rows):
-                pb = cache.get(key)
+                pb = self.broken() if key in failed else cache.get(key)
                 if pb is not None:
                     self.have.add(n)
                 self.store.append([pb or self._placeholder(*size), text])
@@ -1111,10 +1215,12 @@ def make_app():
         def take(self, job, pb):
             key = job[1]
             if pb is None:
-                return
-            self.win.thumb_cache[key] = pb
-            while len(self.win.thumb_cache) > THUMB_CACHE:
-                self.win.thumb_cache.popitem(last=False)
+                self.win.thumb_failed.add(key)
+                pb = self.broken()
+            else:
+                self.win.thumb_cache[key] = pb
+                while len(self.win.thumb_cache) > THUMB_CACHE:
+                    self.win.thumb_cache.popitem(last=False)
             for n, k in enumerate(self.keys):
                 if k == key and n < len(self.store):
                     self.store[n][0] = pb
@@ -1197,6 +1303,8 @@ def make_app():
         chosen one again lets it go (no tool)."""
         box = Gtk.Box()
         kiteui.add_class(box, "kite-pill-group", "kite-preview-tools")
+        box.set_halign(Gtk.Align.CENTER)
+        box.set_valign(Gtk.Align.CENTER)
         buttons = {}
         state = {"busy": False, "active": None}
 
@@ -1214,15 +1322,33 @@ def make_app():
             set_active(chosen)
             on_change(chosen)
 
-        for tool_id, tip, icon in items:
+        def arrows(button, event):
+            """Left and Right move along the group, Home and End to its ends;
+            Space chooses (audit 12)."""
+            order = list(buttons.values())
+            step = {Gdk.KEY_Left: -1, Gdk.KEY_KP_Left: -1, Gdk.KEY_Right: 1, Gdk.KEY_KP_Right: 1}.get(event.keyval)
+            if step is not None:
+                order[(order.index(button) + step) % len(order)].grab_focus()
+                return True
+            if event.keyval in (Gdk.KEY_Home, Gdk.KEY_End):
+                order[0 if event.keyval == Gdk.KEY_Home else -1].grab_focus()
+                return True
+            if event.keyval in (Gdk.KEY_space, Gdk.KEY_KP_Space, Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+                button.set_active(not button.get_active())       # by keyval: no key binding needed
+                return True
+            return False
+
+        for tool_id, tip, icon, *_key in items:
             b = Gtk.ToggleButton()
             b.add(kiteui.icon_image(icon))
             b.set_tooltip_text(tip)
-            b.set_can_focus(False)
+            b.set_focus_on_click(False)       # a click leaves the focus on the page; Tab reaches the group
             b.connect("toggled", toggled, tool_id)
+            b.connect("key-press-event", arrows)
             buttons[tool_id] = b
             box.pack_start(b, False, False, 0)
         box.set_active = set_active
+        box.buttons = buttons
         return box
 
     def swatch(colour, size=16, ring=False):
@@ -1230,9 +1356,13 @@ def make_app():
         area.set_size_request(size, size)
         area.colour = colour
 
+        area.set_halign(Gtk.Align.CENTER)
+        area.set_valign(Gtk.Align.CENTER)
+
         def draw(w, cr):
+            # centred in whatever room the button gives it (audit 17)
             r = size / 2.0
-            cr.arc(r, r, r - 1, 0, 2 * math.pi)
+            cr.arc(w.get_allocated_width() / 2.0, w.get_allocated_height() / 2.0, r - 1, 0, 2 * math.pi)
             cr.set_source_rgb(*pv.hex_to_rgb(w.colour))
             cr.fill_preserve()
             cr.set_source_rgba(0, 0, 0, 0.25)
@@ -1242,17 +1372,20 @@ def make_app():
         area.connect("draw", draw)
         return area
 
-    IMAGE_TOOLS = (("select", "Select an area, for Crop or Copy (S)", "object-select-symbolic"),
-                   ("pen", "Draw (D)", "kite-preview-pen-symbolic"),
-                   ("line", "Line", "kite-preview-line-symbolic"),
-                   ("arrow", "Arrow (A)", "kite-preview-arrow-symbolic"),
-                   ("rect", "Rectangle", "kite-preview-rect-symbolic"),
-                   ("ellipse", "Oval", "kite-preview-ellipse-symbolic"),
-                   ("text", "Text (T)", "insert-text-symbolic"))
-    PDF_TOOLS = (("highlight", "Highlight the text you select", "kite-preview-highlight-symbolic"),
-                 ("underline", "Underline the text you select", "format-text-underline-symbolic"),
-                 ("strike", "Strike out the text you select", "format-text-strikethrough-symbolic"),
-                 ("note", "Add a note: click where it goes", "kite-preview-note-symbolic"))
+    # (tool, tooltip, icon, key). The keys work while the markup bar is open.
+    IMAGE_TOOLS = (("select", "Select an area, for Crop or Copy (S)", "kite-preview-select-symbolic", Gdk.KEY_s),
+                   ("pen", "Draw (D)", "kite-preview-pen-symbolic", Gdk.KEY_d),
+                   ("line", "Line (L)", "kite-preview-line-symbolic", Gdk.KEY_l),
+                   ("arrow", "Arrow (A)", "kite-preview-arrow-symbolic", Gdk.KEY_a),
+                   ("rect", "Rectangle (R)", "kite-preview-rect-symbolic", Gdk.KEY_r),
+                   ("ellipse", "Oval (O)", "kite-preview-ellipse-symbolic", Gdk.KEY_o),
+                   ("text", "Text (T)", "insert-text-symbolic", Gdk.KEY_t))
+    PDF_TOOLS = (("select", "Select text (S)", "kite-preview-textselect-symbolic", Gdk.KEY_s),
+                 ("highlight", "Highlight the text you select (H)", "kite-preview-highlight-symbolic", Gdk.KEY_h),
+                 ("underline", "Underline the text you select (U)", "format-text-underline-symbolic", Gdk.KEY_u),
+                 ("strike", "Strike out the text you select (K)", "format-text-strikethrough-symbolic", Gdk.KEY_k),
+                 ("note", "Add a note: click where it goes (N)", "kite-preview-note-symbolic", Gdk.KEY_n))
+    TEXT_MARKS = ("highlight", "underline", "strike")
 
     # ------------------------------------------------------------- window --
     class PreviewWindow(kiteui.Window):
@@ -1269,6 +1402,7 @@ def make_app():
             self.base_full = False
             self.orig_size = (0, 0)
             self.anim = None
+            self.load_failed = None        # why the picture shown could not be read, or None
             self.img_hist = pv.History(((), pv.ADJUST_NONE))
             self.render_key, self.rendered = None, None
             self.selection = None
@@ -1283,16 +1417,24 @@ def make_app():
             self.tool = None
             self.token = 0
             self.thumb_cache = collections.OrderedDict()
+            self.thumb_failed = set()      # thumbnails that could not be drawn: never asked for again
             self.renderer = Renderer(self._delivered)
             self.slideshow_on, self.slideshow_source, self.slideshow_paused = False, 0, False
             self.fullscreen_on = False
             self.toast_source = 0
+            self.pointer_source = 0
+            self.narrow = None             # the window is too narrow for both side columns
             self.restore = None
             self._build()
             self.connect("delete-event", self._delete_event)
             self.connect("destroy", lambda *_: self._closed())
             self.connect("key-press-event", self.on_key)
             self.connect("window-state-event", self._state)
+            # the pointer anywhere in the window (the bars too) brings the title
+            # bar back in full screen (audit 8); costs nothing unless it moves
+            self.add_events(Gdk.EventMask.POINTER_MOTION_MASK)
+            self.connect("motion-notify-event", self._pointer)
+            self.connect("size-allocate", self._allocated)
             self.drag_dest_set(Gtk.DestDefaults.ALL, [], Gdk.DragAction.COPY)
             self.drag_dest_add_uri_targets()
             self.connect("drag-data-received", self._dropped)
@@ -1302,7 +1444,8 @@ def make_app():
             h = self.header
             self.sidebar_button = kiteui.round_button("kite-preview-sidebar-symbolic", "Sidebar (F9)", toggle=True)
             self.sidebar_button.set_active(self.settings["sidebar"])
-            self.sidebar_button.connect("toggled", lambda b: self.show_sidebar(b.get_active()))
+            self.sidebar_button.connect("toggled", lambda b: None if getattr(self, "_side_busy", False)
+                                        else self.show_sidebar(b.get_active()))
             open_button = kiteui.round_button("document-open-symbolic", "Open (Ctrl+O)")
             open_button.connect("clicked", lambda *_: self.open_dialog())
             h.pack_start(self.sidebar_button)
@@ -1319,7 +1462,8 @@ def make_app():
             self.more_pop.connect("show", lambda *_: self._fill_more())
             self.inspector_button = kiteui.round_button("dialog-information-symbolic", "Inspector (Ctrl+I)",
                                                         toggle=True)
-            self.inspector_button.connect("toggled", lambda b: self.show_inspector(b.get_active()))
+            self.inspector_button.connect("toggled", lambda b: None if getattr(self, "_side_busy", False)
+                                          else self.show_inspector(b.get_active()))
             self.markup_button = kiteui.round_button("document-edit-symbolic", "Markup (Ctrl+Shift+A)",
                                                      toggle=True)
             self.markup_button.connect("toggled", lambda b: self.show_markup(b.get_active()))
@@ -1334,13 +1478,19 @@ def make_app():
             self.zoom_out_button.connect("clicked", lambda *_: self.zoom_step(1 / 1.25))
             self.zoom_in_button = kiteui.round_button("zoom-in-symbolic", "Zoom in (Ctrl+=)")
             self.zoom_in_button.connect("clicked", lambda *_: self.zoom_step(1.25))
-            self.zoom_label = Gtk.MenuButton(label="100 %")
-            kiteui.add_class(self.zoom_label, "kite-preview-zoom-label", "flat")
+            # one label, made once and given a fixed width: its text changes
+            # without the button changing size, so the title bar never has to
+            # be laid out again for it (audit 3: it was blank until hovered)
+            self.zoom_label = Gtk.Button()
+            self.zoom_text = kiteui.label("100 %", xalign=0.5)
+            self.zoom_text.set_width_chars(6)
+            self.zoom_label.add(self.zoom_text)
+            kiteui.add_class(self.zoom_label, "kite-preview-zoom-label")
             self.zoom_label.set_tooltip_text("Zoom")
-            self.zoom_pop = Gtk.Popover()
+            self.zoom_label.set_valign(Gtk.Align.CENTER)
+            self.zoom_pop = Gtk.Popover(relative_to=self.zoom_label)
             kiteui.add_class(self.zoom_pop, "kite-menu")
-            self.zoom_label.set_popover(self.zoom_pop)
-            self.zoom_pop.connect("show", lambda *_: self._fill_zoom())
+            self.zoom_label.connect("clicked", lambda *_: (self._fill_zoom(), self.zoom_pop.popup()))
             for w in (self.zoom_out_button, self.zoom_label, self.zoom_in_button):
                 zoom.pack_start(w, False, False, 0)
             for w in (more, self.inspector_button, self.markup_button, self.search_button,
@@ -1348,6 +1498,16 @@ def make_app():
                 h.pack_end(w)
             self.header_extras = (open_button, more, self.inspector_button, self.markup_button,
                                   self.search_button, self.rotate_button, zoom, self.sidebar_button)
+            # the title and the facts under it, each cut short with "…" rather
+            # than growing out of the bar at large text sizes (audit 15)
+            self.title_label = kiteui.label("Preview", "title", xalign=0.5, ellipsize=True)
+            self.subtitle_label = kiteui.label("", "subtitle", xalign=0.5, ellipsize=True)
+            titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            titles.set_valign(Gtk.Align.CENTER)
+            titles.pack_start(self.title_label, False, False, 0)
+            titles.pack_start(self.subtitle_label, False, False, 0)
+            self.subtitle_label.set_no_show_all(True)
+            h.set_custom_title(titles)
 
             # markup bar
             self.toolbar = self._build_toolbar()
@@ -1366,18 +1526,38 @@ def make_app():
             empty_button.connect("clicked", lambda *_: self.open_dialog())
             self.empty = kiteui.empty_state("image-x-generic-symbolic", "Nothing open",
                                             "Open a picture or a PDF, or drop one here.", empty_button)
+            # a picture that cannot be read says so on the page, in a few
+            # words; the arrows and the sidebar still go to the others (audit 7)
+            self.broken = kiteui.empty_state("image-missing-symbolic", "Can’t open this picture", " ")
+            self.broken_reason = [c for c in self.broken.get_children() if isinstance(c, Gtk.Label)][-1]
             self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
             self.stack.add_named(self.empty, "empty")
+            self.stack.add_named(self.broken, "broken")
             self.stack.add_named(self.image_view, "image")
             self.stack.add_named(self.pdf_view, "pdf")
             self.overlay = Gtk.Overlay()
             self.overlay.add(self.stack)
-            self.toast = kiteui.label("", "kite-chip", "accent")
+            self.toast = kiteui.label("", "kite-preview-toast")   # solid, so it reads over any page (audit 27)
             self.toast.set_halign(Gtk.Align.CENTER)
             self.toast.set_valign(Gtk.Align.START)
             self.toast.set_margin_top(12)
             self.toast.set_no_show_all(True)
             self.overlay.add_overlay(self.toast)
+            # Full screen: GTK 3 never lays out a full-screen window's title
+            # bar, so it cannot come back. This bar stands in for it when the
+            # pointer reaches the top (audit 8): the name, the page, a way out.
+            bar = Gtk.Box(spacing=8)
+            kiteui.add_class(bar, "kite-preview-fsbar")
+            self.fs_title = kiteui.label("", "kite-preview-fsbar-title", xalign=0.5, ellipsize=True)
+            bar.set_center_widget(self.fs_title)
+            leave = kiteui.round_button("view-restore-symbolic", "Leave full screen (F11)")
+            leave.connect("clicked", lambda *_: self.unfullscreen())
+            bar.pack_end(leave, False, False, 0)
+            self.fs_bar = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN,
+                                       transition_duration=150)
+            self.fs_bar.set_valign(Gtk.Align.START)
+            self.fs_bar.add(bar)
+            self.overlay.add_overlay(self.fs_bar)
 
             self.sidebar = Sidebar(self)
             self.sidebar_rev = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_RIGHT,
@@ -1416,8 +1596,11 @@ def make_app():
             left.pack_start(sep, False, False, 6)
             self.colour_button = Gtk.MenuButton()
             kiteui.add_class(self.colour_button, "kite-round", "flat")
+            self.colour_button.set_valign(Gtk.Align.CENTER)
             self.colour_button.set_tooltip_text("Colour and line")
             self.colour_swatch = swatch(self.settings["markup_colour"])
+            self.colour_swatch.set_halign(Gtk.Align.CENTER)
+            self.colour_swatch.set_valign(Gtk.Align.CENTER)
             self.colour_button.add(self.colour_swatch)
             self.colour_pop = Gtk.Popover()
             kiteui.add_class(self.colour_pop, "kite-menu")
@@ -1426,7 +1609,7 @@ def make_app():
             left.pack_start(self.colour_button, False, False, 0)
             bar.pack_start(left, False, False, 0)
 
-            self.tools_stack = Gtk.Stack()
+            self.tools_stack = Gtk.Stack(hhomogeneous=False, interpolate_size=False)
             self.image_tools = tool_group(IMAGE_TOOLS, self.set_tool)
             self.pdf_tools = tool_group(PDF_TOOLS, self.set_tool)
             self.tools_stack.add_named(self.image_tools, "image")
@@ -1434,7 +1617,8 @@ def make_app():
             self.tools_stack.set_halign(Gtk.Align.CENTER)
             bar.set_center_widget(self.tools_stack)
 
-            self.actions_stack = Gtk.Stack()
+            self.actions_stack = Gtk.Stack(hhomogeneous=False)
+            self.actions_stack.set_halign(Gtk.Align.END)
             img = Gtk.Box(spacing=2)
 
             def act(box, icon, tip, handler):
@@ -1450,7 +1634,6 @@ def make_app():
             self.adjust_pop = self._build_adjust()
             self.adjust_button.set_popover(self.adjust_pop)
             img.pack_start(self.adjust_button, False, False, 0)
-            self.adjust_button.set_no_show_all(not have_numpy)
             act(img, "kite-preview-resize-symbolic", "Resize…", self.resize_dialog)
             act(img, "object-rotate-right-symbolic", "Rotate right (Ctrl+R)", lambda: self.rotate(90))
             act(img, "object-flip-horizontal-symbolic", "Flip left to right", lambda: self.flip("h"))
@@ -1477,8 +1660,8 @@ def make_app():
             self.find_entry.connect("search-changed", lambda *_: self.search(self.find_entry.get_text()))
             self.find_entry.connect("activate", lambda *_: self.step_search(1))
             self.find_entry.connect("stop-search", lambda *_: self.search_button.set_active(False))
-            self.find_count = kiteui.label("", "kite-muted")
-            self.find_count.set_width_chars(12)
+            self.find_count = kiteui.label("", "kite-muted", xalign=1.0)
+            self.find_count.set_width_chars(8)
             prev = kiteui.round_button("go-up-symbolic", "Previous (Shift+Enter)")
             prev.connect("clicked", lambda *_: self.step_search(-1))
             nxt = kiteui.round_button("go-down-symbolic", "Next (Enter)")
@@ -1534,9 +1717,17 @@ def make_app():
                     sep.set_margin_bottom(3)
                     box.pack_start(sep, False, False, 0)
                     continue
-                text, icon, handler, sensitive = (item + (True,))[:4]
-                b = kiteui.pill_button(text, icon=icon, flat=True, compact=True)
-                b.get_child().set_halign(Gtk.Align.START)
+                text, icon, handler = item[:3]
+                sensitive = item[3] if len(item) > 3 else True
+                hint = item[4] if len(item) > 4 else None
+                b = Gtk.Button()
+                kiteui.add_class(b, "kite-pill", "flat", "compact", "kite-preview-menu-row")
+                row = Gtk.Box(spacing=10)
+                row.pack_start(kiteui.icon_image(icon), False, False, 0)
+                row.pack_start(kiteui.label(text), True, True, 0)
+                if hint:
+                    row.pack_end(kiteui.label(hint, "kite-muted", "kite-menu-key"), False, False, 0)
+                b.add(row)
                 b.set_sensitive(sensitive)
                 b.connect("clicked", lambda _b, h=handler: (pop.popdown(), h()))
                 box.pack_start(b, False, False, 0)
@@ -1545,18 +1736,21 @@ def make_app():
 
         def _fill_more(self):
             have = self.kind is not None
+            usable = have and not self.failed_picture()
             dirty = self.dirty()
-            items = [("Save", "document-save-symbolic", self.save, have and dirty),
-                     ("Export…", "document-save-as-symbolic", self.export_dialog, have),
+            # Copy needs something to copy: a picture, or text chosen in a PDF (audit 22)
+            can_copy = bool(self.text_selection) if self.kind == "pdf" else (usable and self.base is not None)
+            items = [("Save", "document-save-symbolic", self.save, have and dirty, "Ctrl+S"),
+                     ("Export…", "document-save-as-symbolic", self.export_dialog, usable, "Ctrl+Shift+S"),
                      None,
-                     ("Copy", "edit-copy-symbolic", self.copy, have),
-                     ("Slideshow", "kite-preview-slideshow-symbolic", self.start_slideshow, have),
-                     ("Full screen", "view-fullscreen-symbolic", self.toggle_fullscreen, True)]
+                     ("Copy", "edit-copy-symbolic", self.copy, can_copy, "Ctrl+C"),
+                     ("Slideshow", "kite-preview-slideshow-symbolic", self.start_slideshow, have, "F5"),
+                     ("Full screen", "view-fullscreen-symbolic", self.toggle_fullscreen, True, "F11")]
             if self.kind == "image":
                 items += [None,
-                          ("Set as wallpaper", "preferences-desktop-wallpaper-symbolic", self.set_wallpaper),
+                          ("Set as wallpaper", "preferences-desktop-wallpaper-symbolic", self.set_wallpaper, usable),
                           ("Open with…", "document-open-symbolic", self.open_with),
-                          ("Move to the Bin", "user-trash-symbolic", self.trash_current)]
+                          ("Move to Trash", "user-trash-symbolic", self.trash_current, True, "Delete")]
             elif self.kind == "pdf":
                 items += [None, ("Open with…", "document-open-symbolic", self.open_with)]
             self._menu_box(self.more_pop, items)
@@ -1564,11 +1758,16 @@ def make_app():
         def _fill_zoom(self):
             if self.kind == "pdf":
                 items = [("Fit the width", "zoom-fit-best-symbolic", lambda: self.pdf_view.set_mode("width")),
-                         ("Fit the page", "zoom-fit-best-symbolic", lambda: self.pdf_view.set_mode("page")),
-                         ("Actual size", "zoom-original-symbolic", lambda: self.pdf_view.set_mode(None, ACTUAL))]
+                         ("Fit the page", "zoom-fit-best-symbolic", lambda: self.pdf_view.set_mode("page"), True,
+                          "Ctrl+9"),
+                         ("Actual size", "zoom-original-symbolic", lambda: self.pdf_view.set_mode(None, ACTUAL), True,
+                          "Ctrl+0")]
             else:
-                items = [("Fit the window", "zoom-fit-best-symbolic", self.zoom_fit),
-                         ("Actual size", "zoom-original-symbolic", lambda: self.image_view.set_zoom(1.0))]
+                items = [("Fit the window", "zoom-fit-best-symbolic", self.zoom_fit, True, "Ctrl+9"),
+                         ("Actual size", "zoom-original-symbolic", lambda: self.image_view.set_zoom(1.0), True,
+                          "Ctrl+0")]
+            items += [None, ("Zoom in", "zoom-in-symbolic", lambda: self.zoom_step(1.25), True, "Ctrl+="),
+                      ("Zoom out", "zoom-out-symbolic", lambda: self.zoom_step(1 / 1.25), True, "Ctrl+−")]
             self._menu_box(self.zoom_pop, items)
 
         def _fill_colours(self):
@@ -1579,11 +1778,13 @@ def make_app():
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             box.set_border_width(10)
             pdf = self.kind == "pdf"
-            key = "highlight_colour" if pdf else "markup_colour"
+            key = self.colour_key()
             box.pack_start(kiteui.label("Colour", "kite-section"), False, False, 0)
             row = Gtk.FlowBox(max_children_per_line=8, selection_mode=Gtk.SelectionMode.NONE)
             row.set_column_spacing(4)
-            for name, colour in (pv.HIGHLIGHT_COLOURS if pdf else pv.MARKUP_COLOURS):
+            row.set_row_spacing(4)
+            row.set_min_children_per_line(4)   # two rows of four, not one tall column
+            for name, colour in (pv.HIGHLIGHT_COLOURS if key == "highlight_colour" else pv.MARKUP_COLOURS):
                 b = Gtk.Button()
                 kiteui.add_class(b, "kite-round", "flat", "kite-preview-swatch")
                 if colour == self.settings[key]:
@@ -1609,13 +1810,14 @@ def make_app():
                 pv.save_settings(self.settings)
             except OSError:
                 pass
-            if key in ("markup_colour", "highlight_colour"):
+            if key == self.colour_key():
                 self.colour_swatch.colour = value
                 self.colour_swatch.queue_draw()
 
         # --------------------------------------------------------- opening --
         def open_dialog(self):
             dialog = Gtk.FileChooserDialog(title="Open", transient_for=self, action=Gtk.FileChooserAction.OPEN)
+            fit_dialog(dialog, self)
             dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
             kiteui.add_class(dialog.add_button("Open", Gtk.ResponseType.OK), "suggested-action")
             both = Gtk.FileFilter()
@@ -1694,11 +1896,18 @@ def make_app():
             dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
                                        text="Save the changes to “%s”?" % name,
                                        secondary_text="If you don’t save them, they are lost.")
-            dialog.add_button("Don’t save", 1)
+            dont = dialog.add_button("Don’t save", 1)
             dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
             kiteui.add_class(dialog.add_button("Save", Gtk.ResponseType.OK), "suggested-action")
             dialog.set_default_response(Gtk.ResponseType.OK)
             kiteui.dialog_look(dialog)
+            # the button that throws work away stands apart from Cancel and
+            # Save, at the other end of the footer (audit 23; macOS does the same)
+            area = dont.get_parent()
+            if isinstance(area, Gtk.ButtonBox):
+                area.set_child_secondary(dont, True)
+                area.set_child_non_homogeneous(dont, True)
+                dont.set_margin_end(40)                  # a clear gap even when the dialog is narrow
             answer = dialog.run()
             dialog.destroy()
             return {Gtk.ResponseType.OK: "save", 1: "discard"}.get(answer, "cancel")
@@ -1738,6 +1947,8 @@ def make_app():
             self.token += 1
             token = self.token
             self.base, self.base_full, self.anim = None, False, None
+            self.orig_size = (0, 0)                 # no size from the picture before (audit 7)
+            self.load_failed = None
             self.img_hist.reset(((), pv.ADJUST_NONE))
             self.render_key = self.rendered = None
             self.selection = None
@@ -1760,10 +1971,17 @@ def make_app():
                 self.refresh_inspector()
 
             def failed(e):
+                """Said on the page, in a few words without the path; the edit
+                buttons go grey and the other pictures stay a key away."""
                 if token != self.token:
                     return
                 self.image_view.clear()
-                kiteui.message(self, "Cannot open “%s”" % os.path.basename(path), gerror(e), error=True)
+                self.load_failed = pv.open_failure(gerror(e), os.path.exists(path), os.access(path, os.R_OK))
+                print("kite-preview: %s: %s" % (path, gerror(e)), file=sys.stderr)
+                self.broken_reason.set_text(self.load_failed)
+                self.stack.set_visible_child_name("broken")
+                self.update_ui()
+                self.refresh_inspector()
 
             kiteui.run_async(lambda: load_picture(path, int(sw * 1.2), int(sh * 1.2)), done, failed)
 
@@ -2038,19 +2256,16 @@ def make_app():
             return bake(px, tail)
 
         def image_menu(self, event):
-            menu = Gtk.Menu()
-            for text, handler, ok in (("Copy", self.copy, self.base is not None),
-                                      ("Crop to the selection", self.crop, pv.rect_usable(self.selection)),
-                                      ("Rotate left", lambda: self.rotate(-90), self.base is not None),
-                                      ("Rotate right", lambda: self.rotate(90), self.base is not None),
-                                      ("Set as wallpaper", self.set_wallpaper, self.path is not None)):
-                item = Gtk.MenuItem(label=text)
-                item.set_sensitive(ok)
-                item.connect("activate", lambda _i, h=handler: h())
-                menu.append(item)
-            menu.show_all()
-            menu.attach_to_widget(self, None)
-            menu.popup_at_pointer(event)
+            have = self.base is not None
+            kiteui.popup_menu(self, event, [
+                ("Copy", self.copy, have, "edit-copy-symbolic", "Ctrl+C"),
+                ("Crop to the selection", self.crop, pv.rect_usable(self.selection), "kite-preview-crop-symbolic",
+                 "Ctrl+K"),
+                None,
+                ("Rotate left", lambda: self.rotate(-90), have, "object-rotate-left-symbolic", "Ctrl+L"),
+                ("Rotate right", lambda: self.rotate(90), have, "object-rotate-right-symbolic", "Ctrl+R"),
+                None,
+                ("Set as wallpaper", self.set_wallpaper, have, "preferences-desktop-wallpaper-symbolic")])
 
         def set_wallpaper(self):
             if self.kind != "image" or not self.path:
@@ -2066,13 +2281,13 @@ def make_app():
             if self.kind != "image" or not self.path:
                 return
             path = self.path
-            if not kiteui.confirm(self, "Move “%s” to the Bin?" % os.path.basename(path),
-                                  "You can get it back from the Bin.", ok="Move to Bin", destructive=True):
+            if not kiteui.confirm(self, "Move “%s” to the Trash?" % os.path.basename(path),
+                                  "You can get it back from the Trash.", ok="Move to Trash", destructive=True):
                 return
             try:
                 Gio.File.new_for_path(path).trash(None)
             except GLib.Error as e:
-                kiteui.message(self, "Could not move it to the Bin", e.message, error=True)
+                kiteui.message(self, "Could not move it to the Trash", e.message, error=True)
                 return
             self.img_hist.reset(((), pv.ADJUST_NONE))
             files = [f for f in self.files if f != path]
@@ -2206,6 +2421,8 @@ def make_app():
                 self._shown_page = pos
                 self.sidebar.select(pos)
                 self.update_ui()
+                if self.inspector_rev.get_reveal_child():          # its "Page size" is this page's (audit 9)
+                    self.refresh_inspector()
 
         def sidebar_chose(self, n):
             if self.kind == "image":
@@ -2216,50 +2433,50 @@ def make_app():
                 self._shown_page = n
                 self.pdf_view.go_to_page(n)
                 self.update_ui()
+                self.refresh_inspector()       # page_shown sees no change now (audit 9)
 
         def sidebar_menu(self, event, positions):
-            menu = Gtk.Menu()
             if self.kind == "pdf":
                 n = len(positions)
                 pages = "the page" if n == 1 else "%d pages" % n
                 last = len(self.pdf_pages()) - 1
-                items = (("Rotate left", lambda: self.rotate_pages(-90, positions), True),
-                         ("Rotate right", lambda: self.rotate_pages(90, positions), True),
-                         ("Move up", lambda: self.move_pages(positions, positions[0] - 1), positions[0] > 0),
-                         ("Move down", lambda: self.move_pages(positions, positions[-1] + 2), positions[-1] < last),
-                         ("Insert pages from a file…", lambda: self.insert_dialog(positions[-1] + 1), True),
-                         ("Delete %s" % pages, lambda: self.delete_pages(positions), len(positions) <= last))
+                items = [("Rotate left", lambda: self.rotate_pages(-90, positions), True,
+                          "object-rotate-left-symbolic"),
+                         ("Rotate right", lambda: self.rotate_pages(90, positions), True,
+                          "object-rotate-right-symbolic"),
+                         None,
+                         ("Move up", lambda: self.move_pages(positions, positions[0] - 1), positions[0] > 0,
+                          "go-up-symbolic"),
+                         ("Move down", lambda: self.move_pages(positions, positions[-1] + 2), positions[-1] < last,
+                          "go-down-symbolic"),
+                         ("Insert pages from a file…", lambda: self.insert_dialog(positions[-1] + 1), True,
+                          "kite-preview-page-insert-symbolic"),
+                         None,
+                         ("Delete %s" % pages, lambda: self.delete_pages(positions), len(positions) <= last,
+                          "edit-delete-symbolic", "Delete")]
             else:
                 n = positions[0] if positions else self.index
-                items = (("Set as wallpaper", self.set_wallpaper, n == self.index),
-                         ("Open with…", self.open_with, n == self.index),
-                         ("Move to the Bin", self.trash_current, n == self.index))
-            for text, handler, ok in items:
-                item = Gtk.MenuItem(label=text)
-                item.set_sensitive(ok)
-                item.connect("activate", lambda _i, h=handler: h())
-                menu.append(item)
-            menu.show_all()
-            menu.attach_to_widget(self, None)
-            menu.popup_at_pointer(event)
+                here = n == self.index
+                items = [("Set as wallpaper", self.set_wallpaper, here and not self.failed_picture(),
+                          "preferences-desktop-wallpaper-symbolic"),
+                         ("Open with…", self.open_with, here, "document-open-symbolic"),
+                         None,
+                         ("Move to Trash", self.trash_current, here, "user-trash-symbolic", "Delete")]
+            kiteui.popup_menu(self, event, items)
 
-        def pdf_menu(self, event, pos):
-            menu = Gtk.Menu()
-            items = [("Copy", self.copy, bool(self.text_selection))]
-            for kind, text in (("highlight", "Highlight"), ("underline", "Underline"), ("strike", "Strike out")):
-                items.append((text, lambda k=kind: self.mark_selection(k), bool(self.text_selection)))
-            if pos is not None:
-                items += [("Add a note here", lambda: self.add_note(pos, self.pdf_view.to_page(pos, event.x, event.y)),
-                           True),
-                          ("Rotate this page right", lambda: self.rotate_pages(90, [pos]), True)]
-            for text, handler, ok in items:
-                item = Gtk.MenuItem(label=text)
-                item.set_sensitive(ok)
-                item.connect("activate", lambda _i, h=handler: h())
-                menu.append(item)
-            menu.show_all()
-            menu.attach_to_widget(self, None)
-            menu.popup_at_pointer(event)
+        def pdf_menu(self, event, pos, point=None):
+            chosen = bool(self.text_selection)
+            items = [("Copy", self.copy, chosen, "edit-copy-symbolic", "Ctrl+C"), None]
+            for kind, text, icon in (("highlight", "Highlight", "kite-preview-highlight-symbolic"),
+                                     ("underline", "Underline", "format-text-underline-symbolic"),
+                                     ("strike", "Strike out", "format-text-strikethrough-symbolic")):
+                items.append((text, lambda k=kind: self.mark_selection(k), chosen, icon))
+            if pos is not None and point is not None:
+                items += [("Add a note here", lambda: self.add_note(pos, point), True, "kite-preview-note-symbolic"),
+                          None,
+                          ("Rotate this page right", lambda: self.rotate_pages(90, [pos]), True,
+                           "object-rotate-right-symbolic")]
+            kiteui.popup_menu(self, event, items)
 
         # -- page changes --
         def _positions(self, positions):
@@ -2295,15 +2512,19 @@ def make_app():
             moved = pv.pages_move(pages, positions, to)
             if moved == pages:
                 return
+            first = max(0, to - len([p for p in positions if p < to]))
+            self.pdf_view.anchor = (first, 0.0)          # the page that moved stays in view
             self.push_pdf(pages=moved)
-            first = to - len([p for p in positions if p < to])
-            self.sidebar.select(max(0, first))
+            self.sidebar.select(first)
+            self._shown_page = first
+            self.update_ui()
 
         def insert_dialog(self, at=None):
             if self.kind != "pdf":
                 return
             dialog = Gtk.FileChooserDialog(title="Insert pages from", transient_for=self,
                                            action=Gtk.FileChooserAction.OPEN)
+            fit_dialog(dialog, self)
             dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
             kiteui.add_class(dialog.add_button("Insert", Gtk.ResponseType.OK), "suggested-action")
             flt = Gtk.FileFilter()
@@ -2417,15 +2638,15 @@ def make_app():
             sel = self.text_selection
             if not sel:
                 return
-            colour = self.settings["highlight_colour"] if kind == "highlight" else "#E5484D"
+            colour = self.settings["highlight_colour" if kind == "highlight" else "markup_colour"]
             annot = (kind, colour, sel["rects"], sel["text"][:200])
             self.text_selection = None
             self.push_pdf(annots=self.pdf_annots() + (sel["key"] + (annot,),))
 
         def add_note(self, pos, point):
             text = kiteui.ask_text(self, "Add a note", "It is kept in the PDF as a note on this page.", ok="Add",
-                                   placeholder="Note")
-            if not text:
+                                   placeholder="Note", multiline=True)
+            if not text or not text.strip():
                 return
             src, idx, _rot = self.pdf_pages()[pos]
             annot = ("note", self.settings["highlight_colour"], (tuple(point),), text)
@@ -2443,7 +2664,8 @@ def make_app():
         def edit_note(self, n):
             annots = list(self.pdf_annots())
             s, i, a = annots[n]
-            text = kiteui.ask_text(self, "Note", "Leave it empty to remove the note.", value=a[3], ok="Keep")
+            text = kiteui.ask_text(self, "Note", "Leave it empty to remove the note.", value=a[3], ok="Keep",
+                                   multiline=True)
             if text is None:
                 return
             if text.strip():
@@ -2682,6 +2904,7 @@ def make_app():
                     write_picture(px, self.path, pv.format_of_path(self.path), self.settings["jpeg_quality"])
                     self.img_hist.mark_saved()
                     self.thumb_cache.pop(self.path, None)
+                    self.thumb_failed.discard(self.path)
                     self.sidebar.have.discard(self.index)
                     self.sidebar.request()
                     self.refresh_inspector()
@@ -2714,13 +2937,14 @@ def make_app():
             self.refresh_inspector()
 
         def export_dialog(self):
-            if self.kind is None:
+            if self.kind is None or self.failed_picture():
                 return False
             formats = pv.export_formats(self.kind, writable)
             fmt = self.settings["export_format"] if self.settings["export_format"] in formats else formats[0]
             if self.kind == "pdf":
                 fmt = "pdf"
             dialog = Gtk.FileChooserDialog(title="Export", transient_for=self, action=Gtk.FileChooserAction.SAVE)
+            fit_dialog(dialog, self)
             dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
             kiteui.add_class(dialog.add_button("Export", Gtk.ResponseType.OK), "suggested-action")
             dialog.set_do_overwrite_confirmation(True)
@@ -2804,73 +3028,86 @@ def make_app():
         def _fresh_docs(self):
             return [Poppler.Document.new_from_file(file_uri(s["path"]), s["password"]) for s in self.sources]
 
-        def _add_annots(self, doc, src):
-            """Put this window's annotations for source SRC into DOC (real PDF
-            annotations, so other PDF readers show them too)."""
+        def _add_notes(self, doc, src):
+            """Put this window's notes for source SRC into DOC through Poppler
+            (used only without qpdf, and only when there are notes alone:
+            Poppler's text-markup constructors cannot be called from Python)."""
             for s, idx, a in self.pdf_annots():
                 if s != src:
                     continue
                 kind, colour, geom, text = a
+                if kind != "note":
+                    raise RuntimeError("text markup needs qpdf")
                 page = doc.get_page(idx)
                 h = page.get_size()[1]
                 c = Poppler.Color()
                 c.red, c.green, c.blue = (int(v * 65535) for v in pv.hex_to_rgb(colour))
-                if kind == "note":
-                    x, y = geom[0]
-                    rect = Poppler.Rectangle()
-                    rect.x1, rect.y1, rect.x2, rect.y2 = x, h - y - 18, x + 18, h - y
-                    annot = Poppler.AnnotText.new(doc, rect)
-                    annot.set_contents(text)
-                    annot.set_icon(Poppler.ANNOT_TEXT_ICON_COMMENT)
-                else:
-                    quads = []
-                    for q in pv.quads_for(geom, h):
-                        quad = Poppler.Quadrilateral()
-                        for point, (qx, qy) in zip((quad.p1, quad.p2, quad.p3, quad.p4), q):
-                            point.x, point.y = qx, qy
-                        quads.append(quad)
-                    xs = [x for x, _y, w, _h in geom] + [x + w for x, _y, w, _h in geom]
-                    ys = [h - y for _x, y, _w, _h in geom] + [h - y - hh for _x, y, _w, hh in geom]
-                    rect = Poppler.Rectangle()
-                    rect.x1, rect.y1, rect.x2, rect.y2 = min(xs), min(ys), max(xs), max(ys)
-                    make = {"highlight": Poppler.AnnotTextMarkup.new_highlight,
-                            "underline": Poppler.AnnotTextMarkup.new_underline,
-                            "strike": Poppler.AnnotTextMarkup.new_strikeout}[kind]
-                    annot = make(doc, rect, quads)
-                    # the quadrilaterals must have been set: read them back
-                    back = annot.get_quadrilaterals()
-                    if not back or abs(back[0].p1.x - quads[0].p1.x) > 0.01:
-                        raise RuntimeError("annotation points could not be set")
+                x, y = geom[0]
+                rect = Poppler.Rectangle()
+                rect.x1, rect.y1, rect.x2, rect.y2 = x, h - y - pv.NOTE_SIZE, x + pv.NOTE_SIZE, h - y
+                annot = Poppler.AnnotText.new(doc, rect)
+                annot.set_contents(text)
+                annot.set_icon(Poppler.ANNOT_TEXT_ICON_COMMENT)
                 annot.set_color(c)
                 annot.set_flags(Poppler.AnnotFlag.PRINT)
                 page.add_annot(annot)
 
+        def _annotate(self, n, out):
+            """Write source N to OUT with this window's annotations for it, as
+            real PDF annotations (other PDF readers show them too), by qpdf's
+            JSON update; everything else in the file stays as it was."""
+            path = self.sources[n]["path"]
+            marks = [(idx, a) for s, idx, a in self.pdf_annots() if s == n]
+            run = subprocess.run(["qpdf", "--json=2", "--json-key=pages", "--json-key=qpdf", path],
+                                 capture_output=True, text=True)
+            if run.returncode not in (0, 3):
+                raise RuntimeError(run.stderr.strip() or "qpdf could not read the file")
+            heights = {idx: self.pdf_size(n, idx)[1] for idx, _a in marks}
+            update = pv.annot_update(json.loads(run.stdout), marks, heights, pv.pdf_date(time.time()))
+            fd, upd = tempfile.mkstemp(prefix="kite-preview-", suffix=".json")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(update, f)
+                run = subprocess.run(["qpdf", path, "--update-from-json=" + upd, out],
+                                     capture_output=True, text=True)
+                if run.returncode not in (0, 3):                  # 3: written, with warnings
+                    raise RuntimeError(run.stderr.strip() or "qpdf failed")
+            finally:
+                os.unlink(upd)
+
         def write_pdf(self, target):
             """Write the PDF as arranged, with its new annotations, to TARGET.
-            Pages as they were: the file itself, annotations added (Poppler).
-            Pages changed: qpdf copies the pages when it is installed;
-            otherwise the pages are drawn again into a new PDF (cairo)."""
+            With qpdf: the file itself, annotations added, pages copied as
+            they are (links and form fields survive). Without it: notes alone
+            through Poppler when the pages are unchanged; otherwise the pages
+            are drawn again into a new PDF (cairo), markup drawn in."""
             pages = self.pdf_pages()
             plain = len(self.sources) == 1 and pv.pages_unchanged(pages, self.sources[0]["count"])
-            if plain:
+            marked = {s for s, _i, _a in self.pdf_annots()}
+            if have_qpdf and not any(s["password"] for s in self.sources):
+                try:
+                    if plain:
+                        if marked:
+                            write_atomic(target, lambda tmp: self._annotate(0, tmp))
+                        else:
+                            write_atomic(target, lambda tmp: shutil.copyfile(self.sources[0]["path"], tmp))
+                    else:
+                        self._write_qpdf(target)
+                    return
+                except (RuntimeError, ValueError, KeyError, IndexError, TypeError, OSError) as e:
+                    print("kite-preview: qpdf failed (%s); drawing the pages" % e, file=sys.stderr)
+            if plain and all(a[0] == "note" for _s, _i, a in self.pdf_annots()):
                 try:
                     doc = self._fresh_docs()[0]
-                    self._add_annots(doc, 0)
+                    self._add_notes(doc, 0)
                     write_atomic(target, lambda tmp: doc.save(file_uri(tmp)))
                     return
                 except (RuntimeError, TypeError, AttributeError, GLib.Error) as e:
-                    print("kite-preview: annotations through Poppler failed (%s); drawing the pages" % e,
+                    print("kite-preview: notes through Poppler failed (%s); drawing the pages" % e,
                           file=sys.stderr)
-            if have_qpdf and not any(s["password"] for s in self.sources):
-                try:
-                    self._write_qpdf(target)
-                    return
-                except (RuntimeError, TypeError, AttributeError, GLib.Error, OSError) as e:
-                    print("kite-preview: qpdf failed (%s); drawing the pages" % e, file=sys.stderr)
             self._write_cairo(target)
 
         def _write_qpdf(self, target):
-            docs = self._fresh_docs()
             temps, paths = [], []
             try:
                 folder = os.path.dirname(os.path.abspath(target))
@@ -2879,8 +3116,7 @@ def make_app():
                         fd, tmp = tempfile.mkstemp(prefix=".kite-preview-", suffix=".pdf", dir=folder)
                         os.close(fd)
                         temps.append(tmp)
-                        self._add_annots(docs[n], n)
-                        docs[n].save(file_uri(tmp))
+                        self._annotate(n, tmp)
                         paths.append(tmp)
                     else:
                         paths.append(s["path"])
@@ -2945,6 +3181,8 @@ def make_app():
                     for name, value in rows:
                         row = kiteui.Row(name, value)
                         row.subtitle.set_selectable(True)
+                        row.subtitle.set_can_focus(False)
+                        row.set_can_focus(False)
                         card.add_row(row)
                     column.pack_start(card, False, False, 0)
             column.show_all()
@@ -2991,21 +3229,25 @@ def make_app():
             return [("General", [r for r in general if r[1]]), ("Document", [r for r in info if r[1]])]
 
         # -- the bars --
-        def show_sidebar(self, on):
-            self.sidebar_rev.set_reveal_child(on)
-            if self.settings["sidebar"] != on:
+        def show_sidebar(self, on, remember=True):
+            self._side_busy = True
+            self.sidebar_rev.set_reveal_child(on and self.kind is not None)
+            if remember and self.settings["sidebar"] != on:
                 self._set_setting("sidebar", on)
             if self.sidebar_button.get_active() != on:
                 self.sidebar_button.set_active(on)
+            self._side_busy = False
             if on:
                 GLib.idle_add(lambda: (self.sidebar.request(), False)[1])
 
-        def show_inspector(self, on):
+        def show_inspector(self, on, remember=True):
+            self._side_busy = True
             self.inspector_rev.set_reveal_child(on)
             if self.inspector_button.get_active() != on:
                 self.inspector_button.set_active(on)
-            if self.settings["inspector"] != on:
+            if remember and self.settings["inspector"] != on:
                 self._set_setting("inspector", on)
+            self._side_busy = False
             self.refresh_inspector()
 
         def show_markup(self, on):
@@ -3062,52 +3304,128 @@ def make_app():
                 text = "Fit" if c.fit else "%d %%" % round(c.zoom * 100)
             else:
                 text = "100 %"
-            self.zoom_label.set_label(text)
+            if self.zoom_text.get_text() != text:
+                self.zoom_text.set_text(text)
+                self.zoom_text.queue_draw()
+
+        def colour_key(self):
+            """Which colour the markup bar's colour button sets: a picture's
+            markup colour; in a PDF the highlight colour, but the markup
+            colours for underline and strike-out (audit 17)."""
+            if self.kind == "pdf" and self.tool not in ("underline", "strike"):
+                return "highlight_colour"
+            return "markup_colour"
+
+        def failed_picture(self):
+            return self.kind == "image" and self.load_failed is not None
 
         def update_ui(self):
             kind = self.kind
             have = kind is not None
             pdf = kind == "pdf"
-            self.markup_button.set_sensitive(have)
+            usable = have and not self.failed_picture()
+            if not usable and self.toolbar_rev.get_reveal_child():
+                self.show_markup(False)
+            self.markup_button.set_sensitive(usable)
             self.search_button.set_visible(pdf)
-            self.rotate_button.set_sensitive(have)
+            self.rotate_button.set_sensitive(usable)
             for w in (self.zoom_in_button, self.zoom_out_button, self.zoom_label):
-                w.set_sensitive(have)
+                w.set_sensitive(usable)
+            self.sidebar_button.set_sensitive(have)
+            self.inspector_button.set_sensitive(have)
+            if not self.slideshow_on:          # nothing to list or describe in an empty window (audit 18)
+                self.sidebar_rev.set_reveal_child(have and self.sidebar_button.get_active())
+                want = have and self.inspector_button.get_active()
+                if want != self.inspector_rev.get_reveal_child():
+                    self.inspector_rev.set_reveal_child(want)
+                    if want:
+                        self.refresh_inspector()
             self.tools_stack.set_visible_child_name("pdf" if pdf else "image")
             self.actions_stack.set_visible_child_name("pdf" if pdf else "image")
-            self.colour_swatch.colour = self.settings["highlight_colour" if pdf else "markup_colour"]
+            self.actions_stack.set_sensitive(usable)
+            self.colour_swatch.colour = self.settings[self.colour_key()]
             self.colour_swatch.queue_draw()
             hist = self.pdf_hist if pdf else self.img_hist
-            self.undo_button.set_sensitive(have and hist.can_undo)
-            self.redo_button.set_sensitive(have and hist.can_redo)
+            self.undo_button.set_sensitive(usable and hist.can_undo)
+            self.redo_button.set_sensitive(usable and hist.can_redo)
             self.crop_button.set_sensitive(kind == "image" and pv.rect_usable(self.selection))
             if pdf:
                 self.delete_page_button.set_sensitive(len(self.pdf_pages()) > 1)
             if not have:
                 self.set_title("Preview")
-                self.header.set_title("Preview")
-                self.header.set_subtitle(None)
+                self.title_label.set_text("Preview")
+                self.subtitle_bits = []
+                self.fit_subtitle()
                 return
             name = os.path.basename(self.path)
-            bits = []
+            bits = []                          # (text, how soon it goes when space is short)
             if pdf:
                 n = len(self.pdf_pages())
-                bits.append("Page %d of %d" % (min(self.pdf_view.current_page(), n - 1) + 1, n) if n else "")
+                bits.append(("Page %d of %d" % (min(self.pdf_view.current_page(), n - 1) + 1, n) if n else "", 1))
             else:
                 if len(self.files) > 1:
-                    bits.append("%d of %d" % (self.index + 1, len(self.files)))
+                    bits.append(("%d of %d" % (self.index + 1, len(self.files)), 1))
                 w, h = self.image_size()
-                if w:
-                    bits.append("%d × %d" % (w, h))
+                if w and not self.failed_picture():
+                    bits.append(("%d × %d" % (w, h), 3))          # the size goes first (audit 15)
             try:
-                bits.append(kiteui.format_size(os.stat(self.path).st_size))
+                bits.append((kiteui.format_size(os.stat(self.path).st_size), 2))
             except OSError:
                 pass
             if self.dirty():
-                bits.append("Edited")
+                bits.append(("Edited", 0))
             self.set_title("%s — Preview" % name)
-            self.header.set_title(name)
-            self.header.set_subtitle("  ·  ".join(b for b in bits if b))
+            self.title_label.set_text(name)
+            self.subtitle_bits = bits
+            self.fit_subtitle()
+
+        def fit_subtitle(self):
+            """The facts under the title, as many as fit beside the buttons."""
+            bits = getattr(self, "subtitle_bits", [])
+            room = self.content_width() - (440 if self.narrow else 540)
+            budget = max(0, int(room / (7.0 * kiteui.text_scale())))
+            text = pv.header_subtitle(bits, budget)
+            self.subtitle_label.set_text(text)
+            self.subtitle_label.set_visible(bool(text))
+
+        def content_width(self):
+            """The window's width as seen, without the shadow round it (a
+            toplevel's own allocation includes it, 85 px a side here)."""
+            child = self.get_child()
+            return child.get_allocated_width() if child is not None else self.get_allocated_width()
+
+        def _allocated(self, _w, alloc):
+            """Below about 820 px the window keeps the picture readable: the
+            Inspector folds away (then the sidebar, below 640 px), and the
+            rotate and zoom buttons leave the title bar (audit 19, 29). Only
+            when the width crosses a line; the settings stay as they were."""
+            width = self.content_width()
+            if width == getattr(self, "_last_width", None):
+                return
+            self._last_width = width
+            narrow = 2 if width < 640 else (1 if width < 820 else 0)
+            if narrow != self.narrow:
+                self.narrow = narrow
+                GLib.idle_add(self._apply_narrow)
+            GLib.idle_add(lambda: (self.fit_subtitle(), False)[1])
+
+        def _apply_narrow(self):
+            n = self.narrow or 0
+            for w in (self.rotate_button, self.zoom_out_button, self.zoom_in_button):
+                w.set_visible(n == 0)
+            if self.slideshow_on:
+                return False
+            if n >= 1 and self.inspector_rev.get_reveal_child():
+                self.show_inspector(False, remember=False)
+            elif (n == 0 and self.settings["inspector"] and self.kind is not None
+                  and not self.inspector_rev.get_reveal_child()):
+                self.show_inspector(True, remember=False)
+            if n >= 2 and self.sidebar_rev.get_reveal_child():
+                self.show_sidebar(False, remember=False)
+            elif (n < 2 and self.settings["sidebar"] and self.kind is not None
+                  and not self.sidebar_rev.get_reveal_child()):
+                self.show_sidebar(True, remember=False)
+            return False
 
         def say(self, text):
             self.toast.set_text(text)
@@ -3146,13 +3464,17 @@ def make_app():
                 rev.set_transition_duration(0)
                 rev.set_reveal_child(False)
             kiteui.add_class(self, "kite-preview-slideshow")
-            self.fullscreen()
             if self.kind == "pdf":
+                # the page is laid out again when the full-screen size arrives
+                # (the view's size-allocate), and that layout goes to the page
+                # that was being read: no timer guessing when that is
                 self.pdf_view.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.EXTERNAL)
                 self.pdf_view.mode = "page"
-                GLib.timeout_add(150, lambda: (self.pdf_view.relayout(keep=False),
-                                               self.pdf_view.go_to_page(pos), False)[2])
+                self.pdf_view.anchor = (pos, 0.0)
+                self.pdf_view.relayout(keep=False)
+            self.fullscreen()
             self._arm_slideshow()
+            self._hide_pointer()
             self.say("Slideshow: Space pauses, Esc ends")
 
         def _arm_slideshow(self):
@@ -3185,20 +3507,26 @@ def make_app():
             if self.slideshow_source:
                 GLib.source_remove(self.slideshow_source)
                 self.slideshow_source = 0
+            if self.pointer_source:
+                GLib.source_remove(self.pointer_source)
+                self.pointer_source = 0
+            for w in (self, self.image_view, self.pdf_view.area):
+                self._cursor_on(w, None)
+            self.set_tool(self.tool)                 # the tool's own pointer again
             self.get_style_context().remove_class("kite-preview-slideshow")
-            self.unfullscreen()
             side, insp, tools, find, mode, scale = self.restore
             pos = self.pdf_view.current_page()
-            for rev, on in ((self.sidebar_rev, side), (self.inspector_rev, insp), (self.toolbar_rev, tools),
-                            (self.findbar_rev, find)):
-                rev.set_reveal_child(on)
-                rev.set_transition_duration(120)
             if self.kind == "pdf":
                 self.pdf_view.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
                 self.pdf_view.mode, self.pdf_view.scale = mode, scale
-                GLib.timeout_add(150, lambda: (self.pdf_view.relayout(keep=False),
-                                               self.pdf_view.go_to_page(pos), False)[2])
-            elif self.kind == "image":
+                self.pdf_view.anchor = (pos, 0.0)
+                self.pdf_view.relayout(keep=False)
+            self.unfullscreen()
+            for rev, on in ((self.sidebar_rev, side and self.kind is not None), (self.inspector_rev, insp),
+                            (self.toolbar_rev, tools), (self.findbar_rev, find)):
+                rev.set_reveal_child(on)
+                rev.set_transition_duration(120)
+            if self.kind == "image":
                 self.image_view.fit = True
                 GLib.idle_add(lambda: (self.image_view.refit(), False)[1])
 
@@ -3213,16 +3541,60 @@ def make_app():
             if on != self.fullscreen_on:
                 self.fullscreen_on = on
                 self.header.set_visible(not on)
+                if not on:
+                    self.fs_bar.set_reveal_child(False)
                 if not on and self.slideshow_on:
                     self.stop_slideshow()
                 if self.kind == "image":
                     GLib.idle_add(lambda: (self.image_view.refit() if self.image_view.fit else None, False)[1])
 
-        def pointer_moved(self, y, height):
-            """In full screen (not a slideshow) the title bar comes back when
-            the pointer reaches the top."""
-            if self.fullscreen_on and not self.slideshow_on:
-                self.header.set_visible(y < 40)
+        def _pointer(self, _w, event):
+            """In full screen (not a slideshow) the full-screen bar slides in
+            when the pointer reaches the top, over the markup bar as anywhere,
+            and goes once it moves below the bars. In a slideshow a moving
+            pointer shows for a moment, then hides again. Nothing runs while
+            the pointer is still."""
+            if self.slideshow_on:
+                self._show_pointer()
+                return False
+            if not self.fullscreen_on:
+                return False
+            win = self.get_window()
+            if win is None:
+                return False
+            _w2, _x, y, _m = win.get_device_position(event.get_device())
+            shown = self.fs_bar.get_reveal_child()
+            if y < 40 and not shown:
+                name = self.title_label.get_text()
+                more = self.subtitle_label.get_text() if self.subtitle_label.get_visible() else ""
+                self.fs_title.set_text(name + ("  ·  " + more if more else ""))
+                self.fs_bar.set_reveal_child(True)
+            elif shown:
+                pos = self.fs_bar.translate_coordinates(self, 0, self.fs_bar.get_allocated_height())
+                if y > (pos[1] if pos else 0) + 64:
+                    self.fs_bar.set_reveal_child(False)
+            return False
+
+        def _cursor_on(self, widget, cursor):
+            win = widget.get_window()
+            if win is not None:
+                win.set_cursor(cursor)
+
+        def _hide_pointer(self):
+            self.pointer_source = 0
+            if self.slideshow_on:
+                blank = Gdk.Cursor.new_for_display(self.get_display(), Gdk.CursorType.BLANK_CURSOR)
+                for w in (self, self.image_view, self.pdf_view.area):
+                    self._cursor_on(w, blank)
+            return False
+
+        def _show_pointer(self):
+            if self.pointer_source:
+                GLib.source_remove(self.pointer_source)
+            else:
+                for w in (self, self.image_view, self.pdf_view.area):
+                    self._cursor_on(w, None)
+            self.pointer_source = GLib.timeout_add(1500, self._hide_pointer)     # once, after it stops
 
         # -- keys --
         def on_key(self, _w, event):
@@ -3230,6 +3602,7 @@ def make_app():
             ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
             shift = bool(event.state & Gdk.ModifierType.SHIFT_MASK)
             typing = isinstance(self.get_focus(), Gtk.Entry)
+            tool_buttons = list(self.image_tools.buttons.values()) + list(self.pdf_tools.buttons.values())
             if self.slideshow_on:
                 if key == Gdk.KEY_Escape or key == Gdk.KEY_F5:
                     self.stop_slideshow()
@@ -3284,6 +3657,10 @@ def make_app():
                     return False
             elif typing:
                 return False
+            elif self.get_focus() in tool_buttons and key in (
+                    Gdk.KEY_space, Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_Left, Gdk.KEY_Right,
+                    Gdk.KEY_Home, Gdk.KEY_End):
+                return False                         # a focused tool takes Space and the arrows
             elif self.kind == "image" and key in (Gdk.KEY_Left, Gdk.KEY_Page_Up, Gdk.KEY_BackSpace):
                 self.go(-1)
             elif self.kind == "image" and key in (Gdk.KEY_Right, Gdk.KEY_Page_Down, Gdk.KEY_space):
@@ -3292,21 +3669,25 @@ def make_app():
                 self.go(-1)
             elif self.kind == "pdf" and key in (Gdk.KEY_Page_Down, Gdk.KEY_Right):
                 self.go(1)
-            elif key == Gdk.KEY_Home and self.kind:
-                self.show_image(0) if self.kind == "image" else self.pdf_view.go_to_page(0)
-            elif key == Gdk.KEY_End and self.kind:
-                self.show_image(len(self.files) - 1) if self.kind == "image" \
-                    else self.pdf_view.go_to_page(len(self.pdf_pages()) - 1)
+            elif key in (Gdk.KEY_Home, Gdk.KEY_End) and self.kind:
+                last = key == Gdk.KEY_End
+                if self.kind == "image":            # through guard(): edits are never dropped unasked (audit 1)
+                    n = len(self.files) - 1 if last else 0
+                    if n != self.index:
+                        self.guard(lambda: self.show_image(n))
+                else:
+                    self.pdf_view.go_to_page(len(self.pdf_pages()) - 1 if last else 0)
             elif key == Gdk.KEY_Delete and self.kind == "image" and not self.selection:
                 self.trash_current()
             elif key in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
                 self.zoom_step(1.25)
             elif key in (Gdk.KEY_minus, Gdk.KEY_KP_Subtract):
                 self.zoom_step(0.8)
-            elif self.toolbar_rev.get_reveal_child() and self.kind == "image" and key in (Gdk.KEY_s, Gdk.KEY_d,
-                                                                                         Gdk.KEY_a, Gdk.KEY_t):
-                tool = {Gdk.KEY_s: "select", Gdk.KEY_d: "pen", Gdk.KEY_a: "arrow", Gdk.KEY_t: "text"}[key]
-                self.image_tools.set_active(tool)
+            elif self.toolbar_rev.get_reveal_child() and self.kind and \
+                    Gdk.keyval_to_lower(key) in {t[3] for t in (PDF_TOOLS if self.kind == "pdf" else IMAGE_TOOLS)}:
+                group, tools = (self.pdf_tools, PDF_TOOLS) if self.kind == "pdf" else (self.image_tools, IMAGE_TOOLS)
+                tool = {t[3]: t[0] for t in tools}[Gdk.keyval_to_lower(key)]
+                group.set_active(tool)
                 self.set_tool(tool)
             else:
                 return False
@@ -3335,8 +3716,7 @@ def make_app():
         def new_window(self, paths):
             win = PreviewWindow(self)
             win.show_all()
-            win.sidebar_rev.set_reveal_child(win.settings["sidebar"])
-            win.inspector_rev.set_reveal_child(win.settings["inspector"])
+            win.sidebar_rev.set_reveal_child(win.settings["sidebar"] and bool(paths))
             win.inspector_button.set_active(win.settings["inspector"])
             win.search_button.set_visible(False)
             win.update_ui()
@@ -3345,11 +3725,23 @@ def make_app():
                 win.open_paths(paths)
             return win
 
+        def empty_window(self):
+            """A window with nothing open, to open a file in rather than
+            starting another one (audit 18)."""
+            for win in self.get_windows():
+                if isinstance(win, PreviewWindow) and win.kind is None and not win.slideshow_on:
+                    return win
+            return None
+
         def do_command_line(self, cl):
             cwd = cl.get_cwd() or os.getcwd()
             args = [a for a in cl.get_arguments()[1:] if not a.startswith("-")]
             paths = [a if os.path.isabs(a) else os.path.join(cwd, a) for a in args]
-            if paths and all(pv.kind_of(p) == "image" for p in paths) or len(paths) <= 1:
+            empty = self.empty_window() if paths else None
+            if empty is not None:
+                empty.present()
+                empty.open_paths(paths)
+            elif paths and all(pv.kind_of(p) == "image" for p in paths) or len(paths) <= 1:
                 self.new_window(paths)
             else:
                 images = [p for p in paths if pv.kind_of(p) != "pdf"]

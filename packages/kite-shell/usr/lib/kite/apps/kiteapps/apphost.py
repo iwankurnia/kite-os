@@ -67,8 +67,6 @@ APPS = {
                  ("script", APPS_DIR + "/kite-text"), "make_app", APPS_DIR + "/kite-text"),
     "calc": _app("calc", "org.kiteos.Calculator", "kite-calc",
                  ("script", APPS_DIR + "/kite-calc"), "make_app", APPS_DIR + "/kite-calc"),
-    "images": _app("images", "org.kiteos.Images", "kite-images",
-                   ("script", APPS_DIR + "/kite-images"), "make_app", APPS_DIR + "/kite-images"),
     "screenshot": _app("screenshot", "org.kiteos.Screenshot", "kite-screenshot",
                        ("script", APPS_DIR + "/kite-screenshot-app"), "make_app",
                        APPS_DIR + "/kite-screenshot-app"),

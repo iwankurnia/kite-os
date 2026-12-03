@@ -11,9 +11,9 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 
 | status | names |
 |---|---|
-| alias | 169 |
+| alias | 170 |
 | left to the app | 8 |
-| present | 350 |
+| present | 364 |
 
 | name | status | wanted by |
 |---|---|---|
@@ -145,7 +145,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `document-print-symbolic` | present | (d) spec actions |
 | `document-properties-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `document-revert-symbolic` | alias | (d) spec actions |
-| `document-save-as-symbolic` | alias | (d) spec actions |
+| `document-save-as-symbolic` | alias | (a) kite-shell, (d) spec actions |
 | `document-save-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
 | `document-send-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `drive-harddisk` | present | (d) spec devices |
@@ -161,7 +161,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `edit-find-replace-symbolic` | alias | (a) kite-shell, (d) spec actions |
 | `edit-find-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
 | `edit-paste-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
-| `edit-redo-symbolic` | present | (c) GTK 3, (d) spec actions |
+| `edit-redo-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
 | `edit-rename-symbolic` | alias | (a) kite-shell |
 | `edit-select-all-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
 | `edit-undo-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
@@ -233,8 +233,8 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `format-text-direction-ltr-symbolic` | present | (d) spec actions |
 | `format-text-direction-rtl-symbolic` | present | (d) spec actions |
 | `format-text-italic-symbolic` | present | (d) spec actions |
-| `format-text-strikethrough-symbolic` | present | (d) spec actions |
-| `format-text-underline-symbolic` | present | (d) spec actions |
+| `format-text-strikethrough-symbolic` | present | (a) kite-shell, (d) spec actions |
+| `format-text-underline-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `fwupd` | present | (b) ISO list: fwupd |
 | `globe-symbolic` | alias | (a) kite-shell |
 | `go-bottom-symbolic` | present | (d) spec actions |
@@ -257,7 +257,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `image-loading` | present | (d) spec status |
 | `image-loading-symbolic` | alias | (d) spec status |
 | `image-missing` | present | (c) GTK 3, (d) spec status |
-| `image-missing-symbolic` | present | (d) spec status |
+| `image-missing-symbolic` | present | (a) kite-shell, (d) spec status |
 | `image-png` | alias | (e) .png |
 | `image-svg+xml` | alias | (e) .svg |
 | `image-webp` | alias | (e) .webp |
@@ -281,8 +281,23 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `kite-calc` | present | (a) kite-shell |
 | `kite-drivers` | present | (a) kite-system |
 | `kite-files` | present | (a) kite-shell |
-| `kite-images` | present | (a) kite-shell |
 | `kite-music` | present | (a) kite-shell |
+| `kite-preview` | present | (a) kite-shell |
+| `kite-preview-adjust-symbolic` | present | (a) kite-shell |
+| `kite-preview-arrow-symbolic` | present | (a) kite-shell |
+| `kite-preview-crop-symbolic` | present | (a) kite-shell |
+| `kite-preview-ellipse-symbolic` | present | (a) kite-shell |
+| `kite-preview-highlight-symbolic` | present | (a) kite-shell |
+| `kite-preview-line-symbolic` | present | (a) kite-shell |
+| `kite-preview-note-symbolic` | present | (a) kite-shell |
+| `kite-preview-page-insert-symbolic` | alias | (a) kite-shell |
+| `kite-preview-pen-symbolic` | present | (a) kite-shell |
+| `kite-preview-rect-symbolic` | present | (a) kite-shell |
+| `kite-preview-resize-symbolic` | present | (a) kite-shell |
+| `kite-preview-select-symbolic` | present | (a) kite-shell |
+| `kite-preview-sidebar-symbolic` | present | (a) kite-shell |
+| `kite-preview-slideshow-symbolic` | present | (a) kite-shell |
+| `kite-preview-textselect-symbolic` | present | (a) kite-shell |
 | `kite-screenshot` | present | (a) kite-shell |
 | `kite-shell-settings-symbolic` | alias | (a) kite-shell |
 | `kite-start-symbolic` | present | (a) kite-shell |
@@ -375,8 +390,8 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `non-starred-symbolic` | present | (c) GTK 3 |
 | `notifications-disabled-symbolic` | present | (a) kite-shell |
 | `notifications-symbolic` | present | (a) kite-shell |
-| `object-flip-horizontal-symbolic` | present | (d) spec actions |
-| `object-flip-vertical-symbolic` | present | (d) spec actions |
+| `object-flip-horizontal-symbolic` | present | (a) kite-shell, (d) spec actions |
+| `object-flip-vertical-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `object-rotate-left-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `object-rotate-right-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `object-select-symbolic` | present | (a) kite-shell, (c) GTK 3 |
@@ -542,5 +557,5 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `yad` | left to the app | (b) ISO list: yad (helper dialogs) |
 | `zoom-fit-best-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `zoom-in-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
-| `zoom-original-symbolic` | present | (c) GTK 3, (d) spec actions |
-| `zoom-out-symbolic` | present | (c) GTK 3, (d) spec actions |
+| `zoom-original-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
+| `zoom-out-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |

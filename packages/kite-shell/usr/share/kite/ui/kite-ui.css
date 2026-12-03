@@ -191,6 +191,9 @@ button.kite-pill:checked, button.kite-round:checked { background-color: @kite_fi
 button.kite-pill:disabled, button.kite-round:disabled { opacity: 0.45; }
 button.kite-pill.flat, button.kite-round.flat { background-color: transparent; }
 button.kite-pill.flat:hover, button.kite-round.flat:hover { background-color: @kite_fill_hover; }
+/* a flat toggle that is on shows it (the plain :checked rule above is less
+ * specific than the flat one) */
+button.kite-pill.flat:checked, button.kite-round.flat:checked { background-color: @kite_fill_active; }
 
 button.kite-pill.suggested-action, button.kite-round.suggested-action {
     background-color: @kite_accent;
@@ -310,6 +313,13 @@ entry.kite-field {
     background-color: @kite_surface;
 }
 entry.kite-field:focus { border-color: @kite_accent; box-shadow: inset 0 -1px @kite_accent; }
+/* several lines (kiteui.ask_text(multiline=True)): the field's frame round a text view */
+scrolledwindow.kite-field-lines {
+    border-radius: 5px;
+    border: 1px solid @kite_line;
+    background-color: @kite_surface;
+}
+scrolledwindow.kite-field-lines textview, scrolledwindow.kite-field-lines textview text { background-color: transparent; }
 entry.kite-pill.kite-search-bar, entry.kite-search-bar {
     border-radius: 999px;
     padding: 0 16px;
@@ -582,6 +592,7 @@ messagedialog .dialog-action-area button:focus, dialog .dialog-action-area butto
 menu, .context-menu { border-radius: 8px; padding: 4px; }
 menu menuitem { border-radius: 4px; min-height: 28px; padding: 2px 10px; }
 menu separator { margin: 4px 6px; }
+menu menuitem label.kite-menu-key { font-size: 9pt; margin-left: 24px; }
 
 /* ---- forms inside a dialog (change your password, a work Wi-Fi network,
  * a VPN, a fixed address ...) ----

@@ -45,6 +45,18 @@ gir1.2-gtksource-4
 gsettings-desktop-schemas
 dconf-gsettings-backend
 libglib2.0-bin
+# Preview (kite-preview: pictures and PDFs, 2026-12-03). PDFs through
+# Poppler's GLib binding: its library (libpoppler-glib8t64) is already here
+# for printing, this is only the typelib (29 KB to download, 111 KB
+# installed). WebP pictures: GdkPixbuf's loader, which also lets Preview
+# export WebP (11 KB + libwebpdemux2 113 KB; 183 KB installed); without it
+# a .webp did not open at all. qpdf: when PDF pages are moved, turned,
+# deleted or added, it copies the pages themselves, so links and form fields
+# survive (without it Preview draws the pages again through cairo);
+# libqpdf30 is already here for cups-filters: 153 KB, 341 KB installed.
+gir1.2-poppler-0.18
+webp-pixbuf-loader
+qpdf
 # Files: drives, the trash, archives
 gvfs
 gvfs-fuse

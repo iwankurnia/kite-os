@@ -711,6 +711,42 @@ sym("actions", "media-seek-forward", S_SEEK)
 sym("actions", "media-seek-backward", xf(S_SEEK, MIRROR))
 sym("actions", "media-view-subtitles", box(1.5, 3, 13, 10, 2)                       # Video: subtitles menu
     + line(4.5, 8.5, 8, 8.5, 1) + line(9.8, 8.5, 11.5, 8.5, 1) + line(4.5, 10.5, 6, 10.5, 1) + line(7.8, 10.5, 11.5, 10.5, 1))
+# Preview (kite-preview): its sidebar, markup tools and page actions.
+sym("actions", "kite-preview-sidebar", box(1.5, 2.5, 13, 11, 2) + line(6, 3, 6, 13))
+sym("actions", "kite-preview-crop",
+    pline([(4.5, 1.5), (4.5, 11.5), (14.5, 11.5)]) + pline([(1.5, 4.5), (11.5, 4.5), (11.5, 14.5)]))
+# the pen and the highlighter are outlines like the other tools, with only the
+# tip filled (as the arrow's head is); audit 2026-12-03 item 30
+sym("actions", "kite-preview-select",                   # a marquee: the corners and a dash on each side
+    pline([(2.5, 5.5), (2.5, 2.5), (5.5, 2.5)]) + pline([(10.5, 2.5), (13.5, 2.5), (13.5, 5.5)])
+    + pline([(13.5, 10.5), (13.5, 13.5), (10.5, 13.5)]) + pline([(5.5, 13.5), (2.5, 13.5), (2.5, 10.5)])
+    + line(7.5, 2.5, 8.5, 2.5) + line(7.5, 13.5, 8.5, 13.5) + line(2.5, 7.5, 2.5, 8.5) + line(13.5, 7.5, 13.5, 8.5))
+sym("actions", "kite-preview-pen",
+    rline([(11.3, 1.6), (14.4, 4.7), (6.6, 12.5), (3.5, 9.4)], 0.6, closed=True)
+    + rpoly([(3.0, 10.4), (5.6, 13.0), (2.0, 14.0)], 0.4))
+sym("actions", "kite-preview-line", line(2.75, 13.25, 13.25, 2.75))
+sym("actions", "kite-preview-arrow",
+    line(2.75, 13.25, 10.5, 5.5) + rpoly([(14.2, 1.8), (12.9, 8.4), (7.6, 3.1)], 0.6))
+sym("actions", "kite-preview-rect", box(2, 3.5, 12, 9, 1.5))
+sym("actions", "kite-preview-ellipse",
+    pline([(8 + 6 * math.cos(math.radians(a)), 8 + 4.6 * math.sin(math.radians(a))) for a in range(0, 360, 10)],
+          closed=True))
+sym("actions", "kite-preview-note",
+    rline([(2, 2.5), (14, 2.5), (14, 11), (7.5, 11), (4.5, 13.8), (4.5, 11), (2, 11)], 1.2, closed=True)
+    + line(5, 5.5, 11, 5.5, 1.3) + line(5, 8, 9, 8, 1.3))
+sym("actions", "kite-preview-highlight",
+    rline([(10.5, 1.5), (14.5, 5.5), (9.5, 10.5), (5.5, 6.5)], 0.6, closed=True)
+    + rpoly([(4.6, 7.6), (8.4, 11.4), (5.4, 12.4), (3.6, 10.6)], 0.4) + line(1.5, 14.5, 14.5, 14.5))
+sym("actions", "kite-preview-textselect",
+    line(5.25, 2.75, 10.75, 2.75) + line(5.25, 13.25, 10.75, 13.25) + line(8, 2.75, 8, 13.25))
+sym("actions", "kite-preview-adjust",
+    "".join(line(2.25, y, 13.75, y, 1.3) for y in (4, 8, 12))
+    + circle(5, 4, 1.9) + circle(11, 8, 1.9) + circle(7, 12, 1.9))
+sym("actions", "kite-preview-resize",                   # a frame with a two-way arrow across it (not "open in a window")
+    box(1, 1, 14, 14, 2.5) + line(4.5, 11.5, 11.5, 4.5)
+    + pline([(4.5, 8.5), (4.5, 11.5), (7.5, 11.5)]) + pline([(8.5, 4.5), (11.5, 4.5), (11.5, 7.5)]))
+sym("actions", "kite-preview-slideshow",
+    box(1.5, 2.5, 13, 9, 2) + rpoly([(6.6, 5), (10.2, 7), (6.6, 9)], 0.4) + line(5.5, 14, 10.5, 14))
 sym("actions", "media-eject",rpoly([(8, 2.6), (13.4, 9), (2.6, 9)], 1.1) + rrect(3, 11, 10, 2, 1))
 sym("actions", "pin", line(5.1, 2.6, 10.9, 2.6)
     + rline([(6.1, 2.6), (6.1, 6.6), (3.9, 9.6), (12.1, 9.6), (9.9, 6.6), (9.9, 2.6)], 0.7)
@@ -756,6 +792,7 @@ salias("actions/view-refresh", "emblems/emblem-synchronizing")
 salias("actions/document-edit", "edit-rename", "document-edit-sign")
 salias("actions/document-send", "mail-send", "send-to")
 salias("actions/document-save", "document-save-as")
+salias("actions/document-new", "kite-preview-page-insert")
 salias("actions/pin", "view-pin")
 salias("actions/starred", "places/user-bookmarks")
 salias("apps/applets-screenshooter", "screenshooter", "kite-screenshot")
@@ -1107,8 +1144,11 @@ sym("actions", "mail-reply-all", xf(S_UNDO, "translate(2 0)"), pline([(4.5, 9.5)
 salias("actions/edit-delete", "mail-mark-junk")
 sym("actions", "object-flip-horizontal", rline([(6.5, 3), (6.5, 13), (1.5, 13)], 0.5, 1, closed=True)
     + rpoly([(9.5, 3), (9.5, 13), (14.5, 13)], 0.5) + "".join(rrect(7.5, y, 1, 1, 0) for y in (2, 5, 8, 11, 14)))
-sym("actions", "object-flip-vertical", rline([(3, 6.5), (13, 6.5), (13, 1.5)], 0.5, 1, closed=True)
-    + rpoly([(3, 9.5), (13, 9.5), (13, 14.5)], 0.5) + "".join(rrect(x, 7.5, 1, 1, 0) for x in (2, 5, 8, 11, 14)))
+# upside down: a wedge and its mirror image across the dotted line, their long
+# sides away from it. Turning the drawing above a quarter, as before, made the
+# two halves one big "play" arrow (audit 2026-12-03 item 30).
+sym("actions", "object-flip-vertical", rline([(2.5, 1.5), (13.5, 1.5), (2.5, 6.5)], 0.5, 1, closed=True)
+    + rpoly([(2, 15), (14, 15), (2, 9)], 0.5) + "".join(rrect(x, 7.5, 1, 1, 0) for x in (2, 5, 8, 11, 14)))
 sym("actions", "tools-check-spelling", pline([(1.5, 10), (4.5, 2), (7.5, 10)], 1) + line(2.7, 7, 6.3, 7, 1)
     + pline([(7.5, 12), (9.5, 14), (14.5, 8.5)], 1))
 salias("actions/contact-new", "address-book-new")
@@ -1607,11 +1647,19 @@ app("kite-login-settings", [
 app("kite-generic", [
     shp(rrect(30, 30, 48, 48, 4), hue(GREY, 30, 78)),
     shp("".join(rrect(x, y, 13, 13, 2) for x in (38, 57) for y in (38, 57)), W_, 0.9, cast=False)])
-_pic = rrect(28, 32, 52, 44, 4)
-app("kite-images", [
-    shp(_pic, hue(CORAL, 32, 76)),
-    shp("M26,80 L26,70 L42,56 L54,67 L60,62 L82,78 L82,80 Z", W_, 0.85, clip=_pic, cast=False),
-    shp(circle(65, 45, 4.6), "#F6D9A8", cast=False)])
+# Preview (kite-preview, 2026-12-03: pictures and PDFs in one app): the Text
+# Editor's white page, its corner folded, standing behind the old Images print
+# in coral, so it reads as "a picture and a document" down to 16 px. The old
+# name kite-images, and image-viewer, are now this picture.
+_pv_page = rpoly([(44, 26), (69, 26), (80, 37), (80, 72), (44, 72)], [3, 1, 1, 3, 3])
+_pv_photo = rrect(28, 46, 42, 34, 4)
+app("kite-preview", [
+    shp(_pv_page, lg(0, 26, 0, 72, PAPER, PAPER2), stroke=LINE, sw=1.2, cast=True),
+    shp(rpoly([(69, 26), (80, 37), (71, 37), (69, 35)], [0.5, 0.5, 2, 2]), LIGHT, stroke=LINE, sw=1.2),
+    shp(line(50, 34, 63, 34, 3) + line(50, 41, 74, 41, 3), BLUE, cast=False),
+    shp(_pv_photo, hue(CORAL, 46, 80)),
+    shp("M26,82 L26,74 L39,63 L49,71 L54,67 L72,80 L72,82 Z", W_, 0.85, clip=_pv_photo, cast=False),
+    shp(circle(58, 55, 3.8), "#F6D9A8", cast=False)])
 app("kite-weather", [
     shp(circle(44.5, 44, 11), hue("#E9A93B", 33, 55)),
     shp(circle(46, 63, 9.5) + circle(59.5, 56, 12.5) + circle(71, 63, 9.5) + rrect(46, 59, 25, 13.5, 0),
@@ -1719,7 +1767,7 @@ alias("scalable/apps/kite-settings", "preferences-system", "preferences-desktop"
 alias("scalable/apps/kite-tasks", "utilities-system-monitor", "kite-task-manager")
 alias("scalable/apps/kite-apps", "system-software-install", "kite-app-centre")
 alias("scalable/apps/kite-screenshot", "applets-screenshooter", "org.xfce.screenshooter")
-alias("scalable/apps/kite-images", "image-viewer", "org.xfce.ristretto")
+alias("scalable/apps/kite-preview", "kite-images", "image-viewer", "org.xfce.ristretto")
 alias("scalable/apps/kite-video", "multimedia-video-player")
 alias("scalable/apps/kite-music", "multimedia-audio-player")
 alias("scalable/apps/kite-generic", "application-default-icon", "application-x-executable-app")

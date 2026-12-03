@@ -19,7 +19,7 @@ VIEWS = [
      "geometry": {"x": 0, "y": 0, "width": 0, "height": 0}},
     {"app-id": "kite-screenshot", "title": "Screenshot", "layer": "workspace", "mapped": True,
      "geometry": {"x": 10, "y": 10, "width": 500, "height": 400}},
-    {"app-id": "kite-images", "title": "Images", "layer": "workspace", "mapped": False,
+    {"app-id": "kite-preview", "title": "Preview", "layer": "workspace", "mapped": False,
      "geometry": {"x": 1, "y": 1, "width": 50, "height": 50}},
     "junk",
 ]
