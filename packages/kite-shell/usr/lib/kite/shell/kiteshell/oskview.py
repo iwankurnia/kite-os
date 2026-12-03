@@ -41,7 +41,13 @@ from . import oskmodel as M  # noqa: E402
 
 NAMESPACE = "kite-osk"
 SLIDE_MS = 180
+# Test-only hooks for the animation audit (docs/KEYBOARD.md), off unless set: KITE_OSK_SLOW=12 makes the
+# slide 12 times slower, KITE_OSK_FRAMELOG=1 prints each frame's time and offset.
+SLOW = float(os.environ.get("KITE_OSK_SLOW", "1") or 1)
+FRAMELOG = bool(os.environ.get("KITE_OSK_FRAMELOG"))
 HIDE_DELAY_MS = 120          # a field to field move is deactivate then activate: do not blink
+WARM_MS = 250                     # how long the start-up mapping (Keyboard.warm) stays
+STARTUP_GRACE_MS = 700            # see run(): no window before the main loop has settled
 RETRY_MS, RETRY_TIMES = 400, 15      # the compositor loads the plug-in just after the tile is switched on
 
 
@@ -67,6 +73,7 @@ class Relay:
         return self.target.tap(name) if self.target else False
 
 
+
 class Press:
     """A finger (or the mouse) down on the keyboard."""
 
@@ -87,10 +94,11 @@ class Board(Gtk.DrawingArea):
         self.shift = M.Shift()
         self.rows = M.layout(self.page)
         self.sizes = M.board_size(1366, 768)
+        self.ppmm_x = None                  # px per mm across, when the output reports its size
+        self.stroke = M.stroke_width(self.sizes[0])
         self.offset = 0.0
         self.headroom = 70
         self.presses = []
-        self.on_hide = lambda: None
         self.colours = {}
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
                         | Gdk.EventMask.BUTTON1_MOTION_MASK | Gdk.EventMask.TOUCH_MASK)
@@ -113,9 +121,11 @@ class Board(Gtk.DrawingArea):
         self.shift.reset()
         self.set_page(page)
 
-    def set_sizes(self, sizes):
+    def set_sizes(self, sizes, ppmm_x=None):
         self.sizes = sizes
+        self.ppmm_x = ppmm_x
         key_h, _gap, _w, board_h = sizes
+        self.stroke = M.stroke_width(key_h)
         self.headroom = int(key_h * 1.5)
         self.set_size_request(-1, self.headroom + board_h)
         self.queue_draw()
@@ -125,15 +135,16 @@ class Board(Gtk.DrawingArea):
         """(x0, y0, rows_rects): the keyboard's left edge, its top (below
         the clear space) and [(y, h, [(x, w)])] relative to them."""
         key_h, gap, board_w, _h = self.sizes
-        x0 = max(0, (width - board_w) // 2)
-        pad = gap + 3
-        y0 = self.headroom + pad
+        side = M.side_margin(gap)
+        x0 = max(0, (width - board_w) // 2) + side
+        y0 = self.headroom + gap
         out = []
         for i, row in enumerate(self.rows):
-            out.append((i * (key_h + gap), key_h, M.row_rects(row, board_w, gap)))
+            out.append((i * (key_h + gap), key_h, M.row_rects(row, board_w - 2 * side, gap)))
         return x0, y0, out
 
     def cell_at(self, x, y):
+        """(row, column) of the key under the point, or None."""
         x0, y0, rects = self.geometry(self.get_allocated_width())
         return M.key_at(rects, x - x0, y - y0)
 
@@ -177,7 +188,7 @@ class Board(Gtk.DrawingArea):
         """The pictures on Shift, Backspace, Enter and Hide, drawn as paths."""
         cx, cy, s = x + w / 2, y + h / 2, min(w, h) * 0.26
         self.paint(cr, rgba)
-        cr.set_line_width(max(1.6, s / 5))
+        cr.set_line_width(self.stroke)
         cr.set_line_cap(1)
         cr.set_line_join(1)
         if kind == M.SHIFT:
@@ -214,11 +225,6 @@ class Board(Gtk.DrawingArea):
             cr.move_to(cx - s * 0.1, cy - s * 0.6)
             cr.line_to(cx - s * 0.9, cy + s * 0.2)
             cr.line_to(cx - s * 0.1, cy + s * 1.0)
-            cr.stroke()
-        elif kind == M.HIDE:
-            cr.move_to(cx - s * 0.9, cy - s * 0.35)
-            cr.line_to(cx, cy + s * 0.5)
-            cr.line_to(cx + s * 0.9, cy - s * 0.35)
             cr.stroke()
 
     def on_draw(self, _w, cr):
@@ -268,11 +274,11 @@ class Board(Gtk.DrawingArea):
                 on_fill = on_accent if fill is accent else ink
                 if k.kind == M.CHAR:
                     self.text(cr, k.shown(self.shift.on), x, y, cw, rh, rh * 0.42, ink)
-                    if is_down:
+                    if is_down and M.popup_wanted(cw, rh, self.ppmm_x):
                         popup = (x, y, cw, rh, k.shown(self.shift.on))
                 elif k.kind == M.SPACE:
                     pass
-                elif k.kind in (M.SHIFT, M.BACKSPACE, M.ENTER, M.HIDE):
+                elif k.kind in (M.SHIFT, M.BACKSPACE, M.ENTER):
                     self.glyph(cr, k.kind, x, y, cw, rh, on_fill, filled=(self.shift.state == M.CAPS))
                     if k.kind == M.SHIFT and self.shift.state == M.CAPS:
                         self.paint(cr, on_accent)
@@ -314,9 +320,6 @@ class Board(Gtk.DrawingArea):
         elif key.kind == M.PAGE:
             self.presses.remove(press)
             self.set_page(key.page)
-        elif key.kind == M.HIDE:
-            self.presses.remove(press)
-            self.on_hide()
         elif key.kind == M.BACKSPACE:
             self.send.tap("BackSpace")
             press.repeat_delay = GLib.timeout_add(M.REPEAT_DELAY_MS, self.start_repeat, press)
@@ -444,9 +447,13 @@ class Keyboard:
         self.hide_timer = 0
         self.tick = 0
         self.leaving = False
+        self.zone_on = False              # the exclusive zone is held while the keyboard is fully up
+        self.announce_timer = 0
 
     # ---- called by the Wayland side ----
     def activate(self, purpose=0):
+        if FRAMELOG:
+            log("activate shown=%s leaving=%s win=%s" % (self.shown, self.leaving, self.win is not None))
         self.cancel_hide_timer()
         was = self.vis.shown
         want = self.vis.activate()
@@ -460,6 +467,8 @@ class Keyboard:
             self.board.set_page(M.page_for(purpose))
 
     def deactivate(self):
+        if FRAMELOG:
+            log("deactivate shown=%s" % self.shown)
         self.vis.deactivate()
         if self.shown and not self.hide_timer:
             self.hide_timer = GLib.timeout_add(HIDE_DELAY_MS, self.hide_due)
@@ -491,9 +500,22 @@ class Keyboard:
         if monitor is None and display is not None:
             monitor = display.get_primary_monitor() or (display.get_monitor(0) if display.get_n_monitors() else None)
         if monitor is None:
-            return 1366, 768
+            return 1366, 768, 0, 0
         g = monitor.get_geometry()
-        return g.width, g.height
+        mm_w, mm_h = monitor.get_width_mm(), monitor.get_height_mm()
+        override = os.environ.get("KITE_OSK_MM", "")          # test hook: "70x150" = the output's size in mm
+        if "x" in override:
+            try:
+                mm_w, mm_h = (int(v) for v in override.split("x", 1))
+            except ValueError:
+                pass
+        return g.width, g.height, mm_w, mm_h
+
+    def plan(self):
+        """(sizes, px per mm across or None) for the main screen as it is now."""
+        sw, sh, mm_w, mm_h = self.monitor_size()
+        ppmm = M.physical(sw, sh, mm_w, mm_h)
+        return M.board_size(sw, sh, mm_w, mm_h), (ppmm[0] if ppmm else None)
 
     def build(self):
         gi.require_version("GtkLayerShell", "0.1")
@@ -515,14 +537,67 @@ class Keyboard:
             win.set_visual(visual)
         win.connect("delete-event", lambda *_: True)
         self.board = Board(self.send)
-        self.board.on_hide = self.hide_key
         win.add(self.board)
         self.win = win
         self.L = L if L.is_supported() else None
         win.connect("size-allocate", self.on_size)
 
+    def apply_sizes(self, plan):
+        sizes, ppmm_x = plan
+        self.board.set_sizes(sizes, ppmm_x)
+        self.set_zone()
+        self.win.set_size_request(-1, self.board.headroom + sizes[3])
+
+    def set_zone(self):
+        """The space the keyboard takes from windows and the taskbar: held only while it is
+        fully up, so that the desktop resizes once, when the keyboard has covered the
+        bottom (opening) or has begun to go (closing), never with a gap or a jump."""
+        if self.L is not None:
+            self.L.set_exclusive_zone(self.win, self.board.sizes[3] if self.zone_on else -1)
+
+    def settled(self):
+        """The slide up has finished: take the space, then tell the shell."""
+        if not self.shown or self.leaving:
+            return
+        self.publish(M.OPENING)                # the shell lets go of the taskbar's space first
+        if self.announce_timer:
+            GLib.source_remove(self.announce_timer)
+        self.announce_timer = GLib.timeout_add(M.SETTLE_MS, self.take_zone)
+
+    def publish(self, state):
+        """Tell the shell (state file, see oskmodel) that the keyboard is on screen or gone."""
+        path = M.state_path(os.environ)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(state + "\n")
+        except OSError as e:
+            log("state file: %s" % e)
+
+    def take_zone(self):
+        """Second step of opening: take the space (windows resize once), then tell the shell."""
+        if self.shown and not self.leaving:
+            self.zone_on = True
+            self.set_zone()
+            self.announce_timer = GLib.timeout_add(M.SETTLE_MS, self.announce)
+        else:
+            self.announce_timer = 0
+        return GLib.SOURCE_REMOVE
+
+    def announce(self):
+        self.announce_timer = 0
+        if self.shown and not self.leaving and self.zone_on:
+            self.publish(M.SHOWN)
+        return GLib.SOURCE_REMOVE
+
     def on_size(self, _w, alloc):
         import cairo
+        if self.shown and not self.leaving:
+            # the screen turned (portrait, landscape) or changed size while shown:
+            # the window's width is the output's width now
+            plan = self.plan()
+            if plan[0] != self.board.sizes:
+                self.apply_sizes(plan)
         _k, _g, _bw, board_h = self.board.sizes
         region = cairo.Region(cairo.RectangleInt(0, self.board.headroom, alloc.width, board_h))
         gdk = self.win.get_window()
@@ -541,20 +616,38 @@ class Keyboard:
             self.build()
         if self.shown and not self.leaving:
             return
-        sw, sh = self.monitor_size()
-        sizes = M.board_size(sw, sh)
-        self.board.set_sizes(sizes)
-        if self.L is not None:
-            self.L.set_exclusive_zone(self.win, sizes[3])
-        self.win.set_size_request(-1, self.board.headroom + sizes[3])
+        plan = self.plan()
+        sizes = plan[0]
+        self.apply_sizes(plan)
         self.board.set_page(M.page_for(purpose))
         total = self.board.headroom + sizes[3]
         self.leaving = False
         if not self.shown:
             self.board.offset = 0 if self.reduce_motion() else float(total)
+            self.zone_on = False
+            self.set_zone()
             self.shown = True
             self.win.show_all()
-        self.slide(0.0)
+        self.slide(0.0, then=self.settled)
+
+    def warm(self):
+        """Map the window once, invisibly (the board is drawn off-screen), a moment after
+        start-up and unmap it again. A layer-shell window that is mapped for the first
+        time by a text field's focus does not always get its first frame; one that has
+        been mapped before does."""
+        if self.win is not None:
+            return
+        self.build()
+        plan = self.plan()
+        self.apply_sizes(plan)
+        self.board.offset = float(self.board.headroom + plan[0][3])
+        self.win.show_all()
+        GLib.timeout_add(WARM_MS, self.unwarm)
+
+    def unwarm(self):
+        if not self.shown:
+            self.win.hide()
+        return GLib.SOURCE_REMOVE
 
     def hide(self):
         if not self.shown or self.leaving:
@@ -563,6 +656,12 @@ class Keyboard:
         self.board.cancel_presses()
         total = self.board.headroom + self.board.sizes[3]
         self.leaving = True
+        self.zone_on = False                   # windows and the taskbar start to take the space back
+        if self.announce_timer:
+            GLib.source_remove(self.announce_timer)
+            self.announce_timer = 0
+        self.publish(M.HIDDEN)
+        self.set_zone()
         self.slide(float(total), then=self.unmap)
 
     def unmap(self):
@@ -588,8 +687,10 @@ class Keyboard:
             now = clock.get_frame_time()
             if t0[0] is None:
                 t0[0] = now
-            t = (now - t0[0]) / 1000.0 / SLIDE_MS
+            t = (now - t0[0]) / 1000.0 / (SLIDE_MS * SLOW)
             self.board.offset = start + (target - start) * ease_out(t)
+            if FRAMELOG:
+                log("frame %.1f ms offset %.1f" % ((now - t0[0]) / 1000.0, self.board.offset))
             widget.queue_draw()
             if t >= 1.0:
                 self.board.offset = target
@@ -614,12 +715,38 @@ def run():
     from . import oskwl
     load_styles()
     loop = GLib.MainLoop()
+    waiting = []                         # events that came before the grace period ended
+    ready = [False]
+
+    def later(call):
+        if ready[0]:
+            GLib.idle_add(lambda: call() and False)
+        else:
+            waiting.append(call)
+
+    def grace_over():
+        keyboard.warm()                  # the window is mapped once, invisibly; events wait for that
+        GLib.timeout_add(WARM_MS + 100, flush)
+        return GLib.SOURCE_REMOVE
+
+    def flush():
+        ready[0] = True
+        for call in waiting:
+            call()
+        del waiting[:]
+        return GLib.SOURCE_REMOVE
+    GLib.timeout_add(STARTUP_GRACE_MS, grace_over)
     relay = Relay()
     keyboard = Keyboard(relay)           # made first: a field that is already focused activates while connecting
     client = None
     for attempt in range(RETRY_TIMES):
         try:
-            client = oskwl.ImeClient(lambda h, p: keyboard.activate(p), lambda: keyboard.deactivate())
+            # A field that is already focused activates while connecting. Showing the window
+            # that early leaves it unmapped for good (the first frame never comes), so events
+            # wait until the main loop has run for STARTUP_GRACE_MS, in their order.
+            client = oskwl.ImeClient(
+                lambda h, p: later(lambda: keyboard.activate(p)),
+                lambda: later(keyboard.deactivate))
             break
         except oskwl.Unavailable as e:
             if attempt == RETRY_TIMES - 1:
@@ -640,8 +767,12 @@ def run():
     import signal
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, lambda: loop.quit() or GLib.SOURCE_REMOVE)
+    # The taskbar's Hide button (kiteshell/panel.py) sends SIGUSR1: an event, nothing polls.
+    GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR1,
+                         lambda: (keyboard.hide_key(), GLib.SOURCE_CONTINUE)[1])
     log("ready")
     loop.run()
+    keyboard.publish(M.HIDDEN)
     client.close()
     return 0
 

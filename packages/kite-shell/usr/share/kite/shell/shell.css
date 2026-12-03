@@ -135,6 +135,9 @@ window.kite-panel button.tray-item { min-width: 32px; }
 window.kite-panel button.tray-more { min-width: 28px; }
 window.kite-panel button.quick { padding: 0 12px; }
 window.kite-panel button.layout { padding: 0 8px; font-size: 9pt; }
+/* Hide keyboard, the very left of the bar while the on-screen keyboard is up: as big as
+ * an app's button (40 x 36), its chevron drawn thin by kiteshell/panel.py. */
+window.kite-panel button.hide-keyboard { min-width: 40px; min-height: 36px; border-radius: 5px; }
 window.kite-panel button.clock { padding: 0 10px; }
 window.kite-panel .clock-time { font-size: 9pt; font-weight: 600; }
 window.kite-panel .clock-date { font-size: 8.5pt; color: @shell_muted; }

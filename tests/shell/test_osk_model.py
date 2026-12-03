@@ -18,7 +18,7 @@ def test_letters_are_qwerty_with_the_special_keys():
     assert text_of(rows)[:3] == ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
     assert rows[2][0].kind == M.SHIFT and rows[2][-1].kind == M.BACKSPACE
     kinds = [k.kind for k in rows[3]]
-    assert kinds == [M.PAGE, M.CHAR, M.SPACE, M.CHAR, M.HIDE, M.ENTER]
+    assert kinds == [M.PAGE, M.CHAR, M.SPACE, M.CHAR, M.ENTER]
     assert rows[3][0].page == M.NUMBERS
 
 
@@ -36,7 +36,8 @@ def test_number_and_symbol_pages_lead_back_and_forth():
     assert numbers[3][0].page == M.LETTERS and symbols[3][0].page == M.LETTERS
     for rows in (numbers, symbols):
         assert any(k.kind == M.BACKSPACE for k in rows[2])
-        assert any(k.kind == M.ENTER for k in rows[3]) and any(k.kind == M.HIDE for k in rows[3])
+        assert any(k.kind == M.ENTER for k in rows[3])
+        assert not any(k.kind == M.HIDE for r in rows for k in r)
         assert any(k.kind == M.SPACE for k in rows[3])
 
 
@@ -117,7 +118,170 @@ def test_key_at_finds_keys_and_forgives_gaps():
 
 def test_board_size_scales_and_is_capped():
     key_h, gap, width, height = M.board_size(1366, 768)
-    assert 44 <= key_h <= 76 and width == 1180 and height > 4 * key_h
+    assert M.MIN_KEY <= key_h <= M.MAX_KEY and width == 1180 and height > 4 * key_h
     assert M.board_size(800, 480)[2] == 800
-    assert M.board_size(3840, 2160)[0] == 76 and M.board_size(3840, 2160)[2] == 1180
-    assert M.board_size(1000, 300)[0] == 44
+    assert M.board_size(3840, 2160)[0] == M.MAX_KEY and M.board_size(3840, 2160)[2] == 1180
+    assert M.board_size(1000, 300)[0] == M.MIN_KEY
+
+
+def test_size_unknown_keys_are_an_eighteenth_of_the_height_and_smaller_than_before():
+    assert M.board_size(1668, 998)[0] == 998 // 18 == 55
+    assert M.board_size(998, 1668)[0] == M.MAX_KEY            # 1668 // 18 = 92, held to 60
+    for w, h in ((1668, 998), (998, 1668)):
+        assert M.board_size(w, h)[3] / h < 0.31               # was 40 % and 25 %
+    assert M.board_size(998, 1668)[3] / 1668 < 0.20
+
+
+def test_height_is_capped_at_forty_per_cent_of_the_screen():
+    for w, h in ((1366, 768), (1668, 998), (998, 1668), (800, 1280), (480, 800), (360, 640), (1920, 1080),
+                 (3840, 2160), (1280, 600)):
+        key_h, gap, width, height = M.board_size(w, h)
+        assert height <= M.MAX_SHARE * h + 1e-6, (w, h, height)
+        assert M.MIN_KEY <= key_h <= M.MAX_KEY
+
+
+def test_the_floor_wins_on_a_very_short_screen():
+    key_h, _gap, _w, height = M.board_size(800, 300)
+    assert key_h == M.MIN_KEY and height > 0.4 * 300
+
+
+def test_physical_size_sets_the_key_height_in_mm():
+    # a phone, 68 x 148 mm, 1080 x 2340 px: 7.5 mm keys
+    key_h, _g, _w, height = M.board_size(1080, 2340, 68, 148)
+    assert abs(key_h / (2340 / 148.0) - 7.5) < 0.2
+    # a tablet, 160 x 250 mm, 1600 x 2560: more than a phone, 9 mm from a 300 mm diagonal
+    key_t = M.board_size(1600, 2560, 160, 250)[0] / (2560 / 250.0)
+    assert 7.5 < key_t < 9.0 + 0.2
+    assert abs(M.key_height_mm(200, 260) - 9.0) < 1e-9 and M.key_height_mm(60, 130) == 7.5
+    assert M.key_height_mm(100, 160) < M.key_height_mm(150, 230)
+
+
+def test_physical_size_falls_back_when_the_output_reports_none_or_nonsense():
+    assert M.physical(1668, 998, 0, 0) is None and M.physical(1668, 998, None, None) is None
+    assert M.physical(1668, 998, 3, 2) is None                 # 12000 dpi: nonsense
+    assert M.physical(1668, 998, 100000, 60000) is None
+    assert M.board_size(1668, 998, 0, 0) == M.board_size(1668, 998)
+    assert M.physical(1080, 2340, 68, 148) is not None
+
+
+def test_physical_keys_stay_under_the_share_and_above_the_floor():
+    for w, h, mw, mh in ((1080, 2340, 68, 148), (1600, 2560, 160, 250), (1920, 1080, 344, 194),
+                         (1366, 768, 293, 165), (2560, 1600, 286, 179)):
+        key_h, _g, _w, height = M.board_size(w, h, mw, mh)
+        assert M.MIN_KEY <= key_h and height <= max(M.MAX_SHARE * h, 4 * M.MIN_KEY + 70) + 1
+
+
+def test_the_popup_shows_on_a_small_key_and_not_on_a_big_one():
+    phone = 1080 / 68.0                                         # px per mm across
+    assert M.popup_wanted(1080 / 10.0, 177, phone)              # 6.8 mm wide: pop-up
+    tablet = 1600 / 160.0
+    assert not M.popup_wanted(1600 / 10.0, 90, tablet)          # 16 mm wide: none
+    assert M.popup_wanted(7.9 * 10, 100, 10) and not M.popup_wanted(8.1 * 10, 100, 10)
+    # size unknown: key width against the font size
+    assert not M.popup_wanted(90, 55)                           # portrait VM: a 90 px key, 23 px font
+    assert M.popup_wanted(40, 55)                               # a 40 px key is narrower than 2.2 fonts
+    assert M.popup_wanted(M.POPUP_FONT_RATIO * M.FONT_SHARE * 60 - 1, 60)
+    assert not M.popup_wanted(M.POPUP_FONT_RATIO * M.FONT_SHARE * 60 + 1, 60)
+
+
+def test_icon_strokes_follow_the_font_not_the_key_size_alone():
+    for key_h in (40, 55, 64, 90):
+        font = key_h * M.FONT_SHARE
+        assert abs(M.stroke_width(key_h) - max(1.2, font * M.STROKE_SHARE)) < 1e-9
+        assert M.stroke_width(key_h) <= font * 0.1                # as thin as a font's stems (about 0.085 em)
+
+
+def test_keys_have_side_margins_inside_the_board():
+    for w, h in ((998, 1668), (1668, 998), (360, 800)):
+        key_h, gap, width, _h = M.board_size(w, h)
+        side = M.side_margin(gap)
+        assert side >= 4
+        for row in M.layout(M.LETTERS):
+            rects = M.row_rects(row, width - 2 * side, gap)
+            assert side + rects[0][0] >= side and side + rects[-1][0] + rects[-1][1] <= width - side + 1e-6
+
+
+def test_portrait_fits_the_width_and_keys_are_not_tall_and_thin():
+    key_h, gap, width, height = M.board_size(998, 1668)
+    assert width == 998 and height / 1668 < 0.25
+    for w in (360, 480, 600, 800):
+        key_h, gap, width, _h = M.board_size(w, 2 * w)
+        unit = (width - 2 * M.side_margin(gap) - 9 * gap) / 10.0
+        assert width == w
+        assert key_h <= max(M.MIN_KEY, int(unit * M.KEY_ASPECT))
+
+
+def test_rows_fit_a_portrait_width():
+    key_h, gap, width, _h = M.board_size(998, 1668)
+    for page in M.PAGES:
+        for row in M.layout(page):
+            rects = M.row_rects(row, width, gap)
+            assert rects[0][0] >= 0 and rects[-1][0] + rects[-1][1] <= width + 1e-6
+
+
+def test_bottom_row_is_symmetric_and_the_space_bar_is_centred():
+    for page in M.PAGES:
+        row = M.layout(page)[3]
+        i = [k.kind for k in row].index(M.SPACE)
+        left, right = sum(k.width for k in row[:i]), sum(k.width for k in row[i + 1:])
+        assert left == right, page
+        for width in (998, 1366, 1180, 400):
+            x, w = M.row_rects(row, width, 6)[i]
+            assert abs((x + w / 2) - width / 2) < 1e-6, (page, width)
+
+
+def test_enter_is_as_wide_as_backspace():
+    for page in M.PAGES:
+        rows = M.layout(page)
+        bs = [k.width for r in rows for k in r if k.kind == M.BACKSPACE]
+        en = [k.width for r in rows for k in r if k.kind == M.ENTER]
+        assert bs and en and bs[0] == en[0], page
+
+
+def test_board_has_no_hide_strip_and_the_hide_key_is_not_in_the_rows():
+    for sw, sh in ((1366, 768), (998, 1668), (1920, 1080)):
+        key_h, gap, w, h = M.board_size(sw, sh)
+        assert h == gap + 4 * key_h + 3 * gap + (gap + 3)       # a gap, four rows, the bottom pad
+        assert not hasattr(M, "strip_h") and not hasattr(M, "hide_rect")
+    for page in M.PAGES:
+        assert all(k.kind != M.HIDE for r in M.layout(page) for k in r)
+
+
+def test_taskbar_hide_button_is_shown_only_while_the_keyboard_is_up():
+    assert M.hide_button_visible(M.OPENING) and M.hide_button_visible(M.SHOWN)
+    assert not M.hide_button_visible(M.HIDDEN)
+    assert not M.hide_button_visible(M.parse_state("garbage"))     # a dead keyboard leaves state hidden
+
+
+def test_taskbar_order_state_file_and_zone_rules():
+    nl = chr(10)
+    assert M.state_path({"XDG_RUNTIME_DIR": "/run/user/1000"}) == "/run/user/1000/kite/osk-state"
+    assert M.state_path({}) == "/tmp/kite/osk-state"
+    assert M.parse_state("shown" + nl) == M.SHOWN and M.parse_state(" opening ") == M.OPENING
+    assert M.parse_state("hidden" + nl) == M.HIDDEN and M.parse_state("") == M.HIDDEN and M.parse_state(None) == M.HIDDEN
+    assert M.parse_state("garbage") == M.HIDDEN
+    # while the keyboard opens the taskbar gives up its space so that the keyboard registers first
+    assert M.taskbar_zone(M.OPENING, 48) == 0
+    assert M.taskbar_zone(M.SHOWN, 48) == 48 and M.taskbar_zone(M.HIDDEN, 48) == 48
+    assert M.taskbar_zone(M.OPENING, 0) == 0 and M.taskbar_zone(M.SHOWN, 0) == 0     # auto-hide: no space either way
+    assert 0 < M.SETTLE_MS < 300
+
+
+def test_opening_order_keyboard_registers_before_the_taskbar():
+    """Replays the three steps against a model of Wayfire's rule: reserved areas stack in the
+    order they registered; the first one is at the screen's edge."""
+    reserved = []                                   # [name] in registration order; the taskbar is first
+
+    def set_zone(name, zone):
+        if name in reserved:
+            reserved.remove(name)
+        if zone > 0:
+            reserved.append(name)
+    set_zone("taskbar", 48)
+    # keyboard slides in with zone -1: nothing registers; fully up -> OPENING
+    set_zone("taskbar", M.taskbar_zone(M.OPENING, 48))
+    set_zone("keyboard", 300)                       # the keyboard takes its zone
+    set_zone("taskbar", M.taskbar_zone(M.SHOWN, 48))
+    assert reserved == ["keyboard", "taskbar"]      # keyboard at the edge, taskbar above it
+    set_zone("keyboard", 0)                         # closing: the zone goes
+    assert reserved == ["taskbar"]

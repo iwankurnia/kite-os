@@ -225,7 +225,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell  # noqa: E402
 
-from . import autohide, popup, shellconf  # noqa: E402
+from . import autohide, oskmodel, popup, shellconf  # noqa: E402
 
 NAMESPACE = "kite-panel"
 HEIGHT = 40
@@ -308,6 +308,7 @@ class Panel:
         self.reveal.connect("notify::child-revealed", self.on_revealed)
         self.window.add(self.reveal)
         self.hide_mode = "off"
+        self.keyboard_state = oskmodel.HIDDEN
         self.pointer_in = False
         self.covered = False
         self.hide_due = 0
@@ -319,6 +320,24 @@ class Panel:
         # A menu of the bar (an app's, the tray's) takes a grab while it is
         # open: the bar stays up until it closes.
         self.bar.connect("grab-notify", lambda _w, was: autohide.hold("menu", not was))
+
+        # Hide keyboard: the very left of the bar, only while the keyboard is up. In the
+        # centred layout the group is the bar's centre widget, which GTK centres on the
+        # whole bar, so this lone button never moves it.
+        self.hide_kb = Gtk.Button()
+        self.hide_kb.set_valign(Gtk.Align.CENTER)
+        self.hide_kb.get_style_context().add_class("panel-button")
+        self.hide_kb.get_style_context().add_class("hide-keyboard")
+        chevron = Gtk.DrawingArea()
+        chevron.set_size_request(ICON, ICON)
+        chevron.connect("draw", self.draw_chevron)
+        self.hide_kb.add(chevron)
+        self.hide_kb.set_tooltip_text("Hide keyboard")
+        self.hide_kb.get_accessible().set_name("Hide keyboard")
+        self.hide_kb.connect("clicked", self.on_hide_keyboard)
+        self.hide_kb.set_no_show_all(True)
+        chevron.show()
+        self.bar.pack_start(self.hide_kb, False, False, 0)
 
         self.group = Gtk.Box(spacing=2)
         self.group.get_style_context().add_class("panel-group")
@@ -871,13 +890,44 @@ class Panel:
         if autohide.KEY in keys:
             self.apply_autohide()
 
+    # ---- order against the on-screen keyboard (osk.py, oskmodel) ----
+    def follow_keyboard(self, state):
+        """The keyboard's state (oskmodel): while it is opening the taskbar lets go of its
+        space (zone 0) and takes it back afterwards, registering last, which puts it above
+        the keyboard (Wayfire stacks reserved areas in the order they registered)."""
+        self.keyboard_state = state
+        self.hide_kb.set_visible(oskmodel.hide_button_visible(state))
+        self.apply_zone()
+
+    def draw_chevron(self, area, cr):
+        """A thin chevron-down, in the text colour, the keyboard's stroke weight."""
+        w, h = area.get_allocated_width(), area.get_allocated_height()
+        c = area.get_style_context().get_color(Gtk.StateFlags.NORMAL)
+        cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
+        cr.set_line_width(1.4)
+        cr.set_line_cap(1)
+        cr.set_line_join(1)
+        cr.move_to(w / 2 - 5.5, h / 2 - 2.5)
+        cr.line_to(w / 2, h / 2 + 3)
+        cr.line_to(w / 2 + 5.5, h / 2 - 2.5)
+        cr.stroke()
+        return False
+
+    def on_hide_keyboard(self, _button):
+        from . import osk
+        osk.hide_keyboard()
+
+    def apply_zone(self):
+        zone = HEIGHT if self.hide_mode == "off" else 0
+        GtkLayerShell.set_exclusive_zone(self.window, oskmodel.taskbar_zone(self.keyboard_state, zone))
+
     # ---- auto-hide ----
     def apply_autohide(self):
         mode = autohide.mode()
         if mode == self.hide_mode:
             return
         self.hide_mode = mode
-        GtkLayerShell.set_exclusive_zone(self.window, HEIGHT if mode == "off" else 0)
+        self.apply_zone()
         if mode == "overlap":
             from . import wf
             if self.cover_watch is None:

@@ -14,15 +14,21 @@ tablet-mode switch or to a detached keyboard. The hook is in place (see
 - **Layout**: QWERTY letters; **Shift** (tap once for one capital, tap twice
   quickly for Caps Lock, tap again to turn it off); a **123** page (numbers and
   common punctuation); a **#+=** page of more symbols; Backspace (hold to
-  repeat), Enter, space, comma, full stop, and a **hide keyboard** key. A field
+  repeat), Enter (as wide as Backspace), space, comma, full stop. The bottom
+  row is symmetric on every page (page key + comma on the left, full stop +
+  Enter on the right) so the space bar is exactly in the middle. There is no hide strip on the board: the
+  **hide keyboard** button is a thin chevron-down at the very left of the taskbar (see below). A field
   that wants a number, digits or a phone number opens on the 123 page.
-- **Keys**: large (about a thirteenth of the screen's height each, 44 to 76 px),
+- **Keys**: large (about a thirteenth of the screen's height each, 44 to 76 px;
+  the whole keyboard never takes more than about 40 % of the screen's height,
+  and keys are never taller than 1.4 times their width, so a portrait screen
+  gets a keyboard in proportion; it follows a screen that turns while shown),
   rounded, drawn in the shell's colours: light, dark and mixed mode and the
   accent colour apply like everywhere else (Enter and an active Shift take the
   accent). The key under a finger is magnified in a pop-up above it, as on
   phones. A character is typed when the finger lifts on it, so a finger can
   slide to the right key first; several fingers can type at once.
-- **Hide key**: hides the keyboard until the focus leaves the field and enters a
+- **Hide button** (in the taskbar): hides the keyboard until the focus leaves the field and enters a
   field again (Wayland tells the keyboard about focus changes, not about a tap in
   a field that already has it).
 - **Not covering the field**: the keyboard's layer-shell exclusive zone is its
@@ -106,6 +112,94 @@ kernel's tablet-mode switch (or a keyboard-detach event) calls
 `osk.set_condition("tablet", True)` or `False`. See `osk.wanted()` and
 `tests/shell/test_osk_shell.py`.
 
+## Size, pop-up and order (2026-12-04)
+
+**Key height.** By physical size where the output reports it (`KITE_OSK_MM`
+overrides it for tests): 7.5 mm up to a 190 mm diagonal (phones), 9.0 mm from
+300 mm (tablets), linear between; a report that gives under 40 or over 600 dpi
+is ignored. Without a usable report: screen height / 18, clamped to 40-60 px.
+The board never takes more than 40 % of the screen height, and never more than
+1.4 times its width in portrait. Icon strokes are `max(1.2, 0.42 * key height * 0.085)`
+px, the weight of the key font.
+
+**Pop-up.** Shown over a held key only when the key is too small to read under
+a finger: physical width under 8 mm, or (no size reported) narrower than 2.2
+font heights. On a laptop panel the keys are larger and no pop-up shows.
+
+**Order, bottom up: keyboard, taskbar, windows.** Wayfire stacks bottom-anchored
+layer-shell surfaces that reserve space (exclusive zone above 0) in the order
+they registered, whatever their layer; zone 0 sits above all of them, zone -1
+ignores them and sits at the output's edge. The taskbar registers first, so a
+keyboard that registered later would sit above it. Protocol, state file
+`$XDG_RUNTIME_DIR/kite/osk-state` (inotify in the shell, nothing while idle):
+the keyboard slides in with zone -1; fully up, it writes `opening`; the shell
+sets the taskbar's zone to 0; 60 ms later the keyboard takes its zone (windows
+resize once); 60 ms later it writes `shown` and the taskbar takes its zone back,
+registering last, above the keyboard. Closing: the keyboard drops to zone -1 as
+it starts to slide and writes `hidden`; the taskbar returns to the edge under it.
+If kite-osk dies mid-way the shell restores the taskbar.
+
+**Start-up.** A layer-shell window mapped for the first time by a text field's
+focus does not always get its first frame. kite-osk therefore maps its window
+once, invisibly, 700 ms after start (for 250 ms) and queues focus events until
+then, in order. This also fixed the keyboard not appearing when a field was
+already focused as the tile was switched on.
+
+**Test-only hooks (off by default, never set by the shell):** `KITE_OSK_MM=WxH`,
+`KITE_OSK_SLOW=N` (slide N times slower), `KITE_OSK_FRAMELOG=1` (per-frame log).
+
+## Audit (2026-12-04)
+
+Animation, frame by frame (slowed 12 times, 104 screenshots, frame log):
+ease-out cubic, 180 ms; the first frame is at the starting offset (no jump);
+offsets are monotonic with no gaps (the longest 33 ms between frames at 12 times
+slow in the VM, which has no vsync); closing starts from the current offset;
+no wrongly sized first frame once the start-up mapping is in place; windows
+and taskbar resize once, at the end of opening and the start of closing, not per
+frame. Close timing: the 120 ms deferral still holds between fields. Contact
+sheets: scratchpad `contact_slide_up.png`, `contact_slide_down.png`.
+
+Open: screen-reader names on the keys and a touch screen were not checked (contrast and
+the dark/mixed review are in the colour audit below); Text Editor windows wider
+than the portrait screen still do not fit (cause not found).
+
+## Hide button in the taskbar (2026-12-04)
+
+The button is `hide-keyboard` in `kiteshell/panel.py`, packed at the very left of the
+bar, 40 x 36 like an app's button, a thin (1.4 px) chevron-down drawn with cairo in
+the bar's text colour (so it follows light, dark and mixed mode), tooltip and
+accessible name "Hide keyboard". It is visible while the keyboard state is `opening`
+or `shown` and gone on `hidden` (`oskmodel.hide_button_visible`), which includes a
+kite-osk that died (the shell publishes `hidden` when the process ends) and a shell
+that restarts while the keyboard is up (one look at the state file at start).
+Because the taskbar group is the bar's centre widget, GTK centres it on the whole
+bar: the button never moves it (checked with a pixel diff of the centre group, shown
+against hidden: 0 of 19 440 pixels differ, in light and in dark/mixed mode). In the
+left-aligned layout the group sits after the button, so there it does shift.
+
+Click: the shell sends SIGUSR1 to kite-osk (`osk.hide_keyboard`, the Runner's process),
+which runs the same `hide_key` as the old chevron: the same slide, the zone hand-back
+and the `hidden` state, so the taskbar returns to the edge as before. Event-driven; no
+polling, no extra socket. The board lost its 30+ px strip and its zone is that much
+smaller.
+
+## Colour audit, light / dark / mixed (2026-12-04)
+
+The keyboard takes the shell's tokens (osk.css: `shell_tile`, `shell_surface`,
+`shell_accent`), so it follows the mode. In mixed mode the shell is dark and windows
+are light: the keyboard matches the SHELL (dark), because it is a shell surface that
+sits directly under the taskbar; a light board under a dark bar would split the bottom
+edge in two. Measured on screenshots (VM, 2026-12-04), worst pixel against the key:
+
+| mode | letter key | special key (Shift, page, Backspace) | Enter |
+| --- | --- | --- | --- |
+| light | #212121 on #FFFFFF, 16.1 | #1A1B1B on #C8CDD1, 10.8 | #FFFFFF on #0473E2, 4.6 |
+| dark and mixed | #FFFFFF on #373737, 11.9 | #FFFFFF on #474747, 9.3 | #000000 on #59A8F6, 8.4 |
+
+All pass AA (4.5 for text, 3 for icons). The pressed key (mix of the key and the
+accent, 40 %) works out at about 9.0 (light) and 6.2 (dark), also above AA. The taskbar
+chevron is the bar's own text colour on its surface (about 14 or more).
+
 ## Battery
 
 Event-driven only. Tile off: no keyboard process, no timer, no animation; the
@@ -126,11 +220,12 @@ nothing by starting `kite-osk` on first activate, if you want that.
 ## Tested
 
 Unit tests: `tests/shell/test_osk_model.py`, `test_osk_wl.py`,
-`test_osk_shell.py` (27 tests). Live, in the VMware test VM (2026-12-04): the
+`test_osk_shell.py` (36 tests). Live, in the VMware test VM (2026-12-04): the
 tile switches `kite-osk` on and off; the keyboard shows on focus and hides on
 leave in a GTK 3 window, the Text Editor, the Start menu's search box and
 Brave's address bar; letters, Shift, the 123 page, Backspace (virtual keyboard)
-and the Hide key work; a maximised window ends above the keyboard; dark mode
-restyles it live. **Not tried:** a touch screen (the VM has none; the touch
+and the Hide button work; a maximised window ends above the keyboard; dark mode
+restyles it live; the screen turned to portrait (998 x 1668, 90 degrees):
+letters, 123 and #+= pages, a maximised window above the keyboard. **Not tried:** a touch screen (the VM has none; the touch
 handler is written but unseen), the Chromebook and the Yoga, a Qt program,
 GTK 4 apps, Brave page text fields, the lock screen.

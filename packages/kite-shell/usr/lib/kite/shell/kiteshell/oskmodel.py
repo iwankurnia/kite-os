@@ -3,7 +3,7 @@ drawn by oskview.py, wired to the compositor by oskwl.py, started by osk.py).
 
 Four small pieces, each tested on its own (tests/shell/test_osk_model.py):
 
-    layout(page)         the keys of a page as rows of Key (QWERTY letters,
+    layout(page)         the keys (the Hide button is not one: it is in the taskbar) of a page as rows of Key (QWERTY letters,
                          numbers and symbols, a second symbols page)
     Shift                off -> once (one capital) -> off; a second tap inside
                          DOUBLE_TAP_S makes Caps Lock; a tap turns it off
@@ -64,13 +64,16 @@ def _chars(text, width=1.0):
 
 def _bottom(first_label, first_page):
     """The bottom row every page shares: the page key, comma, space, full
-    stop, Hide keyboard, Enter. Ten units wide, like the rows above."""
+    stop, Enter. Ten units wide and symmetric: the keys left of the space
+    bar (page key + comma) are as wide as those right of it (full stop +
+    Enter), so the space bar is exactly in the middle. Enter is as wide as
+    Backspace. Hide keyboard is not a key: its button is at the
+    left end of the taskbar (hide_button_visible())."""
     return [Key(PAGE, label=first_label, width=1.5, page=first_page),
             Key(CHAR, ",", width=1.0),
-            Key(SPACE, label="", width=3.5),
+            Key(SPACE, label="", width=5.0),
             Key(CHAR, ".", width=1.0),
-            Key(HIDE, width=1.0),
-            Key(ENTER, width=2.0)]
+            Key(ENTER, width=1.5)]
 
 
 def layout(page):
@@ -231,15 +234,137 @@ def page_for(purpose):
 
 
 # ------------------------------------------------------------- sizes --
-def board_size(screen_w, screen_h):
+MAX_SHARE = 0.40             # the keyboard never takes more than this of the screen's height, as on phones
+MIN_KEY, MAX_KEY = 40, 60    # px: a touch target at least, and no more on a screen of unknown size
+MAX_BOARD_W = 1180
+KEY_ASPECT = 1.4             # a key is never taller than this times its width (narrow portrait screens)
+FALLBACK_DIV = 18            # size unknown: a key is this fraction of the screen's height (was 13)
+PHONE_KEY_MM, TABLET_KEY_MM = 7.5, 9.0   # key height on a phone-sized screen, on a tablet or bigger
+PHONE_DIAG_MM, TABLET_DIAG_MM = 190.0, 300.0   # screen diagonal (mm) up to which a screen counts as a phone / from which a tablet
+POPUP_BELOW_MM = 8.0         # a key narrower than this gets the pop-up preview (phones); wider ones do not
+POPUP_FONT_RATIO = 2.2       # size unknown: pop-up when a key is narrower than this many font heights
+FONT_SHARE = 0.42            # the key font's size as a share of the key height
+STROKE_SHARE = 0.085         # a line's width, as a share of the font size (the font's own stems), for the key icons
+
+
+def side_margin(gap):
+    """px between the board's edge and the first and last key, each side."""
+    return max(4, gap)
+
+
+def stroke_width(key_h):
+    """Line width of the Shift, Backspace, Enter and Hide icons: as thin as
+    the key font's strokes (both follow the key height)."""
+    return max(1.2, key_h * FONT_SHARE * STROKE_SHARE)
+
+
+def physical(screen_w, screen_h, mm_w=0, mm_h=0):
+    """(px per mm across, px per mm down) when the output reports a plausible
+    size (between 40 and 600 dpi), else None."""
+    try:
+        if mm_w and mm_h and mm_w > 0 and mm_h > 0:
+            px_x, px_y = screen_w / float(mm_w), screen_h / float(mm_h)
+            if 40 / 25.4 <= px_x <= 600 / 25.4 and 40 / 25.4 <= px_y <= 600 / 25.4:
+                return px_x, px_y
+    except (TypeError, ZeroDivisionError):
+        pass
+    return None
+
+
+def key_height_mm(mm_w, mm_h):
+    """The key height (mm) wanted on a screen of MM_W x MM_H mm: 7.5 mm on a
+    phone-sized screen (diagonal up to 190 mm, about 7.5 inches), 9 mm from a
+    300 mm diagonal (about 12 inches), in between on a straight line."""
+    diag = (mm_w * mm_w + mm_h * mm_h) ** 0.5
+    if diag <= PHONE_DIAG_MM:
+        return PHONE_KEY_MM
+    if diag >= TABLET_DIAG_MM:
+        return TABLET_KEY_MM
+    t = (diag - PHONE_DIAG_MM) / (TABLET_DIAG_MM - PHONE_DIAG_MM)
+    return PHONE_KEY_MM + t * (TABLET_KEY_MM - PHONE_KEY_MM)
+
+
+def popup_wanted(key_w, key_h, px_per_mm_x=None):
+    """Whether pressing a key shows the magnified preview: on phones, where
+    the finger hides the key, not on a key big enough to read under a
+    finger. By physical width when known (narrower than 8 mm), else by the
+    key's pixel width against its font size (narrower than 2.2 font heights)."""
+    if px_per_mm_x:
+        return key_w / float(px_per_mm_x) < POPUP_BELOW_MM
+    return key_w < POPUP_FONT_RATIO * FONT_SHARE * key_h
+
+
+def board_size(screen_w, screen_h, mm_w=0, mm_h=0):
     """(key height, gap, board width, board height) in px for a screen of
-    SCREEN_W x SCREEN_H: keys about a thirteenth of the screen's height
-    (a phone's proportion), at least 44 px and at most 76, and the board no
-    wider than 1180 px (a wide screen gets a centred keyboard, not a
-    stretched one)."""
-    key_h = max(44, min(76, int(screen_h / 13)))
+    SCREEN_W x SCREEN_H px, landscape or portrait, MM_W x MM_H mm when the
+    output reports its size (0 when it does not).
+
+    Key height: by physical size when known (key_height_mm(): 7.5 mm on a
+    phone-sized screen up to 9 mm on a tablet or bigger), else a
+    eighteenth of the screen's height (40 to 60 px). Then it is held to: at
+    most MAX_SHARE of the screen's height for the whole keyboard, at most
+    KEY_ASPECT times a key's width (a narrow portrait screen does not get tall
+    thin keys), and at least 40 px (a touch target; on a screen under about 480
+    px high this floor wins over the share). The board is no wider than 1180 px
+    (a wide screen gets a centred keyboard, not a stretched one)."""
+    width = min(max(screen_w, 320), MAX_BOARD_W)
+    ppmm = physical(screen_w, screen_h, mm_w, mm_h)
+    if ppmm:
+        key_h = int(round(key_height_mm(mm_w, mm_h) * ppmm[1]))
+        key_h = min(key_h, 160)
+    else:
+        key_h = min(screen_h // FALLBACK_DIV, MAX_KEY)
+
+    def height_for(k, g):
+        # A gap, four rows with three gaps, then the bottom pad (no strip: Hide is in the taskbar)
+        return g + 4 * k + 3 * g + (g + 3)
+
+    while key_h > MIN_KEY and height_for(key_h, max(5, key_h // 8)) > MAX_SHARE * screen_h:
+        key_h -= 1
     gap = max(5, key_h // 8)
-    width = min(max(screen_w, 320), 1180)
-    pad = gap + 3
-    height = 4 * key_h + 3 * gap + 2 * pad
-    return key_h, gap, width, height
+    unit = (width - 2 * side_margin(gap) - 9 * gap) / 10.0
+    key_h = max(MIN_KEY, min(key_h, int(unit * KEY_ASPECT)))
+    gap = max(5, key_h // 8)
+    return key_h, gap, width, height_for(key_h, gap)
+
+
+# ------------------------------------------------- taskbar order (shell) --
+# Wayfire puts bottom-anchored layer-shell surfaces that reserve space
+# (exclusive zone > 0) in the order they REGISTERED, the first at the screen's
+# edge, whatever their layer; a surface with zone 0 sits above them all; one
+# with zone -1 ignores them and sits at the screen's edge. The taskbar
+# registered first, so a keyboard that registered later would sit above it.
+# Wanted, bottom up: keyboard, taskbar, windows. So the keyboard slides in
+# with zone -1 (at the bottom edge, over the taskbar, reserving nothing) and,
+# once it is fully up, says OPENING; the shell drops the taskbar's zone to 0;
+# the keyboard takes its zone (windows and taskbar make room once); it says
+# SHOWN and the taskbar takes its zone back, registering last, above the
+# keyboard. Closing: the keyboard drops its zone to -1 as it begins to slide
+# down; the taskbar returns to the edge underneath it. Nothing runs while idle.
+OPENING, SHOWN, HIDDEN = "opening", "shown", "hidden"
+SETTLE_MS = 60               # between the steps of opening, so the compositor sees each
+
+
+def state_path(env):
+    """Where kite-osk says OPENING/SHOWN/HIDDEN (env is os.environ): the user's runtime dir."""
+    base = env.get("XDG_RUNTIME_DIR") or "/tmp"
+    return base.rstrip("/") + "/kite/osk-state"
+
+
+def parse_state(text):
+    """OPENING, SHOWN or HIDDEN from the state file's text (anything else is HIDDEN)."""
+    word = (text or "").strip()
+    return word if word in (OPENING, SHOWN) else HIDDEN
+
+
+def hide_button_visible(state):
+    """Whether the taskbar shows its Hide-keyboard button: while the keyboard
+    is opening or shown, not when it is hidden (or died)."""
+    return state in (OPENING, SHOWN)
+
+
+def taskbar_zone(state, zone):
+    """The exclusive zone the taskbar should hold for a keyboard in STATE, ZONE
+    being its own (its height, or 0 when it auto-hides): 0 while the keyboard
+    is opening, so that the keyboard registers before it, else its own."""
+    return 0 if state == OPENING else zone

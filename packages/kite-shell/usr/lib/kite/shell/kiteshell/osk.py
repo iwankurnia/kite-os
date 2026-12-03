@@ -133,8 +133,22 @@ class Runner:
         if proc is not self.proc:
             return
         self.proc = None
+        if _app is not None:
+            follow(_app, "hidden")             # a keyboard that ended mid-opening must not leave the taskbar without its space
         if not self.stopping and wanted():
             self.start()                       # it died: once more (Backoff limits it)
+
+    def ask_hide(self):
+        """The taskbar's Hide button: SIGUSR1 to kite-osk, which slides away as the
+        old on-board chevron did. False when it is not running."""
+        if self.proc is None:
+            return False
+        import signal
+        try:
+            self.proc.send_signal(int(signal.SIGUSR1))
+            return True
+        except Exception:
+            return False
 
     def stop(self):
         self.stopping = True
@@ -154,6 +168,7 @@ class Runner:
 
 
 _runner = None
+_app = None
 
 
 def switch(command="toggle", done=None):
@@ -182,9 +197,10 @@ def is_on():
 def start(app):
     """The shell's actions `osk` (a string: on, off, toggle) and `osk-toggle`;
     and the process while the choice is on."""
-    global _runner
+    global _runner, _app
     from gi.repository import Gio, GLib
     from . import shellconf
+    _app = app
     _runner = Runner()
 
     def on_keys(keys):
@@ -199,7 +215,64 @@ def start(app):
     plain.connect("activate", lambda *_a: switch("toggle"))
     app.add_action(plain)
     _runner.apply()
+    watch_order(app)
     return _runner
+
+
+def watch_order(app):
+    """When kite-osk says it is on screen (its state file, see oskmodel), the
+    taskbar registers its space again so that it sits above the keyboard.
+    One inotify watch; no timer while idle."""
+    global _state_monitor
+    from gi.repository import Gio, GLib
+    from . import oskmodel
+    path = oskmodel.state_path(os.environ)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if not os.path.exists(path):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(oskmodel.HIDDEN + "\n")
+        _state_monitor = Gio.File.new_for_path(path).monitor_file(Gio.FileMonitorFlags.NONE, None)
+    except (OSError, GLib.Error) as e:
+        print("kiteshell.osk: no keyboard order watch (%s)" % e, flush=True)
+        return
+
+    def changed(_m, _f, _o, event):
+        if event not in (Gio.FileMonitorEvent.CHANGES_DONE_HINT, Gio.FileMonitorEvent.CREATED):
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                state = oskmodel.parse_state(f.read())
+        except OSError:
+            return
+        follow(app, state)
+    _state_monitor.connect("changed", changed)
+
+    def first_look():
+        """A shell that starts while the keyboard is already up (a shell restart) shows the button."""
+        if _runner is not None and _runner.running():
+            try:
+                with open(path, encoding="utf-8") as f:
+                    follow(app, oskmodel.parse_state(f.read()))
+            except OSError:
+                pass
+        return GLib.SOURCE_REMOVE
+    GLib.idle_add(first_look)
+
+
+_state_monitor = None
+
+
+def follow(app, state):
+    """Tell the taskbar the keyboard's state (the order of space they take, oskmodel)."""
+    panel = app.parts.get("panel")
+    if panel is not None and hasattr(panel, "follow_keyboard"):
+        panel.follow_keyboard(state)
+
+
+def hide_keyboard():
+    """Hide the keyboard (the taskbar button's click)."""
+    return _runner is not None and _runner.ask_hide()
 
 
 def stop(_app):
