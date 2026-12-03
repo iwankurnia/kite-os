@@ -1019,6 +1019,67 @@ check "gestures: other finger counts ignored, a cancelled sideways swipe cancels
 check "gestures run as a system service (libinput needs root), enabled at install" bash -c \
     "grep -qx 'ExecStart=/usr/lib/kite/desktop/kite-gestures' '$REPO/packages/kite-shell/usr/lib/systemd/system/kite-gestures.service' && grep -q 'systemctl enable kite-gestures.service' '$REPO/packages/kite-shell/DEBIAN/postinst' && grep -q 'libinput-tools' '$REPO/packages/kite-shell/DEBIAN/control'"
 
+echo "== kite-install (the environment Calamares gets as root)"
+KI=$REPO/live/config/includes.chroot/usr/bin/kite-install
+K=$T/kite-install
+mkdir -p "$K/bin" "$K/run/1000" "$K/home/.config" "$K/home/.local/share"
+python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$K/run/1000/wayland-7"
+: > "$K/run/1000/wayland-7.lock"
+# Stand-ins: sudo runs the command as this user, with the stand-ins first on
+# the PATH the root side is given; calamares writes down what it got; mv
+# (the /etc/fstab moves) does nothing; id and getent describe user 1000.
+cat > "$K/bin/sudo" <<EOF
+#!/bin/sh
+for x do shift; case \$x in PATH=*) x=PATH=$K/bin:/usr/bin:/bin ;; esac; set -- "\$@" "\$x"; done
+printf '%s\n' "\$@" > "$K/sudo.args"
+exec "\$@"
+EOF
+cat > "$K/bin/calamares" <<EOF
+#!/bin/sh
+env | sort > "$K/calamares.env"; echo "\$*" > "$K/calamares.args"
+EOF
+printf '#!/bin/sh\n[ "$1" = -- ] && shift\nexec "$@"\n' > "$K/bin/dbus-run-session"
+printf '#!/bin/sh\nwhile case $1 in --*) true ;; *) false ;; esac; do shift; done\nexec "$@"\n' > "$K/bin/systemd-inhibit"
+printf '#!/bin/sh\nexit 0\n' > "$K/bin/mv"
+printf '#!/bin/sh\n[ "$1" = -u ] && { echo "$KIT_UID"; exit 0; }\nexec /usr/bin/id "$@"\n' > "$K/bin/id"
+printf '#!/bin/sh\n[ "$1 $2" = "passwd 1000" ] && { echo "kite:x:1000:1000::%s/home:/bin/sh"; exit 0; }\nexec /usr/bin/getent "$@"\n' "$K" > "$K/bin/getent"
+printf '#!/bin/sh
+exit 0
+' > "$K/bin/sed"   # not the real stylesheet's accent line
+chmod 755 "$K"/bin/*
+ki_env() { grep -qx -- "$1" "$K/calamares.env"; }
+# As the live user in the session (taskbar, Start, a terminal).
+rm -f "$K"/calamares.*
+env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=1000 HOME="$K/home" LANG=en_GB.UTF-8 \
+    XDG_RUNTIME_DIR="$K/run/1000" WAYLAND_DISPLAY=wayland-7 DISPLAY=:0 \
+    DBUS_SESSION_BUS_ADDRESS=unix:path="$K/run/1000/bus" XDG_CURRENT_DESKTOP=KiteOS \
+    sh "$KI" --example >/dev/null 2>&1 || true
+check "kite-install: Calamares starts, through sudo with a cleared environment (env -i)" bash -c \
+    "[ -s '$K/calamares.env' ] && grep -qx -- --example '$K/calamares.args' && [ \"\$(sed -n 1,2p '$K/sudo.args' | tr '\n' ' ')\" = 'env -i ' ]"
+check "kite-install: the Wayland socket as a full path; root's own home, caches and runtime folder" bash -c \
+    "grep -qx 'WAYLAND_DISPLAY=$K/run/1000/wayland-7' '$K/calamares.env' && grep -qx 'HOME=/root' '$K/calamares.env' && grep -qx 'XDG_CACHE_HOME=/root/.cache' '$K/calamares.env' && grep -q '^XDG_RUNTIME_DIR=/tmp/kite-install\.' '$K/calamares.env' && rt=\$(sed -n 's/^XDG_RUNTIME_DIR=//p' '$K/calamares.env') && [ ! -e \"\$rt\" ]"
+check "kite-install: not the user's session bus or X display; Wayland with GTK's look, Qt Quick in software" bash -c \
+    "! grep -q '^DBUS_SESSION_BUS_ADDRESS=\|^DISPLAY=' '$K/calamares.env' && grep -qx 'QT_QPA_PLATFORM=wayland' '$K/calamares.env' && grep -qx 'QT_QPA_PLATFORMTHEME=gtk3' '$K/calamares.env' && grep -qx 'QT_QUICK_BACKEND=software' '$K/calamares.env' && grep -qx 'QT_WAYLAND_DISABLED_INTERFACES=zxdg_decoration_manager_v1' '$K/calamares.env'"
+check "kite-install: the user's GTK settings and themes, language and desktop name kept" bash -c \
+    "grep -qx 'XDG_CONFIG_HOME=$K/home/.config' '$K/calamares.env' && grep -qx 'XDG_DATA_HOME=$K/home/.local/share' '$K/calamares.env' && grep -qx 'LANG=en_GB.UTF-8' '$K/calamares.env' && grep -qx 'XDG_CURRENT_DESKTOP=KiteOS' '$K/calamares.env'"
+# With sudo: sudo has dropped WAYLAND_DISPLAY and XDG_RUNTIME_DIR (2.0.1 aborted).
+rm -f "$K"/calamares.*
+env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=0 SUDO_UID=1000 HOME=/root KITE_RUN_USER="$K/run" \
+    sh "$KI" >/dev/null 2>&1 || true
+check "sudo kite-install: the socket and settings of the user who ran sudo" bash -c \
+    "grep -qx 'WAYLAND_DISPLAY=$K/run/1000/wayland-7' '$K/calamares.env' && grep -qx 'XDG_CONFIG_HOME=$K/home/.config' '$K/calamares.env' && grep -qx 'HOME=/root' '$K/calamares.env'"
+# As root with no sudo: the owner of the running Wayland session.
+rm -f "$K"/calamares.*
+env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=0 HOME=/root KITE_RUN_USER="$K/run" sh "$KI" >/dev/null 2>&1 || true
+check "kite-install as root without sudo: finds the session's owner by its socket" \
+    ki_env "WAYLAND_DISPLAY=$K/run/1000/wayland-7"
+rm -f "$K"/calamares.* "$K/run/1000/wayland-7"
+out=$(env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=1000 HOME="$K/home" XDG_RUNTIME_DIR="$K/run/1000" sh "$KI" 2>&1) && rc=0 || rc=$?
+check "kite-install: no Wayland socket -> says so, exit 1, no Calamares" bash -c \
+    "[ $rc = 1 ] && [ ! -e '$K/calamares.env' ] && printf '%s' \"\$1\" | grep -q 'no Wayland display'" _ "$out"
+check "kite-install: sudo -E is gone (the user's environment is never handed to root)" bash -c \
+    "! grep -v '^ *#' '$KI' | grep -q 'sudo -E'"
+
 echo
 echo "system tests: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
