@@ -24,10 +24,16 @@ surfaces (namespace `kite-taskview`, layer OVERLAY):
   shows it: the wallpaper and the windows' own pictures laid out the way
   scale lays them out (kite-scale-titles renders them; plain boxes without
   it), drawn again when windows open, close or move while Task view is
-  open. Click switches: Task view stays open and the desktops slide with
-  their windows shown as Task view's tiles all the way, to and from a
-  desktop without windows too (kite-scale-titles/switch); right-click
-  renames in place.
+  open. A click on a card goes to that desktop and closes Task view at
+  once, as in Windows 11 (`go_to`: scale ends, then vswitch slides; no
+  name in the middle of the screen); a click on the current one only
+  closes. Right-click renames in place. The desktop keys (below) keep Task
+  view open instead: the desktops slide with their windows shown as Task
+  view's tiles all the way, to and from a desktop without windows too
+  (kite-scale-titles/switch).
+* the **desktops flyout** (kiteshell/deskflyout.py): the same cards in a
+  small card above the taskbar's Task view button while the pointer rests
+  on it; its clicks go through `go_to` as well.
 
 scale cannot open on a desktop without windows; Task view then shows the
 strip alone over a dimmed screen with "No windows on this desktop".
@@ -102,13 +108,13 @@ PLUGIN = "kite-scale-titles/"
 
 # ------------------------------------------------------------ pure logic --
 
-def thumb_size(output_width, output_height, count, has_new):
-    """Size of one desktop's picture in the strip: at most 128 px wide (the
-    strip then fits under scale's outer margin of 128 px), all cards and
-    gaps inside 90 % of the screen, the screen's shape."""
+def thumb_size(output_width, output_height, count, has_new, largest=128):
+    """Size of one desktop's picture in the strip: at most LARGEST px wide
+    (128: the strip then fits under scale's outer margin of 128 px), all
+    cards and gaps inside 90 % of the screen, the screen's shape."""
     cards = count + (1 if has_new else 0)
     room = int(output_width * 0.9) - 2 * SHADOW - 28 - (cards - 1) * 12
-    width = max(80, min(128, room // max(cards, 1)))
+    width = max(80, min(largest, room // max(cards, 1)))
     ratio = (output_height / output_width) if output_width > 0 else 0.5625
     return width, max(40, int(round(width * ratio)))
 
@@ -311,6 +317,76 @@ def accent(widget):
     return colour if ok else Gdk.RGBA(0.1, 0.45, 0.9, 1)
 
 
+def desktop_pictures(model, thumb, scale_factor, plugin):
+    """{desktop: pixbuf}: each desktop's miniature from the compositor
+    (kite-scale-titles/desktop-picture, at THUMB's size in device pixels),
+    as Task view shows it; {} without the plug-in's call (PLUGIN: what
+    plugin_calls() found). One call per desktop, only when asked."""
+    out = {}
+    if "desktop-picture" not in plugin:
+        return out
+    sf = scale_factor or 1
+    here = model.focused_output().get("id")
+    for i in range(model.count):
+        data = {"x": i, "y": 0, "width": thumb[0] * sf, "height": thumb[1] * sf}
+        if here is not None:
+            data["output-id"] = here
+        try:
+            path = (wf.call(PLUGIN + "desktop-picture", data) or {}).get("path")
+            if path:
+                out[i] = GdkPixbuf.Pixbuf.new_from_file(path)
+        except (wf.Error, GLib.Error) as e:
+            print("kiteshell.taskview: %s" % e)
+            break
+    return out
+
+
+def wallpaper_picture(cache, w, h):
+    """The wallpaper cut to W x H (as the desktop shows it), kept in CACHE
+    ({(path, w, h): pixbuf or None}) until the size or the wallpaper
+    changes."""
+    from . import wallpaper
+    path = wallpaper.wallpaper_path()
+    key = (path, w, h)
+    if key not in cache:
+        cache.clear()
+        try:
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, w * 3, h * 3, True)
+            sw, sh, left, top = wallpaper.cover(pb.get_width(), pb.get_height(), w, h)
+            pb = pb.scale_simple(sw, sh, GdkPixbuf.InterpType.BILINEAR)
+            cache[key] = pb.new_subpixbuf(left, top, w, h)
+        except (GLib.Error, ValueError):
+            cache[key] = None
+    return cache[key]
+
+
+def new_desktop_card(thumb, on_click):
+    """"New desktop" at the end of a row of cards: a "+" in a frame of
+    THUMB's size; ON_CLICK on a left click."""
+    box = Gtk.EventBox(visible_window=False)
+    box.get_style_context().add_class("tv-card")
+    box.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.ENTER_NOTIFY_MASK
+                   | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+    column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    frame = Gtk.Box()
+    frame.get_style_context().add_class("tv-new")
+    frame.set_size_request(*thumb)
+    plus = Gtk.Image.new_from_icon_name("list-add-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
+    frame.set_center_widget(plus)
+    label = Gtk.Label(label="New desktop")
+    label.get_style_context().add_class("tv-name")
+    slot = Gtk.Box()
+    slot.set_size_request(-1, 22)                 # as the desktops' names
+    slot.set_center_widget(label)
+    column.pack_start(frame, False, False, 0)
+    column.pack_start(slot, False, False, 0)
+    box.add(column)
+    box.connect("enter-notify-event", lambda *_a: frame.get_style_context().add_class("hover"))
+    box.connect("leave-notify-event", lambda *_a: frame.get_style_context().remove_class("hover"))
+    box.connect("button-release-event", lambda _b, e: e.button == 1 and on_click())
+    return box
+
+
 def rounded(cr, x, y, w, h, r):
     import math
     cr.new_sub_path()
@@ -397,7 +473,7 @@ class Card:
         if self.entry is not None:
             return False
         if event.button == 1:
-            self.view.on_pick_desktop(self.index)
+            self.view.on_card_click(self.index)
         elif event.button == 3:
             self.view.on_rename(self.index)
         return True
@@ -594,6 +670,8 @@ class TaskView:
         elif kind == "wset-workspace-changed":
             if self.chain is not None and self.chain["kind"] == "slide":
                 self.end_slide()
+            elif self.chain is not None and self.chain["kind"] == "go":
+                self.end_chain()
             elif not self.open and self.chain is None:
                 x = (event.get("new-workspace") or {}).get("x")
                 if isinstance(x, int):
@@ -631,7 +709,9 @@ class TaskView:
                 self.hide()
 
     def on_switched(self):
-        if self.chain is not None and self.chain["stage"] == "vswitch":
+        # A "go" ends at its wset-workspace-changed (else the watchdog), so
+        # that news does not show the desktop's name.
+        if self.chain is not None and self.chain["stage"] == "vswitch" and self.chain["kind"] != "go":
             self.reopen()
 
     # ---- open and close ----
@@ -683,6 +763,8 @@ class TaskView:
     def show(self, mode):
         self.build()
         if not self.open:
+            from . import deskflyout
+            deskflyout.hide_all()           # the taskbar's desktops flyout goes
             self.model.reload()            # another program may have changed the desktops
             if self.chain is None and self.return_view is None:
                 self.return_view = focused_view_id()
@@ -817,6 +899,9 @@ class TaskView:
             # the focus to its selection; give it back before it comes on.
             focus_view(self.return_view)
             self.reopen()
+        elif kind == "go":
+            chain["stage"] = "vswitch"
+            self.model.switch(chain["target"])     # ends at wset-workspace-changed
         elif kind == "focus":
             self.end_chain()
             try:
@@ -829,6 +914,9 @@ class TaskView:
         """After a step: scale again on the desktop now on screen, or the
         strip alone when it has no windows."""
         if self.chain is None:
+            return
+        if self.chain["kind"] == "go":
+            self.end_chain()               # Task view stays closed
             return
         self.refresh()
         if self.model.views_on(self.model.current()):
@@ -877,6 +965,30 @@ class TaskView:
             self.slide_to(index)
         else:
             self.start_chain("switch", target=index)
+
+    def on_card_click(self, index):
+        self.go_to(index)
+
+    def go_to(self, index):
+        """A click on a desktop's card (here, or in the taskbar's desktops
+        flyout): that desktop at once and Task view closed, as in Windows
+        11. Scale ends first (the compositor will not switch desktops under
+        it), then vswitch slides; the chain keeps the desktop's name from
+        showing in the middle of the screen. On the desktop on screen it
+        only closes (back to the window of before). True when it acts."""
+        if self.chain is not None or not 0 <= index < self.model.count:
+            return False
+        here = self.current if self.open else self.model.current()
+        if index == here:
+            if not self.open:
+                return False
+            self.close()
+            return True
+        if self.renaming is not None:
+            self.renaming.finish(save=True)
+        self.start_chain("go", target=index)
+        self.hide()
+        return True
 
     def slide_to(self, index):
         """Another desktop with Task view open: the desktops slide
@@ -1092,21 +1204,9 @@ class TaskView:
         """Ask the compositor for each desktop's miniature (at the strip's
         size, in device pixels) and keep it for the cards."""
         self.pictures_of = {}
-        if not self.open or "desktop-picture" not in self.plugin or self.strip is None:
+        if not self.open or self.strip is None:
             return
-        sf = self.strip.get_scale_factor() or 1
-        here = self.model.focused_output().get("id")
-        for i in range(self.model.count):
-            data = {"x": i, "y": 0, "width": self.thumb[0] * sf, "height": self.thumb[1] * sf}
-            if here is not None:
-                data["output-id"] = here
-            try:
-                path = (wf.call(PLUGIN + "desktop-picture", data) or {}).get("path")
-                if path:
-                    self.pictures_of[i] = GdkPixbuf.Pixbuf.new_from_file(path)
-            except (wf.Error, GLib.Error) as e:
-                print("kiteshell.taskview: %s" % e)
-                break
+        self.pictures_of = desktop_pictures(self.model, self.thumb, self.strip.get_scale_factor(), self.plugin)
 
     def on_view_event(self, _event):
         """A window opened, closed or moved while Task view is open: draw
@@ -1255,43 +1355,10 @@ class TaskView:
         self.set_text(self.text)
 
     def new_card(self):
-        box = Gtk.EventBox(visible_window=False)
-        box.get_style_context().add_class("tv-card")
-        box.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.ENTER_NOTIFY_MASK
-                       | Gdk.EventMask.LEAVE_NOTIFY_MASK)
-        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        frame = Gtk.Box()
-        frame.get_style_context().add_class("tv-new")
-        frame.set_size_request(*self.thumb)
-        plus = Gtk.Image.new_from_icon_name("list-add-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
-        frame.set_center_widget(plus)
-        label = Gtk.Label(label="New desktop")
-        label.get_style_context().add_class("tv-name")
-        slot = Gtk.Box()
-        slot.set_size_request(-1, 22)                 # as the desktops' names
-        slot.set_center_widget(label)
-        column.pack_start(frame, False, False, 0)
-        column.pack_start(slot, False, False, 0)
-        box.add(column)
-        box.connect("enter-notify-event", lambda *_a: frame.get_style_context().add_class("hover"))
-        box.connect("leave-notify-event", lambda *_a: frame.get_style_context().remove_class("hover"))
-        box.connect("button-release-event", lambda _b, e: e.button == 1 and self.on_new_desktop())
-        return box
+        return new_desktop_card(self.thumb, self.on_new_desktop)
 
     def wallpaper(self, w, h):
-        from . import wallpaper
-        path = wallpaper.wallpaper_path()
-        key = (path, w, h)
-        if key not in self.pictures:
-            self.pictures.clear()
-            try:
-                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, w * 3, h * 3, True)
-                sw, sh, left, top = wallpaper.cover(pb.get_width(), pb.get_height(), w, h)
-                pb = pb.scale_simple(sw, sh, GdkPixbuf.InterpType.BILINEAR)
-                self.pictures[key] = pb.new_subpixbuf(left, top, w, h)
-            except (GLib.Error, ValueError):
-                self.pictures[key] = None
-        return self.pictures[key]
+        return wallpaper_picture(self.pictures, w, h)
 
     # ---- the desktop's name when switching by keys ----
     def show_osd(self, index, text=None):

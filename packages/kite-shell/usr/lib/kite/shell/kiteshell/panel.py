@@ -11,7 +11,9 @@ puts the group at the left end instead (re-read when the file changes).
 Start activates the shell's own `start` action when the shell has one (Start
 is a part of the shell), else it runs `kite-start`. Task view is the shell's
 `task-view` action (kiteshell/taskview.py: search and desktops over the
-compositor's `scale`), or `scale/toggle` alone without it. The
+compositor's `scale`), or `scale/toggle` alone without it; resting the
+pointer on it shows the desktops flyout (kiteshell/deskflyout.py), which any
+press on the bar closes. The
 quick-settings pill always shows the network and volume icons, and the
 battery's when there is one. The clock and the notification bell are one
 button (as on Windows 11): it opens the calendar with the notifications above
@@ -325,6 +327,13 @@ class Panel:
         self.taskview_button = self.group_button(TASKVIEW_ICONS, "Task view", self.on_task_view)
         self.group.pack_start(self.start_button, False, False, 0)
         self.group.pack_start(self.taskview_button, False, False, 0)
+        # Resting on the Task view button: the desktops flyout (kiteshell/deskflyout.py).
+        self.flyout = None
+        try:
+            from . import deskflyout
+            self.flyout = deskflyout.Flyout(app, self.taskview_button)
+        except Exception as e:
+            self.part_failed("desktops flyout", e)
         try:
             from . import taskbar
             self.taskbar = taskbar.Taskbar(app)
@@ -493,6 +502,8 @@ class Panel:
 
     def on_bar_press(self, gesture, _n, _x, _y):
         popup.pressed_on_bar()
+        if self.flyout is not None:
+            self.flyout.pressed()
         view = self.app.parts.get("taskview") if hasattr(self.app, "parts") else None
         if view is not None:
             event = gesture.get_last_event(gesture.get_current_sequence())
