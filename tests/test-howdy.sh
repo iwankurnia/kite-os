@@ -222,7 +222,7 @@ PYEOF"
 check "kite-howdy is on the ISO with the peripherals, and the tool that tells cameras apart with it" bash -c \
     "grep -qx kite-howdy '$LISTS/kite-peripherals.list.chroot' && grep -qx v4l-utils '$LISTS/kite-peripherals.list.chroot' && [ \"\$(cat '$LISTS'/*.chroot | grep -v '^#' | grep -ci 'howdy\|dlib\|opencv')\" = 1 ]"
 check "build.sh builds it once, with the other KiteOS packages, before they go into the ISO" bash -c \
-    "[ \"\$(grep -c 'scripts/build-howdy.sh out/debs' '$REPO/build.sh')\" = 1 ] && a=\$(grep -n 'scripts/build-packages.sh' '$REPO/build.sh' | cut -d: -f1) && b=\$(grep -n 'scripts/build-howdy.sh' '$REPO/build.sh' | cut -d: -f1) && c=\$(grep -n 'cp out/debs/\*.deb live/config/packages.chroot/' '$REPO/build.sh' | cut -d: -f1) && [ \"\$a\" -lt \"\$b\" ] && [ \"\$b\" -lt \"\$c\" ]"
+    "[ \"\$(grep -cE 'scripts/build-howdy.sh out/debs|^build_slow howdy scripts/build-howdy.sh ' '$REPO/build.sh')\" = 1 ] && a=\$(grep -n 'scripts/build-packages.sh' '$REPO/build.sh' | cut -d: -f1) && b=\$(grep -n 'scripts/build-howdy.sh' '$REPO/build.sh' | cut -d: -f1) && c=\$(grep -n 'cp out/debs/\*.deb live/config/packages.chroot/' '$REPO/build.sh' | cut -d: -f1) && [ \"\$a\" -lt \"\$b\" ] && [ \"\$b\" -lt \"\$c\" ]"
 check "its name lets kite-update carry it like the other KiteOS packages (the release attaches kite-*.deb)" bash -c \
     "'$PY' - '$REPO/packages/kite-system/usr/bin/kite-update' <<'PYEOF'
 import importlib.machinery, importlib.util, sys
