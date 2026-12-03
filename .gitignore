@@ -32,3 +32,7 @@ live/*.packages
 
 # test rig output (screenshots)
 tests/rig/out/
+
+# a test build flavour's files while it is built (scripts/kite-flavour.sh;
+# kite-vmtest.keys holds the build host's public key)
+live/config/**/*kite-vmtest*

@@ -345,6 +345,18 @@ browser: `tests/rig/rig.sh build`, `up NAME PORT`, then inside: `rig-sync`
 `rig-env wlrctl pointer ...` (mouse). It draws with software OpenGL: it proves
 behaviour and looks, never speed or battery use.
 
+### The VMware test bed (2026-12-03)
+
+For what the rig cannot show (the whole ISO: boot, live session, installer,
+real services), a test-only ISO flavour and a separate VMware VM on the Windows
+laptop, driven over SSH: `tests\vmware\kitevmw.ps1 build` (the
+`kiteos-<ver>-vmtest-amd64.iso`, built in Docker), `create`, `start`, then
+`run 'CMD'`, `shot`, `click X Y`, `key super`, `type`, `put`/`get`. Try a fix
+there first (`deploy` copies changed files into the running VM, `deploy-deb PKG`
+installs a freshly built package, `restart-shell`; no ISO build), then put it in
+the code. Never release the vmtest ISO (root over
+SSH by key). Details: [TESTING-VMWARE.md](TESTING-VMWARE.md).
+
 ### Who owns which files (parallel work, 2026-12-01)
 
 | Area | Files |
