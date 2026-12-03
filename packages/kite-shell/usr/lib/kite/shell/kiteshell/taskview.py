@@ -38,6 +38,16 @@ clicks everywhere but where scale shows a window, worked out from the
 windows' bounding boxes once scale has laid them out (and again after
 each switch of desktop: right away, and once more a little later).
 
+The taskbar is not under that surface (its exclusive zone keeps the
+surface clear of it), so the taskbar reports its own presses
+(`pressed_on_bar`, kiteshell/panel.py): any press on it closes Task view
+first. On empty bar space that is all (back to the window that had the
+focus, as a click on empty space); on a button, the button then does what
+it always does (an app's raises or starts it, Start, quick settings and
+the calendar open), and the window focus is left to it. A press on the
+Task view button closes it and its click then does not open it again
+(`press_done` forgets the press once the click is over).
+
 The desktop keys (Ctrl+Super+Left/Right/D/F4) are the shell's actions, not
 vswitch's: inside Task view they switch through Task view's own steps
 (scale off, slide, scale on) and Task view stays open. Switching with them
@@ -530,6 +540,7 @@ class TaskView:
         self.pictures_of = {}             # desktop -> its miniature (a pixbuf)
         self.view_watch = None            # windows opening, closing, moving: only while open
         self.pictures_timer = 0
+        self.closed_by_press = False      # a press on the taskbar closed it (see pressed_on_bar)
         for name, handler in (("task-view", lambda *_a: self.toggle()),
                               ("desktop-new", lambda *_a: self.key_new()),
                               ("desktop-close", lambda *_a: self.key_close()),
@@ -625,6 +636,8 @@ class TaskView:
 
     # ---- open and close ----
     def toggle(self):
+        if self.closed_by_press:
+            return                         # the press on the Task view button closed it
         if self.open:
             self.close()
         elif self.model.views_on(self.model.current()):
@@ -648,6 +661,24 @@ class TaskView:
             except wf.Error:
                 self.refocus = None
         self.hide()
+
+    def pressed_on_bar(self, on_button=False):
+        """The taskbar calls this for every press on it (see the module's
+        notes). True when Task view was open and has closed. ON_BUTTON: the
+        press is on one of the bar's buttons, whose own action follows on
+        the release and decides the focus (an app's button raises its
+        window; giving the focus back to the window of before, once scale
+        has ended, could come after that and undo it)."""
+        if not self.open:
+            return False
+        self.closed_by_press = True
+        if on_button:
+            self.return_view = None
+        self.close()
+        return True
+
+    def press_done(self):
+        self.closed_by_press = False
 
     def show(self, mode):
         self.build()

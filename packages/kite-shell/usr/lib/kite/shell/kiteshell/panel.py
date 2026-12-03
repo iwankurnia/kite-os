@@ -196,6 +196,16 @@ def look_args(rgba, scale):
     return ("#%02x%02x%02x" % tuple(parts), "%g" % round(scale, 2))
 
 
+def on_button(widget):
+    """Whether WIDGET (the one a press on the bar went to) is a button or
+    inside one; False on the bar's empty space."""
+    while widget is not None:
+        if isinstance(widget, Gtk.Button):
+            return True
+        widget = widget.get_parent()
+    return False
+
+
 def pick_icon(theme, names):
     """The first of NAMES the icon theme has (THEME: anything with
     has_icon()), else the last one."""
@@ -440,12 +450,13 @@ class Panel:
         popup.closed_hooks.append(lambda _p: autohide.hold("popup", popup.current() is not None))
         self.watch_notes()
 
-        # A press anywhere on the bar closes an open pop-up; the button under
-        # the pointer then acts as usual (see popup.pressed_on_bar).
+        # A press anywhere on the bar closes an open pop-up and Task view;
+        # the button under the pointer then acts as usual (see
+        # popup.pressed_on_bar, TaskView.pressed_on_bar).
         self.press = Gtk.GestureMultiPress.new(self.window)
         self.press.set_button(0)
         self.press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        self.press.connect("pressed", lambda *_a: popup.pressed_on_bar())
+        self.press.connect("pressed", self.on_bar_press)
         self.press.connect("released", lambda *_a: GLib.idle_add(self.press_over))
         self.press.connect("cancel", lambda *_a: GLib.idle_add(self.press_over))
 
@@ -480,9 +491,19 @@ class Panel:
     def part_failed(name, error):
         print("kiteshell.panel: %s left out (%s: %s)" % (name, type(error).__name__, error), flush=True)
 
-    @staticmethod
-    def press_over():
+    def on_bar_press(self, gesture, _n, _x, _y):
+        popup.pressed_on_bar()
+        view = self.app.parts.get("taskview") if hasattr(self.app, "parts") else None
+        if view is not None:
+            event = gesture.get_last_event(gesture.get_current_sequence())
+            target = Gtk.get_event_widget(event) if event is not None else None
+            view.pressed_on_bar(on_button=on_button(target))
+
+    def press_over(self):
         popup.press_done()
+        view = self.app.parts.get("taskview") if hasattr(self.app, "parts") else None
+        if view is not None:
+            view.press_done()
         return False
 
     def group_button(self, names, tip, handler):
