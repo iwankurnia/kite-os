@@ -189,6 +189,56 @@ def test_move_item_and_drop_zone():
     assert start.drop_zone(60, 100, False) == "after"
 
 
+# ------------------------------------------------------------- open folder --
+def test_folder_size_follows_its_apps():
+    """An open folder fits its apps: one row of up to 4, then rows of 4, up
+    to 3 rows; past 12 it stays 3 x 4 and turns pages (owner, 2026-12-03)."""
+    assert (start.FOLDER_COLUMNS, start.FOLDER_ROWS) == (4, 3)
+    expect = {0: (1, 1, False), 1: (1, 1, False), 2: (2, 1, False), 3: (3, 1, False),
+              4: (4, 1, False), 5: (4, 2, False), 8: (4, 2, False), 9: (4, 3, False),
+              12: (4, 3, False), 13: (4, 3, True), 25: (4, 3, True), 200: (4, 3, True)}
+    for count, size in expect.items():
+        assert start.folder_grid(count) == size, count
+    # the two limits are the only numbers: 4 rows of 3 would be one change
+    assert start.folder_grid(4, columns=3, rows=4) == (3, 2, False)
+    assert start.folder_grid(12, columns=3, rows=4) == (3, 4, False)
+    assert start.folder_grid(13, columns=3, rows=4) == (3, 4, True)
+
+
+def test_folder_pages():
+    # (pages, blank rows at the end so the last page starts on a whole page)
+    assert start.folder_pages(13) == (2, 2)              # rows 4: page 2 is 1 row + 2 blank
+    assert start.folder_pages(24) == (2, 0)
+    assert start.folder_pages(25) == (3, 2)
+    assert start.folder_pages(36) == (3, 0)
+    assert start.folder_pages(1) == (1, 2)
+    # a drawer too short for 3 rows (large text, a small screen): pages of 2 rows, or 1
+    assert start.folder_pages(25, rows_per_page=2) == (4, 1)
+    assert start.folder_pages(25, rows_per_page=1) == (7, 0)
+    assert start.folder_pages(25, columns=0, rows_per_page=0) == (25, 0)   # never divides by 0
+
+
+def test_page_of():
+    assert [start.page_of(i) for i in (0, 11, 12, 23, 24)] == [0, 0, 1, 1, 2]
+    assert start.page_of(-1) == 0
+    assert start.page_of(8, rows_per_page=2) == 1                  # pages of 8
+
+
+def test_wheel_flip_one_page_a_gesture():
+    # a mouse wheel notch (1.0) turns at once
+    assert start.wheel_flip(0.0, 1.0, False) == (0.0, 1, True)
+    assert start.wheel_flip(0.0, -1.0, False) == (0.0, -1, True)
+    # a touchpad's small steps add up, then turn once; the rest is ignored
+    total, flip, locked = 0.0, 0, False
+    turns = []
+    for delta in (0.4, 0.5, 0.4, 0.6, 2.0, 3.0):
+        total, flip, locked = start.wheel_flip(total, delta, locked, 1.5)
+        turns.append(flip)
+    assert turns == [0, 0, 0, 1, 0, 0] and locked
+    # back and forth that never reaches a step turns nothing
+    assert start.wheel_flip(0.7, -0.7, False, 1.5) == (0.0, 0, False)
+
+
 # ------------------------------------------------------------ recent, search --
 def test_recent():
     cfg = {"order": [], "folders": {}, "recent": []}

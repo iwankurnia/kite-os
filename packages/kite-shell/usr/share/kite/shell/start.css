@@ -131,6 +131,31 @@ window.kite-start-window {
 }
 .kite-start scrollbar slider:hover { background-color: alpha(@theme_fg_color, 0.40); }
 
+/* A folder of more than 12 apps turns pages: a dot a page down its right
+ * side, as Windows 11's Start pins; the page shown is a longer accent pill.
+ * The button round each dot is the 16 px place to click. */
+.kite-start button.page-dot {
+    min-width: 0;
+    min-height: 0;
+    padding: 5px;
+    border: none;
+    border-radius: 4px;
+    box-shadow: none;
+    background: none;
+}
+.kite-start button.page-dot:hover { background-color: alpha(@theme_fg_color, 0.07); }
+.kite-start button.page-dot .dot {
+    min-width: 6px;
+    min-height: 6px;
+    border-radius: 999px;
+    background-color: alpha(@theme_fg_color, 0.30);
+}
+.kite-start button.page-dot:hover .dot { background-color: alpha(@theme_fg_color, 0.50); }
+.kite-start button.page-dot.current .dot {
+    min-height: 14px;
+    background-color: @theme_selected_bg_color;
+}
+
 /* The footer: you, and the power button (a rounded square) on the right edge.
  * Its own slightly darker band parts it from the apps: no line above it. */
 .kite-start .footer {

@@ -73,8 +73,11 @@ def test_room_for_the_shadow():
         assert int(re.search(r"^ROOM = (\d+)", f.read(), flags=re.M).group(1)) >= 40
     top, side, bottom = start.FOLDER_ROOM
     assert side >= 34 and top >= 26 and bottom >= top + 8
-    # the folder card with its room still fits the drawer
-    assert start.PANEL_W + 2 * side <= start.WIDTH - 2
+    # the folder card with its room still fits the drawer: it is never wider
+    # than its apps, at most FOLDER_COLUMNS compact tiles where the drawer
+    # holds COLUMNS full ones (and the overlay cuts it to the drawer anyway)
+    assert start.FOLDER_COLUMNS < start.COLUMNS
+    assert not hasattr(start, "PANEL_W")
 
 
 def test_radius_steps():

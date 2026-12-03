@@ -94,7 +94,7 @@ DEFAULT_FAVOURITES = (
     ("kite-files", "thunar"),
     ("kite-terminal", "xfce4-terminal"),
     ("kite-text", "org.xfce.mousepad", "mousepad"),
-    ("kite-images", "org.xfce.ristretto", "ristretto"),
+    ("kite-preview", "org.xfce.ristretto", "ristretto"),       # Preview: pictures and PDFs
     ("kite-apps",),
     ("kite-settings",),
 )
@@ -405,6 +405,50 @@ def drop_zone(x, width, into_allowed):
     return "before" if x < w * 0.3 else ("after" if x > w * 0.7 else "into")
 
 
+FOLDER_COLUMNS = 4      # an open folder is at most this many apps across ...
+FOLDER_ROWS = 3         # ... and this many rows; past that, pages of that size
+
+
+def folder_grid(count, columns=FOLDER_COLUMNS, rows=FOLDER_ROWS):
+    """An open folder's size for COUNT apps: (columns, rows, paged). It
+    grows a row at a time: 1 to 4 apps are one row of that many, 5 to 8 are
+    2 rows of 4, 9 to 12 are 3 rows of 4. Past COLUMNS x ROWS it stays that
+    size and turns pages of COLUMNS x ROWS (folder_pages). An empty folder
+    is one cell."""
+    count = max(1, count)
+    need = -(-count // columns)
+    return min(count, columns), min(need, rows), need > rows
+
+
+def folder_pages(count, columns=FOLDER_COLUMNS, rows_per_page=FOLDER_ROWS):
+    """A paged folder of COUNT apps: (pages, empty rows to add at the end so
+    that the last page, too, starts at a whole page). ROWS_PER_PAGE is less
+    than FOLDER_ROWS only when the drawer is too short for them all (large
+    text, a small screen)."""
+    columns, rows_per_page = max(1, columns), max(1, rows_per_page)
+    rows = max(1, -(-count // columns))
+    pages = -(-rows // rows_per_page)
+    return pages, pages * rows_per_page - rows
+
+
+def page_of(index, columns=FOLDER_COLUMNS, rows_per_page=FOLDER_ROWS):
+    """The page the app at INDEX (0-based, in the folder's order) is on."""
+    return max(0, index) // (max(1, columns) * max(1, rows_per_page))
+
+
+def wheel_flip(total, delta, locked, step=1.0):
+    """Smooth scrolling (a touchpad, a smooth wheel) turns one page per
+    gesture: TOTAL is what this gesture has scrolled so far, DELTA the new
+    event's. Returns (total, flip, locked): FLIP is -1, 0 or 1 pages, and
+    once a page has turned the rest of the gesture is LOCKED (ignored)."""
+    if locked:
+        return 0.0, 0, True
+    total += delta
+    if abs(total) >= step:
+        return 0.0, (1 if total > 0 else -1), True
+    return total, 0, False
+
+
 def drawer_height(monitor_height, bar=BAR, gap=GAP, wanted=HEIGHT):
     """The drawer's height on a monitor this high: WANTED, or what fits."""
     return max(240, min(wanted, monitor_height - bar - 2 * gap))
@@ -443,14 +487,16 @@ MINI = 17               # px of each icon in that grid
 HOLD_OPEN_MS = 700      # an app held over a folder this long opens it
 BAR_HIDE_MS = 600       # the scroll bar fades this long after scrolling stops
 SEARCH_HINT = "Search apps and settings"
-FOLDER_COLUMNS = 4      # an open folder shows 4 x 3 apps, then scrolls
 FOLDER_SPACING = (8, 14)  # px between rows, columns of apps in an open folder
-PANEL_W, PANEL_H = 480, 370
+PAGE_MS = 200           # a folder's page turn (a cut with reduce motion)
+PAGE_EDGE = 28          # px at a paged folder's top and bottom where a dragged app turns the page
+PAGE_EDGE_MS = 500      # ... after being held there this long
 # Clear room round an open folder for its soft shadow (GTK draws a 24 px blur
 # some 40 px wide, and the shadow hangs 8 px low): top, sides, bottom. What is
 # cut beyond that is under half a per cent, on the dimmed drawer.
 FOLDER_ROOM = (28, 36, 44)
 FOLDER_ICON = 36        # app icons in an open folder (compact tiles)
+FOLDER_TILE_W = 100     # px, at least, of a tile in an open folder (wider with large text)
 APP_ICON = 42
 
 _start = None
@@ -559,6 +605,14 @@ def _make_start(app):
             self.flows = []
             self.main_flow = None
             self.folder_flow = None
+            # An open folder's pages (fit_folder): paged or not, the page
+            # shown and how many, its columns, rows per page, one row's
+            # height in px with the spacing, and for which folder.
+            self.fpaged, self.fpage, self.fpages, self.fcols, self.fper = False, 0, 1, 1, FOLDER_ROWS
+            self.frow, self.fpage_of, self.fview_h, self.frefit_id = 0, None, 0, 0
+            self.fwheel = {"total": 0.0, "locked": False, "time": 0}
+            self.fanim, self.fanim_id = None, 0   # the page turn and its tick callback, only while it turns
+            self.edge_timer, self.edge_dir = 0, 0
             self.bars = {}               # the taskbar's window(s) -> our press listener on it
             self.bar_closed = False      # the press now held on the taskbar closed Start
             self.catchers = []           # see-through surfaces on the other monitors while open
@@ -952,22 +1006,56 @@ def _make_start(app):
             fcard = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=FOLDER_ROOM[0],
                                   margin_start=FOLDER_ROOM[1], margin_end=FOLDER_ROOM[1],
                                   margin_bottom=FOLDER_ROOM[2]), "folder")
-            fcard.set_size_request(PANEL_W, PANEL_H)
+            # No fixed size: the card takes its apps' grid (fit_folder) and
+            # its name. The overlay never gives it more than the drawer has,
+            # so on a small screen or with large text it is cut to the drawer
+            # and its apps scroll.
             root = Gtk.EventBox()                       # drop on empty space: the folder's end
             root.set_visible_window(False)
             self.dest(root, "folder-end")
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             self.title = Gtk.Entry(has_frame=False, xalign=0.5, margin_top=14, margin_bottom=4,
-                                   margin_start=40, margin_end=40)
+                                   margin_start=16, margin_end=16)
             style(self.title, "folder-title")
             self.title.connect("activate", self.rename_folder)
             self.title.connect("focus-out-event", self.rename_folder)
+            self.title.connect("changed", self.fit_title)
             inner.pack_start(self.title, False, False, 0)
             self.panel_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            fscroll = Gtk.ScrolledWindow(margin=12)
+            fscroll = Gtk.ScrolledWindow(margin=12, propagate_natural_height=True,
+                                      propagate_natural_width=True)   # else the tiles get their least width
             self.quick_scrollbar(fscroll)
             fscroll.add(self.panel_box)
-            inner.pack_start(fscroll, True, True, 0)
+            self.fscroll = fscroll
+            # Past 12 apps the folder turns pages of 12 (3 rows of 4; see
+            # FOLDER_COLUMNS, FOLDER_ROWS), as Windows 11's
+            # Start does its pinned apps: the wheel, a touchpad or a swipe
+            # turns one page, page dots on the right show and pick the page,
+            # and an empty column of the same width on the left keeps the
+            # apps centred.
+            body = Gtk.Box()
+            self.fspacer = Gtk.Box(no_show_all=True)
+            self.fdots = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, no_show_all=True,
+                                 valign=Gtk.Align.CENTER, margin_end=6)
+            style(self.fdots, "page-dots")
+            sizes = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+            sizes.add_widget(self.fspacer)
+            sizes.add_widget(self.fdots)
+            self.fsizes = sizes                          # kept: the group lives as long as Start
+            body.pack_start(self.fspacer, False, False, 0)
+            body.pack_start(fscroll, True, True, 0)
+            body.pack_start(self.fdots, False, False, 0)
+            inner.pack_start(body, True, True, 0)
+            fscroll.connect("scroll-event", self.on_folder_scroll)
+            # ... and over the dots or the name, too
+            root.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
+            root.connect("scroll-event", self.on_folder_scroll)
+            fscroll.connect("size-allocate", self.on_folder_allocate)
+            fscroll.get_vadjustment().connect("changed", lambda *_: self.snap_page())
+            self.fswipe = Gtk.GestureDrag(widget=fscroll, touch_only=True)
+            self.fswipe.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            self.fswipe.connect("drag-update", self.on_swipe_update)
+            self.fswipe.connect("drag-end", self.on_swipe_end)
             root.add(inner)
             fcard.pack_start(root, True, True, 0)
             self.frev.add(fcard)
@@ -1108,6 +1196,8 @@ def _make_start(app):
                 name = key
             else:
                 compact = where not in ("main", "recent", "search")    # in an open folder
+                if compact:
+                    t.set_size_request(FOLDER_TILE_W, -1)   # as wide as ever, however few apps
                 t.pack_start(self.icon(self.by_id[key], FOLDER_ICON if compact else APP_ICON), False, False, 0)
                 name = self.by_id[key]["name"]
             lab = Gtk.Label(label=name, max_width_chars=11, justify=Gtk.Justification.CENTER)
@@ -1227,22 +1317,241 @@ def _make_start(app):
             self.folder_flow = None
             if self.folder is None or self.folder not in self.cfg["folders"] or self.entry.get_text().strip():
                 self.folder = None
+                self.fpage_of = None
+                self.stop_page_turn()
+                self.stop_edge()
                 self.layer.hide()
                 self.fold(False)
                 return
+            if self.fpage_of != self.folder:         # another folder: its first page
+                self.fpage, self.fpage_of = 0, self.folder
             members = self.cfg["folders"][self.folder]
             self.title.set_text(self.folder)
             self.folder_flow = self.flow([("app", i) for i in members if i in self.by_id], self.folder,
                                          live=list(members), columns=FOLDER_COLUMNS, spacing=FOLDER_SPACING)
             self.panel_box.pack_start(self.folder_flow, False, False, 0)
             self.panel_box.show_all()
+            self.fit_folder()
             self.layer.show_all()
             self.fold(True)
             # Focus on the apps, not the name: a stray key must not rename it.
-            first = self.folder_flow.get_child_at_index(0)
+            # (The first app of the page shown, so the page stays.)
+            first = self.folder_flow.get_child_at_index(self.fpage * self.fcols * self.fper) \
+                or self.folder_flow.get_child_at_index(0)
             if first is not None and self.is_open:
                 first.grab_focus()
             self.title.select_region(0, 0)
+
+        def fit_title(self, *_):
+            """The name's box as wide as the name (within reason), so that a
+            folder of one or two apps is a small card too."""
+            chars = max(6, min(len(self.title.get_text()) + 2, 22))
+            self.title.set_width_chars(chars)
+            self.title.set_max_width_chars(chars)
+
+        def fit_folder(self):
+            """Size the open folder to its apps (folder_grid): one row of up
+            to 4, then rows of 4 up to 3; past 12 a 3 x 4 window on pages.
+            Again whenever its tiles change (a ghost tile while dragging)."""
+            fb = self.folder_flow
+            if fb is None:
+                return
+            kids = fb.get_children()
+            cols, _rows, paged = folder_grid(len(kids))
+            fb.set_min_children_per_line(cols)
+            fb.set_max_children_per_line(cols)
+            # The tiles are all one size (homogeneous): the largest one's,
+            # which with large text is larger.
+            w = max([c.get_preferred_width()[1] for c in kids] or [0])
+            h = max([c.get_preferred_height_for_width(w)[1] for c in kids] or [0])
+            self.frow = h + FOLDER_SPACING[0]
+            self.fcols, self.fpaged = cols, paged
+            scroll = self.fscroll
+            if paged:
+                # Pages, not a scroll bar: the window shows FOLDER_ROWS rows.
+                scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.EXTERNAL)
+                scroll.set_kinetic_scrolling(False)          # a swipe turns the page instead
+                scroll.set_max_content_height(max(1, FOLDER_ROWS * self.frow - FOLDER_SPACING[0]))
+                self.panel_box.set_margin_start(0)
+            else:
+                # Its own size. Only when the drawer is too short for it
+                # (large text, a small screen) does it scroll, with the thin
+                # bar; the bar's room is kept on the left too, so the apps
+                # stay centred.
+                scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+                scroll.set_kinetic_scrolling(True)
+                scroll.set_max_content_height(-1)
+                self.panel_box.set_margin_start(scroll.get_vscrollbar().get_preferred_width()[1])
+                self.fper = FOLDER_ROWS
+            self.fspacer.set_visible(paged)
+            self.fdots.set_visible(paged)
+            self.fit_pages()
+
+        def fit_pages(self):
+            """The pages of a paged folder: blank rows at the end so the last
+            page starts at a whole page, the dots, the page shown."""
+            fb = self.folder_flow
+            if fb is None:
+                return
+            if not self.fpaged:
+                fb.set_margin_bottom(0)
+                self.fpages, self.fpage = 1, 0
+                return
+            pages, blank = folder_pages(len(fb.get_children()), self.fcols, self.fper)
+            # The drawer may give the window a little more than fper whole
+            # rows (a small screen): that much more room at the end as well.
+            spare = max(0, self.fview_h - (self.fper * self.frow - FOLDER_SPACING[0])) if self.fview_h else 0
+            fb.set_margin_bottom(blank * self.frow + spare)
+            self.fpages = pages
+            self.fpage = max(0, min(self.fpage, pages - 1))
+            self.draw_dots()
+            self.snap_page()
+
+        def on_folder_allocate(self, scroll, _alloc):
+            """How many rows fit: FOLDER_ROWS, unless the drawer is too short
+            for them; a page is then that many rows. Re-fitted once, after
+            this allocation, only when it changes."""
+            if not self.fpaged or self.frow <= 0:
+                return
+            view = int(scroll.get_vadjustment().get_page_size())
+            fit = max(1, min(FOLDER_ROWS, (view + FOLDER_SPACING[0]) // self.frow))
+            if (fit, view) != (self.fper, self.fview_h) and not self.frefit_id:
+                self.fper, self.fview_h = fit, view
+
+                def refit():
+                    self.frefit_id = 0
+                    self.fit_pages()
+                    return False
+                self.frefit_id = GLib.idle_add(refit)
+
+        def draw_dots(self):
+            """One dot a page, the page shown in the accent; a click on one
+            turns to its page."""
+            dots = self.fdots.get_children()
+            if len(dots) != self.fpages:
+                for dot in dots:
+                    self.fdots.remove(dot)
+                    dot.destroy()
+                for p in range(self.fpages):
+                    b = style(Gtk.Button(relief=Gtk.ReliefStyle.NONE, can_focus=False), "page-dot")
+                    b.add(style(Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER), "dot"))
+                    b.set_tooltip_text("Page %d of %d" % (p + 1, self.fpages))
+                    b.connect("clicked", lambda _b, p=p: self.show_page(p))
+                    self.fdots.pack_start(b, False, False, 0)
+                    b.show_all()
+                dots = self.fdots.get_children()
+            for p, dot in enumerate(dots):
+                ctx = dot.get_style_context()
+                (ctx.add_class if p == self.fpage else ctx.remove_class)("current")
+
+        def snap_page(self):
+            """Keep the page shown in place (the list's height changed); not
+            while a page turns."""
+            if not self.fpaged or self.fanim_id or self.frow <= 0:
+                return
+            adj = self.fscroll.get_vadjustment()
+            want = self.fpage * self.fper * self.frow
+            if abs(adj.get_value() - want) > 0.5:
+                adj.set_value(want)
+
+        def show_page(self, page):
+            """Turn to PAGE: a short glide (PAGE_MS), a cut with reduce motion."""
+            from . import motion
+            if not self.fpaged:
+                return
+            page = max(0, min(page, self.fpages - 1))
+            self.fpage = page
+            self.draw_dots()
+            adj = self.fscroll.get_vadjustment()
+            target = page * self.fper * self.frow
+            clock = self.fscroll.get_frame_clock()
+            if motion.reduced() or clock is None or not self.fscroll.get_mapped():
+                self.stop_page_turn()
+                adj.set_value(target)
+                return
+            self.fanim = (adj.get_value(), target, clock.get_frame_time())
+            if not self.fanim_id:
+                self.fanim_id = self.fscroll.add_tick_callback(self.on_page_tick)
+
+        def on_page_tick(self, scroll, clock):
+            start_, end, t0 = self.fanim
+            t = (clock.get_frame_time() - t0) / (PAGE_MS * 1000.0)
+            scroll.get_vadjustment().set_value(start_ + (end - start_) * ease_out(t))
+            if t >= 1:
+                self.fanim_id = 0
+                return False
+            return True
+
+        def stop_page_turn(self):
+            if self.fanim_id:
+                self.fscroll.remove_tick_callback(self.fanim_id)
+                self.fanim_id = 0
+
+        def on_folder_scroll(self, _scroll, event):
+            """A paged folder turns one page a notch of the wheel, or one a
+            touchpad gesture (wheel_flip), never part of one."""
+            if not self.fpaged:
+                return False
+            d = event.direction
+            if d in (Gdk.ScrollDirection.UP, Gdk.ScrollDirection.LEFT):
+                self.show_page(self.fpage - 1)
+            elif d in (Gdk.ScrollDirection.DOWN, Gdk.ScrollDirection.RIGHT):
+                self.show_page(self.fpage + 1)
+            elif d == Gdk.ScrollDirection.SMOOTH:
+                w = self.fwheel
+                if event.is_scroll_stop_event() or event.time - w["time"] > 250:
+                    w["total"], w["locked"] = 0.0, False         # a new gesture
+                w["time"] = event.time
+                _ok, dx, dy = event.get_scroll_deltas()
+                device = event.get_source_device()
+                pad = device is not None and device.get_source() == Gdk.InputSource.TOUCHPAD
+                w["total"], flip, w["locked"] = wheel_flip(w["total"], dy if abs(dy) >= abs(dx) else dx,
+                                                           w["locked"], 1.5 if pad else 1.0)
+                if flip:
+                    self.show_page(self.fpage + flip)
+            return True
+
+        def on_swipe_update(self, gesture, dx, dy):
+            # A finger moving up or down a paged folder is a page turn, not
+            # a tap or a drag of the app under it.
+            if self.fpaged and abs(dy) > 24 and abs(dy) > abs(dx):
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+
+        def on_swipe_end(self, _gesture, dx, dy):
+            if self.fpaged and abs(dy) > 48 and abs(dy) > abs(dx):
+                self.show_page(self.fpage + (1 if dy < 0 else -1))
+
+        def drag_edge(self, widget, y):
+            """An app dragged and held at a paged folder's top or bottom edge
+            turns the page there (once every PAGE_EDGE_MS while held)."""
+            if not self.fpaged or self.folder_flow is None or not widget.is_ancestor(self.fcard):
+                self.stop_edge()
+                return
+            spot = widget.translate_coordinates(self.fscroll, 0, y)
+            if spot is None:
+                return
+            fy, height = spot[1], self.fscroll.get_allocated_height()
+            way = -1 if fy < PAGE_EDGE else (1 if fy > height - PAGE_EDGE else 0)
+            if way == 0 or not 0 <= self.fpage + way < self.fpages:
+                self.stop_edge()
+                return
+            if way != self.edge_dir:
+                self.stop_edge()
+            self.edge_dir = way
+            if not self.edge_timer:
+                self.edge_timer = GLib.timeout_add(PAGE_EDGE_MS, self.edge_turn)
+
+        def edge_turn(self):
+            self.edge_timer = 0
+            if self.drag is not None and self.fpaged:
+                self.show_page(self.fpage + self.edge_dir)
+            return False
+
+        def stop_edge(self):
+            if self.edge_timer:
+                GLib.source_remove(self.edge_timer)
+                self.edge_timer = 0
+            self.edge_dir = 0
 
         # ------------------------------------------------------ actions --
         def on_activate(self, _flow, child):
@@ -1377,6 +1686,8 @@ def _make_start(app):
             cfg = rename_folder(self.cfg, self.folder, self.title.get_text())
             if cfg is not self.cfg:
                 self.folder = self.title.get_text().strip()
+                if self.fpage_of is not None:
+                    self.fpage_of = self.folder          # same folder, same page
                 self.cfg = cfg
                 self.save()
             return False
@@ -1403,6 +1714,7 @@ def _make_start(app):
         def on_drag_end(self, _widget, _ctx):
             self.busy_add(-1)
             self.stop_hold()
+            self.stop_edge()
             dropped = self.drag and self.drag.get("dropped")
             self.drag = None
             if not dropped:
@@ -1428,13 +1740,16 @@ def _make_start(app):
             fb.live.append(src)
             fb.add(self.tile(kind, key, fb.where, ghost=True))
             fb.show_all()
+            if fb is self.folder_flow:
+                self.fit_folder()          # one more tile: the folder may grow a column, a row or a page
 
-        def on_drag_motion(self, widget, ctx, x, _y, time_):
+        def on_drag_motion(self, widget, ctx, x, y, time_):
             Gdk.drag_status(ctx, Gdk.DragAction.MOVE, time_)
             d = self.drag
             if d is None:
                 return True
             role = widget.role
+            self.drag_edge(widget, y)
             if role == "outside-panel":
                 if self.folder is not None:      # dragged out of the open folder
                     self.folder = None
@@ -1598,6 +1913,12 @@ def _make_start(app):
             for fb in flows:
                 if widget is None or not widget.is_ancestor(fb):
                     fb.unselect_all()
+            # The arrow keys cross a paged folder's pages: the page turns to
+            # the app they land on.
+            if self.fpaged and widget is not None and widget.get_parent() is self.folder_flow                     and self.folder_flow is not None:
+                page = page_of(widget.get_index(), self.fcols, self.fper)
+                if page != self.fpage:
+                    self.show_page(page)
             if widget is self.entry and self.entry.get_text().strip() and self.flows:
                 first = self.flows[0].get_child_at_index(0)
                 if first is not None:
