@@ -306,9 +306,22 @@ class Panel:
                                    valign=Gtk.Align.END)
         self.reveal.add(self.bar)
         self.reveal.connect("notify::child-revealed", self.on_revealed)
-        self.window.add(self.reveal)
+        # The bar sits at the foot of a stack whose spacer lifts it above the on-screen
+        # keyboard (follow_keyboard); the window is made as tall as the lift needs.
+        self.stack = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.END)
+        self.stack.pack_start(self.reveal, False, False, 0)
+        self.spacer = Gtk.Box()
+        self.spacer.set_size_request(-1, 0)
+        self.stack.pack_start(self.spacer, False, False, 0)
+        self.window.add(self.stack)
+        self.stack.show()
+        self.spacer.show()
+        self.lift = 0
+        self.lift_tick = 0
+        self.lift_line = None
+        self.window.connect("size-allocate", lambda *_a: self.update_input())
         self.hide_mode = "off"
-        self.keyboard_state = oskmodel.HIDDEN
+        self.keyboard = oskmodel.Line()
         self.pointer_in = False
         self.covered = False
         self.hide_due = 0
@@ -891,13 +904,76 @@ class Panel:
             self.apply_autohide()
 
     # ---- order against the on-screen keyboard (osk.py, oskmodel) ----
-    def follow_keyboard(self, state):
-        """The keyboard's state (oskmodel): while it is opening the taskbar lets go of its
-        space (zone 0) and takes it back afterwards, registering last, which puts it above
-        the keyboard (Wayfire stacks reserved areas in the order they registered)."""
-        self.keyboard_state = state
-        self.hide_kb.set_visible(oskmodel.hide_button_visible(state))
+    def follow_keyboard(self, line):
+        """What the keyboard is doing (a Line, oskmodel). It never reserves space; the
+        bar is lifted above it on the keyboard's own curve and clock, and carries its
+        space once it is up: the windows resize once on opening and once on closing,
+        and the bar never jumps."""
+        self.keyboard = line
+        self.hide_kb.set_visible(oskmodel.hide_button_visible(line.state))
         self.apply_zone()
+        self.move_lift(line)
+
+    def move_lift(self, line):
+        if self.lift_tick:
+            self.window.remove_tick_callback(self.lift_tick)
+            self.lift_tick = 0
+        if self.hide_mode != "off":
+            return                       # an auto-hiding bar is not lifted: it is out of the way
+        if line.state == oskmodel.HIDDEN:
+            self.set_lift(0)
+            self.settle_window(0)
+        elif line.state == oskmodel.SHOWN:
+            self.settle_window(int(line.h))
+            self.set_lift(int(line.h))
+        else:
+            self.settle_window(int(line.h))
+            self.lift_line = line
+            self.lift_tick = self.window.add_tick_callback(self.lift_step)
+
+    def lift_step(self, _window, clock):
+        k = self.lift_line
+        now = clock.get_frame_time()
+        self.set_lift(round(oskmodel.lift_at(k.h, k.start, k.end, k.ms, k.t0, now)))
+        if k.ms <= 0 or now >= k.t0 + k.ms * 1000.0:
+            self.lift_tick = 0
+            if k.state == oskmodel.CLOSING:
+                self.set_lift(0)
+                self.settle_window(0)
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
+
+    def settle_window(self, extra):
+        """The surface is the bar's height plus EXTRA (the room to lift into)."""
+        want = HEIGHT + extra
+        if getattr(self, "tall", HEIGHT) == want:
+            return
+        self.tall = want
+        self.window.set_size_request(-1, want)
+        self.window.resize(1, want)
+        self.update_input()
+
+    def set_lift(self, v):
+        if v == self.lift:
+            return
+        self.lift = v
+        self.spacer.set_size_request(-1, v)
+        self.update_input()
+
+    def update_input(self):
+        """Only the bar takes the pointer: the see-through room above it, which the lift
+        needs, passes it to what is beneath."""
+        import cairo
+        gdk = self.window.get_window()
+        if gdk is None:
+            return
+        height = self.window.get_allocated_height()
+        if height <= HEIGHT + 0 and self.lift == 0:
+            gdk.input_shape_combine_region(None, 0, 0)
+            return
+        width = self.window.get_allocated_width()
+        top = max(0, height - (HEIGHT + self.lift))
+        gdk.input_shape_combine_region(cairo.Region(cairo.RectangleInt(0, top, width, height - top)), 0, 0)
 
     def draw_chevron(self, area, cr):
         """A thin chevron-down, in the text colour, the keyboard's stroke weight."""
@@ -919,7 +995,7 @@ class Panel:
 
     def apply_zone(self):
         zone = HEIGHT if self.hide_mode == "off" else 0
-        GtkLayerShell.set_exclusive_zone(self.window, oskmodel.taskbar_zone(self.keyboard_state, zone))
+        GtkLayerShell.set_exclusive_zone(self.window, oskmodel.taskbar_zone(self.keyboard.state, zone, self.keyboard.h))
 
     # ---- auto-hide ----
     def apply_autohide(self):

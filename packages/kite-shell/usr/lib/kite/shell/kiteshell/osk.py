@@ -134,7 +134,7 @@ class Runner:
             return
         self.proc = None
         if _app is not None:
-            follow(_app, "hidden")             # a keyboard that ended mid-opening must not leave the taskbar without its space
+            follow(_app, oskmodel_line("hidden"))     # a keyboard that ended mid-slide must not leave the bar lifted
         if not self.stopping and wanted():
             self.start()                       # it died: once more (Backoff limits it)
 
@@ -242,10 +242,10 @@ def watch_order(app):
             return
         try:
             with open(path, encoding="utf-8") as f:
-                state = oskmodel.parse_state(f.read())
+                line = oskmodel.parse_line(f.read())
         except OSError:
             return
-        follow(app, state)
+        follow(app, line)
     _state_monitor.connect("changed", changed)
 
     def first_look():
@@ -253,7 +253,7 @@ def watch_order(app):
         if _runner is not None and _runner.running():
             try:
                 with open(path, encoding="utf-8") as f:
-                    follow(app, oskmodel.parse_state(f.read()))
+                    follow(app, oskmodel.parse_line(f.read()))
             except OSError:
                 pass
         return GLib.SOURCE_REMOVE
@@ -263,11 +263,17 @@ def watch_order(app):
 _state_monitor = None
 
 
-def follow(app, state):
-    """Tell the taskbar the keyboard's state (the order of space they take, oskmodel)."""
+def oskmodel_line(text):
+    from . import oskmodel
+    return oskmodel.parse_line(text)
+
+
+def follow(app, line):
+    """Tell the taskbar what the keyboard is doing (a Line, see oskmodel): it lifts with
+    the keyboard and carries its space."""
     panel = app.parts.get("panel")
     if panel is not None and hasattr(panel, "follow_keyboard"):
-        panel.follow_keyboard(state)
+        panel.follow_keyboard(line)
 
 
 def hide_keyboard():

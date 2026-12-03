@@ -52,12 +52,11 @@ RETRY_MS, RETRY_TIMES = 400, 15      # the compositor loads the plug-in just aft
 
 
 def log(text):
-    print("kite-osk: %s" % text, flush=True)
+    stamp = "%.1f " % (time.monotonic() * 1000) if FRAMELOG else ""     # test-only timeline
+    print("%skite-osk: %s" % (stamp, text), flush=True)
 
 
-def ease_out(t):
-    t = min(1.0, max(0.0, t))
-    return 1 - (1 - t) ** 3
+ease_out = M.ease_out
 
 
 class Relay:
@@ -447,8 +446,6 @@ class Keyboard:
         self.hide_timer = 0
         self.tick = 0
         self.leaving = False
-        self.zone_on = False              # the exclusive zone is held while the keyboard is fully up
-        self.announce_timer = 0
 
     # ---- called by the Wayland side ----
     def activate(self, purpose=0):
@@ -540,32 +537,25 @@ class Keyboard:
         win.add(self.board)
         self.win = win
         self.L = L if L.is_supported() else None
+        if self.L is not None:
+            self.L.set_exclusive_zone(win, -1)     # never reserves space: the taskbar carries it (oskmodel)
         win.connect("size-allocate", self.on_size)
 
     def apply_sizes(self, plan):
         sizes, ppmm_x = plan
         self.board.set_sizes(sizes, ppmm_x)
-        self.set_zone()
         self.win.set_size_request(-1, self.board.headroom + sizes[3])
 
-    def set_zone(self):
-        """The space the keyboard takes from windows and the taskbar: held only while it is
-        fully up, so that the desktop resizes once, when the keyboard has covered the
-        bottom (opening) or has begun to go (closing), never with a gap or a jump."""
-        if self.L is not None:
-            self.L.set_exclusive_zone(self.win, self.board.sizes[3] if self.zone_on else -1)
-
     def settled(self):
-        """The slide up has finished: take the space, then tell the shell."""
-        if not self.shown or self.leaving:
-            return
-        self.publish(M.OPENING)                # the shell lets go of the taskbar's space first
-        if self.announce_timer:
-            GLib.source_remove(self.announce_timer)
-        self.announce_timer = GLib.timeout_add(M.SETTLE_MS, self.take_zone)
+        """The slide up has finished: tell the shell, whose taskbar then takes the
+        keyboard's space (the keyboard itself never reserves any: zone -1)."""
+        if self.shown and not self.leaving:
+            self.publish(M.format_line(M.SHOWN, self.board.sizes[3]))
 
     def publish(self, state):
         """Tell the shell (state file, see oskmodel) that the keyboard is on screen or gone."""
+        if FRAMELOG:
+            log("state %s" % state)
         path = M.state_path(os.environ)
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -573,22 +563,6 @@ class Keyboard:
                 f.write(state + "\n")
         except OSError as e:
             log("state file: %s" % e)
-
-    def take_zone(self):
-        """Second step of opening: take the space (windows resize once), then tell the shell."""
-        if self.shown and not self.leaving:
-            self.zone_on = True
-            self.set_zone()
-            self.announce_timer = GLib.timeout_add(M.SETTLE_MS, self.announce)
-        else:
-            self.announce_timer = 0
-        return GLib.SOURCE_REMOVE
-
-    def announce(self):
-        self.announce_timer = 0
-        if self.shown and not self.leaving and self.zone_on:
-            self.publish(M.SHOWN)
-        return GLib.SOURCE_REMOVE
 
     def on_size(self, _w, alloc):
         import cairo
@@ -598,6 +572,7 @@ class Keyboard:
             plan = self.plan()
             if plan[0] != self.board.sizes:
                 self.apply_sizes(plan)
+                self.publish(M.format_line(M.SHOWN, self.board.sizes[3]))     # the taskbar's space follows
         _k, _g, _bw, board_h = self.board.sizes
         region = cairo.Region(cairo.RectangleInt(0, self.board.headroom, alloc.width, board_h))
         gdk = self.win.get_window()
@@ -624,11 +599,9 @@ class Keyboard:
         self.leaving = False
         if not self.shown:
             self.board.offset = 0 if self.reduce_motion() else float(total)
-            self.zone_on = False
-            self.set_zone()
             self.shown = True
             self.win.show_all()
-        self.slide(0.0, then=self.settled)
+        self.slide(0.0, then=self.settled, phase=M.OPENING)
 
     def warm(self):
         """Map the window once, invisibly (the board is drawn off-screen), a moment after
@@ -656,21 +629,21 @@ class Keyboard:
         self.board.cancel_presses()
         total = self.board.headroom + self.board.sizes[3]
         self.leaving = True
-        self.zone_on = False                   # windows and the taskbar start to take the space back
-        if self.announce_timer:
-            GLib.source_remove(self.announce_timer)
-            self.announce_timer = 0
-        self.publish(M.HIDDEN)
-        self.set_zone()
-        self.slide(float(total), then=self.unmap)
+        self.slide(float(total), then=self.unmap, phase=M.CLOSING)
 
     def unmap(self):
+        self.publish(M.HIDDEN)
         self.win.hide()
         self.shown = False
         self.leaving = False
         self.board.offset = 0.0
 
-    def slide(self, target, then=None):
+    def announce_slide(self, phase, start, target, t0):
+        """Tell the shell how the slide runs, so that its taskbar moves with it (oskmodel)."""
+        ms = 0 if self.reduce_motion() else SLIDE_MS * SLOW
+        self.publish(M.format_line(phase, self.board.sizes[3], start, target, ms, t0))
+
+    def slide(self, target, then=None, phase=None):
         if self.tick:
             self.board.remove_tick_callback(self.tick)
             self.tick = 0
@@ -678,6 +651,8 @@ class Keyboard:
         if self.reduce_motion() or start == target:
             self.board.offset = target
             self.board.queue_draw()
+            if phase:
+                self.announce_slide(phase, target, target, GLib.get_monotonic_time())
             if then:
                 then()
             return
@@ -687,6 +662,8 @@ class Keyboard:
             now = clock.get_frame_time()
             if t0[0] is None:
                 t0[0] = now
+                if phase:
+                    self.announce_slide(phase, start, target, GLib.get_monotonic_time())
             t = (now - t0[0]) / 1000.0 / (SLIDE_MS * SLOW)
             self.board.offset = start + (target - start) * ease_out(t)
             if FRAMELOG:

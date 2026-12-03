@@ -329,42 +329,101 @@ def board_size(screen_w, screen_h, mm_w=0, mm_h=0):
 
 
 # ------------------------------------------------- taskbar order (shell) --
-# Wayfire puts bottom-anchored layer-shell surfaces that reserve space
-# (exclusive zone > 0) in the order they REGISTERED, the first at the screen's
-# edge, whatever their layer; a surface with zone 0 sits above them all; one
-# with zone -1 ignores them and sits at the screen's edge. The taskbar
-# registered first, so a keyboard that registered later would sit above it.
-# Wanted, bottom up: keyboard, taskbar, windows. So the keyboard slides in
-# with zone -1 (at the bottom edge, over the taskbar, reserving nothing) and,
-# once it is fully up, says OPENING; the shell drops the taskbar's zone to 0;
-# the keyboard takes its zone (windows and taskbar make room once); it says
-# SHOWN and the taskbar takes its zone back, registering last, above the
-# keyboard. Closing: the keyboard drops its zone to -1 as it begins to slide
-# down; the taskbar returns to the edge underneath it. Nothing runs while idle.
-OPENING, SHOWN, HIDDEN = "opening", "shown", "hidden"
-SETTLE_MS = 60               # between the steps of opening, so the compositor sees each
+# Wanted, bottom up: keyboard, taskbar, windows, with ONE resize of the windows
+# per open and per close and no jump of the taskbar. Wayfire stacks reserved
+# areas (exclusive zone above 0) in the order they registered, so a keyboard
+# that reserved its own space would sit above the taskbar, and swapping them
+# afterwards (zone dances) resizes windows two or three times and makes the
+# taskbar pop. So the keyboard NEVER reserves space (zone -1: the screen's
+# edge, over everything). The taskbar carries the keyboard's space instead:
+#
+#   opening  the keyboard says where its slide starts and ends, how long it
+#            takes and when it began; the taskbar's surface is made tall (the
+#            keyboard's height more, transparent and without input there) and
+#            the bar inside it is lifted by the keyboard's visible height on
+#            the same curve and clock, so the two move as one.
+#   shown    the slide is over: the taskbar's zone becomes its own plus the
+#            keyboard's height (the windows resize once, hidden by the keyboard).
+#   closing  the zone is its own again at once (the windows grow once, while
+#            the keyboard still covers that space) and the bar is lowered in
+#            step with the keyboard's slide.
+#   hidden   the surface is its normal height again.
+#
+# The state file is one line: "<state> <height> <from> <to> <ms> <t0>" (the
+# board's height; the slide's first and last offset, px; its length, ms; and
+# its start, microseconds of CLOCK_MONOTONIC), or just the state.
+OPENING, SHOWN, CLOSING, HIDDEN = "opening", "shown", "closing", "hidden"
+STATES = (OPENING, SHOWN, CLOSING)
 
 
 def state_path(env):
-    """Where kite-osk says OPENING/SHOWN/HIDDEN (env is os.environ): the user's runtime dir."""
+    """Where kite-osk says its state (env is os.environ): the user's runtime dir."""
     base = env.get("XDG_RUNTIME_DIR") or "/tmp"
     return base.rstrip("/") + "/kite/osk-state"
 
 
+def ease_out(t):
+    """The slide's curve (cubic ease-out), T from 0 to 1."""
+    t = min(1.0, max(0.0, t))
+    return 1 - (1 - t) ** 3
+
+
+class Line:
+    """What the state file says: the state and the slide's numbers."""
+
+    def __init__(self, state=HIDDEN, h=0.0, start=0.0, end=0.0, ms=0.0, t0=0.0):
+        self.state, self.h, self.start, self.end, self.ms, self.t0 = state, h, start, end, ms, t0
+
+    def __eq__(self, other):
+        return isinstance(other, Line) and vars(self) == vars(other)
+
+
+def format_line(state, h=0, start=0, end=0, ms=0, t0=0):
+    if state == HIDDEN:
+        return HIDDEN
+    return "%s %d %.1f %.1f %d %d" % (state, round(h), start, end, round(ms), round(t0))
+
+
+def parse_line(text):
+    """A Line from the state file's text (anything unreadable is HIDDEN)."""
+    words = (text or "").split()
+    if not words or words[0] not in STATES:
+        return Line()
+    try:
+        nums = [float(w) for w in words[1:6]]
+    except ValueError:
+        return Line()
+    nums += [0.0] * (5 - len(nums))
+    return Line(words[0], *nums)
+
+
 def parse_state(text):
-    """OPENING, SHOWN or HIDDEN from the state file's text (anything else is HIDDEN)."""
-    word = (text or "").strip()
-    return word if word in (OPENING, SHOWN) else HIDDEN
+    """OPENING, SHOWN, CLOSING or HIDDEN from the state file's text."""
+    return parse_line(text).state
+
+
+def lift_at(h, start, end, ms, t0, now):
+    """How many px of the keyboard (of H, its board's height) are in view at NOW
+    (microseconds), for a slide of the window from offset START to END px over
+    MS ms from T0. The window is the board plus clear space above it, so the
+    board is in view only once the offset is under H."""
+    if ms <= 0 or now >= t0 + ms * 1000.0:
+        offset = end
+    elif now <= t0:
+        offset = start
+    else:
+        offset = start + (end - start) * ease_out((now - t0) / (ms * 1000.0))
+    return min(float(h), max(0.0, h - offset))
 
 
 def hide_button_visible(state):
     """Whether the taskbar shows its Hide-keyboard button: while the keyboard
-    is opening or shown, not when it is hidden (or died)."""
+    is opening or shown, not while it closes or when it is hidden (or died)."""
     return state in (OPENING, SHOWN)
 
 
-def taskbar_zone(state, zone):
-    """The exclusive zone the taskbar should hold for a keyboard in STATE, ZONE
-    being its own (its height, or 0 when it auto-hides): 0 while the keyboard
-    is opening, so that the keyboard registers before it, else its own."""
-    return 0 if state == OPENING else zone
+def taskbar_zone(state, zone, h=0):
+    """The exclusive zone the taskbar holds for a keyboard in STATE of height H,
+    ZONE being its own (its height, or 0 when it auto-hides): the keyboard's
+    space is added only while it is fully up."""
+    return zone + (int(h) if state == SHOWN else 0)

@@ -126,18 +126,33 @@ px, the weight of the key font.
 a finger: physical width under 8 mm, or (no size reported) narrower than 2.2
 font heights. On a laptop panel the keys are larger and no pop-up shows.
 
-**Order, bottom up: keyboard, taskbar, windows.** Wayfire stacks bottom-anchored
-layer-shell surfaces that reserve space (exclusive zone above 0) in the order
-they registered, whatever their layer; zone 0 sits above all of them, zone -1
-ignores them and sits at the output's edge. The taskbar registers first, so a
-keyboard that registered later would sit above it. Protocol, state file
-`$XDG_RUNTIME_DIR/kite/osk-state` (inotify in the shell, nothing while idle):
-the keyboard slides in with zone -1; fully up, it writes `opening`; the shell
-sets the taskbar's zone to 0; 60 ms later the keyboard takes its zone (windows
-resize once); 60 ms later it writes `shown` and the taskbar takes its zone back,
-registering last, above the keyboard. Closing: the keyboard drops to zone -1 as
-it starts to slide and writes `hidden`; the taskbar returns to the edge under it.
-If kite-osk dies mid-way the shell restores the taskbar.
+**Order, bottom up: keyboard, taskbar, windows, with one resize each way.**
+Wayfire stacks reserved areas (exclusive zone above 0) in the order they
+registered, so a keyboard that reserved its own space sat ABOVE the taskbar.
+The first fix swapped them by dancing the zones (taskbar 0, keyboard zone,
+taskbar zone), and that was the glitch the owner saw (2026-12-04): a maximised
+window was resized three times in about 120 ms (958, 998, 745, 705 px high),
+and the taskbar vanished under the sliding keyboard and popped up above it a
+moment later (frames: `before_slow_open.png`). Now the keyboard NEVER reserves
+space (zone -1: the screen's edge, over everything) and the taskbar carries its
+space. State file `$XDG_RUNTIME_DIR/kite/osk-state`, one line
+`<state> <height> <from> <to> <ms> <t0>` (inotify in the shell, nothing while idle):
+`opening` at the start of the slide (from and to are the window's offsets, ms its
+length, t0 its start in CLOCK_MONOTONIC microseconds): the taskbar's surface is
+made tall (the keyboard's height more, see-through, input only on the bar) and
+the bar is lifted by the keyboard's visible height on the same curve and clock
+(`oskmodel.lift_at`), so they move as one; `shown`: the taskbar's zone becomes
+its own plus the keyboard's height, so windows resize once, hidden behind the
+keyboard; `closing`: the zone is its own again at once (windows grow once, while
+the keyboard still covers that space) and the bar lowers in step; `hidden`: the
+surface is normal again (also what the shell assumes when kite-osk dies).
+Trade-off: the taskbar surface is as tall as the keyboard while it is up (cheap,
+the extra is transparent and takes no input), and the taskbar and keyboard run
+two animations on one clock, so they can differ by a frame, where one
+transaction would not; Wayland has no way to move two surfaces of two clients in
+one. An auto-hiding bar is not lifted (the keyboard just reserves its space).
+Measured at real speed (maximised window, VM): one resize on open (at the end
+of the slide), one on close (at its start), none in between.
 
 **Start-up.** A layer-shell window mapped for the first time by a text field's
 focus does not always get its first frame. kite-osk therefore maps its window

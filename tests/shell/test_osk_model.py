@@ -253,35 +253,58 @@ def test_taskbar_hide_button_is_shown_only_while_the_keyboard_is_up():
     assert not M.hide_button_visible(M.parse_state("garbage"))     # a dead keyboard leaves state hidden
 
 
-def test_taskbar_order_state_file_and_zone_rules():
+def test_state_file_and_taskbar_zone_rules():
     nl = chr(10)
     assert M.state_path({"XDG_RUNTIME_DIR": "/run/user/1000"}) == "/run/user/1000/kite/osk-state"
     assert M.state_path({}) == "/tmp/kite/osk-state"
-    assert M.parse_state("shown" + nl) == M.SHOWN and M.parse_state(" opening ") == M.OPENING
+    assert M.parse_state("shown 253" + nl) == M.SHOWN and M.parse_state(" opening ") == M.OPENING
+    assert M.parse_state("closing 1 2 3 4 5") == M.CLOSING
     assert M.parse_state("hidden" + nl) == M.HIDDEN and M.parse_state("") == M.HIDDEN and M.parse_state(None) == M.HIDDEN
-    assert M.parse_state("garbage") == M.HIDDEN
-    # while the keyboard opens the taskbar gives up its space so that the keyboard registers first
-    assert M.taskbar_zone(M.OPENING, 48) == 0
-    assert M.taskbar_zone(M.SHOWN, 48) == 48 and M.taskbar_zone(M.HIDDEN, 48) == 48
-    assert M.taskbar_zone(M.OPENING, 0) == 0 and M.taskbar_zone(M.SHOWN, 0) == 0     # auto-hide: no space either way
-    assert 0 < M.SETTLE_MS < 300
+    assert M.parse_state("garbage") == M.HIDDEN and M.parse_state("opening x y") == M.HIDDEN
+    # the keyboard never reserves space; the taskbar adds its height only while it is fully up
+    assert M.taskbar_zone(M.SHOWN, 40, 253) == 293
+    for state in (M.OPENING, M.CLOSING, M.HIDDEN):
+        assert M.taskbar_zone(state, 40, 253) == 40         # windows keep their size during a slide
+    assert M.taskbar_zone(M.SHOWN, 0, 253) == 253           # auto-hide: the keyboard's space alone
 
 
-def test_opening_order_keyboard_registers_before_the_taskbar():
-    """Replays the three steps against a model of Wayfire's rule: reserved areas stack in the
-    order they registered; the first one is at the screen's edge."""
-    reserved = []                                   # [name] in registration order; the taskbar is first
+def test_line_round_trip():
+    text = M.format_line(M.OPENING, 253, 360.0, 0.0, 180, 123456789)
+    line = M.parse_line(text)
+    assert (line.state, line.h, line.start, line.end, line.ms, line.t0) == (M.OPENING, 253, 360.0, 0.0, 180, 123456789)
+    assert M.format_line(M.HIDDEN) == "hidden" and M.parse_line("hidden") == M.Line()
 
-    def set_zone(name, zone):
-        if name in reserved:
-            reserved.remove(name)
-        if zone > 0:
-            reserved.append(name)
-    set_zone("taskbar", 48)
-    # keyboard slides in with zone -1: nothing registers; fully up -> OPENING
-    set_zone("taskbar", M.taskbar_zone(M.OPENING, 48))
-    set_zone("keyboard", 300)                       # the keyboard takes its zone
-    set_zone("taskbar", M.taskbar_zone(M.SHOWN, 48))
-    assert reserved == ["keyboard", "taskbar"]      # keyboard at the edge, taskbar above it
-    set_zone("keyboard", 0)                         # closing: the zone goes
-    assert reserved == ["taskbar"]
+
+def test_lift_follows_the_keyboard_slide_on_its_own_curve_and_clock():
+    h, total = 253, 253 + 82                  # board height; window = board + clear space above it
+    t0, ms = 1000000, 180
+    # opening: offset total -> 0; the board is not in view while the offset is above h
+    assert M.lift_at(h, total, 0, ms, t0, t0 - 5) == 0
+    assert M.lift_at(h, total, 0, ms, t0, t0) == 0
+    end = M.lift_at(h, total, 0, ms, t0, t0 + ms * 1000)
+    assert end == h and M.lift_at(h, total, 0, ms, t0, t0 + 10 ** 9) == h
+    values = [M.lift_at(h, total, 0, ms, t0, t0 + k * 10000) for k in range(0, 19)]
+    assert all(b >= a for a, b in zip(values, values[1:]))            # never goes back during opening
+    mid = M.lift_at(h, total, 0, ms, t0, t0 + 90000)
+    assert abs(mid - (h - total * (1 - M.ease_out(0.5)))) < 1e-6      # the same cubic ease-out
+    # closing from half way up: starts where the keyboard is, ends at 0
+    a = total - 150
+    assert abs(M.lift_at(h, a, total, ms, t0, t0) - (h - a)) < 1e-6
+    assert M.lift_at(h, a, total, ms, t0, t0 + ms * 1000) == 0
+    # no motion (Reduce motion): the target at once
+    assert M.lift_at(h, total, 0, 0, t0, t0) == h
+
+
+def test_taskbar_and_windows_resize_once_per_open_and_close():
+    """A model of what the compositor does with the taskbar's zone over a whole open and close:
+    the windows' height changes exactly once each way, and never during a slide."""
+    screen, bar, h = 998, 40, 253
+    zones = []
+
+    def window_height(state):
+        return screen - M.taskbar_zone(state, bar, h)
+    heights = [window_height(s) for s in (M.HIDDEN, M.OPENING, M.OPENING, M.SHOWN, M.SHOWN, M.CLOSING, M.CLOSING, M.HIDDEN)]
+    changes = [(a, b) for a, b in zip(heights, heights[1:]) if a != b]
+    assert changes == [(958, 705), (705, 958)]
+
+
