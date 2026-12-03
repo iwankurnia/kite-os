@@ -195,11 +195,67 @@ def test_power_mode(tmp_path):
     assert quick.mode_name("ac") == "Best performance"
 
 
-def test_power_tile_steps():
-    assert [quick.next_stop(s) for s in (0, 1, 2)] == [1, 2, 0]
-    assert quick.stop_name(quick.BALANCED) == "Balanced"
-    assert quick.WANT[quick.next_stop(quick.PERFORMANCE)] == "saver"
-    assert all(quick.stop_icon(s).endswith("-symbolic") for s in (0, 1, 2))
+def test_power_tile_toggles_like_the_colour_mode_tile():
+    """A click: Battery saver on, or off again to the last other choice."""
+    S, B, P = quick.SAVER, quick.BALANCED, quick.PERFORMANCE
+    assert quick.toggle_stop(P) == S and quick.toggle_stop(B) == S
+    assert quick.toggle_stop(S) == P                          # nothing else chosen yet
+    assert quick.toggle_stop(S, B) == B and quick.toggle_stop(S, P) == P
+    assert quick.toggle_stop(S, S) == P                       # never "back" to Battery saver
+    assert quick.stop_name(B) == "Balanced"
+    assert quick.WANT[quick.toggle_stop(P)] == "saver"
+    assert quick.STOPS == (S, B, P)
+    assert all(quick.stop_icon(s).endswith("-symbolic") for s in quick.STOPS)
+    assert all(quick.stop_explain(s) for s in quick.STOPS)
+
+
+def test_power_choice_runs_one_at_a_time_and_loses_no_click():
+    """The stuck tile (owner, 2026-12-03): clicks made while kite-power ran
+    (about 10 s going to Best performance) were dropped. Now the latest is
+    kept and run when the first ends."""
+    S, B, P = quick.SAVER, quick.BALANCED, quick.PERFORMANCE
+    c = quick.PowerChoice()
+    assert c.choose(S, P) == S                     # runs at once
+    assert c.shown(P) == S                         # shown before it is in force
+    assert c.choose(B, P) is None and c.shown(P) == B          # kept, not lost
+    assert c.choose(P, P) is None and c.shown(P) == P          # the latest wins
+    assert c.finished(S) == P                      # run when the first ends
+    assert c.shown(S) == P
+    assert c.finished(P) is None and c.shown(P) == P
+    # the same choice again, or the one running, starts nothing more
+    assert c.choose(P, P) is None
+    assert c.choose(S, P) == S and c.choose(S, P) is None
+    assert c.finished(S) is None and c.running is None
+    # a choice made meanwhile that is in force by the end is not run again
+    assert c.choose(B, S) == B and c.choose(S, S) is None
+    assert c.finished(S) is None
+
+
+def test_power_choice_toggle_remembers_the_last_other_choice():
+    S, B, P = quick.SAVER, quick.BALANCED, quick.PERFORMANCE
+    c = quick.PowerChoice()
+    c.seen(B)                                      # Balanced chosen in Settings
+    assert c.toggle(B) == S and c.finished(S) is None
+    assert c.toggle(S) == B and c.finished(B) is None          # back to Balanced
+    assert c.toggle(B) == S
+    assert c.toggle(B) is None and c.shown(B) == B             # clicked again while it runs
+    assert c.finished(S) == B and c.finished(B) is None
+    c.seen(P)                                      # the charger or Settings: Best performance
+    assert c.toggle(P) == S and c.finished(S) is None and c.toggle(S) == P
+    c.finished(P)
+    c.seen(S)                                      # on battery: Battery saver does not count
+    assert c.last == P
+    # kite-power refused (pkexec cancelled): the tile goes back to what is in force
+    assert c.choose(B, P) == B and c.finished(P) is None and c.shown(P) == P
+
+
+def test_power_tile_is_split_with_a_chooser_page():
+    with open(quick.__file__, encoding="utf-8") as f:
+        text = f.read()
+    assert 'Tile("Power mode", self.toggle_power, lambda: self.show_page("power")' in text
+    assert "class PowerPage(Page)" in text and '"power"' in text
+    assert "timeout_add" not in text.split("class PowerChoice")[1].split("def bluetooth_state")[0]
+    assert "MODE_SETTLE_MS" not in text and "self.switching" not in text
 
 
 def test_bluetooth_state():

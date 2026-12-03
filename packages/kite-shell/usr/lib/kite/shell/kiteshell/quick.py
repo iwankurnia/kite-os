@@ -16,8 +16,14 @@
                       (kiteshell/thememode.py, kite-shell-config mode)
     Volume            slider and mute        } through kiteshell.media;
     Brightness        slider                 } hidden when it has none
-    Power mode        a tile stepping Battery saver / Balanced / Best performance,
-                      read from /run/kite/power, set with `pkexec kite-power ...`
+    Power mode        only with kite-power: named after the mode in force
+                      (Battery saver, Balanced or Best performance); as the
+                      colour-mode tile, a click switches Battery saver on and
+                      off again to the last other choice, its ">" opens a
+                      chooser of the three (PowerChoice); read from
+                      /run/kite/power (a file monitor while the card is open,
+                      so a change in Settings or at the charger shows), set
+                      with `pkexec kite-power saver|balanced|full`
     Battery           percentage and time left (UPower), hidden without one
     Settings, Lock and a power menu (Sleep, Restart, Shut down, Sign out)
     Now playing       a card of its own over this one while an MPRIS player
@@ -169,10 +175,79 @@ def stop_icon(stop):
             "power-profile-performance-symbolic")[stop]
 
 
-def next_stop(stop):
-    """The power-mode tile steps Battery saver -> Balanced -> Best performance
-    -> Battery saver."""
-    return (stop + 1) % 3
+STOPS = (SAVER, BALANCED, PERFORMANCE)
+# The power-mode chooser's short lines (Settings > Power says it at length).
+STOP_EXPLAIN = ("Everything saves power", "Devices save power, full speed", "Full speed, no savings")
+
+
+def stop_explain(stop):
+    return STOP_EXPLAIN[stop]
+
+
+def toggle_stop(stop, last=PERFORMANCE):
+    """A click on the power-mode tile, as on the colour-mode tile: Battery
+    saver on, or off again to LAST (the last other choice: Balanced or Best
+    performance)."""
+    if stop != SAVER:
+        return SAVER
+    return last if last in (BALANCED, PERFORMANCE) else PERFORMANCE
+
+
+class PowerChoice:
+    """What the power-mode tile and chooser ask kite-power for, one pkexec at
+    a time, so that no click is lost.
+
+    kite-power takes a while (about 10 s going to Best performance in the
+    test VM, as TLP applies its settings again); the tile used to ignore
+    every click until it was done, so it seemed stuck after one switch. Now
+    a choice made while one runs is kept (the latest wins) and run when it
+    ends, unless the mode it asks for is already in force by then. No GTK:
+    the card runs the commands this returns."""
+
+    def __init__(self):
+        self.running = None              # the stop kite-power is setting now
+        self.wanted = None               # asked for while it runs
+        self.last = PERFORMANCE          # the last stop other than Battery saver
+
+    def shown(self, in_force):
+        """The stop the tile and chooser show: the one asked for, until it is
+        in force or kite-power gives up."""
+        for stop in (self.wanted, self.running):
+            if stop is not None:
+                return stop
+        return in_force
+
+    def seen(self, in_force):
+        """The mode in force as read (also after a change elsewhere)."""
+        if self.running is None and self.wanted is None and in_force in (BALANCED, PERFORMANCE):
+            self.last = in_force
+
+    def choose(self, stop, in_force):
+        """STOP chosen. The stop to run kite-power for now, or None (one
+        runs already, or it is in force)."""
+        if stop in (BALANCED, PERFORMANCE):
+            self.last = stop
+        if self.running is not None:
+            self.wanted = None if stop == self.running else stop
+            return None
+        self.wanted = None
+        if stop == in_force:
+            return None
+        self.running = stop
+        return stop
+
+    def toggle(self, in_force):
+        return self.choose(toggle_stop(self.shown(in_force), self.last), in_force)
+
+    def finished(self, in_force):
+        """kite-power ended (whether it worked or not). The stop to run it
+        for next, or None."""
+        self.running = None
+        stop, self.wanted = self.wanted, None
+        if stop is None or stop == in_force:
+            return None
+        self.running = stop
+        return stop
 
 
 def bluetooth_state(objects):
@@ -825,7 +900,6 @@ def sign_out():
 
 _card = None
 TILE_COLUMNS = 3
-MODE_SETTLE_MS = 700            # clicks on the power tile settle before kite-power runs
 SLIDE_MS = 150
 GLYPH = 20                      # tile, slider and chooser-row icons
 FOOT_ICON = 18                  # the bottom strip's icons
@@ -1576,6 +1650,36 @@ def _make_card(app):
             if row.key != thememode.current():
                 thememode.switch(row.key)
 
+    class PowerPage(Page):
+        """Battery saver, Balanced or Best performance (kite-power): a click
+        picks one at once; the one in force (or asked for) is marked, as on
+        the colour-mode page."""
+
+        def __init__(self, card):
+            super().__init__(card, "Power mode", "battery", "More power settings", switch=False)
+
+        def entered(self):
+            self.refresh()
+
+        def left(self):
+            self.clear()
+
+        def refresh(self):
+            now = self.card.power_shown()
+            for row, stop in zip(self.show_rows(list(STOPS)), STOPS):
+                row.icon.set_from_icon_name(stop_icon(stop), Gtk.IconSize.MENU)
+                row.icon.set_pixel_size(GLYPH)
+                row.name.set_text(stop_name(stop))
+                row.sub.set_text(stop_explain(stop))
+                ctx = row.get_style_context()
+                if stop == now:
+                    ctx.add_class("current")
+                else:
+                    ctx.remove_class("current")
+
+        def toggle_row(self, row):
+            self.card.choose_power(row.key)
+
     class Body(Gtk.Box):
         """The card's contents at QUICK_WIDTH (wider only if what is inside
         cannot shrink to it), so every page is the same width."""
@@ -1789,9 +1893,7 @@ def _make_card(app):
             self.brightness_handler = 0
             self.power_monitor = None
             self.dnd_handler = 0
-            self.mode_wanted = None
-            self.mode_timer = 0
-            self.switching = False
+            self.power = PowerChoice()
             self.laid_out = None
             self.page = "main"
             self.vpns = []                      # vpn_list(), read while the card is open
@@ -1829,7 +1931,9 @@ def _make_card(app):
             self.dnd = Tile("Do not disturb", self.toggle_dnd)
             # Light <-> the last dark choice; its › picks light, dark or mixed.
             self.theme = Tile("Dark mode", self.toggle_theme, lambda: self.show_page("theme"), "Choose a mode")
-            self.mode = Tile("Power mode", self.step_mode)
+            # Battery saver <-> the last other choice; its › picks one of the three.
+            self.mode = Tile("Power mode", self.toggle_power, lambda: self.show_page("power"),
+                             "Choose a power mode")
             body.pack_start(self.tiles, False, False, 0)
             self.tiles_line = css(Gtk.Box(), "quick-line")
             body.pack_start(self.tiles_line, False, False, 0)
@@ -1869,6 +1973,8 @@ def _make_card(app):
             self.vpn_page = VpnPage(self)
             self.theme_page = ThemePage(self)
             self.stack.add_named(self.theme_page, "theme")
+            self.power_page = PowerPage(self)
+            self.stack.add_named(self.power_page, "power")
             self.stack.add_named(self.wifi_page, "wifi")
             self.stack.add_named(self.bt_page, "bluetooth")
             self.stack.add_named(self.vpn_page, "vpn")
@@ -1946,6 +2052,8 @@ def _make_card(app):
                 self.vpn_page.left()
             elif old == "theme":
                 self.theme_page.left()
+            elif old == "power":
+                self.power_page.left()
             T = Gtk.StackTransitionType
             from . import motion
             how = motion.stack(T.SLIDE_LEFT if name != "main" else T.SLIDE_RIGHT) if animate else T.NONE
@@ -1960,6 +2068,8 @@ def _make_card(app):
                 self.vpn_page.entered()
             elif name == "theme":
                 self.theme_page.entered()
+            elif name == "power":
+                self.power_page.entered()
             else:
                 self.refresh()
 
@@ -1987,11 +2097,13 @@ def _make_card(app):
                 self.brightness_handler = self.brightness.connect("changed", lambda *_a: self.refresh_sliders())
             except Exception:
                 self.brightness = None
-            if os.path.exists(POWER_STATE):
+            if os.access(KITE_POWER, os.X_OK):
+                # kite-power writes the file whenever the mode changes: from
+                # here, Settings, or the charger (udev runs `kite-power apply`)
                 try:
                     self.power_monitor = Gio.File.new_for_path(POWER_STATE).monitor_file(
                         Gio.FileMonitorFlags.NONE, None)
-                    self.power_monitor.connect("changed", lambda *_a: self.refresh_tiles())
+                    self.power_monitor.connect("changed", self.on_power_file)
                 except GLib.Error:
                     self.power_monitor = None
             if self.app.lookup_action("do-not-disturb") is not None:
@@ -2020,9 +2132,6 @@ def _make_card(app):
             if self.dnd_handler:
                 self.app.disconnect(self.dnd_handler)
                 self.dnd_handler = 0
-            if self.mode_timer:                 # a step still waiting: do it now
-                GLib.source_remove(self.mode_timer)
-                self.switch_mode()
             self.menu.popdown()
 
         # ---- showing what is ----
@@ -2089,7 +2198,8 @@ def _make_card(app):
             self.theme.set(thememode.ICONS[theme], thememode.TILE_TEXT[theme], theme != "light")
             wanted.append(self.theme)
             if self.mode_usable():
-                stop = self.mode_wanted if self.mode_wanted is not None else mode_stop(power_mode())
+                self.power.seen(self.power_in_force())     # what the click goes back to
+                stop = self.power_shown()
                 self.mode.set(stop_icon(stop), stop_name(stop), stop == SAVER)
                 wanted.append(self.mode)
             if wanted != self.laid_out:
@@ -2277,45 +2387,54 @@ def _make_card(app):
                 if value != self.brightness.percent:
                     self.brightness.set_percent(value)
 
-        def step_mode(self):
-            """Show the next mode at once; switch when the clicks have settled
-            (one pkexec, not one per click)."""
-            if self.switching:
+        # ---- the power mode (PowerChoice: one kite-power at a time, no click lost) ----
+        def power_in_force(self):
+            return mode_stop(power_mode())
+
+        def power_shown(self):
+            return self.power.shown(self.power_in_force())
+
+        def toggle_power(self):
+            self.run_power(self.power.toggle(self.power_in_force()))
+
+        def choose_power(self, stop):
+            self.run_power(self.power.choose(stop, self.power_in_force()))
+
+        def show_power(self):
+            if not self.is_open:
                 return
-            current = self.mode_wanted if self.mode_wanted is not None else mode_stop(power_mode())
-            self.mode_wanted = next_stop(current)
-            if self.mode_timer:
-                GLib.source_remove(self.mode_timer)
-            self.mode_timer = GLib.timeout_add(MODE_SETTLE_MS, self.switch_mode)
             self.refresh_tiles()
+            if self.page == "power":
+                self.power_page.refresh()
 
-        def switch_mode(self):
-            self.mode_timer = 0
-            value, self.mode_wanted = self.mode_wanted, None
-            if value is None or value == mode_stop(power_mode()):
-                if self.is_open:
-                    self.refresh_tiles()
-                return False
-            try:
-                process = Gio.Subprocess.new(["pkexec", KITE_POWER, WANT[value]],
-                                             Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
-            except GLib.Error as e:
-                print("kiteshell.quick: power mode: %s" % e.message)
-                return False
-            self.switching = True
-            self.mode_wanted = value            # keep showing it while pkexec asks
-            process.wait_async(None, self.on_mode_switched)
-            return False
+        def on_power_file(self, _monitor, _file, _other, event):
+            # kite-power truncates and writes the file: read it once it is
+            # whole, not at the first CHANGED (it may still be empty then)
+            if event in (Gio.FileMonitorEvent.CHANGES_DONE_HINT, Gio.FileMonitorEvent.CREATED,
+                         Gio.FileMonitorEvent.DELETED):
+                self.show_power()
 
-        def on_mode_switched(self, process, result):
+        def run_power(self, stop):
+            """pkexec kite-power for STOP (None: nothing to run now); the tile
+            and chooser show the choice at once either way."""
+            if stop is not None:
+                try:
+                    process = Gio.Subprocess.new(["pkexec", KITE_POWER, WANT[stop]],
+                                                 Gio.SubprocessFlags.STDOUT_SILENCE
+                                                 | Gio.SubprocessFlags.STDERR_SILENCE)
+                    process.wait_async(None, self.on_power_done)
+                except GLib.Error as e:
+                    print("kiteshell.quick: power mode: %s" % e.message)
+                    self.run_power(self.power.finished(self.power_in_force()))
+            self.show_power()
+
+        def on_power_done(self, process, result):
             try:
                 process.wait_finish(result)
             except GLib.Error:
                 pass
-            self.switching = False
-            self.mode_wanted = None
-            if self.is_open:
-                self.refresh_tiles()            # the tile shows the mode that is
+            # a choice made meanwhile runs now, even with the card closed
+            self.run_power(self.power.finished(self.power_in_force()))
 
         def on_battery_hover(self, button, _event, name):
             """A pointing hand over the battery line (it is a link to Settings)."""

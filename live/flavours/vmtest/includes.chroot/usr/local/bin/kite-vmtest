@@ -29,6 +29,7 @@ session_env() {
     user=$(ps -o user= -p "$pid" | tr -d ' ')
     uid=$(id -u "$user")
     SESSION_USER=$user
+    SESSION_PID=$pid
     SESSION_HOME=$(getent passwd "$user" | cut -d: -f6)
     SESSION_ENV=()
     for p in $(pgrep -u "$user" -f kite-shell) $(pgrep -u "$user" -P "$pid"); do
@@ -53,6 +54,14 @@ need_session() { session_env || die "no desktop session (Wayfire is not running 
 as_user() {
     need_session
     (cd "$SESSION_HOME" 2>/dev/null || cd /
+     # Join the desktop's login session (its cgroup, session-N.scope), so
+     # logind and polkit see the command as part of that session: without
+     # this a shell restarted over SSH counts as root's SSH login and pkexec
+     # (the power mode tile, Settings) is refused.
+     cg=$(awk -F: '$1 == "0" { print $3 }' "/proc/$SESSION_PID/cgroup" 2>/dev/null || true)
+     if [ -n "$cg" ] && [ -w "/sys/fs/cgroup$cg/cgroup.procs" ]; then
+         echo "$BASHPID" > "/sys/fs/cgroup$cg/cgroup.procs" 2>/dev/null || true
+     fi
      runuser -u "$SESSION_USER" -- env -i HOME="$SESSION_HOME" USER="$SESSION_USER" LOGNAME="$SESSION_USER" \
          PATH=/usr/local/bin:/usr/bin:/bin SHELL=/bin/bash "${SESSION_ENV[@]}" "$@")
 }

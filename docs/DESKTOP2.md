@@ -826,8 +826,12 @@ onlyoffice-desktopeditors, thunar, xfce4-terminal, kite-apps, kite-settings
 where installed). `tray.py`: StatusNotifierItem host with Dbusmenu menus.
 `clock.py`: one wake a minute; calendar pop-up styled like the X11 desktop's.
 `quick.py`: Wi-Fi tile (NM), Bluetooth tile (BlueZ, only with an adapter),
-volume and brightness sliders (`kiteshell.media`), power mode slider (as
-`kite-power-settings` does it), battery (UPower), Settings / Lock / power
+volume and brightness sliders (`kiteshell.media`), power mode tile (as the
+colour-mode tile: a click switches Battery saver on and back to the last other
+choice, its › opens a chooser of Battery saver / Balanced / Best performance;
+one `pkexec kite-power` at a time, a choice made while one runs is kept and
+run after it, so no click is lost: `PowerChoice`; it follows `/run/kite/power`
+by a file monitor while the card is open), battery (UPower), Settings / Lock / power
 menu. `popup.py`: shared pop-up (Escape, click outside, one at a time).
 
 **B. Notifications, OSD, Start.** `media.py` (contract above; `pactl`,
@@ -921,6 +925,28 @@ anyone who installs it. 1.x computers that had VLC keep it.
   N4020 with VA-API is to be measured on the device.
 
 ## State and open points
+
+**2026-12-03: a drag raises the window under it (owner).** Hold a drag (a
+file, text, a picture: anything dragged with the Wayland data device) over
+the part of a window that shows from behind others and after 700 ms (the
+taskbar's `DRAG_RAISE_MS`) that window comes to the front; the drop lands
+where the pointer is. New compositor plug-in `kite-drag-raise`
+(kite-wayfire-plugins 0.5.10), put in the plug-in list by kite-shell-config
+(`OWN_ADDONS`, after `move`) when installed. It listens to wlroots' seat
+`start_drag` and the drag's `focus` (the surface under the drag, which Wayfire
+sets during a drag), never to every motion: nothing runs while nothing is
+dragged, and during a drag only a few comparisons per surface change and one
+one-shot timer. Same rule as the taskbar (`src/kite-drag-hover.hpp`, checked by
+`meson test` drag-hover): moving inside the window keeps the timer, another
+window restarts it, the desktop or a panel stops it, one raise per stay, the
+window the drag started in never comes up. Only raised
+(`wf::view_bring_to_front`), never focused, so the keyboard and the drop are
+undisturbed. Not for: layer-shell surfaces, pop-ups, windows kept above or
+below; a drag between two X11 apps (Xwayland keeps it to itself; a Wayland
+drag over an X11 window does work); touch drags are wired but not tried.
+Proven in the rig with a two-window GTK test (raise after the hold, drop in
+the raised window; a 300 ms pass raises nothing; without the plug-in nothing
+rises).
 
 **2026-12-03: release decided (owner).** v2.0.0 goes out from
 `v2.x` as a **full release** (not a pre-release) that is **not

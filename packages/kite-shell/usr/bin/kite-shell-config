@@ -254,7 +254,8 @@ OWN_PLUGINS = (("kite-animate", "animate", True),
 OWN_ADDONS = (("kite-place", "place"),             # title bars never off screen
               ("kite-scale-titles", "scale"),      # Task view's window labels
               ("kite-peek", "scale"),              # taskbar hover previews and peek
-              ("kite-keyboard", "ipc-rules"))      # the taskbar's keyboard layout
+              ("kite-keyboard", "ipc-rules"),      # the taskbar's keyboard layout
+              ("kite-drag-raise", "move"))         # a drag held over a window brings it up
 
 
 TRUE = ("true", "1", "yes", "on")

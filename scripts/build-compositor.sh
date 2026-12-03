@@ -35,8 +35,8 @@ ninja -C "$WORK/build" >"$WORK/ninja.log" 2>&1 || { tail -n 40 "$WORK/ninja.log"
 meson test -C "$WORK/build" --print-errorlogs
 root=$WORK/root
 DESTDIR=$root meson install -C "$WORK/build" --no-rebuild >/dev/null
-# The test program is not shipped.
-find "$root" -name 'easing-table' -delete
+# The test programs are not shipped.
+find "$root" \( -name 'easing-table' -o -name 'drag-hover' \) -delete
 
 find "$root" -type d -exec chmod 755 {} +
 find "$root" -type f -exec chmod 644 {} +
@@ -65,7 +65,8 @@ Description: KiteOS's own Wayfire plug-ins
  keyboard selection ring and its desktop pictures.
  kite-magnifier is the screen magnifier with Super+Plus, Super+Minus and
  Super+Esc; kite-follow-focus gives the keyboard to the window under the
- pointer.
+ pointer; kite-drag-raise brings a window in the back to the front when a
+ drag is held over it.
  kite-switcher is the Alt+Tab card of live window previews, and kite-peek
  the taskbar's hover pop-up of previews. kite-keyboard tells the taskbar
  which keyboard layout is in use. Each is loaded when listed in

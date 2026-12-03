@@ -7,6 +7,19 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## A drag raises the window under it (0.5.10)
+
+`kite-drag-raise`: hold a drag (a file, text, a picture: the Wayland data
+device) over the part of a window that shows from behind others, and after
+`[kite-drag-raise] delay` ms (700, as the taskbar's drag-over-a-button) the
+window comes to the front. It listens to the seat's `start_drag` and the
+drag's `focus` signal (wlroots), not to pointer motion, so nothing runs while
+nothing is dragged; during a drag there is one one-shot timer. The window is
+raised, not focused (the keyboard and the drop are left alone). The window the
+drag started in, layer-shell surfaces, pop-ups and windows kept above or
+below never come up. The timing rule lives in `src/kite-drag-hover.hpp`
+(no Wayfire) and is checked by `meson test` (`tests/drag-hover.cpp`).
+
 ## Dark and mixed mode (0.5.9)
 
 The plug-ins have no dark switch of their own. The shell's theme engine

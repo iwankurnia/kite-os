@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.9',
+    version: '0.5.10',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -36,9 +36,10 @@ install_data('metadata/kite-animate.xml', 'metadata/kite-decor.xml', 'metadata/k
     'metadata/kite-scale-titles.xml',
     install_dir: metadata_dir)
 
-# kite-magnifier (Super+Plus/Minus/Esc) and kite-follow-focus (focus follows
-# the mouse) need nothing beyond Wayfire.
-foreach name : ['kite-magnifier', 'kite-follow-focus']
+# kite-magnifier (Super+Plus/Minus/Esc), kite-follow-focus (focus follows
+# the mouse) and kite-drag-raise (a drag held over a window in the back brings
+# it to the front) need nothing beyond Wayfire.
+foreach name : ['kite-magnifier', 'kite-follow-focus', 'kite-drag-raise']
     shared_module(name, 'src/' + name + '.cpp',
         dependencies: [wayfire, wlroots, wfconfig],
         install: true,
@@ -66,6 +67,11 @@ shared_module('kite-scale-titles', 'src/kite-scale-titles.cpp',
 easing_table = executable('easing-table', 'tests/easing-table.cpp',
     include_directories: include_directories('src'))
 test('easing-table', easing_table, args: ['--check'])
+
+# kite-drag-raise's timing (meson test).
+drag_hover = executable('drag-hover', 'tests/drag-hover.cpp',
+    include_directories: include_directories('src'))
+test('drag-hover', drag_hover)
 
 # kite-switcher (Alt+Tab) and kite-peek (the taskbar's hover pop-up) share
 # src/kite-preview.hpp; kite-keyboard tells the taskbar the keyboard layout;
