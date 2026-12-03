@@ -997,6 +997,13 @@ first, then publish v2.0.0 not marked latest (the Build ISO workflow does
 `gh release create v2.0.0 --latest=false ...` or `gh release edit v2.0.0
 --latest=false`) and check `/releases/latest` still answers v1.6.1. `gstreamer1.0-plugins-bad`
 stays on the ISO (+160 MB: VA-API hardware decoding, MPEG-TS/PS, AV1).
+**Changed 2026-12-03 (owner: "from now on mark v2 as latest"):** from v2.0.2
+the newest 2.x release is GitHub's "latest" (the Build ISO workflow creates a
+non-v1 release with `--latest`, a v1.* one with `--latest=false`; a release
+made by hand uses `gh release create vX.Y.Z --latest ...` for 2.x and
+`--latest=false` for 1.x). A 1.x computer on 1.6.0 or older, whose
+`kite-update` still follows "latest", would now be offered 2.x packages;
+1.6.1 and later pick from the release list and stay on 1.x.
 
 **2026-12-03: Video and Music, VLC off the ISO.** `kite-video` and
 `kite-music` are the default players (see "Video and Music"); VLC is in App

@@ -202,7 +202,7 @@ check "live system: no lock for being idle; the installer takes that out of the 
     "grep -q 'LOCK_AFTER=0' '$H' && grep -q '# KiteOS live session' '$H' && grep -q 'idle.conf' '$REPO/live/config/includes.chroot/usr/lib/kite/installer/finish-install'"
 check "Install KiteOS starts Calamares on the Wayland session (no xhost)" bash -c \
     "grep -q 'QT_QPA_PLATFORM=wayland' '$REPO/live/config/includes.chroot/usr/bin/kite-install' && ! grep -q xhost '$REPO/live/config/includes.chroot/usr/bin/kite-install'"
-check "the ISO build makes KiteOS's Wayfire plug-ins" grep -q '^scripts/build-compositor.sh out/debs' "$REPO/build.sh"
+check "the ISO build makes KiteOS's Wayfire plug-ins" grep -qE '^(scripts/build-compositor.sh out/debs|build_slow compositor scripts/build-compositor.sh )' "$REPO/build.sh"
 check "kite-shell takes over kite-desktop's Brave diversion without renaming Brave's launcher" bash -c \
     "sh -n '$REPO/packages/kite-shell/DEBIAN/preinst' && grep -q 'dpkg-divert --package kite-desktop --remove --no-rename' '$REPO/packages/kite-shell/DEBIAN/preinst' && grep -q 'divert --no-rename' '$REPO/packages/kite-shell/DEBIAN/preinst' && grep -q 'kite-shell --remove --rename' '$REPO/packages/kite-shell/DEBIAN/postrm'"
 check "Wayfire's bare session is not offered at the login screen (diverted aside)" bash -c \
