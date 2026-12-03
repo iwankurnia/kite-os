@@ -10,6 +10,11 @@ if [ "$1" = configure ]; then
             [ -f "$t/index.theme" ] && gtk-update-icon-cache -q -f "$t" || true
         done
     fi
+    # The backlight rule applies to a screen already there (not only at boot).
+    if [ -d /run/systemd/system ]; then
+        udevadm control --reload-rules >/dev/null 2>&1 || true
+        udevadm trigger --subsystem-match=backlight --action=add >/dev/null 2>&1 || true
+    fi
     # A login screen background chosen for LightDM's greeter (KiteOS 1.x)
     # becomes the KiteOS login screen's choice.
     legacy=/etc/lightdm/lightdm-gtk-greeter.conf.d/90-kite-login-background.conf

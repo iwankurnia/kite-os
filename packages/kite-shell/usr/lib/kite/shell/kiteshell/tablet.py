@@ -1,0 +1,702 @@
+"""Tablet mode and auto-rotate (part of kite-shell). Does nothing on a computer
+that has neither the kernel's tablet-mode switch nor an accelerometer, and
+nothing on a laptop whose chassis is not a tablet, detachable or convertible.
+
+Tablet mode
+    * The source is the kernel's SW_TABLET_MODE switch (what "Intel HID
+      switches" sends when a detachable keyboard comes off). It is read as an
+      evdev event: the shell opens the switch device (a udev rule,
+      /usr/lib/udev/rules.d/71-kite-input.rules, lets the signed-in user read
+      switches), asks once for the state, then sleeps in the main loop until
+      the kernel sends the next toggle. Nothing polls.
+    * Without that switch, and only where /sys/class/dmi/id/chassis_type is 30
+      (tablet), 31 (convertible) or 32 (detachable), the computer is in tablet
+      mode while it has no keyboard (a device with keys, LEDs and key repeat).
+      /dev/input is watched with inotify; a keyboard that goes or comes
+      is looked for 600 ms later (the pogo-pin keyboard is removed and added
+      again by the kernel when it is detached).
+    * Entering tablet mode: osk.set_condition("tablet", True), so the on-screen
+      keyboard works without the Keyboard tile (see osk.py), and rotation is on.
+      Leaving it: both go back.
+
+Auto-rotate
+    * iio-sensor-proxy (net.hadess.SensorProxy) gives AccelerometerOrientation.
+      The accelerometer is CLAIMED only while rotation is on, and released the
+      moment it is off: with no claim the sensor is switched off by the proxy.
+      No timer of our own: the proxy sends PropertiesChanged.
+    * Rotation is on in tablet mode, unless the Rotation lock tile was switched
+      on in this tablet mode; or, outside tablet mode, when the owner has
+      unlocked rotation (`[kite-shell] rotation_unlocked = true`, the tile).
+    * The built-in screen (eDP, LVDS, DSI) is turned with the compositor's
+      `[output:NAME] transform`, as Settings > Display does
+      (`kite-shell-config set output:NAME transform 90`). The owner's own
+      transform is noted in ~/.local/state/kite/rotate.json and put back when
+      rotation stops, and at the next start if a session ended turned.
+    * Touch and pen follow the turn: wlroots turns touch and tablet input by
+      the transform of the output a device is MAPPED to, and Wayfire maps a
+      device only when its `[input-device:NAME] output` says so (or libinput
+      names an output). So while rotation is on, every touch screen and pen
+      (an input with the "direct" property) is mapped to the built-in screen,
+      and the mapping is taken away again when rotation stops.
+    * The Rotation lock tile (quick settings) exists only where the sysfs says
+      there is an accelerometer.
+
+Costs: while idle nothing runs but the shell's main loop. Rotation off: the
+accelerometer is not claimed, so iio-sensor-proxy keeps it off. Rotation on:
+the sensor samples at the proxy's own rate (only the device can tell the
+cost, it is the same as any phone's) and the shell wakes only when the
+orientation changes.
+"""
+import json
+import os
+import re
+import struct
+import sys
+
+CHASSIS_TABLET = ("30", "31", "32")      # tablet, convertible, detachable (SMBIOS)
+EV_SW, SW_TABLET_MODE = 5, 1
+EVENT_FORMAT = "llHHi"                   # struct input_event
+EVENT_SIZE = struct.calcsize(EVENT_FORMAT)
+INTERNAL = ("eDP", "LVDS", "DSI")
+SENSOR = "net.hadess.SensorProxy"
+SENSOR_PATH = "/net/hadess/SensorProxy"
+RESCAN_MS = 600
+# iio-sensor-proxy's words, as Wayland's output transform (the same table
+# GNOME, Sway's rot8 and others use)
+TRANSFORMS = {"normal": "normal", "left-up": "90", "bottom-up": "180", "right-up": "270"}
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+                     "kite", "rotate.json")
+UNLOCK_KEY = "rotation_unlocked"
+TITLE = "Rotation lock"
+TOOLTIP = "Turn the screen with the tablet"
+
+
+def sys_root():
+    return os.environ.get("KITE_SYS", "/sys")
+
+
+def proc_root():
+    return os.environ.get("KITE_PROC", "/proc")
+
+
+def log(text):
+    print("kiteshell.tablet: %s" % text, flush=True)
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+# ------------------------------------------------------------ pure logic --
+def chassis_is_tabletlike(root=None):
+    """Chassis type 30, 31 or 32 (tablet, convertible, detachable)."""
+    root = root or sys_root()
+    return read_text(os.path.join(root, "class", "dmi", "id", "chassis_type")).strip() in CHASSIS_TABLET
+
+
+def decode_events(data):
+    """[(type, code, value)] from raw evdev bytes (whole events only)."""
+    out = []
+    for i in range(0, len(data) - EVENT_SIZE + 1, EVENT_SIZE):
+        _s, _us, kind, code, value = struct.unpack_from(EVENT_FORMAT, data, i)
+        out.append((kind, code, value))
+    return out
+
+
+def tablet_state(events, current=None):
+    """The state after EVENTS (the last SW_TABLET_MODE one wins), else CURRENT."""
+    for kind, code, value in events:
+        if kind == EV_SW and code == SW_TABLET_MODE:
+            current = bool(value)
+    return current
+
+
+def switch_devices(root=None):
+    """The /dev/input/eventN nodes whose capabilities include SW_TABLET_MODE
+    (the `sw` bitmask of /sys/class/input/eventN/device/capabilities)."""
+    root = root or sys_root()
+    base = os.path.join(root, "class", "input")
+    found = []
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return found
+    for name in names:
+        if not re.match(r"^event\d+$", name):
+            continue
+        words = read_text(os.path.join(base, name, "device", "capabilities", "sw")).split()
+        try:
+            low = int(words[-1], 16) if words else 0
+        except ValueError:
+            low = 0
+        if low & (1 << SW_TABLET_MODE):
+            found.append("/dev/input/" + name)
+    return found
+
+
+def parse_input_devices(text):
+    """[{"name", "handlers", "ev", "prop"}] from /proc/bus/input/devices."""
+    out = []
+    for block in text.split("\n\n"):
+        dev = {"name": "", "handlers": "", "ev": 0, "prop": 0}
+        seen = False
+        for line in block.splitlines():
+            if line.startswith("N: Name="):
+                dev["name"] = line[8:].strip().strip('"')
+                seen = True
+            elif line.startswith("H: Handlers="):
+                dev["handlers"] = line[12:]
+            elif line.startswith("B: EV="):
+                dev["ev"] = int(line[6:].split()[-1], 16)
+            elif line.startswith("B: PROP="):
+                dev["prop"] = int(line[8:].split()[-1], 16)
+        if seen:
+            out.append(dev)
+    return out
+
+
+EV_LED, EV_REP = 1 << 0x11, 1 << 0x14
+
+
+def has_keyboard(devices):
+    """A keyboard is a device the kernel gives the keyboard handler with LEDs
+    and key repeat (a power button, a lid or a button array has neither)."""
+    return any("kbd" in d["handlers"].split() and d["ev"] & EV_LED and d["ev"] & EV_REP for d in devices)
+
+
+def direct_inputs(devices):
+    """Names of touch screens and pens on a screen: inputs that have the
+    INPUT_PROP_DIRECT property (bit 1) and an event node."""
+    names = []
+    for d in devices:
+        if d["prop"] & 2 and re.search(r"\bevent\d+\b", d["handlers"]) and d["name"] not in names:
+            names.append(d["name"])
+    return names
+
+
+def has_accelerometer(root=None):
+    """An iio device named like an accelerometer (accel_3d, bmc150_accel,
+    cros-ec-accel ...). Read from sysfs: nothing is started to find out."""
+    root = root or sys_root()
+    base = os.path.join(root, "bus", "iio", "devices")
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return False
+    for name in names:
+        if "accel" in read_text(os.path.join(base, name, "name")).lower():
+            return True
+    return False
+
+
+def transform_for(orientation):
+    """The output transform for the sensor's word, or None ("undefined",
+    anything else: leave the screen as it is)."""
+    return TRANSFORMS.get(orientation)
+
+
+def is_internal(name):
+    override = os.environ.get("KITE_LID_INTERNAL")
+    if override:
+        return name in override.split(",")
+    return name.split("-")[0] in INTERNAL
+
+
+def own_value(listing, section, key):
+    """The owner's own KEY of SECTION in `kite-shell-config list`, or None
+    (the same reading as lid.own_choice)."""
+    current = None
+    for line in listing.splitlines():
+        line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1]
+            continue
+        if "=" not in line:
+            continue
+        left, value = (s.strip() for s in line.split("=", 1))
+        parts = left.split(None, 1)
+        if len(parts) == 2 and parts[0] == section:
+            sec, k = parts                      # "section key = value"
+        else:
+            sec, k = current, left              # "key = value" inside a [section] block
+        if sec == section and k == key:
+            return value
+    return None
+
+
+class Policy:
+    """Which of the two states the shell is in, and what to do about it. The
+    outside (sensor, compositor, keyboard process, saved choice) is IO, a
+    small object with: claim(), release(), rotate(transform), restore(),
+    osk(bool), save_unlocked(bool), changed(). No GTK, so it is tested alone."""
+
+    def __init__(self, io, has_accelerometer, tablet_source, unlocked=False):
+        self.io = io
+        self.has_accel = bool(has_accelerometer)
+        self.source = bool(tablet_source)       # a switch or the chassis fallback exists
+        self.unlocked = bool(unlocked)          # the owner's saved choice (laptop mode)
+        self.tablet = False
+        self.session_locked = False             # the tile, clicked in this tablet mode
+        self.on = False                         # the accelerometer is claimed
+        self.last = None
+
+    def rotating(self):
+        if not self.has_accel:
+            return False
+        return (not self.session_locked) if self.tablet else self.unlocked
+
+    def locked_tile(self):
+        """What the Rotation lock tile shows: on = locked."""
+        return not self.rotating()
+
+    def set_tablet(self, on):
+        on = bool(on)
+        if not self.source or on == self.tablet:
+            return
+        self.tablet = on
+        self.session_locked = False
+        self.io.osk(on)
+        self.update()
+
+    def set_unlocked(self, on):
+        self.unlocked = bool(on)
+        self.update()
+
+    def toggle_lock(self):
+        if not self.has_accel:
+            return
+        if self.tablet:
+            self.session_locked = not self.session_locked    # this tablet mode only
+        else:
+            self.unlocked = not self.unlocked
+            self.io.save_unlocked(self.unlocked)
+        self.update()
+
+    def orientation(self, word):
+        target = transform_for(word)
+        if not self.on or target is None or target == self.last:
+            return
+        self.last = target
+        self.io.rotate(target)
+
+    def update(self):
+        want = self.rotating()
+        if want and not self.on:
+            self.on = True
+            self.io.claim()
+        elif not want and self.on:
+            self.on = False
+            self.last = None
+            self.io.release()
+            self.io.restore()
+        self.io.changed()
+
+
+# ------------------------------------------------------------- the system --
+def run(cmd, timeout=5):
+    import subprocess
+    try:
+        done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              universal_newlines=True, timeout=timeout)
+        return done.returncode, done.stdout
+    except (OSError, subprocess.SubprocessError) as e:
+        log("%s: %s" % (cmd[0], e))
+        return 1, ""
+
+
+def read_state(path=None):
+    try:
+        with open(path or STATE, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) and data.get("name") else None
+    except (OSError, ValueError):
+        return None
+
+
+def write_state(data, path=None):
+    path = path or STATE
+    if data is None:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+
+
+class Screen:
+    """The compositor side: turn the built-in screen, map touch to it."""
+
+    def __init__(self):
+        self.name = None
+
+    def builtin(self):
+        from .lid import parse_outputs
+        code, text = run(["wlr-randr", "--json"])
+        for out in parse_outputs(text) if code == 0 else []:
+            if out["enabled"] and is_internal(out["name"]):
+                return out["name"]
+        return None
+
+    def rotate(self, transform):
+        name = self.builtin()
+        if name is None:
+            log("no built-in screen to turn")
+            return
+        state = read_state()
+        if not state:
+            _c, listing = run(["kite-shell-config", "list"])
+            state = {"name": name, "had": own_value(listing, "output:" + name, "transform"), "mapped": []}
+            state["mapped"] = self.map_inputs(name)
+            write_state(state)
+        code, _ = run(["kite-shell-config", "set", "output:" + name, "transform", transform])
+        log("screen %s turned %s%s" % (name, transform, "" if code == 0 else " FAILED"))
+
+    def map_inputs(self, name):
+        """Touch screens and pens go to the built-in screen so that wlroots
+        turns them with it. Returns the names mapped now."""
+        mapped = []
+        for dev in direct_inputs(parse_input_devices(read_text(os.path.join(proc_root(), "bus", "input", "devices")))):
+            code, _ = run(["kite-shell-config", "set", "input-device:" + dev, "output", name])
+            if code == 0:
+                mapped.append(dev)
+        return mapped
+
+    def restore(self):
+        state = read_state()
+        if not state:
+            return
+        name = state["name"]
+        for dev in state.get("mapped", []):
+            run(["kite-shell-config", "unset", "input-device:" + dev, "output"])
+        if state.get("had"):
+            code, _ = run(["kite-shell-config", "set", "output:" + name, "transform", state["had"]])
+        else:
+            code, _ = run(["kite-shell-config", "unset", "output:" + name, "transform"])
+        if code == 0:
+            write_state(None)
+        log("screen %s back to its own turn%s" % (name, "" if code == 0 else " FAILED"))
+
+
+class Sensor:
+    """net.hadess.SensorProxy, claimed only between claim() and release()."""
+
+    def __init__(self, on_orientation):
+        self.on_orientation = on_orientation
+        self.bus = None
+        self.sub = 0
+        self.claimed = False
+
+    def claim(self):
+        from gi.repository import Gio
+        self.claimed = True
+        if self.bus is None:
+            Gio.bus_get(Gio.BusType.SYSTEM, None, self.on_bus)
+        else:
+            self.send_claim()
+
+    def on_bus(self, _source, result):
+        from gi.repository import Gio, GLib
+        try:
+            self.bus = Gio.bus_get_finish(result)
+        except GLib.Error as e:
+            log("no system bus: %s" % e.message)
+            return
+        if self.claimed:
+            self.send_claim()
+
+    def send_claim(self):
+        from gi.repository import Gio, GLib
+        if not self.sub:
+            self.sub = self.bus.signal_subscribe(SENSOR, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                                                 SENSOR_PATH, SENSOR, Gio.DBusSignalFlags.NONE, self.on_signal)
+        self.bus.call(SENSOR, SENSOR_PATH, SENSOR, "ClaimAccelerometer", None, None,
+                      Gio.DBusCallFlags.NONE, 5000, None, self.on_claimed)
+
+    def on_claimed(self, bus, result):
+        from gi.repository import Gio, GLib
+        try:
+            bus.call_finish(result)
+        except GLib.Error as e:
+            log("accelerometer: %s" % e.message)
+            return
+        if not self.claimed:                    # switched off while the claim was on its way
+            self.release()
+            return
+        bus.call(SENSOR, SENSOR_PATH, "org.freedesktop.DBus.Properties", "Get",
+                 GLib.Variant("(ss)", (SENSOR, "AccelerometerOrientation")), GLib.VariantType.new("(v)"),
+                 Gio.DBusCallFlags.NO_AUTO_START, 2000, None, self.on_got)
+
+    def on_got(self, bus, result):
+        from gi.repository import GLib
+        try:
+            word = bus.call_finish(result).unpack()[0]
+        except GLib.Error:
+            return
+        if self.claimed:
+            self.on_orientation(word)
+
+    def on_signal(self, _bus, _sender, _path, _iface, _signal, params):
+        changed = params.unpack()[1]
+        if "AccelerometerOrientation" in changed and self.claimed:
+            self.on_orientation(changed["AccelerometerOrientation"])
+
+    def release(self):
+        from gi.repository import Gio
+        self.claimed = False
+        if self.bus is None:
+            return
+        if self.sub:
+            self.bus.signal_unsubscribe(self.sub)
+            self.sub = 0
+        self.bus.call(SENSOR, SENSOR_PATH, SENSOR, "ReleaseAccelerometer", None, None,
+                      Gio.DBusCallFlags.NO_AUTO_START, 2000, None, self.on_quiet)
+
+    @staticmethod
+    def on_quiet(bus, result):
+        from gi.repository import GLib
+        try:
+            bus.call_finish(result)
+        except GLib.Error:
+            pass
+
+
+class SwitchWatcher:
+    """SW_TABLET_MODE from evdev, through the main loop's own fd watch."""
+
+    def __init__(self, paths, on_state):
+        self.paths = paths
+        self.on_state = on_state
+        self.fds = []
+        self.sources = []
+
+    def start(self):
+        import fcntl
+        from gi.repository import GLib
+        state = None
+        for path in self.paths:
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+            except OSError as e:
+                log("cannot read %s (%s)" % (path, e.strerror))
+                continue
+            self.fds.append(fd)
+            try:
+                buf = bytearray(8)
+                fcntl.ioctl(fd, (2 << 30) | (len(buf) << 16) | (ord("E") << 8) | 0x1b, buf)   # EVIOCGSW
+                state = bool(buf[0] & (1 << SW_TABLET_MODE))
+            except OSError:
+                pass
+            self.sources.append(GLib.io_add_watch(fd, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self.on_ready))
+        if not self.fds:
+            return None
+        return state if state is not None else False
+
+    def on_ready(self, fd, condition):
+        from gi.repository import GLib
+        if condition & (GLib.IO_HUP | GLib.IO_ERR):
+            return GLib.SOURCE_REMOVE
+        try:
+            data = os.read(fd, EVENT_SIZE * 32)
+        except OSError:
+            return GLib.SOURCE_CONTINUE
+        state = tablet_state(decode_events(data))
+        if state is not None:
+            self.on_state(state)
+        return GLib.SOURCE_CONTINUE
+
+    def stop(self):
+        from gi.repository import GLib
+        for source in self.sources:
+            GLib.source_remove(source)
+        for fd in self.fds:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self.sources, self.fds = [], []
+
+
+class KeyboardWatcher:
+    """The fallback: no keyboard is tablet mode. /dev/input is watched with
+    inotify and looked at again RESCAN_MS after the last change."""
+
+    def __init__(self, on_state):
+        self.on_state = on_state
+        self.monitor = None
+        self.timer = 0
+        self.last = None
+
+    def present(self):
+        return has_keyboard(parse_input_devices(read_text(os.path.join(proc_root(), "bus", "input", "devices"))))
+
+    def start(self):
+        from gi.repository import Gio, GLib
+        try:
+            self.monitor = Gio.File.new_for_path(os.environ.get("KITE_DEV_INPUT", "/dev/input")).monitor_directory(
+                Gio.FileMonitorFlags.NONE, None)
+            self.monitor.connect("changed", lambda *_a: self.later())
+        except GLib.Error as e:
+            log("cannot watch /dev/input: %s" % e.message)
+            return None
+        self.last = not self.present()
+        return self.last
+
+    def later(self):
+        from gi.repository import GLib
+        if self.timer:
+            GLib.source_remove(self.timer)
+        self.timer = GLib.timeout_add(RESCAN_MS, self.rescan)
+
+    def rescan(self):
+        from gi.repository import GLib
+        self.timer = 0
+        state = not self.present()
+        if state != self.last:
+            self.last = state
+            self.on_state(state)
+        return GLib.SOURCE_REMOVE
+
+    def stop(self):
+        from gi.repository import GLib
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+        if self.monitor is not None:
+            self.monitor.cancel()
+            self.monitor = None
+
+
+class System:
+    """The IO of Policy, on the real system."""
+
+    def __init__(self):
+        self.screen = Screen()
+        self.sensor = Sensor(lambda word: _part.policy.orientation(word))
+        self.listeners = []
+
+    def claim(self):
+        self.sensor.claim()
+
+    def release(self):
+        self.sensor.release()
+
+    def rotate(self, transform):
+        self.screen.rotate(transform)
+
+    def restore(self):
+        self.screen.restore()
+
+    def osk(self, on):
+        from . import osk
+        osk.set_condition("tablet", on)
+
+    def save_unlocked(self, on):
+        from . import osk
+        from gi.repository import Gio, GLib
+        try:
+            Gio.Subprocess.new([osk.SHELL_CONFIG, "set", "kite-shell", UNLOCK_KEY, "true" if on else "false"],
+                               Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
+        except GLib.Error as e:
+            log(e.message)
+
+    def changed(self):
+        for fn in list(self.listeners):
+            fn()
+
+
+class Part:
+    def __init__(self, app):
+        self.app = app
+        self.io = System()
+        self.policy = None
+        self.watcher = None
+
+    def start(self):
+        from . import shellconf
+        accel = has_accelerometer()
+        switches = switch_devices()
+        fallback = (not switches) and chassis_is_tabletlike()
+        self.policy = Policy(self.io, accel, bool(switches) or fallback, shellconf.get_bool(UNLOCK_KEY))
+        if not (accel or switches or fallback):
+            return self                         # a laptop with neither: nothing to do, nothing runs
+        if accel and read_state() is not None and not self.policy.rotating():
+            self.io.restore()                   # a session that ended turned
+        shellconf.watch(self.on_keys)
+        state = None
+        if switches:
+            self.watcher = SwitchWatcher(switches, self.policy.set_tablet)
+            state = self.watcher.start()
+            if state is None:                   # the switch could not be opened
+                self.watcher = None
+                self.policy.source = fallback = chassis_is_tabletlike()
+        if self.watcher is None and fallback:
+            self.watcher = KeyboardWatcher(self.policy.set_tablet)
+            state = self.watcher.start()
+        if state:
+            self.policy.set_tablet(True)
+        self.policy.update()
+        return self
+
+    def on_keys(self, keys):
+        from . import shellconf
+        if UNLOCK_KEY in keys and self.policy is not None:
+            self.policy.set_unlocked(shellconf.get_bool(UNLOCK_KEY))
+
+    def stop(self):
+        if self.watcher is not None:
+            self.watcher.stop()
+        if self.policy is not None and self.policy.on:
+            self.io.sensor.release()
+
+
+_part = None
+
+
+def start(app):
+    global _part
+    _part = Part(app).start()
+    return _part
+
+
+def stop(_app):
+    if _part is not None:
+        _part.stop()
+
+
+# ----------------------------------------------- for the quick settings tile --
+def available():
+    """Whether the Rotation lock tile is shown: an accelerometer is there."""
+    return _part is not None and _part.policy is not None and _part.policy.has_accel
+
+
+def locked():
+    return _part.policy.locked_tile() if available() else True
+
+
+def toggle():
+    if available():
+        _part.policy.toggle_lock()
+
+
+def listen(fn):
+    if _part is not None:
+        _part.io.listeners.append(fn)
+
+
+def main(argv):
+    print("accelerometer: %s\nswitch: %s\nchassis tablet-like: %s" % (
+        has_accelerometer(), switch_devices() or "none", chassis_is_tabletlike()))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -151,3 +151,38 @@ def test_osd_view():
     assert osd.volume_icon(90, False) == "audio-volume-high-symbolic"
     assert set(osd.ACTIONS) == {"volume-up", "volume-down", "volume-mute", "mic-mute",
                                 "brightness-up", "brightness-down"}
+
+
+def test_brightness_logind_first_then_file(tmp_path, monkeypatch):
+    """Owner's tablet, 2026-12-04: intel_backlight was root:root 0644, a plain
+    write failed and the value snapped back. logind is the main path now."""
+    d = make_backlight(tmp_path, "intel_backlight", 1000, 430)
+    monkeypatch.setenv("KITE_BACKLIGHT_DIR", str(tmp_path))
+    light = media.Brightness()
+    calls = []
+    monkeypatch.setattr(media.Brightness, "_use_logind", staticmethod(lambda: True))
+
+    def fake(name, raw, done):
+        calls.append((name, raw))
+        done(None)
+    monkeypatch.setattr(media.Brightness, "_logind_set", staticmethod(fake))
+    light.step(5)
+    assert calls == [("intel_backlight", 450)] and light.percent == 45
+    assert (d / "brightness").read_text().strip() == "430"      # the file is logind's to change
+
+
+def test_brightness_logind_refused_falls_back_and_logs(tmp_path, monkeypatch, capsys):
+    d = make_backlight(tmp_path, "intel_backlight", 1000, 430)
+    monkeypatch.setenv("KITE_BACKLIGHT_DIR", str(tmp_path))
+    light = media.Brightness()
+    monkeypatch.setattr(media.Brightness, "_use_logind", staticmethod(lambda: True))
+    monkeypatch.setattr(media.Brightness, "_logind_set", staticmethod(lambda n, r, done: done("no session")))
+    light.step(5)                                   # logind refuses, the file is writable here
+    assert (d / "brightness").read_text().strip() == "450" and light.percent == 45
+    # neither works: the log says why, and the real value is shown again
+    light._tool = None
+    monkeypatch.setattr(media.os, "access", lambda *a: False)
+    light.step(5)
+    out = capsys.readouterr().out
+    assert "could not set 500" in out and "no session" in out
+    assert light.percent == 45

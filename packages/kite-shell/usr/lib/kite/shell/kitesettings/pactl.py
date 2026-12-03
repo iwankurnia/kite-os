@@ -25,6 +25,7 @@ ENV_OVERRIDES = {"LC_ALL": "C"}
 _HEADER = re.compile(r"^(Sink|Source|Sink Input|Source Output) #(\d+)\s*$")
 _FIELD = re.compile(r"^\t([A-Za-z][A-Za-z ]*):\s?(.*)$")
 _PROP = re.compile(r'^\t\t([^\s=]+) = "(.*)"\s*$')
+_PORT = re.compile(r"^\t\t(.+?): (.*?) \(type: .*?(not available|available|availability unknown)?\)\s*$")
 _PERCENT = re.compile(r"(\d+)%")
 _CHANNEL = re.compile(r"([a-z0-9-]+):\s*\d+\s*/\s*(\d+)%")
 _PROFILE = re.compile(r"^\t\t(.+?): (.*) \(sinks: (\d+), sources: (\d+), priority: (\d+), available: (\w+)\)\s*$")
@@ -64,15 +65,17 @@ def _blocks(data):
     devices = []
     current = None
     in_props = False
+    in_ports = False
     for raw in text(data).splitlines():
         line = raw.rstrip("\r")
         head = _HEADER.match(line)
         if head:
             current = {"kind": head.group(1), "index": int(head.group(2)), "name": "", "description": "",
                        "mute": False, "percent": 0, "properties": {}, "sink": None, "corked": False,
-                       "channels": [], "channel_map": []}
+                       "channels": [], "channel_map": [], "ports": [], "active_port": ""}
             devices.append(current)
             in_props = False
+            in_ports = False
             continue
         if current is None:
             continue
@@ -84,11 +87,23 @@ def _blocks(data):
             if line.startswith("\t\t"):
                 continue
             in_props = False
+        if in_ports and line.startswith("		"):
+            port = _PORT.match(line)
+            if port:
+                says = port.group(3) or ""
+                current["ports"].append({"name": port.group(1), "description": port.group(2),
+                                         "available": {"not available": "no", "available": "yes"}.get(says, "unknown")})
+            continue
         field = _FIELD.match(line)
         if not field:
             continue
+        in_ports = False
         key, value = field.group(1).strip(), field.group(2).strip()
-        if key == "Name":
+        if key == "Active Port":
+            current["active_port"] = value
+        elif key == "Ports":
+            in_ports = True
+        elif key == "Name":
             current["name"] = value
         elif key == "Description":
             current["description"] = value
@@ -128,6 +143,16 @@ def parse_listing(data):
         device["description"] = description
         out.append(device)
     return out
+
+
+def port_unplugged(device):
+    """True when the port in use says nothing is plugged in (a headset jack
+    with no headset: "not available"). Ports that do not say, and devices
+    without ports, are never hidden."""
+    for port in device.get("ports") or []:
+        if port["name"] == device.get("active_port"):
+            return port["available"] == "no"
+    return False
 
 
 def is_monitor(device):

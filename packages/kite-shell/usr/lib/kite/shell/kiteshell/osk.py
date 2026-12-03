@@ -18,12 +18,14 @@ if it dies, at most three times a minute); when it is off, or the shell
 ends, `kite-osk` is stopped. While it is off there is no keyboard process, no
 timer and no animation; only the idle plug-in above stays loaded.
 
-The hook for a later step (the owner asked for none yet: no tablet-mode
-switch, no detached-keyboard event): `set_condition(NAME, bool)` records a
-named condition, and the keyboard runs only while the choice is on AND every
-recorded condition is true. With none recorded, the tile alone decides, which
-is today's behaviour. A later module that watches the kernel's tablet-mode
-switch would call `osk.set_condition("tablet", True/False)`.
+Tablet mode (kiteshell/tablet.py) calls `set_condition("tablet", True/False)`.
+While "tablet" is True the keyboard is on whatever the tile says (nothing has
+to be switched on by hand once the keyboard is detached), and the tile shows
+it on. Clicking the tile in tablet mode switches the keyboard off (and on
+again) until tablet mode ends: that choice is kept for the session only. In
+laptop mode the tile works as it always did. Any other named condition is
+still an extra "and": the keyboard runs only while the tile is on AND every
+such condition is true.
 
     kite-shell-action osk-toggle        (the shell's action) switch it
     python3 -m kiteshell.osk status     on | off
@@ -53,22 +55,42 @@ def chosen(values):
 
 
 _conditions = {}
+_dismissed = False          # tablet mode, and the tile was clicked off in it
 
 
 def set_condition(name, ok):
-    """The hook: a named condition that must be true for the keyboard to run
-    (see the module text). Returns the new state of wanted()."""
+    """The hook (see the module text). Returns the new state of wanted().
+    A new "tablet" True forgets an earlier switch-off in tablet mode; a change
+    reaches the keyboard process at once."""
+    global _dismissed
+    if name == "tablet":
+        _dismissed = False
     _conditions[name] = bool(ok)
+    if _runner is not None:
+        _runner.apply()
+    for fn in list(listeners):
+        fn()
     return wanted()
 
 
-def wanted(values=None, conditions=None):
+listeners = []              # called when a condition changes (the quick settings tile)
+
+
+def tablet():
+    return bool(_conditions.get("tablet"))
+
+
+def wanted(values=None, conditions=None, dismissed=None):
     """Whether kite-osk should be running."""
     if values is None:
         from . import shellconf
         values = shellconf.values()
     conds = _conditions if conditions is None else conditions
-    return chosen(values) and all(conds.values())
+    off = _dismissed if dismissed is None else dismissed
+    others = all(v for k, v in conds.items() if k != "tablet")
+    if conds.get("tablet"):
+        return (not off) and others
+    return chosen(values) and others
 
 
 def next_value(command, now_on):
@@ -174,10 +196,20 @@ _app = None
 def switch(command="toggle", done=None):
     """Set the tile (kite-shell-config set kite-shell osk ...) without
     blocking the shell; DONE(bool on) afterwards. False for a bad command."""
+    global _dismissed
     from . import shellconf
-    value = next_value(command, chosen(shellconf.values()))
+    value = next_value(command, wanted())          # what is on screen now, tablet mode included
     if value is None:
         return False
+    if tablet():
+        _dismissed = value == "false"              # this session's tablet mode only
+        if _runner is not None:
+            _runner.apply()
+        for fn in list(listeners):
+            fn()
+        if done is not None:
+            done(value == "true")
+        return True                                # tablet mode: the saved tile is left as it was
     from gi.repository import Gio, GLib
     try:
         proc = Gio.Subprocess.new([SHELL_CONFIG, "set", "kite-shell", KEY, value],
@@ -190,8 +222,7 @@ def switch(command="toggle", done=None):
 
 
 def is_on():
-    from . import shellconf
-    return chosen(shellconf.values())
+    return wanted()
 
 
 def start(app):

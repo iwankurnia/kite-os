@@ -54,10 +54,16 @@ def test_commands_give_the_value_to_write():
 def test_wanted_follows_the_tile_alone_until_a_condition_is_set():
     on, off = {"osk": "true"}, {"osk": "false"}
     assert osk.wanted(on, {}) is True and osk.wanted(off, {}) is False
-    # the hook for tablet mode: every condition must hold as well
+    # tablet mode (2026-12-04): the keyboard is on whatever the tile says,
+    # until it is clicked off in tablet mode; laptop mode is the tile alone
     assert osk.wanted(on, {"tablet": True}) is True
-    assert osk.wanted(on, {"tablet": False}) is False
-    assert osk.wanted(off, {"tablet": True}) is False
+    assert osk.wanted(off, {"tablet": True}) is True
+    assert osk.wanted(on, {"tablet": True}, dismissed=True) is False
+    assert osk.wanted(on, {"tablet": False}) is True
+    assert osk.wanted(off, {"tablet": False}) is False
+    # any other named condition is still an extra "and"
+    assert osk.wanted(on, {"other": False}) is False
+    assert osk.wanted(off, {"tablet": True, "other": False}) is False
     osk._conditions.clear()
 
 

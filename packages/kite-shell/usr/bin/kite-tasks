@@ -302,9 +302,20 @@ def parse_ss(text):
 
 
 def battery():
-    """{'capacity': %, 'status': text} of the first battery, or None."""
-    for b in sorted(glob.glob(os.path.join(SYS, "class/power_supply/BAT*"))):
+    """{'capacity': %, 'status': text} of the first laptop battery, or None.
+    Chosen by type (the kernel's names vary: BAT0, BAT1, CMB1 on a Fujitsu
+    tablet), never a peripheral's (scope Device). Without a `capacity` file
+    the percentage comes from energy_* or charge_*."""
+    for b in sorted(glob.glob(os.path.join(SYS, "class/power_supply/*"))):
+        if read(os.path.join(b, "type")).strip() != "Battery" or read(os.path.join(b, "scope")).strip() == "Device":
+            continue
         cap = read(os.path.join(b, "capacity")).strip()
+        if not cap.isdigit():
+            for now, full in (("energy_now", "energy_full"), ("charge_now", "charge_full")):
+                n, f = read(os.path.join(b, now)).strip(), read(os.path.join(b, full)).strip()
+                if n.isdigit() and f.isdigit() and int(f) > 0:
+                    cap = str(min(100, int(100 * int(n) / int(f))))
+                    break
         if cap.isdigit():
             return {"capacity": int(cap), "status": read(os.path.join(b, "status")).strip() or "Unknown"}
     return None

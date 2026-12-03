@@ -104,7 +104,7 @@ def power_source(on_battery_upower, supplies=None):
         return bool(on_battery_upower)
     supplies = supplies or []
     has_battery = any(t == "Battery" for t, _ in supplies)
-    mains = any(t in ("Mains", "USB") and online for t, online in supplies)
+    mains = any((t == "Mains" or t.startswith("USB")) and online for t, online in supplies)
     if has_battery:
         return not mains
     return False

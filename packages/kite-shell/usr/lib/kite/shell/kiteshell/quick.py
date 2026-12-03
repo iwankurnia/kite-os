@@ -11,7 +11,10 @@
                       ">" opens a chooser of the VPNs, as Wi-Fi's does
     Do not disturb    only when the shell has a `do-not-disturb` action
     Keyboard          always: the on-screen keyboard (kiteshell/osk.py); on,
-                      it slides up when a text field gets the focus
+                      it slides up when a text field gets the focus; in tablet
+                      mode it is on by itself (kiteshell/tablet.py)
+    Rotation lock     only with an accelerometer (kiteshell/tablet.py): on =
+                      the screen stays as it is; off = it turns with the tablet
     Dark mode         always: named after the mode in use (Light, Dark or
                       Mixed mode); a click switches between light and the
                       last dark choice, its ">" opens a chooser of the three
@@ -329,6 +332,63 @@ def session_end_commands(session_id):
     if session_id:
         commands.append(["loginctl", "terminate-session", session_id])
     return commands
+
+
+# ---- pairing: the agent BlueZ asks (the same questions as Settings > Bluetooth) ----
+
+AGENT_PATH = "/org/kiteos/Shell/BluetoothAgent"
+AGENT_XML = """<node><interface name="org.bluez.Agent1">
+  <method name="Release"/>
+  <method name="RequestPinCode"><arg type="o" direction="in"/><arg type="s" direction="out"/></method>
+  <method name="DisplayPinCode"><arg type="o" direction="in"/><arg type="s" direction="in"/></method>
+  <method name="RequestPasskey"><arg type="o" direction="in"/><arg type="u" direction="out"/></method>
+  <method name="DisplayPasskey"><arg type="o" direction="in"/><arg type="u" direction="in"/><arg type="q" direction="in"/></method>
+  <method name="RequestConfirmation"><arg type="o" direction="in"/><arg type="u" direction="in"/></method>
+  <method name="RequestAuthorization"><arg type="o" direction="in"/></method>
+  <method name="AuthorizeService"><arg type="o" direction="in"/><arg type="s" direction="in"/></method>
+  <method name="Cancel"/>
+</interface></node>"""
+PAIR_TIMEOUT = 90000        # ms: the person may have to type a code on the device
+
+
+def agent_prompt(method, args, name):
+    """What to ask for a BlueZ agent call: None when it is answered at once
+    (AuthorizeService, Cancel, Release), else {"kind": "confirm" | "pin" |
+    "passkey" | "display", "title", "detail", "ok"}."""
+    title = "Pair with \u201c%s\u201d?" % name
+    if method == "RequestConfirmation":
+        return {"kind": "confirm", "title": title, "ok": "Pair",
+                "detail": "Check that the device shows this code: %06d" % args[1]}
+    if method == "RequestAuthorization":
+        return {"kind": "confirm", "title": title, "ok": "Pair", "detail": ""}
+    if method == "RequestPinCode":
+        return {"kind": "pin", "title": "Code for \u201c%s\u201d" % name, "ok": "Pair",
+                "detail": "Type the code the device shows or came with (often 0000 or 1234)."}
+    if method == "RequestPasskey":
+        return {"kind": "passkey", "title": "Code for \u201c%s\u201d" % name, "ok": "Pair",
+                "detail": "Type the number the device shows."}
+    if method == "DisplayPinCode":
+        return {"kind": "display", "title": name, "ok": "",
+                "detail": "Type %s on the device, then press Enter on it." % args[1]}
+    if method == "DisplayPasskey":
+        return {"kind": "display", "title": name, "ok": "",
+                "detail": "Type %06d on the device, then press Enter on it." % args[1]}
+    return None
+
+
+def agent_reply(kind, accepted, text=""):
+    """The answer for a prompt of KIND: (GVariant type string, tuple) to
+    return, or None to reject. confirm and display: an empty reply."""
+    if not accepted:
+        return None
+    text = (text or "").strip()
+    if kind in ("confirm", "display"):
+        return ("", ())
+    if kind == "pin":
+        return ("(s)", (text,)) if text else None
+    if kind == "passkey":
+        return ("(u)", (int(text),)) if text.isdigit() and int(text) <= 999999 else None
+    return None
 
 
 # ---- the Wi-Fi and Bluetooth choosers (data only) ----
@@ -705,6 +765,9 @@ class Bluetooth:
         self.active = False
         self.discovering = False
         self.reading = 0
+        self.agent_id = 0
+        self.prompt = None              # the question BlueZ is waiting on (see on_agent_call)
+        self.on_prompt = None           # the page's function that shows it (None: nobody to ask)
 
     def start(self):
         from gi.repository import Gio
@@ -717,6 +780,7 @@ class Bluetooth:
     def stop(self):
         from gi.repository import GLib
         self.discover(False)
+        self.unregister_agent()
         self.active = False
         for sub in self.subscriptions:
             self.bus.signal_unsubscribe(sub)
@@ -838,6 +902,9 @@ class Bluetooth:
         """Connect, Disconnect or Pair a device; DONE(error text or None)."""
         from gi.repository import Gio, GLib
 
+        if method == "Pair":
+            return self.pair(path, done)
+
         def finish(bus, result):
             try:
                 bus.call_finish(result)
@@ -848,6 +915,105 @@ class Bluetooth:
             done(error)
         self.bus.call(BLUEZ, path, "org.bluez.Device1", method, None, None,
                       Gio.DBusCallFlags.NO_AUTO_START, 30000, None, finish)
+
+    # ---- pairing, as Settings does it: an agent, Pair, Trust, Connect ----
+    def register_agent(self):
+        """Answer the questions pairing asks (a code to compare or type). Without
+        an agent BlueZ refuses most devices (a speaker's "just works" included),
+        which is why Pair did nothing from here before."""
+        from gi.repository import Gio, GLib
+        if self.bus is None or self.agent_id:
+            return
+        try:
+            info = Gio.DBusNodeInfo.new_for_xml(AGENT_XML).interfaces[0]
+            self.agent_id = self.bus.register_object(AGENT_PATH, info, self.on_agent_call, None, None)
+        except GLib.Error:
+            self.agent_id = 0
+            return
+        self.bus.call(BLUEZ, "/org/bluez", "org.bluez.AgentManager1", "RegisterAgent",
+                      GLib.Variant("(os)", (AGENT_PATH, "KeyboardDisplay")), None,
+                      Gio.DBusCallFlags.NONE, 5000, None, self.on_quiet)
+
+    def unregister_agent(self):
+        from gi.repository import Gio, GLib
+        self.answer(False)
+        if self.bus is None or not self.agent_id:
+            return
+        self.bus.call(BLUEZ, "/org/bluez", "org.bluez.AgentManager1", "UnregisterAgent",
+                      GLib.Variant("(o)", (AGENT_PATH,)), None, Gio.DBusCallFlags.NONE, 5000, None, self.on_quiet)
+        self.bus.unregister_object(self.agent_id)
+        self.agent_id = 0
+
+    def device_name(self, path):
+        for dev in self.devices:
+            if dev["path"] == path:
+                return dev["name"]
+        return "the device"
+
+    def on_agent_call(self, _bus, _sender, _path, _iface, method, params, invocation):
+        args = params.unpack()
+        name = self.device_name(args[0]) if args else "the device"
+        wanted = agent_prompt(method, args, name)
+        if method == "Cancel":
+            self.answer(False)
+        if wanted is None:
+            invocation.return_value(None)           # AuthorizeService, Cancel, Release
+            return
+        if wanted["kind"] == "display":
+            invocation.return_value(None)
+            if self.on_prompt is not None:
+                self.on_prompt(dict(wanted, invocation=None))
+            return
+        if self.on_prompt is None:                  # nobody is looking: refuse, as Settings does when closed
+            invocation.return_dbus_error("org.bluez.Error.Rejected", "Rejected")
+            return
+        self.answer(False)                          # a new question replaces an old one
+        self.prompt = dict(wanted, invocation=invocation)
+        self.on_prompt(self.prompt)
+
+    def answer(self, accepted, text=""):
+        """Reply to the question BlueZ waits on (the page's Pair / Cancel).
+        False when the answer was not usable (a code that is not a number)."""
+        from gi.repository import GLib
+        prompt, self.prompt = self.prompt, None
+        if prompt is None or prompt.get("invocation") is None:
+            return True
+        reply = agent_reply(prompt["kind"], accepted, text)
+        if reply is None:
+            prompt["invocation"].return_dbus_error("org.bluez.Error.Rejected", "Rejected")
+            return not accepted
+        signature, values = reply
+        prompt["invocation"].return_value(GLib.Variant(signature, values) if signature else None)
+        return True
+
+    def pair(self, path, done):
+        """Pair, then Trust (it may connect by itself from now on) and Connect
+        (a phone may pair and offer nothing: not an error)."""
+        from gi.repository import Gio, GLib
+        self.register_agent()
+
+        def paired(bus, result):
+            try:
+                bus.call_finish(result)
+            except GLib.Error as e:
+                self.read()
+                done(e.message.split(":")[-1].strip() or "It did not work")
+                return
+            bus.call(BLUEZ, path, "org.freedesktop.DBus.Properties", "Set",
+                     GLib.Variant("(ssv)", ("org.bluez.Device1", "Trusted", GLib.Variant("b", True))),
+                     None, Gio.DBusCallFlags.NO_AUTO_START, 5000, None, self.on_quiet)
+            bus.call(BLUEZ, path, "org.bluez.Device1", "Connect", None, None,
+                     Gio.DBusCallFlags.NO_AUTO_START, 30000, None, connected)
+
+        def connected(bus, result):
+            try:
+                bus.call_finish(result)
+            except GLib.Error:
+                pass
+            self.read()
+            done(None)
+        self.bus.call(BLUEZ, path, "org.bluez.Device1", "Pair", None, None,
+                      Gio.DBusCallFlags.NO_AUTO_START, PAIR_TIMEOUT, None, paired)
 
 
 def run(argv):
@@ -1419,11 +1585,61 @@ def _make_card(app):
             self.busy = {}                      # path -> "Connecting…"
             self.errors = {}
             self.was_on = False
+            self.busy_word = ""
+            self.build_prompt()
+
+        def build_prompt(self):
+            """The question pairing asks (compare a code, type a code), above
+            the list: a title, a line, a field for a typed code, Pair and
+            Cancel. Shown only while BlueZ waits for the answer."""
+            self.ask = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6), "chooser-empty")
+            self.ask_title = label("", xalign=0, wrap=True, max_width_chars=36)
+            self.ask_line = label("", xalign=0, wrap=True, max_width_chars=36)
+            self.ask_entry = Gtk.Entry()
+            self.ask_entry.connect("activate", lambda _e: self.reply(True))
+            buttons = Gtk.Box(spacing=8)
+            cancel = css(Gtk.Button(label="Cancel"), "action")
+            cancel.connect("clicked", lambda _b: self.reply(False))
+            self.ask_ok = css(Gtk.Button(label="Pair"), "action", "suggested")
+            self.ask_ok.connect("clicked", lambda _b: self.reply(True))
+            buttons.pack_end(self.ask_ok, False, False, 0)
+            buttons.pack_end(cancel, False, False, 0)
+            self.ask_buttons = buttons
+            for w in (self.ask_title, self.ask_line, self.ask_entry, buttons):
+                self.ask.pack_start(w, False, False, 0)
+            self.ask.show_all()
+            self.ask.set_no_show_all(True)
+            self.ask.set_visible(False)
+            self.pack_start(self.ask, False, False, 0)
+            self.reorder_child(self.ask, 1)
+
+        def on_prompt(self, req):
+            """BlueZ asks something (Bluetooth.on_agent_call)."""
+            self.ask_title.set_text(req["title"])
+            self.ask_line.set_text(req["detail"])
+            typed = req["kind"] in ("pin", "passkey")
+            self.ask_entry.set_text("")
+            self.ask_entry.set_visible(typed)
+            self.ask_buttons.set_visible(req["kind"] != "display")
+            self.ask.set_visible(True)
+            if typed:
+                self.ask_entry.grab_focus()
+
+        def reply(self, accepted):
+            if not self.card.bluetooth.answer(accepted, self.ask_entry.get_text()):
+                self.ask_line.set_text("That is not a number. Type the digits the device shows.")
+                return
+            self.hide_prompt()
+
+        def hide_prompt(self):
+            self.ask.set_visible(False)
 
         def entered(self):
             # A search as the page opens (it used to run for as long as the
             # page was shown; now it stops after 20 s, Refresh starts another).
             self.was_on = self.card.bluetooth.state["powered"]
+            self.card.bluetooth.on_prompt = self.on_prompt      # pairing asks here
+            self.card.bluetooth.register_agent()
             self.search()
             self.refresh()
 
@@ -1433,6 +1649,10 @@ def _make_card(app):
         def left(self):
             self.scan.stop()
             self.card.bluetooth.discover(False)
+            self.card.bluetooth.answer(False)           # a question left open is refused
+            self.card.bluetooth.on_prompt = None
+            self.card.bluetooth.unregister_agent()
+            self.hide_prompt()
             self.busy, self.errors = {}, {}
             self.clear()
 
@@ -1478,6 +1698,7 @@ def _make_card(app):
 
         def act(self, dev, word):
             path = dev["path"]
+            self.busy_word = word
             self.busy[path] = {"Connect": "Connecting…", "Disconnect": "Disconnecting…",
                                "Pair": "Pairing…"}[word]
             self.errors.pop(path, None)
@@ -1486,9 +1707,10 @@ def _make_card(app):
 
         def done(self, path, error):
             self.busy.pop(path, None)
+            self.hide_prompt()
             if error:
                 print("kiteshell.quick: Bluetooth: %s" % error)
-                self.errors[path] = "Could not connect"
+                self.errors[path] = "Could not pair" if self.busy_word == "Pair" else "Could not connect"
             if self.card.is_open:
                 self.refresh()
 
@@ -1934,6 +2156,11 @@ def _make_card(app):
             from . import osk
             self.osk = Tile(osk.TITLE, self.toggle_osk)       # On-screen keyboard
             self.osk.set_tooltip_text(osk.TOOLTIP)
+            osk.listeners.append(self.on_tablet_change)       # tablet mode switches it by itself
+            from . import tablet
+            self.rotation = Tile(tablet.TITLE, self.toggle_rotation)    # only with an accelerometer
+            self.rotation.set_tooltip_text(tablet.TOOLTIP)
+            self.rotation_listening = False
             # Light <-> the last dark choice; its › picks light, dark or mixed.
             self.theme = Tile("Dark mode", self.toggle_theme, lambda: self.show_page("theme"), "Choose a mode")
             # Battery saver <-> the last other choice; its › picks one of the three.
@@ -2201,6 +2428,15 @@ def _make_card(app):
             from . import osk
             self.osk.set(osk.ICON, osk.TITLE, osk.is_on())
             wanted.append(self.osk)
+            from . import tablet
+            if tablet.available():
+                if not self.rotation_listening:
+                    self.rotation_listening = True
+                    tablet.listen(self.on_tablet_change)
+                locked = tablet.locked()
+                self.rotation.set("rotation-locked-symbolic" if locked else "rotation-allowed-symbolic",
+                                  tablet.TITLE, locked)
+                wanted.append(self.rotation)
             from . import thememode
             theme = thememode.current()
             self.theme.set(thememode.ICONS[theme], thememode.TILE_TEXT[theme], theme != "light")
@@ -2370,6 +2606,16 @@ def _make_card(app):
         def toggle_osk(self):
             from . import osk
             osk.switch("toggle")
+
+        def toggle_rotation(self):
+            from . import tablet
+            tablet.toggle()
+
+        def on_tablet_change(self):
+            """Tablet mode came or went, or the lock changed: the Keyboard and
+            Rotation lock tiles show what is in force now."""
+            if self.is_open:
+                self.refresh_tiles()
 
         def toggle_bluetooth(self):
             self.bluetooth.set_powered(not self.bluetooth.state["powered"])

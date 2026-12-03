@@ -5,9 +5,8 @@ quick settings (tooltip "On-screen keyboard"). While it is on, it slides up
 from the bottom of the screen when a text field gets the focus and slides away
 when the focus leaves the field. Switched off, it never appears.
 
-Not done yet, on purpose (owner, 2026-12-04): it is not tied to the kernel's
-tablet-mode switch or to a detached keyboard. The hook is in place (see
-"Hook for tablet mode").
+In tablet mode (2026-12-04) the keyboard works by itself, without the tile: see
+"Tablet mode" below.
 
 ## What it does
 
@@ -74,7 +73,8 @@ Files (all in `kite-shell`, package `packages/kite-shell/`):
 | `kiteshell/oskview.py` | the window, drawing, touch and mouse, slide, show/hide timing |
 | `kiteshell/oskmodel.py` | layouts, Shift/Caps, visibility rule, sizes (no GTK) |
 | `kiteshell/oskwl.py` | input-method-v1 and virtual-keyboard in ctypes |
-| `kiteshell/osk.py` | the setting, starting and stopping kite-osk, the tablet-mode hook |
+| `kiteshell/osk.py` | the setting, starting and stopping kite-osk, the tablet-mode condition |
+| `kiteshell/tablet.py` | tablet mode and auto-rotate |
 | `kiteshell/quick.py` | the Keyboard tile |
 | `usr/bin/kite-shell-config` | puts `input-method-v1` in the plug-in list |
 | `usr/share/kite/shell/osk.css` | colour names for the keys |
@@ -103,14 +103,40 @@ Chromium/Brave needed no flag (checked: omnibox shows the keyboard, page focus
 hides it, typing works). Brave must also have been started after the plug-in
 was loaded.
 
-### Hook for tablet mode
+### Tablet mode
 
-`osk.set_condition(name, bool)` records a named condition; `kite-osk` runs only
-while the tile is on **and** every recorded condition is true. With none
-recorded (today) the tile alone decides. A later module that watches the
-kernel's tablet-mode switch (or a keyboard-detach event) calls
-`osk.set_condition("tablet", True)` or `False`. See `osk.wanted()` and
-`tests/shell/test_osk_shell.py`.
+`kiteshell/tablet.py` decides when the computer is a tablet and calls
+`osk.set_condition("tablet", True)` (False when the keyboard is back).
+
+Decision (owner to confirm): **while tablet mode lasts, the keyboard works without the
+Keyboard tile**; the tile shows as on, and clicking it in tablet mode switches the
+keyboard off (and on again) until tablet mode ends. That choice is for the session only
+and is never written to `shell.ini`; in laptop mode the tile is exactly as before
+(`osk = true|false`, saved). Rather than switching the saved tile on by itself, this
+leaves the owner's own setting alone and needs no "turn it back off" step.
+Any other named condition passed to `set_condition` is still an extra "and".
+
+Where tablet mode comes from:
+
+| Source | Used when | How |
+|---|---|---|
+| the kernel's `SW_TABLET_MODE` switch (what "Intel HID switches" sends on a detachable) | a switch device exists (`/sys/class/input/eventN/device/capabilities/sw` bit 1) | the shell opens the evdev node, asks once (`EVIOCGSW`) and then waits in the main loop for the next toggle; `71-kite-input.rules` tags switches `uaccess` so the signed-in user may read them |
+| no keyboard (no device with the keyboard handler, LEDs and key repeat in `/proc/bus/input/devices`) | no such switch **and** `/sys/class/dmi/id/chassis_type` is 30, 31 or 32 | inotify on `/dev/input`, looked at again 600 ms after the last change |
+| nothing | everything else (the Chromebook, ordinary laptops) | `tablet.py` starts nothing |
+
+logind does not expose the switch and Wayfire 0.9 does not pass it on over IPC, so the
+direct evdev read is the cleanest event-driven source that needs no compiled piece.
+
+Entering tablet mode also turns on auto-rotate (Rotation lock tile, quick settings,
+only with an accelerometer); leaving it turns it off and puts the screen back as the
+owner had it. Rotation: `iio-sensor-proxy` (`net.hadess.SensorProxy`,
+`AccelerometerOrientation`) is claimed only while rotation is on; the built-in screen
+(eDP, LVDS, DSI) is turned with `[output:NAME] transform`, as Settings > Display does; touch
+screens and pens (inputs with the "direct" property) are mapped to that screen with
+`[input-device:NAME] output`, because wlroots turns touch and tablet input only for a device
+mapped to an output. The owner's own transform and the mapped names are noted in
+`~/.local/state/kite/rotate.json` and put back when rotation stops (or at the next start, if
+a session ended turned). Unlocking rotation in laptop mode is `[kite-shell] rotation_unlocked`.
 
 ## Size, pop-up and order (2026-12-04)
 

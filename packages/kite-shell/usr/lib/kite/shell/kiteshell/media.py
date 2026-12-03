@@ -15,8 +15,9 @@ sets them.
                                   # `mic_muted` are always False
 
 Volume goes through `pactl` (PipeWire's pulse server). Brightness is read from
-/sys/class/backlight and set by writing the file where the user may (a udev
-rule, or a test directory), else with `brightnessctl`, which asks logind.
+/sys/class/backlight and set through logind's SetBrightness (no permission on
+the file needed), else by writing the file (a udev rule makes it group-writable;
+a test directory is always written), else with `brightnessctl`.
 
 Battery: nothing here runs on a timer. Outside changes are heard by events,
 and only while somebody is connected to `changed`: one `pactl subscribe`
@@ -479,7 +480,50 @@ class Brightness(_Level):
         self._monitors = []
 
     def _set(self, n):
+        """Set the brightness to N per cent. The order (owner, 2026-12-04):
+        logind's SetBrightness first (needs no permission on the file: on the
+        Fujitsu tablet intel_backlight was root:root 0644 and a plain write
+        was refused, so the value snapped back to 100 %), then a write to the
+        file, then brightnessctl. A test folder (KITE_BACKLIGHT_DIR) is
+        written directly. A refusal is logged and the real value re-read,
+        never silent."""
         raw = to_raw(n, self._top)
+        if self._use_logind():
+            # shown at once, so that quick key presses add up; a refusal
+            # falls back to the file and, failing that, snaps back with a log
+            self._apply(percent=to_percent(raw, self._top))
+            self._logind_set(os.path.basename(self._dir), raw,
+                             lambda error: error and self._set_file(raw, error))
+            return
+        self._set_file(raw)
+
+    @staticmethod
+    def _use_logind():
+        return not os.environ.get("KITE_BACKLIGHT_DIR") and os.environ.get("KITE_BRIGHTNESS_LOGIND") != "0"
+
+    @staticmethod
+    def _logind_set(name, raw, done):
+        """org.freedesktop.login1.Session.SetBrightness("backlight", NAME,
+        RAW) on this session ("auto"); DONE(error text or None)."""
+        def finish(bus, result):
+            try:
+                bus.call_finish(result)
+                done(None)
+            except GLib.Error as e:
+                done(e.message or "logind refused")
+
+        def got(_source, result):
+            try:
+                bus = Gio.bus_get_finish(result)
+            except GLib.Error as e:
+                return done(e.message or "no system bus")
+            bus.call("org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
+                     "org.freedesktop.login1.Session", "SetBrightness",
+                     GLib.Variant("(ssu)", ("backlight", name, int(raw))), None,
+                     Gio.DBusCallFlags.NONE, 2000, None, finish)
+        Gio.bus_get(Gio.BusType.SYSTEM, None, got)
+
+    def _set_file(self, raw, reason=None):
         path = os.path.join(self._dir, "brightness")
         done = False
         if os.access(path, os.W_OK):
@@ -487,18 +531,23 @@ class Brightness(_Level):
                 with open(path, "w") as f:
                     f.write("%d\n" % raw)
                 done = True
-            except OSError:
-                done = False
+            except OSError as e:
+                reason = reason or str(e)
+        elif reason is None:
+            reason = "%s is not writable" % path
         if not done and self._tool:
             try:
                 Gio.Subprocess.new([self._tool, "-q", "-c", "backlight", "-d", os.path.basename(self._dir),
                                     "set", str(raw)],
                                    Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
                 done = True
-            except GLib.Error:
-                done = False
+            except GLib.Error as e:
+                reason = reason or e.message
         if done:
             self._apply(percent=to_percent(raw, self._top))
+        else:
+            print("kiteshell.media: brightness: could not set %d (%s); showing the real value" % (raw, reason))
+            self.refresh()
 
     def step(self, delta):
         if self._usable():

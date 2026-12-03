@@ -954,6 +954,46 @@ Music. Full notes in [CAMERA.md](CAMERA.md).
 
 ## State and open points
 
+**2026-12-04: Fujitsu ARROWS Tab Q7311/FB (FARQ27011) test device (owner, live USB, 2.0.0).**
+Tiger Lake i5-1145G7 detachable tablet. Found fine as it is: both USB/UVC cameras
+(Realtek 0bda:56a7 rear, Chicony 04f2:b6a0 front), the Wacom 056a:5231 pen and touch
+(pressure, palm rejection, side button), the DMIC. Intel ISH iio sensors (accel_3d,
+incli_3d, dev_rotation, magn_3d, gyro_3d, gravity, acpi-als ...). The keyboard
+(ITE 04f3:307b) is removed and re-added on detach and "Intel HID switches" sends
+`SW_TABLET_MODE`. Battery is `CMB1` with `charge_*`, no `energy_*`. Only backlight:
+`intel_backlight` (raw, max 91428). Fixed in kite-shell 2.0.3 (code only; the
+sensor, rotation, pairing and brightness parts can only be confirmed on the tablet):
+- **Brightness did not stick**: the file was `root:root 0644` although the user is in
+  `video`, so the shell's write failed and the next read showed 100 %. No KiteOS rule
+  set the group; only brightnessctl's own (it did not apply here). New
+  `70-kite-backlight.rules` (kite-shell): every backlight, on `add` and `change`,
+  `chgrp video` and `chmod g+w`; the postinst triggers it for a screen already there.
+  The shell now sets brightness through **logind** first
+  (`Session.SetBrightness`, no file permission), then a file write, then brightnessctl;
+  a refusal is logged (`kiteshell.media: brightness: could not set ...`) and the real
+  value is shown again. A test folder (`KITE_BACKLIGHT_DIR`) is still written directly.
+- **Battery by type**: `kite-tasks` used a `BAT*` glob; now type Battery, scope not
+  Device, percentage from `capacity` or `energy_*`/`charge_*`. The rest (kite-power,
+  Settings, idle) already selected by type; `idlepolicy` also takes `USB_*` (USB-C)
+  chargers as mains.
+- **Bluetooth pairing in Quick settings**: it called `Pair` with no BlueZ agent, so
+  BlueZ refused any device that needs a confirmation (a speaker), and it never
+  trusted or connected afterwards. Now the page registers an agent (`KeyboardDisplay`)
+  while it is open, asks inline (compare a code, type a PIN or passkey; Pair/Cancel
+  above the list), then Pair, Trust, Connect, as Settings does. Unregistered when the
+  page closes; a question left open is refused.
+- **wireless-regdb** (12 kB) in `kite-base.list.chroot` and a kite-shell dependency.
+- **Auto-rotate and tablet mode** (`kiteshell/tablet.py`, see KEYBOARD.md): the tablet-mode
+  switch is read as an evdev event (a udev rule gives the user read access to switches),
+  fallback to "no keyboard" only for chassis 30/31/32 (inotify on /dev/input); iio-sensor-proxy
+  (35 kB, kite-shell dependency) is claimed only while rotation is on; the built-in
+  screen is turned with `[output:NAME] transform` and touch and pen devices are mapped to
+  it (wlroots turns touch only for a device mapped to an output; Wayfire maps none by
+  default). A Rotation lock tile appears only with an accelerometer.
+- **Headset microphone**: Settings > Sound hides an input whose active port says
+  "not available" (nothing in the jack) unless it is the default.
+Open on the tablet: see the commands in the hand-off report of this session.
+
 **2026-12-04: on-screen keyboard (owner).** A Keyboard tile in quick settings
 (`[kite-shell] osk = true`) starts `kite-osk`, which slides a touch keyboard up
 when a text field gets the focus and away when it leaves (GTK, Brave, the

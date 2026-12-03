@@ -71,8 +71,15 @@ def parse_listing(text, inputs=False):
              "percent": pactl.level(d.get("channels") or [], d["percent"]),
              "muted": d["mute"], "channels": d.get("channels") or [],
              "balance": pactl.balance(d.get("channels") or []),
-             "card": (d.get("properties") or {}).get("device.description", "")}
+             "card": (d.get("properties") or {}).get("device.description", ""),
+             "unplugged": pactl.port_unplugged(d)}
             for d in pactl.parse_listing(text) if not (inputs and pactl.is_monitor(d))]
+
+
+def visible_inputs(sources, default=""):
+    """The inputs to list: not one whose port has nothing plugged in (the
+    headset jack's microphone on a tablet), unless it is the one chosen."""
+    return [d for d in sources if not d.get("unplugged") or d["name"] == default]
 
 
 def parse_info(text):
@@ -93,7 +100,8 @@ def read_state():
     sink, source = parse_info(info)
     env = pactl.env()
     sinks = parse_listing(util.run(["pactl", "list", "sinks"], timeout=5, env=env)[1])
-    sources = parse_listing(util.run(["pactl", "list", "sources"], timeout=5, env=env)[1], inputs=True)
+    sources = visible_inputs(parse_listing(util.run(["pactl", "list", "sources"], timeout=5, env=env)[1], inputs=True),
+                             source)
     cards = pactl.parse_cards(util.run(["pactl", "list", "cards"], timeout=5, env=env)[1])
     return {"available": True, "sinks": sinks, "sources": sources,
             "default_sink": sink, "default_source": source, "apps": read_apps(env), "cards": cards}

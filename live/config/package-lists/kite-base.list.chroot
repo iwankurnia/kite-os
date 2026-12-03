@@ -47,6 +47,10 @@ mokutil
 # Network, Bluetooth, sound, power
 network-manager
 wpasupplicant
+# The regulatory database the kernel loads for Wi-Fi (dmesg: "Direct firmware
+# load for regulatory.db failed" without it); 12 kB. Also a kite-shell
+# dependency, so kite-update brings it.
+wireless-regdb
 bluez
 pipewire
 pipewire-pulse
@@ -57,6 +61,11 @@ wireplumber
 alsa-utils
 alsa-ucm-conf
 upower
+# Accelerometer, ambient light and compass of tablets and convertibles (Intel
+# ISH, iio): auto-rotate in the shell. 35 kB; the shell claims the sensor only
+# while rotation is in use, so it costs nothing on a laptop without one. Also a
+# kite-shell dependency.
+iio-sensor-proxy
 # Saving power on battery (KiteOS settings in /etc/tlp.d/60-kite.conf; also a
 # kite-system dependency, so kite-update brings it)
 tlp
