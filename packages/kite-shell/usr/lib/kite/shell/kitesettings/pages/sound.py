@@ -20,9 +20,11 @@ pavucontrol's Configuration tab.
 
 On a laptop or tablet: the Speaker enhancement switch (kite-speaker: a
 filter that makes the built-in speaker fuller and clearer, never used for
-headphones, Bluetooth or HDMI). The row shows only where there is a
-built-in speaker.
+headphones, Bluetooth or HDMI), its Sound mode (Music, Movie, Voice) and
+the Volume leveller. The rows show only where there is a built-in speaker;
+mode and leveller only while the enhancement is on.
 """
+import json
 import subprocess
 import time
 
@@ -40,13 +42,22 @@ HANDS_OFF = 0.6             # seconds a slider is left alone after the person mo
 SPEAKER = "/usr/lib/kite/shell/kite-speaker"
 
 
+MODES = (("music", "Music"), ("movie", "Movie"), ("voice", "Voice"))
+
+
 def speaker_state():
-    """"on", "off" or "none" (no built-in speaker), from kite-speaker."""
+    """{"speaker": bool, "enabled", "mode", "leveller"} from kite-speaker
+    state; no built-in speaker (or no kite-speaker) is speaker False."""
     try:
-        out = subprocess.run([SPEAKER, "status"], capture_output=True, text=True, timeout=15).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return "none"
-    return out.strip() or "none"
+        out = subprocess.run([SPEAKER, "state"], capture_output=True, text=True, timeout=15).stdout
+        state = json.loads(out)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {"speaker": False}
+    return state if isinstance(state, dict) else {"speaker": False}
+
+
+def speaker_command(*args):
+    kiteui.run_async(lambda: subprocess.run([SPEAKER] + list(args), capture_output=True, timeout=30))
 
 
 class Side:
@@ -87,7 +98,16 @@ class Side:
             self.enhance = widgets.switch(True, self.on_enhance)
             self.enhance_row = self.card.add_row(page.row(
                 "output-enhance", "Fuller, clearer sound from the built-in speakers", control=self.enhance))
-            widgets.show(self.enhance_row, False)
+            self.sound_mode = widgets.dropdown(list(MODES), "music", self.on_sound_mode)
+            self.mode_row = self.card.add_row(page.row(
+                "output-mode", "Voice: clear speech for calls and talks. Movie: wider, with more range",
+                control=self.sound_mode))
+            self.leveller = widgets.switch(False, self.on_leveller)
+            self.leveller_row = self.card.add_row(page.row(
+                "output-leveller", "Keeps loud and quiet videos at about the same volume",
+                control=self.leveller))
+            for row in (self.enhance_row, self.mode_row, self.leveller_row):
+                widgets.show(row, False)
         if inputs:
             self.meter = Gtk.LevelBar(min_value=0.0, max_value=1.0)
             kiteui.add_class(self.meter, "kite-meter")
@@ -169,12 +189,25 @@ class Side:
         kiteui.run_async(lambda: sound.set_volume(device, percent, False, channels, balance))
 
     def show_enhance(self, state):
-        widgets.show(self.enhance_row, state in ("on", "off"))
-        self.enhance.set_quietly(state == "on")
+        here = bool(state.get("speaker"))
+        on = state.get("enabled") == "on"
+        self.enhance.set_quietly(on)
+        self.sound_mode.set_quietly(state.get("mode", "music"))
+        self.leveller.set_quietly(state.get("leveller") == "on")
+        widgets.show(self.enhance_row, here)
+        widgets.show(self.mode_row, here and on)
+        widgets.show(self.leveller_row, here and on)
 
     def on_enhance(self, on):
-        kiteui.run_async(lambda: subprocess.run([SPEAKER, "set", "on" if on else "off"],
-                                                capture_output=True, timeout=30))
+        widgets.show(self.mode_row, on)
+        widgets.show(self.leveller_row, on)
+        speaker_command("set", "on" if on else "off")
+
+    def on_sound_mode(self, mode):
+        speaker_command("mode", mode)
+
+    def on_leveller(self, on):
+        speaker_command("leveller", "on" if on else "off")
 
     def on_mute(self, muted):
         if self.device is None:
@@ -360,6 +393,8 @@ class Page(BasePage):
             ("input-level", "Input level", "microphone test meter loud"),
             ("output-balance", "Balance", "left right channel stereo"),
             ("output-enhance", "Speaker enhancement", "speaker equaliser equalizer eq bass loud tinny"),
+            ("output-mode", "Sound mode", "music movie voice dolby film speech call"),
+            ("output-leveller", "Volume leveller", "loudness normalise normalize loud quiet adverts"),
             ("devices", "All sound devices", "default output input set as default"),
             ("profiles", "Device modes", "profile hdmi analogue analog headset a2dp hfp call mode card"),
             ("apps", "App volume", "mixer per app volume each app brave video"))

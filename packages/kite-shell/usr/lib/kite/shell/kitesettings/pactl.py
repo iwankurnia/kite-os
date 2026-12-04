@@ -126,13 +126,25 @@ def _blocks(data):
     return devices
 
 
+def is_own_filter(name, props):
+    """A node of KiteOS's speaker enhancement (kite-speaker): the filter's
+    sink "kite.speaker.input", its monitor and its playback stream
+    "kite.speaker.output". Sound reaches the speaker through it by itself,
+    so it is neither a device to choose nor an app to turn down."""
+    name = str(name or props.get("node.name") or "")
+    return name.startswith("kite.speaker.") or props.get("filter.smart.name") == "kite-speaker"
+
+
 def parse_listing(data):
-    """Every sink or source in `pactl list sinks|sources` (plain text)."""
+    """Every sink or source in `pactl list sinks|sources` (plain text),
+    without the speaker enhancement's own filter."""
     out = []
     for device in _blocks(data):
         if device["kind"] not in ("Sink", "Source"):
             continue
         if not device["name"]:
+            continue
+        if is_own_filter(device["name"], device["properties"]):
             continue
         props = device["properties"]
         description = device["description"]
@@ -181,6 +193,8 @@ def parse_streams(data):
         app = (props.get("application.name") or props.get("application.process.binary")
                or props.get("node.name") or "").strip()
         if not app or app in OWN_STREAMS or props.get("media.role") == "event":
+            continue
+        if is_own_filter(props.get("node.name"), props):
             continue
         title = (props.get("media.name") or "").strip()
         if title.lower() in (app.lower(), "playback", "audio stream", "playstream", "(null)", "-"):

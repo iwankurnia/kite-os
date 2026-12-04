@@ -1,5 +1,5 @@
 Package: kite-shell
-Version: 2.0.7
+Version: 2.0.8
 Section: x11
 Priority: optional
 Architecture: all
@@ -29,6 +29,7 @@ Description: KiteOS desktop
  Files, Terminal, Text Editor, Preview (pictures and PDFs), Video, Music, Camera,
  Calculator, Screenshot and Task Manager, written in Python and GTK 3. Also the wallpapers, account
  pictures, the KiteOS icon theme and the Brave wrapper with KiteOS's flags.
- Speaker enhancement: a PipeWire filter (EQ, compressor, limiter) that
- makes the built-in speakers of laptops and tablets fuller and clearer.
+ Speaker enhancement: a PipeWire filter (EQ, compressor, limiter, virtual
+ bass, widening) that makes the built-in speakers of laptops and tablets
+ fuller and clearer, with Music, Movie and Voice modes and a volume leveller.
  Takes the place of the XFCE desktop of kite-desktop 1.x.

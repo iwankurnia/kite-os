@@ -113,7 +113,7 @@ def test_graph_with_plugins_is_stereo_linked():
     g = ks.graph(prof, plugins=True)
     names = [n["name"] for n in g["nodes"]]
     assert names.count("comp") == 1 and names.count("limit") == 1
-    assert g["inputs"] == ["hp1L:In", "hp1R:In"]
+    assert g["inputs"] == ["inL:In", "inR:In"] and ("inL:Out", "hp1L:In") in g["links"]
     assert g["outputs"] == ["limit:Output 1", "limit:Output 2"]
     assert ("pk1L:Out", "comp:Left input") in g["links"]
     assert ("comp:Right output", "limit:Input 2") in g["links"]
@@ -152,3 +152,60 @@ def test_service_is_wanted_by_pipewire():
     assert os.path.islink(link) and os.readlink(link) == "../kite-speaker.service"
     with open(os.path.join(PKG, "DEBIAN", "control")) as f:
         assert "swh-plugins" in f.read()
+
+
+# ------------------------------------------------- modes and choices (2.0.8) --
+MODES = os.path.join(PKG, "usr", "share", "kite", "audio", "modes")
+
+
+def test_every_mode_ships_and_lifts_moderately():
+    for mode in ks.MODE_NAMES:
+        text = ks.mode_text(mode, MODES)
+        assert text, mode
+        prof = ks.parse_profile(text)
+        assert ks.eq_boost(prof) <= 3, mode                 # modes shape; profiles lift
+        assert 1.0 <= prof["widen"] <= 1.6, mode
+        assert 0.0 <= prof["vbass"] <= 1.0, mode
+
+
+def test_mode_adds_eq_and_overrides_scalars():
+    base = ks.parse_profile("highpass = 120\npeak = 350 0.9 4\ncompress = -24 2.5\nmakeup = 6\nlimit = -1")
+    out = ks.combine(base, "peak = 300 0.8 -8\ncompress = -30 3.5\nwiden = 1\n")
+    assert out["peaks"] == [(350, 0.9, 4), (300, 0.8, -8)]
+    assert out["compress"] == (-30, 3.5) and out["makeup"] == 6 and out["highpass"] == 120
+    assert ks.combine(base, "")["peaks"] == base["peaks"]
+
+
+def test_choices_file_and_the_old_format(tmp_path):
+    path = str(tmp_path / "speaker")
+    assert ks.settings(path) == ks.DEFAULTS
+    with open(path, "w") as f:
+        f.write("off\n")                                    # kite-shell 2.0.7 wrote this
+    assert ks.settings(path)["enabled"] == "off" and ks.settings(path)["mode"] == "music"
+    ks.save_settings({"enabled": "on", "mode": "voice", "leveller": "on"}, path)
+    assert ks.settings(path) == {"enabled": "on", "mode": "voice", "leveller": "on"}
+    with open(path, "w") as f:
+        f.write("mode = karaoke\nleveller = maybe\n")       # nonsense keeps the defaults
+    assert ks.settings(path) == ks.DEFAULTS
+
+
+def test_virtual_bass_widening_and_leveller_in_the_graph():
+    prof = ks.parse_profile("highpass = 120\npeak = 350 0.9 4\ncompress = -24 2.5\nlimit = -1\n"
+                            "widen = 1.4\nvbass = 0.7")
+    g = ks.graph(prof, plugins=True, level=True)
+    names = {n["name"]: n for n in g["nodes"]}
+    assert names["vbabsL"]["label"] == "abs" and names["vbmixR"]["control"]["Gain 2"] == 0.7
+    assert abs(names["wideL"]["control"]["Gain 1"] - 1.2) < 1e-9
+    assert abs(names["wideL"]["control"]["Gain 2"] + 0.2) < 1e-9
+    assert names["level"]["plugin"] == "sc4_1882"                        # the slow compressor
+    assert names["level"]["control"]["Release time (ms)"] >= 2000
+    assert ("level:Right output", "comp:Right input") in g["links"]
+    assert ("inL:Out", "vblpL:In") in g["links"] and ("inL:Out", "hp1L:In") in g["links"]
+    assert g["inputs"] == ["inL:In", "inR:In"]
+    plain = ks.graph(ks.parse_profile("highpass = 120\nlimit = -1"), plugins=True, level=False)
+    assert not [n for n in plain["nodes"] if n["name"].startswith(("vb", "wide", "level"))]
+
+
+def test_the_filter_is_never_the_default_output():
+    text = ks.config(ks.parse_profile("highpass = 120"), SPEAKER_UCM, True, "general")
+    assert "priority.session = 0" in text and "priority.driver = 0" in text

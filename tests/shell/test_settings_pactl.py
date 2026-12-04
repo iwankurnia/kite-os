@@ -128,3 +128,63 @@ def test_json_null_never_shown():
 
 def test_environment_is_untranslated():
     assert pactl.env()["LC_ALL"] == "C"
+
+
+# The speaker enhancement's filter (kite-speaker, 2.0.8), as pactl lists it.
+FILTER_SINKS = """Sink #6305
+\tState: RUNNING
+\tName: kite.speaker.input
+\tDescription: Speaker enhancement
+\tMute: no
+\tVolume: front-left: 65536 / 100% / 0.00 dB,   front-right: 65536 / 100% / 0.00 dB
+\tProperties:
+\t\tnode.name = "kite.speaker.input"
+\t\tmedia.class = "Audio/Sink"
+\t\tfilter.smart = "true"
+\t\tfilter.smart.name = "kite-speaker"
+
+Sink #71
+\tName: alsa_output.speaker
+\tDescription: Speaker
+\tMute: no
+\tVolume: front-left: 19661 /  30% / -31.37 dB,   front-right: 19661 /  30% / -31.37 dB
+\tProperties:
+\t\tdevice.description = "Speaker"
+"""
+
+FILTER_STREAMS = """Sink Input #6306
+\tDriver: PipeWire
+\tSink: 71
+\tCorked: yes
+\tMute: no
+\tVolume: front-left: 65536 / 100% / 0.00 dB,   front-right: 65536 / 100% / 0.00 dB
+\tProperties:
+\t\tnode.name = "kite.speaker.output"
+\t\tmedia.class = "Stream/Output/Audio"
+
+Sink Input #6400
+\tDriver: PipeWire
+\tSink: 6305
+\tCorked: no
+\tMute: no
+\tVolume: front-left: 65536 / 100% / 0.00 dB,   front-right: 65536 / 100% / 0.00 dB
+\tProperties:
+\t\tapplication.name = "Firefox"
+\t\tnode.name = "Firefox"
+"""
+
+
+def test_speaker_enhancement_is_not_a_device_or_an_app():
+    names = [d["name"] for d in pactl.parse_listing(FILTER_SINKS)]
+    assert names == ["alsa_output.speaker"]
+    assert pactl.parse_listing(FILTER_SINKS.replace("Sink #6305", "Source #6305")
+                               .replace("kite.speaker.input", "kite.speaker.input.monitor"))[0]["name"] \
+        == "alsa_output.speaker"
+    assert [s["app"] for s in pactl.parse_streams(FILTER_STREAMS)] == ["Firefox"]
+
+
+def test_quick_settings_outputs_skip_the_filter():
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "packages", "kite-shell",
+                                    "usr", "lib", "kite", "shell"))
+    from kiteshell import quick
+    assert [s["name"] for s in quick.parse_sinks(FILTER_SINKS, "alsa_output.speaker")] == ["alsa_output.speaker"]

@@ -1041,15 +1041,43 @@ filter in front of the built-in speaker only.
   at 4 kHz and a bright, harsh 8-10 kHz. A new model: measure it the same way
   (tones with the filter off, `filter.smart.disabled`), write a profile with a
   `match =` line, keep lifts at 6 dB or less (a test checks).
-- **Off switch:** Settings > Sound > Speaker enhancement (shown only where there
-  is a built-in speaker) runs `kite-speaker set on|off`: the choice goes to
-  `~/.config/kite/speaker` and the unit is restarted or stopped.
+- **Sound modes (2.0.8):** `/usr/share/kite/audio/modes/{music,movie,voice}.conf`
+  go on top of the profile (their EQ is added, other keys win). Shaped from
+  Dolby's Movie and Voice curves against Music on the same ThinkPads (median):
+  Voice cuts 250-400 Hz by 6-10 dB, adds 0.5 dB from 630 Hz to 3 kHz and takes
+  1.5-2 dB off 8-10 kHz, with a firmer compressor; Movie takes 2 dB off 250 Hz,
+  adds about 1 dB around 1.6 kHz and 1.5 dB off the top, with a gentler
+  compressor. Dolby's virtualiser and leveller are not in those recordings
+  (they capture the EQ only): **widening** (`widen`, mid/side with two `mixer`
+  nodes) and **virtual bass** (`vbass`: the bass below the speaker's limit is
+  band-passed, rectified with `abs` so its overtones remain, filtered and mixed
+  back in) stand in for the first. Music: widen 1.25, vbass 0.7; Movie 1.45,
+  0.8; Voice none.
+- **Volume leveller (2.0.8):** a second `sc4` before the main compressor,
+  RMS, attack 150 ms, release 2.5 s, threshold -32 dB, ratio 4, makeup 8 dB, as
+  Windows' Loudness Equalization does it. PipeWire's `ebur128` + `lufs2gain`
+  (with the gain fed to `linear:Mult` through a `clamp`) works too, but cost 4 %
+  of a core on the Fujitsu, so it was dropped.
+- **Never the default output:** the filter's sink has `priority.session = 0`;
+  without it WirePlumber made the filter the default output when the owner's
+  Bluetooth speaker went away.
+- **Settings:** Sound > Speaker enhancement (shown only where there is a
+  built-in speaker), then Sound mode and Volume leveller while it is on. They
+  run `kite-speaker set on|off`, `mode music|movie|voice`, `leveller on|off`;
+  the choices go to `~/.config/kite/speaker` ("key = value"; 2.0.7's bare
+  "on"/"off" is still read) and the unit is restarted or stopped.
 - **Battery:** one PipeWire client, about 10 MB, 0 % CPU with nothing playing
   (it sleeps with the rest of PipeWire); while playing, about 1 % of one core
   (Fujitsu Q7311 in Battery saver: 0.20 s of CPU in 20 s of sound, from
-  /proc/PID/stat). Nothing polls.
+  /proc/PID/stat). Nothing polls. 2.0.8, same way: Music 1 %, Movie 2 %, each
+  with the leveller too; about 18 MB with every block on.
 
 ## State and open points
+
+**2026-12-04: sound modes, leveller, widening, virtual bass (owner, on the Fujitsu,
+kite-shell 2.0.8).** See "Speaker enhancement". The owner asked for all of it; listened
+to every mode and the leveller ("all good", "sounds good"). The EBU R128 leveller was
+replaced by a slow compressor after measuring 7 % of a core for Movie with it.
 
 **2026-12-04: speaker enhancement (owner, on the Fujitsu, kite-shell 2.0.7).** See
 "Speaker enhancement". Tuned with the owner by ear, then from a microphone measurement
