@@ -1100,7 +1100,8 @@ In short:
    - a check that the keyd map matches the 11 G8 EE top row
 7. **App Centre** (`kite-app-centre`): VM-tested in 1.3.1 (all four pages,
    Move a folder guard, disk setup). Still open: the `sudo -A` fallback with no
-   polkit agent; Discover still lists some packages that are not apps.
+   polkit agent. (Search listing non-apps: done in 2.0.12, App Centre reads the
+   AppStream catalogue; see DESKTOP2.md.)
 8. **GitHub VM test** (`.github/workflows/vm-test.yml`,
    `tests/vm/ci-vm-test.sh`): KVM on the runner, a full live + install +
    installed-system run takes ~7 min (the install itself 161 s; 38 min in an

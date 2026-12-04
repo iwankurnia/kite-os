@@ -4,7 +4,7 @@ disk, and update KiteOS and the system. A GTK 3 front end for the root tool
 /usr/sbin/kite-storage (it replaces the yad dialogs of kite-apps).
 
   kite-app-centre                     open the window
-  kite-app-centre --page PAGE         open on discover (Home, the default), installed, storage or updates
+  kite-app-centre --page PAGE         open on discover (Home, the default), categories, installed, storage or updates
   kite-app-centre --install-file F    install a .deb file (double-clicking one in Files
                                       or a download opens this: kite-install-package.desktop)
   kite-app-centre --askpass [PROMPT]  password box for sudo -A (no polkit agent)
@@ -22,6 +22,7 @@ import shlex
 import subprocess
 import sys
 import threading
+import urllib.request
 
 Gtk = Gdk = GLib = Gio = GdkPixbuf = Pango = None
 if os.environ.get("KITE_NO_GTK") != "1":
@@ -58,6 +59,10 @@ APPS_DIR = "/usr/share/applications"
 DEFAULT_MOUNT = "/mnt/kite-external"
 LINUX_FS = ("ext4", "ext3", "btrfs", "xfs", "f2fs")
 SEARCH_LIMIT = 300
+CATEGORY_PAGE = 60               # apps listed at first in a category (Show all for the rest)
+CATALOGUE_LIMIT = 40             # results from the AppStream catalogue (ranked, so the first are the best)
+SHOT_LIMIT = 3                   # screenshots fetched for an app page
+SHOT_WIDTH = 624                 # the catalogue's thumbnail nearest to this is used
 GIB = 1024 ** 3
 C_ENV = dict(os.environ, LC_ALL="C.UTF-8")
 
@@ -241,6 +246,240 @@ def split_results(rows, term):
     apps = [r for r in rows if not is_technical(r["name"], term)]
     tech = [r for r in rows if is_technical(r["name"], term)]
     return (apps, tech) if apps else (tech, [])
+
+
+# ---------------------------------------------- the AppStream catalogue --
+# Debian's DEP-11 catalogue (the `appstream` package makes apt fetch it) lists
+# the apps among the packages: name, one-line summary, icon, categories,
+# description, screenshots, licence. App Centre reads it through the AppStream
+# GObject bindings. Without the bindings or the catalogue everything falls back
+# to apt-cache, as before, so App Centre works either way.
+_pool_lock = threading.Lock()
+_pool = None
+_pool_tried = False
+
+
+def appstream_pool():
+    """The loaded AppStream pool, or None when the bindings or the catalogue
+    are missing. Loaded once, on first use, in a worker thread (the system
+    cache makes this fast); nothing runs in the background afterwards."""
+    global _pool, _pool_tried
+    with _pool_lock:
+        if _pool_tried:
+            return _pool
+        _pool_tried = True
+        if os.environ.get("KITE_NO_APPSTREAM") == "1":
+            return None
+        try:
+            import gi
+            gi.require_version("AppStream", "1.0")
+            from gi.repository import AppStream
+            pool = AppStream.Pool()
+            extra = os.environ.get("KITE_APPSTREAM_DIR")          # tests and try-outs
+            if extra:
+                pool.reset_extra_data_locations()
+                pool.set_load_std_data_locations(False)
+                pool.add_extra_data_location(extra, AppStream.FormatStyle.CATALOG)
+            pool.set_flags(AppStream.PoolFlags.LOAD_OS_CATALOG)
+            if pool.load() and pool.get_components().get_size() > 0:
+                _pool = pool
+        except Exception:               # no bindings, no catalogue, an unreadable cache
+            _pool = None
+        return _pool
+
+
+def _box_items(box):
+    return [box.index_safe(i) for i in range(box.get_size())]
+
+
+def _kind(comp):
+    k = comp.get_kind()
+    return getattr(k, "value_nick", str(k))
+
+
+def component_icon(comp, want=64):
+    """The catalogue's cached icon file nearest to `want` px (bigger is
+    preferred over smaller; the biggest cached one, 64 px, by default, so it is
+    scaled down and not up on a high-density screen), else the stock icon name, else None."""
+    cached, stock = [], None
+    for ic in comp.get_icons() or []:
+        nick = getattr(ic.get_kind(), "value_nick", "")
+        if nick == "cached" and ic.get_filename() and os.path.exists(ic.get_filename()):
+            cached.append((ic.get_width() or 0, ic.get_filename()))
+        elif nick == "stock" and ic.get_name():
+            stock = ic.get_name()
+    if cached:
+        bigger = sorted(c for c in cached if c[0] >= want)
+        return (bigger[0] if bigger else max(cached))[1]
+    return stock
+
+
+def component_row(comp, want=64):
+    """An AppStream component -> the row App Centre shows, or None when it is
+    not an app a person installs (add-ons, fonts, codecs, desktop parts...)."""
+    if _kind(comp) != "desktop-app":
+        return None
+    pkg = comp.get_pkgname() or (list(comp.get_pkgnames() or []) or [""])[0]
+    if not pkg or any(fnmatch.fnmatch(pkg, pat) for pat in HIDDEN_PACKAGES):
+        return None
+    name = comp.get_name() or pkg
+    return {"name": pkg, "pkg": pkg, "title": name, "summary": comp.get_summary() or "",
+            "icon": component_icon(comp, want), "id": comp.get_id(), "installed": False,
+            "categories": list(comp.get_categories() or [])}
+
+
+def catalogue_rows(components, installed=(), candidates=None, limit=CATALOGUE_LIMIT):
+    """Components -> unique app rows in the order given. With `candidates`
+    ({package: version or None}) only apps apt can install here (or that are
+    already installed) are kept."""
+    rows, seen = [], set()
+    for comp in components:
+        r = component_row(comp)
+        if r is None or r["pkg"] in seen:
+            continue
+        r["installed"] = r["pkg"] in installed
+        if candidates is not None and not r["installed"] and not candidates.get(r["pkg"]):
+            continue
+        seen.add(r["pkg"])
+        rows.append(r)
+        if len(rows) >= limit:
+            break
+    return rows
+
+
+def catalogue_search(term):
+    """The catalogue's components for a search, ranked by AppStream, or None
+    when there is no catalogue."""
+    pool = appstream_pool()
+    return None if pool is None else _box_items(pool.search(term))
+
+
+def catalogue_by_ids(ids):
+    """{component id: row} for the ids the catalogue knows."""
+    pool = appstream_pool()
+    out = {}
+    if pool is None:
+        return out
+    for cid in ids:
+        for comp in _box_items(pool.get_components_by_id(cid)):
+            r = component_row(comp, 64)
+            if r:
+                out[cid] = r
+                break
+    return out
+
+
+def plain_text(markup):
+    """AppStream descriptions are small HTML (<p>, <ul>, <li>, <em>): as plain
+    paragraphs, bullets as "• "."""
+    t = re.sub(r"(?i)<li[^>]*>", "\n• ", markup or "")
+    t = re.sub(r"(?i)</(p|ul|ol)>", "\n\n", t)
+    t = re.sub(r"<[^>]+>", "", t)
+    for a, b in (("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", '"'), ("&#39;", "'")):
+        t = t.replace(a, b)
+    paras = [" ".join(p.split()) if "•" not in p else
+             "\n".join(" ".join(x.split()) for x in p.split("\n") if x.strip())
+             for p in t.split("\n\n")]
+    return "\n\n".join(p for p in paras if p)
+
+
+def pick_screenshot_urls(comp, limit=SHOT_LIMIT, width=SHOT_WIDTH):
+    """The URL of the thumbnail nearest to `width` px for the first `limit`
+    screenshots (the catalogue's own web addresses; nothing is fetched here)."""
+    urls = []
+    for shot in comp.get_screenshots_all() or []:
+        images = [i for i in shot.get_images() if i.get_url()]
+        thumbs = [i for i in images if getattr(i.get_kind(), "value_nick", "") == "thumbnail"] or images
+        if thumbs:
+            urls.append(min(thumbs, key=lambda i: abs((i.get_width() or 0) - width)).get_url())
+        if len(urls) >= limit:
+            break
+    return urls
+
+
+def component_details(comp_id):
+    """What the app page shows from the catalogue, or None."""
+    pool = appstream_pool()
+    if pool is None:
+        return None
+    for comp in _box_items(pool.get_components_by_id(comp_id)):
+        row = component_row(comp, 64)
+        if row:
+            row.update({"description": plain_text(comp.get_description()),
+                        "license": comp.get_project_license() or "",
+                        "shots": pick_screenshot_urls(comp)})
+            return row
+    return None
+
+
+# The subjects of the Categories page: freedesktop's main categories, which the
+# catalogue gives every app, under friendly names.
+CATEGORY_GROUPS = (
+    ("Office", "Office", "Documents, spreadsheets, slides, email", "applications-office"),
+    ("Graphics", "Graphics", "Photos, drawing and 3D", "applications-graphics"),
+    ("AudioVideo", "Music and video", "Players, recorders and editors", "applications-multimedia"),
+    ("Network", "Internet", "Browsers, chat and downloads", "applications-internet"),
+    ("Game", "Games", "Play something", "applications-games"),
+    ("Education", "Education", "Learn and teach", "accessories-dictionary"),
+    ("Science", "Science", "Maths, maps, astronomy and more", "applications-science"),
+    ("Development", "Programming", "Editors and developer tools", "applications-development"),
+    ("Utility", "Tools", "Everyday helpers", "applications-utilities"),
+    ("System", "System", "Disks, monitors and settings", "applications-system"),
+)
+
+
+def group_by_category(rows):
+    """App rows -> {main category: rows sorted by name}. An app that has two
+    main categories (a video editor is AudioVideo and Graphics) is in both."""
+    groups = {cid: [] for cid, *_ in CATEGORY_GROUPS}
+    for r in rows:
+        for cat in r.get("categories") or []:
+            if cat in groups:
+                groups[cat].append(r)
+    for rows_ in groups.values():
+        rows_.sort(key=lambda r: (r["title"].lower(), r["pkg"]))
+    return groups
+
+
+def filter_rows(rows, term):
+    """The rows whose name, summary or package contain every word of `term`."""
+    words = term.lower().split()
+    if not words:
+        return list(rows)
+    return [r for r in rows
+            if all(w in (r["title"] + " " + r["summary"] + " " + r["pkg"]).lower() for w in words)]
+
+
+def parse_apt_show(text):
+    """`apt-cache show --no-all-versions PKG` -> {version, download, installed}
+    in bytes (Size is the download, Installed-Size is in KiB)."""
+    out = {}
+    for line in text.splitlines():
+        if not line or line[0].isspace():
+            continue
+        key, _, val = line.partition(":")
+        val = val.strip()
+        if key == "Version":
+            out["version"] = val
+        elif key == "Size" and val.isdigit():
+            out["download"] = int(val)
+        elif key == "Installed-Size" and val.isdigit():
+            out["installed"] = int(val) * 1024
+    return out
+
+
+def fetch_url(url, timeout=15):
+    """The bytes of one screenshot, only ever called when an app page opens."""
+    req = urllib.request.Request(url, headers={"User-Agent": "kite-app-centre"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:     # noqa: S310 (https from the catalogue)
+        return r.read(8 * 1024 * 1024)
+
+
+def _try_fetch(url):
+    try:
+        return fetch_url(url)
+    except Exception as e:          # offline or gone: the page just has no picture
+        return e
 
 
 def friendly_update_error(message):
@@ -595,37 +834,62 @@ def find_partitions():
 # ------------------------------------------------------ Home (the shop) --
 # Microsoft Store is the reference (owner, 2026-12-01): a few large featured
 # cards, then rows of app tiles by subject. The list is KiteOS's own choice of
-# well-known Debian apps; only those Debian can install here are shown.
+# well-known Debian apps, named by AppStream component ID: (component ID,
+# package, name, summary, icon). The name, summary and icon come from the
+# catalogue when it is there; the written ones are the fallback. Only apps
+# Debian can install here are shown.
 FEATURED = (
-    ("gimp", "GIMP", "Edit photos and paint, with layers and filters", "gimp"),
-    ("inkscape", "Inkscape", "Draw illustrations, logos and diagrams", "org.inkscape.Inkscape"),
-    ("libreoffice-writer", "LibreOffice Writer", "Letters, reports and books; opens Word files",
-     "libreoffice-writer"),
+    ("org.gimp.GIMP", "gimp", "GIMP", "Edit photos and paint, with layers and filters", "gimp"),
+    ("org.inkscape.Inkscape", "inkscape", "Inkscape", "Draw illustrations, logos and diagrams",
+     "org.inkscape.Inkscape"),
+    ("libreoffice-writer.desktop", "libreoffice-writer", "LibreOffice Writer",
+     "Letters, reports and books; opens Word files", "libreoffice-writer"),
 )
 CATEGORIES = (
     ("Work", (
-        ("libreoffice-calc", "LibreOffice Calc", "Spreadsheets; opens Excel files", "libreoffice-calc"),
-        ("libreoffice-impress", "LibreOffice Impress", "Slides and presentations", "libreoffice-impress"),
-        ("thunderbird", "Thunderbird", "Email, calendars and contacts", "thunderbird"),
-        ("simple-scan", "Document Scanner", "Scan letters and photos", "org.gnome.SimpleScan"),
+        ("libreoffice-calc.desktop", "libreoffice-calc", "LibreOffice Calc",
+         "Spreadsheets; opens Excel files", "libreoffice-calc"),
+        ("libreoffice-impress.desktop", "libreoffice-impress", "LibreOffice Impress",
+         "Slides and presentations", "libreoffice-impress"),
+        ("net.thunderbird.Thunderbird", "thunderbird", "Thunderbird",
+         "Email, calendars and contacts", "thunderbird"),
+        ("org.gnome.SimpleScan", "simple-scan", "Document Scanner",
+         "Scan letters and photos", "org.gnome.SimpleScan"),
     )),
     ("Photos, music and video", (
-        ("vlc", "VLC", "Plays almost every video and music file", "vlc"),
-        ("audacity", "Audacity", "Record and edit sound", "audacity"),
-        ("shotwell", "Shotwell", "Sort and touch up your photos", "shotwell"),
-        ("kdenlive", "Kdenlive", "Edit videos", "kdenlive"),
+        ("org.videolan.vlc", "vlc", "VLC", "Plays almost every video and music file", "vlc"),
+        ("org.audacityteam.Audacity", "audacity", "Audacity", "Record and edit sound", "audacity"),
+        ("org.gnome.Shotwell.desktop", "shotwell", "Shotwell", "Sort and touch up your photos", "shotwell"),
+        ("org.kde.kdenlive.desktop", "kdenlive", "Kdenlive", "Edit videos", "kdenlive"),
     )),
     ("Tools", (
-        ("keepassxc", "KeePassXC", "Keep your passwords safe in one place", "keepassxc"),
-        ("transmission-gtk", "Transmission", "Download with BitTorrent", "transmission"),
-        ("gnome-disk-utility", "Disks", "Check, format and copy drives", "org.gnome.DiskUtility"),
-        ("geany", "Geany", "A light editor for programming", "geany"),
+        ("org.keepassxc.KeePassXC.desktop", "keepassxc", "KeePassXC",
+         "Keep your passwords safe in one place", "keepassxc"),
+        ("transmission-gtk.desktop", "transmission-gtk", "Transmission",
+         "Download with BitTorrent", "transmission"),
+        ("org.gnome.DiskUtility.desktop", "gnome-disk-utility", "Disks",
+         "Check, format and copy drives", "org.gnome.DiskUtility"),
+        ("geany.desktop", "geany", "Geany", "A light editor for programming", "geany"),
     )),
 )
 
 
+def shop_entries():
+    return list(FEATURED) + [a for _, apps in CATEGORIES for a in apps]
+
+
 def shop_packages():
-    return [f[0] for f in FEATURED] + [a[0] for _, apps in CATEGORIES for a in apps]
+    return [e[1] for e in shop_entries()]
+
+
+def shop_row(entry, catalogue, installed):
+    """A Home entry -> the row to draw: KiteOS's short name, and the catalogue's
+    own summary and icon when it knows the component."""
+    cid, pkg, name, summary, icon = entry
+    c = catalogue.get(cid) or {}
+    return {"id": cid, "pkg": pkg, "name": pkg, "title": name,
+            "summary": c.get("summary") or summary, "icon": c.get("icon") or icon,
+            "installed": pkg in installed}
 
 
 def parse_policy(text):
@@ -664,15 +928,64 @@ def size_text(n):
 
 
 def collect_home():
-    """What Home shows: {package: candidate} for the shop list and the set of
-    installed packages."""
+    """What Home shows: {package: candidate} for the shop list, the set of
+    installed packages and the catalogue's rows for the shop's component IDs
+    (empty without the catalogue)."""
     _, out, _ = run(["apt-cache", "policy"] + shop_packages(), env=C_ENV)
-    return {"candidates": parse_policy(out), "installed": installed_packages()}
+    return {"candidates": parse_policy(out), "installed": installed_packages(),
+            "catalogue": catalogue_by_ids([e[0] for e in shop_entries()])}
+
+
+def collect_search(term):
+    """A search -> (apps, other). With the catalogue: desktop apps only, ranked
+    by AppStream, only those apt can install here. Without it: apt-cache search
+    as before, with the technical packages set apart."""
+    installed = installed_packages()
+    comps = catalogue_search(term)
+    if comps is not None:
+        # twice the limit, so rows apt cannot install do not leave the page short
+        rows = catalogue_rows(comps, installed, limit=CATALOGUE_LIMIT * 2)
+        _, out, _ = run(["apt-cache", "policy"] + [r["pkg"] for r in rows], env=C_ENV)
+        cand = parse_policy(out)
+        return [r for r in rows if r["installed"] or cand.get(r["pkg"])][:CATALOGUE_LIMIT], []
+    _, out, _ = run(["apt-cache", "search", "--"] + term.split(), env=C_ENV)
+    return split_results(parse_apt_search(out, term, installed), term)
+
+
+def collect_categories():
+    """Every app the catalogue lists that apt can install here, grouped by
+    category: {category: rows}, or None without the catalogue. One apt call
+    for all of them; the page keeps the result until App Centre closes."""
+    pool = appstream_pool()
+    if pool is None:
+        return None
+    rows = catalogue_rows(_box_items(pool.get_components()), limit=10 ** 6)
+    _, out, _ = run(["apt-cache", "policy"] + [r["pkg"] for r in rows], env=C_ENV)
+    cand = parse_policy(out)
+    return group_by_category([r for r in rows if cand.get(r["pkg"])])
+
+
+def collect_all_packages(term):
+    """The old search over every package, for when the catalogue shows nothing."""
+    _, out, _ = run(["apt-cache", "search", "--"] + term.split(), env=C_ENV)
+    return split_results(parse_apt_search(out, term, installed_packages()), term)
+
+
+def collect_app_page(row):
+    """What the app page needs: the catalogue's text and screenshot addresses
+    (when there is a component) and apt's sizes."""
+    detail = component_details(row["id"]) if row.get("id") else None
+    _, out, _ = run(["apt-cache", "show", "--no-all-versions", row["pkg"]], env=C_ENV)
+    return {"row": detail or row, "detail": detail, "sizes": parse_apt_show(out)}
 
 
 # ---------------------------------------------------------------------- UI --
 
 CSS = b"""
+.kite-card.kite-ac-hover.kite-ac-hover { background-color: alpha(@theme_fg_color, 0.1); }
+.kite-ac-row.kite-ac-hover.kite-ac-hover { background-color: alpha(@theme_fg_color, 0.07); }
+.kite-ac-cat-title { font-size: 26pt; font-weight: 700; }
+
 @define-color kite_violet #7c4dff;
 @define-color kite_red #e01b24;
 /* The side bar: one rounded row per page, the disk figures at the bottom. With
@@ -718,6 +1031,7 @@ list.kite-ac-nav > row:selected { background-image: none; box-shadow: none; bord
 /* Home: featured cards and tiles (Microsoft Store); 8 px cards (the panel step) */
 .kite-card.kite-ac-feature { padding: 18px 18px 16px 18px; background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.06); }
 .kite-card.kite-ac-tile { padding: 14px; min-height: 140px; }
+.kite-card.kite-ac-subject { padding: 14px 16px; }
 .kite-ac-tile-name { font-weight: 600; }
 .kite-ac-feature .kite-ac-tile-name { font-size: 13pt; }
 .kite-ac-shelf { font-size: 12pt; font-weight: bold; margin-top: 6px; }
@@ -787,6 +1101,37 @@ def button(text, callback, *args, cls=None):
     return b
 
 
+def clickable(widget, callback, *args):
+    """`widget` in an event box: a click on it that a button inside does not
+    take (the Install button keeps its own) calls callback(*args). A plain box
+    has no window of its own, so it never gets the click; the event box does."""
+    eb = Gtk.EventBox()
+    eb.set_visible_window(False)
+    eb.add(widget)
+    gesture = Gtk.GestureMultiPress(widget=eb)
+    gesture.set_button(1)
+    gesture.connect("released", lambda g, n, x, y: callback(*args))
+    eb._click = gesture                 # the gesture lives as long as the widget
+    eb.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+
+    def hover(_w, ev, on):
+        # moving onto the button inside the card is still "on the card"
+        if on or ev.detail != Gdk.NotifyType.INFERIOR:
+            (widget.get_style_context().add_class if on else
+             widget.get_style_context().remove_class)("kite-ac-hover")
+        return False
+    eb.connect("enter-notify-event", hover, True)
+    eb.connect("leave-notify-event", hover, False)
+
+    def hand(w):
+        try:
+            w.get_window().set_cursor(Gdk.Cursor.new_from_name(w.get_display(), "pointer"))
+        except (AttributeError, TypeError):
+            pass
+    eb.connect("realize", hand)
+    return eb
+
+
 def card(spacing=12, vertical=False):
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL,
                   spacing=spacing)
@@ -816,7 +1161,7 @@ def mark_last(box):
     """Only the last shown row loses its line (CSS cannot skip hidden rows)."""
     shown = [c for c in box.get_children() if c.get_visible()]
     for c in box.get_children():
-        ctx = c.get_style_context()
+        ctx = (c.get_child() if isinstance(c, Gtk.EventBox) else c).get_style_context()
         (ctx.add_class if shown and c is shown[-1] else ctx.remove_class)("last")
     box.set_visible(bool(shown))
 
@@ -832,8 +1177,15 @@ def clear(box):
 def app_image(icon, size, fallback="application-x-executable"):
     if icon and os.path.isabs(icon) and os.path.exists(icon):
         try:
-            return Gtk.Image.new_from_pixbuf(
-                GdkPixbuf.Pixbuf.new_from_file_at_size(icon, size, size))
+            scale = 1
+            try:                      # a 2x screen gets twice the pixels, not a stretched small icon
+                scale = max(1, Gdk.Display.get_default().get_primary_monitor().get_scale_factor())
+            except (AttributeError, TypeError):
+                pass
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_size(icon, size * scale, size * scale)
+            if scale > 1:
+                return Gtk.Image.new_from_surface(Gdk.cairo_surface_create_from_pixbuf(pb, scale, None))
+            return Gtk.Image.new_from_pixbuf(pb)
         except GLib.Error:
             pass
     name = os.path.basename(icon or "")
@@ -907,6 +1259,7 @@ class AppCentre:
         self.stack.set_hexpand(True)
         self.stack.set_vexpand(True)
         self.stack.add_titled(self.build_discover(), "discover", "Home")
+        self.stack.add_titled(self.build_categories(), "categories", "Categories")
         self.stack.add_titled(self.build_installed(), "installed", "Installed")
         self.stack.add_titled(self.build_storage(), "storage", "Storage")
         self.stack.add_titled(self.build_updates(), "updates", "Updates")
@@ -944,7 +1297,7 @@ class AppCentre:
         nav.set_margin_top(10)
         for c in ("kite-ac-nav",) + (("kite-sidebar",) if kiteui else ()):
             nav.get_style_context().add_class(c)
-        icons = {"discover": "go-home-symbolic", "installed": "view-app-grid-symbolic",
+        icons = {"discover": "go-home-symbolic", "categories": "view-list-symbolic", "installed": "view-app-grid-symbolic",
                  "storage": "drive-harddisk-symbolic", "updates": "software-update-available-symbolic"}
         rows = {}
         for child in self.stack.get_children():
@@ -981,6 +1334,152 @@ class AppCentre:
         usage.pack_start(self.side_ext_note, False, False, 0)
         side.pack_end(usage, False, False, 0)
         return side
+
+    def build_categories(self):
+        """Categories: tiles for the subjects; a tile opens the apps in it."""
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        row = Gtk.Box(spacing=12)
+        for side, px in (("top", 24), ("start", 32), ("end", 32), ("bottom", 8)):
+            getattr(row, "set_margin_" + side)(px)
+        self.cat_back = button("", self.show_category_grid)
+        self.cat_back.set_image(Gtk.Image.new_from_icon_name("go-previous-symbolic", Gtk.IconSize.BUTTON))
+        self.cat_back.set_always_show_image(True)
+        self.cat_back.set_tooltip_text("All categories")
+        self.cat_back.set_no_show_all(True)
+        row.pack_start(self.cat_back, False, False, 0)
+        self.cat_title = title_label("Categories")
+        row.pack_start(self.cat_title, False, False, 0)
+        self.cat_search = Gtk.SearchEntry(placeholder_text="Search in this category")
+        self.cat_search.get_style_context().add_class("kite-pill" if kiteui else "kite-ac-search")
+        self.cat_search.set_width_chars(26)
+        self.cat_search.set_valign(Gtk.Align.CENTER)
+        self.cat_search.set_no_show_all(True)
+        self.cat_search.connect("search-changed", lambda _e: self.render_category())
+        row.pack_end(self.cat_search, False, False, 0)
+        outer.pack_start(row, False, False, 0)
+        self.cat_view = Gtk.Stack()
+        outer.pack_start(self.cat_view, True, True, 0)
+        scroller, box = page_box()
+        box.set_margin_top(4)
+        self.cat_note = label("Looking at what the catalogue has…", dim=True, wrap=True)
+        box.pack_start(self.cat_note, False, False, 0)
+        self.cat_grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                                    min_children_per_line=2, max_children_per_line=4,
+                                    column_spacing=12, row_spacing=12)
+        self.cat_grid.get_style_context().add_class("kite-ac-grid")
+        box.pack_start(self.cat_grid, False, False, 0)
+        self.cat_view.add_named(scroller, "grid")
+        scroller, box = page_box()
+        box.set_margin_top(4)
+        self.cat_status = label("", dim=True, wrap=True)
+        box.pack_start(self.cat_status, False, False, 0)
+        self.cat_list = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                                    min_children_per_line=2, max_children_per_line=4,
+                                    column_spacing=12, row_spacing=12)
+        self.cat_list.get_style_context().add_class("kite-ac-grid")
+        box.pack_start(self.cat_list, False, False, 0)
+        self.cat_more = Gtk.Box(spacing=12)
+        self.cat_more.set_no_show_all(True)
+        box.pack_start(self.cat_more, False, False, 4)
+        self.cat_view.add_named(scroller, "list")
+        self.cat_groups = None
+        self.cat_loading = False
+        self.cat_current = None
+        self.cat_show_all = False
+        self.cat_installed = set()
+        return outer
+
+    def load_categories(self):
+        if self.cat_groups is not None or self.cat_loading:
+            return
+        self.cat_loading = True
+        self.bg(collect_categories, self.show_categories)
+
+    def show_categories(self, groups):
+        self.cat_loading = False
+        clear(self.cat_grid)
+        if isinstance(groups, Exception) or groups is None:
+            self.cat_note.set_text(
+                "Categories need Debian's app catalogue, which is not on this computer yet. "
+                "Use Updates > Check for updates once to download it." if groups is None else
+                "Could not read the catalogue: %s" % groups)
+            return False
+        self.cat_groups = groups
+        self.cat_note.set_text("Pick a subject to see its apps. Search on Home for anything else.")
+        for cid, title, summary, icon in CATEGORY_GROUPS:
+            n = len(groups.get(cid) or [])
+            if not n:
+                continue
+            b = Gtk.Button(relief=Gtk.ReliefStyle.NONE)
+            for cls in ("kite-card", "kite-ac-subject"):
+                b.get_style_context().add_class(cls)
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            pic = app_image(icon, 40, "applications-other")
+            pic.set_halign(Gtk.Align.START)
+            inner.pack_start(pic, False, False, 2)
+            inner.pack_start(label(title, cls="kite-ac-tile-name", ellipsize=True), False, False, 0)
+            inner.pack_start(label(summary, cls="kite-ac-row-sub", wrap=True), False, False, 0)
+            inner.pack_start(label(plural(n, "app"), dim=True), False, False, 2)
+            b.add(inner)
+            b.connect("clicked", lambda _b, c=cid: self.open_category(c))
+            self.cat_grid.add(b)
+        self.cat_grid.show_all()
+        self.win.queue_resize()
+        return False
+
+    def show_category_grid(self):
+        self.cat_title.set_text("Categories")
+        self.cat_title.get_style_context().remove_class("kite-ac-cat-title")
+        self.cat_back.hide()
+        self.cat_search.hide()
+        self.cat_view.set_visible_child_name("grid")
+        self.win.queue_resize()
+
+    def open_category(self, cid, show_all=False):
+        if cid != self.cat_current:
+            self.cat_search.set_text("")
+        self.cat_current = cid
+        self.cat_show_all = show_all
+        title = next(g[1] for g in CATEGORY_GROUPS if g[0] == cid)
+        self.cat_title.set_text(title)
+        self.cat_title.get_style_context().add_class("kite-ac-cat-title")
+        self.cat_back.show()
+        self.cat_search.show()
+        self.cat_view.set_visible_child_name("list")
+        self.bg(installed_packages, self.category_loaded, cid)
+
+    def category_loaded(self, installed, cid):
+        if isinstance(installed, Exception) or cid != self.cat_current:
+            return False
+        self.cat_installed = installed
+        self.render_category()
+        return False
+
+    def render_category(self):
+        """The apps of the open category, narrowed by its search field (the
+        catalogue is already in memory, so it filters as you type)."""
+        cid = self.cat_current
+        if cid is None or self.cat_groups is None:
+            return
+        term = self.cat_search.get_text().strip()
+        rows = filter_rows(self.cat_groups.get(cid) or [], term)
+        shown = rows if (self.cat_show_all or term) else rows[:CATEGORY_PAGE]
+        clear(self.cat_list)
+        clear(self.cat_more)
+        self.cat_status.set_text(("%s for “%s”." % (plural(len(rows), "app"), term)) if term else
+                                 "%s, A to Z." % plural(len(rows), "app"))
+        for r in shown:
+            self.cat_list.add(self.shop_card(dict(r, installed=r["pkg"] in self.cat_installed)))
+        self.cat_list.show_all()
+        if len(rows) > len(shown):
+            self.cat_more.pack_start(label("%d more." % (len(rows) - len(shown)), dim=True), False, False, 0)
+            self.cat_more.pack_start(button("Show all", self.open_category, cid, True), False, False, 0)
+            self.cat_more.show()
+            for child in self.cat_more.get_children():
+                child.show_all()
+        else:
+            self.cat_more.hide()
+        self.win.queue_resize()
 
     def build_installed(self):
         scroller, box = page_box()
@@ -1032,6 +1531,7 @@ class AppCentre:
         results.pack_start(self.disc_list, False, False, 0)
         self.disc_view.add_named(scroller, "results")
         self.home_loaded = False
+        self.search_all = False
         return outer
 
     def show_disc(self, which):
@@ -1072,25 +1572,25 @@ class AppCentre:
         if isinstance(data, Exception):
             self.home_note.set_text("Could not read what can be installed: %s" % data)
             return False
-        cand, inst = data["candidates"], data["installed"]
+        cand, inst, cat = data["candidates"], data["installed"], data.get("catalogue") or {}
         self.home_installed = inst
-        feat = [f for f in FEATURED if cand.get(f[0])]
-        for pkg, name, summary, icon in feat:
-            self.featured.pack_start(self.shop_card(pkg, name, summary, icon, pkg in inst, big=True), True, True, 0)
+        feat = [shop_row(e, cat, inst) for e in FEATURED if cand.get(e[1])]
+        for row in feat:
+            self.featured.pack_start(self.shop_card(row, big=True), True, True, 0)
         self.featured.set_visible(bool(feat))
         shown = len(feat)
         for title, apps in CATEGORIES:
-            apps = [a for a in apps if cand.get(a[0])]
-            if not apps:
+            rows = [shop_row(e, cat, inst) for e in apps if cand.get(e[1])]
+            if not rows:
                 continue
-            shown += len(apps)
+            shown += len(rows)
             self.shelves.pack_start(label(title, cls="kite-ac-shelf"), False, False, 4)
             grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
                                min_children_per_line=2, max_children_per_line=4,
                                column_spacing=12, row_spacing=12)
             grid.get_style_context().add_class("kite-ac-grid")
-            for pkg, name, summary, icon in apps:
-                grid.add(self.shop_card(pkg, name, summary, icon, pkg in inst))
+            for row in rows:
+                grid.add(self.shop_card(row))
             self.shelves.pack_start(grid, False, False, 0)
         self.home_note.set_text("Featured apps. Search above for anything else in Debian."
                                 if shown else
@@ -1101,20 +1601,23 @@ class AppCentre:
         self.shelves.show_all()
         return False
 
-    def shop_card(self, pkg, name, summary, icon, installed, big=False):
+    def shop_card(self, row, big=False):
         """A tile: icon, name, one line about it, and Install or Open."""
+        pkg = row["pkg"]
         c = card(vertical=True, spacing=6 if big else 4)
         c.get_style_context().add_class("kite-ac-feature" if big else "kite-ac-tile")
-        c.pack_start(app_image(icon, 56 if big else 40, "applications-other"), False, False, 0)
+        c.pack_start(app_image(row["icon"], 56 if big else 40, "applications-other"), False, False, 0)
         c.get_children()[0].set_halign(Gtk.Align.START)
-        c.pack_start(label(name, cls="kite-ac-tile-name", ellipsize=True), False, False, 2)
-        s = label(summary, cls="kite-ac-row-sub", wrap=True)
+        name = label(row.get("title") or row["pkg"], cls="kite-ac-tile-name", ellipsize=True)
+        name.set_max_width_chars(16 if not big else 26)     # a long name must not widen every tile of the grid
+        c.pack_start(name, False, False, 2)
+        s = label(row["summary"], cls="kite-ac-row-sub", wrap=True)
         s.set_lines(2)
         s.set_ellipsize(Pango.EllipsizeMode.END)
         s.set_max_width_chars(16 if not big else 26)
         s.set_valign(Gtk.Align.START)
         c.pack_start(s, False, False, 0)
-        if installed:
+        if row["installed"]:
             b = button("Open", self.open_package, pkg)
         else:
             # the accent on the featured cards only: a calm shelf of tiles
@@ -1122,7 +1625,96 @@ class AppCentre:
         b.set_halign(Gtk.Align.START)
         b.set_margin_top(8)
         c.pack_end(b, False, False, 0)
-        return c
+        return clickable(c, self.open_page, row)
+
+    def open_page(self, row):
+        """The app page (a click on an app's card or row): description, screenshots, licence and size. The
+        catalogue's text comes from the local cache; the screenshots are
+        fetched from its web addresses only now, as the page opens."""
+        d = Gtk.Dialog(title=row.get("title") or row["pkg"], transient_for=self.win, modal=True)
+        d.set_default_size(680, 600)
+        box = d.get_content_area()
+        box.set_spacing(10)
+        for side in ("top", "start", "end", "bottom"):
+            getattr(box, "set_margin_" + side)(16)
+        head = Gtk.Box(spacing=14)
+        head.pack_start(app_image(row.get("icon"), 64, "applications-other"), False, False, 0)
+        names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        names.pack_start(label(row.get("title") or row["pkg"], cls="kite-ac-heading", wrap=True), False, False, 0)
+        names.pack_start(label(row.get("summary") or "", dim=True, wrap=True), False, False, 0)
+        head.pack_start(names, True, True, 0)
+        box.pack_start(head, False, False, 0)
+        facts = label("Looking up details…", dim=True, wrap=True)
+        box.pack_start(facts, False, False, 0)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        shots_scroll = Gtk.ScrolledWindow()
+        shots_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        shots = Gtk.Box(spacing=8)
+        shots_scroll.add(shots)
+        shots_scroll.set_no_show_all(True)
+        inner.pack_start(shots_scroll, False, False, 0)
+        text = label("", wrap=True)
+        text.set_selectable(True)
+        inner.pack_start(text, False, False, 0)
+        scroll.add(inner)
+        box.pack_start(scroll, True, True, 0)
+        d.add_button("Close", Gtk.ResponseType.CLOSE)
+        main = d.add_button("Open" if row["installed"] else "Install", 1)
+        main.get_style_context().add_class("suggested-action")
+        d.set_default_response(Gtk.ResponseType.CLOSE)
+        alive = [True]
+
+        def add_shot(data):
+            if not alive[0] or not data or isinstance(data, Exception):
+                return False
+            try:
+                loader = GdkPixbuf.PixbufLoader()
+                loader.write(data)
+                loader.close()
+                pb = loader.get_pixbuf()
+                if pb.get_height() > 260:
+                    pb = pb.scale_simple(max(1, pb.get_width() * 260 // pb.get_height()), 260,
+                                         GdkPixbuf.InterpType.BILINEAR)
+                shots.pack_start(Gtk.Image.new_from_pixbuf(pb), False, False, 0)
+                shots.show_all()
+                shots_scroll.show()
+            except GLib.Error:
+                pass
+            return False
+
+        def filled(res):
+            if not alive[0]:
+                return False
+            if isinstance(res, Exception):
+                facts.set_text("No more details could be read.")
+                return False
+            det, sizes = res["detail"], res["sizes"]
+            bits = []
+            if det and det["license"]:
+                bits.append("Licence: %s" % det["license"])
+            if sizes.get("download"):
+                bits.append("Download: %s" % size_text(sizes["download"]))
+            if sizes.get("installed"):
+                bits.append("On disk: %s" % size_text(sizes["installed"]))
+            bits.append("Package: %s" % row["pkg"])
+            facts.set_text("   ·   ".join(bits))
+            text.set_text(det["description"] if det and det["description"] else
+                          "Debian has no description for this app beyond the line above.")
+            for url in (det["shots"] if det else []):
+                threading.Thread(target=lambda u=url: GLib.idle_add(add_shot, _try_fetch(u)),
+                                 daemon=True).start()
+            return False
+
+        self.bg(lambda: collect_app_page(row), filled)
+        d.show_all()
+        shots_scroll.hide()
+        resp = d.run()
+        alive[0] = False
+        d.destroy()
+        if resp == 1:
+            (self.open_package if row["installed"] else self.install)(row["pkg"])
 
     def open_package(self, pkg):
         """Start the app a package installed (its launcher)."""
@@ -1374,6 +1966,8 @@ class AppCentre:
     def on_page(self, *_a):
         if self.stack.get_visible_child_name() == "discover":
             self.load_home()
+        if self.stack.get_visible_child_name() == "categories":
+            self.load_categories()
         if self.stack.get_visible_child_name() == "updates" and not self.updates_loaded:
             self.refresh_updates()
 
@@ -1605,19 +2199,18 @@ class AppCentre:
             return False
         return True
 
-    def search(self):
+    def search(self, all_packages=False):
         term = self.disc_search.get_text().strip()
         if not term:    # searching is read-only, so it works while a task runs
             return
         self.last_search = term
+        self.search_all = all_packages
         self.disc_status.set_text("Searching for “%s”…" % term)
         self.show_disc("results")
         clear(self.disc_list)
 
-        def work():
-            _, out, _ = run(["apt-cache", "search", "--"] + term.split(), env=C_ENV)
-            return split_results(parse_apt_search(out, term, installed_packages()), term)
-        self.bg(work, self.show_results)
+        self.bg(lambda: (collect_all_packages if all_packages else collect_search)(term),
+                self.show_results)
 
     def show_results(self, found, show_all=False):
         if isinstance(found, Exception):
@@ -1629,6 +2222,14 @@ class AppCentre:
         clear(self.disc_list)
         if not results:
             self.disc_status.set_text("Nothing found for “%s”." % term)
+            if _pool is not None and not self.search_all:       # the catalogue lists apps only
+                c = list_row()
+                c.pack_start(label("The app catalogue has nothing for this. Tools without a "
+                                   "window are not in it.", dim=True, wrap=True), True, True, 0)
+                c.pack_start(button("Search all packages", self.search, True), False, False, 0)
+                self.disc_list.pack_end(c, False, False, 0)
+                c.show_all()
+                mark_last(self.disc_list)
             return False
         more = " (the first %d; add words to narrow it down)" % SEARCH_LIMIT \
             if len(apps) + len(tech) >= SEARCH_LIMIT else ""
@@ -1642,23 +2243,27 @@ class AppCentre:
                          False, False, 0)
             self.disc_list.pack_end(c, False, False, 0)
         for r in results:
-            c = list_row()
-            c.pack_start(app_image(r["name"], 32, "applications-other"), False, False, 0)
-            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            text.pack_start(label(r["name"], ellipsize=True, cls="kite-ac-row-title"), False, False, 0)
-            text.pack_start(label(r["summary"], ellipsize=True, cls="kite-ac-row-sub"), False, False, 0)
-            c.pack_start(text, True, True, 0)
-            if r["installed"]:
-                c.pack_start(badge("Installed", "installed"), False, False, 0)          # read, not clicked
-            else:
-                c.pack_start(button("Install", self.install, r["name"]),
-                             False, False, 0)
-            self.disc_list.pack_start(c, False, False, 0)
+            self.disc_list.pack_start(self.app_row(r), False, False, 0)
         for child in self.disc_list.get_children():        # the card itself is no_show_all
             child.show_all()
         mark_last(self.disc_list)
         self.win.queue_resize()                 # see show_disc
         return False
+
+    def app_row(self, r):
+        """A row for a search result or a category list: icon, name, one line, Install or Installed."""
+        c = list_row()
+        c.pack_start(app_image(r.get("icon") or r["name"], 32, "applications-other"), False, False, 0)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        text.pack_start(label(r.get("title") or r["name"], ellipsize=True, cls="kite-ac-row-title"),
+                        False, False, 0)
+        text.pack_start(label(r["summary"], ellipsize=True, cls="kite-ac-row-sub"), False, False, 0)
+        c.pack_start(text, True, True, 0)
+        if r["installed"]:
+            c.pack_start(badge("Installed", "installed"), False, False, 0)          # read, not clicked
+        else:
+            c.pack_start(button("Install", self.install, r["name"]), False, False, 0)
+        return clickable(c, self.open_page, dict(r, pkg=r.get("pkg", r["name"])))
 
     def install(self, pkg):
         if not self.idle_check():
@@ -1690,6 +2295,8 @@ class AppCentre:
             self.load_home()
         if self.last_search:
             self.search()
+        if self.cat_current and self.stack.get_visible_child_name() == "categories":
+            self.open_category(self.cat_current)
 
     def install_file(self, path):
         """A .deb file opened from Files or a download: show what it is and
@@ -2055,7 +2662,7 @@ def main(argv):
     if args[:1] in (["-h"], ["--help"]):
         print(__doc__.split("\n\n")[1])
         return 0
-    if args[:1] == ["--page"] and len(args) == 2 and args[1] in ("installed", "discover",
+    if args[:1] == ["--page"] and len(args) == 2 and args[1] in ("installed", "discover", "categories",
                                                                     "storage", "updates"):
         page = args[1]
     elif args[:1] == ["--install-file"] and len(args) == 2:

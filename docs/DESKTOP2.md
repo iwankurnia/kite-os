@@ -1744,3 +1744,59 @@ drag a tile with the mouse onto another desktop's thumbnail (it should light up
 while the tile is over it), let go; the window should be on that desktop, Task
 view open and the tile gone. Also: a drop on the current thumbnail or on empty
 space, a drag that never leaves the tile, Escape/close, then Task view again.
+
+## App Centre reads the AppStream catalogue (2026-12-04)
+
+Owner: App Centre listed packages that are not apps, and Home was a hand-written
+list. App Centre (`kite-storage` 1.3.0) now uses Debian's DEP-11 catalogue
+through the `AppStream` GObject bindings (`gi.require_version("AppStream",
+"1.0")`, `AppStream.Pool`); `kite-storage` depends on `appstream` (which makes
+apt fetch the catalogue on `apt update`), `apt-config-icons` (without it apt
+fetches the catalogue but **no icons**, found on the device 2026-12-04) and
+`gir1.2-appstream-1.0`.
+
+- **Search**: `collect_search` asks `pool.search()` (ranked by AppStream), keeps
+  components of kind `desktop-app` only, drops the packages in `HIDDEN_PACKAGES`,
+  de-duplicates by package, then keeps what `apt-cache policy` says can be
+  installed here (or is installed): up to `CATALOGUE_LIMIT` (40) rows with name,
+  summary, categories and the catalogue's cached icon (`component_icon`: the
+  cached file nearest to the size wanted, else the stock name). With no match,
+  **Search all packages** runs the old `apt-cache search` (`collect_all_packages`).
+- **Home**: `FEATURED` and `CATEGORIES` name each pick by component ID plus
+  package: `(component ID, package, name, summary, icon)`. The catalogue gives
+  the summary and icon (`shop_row`); the written ones are the fallback. Only picks
+  apt has a candidate for are shown. Some Debian component IDs end in `.desktop`
+  (`libreoffice-writer.desktop`): use the ID as the catalogue prints it.
+- **Categories page** (sidebar, between Home and Installed): tiles for the ten
+  freedesktop main categories in `CATEGORY_GROUPS` (friendly names), each with its
+  app count; a tile opens the apps in it as a grid of the same tiles as Home, A to Z (`group_by_category`: an app with
+  two main categories is in both), 60 first and **Show all** for the rest. The
+  search field there (`filter_rows`: every word in name, summary or package) works
+  on the groups already in memory, so it filters as you type. `collect_categories`
+  loads every installable catalogue app once with one `apt-cache policy` call, when
+  the page is first opened, and keeps it until App Centre closes. Without the
+  catalogue the page says to run Updates > Check for updates. `--page categories`
+  opens on it.
+- **App page** (`open_page`, a modal dialog): description (`plain_text` turns the
+  catalogue's small HTML into paragraphs), licence, download and installed size
+  (`apt-cache show`, `parse_apt_show`) and up to three screenshots. The
+  screenshots are fetched, one thread each, from the catalogue's own web
+  addresses (`pick_screenshot_urls`: the thumbnail nearest 624 px) only when the
+  page opens; nothing is cached or prefetched.
+- **Fallback**: without the bindings, the catalogue or on a read error
+  `appstream_pool()` returns `None` and every path above uses the old apt code,
+  so App Centre works as before. `KITE_NO_APPSTREAM=1` forces that;
+  `KITE_APPSTREAM_DIR=DIR` loads a catalogue folder instead of the system's
+  (tests and try-outs). Installed (the `.desktop` + `dpkg-query -S` list) is
+  unchanged. The parsing helpers still import without GTK.
+- **Cost** (Debian trixie `InRelease`, 2026-12-04; only `main` publishes DEP-11,
+  not updates, security or backports): per `apt update`, only when a file's hash
+  changes, `Components-amd64.yml.xz` 5.2 MB plus (with `apt-config-icons`) the
+  48 px (3.6 MB) and 64 px (7.4 MB) icon tarballs: 16.2 MB the first time
+  (measured on the Fujitsu: 5.2 MB, then 11.0 MB). **Disk**, measured there: about
+  47 MB: apt lists +18 MB (`/var/lib/apt/lists`), icons 19 MB
+  (`/var/lib/swcatalog/icons`), catalogue cache 9.5 MB (`/var/cache/swcatalog`).
+  The catalogue is 23.5 MB of YAML with 2,045 desktop apps. The release catalogue
+  is dated 2025-08-08, so a stable system re-downloads little or nothing. **Battery**: no
+  timer, daemon or polling; the pool loads once when App Centre first needs it
+  (about 1 s to parse without the system cache, tens of milliseconds with it).
