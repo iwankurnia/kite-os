@@ -23,6 +23,10 @@ filter that makes the built-in speaker fuller and clearer, never used for
 headphones, Bluetooth or HDMI), its Sound mode (Music, Movie, Voice) and
 the Volume leveller. The rows show only where there is a built-in speaker;
 mode and leveller only while the enhancement is on.
+
+With a built-in microphone: the Noise reduction switch (kite-mic: WebRTC
+noise suppression in front of the computer's own microphone, never used for
+headsets or Bluetooth). The row shows only where there is one.
 """
 import json
 import subprocess
@@ -40,6 +44,7 @@ from ..page import BasePage  # noqa: E402
 
 HANDS_OFF = 0.6             # seconds a slider is left alone after the person moved it
 SPEAKER = "/usr/lib/kite/shell/kite-speaker"
+MIC = "/usr/lib/kite/shell/kite-mic"
 
 
 MODES = (("music", "Music"), ("movie", "Movie"), ("voice", "Voice"))
@@ -58,6 +63,21 @@ def speaker_state():
 
 def speaker_command(*args):
     kiteui.run_async(lambda: subprocess.run([SPEAKER] + list(args), capture_output=True, timeout=30))
+
+
+def mic_state():
+    """{"mic": bool, "enabled"} from kite-mic state; no built-in microphone
+    (or no kite-mic) is mic False."""
+    try:
+        out = subprocess.run([MIC, "state"], capture_output=True, text=True, timeout=15).stdout
+        state = json.loads(out)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {"mic": False}
+    return state if isinstance(state, dict) else {"mic": False}
+
+
+def mic_command(*args):
+    kiteui.run_async(lambda: subprocess.run([MIC] + list(args), capture_output=True, timeout=30))
 
 
 class Side:
@@ -122,6 +142,11 @@ class Side:
             meter_box.pack_start(self.meter, False, False, 0)
             self.meter_row = self.card.add_row(page.row("input-level", control=meter_box,
                                                         icon="microphone-sensitivity-high-symbolic"))
+            self.denoise = widgets.switch(True, self.on_denoise)
+            self.denoise_row = self.card.add_row(page.row(
+                "input-denoise", "Takes fan, hum and room noise out of your voice on the built-in microphone",
+                control=self.denoise))
+            widgets.show(self.denoise_row, False)
         self.none = kiteui.Card()
         self.none.add_row(kiteui.Row("No microphone was found" if inputs else "No speakers or headphones were found",
                                      "Plug one in, or connect one with Bluetooth."))
@@ -208,6 +233,13 @@ class Side:
 
     def on_leveller(self, on):
         speaker_command("leveller", "on" if on else "off")
+
+    def show_denoise(self, state):
+        self.denoise.set_quietly(state.get("enabled") != "off")
+        widgets.show(self.denoise_row, bool(state.get("mic")))
+
+    def on_denoise(self, on):
+        mic_command("set", "on" if on else "off")
 
     def on_mute(self, muted):
         if self.device is None:
@@ -391,6 +423,7 @@ class Page(BasePage):
             ("input-volume", "Microphone volume", "mic level"),
             ("input-mute", "Mute the microphone", "mic silent"),
             ("input-level", "Input level", "microphone test meter loud"),
+            ("input-denoise", "Noise reduction", "microphone noise suppression fan hum background call voice clarity"),
             ("output-balance", "Balance", "left right channel stereo"),
             ("output-enhance", "Speaker enhancement", "speaker equaliser equalizer eq bass loud tinny"),
             ("output-mode", "Sound mode", "music movie voice dolby film speech call"),
@@ -425,6 +458,7 @@ class Page(BasePage):
         self.refresh()
         self.watch()
         self.later(speaker_state, self.output.show_enhance)
+        self.later(mic_state, self.input.show_denoise)
 
     def hidden(self):
         self.stop_meter()

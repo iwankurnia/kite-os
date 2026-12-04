@@ -127,12 +127,14 @@ def _blocks(data):
 
 
 def is_own_filter(name, props):
-    """A node of KiteOS's speaker enhancement (kite-speaker): the filter's
-    sink "kite.speaker.input", its monitor and its playback stream
-    "kite.speaker.output". Sound reaches the speaker through it by itself,
-    so it is neither a device to choose nor an app to turn down."""
+    """A node of KiteOS's own sound filters: the speaker enhancement
+    (kite-speaker: "kite.speaker.input", its monitor, "kite.speaker.output")
+    and the microphone noise reduction (kite-mic: "kite.mic.input", its
+    reference sink and streams). Sound goes through them by itself, so they
+    are neither devices to choose nor apps to turn down."""
     name = str(name or props.get("node.name") or "")
-    return name.startswith("kite.speaker.") or props.get("filter.smart.name") == "kite-speaker"
+    return (name.startswith(("kite.speaker.", "kite.mic."))
+            or props.get("filter.smart.name") in ("kite-speaker", "kite-mic"))
 
 
 def parse_listing(data):

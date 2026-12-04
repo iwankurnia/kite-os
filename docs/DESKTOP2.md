@@ -1072,7 +1072,45 @@ filter in front of the built-in speaker only.
   /proc/PID/stat). Nothing polls. 2.0.8, same way: Music 1 %, Movie 2 %, each
   with the leveller too; about 18 MB with every block on.
 
+## Microphone noise reduction (2026-12-04)
+
+kite-shell 2.0.9: `kite-mic` + `kite-mic.service` (started through the same
+`pipewire.service.wants` link as the speaker) put PipeWire's echo-cancel
+module, with the WebRTC audio processing that browsers use for calls
+(`aec/libspa-aec-webrtc`, in libspa-0.2-modules; nothing to install), in
+front of the computer's own microphone.
+
+- **Which microphone:** an ALSA source with a port whose name or description
+  says internal / Digital Microphone / dmic / built-in, and not headset,
+  headphone, line or dock. On the Fujitsu Q7311 (SOF UCM) that is "Mic1,
+  Digital Microphone"; "Mic2, Stereo Microphone" is the jack. Headsets and
+  Bluetooth microphones are left alone.
+- **Smart filter:** the source `kite.mic.input` carries `filter.smart` aimed at
+  that microphone, so an app recording from it is sent through the filter
+  (checked with `pw-record --target <mic>`). `priority.session/driver = 0`, so
+  it is never the default device; Settings and Quick settings hide every
+  `kite.mic.*` node (`pactl.is_own_filter`).
+- **What it does:** noise suppression + high-pass on, gain control off (apps
+  set their own level), mono. Echo cancellation is not wired: calls in
+  browsers and call apps already cancel echo, and `monitor.mode` (the default
+  output's monitor as the reference) kept the microphone running whenever
+  music played.
+- **Battery (the hard part):** the capture stream is `node.passive` and the
+  module's reference playback stream has `node.autoconnect = false`. With the
+  reference linked to a playing output, or in monitor mode, the microphone
+  stayed RUNNING and the filter cost about 9 % of one core with nobody
+  recording. As shipped: microphone IDLE/SUSPENDED and 0 CPU with nobody
+  recording; about 5 % of one core while an app records (stereo was 9 %).
+  Measured on the Fujitsu in Battery saver from /proc/PID/stat.
+- **Settings > Sound:** Input card, "Noise reduction" switch, shown only where
+  there is a built-in microphone; `kite-mic set on|off` writes
+  `~/.config/kite/mic` ("enabled = on|off", on by default) and restarts or
+  stops the unit.
+
 ## State and open points
+
+**2026-12-04: microphone noise reduction (owner, on the Fujitsu, kite-shell 2.0.9).**
+See "Microphone noise reduction". Next: headphone correction (AutoEq).
 
 **2026-12-04: sound modes, leveller, widening, virtual bass (owner, on the Fujitsu,
 kite-shell 2.0.8).** See "Speaker enhancement". The owner asked for all of it; listened
