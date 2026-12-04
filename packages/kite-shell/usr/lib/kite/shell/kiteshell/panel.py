@@ -310,12 +310,15 @@ class Panel:
         # keyboard (follow_keyboard); the window is made as tall as the lift needs.
         self.stack = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.END)
         self.stack.pack_start(self.reveal, False, False, 0)
+        # Shown only while it lifts: GTK 3 gives every visible widget at least
+        # 1 px, so an empty spacer made the window 41 px with the bar on top,
+        # a see-through line under the taskbar.
         self.spacer = Gtk.Box()
         self.spacer.set_size_request(-1, 0)
+        self.spacer.set_no_show_all(True)
         self.stack.pack_start(self.spacer, False, False, 0)
         self.window.add(self.stack)
         self.stack.show()
-        self.spacer.show()
         self.lift = 0
         self.lift_tick = 0
         self.lift_line = None
@@ -958,6 +961,7 @@ class Panel:
             return
         self.lift = v
         self.spacer.set_size_request(-1, v)
+        self.spacer.set_visible(v > 0)
         self.update_input()
 
     def update_input(self):

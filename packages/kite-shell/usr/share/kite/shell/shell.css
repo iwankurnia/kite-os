@@ -42,6 +42,10 @@ window.kite-panel {
 window.kite-panel .panel-bar {
     background-color: @shell_bar;
     border-top: 1px solid @borders;
+    /* The theme clips backgrounds to the padding box, which left the
+     * see-through border line over whatever is behind the taskbar (the
+     * wallpaper as a coloured gap between a window and the bar). */
+    background-clip: border-box;
     /* none: the bar's middle is the screen's (the centred group), the
      * Show desktop sliver ends it, left alignment adds its own 8 px */
     padding: 0;

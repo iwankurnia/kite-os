@@ -1146,6 +1146,17 @@ use in front of them, so they sound neutral (Harman target).
 
 ## State and open points
 
+**2026-12-04: taskbar edges (owner, on the Fujitsu at 1.25 scale, kite-shell 2.0.11).**
+Wallpaper showed under and above the taskbar. Under: the on-screen keyboard's
+lift spacer below the bar was shown at 0 px, and GTK 3 gives every visible
+widget at least 1 px, so the layer surface was 41 px with the 40 px bar on top
+(Wayfire list-views: height 41, y 823); the spacer is now shown only while it
+lifts. Above: the theme clips backgrounds to the padding box, so the bar's
+see-through 1 px top border (8 % white) showed what was behind the taskbar;
+`.panel-bar` now has `background-clip: border-box`. Measured from grim pixel
+rows: surface 40 px at y 824, last rows taskbar grey, top row 49,49,49.
+Test: tests/shell/test_panel_spacer.py.
+
 **2026-12-04: headphone correction (on the Fujitsu, kite-shell 2.0.10).** See
 "Headphone correction". Built and checked with silent playback and tests; no
 headphones to hand, so the sound itself is still to be heard.
