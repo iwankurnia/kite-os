@@ -1004,7 +1004,61 @@ a sensor).
   a screen, in the VM (no sensor there, so it must show nothing) or on the
   Fujitsu.
 
+## Speaker enhancement (2026-12-04)
+
+`/usr/lib/kite/shell/kite-speaker`, started by the user unit
+`kite-speaker.service` (wanted by `pipewire.service`, bound to it). Built-in
+laptop and tablet speakers played flat sound thin, harsh and quiet; Windows
+hides that with the maker's processing (Waves MaxxAudio on the Fujitsu Q7311,
+Dolby on many Lenovos), whose presets Linux cannot use. KiteOS puts its own
+filter in front of the built-in speaker only.
+
+- **Where:** only on a portable chassis (SMBIOS chassis type 8-11, 14, 30-32)
+  with an ALSA sink that has a port of type `Speaker`. Desktops (a "Speaker"
+  there is a line out), headphones, Bluetooth and HDMI are never filtered.
+- **How:** a `pipewire -c` client running `libpipewire-module-filter-chain`,
+  config written to `$XDG_RUNTIME_DIR/kite/speaker.conf` at each start. Its sink
+  is a WirePlumber **smart filter** (`filter.smart.target` = the speaker's
+  `node.name`), so apps keep choosing "Speaker" and WirePlumber links the filter
+  in front of it. Graph: two `bq_highpass` per channel (24 dB/oct), shelves and
+  peaks (`bq_*`), then swh-plugins' `sc4` compressor and
+  `fastLookaheadLimiter`, stereo-linked. Without swh-plugins the EQ still runs,
+  turned down by its largest lift so it cannot clip.
+- **Shared output:** with UCM (SOF laptops) the speaker is its own sink and the
+  program `exec`s the filter. Without UCM the speaker and headphone socket are
+  one sink with two ports: the program stays, follows `pactl subscribe`
+  (events) and sets `filter.smart.disabled` in the `filters` metadata while the
+  headphone port is chosen.
+- **Profiles:** `/usr/share/kite/audio/speakers/general.conf`, or the first
+  `*.conf` whose `match =` (a quirks-style "maker|product|family" pattern) fits
+  the computer. `general.conf` is built from Dolby's tuning on 17 ThinkPad and
+  ThinkBook models (shape calculated from public impulse recordings; only the
+  shared shape is used) and the Fujitsu lesson below.
+  The owner's Fujitsu Q7311 was measured with its own microphone (a profile
+  made from it was compared with the general one and the owner chose the
+  general one, so the Fujitsu has no profile of its own): almost nothing below 400 Hz (so lifting deep bass only drives the
+  limiter into distortion, heard as harshness), a plateau 800 Hz-3 kHz, a dip
+  at 4 kHz and a bright, harsh 8-10 kHz. A new model: measure it the same way
+  (tones with the filter off, `filter.smart.disabled`), write a profile with a
+  `match =` line, keep lifts at 6 dB or less (a test checks).
+- **Off switch:** Settings > Sound > Speaker enhancement (shown only where there
+  is a built-in speaker) runs `kite-speaker set on|off`: the choice goes to
+  `~/.config/kite/speaker` and the unit is restarted or stopped.
+- **Battery:** one PipeWire client, about 10 MB, 0 % CPU with nothing playing
+  (it sleeps with the rest of PipeWire); while playing, about 1 % of one core
+  (Fujitsu Q7311 in Battery saver: 0.20 s of CPU in 20 s of sound, from
+  /proc/PID/stat). Nothing polls.
+
 ## State and open points
+
+**2026-12-04: speaker enhancement (owner, on the Fujitsu, kite-shell 2.0.7).** See
+"Speaker enhancement". Tuned with the owner by ear, then from a microphone measurement
+when the ear could not find the harsh band; the general profile from Dolby's ThinkPad
+curves. In a three-way listening test (measured Fujitsu profile, general, flat) the owner
+chose the general one, then also preferred it to a version with the treble cut by 4 dB
+("more natural and clean"), so no Fujitsu profile ships. Lesson: during the session the OontZ Bluetooth speaker reconnected and took over
+as the default output, which looked like "the filter is silent"; check
+`pactl get-default-sink` before blaming the filter.
 
 **2026-12-04: icons (owner, on the Fujitsu, kite-shell 2.0.6).** Rotation lock redrawn
 (a phone, or a padlock of the same rows 4-11, between two turning arrows,

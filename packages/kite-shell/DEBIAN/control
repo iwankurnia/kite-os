@@ -1,5 +1,5 @@
 Package: kite-shell
-Version: 2.0.6
+Version: 2.0.7
 Section: x11
 Priority: optional
 Architecture: all
@@ -15,7 +15,7 @@ Depends: kite-system (>= 1.5.0), kite-wayfire-plugins, dmz-cursor-theme, libglx-
  wlr-randr, brightnessctl, grim, slurp, wl-clipboard, pulseaudio-utils, libnotify-bin, libinput-tools,
  libarchive-tools, gvfs, udisks2, polkitd, pkexec, gir1.2-polkit-1.0, procps,
  gnome-keyring, libpam-gnome-keyring, libspa-0.2-bluetooth, libxcb-shape0,
- iio-sensor-proxy, wireless-regdb,
+ iio-sensor-proxy, wireless-regdb, swh-plugins,
  librsvg2-common, adwaita-icon-theme, hicolor-icon-theme, fonts-inter, fonts-jetbrains-mono,
  gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good,
  gstreamer1.0-plugins-ugly, gstreamer1.0-libav, gstreamer1.0-gtk3, gstreamer1.0-gl,
@@ -29,4 +29,6 @@ Description: KiteOS desktop
  Files, Terminal, Text Editor, Preview (pictures and PDFs), Video, Music, Camera,
  Calculator, Screenshot and Task Manager, written in Python and GTK 3. Also the wallpapers, account
  pictures, the KiteOS icon theme and the Brave wrapper with KiteOS's flags.
+ Speaker enhancement: a PipeWire filter (EQ, compressor, limiter) that
+ makes the built-in speakers of laptops and tablets fuller and clearer.
  Takes the place of the XFCE desktop of kite-desktop 1.x.

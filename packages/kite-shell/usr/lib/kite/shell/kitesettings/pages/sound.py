@@ -17,7 +17,13 @@ Also: the left/right balance of the output (each channel's share, kept when
 the volume changes), every device with its own "Set as default", and each
 sound card's mode (HDMI or analogue, a headset's music or call mode),
 pavucontrol's Configuration tab.
+
+On a laptop or tablet: the Speaker enhancement switch (kite-speaker: a
+filter that makes the built-in speaker fuller and clearer, never used for
+headphones, Bluetooth or HDMI). The row shows only where there is a
+built-in speaker.
 """
+import subprocess
 import time
 
 import gi
@@ -31,6 +37,16 @@ from .. import pactl, sound, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 HANDS_OFF = 0.6             # seconds a slider is left alone after the person moved it
+SPEAKER = "/usr/lib/kite/shell/kite-speaker"
+
+
+def speaker_state():
+    """"on", "off" or "none" (no built-in speaker), from kite-speaker."""
+    try:
+        out = subprocess.run([SPEAKER, "status"], capture_output=True, text=True, timeout=15).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return "none"
+    return out.strip() or "none"
 
 
 class Side:
@@ -68,6 +84,10 @@ class Side:
             balance.pack_start(kiteui.label("Right", "kite-muted", "kite-small"), False, False, 0)
             balance.pack_start(self.balance_text, False, False, 0)
             self.balance_row = self.card.add_row(page.row("output-balance", control=balance))
+            self.enhance = widgets.switch(True, self.on_enhance)
+            self.enhance_row = self.card.add_row(page.row(
+                "output-enhance", "Fuller, clearer sound from the built-in speakers", control=self.enhance))
+            widgets.show(self.enhance_row, False)
         if inputs:
             self.meter = Gtk.LevelBar(min_value=0.0, max_value=1.0)
             kiteui.add_class(self.meter, "kite-meter")
@@ -147,6 +167,14 @@ class Side:
         balance = self.balance                     # the centre sets every channel to the same level
         percent = int(round(self.slider.get_value()))
         kiteui.run_async(lambda: sound.set_volume(device, percent, False, channels, balance))
+
+    def show_enhance(self, state):
+        widgets.show(self.enhance_row, state in ("on", "off"))
+        self.enhance.set_quietly(state == "on")
+
+    def on_enhance(self, on):
+        kiteui.run_async(lambda: subprocess.run([SPEAKER, "set", "on" if on else "off"],
+                                                capture_output=True, timeout=30))
 
     def on_mute(self, muted):
         if self.device is None:
@@ -331,6 +359,7 @@ class Page(BasePage):
             ("input-mute", "Mute the microphone", "mic silent"),
             ("input-level", "Input level", "microphone test meter loud"),
             ("output-balance", "Balance", "left right channel stereo"),
+            ("output-enhance", "Speaker enhancement", "speaker equaliser equalizer eq bass loud tinny"),
             ("devices", "All sound devices", "default output input set as default"),
             ("profiles", "Device modes", "profile hdmi analogue analog headset a2dp hfp call mode card"),
             ("apps", "App volume", "mixer per app volume each app brave video"))
@@ -360,6 +389,7 @@ class Page(BasePage):
     def shown(self):
         self.refresh()
         self.watch()
+        self.later(speaker_state, self.output.show_enhance)
 
     def hidden(self):
         self.stop_meter()
