@@ -230,6 +230,7 @@ class FilesWindow(kiteui.Window):
         self.sidebar.connect("open-tab", lambda _s, loc: self.open_in_new_tab(loc))
         self.sidebar.connect("failed", lambda _s, msg: kiteui.message(self, "Could not open", msg, error=True))
         self.sidebar.connect("dropped", self._sidebar_dropped)
+        self.sidebar.connect("bookmarked", self._sidebar_bookmarked)
         self.sidebar.connect("eject", lambda _s, mount: self._eject(mount))
         main.pack_start(self.sidebar, False, False, 0)
 
@@ -1866,6 +1867,16 @@ class FilesWindow(kiteui.Window):
             self.move_to_trash(paths)
             return
         self._drop_transfer(op, paths, location)
+
+    def _sidebar_bookmarked(self, _s, added, dropped):
+        if len(added) == 1:
+            self.status.set_text("Added “%s” to the bookmarks" % (os.path.basename(added[0].rstrip("/")) or "/"))
+        elif added:
+            self.status.set_text("Added %d folders to the bookmarks" % len(added))
+        elif any(os.path.isdir(p) for p in dropped):
+            self.status.set_text("Already in the bookmarks")
+        else:
+            self.status.set_text("Only folders can go in the bookmarks")
 
     # ------------------------------------------------------------ closing --
     def _closing(self, *_):

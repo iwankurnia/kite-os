@@ -10,7 +10,7 @@ item and draws the box.
 PAD_X = 7           # space round the widest of icon and name, each side
 PAD_Y = 4           # above the icon and below the name
 RADIUS = 5          # a box of about 40 px and more: "m" in kite-ui.css's steps
-MAX_LINES = 3       # a name in the grid shows on three lines at most
+MAX_LINES = 2       # a name in the grid shows on two lines at most (owner, 2026-12-04)
 
 
 def icon_top(cell_y, cell_h, ypad, icon_h):

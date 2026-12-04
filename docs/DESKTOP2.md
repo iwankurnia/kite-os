@@ -997,6 +997,18 @@ a sensor).
 
 ## State and open points
 
+**2026-12-04: Files, two-line names and drag to pin (owner, on the Fujitsu, kite-shell 2.0.4).**
+Names under icons in Files stop at two lines with "…" at the end (`hug.MAX_LINES = 2`),
+cut by Pango (`view.grid_layout`: WORD_CHAR wrap, END ellipsis, height -2) and drawn by
+`HugText` itself, because GTK 3's text cell cannot wrap and ellipsize at once; the old
+middle cut by character count (`names.short_name`, sized for three lines) let a long name
+without spaces run on. The tooltip shows only when Pango cut the name. The sidebar takes a
+folder dropped in the gap between rows (6 px at each row edge, `sidebar.pin_zone`) or
+under the list as a bookmark (`add_bookmarks`, folders only, no duplicates); an "Add to
+bookmarks" row stands lit at the end of the list while the drag is there; a drop on the
+middle of a row moves or copies as before. Tried on the Fujitsu by hand before release.
+No cost on battery: nothing runs except during a drag.
+
 **2026-12-04: Fujitsu ARROWS Tab Q7311/FB (FARQ27011) test device (owner, live USB, 2.0.0).**
 Tiger Lake i5-1145G7 detachable tablet. Found fine as it is: both USB/UVC cameras
 (Realtek 0bda:56a7 rear, Chicony 04f2:b6a0 front), the Wacom 056a:5231 pen and touch

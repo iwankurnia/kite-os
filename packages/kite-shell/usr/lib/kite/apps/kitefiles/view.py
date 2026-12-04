@@ -164,8 +164,24 @@ def pointer_mods(widget):
     return mask
 
 
-def short_name(name, limit=42):
-    return names.ltr_name(names.short_name(name, limit))
+def grid_layout(widget, text, width):
+    """The name under an icon as it is drawn: wrapped at WIDTH, at most
+    hug.MAX_LINES lines, "…" at the end of the last one when it does not fit
+    (owner, 2026-12-04: two lines, as the desktop icons). Pango cuts it, so a
+    long name without spaces cannot run past the second line."""
+    layout = widget.create_pango_layout(text)
+    layout.set_width(int(width * Pango.SCALE))
+    layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+    layout.set_ellipsize(Pango.EllipsizeMode.END)
+    layout.set_height(-hug.MAX_LINES)
+    layout.set_alignment(Pango.Alignment.CENTER)
+    attrs = Pango.AttrList()
+    try:
+        attrs.insert(Pango.attr_insert_hyphens_new(False))   # no "Calculato-r"
+    except (AttributeError, TypeError):
+        pass
+    layout.set_attributes(attrs)
+    return layout
 
 
 def _name_text(_layout, cell, model, it, _data):
@@ -194,15 +210,8 @@ class HugPixbuf(Gtk.CellRendererPixbuf):
         if size is None:
             if len(self.sizes) > 4000:
                 self.sizes.clear()
-            layout = widget.create_pango_layout(text)
-            layout.set_width(int(self.wrap * Pango.SCALE))
-            layout.set_wrap(Pango.WrapMode.WORD_CHAR)
-            layout.set_alignment(Pango.Alignment.CENTER)
-            width = height = 0
-            for i in range(min(layout.get_line_count(), hug.MAX_LINES)):
-                _ink, logical = layout.get_line_readonly(i).get_pixel_extents()
-                width, height = max(width, logical.width), height + logical.height
-            size = self.sizes[key] = (width, height)
+            _ink, logical = grid_layout(widget, text, self.wrap).get_pixel_extents()
+            size = self.sizes[key] = (logical.width, logical.height)
         return size
 
     def do_render(self, cr, widget, background, cell, flags):
@@ -267,7 +276,17 @@ class HugText(Gtk.CellRendererText):
         drawn = getattr(self.first_cell, "highlight", None)
         if drawn is not None and drawn[0] == background.x:
             paint_box(cr, drawn)
-        Gtk.CellRendererText.do_render(self, cr, widget, background, cell, flags)
+        # drawn here rather than by GtkCellRendererText, which in GTK 3 can
+        # wrap or ellipsize but not both: a long name ran past its lines
+        width = self.get_property("wrap-width")
+        if width <= 0:
+            width = cell.width
+        layout = grid_layout(widget, self.get_property("text") or "", width)
+        ctx = widget.get_style_context()
+        ctx.save()
+        ctx.set_state(self.get_state(widget, flags))
+        Gtk.render_layout(ctx, cr, cell.x + (cell.width - width) / 2.0, cell.y + self.get_property("ypad"), layout)
+        ctx.restore()
 
 
 class FolderView(Gtk.Box):
@@ -369,7 +388,6 @@ class FolderView(Gtk.Box):
         grid.add_attribute(pix, "sensitive", COL_BRIGHT)
         self._grid_pix, self._grid_text = pix, text
         self.grid = grid
-        self.name_limit = 42
         grid.connect("style-updated", self._fix_text_heights)
         self._size_grid()
         self._hook_iconview(grid)
@@ -388,31 +406,29 @@ class FolderView(Gtk.Box):
         self._fix_text_heights()
 
     def _fix_text_heights(self, *_):
-        """Every name cell is a fixed size (three lines under an icon, one in
+        """Every name cell is a fixed size (two lines under an icon, one in
         List): the views then never measure 5,000 names one by one to lay
-        themselves out (A3-3), and a name is never taller than three lines.
+        themselves out (A3-3), and a name is never taller than two lines.
         Worked out again when the text size changes."""
         metrics = self.grid.get_pango_context().get_metrics(None, None)
         line = (metrics.get_ascent() + metrics.get_descent()) / Pango.SCALE + 1
-        char = max(1.0, metrics.get_approximate_char_width() / Pango.SCALE)
         width = GRID_SIZES["large" if self.mode == "large" else "icons"][2]
-        self._grid_text.set_fixed_size(width - 12, int(line * 3 + 5))
-        # what fits in three lines (a little less: lines break at spaces)
-        self.name_limit = max(16, int((width - 8) / char * 3 * 0.85))
+        self._grid_text.set_fixed_size(width - 12, int(line * hug.MAX_LINES + 5))
         if getattr(self, "_compact_text", None) is not None:
             self._compact_text.set_fixed_size(-1, int(line + 3))
 
     def _name_tooltip(self, view, x, y, keyboard, tooltip):
         """A file's whole name as a tooltip, only when the view shows it cut
         short (owner, 2026-12-02: tooltips only where they are needed): in
-        the grid when the name was shortened to fit its three lines, in List
+        the grid when the name was cut to fit its two lines, in List
         and Details when it is wider than its place."""
         ok, _x, _y, model, path, it = view.get_tooltip_context(x, y, keyboard)
         if not ok or it is None:
             return False
         name = model.get_value(it, COL_NAME) or ""
         if view is getattr(self, "grid", None):
-            cut = (model.get_value(it, COL_SHORT) or "") != name
+            text = model.get_value(it, COL_SHORT) or ""
+            cut = grid_layout(view, text, self._grid_pix.wrap).is_ellipsized()
         else:
             if view is getattr(self, "tree", None):
                 room = self.columns["name"].get_width() - (LIST_ICON + 12) - 12
@@ -765,7 +781,7 @@ class FolderView(Gtk.Box):
         ic = icons()
         size = "" if e.is_dir else names.format_size(e.size)
         type_text = e.subtitle if e.subtitle is not None else e.type_name
-        return [e.name, short_name(e.name, self.name_limit), e.path, ic.get(e.gicon, self.grid_icon), ic.get(e.gicon, LIST_ICON),
+        return [e.name, names.ltr_name(e.name), e.path, ic.get(e.gicon, self.grid_icon), ic.get(e.gicon, LIST_ICON),
                 size, type_text, names.format_date(e.mtime), e.is_dir, e.path not in self.cut_paths]
 
     def _append(self, e, position=None):

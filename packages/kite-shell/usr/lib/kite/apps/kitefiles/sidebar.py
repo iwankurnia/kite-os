@@ -14,6 +14,7 @@ import kiteui  # noqa: E402
 from . import names, trash  # noqa: E402
 
 BOOKMARKS = os.path.expanduser("~/.config/gtk-3.0/bookmarks")
+PIN_EDGE = 6        # px at the top and bottom of a row where a drop bookmarks a folder
 USER_DIRS = os.path.expanduser("~/.config/user-dirs.dirs")
 DIR_ICONS = {"DESKTOP": "user-desktop-symbolic", "DOCUMENTS": "folder-documents-symbolic",
              "DOWNLOAD": "folder-download-symbolic", "MUSIC": "folder-music-symbolic",
@@ -66,6 +67,35 @@ def add_bookmark(path):
     write_bookmarks(items)
 
 
+def add_bookmarks(paths):
+    """Bookmark every folder in PATHS that is not one already, in order.
+    Returns the folders that were added (files are left out)."""
+    items = read_bookmarks()
+    have = {u for u, _n in items}
+    added = []
+    for path in paths:
+        if not os.path.isdir(path):
+            continue
+        uri = names.path_to_uri(path)
+        if uri in have:
+            continue
+        have.add(uri)
+        items.append((uri, ""))
+        added.append(path)
+    if added:
+        write_bookmarks(items)
+    return added
+
+
+def pin_zone(row_y, row_h, y, edge=PIN_EDGE):
+    """Is a drop at Y over a row (top ROW_Y, height ROW_H) a drop in the gap
+    between rows, which bookmarks the folder, rather than on the row, which
+    moves or copies into it? Thin rows get a smaller edge so their middle
+    stays a target."""
+    edge = min(edge, row_h // 4)
+    return y < row_y + edge or y >= row_y + row_h - edge
+
+
 def remove_bookmark(uri):
     write_bookmarks([(u, n) for u, n in read_bookmarks() if u != uri])
 
@@ -90,7 +120,13 @@ class PlaceRow(Gtk.ListBoxRow):
 
 
 class Sidebar(Gtk.Box):
-    """Signals: open(location), mount-failed(message), dropped(paths, location, op)."""
+    """Signals: open(location), mount-failed(message), dropped(paths, location, op),
+    bookmarked(added_paths, dropped_paths).
+
+    A drop on a row moves or copies into that place; a drop in the gap
+    between two rows or in the space under the list bookmarks the folders
+    (owner, 2026-12-04, as Windows 11 pins to Quick access). While a drag is
+    in that zone an "Add to bookmarks" row stands lit at the end of the list."""
 
     __gsignals__ = {
         "open": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
@@ -98,6 +134,7 @@ class Sidebar(Gtk.Box):
         "failed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         "dropped": (GObject.SignalFlags.RUN_FIRST, None, (object, str, str)),
         "eject": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
+        "bookmarked": (GObject.SignalFlags.RUN_FIRST, None, (object, object)),
     }
 
     def __init__(self):
@@ -113,7 +150,8 @@ class Sidebar(Gtk.Box):
                                 Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
         self.list.connect("drag-data-received", self._drag_received)
         self.list.connect("drag-motion", self._drag_motion)
-        self.list.connect("drag-leave", lambda *_: self.list.drag_unhighlight_row())
+        self.list.connect("drag-leave", lambda *_: self._drag_off())
+        self._pin_row = None
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         scroller.add(self.list)
         self.pack_start(scroller, True, True, 0)
@@ -165,6 +203,7 @@ class Sidebar(Gtk.Box):
 
     # ------------------------------------------------------------ content --
     def rebuild(self):
+        self._pin_row = None
         for child in self.list.get_children():
             self.list.remove(child)
         self._sections = {}
@@ -352,20 +391,64 @@ class Sidebar(Gtk.Box):
         return True
 
     # ------------------------------------------------------------- drops ---
-    def _drag_motion(self, _list, ctx, x, y, time):
+    def _drop_target(self, y):
+        """What a drop at Y does: ("pin", None), ("into", row) or (None, None)."""
         row = self.list.get_row_at_y(y)
-        if row is not None and (row.kind in ("trash", "place", "bookmark") or
-                                (row.kind == "mount" and row.location and row.location.startswith("/"))):
+        if row is None or row is self._pin_row:
+            return "pin", None
+        alloc = row.get_allocation()
+        if pin_zone(alloc.y, alloc.height, y):
+            return "pin", None
+        if row.kind in ("trash", "place", "bookmark") or \
+                (row.kind == "mount" and row.location and row.location.startswith("/")):
+            return "into", row
+        return None, None
+
+    def _show_pin_row(self, show):
+        if show and self._pin_row is None:
+            row = PlaceRow("pin", "Add to bookmarks", "view-pin-symbolic")
+            row.set_activatable(False)
+            row.set_selectable(False)
+            self._add("Bookmarks", row)
+            row.show_all()
+            self._pin_row = row
+        elif not show and self._pin_row is not None:
+            row, self._pin_row = self._pin_row, None
+            self.list.remove(row)
+            if self._sections.get("Bookmarks") is row:
+                del self._sections["Bookmarks"]
+            self.list.invalidate_headers()
+
+    def _drag_off(self):
+        self.list.drag_unhighlight_row()
+        # a drop also ends in drag-leave, before drag-data-received: the row
+        # goes once the drop is handled (_drag_received) or the drag is over
+        GLib.idle_add(lambda: (self._show_pin_row(False), False)[1])
+
+    def _drag_motion(self, _list, ctx, x, y, time):
+        what, row = self._drop_target(y)
+        if what == "pin":
+            self._show_pin_row(True)
+            self.list.drag_highlight_row(self._pin_row)
+            Gdk.drag_status(ctx, Gdk.DragAction.COPY, time)     # nothing is copied: the source keeps its files
+        elif what == "into":
+            self._show_pin_row(False)
             self.list.drag_highlight_row(row)
             Gdk.drag_status(ctx, Gdk.DragAction.MOVE if row.kind == "trash" else ctx.get_suggested_action(), time)
         else:
+            self._show_pin_row(False)
             self.list.drag_unhighlight_row()
             Gdk.drag_status(ctx, 0, time)
         return True
 
     def _drag_received(self, _list, ctx, x, y, data, _info, time):
-        row = self.list.get_row_at_y(y)
+        what, row = self._drop_target(y)
         paths = [p for p in (names.uri_to_path(u) for u in (data.get_uris() or [])) if p]
+        if what == "pin":
+            self._show_pin_row(False)
+            if paths:
+                self.emit("bookmarked", add_bookmarks(paths), paths)
+            return
         if row is None or not paths:
             return
         if row.kind == "trash":
