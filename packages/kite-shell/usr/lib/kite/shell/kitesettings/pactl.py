@@ -128,13 +128,15 @@ def _blocks(data):
 
 def is_own_filter(name, props):
     """A node of KiteOS's own sound filters: the speaker enhancement
-    (kite-speaker: "kite.speaker.input", its monitor, "kite.speaker.output")
-    and the microphone noise reduction (kite-mic: "kite.mic.input", its
-    reference sink and streams). Sound goes through them by itself, so they
-    are neither devices to choose nor apps to turn down."""
+    (kite-speaker: "kite.speaker.input", its monitor, "kite.speaker.output"),
+    the microphone noise reduction (kite-mic: "kite.mic.input", its
+    reference sink and streams) and the headphone correction
+    (kite-headphones: "kite.headphones.input", ".output"). Sound goes
+    through them by itself, so they are neither devices to choose nor apps
+    to turn down."""
     name = str(name or props.get("node.name") or "")
-    return (name.startswith(("kite.speaker.", "kite.mic."))
-            or props.get("filter.smart.name") in ("kite-speaker", "kite-mic"))
+    return (name.startswith(("kite.speaker.", "kite.mic.", "kite.headphones."))
+            or props.get("filter.smart.name") in ("kite-speaker", "kite-mic", "kite-headphones"))
 
 
 def parse_listing(data):

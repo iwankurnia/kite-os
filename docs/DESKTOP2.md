@@ -1107,7 +1107,48 @@ front of the computer's own microphone.
   `~/.config/kite/mic` ("enabled = on|off", on by default) and restarts or
   stops the unit.
 
+## Headphone correction (2026-12-04)
+
+kite-shell 2.0.10: `kite-headphones` + `kite-headphones.service` (the same
+`pipewire.service.wants` link) put AutoEq's correction for the headphones in
+use in front of them, so they sound neutral (Harman target).
+
+- **Data:** AutoEq (github.com/jaakkopasanen/AutoEq, MIT, Jaakko Pasanen).
+  `scripts/pack-autoeq.py <checkout>` keeps one correction per model, from
+  the most trusted measurer that has it (oratory1990, crinacle, Rtings,
+  Innerfidelity, Headphone.com Legacy, then the rest A-Z), and writes
+  `/usr/share/kite/audio/headphones.tsv.gz` (3,970 models, 247 KB) plus
+  `headphones.LICENSE`. The script's header says how to fetch only the text
+  files (about 21 MB) instead of the 4.4 GB repository. Re-run it now and
+  then to pick up new models.
+- **Which headphones:** the default output, when it is a Bluetooth output or a
+  wired output whose active port is Headphones/Headset. Bluetooth names are
+  matched to the list: the same name, or a single model whose name ends with
+  it ("WH-1000XM4" is Sony WH-1000XM4), after dropping an owner's name
+  ("Iwan's AirPods Pro"). Bluetooth speakers call themselves headsets too
+  (the OontZ does), so nothing is applied unless the name matches or a model
+  is chosen. Wired headphones are anonymous: the model is chosen.
+- **Choices:** `~/.config/kite/headphones`, "<Bluetooth address | wired> =
+  <model | off>"; no line = recognise by name. `kite-headphones set <model> |
+  off | auto` writes it and sends the service SIGHUP.
+- **Running:** the service follows `pactl subscribe` (server, card and sink
+  events; nothing polls) and runs a filter-chain (linear preamp + AutoEq's
+  peaking/shelf biquads, per channel) as a smart filter on that output only
+  while it has a correction; `filter.smart.before = [ "kite-speaker" ]`.
+  Two smart filters on one sink do not chain (checked); they never meet,
+  because the speaker filter steps aside while headphones play.
+- **Settings > Sound:** Output card, "Headphone correction" row while the
+  output is headphones (or Bluetooth), with the model and how it was found;
+  "Choose" opens the searchable list (Recognise by name, Off, every model).
+- **Battery:** about 1.3 % of one core while playing (10 biquads, Fujitsu in
+  Battery saver), 0 while quiet; the watcher costs no CPU between events.
+  Not yet heard on real headphones (the owner had none to hand).
+
 ## State and open points
+
+**2026-12-04: headphone correction (on the Fujitsu, kite-shell 2.0.10).** See
+"Headphone correction". Built and checked with silent playback and tests; no
+headphones to hand, so the sound itself is still to be heard.
 
 **2026-12-04: microphone noise reduction (owner, on the Fujitsu, kite-shell 2.0.9).**
 See "Microphone noise reduction". Next: headphone correction (AutoEq).

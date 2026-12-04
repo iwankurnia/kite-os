@@ -27,6 +27,10 @@ mode and leveller only while the enhancement is on.
 With a built-in microphone: the Noise reduction switch (kite-mic: WebRTC
 noise suppression in front of the computer's own microphone, never used for
 headsets or Bluetooth). The row shows only where there is one.
+
+With headphones as the output: Headphone correction (kite-headphones:
+AutoEq's equaliser for that model). Bluetooth headphones are recognised by
+name; "Choose" picks the model (or Off, or back to recognising by name).
 """
 import json
 import subprocess
@@ -45,6 +49,8 @@ from ..page import BasePage  # noqa: E402
 HANDS_OFF = 0.6             # seconds a slider is left alone after the person moved it
 SPEAKER = "/usr/lib/kite/shell/kite-speaker"
 MIC = "/usr/lib/kite/shell/kite-mic"
+HEADPHONES = "/usr/lib/kite/shell/kite-headphones"
+AUTO, OFF = "\x00auto", "\x00off"         # picker ids that are not model names
 
 
 MODES = (("music", "Music"), ("movie", "Movie"), ("voice", "Voice"))
@@ -78,6 +84,38 @@ def mic_state():
 
 def mic_command(*args):
     kiteui.run_async(lambda: subprocess.run([MIC] + list(args), capture_output=True, timeout=30))
+
+
+def headphones_state():
+    """{"headphones": bool, "name", "model", "how"} from kite-headphones
+    state: whether the current output is headphones, and its correction."""
+    try:
+        out = subprocess.run([HEADPHONES, "state"], capture_output=True, text=True, timeout=15).stdout
+        state = json.loads(out)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {"headphones": False}
+    return state if isinstance(state, dict) else {"headphones": False}
+
+
+def headphone_models():
+    try:
+        out = subprocess.run([HEADPHONES, "list"], capture_output=True, text=True, timeout=15).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [line for line in out.splitlines() if line.strip()]
+
+
+def headphones_summary(state):
+    """The row's second line: the correction in use, and why."""
+    model, how = state.get("model"), state.get("how")
+    if how == "off":
+        return "Off for %s" % state.get("name", "these headphones")
+    if model and how == "recognised":
+        return "%s (recognised from the name)" % model
+    if model:
+        return model
+    return "Not set. If %s is a pair of headphones, choose its model for a neutral sound" % (
+        state.get("name") or "this")
 
 
 class Side:
@@ -126,6 +164,11 @@ class Side:
             self.leveller_row = self.card.add_row(page.row(
                 "output-leveller", "Keeps loud and quiet videos at about the same volume",
                 control=self.leveller))
+            choose = kiteui.pill_button("Choose", compact=True)
+            choose.connect("clicked", lambda *_: self.on_choose_headphones())
+            self.phones_row = self.card.add_row(page.row("output-headphones", control=choose))
+            self.phones_state = {}
+            widgets.show(self.phones_row, False)
             for row in (self.enhance_row, self.mode_row, self.leveller_row):
                 widgets.show(row, False)
         if inputs:
@@ -233,6 +276,26 @@ class Side:
 
     def on_leveller(self, on):
         speaker_command("leveller", "on" if on else "off")
+
+    def show_headphones(self, state):
+        self.phones_state = state
+        widgets.show(self.phones_row, bool(state.get("headphones")))
+        if state.get("headphones"):
+            self.phones_row.set_subtitle(headphones_summary(state))
+
+    def on_choose_headphones(self):
+        state = self.phones_state
+        if not state.get("headphones"):
+            return
+        items = [(AUTO, "Recognise by name"), (OFF, "Off")] + [(m, m) for m in headphone_models()]
+        current = state.get("model") if state.get("how") == "chosen" else (OFF if state.get("how") == "off" else AUTO)
+        picked = widgets.choose_from_list(self.page.window, "Headphone model", items, current,
+                                          placeholder="Search headphones")
+        if picked is None:
+            return
+        value = "auto" if picked == AUTO else "off" if picked == OFF else picked
+        kiteui.run_async(lambda: subprocess.run([HEADPHONES, "set", value], capture_output=True, timeout=30),
+                         lambda _r: self.page.later(headphones_state, self.show_headphones))
 
     def show_denoise(self, state):
         self.denoise.set_quietly(state.get("enabled") != "off")
@@ -428,6 +491,7 @@ class Page(BasePage):
             ("output-enhance", "Speaker enhancement", "speaker equaliser equalizer eq bass loud tinny"),
             ("output-mode", "Sound mode", "music movie voice dolby film speech call"),
             ("output-leveller", "Volume leveller", "loudness normalise normalize loud quiet adverts"),
+            ("output-headphones", "Headphone correction", "headphones earbuds autoeq equaliser eq neutral harman"),
             ("devices", "All sound devices", "default output input set as default"),
             ("profiles", "Device modes", "profile hdmi analogue analog headset a2dp hfp call mode card"),
             ("apps", "App volume", "mixer per app volume each app brave video"))
@@ -585,6 +649,7 @@ class Page(BasePage):
             return
         widgets.show(self.parts)
         self.output.fill(state["sinks"], state["default_sink"])
+        self.later(headphones_state, self.output.show_headphones)
         self.apps.fill(state.get("apps", []))
         self.input.fill(state["sources"], state["default_source"])
         self.devices.fill(state)
