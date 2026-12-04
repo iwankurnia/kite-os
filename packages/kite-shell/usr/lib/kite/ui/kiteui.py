@@ -1017,6 +1017,7 @@ class TitleTab(Gtk.EventBox):
         if event.type != Gdk.EventType.BUTTON_PRESS:
             return True                      # no double-click maximise on a tab
         if event.button == 1:
+            self.strip.hover_only(self)
             self.strip.on_select(self.tab)
             return False                     # a drag may follow
         if event.button == 2:
@@ -1032,7 +1033,17 @@ class TitleTab(Gtk.EventBox):
             return True
         return False
 
+    def clear_hover(self):
+        ctx = self.outer.get_style_context()
+        if ctx.has_class("hover"):
+            ctx.remove_class("hover")
+            self._show_close()
+
     def _enter(self, _w, _event):
+        # One tab at a time: a "leave" swallowed by the guard below (or lost
+        # while the row re-lays out under a fast pointer) must not leave the
+        # old tab looking hovered.
+        self.strip.hover_only(self)
         ctx = self.outer.get_style_context()
         if not ctx.has_class("hover"):
             ctx.add_class("hover")
@@ -1207,6 +1218,8 @@ class TitleTabs(Gtk.Box):
                            Gdk.DragAction.MOVE)
         self.connect("drag-motion", self._strip_drag_motion)
         self.connect("drag-data-received", self._strip_drag_received)
+        self.add_events(Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        self.connect("leave-notify-event", self._strip_leave)
 
         self.row = Gtk.Box(homogeneous=False)
         add_class(self.row, "kite-title-tab-row")
@@ -1251,6 +1264,25 @@ class TitleTabs(Gtk.Box):
         grip.set_size_request(TAB_DRAG_ROOM, -1)
         self.pack_start(grip, False, False, 0)
         self._scroll_source = 0
+
+    def hover_only(self, keep=None):
+        """Only KEEP (or no tab) shows the hover look."""
+        for b in list(self.buttons.values()):
+            if b is not keep:
+                b.clear_hover()
+
+    def _strip_leave(self, _w, event):
+        if event.detail == Gdk.NotifyType.INFERIOR:
+            return False
+        try:
+            x, y = self.get_pointer()
+            alloc = self.get_allocation()
+            if kitetabs.pointer_inside(x, y, alloc.width, alloc.height):
+                return False
+        except (AttributeError, TypeError):
+            pass
+        self.hover_only(None)
+        return False
 
     def sync(self, model, title_of, icon_of=None, modified_of=None, tooltip_of=None):
         """Make the row show MODEL's tabs, in order, with their names (and

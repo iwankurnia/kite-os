@@ -229,3 +229,17 @@ def test_a_leave_with_the_pointer_still_on_the_tab_does_not_end_the_hover():
     assert leave.index("pointer_inside") < leave.index('remove_class("hover")')
     enter = ui[ui.index("    def _enter(self, _w, _event):"):ui.index("    def _leave(self, _w, event):")]
     assert 'has_class("hover")' in enter              # already hovered: nothing to redo
+
+
+def test_only_one_tab_shows_hover_and_leaving_the_strip_clears_it():
+    """A fast pointer must not leave an old tab looking hovered."""
+    ui = open(os.path.join(UI_DIR, "kiteui.py")).read() if "UI_DIR" in globals() else None
+    if ui is None:
+        import pathlib
+        ui = (pathlib.Path(__file__).resolve().parents[2]
+              / "packages/kite-shell/usr/lib/kite/ui/kiteui.py").read_text()
+    enter = ui[ui.index("    def _enter(self, _w, _event):"):ui.index("    def _leave(self, _w, event):")]
+    assert "self.strip.hover_only(self)" in enter
+    assert "def hover_only(self, keep=None):" in ui
+    assert "def _strip_leave(self, _w, event):" in ui
+    assert 'self.connect("leave-notify-event", self._strip_leave)' in ui
