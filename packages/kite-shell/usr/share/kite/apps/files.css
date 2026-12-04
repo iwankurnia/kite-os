@@ -34,8 +34,11 @@
 
 /* ---- the toolbar: address row and command row ---- */
 .kite-files-toolbar { background-color: @kf_layer; }
-.kite-files-address-row { padding: 4px 8px 2px 8px; }
-.kite-files-command-row { padding: 2px 8px 6px 8px; }
+/* The first icon of each band lines up on one column with the chosen tab's
+ * icon above (owner, 2026-12-04): tab icon, Back, New and the side bar's
+ * icons all start 22 px in from the window's edge. */
+.kite-files-address-row { padding: 4px 8px 2px 14px; }
+.kite-files-command-row { padding: 2px 8px 6px 14px; }
 button.kite-files-tool { min-height: 32px; min-width: 32px; }
 button.kite-files-tool.labelled { padding: 0 8px; }
 button.kite-files-tool:disabled { opacity: 0.38; }
@@ -75,6 +78,7 @@ button.kite-files-crumb.current { font-weight: 600; }
 .kite-files-side, .kite-files-content { background-color: @kf_surface; }
 .kite-files-side { padding: 6px 4px 8px 8px; }
 .kite-files-side scrolledwindow, .kite-files-side viewport { background: transparent; border: none; }
+.kite-files-side list.kite-sidebar { padding-left: 2px; }   /* icons on the tab icon's column */
 /* the same 36 px, 5 px rows as every KiteOS side bar (A5-15) */
 .kite-files-side list.kite-sidebar > row { min-height: 36px; border-radius: 5px; }
 .kite-files-side list.kite-sidebar > row:drop(active) { box-shadow: inset 0 0 0 2px @kf_accent; }

@@ -453,19 +453,28 @@ def slashed(*layers):
     return [cut(list(layers), SLASH_GAP), SLASH]
 
 
+def turn_on_centres(pts, a):
+    """PTS turned A degrees round the icon's centre (8, 8), staying on the same
+    pixel row or column as the unturned shape. A shape drawn on pixel centres
+    (x 8.5) lands on 7.5 after a half or three-quarter turn, so Back sat a row
+    above Forward and Down a column left of Up (owner, 2026-12-04): those two
+    turns move back by 1 px across the shape. The turned points are rounded
+    first: rotp gives 7.9999..., which snapped a whole pixel off."""
+    dx, dy = {180: (1, 0), 270: (0, 1)}.get(a % 360, (0, 0))
+    return [(round(x, 6) + dx, round(y, 6) + dy) for x, y in rotp(pts, a)]
+
+
 def s_arrow(a):
     # Drawn on pixel centres (x 8.5) so the 1 px shaft and both arms of the head
     # are symmetric after snapping (owner, 2026-12-04: the head was a pixel wider
-    # on one side), and the turned points rounded first: rotp gives 7.9999...,
-    # which snapped a whole pixel off and tilted go-previous's shaft.
-    def turn(pts):
-        return [(round(x, 6), round(y, 6)) for x, y in rotp(pts, a)]
-    return pline(turn([(8.5, 13.5), (8.5, 2.5)])) + pline(turn([(4.5, 6.5), (8.5, 2.5), (12.5, 6.5)]))
+    # on one side).
+    return (pline(turn_on_centres([(8.5, 13.5), (8.5, 2.5)], a))
+            + pline(turn_on_centres([(4.5, 6.5), (8.5, 2.5), (12.5, 6.5)], a)))
 
 
 def s_chevron(a):
     # on pixel centres, both arms 4 px (the snapped 4.25/11.75 gave arms of 4 and 3)
-    return pline(rotp([(4.5, 10.5), (8.5, 6.5), (12.5, 10.5)], a))
+    return pline(turn_on_centres([(4.5, 10.5), (8.5, 6.5), (12.5, 10.5)], a))
 
 
 def s_page():

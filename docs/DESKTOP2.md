@@ -997,6 +997,14 @@ a sensor).
 
 ## State and open points
 
+**2026-12-04: arrows and Files' icon column (owner, on the Fujitsu, kite-shell 2.0.5).**
+`kite-icons.py` turns one up-arrow (and one chevron) round (8, 8); drawn on pixel centres
+(x 8.5), the 180° and 270° turns landed on 7.5, so Back sat a row above Forward and Down a
+column left of Up. `turn_on_centres()` moves those two turns back 1 px across the shape.
+Files: the tab icon, Back, New and the side bar's icons start on one column, 22 px from the
+window's edge (address and command rows padded 14 px on the left, the side bar's list 2 px).
+Measured in a probe window (all four at x 107) and tried on the Fujitsu.
+
 **2026-12-04: Files, two-line names and drag to pin (owner, on the Fujitsu, kite-shell 2.0.4).**
 Names under icons in Files stop at two lines with "…" at the end (`hug.MAX_LINES = 2`),
 cut by Pango (`view.grid_layout`: WORD_CHAR wrap, END ellipsis, height -2) and drawn by
