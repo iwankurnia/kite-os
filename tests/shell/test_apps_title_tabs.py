@@ -214,3 +214,18 @@ def test_the_strip_asks_before_tearing_out():
     back = text[text.index("def dropped_back"):]
     assert "kitetabs.tear_tolerance(text_scale())" in back and "kitetabs.drop_on_strip(" in back
     assert "kitetabs.nearest_slot(" in back and "self.on_reorder(" in back
+
+
+def test_a_leave_with_the_pointer_still_on_the_tab_does_not_end_the_hover():
+    """The hover loop (a terminal at 100 % CPU, 2026-12-04): the close button
+    appeared, the layout moved, a leave arrived, the button hid, the tab came
+    back under the pointer, and so on. Only a pointer outside the tab ends it."""
+    assert kitetabs.pointer_inside(0, 0, 160, 36) and kitetabs.pointer_inside(159, 35, 160, 36)
+    assert not kitetabs.pointer_inside(160, 10, 160, 36) and not kitetabs.pointer_inside(10, -1, 160, 36)
+    assert not kitetabs.pointer_inside(-3, 10, 160, 36)
+    ui = open(os.path.join(ROOT, "ui", "kiteui.py"), encoding="utf-8").read()
+    leave = ui[ui.index("    def _leave(self, _w, event):"):ui.index("    # ------------------------------------------------------ drag and drop")]
+    assert "kitetabs.pointer_inside" in leave and "get_pointer()" in leave
+    assert leave.index("pointer_inside") < leave.index('remove_class("hover")')
+    enter = ui[ui.index("    def _enter(self, _w, _event):"):ui.index("    def _leave(self, _w, event):")]
+    assert 'has_class("hover")' in enter              # already hovered: nothing to redo

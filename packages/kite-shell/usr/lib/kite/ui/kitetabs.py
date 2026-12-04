@@ -192,6 +192,13 @@ def drop_on_strip(x, y, window, bar_bottom, tolerance):
     return y <= bar_bottom + tolerance
 
 
+def pointer_inside(x, y, width, height):
+    """Is the point (x, y), in a tab's own coordinates, on a tab WIDTH by HEIGHT?
+    A "leave" for a pointer that still is on the tab (the layout moved by a
+    pixel when the close button appeared) must not end the hover."""
+    return 0 <= x < width and 0 <= y < height
+
+
 def nearest_slot(x, slots):
     """The index of the tab nearest X along the row; SLOTS are the tabs'
     (left, right) in order. A place over a tab is that tab; between or past

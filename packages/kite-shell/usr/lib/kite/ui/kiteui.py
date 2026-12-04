@@ -39,6 +39,8 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
+import kitetabs  # noqa: E402  (GTK-free, in this folder)
+
 CSS = os.environ.get("KITE_UI_CSS", "/usr/share/kite/ui/kite-ui.css")
 _loaded = False
 _css_files = set()          # each CSS file is put on the screen once (apps sharing kite-apphost)
@@ -1031,13 +1033,31 @@ class TitleTab(Gtk.EventBox):
         return False
 
     def _enter(self, _w, _event):
-        self.outer.get_style_context().add_class("hover")
-        self._show_close()
+        ctx = self.outer.get_style_context()
+        if not ctx.has_class("hover"):
+            ctx.add_class("hover")
+            self._show_close()
         return False
 
     def _leave(self, _w, event):
-        if event.detail != Gdk.NotifyType.INFERIOR:
-            self.outer.get_style_context().remove_class("hover")
+        if event.detail == Gdk.NotifyType.INFERIOR:
+            return False
+        # The close button appearing moves things by a pixel or two; the
+        # compositor then reports a "leave" although the pointer is still on
+        # the tab. Hiding the button on it brings the tab back under the
+        # pointer, which shows the button again, and so on without end (a
+        # terminal at 100 % CPU, 2026-12-04). Only a pointer that really is
+        # outside the tab ends the hover.
+        try:
+            x, y = self.get_pointer()
+            alloc = self.get_allocation()
+            if kitetabs.pointer_inside(x, y, alloc.width, alloc.height):
+                return False
+        except (AttributeError, TypeError):
+            pass
+        ctx = self.outer.get_style_context()
+        if ctx.has_class("hover"):
+            ctx.remove_class("hover")
             self._show_close()
         return False
 

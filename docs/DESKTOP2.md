@@ -1800,3 +1800,21 @@ fetches the catalogue but **no icons**, found on the device 2026-12-04) and
   is dated 2025-08-08, so a stable system re-downloads little or nothing. **Battery**: no
   timer, daemon or polling; the pool loads once when App Centre first needs it
   (about 1 s to parse without the system cache, tens of milliseconds with it).
+
+## Tab hover loop (2026-12-04, kite-shell 2.0.13)
+
+A new Terminal window froze at 100 % of a core on the Fujitsu (1.25 scale), a
+few seconds after opening, and held `org.kiteos.Terminal` so no other one could
+start ("Failed to register: Timeout was reached"). `gdb -p` showed the main
+thread in `gtk_main_do_event` and a tooltip label; faulthandler samples showed
+`kiteui.py` `_enter` and `_show_close`. The title-bar tab (`TitleTab`) shows its
+close button only under the pointer; the button changes the layout by a pixel,
+the compositor reports a `leave-notify` although the pointer is still on the
+tab, the handler hid the button, the tab came back under the pointer, and so on.
+Now `_leave` asks where the pointer is (`get_pointer()`) and ignores the leave
+while it is still on the tab (`kitetabs.pointer_inside`, tested); `_enter` does
+nothing when the tab is already hovered. Files, Text Editor and Terminal share
+the strip, so all three get the fix. Not reproduced in an isolated test (own
+bus, nested `cage`), so the loop itself is inferred from the trace: check on
+the device that a new Terminal stays idle (`top`) with the pointer resting on
+its tab strip.
