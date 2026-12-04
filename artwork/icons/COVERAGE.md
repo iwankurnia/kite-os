@@ -13,7 +13,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 |---|---|
 | alias | 171 |
 | left to the app | 8 |
-| present | 370 |
+| present | 371 |
 
 | name | status | wanted by |
 |---|---|---|
@@ -279,6 +279,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `insert-text-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `install-debian` | alias | (b) ISO list: calamares-settings-debian |
 | `kite-apps` | present | (a) kite-storage |
+| `kite-brightness-auto-symbolic` | present | (a) kite-shell |
 | `kite-calc` | present | (a) kite-shell |
 | `kite-camera` | present | (a) kite-shell |
 | `kite-camera-switch-symbolic` | present | (a) kite-shell |

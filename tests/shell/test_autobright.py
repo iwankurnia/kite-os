@@ -110,31 +110,119 @@ def test_points_roundtrip_and_unit_guard():
 
 
 # ---------------------------------------------------------- hysteresis --
+def run_until(brain, end):
+    """Let the brain's own checks run up to END; the targets it chose."""
+    out = []
+    while brain.next_check is not None and brain.next_check <= end:
+        want = brain.tick(brain.next_check)
+        if want is not None:
+            out.append(want)
+    return out
+
+
 def test_first_reading_counts_then_small_moves_ignored():
     brain = ab.Brain(unit="vendor")
-    assert brain.on_light(8) is not None
-    assert brain.on_light(8) is None
-    assert brain.on_light(9) is None or True              # tiny change: either way no flicker below the step
+    assert brain.on_light(8, now=0) is not None
+    assert brain.on_light(8, now=1) is None
     first = brain.target
-    assert brain.on_light(0) is not None                  # a real change in the light
-    assert brain.target != first
+    # a real change of light counts only once both means have held past the
+    # band (8 s for darker), and not before
+    assert brain.on_light(0, now=30) is None
+    assert brain.next_check is not None
+    assert run_until(brain, 30 + ab.DARKEN_HOLD_S - 1) == []
+    assert run_until(brain, 90) != []
+    assert brain.target < first
 
 
 def test_small_target_change_is_ignored():
     brain = ab.Brain(unit="lux")
-    brain.on_light(200)
+    brain.on_light(200, now=0)
     held = brain.target
-    assert brain.on_light(210) is None
+    assert brain.on_light(210, now=1) is None             # inside the 10 % band
+    assert brain.next_check is None
+    assert brain.tick(now=30) is None
     assert brain.target == held
+
+
+# The Fujitsu's sensor in an evening room, recorded 2026-12-04 (half-second
+# samples, lux): 8 and 0 taking turns every 1.5 to 9 s.
+FLICKER = [(4, 8), (4, 0), (7, 8), (4, 0), (4, 8), (4, 0), (4, 8), (4, 0), (12, 8), (13, 0), (16, 8), (4, 0),
+           (4, 8), (4, 0), (4, 8), (4, 0), (8, 8), (4, 0), (4, 8), (4, 0), (3, 8), (8, 0), (12, 8), (4, 0),
+           (8, 8), (4, 0), (3, 8), (4, 0), (4, 8), (4, 0), (4, 8), (4, 0), (4, 8), (12, 0), (19, 8), (17, 0),
+           (6, 0), (4, 8), (4, 0), (4, 8), (4, 0), (4, 8), (8, 0), (4, 8), (11, 0), (4, 8), (4, 0), (4, 8), (1, 0)]
+
+
+def test_recorded_flicker_keeps_the_brightness_still():
+    """Twelve minutes of the recorded flicker: at most one settling change
+    (the first reading's level giving way to the average); the first version
+    swung between 15 and 29 % nine times."""
+    brain = ab.Brain(unit="lux")
+    t, changes, wakes = 0.0, [], 0
+    events = []
+    for _ in range(5):
+        for n, lux in FLICKER:
+            events.append((t, lux))
+            t += n * 0.5
+    brain.on_light(events[0][1], now=0)
+    for when, lux in events[1:]:
+        while brain.next_check is not None and brain.next_check < when:
+            wakes += 1
+            want = brain.tick(brain.next_check)
+            if want is not None:
+                changes.append(want)
+        want = brain.on_light(lux, now=when)
+        if want is not None:
+            changes.append(want)
+    assert len(changes) <= 1
+    assert wakes / (t / 60) < 20                          # checks every 2 s, only while past the band
+
+
+def test_lights_on_is_quick_lights_off_is_gentle():
+    brain = ab.Brain(unit="lux")
+    brain.on_light(5, now=0)
+    dim = brain.target
+    brain.on_light(500, now=30)
+    ups = run_until(brain, 40)
+    assert ups and ups[-1] > dim                          # within 10 s, in one go
+    assert len(ups) == 1
+    bright = brain.target
+    brain.on_light(5, now=100)
+    assert run_until(brain, 100 + ab.DARKEN_HOLD_S - 1) == []
+    downs = run_until(brain, 100 + ab.LONG_S + 30)       # about the long window to settle
+    assert len(downs) >= 2 and downs[-1] < bright         # dims in steps
+    assert abs(downs[-1] - ab.target_for(5, [], "lux")) <= ab.HYSTERESIS
+
+
+def test_a_short_dip_does_not_dim():
+    brain = ab.Brain(unit="lux")
+    brain.on_light(200, now=0)
+    assert brain.on_light(5, now=30) is None              # a hand over the sensor...
+    assert run_until(brain, 33) == []
+    assert brain.on_light(200, now=33) is None            # ...gone after 3 s
+    assert run_until(brain, 90) == []
+
+
+def test_mean_light_is_time_weighted():
+    samples = [(0, 0.0), (5, 10.0)]
+    assert ab.mean_light(samples, 10, 10) == 5.0
+    assert ab.mean_light(samples, 10, 2) == 10.0
+    assert ab.mean_light([], 10, 10) is None
+
+
+def test_bands_have_a_floor_in_the_dark():
+    up, down = ab.bands(0)
+    assert up == 1.0 and down == -1.0                    # 0 lux never "drops" further
+    up, down = ab.bands(100)
+    assert round(up, 3) == 110 and round(down, 3) == 80
 
 
 def test_user_adjustment_is_learnt_and_sets_target():
     brain = ab.Brain(unit="lux")
     assert not brain.on_user(70)                          # no light read yet
-    brain.on_light(200)
+    brain.on_light(200, now=0)
     assert brain.on_user(75)
     assert brain.target == 75
-    assert brain.on_light(200) is None                    # the same light: stays where the owner put it
+    assert brain.on_light(200, now=1) is None             # the same light: stays where the owner put it
     assert ab.target_for(200, brain.points, "lux") == 75
 
 

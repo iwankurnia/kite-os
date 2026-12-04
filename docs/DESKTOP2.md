@@ -981,9 +981,18 @@ a sensor).
   dimmer-light points at most as bright, and at most 8 points are kept
   (oldest dropped). The curve is the owner's points plus the default anchors
   squeezed between them, joined linearly: monotonic by construction.
-- **Changes**: a target within 3 per cent of the last one is ignored; a real
-  change fades over about 1 s in 10 steps (a timer exists only during the
-  fade). Brightness is set as `media.py` does (logind `SetBrightness`, then
+- **Changes** (rewritten 2026-12-04, kite-shell 2.0.6, after the Fujitsu's sensor
+  flipped between 0 and 8 lux every few seconds and the screen followed every flip):
+  as Android's AutomaticBrightnessController, the brightness follows an "ambient"
+  light that moves only when both the 2 s and the 60 s time-weighted mean of the
+  readings (sum(lux x seconds) / seconds; owner's window) have stayed past a band
+  round it (+10 % / -20 %, at least 1 lux) for 4 s (brighter) or 8 s (darker).
+  Brighter follows the 2 s mean (one step), darker the 60 s mean (steps over about a
+  minute). A target within 3 per cent of the last one is ignored; brightening fades
+  over 1 s, dimming over 3 s. A recorded 2-minute trace of the flicker, replayed for
+  12 minutes: 9 swings before, 1 settling change after (`test_autobright.py`).
+  Battery: a check every 2 s only while the newest reading is outside the band
+  (about 11 a minute in that flicker, none in steady light), plus the fades. Brightness is set as `media.py` does (logind `SetBrightness`, then
   the fallbacks).
 - **Battery cost**: nothing without a sensor or with Auto off. Otherwise no
   polling and no idle timer: wake-ups are sensor changes (only while claimed),
@@ -996,6 +1005,12 @@ a sensor).
   Fujitsu.
 
 ## State and open points
+
+**2026-12-04: icons (owner, on the Fujitsu, kite-shell 2.0.6).** Rotation lock redrawn
+(a phone, or a padlock of the same rows 4-11, between two turning arrows,
+`s_turn_arrow`); Auto brightness has its own `kite-brightness-auto` (a sun with an "A");
+Best performance is a full-size outlined bolt (`rpoly` rounding is for convex shapes and
+had shrunk the bolt to 8 px).
 
 **2026-12-04: arrows and Files' icon column (owner, on the Fujitsu, kite-shell 2.0.5).**
 `kite-icons.py` turns one up-arrow (and one chevron) round (8, 8); drawn on pixel centres

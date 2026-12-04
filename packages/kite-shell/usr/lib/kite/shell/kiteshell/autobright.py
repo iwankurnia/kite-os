@@ -23,8 +23,10 @@ there is no timer and no polling: the sensor is claimed only while the
 screen is on, unlocked, not idle-dimmed and the computer not asleep (the
 sensor is read by the kernel driver/iio-sensor-proxy only while claimed, at
 its own slow rate); the only wake-ups are the sensor's changes, logind's
-PrepareForSleep, the lock screen appearing or going, the dim state file, and
-one 1 s fade (10 small steps) after a real change of light. A one-shot
+PrepareForSleep, the lock screen appearing or going, the dim state file, a
+check every 2 s while the newest reading is outside the band round the
+light being followed (stopped as soon as it is back inside or the change
+is taken), and a fade after a real change (1 s up, 3 s down). A one-shot
 1.5 s timer follows each owner adjustment to store the final value.
 """
 import json
@@ -39,11 +41,29 @@ SENSOR_PATH = "/net/hadess/SensorProxy"
 LOCK_NAME = "org.kiteos.Lock"
 
 HYSTERESIS = 3          # per cent: smaller moves of the target are ignored
+# Light smoothing as Android's AutomaticBrightnessController does it (owner,
+# 2026-12-04: the Fujitsu's sensor flips between 0 and 8 lux every few seconds
+# and the screen followed every flip). The light that counts ("ambient") moves
+# only when the readings stay past a dead band round it long enough:
+SHORT_S = 2.0           # the short and long time-weighted means of the readings
+LONG_S = 60.0           # (Android: 10 s; owner, 2026-12-04: a minute, sum(lux x s) / s.
+                        # The Fujitsu's 0/8 lux flicker: replayed on a recorded trace,
+                        # 9 swings in 12 minutes with the raw readings, 1 with means)
+BRIGHTEN_BAND = 0.10    # brighten when the light is 10 % above the ambient...
+DARKEN_BAND = 0.20      # ...dim when it is 20 % below (Android's defaults)
+MIN_BAND = 1.0          # and at least this far, so a dark room's 0 is not "20 % of 0"
+BRIGHTEN_HOLD_S = 4.0   # ...and both means have stayed there this long (Android: 4 s, 8 s)
+DARKEN_HOLD_S = 8.0
+STEP_S = 0.5            # how finely the hold is checked back in time
+POLL_S = 2.0            # look again this often while the light is past the band (the
+                        # means move with no new reading): a wake-up every 2 s, only then
 MAX_POINTS = 8
 SIMILAR = 0.5           # log2 distance: points this close count as the same light
 MIN_PERCENT = 5         # automatic brightness never goes to a dark screen
-FADE_MS = 1000
+FADE_MS = 1000          # brightening fades in 1 s...
 FADE_STEPS = 10
+DARKEN_FADE_MS = 3000   # ...dimming slowly, over 3 s, as Android ramps down
+DARKEN_FADE_STEPS = 15
 LEARN_DELAY_MS = 1500
 
 # (light, per cent). Lux: dark room, dim lamp, office, bright room, daylight.
@@ -198,37 +218,136 @@ def wants_claim(on, sensor, awake, locked, dimmed):
     return bool(on and sensor and awake and not locked and not dimmed)
 
 
+def mean_light(samples, now, horizon):
+    """The time-weighted mean of the readings over the last HORIZON seconds.
+    SAMPLES are (time, light) in order; a reading holds until the next one
+    (iio-sensor-proxy only sends changes). None without readings."""
+    if not samples:
+        return None
+    start = now - horizon
+    total = weight = 0.0
+    for i, (t, light) in enumerate(samples):
+        end = samples[i + 1][0] if i + 1 < len(samples) else now
+        a, b = max(t, start), min(end, now)
+        if b > a:
+            total += light * (b - a)
+            weight += b - a
+    if weight <= 0:
+        return samples[-1][1]
+    return total / weight
+
+
+def bands(ambient):
+    """(brighten above, dim below) round the ambient light."""
+    up = max(ambient * (1 + BRIGHTEN_BAND), ambient + MIN_BAND)
+    down = min(ambient * (1 - DARKEN_BAND), ambient - MIN_BAND)
+    return up, down
+
+
 class Brain:
-    """What to do with a light reading or an owner's adjustment. No I/O."""
+    """What to do with a light reading or an owner's adjustment. No I/O; time
+    is passed in (NOW, seconds, monotonic) so it can be tested.
+
+    After on_light() or tick(), next_check is the time to call tick() again
+    (a hold that may complete with no new reading), or None."""
 
     def __init__(self, points=None, unit="lux"):
         self.unit = unit
         self.points = [list(p) for p in (points or [])]
         self.level = None           # the last light reading
+        self.ambient = None         # the light the brightness follows
+        self.samples = []           # (time, reading), the last LONG_S seconds
         self.target = None          # the per cent last aimed at
+        self.next_check = None
 
     def set_unit(self, unit, points=None):
         if unit != self.unit:
             self.unit = unit
             self.points = [list(p) for p in (points or [])]
             self.target = None
+            self.ambient = None
+            self.samples = []
 
-    def on_light(self, level):
+    @staticmethod
+    def _now(now):
+        if now is None:
+            import time
+            now = time.monotonic()
+        return now
+
+    def on_light(self, level, now=None):
         """A reading: the new target per cent, or None to leave things (the
         first reading after a claim always counts)."""
+        now = self._now(now)
         self.level = float(level)
-        want = target_for(self.level, self.points, self.unit)
-        if self.target is not None and abs(want - self.target) < HYSTERESIS:
+        self.samples.append((now, self.level))
+        if self.ambient is None:
+            self.ambient = self.level
+            self.next_check = None
+            return self._aim(force=True)
+        return self.tick(now)
+
+    def tick(self, now=None):
+        """Look again whether the light has moved past its band for long
+        enough: the new target per cent or None. Sets next_check.
+
+        Both the short and the long mean must be past the band, and must have
+        been for the whole hold. Brightening then follows the short mean (a
+        room lit up is bright at once); dimming the long one (slowly, in
+        steps, as the long mean comes down)."""
+        now = self._now(now)
+        self.next_check = None
+        if self.ambient is None or not self.samples:
+            return None
+        # keep what the long mean needs over the longest hold
+        keep = now - LONG_S - DARKEN_HOLD_S - STEP_S
+        while len(self.samples) > 1 and self.samples[1][0] <= keep:
+            self.samples.pop(0)
+        up, down = bands(self.ambient)
+
+        def means(t):
+            return mean_light(self.samples, t, SHORT_S), mean_light(self.samples, t, LONG_S)
+
+        for brighter, hold in ((True, BRIGHTEN_HOLD_S), (False, DARKEN_HOLD_S)):
+            def past(m):
+                return (m[0] >= up and m[1] >= up) if brighter else (m[0] <= down and m[1] <= down)
+            if not past(means(now)):
+                continue
+            since = now
+            while since > now - hold and past(means(since - STEP_S)):
+                since -= STEP_S
+            if now - since >= hold - 1e-9:
+                short, long_ = means(now)
+                self.ambient = short if brighter else long_
+                self._watch_latest(now)            # dimming goes on in steps
+                return self._aim()
+            self.next_check = now + POLL_S
+            return None
+        self._watch_latest(now)
+        return None
+
+    def _watch_latest(self, now):
+        """The newest reading is past the band round the light followed but
+        the means are not (yet): they move without a new reading, so look again."""
+        up, down = bands(self.ambient)
+        latest = self.samples[-1][1]
+        if latest >= up or latest <= down:
+            self.next_check = now + POLL_S
+
+    def _aim(self, force=False):
+        want = target_for(self.ambient, self.points, self.unit)
+        if not force and self.target is not None and abs(want - self.target) < HYSTERESIS:
             return None
         self.target = want
         return want
 
     def on_user(self, percent):
-        """The owner set PERCENT: remember it for the light now. False when
-        no light has been read yet."""
+        """The owner set PERCENT: remember it for the light now (the smoothed
+        light, not the last flicker). False when no light has been read yet."""
         if self.level is None:
             return False
-        self.points = learn(self.points, self.level, percent)
+        light = self.ambient if self.ambient is not None else self.level
+        self.points = learn(self.points, light, percent)
         self.target = int(percent)
         return True
 
@@ -236,6 +355,9 @@ class Brain:
         """The sensor was let go: the next reading counts afresh."""
         self.target = None
         self.level = None
+        self.ambient = None
+        self.samples = []
+        self.next_check = None
 
 
 # ------------------------------------------------------------- the glue --
@@ -265,6 +387,7 @@ class Part:
         self.brain = Brain()
         self.unit = None
         self.fade_id = 0
+        self.check_id = 0
         self.learn_id = 0
         self.pending = None
         self.level = None
@@ -423,14 +546,35 @@ class Part:
             self.brain.set_unit(unit, parse_points(text, unit))
         if "LightLevel" in props and self.unit:
             self.level = props["LightLevel"]
-            want = self.brain.on_light(self.level)
-            if want is not None:
-                self.fade_to(want)
+            self.decided(self.brain.on_light(self.level))
+
+    def decided(self, want):
+        """Act on the brain's answer and wait for its next look, if any: a
+        one-shot timer only while a change of light is being held."""
+        from gi.repository import GLib
+        import time
+        if want is not None:
+            self.fade_to(want)
+        if self.check_id:
+            GLib.source_remove(self.check_id)
+            self.check_id = 0
+        if self.brain.next_check is not None and self.claimed:
+            delay = max(0.05, self.brain.next_check - time.monotonic())
+            self.check_id = GLib.timeout_add(int(delay * 1000) + 1, self.on_check)
+
+    def on_check(self):
+        self.check_id = 0
+        if self.claimed:
+            self.decided(self.brain.tick())
+        return False
 
     def release(self):
-        from gi.repository import Gio
+        from gi.repository import Gio, GLib
         self.claimed = False
         self.cancel_fade()
+        if self.check_id:
+            GLib.source_remove(self.check_id)
+            self.check_id = 0
         self.brain.released()
         if self.bus is None:
             return
@@ -462,7 +606,8 @@ class Part:
         light = media.brightness()
         if not light._usable():
             return
-        steps = fade_values(light.percent, target)
+        darker = target < light.percent
+        steps = fade_values(light.percent, target, DARKEN_FADE_STEPS if darker else FADE_STEPS)
         if len(steps) == 1:
             light.set_auto(steps[0])
             return
@@ -475,7 +620,8 @@ class Part:
             self.fade_id = 0
             return False
         tick()
-        self.fade_id = GLib.timeout_add(FADE_MS // FADE_STEPS, tick)
+        self.fade_id = GLib.timeout_add((DARKEN_FADE_MS // DARKEN_FADE_STEPS) if darker
+                                        else (FADE_MS // FADE_STEPS), tick)
 
     # ---- learning ----
     def on_user(self, percent):

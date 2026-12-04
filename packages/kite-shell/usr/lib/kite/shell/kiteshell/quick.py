@@ -2448,7 +2448,7 @@ def _make_card(app):
                 wanted.append(self.touchmode)
             from . import autobright
             if autobright.available():
-                self.autobright.set("display-brightness-symbolic", "Auto brightness", autobright.enabled())
+                self.autobright.set("kite-brightness-auto-symbolic", "Auto brightness", autobright.enabled())
                 wanted.append(self.autobright)
             from . import thememode
             theme = thememode.current()

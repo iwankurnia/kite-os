@@ -850,13 +850,27 @@ S_PLANE = [(8, 0.9), (9.1, 2.3), (9.1, 5.7), (14.9, 9.3), (14.9, 10.9), (9.1, 9.
            (10.9, 14.7), (8, 13.9), (5.1, 14.7), (5.1, 13.5), (6.9, 12.1), (6.9, 9.3), (1.1, 10.9), (1.1, 9.3),
            (6.9, 5.7), (6.9, 2.3)]
 sym("status", "airplane-mode", xf(rpoly(S_PLANE, 0.5), "rotate(45 8 8)"))
-# Rotation lock (quick settings, kiteshell/tablet.py): a tablet standing up, with a
-# turning arrow over its top right (rotation allowed) or a small padlock (locked)
-S_TABLET = box(1.5, 5.5, 6.5, 9, 1.5) + line(4, 12.4, 5.5, 12.4)
-sym("status", "rotation-allowed", S_TABLET + arc(9.5, 6, 3.5, 300, 90)
-    + pline([(11.6, 4.6), (13, 6.1), (14.4, 4.6)]))
-sym("status", "rotation-locked", S_TABLET + box(9.5, 5.5, 5.5, 4.6, 1.2)
-    + arc(12.25, 5, 1.6, 270, 90) + line(10.65, 5, 10.65, 5.6) + line(13.85, 5, 13.85, 5.6))
+# Rotation lock (quick settings, kiteshell/tablet.py; redrawn 2026-12-04, owner: the
+# tablet with an arrow over its corner looked odd): a phone between two turning arrows
+# that run over and under it (rotation allowed); the same arrows round a padlock (locked).
+def s_turn_arrow(a0, a1, r=6.5):
+    """A clockwise arc round the middle with an arrow head at its end."""
+    tip = polar(8, 8, r, a1)
+    t = math.radians(a1)
+    back = (-math.cos(t), -math.sin(t))          # against the clockwise direction
+    arms = []
+    for turn in (40, -40):
+        c, sn = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+        d = (back[0] * c - back[1] * sn, back[0] * sn + back[1] * c)
+        arms.append((tip[0] + 2.3 * d[0], tip[1] + 2.3 * d[1]))
+    return arc(8, 8, r, a0, a1) + pline([arms[0], tip, arms[1]])
+
+
+S_TURN_ARROWS = s_turn_arrow(305, 50) + s_turn_arrow(125, 230)
+sym("status", "rotation-allowed", S_TURN_ARROWS + box(5, 4, 6, 8, 1.3) + line(7.3, 10.3, 8.7, 10.3))
+# the padlock in the middle of the arrows' rows 1-14: rows 4-11, as the phone above
+sym("status", "rotation-locked", S_TURN_ARROWS + box(5, 7, 6, 5, 1.1)
+    + arc(8, 6.0, 1.5, 270, 90) + line(6.5, 6.0, 6.5, 7.4) + line(9.5, 6.0, 9.5, 7.4))
 # Mobile hotspot (Settings > Network): a point sending out waves to both sides, as Windows 11's
 sym("status", "network-wireless-hotspot", circle(8, 8, 1.6),
     arc(8, 8, 4.1, 225, 315), arc(8, 8, 4.1, 45, 135), arc(8, 8, 6.7, 232, 308), arc(8, 8, 6.7, 52, 128))
@@ -874,6 +888,11 @@ for _l in range(0, 101, 10):
 sym("status", "battery-missing", s_battery(), line(5.5, 6.5, 8.5, 9.5, 1) + line(8.5, 6.5, 5.5, 9.5, 1))
 sym("status", "display-brightness",
     ring(8, 8, 2.9) + "".join(line(*polar(8, 8, 5.5, a), *polar(8, 8, 6.7, a)) for a in range(0, 360, 45)))
+# Automatic brightness (quick settings, owner 2026-12-04: it shared the sun with Light
+# mode): a bigger sun with an "A" in it, as phones mark it.
+sym("status", "kite-brightness-auto",
+    ring(8, 8, 4.6) + "".join(line(*polar(8, 8, 6.4, a), *polar(8, 8, 7.4, a)) for a in range(0, 360, 45))
+    + pline([(6.1, 10.7), (8, 5.3), (9.9, 10.7)]) + line(6.9, 9.0, 9.1, 9.0))
 _p, _q = circles_meet((7.2, 9), 5.4, (10.2, 6), 4.4)
 sym("status", "night-light", arcp((7.2, 9), _p, _q) + arcp((10.2, 6), _p, _q)
     + line(12.9, 1.7, 12.9, 4.7, 1.2) + line(11.4, 3.2, 14.4, 3.2, 1.2))
@@ -888,7 +907,10 @@ sym("status", "power-profile-power-saver",
     + line(2.6, 13.4, 8.6, 7.4, 1.4))
 sym("status", "power-profile-balanced",
     arc(8, 9.6, 6, -100, 100) + line(8, 9.6, 8, 5.4) + circle(8, 9.6, 1.3))
-sym("status", "power-profile-performance", rpoly(S_BOLT, 0.6))
+# a full-size bolt in outline like the other two modes (owner, 2026-12-04: too small;
+# rpoly's rounding is for convex shapes and ate the bolt's two inner corners)
+S_BOLT_BIG = [(9.6, 1.5), (3.4, 9.2), (7.6, 9.2), (6.4, 14.5), (12.6, 6.8), (8.4, 6.8)]
+sym("status", "power-profile-performance", rline(S_BOLT_BIG, 0.5, closed=True))
 sym("status", "changes-prevent", s_padlock())
 sym("status", "changes-allow", s_padlock(True))
 # The warning triangle off the grid, so its point stays on the middle line
