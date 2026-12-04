@@ -161,7 +161,9 @@ class Page(BasePage):
             ("arrangement", "Several screens", "arrangement left right mirror duplicate extend external "
                                                 "projector second screen only this screen only win+p"),
             ("main", "Main screen", "primary main display taskbar start notifications desktop icons"),
-            ("saver_rate", "Lower refresh rate in Battery saver", "60 hz battery saver power 120 hz")) + \
+            ("saver_rate", "Lower refresh rate in Battery saver", "60 hz battery saver power 120 hz"),
+            ("auto_brightness", "Adjust brightness automatically",
+             "auto brightness light sensor ambient adaptive dim bright")) + \
         nightpanel.ROWS
 
     def build(self):
@@ -242,6 +244,13 @@ class Page(BasePage):
                                                 "and at its own rate again afterwards",
                                   widgets.switch(saver_on, self.on_saver_rate)))
             self.body.pack_start(widgets.section("Battery", card), False, False, 0)
+        if self.light_sensor():
+            card = kiteui.Card()
+            card.add_row(self.row("auto_brightness", "Follows the room's light and learns from the brightness you "
+                                  "choose; the sensor is only read while the screen is in use",
+                                  widgets.switch(util.wf_bool("kite-shell", "auto_brightness", True),
+                                                 self.on_auto_brightness)))
+            self.body.pack_start(widgets.section("Brightness", card), False, False, 0)
         self.body.pack_start(widgets.note(
             "A change is tried first: if you do not confirm it within 15 seconds, it is undone."),
             False, False, 0)
@@ -343,6 +352,18 @@ class Page(BasePage):
         """Saved at once, no keep-or-go-back question: the shell simply moves."""
         kiteui.run_async(lambda: util.wf_set(MAIN_SETTING[0], MAIN_SETTING[1], name),
                          lambda _ok: self.on_screen and not self.applying and self.reload())
+
+    @staticmethod
+    def light_sensor():
+        """Only a computer with an ambient light sensor has the switch."""
+        try:
+            from kiteshell import autobright
+            return autobright.has_sensor()
+        except ImportError:
+            return False
+
+    def on_auto_brightness(self, on):
+        kiteui.run_async(lambda: util.wf_set("kite-shell", "auto_brightness", "true" if on else "false"))
 
     def on_saver_rate(self, on):
         """Saved for this account; the screen follows at once if Battery

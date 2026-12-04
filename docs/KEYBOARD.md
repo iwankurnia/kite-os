@@ -6,7 +6,9 @@ from the bottom of the screen when a text field gets the focus and slides away
 when the focus leaves the field. Switched off, it never appears.
 
 In tablet mode (2026-12-04) the keyboard works by itself, without the tile: see
-"Tablet mode" below.
+"Tablet mode" below. On any computer with a touch screen it also comes by itself
+whenever no physical keyboard is attached, and it steps aside when you type on a
+physical keyboard: see "Automatic" below.
 
 ## What it does
 
@@ -241,7 +243,92 @@ All pass AA (4.5 for text, 3 for icons). The pressed key (mix of the key and the
 accent, 40 %) works out at about 9.0 (light) and 6.2 (dark), also above AA. The taskbar
 chevron is the bar's own text colour on its surface (about 14 or more).
 
+### Automatic: a touch screen without a keyboard (2026-12-04)
+
+Owner's decisions, built as written.
+
+- **Scope.** On any computer with a touch screen the keyboard is on whenever no
+  physical keyboard is attached. A USB or Bluetooth keyboard counts as attached; a
+  laptop's own keyboard is always there, so a laptop never changes. Tablet mode
+  (switch or tablet chassis, above) counts as "automatic on" too. A touch screen is a
+  direct input (`INPUT_PROP_DIRECT`) that reports fingers (multi-touch, or a single
+  touch that is not a pen); a pen digitiser alone is not one
+  (`tablet.touch_screens()`). It is looked for once, when the shell starts.
+- **One watch, not two.** `tablet.KeyboardWatcher` (inotify on `/dev/input`, looked at
+  again 600 ms after the last change, `has_keyboard()` from `/proc/bus/input/devices`)
+  now serves every listener: tablet mode on a chassis without the switch, and the
+  keyboard. It runs only while there is a touch screen and Automatic is on, stops with
+  its last listener, and nothing at all runs on a computer without a touch screen, a
+  tablet chassis or an accelerometer. The keyboard's condition is `osk.set_condition(
+  "detached", ...)` and is separate from rotation: rotation still follows tablet mode
+  only.
+- **The switch.** `[kite-shell] osk_auto = true|false` (missing: true), written by
+  Settings > Keyboard > On-screen keyboard > "Show the on-screen keyboard
+  automatically" (`kite-shell-config set kite-shell osk_auto ...`; the shell follows
+  at once, no restart). Automatic off: the tile is exactly what it was (the saved
+  `osk`), and tablet mode no longer forces the keyboard.
+- **The tile while Automatic is in force** (a touch screen exists and the switch is on).
+  The keyboard is on when something automatic says so (tablet mode, or no keyboard on a
+  touch screen) or the saved tile is on (so a touch laptop that had the tile on keeps
+  it). Tapping the tile forces it on or off **for the session** and writes nothing; the
+  next keyboard attach or detach, a change of tablet mode, or a change of the switch
+  hands control back to Automatic. The tile always shows what is in force now.
+  Without a touch screen the tile is the saved `osk`, as before.
+- **A restart allowance.** `kite-osk`'s crash limiter (three starts a minute) is reset
+  by these changes, so plugging a keyboard in and out is never mistaken for a crash loop.
+
+### Hiding while you type on a physical keyboard (2026-12-04)
+
+While a text field is active, a key press on a physical keyboard hides the board until
+the next text field is entered (the Android behaviour). A modifier key alone (Shift,
+Ctrl, Alt, Super, locks) does not count.
+
+- **Mechanism: `zwp_input_method_context_v1.grab_keyboard`.** Checked in Wayfire 0.9.0's
+  source, `plugins/protocols/input-method-v1.cpp` (the tag's file): `grab_keyboard()`
+  (lines 128 to 135) creates the `wl_keyboard` resource and connects two signals;
+  `on_keyboard_key` (lines 163 to 177), on `pre_client_input_event_signal`, sends the key
+  to the grab and sets `ev->carried_out = true`, so **the application gets nothing from the
+  keyboards while the grab is on: every key must be passed back** with `context.key`
+  (`handle_im_key`, lines 107 to 112, `wlr_seat_keyboard_notify_key`); `on_keyboard_modifiers`
+  (lines 179 to 190) sends modifiers, `check_send_keymap` (192 to 217) sends the keymap of
+  the keyboard in use (a `wl_keyboard` v1 object: no `repeat_info`, so repeat stays the
+  application's own, from the seat's `wl_keyboard`, exactly as now).
+  `core/seat/keyboard.cpp` (lines 36 to 80) sets the seat's keyboard (and so the keymap
+  the application uses) before the signal for every keyboard, so passing keys back keeps
+  the right keymap. Compositor shortcuts are handled before the signal and never reach
+  the grab.
+- **kite-osk's own virtual keyboard comes back through the grab** (it is one more keyboard
+  to Wayfire, same code path). Backspace, Enter and the arrows from the board are
+  therefore passed back like any key, and told apart from typing by (key, time): the
+  board chooses the time of each press it sends and remembers the last 32. Typing on the
+  board never hides it (checked in the VM: Backspace on the board leaves it up). Letters
+  from the board are `commit_string`, which is not a key at all.
+- **Always passed back first, unchanged** (time, key, state; modifiers with their four
+  masks), then looked at (`oskmodel.Grab`). The modifiers event is sent by the
+  compositor directly as well; passing it back keeps it in order with the keys that were
+  delayed by the extra hop, so Shift+letter cannot lose its Shift. An error in the
+  hiding is caught and printed; the key has already gone on.
+- **When it is on.** The grab is taken for each new text-field context and ends with it
+  (Wayfire destroys it on deactivate; a killed kite-osk releases held keys,
+  `deactivate(im_killed)`). After a physical key hid the board the grab stays, passing
+  keys back, until the field is left. `KITE_OSK_NOGRAB=1` in kite-osk's environment turns
+  the grab off (a diagnosis switch: no hiding, nothing else changes).
+- **Risk to know about.** With the grab on, every key of a focused text field goes through
+  kite-osk (one extra hop through a Python process, a fraction of a millisecond when the
+  process is idle). If kite-osk is stuck, typing stalls until it recovers; if it dies,
+  Wayfire destroys the grab and keys flow normally again. The VM check typed
+  "hello World" over the virtual keyboard (`wtype`) with Shift and key timing intact;
+  only a real keyboard, a real touch screen and a Chromebook can show the feel.
+
 ## Battery
+
+Automatic adds, only on a computer with a touch screen and with the switch on, one inotify
+watch on `/dev/input` (the same one tablet mode already used on a tablet chassis): the shell
+wakes when an input device comes or goes, with one 600 ms one-shot per change, and never
+otherwise. On a computer without a touch screen nothing is added. The keyboard grab costs
+no wake-ups while no key is pressed; each key press in a focused text field, with the
+board's process running, is two extra messages through kite-osk (the process is the same
+59 MB as before and only exists while the keyboard is wanted).
 
 Event-driven only. Tile off: no keyboard process, no timer, no animation; the
 only thing that stays is the idle plug-in (a little extra protocol traffic when
@@ -260,7 +347,24 @@ nothing by starting `kite-osk` on first activate, if you want that.
 
 ## Tested
 
-Unit tests: `tests/shell/test_osk_model.py`, `test_osk_wl.py`,
+Automatic and the grab (2026-12-04): unit tests for the wanted() rule with Automatic on
+and off, the tile override and its hand-back, touch-screen and keyboard detection from
+`/proc/bus/input/devices` text (touch laptop, pen only, touchpad, single-touch panel),
+the shared watcher's listeners, and the grab's forwarding, hiding and echo logic
+(`test_osk_model.py`, `test_osk_shell.py`, `test_tablet.py`). In the test VM, with a fake
+`/proc/bus/input/devices` (`KITE_PROC`) and a fake `/dev/input` directory (`KITE_DEV_INPUT`)
+to stand in for a touch screen: no keyboard starts kite-osk with the saved tile off; attach
+stops it, detach starts it, again and again (no crash-limiter lock-out); the tile forces
+it off with the keyboard detached and on with one attached, and a new attach or detach
+hands control back; Automatic off makes the tile write the saved `osk` again; the Settings
+switch writes `osk_auto` and the shell follows. On the real shell, typing "hello World"
+through `wtype` into the Text Editor with the board up passed every key and the Shift
+through and hid the board; tapping the board's letter and Backspace did not hide it.
+**Only a real device can show:** a real touch screen being found, a real USB or Bluetooth
+keyboard coming and going, the feel of typing through the grab on a Chromebook, a Qt or
+GTK 4 field.
+
+Earlier unit tests: `tests/shell/test_osk_model.py`, `test_osk_wl.py`,
 `test_osk_shell.py` (36 tests). Live, in the VMware test VM (2026-12-04): the
 tile switches `kite-osk` on and off; the keyboard shows on focus and hides on
 leave in a GTK 3 window, the Text Editor, the Start menu's search box and

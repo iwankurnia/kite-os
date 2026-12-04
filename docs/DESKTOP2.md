@@ -952,6 +952,49 @@ Music. Full notes in [CAMERA.md](CAMERA.md).
 - **Packages**: nothing new (Video's GStreamer set). `KITE_CAMERA_TEST=videotestsrc[,2]`
   shows a test picture in place of a camera.
 
+## Automatic brightness (2026-12-04)
+
+`kiteshell/autobright.py`. On by default only on a computer with an ambient
+light sensor (an iio device with an `in_illuminance*` file or a name like
+`als`, `acpi-als`, `light`, read from sysfs). Without one (the Chromebook, a
+VM) nothing starts. The choice is `auto_brightness` in `[kite-shell]` of
+`shell.ini` (missing = on), written by the **Auto brightness** quick settings
+tile and the **Settings > Display > Brightness** switch (both shown only with
+a sensor).
+
+- **Sensor**: iio-sensor-proxy `ClaimLight` / `ReleaseLight`, `LightLevel` in
+  `PropertiesChanged`; unit `lux` or `vendor` (the Fujitsu's coarse 0, 8, 16).
+  Claimed only while Auto is on, the computer awake (logind `PrepareForSleep`),
+  the screen unlocked (the `org.kiteos.Lock` session-bus name is the lock
+  screen) and not idle-dimmed (`$XDG_RUNTIME_DIR/kite-idle-dim`, written by
+  `kite-idle-sleep dim`, watched with inotify). The idle dim and the undim
+  therefore work on top of Auto and nothing fights them.
+- **Curve**: anchors on a log scale of light (`log2(1 + level)`). Lux defaults
+  0 lx 15 %, 10 lx 30 %, 50 lx 45 %, 200 lx 60 %, 1000 lx 80 %, 5000 lx 100 %;
+  vendor 0 20 %, 8 40 %, 16 55 %, 32 70 %, 64 85 %, 128 100 %. Never below 5 %.
+- **Learning**: a move of the slider or a brightness key (`Brightness.set_percent`
+  / `step`, which tell the hooks; the automatic `set_auto` does not) is stored
+  1.5 s later as a point (light, per cent) in
+  `~/.local/state/kite/autobrightness.json` (with the unit; points of the other
+  unit are ignored). A new point replaces points within half a doubling of its
+  light, forces brighter-light points to be at least as bright and
+  dimmer-light points at most as bright, and at most 8 points are kept
+  (oldest dropped). The curve is the owner's points plus the default anchors
+  squeezed between them, joined linearly: monotonic by construction.
+- **Changes**: a target within 3 per cent of the last one is ignored; a real
+  change fades over about 1 s in 10 steps (a timer exists only during the
+  fade). Brightness is set as `media.py` does (logind `SetBrightness`, then
+  the fallbacks).
+- **Battery cost**: nothing without a sensor or with Auto off. Otherwise no
+  polling and no idle timer: wake-ups are sensor changes (only while claimed),
+  `PrepareForSleep`, the lock name, the dim file, and the short fade. Not
+  yet handled: the screen switched off by the compositor (DPMS) on mains
+  while unlocked and undimmed still keeps the sensor claimed. Real cost needs
+  the Fujitsu to measure.
+- Tests: `tests/shell/test_autobright.py` (pure logic). Not yet tried on
+  a screen, in the VM (no sensor there, so it must show nothing) or on the
+  Fujitsu.
+
 ## State and open points
 
 **2026-12-04: Fujitsu ARROWS Tab Q7311/FB (FARQ27011) test device (owner, live USB, 2.0.0).**
@@ -1005,6 +1048,20 @@ windows (floating ones are not moved). Not tied to tablet mode yet: hook
 (programs bind text-input at start), so sign out and in once after updating.
 About 59 MB resident while on, no wake-ups. Touch not tried (no touch screen in
 the VM). Details: [KEYBOARD.md](KEYBOARD.md).
+
+**2026-12-04: on-screen keyboard, Automatic (owner).** On any computer with a touch screen the
+keyboard is on while no physical keyboard is attached (USB and Bluetooth count; a laptop's own
+keyboard never changes), as well as in tablet mode. `[kite-shell] osk_auto` (missing: on;
+Settings > Keyboard > On-screen keyboard) turns it off. While Automatic is in force the Keyboard
+tile forces the keyboard for the session only; the next keyboard attach or detach (or a tablet-mode
+change) hands control back. The one inotify watch on `/dev/input` is shared with the tablet-chassis
+fallback and runs only with a touch screen and Automatic on; a computer without a touch screen runs
+nothing; rotation still follows tablet mode only. While a text field is active a key on a physical
+keyboard hides the board until the next field, through Wayfire 0.9's `grab_keyboard` (every key and
+modifiers event is passed back to the application unchanged; the board's own virtual-keyboard keys
+are told apart by (key, time)); `KITE_OSK_NOGRAB=1` turns the grab off. Battery: one inotify watch
+only on a touch-screen computer, two extra messages per key press while kite-osk runs, no wake-ups
+otherwise. Details and the Wayfire source check: [KEYBOARD.md](KEYBOARD.md).
 
 **2026-12-03: a drag raises the window under it (owner).** Hold a drag (a
 file, text, a picture: anything dragged with the Wayland data device) over
@@ -1317,3 +1374,166 @@ Found on the way:
   desktop-in-memory protection (kite-ui-protect names xfwm4 and picom).
 - Nothing here has run on real hardware. Smoothness and battery use can only
   be judged on the Chromebook.
+
+## Touch mode: the touch screen as a touchpad (2026-12-04)
+
+On a computer with a touch screen (an input with `INPUT_PROP_DIRECT` that
+reports finger positions; `kiteshell/tablet.py` `touch_screens`), quick
+settings has a **Touchpad mode** tile; computers without one do not show it.
+Off (the default) is today's behaviour: touches reach the apps as touches.
+On, the whole screen works like a laptop touchpad:
+
+- one finger slides: the pointer moves relative to where it is, faster for a
+  quicker finger (a smoothstep gain, 0.9x for slow movements up to 2.9x for a
+  flick; `speed` option);
+- a quick tap: left click; two fingers tap: right click; three: middle click;
+- two fingers slide: smooth scroll (direction and tap-to-click follow Mouse
+  and touchpad settings, `[input] natural_scroll`, `tap_to_click`);
+- tap, then touch again and slide: drag with the left button held (as
+  libinput: the tap's press is held for 220 ms for a second touch; a tap
+  that nothing follows is released then, so a tap-drag on a file is one
+  press, not a double click).
+
+A pen is not touched: it reaches the compositor as tablet events, not touch
+events, and keeps working directly.
+
+How it is wired. The choice is `touch_mode = touchscreen|touchpad` in
+`~/.config/kite/shell.ini` `[kite-shell]` (`kiteshell/touchmode.py`, written
+with `kite-shell-config set`). `kite-shell-config build` puts the compositor
+plug-in `kite-touchpad` in Wayfire's plug-in list on a computer with a touch
+screen and hands it the mode (`[kite-touchpad] mode`, see the long press below). The plug-in
+(`compositor/kite-wayfire/src/kite-touchpad.cpp`, gestures in
+`kite-touchpad-gesture.hpp`, checked by `tests/touchpad-gesture.cpp`) sets
+`input_event_signal<wlr_touch_{down,motion,up}_event>::mode = IGNORE`
+(Wayfire 0.9 `src/core/seat/touch.cpp`), so no client and none of Wayfire's
+own touch gestures see the touch, and drives one virtual `wlr_pointer`
+(`wlr_pointer_init`, announced on the backend's `new_input` as the
+virtual-pointer protocol does in `core.cpp`) through its own motion, button,
+axis and frame signals. Wayfire's cursor then does what it does for a mouse:
+pointer focus with enter, leave and hover, bindings, implicit grabs, the
+cursor back on screen. The virtual pointer also gives a touch-only computer
+the seat's pointer capability, without which clients ignore pointer events.
+
+Battery: without a touch screen the plug-in is not loaded. In touchpad mode: a few multiplications per touch event,
+one 220 ms one-shot timer after a tap, nothing while the screen is untouched.
+Measured: not on a device; the cost is arithmetic on events Wayfire already
+handles.
+
+Limits: touch positions are scaled by the size of the output the pointer is
+on; Wayfire's edge swipes and three-finger touch gestures are off in touchpad
+mode; Task view and the on-screen keyboard are then used with the pointer.
+Only a real touch screen shows the feel (gain, slop and tap times are
+constants in `touchpad_config_t`).
+
+Quick settings is now 356 px wide (tiles 102 px, was 326 and 92) and the
+switch in a detail page's head sits 22 px from the card's edge (was 16).
+
+### Long press is a right click (touchscreen mode)
+
+In Touchscreen mode (the default) a long press is a right click, as in
+Windows: one finger held still (within 14 px) for 500 ms. A second finger,
+a movement past 14 px or lifting early cancels it with no side effect, so a
+title-bar drag (kite-decor hands a drag past its threshold to Wayfire's
+move plug-in) and every other gesture are untouched.
+
+The `kite-touchpad` plug-in is now loaded on every computer with a touch
+screen (kite-shell-config uses the tile's detection, `touchmode.has_touch_screen`;
+none without one) and gets the mode as `[kite-touchpad] mode`, read when the
+first finger goes down. In touchscreen mode touches are not IGNOREd: they go
+to the apps exactly as before. When the timer (one one-shot per touch-down,
+cancelled by the second finger, movement or lift) runs out, the plug-in sends
+`wlr_seat_touch_notify_cancel` to the app that has the finger (wlroots 0.18
+`types/seat/wlr_seat_touch.c`: it sends `wl_touch.cancel` and drops that
+client's touch points, so the rest of the touch reaches the app as nothing and
+the lift cannot activate a button), warps the pointer to the finger, and
+presses and releases the right button on the plug-in's virtual pointer.
+Wayfire still gets the lift, so its own finger state and focus stay
+consistent; the movement after the long press is IGNOREd. No growing-circle
+hint is drawn: it would need a surface or render hook for every touch.
+
+Battery: a few comparisons per touch event and one 500 ms one-shot timer per
+touch; nothing while the screen is untouched.
+
+Open: a long press that starts on a kite-decor title-bar button and is then
+lifted there still reaches that button (decorations are scene nodes, not
+clients, so the cancel does not reach them). Timing and slop are checked by
+`tests/touchpad-gesture.cpp` (`longpress_t`); the feel needs a real touch
+screen.
+
+## Dragging a window by finger (2026-12-04)
+
+Bug (Fujitsu Q7311): a finger drag on a title bar made the window jump to
+where the mouse pointer last was. Cause: Wayfire 0.9's move plugin takes the
+grab point of a client-requested move (`move_request`) from
+`last_input_press_position`, which it stores in its raw touch-down listener
+(`move.cpp`, `on_raw_touch_down`) through `get_global_input_coords()`. The raw
+signal fires before the finger is registered (`touch.cpp`, `emit_device_event_signal`
+precedes `finger_state.update`), so that function falls back to the hidden
+mouse cursor. The window then moved by the offset between cursor and finger.
+
+Fix (`kite-decor.cpp`, `on_raw_touch_down`): the decor listens to the same raw
+touch-down signal and warps the hidden cursor under the first finger (layout
+coordinates from the touch device's output, or the whole layout), so the move
+plugin records the right grab point. `move_request` is unchanged, so edge snap,
+workspace switch and maximised snap-off work with a finger. Order matters:
+`wf::signal::provider_t` emits in connection order (`signal-provider.hpp`,
+`push_back` and `for_each`), plugins are initialised in plugin-list order
+(`plugin-loader.cpp`, stable sort by order hint) and kite-decor is listed before
+`move`; a per-output plugin like move connects only once its output exists.
+Compile- and unit-checked only; the feel needs the Fujitsu (no touch device in
+the VM test bed).
+
+## Dragging a tile to another desktop in Task view (2026-12-04)
+
+Owner: "in Task view, when I drag a window tile to another workspace, it moves
+to that workspace." Drag a tile (mouse, touch or pen) and let it go on a
+thumbnail in the strip: the window moves to that desktop, Task view stays open,
+the tile fades out of this desktop's view and the target thumbnail is drawn
+again. A drop anywhere else, or on the current desktop's own thumbnail, does
+what it did before.
+
+Mechanism (Wayfire 0.9.0): `scale` drags a tile with
+`wf::move_drag::core_drag_t` (`plugins/scale/scale.cpp`: `drag_helper`,
+`start_drag` in `handle_pointer_motion`, `handle_input_released`), obtained as
+`wf::shared_data::ref_ptr_t<core_drag_t>`, so one instance is shared by every
+plug-in that asks for it. `kite-scale-titles` asks for it and listens to
+`drag_motion_signal` (position, in layout coordinates) and `drag_done_signal`
+(`grab_position`, `focused_output`, `main_view`; `move-drag-interface.hpp`).
+The GTK strip gets no pointer events while the compositor holds the drag, so
+the decision is the compositor's.
+
+- The shell publishes the thumbnails' rectangles over the existing Wayfire IPC
+  (`kite-scale-titles/drop-zones`, in the output's own coordinates, with
+  `output-id`), when Task view opens, whenever the strip is laid out again
+  (60 ms debounce) and an empty list when it closes. The strip's corner is
+  worked out from the output's `workarea` (`strip_origin`: the layer-shell
+  surface is anchored to the bottom only, so it is centred in the work area with
+  its bottom `STRIP_MARGIN` above it). `drop_zones()` builds the list.
+- On `drag_done` the plug-in moves the window only if the tile had come away
+  from its place (`!is_view_held_in_place()`, scale's 200 px snap-off), scale is
+  on for that output and the point is inside a zone other than the current
+  desktop: `wset->move_to_workspace(view, {desktop, y})`, with the view put in
+  the same hide filter a desktop switch uses and `scale_update_signal` emitted,
+  so scale lays the others out again and the tile fades. The window's children
+  go with it (topmost parent). Otherwise scale's own handler runs as before.
+- Highlight: `kite-scale-titles/drop-watch` (same watcher pattern as
+  `kite-peek/watch`) sends `{"event":"drop-target","desktop":n|-1}` only when
+  the desktop under a held tile changes; the card is drawn with an accent fill
+  and ring. The shell opens the watch with Task view and closes it with it.
+- The strip's pictures refresh from the view events the shell already watches
+  (`view-workspace-changed`, `view-geometry-changed`); the click-through holes
+  on the backdrop are recalculated after those too (`schedule_holes`).
+
+Battery: nothing runs while Task view is closed; no timer in the plug-in. While
+open: one IPC call per strip layout change and one event per change of the
+desktop under a held tile.
+
+Tests: `compositor/kite-wayfire/tests/drop-zones.cpp` (hit-testing, edges,
+overlap, parsing and refusal of bad messages; `meson test`),
+`tests/shell/test_taskview_logic.py` (`strip_origin`, `drop_zones`). The feel
+and the strip's corner (it relies on the work area in `list-outputs`) are
+checked in the VM: open Task view with two or more windows and two desktops,
+drag a tile with the mouse onto another desktop's thumbnail (it should light up
+while the tile is over it), let go; the window should be on that desktop, Task
+view open and the tile gone. Also: a drop on the current thumbnail or on empty
+space, a drag that never leaves the tile, Escape/close, then Task view again.

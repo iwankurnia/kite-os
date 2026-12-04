@@ -223,6 +223,64 @@ class Visibility:
         return self.shown
 
 
+# Keys that are only modifiers or locks: pressing one is not typing.
+MODIFIER_KEYCODES = frozenset((29, 42, 54, 56, 97, 100, 125, 126, 58, 69, 70))
+
+
+class Grab:
+    """The keyboard grab of an active text field (zwp_input_method_context_v1
+    .grab_keyboard): the compositor gives the input method every key and
+    modifiers event of every keyboard, physical or virtual, instead of the
+    application. Wayfire 0.9 sends them as the keyboards produce them
+    (plugins/protocols/input-method-v1.cpp); nothing reaches the application
+    unless it is passed back with context.key / context.modifiers, so EVERY
+    event is forwarded first, unchanged (time, key, state, the modifier masks),
+    and only then looked at.
+
+    A press on a physical keyboard ends the on-screen keyboard until the next
+    text field (the Android behaviour): ON_TYPING() is called once per context.
+    The on-screen keyboard's own virtual-keyboard presses come back through
+    the grab too; they are told apart by (key, time), because kite-osk chose
+    the time it sent them with (own()). Taps on the board never hide it.
+
+    FORWARD_KEY(time, code, state), FORWARD_MODS(depressed, latched, locked,
+    group) and ON_TYPING() are the Wayland side; no compositor is needed to
+    test this."""
+
+    REMEMBER = 32
+
+    def __init__(self, forward_key, forward_mods, on_typing):
+        self.forward_key, self.forward_mods, self.on_typing = forward_key, forward_mods, on_typing
+        self.own_keys = []
+        self.typed = False
+
+    def reset(self):
+        """A new text field (context): typing may hide the board again."""
+        self.own_keys = []
+        self.typed = False
+
+    def own(self, code, time):
+        """kite-osk is about to send this key through its virtual keyboard."""
+        self.own_keys.append((code, time & 0xFFFFFFFF))
+        del self.own_keys[:-self.REMEMBER]
+
+    def key(self, time, code, state):
+        """One grabbed key event; True when it hid the board."""
+        self.forward_key(time, code, state)
+        mark = (code, time & 0xFFFFFFFF)
+        if mark in self.own_keys:
+            self.own_keys.remove(mark)
+            return False                       # our own key coming back
+        if state == 1 and not self.typed and code not in MODIFIER_KEYCODES:
+            self.typed = True
+            self.on_typing()
+            return True
+        return False
+
+    def modifiers(self, depressed, latched, locked, group):
+        self.forward_mods(depressed, latched, locked, group)
+
+
 # input-method-v1's content purpose (text-input-v1/v3 content_purpose)
 PURPOSE_DIGITS, PURPOSE_NUMBER, PURPOSE_PHONE = 2, 3, 4
 

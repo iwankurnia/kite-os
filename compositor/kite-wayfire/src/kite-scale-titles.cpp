@@ -52,6 +52,26 @@
 //                               background for the shell's wallpaper), written
 //                               to $XDG_RUNTIME_DIR/kite-taskview/; answers
 //                               {"path", "windows"}
+//   kite-scale-titles/drop-zones {"output-id", "zones": [{"x", "y", "width",
+//                               "height", "desktop"}]}   where a window tile
+//                               dropped in Task view moves its window to a
+//                               desktop: the strip's thumbnails, in the
+//                               output's own coordinates. The shell sends them
+//                               when Task view opens or the strip changes and
+//                               an empty list when it closes. Wayfire's scale
+//                               drags a tile with wf::move_drag::core_drag_t,
+//                               shared by every plug-in that asks for it
+//                               (wf::shared_data::ref_ptr_t): its drag_done
+//                               signal says where the pointer was when the
+//                               tile was let go. A drop in a zone (other than
+//                               the desktop the window is on, and only once the
+//                               tile has come away from its place) moves the
+//                               window there and hides its tile; anywhere else
+//                               scale does what it did before.
+//   kite-scale-titles/drop-watch   this connection then receives
+//                               {"event": "drop-target", "desktop": n|-1}
+//                               while a tile is held over a zone (-1: none),
+//                               for the shell to mark that thumbnail.
 //
 // Each label is drawn with cairo into a texture once when Task view opens,
 // again when the title changes or the picture's width changes by more than a
@@ -93,9 +113,11 @@
 #include <wayfire/workspace-set.hpp>
 
 #ifdef KITE_HAVE_IPC
+#include <wayfire/plugins/common/move-drag-interface.hpp>
 #include <wayfire/plugins/common/shared-core-data.hpp>
 #include <wayfire/plugins/ipc/ipc-helpers.hpp>
 #include <wayfire/plugins/ipc/ipc-method-repository.hpp>
+#include "kite-drop-zones.hpp"
 #endif
 
 #include <wayfire/nonstd/wlroots-full.hpp>
@@ -994,16 +1016,25 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         wf::get_core().connect(&on_plugin_activation);
 #ifdef KITE_HAVE_IPC
         register_ipc();
+        drag_helper->connect(&on_drag_motion);
+        drag_helper->connect(&on_drag_done);
 #endif
     }
 
     void fini() override
     {
 #ifdef KITE_HAVE_IPC
-        for (auto m : {"select", "state", "close-selected", "workspace", "switch", "desktop-picture"})
+        for (auto m : {"select", "state", "close-selected", "workspace", "switch", "desktop-picture",
+                       "drop-zones", "drop-watch"})
         {
             ipc->unregister_method(IPC + m);
         }
+
+        on_drag_motion.disconnect();
+        on_drag_done.disconnect();
+        on_client_gone.disconnect();
+        drop_watchers.clear();
+        zones.clear();
 
 #endif
         on_plugin_activation.disconnect();
@@ -2234,6 +2265,127 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         ipc->register_method(IPC + "workspace", on_switch);
         ipc->register_method(IPC + "switch", on_switch);
         ipc->register_method(IPC + "desktop-picture", on_picture);
+        ipc->register_method(IPC + "drop-zones", on_zones);
+        ipc->register_method(IPC + "drop-watch", on_watch);
+        ipc->connect(&on_client_gone);
+    }
+
+    // ---------------------------------------- a tile dropped on a desktop --
+    //
+    // Nothing here runs unless a tile is being dragged in Task view (the
+    // drag's own signals) or the shell calls it: no timer, no polling.
+
+    kite::drop_zones_t zones;
+    std::set<wf::ipc::client_interface_t*> drop_watchers;
+    wf::shared_data::ref_ptr_t<wf::move_drag::core_drag_t> drag_helper; // scale's own
+    int drop_hover = -1;
+
+    wf::ipc::method_callback on_zones = [this] (const nlohmann::json& data)
+    {
+        const auto error = zones.parse(data);
+        if (!error.empty())
+        {
+            return wf::ipc::json_error(error);
+        }
+
+        set_drop_hover(-1);
+        return wf::ipc::json_ok();
+    };
+
+    wf::ipc::method_callback_full on_watch = [this] (nlohmann::json, wf::ipc::client_interface_t *client)
+    {
+        if (client)
+        {
+            drop_watchers.insert(client);
+        }
+
+        return wf::ipc::json_ok();
+    };
+
+    wf::signal::connection_t<wf::ipc::client_disconnected_signal> on_client_gone =
+        [this] (wf::ipc::client_disconnected_signal *ev) { drop_watchers.erase(ev->client); };
+
+    // The desktop whose thumbnail is under P (layout coordinates) on OUT:
+    // -1 when none, when scale is not on there, or when it is the desktop the
+    // windows are on now (a drop there changes nothing).
+    int drop_target(wf::output_t *out, wf::point_t p) const
+    {
+        if (!out || zones.empty() || !scaling.count(out) ||
+            ((zones.output_id() >= 0) && ((uint32_t)zones.output_id() != out->get_id())))
+        {
+            return -1;
+        }
+
+        const auto origin = wf::origin(out->get_layout_geometry());
+        const int d = zones.hit(p.x - origin.x, p.y - origin.y);
+        const auto ws = out->wset()->get_current_workspace();
+        return ((d >= 0) && (d < out->wset()->get_workspace_grid_size().width) && (d != ws.x)) ? d : -1;
+    }
+
+    void set_drop_hover(int desktop)
+    {
+        if (desktop == drop_hover)
+        {
+            return;
+        }
+
+        drop_hover = desktop;
+        nlohmann::json event;
+        event["event"]   = "drop-target";
+        event["desktop"] = desktop;
+        for (auto c : drop_watchers)
+        {
+            c->send_json(event);
+        }
+    }
+
+    wf::signal::connection_t<wf::move_drag::drag_motion_signal> on_drag_motion =
+        [this] (wf::move_drag::drag_motion_signal *ev)
+    {
+        // Only once the tile has come away from its place (scale's snap-off).
+        const bool free = !drag_helper->is_view_held_in_place();
+        set_drop_hover(free ? drop_target(drag_helper->current_output, ev->current_position) : -1);
+    };
+
+    wf::signal::connection_t<wf::move_drag::drag_done_signal> on_drag_done =
+        [this] (wf::move_drag::drag_done_signal *ev)
+    {
+        set_drop_hover(-1);
+        const bool free = !drag_helper->is_view_held_in_place();
+        const int d     = free ? drop_target(ev->focused_output, ev->grab_position) : -1;
+        wayfire_toplevel_view view = ev->main_view ? wf::find_topmost_parent(ev->main_view) : nullptr;
+        if ((d >= 0) && view && view->is_mapped() && (view->get_output() == ev->focused_output))
+        {
+            move_to_desktop(ev->focused_output, view, d);
+        }
+    };
+
+    // Moves VIEW to desktop D of OUT and lays Task view out again without it:
+    // the same hiding a switch of desktop uses, so the tile fades out and the
+    // others settle (the shell's strip redraws from the compositor's view
+    // events).
+    void move_to_desktop(wf::output_t *out, wayfire_toplevel_view view, int d)
+    {
+        auto wset = out->wset();
+        const auto here = wset->get_current_workspace();
+        if (hover_view == view)
+        {
+            stop_hover();
+        }
+
+        if (selected == view)
+        {
+            clear_selection();
+        }
+
+        hide_views  = {view};
+        hide_output = out;
+        hide_after  = here;
+        wset->move_to_workspace(view, {d, here.y});
+        scale_update_signal update;
+        out->emit(&update);
+        hide_views.clear();
+        hide_output = nullptr;
     }
 
     // {"x", "y", "output-id"}: answers {"scale": on after the switch,

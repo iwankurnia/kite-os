@@ -18,14 +18,25 @@ if it dies, at most three times a minute); when it is off, or the shell
 ends, `kite-osk` is stopped. While it is off there is no keyboard process, no
 timer and no animation; only the idle plug-in above stays loaded.
 
-Tablet mode (kiteshell/tablet.py) calls `set_condition("tablet", True/False)`.
-While "tablet" is True the keyboard is on whatever the tile says (nothing has
-to be switched on by hand once the keyboard is detached), and the tile shows
-it on. Clicking the tile in tablet mode switches the keyboard off (and on
-again) until tablet mode ends: that choice is kept for the session only. In
-laptop mode the tile works as it always did. Any other named condition is
-still an extra "and": the keyboard runs only while the tile is on AND every
-such condition is true.
+Automatic (2026-12-04): a second key, `osk_auto` (missing: true), says that on a
+computer with a touch screen the keyboard follows what is plugged in:
+
+    osk_auto  true | false         (missing: on)
+
+While Automatic is on and the computer has a touch screen (kiteshell/tablet.py
+looks: nothing runs on a computer without one), the keyboard is shown whenever
+no physical keyboard is attached (USB and Bluetooth keyboards count as
+attached; a laptop's own keyboard is always attached) and in tablet mode
+(kiteshell/tablet.py calls `set_condition("tablet", True/False)` for the
+switch or tablet chassis, `set_condition("detached", ...)` for no keyboard on
+a touch screen). The saved tile (`osk`) still turns it on beside that, so a
+laptop with a touch screen and a keyboard behaves as it always did.
+Tapping the Keyboard tile forces it on or off for the session; the next
+keyboard attach or detach, or tablet mode coming or going, hands control back
+to Automatic. With Automatic off, or on a computer with no touch screen, the
+tile works as it always did (the saved `osk`, written by kite-shell-config).
+Any other named condition is still an extra "and": the keyboard runs only
+while it is wanted AND every such condition is true.
 
     kite-shell-action osk-toggle        (the shell's action) switch it
     python3 -m kiteshell.osk status     on | off
@@ -40,6 +51,8 @@ import sys
 import time
 
 KEY = "osk"
+AUTO_KEY = "osk_auto"
+AUTO_CONDITIONS = ("tablet", "detached")     # set_condition() names that mean "Automatic: on"
 PROGRAM = os.environ.get("KITE_OSK_BIN", "/usr/lib/kite/shell/kite-osk")
 SHELL_CONFIG = os.environ.get("KITE_SHELL_CONFIG_BIN", "kite-shell-config")
 TITLE = "Keyboard"
@@ -54,17 +67,25 @@ def chosen(values):
     return str((values or {}).get(KEY, "")).strip().lower() in ("true", "1", "yes", "on")
 
 
+def auto_chosen(values):
+    """Whether Automatic is on (missing: on)."""
+    value = str((values or {}).get(AUTO_KEY, "")).strip().lower()
+    return value not in ("false", "0", "no", "off")
+
+
 _conditions = {}
-_dismissed = False          # tablet mode, and the tile was clicked off in it
+_override = None            # the tile, tapped while Automatic is in force: True, False or None (follow it)
+_watching = False           # the touch screen / keyboard watch is running (kiteshell/tablet.py)
 
 
 def set_condition(name, ok):
     """The hook (see the module text). Returns the new state of wanted().
-    A new "tablet" True forgets an earlier switch-off in tablet mode; a change
-    reaches the keyboard process at once."""
-    global _dismissed
-    if name == "tablet":
-        _dismissed = False
+    A change of an Automatic condition ("tablet", "detached") hands control
+    back to Automatic; a change reaches the keyboard process at once."""
+    global _override
+    if name in AUTO_CONDITIONS and bool(ok) != bool(_conditions.get(name)):
+        _override = None
+        fresh_start()                          # a keyboard came or went: not a crash loop
     _conditions[name] = bool(ok)
     if _runner is not None:
         _runner.apply()
@@ -73,23 +94,53 @@ def set_condition(name, ok):
     return wanted()
 
 
+def fresh_start():
+    """A change someone made (not a crash) gives kite-osk a fresh restart allowance."""
+    if _runner is not None:
+        _runner.backoff = Backoff()
+
+
 listeners = []              # called when a condition changes (the quick settings tile)
+
+
+def set_watching(on):
+    """tablet.py: whether it is watching for a keyboard (Automatic is in
+    force). Without it the tile only writes the saved choice."""
+    global _watching, _override
+    if bool(on) != _watching:
+        _watching = bool(on)
+        _override = None
+    for fn in list(listeners):
+        fn()
 
 
 def tablet():
     return bool(_conditions.get("tablet"))
 
 
-def wanted(values=None, conditions=None, dismissed=None):
-    """Whether kite-osk should be running."""
+def automatic(values=None):
+    """Whether Automatic is in force now: on in shell.ini and a watch is running."""
+    if values is None:
+        from . import shellconf
+        values = shellconf.values()
+    return _watching and auto_chosen(values)
+
+
+def wanted(values=None, conditions=None, dismissed=None, override=None):
+    """Whether kite-osk should be running. OVERRIDE (True/False) is the tile
+    tapped while Automatic is in force; DISMISSED=True is the same as
+    OVERRIDE=False."""
     if values is None:
         from . import shellconf
         values = shellconf.values()
     conds = _conditions if conditions is None else conditions
-    off = _dismissed if dismissed is None else dismissed
-    others = all(v for k, v in conds.items() if k != "tablet")
-    if conds.get("tablet"):
-        return (not off) and others
+    if override is None:
+        override = False if dismissed else (_override if conditions is None and dismissed is None else None)
+    others = all(v for k, v in conds.items() if k not in AUTO_CONDITIONS)
+    if auto_chosen(values):
+        if override is not None:
+            return override and others
+        return (any(conds.get(k) for k in AUTO_CONDITIONS) or chosen(values)) and others
     return chosen(values) and others
 
 
@@ -194,22 +245,25 @@ _app = None
 
 
 def switch(command="toggle", done=None):
-    """Set the tile (kite-shell-config set kite-shell osk ...) without
-    blocking the shell; DONE(bool on) afterwards. False for a bad command."""
-    global _dismissed
+    """Set the tile without blocking the shell; DONE(bool on) afterwards.
+    While Automatic is in force the tile forces the keyboard for this session
+    only (the saved choice is left as it was); otherwise it writes the saved
+    choice (kite-shell-config set kite-shell osk ...). False for a bad command."""
+    global _override
     from . import shellconf
-    value = next_value(command, wanted())          # what is on screen now, tablet mode included
+    value = next_value(command, wanted())          # what is on screen now
     if value is None:
         return False
-    if tablet():
-        _dismissed = value == "false"              # this session's tablet mode only
+    if automatic(shellconf.values()):
+        _override = value == "true"
+        fresh_start()
         if _runner is not None:
             _runner.apply()
         for fn in list(listeners):
             fn()
         if done is not None:
             done(value == "true")
-        return True                                # tablet mode: the saved tile is left as it was
+        return True
     from gi.repository import Gio, GLib
     try:
         proc = Gio.Subprocess.new([SHELL_CONFIG, "set", "kite-shell", KEY, value],
@@ -235,6 +289,10 @@ def start(app):
     _runner = Runner()
 
     def on_keys(keys):
+        if AUTO_KEY in keys:
+            global _override
+            _override = None                   # a new Automatic choice starts afresh
+            _runner.apply()
         if KEY in keys:
             _runner.backoff = Backoff()        # a new switch gets a fresh start
             _runner.apply()

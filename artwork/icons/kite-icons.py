@@ -271,7 +271,9 @@ def rotp(pts, a, c=(8, 8)):
     """The points turned clockwise by a degrees around c."""
     t = math.radians(a)
     cs, sn = math.cos(t), math.sin(t)
-    return [(c[0] + (x - c[0]) * cs - (y - c[1]) * sn, c[1] + (x - c[0]) * sn + (y - c[1]) * cs) for x, y in pts]
+    # rounded: cos(90) is 6e-17, and 7.9999... would snap a whole pixel off (a tilted line)
+    return [(round(c[0] + (x - c[0]) * cs - (y - c[1]) * sn, 6), round(c[1] + (x - c[0]) * sn + (y - c[1]) * cs, 6))
+            for x, y in pts]
 
 
 def inflate(pts, g):
@@ -452,11 +454,18 @@ def slashed(*layers):
 
 
 def s_arrow(a):
-    return pline(rotp([(8, 13.25), (8, 2.75)], a)) + pline(rotp([(3.75, 7), (8, 2.75), (12.25, 7)], a))
+    # Drawn on pixel centres (x 8.5) so the 1 px shaft and both arms of the head
+    # are symmetric after snapping (owner, 2026-12-04: the head was a pixel wider
+    # on one side), and the turned points rounded first: rotp gives 7.9999...,
+    # which snapped a whole pixel off and tilted go-previous's shaft.
+    def turn(pts):
+        return [(round(x, 6), round(y, 6)) for x, y in rotp(pts, a)]
+    return pline(turn([(8.5, 13.5), (8.5, 2.5)])) + pline(turn([(4.5, 6.5), (8.5, 2.5), (12.5, 6.5)]))
 
 
 def s_chevron(a):
-    return pline(rotp([(4.25, 9.9), (8, 6.15), (11.75, 9.9)], a))
+    # on pixel centres, both arms 4 px (the snapped 4.25/11.75 gave arms of 4 and 3)
+    return pline(rotp([(4.5, 10.5), (8.5, 6.5), (12.5, 10.5)], a))
 
 
 def s_page():
@@ -832,6 +841,13 @@ S_PLANE = [(8, 0.9), (9.1, 2.3), (9.1, 5.7), (14.9, 9.3), (14.9, 10.9), (9.1, 9.
            (10.9, 14.7), (8, 13.9), (5.1, 14.7), (5.1, 13.5), (6.9, 12.1), (6.9, 9.3), (1.1, 10.9), (1.1, 9.3),
            (6.9, 5.7), (6.9, 2.3)]
 sym("status", "airplane-mode", xf(rpoly(S_PLANE, 0.5), "rotate(45 8 8)"))
+# Rotation lock (quick settings, kiteshell/tablet.py): a tablet standing up, with a
+# turning arrow over its top right (rotation allowed) or a small padlock (locked)
+S_TABLET = box(1.5, 5.5, 6.5, 9, 1.5) + line(4, 12.4, 5.5, 12.4)
+sym("status", "rotation-allowed", S_TABLET + arc(9.5, 6, 3.5, 300, 90)
+    + pline([(11.6, 4.6), (13, 6.1), (14.4, 4.6)]))
+sym("status", "rotation-locked", S_TABLET + box(9.5, 5.5, 5.5, 4.6, 1.2)
+    + arc(12.25, 5, 1.6, 270, 90) + line(10.65, 5, 10.65, 5.6) + line(13.85, 5, 13.85, 5.6))
 # Mobile hotspot (Settings > Network): a point sending out waves to both sides, as Windows 11's
 sym("status", "network-wireless-hotspot", circle(8, 8, 1.6),
     arc(8, 8, 4.1, 225, 315), arc(8, 8, 4.1, 45, 135), arc(8, 8, 6.7, 232, 308), arc(8, 8, 6.7, 52, 128))

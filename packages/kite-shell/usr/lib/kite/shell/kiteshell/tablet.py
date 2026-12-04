@@ -19,6 +19,18 @@ Tablet mode
       keyboard works without the Keyboard tile (see osk.py), and rotation is on.
       Leaving it: both go back.
 
+On-screen keyboard without tablet mode (2026-12-04)
+    * On any computer with a touch screen (a direct input that reports
+      fingers; a pen alone does not count) and with Automatic on (`[kite-shell]
+      osk_auto`, missing: on), the same keyboard watch tells osk.py whether a
+      physical keyboard is attached (USB and Bluetooth count; a laptop's own
+      keyboard is always there): `osk.set_condition("detached", True)` shows
+      the on-screen keyboard. Rotation is not touched: it follows tablet mode
+      only. The touch screen is looked for once, when the shell starts; the
+      watch runs only while there is one and Automatic is on, and is shared
+      with the chassis fallback above. A computer without a touch screen runs
+      nothing.
+
 Auto-rotate
     * iio-sensor-proxy (net.hadess.SensorProxy) gives AccelerometerOrientation.
       The accelerometer is CLAIMED only while rotation is on, and released the
@@ -41,7 +53,9 @@ Auto-rotate
     * The Rotation lock tile (quick settings) exists only where the sysfs says
       there is an accelerometer.
 
-Costs: while idle nothing runs but the shell's main loop. Rotation off: the
+Costs: while idle nothing runs but the shell's main loop (and, on a touch
+screen with Automatic on, one inotify watch on /dev/input that wakes the shell
+only when an input device comes or goes). Rotation off: the
 accelerometer is not claimed, so iio-sensor-proxy keeps it off. Rotation on:
 the sensor samples at the proxy's own rate (only the device can tell the
 cost, it is the same as any phone's) and the shell wakes only when the
@@ -138,11 +152,23 @@ def switch_devices(root=None):
     return found
 
 
+def bitmask(words):
+    """The integer of a /proc/bus/input/devices bitmap: hexadecimal words, the
+    lowest word last."""
+    value = 0
+    for word in words.split():
+        try:
+            value = (value << 64) | int(word, 16)
+        except ValueError:
+            return 0
+    return value
+
+
 def parse_input_devices(text):
-    """[{"name", "handlers", "ev", "prop"}] from /proc/bus/input/devices."""
+    """[{"name", "handlers", "ev", "prop", "abs", "key"}] from /proc/bus/input/devices."""
     out = []
     for block in text.split("\n\n"):
-        dev = {"name": "", "handlers": "", "ev": 0, "prop": 0}
+        dev = {"name": "", "handlers": "", "ev": 0, "prop": 0, "abs": 0, "key": 0}
         seen = False
         for line in block.splitlines():
             if line.startswith("N: Name="):
@@ -154,6 +180,10 @@ def parse_input_devices(text):
                 dev["ev"] = int(line[6:].split()[-1], 16)
             elif line.startswith("B: PROP="):
                 dev["prop"] = int(line[8:].split()[-1], 16)
+            elif line.startswith("B: ABS="):
+                dev["abs"] = bitmask(line[7:])
+            elif line.startswith("B: KEY="):
+                dev["key"] = bitmask(line[7:])
         if seen:
             out.append(dev)
     return out
@@ -176,6 +206,33 @@ def direct_inputs(devices):
         if d["prop"] & 2 and re.search(r"\bevent\d+\b", d["handlers"]) and d["name"] not in names:
             names.append(d["name"])
     return names
+
+
+ABS_MT_POSITION_X = 0x35
+BTN_TOOL_PEN, BTN_TOUCH = 0x140, 0x14A
+
+
+def has_event_node(handlers):
+    return any(re.fullmatch("event[0-9]+", h) for h in handlers.split())
+
+
+def touch_screens(devices):
+    """Names of the touch screens: direct inputs (a panel, not a pad) that
+    report finger positions, either as multi-touch or as a single touch that
+    is not a pen. A pen digitiser alone does not count."""
+    names = []
+    for d in devices:
+        if not (d["prop"] & 2 and has_event_node(d["handlers"])):
+            continue
+        multi = bool(d["abs"] >> ABS_MT_POSITION_X & 1)
+        single = bool(d["key"] >> BTN_TOUCH & 1) and not d["key"] >> BTN_TOOL_PEN & 1
+        if (multi or single) and d["name"] not in names:
+            names.append(d["name"])
+    return names
+
+
+def devices_now():
+    return parse_input_devices(read_text(os.path.join(proc_root(), "bus", "input", "devices")))
 
 
 def has_accelerometer(root=None):
@@ -526,20 +583,26 @@ class SwitchWatcher:
 
 
 class KeyboardWatcher:
-    """The fallback: no keyboard is tablet mode. /dev/input is watched with
-    inotify and looked at again RESCAN_MS after the last change."""
+    """No keyboard attached. /dev/input is watched with inotify and looked at
+    again RESCAN_MS after the last change. Several parts may listen (tablet
+    mode on a chassis without the switch, and the on-screen keyboard); the
+    watch stops with the last of them."""
 
-    def __init__(self, on_state):
-        self.on_state = on_state
+    def __init__(self):
+        self.listeners = []
         self.monitor = None
         self.timer = 0
         self.last = None
 
     def present(self):
-        return has_keyboard(parse_input_devices(read_text(os.path.join(proc_root(), "bus", "input", "devices"))))
+        return has_keyboard(devices_now())
 
     def start(self):
+        """Begin watching; the current state (True = no keyboard), or None
+        when /dev/input cannot be watched."""
         from gi.repository import Gio, GLib
+        if self.monitor is not None:
+            return self.last
         try:
             self.monitor = Gio.File.new_for_path(os.environ.get("KITE_DEV_INPUT", "/dev/input")).monitor_directory(
                 Gio.FileMonitorFlags.NONE, None)
@@ -549,6 +612,18 @@ class KeyboardWatcher:
             return None
         self.last = not self.present()
         return self.last
+
+    def add(self, on_state):
+        if on_state not in self.listeners:
+            self.listeners.append(on_state)
+
+    def remove(self, on_state):
+        """Drop a listener; True when none is left (and the watch has stopped)."""
+        if on_state in self.listeners:
+            self.listeners.remove(on_state)
+        if not self.listeners:
+            self.stop()
+        return not self.listeners
 
     def later(self):
         from gi.repository import GLib
@@ -562,7 +637,8 @@ class KeyboardWatcher:
         state = not self.present()
         if state != self.last:
             self.last = state
-            self.on_state(state)
+            for fn in list(self.listeners):
+                fn(state)
         return GLib.SOURCE_REMOVE
 
     def stop(self):
@@ -618,7 +694,26 @@ class Part:
         self.app = app
         self.io = System()
         self.policy = None
-        self.watcher = None
+        self.watcher = None             # the tablet-mode source (switch or keyboard watch)
+        self.keyboards = None           # the shared KeyboardWatcher, while someone listens
+        self.touch = False              # a touch screen exists (looked at once, at start)
+
+    # ---- the keyboard watch, shared by tablet mode and the on-screen keyboard ----
+    def keyboard_watch(self, listener):
+        """Listen to "no keyboard attached"; the first state, or None."""
+        if self.keyboards is None:
+            self.keyboards = KeyboardWatcher()
+        state = self.keyboards.start()
+        if state is None:
+            if not self.keyboards.listeners:
+                self.keyboards = None
+            return None
+        self.keyboards.add(listener)
+        return state
+
+    def keyboard_unwatch(self, listener):
+        if self.keyboards is not None and self.keyboards.remove(listener):
+            self.keyboards = None
 
     def start(self):
         from . import shellconf
@@ -626,11 +721,15 @@ class Part:
         switches = switch_devices()
         fallback = (not switches) and chassis_is_tabletlike()
         self.policy = Policy(self.io, accel, bool(switches) or fallback, shellconf.get_bool(UNLOCK_KEY))
+        self.touch = bool(touch_screens(devices_now()))
+        if not (accel or switches or fallback or self.touch):
+            return self                         # no touch screen, tablet nor sensor: nothing to do, nothing runs
+        shellconf.watch(self.on_keys)
+        self.follow_automatic()                 # the on-screen keyboard (a touch screen and Automatic on)
         if not (accel or switches or fallback):
-            return self                         # a laptop with neither: nothing to do, nothing runs
+            return self
         if accel and read_state() is not None and not self.policy.rotating():
             self.io.restore()                   # a session that ended turned
-        shellconf.watch(self.on_keys)
         state = None
         if switches:
             self.watcher = SwitchWatcher(switches, self.policy.set_tablet)
@@ -639,23 +738,49 @@ class Part:
                 self.watcher = None
                 self.policy.source = fallback = chassis_is_tabletlike()
         if self.watcher is None and fallback:
-            self.watcher = KeyboardWatcher(self.policy.set_tablet)
-            state = self.watcher.start()
+            state = self.keyboard_watch(self.policy.set_tablet)
         if state:
             self.policy.set_tablet(True)
         self.policy.update()
         return self
 
+    def follow_automatic(self):
+        """Run the keyboard watch for the on-screen keyboard exactly while
+        there is a touch screen and Automatic is on (osk_auto, missing: on)."""
+        from . import osk, shellconf
+        want = self.touch and osk.auto_chosen(shellconf.values())
+        have = osk_listener in (self.keyboards.listeners if self.keyboards else [])
+        if want and not have:
+            state = self.keyboard_watch(osk_listener)
+            if state is not None:
+                osk.set_watching(True)
+                osk.set_condition("detached", state)
+        elif have and not want:
+            self.keyboard_unwatch(osk_listener)
+            osk.set_condition("detached", False)
+            osk.set_watching(False)
+
     def on_keys(self, keys):
-        from . import shellconf
+        from . import osk, shellconf
         if UNLOCK_KEY in keys and self.policy is not None:
             self.policy.set_unlocked(shellconf.get_bool(UNLOCK_KEY))
+        if osk.AUTO_KEY in keys:
+            self.follow_automatic()
 
     def stop(self):
-        if self.watcher is not None:
+        if isinstance(self.watcher, SwitchWatcher):
             self.watcher.stop()
+        if self.keyboards is not None:
+            self.keyboards.stop()
+            self.keyboards = None
         if self.policy is not None and self.policy.on:
             self.io.sensor.release()
+
+
+def osk_listener(no_keyboard):
+    """A keyboard came or went on a computer with a touch screen."""
+    from . import osk
+    osk.set_condition("detached", no_keyboard)
 
 
 _part = None

@@ -1,6 +1,7 @@
 """Settings > Keyboard: the layouts (several, in order, and the keys that
 switch between them), how keys repeat, the window keys, your own shortcuts
-and the list of shortcuts the compositor knows.
+the on-screen keyboard's Automatic switch (`kite-shell osk_auto`, the shell
+follows it at once) and the list of shortcuts the compositor knows.
 
 Choices go to the compositor through `kite-shell-config set input ...`, which
 Wayfire applies at once: xkb_layout and xkb_variant as lists ("us,id" and
@@ -56,7 +57,8 @@ def gather():
     return {"layouts": xkb.split_layouts(layout, variant) or [("us", "")], "options": options,
             "delay": delay, "rate": rate, "chosen": util.keys_chosen(), "in_use": util.wf_keys(),
             "choices": xkb.layout_choices(), "shortcuts": xkb.shortcuts(text),
-            "own": read_own_shortcuts(), "busy": text}
+            "own": read_own_shortcuts(), "busy": text,
+            "osk_auto": util.wf_bool("kite-shell", "osk_auto", True)}
 
 
 class Page(BasePage):
@@ -69,6 +71,7 @@ class Page(BasePage):
             ("switch-key", "Switch layouts with", "alt shift ctrl caps lock change language"),
             ("repeat", "Key repeat", "delay rate hold"),
             ("window-keys", "Window keys", "chromebook standard super search"),
+            ("osk-auto", "On-screen keyboard", "touch screen tablet automatic show hide virtual typing"),
             ("own-shortcuts", "Your own shortcuts", "custom shortcut command app key add"),
             ("shortcuts", "Keyboard shortcuts", "keys hotkeys list"))
 
@@ -114,6 +117,12 @@ class Page(BasePage):
         keys_card.add_row(self.row("window-keys", "Which keys open Start and do the window actions",
                                    self.keys_pill, title="Window keys"))
 
+        self.osk_auto = widgets.switch(True, self.on_osk_auto)
+        osk_card = kiteui.Card()
+        osk_card.add_row(self.row("osk-auto", "Shown on a touch screen when no keyboard is attached (a USB or "
+                                  "Bluetooth keyboard counts). The Keyboard tile switches it for now", self.osk_auto,
+                                  title="Show the on-screen keyboard automatically"))
+
         self.own_card = kiteui.Card()
         add_own = kiteui.pill_button("Add a shortcut", icon="list-add-symbolic")
         add_own.connect("clicked", lambda *_: self.edit_shortcut(None))
@@ -126,6 +135,7 @@ class Page(BasePage):
         return widgets.column(widgets.column(self.layout_section, self.switch_card, add_box, spacing=8),
                               widgets.section("Typing", repeat_card), test_box,
                               widgets.section("Window keys", keys_card), self.keys_note,
+                              widgets.section("On-screen keyboard", osk_card),
                               widgets.column(self.own_section, own_box, spacing=8),
                               widgets.section("Built-in shortcuts", self.shortcuts_section))
 
@@ -148,6 +158,7 @@ class Page(BasePage):
         widgets.set_quietly(self.rate, lambda: self.rate.set_value(info["rate"]))
         self.delay_value.set_text("%d ms" % info["delay"])
         self.rate_value.set_text("%d / s" % info["rate"])
+        self.osk_auto.set_quietly(info["osk_auto"])
         self.keys_pill.set_active_id(info["chosen"])
         self.show_keys_note(info["chosen"], info["in_use"])
         self.fill_own(info["own"])
@@ -286,6 +297,9 @@ class Page(BasePage):
     def on_rate(self, value):
         self.rate_value.set_text("%d / s" % value)
         kiteui.run_async(lambda: util.wf_set("input", "kb_repeat_rate", int(value)))
+
+    def on_osk_auto(self, on):
+        kiteui.run_async(lambda: util.wf_set("kite-shell", "osk_auto", "true" if on else "false"))
 
     def on_keys(self, style):
         def done(in_use):

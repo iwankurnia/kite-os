@@ -308,3 +308,54 @@ def test_taskbar_and_windows_resize_once_per_open_and_close():
     assert changes == [(958, 705), (705, 958)]
 
 
+
+
+# ------------------------------------------------------ the keyboard grab --
+def make_grab():
+    log = []
+    grab = M.Grab(lambda t, c, st: log.append(("key", t, c, st)),
+                  lambda *m: log.append(("mods",) + m),
+                  lambda: log.append(("hide",)))
+    return grab, log
+
+
+def test_grab_passes_every_event_on_unchanged_and_the_first_press_hides():
+    grab, log = make_grab()
+    assert grab.key(1000, 30, 1) is True                       # a physical "a" press
+    grab.modifiers(1, 0, 2, 0)
+    assert grab.key(1040, 30, 0) is False                      # its release
+    assert grab.key(1100, 48, 1) is False                      # more typing: hides only once
+    assert log == [("key", 1000, 30, 1), ("hide",), ("mods", 1, 0, 2, 0), ("key", 1040, 30, 0), ("key", 1100, 48, 1)]
+
+
+def test_grab_forwards_before_it_hides():
+    grab, log = make_grab()
+    grab.key(5, 30, 1)
+    assert log[0][0] == "key" and log[1] == ("hide",)
+
+
+def test_the_boards_own_keys_never_hide_it():
+    grab, log = make_grab()
+    grab.own(14, 77)                                           # Backspace down, as sent by kite-osk
+    grab.own(14, 90)
+    assert grab.key(77, 14, 1) is False and grab.key(90, 14, 0) is False
+    assert ("hide",) not in log and len(log) == 2              # both still reached the application
+    assert grab.key(77, 14, 1) is True                         # the same key at the same time is not remembered twice
+
+
+def test_modifier_keys_alone_do_not_hide_and_a_new_field_starts_afresh():
+    grab, log = make_grab()
+    for code in (42, 29, 56, 125, 58):
+        assert grab.key(10, code, 1) is False
+    assert ("hide",) not in log
+    assert grab.key(20, 30, 1) is True
+    grab.reset()                                               # the next text field
+    assert grab.key(30, 31, 1) is True
+    assert log.count(("hide",)) == 2
+
+
+def test_the_grab_remembers_only_the_latest_own_keys():
+    grab, _log = make_grab()
+    for i in range(M.Grab.REMEMBER + 5):
+        grab.own(14, i)
+    assert len(grab.own_keys) == M.Grab.REMEMBER

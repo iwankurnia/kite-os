@@ -36,7 +36,7 @@ meson test -C "$WORK/build" --print-errorlogs
 root=$WORK/root
 DESTDIR=$root meson install -C "$WORK/build" --no-rebuild >/dev/null
 # The test programs are not shipped.
-find "$root" \( -name 'easing-table' -o -name 'drag-hover' \) -delete
+find "$root" \( -name 'easing-table' -o -name 'drag-hover' -o -name 'touchpad-gesture' \) -delete
 
 find "$root" -type d -exec chmod 755 {} +
 find "$root" -type f -exec chmod 644 {} +

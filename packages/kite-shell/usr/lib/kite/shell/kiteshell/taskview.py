@@ -104,6 +104,8 @@ PICTURES_MS = 150        # the desktop pictures are drawn again this long after 
 SLIDE_QUIET_MS = 450     # no pictures drawn while a switch slides (it moves every window)
 TILES_FIRST_MS = 40      # from an empty desktop: the empty state goes, then the slide starts
 PLUGIN = "kite-scale-titles/"
+STRIP_MARGIN = 10 - SHADOW   # the strip's bottom margin (layer-shell); negative: its shadow hangs below
+ZONES_MS = 60            # the strip's places are sent this long after the last change of its layout
 
 
 # ------------------------------------------------------------ pure logic --
@@ -219,6 +221,27 @@ def window_holes(views, ox=0, oy=0, size=None):
         # the title pill hangs half below the window: a click on it opens it
         out.append((int(round(x)) - ox, int(round(y)) - oy, int(round(w)), int(round(h)) + LABEL_BELOW))
     return out
+
+
+def strip_origin(workarea, width, height):
+    """Where the strip's layer-shell surface (anchored to the bottom edge
+    only, STRIP_MARGIN above it) has its top-left corner, in the output's own
+    coordinates: centred in the output's work area (what the taskbar leaves),
+    its bottom edge STRIP_MARGIN above the work area's. WORKAREA is
+    Wayfire's {x, y, width, height}."""
+    x = workarea.get("x", 0) + (workarea.get("width", 0) - width) // 2
+    y = workarea.get("y", 0) + workarea.get("height", 0) - STRIP_MARGIN - height
+    return x, y
+
+
+def drop_zones(origin, rects):
+    """The desktop thumbnails as drop places for the compositor
+    (kite-scale-titles/drop-zones): RECTS is [(desktop, x, y, width, height)]
+    inside the strip, ORIGIN the strip's corner on the output. Empty ones are
+    left out."""
+    ox, oy = origin
+    return [{"desktop": d, "x": int(ox + x), "y": int(oy + y), "width": int(w), "height": int(h)}
+            for d, x, y, w, h in rects if w > 0 and h > 0]
 
 
 def typed(keyval, state):
@@ -566,7 +589,16 @@ class Card:
         cr.restore()
         current = self.index == view.current
         hover = self.hover
-        if current or hover:
+        if view.drop_hover == self.index:
+            # a window tile is held over this desktop: letting go moves it here
+            colour = accent(area)
+            rounded(cr, 0.5, 0.5, w - 1, h - 1, radius)
+            cr.set_source_rgba(colour.red, colour.green, colour.blue, 0.28)
+            cr.fill_preserve()
+            cr.set_source_rgba(colour.red, colour.green, colour.blue, 1)
+            cr.set_line_width(3)
+            cr.stroke()
+        elif current or hover:
             colour = accent(area) if current else (Gdk.RGBA(1, 1, 1, 0.30) if shell_mode == "dark"
                                                    else Gdk.RGBA(0, 0, 0, 0.25))
             rounded(cr, 1, 1, w - 2, h - 2, radius)
@@ -616,6 +648,9 @@ class TaskView:
         self.pictures_of = {}             # desktop -> its miniature (a pixbuf)
         self.view_watch = None            # windows opening, closing, moving: only while open
         self.pictures_timer = 0
+        self.drop_watch = None            # the compositor's "a tile is over a thumbnail": only while open
+        self.drop_hover = -1              # the desktop whose thumbnail a dragged tile is over
+        self.zones_timer = 0
         self.closed_by_press = False      # a press on the taskbar closed it (see pressed_on_bar)
         for name, handler in (("task-view", lambda *_a: self.toggle()),
                               ("desktop-new", lambda *_a: self.key_new()),
@@ -771,6 +806,8 @@ class TaskView:
             self.plugin = plugin_calls()
             if self.view_watch is None and "desktop-picture" in self.plugin:
                 self.view_watch = wf.Watch(self.on_view_event, VIEW_EVENTS)
+            if self.drop_watch is None and "drop-zones" in self.plugin and "drop-watch" in self.plugin:
+                self.drop_watch = wf.Watch(self.on_drop_event, method=PLUGIN + "drop-watch")
         self.open, self.mode = True, mode
         self.set_text("")
         self.refresh()
@@ -781,6 +818,7 @@ class TaskView:
         else:
             self.search.hide()
         self.strip.show()
+        self.schedule_zones()
 
     def hide(self):
         self.open, self.mode = False, None
@@ -792,6 +830,7 @@ class TaskView:
             GLib.source_remove(self.pictures_timer)
             self.pictures_timer = 0
         self.pictures_of = {}
+        self.forget_zones()
         if self.renaming is not None:
             self.renaming.finish(save=True)
         if self.holes_timer:
@@ -1214,8 +1253,71 @@ class TaskView:
         if self.pictures_timer:
             GLib.source_remove(self.pictures_timer)
         # A switch moves every window: not in the middle of its slide.
+        if self.open and self.mode == "scale" and self.chain is None:
+            self.schedule_holes()           # scale lays the windows out again
         quiet = int(SLIDE_QUIET_MS - (time.monotonic() - getattr(self, "slid_at", 0.0)) * 1000)
         self.pictures_timer = GLib.timeout_add(max(PICTURES_MS, quiet), self.on_pictures_timer)
+
+    # ---- dropping a window tile on a desktop's thumbnail ----
+    # The strip gets no pointer events while the compositor holds a drag, so
+    # the compositor decides: it is told where the thumbnails are (only while
+    # Task view is open) and moves the window when a tile is let go on one
+    # (kite-scale-titles/drop-zones); it tells us which thumbnail a held tile
+    # is over (drop-watch), so that one is marked. Both go with Task view.
+    def schedule_zones(self):
+        if "drop-zones" not in self.plugin or not self.open:
+            return
+        if self.zones_timer:
+            GLib.source_remove(self.zones_timer)
+        self.zones_timer = GLib.timeout_add(ZONES_MS, self.publish_zones)
+
+    def publish_zones(self):
+        self.zones_timer = 0
+        if not (self.open and self.mode == "scale") or self.strip is None or not self.cards:
+            return False
+        info = self.model.focused_output()
+        width, height = self.strip.get_allocated_width(), self.strip.get_allocated_height()
+        if not info or width <= 1 or height <= 1:
+            return False
+        rects = []
+        for card in self.cards:
+            pos = card.root.translate_coordinates(self.strip, 0, 0)
+            a = card.root.get_allocation()
+            if pos is not None:
+                rects.append((card.index, pos[0], pos[1], a.width, a.height))
+        data = {"zones": drop_zones(strip_origin(info.get("workarea") or {}, width, height), rects)}
+        if info.get("id") is not None:
+            data["output-id"] = info["id"]
+        self.send_zones(data)
+        return False
+
+    def send_zones(self, data):
+        try:
+            wf.call(PLUGIN + "drop-zones", data)
+        except wf.Error as e:
+            print("kiteshell.taskview: %s" % e)
+
+    def forget_zones(self):
+        """Task view closes: no places, no news, nothing marked."""
+        if getattr(self, "zones_timer", 0):
+            GLib.source_remove(self.zones_timer)
+        self.zones_timer = 0
+        if getattr(self, "drop_watch", None) is not None:
+            self.drop_watch.close()
+        self.drop_watch = None
+        self.drop_hover = -1
+        if "drop-zones" in getattr(self, "plugin", ()):
+            self.send_zones({"zones": []})
+
+    def on_drop_event(self, event):
+        if event.get("event") != "drop-target":
+            return
+        desktop = event.get("desktop")
+        desktop = desktop if isinstance(desktop, int) else -1
+        if desktop != self.drop_hover and self.open:
+            self.drop_hover = desktop
+            for card in self.cards:
+                card.area.queue_draw()
 
     def on_pictures_timer(self):
         self.pictures_timer = 0
@@ -1353,6 +1455,7 @@ class TaskView:
         self.row.show_all()
         self.strip.resize(1, 1)
         self.set_text(self.text)
+        self.schedule_zones()
 
     def new_card(self):
         return new_desktop_card(self.thumb, self.on_new_desktop)

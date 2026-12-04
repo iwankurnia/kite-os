@@ -98,3 +98,21 @@ def test_window_holes_leave_out_a_box_larger_than_the_screen():
     holes = taskview.window_holes(views, size=(1366, 768))
     assert holes == [(160, 160, 500, 400 + taskview.LABEL_BELOW)]
     assert len(taskview.window_holes(views)) == 2      # no size given: as before
+
+
+def test_strip_origin_is_centred_above_the_taskbar():
+    work = {"x": 0, "y": 0, "width": 1366, "height": 728}      # a 40 px taskbar
+    x, y = taskview.strip_origin(work, 400, 120)
+    assert x == (1366 - 400) // 2
+    assert y == 728 - taskview.STRIP_MARGIN - 120               # the shadow margin hangs below
+    x2, _ = taskview.strip_origin({"x": 100, "width": 1000, "height": 500}, 400, 100)
+    assert x2 == 100 + 300
+
+
+def test_drop_zones_follow_the_strip():
+    zones = taskview.drop_zones((100, 600), [(0, 12, 8, 128, 90), (1, 152, 8, 128, 90), (2, 0, 0, 0, 5)])
+    assert zones == [
+        {"desktop": 0, "x": 112, "y": 608, "width": 128, "height": 90},
+        {"desktop": 1, "x": 252, "y": 608, "width": 128, "height": 90},
+    ]
+    assert taskview.drop_zones((0, 0), []) == []

@@ -732,6 +732,8 @@ def run():
             time.sleep(RETRY_MS / 1000.0)
     relay.target = client
     client.on_content = lambda hint, purpose: keyboard.content(purpose)
+    # A key on a physical keyboard (seen through the keyboard grab) hides the board until the next field.
+    client.on_physical_key = keyboard.hide_key
 
     def readable(_fd, _cond):
         if not client.dispatch():

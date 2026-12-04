@@ -25,6 +25,8 @@ import ctypes
 import os
 import time
 
+from . import oskmodel
+
 WL_MARSHAL_FLAG_DESTROY = 1
 
 
@@ -76,6 +78,7 @@ INTERFACES = {
 }
 # Opcodes of the requests used below (their index in the lists above).
 CTX_COMMIT_STRING, CTX_DESTROY = 1, 0
+CTX_GRAB_KEYBOARD, CTX_KEY, CTX_MODIFIERS = 9, 10, 11
 VK_KEYMAP, VK_KEY = 0, 1
 
 # The keys the virtual keyboard can press: name -> (evdev code, keysym name).
@@ -211,6 +214,23 @@ class _ImeListener(ctypes.Structure):
     _fields_ = [("activate", _ACTIVATE), ("deactivate", _ACTIVATE)]
 
 
+_KEYMAP = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int32, ctypes.c_uint32)
+_SERIAL_OBJ = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p)
+_SERIAL_OBJ_ARR = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p,
+                                   ctypes.c_void_p)
+_KEY4 = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+                         ctypes.c_uint32)
+_MODS5 = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+                          ctypes.c_uint32, ctypes.c_uint32)
+_INT2 = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int32, ctypes.c_int32)
+
+
+class _KeyboardListener(ctypes.Structure):
+    """wl_keyboard's events (the grab's object is version 1; repeat_info is never sent to it)."""
+    _fields_ = [("keymap", _KEYMAP), ("enter", _SERIAL_OBJ_ARR), ("leave", _SERIAL_OBJ), ("key", _KEY4),
+                ("modifiers", _MODS5), ("repeat_info", _INT2)]
+
+
 class _CtxListener(ctypes.Structure):
     _fields_ = [("surrounding_text", _STR_UU), ("reset", _NONE), ("content_type", _UU),
                 ("invoke_action", _UU), ("commit_state", _U), ("preferred_language", _STR)]
@@ -232,6 +252,11 @@ class ImeClient:
         self.globals = {}
         self.ime = self.seat = self.vk_manager = self.vk = None
         self.ctx = None
+        self.grab_proxy = None
+        # The keyboard grab (oskmodel.Grab); KITE_OSK_NOGRAB=1 turns it off (a test and diagnosis switch).
+        self.grabbing = not os.environ.get("KITE_OSK_NOGRAB")
+        self.grab = oskmodel.Grab(self.forward_key, self.forward_modifiers, self.on_typing)
+        self.on_physical_key = None
         self.serial = 0
         self.purpose = self.hint = 0
         self.closed = False
@@ -293,6 +318,7 @@ class ImeClient:
         self.ctx_listener = listener
         self.lib.wl_proxy_add_listener(ctx, ctypes.addressof(listener), None)
         self.purpose = self.hint = 0
+        self.start_grab()
         self.on_activate(0, 0)
 
     def on_ime_deactivate(self, _data, _ime, ctx):
@@ -308,10 +334,58 @@ class ImeClient:
         self.serial = serial
 
     def drop_context(self):
+        self.grab_proxy = None
         if self.ctx:
             _marshal(self.lib, self.ctx, CTX_DESTROY, None, 1, WL_MARSHAL_FLAG_DESTROY)
             self.ctx = None
             self.flush()
+
+    # ---- the keyboard grab ----
+    def start_grab(self):
+        """Take the keyboard of this context (every key, physical or virtual, comes to us)
+        and give each event straight back to the application (oskmodel.Grab)."""
+        self.grab.reset()
+        if not self.grabbing or not self.ctx:
+            return
+        iface = self.tables.address(self.lib, "wl_keyboard")
+        proxy = _marshal(self.lib, self.ctx, CTX_GRAB_KEYBOARD, iface, 1, 0, None)
+        if not proxy:
+            return
+        listener = _KeyboardListener(
+            _KEYMAP(self.on_grab_keymap), _SERIAL_OBJ_ARR(lambda *a: None), _SERIAL_OBJ(lambda *a: None),
+            _KEY4(self.on_grab_key), _MODS5(self.on_grab_modifiers), _INT2(lambda *a: None))
+        self.kb_listener = listener
+        self.grab_proxy = proxy
+        self.lib.wl_proxy_add_listener(proxy, ctypes.addressof(listener), None)
+
+    def on_grab_keymap(self, _data, _kb, _format, fd, _size):
+        try:
+            os.close(fd)                      # the compositor's keymap is not needed: keys are passed on as codes
+        except OSError:
+            pass
+
+    def on_grab_key(self, _data, _kb, _serial, time_ms, code, state):
+        try:
+            self.grab.key(time_ms, code, state)
+        except Exception as e:                # the key was passed on first; a bug in the hiding costs nothing else
+            print("kite-osk: grab: %s" % e, flush=True)
+
+    def on_grab_modifiers(self, _data, _kb, _serial, depressed, latched, locked, group):
+        self.grab.modifiers(depressed, latched, locked, group)
+
+    def forward_key(self, time_ms, code, state):
+        if self.ctx:
+            _marshal(self.lib, self.ctx, CTX_KEY, None, 1, 0, self.serial, time_ms, code, state)
+            self.flush()
+
+    def forward_modifiers(self, depressed, latched, locked, group):
+        if self.ctx:
+            _marshal(self.lib, self.ctx, CTX_MODIFIERS, None, 1, 0, self.serial, depressed, latched, locked, group)
+            self.flush()
+
+    def on_typing(self):
+        if self.on_physical_key is not None:
+            self.on_physical_key()
 
     # ---- sending ----
     def commit_text(self, text):
@@ -325,8 +399,9 @@ class ImeClient:
     def key(self, name, down):
         if not self.vk or name not in KEYS:
             return False
-        _marshal(self.lib, self.vk, VK_KEY, None, 1, 0, int(time.monotonic() * 1000) & 0xFFFFFFFF,
-                 KEYS[name][0], 1 if down else 0)
+        stamp = int(time.monotonic() * 1000) & 0xFFFFFFFF
+        self.grab.own(KEYS[name][0], stamp)        # it comes back through the grab: not typing
+        _marshal(self.lib, self.vk, VK_KEY, None, 1, 0, stamp, KEYS[name][0], 1 if down else 0)
         self.flush()
         return True
 

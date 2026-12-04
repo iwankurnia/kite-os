@@ -311,3 +311,11 @@ def test_scripts_compile():
                  "kitesettings/accounts.py", "kitesettings/locales.py", "kitesettings/pages/region.py"):
         subprocess.run([sys.executable, "-m", "py_compile", os.path.join(SHELL, path)], check=True,
                        env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONPYCACHEPREFIX="/tmp/kite-pyc"))
+
+
+def test_highlight_icon_top_at_any_scale():
+    # measured in the VM at GTK scale 2 (screen scale 1.5): cell 134,18 100x88,
+    # 64x64 pixbuf drawn at the cell's bottom, so its top is 42 at every scale
+    assert hug.icon_top(18, 88, 0, 64) == 42
+    # the box must start at the icon, not half an icon lower (the old bug: 32)
+    assert hug.hug_box(134, 100, hug.icon_top(18, 88, 0, 64), 64, 64, 110, 60, 15)[1] == 42 - hug.PAD_Y

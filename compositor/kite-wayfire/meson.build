@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.10',
+    version: '0.5.11',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -38,8 +38,9 @@ install_data('metadata/kite-animate.xml', 'metadata/kite-decor.xml', 'metadata/k
 
 # kite-magnifier (Super+Plus/Minus/Esc), kite-follow-focus (focus follows
 # the mouse) and kite-drag-raise (a drag held over a window in the back brings
-# it to the front) need nothing beyond Wayfire.
-foreach name : ['kite-magnifier', 'kite-follow-focus', 'kite-drag-raise']
+# it to the front) need nothing beyond Wayfire; kite-touchpad (the touch screen
+# as a touchpad, loaded only in Touch mode Touchpad) neither.
+foreach name : ['kite-magnifier', 'kite-follow-focus', 'kite-drag-raise', 'kite-touchpad']
     shared_module(name, 'src/' + name + '.cpp',
         dependencies: [wayfire, wlroots, wfconfig],
         install: true,
@@ -72,6 +73,19 @@ test('easing-table', easing_table, args: ['--check'])
 drag_hover = executable('drag-hover', 'tests/drag-hover.cpp',
     include_directories: include_directories('src'))
 test('drag-hover', drag_hover)
+
+# kite-touchpad's gestures (meson test).
+touchpad_gesture = executable('touchpad-gesture', 'tests/touchpad-gesture.cpp',
+    include_directories: include_directories('src'))
+test('touchpad-gesture', touchpad_gesture)
+
+# kite-scale-titles' drop zones (a tile dropped on a desktop thumbnail in
+# Task view): hit-testing always, the IPC message parsing when nlohmann is there.
+drop_zones = executable('drop-zones', 'tests/drop-zones.cpp',
+    include_directories: include_directories('src'),
+    dependencies: json.found() ? [json] : [],
+    cpp_args: json.found() ? ['-DKITE_HAVE_IPC'] : [])
+test('drop-zones', drop_zones)
 
 # kite-switcher (Alt+Tab) and kite-peek (the taskbar's hover pop-up) share
 # src/kite-preview.hpp; kite-keyboard tells the taskbar the keyboard layout;

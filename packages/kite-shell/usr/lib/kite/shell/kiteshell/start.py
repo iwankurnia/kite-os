@@ -683,7 +683,11 @@ def _make_start(app):
             self.apply_level()
             self.window.show()
             self.window.present()
-            self.entry.grab_focus()
+            # Nothing has the focus: typing still searches (on_key puts the key
+            # in the search box), but no text field is focused, so the on-screen
+            # keyboard does not come up just because Start opened (owner,
+            # 2026-12-04); a tap on the search box brings it.
+            self.window.set_focus(None)
             self.animate(1.0, OPEN_MS)
             self.watch_windows(True)
             self.watch_outside(display, monitor)
@@ -1678,7 +1682,7 @@ def _make_start(app):
             self.folder = None
             self.draw_panel()
             self.refresh()          # the folder's icon shows its new contents
-            self.entry.grab_focus_without_selecting()
+            self.window.set_focus(None)     # as on opening: no keyboard pop-up
 
         def rename_folder(self, *_):
             if self.folder is None:

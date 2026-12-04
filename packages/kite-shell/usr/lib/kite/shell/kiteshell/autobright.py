@@ -1,0 +1,545 @@
+"""Automatic brightness, for computers with an ambient light sensor.
+
+On by default only where a sensor exists (an iio device with an illuminance
+channel, read from sysfs); `auto_brightness = false` in the `[kite-shell]`
+section of ~/.config/kite/shell.ini (kite-shell-config; the Auto brightness
+tile and Settings > Display write it) turns it off. Where there is no sensor
+(the Chromebook, a VM) nothing here starts: no monitor, no D-Bus call.
+
+The light comes from iio-sensor-proxy (net.hadess.SensorProxy): ClaimLight
+only while Auto is on AND the screen is in use, ReleaseLight otherwise; the
+LightLevel arrives in PropertiesChanged. LightLevelUnit is "lux" or "vendor";
+the Fujitsu ARROWS Tab reports very coarse vendor values (0, 8, 16 ...), so
+the curve is a few anchors on a log scale and learns the owner's own.
+
+Learning (like Android's adaptive brightness): the owner's moves of the
+slider and brightness keys (media.Brightness user hooks) while Auto is on are
+remembered as (light, brightness) points, in
+~/.local/state/kite/autobrightness.json. The automatic changes use
+Brightness.set_auto and never reach the hooks.
+
+Costs on battery: nothing without a sensor or with Auto off. With Auto on
+there is no timer and no polling: the sensor is claimed only while the
+screen is on, unlocked, not idle-dimmed and the computer not asleep (the
+sensor is read by the kernel driver/iio-sensor-proxy only while claimed, at
+its own slow rate); the only wake-ups are the sensor's changes, logind's
+PrepareForSleep, the lock screen appearing or going, the dim state file, and
+one 1 s fade (10 small steps) after a real change of light. A one-shot
+1.5 s timer follows each owner adjustment to store the final value.
+"""
+import json
+import math
+import os
+import re
+import sys
+
+KEY = "auto_brightness"
+SENSOR = "net.hadess.SensorProxy"
+SENSOR_PATH = "/net/hadess/SensorProxy"
+LOCK_NAME = "org.kiteos.Lock"
+
+HYSTERESIS = 3          # per cent: smaller moves of the target are ignored
+MAX_POINTS = 8
+SIMILAR = 0.5           # log2 distance: points this close count as the same light
+MIN_PERCENT = 5         # automatic brightness never goes to a dark screen
+FADE_MS = 1000
+FADE_STEPS = 10
+LEARN_DELAY_MS = 1500
+
+# (light, per cent). Lux: dark room, dim lamp, office, bright room, daylight.
+# Vendor units are unknown and coarse, so only their order is assumed.
+DEFAULT_LUX = ((0, 15), (10, 30), (50, 45), (200, 60), (1000, 80), (5000, 100))
+DEFAULT_VENDOR = ((0, 20), (8, 40), (16, 55), (32, 70), (64, 85), (128, 100))
+
+
+def log(text):
+    print("kiteshell.autobright: %s" % text, flush=True)
+
+
+# ------------------------------------------------------------ pure logic --
+def sys_root():
+    return os.environ.get("KITE_SYS", "/sys")
+
+
+def has_sensor(root=None):
+    """An iio device with an illuminance channel, or named like a light
+    sensor (als, acpi-als, ...light...). Read from sysfs; nothing is started."""
+    base = os.path.join(root or sys_root(), "bus", "iio", "devices")
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return False
+    for name in names:
+        folder = os.path.join(base, name)
+        try:
+            files = os.listdir(folder)
+        except OSError:
+            continue
+        if any(f.startswith("in_illuminance") for f in files):
+            return True
+        try:
+            with open(os.path.join(folder, "name"), encoding="utf-8", errors="replace") as f:
+                label = f.read().strip().lower()
+        except OSError:
+            continue
+        if "light" in label or re.search(r"(^|[-_])als($|[-_0-9])", label):
+            return True
+    return False
+
+
+def chosen(values):
+    """Is Auto on? Missing: on (it only matters where a sensor exists)."""
+    value = (values or {}).get(KEY)
+    return True if value is None else str(value).strip().lower() in ("true", "1", "yes", "on")
+
+
+def to_x(level):
+    """The log scale: one step is a doubling of the light."""
+    return math.log2(1.0 + max(0.0, float(level)))
+
+
+def clamp(value, low=0, high=100):
+    return max(low, min(high, value))
+
+
+def default_curve(unit):
+    return DEFAULT_LUX if unit == "lux" else DEFAULT_VENDOR
+
+
+def knots(points, unit):
+    """The curve's anchors [(x, per cent)], x ascending, per cent never
+    falling: the owner's points as they are, and the default curve's anchors
+    squeezed between the owner's neighbouring points (so the default shape
+    carries on where the owner has said nothing)."""
+    owner = sorted((float(x), float(p)) for x, p in points)
+    out = list(owner)
+    for level, percent in default_curve(unit):
+        x = to_x(level)
+        if any(abs(x - ox) < SIMILAR for ox, _ in owner):
+            continue
+        low = max([p for ox, p in owner if ox < x] or [0])
+        high = min([p for ox, p in owner if ox > x] or [100])
+        out.append((x, float(clamp(percent, low, high))))
+    out.sort()
+    best, fixed = 0.0, []
+    for x, p in out:                    # never darker in brighter light
+        best = max(best, p)
+        fixed.append((x, best))
+    return fixed
+
+
+def target_for(level, points, unit):
+    """Brightness (whole per cent, MIN_PERCENT..100) for this light."""
+    anchors = knots(points, unit)
+    x = to_x(level)
+    if x <= anchors[0][0]:
+        value = anchors[0][1]
+    elif x >= anchors[-1][0]:
+        value = anchors[-1][1]
+    else:
+        value = anchors[-1][1]
+        for (x0, p0), (x1, p1) in zip(anchors, anchors[1:]):
+            if x0 <= x <= x1:
+                value = p0 if x1 == x0 else p0 + (p1 - p0) * (x - x0) / (x1 - x0)
+                break
+    return int(clamp(round(value), MIN_PERCENT, 100))
+
+
+def learn(points, level, percent):
+    """POINTS with the owner's PERCENT for LEVEL added: points of similar
+    light go, points of brighter light are at least as bright and of dimmer
+    light at most as bright (the curve stays monotonic), the oldest go when
+    there are too many. Returns a new list [[x, per cent], ...], oldest first."""
+    x, percent = to_x(level), float(clamp(percent, MIN_PERCENT, 100))
+    kept = []
+    for ox, op in points:
+        if abs(ox - x) < SIMILAR:
+            continue
+        if ox > x:
+            op = max(op, percent)
+        elif ox < x:
+            op = min(op, percent)
+        kept.append([ox, op])
+    kept.append([x, percent])
+    return kept[-MAX_POINTS:]
+
+
+def parse_points(text, unit):
+    """The saved points for UNIT from the JSON text; [] for anything else."""
+    try:
+        data = json.loads(text)
+        if data.get("unit") != unit:
+            return []
+        out = [[float(x), float(p)] for x, p in data.get("points", [])]
+    except (ValueError, TypeError, AttributeError):
+        return []
+    return out[-MAX_POINTS:]
+
+
+def dump_points(points, unit):
+    return json.dumps({"unit": unit, "points": [[round(x, 3), round(p, 1)] for x, p in points]})
+
+
+def fade_values(start, end, steps=FADE_STEPS):
+    """The per cents to set on the way from START to END (END last); one
+    value when they are the same or the move is a single step."""
+    start, end = int(start), int(end)
+    if start == end:
+        return [end]
+    n = max(1, min(steps, abs(end - start)))
+    values = [int(round(start + (end - start) * i / n)) for i in range(1, n + 1)]
+    values[-1] = end
+    return [v for i, v in enumerate(values) if i == 0 or v != values[i - 1]]
+
+
+def wants_claim(on, sensor, awake, locked, dimmed):
+    """Claim the light sensor now? Only while Auto is on, there is a sensor,
+    the computer is awake, the screen unlocked and not dimmed for idleness."""
+    return bool(on and sensor and awake and not locked and not dimmed)
+
+
+class Brain:
+    """What to do with a light reading or an owner's adjustment. No I/O."""
+
+    def __init__(self, points=None, unit="lux"):
+        self.unit = unit
+        self.points = [list(p) for p in (points or [])]
+        self.level = None           # the last light reading
+        self.target = None          # the per cent last aimed at
+
+    def set_unit(self, unit, points=None):
+        if unit != self.unit:
+            self.unit = unit
+            self.points = [list(p) for p in (points or [])]
+            self.target = None
+
+    def on_light(self, level):
+        """A reading: the new target per cent, or None to leave things (the
+        first reading after a claim always counts)."""
+        self.level = float(level)
+        want = target_for(self.level, self.points, self.unit)
+        if self.target is not None and abs(want - self.target) < HYSTERESIS:
+            return None
+        self.target = want
+        return want
+
+    def on_user(self, percent):
+        """The owner set PERCENT: remember it for the light now. False when
+        no light has been read yet."""
+        if self.level is None:
+            return False
+        self.points = learn(self.points, self.level, percent)
+        self.target = int(percent)
+        return True
+
+    def released(self):
+        """The sensor was let go: the next reading counts afresh."""
+        self.target = None
+        self.level = None
+
+
+# ------------------------------------------------------------- the glue --
+def state_path():
+    home = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return os.path.join(home, "kite", "autobrightness.json")
+
+
+def dim_state_path():
+    return os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "kite-idle-dim")
+
+
+class Part:
+    def __init__(self, app):
+        self.app = app
+        self.sensor_here = False
+        self.on = False
+        self.awake = True
+        self.locked = False
+        self.dimmed = False
+        self.claimed = False
+        self.bus = None
+        self.sub = 0
+        self.sleep_sub = 0
+        self.dim_monitor = None
+        self.lock_watch = 0
+        self.brain = Brain()
+        self.unit = None
+        self.fade_id = 0
+        self.learn_id = 0
+        self.pending = None
+        self.level = None
+
+    # ---- start / stop ----
+    def start(self):
+        from . import shellconf
+        self.sensor_here = has_sensor()
+        if not self.sensor_here:
+            return self                         # no sensor: nothing runs
+        from . import media
+        self.on = chosen(shellconf.read())
+        shellconf.watch(self.on_keys)
+        media.brightness().add_user_hook(self.on_user)
+        self.watch_system()
+        self.watch_dim()
+        self.watch_lock()
+        self.update()
+        return self
+
+    def stop(self):
+        from gi.repository import Gio, GLib
+        self.cancel_fade()
+        if self.learn_id:
+            GLib.source_remove(self.learn_id)
+            self.learn_id = 0
+        if self.claimed:
+            self.release()
+        if self.bus is not None and self.sleep_sub:
+            self.bus.signal_unsubscribe(self.sleep_sub)
+        if self.dim_monitor is not None:
+            self.dim_monitor.cancel()
+        if self.lock_watch:
+            Gio.bus_unwatch_name(self.lock_watch)
+
+    def on_keys(self, keys):
+        from . import shellconf
+        if KEY in keys:
+            self.on = chosen(shellconf.read())
+            self.update()
+
+    # ---- the conditions ----
+    def update(self):
+        want = wants_claim(self.on, self.sensor_here, self.awake, self.locked, self.dimmed)
+        if want and not self.claimed:
+            self.claim()
+        elif not want and self.claimed:
+            self.release()
+
+    def watch_system(self):
+        from gi.repository import Gio
+
+        def got(_source, result):
+            try:
+                self.bus = Gio.bus_get_finish(result)
+            except Exception as e:
+                log("no system bus: %s" % e)
+                return
+            self.sleep_sub = self.bus.signal_subscribe(
+                "org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
+                "/org/freedesktop/login1", None, Gio.DBusSignalFlags.NONE, self.on_sleep)
+            if self.claimed:
+                self.send_claim()
+        Gio.bus_get(Gio.BusType.SYSTEM, None, got)
+
+    def on_sleep(self, _bus, _sender, _path, _iface, _signal, params):
+        self.awake = not params.unpack()[0]
+        self.update()
+
+    def watch_dim(self):
+        from gi.repository import Gio, GLib
+        path = dim_state_path()
+        self.dimmed = os.path.exists(path)
+        try:
+            self.dim_monitor = Gio.File.new_for_path(path).monitor_file(Gio.FileMonitorFlags.NONE, None)
+            self.dim_monitor.connect("changed", self.on_dim)
+        except GLib.Error as e:
+            log("dim state: %s" % e.message)
+
+    def on_dim(self, *_args):
+        self.dimmed = os.path.exists(dim_state_path())
+        self.update()
+
+    def watch_lock(self):
+        """The lock screen is a session-bus name that is there only while it
+        is locked ("nothing stays in memory" after unlocking)."""
+        from gi.repository import Gio
+
+        def appeared(*_a):
+            self.locked = True
+            self.update()
+
+        def vanished(*_a):
+            self.locked = False
+            self.update()
+        self.lock_watch = Gio.bus_watch_name(Gio.BusType.SESSION, LOCK_NAME, Gio.BusNameWatcherFlags.NONE,
+                                             appeared, vanished)
+
+    # ---- the sensor ----
+    def claim(self):
+        self.claimed = True
+        if self.bus is not None:
+            self.send_claim()
+
+    def send_claim(self):
+        from gi.repository import Gio
+        if not self.sub:
+            self.sub = self.bus.signal_subscribe(SENSOR, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                                                 SENSOR_PATH, SENSOR, Gio.DBusSignalFlags.NONE, self.on_signal)
+        self.bus.call(SENSOR, SENSOR_PATH, SENSOR, "ClaimLight", None, None,
+                      Gio.DBusCallFlags.NONE, 5000, None, self.on_claimed)
+
+    def on_claimed(self, bus, result):
+        from gi.repository import Gio, GLib
+        try:
+            bus.call_finish(result)
+        except GLib.Error as e:
+            log("light sensor: %s" % e.message)
+            return
+        if not self.claimed:
+            self.release()
+            return
+        bus.call(SENSOR, SENSOR_PATH, "org.freedesktop.DBus.Properties", "GetAll",
+                 GLib.Variant("(s)", (SENSOR,)), GLib.VariantType.new("(a{sv})"),
+                 Gio.DBusCallFlags.NO_AUTO_START, 2000, None, self.on_all)
+
+    def on_all(self, bus, result):
+        from gi.repository import GLib
+        try:
+            props = bus.call_finish(result).unpack()[0]
+        except GLib.Error:
+            return
+        if not self.claimed:
+            return
+        if props.get("HasAmbientLight") is False:
+            log("iio-sensor-proxy says there is no ambient light sensor")
+            return
+        self.read(props)
+
+    def on_signal(self, _bus, _sender, _path, _iface, _signal, params):
+        if self.claimed:
+            changed = params.unpack()[1]
+            if "LightLevel" in changed or "LightLevelUnit" in changed:
+                self.read(changed)
+
+    def read(self, props):
+        unit = props.get("LightLevelUnit")
+        if unit is not None and unit != self.unit:
+            self.unit = unit
+            text = ""
+            try:
+                with open(state_path(), encoding="utf-8") as f:
+                    text = f.read()
+            except OSError:
+                pass
+            self.brain.set_unit(unit, parse_points(text, unit))
+        if "LightLevel" in props and self.unit:
+            self.level = props["LightLevel"]
+            want = self.brain.on_light(self.level)
+            if want is not None:
+                self.fade_to(want)
+
+    def release(self):
+        from gi.repository import Gio
+        self.claimed = False
+        self.cancel_fade()
+        self.brain.released()
+        if self.bus is None:
+            return
+        if self.sub:
+            self.bus.signal_unsubscribe(self.sub)
+            self.sub = 0
+        self.bus.call(SENSOR, SENSOR_PATH, SENSOR, "ReleaseLight", None, None,
+                      Gio.DBusCallFlags.NO_AUTO_START, 2000, None, self.on_quiet)
+
+    @staticmethod
+    def on_quiet(bus, result):
+        from gi.repository import GLib
+        try:
+            bus.call_finish(result)
+        except GLib.Error:
+            pass
+
+    # ---- the fade: a timer only while it runs ----
+    def cancel_fade(self):
+        from gi.repository import GLib
+        if self.fade_id:
+            GLib.source_remove(self.fade_id)
+            self.fade_id = 0
+
+    def fade_to(self, target):
+        from gi.repository import GLib
+        from . import media
+        self.cancel_fade()
+        light = media.brightness()
+        if not light._usable():
+            return
+        steps = fade_values(light.percent, target)
+        if len(steps) == 1:
+            light.set_auto(steps[0])
+            return
+        queue = list(steps)
+
+        def tick():
+            light.set_auto(queue.pop(0))
+            if queue:
+                return True
+            self.fade_id = 0
+            return False
+        tick()
+        self.fade_id = GLib.timeout_add(FADE_MS // FADE_STEPS, tick)
+
+    # ---- learning ----
+    def on_user(self, percent):
+        """The owner moved the slider or pressed a brightness key."""
+        from gi.repository import GLib
+        if not (self.on and self.claimed and not self.dimmed):
+            return
+        self.cancel_fade()
+        self.pending = percent
+        if self.learn_id:
+            GLib.source_remove(self.learn_id)
+        self.learn_id = GLib.timeout_add(LEARN_DELAY_MS, self.store)
+
+    def store(self):
+        self.learn_id = 0
+        if self.pending is not None and self.brain.on_user(self.pending):
+            path = state_path()
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path + ".tmp", "w", encoding="utf-8") as f:
+                    f.write(dump_points(self.brain.points, self.unit))
+                os.replace(path + ".tmp", path)
+            except OSError as e:
+                log("could not save: %s" % e)
+        self.pending = None
+        return False
+
+
+_part = None
+
+
+def start(app):
+    global _part
+    _part = Part(app).start()
+    return _part
+
+
+def stop(_app):
+    if _part is not None:
+        _part.stop()
+
+
+# ----------------------------------------------- for the quick settings tile --
+def available():
+    """Whether the Auto brightness tile and Settings switch are shown."""
+    return _part is not None and _part.sensor_here
+
+
+def enabled():
+    return available() and _part.on
+
+
+def toggle():
+    """Write the choice; the shell.ini watch does the rest."""
+    if available():
+        import subprocess
+        subprocess.Popen(["kite-shell-config", "set", "kite-shell", KEY, "false" if _part.on else "true"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def main(argv):
+    print("light sensor: %s" % has_sensor())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

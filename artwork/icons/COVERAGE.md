@@ -13,7 +13,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 |---|---|
 | alias | 171 |
 | left to the app | 8 |
-| present | 368 |
+| present | 370 |
 
 | name | status | wanted by |
 |---|---|---|
@@ -450,6 +450,8 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `printer-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec devices |
 | `process-stop-symbolic` | alias | (d) spec actions |
 | `process-working-symbolic` | alias | (c) GTK 3 |
+| `rotation-allowed-symbolic` | present | (a) kite-shell |
+| `rotation-locked-symbolic` | present | (a) kite-shell |
 | `scanner` | present | (d) spec devices |
 | `scanner-symbolic` | present | (d) spec devices |
 | `security-high` | present | (a) kite-shell, (d) spec status |

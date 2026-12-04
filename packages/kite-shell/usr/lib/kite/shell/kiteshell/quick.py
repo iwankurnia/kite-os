@@ -12,7 +12,8 @@
     Do not disturb    only when the shell has a `do-not-disturb` action
     Keyboard          always: the on-screen keyboard (kiteshell/osk.py); on,
                       it slides up when a text field gets the focus; in tablet
-                      mode it is on by itself (kiteshell/tablet.py)
+                      mode, or with no keyboard on a touch screen, it is on
+                      by itself (Automatic; kiteshell/osk.py, tablet.py)
     Rotation lock     only with an accelerometer (kiteshell/tablet.py): on =
                       the screen stays as it is; off = it turns with the tablet
     Dark mode         always: named after the mode in use (Light, Dark or
@@ -1073,10 +1074,10 @@ GLYPH = 20                      # tile, slider and chooser-row icons
 FOOT_ICON = 18                  # the bottom strip's icons
 LIST_HEIGHT = 300               # the choosers' lists scroll beyond this
 # The card's width with its 1 px border, whatever page it shows: three
-# 92 px tiles, 12 px apart and 12 px in from each side (shell.css). A long
+# 102 px tiles, 12 px apart and 12 px in from each side (shell.css). A long
 # network or device name ellipsizes instead of widening the card; the
 # now-playing card over it takes the same width.
-QUICK_WIDTH = 326
+QUICK_WIDTH = 356
 COVER = 64                      # the now-playing card's cover (radius 64 / 8)
 
 
@@ -1111,7 +1112,7 @@ def _make_card(app):
 
     # ------------------------------------------------------------ main page parts
     class Tile(Gtk.Box):
-        """92 x 40: the icon (a click switches) and, for Wi-Fi and Bluetooth,
+        """102 x 40: the icon (a click switches) and, for Wi-Fi and Bluetooth,
         a ">" part that opens the chooser; the name under it, on two centred
         lines when it needs them."""
 
@@ -2156,11 +2157,15 @@ def _make_card(app):
             from . import osk
             self.osk = Tile(osk.TITLE, self.toggle_osk)       # On-screen keyboard
             self.osk.set_tooltip_text(osk.TOOLTIP)
-            osk.listeners.append(self.on_tablet_change)       # tablet mode switches it by itself
+            osk.listeners.append(self.on_tablet_change)       # Automatic (a keyboard attached or not, tablet mode) switches it by itself
             from . import tablet
             self.rotation = Tile(tablet.TITLE, self.toggle_rotation)    # only with an accelerometer
+            self.autobright = Tile("Auto brightness", self.toggle_autobright)    # only with a light sensor
             self.rotation.set_tooltip_text(tablet.TOOLTIP)
             self.rotation_listening = False
+            from . import touchmode
+            self.touchmode = Tile(touchmode.TITLE, self.toggle_touchmode)    # only with a touch screen
+            self.touchmode.set_tooltip_text(touchmode.TOOLTIP)
             # Light <-> the last dark choice; its › picks light, dark or mixed.
             self.theme = Tile("Dark mode", self.toggle_theme, lambda: self.show_page("theme"), "Choose a mode")
             # Battery saver <-> the last other choice; its › picks one of the three.
@@ -2437,6 +2442,14 @@ def _make_card(app):
                 self.rotation.set("rotation-locked-symbolic" if locked else "rotation-allowed-symbolic",
                                   tablet.TITLE, locked)
                 wanted.append(self.rotation)
+            from . import touchmode
+            if touchmode.available():
+                self.touchmode.set(touchmode.ICON, touchmode.TITLE, touchmode.is_touchpad())
+                wanted.append(self.touchmode)
+            from . import autobright
+            if autobright.available():
+                self.autobright.set("display-brightness-symbolic", "Auto brightness", autobright.enabled())
+                wanted.append(self.autobright)
             from . import thememode
             theme = thememode.current()
             self.theme.set(thememode.ICONS[theme], thememode.TILE_TEXT[theme], theme != "light")
@@ -2594,7 +2607,8 @@ def _make_card(app):
             flight.switch("toggle")
 
         def on_choices(self, keys):
-            if ("flight_mode" in keys or "theme_mode" in keys or "osk" in keys) and self.is_open:
+            if ("flight_mode" in keys or "theme_mode" in keys or "osk" in keys or "osk_auto" in keys
+                    or "auto_brightness" in keys or "touch_mode" in keys) and self.is_open:
                 self.refresh_tiles()
             if "theme_mode" in keys and self.is_open and self.page == "theme":
                 self.theme_page.refresh()
@@ -2606,6 +2620,14 @@ def _make_card(app):
         def toggle_osk(self):
             from . import osk
             osk.switch("toggle")
+
+        def toggle_touchmode(self):
+            from . import touchmode
+            touchmode.switch()
+
+        def toggle_autobright(self):
+            from . import autobright
+            autobright.toggle()
 
         def toggle_rotation(self):
             from . import tablet

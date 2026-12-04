@@ -36,6 +36,7 @@
 #include <wayfire/opengl.hpp>
 #include <wayfire/option-wrapper.hpp>
 #include <wayfire/output.hpp>
+#include <wayfire/output-layout.hpp>
 #include <wayfire/plugin.hpp>
 #include <wayfire/plugins/common/cairo-util.hpp>
 #include <wayfire/plugins/common/simple-texture.hpp>
@@ -51,6 +52,8 @@
 #include <wayfire/workarea.hpp>
 
 #include <cairo.h>
+#include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_touch.h>
 #include <wlr/util/edges.h>
 #include <linux/input-event-codes.h>
 #include <pango/pangocairo.h>
@@ -1142,6 +1145,7 @@ class kite_decor_t : public wf::plugin_interface_t
         wf::get_core().connect(&on_decoration_state);
         wf::get_core().tx_manager->connect(&on_new_tx);
         wf::get_core().connect(&on_view_tiled);
+        wf::get_core().connect(&on_raw_touch_down);
         for (auto& view : wf::get_core().get_all_views())
         {
             update_view(view);
@@ -1222,6 +1226,54 @@ class kite_decor_t : public wf::plugin_interface_t
             wf::get_core().tx_manager->schedule_object(view->toplevel());
         }
     }
+
+    // Puts the hidden cursor under the first finger before Wayfire's move
+    // plugin reads it. move.cpp (on_raw_touch_down) records the grab point of a
+    // title-bar drag (move_request) in this very signal, but through
+    // get_global_input_coords(), which falls back to the cursor because
+    // touch.cpp emits the raw signal before it registers the finger. With a
+    // touch screen that was wherever the mouse pointer last was, so the window
+    // jumped there. Signals run in connection order and the plugin list puts
+    // kite-decor before move (a per-output plugin also connects only when its
+    // output exists), so this runs first. warp_cursor sends no pointer events.
+    wf::signal::connection_t<wf::input_event_signal<wlr_touch_down_event>> on_raw_touch_down =
+        [] (wf::input_event_signal<wlr_touch_down_event> *ev)
+    {
+        if (!ev->event || (ev->event->touch_id != 0) || !ev->event->touch)
+        {
+            return;
+        }
+
+        // In Touchpad mode (kite-touchpad) the finger moves the pointer
+        // relatively and no touch reaches a title bar: leave the cursor alone.
+        auto mode = wf::get_core().config.get_option<std::string>("kite-touchpad/mode");
+        if (mode && (mode->get_value() == "touchpad"))
+        {
+            return;
+        }
+
+        auto *layout = wf::get_core().output_layout.get();
+        wlr_output *mapped = nullptr;
+        if (ev->event->touch->output_name)
+        {
+            for (auto *o : layout->get_outputs())
+            {
+                if (o->handle && (std::string(o->handle->name) == ev->event->touch->output_name))
+                {
+                    mapped = o->handle;
+                }
+            }
+        }
+
+        wlr_box box{};
+        wlr_output_layout_get_box(layout->get_handle(), mapped, &box);
+        if (wlr_box_empty(&box))
+        {
+            return;
+        }
+
+        wf::get_core().warp_cursor({box.x + ev->event->x * box.width, box.y + ev->event->y * box.height});
+    };
 
     wf::signal::connection_t<wf::txn::new_transaction_signal> on_new_tx =
         [this] (wf::txn::new_transaction_signal *ev)

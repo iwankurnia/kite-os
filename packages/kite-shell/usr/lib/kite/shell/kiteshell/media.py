@@ -436,6 +436,7 @@ class Brightness(_Level):
         super().__init__()
         self._dir, self._top = find_backlight()
         self._monitors = []
+        self._user_hooks = []
         self._tool = shutil.which("brightnessctl")
         self.refresh()
 
@@ -552,7 +553,29 @@ class Brightness(_Level):
     def step(self, delta):
         if self._usable():
             # Down stops at one step, not at a dark screen.
-            self._set(max(stepped(self.percent, delta), min(abs(int(delta)) or 1, 5)))
+            n = max(stepped(self.percent, delta), min(abs(int(delta)) or 1, 5))
+            self._set(n)
+            self._told(n)
+
+    # The owner's own changes (slider, brightness keys) are told to the
+    # hooks (automatic brightness learns from them); set_auto is the
+    # automatic change and is not.
+    def add_user_hook(self, fn):
+        self._user_hooks.append(fn)
+
+    def _told(self, n):
+        for fn in list(self._user_hooks):
+            fn(n)
+
+    def set_percent(self, n):
+        if self._usable():
+            n = clamp(n)
+            self._set(n)
+            self._told(n)
+
+    def set_auto(self, n):
+        if self._usable():
+            self._set(clamp(n))
 
 
 _volume = None

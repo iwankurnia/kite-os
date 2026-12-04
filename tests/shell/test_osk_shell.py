@@ -104,7 +104,27 @@ def test_nothing_in_the_keyboard_polls():
     for name in ("osk.py", "oskview.py", "oskwl.py", "oskmodel.py"):
         code = open(os.path.join(FOLDER, name), encoding="utf-8").read()
         assert "timeout_add_seconds" not in code, name
-        assert "idle_add" not in code, name
+        # two one-shot idles, never repeating: osk.py first_look (a shell that
+        # restarts while the keyboard is up) and oskview.py later() (runs a
+        # compositor event once, `call() and False`); nothing else uses idle_add
+        assert code.count("idle_add") == (1 if name in ("osk.py", "oskview.py") else 0), name
     view = open(os.path.join(FOLDER, "oskview.py"), encoding="utf-8").read()
-    # the only timers: the field-to-field debounce and a held Backspace (two)
-    assert view.count("GLib.timeout_add(") == 3
+    # the only timers: held-key repeat (delay + tick, only while a key is held), the
+    # field-to-field hide debounce, the warm-up end, the flush and the start-up grace (all one-shot)
+    assert view.count("GLib.timeout_add(") == 6
+
+
+def test_nothing_runs_without_a_touch_screen_and_the_watch_follows_automatic():
+    code = open(os.path.join(FOLDER, "tablet.py"), encoding="utf-8").read()
+    # one early return before any watch when there is no touch screen, tablet or sensor
+    assert "if not (accel or switches or fallback or self.touch):" in code
+    assert "want = self.touch and osk.auto_chosen(" in code
+
+
+def test_grab_is_wired_in_the_client_and_forwards_both_kinds_of_event():
+    from kiteshell import oskwl
+    ctx = oskwl.INTERFACES["zwp_input_method_context_v1"][1]
+    assert ctx[oskwl.CTX_GRAB_KEYBOARD][:2] == ("grab_keyboard", "n")
+    assert ctx[oskwl.CTX_KEY][:2] == ("key", "uuuu") and ctx[oskwl.CTX_MODIFIERS][:2] == ("modifiers", "uuuuu")
+    code = open(os.path.join(FOLDER, "oskview.py"), encoding="utf-8").read()
+    assert "client.on_physical_key = keyboard.hide_key" in code

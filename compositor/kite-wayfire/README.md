@@ -7,6 +7,20 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## Touch screens and Task view drops (0.5.11)
+
+- `kite-touchpad` (loaded only on computers with a touch screen): Touchpad
+  mode turns the screen into a touchpad through a virtual pointer, and in
+  Touchscreen mode a still half-second long press becomes a right click. The
+  gesture rules are in `src/kite-touchpad-gesture.hpp`, checked by
+  `tests/touchpad-gesture.cpp`. See docs/DESKTOP2.md.
+- `kite-decor`: a finger drag of a title bar no longer jumps to the old mouse
+  position; the hidden cursor is put under the finger before Wayfire's move
+  plug-in records the grab point (left alone in Touchpad mode).
+- `kite-scale-titles`: dropping a Task view tile on a desktop thumbnail moves
+  the window there (`drop-zones` and `drop-watch` IPC calls from the shell;
+  hit-testing in `src/kite-drop-zones.hpp`, checked by `tests/drop-zones.cpp`).
+
 ## A drag raises the window under it (0.5.10)
 
 `kite-drag-raise`: hold a drag (a file, text, a picture: the Wayland data

@@ -273,8 +273,8 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 
 /* ---------------------------------------------------------------- quick settings */
 
-/* After Windows 11's (owner, 2026-12-02): 326 px wide with the border
- * (QUICK_WIDTH in quick.py); one 12 px step everywhere: tiles 92 x 48 three
+/* After Windows 11's (owner, 2026-12-02): 356 px wide with the border (wider, owner 2026-12-04)
+ * (QUICK_WIDTH in quick.py); one 12 px step everywhere: tiles 102 x 48 three
  * a row, 12 px apart and 12 px in from the edges, the label under them (two
  * centred lines when needed); thin sliders with a round thumb, both tracks
  * the same length; a footer strip. The slider and footer glyphs line up on
@@ -298,10 +298,10 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 }
 
 /* Tiles: off = light neutral fill with a hairline; on = the accent. */
-/* 92 x 40, wide and low as Windows 11's; radius 40 / 8 = 5 px. */
+/* 102 x 40, wide and low as Windows 11's; radius 40 / 8 = 5 px. */
 .kite-quick .tile-face {
     min-height: 38px;           /* 40 with the border */
-    min-width: 90px;            /* 92 with the border */
+    min-width: 100px;           /* 102 with the border */
     border-radius: 5px;
     border: 1px solid alpha(@theme_fg_color, 0.12);
     /* a little depth, never glossy: white to about #F7F7F7 */
@@ -405,7 +405,9 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 
 /* The choosers (Wi-Fi, Bluetooth). */
 .kite-quick .chooser { padding: 12px 12px 8px; }
-.kite-quick .chooser-head { padding: 0 4px 4px 0; }
+/* the switch sits 22 px from the card's edge (12 + 10), not 16: it hung too
+ * close to it (owner, 2026-12-04) */
+.kite-quick .chooser-head { padding: 0 10px 4px 0; }
 .kite-quick .chooser-title { font-size: 11pt; font-weight: 600; }
 .kite-popup-card button.round.flat-round { background-color: transparent; }
 .kite-popup-card button.round.flat-round:hover { background-color: alpha(@theme_fg_color, 0.06); }

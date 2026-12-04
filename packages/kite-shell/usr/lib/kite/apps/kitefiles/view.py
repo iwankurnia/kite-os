@@ -213,10 +213,13 @@ class HugPixbuf(Gtk.CellRendererPixbuf):
         focused = bool(flags & states.FOCUSED) and widget.has_focus()
         if selected or hover or focused:
             pixbuf = self.get_property("pixbuf")
-            scale = max(1, widget.get_scale_factor())
-            icon_w = pixbuf.get_width() / scale if pixbuf is not None else cell.width
-            icon_h = pixbuf.get_height() / scale if pixbuf is not None else cell.height
-            icon_top = cell.y + cell.height - self.get_property("ypad") - icon_h
+            # icons and thumbnails are made at the grid's own (logical) size
+            # and a pixbuf cell draws them one pixel per unit, so on a scaled
+            # screen (GTK scale 2 under a 1.25 or 1.5 screen scale) dividing by
+            # the scale made the box half the icon's height (Fujitsu, 2026-12-04)
+            icon_w = pixbuf.get_width() if pixbuf is not None else cell.width
+            icon_h = pixbuf.get_height() if pixbuf is not None else cell.height
+            icon_top = hug.icon_top(cell.y, cell.height, self.get_property("ypad"), icon_h)
             text_w, text_h = self.text_size(widget, self.label or "")
             # the name's cell follows this one (the view's spacing, then its own 2 px pad)
             text_top = cell.y + cell.height + widget.get_spacing() + 2

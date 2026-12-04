@@ -13,6 +13,13 @@ RADIUS = 5          # a box of about 40 px and more: "m" in kite-ui.css's steps
 MAX_LINES = 3       # a name in the grid shows on three lines at most
 
 
+def icon_top(cell_y, cell_h, ypad, icon_h):
+    """Top of an icon drawn at the bottom of its cell (yalign 1). icon_h is the
+    pixbuf's own height: a pixbuf cell draws one pixel per unit at any GTK
+    scale, so it is never divided by the scale factor."""
+    return cell_y + cell_h - ypad - icon_h
+
+
 def hug_box(cell_x, cell_w, icon_top, icon_w, icon_h, text_top, text_w, text_h, pad_x=PAD_X, pad_y=PAD_Y):
     width = min(cell_w, max(icon_w, text_w) + 2 * pad_x)
     x = cell_x + (cell_w - width) / 2.0

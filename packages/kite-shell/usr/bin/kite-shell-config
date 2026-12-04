@@ -31,6 +31,12 @@
                                            too), the accent colour, theme and icons,
                                            one desktop; then the shell starts again.
                                            Your files, apps and their settings stay.
+  kite-shell-config set kite-shell touch_mode touchscreen|touchpad
+                                           Touch mode: the touch screen as a touch
+                                           screen (default; a long press is a right
+                                           click) or as a laptop touchpad (the
+                                           kite-touchpad plug-in is listed on a
+                                           computer with a touch screen)
   kite-shell-config plugin list            Wayfire plug-ins switched on by choice
                                            (until the first choice: DEFAULT_PLUGINS
                                            that are installed, kite-a11y-keys)
@@ -464,6 +470,41 @@ def osk_plugin(config, choices):
     return config
 
 
+TOUCHPAD_PLUGIN = "kite-touchpad"
+
+
+def has_touch_screen():
+    """A touch screen is there: the same detection as the Touch mode tile
+    (kiteshell/touchmode.py)."""
+    lib = os.environ.get("KITE_SHELL_LIB") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib", "kite", "shell")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    try:
+        from kiteshell import touchmode
+        return touchmode.has_touch_screen()
+    except Exception:
+        return False
+
+
+def touchpad_plugin(config, choices, touch=None):
+    """Touch mode (quick settings): on a computer with a touch screen (TOUCH,
+    detected when None) and with the plug-in installed, kite-touchpad is in
+    Wayfire's plug-in list in both modes: touchscreen (the default) passes
+    touches to the apps and turns a long press into a right click, touchpad
+    ([kite-shell] touch_mode = touchpad) makes the screen a laptop touchpad.
+    The mode goes to Wayfire as [kite-touchpad] mode. Without a touch screen
+    it is not loaded at all and costs nothing."""
+    core = config.setdefault("core", {})
+    plugins = [p for p in core.get("plugins", "").split() if p != TOUCHPAD_PLUGIN]
+    if (has_touch_screen() if touch is None else touch) and plugin_installed(TOUCHPAD_PLUGIN):
+        plugins.append(TOUCHPAD_PLUGIN)
+        mode = str(choices.get("kite-shell", {}).get("touch_mode", "")).strip().lower()
+        config.setdefault("kite-touchpad", {})["mode"] = "touchpad" if mode == "touchpad" else "touchscreen"
+    core["plugins"] = " ".join(plugins)
+    return config
+
+
 def plugin(rest):
     """The `plugin` subcommand; returns the exit status."""
     if rest == ["list"]:
@@ -543,6 +584,7 @@ def build():
                                live_layer()))
     config = extra_plugins(config)
     config = osk_plugin(config, choices)
+    config = touchpad_plugin(config, choices)
     # `get kite-shell theme_mode` / `theme_shell` answer even before a first choice
     mode = theme_mode(choices)
     shell = config.setdefault("kite-shell", {})
