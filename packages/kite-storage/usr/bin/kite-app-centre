@@ -887,9 +887,8 @@ def shop_row(entry, catalogue, installed):
     own summary and icon when it knows the component."""
     cid, pkg, name, summary, icon = entry
     c = catalogue.get(cid) or {}
-    return {"id": cid, "pkg": pkg, "name": pkg, "title": name,
-            "summary": c.get("summary") or summary, "icon": c.get("icon") or icon,
-            "installed": pkg in installed}
+    return {"id": cid, "pkg": pkg, "name": pkg, "title": name, "installed": pkg in installed,
+            "summary": c.get("summary") or summary, "icon": c.get("icon") or icon}
 
 
 def parse_policy(text):
