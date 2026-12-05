@@ -1146,6 +1146,27 @@ use in front of them, so they sound neutral (Harman target).
 
 ## State and open points
 
+**2026-12-05: Now Playing on the lock screen (owner, on the Fujitsu, uncommitted).**
+`kitelock/ui.py` `MediaCard`: cover (56 px, 7 px corners), the player's name, title,
+artist, previous / play-pause / next, on a dark glass card (8 px corners, 400 px wide,
+84 px above the bottom so it clears the corner row; set in code because GTK 3 ignored
+the CSS margin on the event box). Bottom middle on both stages; the card keeps its own
+presses, so touching it does not bring the sign-in up. `kite-lock` follows
+`kiteshell.mpris.Players` (the same choice of player as quick settings) from lock to
+unlock only and calls `Screen.set_media()`; the login screen never makes the card.
+Covers are read only from `file://` (the lock screen fetches nothing from the
+internet). **Battery**: D-Bus signals only while locked (no position, no polling); one
+cover decode per new track. Checked in a preview window with a stand-in MPRIS player:
+card appears, Pause reaches the player and flips the icon (tests/shell/test_lock_media.py).
+Not yet seen on a real lock with Music or Brave playing.
+
+**2026-12-05: Terminal right-click Copy and Paste (owner, uncommitted).** The menu's
+items named `win.*` actions, but a popped-up `Gtk.Menu` is not inside the window, so
+GTK found no action and greyed every item out (shown with a probe: detached
+insensitive, attached sensitive). An action name also overrides `set_sensitive`, so
+Copy could not be greyed out with nothing selected. The items now call the window's
+functions directly, the menu is attached to the terminal, and it is destroyed after use.
+
 **2026-12-04: taskbar edges (owner, on the Fujitsu at 1.25 scale, kite-shell 2.0.11).**
 Wallpaper showed under and above the taskbar. Under: the on-screen keyboard's
 lift spacer below the bar was shown at 0 px, and GTK 3 gives every visible
