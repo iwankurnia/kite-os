@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.11',
+    version: '0.5.12',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -112,3 +112,29 @@ if json.found()
 else
     warning('nlohmann_json not found: kite-switcher and kite-peek are not built')
 endif
+
+# kite-hang: windows whose program stops responding (dimmed, "Not responding",
+# the shell's dialog over IPC). It reads wlroots' xdg-shell structures, whose
+# header needs xdg-shell-protocol.h; wayfire-dev does not ship it, so it is
+# made here with wayland-scanner from wayland-protocols.
+wl_protocols = dependency('wayland-protocols', required: false)
+wl_scanner = find_program('wayland-scanner', required: false)
+if json.found() and wl_protocols.found() and wl_scanner.found()
+    xdg_shell_xml = wl_protocols.get_variable(pkgconfig: 'pkgdatadir') / 'stable' / 'xdg-shell' / 'xdg-shell.xml'
+    xdg_shell_header = custom_target('xdg-shell-protocol.h',
+        input: xdg_shell_xml,
+        output: 'xdg-shell-protocol.h',
+        command: [wl_scanner, 'server-header', '@INPUT@', '@OUTPUT@'])
+    shared_module('kite-hang', 'src/kite-hang.cpp', xdg_shell_header,
+        dependencies: [wayfire, wlroots, wfconfig, cairo, pango, json],
+        install: true,
+        install_dir: plugin_dir)
+    install_data('metadata/kite-hang.xml', install_dir: metadata_dir)
+else
+    warning('nlohmann_json, wayland-protocols or wayland-scanner not found: kite-hang is not built')
+endif
+
+# kite-hang's rules (meson test).
+hang_state = executable('hang-state', 'tests/hang-state.cpp',
+    include_directories: include_directories('src'))
+test('hang-state', hang_state)

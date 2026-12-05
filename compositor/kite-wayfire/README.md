@@ -7,6 +7,58 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## Not responding (0.5.12)
+
+`kite-hang`: a window whose program stops responding is shown as in Windows.
+The program is pinged (`xdg_wm_base.ping`, `_NET_WM_PING` for X11 windows that
+list it in WM_PROTOCOLS) only when the person uses it: a click or a key press
+(at most once per program every 2 s), the keyboard going to one of its
+windows, an attempt to close one. Never on a timer. An unanswered ping
+(`[kite-hang] timeout_ms`, 5000, for Wayland apps, set on wlroots' xdg-shell;
+wlroots' fixed 10 s for X11) marks every window of that program (a Wayland
+connection, or an X11 pid; kite-apphost's apps share one):
+
+- a veil over the window, white at 50 % (light) or black at 40 % (dark and
+  mixed, read from `[kite-scale-titles] bg_color`), and a "Not responding"
+  pill near the top in Task view's pill colours and font; it fades in over
+  150 ms, at once with `[kite-animate] reduce_motion`;
+- kite-decor's title reads "Title (Not responding)" and its close button
+  asks instead of closing (`src/kite-hang-mark.hpp`: a mark by name on the
+  view, and `kite::hang::close_request_signal` on core);
+- clicks, touches and keys for the window are dropped (`swallow_input`, on),
+  with their releases; title bars, the compositor's and the shell's keys
+  (keys are dropped after Wayfire's bindings, in
+  `pre_client_input_event_signal`) and Super+drag still work;
+- a click into it, its close button or `[core] close_top_view` (Alt+F4)
+  sends `close-asked` to the shell, which shows "Close the program?"
+  (`kiteshell/hang.py`, `hangdialog.py`).
+
+It responds again at the first commit on one of its windows, or when the 5 s
+recheck (running only while something is marked) finds the last ping
+answered (wlroots keeps only the wait: `ping_serial` / `pinging`). A close
+attempt whose ping then times out asks for the dialog by itself.
+
+| Method | Data | Answer |
+|---|---|---|
+| `kite-hang/watch` | `{}` | then events `{"event": "kite-hang", "state": "hung"\|"responding"\|"close-asked"\|"gone", "reason": "click"\|"close", "view": {"id", "pid", "app-id", "title"}}` |
+| `kite-hang/state` | `{}` | `{"hung": [ids], "views": [view, ...]}` |
+| `kite-hang/ping` | `{"id": n, "close": bool}` | `{"hung": bool}`; pings that window's program (with close: a timeout asks for the dialog; already hung: `close-asked` at once) |
+
+The rules are in `src/kite-hang-state.hpp` (no Wayfire), checked by
+`tests/hang-state.cpp` (`meson test`). wlroots' xdg-shell header needs
+`xdg-shell-protocol.h`, which wayfire-dev does not ship: meson makes it with
+`wayland-scanner` from `wayland-protocols` (both added to
+`scripts/build-compositor.sh`). The `_NET_WM_PING` atom is private to
+wlroots' XWM; it is read from the first members of `struct wlr_xwm` as in
+wlroots 0.18.x, only after two checks against public fields agree with that
+layout (otherwise X11 windows are not pinged). `kite-shell-config` adds the
+plug-in after `ipc-rules` when it is installed.
+
+Cost: nothing while nothing happens. A click or key costs a set lookup and,
+at most every 2 s per program, one ping; while a window is marked, one
+commit listener on it, one 5 s timer for all, and 150 ms of frames for the
+fade.
+
 ## Touch screens and Task view drops (0.5.11)
 
 - `kite-touchpad` (loaded only on computers with a touch screen): Touchpad

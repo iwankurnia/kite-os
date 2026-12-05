@@ -16,7 +16,8 @@ PKG=kite-wayfire-plugins
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q --no-install-recommends \
-    wayfire-dev g++ meson ninja-build pkg-config dpkg-dev nlohmann-json3-dev libgdk-pixbuf-2.0-dev
+    wayfire-dev g++ meson ninja-build pkg-config dpkg-dev nlohmann-json3-dev libgdk-pixbuf-2.0-dev \
+    wayland-protocols libwayland-bin
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -36,7 +37,7 @@ meson test -C "$WORK/build" --print-errorlogs
 root=$WORK/root
 DESTDIR=$root meson install -C "$WORK/build" --no-rebuild >/dev/null
 # The test programs are not shipped.
-find "$root" \( -name 'easing-table' -o -name 'drag-hover' -o -name 'touchpad-gesture' \) -delete
+find "$root" \( -name 'easing-table' -o -name 'drag-hover' -o -name 'touchpad-gesture' -o -name 'hang-state' \) -delete
 
 find "$root" -type d -exec chmod 755 {} +
 find "$root" -type f -exec chmod 644 {} +
@@ -69,7 +70,9 @@ Description: KiteOS's own Wayfire plug-ins
  drag is held over it.
  kite-switcher is the Alt+Tab card of live window previews, and kite-peek
  the taskbar's hover pop-up of previews. kite-keyboard tells the taskbar
- which keyboard layout is in use. Each is loaded when listed in
+ which keyboard layout is in use. kite-hang shows windows whose program
+ stops responding dimmed and "Not responding", and asks the shell for its
+ dialog to wait, close or reopen the program. Each is loaded when listed in
  [core] plugins.
 EOF
 deb="$OUT/${PKG}_${version}_${arch}.deb"

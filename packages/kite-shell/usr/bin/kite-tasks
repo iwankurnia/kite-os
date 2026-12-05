@@ -600,6 +600,38 @@ def window_pids():
     return None if w is None else set(w)
 
 
+NOT_RESPONDING = " (Not responding)"
+
+
+def hung_pids():
+    """PIDs whose windows the compositor's kite-hang shows as not responding
+    (kite-hang/state), asked at each refresh of the Processes page, so only
+    while Task Manager is open; empty without the plug-in. End task stays as
+    it is: SIGTERM, then SIGKILL after 3 s."""
+    wf = _wf()
+    if wf is None:
+        return set()
+    try:
+        answer = wf.call("kite-hang/state", timeout=1.0)
+    except wf.Error:
+        return set()
+    out = set()
+    for v in (answer.get("views") or []) if isinstance(answer, dict) else []:
+        try:
+            pid = int(v.get("pid") or 0)
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if pid > 0:
+            out.add(pid)
+    return out
+
+
+def group_label(name, pids, hung):
+    """A group's row text: "Files (3)", "Files (3) (Not responding)"."""
+    text = name + (" (%d)" % len(pids) if len(pids) > 1 else "")
+    return text + (NOT_RESPONDING if hung and any(p in hung for p in pids) else "")
+
+
 # ------------------------------------------------------------ startup apps --
 def autostart_dirs():
     """The system autostart folders, the one found first winning."""
@@ -1365,6 +1397,7 @@ def main_ui(gtk_settings=None):
             groups = group_processes(procs, self.uid, self.index, None if windows is None else set(windows),
                                      self.admin, windows)
             self.groups = {g["key"]: g for g in groups}
+            hung = hung_pids() if windows else set()
             total_mem = meminfo().get("MemTotal", 1)
             seen = set()
             for g in groups:
@@ -1373,7 +1406,7 @@ def main_ui(gtk_settings=None):
                 known = [disk[p] for p in g["pids"] if p in disk]
                 gdisk = sum(known) if known else None
                 gnet = sum(net.get(p, 0.0) for p in g["pids"])
-                name = g["name"] + (" (%d)" % len(g["pids"]) if len(g["pids"]) > 1 else "")
+                name = group_label(g["name"], g["pids"], hung)
                 icon = g["icon"] or ("application-x-executable" if g["kind"] != "system" else "system-run")
                 # apps (a window open) a little bolder, so they stand out in the one list
                 git = self.upsert(g["key"], None, icon, name, gcpu, gmem, total_mem, gdisk, gnet, g["kind"] == "app")

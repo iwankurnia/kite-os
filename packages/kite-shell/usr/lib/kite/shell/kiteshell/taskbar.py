@@ -1008,9 +1008,16 @@ class AppButton:
             print("kiteshell.taskbar: %s" % e.message)
 
     def close_windows(self):
+        """Close window(s). A window whose program does not respond gets the
+        shell's "not responding" dialog instead (kiteshell/hang.py asks the
+        compositor's kite-hang, which also pings the others with the close)."""
         from gi.repository import GLib
+        from . import hang
         stamp = self.bar.Gtk.get_current_event_time()
-        for window in self.all_windows():
+        hung = hang.close_checks(self.window_facts())
+        for i, window in enumerate(self.all_windows()):
+            if i < len(hung) and hung[i]:
+                continue
             try:
                 window.close(stamp)
             except GLib.Error as e:

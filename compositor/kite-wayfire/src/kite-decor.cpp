@@ -22,6 +22,12 @@
 // and a stronger shadow. The options apply live: the bars are redrawn once,
 // at the next frame.
 //
+// Not responding (0.5.12): while kite-hang marks a window (its program did
+// not answer a ping) the title reads "Title (Not responding)" and the close
+// button asks kite-hang for the shell's dialog instead of closing
+// (kite-hang-mark.hpp). kite-hang sends a title-changed signal on the view
+// when the mark comes or goes, so the bar is drawn again once.
+//
 // Battery: the bar is drawn into a texture with cairo only when the title,
 // the focus, the size, the tiling or the hovered/pressed button change; then
 // only the bar is damaged. The shadow is two small textures (focused and
@@ -29,6 +35,7 @@
 // so a resize costs no new blur. Nothing runs per frame; where the window
 // area is repainted anyway, the shadow adds a few textured quads (as a GTK
 // window's own shadow does).
+#include "kite-hang-mark.hpp"
 #include "kite-preview.hpp"
 
 #include <wayfire/core.hpp>
@@ -680,7 +687,10 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         switch (was)
         {
           case button_t::CLOSE:
-            v->close();
+            // A program that does not respond (kite-hang's mark): the
+            // shell's "Close the program?" dialog instead of a request
+            // it would read only when it wakes up.
+            kite::hang::close_or_ask(v->self());
             break;
 
           case button_t::MAXIMIZE:
@@ -787,8 +797,12 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
                 auto layout = pango_cairo_create_layout(cr);
                 auto desc   = pango_font_description_from_string(((std::string)theme->font).c_str());
                 pango_layout_set_font_description(layout, desc);
-                pango_layout_set_text(layout, v->get_title().c_str(), -1);
-                pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+                // " (Not responding)" while kite-hang marks the window, cut
+                // in the middle then, so the words stay in sight.
+                const bool hung = kite::hang::is_marked(v.get());
+                const std::string title = v->get_title() + (hung ? kite::hang::TITLE_SUFFIX : std::string());
+                pango_layout_set_text(layout, title.c_str(), -1);
+                pango_layout_set_ellipsize(layout, hung ? PANGO_ELLIPSIZE_MIDDLE : PANGO_ELLIPSIZE_END);
                 pango_layout_set_single_paragraph_mode(layout, TRUE);
                 pango_layout_set_width(layout, (text_right - text_left) * PANGO_SCALE);
                 int tw, th;

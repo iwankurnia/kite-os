@@ -24,7 +24,8 @@ SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
 STYLES = ("shell.css", "notify.css", "start.css")
 # In this order: the wallpaper and the bar are on screen before the rest.
 MODULES = ("wallpaper", "panel", "desktop", "notify", "osd", "start", "gestures", "drives", "refresh", "taskview",
-           "power", "battery", "lid", "secrets", "flight", "thememode", "polkitagent", "stickykeys", "osk", "tablet", "autobright")
+           "power", "battery", "lid", "secrets", "flight", "thememode", "polkitagent", "stickykeys", "hang", "osk",
+           "tablet", "autobright")
 FIRST = ("wallpaper", "panel")
 DEBUG = bool(os.environ.get("KITE_SHELL_DEBUG"))
 
