@@ -28,8 +28,13 @@ camera" beside the box. If this program dies, the compositor keeps the screen
 covered; a small watcher then starts the lock screen again so that the
 password can still be typed. After unlocking nothing stays in memory.
 
+What is playing (an MPRIS player, playing or paused) shows at the bottom
+middle with previous / play-pause / next, as on a phone's lock screen
+(kiteshell.mpris, the same choice of player as quick settings).
+
 While locked: the clock wakes once a minute, on the minute; the battery
-level and Caps Lock arrive as events. Nothing else runs.
+level, Caps Lock and the players' changes arrive as events (D-Bus signals,
+never the position). Nothing else runs.
 
 Messages go to ~/.local/state/kite/lock.log (never the password).
 """
@@ -197,6 +202,7 @@ def screen(notify_fd):
         print("kite-lock: gtk-session-lock is missing: %s" % e, file=sys.stderr)
         return CANNOT
     from kitelock import auth, clock, pamconv, people, signin, system, ui, wallpaper
+    from kiteshell import mpris
 
     if not Gtk.init_check(sys.argv)[0]:
         print("kite-lock: no display", file=sys.stderr)
@@ -268,6 +274,9 @@ def screen(notify_fd):
             self.trying = False         # a finger-or-face attempt is under way
             self.kind = None            # what it is about, once PAM has said
             self.unlocked = False
+            # what is playing: followed only while the screen is locked
+            self.players = mpris.Players(self.on_media)
+            self.player = None
 
         # -- start and end --
         def start(self):
@@ -287,6 +296,7 @@ def screen(notify_fd):
             self.network = system.Network(self.on_network)
             self.network.start()
             system.can("sleep", self.on_can_sleep)
+            self.players.start()
             if self.face is None:
                 threading.Thread(target=self.find_face, daemon=True).start()
             for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -329,6 +339,7 @@ def screen(notify_fd):
             self.result = result
             self.battery.stop()
             self.network.stop()
+            self.players.stop()
             self.stop_wake()
             if self.timer:
                 GLib.source_remove(self.timer)
@@ -354,6 +365,7 @@ def screen(notify_fd):
             view.card.on_retry = self.retry_signin
             view.set_battery(self.battery_state)
             view.set_network(self.network_state)
+            view.set_media(self.player, self.media_command)
             if self.can_sleep:
                 view.add_corner_button("weather-clear-night-symbolic", "Sleep", self.sleep)
             window.add(view)
@@ -535,6 +547,15 @@ def screen(notify_fd):
             self.network_state = state
             for view in self.each():
                 view.set_network(state)
+
+        def on_media(self):
+            self.player = self.players.current()
+            for view in self.each():
+                view.set_media(self.player, self.media_command)
+
+        def media_command(self, method):
+            self.last_input = time.monotonic()
+            self.players.command(method)
 
         def on_can_sleep(self, possible):
             self.can_sleep = possible

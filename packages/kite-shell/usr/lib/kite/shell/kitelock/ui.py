@@ -12,6 +12,9 @@
   Backdrop  the sharp and the frosted picture (kitelock/wallpaper.py), one
             fading into the other with the stage
   Avatar    a picture in a circle, or a drawn figure when there is none
+  MediaCard what is playing (lock screen only): the cover, the title and
+            the artist, previous / play-pause / next, at the bottom middle on
+            both stages, as on a phone's or Windows 11's lock screen
 
 Text on the sign-in is white: the frosted picture is darkened just enough
 for it (wallpaper.TINT_TARGET), and the text has a soft shadow. The large
@@ -30,7 +33,7 @@ import cairo
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GdkPixbuf, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import clock, wallpaper  # noqa: E402
 
@@ -38,6 +41,9 @@ CSS = os.environ.get("KITE_LOCK_CSS", "/usr/share/kite/shell/lock.css")
 FADE = 150                      # ms, the one animation
 PLAIN = (0.106, 0.165, 0.227)   # the compositor's background colour, when there is no picture
 PORTRAIT = 128                  # px, the person's picture on the sign-in
+COVER = 56                      # px, the now-playing cover (corners 56 / 8)
+MEDIA_WIDTH = 400               # px, the now-playing card
+MEDIA_LIFT = 84                 # px, from the bottom (above the corners' row)
 FIELD_WIDTH = 300               # px, the text box (and the button that can take its place)
 CLOCK_AREA = (0.2, 0.05, 0.6, 0.45)     # where the large clock is, as parts of the screen
 
@@ -517,6 +523,164 @@ class Card(Gtk.Box):
             self.entry.grab_focus_without_selecting()
 
 
+class MediaCard(Gtk.EventBox):
+    """What is playing, at the bottom middle of the lock screen (both
+    stages): the cover, the player's name, the title and the artist, and
+    previous / play-pause / next. `update(player)` takes a kiteshell.mpris
+    player (a dict) or None (hidden); `on_command(method)` is called with
+    "Previous", "PlayPause" or "Next".
+
+    It is an event box that keeps its presses: a press on the card (between
+    the buttons, too) does not bring the sign-in up. No tooltips (a lock
+    surface cannot show them): the buttons carry accessible names."""
+
+    def __init__(self, on_command):
+        super().__init__(halign=Gtk.Align.CENTER, valign=Gtk.Align.END)
+        add_class(self, "kl-media")
+        self.on_command = on_command
+        self.art_uri = None
+        self.art = None                     # the cover, cut square at the device scale
+        self.loading = None                 # Gio.Cancellable of the cover being read
+        self.set_no_show_all(True)
+        self.set_size_request(MEDIA_WIDTH, -1)
+        self.set_margin_bottom(MEDIA_LIFT)  # in code: GTK 3 ignores a CSS margin on an event box here
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.TOUCH_MASK)
+        self.connect("button-press-event", lambda *_: True)
+        self.connect("touch-event", lambda *_: True)
+
+        row = Gtk.Box(spacing=12)
+        add_class(row, "kl-media-row")
+        self.cover = Gtk.DrawingArea()
+        self.cover.set_size_request(COVER, COVER)
+        self.cover.set_valign(Gtk.Align.CENTER)
+        self.cover.connect("draw", self.on_draw)
+        row.pack_start(self.cover, False, False, 0)
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        self.app = add_class(Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=1),
+                             "kl-media-app")
+        self.title = add_class(Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=1),
+                               "kl-media-title")
+        self.artist = add_class(Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=1),
+                                "kl-media-artist")
+        for part in (self.app, self.title, self.artist):
+            column.pack_start(part, False, False, 0)
+        row.pack_start(column, True, True, 0)
+        buttons = Gtk.Box(spacing=2, valign=Gtk.Align.CENTER)
+        self.previous = self.button("media-skip-backward-symbolic", "Previous", "Previous")
+        self.play = self.button("media-playback-start-symbolic", "Play", "PlayPause")
+        self.next = self.button("media-skip-forward-symbolic", "Next", "Next")
+        for button in (self.previous, self.play, self.next):
+            buttons.pack_start(button, False, False, 0)
+        row.pack_start(buttons, False, False, 0)
+        self.add(row)
+        row.show_all()
+
+    def button(self, icon, name, method):
+        button = add_class(Gtk.Button(), "kl-round", "kl-media-button")
+        button.add(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON))
+        button.get_accessible().set_name(name)
+        button.set_focus_on_click(False)
+        button.connect("clicked", lambda _b: self.on_command(method))
+        return button
+
+    def update(self, player):
+        if not player:
+            self.set_cover(None)
+            self.hide()
+            return
+        self.app.set_text(player.get("identity") or "")
+        self.app.set_visible(bool(player.get("identity")))
+        self.title.set_text(player.get("title") or "")
+        self.artist.set_text(player.get("artist") or "")
+        self.artist.set_visible(bool(player.get("artist")))
+        playing = player.get("status") == "Playing"
+        image = self.play.get_child()
+        image.set_from_icon_name("media-playback-pause-symbolic" if playing else "media-playback-start-symbolic",
+                                 Gtk.IconSize.BUTTON)
+        self.play.get_accessible().set_name("Pause" if playing else "Play")
+        self.play.set_sensitive(bool(player.get("can_pause") if playing else player.get("can_play")))
+        self.previous.set_sensitive(bool(player.get("can_previous")))
+        self.next.set_sensitive(bool(player.get("can_next")))
+        self.set_cover(player.get("art") or None)
+        self.show()
+
+    # ---- the cover ----
+    def set_cover(self, uri):
+        """Read the cover once per new picture. Only a file on this computer
+        (players put the cover in a file, Brave and Chromium too): the lock
+        screen fetches nothing from the internet."""
+        if uri == self.art_uri:
+            return
+        self.art_uri = uri
+        self.art = None
+        if self.loading is not None:
+            self.loading.cancel()
+            self.loading = None
+        self.cover.queue_draw()
+        if not uri or not uri.startswith("file://"):
+            return
+        self.loading = Gio.Cancellable()
+        Gio.File.new_for_uri(uri).load_contents_async(self.loading, self.on_cover, uri)
+
+    def on_cover(self, gfile, result, uri):
+        try:
+            _ok, data, _etag = gfile.load_contents_finish(result)
+        except GLib.Error:
+            return                          # cancelled, or no such picture: the placeholder stays
+        if uri != self.art_uri:
+            return
+        self.loading = None
+        self.art = square_cover(data, COVER * self.get_scale_factor())
+        self.cover.queue_draw()
+
+    def on_draw(self, widget, cr):
+        size = COVER
+        radius = COVER / 8.0
+        cr.new_sub_path()
+        for x, y, start in ((size - radius, radius, -0.5), (size - radius, size - radius, 0.0),
+                            (radius, size - radius, 0.5), (radius, radius, 1.0)):
+            cr.arc(x, y, radius, start * math.pi, (start + 0.5) * math.pi)
+        cr.close_path()
+        cr.clip()
+        if self.art is not None:
+            scale = widget.get_scale_factor()
+            cr.scale(1.0 / scale, 1.0 / scale)
+            Gdk.cairo_set_source_pixbuf(cr, self.art, 0, 0)
+            cr.paint()
+            return False
+        cr.set_source_rgba(1, 1, 1, 0.12)
+        cr.paint()
+        info = Gtk.IconTheme.get_default().lookup_icon("audio-x-generic-symbolic", 24, 0)
+        if info is not None:
+            try:
+                pixbuf, _was = info.load_symbolic(Gdk.RGBA(1, 1, 1, 1), None, None, None)
+                Gdk.cairo_set_source_pixbuf(cr, pixbuf, (size - pixbuf.get_width()) / 2.0,
+                                            (size - pixbuf.get_height()) / 2.0)
+                cr.paint_with_alpha(0.7)
+            except GLib.Error:
+                pass
+        return False
+
+
+def square_cover(data, side):
+    """Picture bytes -> a SIDE x SIDE pixbuf, filled and cut in the middle
+    (or None when the bytes are not a picture)."""
+    try:
+        loader = GdkPixbuf.PixbufLoader()
+        loader.write(data)
+        loader.close()
+        pixbuf = loader.get_pixbuf()
+    except GLib.Error:
+        return None
+    if pixbuf is None or pixbuf.get_width() < 1 or pixbuf.get_height() < 1:
+        return None
+    ratio = max(side / pixbuf.get_width(), side / pixbuf.get_height())
+    width = max(side, int(round(pixbuf.get_width() * ratio)))
+    height = max(side, int(round(pixbuf.get_height() * ratio)))
+    scaled = pixbuf.scale_simple(width, height, GdkPixbuf.InterpType.BILINEAR)
+    return scaled.new_subpixbuf((width - side) // 2, (height - side) // 2, side, side)
+
+
 class Screen(Gtk.Overlay):
     """What one monitor shows. `stage` is "clock" or "card"."""
 
@@ -587,6 +751,11 @@ class Screen(Gtk.Overlay):
             self.add_overlay(revealer)
             self.corners.append(revealer)
 
+        # What is playing, at the bottom middle on both stages (lock
+        # screen only: the owner calls set_media()).
+        self.media = None
+        self.on_media_command = None
+
         self.tick()
         self.connect("map", lambda _w: self.show_stage(self.stage, animate=False))
 
@@ -645,3 +814,15 @@ class Screen(Gtk.Overlay):
         (self.left if left else self.right).pack_start(button, False, False, 0)
         button.show_all()
         return button
+
+    def set_media(self, player, on_command=None):
+        """Show what is playing (a kiteshell.mpris player) or nothing (None).
+        The card is made the first time something plays."""
+        if self.media is None:
+            if not player:
+                return
+            self.media = MediaCard(lambda method: self.on_media_command and self.on_media_command(method))
+            self.add_overlay(self.media)
+        if on_command is not None:
+            self.on_media_command = on_command
+        self.media.update(player)

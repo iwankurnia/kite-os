@@ -235,3 +235,29 @@ popover.kl-menu modelbutton, popover.kl-menu button {
 popover.kl-menu button:hover { background-color: rgba(0, 0, 0, 0.06); }
 popover.kl-menu button:checked { background-color: alpha(@theme_selected_bg_color, 0.16); font-weight: 600; }
 popover.kl-menu button label { color: @kl_ink; text-shadow: none; }
+
+/* ---- what is playing, at the bottom middle on both stages: a dark glass
+   card (white text on a light picture too), 8 px corners as every card;
+   the cover 56 px with 7 px corners (drawn); the buttons as the corner
+   buttons, round ---- */
+.kl-media-row {
+    padding: 10px 12px 10px 10px;
+    border-radius: 8px;
+    border: 1px solid @kl_glass_line;
+    background-color: rgba(20, 24, 30, 0.46);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22);
+}
+.kl-media label { color: @kl_on; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.30); }
+.kl-media .kl-media-app { font-size: 8.5pt; font-weight: 500; color: @kl_on_dim; }
+.kl-media .kl-media-title { font-size: 10.5pt; font-weight: 600; }
+.kl-media .kl-media-artist { font-size: 9.5pt; color: @kl_on_dim; }
+button.kl-media-button { border-radius: 999px; }
+button.kl-media-button image { color: @kl_on; -gtk-icon-shadow: none; }
+button.kl-media-button:disabled { opacity: 0.4; }
+button.kl-media-button:focus {
+    outline-color: rgba(255, 255, 255, 0.90);
+    outline-style: solid;
+    outline-width: 2px;
+    outline-offset: 1px;
+    -gtk-outline-radius: 999px;
+}
