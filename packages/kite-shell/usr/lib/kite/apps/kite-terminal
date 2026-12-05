@@ -476,20 +476,26 @@ def main(argv):
             self.each_term(lambda t: t.set_font_scale(self.scale))
 
         def context_menu(self, tab, event):
+            # The items call the window directly instead of naming "win.*"
+            # actions: a popup menu is not inside the window, so it never found
+            # those actions and every item stayed greyed out; and an action
+            # name would also override "Copy" being greyed with no selection.
             menu = Gtk.Menu()
-            for text, action, enabled in (("Copy", "win.copy", tab.term.get_has_selection()),
-                                          ("Paste", "win.paste", True),
-                                          ("Select all", "win.select-all", True),
-                                          ("Find…", "win.find", True),
-                                          (None, None, True),
-                                          ("New tab", "win.new-tab", True)):
+            menu.attach_to_widget(tab.term, None)
+            for text, func, enabled in (("Copy", self.copy, tab.term.get_has_selection()),
+                                        ("Paste", self.paste, True),
+                                        ("Select all", tab.term.select_all, True),
+                                        ("Find…", tab.show_find, True),
+                                        (None, None, True),
+                                        ("New tab", self.new_tab, True)):
                 if text is None:
                     menu.append(Gtk.SeparatorMenuItem())
                     continue
                 item = Gtk.MenuItem(label=text)
-                item.set_action_name(action)
+                item.connect("activate", lambda _i, f=func: f())
                 item.set_sensitive(enabled)
                 menu.append(item)
+            menu.connect("selection-done", lambda m: GLib.idle_add(m.destroy))
             menu.show_all()
             menu.popup_at_pointer(event)
 
