@@ -236,10 +236,24 @@ def warn(found):
     return state["status"]
 
 
+def live_session(cmdline_path="/proc/cmdline"):
+    """The live system (boot=live, as kite-idle checks): its writable room
+    is a small overlay by design, so "nearly full" means nothing there, and
+    a card left on screen covered the installer's Next button (the 2.1.1
+    VM test, 2026-12-08)."""
+    try:
+        with open(cmdline_path, encoding="utf-8", errors="replace") as f:
+            return "boot=live" in f.read().split()
+    except OSError:
+        return False
+
+
 def main(argv):
     args = argv[1:]
     if any(a in ("-h", "--help") for a in args):
         print(__doc__.split("\n\n")[1])
+        return 0
+    if live_session() and "--check" not in args:
         return 0
     found = check()
     if "--check" in args:

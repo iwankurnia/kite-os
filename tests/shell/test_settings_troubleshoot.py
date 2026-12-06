@@ -320,3 +320,25 @@ def test_diskwarn_has_no_timer_loop():
     text = open(DISKWARN, encoding="utf-8").read()
     assert "timeout_add(" not in text and "time.sleep" not in text and "while True" not in text
     assert text.count("timeout_add_seconds(") == 1      # the one give-up while the shell starts
+
+
+def test_diskwarn_stays_quiet_in_the_live_session(tmp_path, monkeypatch):
+    """The live system's writable room is a small overlay by design: no
+    warning there (its card covered the installer's Next button in the 2.1.1
+    VM test, 2026-12-08); an installed system is unchanged."""
+    dw = load_diskwarn()
+    live = tmp_path / "live"
+    live.write_text("BOOT_IMAGE=/live/vmlinuz boot=live components quiet splash\n")
+    installed = tmp_path / "installed"
+    installed.write_text("BOOT_IMAGE=/boot/vmlinuz root=UUID=1 ro quiet splash\n")
+    assert dw.live_session(str(live)) is True
+    assert dw.live_session(str(installed)) is False
+    assert dw.live_session(str(tmp_path / "missing")) is False
+    calls = []
+    monkeypatch.setattr(dw, "live_session", lambda *_a: True)
+    monkeypatch.setattr(dw, "check", lambda: calls.append("check") or [{"which": "x"}])
+    monkeypatch.setattr(dw, "warn", lambda found: calls.append("warn") or 0)
+    assert dw.main(["kite-diskwarn"]) == 0 and calls == []          # live: nothing at all
+    monkeypatch.setattr(dw, "live_session", lambda *_a: False)
+    dw.main(["kite-diskwarn"])
+    assert calls == ["check", "warn"]                                 # installed: as before
