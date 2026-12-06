@@ -89,7 +89,8 @@ raise_oom() {
 
 # A user service manager reachable over the session bus?
 manager_there() {
-    [ -d /run/systemd/system ] || return 1
+    # KITE_SYSTEMD_RUN: tests only (a container runs no systemd)
+    [ -d "${KITE_SYSTEMD_RUN:-/run/systemd/system}" ] || return 1
     if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
         return 0
     fi

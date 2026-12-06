@@ -1111,21 +1111,21 @@ for a in "" "--pid" "--pid abc" "--id" "--bogus x" "--pid 1 extra"; do
 done
 mkdir -p "$T/ra/bin"
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/ra/busctl.args"\nexit 0\n' "$T" > "$T/ra/bin/busctl"; chmod 755 "$T/ra/bin/busctl"
-out=$(env -i PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent \
+out=$(env -i KITE_SYSTEMD_RUN="$T" PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent \
       sh "$RA" --id org.kiteos.Test-App.desktop -- sh -c 'echo "pid=$$ oom=$(cat /proc/self/oom_score_adj)"' 2>&1)
 pid=${out#pid=}; pid=${pid%% *}
 check "kite-run-app: asks the user manager for app-kite-<escaped id>-<pid>.scope in app.slice holding this very process, then runs the app" bash -c \
     "a=\$(tr '\n' ' ' < '$T/ra/busctl.args'); case \"\$a\" in *'StartTransientUnit ssa(sv)a(sa(sv)) app-kite-org.kiteos.Test\\x2dApp-$pid.scope fail 4 PIDs au 1 $pid Slice s app.slice CollectMode s inactive-or-failed'*) ;; *) echo \"\$a\"; exit 1 ;; esac"
 check "kite-run-app: the app's out-of-memory score is raised to 200" bash -c "printf '%s' \"\$1\" | grep -q 'oom=200'" _ "$out"
 rm -f "$T/ra/busctl.args"
-out=$(env -i PATH="$T/ra/bin:/usr/bin:/bin" sh "$RA" sh -c 'echo ran' 2>&1)
+out=$(env -i KITE_SYSTEMD_RUN="$T" PATH="$T/ra/bin:/usr/bin:/bin" sh "$RA" sh -c 'echo ran' 2>&1)
 check "kite-run-app without a session bus: the app still starts, no scope asked for" bash -c "[ \"\$1\" = ran ] && [ ! -e '$T/ra/busctl.args' ]" _ "$out"
 printf '#!/bin/sh\nexit 1\n' > "$T/ra/bin/busctl"
-out=$(env -i PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x sh "$RA" -- sh -c 'echo ran' 2>&1)
+out=$(env -i KITE_SYSTEMD_RUN="$T" PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x sh "$RA" -- sh -c 'echo ran' 2>&1)
 check "kite-run-app: the scope refused, the app still starts (at once, no waiting)" test "$out" = ran
 sleep 30 & sp=$!
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/ra/busctl.args"\nexit 0\n' "$T" > "$T/ra/bin/busctl"
-env -i PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x sh "$RA" --pid "$sp" --id kite-files >/dev/null 2>&1
+env -i KITE_SYSTEMD_RUN="$T" PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x sh "$RA" --pid "$sp" --id kite-files >/dev/null 2>&1
 check "kite-run-app --pid: moves a started app (GLib's launched signal) and raises its score" bash -c \
     "grep -qx 'app-kite-kite\\\\x2dfiles-$sp.scope' '$T/ra/busctl.args' && [ \"\$(cat /proc/$sp/oom_score_adj)\" = 200 ]"
 kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null || true   # set -e is on here
@@ -1133,11 +1133,11 @@ check "kite-run-app --pid of a process that is gone: nothing, exit 0" bash -c "s
 check "kite-run-app: busctl waits 2 s at most (its own default is 25)" grep -qx -- '--timeout=2' "$T/ra/busctl.args"
 printf '#!/bin/sh\nexec sleep 30\n' > "$T/ra/bin/busctl"
 start=$(date +%s)
-out=$(env -i PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x sh "$RA" -- sh -c 'echo ran' 2>&1)
+out=$(env -i KITE_SYSTEMD_RUN="$T" PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x sh "$RA" -- sh -c 'echo ran' 2>&1)
 took=$(( $(date +%s) - start ))
 check "kite-run-app: a session bus that never answers holds the app up 3 s at most, then it starts" bash -c "[ \"\$1\" = ran ] && [ $took -le 5 ]" _ "$out"
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/ra/busctl.args"\nexit 0\n' "$T" > "$T/ra/bin/busctl"
-out=$(env -i PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x \
+out=$(env -i KITE_SYSTEMD_RUN="$T" PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x \
       sh -c 'echo 200 > /proc/self/oom_score_adj; exec sh "$1" --desktop --id kite-shell-guard -- sh -c "echo pid=\$\$ oom=\$(cat /proc/self/oom_score_adj)"' _ "$RA" 2>&1)
 pid=${out#pid=}; pid=${pid%% *}
 check "kite-run-app --desktop: a desktop part started from an app gets the desktop's score back (200 -> 0)" bash -c "printf '%s' \"\$1\" | grep -q 'oom=0'" _ "$out"
