@@ -639,11 +639,19 @@ check "the policy is well-formed XML" python3 -c "import xml.etree.ElementTree a
 mkdir -p "$T/hs/net/wlan0/phy80211" "$T/hs/net/eth0"
 echo 00:11:22:33:44:55 > "$T/hs/net/wlan0/address"
 printf '#!/bin/sh\necho "$@" >> %s\n' "$T/hs/iw.log" > "$T/hs/iw"; chmod +x "$T/hs/iw"
-kh() { KITE_HOTSPOT_TEST=1 KITE_SYS_NET=$T/hs/net KITE_IW=$T/hs/iw bash "$KH" "$@" >/dev/null 2>&1; }
-kh add wlan0
+# The helper honours its test switches only for a normal user (never root:
+# pkexec clears the environment, and root must not be redirected); CI runs
+# these tests as root, so there the helper runs as nobody (setpriv).
+khu=""
+if [ "$(id -u)" = 0 ] && command -v setpriv >/dev/null 2>&1; then
+    chmod -R a+rwX "$T/hs"; chmod a+rx "$T"
+    khu="setpriv --reuid=65534 --regid=65534 --clear-groups"
+fi
+kh() { $khu env KITE_HOTSPOT_TEST=1 KITE_SYS_NET="$T/hs/net" KITE_IW="$T/hs/iw" bash "$KH" "$@" >/dev/null 2>&1; }
+kh add wlan0 || true
 check "it makes kiteap0 on the Wi-Fi card with a local address of its own" grep -qx 'dev wlan0 interface add kiteap0 type __ap addr 02:11:22:33:44:55' "$T/hs/iw.log"
 check "and refuses anything that is not a Wi-Fi interface (or is kiteap0 itself)" bash -c \
-    "! KITE_HOTSPOT_TEST=1 KITE_SYS_NET='$T/hs/net' KITE_IW='$T/hs/iw' bash '$KH' add eth0 2>/dev/null && ! KITE_HOTSPOT_TEST=1 KITE_SYS_NET='$T/hs/net' KITE_IW='$T/hs/iw' bash '$KH' add ../wlan0 2>/dev/null && ! KITE_HOTSPOT_TEST=1 KITE_SYS_NET='$T/hs/net' KITE_IW='$T/hs/iw' bash '$KH' add kiteap0 2>/dev/null"
+    "! $khu env KITE_HOTSPOT_TEST=1 KITE_SYS_NET='$T/hs/net' KITE_IW='$T/hs/iw' bash '$KH' add eth0 2>/dev/null && ! $khu env KITE_HOTSPOT_TEST=1 KITE_SYS_NET='$T/hs/net' KITE_IW='$T/hs/iw' bash '$KH' add ../wlan0 2>/dev/null && ! $khu env KITE_HOTSPOT_TEST=1 KITE_SYS_NET='$T/hs/net' KITE_IW='$T/hs/iw' bash '$KH' add kiteap0 2>/dev/null"
 check "without the test switch it wants root" bash -c "[ \"\$(id -u)\" = 0 ] || { bash '$KH' remove 2>/dev/null; [ \$? = 4 ]; }"
 check "the hotspot's tile icon is in the KiteOS theme" test -f "$REPO/packages/kite-shell/usr/share/icons/KiteOS/symbolic/status/network-wireless-hotspot-symbolic.svg"
 
