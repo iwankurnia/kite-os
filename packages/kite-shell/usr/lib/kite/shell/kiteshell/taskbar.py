@@ -254,6 +254,31 @@ def match_views(windows, views, aligned=False):
     return ids if aligned else [i for i in ids if i is not None]
 
 
+def from_touch(event):
+    """True for an enter or leave that GTK made from a finger on the touch
+    screen (GDK 3 sends an enter when a finger goes down and a leave when it
+    lifts, mode TOUCH_BEGIN / TOUCH_END, its source device the touch screen).
+    The hover previews and the desktops flyout start only for a mouse, a
+    touchpad or a pen (owner, 2026-12-07: no hover from touch); a tap still
+    clicks. kite-touchpad's virtual pointer (Touchpad mode, the long-press
+    right click) is a pointer, not touch."""
+    try:
+        from gi.repository import Gdk
+    except ImportError:
+        return False
+    mode = getattr(event, "mode", None)
+    try:
+        if mode in (Gdk.CrossingMode.TOUCH_BEGIN, Gdk.CrossingMode.TOUCH_END):
+            return True
+    except AttributeError:
+        pass
+    try:
+        device = event.get_source_device()
+        return device is not None and device.get_source() == Gdk.InputSource.TOUCHSCREEN
+    except (AttributeError, TypeError):
+        return False
+
+
 def peek_labels(windows, ids, desktop_name):
     """kite-peek's "labels": {view id (text): desktop name} for the WINDOWS
     (lined up with their view IDS) that are on another desktop; the pop-up
@@ -978,7 +1003,9 @@ class AppButton:
         if self.info is None:
             return
         from gi.repository import Gdk, GLib
-        context = Gdk.Display.get_default().get_app_launch_context()
+        from . import appscope
+        # The app runs in a scope of its own, apart from the desktop.
+        context = appscope.hook(Gdk.Display.get_default().get_app_launch_context(), self.info)
         context.set_timestamp(self.bar.Gtk.get_current_event_time())
         try:
             if new_window and "new-window" in (self.info.list_actions() or []):
@@ -1180,7 +1207,9 @@ class AppButton:
             GLib.timeout_add(desktops.SWITCH_MS + 40, bring)
 
     # ---- the preview pop-up (kite-peek) ----
-    def on_enter(self, _button, _event):
+    def on_enter(self, _button, event):
+        if from_touch(event):
+            return False                        # a finger: no preview (it clicks)
         if self.all_windows() and not self.tucked:
             self.bar.hover(self)
         return False

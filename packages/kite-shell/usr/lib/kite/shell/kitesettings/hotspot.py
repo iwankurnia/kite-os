@@ -1,9 +1,10 @@
 """Mobile hotspot and flight mode for Settings > Network. No GTK and no
 NetworkManager here, so all of it is tested without either (the libnm side
-is nmconn.hotspot_connection()).
+is nmconn.hotspot_connection(); turning it on and off is the shell's
+kiteshell.hotspot.Controller, which quick settings uses too).
 
     default_name("kite-laptop")       -> "kite-laptop" (a name people can find)
-    new_password()                    -> 10 easy-to-read letters and digits
+    new_password()                    -> 12 easy-to-read letters and digits
     check_hotspot(form)               -> "" or what is wrong, in plain words
     BANDS                             -> the band choices of the form
     flight_mode()                     -> True, False, or None when the shell has not said
@@ -15,37 +16,13 @@ broadband off together and remembers what was on): Settings asks it with
 with `kite-shell-config get kite-shell flight_mode`.
 """
 import os
-import re
-import secrets
+
+from kiteshell.hotspot import (BANDS, CONN_ID, PASSWORD_LETTERS, band_words,  # noqa: F401
+                               default_name, new_password)
 
 from . import util
 
-HOTSPOT_ID = "Hotspot"              # the NetworkManager connection's name
-PASSWORD_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"   # no 0/O, 1/l/i: read aloud and typed on a phone
-BANDS = (("", "Automatic"), ("bg", "2.4 GHz (reaches further)"), ("a", "5 GHz (faster, nearby)"))
-
-
-def default_name(hostname=None):
-    """The network name a new hotspot gets: the computer's name, as
-    Windows does, cut to the 32 bytes Wi-Fi allows."""
-    name = (hostname if hostname is not None else _hostname()).strip() or "KiteOS"
-    name = re.sub(r"\s+", " ", name)
-    while len(name.encode("utf-8")) > 32:
-        name = name[:-1]
-    return name
-
-
-def _hostname():
-    try:
-        return os.uname().nodename.split(".")[0]
-    except OSError:
-        return "KiteOS"
-
-
-def new_password(length=10):
-    """A password for a new hotspot: lower-case letters and digits that
-    cannot be mistaken for one another."""
-    return "".join(secrets.choice(PASSWORD_LETTERS) for _ in range(max(8, length)))
+HOTSPOT_ID = CONN_ID                # the NetworkManager connection's name ("KiteOS hotspot")
 
 
 def check_hotspot(form):
@@ -62,13 +39,9 @@ def check_hotspot(form):
         return "The password can be 63 characters at most."
     if any(ord(c) < 32 or ord(c) > 126 for c in password):
         return "Use letters, digits and ordinary signs in the password (no accented letters)."
-    if (form.get("band") or "") not in [b for b, _label in BANDS]:
+    if (form.get("band") or "") not in [""] + [b for b, _label in BANDS]:
         return "Choose a band."
     return ""
-
-
-def band_words(band):
-    return dict(BANDS).get(band or "", "Automatic").split(" (")[0]
 
 
 # ------------------------------------------------------------------ flight mode --

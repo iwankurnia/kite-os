@@ -67,6 +67,11 @@ enable_hibernate_power_policy
 check "lid -> suspend-then-hibernate" grep -qx 'HandleLidSwitch=suspend-then-hibernate' "$LOGIND_DROPIN"
 check "UPower critical action -> Hibernate" grep -qx 'CriticalPowerAction=Hibernate' "$UPOWER_CONF"
 check "logind drop-in sorts after the package default" test "$(printf '%s\n' 60-kite.conf 70-kite-hibernate.conf | sort | tail -n1)" = 70-kite-hibernate.conf
+check "power key with hibernation set up and no shell: sleep, then hibernate, like the lid" grep -qx 'HandlePowerKey=suspend-then-hibernate' "$LOGIND_DROPIN"
+LD=$REPO/packages/kite-system/usr/lib/systemd/logind.conf.d/60-kite.conf
+check "power key without the shell: a press sleeps (not logind's instant power-off), holding it shuts down" bash -c "grep -qx 'HandlePowerKey=suspend' '$LD' && grep -qx 'HandlePowerKeyLongPress=poweroff' '$LD' && grep -qx 'HandleLidSwitch=suspend' '$LD'"
+check "the shell still takes the button with logind's handle-power-key inhibitor (always honoured, so its menu wins)" \
+    grep -q '"handle-power-key", "KiteOS"' "$REPO/packages/kite-shell/usr/lib/kite/shell/kiteshell/power.py"
 
 # Real swap file on this machine's file system (mkswap only, never swapon).
 fs=$(stat -f -c %T "$T")
@@ -175,7 +180,7 @@ check "installer has no Desktop page (one layout)" bash -c "! grep -q packagecho
 # QML's font has pointSize and pixelSize, no pointSizeF: the side bar read
 # "undefined" and stayed at 10 pt while the pages grew with the text scale.
 check "installer side bar and slides: text size from the pages' font (pointSize, no pointSizeF)" bash -c \
-    "for q in '$CAL/branding/kite/calamares-sidebar.qml' '$CAL/branding/kite/show.qml'; do ! grep -q '[A-Za-z]\.pointSizeF'\"\$q\" && grep -q 'appFont: Qt.application.font' \"\$q\" && grep -q 'appFont.pointSize > 0 ? appFont.pointSize' \"\$q\" || exit 1; done"
+    "for q in '$CAL/branding/kite/calamares-sidebar.qml' '$CAL/branding/kite/show.qml'; do ! grep -q '[A-Za-z]\.pointSizeF' \"\$q\" && grep -q 'appFont: Qt.application.font' \"\$q\" && grep -q 'appFont.pointSize > 0 ? appFont.pointSize' \"\$q\" || exit 1; done"
 check "installer: greetd instead of Debian's displaymanager step (LightDM)" bash -c \
     "! grep -q '^  - displaymanager' '$CAL/settings.conf' && [ ! -e '$CAL/modules/displaymanager.conf' ] && grep -q '^  - shellprocess@kite-login' '$CAL/settings.conf' && grep -q 'config:   shellprocess-kite-login.conf' '$CAL/settings.conf' && grep -q '/usr/lib/kite/installer/login-setup' '$CAL/modules/shellprocess-kite-login.conf'"
 check "installer: the login screen is set up after the person is made and before the boot loader" bash -c \
@@ -223,7 +228,7 @@ check "default apps: folders in Files, text in Text Editor, pictures in Image Vi
 check "every default app named exists (KiteOS's own, or Brave, ONLYOFFICE)" bash -c \
     "sed -n 's/^[^#[][^=]*=//p' '$M' | tr ';' '\n' | sort -u | while read -r d; do [ -z \"\$d\" ] && continue; ls '$REPO'/packages/*/usr/share/applications/\"\$d\" >/dev/null 2>&1 || case \$d in brave-browser.desktop|onlyoffice-desktopeditors.desktop) ;; *) echo \"\$d\"; exit 1 ;; esac; done"
 check "keyring for apps (VS Code, Brave), unlocked by the login password (greetd's PAM)" dep libpam-gnome-keyring
-check "kite-shell needs the kite-system that knows Balanced, the charge limit, the new desktop and the kite-update that picks its release by major (earlyoom spares it)" grep -q 'kite-system (>= 1.5.0)' "$SC"
+check "kite-shell needs the kite-system that knows Balanced, the charge limit, the new desktop and the kite-update that picks its release by major (earlyoom spares it)" grep -q 'kite-system (>= 1.5.1)' "$SC"
 
 echo "== kite-login-theme (login screen background)"
 LT=$REPO/packages/kite-shell/usr/bin/kite-login-theme; G=$T/greeter/login.conf; GS=$T/greeter/store; LG=$T/greeter/legacy.conf
@@ -620,9 +625,27 @@ check "Performance: every drive, system disk first, USB stick and SD card named"
 check "Performance: a drive's mount points (spaces decoded) and model" kt_py \
     'd = {x["dev"]: x for x in kt.disks()}; assert d["mmcblk0"]["mounts"] == ["/"] and d["sda"]["mounts"] == ["/media/kite/USB STICK"] and d["sda"]["model"] == "Kingston DataTraveler 3.0" and d["mmcblk1"]["mounts"] == [], d'
 check "processes: one list, no Apps / Background / System sections" bash -c "! grep -q 'SECTIONS\|section:' '$KT'"
-check "a key opens it (the compositor's command_tasks)" grep -qx 'command_tasks = kite-tasks' "$REPO/packages/kite-shell/usr/share/kite/shell/wayfire.ini"
+check "a key opens it (the compositor's command_tasks), unwrapped: a rescue tool keeps the desktop's protection" grep -qx 'command_tasks = kite-tasks' "$REPO/packages/kite-shell/usr/share/kite/shell/wayfire.ini"
 check "administrator mode through pkexec, with a window" bash -c "grep -q 'exec.allow_gui\">true' '$REPO/packages/kite-shell/usr/share/polkit-1/actions/org.kiteos.tasks.policy' && grep -q '/usr/bin/kite-tasks' '$REPO/packages/kite-shell/usr/share/polkit-1/actions/org.kiteos.tasks.policy'"
 check "xfce4-taskmanager replaced" bash -c "! grep -q xfce4-taskmanager '$REPO/packages/kite-shell/DEBIAN/control' '$REPO/live/config/package-lists/kite-desktop.list.chroot'"
+
+echo "== the mobile hotspot's helper (kite-hotspot, polkit org.kiteos.hotspot)"
+KH=$REPO/packages/kite-shell/usr/lib/kite/kite-hotspot
+KHP=$REPO/packages/kite-shell/usr/share/polkit-1/actions/org.kiteos.hotspot.policy
+check "kite-hotspot is a script that parses" bash -c "test -x '$KH' && bash -n '$KH'"
+check "the person at the computer runs it through pkexec without a password, others as administrator" bash -c \
+    "grep -q '<allow_active>yes</allow_active>' '$KHP' && grep -q '<allow_inactive>auth_admin</allow_inactive>' '$KHP' && grep -q '<allow_any>auth_admin</allow_any>' '$KHP' && grep -q 'exec.path\">/usr/lib/kite/kite-hotspot<' '$KHP'"
+check "the policy is well-formed XML" python3 -c "import xml.etree.ElementTree as E; E.parse('$KHP')"
+mkdir -p "$T/hs/net/wlan0/phy80211" "$T/hs/net/eth0"
+echo 00:11:22:33:44:55 > "$T/hs/net/wlan0/address"
+printf '#!/bin/sh\necho "$@" >> %s\n' "$T/hs/iw.log" > "$T/hs/iw"; chmod +x "$T/hs/iw"
+kh() { KITE_HOTSPOT_TEST=1 KITE_SYS_NET=$T/hs/net KITE_IW=$T/hs/iw bash "$KH" "$@" >/dev/null 2>&1; }
+kh add wlan0
+check "it makes kiteap0 on the Wi-Fi card with a local address of its own" grep -qx 'dev wlan0 interface add kiteap0 type __ap addr 02:11:22:33:44:55' "$T/hs/iw.log"
+check "and refuses anything that is not a Wi-Fi interface (or is kiteap0 itself)" bash -c \
+    "! KITE_HOTSPOT_TEST=1 KITE_SYS_NET='$T/hs/net' KITE_IW='$T/hs/iw' bash '$KH' add eth0 2>/dev/null && ! KITE_HOTSPOT_TEST=1 KITE_SYS_NET='$T/hs/net' KITE_IW='$T/hs/iw' bash '$KH' add ../wlan0 2>/dev/null && ! KITE_HOTSPOT_TEST=1 KITE_SYS_NET='$T/hs/net' KITE_IW='$T/hs/iw' bash '$KH' add kiteap0 2>/dev/null"
+check "without the test switch it wants root" bash -c "[ \"\$(id -u)\" = 0 ] || { bash '$KH' remove 2>/dev/null; [ \$? = 4 ]; }"
+check "the hotspot's tile icon is in the KiteOS theme" test -f "$REPO/packages/kite-shell/usr/share/icons/KiteOS/symbolic/status/network-wireless-hotspot-symbolic.svg"
 
 echo "== kite-update (KiteOS packages from GitHub releases)"
 KU=$REPO/packages/kite-system/usr/bin/kite-update
@@ -744,6 +767,7 @@ ku.os.geteuid = lambda: 0
 ku.fetch = lambda url, binary=False: __import__("json").dumps([release]) if url.startswith("https://api.") else ("a" * 64 + "  kite-system_1.1.0_all.deb" if url.endswith(".sha256") else b"deb")
 ku.hashlib.sha256 = lambda d: type("H", (), {"hexdigest": lambda self: "a" * 64})()
 ku.subprocess.run = lambda *a, **k: type("R", (), {"returncode": 0})()
+ku.recover = lambda: True; ku.keep_previous = lambda *a: None; ku.remember_current = lambda *a: None
 calls = []
 ku.os.execv = lambda prog, argv: calls.append(argv)
 with contextlib.redirect_stdout(io.StringIO()):
@@ -760,6 +784,359 @@ with contextlib.redirect_stdout(out):
 assert rc == 0 and "still being built" in out.getvalue() and "up to date" not in out.getvalue(), (rc, out.getvalue())'
 check "dropped connection on the checksum list: one plain line, exit 1" ku_py "$ku_drop"'run(".sha256")'
 check "dropped connection on a package: one plain line, exit 1" ku_py "$ku_drop"'run(".deb")'
+
+echo "== kite-update --repair / --previous and recovery"
+mkdir -p "$T/ku"
+ku_rec='
+import contextlib, io, json, os, hashlib
+CACHE = os.environ["KU_T"] + "/cache"
+import shutil; shutil.rmtree(CACHE, ignore_errors=True); os.makedirs(CACHE)
+ku.CACHE = CACHE
+ku.os.geteuid = lambda: 0
+calls = []
+def fake_run(answers):
+    def run(cmd, capture=False):
+        calls.append(cmd)
+        for prefix, (rc, out) in answers.items():
+            if " ".join(cmd).startswith(prefix):
+                return ku.subprocess.CompletedProcess(cmd, rc, stdout=out)
+        return ku.subprocess.CompletedProcess(cmd, 0, stdout="")
+    return run
+ku.wait_for_dpkg = lambda: True
+def out_err(fn, *a):
+    o, e = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e): rc = fn(*a)
+    return rc, o.getvalue(), e.getvalue()
+def put(folder, name, data):
+    d = os.path.join(CACHE, folder); os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, name), "wb").write(data)
+    sums = ku.cache_sums(d); sums[name] = hashlib.sha256(data).hexdigest(); ku.write_sums(d, sums)
+SHA = lambda d: hashlib.sha256(d).hexdigest()
+def rel(tag, debs, pre=False):
+    assets = [{"name": n, "browser_download_url": "https://x/%s/%s" % (tag, n)} for n in debs + ["kite-packages.sha256"]]
+    return {"tag_name": tag, "draft": False, "prerelease": pre, "assets": assets}
+def getter(rels):
+    def get(url, binary=False):
+        if url.startswith("https://api."): return json.dumps(rels)
+        tag, name = url.split("/")[-2:]
+        if name == "kite-packages.sha256":
+            r = [x for x in rels if x["tag_name"] == tag][0]
+            return "".join("%s  %s\n" % (SHA(("%s/%s" % (tag, a["name"])).encode()), a["name"]) for a in r["assets"] if a["name"].endswith(".deb"))
+        return ("%s/%s" % (tag, name)).encode()
+    return get
+'
+export KU_T="$T/ku"
+check "recover: nothing half done -> only dpkg --audit and apt-get -s, nothing installed" ku_py "$ku_rec"'
+ku.run = fake_run({})
+assert ku.recover() is True and [c[:2] for c in calls] == [["dpkg", "--audit"], ["apt-get", "-s"]], calls'
+check "recover: an interrupted install is finished (dpkg --configure -a keeping your settings, then apt-get -f install)" ku_py "$ku_rec"'
+ku.run = fake_run({"dpkg --audit": (0, "The following packages are only half configured:\n kite-shell"), "apt-get -s": (0, "Inst libfoo (1.0 Debian:13)\nConf libfoo")})
+rc, out, err = out_err(ku.recover)
+assert rc is True and ["dpkg", "--force-confdef", "--force-confold", "--configure", "-a"] in calls, calls
+assert any(c[:4] == ["apt-get", "-f", "install", "-y"] for c in calls) and "not finished" in out, (calls, out)'
+check "recover: never lets apt-get -f install remove packages (says which, stops)" ku_py "$ku_rec"'
+ku.run = fake_run({"apt-get -s": (0, "Remv kite-shell [2.0.15]\nInst libfoo")})
+rc, out, err = out_err(ku.recover)
+assert rc is False and "kite-shell" in err and not any(c[:3] == ["apt-get", "-f", "install"] for c in calls), (calls, err)'
+check "recover: dpkg that cannot finish is a failure" ku_py "$ku_rec"'
+ku.run = fake_run({"dpkg --audit": (0, "half-installed"), "dpkg --force-confdef": (1, "")})
+assert out_err(ku.recover)[0] is False'
+check "another installation running: waits for it (3 s steps, says so), gives up after the limit" ku_py '
+import io, contextlib
+states = [True, True, False]; naps = []
+o = io.StringIO()
+with contextlib.redirect_stdout(o): ok = ku.wait_for_dpkg(lambda: states.pop(0), naps.append, 120)
+assert ok and naps == [3, 3] and "Waiting for another installation" in o.getvalue(), (naps, o.getvalue())
+with contextlib.redirect_stdout(io.StringIO()): assert ku.wait_for_dpkg(lambda: True, lambda s: None, 9) is False'
+check "dpkg --verify: changed and missing files count; your config files and the docs KiteOS leaves out do not" ku_py '
+rules = ku.path_rules([])
+rules = [(True, "/usr/share/doc/*"), (False, "/usr/share/doc/*/copyright")]
+text = "missing     /usr/share/doc/kite-wayfire-plugins/README.md\n??5??????   /usr/lib/kite/shell/kiteshell/app.py\n??5?????? c /etc/kite/update.conf\nmissing     /usr/share/doc/kite-shell/copyright\n"
+assert ku.damaged_files(text, rules) == ["/usr/lib/kite/shell/kiteshell/app.py", "/usr/share/doc/kite-shell/copyright"], ku.damaged_files(text, rules)
+b = ku.broken_packages({"kite-shell": ("ii", "2.0.15"), "kite-system": ("iU", "1.5.0"), "kite-storage": ("hi", "1.3.0")}, lambda p: text if p == "kite-shell" else "", rules)
+assert set(b) == {"kite-shell", "kite-system"} and b["kite-shell"].startswith("2 damaged files") and b["kite-system"] == "not completely installed", b'
+check "dpkg path-exclude rules read in order (a later path-include wins)" ku_py '
+import tempfile, os
+d = tempfile.mkdtemp(); f = os.path.join(d, "slim"); open(f, "w").write("path-exclude=/usr/share/doc/*\npath-include=/usr/share/doc/*/copyright\n# x\n")
+r = ku.path_rules([f]); assert ku.left_out("/usr/share/doc/a/README", r) and not ku.left_out("/usr/share/doc/a/copyright", r) and not ku.left_out("/usr/bin/x", r)'
+check "dpkg-query rows: installed or half done kept, removed ones left out" ku_py '
+assert ku.installed_kite("kite-shell ii 2.0.15\nkite-system iU 1.5.0\nkite-old rc 1.0\nkite-x un <none>\nkite-held hi 1.0\n") == {"kite-shell": ("ii", "2.0.15"), "kite-system": ("iU", "1.5.0"), "kite-held": ("hi", "1.0")}'
+check "a package version is looked up on every release, newest full release first (no epoch in file names)" ku_py "$ku_rec"'
+rels = [rel("v2.0.14", ["kite-system_1.5.0_all.deb"]), rel("v2.0.15", ["kite-system_1.5.0_all.deb"]), rel("v2.0.16", ["kite-system_1.5.0_all.deb"], pre=True), rel("v2.0.13", ["kite-system_1.4.0_all.deb"])]
+assert ku.find_deb(rels, "kite-system", "1.5.0")[0]["tag_name"] == "v2.0.15"
+assert ku.find_deb(rels, "kite-system", "1:1.4.0")[0]["tag_name"] == "v2.0.13" and ku.find_deb(rels, "kite-system", "9") is None'
+check "update: what it replaces is kept for --previous (current cache first, else the release that had it, checksummed)" ku_py "$ku_rec"'
+rels = [rel("v2.0.14", ["kite-shell_2.0.14_all.deb", "kite-system_1.4.0_all.deb"]), rel("v2.0.15", ["kite-shell_2.0.15_all.deb", "kite-system_1.5.0_all.deb"])]
+put("current", "kite-shell_2.0.14_all.deb", b"shell 2.0.14 from the cache")
+todo = [("kite-shell", "2.0.14", "2.0.15", None), ("kite-system", "1.4.0", "1.5.0", None), ("kite-wayfire-plugins", "new, for kite-shell", "0.5", None)]
+rc, out, err = out_err(ku.keep_previous, todo, rels, ku.Downloads(getter(rels)), "v2.0.15")
+prev = os.path.join(CACHE, "previous")
+undo = json.load(open(os.path.join(prev, "undo.json")))
+assert undo == {"release": "v2.0.15", "packages": {"kite-shell": "2.0.14", "kite-system": "1.4.0"}}, undo
+assert open(ku.cached_deb(prev, "kite-shell", "2.0.14"), "rb").read() == b"shell 2.0.14 from the cache"
+assert open(ku.cached_deb(prev, "kite-system", "1.4.0"), "rb").read() == b"v2.0.14/kite-system_1.4.0_all.deb" and err == "", err'
+check "update: a damaged cached package is never used (checksum), a missing one is only a note" ku_py "$ku_rec"'
+put("current", "kite-shell_2.0.14_all.deb", b"good"); open(os.path.join(CACHE, "current", "kite-shell_2.0.14_all.deb"), "wb").write(b"bad")
+assert ku.cached_deb(os.path.join(CACHE, "current"), "kite-shell", "2.0.14") is None
+rc, out, err = out_err(ku.keep_previous, [("kite-shell", "2.0.14", "2.0.15", None)], [], ku.Downloads(getter([])), "v2.0.15")
+assert "kite-update --previous downloads them" in err and json.load(open(os.path.join(CACHE, "previous", "undo.json")))["packages"] == {"kite-shell": "2.0.14"}, err'
+check "update run again (cut short, or --again): the record of that release is added to, the earliest versions kept" ku_py "$ku_rec"'
+rels = [rel("v2.0.14", ["kite-shell_2.0.14_all.deb", "kite-system_1.4.0_all.deb"]), rel("v2.0.15", ["kite-shell_2.0.15_all.deb", "kite-system_1.5.0_all.deb"])]
+out_err(ku.keep_previous, [("kite-shell", "2.0.14", "2.0.15", None), ("kite-system", "1.4.0", "1.5.0", None)], rels, ku.Downloads(getter(rels)), "v2.0.15")
+offline = ku.Downloads(lambda *a, **k: 1 / 0)
+# kite-shell was installed before the cut: the second run has only kite-system left (and no network)
+rc, out, err = out_err(ku.keep_previous, [("kite-system", "1.4.0", "1.5.0", None)], [], offline, "v2.0.15")
+prev = os.path.join(CACHE, "previous")
+undo = json.load(open(os.path.join(prev, "undo.json")))
+assert undo == {"release": "v2.0.15", "packages": {"kite-shell": "2.0.14", "kite-system": "1.4.0"}}, undo
+assert ku.cached_deb(prev, "kite-shell", "2.0.14") and ku.cached_deb(prev, "kite-system", "1.4.0") and err == "", err
+# a version recorded by the earlier try wins (it is the one from before the update)
+out_err(ku.keep_previous, [("kite-shell", "2.0.14.9", "2.0.15", None)], [], offline, "v2.0.15")
+assert json.load(open(os.path.join(prev, "undo.json")))["packages"]["kite-shell"] == "2.0.14"
+assert ku.cached_deb(prev, "kite-shell", "2.0.14")
+# the next release starts a record of its own
+put("current", "kite-shell_2.0.15_all.deb", b"shell 2.0.15")
+out_err(ku.keep_previous, [("kite-shell", "2.0.15", "2.0.16", None)], [], offline, "v2.0.16")
+assert json.load(open(os.path.join(prev, "undo.json"))) == {"release": "v2.0.16", "packages": {"kite-shell": "2.0.15"}}'
+check "install: simulated first; one that would remove a package is refused, nothing installed" ku_py "$ku_rec"'
+ku.run = fake_run({"apt-get -s -q install": (0, "Inst kite-shell [2.0.14] (2.0.15 local-deb [all])\nRemv someapp [1.0]\n")})
+rc, out, err = out_err(ku.install, ["/nonexistent/kite-shell_2.0.15_all.deb"])
+assert rc == ku.REFUSED and "someapp" in err and not any(c[:2] == ["apt-get", "install"] for c in calls), (calls, err)
+calls[:] = []
+ku.run = fake_run({"apt-get -s -q install": (0, "Inst kite-shell [2.0.14] (2.0.15 local-deb [all])\nConf kite-shell\n")})
+assert ku.install(["/nonexistent/kite-shell_2.0.15_all.deb"], downgrade=True) == 0
+sim = [c for c in calls if c[:2] == ["apt-get", "-s"]][0]; real = [c for c in calls if c[:2] == ["apt-get", "install"]][0]
+assert "--allow-downgrades" in sim and sim[-1].endswith(".deb") and "--allow-downgrades" in real and "-y" in real, calls
+calls[:] = []
+ku.run = fake_run({"apt-get -s -q install": (100, "E: something apt explains itself\n")})
+assert ku.install(["/nonexistent/kite-shell_2.0.15_all.deb"]) == 0 and any(c[:2] == ["apt-get", "install"] for c in calls), calls'
+check "install: the Debian package a kite-* one takes the place of may go" ku_py "$ku_rec"'
+ku.TAKES_PLACE_OF = {"kite-docklike": "xfce4-docklike-plugin"}
+ku.run = fake_run({"apt-get -s -q install": (0, "Remv xfce4-docklike-plugin [0.4]\nInst kite-docklike\n")})
+assert out_err(ku.install, ["/nonexistent/kite-docklike_0.4+kite1_amd64.deb"])[0] == 0
+assert any(c[:2] == ["apt-get", "install"] for c in calls), calls'
+check "update: a refused removal says nothing was changed (no repair hint)" ku_py "$ku_rec"'
+rels = [rel("v2.0.15", ["kite-shell_2.0.15_all.deb", "kite-desktop_2.0.0_all.deb"])]
+ku.fetch = getter(rels); ku.installed_version = {"kite-shell": "2.0.14", "kite-desktop": "2.0.0"}.get
+ku.plan.__defaults__ = (ku.installed_version, lambda a, b: a > b)
+ku.recover = lambda: True; ku.keep_previous = lambda *a: None; ku.remember_current = lambda f: 1 / 0
+ku.install = lambda files, **k: ku.REFUSED
+rc, out, err = out_err(ku.main, [])
+assert rc == 1 and "nothing was changed" in err and "--repair" not in err, (rc, err)'
+check "update: finishes a half-done install first, keeps the old packages, installs, checks again, remembers the new ones" ku_py "$ku_rec"'
+rels = [rel("v2.0.15", ["kite-shell_2.0.15_all.deb", "kite-desktop_2.0.0_all.deb"])]
+ku.fetch = getter(rels); ku.installed_version = {"kite-shell": "2.0.14", "kite-desktop": "2.0.0"}.get
+ku.plan.__defaults__ = (ku.installed_version, lambda a, b: a > b)
+steps = []
+ku.recover = lambda: steps.append("recover") or True
+ku.keep_previous = lambda *a: steps.append("keep")
+ku.install = lambda files, **k: steps.append(("install", [os.path.basename(f) for f in files])) or 0
+ku.remember_current = lambda files: steps.append("remember")
+rc, out, err = out_err(ku.main, [])
+assert rc == 0 and steps == ["recover", "keep", ("install", ["kite-shell_2.0.15_all.deb"]), "recover", "remember"], (steps, err)
+steps[:] = []; ku.install = lambda files, **k: steps.append("install") or 100
+rc, out, err = out_err(ku.main, [])
+assert rc == 100 and "remember" not in steps and "kite-update --repair" in err, (rc, steps, err)
+steps[:] = []; ku.recover = lambda: steps.append("recover") or False
+rc, out, err = out_err(ku.main, [])
+assert rc == 1 and steps == ["recover"] and "unfinished installation" in err, (steps, err)'
+check "--repair: all in order -> says so, exit 0, nothing downloaded or installed" ku_py "$ku_rec"'
+ku.recover = lambda: True
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.15"), "kite-system": ("ii", "1.5.0")}
+ku.broken_packages = lambda p: {}
+ku.fetch = lambda *a, **k: 1 / 0
+ku.install = lambda *a, **k: 1 / 0
+rc, out, err = out_err(ku.main, ["--repair"])
+assert rc == 0 and "All 2 KiteOS packages are in order" in out, (rc, out, err)'
+check "--repair: a damaged package is installed again at its own version, from the cache offline, else from GitHub" ku_py "$ku_rec"'
+ku.recover = lambda: True
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.15"), "kite-system": ("iU", "1.5.0")}
+ku.broken_packages = lambda p: {"kite-shell": "1 damaged file (/x)", "kite-system": "not completely installed"}
+put("current", "kite-shell_2.0.15_all.deb", b"cached shell")
+rels = [rel("v2.0.15", ["kite-shell_2.0.15_all.deb", "kite-system_1.5.0_all.deb"])]
+ku.fetch = getter(rels)
+got = []
+ku.install = lambda files, **k: got.append(([open(f, "rb").read() for f in files], k)) or 0
+rc, out, err = out_err(ku.main, ["--repair"])
+assert rc == 0 and got == [([b"cached shell", b"v2.0.15/kite-system_1.5.0_all.deb"], {"reinstall": True})], (got, err)
+assert "Repaired: kite-shell, kite-system." in out and ku.cached_deb(os.path.join(CACHE, "current"), "kite-system", "1.5.0"), out'
+check "--repair: a version no release has -> says so, exit 1" ku_py "$ku_rec"'
+ku.recover = lambda: True
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.99")}
+ku.broken_packages = lambda p: {"kite-shell": "1 damaged file (/x)"}
+ku.fetch = getter([rel("v2.0.15", ["kite-shell_2.0.15_all.deb"])])
+rc, out, err = out_err(ku.main, ["--repair"])
+assert rc == 1 and "no KiteOS release on GitHub has kite-shell 2.0.99" in err, err'
+check "--previous: undoes the last update from the cache (offline), downgrade allowed, then a second run goes to GitHub" ku_py "$ku_rec"'
+ku.recover = lambda: True
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.15"), "kite-system": ("ii", "1.5.0"), "kite-desktop": ("ii", "2.0.0")}
+put("previous", "kite-shell_2.0.14_all.deb", b"old shell")
+json.dump({"release": "v2.0.15", "packages": {"kite-shell": "2.0.14", "kite-system": "1.5.0"}}, open(os.path.join(CACHE, "previous", "undo.json"), "w"))
+ku.fetch = lambda *a, **k: 1 / 0
+got = []
+ku.install = lambda files, **k: got.append(([open(f, "rb").read() for f in files], k)) or 0
+rc, out, err = out_err(ku.main, ["--previous"])
+assert rc == 0 and got == [([b"old shell"], {"downgrade": True})], (got, err)
+assert "before the update to v2.0.15" in out and "kite-shell" in out and "2.0.15 -> 2.0.14" in out and ku.undo_record() is None, out'
+check "--previous without a record: the release before the installed one (same major, full releases only)" ku_py "$ku_rec"'
+ku.recover = lambda: True
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.15"), "kite-system": ("ii", "1.5.0"), "kite-desktop": ("ii", "2.0.0")}
+rels = [rel("v2.0.15", ["kite-shell_2.0.15_all.deb", "kite-system_1.5.0_all.deb", "kite-desktop_2.0.0_all.deb"]),
+        rel("v2.0.14", ["kite-shell_2.0.14_all.deb", "kite-system_1.4.0_all.deb", "kite-desktop_2.0.0_all.deb", "kite-howdy_3_amd64.deb"]),
+        rel("v2.0.14.1", ["kite-shell_2.0.14.1_all.deb"], pre=True), rel("v1.6.10", ["kite-desktop_1.4.13_all.deb"]), rel("v2.0.16", ["kite-shell_2.0.16_all.deb"])]
+ku.fetch = getter(rels)
+got = []
+ku.install = lambda files, **k: got.append((sorted(os.path.basename(f) for f in files), k)) or 0
+rc, out, err = out_err(ku.main, ["--previous"])
+assert rc == 0 and got == [(["kite-shell_2.0.14_all.deb", "kite-system_1.4.0_all.deb"], {"downgrade": True})], (got, out, err)
+assert "Going back from KiteOS v2.0.15 to v2.0.14" in out, out'
+check "--previous: no earlier release, or the installed one unknown -> says so, exit 1, nothing installed" ku_py "$ku_rec"'
+ku.recover = lambda: True
+ku.install = lambda *a, **k: 1 / 0
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.0")}
+ku.fetch = getter([rel("v2.0.0", ["kite-shell_2.0.0_all.deb"]), rel("v1.6.10", ["kite-desktop_1.4.13_all.deb"])])
+rc, out, err = out_err(ku.main, ["--previous"])
+assert rc == 1 and "no KiteOS 2.x release before v2.0.0" in err.replace("There is", "").lower().replace("kiteos", "KiteOS"), err
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.7+local")}
+rc, out, err = out_err(ku.main, ["--previous"])
+assert rc == 1 and "Cannot tell which KiteOS release is installed" in err, err'
+check "--previous / --repair need root (sudo when run by hand; Settings runs them with pkexec)" ku_py "$ku_rec"'
+seen = []
+ku.os.geteuid = lambda: 1000
+ku.os.execvp = lambda prog, argv: seen.append(argv) or (_ for _ in ()).throw(SystemExit(0))
+try: ku.main(["--repair"])
+except SystemExit: pass
+assert seen and seen[0][0] == "sudo" and seen[0][-1] == "--repair", seen'
+check "one mode at a time: --repair --previous is a usage error" bash -c "python3 '$KU' --repair --previous 2>/dev/null; [ \$? = 2 ]"
+check "the options are in the help Settings and the docs point at" bash -c "python3 '$KU' --bogus 2>&1 | grep -q -- '--repair' && python3 '$KU' --bogus 2>&1 | grep -q -- '--previous'"
+
+echo "== recovery: SysRq, panic, GRUB menu after a failed boot, memory protection, kite-run-app"
+SY=$REPO/packages/kite-system/usr/lib/sysctl.d/60-kite.conf
+check "SysRq 502: Debian's 438 plus the signal group (Alt+SysRq+F, full REISUB)" bash -c "grep -qx 'kernel.sysrq = 502' '$SY' && [ \$(( 502 & 64 )) = 64 ] && [ \$(( 502 & ~64 )) = 438 ]"
+check "a kernel panic restarts after 10 s, set by sysctl (not on the kernel command line)" bash -c "grep -qx 'kernel.panic = 10' '$SY' && ! grep -q 'panic=' '$REPO/packages/kite-system/etc/default/grub.d/kite.cfg'"
+check "the KiteOS sysctl file sorts after systemd's 50-default.conf (which sets 438)" test "$(printf '%s\n' 50-default.conf 60-kite.conf | sort | tail -n1)" = 60-kite.conf
+check "postinst applies the sysctl file on an installed system" grep -q 'sysctl -q -p /usr/lib/sysctl.d/60-kite.conf' "$REPO/packages/kite-system/DEBIAN/postinst"
+GC=$REPO/packages/kite-system/etc/default/grub.d/kite.cfg
+check "GRUB: hidden 1 s menu normally, 5 s menu after a failed boot (valid shell)" bash -c \
+    "( . '$GC'; [ \"\$GRUB_TIMEOUT\" = 1 ] && [ \"\$GRUB_TIMEOUT_STYLE\" = hidden ] && [ \"\$GRUB_RECORDFAIL_TIMEOUT\" = 5 ] )"
+GF=$REPO/packages/kite-system/etc/grub.d/01_kite_failed_boot
+check "GRUB failed-boot script is executable, POSIX sh, sorts after 00_header" bash -c "[ -x '$GF' ] && sh -n '$GF' && [ \"\$(printf '%s\n' 00_header 01_kite_failed_boot 10_linux | sort | sed -n 2p)\" = 01_kite_failed_boot ]"
+mkdir -p "$T/grub"
+fake_probe() { printf '#!/bin/sh\ncase "$1" in --target=abstraction) printf "%%s\\n" "%s" ;; --target=fs) echo %s ;; esac\nexit %s\n' "$1" "$2" "${3:-0}" > "$T/grub/probe"; chmod 755 "$T/grub/probe"; }
+fake_probe "" ext2
+out=$(grub_probe="$T/grub/probe" sh "$GF")
+check "ext4 /boot: every boot marks itself (recordfail=1 saved, not on a one-time boot), with the marker postinst looks for" bash -c \
+    "printf '%s' \"\$1\" | grep -q 'save_env recordfail' && printf '%s' \"\$1\" | grep -q 'boot_once' && printf '%s' \"\$1\" | grep -q 'kite-failed-boot 1' && ! printf '%s' \"\$1\" | grep -q 'unset'" _ "$out"
+fake_probe "" fat; out=$(grub_probe="$T/grub/probe" sh "$GF")
+check "FAT /boot: marks too" bash -c "printf '%s' \"\$1\" | grep -q 'save_env recordfail'" _ "$out"
+for case in "lvm:ext2" "cryptodisk:ext2" "diskfilter:ext2" ":btrfs" ":xfs"; do
+    fake_probe "${case%%:*}" "${case#*:}"; out=$(grub_probe="$T/grub/probe" sh "$GF")
+    check "GRUB cannot write grubenv on '${case}': no save_env (menu stays hidden), marker still there" bash -c \
+        "! printf '%s' \"\$1\" | grep -q save_env && printf '%s' \"\$1\" | grep -q 'kite-failed-boot 1'" _ "$out"
+done
+fake_probe "" ext2 1; out=$(grub_probe="$T/grub/probe" sh "$GF"); rc=$?
+check "grub-probe failing: nothing written, update-grub not broken (exit 0)" bash -c "[ $rc = 0 ] && ! printf '%s' \"\$1\" | grep -q save_env" _ "$out"
+if [ -f /etc/grub.d/00_header ]; then
+    check "this system's Debian 00_header honours recordfail with GRUB_RECORDFAIL_TIMEOUT (what the script relies on)" bash -c \
+        "grep -q 'recordfail}\" = 1' /etc/grub.d/00_header && grep -q 'GRUB_RECORDFAIL_TIMEOUT' /etc/grub.d/00_header"
+fi
+check "grub-common.service (Debian's, clears the mark at multi-user.target and after hibernation) is enabled by postinst" \
+    grep -q 'systemctl enable grub-common.service' "$REPO/packages/kite-system/DEBIAN/postinst"
+check "postinst rebuilds grub.cfg once (no marker yet), never in a chroot" bash -c \
+    "sh -n '$REPO/packages/kite-system/DEBIAN/postinst' && grep -q \"grep -q 'kite-failed-boot 1'\" '$REPO/packages/kite-system/DEBIAN/postinst' && grep -q 'ischroot' '$REPO/packages/kite-system/DEBIAN/postinst'"
+SC=$REPO/packages/kite-system/usr/lib/systemd/system.conf.d/60-kite.conf
+check "Ctrl+Alt+Delete on a text console: the seven-press forced restart is off" bash -c \
+    "grep -qx '\[Manager\]' '$SC' && grep -qx 'CtrlAltDelBurstAction=none' '$SC'"
+check "Ctrl+Alt+Delete on a text console: postinst masks ctrl-alt-del.target when configured" bash -c \
+    "grep -q '^mask_ctrl_alt_del() {' '$REPO/packages/kite-system/DEBIAN/postinst' && sed -n '/^    configure)/,/;;/p' '$REPO/packages/kite-system/DEBIAN/postinst' | grep -qx '        mask_ctrl_alt_del'"
+mkdir -p "$T/cad/bin" "$T/cad/etc/systemd/system"
+printf '#!/bin/sh\necho "systemctl $*" >> "%s/cad/calls"\n[ "$1" = mask ] && ln -sf /dev/null "%s/cad/etc/systemd/system/$2"\n[ "$1" = unmask ] && rm -f "%s/cad/etc/systemd/system/$2"\nexit 0\n' "$T" "$T" "$T" > "$T/cad/bin/systemctl"
+printf '#!/bin/sh\nexit 0\n' > "$T/cad/bin/update-alternatives"
+chmod 755 "$T/cad/bin/systemctl" "$T/cad/bin/update-alternatives"
+{ sed -n '/^CAD_MARK=/,/^}/p' "$REPO/packages/kite-system/DEBIAN/postinst" | sed "s#/var/lib/kite/#$T/cad/var/lib/kite/#g"
+  echo 'mask_ctrl_alt_del; mask_ctrl_alt_del'; } > "$T/cad/mask.sh"
+env PATH="$T/cad/bin:$PATH" sh -e "$T/cad/mask.sh"
+check "postinst masks ctrl-alt-del.target once and marks it" bash -c \
+    "[ \"\$(grep -c 'systemctl mask ctrl-alt-del.target' '$T/cad/calls')\" = 1 ] && [ -e '$T/cad/var/lib/kite/ctrl-alt-del-masked' ] && [ \"\$(readlink '$T/cad/etc/systemd/system/ctrl-alt-del.target')\" = /dev/null ]"
+rm -f "$T/cad/etc/systemd/system/ctrl-alt-del.target"; : > "$T/cad/calls"
+env PATH="$T/cad/bin:$PATH" sh -e "$T/cad/mask.sh"
+check "postinst keeps an administrator's unmask on upgrades (the mark says it was done)" bash -c "[ ! -s '$T/cad/calls' ]"
+sed -e "s#/etc/#$T/cad/etc/#g" -e "s#/var/lib/kite/#$T/cad/var/lib/kite/#g" -e "s#/usr/share/plymouth/#$T/cad/plymouth/#g" \
+    "$REPO/packages/kite-system/DEBIAN/postrm" > "$T/cad/postrm"
+ln -sf /dev/null "$T/cad/etc/systemd/system/ctrl-alt-del.target"
+env PATH="$T/cad/bin:$PATH" sh "$T/cad/postrm" remove >/dev/null 2>&1
+check "postrm remove unmasks it (only its own mask) and drops the mark" bash -c \
+    "grep -qx 'systemctl unmask ctrl-alt-del.target' '$T/cad/calls' && [ ! -e '$T/cad/var/lib/kite/ctrl-alt-del-masked' ] && [ ! -e '$T/cad/etc/systemd/system/ctrl-alt-del.target' ]"
+ln -sf /dev/null "$T/cad/etc/systemd/system/ctrl-alt-del.target"; : > "$T/cad/calls"
+env PATH="$T/cad/bin:$PATH" sh "$T/cad/postrm" remove >/dev/null 2>&1
+check "postrm leaves a mask it did not make" bash -c "! grep -q unmask '$T/cad/calls' && [ -L '$T/cad/etc/systemd/system/ctrl-alt-del.target' ]"
+check "the docs say Ctrl+Alt+Delete does nothing on a text console" grep -q 'On a text console Ctrl+Alt+Delete' "$REPO/docs/TROUBLESHOOTING.md"
+check "no hardware watchdog shipped (RuntimeWatchdogSec: uncertain hardware, wake-ups, resets during sleep)" bash -c \
+    "! grep -rqs 'RuntimeWatchdog' '$REPO/packages/kite-system/usr/lib/systemd'"
+check "memory protection: each level's MemoryLow fits in its parent's, and only one value per file" python3 - "$REPO/packages/kite-system/usr/lib/systemd" <<'PY'
+import os, re, sys
+base = sys.argv[1]
+def low(rel):
+    vals = re.findall(r"^MemoryLow=(\d+)M$", open(os.path.join(base, rel, "60-kite-memory.conf")).read(), re.M)
+    assert len(vals) == 1, rel
+    return int(vals[0])
+user, per_user = low("system/user.slice.d"), low("system/user-.slice.d")
+scope, manager, sess = low("system/session-.scope.d"), low("system/user@.service.d"), low("user/session.slice.d")
+system, keyd, logind = low("system/system.slice.d"), low("system/keyd.service.d"), low("system/systemd-logind.service.d")
+assert user >= per_user == scope + manager, (user, per_user, scope, manager)
+assert user == per_user, "more on user.slice would be shared with apps"
+assert sess == manager and system == keyd + logind, (sess, manager, system, keyd, logind)
+assert scope >= 256, scope
+sections = {"system/user.slice.d": "Slice", "system/user-.slice.d": "Slice", "system/session-.scope.d": "Scope",
+            "system/user@.service.d": "Service", "user/session.slice.d": "Slice", "system/system.slice.d": "Slice",
+            "system/keyd.service.d": "Service", "system/systemd-logind.service.d": "Service"}
+for rel, sec in sections.items():
+    text = open(os.path.join(base, rel, "60-kite-memory.conf")).read()
+    assert re.findall(r"^\[(\w+)\]$", text, re.M) == [sec], rel
+PY
+check "no MemorySwapMax / MemoryMax on the desktop (apps are still in its scope until the shell uses kite-run-app)" bash -c \
+    "! grep -rqs 'MemorySwapMax\|MemoryMax\|MemoryHigh' '$REPO/packages/kite-system/usr/lib/systemd/system/session-.scope.d' '$REPO/packages/kite-system/usr/lib/systemd/system/user-.slice.d'"
+RA=$REPO/packages/kite-shell/usr/lib/kite/shell/kite-run-app
+check "kite-run-app: POSIX sh, executable" bash -c "[ -x '$RA' ] && sh -n '$RA'"
+for a in "" "--pid" "--pid abc" "--id" "--bogus x" "--pid 1 extra"; do
+    check "kite-run-app rejects '$a' with status 2" bash -c "sh '$RA' $a >/dev/null 2>&1; [ \$? = 2 ]"
+done
+mkdir -p "$T/ra/bin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/ra/busctl.args"\nexit 0\n' "$T" > "$T/ra/bin/busctl"; chmod 755 "$T/ra/bin/busctl"
+out=$(env -i PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent \
+      sh "$RA" --id org.kiteos.Test-App.desktop -- sh -c 'echo "pid=$$ oom=$(cat /proc/self/oom_score_adj)"' 2>&1)
+pid=${out#pid=}; pid=${pid%% *}
+check "kite-run-app: asks the user manager for app-kite-<escaped id>-<pid>.scope in app.slice holding this very process, then runs the app" bash -c \
+    "a=\$(tr '\n' ' ' < '$T/ra/busctl.args'); case \"\$a\" in *'StartTransientUnit ssa(sv)a(sa(sv)) app-kite-org.kiteos.Test\\x2dApp-$pid.scope fail 4 PIDs au 1 $pid Slice s app.slice CollectMode s inactive-or-failed'*) ;; *) echo \"\$a\"; exit 1 ;; esac"
+check "kite-run-app: the app's out-of-memory score is raised to 200" bash -c "printf '%s' \"\$1\" | grep -q 'oom=200'" _ "$out"
+rm -f "$T/ra/busctl.args"
+out=$(env -i PATH="$T/ra/bin:/usr/bin:/bin" sh "$RA" sh -c 'echo ran' 2>&1)
+check "kite-run-app without a session bus: the app still starts, no scope asked for" bash -c "[ \"\$1\" = ran ] && [ ! -e '$T/ra/busctl.args' ]" _ "$out"
+printf '#!/bin/sh\nexit 1\n' > "$T/ra/bin/busctl"
+out=$(env -i PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x sh "$RA" -- sh -c 'echo ran' 2>&1)
+check "kite-run-app: the scope refused, the app still starts (at once, no waiting)" test "$out" = ran
+sleep 30 & sp=$!
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/ra/busctl.args"\nexit 0\n' "$T" > "$T/ra/bin/busctl"
+env -i PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x sh "$RA" --pid "$sp" --id kite-files >/dev/null 2>&1
+check "kite-run-app --pid: moves a started app (GLib's launched signal) and raises its score" bash -c \
+    "grep -qx 'app-kite-kite\\\\x2dfiles-$sp.scope' '$T/ra/busctl.args' && [ \"\$(cat /proc/$sp/oom_score_adj)\" = 200 ]"
+kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null || true   # set -e is on here
+check "kite-run-app --pid of a process that is gone: nothing, exit 0" bash -c "sh '$RA' --pid 999999999 >/dev/null 2>&1"
+check "kite-run-app: busctl waits 2 s at most (its own default is 25)" grep -qx -- '--timeout=2' "$T/ra/busctl.args"
+printf '#!/bin/sh\nexec sleep 30\n' > "$T/ra/bin/busctl"
+start=$(date +%s)
+out=$(env -i PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x sh "$RA" -- sh -c 'echo ran' 2>&1)
+took=$(( $(date +%s) - start ))
+check "kite-run-app: a session bus that never answers holds the app up 3 s at most, then it starts" bash -c "[ \"\$1\" = ran ] && [ $took -le 5 ]" _ "$out"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/ra/busctl.args"\nexit 0\n' "$T" > "$T/ra/bin/busctl"
+out=$(env -i PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x \
+      sh -c 'echo 200 > /proc/self/oom_score_adj; exec sh "$1" --desktop --id kite-shell-guard -- sh -c "echo pid=\$\$ oom=\$(cat /proc/self/oom_score_adj)"' _ "$RA" 2>&1)
+pid=${out#pid=}; pid=${pid%% *}
+check "kite-run-app --desktop: a desktop part started from an app gets the desktop's score back (200 -> 0)" bash -c "printf '%s' \"\$1\" | grep -q 'oom=0'" _ "$out"
+check "kite-run-app --desktop: kite-<id>-<pid>.scope in session.slice, not an app scope" bash -c \
+    "a=\$(tr '\n' ' ' < '$T/ra/busctl.args'); case \"\$a\" in *'kite-kite\\x2dshell\\x2dguard-$pid.scope fail 4 PIDs au 1 $pid Slice s session.slice'*) ;; *) echo \"\$a\"; exit 1 ;; esac"
+check "kite-run-app --desktop takes a command, not --pid" bash -c "sh '$RA' --desktop --pid 1 >/dev/null 2>&1; [ \$? = 2 ]"
+check "earlyoom thresholds unchanged (hibernation room floor and 1 Hz polling kept)" grep -q -- '-m 4 -r 3600' "$REPO/packages/kite-system/usr/lib/systemd/system/earlyoom.service.d/kite.conf"
 
 echo "== kite-resource-report options"
 RR=$REPO/packages/kite-system/usr/bin/kite-resource-report
@@ -780,7 +1157,8 @@ mnt "$SP/prerm" upgrade
 check "kite-system prerm: upgrade leaves the units enabled" test ! -e "$T/mnt/calls"
 mnt "$SP/prerm" remove
 check "kite-system prerm: remove disables zswap and first-boot hibernation" bash -c "grep -qx 'systemctl disable kite-zswap.service' '$T/mnt/calls' && grep -qx 'systemctl disable kite-hibernate-firstboot.service' '$T/mnt/calls'"
-sed -e "s#/etc/#$T/mnt/etc/#g" -e "s#/usr/share/plymouth/#$T/mnt/plymouth/#g" "$SP/postrm" > "$T/mnt/system-postrm"
+sed -e "s#/etc/#$T/mnt/etc/#g" -e "s#/usr/share/plymouth/#$T/mnt/plymouth/#g" -e "s#/var/lib/kite/#$T/mnt/var/lib/kite/#g" \
+    "$SP/postrm" > "$T/mnt/system-postrm"
 : > "$T/mnt/calls"; mnt "$T/mnt/system-postrm" purge
 check "kite-system purge without a resume drop-in skips update-grub" bash -c "! grep -q update-grub '$T/mnt/calls'"
 touch "$T/mnt/etc/default/grub.d/kite-resume.cfg"; mnt "$T/mnt/system-postrm" purge

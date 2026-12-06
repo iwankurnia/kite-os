@@ -51,6 +51,7 @@
 // drawn anyway.
 #include "kite-hang-mark.hpp"
 #include "kite-hang-state.hpp"
+#include "kite-touch-mark.hpp"
 #include "kite-preview.hpp"
 
 #include <wayfire/config/config-manager.hpp>
@@ -1101,7 +1102,26 @@ class kite_hang_t : public wf::plugin_interface_t
             return;
         }
 
-        auto view = wf::toplevel_cast(wf::get_core().get_cursor_focus_view());
+        // kite-touch's shield holds the pointer after a finger and comes down
+        // for this very click (its listener normally runs before this one);
+        // the click goes to what lies under it.
+        auto focus = wf::get_core().get_cursor_focus();
+        wf::scene::node_t *target = focus.get();
+        wayfire_view under = wf::get_core().get_cursor_focus_view();
+        std::optional<wf::scene::input_node_t> beneath;
+        if (touch::shield_up())
+        {
+            beneath = touch::find_node_under(wf::get_core().get_cursor_position());
+            target = nullptr;
+            under  = nullptr;
+            if (beneath && beneath->node)
+            {
+                target = beneath->node.get();
+                under  = wf::node_to_view(target);
+            }
+        }
+
+        auto view = wf::toplevel_cast(under);
         if (!view)
         {
             return;
@@ -1109,8 +1129,7 @@ class kite_hang_t : public wf::plugin_interface_t
 
         if (is_hung(view))
         {
-            auto focus = wf::get_core().get_cursor_focus();
-            if (!should_swallow_press(view, focus.get()))
+            if (!should_swallow_press(view, target))
             {
                 return;
             }
@@ -1174,7 +1193,9 @@ class kite_hang_t : public wf::plugin_interface_t
             return;
         }
 
-        auto hit = wf::get_core().scene()->find_node_at(*at);
+        // With kite-touch's shield standing aside, as Wayfire's touch code
+        // will find it, whatever the plug-in order.
+        auto hit = touch::find_node_under(*at);
         if (!hit || !hit->node)
         {
             return;

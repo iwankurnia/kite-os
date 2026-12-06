@@ -61,15 +61,22 @@ class drop_zones_t
     /** The desktop whose zone holds the point (X, Y), or -1. */
     int hit(int px, int py) const
     {
+        const auto *z = zone_at(px, py);
+        return z ? z->desktop : -1;
+    }
+
+    /** The zone that holds the point (X, Y), or nullptr. */
+    const drop_zone_t *zone_at(int px, int py) const
+    {
         for (const auto& z : list)
         {
             if ((px >= z.x) && (px < z.x + z.width) && (py >= z.y) && (py < z.y + z.height))
             {
-                return z.desktop;
+                return &z;
             }
         }
 
-        return -1;
+        return nullptr;
     }
 
     const std::vector<drop_zone_t>& zones() const

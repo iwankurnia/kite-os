@@ -262,6 +262,9 @@ OWN_ADDONS = (("kite-place", "place"),             # title bars never off screen
               ("kite-peek", "scale"),              # taskbar hover previews and peek
               ("kite-keyboard", "ipc-rules"),      # the taskbar's keyboard layout
               ("kite-drag-raise", "move"),         # a drag held over a window brings it up
+              ("kite-touch", "ipc"),               # a finger leaves no hover behind (after
+                                                   # kite-decor, before kite-hang: signal order)
+              ("kite-edge", "kite-touch"),         # one-finger swipes in from the screen's edges
               ("kite-hang", "ipc-rules"))          # apps that stop responding: dimmed, the dialog
 
 

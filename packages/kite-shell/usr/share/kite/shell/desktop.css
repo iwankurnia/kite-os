@@ -54,3 +54,17 @@ menu.kite-desktop-menu menuitem arrow {
     font-family: Inter, sans-serif;
     font-size: 9pt;
 }
+
+/* Selection mode (Select in the menus, for a finger): the floating pill
+ * above the taskbar that says how many icons are ticked, with Select all
+ * and Done. A card of the shell's (8 px corners, the soft shadow); the tick
+ * boxes on the icons are drawn by kiteshell.desktop (kitetouch.paint_tick). */
+.kite-desktop-selectpill {
+    padding: 6px 6px 6px 16px;
+    border-radius: 8px;
+    background-color: @theme_bg_color;
+    color: @theme_fg_color;
+    box-shadow: 0 8px 24px @shell_shadow, 0 2px 6px @shell_shadow_near;
+}
+.kite-desktop-selectpill label.count { font-weight: 600; margin-right: 8px; }
+.kite-desktop-selectpill button { min-height: 32px; padding: 0 14px; border-radius: 4px; }

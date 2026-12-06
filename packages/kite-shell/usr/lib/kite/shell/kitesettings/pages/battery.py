@@ -2,7 +2,8 @@
 X11 desktop), the charge limit where the laptop offers one, what sleep
 costs; when the screen dims, switches off and locks and when the computer
 goes to sleep, each on battery and plugged in (as xfce4-power-manager did);
-and what the power button and the lid do.
+and what the power button and the lid do; and how worn each battery is
+(battery health: batteryhealth.py).
 
 Where the choices go:
   ~/.config/kite/idle.conf     SLEEP_ON_BATTERY, SLEEP_PLUGGED_IN, DIM_ON_BATTERY,
@@ -15,7 +16,10 @@ Where the choices go:
 Everything about power goes through kite-power (kite-system); see power.py.
 While the page is on screen it watches /run/kite/power (a file monitor) and
 UPower's battery (D-Bus signals). Rows that only make sense with a battery
-are hidden on a computer without one.
+are hidden on a computer without one, and so is Battery health. Battery
+health is read when the page opens and again only when UPower adds or
+removes a device or says one of the health values of a battery changed
+(not on every change of its charge level); there is no timer.
 """
 import os
 
@@ -26,7 +30,7 @@ from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import power, sysinfo, util, widgets  # noqa: E402
+from .. import batteryhealth, power, sysinfo, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 UPOWER = "org.freedesktop.UPower"
@@ -95,7 +99,7 @@ def gather():
             "sleep": power.sleep_cost() if offered and battery else "",
             "lock": util.lock_after(), "screen": power.screen_off(), "idle": power.idle_settings(),
             "buttons": power.buttons(), "on_battery": on_battery, "lid": lid,
-            "can_hibernate": can_hibernate}
+            "can_hibernate": can_hibernate, "health": batteryhealth.read() if battery else []}
 
 
 class Page(BasePage):
@@ -103,11 +107,13 @@ class Page(BasePage):
     title = "Battery"
     icon = "battery-symbolic"
     keywords = ("power", "battery saver", "performance", "balanced", "charge", "charging", "sleep", "suspend",
-                "screen off", "lock", "idle", "energy", "mode")
+                "screen off", "lock", "idle", "energy", "mode", "health", "battery health", "cycle", "capacity")
     rows = (("mode", "Power mode", "battery saver balanced best performance"),
             ("level", "Battery", "charge level percent time left"),
             ("charge-limit", "Stop charging at about 80 %", "battery health limit wear"),
             ("sleep-cost", "Asleep with the lid closed", "sleep suspend cost drain"),
+            ("health", "Battery health", "condition wear worn capacity design full charge cycle cycles count "
+             "model maker technology"),
             ("screen-off", "Switch the screen off after", "idle blank display monitor"),
             ("sleep-after", "Put the computer to sleep after", "idle suspend hibernate sleep when idle"),
             ("dim", "Dim the screen on battery", "idle dim brightness darker"),
@@ -157,6 +163,14 @@ class Page(BasePage):
             self.battery_card.add_row(row)
         self.battery_section = widgets.section("Battery", self.battery_card)
         widgets.show(self.battery_section, False)
+
+        # battery health: a card for each battery, made when it has been read
+        self.health_proxies = {}            # UPower device path -> (proxy, handler), or None while made
+        self.upower_manager = None
+        self.manager_handler = 0
+        self.health_box = self.anchor("health", Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12))
+        self.health_section = widgets.section("Battery health", self.health_box)
+        widgets.show(self.health_section, False)
 
         # idle times: on battery and plugged in, as Windows 11's "Screen and sleep"
         self.idle = dict(power.idle_settings())
@@ -237,7 +251,8 @@ class Page(BasePage):
         self.what_section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.what_section.pack_start(what_card, False, False, 0)
         self.what_section.pack_start(self.what, False, False, 0)
-        return widgets.column(self.mode_section, self.battery_section, idle_section, buttons_section,
+        return widgets.column(self.mode_section, self.battery_section, self.health_section, idle_section,
+                              buttons_section,
                               self.what_section)
 
     def sleep_plugged_only(self):
@@ -260,6 +275,8 @@ class Page(BasePage):
                 self.file_monitor = None
         Gio.DBusProxy.new_for_bus(Gio.BusType.SYSTEM, Gio.DBusProxyFlags.DO_NOT_AUTO_START, None, UPOWER,
                                   DISPLAY_DEVICE, "org.freedesktop.UPower.Device", None, self.on_upower)
+        Gio.DBusProxy.new_for_bus(Gio.BusType.SYSTEM, Gio.DBusProxyFlags.DO_NOT_AUTO_START, None, UPOWER,
+                                  batteryhealth.UPOWER_PATH, batteryhealth.UPOWER, None, self.on_upower_manager)
 
     def hidden(self):
         if self.file_monitor is not None:
@@ -269,6 +286,12 @@ class Page(BasePage):
             self.upower.disconnect(self.upower_handler)
         self.upower = None
         self.upower_handler = 0
+        if self.upower_manager is not None and self.manager_handler:
+            self.upower_manager.disconnect(self.manager_handler)
+        self.upower_manager = None
+        self.manager_handler = 0
+        for path in list(self.health_proxies):
+            self.unwatch_battery(path)
 
     def on_upower(self, _source, result):
         try:
@@ -280,6 +303,59 @@ class Page(BasePage):
         self.upower = proxy
         self.upower_handler = proxy.connect("g-properties-changed", lambda *_: self.show_level())
         self.show_level()
+
+    def on_upower_manager(self, _source, result):
+        """UPower itself: a battery put in or taken out (a second bay)."""
+        try:
+            proxy = Gio.DBusProxy.new_for_bus_finish(result)
+        except GLib.Error:
+            return
+        if not self.on_screen or not proxy.get_name_owner():
+            return
+        self.upower_manager = proxy
+        self.manager_handler = proxy.connect("g-signal", self.on_upower_signal)
+
+    def on_upower_signal(self, _proxy, _sender, signal, _params):
+        if signal in ("DeviceAdded", "DeviceRemoved"):
+            self.read_health()
+
+    def read_health(self):
+        self.later(lambda: batteryhealth.read() if sysinfo.has_battery() else [], self.show_health)
+
+    def watch_batteries(self, batteries):
+        """Listen to each battery's own UPower device while the page is on
+        screen, and to no other."""
+        paths = {b["path"] for b in batteries if b.get("path")}
+        for path in list(self.health_proxies):
+            if path not in paths:
+                self.unwatch_battery(path)
+        for path in sorted(paths):
+            if path not in self.health_proxies:
+                self.health_proxies[path] = None
+                Gio.DBusProxy.new_for_bus(Gio.BusType.SYSTEM, Gio.DBusProxyFlags.DO_NOT_AUTO_START, None, UPOWER,
+                                          path, batteryhealth.DEVICE, None, self.on_battery_proxy, path)
+
+    def on_battery_proxy(self, _source, result, path):
+        try:
+            proxy = Gio.DBusProxy.new_for_bus_finish(result)
+        except GLib.Error:
+            self.health_proxies.pop(path, None)
+            return
+        if not self.on_screen or path not in self.health_proxies or self.health_proxies[path] is not None:
+            return
+        self.health_proxies[path] = (proxy, proxy.connect("g-properties-changed", self.on_battery_changed))
+
+    def unwatch_battery(self, path):
+        held = self.health_proxies.pop(path, None)
+        if held is not None:
+            held[0].disconnect(held[1])
+
+    def on_battery_changed(self, _proxy, changed, invalidated):
+        # The charge level changes every half minute: only a change in what
+        # health is made of reads it again.
+        keys = set(changed.unpack()) | set(invalidated or ())
+        if keys & batteryhealth.HEALTH_KEYS:
+            self.read_health()
 
     # ----------------------------------------------------------------- showing --
     def show_mode(self):
@@ -303,8 +379,51 @@ class Page(BasePage):
             self.level.set_subtitle(words[0].upper() + words[1:])
             widgets.show(self.level)
 
+    def show_health(self, batteries):
+        """A card for each battery: its health, its full charge against new,
+        its charge cycles and what it is. Hidden without a battery."""
+        for child in self.health_box.get_children():
+            self.health_box.remove(child)
+        self.watch_batteries(batteries)
+        many = len(batteries) > 1
+        for number, battery in enumerate(batteries, 1):
+            words = batteryhealth.describe(battery)
+            card = kiteui.Card()
+            title = "Battery %d health" % number if many else "Health"
+            if words["health"]:
+                card.add_row(kiteui.Row(title, words["health"][1], control=self.health_value(words["percent"])))
+            else:
+                card.add_row(kiteui.Row(title, "This battery does not say how much charge it held when new",
+                                        control=widgets.value_label("Not known")))
+            if words["capacity"]:
+                card.add_row(kiteui.Row("Full charge", words["capacity"][1],
+                                        control=widgets.value_label(words["capacity"][0])))
+            if words["cycles"]:
+                card.add_row(kiteui.Row("Charge cycles",
+                                        "A full battery’s worth of charge used, in one go or in parts",
+                                        control=widgets.value_label(words["cycles"])))
+            if words["maker"]:
+                row_title, value, subtitle = words["maker"]
+                card.add_row(kiteui.Row(row_title, subtitle or None, control=widgets.value_label(value)))
+            self.health_box.pack_start(card, False, False, 0)
+        widgets.show(self.health_section, bool(batteries))
+
+    @staticmethod
+    def health_value(percent):
+        """"87 %" with its verdict as a tag: Good in the accent colour, Worn
+        in the warning colour."""
+        box = Gtk.Box(spacing=8)
+        box.set_valign(Gtk.Align.CENTER)
+        box.pack_start(widgets.value_label("%d %%" % percent), False, False, 0)
+        word = batteryhealth.verdict(percent)
+        tag = kiteui.label(word, "kite-chip", {"Good": "accent", "Worn": "warning"}.get(word))
+        tag.set_valign(Gtk.Align.CENTER)
+        box.pack_start(tag, False, False, 0)
+        return box
+
     def fill(self, info):
         widgets.show(self.mode_section, info["offered"])
+        self.show_health(info["health"])
         offered, on = info["limit"]
         widgets.show(self.battery_section, info["battery"])
         if info["battery"]:

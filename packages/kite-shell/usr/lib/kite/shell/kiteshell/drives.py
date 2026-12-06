@@ -114,7 +114,9 @@ class Drives:
         program = file_manager()
         if program:
             try:
-                GLib.spawn_async([program, uri], flags=GLib.SpawnFlags.DEFAULT)
+                started = GLib.spawn_async([program, uri], flags=GLib.SpawnFlags.DEFAULT)
+                from . import appscope      # the file manager in a scope of its own
+                appscope.spawned(started, program)
             except GLib.Error as e:
                 print("kiteshell.drives: %s" % e.message)
 

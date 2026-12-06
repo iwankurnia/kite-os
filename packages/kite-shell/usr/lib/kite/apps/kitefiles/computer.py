@@ -14,6 +14,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
+import kitetouch  # noqa: E402
 import kiteui  # noqa: E402
 
 from . import names  # noqa: E402
@@ -65,7 +66,11 @@ class ComputerView(Gtk.ScrolledWindow):
         flow.set_column_spacing(6)
         flow.set_row_spacing(6)
         flow.set_valign(Gtk.Align.START)
-        flow.connect("child-activated", lambda _f, child: self.open_path(child.path))
+        flow.connect("child-activated", kitetouch.unless_touch(lambda _f, child: self.open_path(child.path)))
+        # touch (kitetouch): a tap selects a tile, a tap on the selected tile
+        # opens it (a double tap still does)
+        kitetouch.attach(flow, lambda x, y: flow.get_child_at_pos(int(x), int(y)), lambda child: child.is_selected(),
+                         lambda child: self.open_path(child.path))
         flow.min_width = min_width
         return flow
 

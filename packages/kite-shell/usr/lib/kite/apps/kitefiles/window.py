@@ -2,7 +2,8 @@
 
     title bar   tabs (one per folder) and the caption buttons
     address     Back, Forward, Up, Refresh | the path bar | Search
-    commands    New, Cut, Copy, Paste, Rename, Delete | Sort, View | …
+    commands    New, Cut, Copy, Paste, Rename, Delete | Select | Sort, View | …
+    select bar  in selection mode (Select): "N selected", Select all, Done
     body        side bar | the tab's folder view | preview pane (optional)
                 job cards and the status line at the bottom
 
@@ -22,7 +23,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from . import archive, dialogs, engine, jobs, names, openwith, places, tabs, trash, undo  # noqa: E402
+from . import archive, dialogs, engine, jobs, names, openwith, places, selectmode, tabs, trash, undo  # noqa: E402
 from .computer import ComputerView, home_and_folders  # noqa: E402
 from .preview import PreviewPane  # noqa: E402
 from .sidebar import DIR_ICONS, Sidebar, add_bookmark, user_dirs  # noqa: E402
@@ -237,6 +238,7 @@ class FilesWindow(kiteui.Window):
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         kiteui.add_class(content, "kite-files-content")
         main.pack_start(content, True, True, 0)
+        content.pack_start(self._build_select_bar(), False, False, 0)
         middle = Gtk.Box()
         content.pack_start(middle, True, True, 0)
         self.pages = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE)
@@ -269,6 +271,36 @@ class FilesWindow(kiteui.Window):
         status.pack_end(self.free, False, False, 0)
         content.pack_start(status, False, False, 0)
 
+    def _build_select_bar(self):
+        """Selection mode's bar over the files: how many are ticked, Select
+        all and Done (kitefiles/selectmode.py)."""
+        self.select_bar = Gtk.Revealer(transition_duration=120)
+        bar = Gtk.Box(spacing=8)
+        kiteui.add_class(bar, "kite-files-selectbar")
+        self.select_count = kiteui.label(selectmode.HINT, "kite-files-selectbar-count", ellipsize=True)
+        bar.pack_start(self.select_count, True, True, 0)
+        everything = kiteui.pill_button("Select all", compact=True)
+        everything.set_action_name("win.select-all")
+        done = kiteui.pill_button("Done", suggested=True, compact=True)
+        done.connect("clicked", lambda *_: self.set_select_mode(False))
+        bar.pack_end(done, False, False, 0)
+        bar.pack_end(everything, False, False, 0)
+        self.select_bar.add(bar)
+        return self.select_bar
+
+    def set_select_mode(self, on):
+        action = self.lookup_action("select-mode")
+        if action is not None and action.get_state().get_boolean() != bool(on):
+            action.change_state(GLib.Variant.new_boolean(bool(on)))
+
+    def _select_mode_changed(self, action, value):
+        action.set_state(value)
+        on = value.get_boolean()
+        self.select_bar.set_reveal_child(on)
+        if self.page is not None:
+            self.page.view.set_select_mode(on)
+            self._selection_changed()
+
     # ----------------------------------------------------------- actions --
     def _build_actions(self):
         simple = {
@@ -290,6 +322,8 @@ class FilesWindow(kiteui.Window):
             "compress": self.compress, "bookmark": self.bookmark, "search": self.start_search,
             "location": self.edit_path, "show-contents": self.archive_contents,
             "open-folder": self.open_containing_folder, "close": self.close,
+            "start-selecting": lambda: self.set_select_mode(True),
+            "done-selecting": lambda: self.set_select_mode(False),
         }
         self.actions = {}
         for name, fn in simple.items():
@@ -307,6 +341,7 @@ class FilesWindow(kiteui.Window):
             ("view", "s", GLib.Variant.new_string(layout), self._view_changed),
             ("preview", None, GLib.Variant.new_boolean(bool(self.settings.get("preview", False))),
              self._preview_changed),
+            ("select-mode", None, GLib.Variant.new_boolean(False), self._select_mode_changed),
         )
         for name, ptype, state, handler in stateful:
             action = Gio.SimpleAction.new_stateful(name, GLib.VariantType.new(ptype) if ptype else None, state)
@@ -386,6 +421,7 @@ class FilesWindow(kiteui.Window):
             self.lookup_action(name).set_state(value)
         tb.set_view_icon(page.view.mode)
         tb.set_sort_icon(page.view.sort_desc)
+        page.view.set_select_mode(self._state("select-mode").get_boolean())   # the mode is the window's
         self._update_header()
         self._update_free(self.location)
         self._selection_changed()
@@ -882,6 +918,7 @@ class FilesWindow(kiteui.Window):
             if any(not e.is_dir for e in entries):
                 text += " · %s" % names.format_size(size)
         self.status.set_text(text)
+        self.select_count.set_text(selectmode.count_text(len(entries)))
         has = bool(paths)
         in_trash = self.location == "trash:"
         for name in ("open", "copy", "cut", "copy-path", "properties", "delete", "remove"):
@@ -1039,8 +1076,8 @@ class FilesWindow(kiteui.Window):
                 # "Open in Terminal", as Windows 11 and Thunar have (A4-22)
                 section(("Open in Terminal", "win.terminal-here"),
                         submenus=[("Open with", self._folder_open_with(self.location))])
-            section(("Select all", "win.select-all"), ("Add to bookmarks", "win.bookmark"),
-                    ("Properties", "win.properties-here"))
+            section(self._select_entry(), ("Select all", "win.select-all"),
+                    ("Add to bookmarks", "win.bookmark"), ("Properties", "win.properties-here"))
         else:
             entries = self.view.selected_entries()
             one = len(entries) == 1
@@ -1073,8 +1110,19 @@ class FilesWindow(kiteui.Window):
             if one and e.is_picture:
                 extra.append(("Set as wallpaper", "win.wallpaper"))
             section(*extra)
-            section(("Copy path", "win.copy-path"), ("Properties", "win.properties"))
+            # a long press with a finger opens this menu: Select starts
+            # selection mode with this item ticked, and in the mode the item
+            # has joined the ticked ones, so it reads Done selecting
+            # (selectmode.py)
+            section(self._select_entry(), ("Copy path", "win.copy-path"),
+                    ("Properties", "win.properties"))
         self._popup(menu, event)
+
+    def _select_entry(self):
+        """The context menus' selection entry: Select, or Done selecting in
+        selection mode (selectmode.menu_entry); never a check item."""
+        label, turn_on = selectmode.menu_entry(self._state("select-mode").get_boolean())
+        return label, ("win.start-selecting" if turn_on else "win.done-selecting")
 
     def _sort_submenu(self):
         from .toolbar import SORT_LABELS
@@ -1139,6 +1187,9 @@ class FilesWindow(kiteui.Window):
                 self.toolbar.path.show_parts()
                 self.view.widget.grab_focus()
                 return True
+            if self._state("select-mode").get_boolean():
+                self.set_select_mode(False)
+                return True
             if self.search_mode or self.page.search_text:
                 self.end_search()
                 return True
@@ -1173,6 +1224,8 @@ class FilesWindow(kiteui.Window):
             (K.KEY_n, ctrl | shift): self.new_folder,
             (K.KEY_F5, 0): self.reload, (K.KEY_r, ctrl): self.reload,
             (K.KEY_Left, alt): self.go_back, (K.KEY_Right, alt): self.go_forward,
+            # XF86Back / XF86Forward: the left-edge swipe (kite-edge) and keyboards' Back keys
+            (K.KEY_Back, 0): self.go_back, (K.KEY_Forward, 0): self.go_forward,
             (K.KEY_Up, alt): self.go_up, (K.KEY_Home, alt): self.go_home,
             (K.KEY_h, ctrl): lambda: self._toggle("show-hidden"),
             (K.KEY_p, alt): lambda: self._toggle("preview"),

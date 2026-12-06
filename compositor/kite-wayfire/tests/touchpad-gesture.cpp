@@ -276,25 +276,49 @@ int main()
         l.motion(0, 105, 104);
         expect(!l.fire(1499), "not before the time");
         expect(l.deadline() == 1500, "a small wobble keeps it");
-        expect(l.fire(1500) && l.fired(0), "it fires at 500 ms");
+        expect(l.fire(1500) && l.held(0), "at 500 ms the touch is held");
         expect(!l.fire(1600) && l.deadline() == 0, "and once only");
-        l.up(0);
-        expect(!l.fired(0), "lifting ends it");
+        l.motion(0, 110, 108);
+        expect(l.held(0) && !l.dragged(), "a held finger that wobbles stays held");
+        expect(l.up(0), "held and lifted without a drag: the right click");
+        expect(!l.held(0), "lifting ends it");
+
+        // The drag threshold: kitetouch's (4 mm, at least 16 px).
+        expect(l.drag_px() == 20, "5 px/mm: 20 px");
+        l.px_per_mm = 3.0;
+        expect(l.drag_px() == 16, "a coarse screen: never under 16 px");
+        l.px_per_mm = 5.0;
+        expect(l.drag_px() > l.slop, "above the slop");
+
+        l.down(0, 1700, 100, 100);
+        l.fire(2200);
+        l.motion(0, 115, 100);
+        expect(l.held(0), "15 px: still held");
+        l.motion(0, 121, 100);
+        expect(l.dragged() && !l.held(0), "21 px: a drag (the app's)");
+        l.motion(0, 101, 100);
+        expect(l.dragged(), "and it stays a drag when it comes back");
+        expect(!l.up(0), "a drag that lifts is no right click");
 
         l.down(0, 2000, 100, 100);
         l.motion(0, 130, 100);
-        expect(l.deadline() == 0 && !l.fire(2600), "moving past the slop cancels it");
-        l.up(0);
+        expect(l.deadline() == 0 && !l.fire(2600), "moving past the slop first cancels it");
+        expect(!l.up(0), "and its lift is nothing");
 
         l.down(0, 3000, 100, 100);
         l.down(1, 3100, 200, 100);
         expect(l.deadline() == 0 && !l.fire(3600), "a second finger cancels it");
-        l.up(1);
+        expect(!l.up(1), "the second finger's lift is nothing");
         expect(l.deadline() == 0, "and it does not come back while a finger is down");
-        l.up(0);
+        expect(!l.up(0), "nor is the first one's");
+
+        l.down(0, 3700, 100, 100);
+        l.fire(4200);
+        l.down(1, 4300, 300, 100);
+        expect(!l.up(1) && !l.up(0), "a second finger on a held touch: no menu");
 
         l.down(0, 4000, 100, 100);
-        l.up(0);
+        expect(!l.up(0), "a quick tap is nothing");
         expect(l.deadline() == 0 && !l.fire(4600), "lifting early cancels it");
 
         l.down(0, 5000, 10, 10);

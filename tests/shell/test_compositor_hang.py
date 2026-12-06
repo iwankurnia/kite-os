@@ -150,6 +150,26 @@ def test_input_to_a_hung_window_is_dropped_but_the_desktop_still_works():
     assert "swallowed_touches.erase(" in code
 
 
+def test_taps_and_clicks_on_a_hung_window_look_past_the_touch_shield():
+    """kite-touch's shield holds the mouse pointer after a finger (no hover
+    from touch). What a touch or a click lands on is looked up with the shield
+    standing aside, so taps after the first and a click with no motion before
+    it still reach kite-hang (swallowed, "close-asked"), whatever the plug-in
+    order."""
+    code = code_without_comments(CPP)
+    assert '#include "kite-touch-mark.hpp"' in read(CPP)
+    touch = code[code.index("on_touch_down =\n"):code.index("on_touch_motion =\n")]
+    assert "touch::find_node_under(*at)" in touch
+    assert "scene()->find_node_at(" not in touch
+    button = code[code.index("on_button =\n"):code.index("static std::optional<wf::pointf_t> touch_point(")]
+    assert "touch::shield_up()" in button
+    assert "touch::find_node_under(wf::get_core().get_cursor_position())" in button
+    assert "should_swallow_press(view, target)" in button
+    mark = read(os.path.join(SRC, "src", "kite-touch-mark.hpp"))
+    assert "core.store_data(std::make_unique<flag_t>(), ASIDE);" in mark
+    assert "core.erase_data(ASIDE);" in mark
+
+
 def test_x11_ping_only_where_it_is_understood():
     code = code_without_comments(CPP)
     assert "WF_HAS_XWAYLAND" in code

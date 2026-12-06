@@ -454,6 +454,12 @@ def main(args):
     if args and args[0] not in ("--window",):
         print("kite-greeter: unknown option %s (see --help)" % args[0], file=sys.stderr)
         return 2
+    # Its own process name, not python3: earlyoom's --avoid list, Task Manager and pgrep -x match it.
+    try:
+        from kiteshell import procname
+        procname.set_name("kite-greeter")
+    except Exception:                           # noqa: BLE001 - called python3 then
+        pass
     return run(windowed=bool(args))
 
 

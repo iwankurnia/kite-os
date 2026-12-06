@@ -46,7 +46,7 @@ def test_hotspot_name_and_password():
     assert len(hotspot.default_name("x" * 40).encode()) == 32
     assert len(hotspot.default_name("é" * 40).encode()) <= 32
     password = hotspot.new_password()
-    assert len(password) == 10 and all(c in hotspot.PASSWORD_LETTERS for c in password)
+    assert len(password) == 12 and all(c in hotspot.PASSWORD_LETTERS for c in password)   # about 59 bits
     assert not set("01ilo") & set(hotspot.PASSWORD_LETTERS)
     assert hotspot.new_password() != hotspot.new_password()
 
@@ -60,7 +60,9 @@ def test_hotspot_form_checks():
     assert "63" in hotspot.check_hotspot(dict(good, password="x" * 64))
     assert "accented" in hotspot.check_hotspot(dict(good, password="pässwörter"))
     assert hotspot.check_hotspot(dict(good, band="a")) == "" and hotspot.check_hotspot(dict(good, band="x"))
-    assert hotspot.band_words("bg") == "2.4 GHz" and hotspot.band_words("") == "Automatic"
+    # 2.4 GHz unless 5 GHz is chosen (and allowed); "" from 2.1.0's "Automatic" reads as 2.4 GHz
+    assert hotspot.band_words("bg") == "2.4 GHz" and hotspot.band_words("") == "2.4 GHz"
+    assert hotspot.band_words("a") == "5 GHz" and [b for b, _w in hotspot.BANDS] == ["bg", "a"]
 
 
 def test_flight_mode_reads_the_shell_and_asks_it(home, monkeypatch):

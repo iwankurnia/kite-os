@@ -476,6 +476,9 @@ class PowerButton:
             log("%s: %s" % (" ".join(cmd), e.message))
 
     def sign_out(self):
+        # kite-shell-guard must not start the shell again as the session ends.
+        from . import app as shell_app
+        shell_app.mark_ending()
         try:
             from . import quick
             quick.sign_out()

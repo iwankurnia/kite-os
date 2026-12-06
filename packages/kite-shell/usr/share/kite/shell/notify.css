@@ -1,5 +1,6 @@
-/* KiteOS shell: notification cards (kiteshell/notify.py) and the volume and
- * brightness pop-up (kiteshell/osd.py).
+/* KiteOS shell: notification cards (kiteshell/notify.py), the volume and
+ * brightness pop-up (kiteshell/osd.py) and the floating Back indicator
+ * (kiteshell/backbubble.py).
  *
  * The design language is in docs/DESKTOP2.md: greys and accent from the theme
  * (kite-accent recolours it from the wallpaper), cards with 8 px corners and
@@ -17,6 +18,9 @@
 
 window.kite-notify,
 window.kite-osd {
+    background: none;
+}
+window.kite-back {
     background: none;
 }
 
@@ -156,4 +160,26 @@ window.kite-osd {
     border-radius: 999px;
     background-image: none;
     background-color: @theme_selected_bg_color;
+}
+
+/* ---- the floating Back indicator (kiteshell/backbubble.py) ----
+   A round bubble that follows a finger swiped in from the left edge, in the
+   OSD pill's colours (so light, dark and mixed mode follow); it stretches
+   into a capsule past the commit line, where the arrow fills with the
+   accent: lifting there is Back. Sized by the module (40 px). */
+.kite-back .bubble {
+    padding: 0;
+    background-color: mix(@theme_bg_color, @theme_base_color, 0.5);
+    color: @theme_fg_color;
+    border: 1px solid @borders;
+    border-radius: 999px;
+    box-shadow: 0 8px 24px @shell_shadow, 0 2px 6px @shell_shadow_near;
+}
+.kite-back .bubble.armed {
+    background-color: @theme_selected_bg_color;
+    color: @theme_selected_fg_color;
+    border-color: transparent;
+}
+.kite-back .bubble .arrow {
+    color: inherit;                  /* the module draws it in this colour */
 }

@@ -14,6 +14,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
+import kitetouch  # noqa: E402
 import kiteui  # noqa: E402
 
 from . import hug, names, places, search, thumbs  # noqa: E402
@@ -203,6 +204,8 @@ class HugPixbuf(Gtk.CellRendererPixbuf):
         super().__init__()
         self.wrap = 96
         self.sizes = {}
+        self.ticks = False        # selection mode: every item shows its tick box
+        self.flash = None         # the view's kitetouch.GrabFlash (a finger's hold: the grabbed flash)
 
     def text_size(self, widget, text):
         key = (text, self.wrap)
@@ -220,7 +223,9 @@ class HugPixbuf(Gtk.CellRendererPixbuf):
         selected = bool(flags & states.SELECTED)
         hover = bool(flags & states.PRELIT)
         focused = bool(flags & states.FOCUSED) and widget.has_focus()
-        if selected or hover or focused:
+        grab = self.grab_level(widget, background)
+        box = None
+        if selected or hover or focused or self.ticks or grab:
             pixbuf = self.get_property("pixbuf")
             # icons and thumbnails are made at the grid's own (logical) size
             # and a pixbuf cell draws them one pixel per unit, so on a scaled
@@ -239,29 +244,84 @@ class HugPixbuf(Gtk.CellRendererPixbuf):
             fg = ctx.get_color(Gtk.StateFlags.NORMAL)
             if not found:
                 accent = fg
-            # each cell may only draw inside its own part of the item, so the
-            # name's cell (HugText) draws the same box again for its part
-            self.highlight = (background.x, (x, y, w, h), selected, hover, focused, accent, fg)
-            paint_box(cr, self.highlight)
+            box = (x, y, w, h, accent, fg, icon_top)
+            if selected or hover or focused or grab:
+                # each cell may only draw inside its own part of the item, so the
+                # name's cell (HugText) draws the same box again for its part
+                self.highlight = (background.x, (x, y, w, h), selected, hover, focused, accent, fg, grab)
+                paint_box(cr, self.highlight)
         Gtk.CellRendererPixbuf.do_render(self, cr, widget, background, cell, flags)
+        if self.ticks and box is not None:
+            # the tick box at the top left of the highlight, over the icon's
+            # corner (Windows 11's item check boxes), inside this cell
+            x, y, w, h, accent, fg, icon_top = box
+            radius = TICK_RADIUS
+            cx = x + 4 + radius
+            cy = max(y + 4 + radius, cell.y + radius + 1)
+            kitetouch.paint_tick(cr, cx, cy, radius, selected, accent, fg, tick_base(widget))
+
+    def grab_level(self, widget, background):
+        """How strong the grabbed flash is on the item being drawn (0: not
+        the grabbed item, or no finger holds one). The item is found from
+        the middle of its area (bin window coordinates, as the cells get
+        them and get_path_at_pos takes them)."""
+        flash = self.flash
+        if flash is None or not flash.active:
+            return 0.0
+        path = widget.get_path_at_pos(int(background.x + background.width / 2),
+                                      int(background.y + background.height / 2))
+        return flash.level(path) if path is not None else 0.0
 
 
 def paint_box(cr, box):
-    _cell_x, (x, y, w, h), selected, hover, focused, accent, fg = box
+    """The item's highlight. GRAB (0 to 1, a finger's hold: the grabbed
+    flash, kitetouch.flash_level) brightens it toward the accent: a
+    stronger fill and a firmer, wider rim."""
+    _cell_x, (x, y, w, h), selected, hover, focused, accent, fg = box[:7]
+    grab = box[7] if len(box) > 7 else 0.0
     cr.save()
     hug.rounded(cr, x + 0.5, y + 0.5, w - 1, h - 1)
-    if selected:
-        cr.set_source_rgba(accent.red, accent.green, accent.blue, 0.24 if hover else 0.16)
+    if selected or grab:
+        alpha = (0.24 if hover else 0.16) if selected else 0.0
+        alpha += (0.52 - alpha) * grab
+        cr.set_source_rgba(accent.red, accent.green, accent.blue, alpha)
         cr.fill_preserve()
     elif hover:
         cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.06)
         cr.fill_preserve()
-    if selected or focused:
-        cr.set_source_rgba(accent.red, accent.green, accent.blue, 0.7)
-        cr.set_line_width(1)
+    if selected or focused or grab:
+        cr.set_source_rgba(accent.red, accent.green, accent.blue, 0.7 + 0.3 * grab)
+        cr.set_line_width(1 + grab)
         cr.stroke()
     cr.new_path()
     cr.restore()
+
+
+TICK_RADIUS = 9          # the tick box of selection mode: 18 px across
+
+
+def tick_base(widget):
+    """The inside of an empty tick box: the view's own background colour."""
+    found, base = widget.get_style_context().lookup_color("theme_base_color")
+    return base if found else None
+
+
+class TickCell(Gtk.CellRenderer):
+    """The tick box of selection mode in List and Details: a cell before the
+    icon, shown only in selection mode, ticked when its row is selected."""
+
+    def __init__(self):
+        super().__init__()
+        self.set_fixed_size(2 * TICK_RADIUS + 10, 2 * TICK_RADIUS + 4)
+        self.set_visible(False)
+
+    def do_render(self, cr, widget, background, cell, flags):
+        ctx = widget.get_style_context()
+        found, accent = ctx.lookup_color("theme_selected_bg_color")
+        fg = ctx.get_color(Gtk.StateFlags.NORMAL)
+        on = bool(flags & Gtk.CellRendererState.SELECTED)
+        kitetouch.paint_tick(cr, cell.x + cell.width / 2.0, cell.y + cell.height / 2.0, TICK_RADIUS,
+                             on, accent if found else fg, fg, tick_base(widget))
 
 
 class HugText(Gtk.CellRendererText):
@@ -320,6 +380,30 @@ class FolderView(Gtk.Box):
         self.monitor = None
         self.loading = False
         self._pending = []
+        # Touch (kitetouch.TapToOpen): a quick tap selects (on the lift), a
+        # tap on a selected item opens it; touch and hold a SELECTED item
+        # grabs it (then a slide drags it, a lift is the compositor's right
+        # click), a hold on one that is not selected only selects it; a
+        # slide before the hold scrolls, never drags; a cancelled touch
+        # (an edge swipe) leaves nothing behind. GTK never sees a finger's
+        # press on an item.
+        # Selection mode (Files' Select button): a tap or click ticks an
+        # item instead of opening it (a finger's on the lift).
+        # The moment a finger's hold completes, the item under it flashes
+        # (kitetouch.GrabFlash: the grid in its highlight cell, List and
+        # Details over the row) and keeps a grabbed look until the lift,
+        # the right click or the drag.
+        self.tap = kitetouch.TapToOpen(on_hold=self._grabbed, on_unhold=self._ungrabbed,
+                                       on_select=self._hold_selects, on_cancel=self._touch_cancelled)
+        self._flash = None         # the GrabFlash of the view a finger holds an item in
+        self._flashes = {}         # view -> its GrabFlash
+        self._touch_press = None   # (widget, x, y, path, press event, GTK did not see it) of a finger's press
+        self._touch_saved = None   # (widget, selected paths) before a finger's press GTK saw (a cancel restores it)
+        self._touch_band = False   # that finger has gone past drag_px(): GTK sees its motion (the rubber band)
+        self._touch_drag = None    # the view whose drag the touch rule started (drag-begin sets its picture)
+        self._no_kinetic = None    # the scrolled window whose finger scrolling is held off for a held touch
+        self.select_mode = False
+        self._ticks = []           # the TickCells of List and Details
         self._typeahead = ""
         self._typeahead_timer = 0
         self._monitor_timer = 0
@@ -355,6 +439,7 @@ class FolderView(Gtk.Box):
         spinner_box.pack_start(self.spinner, False, False, 0)
         self.stack.add_named(spinner_box, "loading")
         self.connect("destroy", lambda *_: self.stop())
+        self.connect("destroy", lambda *_: self.tap.cancel())    # no hold timer outlives the view
 
     @staticmethod
     def _new_store():
@@ -388,6 +473,7 @@ class FolderView(Gtk.Box):
         grid.add_attribute(pix, "sensitive", COL_BRIGHT)
         self._grid_pix, self._grid_text = pix, text
         self.grid = grid
+        pix.flash = self._flashes[grid] = kitetouch.GrabFlash(lambda path: self._redraw_item(grid, path))
         grid.connect("style-updated", self._fix_text_heights)
         self._size_grid()
         self._hook_iconview(grid)
@@ -447,9 +533,11 @@ class FolderView(Gtk.Box):
     def _hook_iconview(self, view):
         view.set_has_tooltip(True)
         view.connect("query-tooltip", self._name_tooltip)
-        view.connect("item-activated", lambda v, p: self._activate(p))
+        view.connect("item-activated", lambda v, p: self._gtk_activate(p))
         view.connect("selection-changed", self._selection_moved)
         view.connect("button-press-event", self._pressed)
+        view.connect("button-release-event", self._released)
+        view.connect("motion-notify-event", self._motion)
         view.connect("key-press-event", self._key)
         self._dnd(view)
 
@@ -466,6 +554,9 @@ class FolderView(Gtk.Box):
         view.set_spacing(8)
         view.set_margin(10)
         view.set_activate_on_single_click(False)
+        tick = TickCell()
+        view.pack_start(tick, False)
+        self._ticks.append(tick)
         pix = Gtk.CellRendererPixbuf()
         pix.set_fixed_size(LIST_ICON, LIST_ICON)
         view.pack_start(pix, False)
@@ -475,6 +566,7 @@ class FolderView(Gtk.Box):
         view.pack_start(text, True)
         view.set_cell_data_func(text, _name_text, None)      # a right-to-left name keeps its extension at the end (A4-28)
         self._hook_iconview(view)
+        self._flashes[view] = kitetouch.ItemFlash(view)
         self.compact = view
         self._compact_text = text
         self._fix_text_heights()
@@ -497,6 +589,9 @@ class FolderView(Gtk.Box):
         self.columns = {}
 
         col = Gtk.TreeViewColumn("Name")
+        tick = TickCell()
+        col.pack_start(tick, False)
+        self._ticks.append(tick)
         pix = Gtk.CellRendererPixbuf()
         pix.set_padding(6, 0)
         pix.set_fixed_size(LIST_ICON + 12, LIST_ICON + 6)     # one row height whatever the picture
@@ -526,11 +621,14 @@ class FolderView(Gtk.Box):
             self._add_column(tree, col, key)
             cell.set_property("foreground-rgba", None)
         tree.set_fixed_height_mode(True)
-        tree.connect("row-activated", lambda t, p, c: self._activate(p))
+        tree.connect("row-activated", lambda t, p, c: self._gtk_activate(p))
         tree.get_selection().connect("changed", self._selection_moved)
         tree.connect("button-press-event", self._pressed)
+        tree.connect("button-release-event", self._released)
+        tree.connect("motion-notify-event", self._motion)
         tree.connect("key-press-event", self._key)
         self._dnd(tree)
+        self._flashes[tree] = kitetouch.ItemFlash(tree)
         self.tree = tree
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         scroller.add(tree)
@@ -1084,18 +1182,39 @@ class FolderView(Gtk.Box):
         if paths:
             self.emit("activated", paths[0])
 
+    def _gtk_activate(self, tree_path):
+        """GTK's own activation (a mouse's double click, Enter): a finger's
+        is left to the touch rule, which has opened the item already."""
+        if not kitetouch.touch_now():
+            self._activate(tree_path)
+
     def _pressed(self, widget, event):
+        touch = kitetouch.is_touch(event)
         if event.type != Gdk.EventType.BUTTON_PRESS:
+            if event.button == 1 and (touch or self.select_mode):
+                # GTK's own double click is the mouse's: a finger opens by
+                # the touch rule (kitetouch.TapToOpen), and in selection
+                # mode nothing opens on a double click
+                return True
             return False
+        self._kinetic_back()
+        if not touch:
+            # a mouse, touchpad or pen press, or the long press's right
+            # click (kite-touchpad's virtual pointer): any touch is over
+            self.tap.cancel()
+            self._touch_press = self._touch_saved = None
+        self._touch_band = False
         if event.button == 3:
             widget.grab_focus()
             tree_path = self.path_at(widget, event.x, event.y)
             if tree_path is None:
-                self._unselect(widget)
+                if not self.select_mode:
+                    self._unselect(widget)
                 self.emit("menu", None, event)
             else:
                 if not self._is_selected(widget, tree_path):
-                    self._unselect(widget)
+                    if not self.select_mode:      # selection mode: the item joins the ticked ones
+                        self._unselect(widget)
                     if isinstance(widget, Gtk.IconView):
                         widget.select_path(tree_path)
                         widget.set_cursor(tree_path, None, False)
@@ -1105,6 +1224,41 @@ class FolderView(Gtk.Box):
             return True
         if event.button == 1:
             tree_path = self.path_at(widget, event.x, event.y)
+            if tree_path is None and touch and isinstance(widget, Gtk.IconView):
+                # a finger that lands in the gap round an icon or its name
+                # still means that item
+                tree_path = self._near(widget, event.x, event.y)
+            mods = event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK)
+            if touch and (tree_path is not None and not mods):
+                # a finger on an item: the rule's, GTK does not see the press
+                # (it would select on the press, and an edge swipe that
+                # starts here would leave that selection and GTK's press
+                # behind). The lift selects (a quick tap), opens (a quick
+                # tap on a selected item) or, in selection mode, ticks; a
+                # held SELECTED item is grabbed for a drag; held and lifted,
+                # the compositor's right click
+                selected = not self.select_mode and self._is_selected(widget, tree_path)
+                self.tap.press(tree_path, selected, event.x, event.y, event.time, kitetouch.drag_px(widget),
+                               hold=not self.select_mode)
+                # (widget, x, y, path, press event, GTK did not see the press)
+                self._touch_press = (widget, event.x, event.y, tree_path, event.copy(), True)
+                widget.grab_focus()
+                return True
+            if self.select_mode:
+                widget.grab_focus()
+                if tree_path is not None and not touch:
+                    self._toggle_path(widget, tree_path)
+                if touch:
+                    self.tap.press(None, False, event.x, event.y, event.time, kitetouch.drag_px(widget))
+                    self._touch_press = (widget, event.x, event.y, None, event.copy(), True)
+                return True               # no drag, no rubber band, nothing opens
+            if touch:
+                # the bare background (or Ctrl/Shift): GTK's, as before (the
+                # rubber band); what was selected is kept, so that a cancelled
+                # touch (an edge swipe) can put it back
+                self.tap.press(None, False, event.x, event.y, event.time, kitetouch.drag_px(widget))
+                self._touch_press = (widget, event.x, event.y, None, event.copy(), False)
+                self._touch_saved = (widget, self._selected_tree_paths(widget))
             if tree_path is None and widget is self.tree and not event.state & (
                     Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK):
                 self._unselect(widget)
@@ -1117,6 +1271,268 @@ class FolderView(Gtk.Box):
                     self.on_middle_click(path)
                     return True
         return False
+
+    def _released(self, widget, event):
+        held, self._touch_press = self._touch_press, None
+        if event is None or not kitetouch.is_touch(event) or event.button != 1:
+            return False
+        self._touch_saved = None
+        decision = self.tap.release(event.x, event.y, event.time)
+        self._kinetic_back()
+        if held is not None and held[0] is widget and held[5]:
+            tree_path = held[3]
+            if self.select_mode:
+                if tree_path is not None and decision in (kitetouch.SELECT, kitetouch.OPEN):
+                    self._toggle_path(widget, tree_path)       # a quick tap ticks or unticks
+            elif decision == kitetouch.OPEN:
+                self._activate(tree_path)
+            elif decision == kitetouch.SELECT:
+                self._select_only(widget, tree_path)
+            return True                   # GTK saw no press: it gets no lift either
+        return False
+
+    def _select_only(self, widget, tree_path):
+        """A finger's tap (or hold) on an item that was not selected: it is
+        selected alone, as a click selects it."""
+        self._unselect(widget)
+        if isinstance(widget, Gtk.IconView):
+            widget.select_path(tree_path)
+            widget.set_cursor(tree_path, None, False)
+        else:
+            self.tree.get_selection().select_path(tree_path)
+            self.tree.set_cursor(tree_path, None, False)
+
+    def _hold_selects(self, tree_path):
+        """A finger rested on an item that was not selected for the hold
+        time: it is selected, and that is all (no grab, no drag)."""
+        held = self._touch_press
+        if held is None or held[3] is None or self.select_mode:
+            return
+        self._select_only(held[0], held[3])
+
+    def _selected_tree_paths(self, widget):
+        if isinstance(widget, Gtk.IconView):
+            return [p.copy() for p in widget.get_selected_items()]
+        _model, rows = self.tree.get_selection().get_selected_rows()
+        return [p.copy() for p in rows]
+
+    def _touch_cancelled(self):
+        """The system took a finger's touch back (an edge swipe, the
+        compositor's held lift): nothing was selected, opened or dragged by
+        it. A touch on the background that GTK saw (its rubber band) gets
+        its lift, far away, and the selection from before it is put back."""
+        held, self._touch_press = self._touch_press, None
+        saved, self._touch_saved = self._touch_saved, None
+        self._kinetic_back()
+        self._ungrabbed()
+        if held is None or held[5]:
+            return
+        widget, press = held[0], held[4]
+        try:
+            release = Gdk.Event.new(Gdk.EventType.BUTTON_RELEASE)
+            release.button.window = press.get_window()
+            release.button.x = release.button.y = -10000.0
+            release.button.button = 1
+            release.button.time = press.get_time()
+            release.button.state = Gdk.ModifierType.BUTTON1_MASK
+            release.set_device(press.get_device())
+            release.set_source_device(press.get_source_device())
+            widget.event(release)
+        except (AttributeError, TypeError, ValueError):
+            pass
+        if saved is not None and saved[0] is widget:
+            self._unselect(widget)
+            for tree_path in saved[1]:
+                if isinstance(widget, Gtk.IconView):
+                    widget.select_path(tree_path)
+                else:
+                    self.tree.get_selection().select_path(tree_path)
+
+    def _motion(self, widget, event):
+        """A finger's motion (kitetouch's drag rule, the same everywhere):
+        a finger that went down on an item never lets its motion through to
+        GTK, so GTK's own drag source can never start a drag from a finger;
+        the drag is started here, only for a finger HELD still for
+        kitetouch.HOLD_MS (the item is grabbed: finger scrolling is then
+        held off) that then moves past kitetouch.drag_px(). A finger that
+        moves before the hold scrolls the view (the scrolled window's, which
+        sees the motion first). A finger on the bare background goes through
+        past drag_px(), for the rubber band, as before."""
+        if not kitetouch.is_touch(event):
+            return False
+        held = self._touch_press
+        if held is None or held[0] is not widget:
+            # A finger's motion with no touch of ours under way. GTK must not
+            # see it: after a held lift (the compositor's right click cancels
+            # the touch, so GTK never got its release) GTK still thinks the
+            # old press is down, and the next finger's first motion started
+            # its drag at once (found on the Fujitsu, 2026-12-07: the drag was
+            # cancelled during drag-begin and GTK crashed).
+            return True
+        if held[3] is not None:
+            decision = self.tap.motion(event.x, event.y, event.time)
+            if self.tap.state == self.tap.HELD and self._no_kinetic is None:
+                self._kinetic_off(widget)     # grabbed: a slide now drags, not scrolls
+            if decision == kitetouch.DRAG:
+                self._touch_press = None
+                self._start_drag(widget, held)
+            return True
+        if held[5]:
+            return True                   # selection mode's background: nothing
+        if self._touch_band or kitetouch.beyond_drag(widget, held[1], held[2], event.x, event.y, True):
+            self._touch_band = True       # GTK's rubber band from here on (the press stays ours to undo)
+            return False
+        return True
+
+    def _grabbed(self, tree_path):
+        """A finger's hold completed on an item (the hold timer, or the
+        first motion after it): the item flashes, and finger scrolling is
+        held off so the slide that follows drags it."""
+        held = self._touch_press
+        if held is None or tree_path is None:
+            return
+        widget = held[0]
+        if self._no_kinetic is None:
+            self._kinetic_off(widget)
+        flash = self._flashes.get(widget)
+        if flash is not None:
+            if self._flash is not None and self._flash is not flash:
+                self._flash.stop()
+            self._flash = flash
+            flash.start(tree_path)
+
+    def _ungrabbed(self, _tree_path=None):
+        """The hold is over (the drag starts, the lift, the right click):
+        the item looks as before (also in the drag's picture)."""
+        flash, self._flash = self._flash, None
+        if flash is not None:
+            flash.stop()
+
+    def _redraw_item(self, widget, tree_path):
+        rect = kitetouch.item_rect(widget, tree_path)
+        if rect is None:
+            widget.queue_draw()
+            return
+        x, y, w, h = rect
+        widget.queue_draw_area(int(x) - 2, int(y) - 2, int(w) + 4, int(h) + 4)
+
+    def _start_drag(self, widget, held):
+        """The touch rule's drag of the selection (the held item is in it:
+        the press selected it), from where the finger went down."""
+        targets = widget.drag_source_get_target_list() or Gtk.TargetList.new(self.TARGETS)
+        actions = Gdk.DragAction.COPY | Gdk.DragAction.MOVE | Gdk.DragAction.LINK
+        self._touch_drag = (widget, held[3], held[1], held[2])
+        try:
+            widget.drag_begin_with_coordinates(targets, actions, 1, held[4], int(held[1]), int(held[2]))
+        except (TypeError, ValueError):
+            self._touch_drag = None
+            self._kinetic_back()
+
+    def _drag_begin(self, widget, context):
+        """The picture for a drag the touch rule started: the item under the
+        finger, held where the finger is. GTK's own picture would come from
+        its last press, which was not this one, so it is not used."""
+        own, self._touch_drag = self._touch_drag, None
+        if own is None or own[0] is not widget:
+            if kitetouch.touch_now():
+                # GTK's own drag source started a drag from a finger: only
+                # the touch rule may (backstop; _motion keeps it from GTK)
+                # (cancelled once GTK has finished starting it: a cancel
+                # inside drag-begin crashed GTK 3 on Wayland)
+                widget.stop_emission_by_name("drag-begin")
+                GLib.idle_add(lambda c=context: Gtk.drag_cancel(c) and False)
+                return True
+            return False
+        widget.stop_emission_by_name("drag-begin")
+        self._ungrabbed()                 # the picture is the item as it looks, never the flash
+        _w, tree_path, x, y = own
+        try:
+            if isinstance(widget, Gtk.IconView):
+                surface = widget.create_drag_icon(tree_path)
+                ok, rect = widget.get_cell_rect(tree_path, None)
+            else:
+                surface = widget.create_row_drag_icon(tree_path)
+                rect = widget.get_background_area(tree_path, None)
+                ok = True
+            if surface is not None and ok:
+                scale = widget.get_scale_factor()
+                hx = max(0, min(x - rect.x, rect.width))
+                hy = max(0, min(y - rect.y, rect.height))
+                surface.set_device_offset(-hx * scale, -hy * scale)
+                Gtk.drag_set_icon_surface(context, surface)
+        except (AttributeError, TypeError, ValueError):
+            pass
+        return True
+
+    def _drag_end(self, _widget, _context):
+        self._kinetic_back()
+        if self.tap.state == self.tap.DRAGGING:
+            self.tap.cancel()
+        return False
+
+    def _kinetic_off(self, widget):
+        """Hold off the scrolled window's finger scrolling once a finger has
+        grabbed an item (held still for HOLD_MS), so its slide drags the item
+        instead of scrolling the view; _kinetic_back() turns it on again
+        (lift, drag end, the next press, the compositor's right click)."""
+        self._kinetic_back()
+        scroller = widget.get_parent()
+        if isinstance(scroller, Gtk.ScrolledWindow) and scroller.get_kinetic_scrolling():
+            scroller.set_kinetic_scrolling(False)
+            self._no_kinetic = scroller
+
+    def _kinetic_back(self):
+        scroller, self._no_kinetic = self._no_kinetic, None
+        if scroller is not None:
+            scroller.set_kinetic_scrolling(True)
+
+    def _near(self, widget, x, y):
+        """The item a finger meant when it landed just beside one (in the
+        padding round its icon and name): probes a few points within half a
+        finger's width."""
+        reach = kitetouch.finger_px(widget) / 2.0
+        for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (1, -1), (-1, 1), (1, 1)):
+            for step in (0.5, 1.0):
+                hit = widget.get_path_at_pos(int(x + dx * reach * step), int(y + dy * reach * step))
+                if hit is not None:
+                    return hit
+        return None
+
+    def _toggle_path(self, widget, tree_path):
+        """Selection mode: tick or untick one item."""
+        if isinstance(widget, Gtk.IconView):
+            if widget.path_is_selected(tree_path):
+                widget.unselect_path(tree_path)
+            else:
+                widget.select_path(tree_path)
+            widget.set_cursor(tree_path, None, False)
+        else:
+            sel = self.tree.get_selection()
+            if sel.path_is_selected(tree_path):
+                sel.unselect_path(tree_path)
+            else:
+                sel.select_path(tree_path)
+
+    def set_select_mode(self, on):
+        """Selection mode on or off: every item shows a tick box, and a tap or
+        click ticks it (the window shows "N selected", Select all and Done)."""
+        on = bool(on)
+        if on == self.select_mode:
+            return
+        self.select_mode = on
+        self.tap.reset()
+        self._touch_press = None
+        self._kinetic_back()
+        self._grid_pix.ticks = on
+        for tick in self._ticks:
+            tick.set_visible(on)
+        # the List layout keeps each item's size: make it measure them again
+        pad = self.compact.get_item_padding()
+        self.compact.set_item_padding(pad + 1)
+        self.compact.set_item_padding(pad)
+        self.columns["name"].queue_resize()
+        for w in (self.grid, self.compact, self.tree):
+            w.queue_draw()
 
     def _empty_pressed(self, widget, event):
         if event.button == 3:
@@ -1161,6 +1577,8 @@ class FolderView(Gtk.Box):
         actions = Gdk.DragAction.COPY | Gdk.DragAction.MOVE | Gdk.DragAction.LINK
         widget.enable_model_drag_source(Gdk.ModifierType.BUTTON1_MASK, self.TARGETS, actions)
         widget.connect("drag-data-get", self._drag_get)
+        widget.connect("drag-begin", self._drag_begin)
+        widget.connect("drag-end", self._drag_end)
         self._dnd_dest(widget, highlight=True)
 
     def _dnd_dest(self, widget, highlight):

@@ -46,7 +46,7 @@ def make_app():
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     gi.require_version("GdkPixbuf", "2.0")
-    from gi.repository import GdkPixbuf, Gio, GLib, Gtk
+    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 
     common.use_toolkit()
     import kiteui
@@ -82,6 +82,10 @@ def make_app():
             self.mode_group = kiteui.pill_group([(k, v[0], v[1]) for k, v in MODES.items()], self.set_mode)
             self.set_centre(self.mode_group)
             self.connect("destroy", lambda *_: self.drop_temp())
+            # Back to taking another (the "Take another" button): XF86Back,
+            # which a touch screen's swipe in from the left edge sends
+            # (kite-edge), and Alt+Left.
+            self.connect("key-press-event", self.on_back_key)
             self.show_capture()
 
         # ---- the two pages ----
@@ -159,6 +163,14 @@ def make_app():
             self.hint_label.set_text(hint)
             self.window_note.set_visible(mode == "window" and not self.windows)
             self.take_button.set_sensitive(not missing and not (mode == "window" and not self.windows))
+
+        def on_back_key(self, _w, event):
+            alt = event.state & Gdk.ModifierType.MOD1_MASK
+            if (event.keyval == Gdk.KEY_Back or (alt and event.keyval == Gdk.KEY_Left)) \
+                    and self.back_button.get_visible():
+                self.show_capture()
+                return True
+            return False
 
         def show_capture(self):
             self.windows = shots.list_windows()

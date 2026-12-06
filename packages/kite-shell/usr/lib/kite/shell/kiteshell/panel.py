@@ -973,7 +973,10 @@ class Panel:
             return
         height = self.window.get_allocated_height()
         if height <= HEIGHT + 0 and self.lift == 0:
-            gdk.input_shape_combine_region(None, 0, 0)
+            # The whole bar takes the pointer: clear the shape. Gdk.Window's binding
+            # refuses None (TypeError on every size-allocate since 2.0.3); the
+            # widget's own call takes None and clears the window's shape.
+            self.window.input_shape_combine_region(None)
             return
         width = self.window.get_allocated_width()
         top = max(0, height - (HEIGHT + self.lift))

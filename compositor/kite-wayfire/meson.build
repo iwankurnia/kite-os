@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.12',
+    version: '0.5.14',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -39,8 +39,9 @@ install_data('metadata/kite-animate.xml', 'metadata/kite-decor.xml', 'metadata/k
 # kite-magnifier (Super+Plus/Minus/Esc), kite-follow-focus (focus follows
 # the mouse) and kite-drag-raise (a drag held over a window in the back brings
 # it to the front) need nothing beyond Wayfire; kite-touchpad (the touch screen
-# as a touchpad, loaded only in Touch mode Touchpad) neither.
-foreach name : ['kite-magnifier', 'kite-follow-focus', 'kite-drag-raise', 'kite-touchpad']
+# as a touchpad, loaded only in Touch mode Touchpad) neither, nor kite-touch
+# (a finger leaves no hover behind).
+foreach name : ['kite-magnifier', 'kite-follow-focus', 'kite-drag-raise', 'kite-touchpad', 'kite-touch']
     shared_module(name, 'src/' + name + '.cpp',
         dependencies: [wayfire, wlroots, wfconfig],
         install: true,
@@ -79,6 +80,21 @@ touchpad_gesture = executable('touchpad-gesture', 'tests/touchpad-gesture.cpp',
     include_directories: include_directories('src'))
 test('touchpad-gesture', touchpad_gesture)
 
+# kite-edge's strip and direction rules (meson test).
+edge_swipe = executable('edge-swipe', 'tests/edge-swipe.cpp',
+    include_directories: include_directories('src'))
+test('edge-swipe', edge_swipe)
+
+# kite-scale-titles' touch rules in Task view (meson test).
+taskview_touch = executable('taskview-touch', 'tests/taskview-touch.cpp',
+    include_directories: include_directories('src'))
+test('taskview-touch', taskview_touch)
+
+# kite-touch's shield (meson test).
+touch_shield = executable('touch-shield', 'tests/touch-shield.cpp',
+    include_directories: include_directories('src'))
+test('touch-shield', touch_shield)
+
 # kite-scale-titles' drop zones (a tile dropped on a desktop thumbnail in
 # Task view): hit-testing always, the IPC message parsing when nlohmann is there.
 drop_zones = executable('drop-zones', 'tests/drop-zones.cpp',
@@ -101,7 +117,9 @@ if json.found()
         preview_deps += [pixbuf, giounix]
         preview_args += ['-DKITE_HAVE_PIXBUF']
     endif
-    foreach name : ['kite-switcher', 'kite-peek', 'kite-keyboard', 'kite-a11y-keys']
+    # kite-edge: one-finger swipes in from the touch screen's edges (tells the
+    # shell over IPC; nothing else needed).
+    foreach name : ['kite-switcher', 'kite-peek', 'kite-keyboard', 'kite-a11y-keys', 'kite-edge']
         shared_module(name, 'src/' + name + '.cpp',
             dependencies: preview_deps,
             cpp_args: preview_args,

@@ -177,13 +177,33 @@ def restart_idle():
     """Start the idle watcher (kite-idle, which becomes swayidle) again, so
     new times from idle.conf count now. Only this account's watcher of this
     session is stopped; nothing is started outside a KiteOS session."""
-    helper = os.environ.get("KITE_IDLE", "/usr/lib/kite/shell/kite-idle")
+    # kite-idle-guard starts kite-idle and starts it again after a crash; a
+    # swayidle ended by SIGTERM (below) is left alone by the old guard, which
+    # then exits, so exactly one guard runs afterwards
+    helper = os.environ.get("KITE_IDLE")
+    if not helper:
+        guard = "/usr/lib/kite/shell/kite-idle-guard"
+        helper = guard if os.access(guard, os.X_OK) else "/usr/lib/kite/shell/kite-idle"
     if not os.environ.get("WAYLAND_DISPLAY") or not os.access(helper, os.X_OK):
         return False
     run(["pkill", "-u", str(os.getuid()), "-x", "swayidle"], timeout=5)
     # setsid -f: the watcher is nobody's child here, so it outlives Settings
-    # and nothing waits to reap it
-    return run(["setsid", "-f", helper], timeout=5)[0] == 0
+    # and nothing waits to reap it. It is a part of the desktop, not of
+    # Settings: kite-run-app --desktop takes it out of Settings' app scope
+    # and gives it the desktop's out-of-memory score (0, not Settings' 200),
+    # else a shell line does the score at least.
+    run_app = os.environ.get("KITE_RUN_APP", "/usr/lib/kite/shell/kite-run-app")
+    if os.access(run_app, os.X_OK):
+        cmd = [run_app, "--desktop", "--id", os.path.basename(helper), "--", helper]
+    else:
+        cmd = ["sh", "-c", 'echo 0 2>/dev/null >/proc/self/oom_score_adj; exec "$0"', helper]
+    # Not run(): its output pipe would be held open by the watcher, and
+    # waiting for it to close would only end with the time limit.
+    try:
+        return subprocess.run(["setsid", "-f"] + cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def display_off_path():

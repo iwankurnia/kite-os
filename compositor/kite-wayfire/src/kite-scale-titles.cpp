@@ -67,11 +67,46 @@
 //                               the desktop the window is on, and only once the
 //                               tile has come away from its place) moves the
 //                               window there and hides its tile; anywhere else
-//                               scale does what it did before.
+//                               scale does what it did before. Over a zone
+//                               the dragged window shrinks to fit it and grows
+//                               back off the strip, the same for a mouse, a
+//                               touchpad and a finger (drag_shrink,
+//                               kite::tile_shrink_t; owner, 2026-12-07).
 //   kite-scale-titles/drop-watch   this connection then receives
 //                               {"event": "drop-target", "desktop": n|-1}
 //                               while a tile is held over a zone (-1: none),
-//                               for the shell to mark that thumbnail.
+//                               for the shell to mark that thumbnail, and
+//                               {"event": "swipe", "step": 1|-1} for a finger's
+//                               sideways swipe over a window (below), which the
+//                               shell turns into its own desktop step.
+//
+// A finger on a window (0.5.13, owner 2026-12-07; the rules are in
+// kite-taskview-touch.hpp, checked by tests/taskview-touch.cpp): a touch that
+// lands on scale's input grab (the windows; empty space is the shell's
+// backdrop, which has its own swipe) is taken from scale (its events
+// IGNOREd, flagged with kite-touch-mark.hpp's taken() so kite-touchpad's long
+// press stays out) and decided here:
+//   - a tap is handed to scale's own grab node as finger 0's down and up, so
+//     scale picks the window exactly as for a click;
+//   - a sideways swipe goes to the next or previous desktop (the shell's step
+//     when it watches, else this plug-in's own switch);
+//   - touch and hold (500 ms within 14 px, kite-touchpad's long press) grabs
+//     the window: core_drag_t (scale's drag, shared) starts at once without
+//     scale's snap-off, the window flashes (an accent glow and ring pulse
+//     twice in 350 ms, grab_flash_node_t; not with Reduce motion), lifts a
+//     little (4 %, its grabbed look) and follows the
+//     finger; over a desktop tile of the shell's strip it shrinks to that
+//     tile (smoothly, core_drag_t's own scale animation) and grows back off
+//     it; lifting drops it through the drag's own done signal, so a tile
+//     moves it to that desktop as a mouse drop does. Held and lifted without
+//     moving, it simply goes back (no menu: Task view has none).
+// A finger that starts moving at once is the swipe, never a drag. The mouse
+// is not touched by any of this. Battery: per touch event in Task view a few
+// comparisons (one scene lookup per touch-down); one 500 ms one-shot timer
+// per touch on a window; for the 350 ms after a grab the flash's node, stepped
+// by the frame hook in frames the lift's own animation draws anyway (no
+// timer); nothing while Task view is closed but one comparison per touch
+// event.
 //
 // Each label is drawn with cairo into a texture once when Task view opens,
 // again when the title changes or the picture's width changes by more than a
@@ -87,6 +122,7 @@
 // accent; the pills' shadow, the ring's inner line and the tile close button
 // (#3A3A3A with a white X at rest) follow the pill colour.
 #include "kite-preview.hpp"
+#include "kite-touch-mark.hpp"
 
 #include <wayfire/core.hpp>
 #include <wayfire/opengl.hpp>
@@ -118,6 +154,7 @@
 #include <wayfire/plugins/ipc/ipc-helpers.hpp>
 #include <wayfire/plugins/ipc/ipc-method-repository.hpp>
 #include "kite-drop-zones.hpp"
+#include "kite-taskview-touch.hpp"
 #endif
 
 #include <wayfire/nonstd/wlroots-full.hpp>
@@ -993,6 +1030,181 @@ std::string render_desktop(wf::output_t *output, wf::point_t ws, int width, int 
     return ok ? path : std::string();
 }
 
+#ifdef KITE_HAVE_IPC
+// The grabbed flash in Task view (owner, 2026-12-07: wherever a touch hold
+// grabs something it flashes, as in Files and on the desktop): the moment a
+// finger's hold grabs a window, an accent glow over its picture and an accent
+// ring round it (the keyboard ring's shape and colours) pulse twice within
+// GRAB_FLASH_MS (kite::grab_flash_alpha), then go; the window's lift (4 %)
+// stays as its grabbed look until it is dropped. A child of the scene's root
+// put in front after scale's drag (core_drag_t's node is the root's front
+// child), so it is drawn over the held window, in layout coordinates as that
+// node is. It follows the window's picture each frame through the plug-in's
+// frame hook (step()), and pushes damage only while it flashes, which is what
+// asks for the next frame: no timer. Reduce motion ([kite-animate]
+// reduce_motion): never made.
+constexpr uint32_t GRAB_FLASH_MS = 350;
+constexpr double GRAB_GLOW = 0.30; // the glow over the picture at a pulse's peak
+
+class grab_flash_node_t : public wf::scene::node_t
+{
+  public:
+    grab_flash_node_t(wayfire_toplevel_view view, uint32_t start, std::shared_ptr<label_style_t> style) :
+        node_t(false), view(view), start(start), style(std::move(style))
+    {}
+
+    ~grab_flash_node_t() override
+    {
+        tex.release();
+    }
+
+    grab_flash_node_t(const grab_flash_node_t&) = delete;
+    grab_flash_node_t& operator =(const grab_flash_node_t&) = delete;
+
+    wayfire_toplevel_view view;
+
+    std::string stringify() const override
+    {
+        return "kite-scale-titles grab flash";
+    }
+
+    wf::geometry_t get_bounding_box() override
+    {
+        return shown ? box : wf::geometry_t{0, 0, 0, 0};
+    }
+
+    // Follows the held window and steps the flash to NOW (ms); false once
+    // the flash is over (the caller then takes the node away).
+    bool step(uint32_t now)
+    {
+        const uint32_t elapsed = now - start;
+        const bool more = elapsed < GRAB_FLASH_MS;
+        alpha = more ? (float)kite::grab_flash_alpha(elapsed, GRAB_FLASH_MS) : 0.0f;
+        wf::geometry_t b{0, 0, 0, 0};
+        if (more && view && view->is_mapped() && view->get_output())
+        {
+            // the picture as scale and the drag show it (output-local), in
+            // layout coordinates, the ring RING_GAP outside it
+            const auto pic = view->get_transformed_node()->get_bounding_box();
+            const auto og  = view->get_output()->get_layout_geometry();
+            const int out  = RING_GAP + RING_W;
+            b = {pic.x + og.x - out, pic.y + og.y - out, pic.width + 2 * out, pic.height + 2 * out};
+        }
+
+        if (shown)
+        {
+            push_damage(box);
+        }
+
+        box   = b;
+        shown = more && !empty_box(b);
+        if (shown)
+        {
+            push_damage(box);
+        }
+
+        return more;
+    }
+
+    void gen_render_instances(std::vector<wf::scene::render_instance_uptr>& instances,
+        wf::scene::damage_callback push_damage, wf::output_t*) override
+    {
+        instances.push_back(std::make_unique<instance_t>(this, push_damage));
+    }
+
+  private:
+    uint32_t start;
+    std::shared_ptr<label_style_t> style;
+    bool shown  = false;
+    float alpha = 0.0f;
+    wf::geometry_t box{0, 0, 0, 0};
+    wf::simple_texture_t tex;
+    wf::dimensions_t drawn{0, 0};
+    float drawn_scale = 0;
+
+    void push_damage(const wf::region_t& region)
+    {
+        wf::scene::node_damage_signal ev;
+        ev.region = region;
+        this->emit(&ev);
+    }
+
+    // The glow and the ring at full strength; drawn at the pulse's alpha.
+    // Redrawn only when the box changes size (the lift's own animation).
+    void draw(float scale)
+    {
+        const int w = box.width, h = box.height;
+        preview::canvas_t cv(w, h, scale);
+        auto cr = cv.cr;
+        const auto accent = accent_colour();
+        const int out = RING_GAP + RING_W;
+        cairo_set_source_rgba(cr, accent.r, accent.g, accent.b, GRAB_GLOW);
+        preview::rounded_rect(cr, out, out, w - 2 * out, h - 2 * out, std::max(1, RING_R - out));
+        cairo_fill(cr);
+        const double half = RING_W / 2.0;
+        preview::set_source(cr, accent);
+        cairo_set_line_width(cr, RING_W);
+        preview::rounded_rect(cr, half, half, w - RING_W, h - RING_W, RING_R - half);
+        cairo_stroke(cr);
+        const wf::color_t inner = style->bg_color; // white, or #2C2C2C in dark mode: reads on any window
+        cairo_set_source_rgba(cr, inner.r, inner.g, inner.b, 0.9);
+        cairo_set_line_width(cr, 1.0);
+        preview::rounded_rect(cr, RING_W + 0.5, RING_W + 0.5, w - 2 * RING_W - 1, h - 2 * RING_W - 1,
+            std::max(1.0, RING_R - RING_W - 0.5));
+        cairo_stroke(cr);
+        cv.upload(tex);
+        drawn = {w, h};
+        drawn_scale = scale;
+    }
+
+    class instance_t : public wf::scene::render_instance_t
+    {
+        std::shared_ptr<grab_flash_node_t> self;
+        wf::scene::damage_callback push_to_parent;
+        wf::signal::connection_t<wf::scene::node_damage_signal> on_damage =
+            [this] (wf::scene::node_damage_signal *ev) { push_to_parent(ev->region); };
+
+      public:
+        instance_t(grab_flash_node_t *self, wf::scene::damage_callback push)
+        {
+            this->self = std::dynamic_pointer_cast<grab_flash_node_t>(self->shared_from_this());
+            this->push_to_parent = push;
+            self->connect(&on_damage);
+        }
+
+        void schedule_instructions(std::vector<wf::scene::render_instruction_t>& instructions,
+            const wf::render_target_t& target, wf::region_t& damage) override
+        {
+            if (!self->shown || (self->alpha <= 0.0f))
+            {
+                return;
+            }
+
+            wf::region_t ours = damage & self->box;
+            if (!ours.empty())
+            {
+                instructions.push_back(wf::scene::render_instruction_t{
+                    .instance = this,
+                    .target   = target,
+                    .damage   = std::move(ours),
+                });
+            }
+        }
+
+        void render(const wf::render_target_t& target, const wf::region_t& region) override
+        {
+            if ((self->drawn != wf::dimensions_t{self->box.width, self->box.height}) ||
+                (self->drawn_scale != target.scale))
+            {
+                self->draw(target.scale);
+            }
+
+            preview::draw_texture(self->tex, target, self->box, region, self->alpha);
+        }
+    };
+};
+#endif
+
 class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_output_tracker_mixin_t<>
 {
     std::shared_ptr<label_style_t> style;
@@ -1018,6 +1230,11 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         register_ipc();
         drag_helper->connect(&on_drag_motion);
         drag_helper->connect(&on_drag_done);
+        // Connected once, here: before kite-touchpad's (its long press must
+        // see the IGNORE) and costing one comparison per touch outside Task view.
+        wf::get_core().connect(&on_tv_down);
+        wf::get_core().connect(&on_tv_motion);
+        wf::get_core().connect(&on_tv_up);
 #endif
     }
 
@@ -1030,6 +1247,12 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
             ipc->unregister_method(IPC + m);
         }
 
+        on_tv_down.disconnect();
+        on_tv_motion.disconnect();
+        on_tv_up.disconnect();
+        tv_abandon();
+        tv.reset();
+        kite::touch::set_taken(false);
         on_drag_motion.disconnect();
         on_drag_done.disconnect();
         on_client_gone.disconnect();
@@ -1259,6 +1482,7 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
                 wf::get_core().connect(&on_motion_absolute);
                 wf::get_core().connect(&on_key);
                 wf::get_core().connect(&on_button);
+                wf::get_core().connect(&on_shield);
             }
 
             scaling.insert(ev->output);
@@ -1271,6 +1495,13 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         } else
         {
             scaling.erase(ev->output);
+#ifdef KITE_HAVE_IPC
+            if (tv_out == ev->output)
+            {
+                tv_abandon(); // Task view closed under a finger
+            }
+
+#endif
             release_slide(ev->output);
             if (parked_output == ev->output)
             {
@@ -1300,6 +1531,11 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         [this] (auto) { idle_hover.run_once([this] () { update_hover(true); }); };
     wf::signal::connection_t<wf::post_input_event_signal<wlr_pointer_motion_absolute_event>> on_motion_absolute =
         [this] (auto) { idle_hover.run_once([this] () { update_hover(true); }); };
+
+    // kite-touch's shield went up (a finger: the hidden cursor is where the
+    // mouse was left, so no tile is under the pointer) or down.
+    wf::signal::connection_t<kite::touch::shield_signal> on_shield =
+        [this] (kite::touch::shield_signal*) { idle_hover.run_once([this] () { update_hover(false); }); };
 
     // ------------------------------------------------------ the frame hook --
     //
@@ -1346,6 +1582,9 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
     void on_frame(wf::output_t *out)
     {
         hold_slides(out);
+#ifdef KITE_HAVE_IPC
+        tv_flash_frame();
+#endif
         bool labels = false;
         for (auto l : style->labels)
         {
@@ -1596,6 +1835,7 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         on_motion_absolute.disconnect();
         on_key.disconnect();
         on_button.disconnect();
+        on_shield.disconnect();
         close_pressed = nullptr;
         idle_unfilter.disconnect();
         unfilter = 0;
@@ -1604,13 +1844,15 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
     }
 
     // MOVED: after a real pointer motion (the pointer then wins over the
-    // keys); otherwise only the label follows what lies under it.
+    // keys); otherwise only the label follows what lies under it. While
+    // kite-touch's shield is up (Task view used by touch) the cursor is
+    // hidden where the mouse was left: nothing is under the pointer then.
     void update_hover(bool moved)
     {
         const auto c = wf::get_core().get_cursor_position();
         auto out = wf::get_core().output_layout->get_output_at(c.x, c.y);
         wayfire_toplevel_view found = nullptr;
-        if (out && scaling.count(out))
+        if (out && scaling.count(out) && !kite::touch::shield_up())
         {
             const auto og = out->get_layout_geometry();
             const wf::point_t p{(int)std::floor(c.x) - og.x, (int)std::floor(c.y) - og.y};
@@ -1653,11 +1895,12 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
 
     wayfire_toplevel_view close_pressed = nullptr; // pressed on its button, not let go yet
 
-    // The pointer, output-local, if it is on OUT.
+    // The pointer, output-local, if it is on OUT (never while kite-touch's
+    // shield holds it: the cursor is then hidden where the mouse was left).
     static bool pointer_on(wf::output_t *out, wf::pointf_t& p)
     {
         const auto c = wf::get_core().get_cursor_position();
-        if (!out || (wf::get_core().output_layout->get_output_at(c.x, c.y) != out))
+        if (!out || kite::touch::shield_up() || (wf::get_core().output_layout->get_output_at(c.x, c.y) != out))
         {
             return false;
         }
@@ -2270,6 +2513,334 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         ipc->connect(&on_client_gone);
     }
 
+    // ------------------------------------------------- a finger on a window --
+    //
+    // See the top and kite-taskview-touch.hpp. Every finger of a touch that
+    // began on scale's grab is IGNOREd (scale and the apps never see it);
+    // the lift too, as Wayfire never registered the finger.
+
+    static constexpr double TV_LIFT = 1.0 / 1.04; // core_drag_t's scale: 4 % larger
+
+    kite::taskview_touch_t tv;
+    wf::wl_timer<false> tv_timer;
+    wf::output_t *tv_out = nullptr;
+    int tv_id = -1;               // the finger that decides
+    wf::pointf_t tv_point;        // where it is now (layout)
+    bool tv_dead      = false;    // Task view closed under it: no action
+    bool tv_dragging  = false;    // a held window follows the finger
+    std::shared_ptr<grab_flash_node_t> tv_flash; // the grabbed flash, while it runs (350 ms)
+
+    static bool reduce_motion()
+    {
+        auto opt = wf::get_core().config.get_option<bool>("kite-animate/reduce_motion");
+        return opt && opt->get_value();
+    }
+
+    // The hold grabbed VIEW: its flash begins (not with Reduce motion).
+    void tv_flash_start(wayfire_toplevel_view view)
+    {
+        tv_flash_stop();
+        if (reduce_motion())
+        {
+            return; // the lift alone: no blinking
+        }
+
+        tv_flash = std::make_shared<grab_flash_node_t>(view, wf::get_current_time(), style);
+        wf::scene::add_front(wf::get_core().scene(), tv_flash); // over the drag's own node
+        tv_flash->step(wf::get_current_time());
+        if (tv_out)
+        {
+            start_frames(tv_out); // the frame hook steps it (on already while Task view is open)
+        }
+    }
+
+    void tv_flash_stop()
+    {
+        if (tv_flash)
+        {
+            wf::scene::damage_node(tv_flash, tv_flash->get_bounding_box());
+            wf::scene::remove_child(tv_flash);
+            tv_flash = nullptr;
+        }
+    }
+
+    // Each frame of an output Task view is open on: the flash follows the
+    // held window and goes once it is over (or the window went away).
+    void tv_flash_frame()
+    {
+        if (tv_flash && (!tv_flash->step(wf::get_current_time()) || !tv_dragging))
+        {
+            tv_flash_stop();
+        }
+    }
+
+    static bool touchpad_mode()
+    {
+        auto mode = wf::get_core().config.get_option<std::string>("kite-touchpad/mode");
+        return mode && (mode->get_value() == "touchpad");
+    }
+
+    static bool is_scale_grab(wf::scene::node_t *node)
+    {
+        return node && (node->stringify().rfind("scale-input-grab", 0) == 0);
+    }
+
+    static wf::pointf_t touch_layout_point(wlr_touch *touch, double x, double y)
+    {
+        double lx = 0, ly = 0;
+        wlr_cursor_absolute_to_layout_coords(wf::get_core().get_wlr_cursor(), &touch->base, x, y, &lx, &ly);
+        return {lx, ly};
+    }
+
+    // The window whose picture (or label) holds P, layout coordinates, on OUT.
+    wayfire_toplevel_view tv_view_at(wf::output_t *out, wf::pointf_t p) const
+    {
+        if (!out)
+        {
+            return nullptr;
+        }
+
+        const auto og = out->get_layout_geometry();
+        const wf::point_t q{(int)std::floor(p.x) - og.x, (int)std::floor(p.y) - og.y};
+        wayfire_toplevel_view found = nullptr;
+        for (auto label : style->labels)
+        {
+            if (label->is_shown() && (label->view->get_output() == out) &&
+                ((label->last_pic & q) || (label->label_geometry() & q)))
+            {
+                found = label->view;
+            }
+        }
+
+        return found;
+    }
+
+    void tv_done_if_idle()
+    {
+        if (!tv.busy())
+        {
+            tv_timer.disconnect();
+            tv_out = nullptr;
+            tv_id  = -1;
+            tv_dead = false;
+            kite::touch::set_taken(false);
+        }
+    }
+
+    // Task view closed (or the plug-in unloads) while a finger is down: a
+    // held window is let go where it is; the rest of the touch does nothing.
+    void tv_abandon()
+    {
+        tv_timer.disconnect();
+        tv_flash_stop();
+        if (tv_dragging)
+        {
+            tv_dragging = false;
+            drag_helper->handle_input_released();
+        }
+
+        if (tv.busy())
+        {
+            tv_dead = true;
+        }
+    }
+
+    wf::signal::connection_t<wf::input_event_signal<wlr_touch_down_event>> on_tv_down =
+        [this] (wf::input_event_signal<wlr_touch_down_event> *ev)
+    {
+        if (!ev->event || !ev->event->touch)
+        {
+            return;
+        }
+
+        const int id = ev->event->touch_id;
+        if (tv.busy())
+        {
+            // another finger of a touch that is Task view's
+            ev->mode = wf::input_event_processing_mode_t::IGNORE;
+            tv.down(id, ev->event->time_msec, 0, 0, false);
+            if (!tv.deadline())
+            {
+                tv_timer.disconnect();
+            }
+
+            return;
+        }
+
+        if (scaling.empty() || (ev->mode == wf::input_event_processing_mode_t::IGNORE) ||
+            touchpad_mode() || drag_helper->view)
+        {
+            return;
+        }
+
+        const auto p = touch_layout_point(ev->event->touch, ev->event->x, ev->event->y);
+        auto out     = wf::get_core().output_layout->get_output_at(p.x, p.y);
+        if (!out || !scaling.count(out))
+        {
+            return;
+        }
+
+        auto hit = kite::touch::find_node_under(p);
+        if (!hit || !hit->node || !is_scale_grab(hit->node.get()))
+        {
+            return; // the shell's surfaces (search, strip, backdrop) keep their touches
+        }
+
+        ev->mode = wf::input_event_processing_mode_t::IGNORE;
+        kite::touch::set_taken(true);
+        tv_out   = out;
+        tv_id    = id;
+        tv_point = p;
+        tv_dead  = false;
+        tv.down(id, ev->event->time_msec, p.x, p.y, tv_view_at(out, p) != nullptr);
+        if (tv.deadline())
+        {
+            tv_timer.set_timeout(tv.config.hold_ms, [this] () { tv_hold(); });
+        }
+    };
+
+    wf::signal::connection_t<wf::input_event_signal<wlr_touch_motion_event>> on_tv_motion =
+        [this] (wf::input_event_signal<wlr_touch_motion_event> *ev)
+    {
+        if (!tv.busy() || !ev->event || !ev->event->touch)
+        {
+            return;
+        }
+
+        ev->mode = wf::input_event_processing_mode_t::IGNORE;
+        const int id = ev->event->touch_id;
+        if (id != tv_id)
+        {
+            return;
+        }
+
+        tv_point = touch_layout_point(ev->event->touch, ev->event->x, ev->event->y);
+        tv.motion(id, ev->event->time_msec, tv_point.x, tv_point.y);
+        if (!tv.deadline())
+        {
+            tv_timer.disconnect();
+        }
+
+        if (tv_dragging && drag_helper->view)
+        {
+            // the drag's motion signal shrinks it over a tile (drag_shrink)
+            drag_helper->handle_motion({(int)std::round(tv_point.x), (int)std::round(tv_point.y)});
+        }
+    };
+
+    wf::signal::connection_t<wf::input_event_signal<wlr_touch_up_event>> on_tv_up =
+        [this] (wf::input_event_signal<wlr_touch_up_event> *ev)
+    {
+        if (!tv.busy() || !ev->event)
+        {
+            return;
+        }
+
+        ev->mode = wf::input_event_processing_mode_t::IGNORE;
+        const auto outcome = tv.up(ev->event->touch_id, ev->event->time_msec, tv_point.x, tv_point.y);
+        const bool dead    = tv_dead;
+        if (outcome == kite::taskview_touch_t::DROP || (tv_dragging && !tv.busy()))
+        {
+            tv_timer.disconnect();
+            tv_flash_stop();
+            if (tv_dragging)
+            {
+                tv_dragging = false;
+                // scale's and this plug-in's drag_done do the rest (a tile: that desktop)
+                drag_helper->handle_input_released();
+            }
+        } else if (!dead && (outcome == kite::taskview_touch_t::TAP))
+        {
+            tv_tap(wf::pointf_t{tv.down_x(), tv.down_y()});
+        } else if (!dead && ((outcome == kite::taskview_touch_t::NEXT) ||
+                             (outcome == kite::taskview_touch_t::PREVIOUS)))
+        {
+            tv_swipe((outcome == kite::taskview_touch_t::NEXT) ? 1 : -1);
+        }
+
+        tv_done_if_idle();
+    };
+
+    // The hold time is up with the finger still: the window is grabbed.
+    void tv_hold()
+    {
+        if (tv_dead || !tv.fire(tv.deadline()))
+        {
+            return;
+        }
+
+        auto out  = tv_out;
+        auto view = tv_view_at(out, wf::pointf_t{tv.down_x(), tv.down_y()});
+        if (!out || !scaling.count(out) || !view || !view->is_mapped() || drag_helper->view)
+        {
+            return; // held on nothing: the lift does nothing
+        }
+
+        const auto box = view->get_transformed_node()->get_bounding_box();
+        drag_helper->set_pending_drag(wf::point_t{(int)tv.down_x(), (int)tv.down_y()});
+        wf::move_drag::drag_options_t opts;
+        opts.join_views      = true;
+        opts.enable_snap_off = false; // it follows the finger at once: it was grabbed
+        opts.initial_scale   = 1.0;
+        drag_helper->start_drag(view, opts);
+        tv_dragging = true;
+        shrink.begin(box.width, box.height, TV_LIFT); // a finger's window rests lifted
+        shrink_view = view;
+        drag_helper->handle_motion({(int)std::round(tv_point.x), (int)std::round(tv_point.y)});
+        // After the first motion: scale sets the drag's scale to 1 when the
+        // drag enters its output (on_drag_output_focus).
+        drag_helper->set_scale(TV_LIFT);
+        tv_flash_start(view); // grabbed: it flashes (the grabbed flash, as everywhere in KiteOS)
+    }
+
+    // A tap: scale's own grab gets finger 0's down and up there, as Wayfire
+    // would have handed them on, so scale picks the window as for a click.
+    void tv_tap(wf::pointf_t p)
+    {
+        auto hit = kite::touch::find_node_under(p);
+        if (!hit || !hit->node || !is_scale_grab(hit->node.get()))
+        {
+            return;
+        }
+
+        const uint32_t now = wf::get_current_time();
+        auto& touch = hit->node->touch_interaction();
+        touch.handle_touch_down(now, 0, hit->local_coords);
+        touch.handle_touch_up(now, 0, hit->local_coords);
+    }
+
+    // A sideways swipe: the shell takes its own desktop step (so its strip,
+    // its slide and its drop zones follow); without it, this plug-in switches.
+    void tv_swipe(int step)
+    {
+        auto out = tv_out;
+        if (!out || !scaling.count(out))
+        {
+            return;
+        }
+
+        if (!drop_watchers.empty())
+        {
+            nlohmann::json event;
+            event["event"] = "swipe";
+            event["step"]  = step;
+            for (auto c : drop_watchers)
+            {
+                c->send_json(event);
+            }
+
+            return;
+        }
+
+        const auto ws   = out->wset()->get_current_workspace();
+        const auto grid = out->wset()->get_workspace_grid_size();
+        const int x     = ws.x + step;
+        if ((x >= 0) && (x < grid.width))
+        {
+            switch_desktop(out, {x, ws.y});
+        }
+    }
+
     // ---------------------------------------- a tile dropped on a desktop --
     //
     // Nothing here runs unless a tile is being dragged in Task view (the
@@ -2279,6 +2850,56 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
     std::set<wf::ipc::client_interface_t*> drop_watchers;
     wf::shared_data::ref_ptr_t<wf::move_drag::core_drag_t> drag_helper; // scale's own
     int drop_hover = -1;
+    kite::tile_shrink_t shrink;                  // the dragged window over the strip (any input)
+    decltype(wf::move_drag::core_drag_t::view) shrink_view = nullptr; // ... and which window that is
+
+    // A window dragged in Task view, by any input (owner, 2026-12-07: the
+    // mouse and the touchpad as the finger): over a desktop's tile of the
+    // shell's strip it shrinks to fit that tile (kite::shrink_factor(), through
+    // kite::tile_shrink_t; smoothly, core_drag_t's own scale animation) and
+    // grows back off the strip; the drop on a tile
+    // (on_drag_done) moves it there. A finger's drag begins in tv_hold (it
+    // rests lifted, TV_LIFT); a mouse or touchpad drag is scale's own and
+    // begins at its first motion here (it rests at 1, scale's drag scale).
+    // Over a tile only once it has come away from its place (FREE: scale's
+    // snap-off). Called from the drag's motion signal: nothing else runs.
+    void drag_shrink(bool free, wf::point_t p)
+    {
+        auto view = drag_helper->view;
+        auto out  = drag_helper->current_output;
+        if (!view)
+        {
+            return;
+        }
+
+        if (view != shrink_view)
+        {
+            shrink.end();
+            shrink_view = nullptr;
+            if (!out || !scaling.count(out))
+            {
+                return; // not a drag in Task view
+            }
+
+            const auto box = view->get_transformed_node()->get_bounding_box();
+            shrink.begin(box.width, box.height, 1.0);
+            shrink_view = view;
+        }
+
+        const kite::drop_zone_t *zone = nullptr;
+        if (free && out && !zones.empty() && scaling.count(out) &&
+            ((zones.output_id() < 0) || ((uint32_t)zones.output_id() == out->get_id())))
+        {
+            const auto og = out->get_layout_geometry();
+            zone = zones.zone_at(p.x - og.x, p.y - og.y);
+        }
+
+        const double scale = zone ? shrink.over(zone->desktop, zone->width, zone->height) : shrink.over(-1);
+        if (scale > 0)
+        {
+            drag_helper->set_scale(scale);
+        }
+    }
 
     wf::ipc::method_callback on_zones = [this] (const nlohmann::json& data)
     {
@@ -2345,12 +2966,15 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         // Only once the tile has come away from its place (scale's snap-off).
         const bool free = !drag_helper->is_view_held_in_place();
         set_drop_hover(free ? drop_target(drag_helper->current_output, ev->current_position) : -1);
+        drag_shrink(free, ev->current_position);
     };
 
     wf::signal::connection_t<wf::move_drag::drag_done_signal> on_drag_done =
         [this] (wf::move_drag::drag_done_signal *ev)
     {
         set_drop_hover(-1);
+        shrink.end();
+        shrink_view = nullptr;
         const bool free = !drag_helper->is_view_held_in_place();
         const int d     = free ? drop_target(ev->focused_output, ev->grab_position) : -1;
         wayfire_toplevel_view view = ev->main_view ? wf::find_topmost_parent(ev->main_view) : nullptr;

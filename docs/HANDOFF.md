@@ -262,7 +262,21 @@ kite-desktop 1.4.0, kite-system 1.2.3, kite-storage 1.1.3:
   the container: kite-power with no battery, the compositor switch both ways
   with Brave open (no pale box), Settings → Battery; pkexec is not there.
 - **Desktop kept in memory** (owner, 2026-11-25: the pointer and moving
-  between apps must not lag when memory is low). The X server lives in
+  between apps must not lag when memory is low). **KiteOS 1.x (XFCE) only:**
+  none of what this paragraph describes (lightdm drop-in, `kite-ui-protect`,
+  `protect-ui`) was ported to 2.x; only the MGLRU part at its end is in both.
+  The 2.x design (2026-12-07, docs/notes/recovery-audit.md item F): kite-system
+  drop-ins give `session-.scope` (Wayfire, the shell, the lock and login
+  screens) `MemoryLow=256M`, `user@.service` and the user manager's
+  `session.slice` (session D-Bus, PipeWire, WirePlumber, portals) 128M,
+  `user-.slice`/`user.slice` 384M to pass it down, `keyd` and
+  `systemd-logind` 16M in `system.slice` (32M); apps leave the session scope
+  through `/usr/lib/kite/shell/kite-run-app` (own `app-kite-*.scope` in
+  `app.slice`, oom_score_adj 200). The shell's launch sites (Start, taskbar,
+  desktop icons, notifications, Close and reopen) and Wayfire's app key
+  bindings still have to use it; until then apps share the session scope's
+  protection. earlyoom thresholds unchanged (polling cost, see the comment in
+  its drop-in). 1.x: the X server lives in
   lightdm.service (lightdm spawns it; the session has its own scope):
   drop-in `MemoryLow=256M`, `MemorySwapMax=0`, and `system.slice` gets
   `MemoryLow=256M` because protection is handed down the tree. xfwm4 and

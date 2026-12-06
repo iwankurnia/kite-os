@@ -16,6 +16,7 @@ gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
+import kitetouch  # noqa: E402
 import kiteui  # noqa: E402
 
 
@@ -310,7 +311,11 @@ def choose_from_list(parent, title, items, current=None, placeholder="Search"):
 
     listbox.set_filter_func(visible)
     entry.connect("search-changed", lambda *_: listbox.invalidate_filter())
-    listbox.connect("row-activated", lambda *_: dialog.response(Gtk.ResponseType.OK))
+    listbox.connect("row-activated", kitetouch.unless_touch(lambda *_: dialog.response(Gtk.ResponseType.OK)))
+    # touch (kitetouch): a tap picks a row, a tap on the picked row chooses
+    # it (a double tap still does)
+    kitetouch.attach(listbox, lambda _x, y: listbox.get_row_at_y(int(y)), lambda row: row.is_selected(),
+                     lambda _row: dialog.response(Gtk.ResponseType.OK))
     listbox.connect("row-selected", lambda _l, row: ok.set_sensitive(row is not None))
     ok.set_sensitive(False)
 

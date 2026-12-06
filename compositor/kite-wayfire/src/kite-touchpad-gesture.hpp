@@ -456,16 +456,37 @@ class touchpad_t
     }
 };
 
-/** Long press (Touchscreen mode): one finger held still for `delay_ms`
- * becomes a right click, as in Windows. Only the timing and slop rules are
- * here; the plug-in arms one one-shot timer for deadline() and calls fire()
- * when it runs out. A second finger, a movement beyond `slop` pixels or a lift
- * before then cancels it, with nothing to undo. */
+/** Long press (Touchscreen mode), the touch rule (owner, 2026-12-07):
+ *
+ *   touch and HOLD still (within `slop`) for `delay_ms`: the touch is HELD
+ *     (grabbed); nothing is sent yet and the app keeps the touch;
+ *   held, then moved past the drag threshold (drag_px()): a DRAG, the app's
+ *     own (it saw every movement); no menu;
+ *   held, then lifted without passing the threshold: the RIGHT CLICK (the
+ *     plug-in cancels the app's touch so it never sees that lift, then
+ *     clicks with the right button where the finger is);
+ *   moved past `slop` before `delay_ms`, a second finger, or lifted early:
+ *     no long press at all (a scroll, a swipe, a tap).
+ *
+ * The drag threshold is the one KiteOS's apps use for a finger
+ * (ui/kitetouch.py drag_px(): DRAG_MM 4 mm, at least DRAG_MIN_PX 16 px, so
+ * above the slop); tests/shell/test_touchmode.py checks the two agree.
+ * Only the timing and distances are here; the plug-in arms one one-shot timer
+ * for deadline() and calls fire() when it runs out. */
 class longpress_t
 {
   public:
-    uint32_t delay_ms = 500;
-    double slop = 14.0;
+    uint32_t delay_ms  = 500;
+    double slop        = 14.0;
+    double drag_mm     = 4.0;   // ui/kitetouch.py DRAG_MM
+    double drag_min_px = 16.0;  // ui/kitetouch.py DRAG_MIN_PX
+    double px_per_mm   = 5.0;   // set by the plug-in; ui/kitetouch.py FALLBACK_PX_PER_MM
+
+    /** How far a held finger moves before it is a drag (px). */
+    double drag_px() const
+    {
+        return std::max(drag_min_px, std::round(drag_mm * px_per_mm));
+    }
 
     void down(int id, uint32_t t, double x, double y)
     {
@@ -473,26 +494,39 @@ class longpress_t
         if (fingers == 1)
         {
             armed = true;
-            fired_ = false;
+            held_ = dragged_ = false;
             this->id = id;
             x0 = x;
             y0 = y;
             t0 = t;
         } else
         {
-            armed = false; // a second finger: not a long press
+            armed = false;     // a second finger: not a long press
+            dragged_ = true;   // and a held one opens no menu
         }
     }
 
     void motion(int id, double x, double y)
     {
-        if (armed && id == this->id && std::hypot(x - x0, y - y0) > slop)
+        if (id != this->id)
+        {
+            return;
+        }
+
+        if (armed && (std::hypot(x - x0, y - y0) > slop))
         {
             armed = false;
         }
+
+        if (held_ && (std::max(std::fabs(x - x0), std::fabs(y - y0)) > drag_px()))
+        {
+            dragged_ = true;
+        }
     }
 
-    void up(int id)
+    /** A finger lifted. True when it is the held finger that never passed
+     *  the drag threshold: the right click is due now. */
+    bool up(int id)
     {
         if (fingers > 0)
         {
@@ -500,10 +534,14 @@ class longpress_t
         }
 
         armed = false;
-        if (id == this->id || fingers == 0)
+        const bool menu = held_ && !dragged_ && (id == this->id);
+        if ((id == this->id) || (fingers == 0))
         {
-            fired_ = false;
+            held_ = dragged_ = false;
+            this->id = -1;
         }
+
+        return menu;
     }
 
     /** When fire() is due (ms), 0 when no long press is pending. */
@@ -512,33 +550,46 @@ class longpress_t
         return armed ? t0 + delay_ms : 0;
     }
 
-    /** Time T has been reached: true once when the long press happens. */
+    /** Time T has been reached: true once, when the touch becomes held. */
     bool fire(uint32_t t)
     {
         if (armed && t >= t0 + delay_ms)
         {
-            armed  = false;
-            fired_ = true;
+            armed = false;
+            held_ = true;
             return true;
         }
 
         return false;
     }
 
-    /** The long press has fired for finger ID, whose touch is not for the apps any more. */
-    bool fired(int id) const
+    /** Finger ID is held (and has not become a drag). */
+    bool held(int id) const
     {
-        return fired_ && id == this->id;
+        return held_ && !dragged_ && (id == this->id);
+    }
+
+    /** The held finger moved past the drag threshold. */
+    bool dragged() const
+    {
+        return held_ && dragged_;
+    }
+
+    /** No long press for the touch in progress (another gesture has it). */
+    void disarm()
+    {
+        armed = false;
     }
 
     void reset()
     {
-        armed = fired_ = false;
+        armed = held_ = dragged_ = false;
         fingers = 0;
+        id = -1;
     }
 
   private:
-    bool armed = false, fired_ = false;
+    bool armed = false, held_ = false, dragged_ = false;
     int fingers = 0, id = -1;
     double x0 = 0, y0 = 0;
     uint32_t t0 = 0;

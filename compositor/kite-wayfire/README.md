@@ -7,6 +7,134 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## Touch gestures (0.5.13, owner 2026-12-07)
+
+- `kite-edge` (new, built with the IPC plug-ins; `kite-shell-config` lists it
+  right after `kite-touch`): one finger swiped in from an edge of the touch
+  screen. It starts in a strip 3 mm wide at the very edge (from the output's
+  physical width, 10 to 40 px) and counts after 10 mm inwards, at least 1.5
+  times more inwards than sideways, within 700 ms (`kite-edge-swipe.hpp`,
+  `tests/edge-swipe.cpp`). Until then the touch is the app's. Then the app's
+  touch is cancelled (`kite-touch-cancel.hpp`, the same cancel as the long
+  press, also through a menu's grab) and the finger's motion is IGNOREd.
+  Bottom edge up: Task view; right edge left: the notification centre, which
+  follows the finger (events on `kite-edge/watch`, answered by
+  kiteshell/gestures.py; `kite-shell-action` without a watcher); left edge
+  right: Back, Android style (owner, 2026-12-07). A floating Back bubble
+  (kiteshell/backbubble.py: a layer-shell OVERLAY strip with no input
+  region, made on the first swipe, unmapped between swipes) comes out of the
+  edge at the finger's height and follows it; past the commit line (12 mm in
+  from where the finger went down, `commit_mm`; recognition is at 10 mm) its
+  arrow fills with the accent. Back is decided only by the plug-in, only on
+  the lift and only past the line (`edge_swipe_t::commits()`): then one
+  XF86Back key (`KEY_BACK`) goes to the app in front (no pointer button 8
+  as well: nothing goes back twice). Pulled back towards the edge first and
+  lifted, or a second finger: nothing, and the bubble slides away. "The app
+  in front" (0.5.13 fix, owner 2026-12-07): the 3 mm strip usually lies over
+  the desktop (a layer-shell surface that takes the keyboard when touched)
+  or the wallpaper, not over a window that is not maximised, so the
+  touch-down moved the keyboard to the desktop and Back went there. Now the
+  window that had the keyboard on that output is recorded before Wayfire
+  handles the touch-down (else the topmost window on the current workspace;
+  layer-shell surfaces never count: `choose_back_target()`); once the swipe
+  is recognised it gets its keyboard back (`focus_raise_view`, as a focus
+  request), the key goes out only while it (or a dialog of it) has the
+  keyboard, and a swipe that does not commit leaves the keyboard where it
+  was (`refocus_on_recognition()`, `back_end()`, `tests/edge-swipe.cpp`).
+  The desktop's touch is cancelled at recognition, before any lift, so the
+  swipe selects nothing there and it never keeps the keyboard. Left-edge events carry `x`, `y`, `armed`, `threshold` and, on
+  `end`, `commit`; without the shell Back still works, with no bubble. The
+  touch stays taken from the app from recognition on. Off in Touchpad
+  mode, in Task view and on the lock screen. Wayfire's own `edge-swipe`
+  activator does not fire for one finger, hence the plug-in.
+- The long press (`kite-touchpad`, Touchscreen mode) follows the touch rule:
+  held still 500 ms (14 px) the touch is HELD and nothing is sent; moved on
+  past the drag threshold (4 mm, at least 16 px, as `ui/kitetouch.py`
+  `drag_px()`) the app drags; lifted without that, the app's touch is
+  cancelled before Wayfire hands the lift on and the right click goes out at
+  the finger (`longpress_t`, `tests/touchpad-gesture.cpp`). A touch another
+  plug-in has taken (`kite-touch-mark.hpp` `taken()`, Task view) is left
+  alone.
+- Task view (`kite-scale-titles`, `kite-taskview-touch.hpp`,
+  `tests/taskview-touch.cpp`): a touch on scale's input grab (a window) is
+  taken from scale. A tap is replayed to scale's grab node as finger 0, so
+  scale picks the window as for a click; a sideways swipe goes to the next
+  or previous desktop (`{"event": "swipe"}` on the drop watch for the shell,
+  else its own switch); touch and hold grabs the window through scale's
+  `core_drag_t` without snap-off, lifted by 4 %, shrinking to a desktop tile
+  under the finger (`drop_zones_t::zone_at`, `shrink_factor`) and dropped by
+  the drag's own done signal (a tile moves it to that desktop). Held and
+  lifted in place: it goes back, no menu. Empty space is the shell's backdrop,
+  which has the same swipe (kiteshell/taskview.py `backdrop_touch`).
+- Battery: no timers but the existing 500 ms one-shot per touch (long press,
+  Task view hold); a few comparisons per touch event; one small IPC message
+  per motion only while a right- or left-edge swipe follows the finger. The
+  Back bubble costs nothing at rest (unmapped); during a swipe one move per
+  motion, then a 140 ms slide or fade on the frame clock (none with Reduce
+  motion).
+
+## No hover from a finger (0.5.13)
+
+Owner: "make sure there is no hover thing when I use the touchscreen". Wayfire
+0.9 hides the cursor picture while touch is used (`cursor.cpp`,
+`set_touchscreen_mode`) but leaves the mouse pointer's focus where it was, and
+any change in the scene makes it look again under the hidden cursor
+(`pointer.cpp`, `on_root_node_updated`). kite-decor put that cursor under every
+finger 0 (0.5.11's drag fix) and kite-touchpad under a long press, so the
+widget just tapped got a real `wl_pointer.enter`: a stuck highlight, its
+tooltip, the taskbar's hover previews.
+
+- `kite-touch` (new; `kite-shell-config` lists it right after `ipc` when it
+  is installed, so its listeners run after kite-decor's and before
+  kite-hang's): once Wayfire has handled a finger going down, an input-only
+  node at the front of the root's DWIDGET layer answers `find_node_at` for
+  the cursor's exact position, so it becomes the pointer focus and the
+  surface that had it gets a leave. While a touch-down is dispatched it
+  stands aside within a pixel of that finger (where kite-decor has put the
+  cursor) and keeps the pointer anywhere else; it never takes a touch, and
+  comes down at the first mouse, touchpad or pen event (pre-event signal),
+  so the enter and the event reach the surface under the cursor as before.
+  A long press's right click (kite-touchpad's virtual pointer) takes it
+  down too; it goes up again when the last finger lifts. Touchpad mode is
+  left alone. The pointer and pen listeners are connected once, in init (a
+  comparison per event while the shield is down), so they keep their place
+  before kite-hang's. Rules in `src/kite-touch-shield.hpp`, checked by
+  `tests/touch-shield.cpp` (`meson test`).
+- `src/kite-touch-mark.hpp`, shared with the other plug-ins: a flag on core
+  while the shield is up, a signal when it goes up or down, and
+  `find_node_under()`, a scene lookup with the shield standing aside.
+  `kite-hang` looks up what a touch or a click on a frozen window lands on
+  with it (so taps after the first, and a click with no motion before it,
+  are still swallowed and ask to close, whatever the plug-in order);
+  `kite-scale-titles` shows no whole-title label or hot close button from
+  the hidden cursor's position while the shield is up; `kite-peek` works
+  out its hovered tile only while the card has the pointer.
+- `kite-decor`: the cursor it puts under the finger for the move plugin's
+  grab point goes back where it was in the post-event signal of the same
+  touch-down (the move plugin follows the finger itself from then on). That
+  listener is connected while the touch-down is handled, so it runs after
+  kite-touch's: the shield holds the pointer before the cursor goes back,
+  and the surface under the resting mouse gets no enter and leave per tap.
+- `kite-touchpad`: after a long press the hidden cursor goes back where it
+  was once Wayfire has handled the last finger's lift (the same late
+  post-event listener; the menu stays where it opened).
+
+The shell's taskbar previews and the Task view button's desktops flyout also
+ignore the enter GTK 3 makes from a finger (`taskbar.from_touch`: crossing
+mode TOUCH_BEGIN/END or a touch-screen source device).
+
+Cost: no timer, no polling. A touch-down or lift costs a few comparisons and
+one scene update (one look under the cursor); the first pointer event after
+touch removes the node (one more look), any other pointer event costs one
+comparison. Nothing else without a touch screen.
+
+Left as it is: while Wayfire handles finger 0's touch-down, kite-decor's
+cursor is under the finger and the shield has to stand aside there (or the
+touch would land on it), as it is not up at all on the first tap after the
+mouse was used. A scene change in that moment (a window raised by the tap)
+can give the tapped surface a brief enter, taken back when the shield rises
+at the end of the same touch-down.
+
 ## Not responding (0.5.12)
 
 `kite-hang`: a window whose program stops responding is shown as in Windows.

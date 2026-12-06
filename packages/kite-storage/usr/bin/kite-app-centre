@@ -1253,6 +1253,11 @@ class AppCentre:
             self.win.set_default_size(980, 620)
         self.win.set_icon_name(app_icon())
         self.win.connect("delete-event", self.on_delete)
+        # Back: XF86Back (a touch screen's swipe in from the left edge sends
+        # it, kite-edge), Alt+Left and the mouse's back button leave a category.
+        self.win.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.win.connect("key-press-event", self.on_back_key)
+        self.win.connect("button-press-event", self.on_back_button)
 
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.stack.set_hexpand(True)
@@ -1424,6 +1429,24 @@ class AppCentre:
             self.cat_grid.add(b)
         self.cat_grid.show_all()
         self.win.queue_resize()
+        return False
+
+    def go_back(self):
+        """Out of a category to all categories; True when there was one."""
+        if self.stack.get_visible_child_name() == "categories" and self.cat_back.get_visible():
+            self.show_category_grid()
+            return True
+        return False
+
+    def on_back_key(self, _win, event):
+        alt = event.state & Gdk.ModifierType.MOD1_MASK
+        if event.keyval == Gdk.KEY_Back or (alt and event.keyval == Gdk.KEY_Left):
+            return self.go_back()
+        return False
+
+    def on_back_button(self, _win, event):
+        if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 8:
+            return self.go_back()
         return False
 
     def show_category_grid(self):

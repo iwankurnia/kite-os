@@ -40,6 +40,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
 import kitetabs  # noqa: E402  (GTK-free, in this folder)
+import kitetouch  # noqa: E402  (in this folder)
 
 CSS = os.environ.get("KITE_UI_CSS", "/usr/share/kite/ui/kite-ui.css")
 _loaded = False
@@ -169,6 +170,10 @@ class Window(Gtk.ApplicationWindow):
         self.set_title(title)
         self._caption_fix_queued = False
         self.header.connect("size-allocate", self._caption_buttons_allocated)
+        # a finger's touch that the compositor cancels (its edge swipe, its
+        # held lift) leaves no GTK widget with its press still down
+        # (kitetouch.watch_cancels: found on the Fujitsu, Files' side bar)
+        kitetouch.watch_cancels()
 
     def _caption_buttons_allocated(self, header, _allocation):
         # GTK centres the caption buttons (minimise, maximise, close) in the
@@ -927,7 +932,31 @@ class TitleTab(Gtk.EventBox):
         self.add(outer)
 
         # Drag to reorder (registered before our own press handler, which
-        # must not stop GTK seeing the start of a drag).
+        # must not stop GTK seeing the start of a drag). A finger (the
+        # owner's rule, 2026-12-07; kitetouch's gate goes first, so its
+        # handlers run before the drag source's):
+        #   touch and move at once   moves the WINDOW (the tab is in the
+        #                            title bar), and selects nothing
+        #   a quick tap              selects the tab (on the lift)
+        #   touch and hold           on the chosen tab: grabs it (it flashes,
+        #                            the CSS class "grabbed"), and a slide
+        #                            then drags it (along the row, or out to
+        #                            a window of its own); on another tab:
+        #                            only chooses it (a slide then moves the
+        #                            window); held and lifted: the
+        #                            compositor's right click (the menu)
+        # GtkWindow's own title-bar drag would move the window for any
+        # slide past 5 px, also after the hold; for a finger on a tab it is
+        # kept out (_touch_block, below) and the window is moved here, only
+        # for a slide past the slop before the hold (_move_window).
+        self._touch_block = Gtk.GestureDrag.new(self)
+        self._touch_block.set_touch_only(True)
+        self._touch_block.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        kitetouch.hold_gate(self, on_hold=lambda _i: self.set_grabbed(True),
+                            on_unhold=lambda _i: self.set_grabbed(False),
+                            is_selected=lambda _i: self.is_active(),
+                            select=lambda _i: self._touch_select(),
+                            on_stray=lambda _i, press, event: self._move_window(press, event))
         self.drag_source_set(Gdk.ModifierType.BUTTON1_MASK,
                              [Gtk.TargetEntry.new(TAB_TARGET, Gtk.TargetFlags.SAME_APP, 1)],
                              Gdk.DragAction.MOVE)
@@ -1008,6 +1037,45 @@ class TitleTab(Gtk.EventBox):
         self.close.set_visible(hover or (ctx.has_class("active") and not self.modified))
         self.dot_slot.set_visible(self.modified and not hover)
 
+    def set_grabbed(self, on):
+        """A finger's hold grabbed this tab (kitetouch): the class "grabbed"
+        flashes the tab with the accent twice and keeps a grabbed look
+        (kite-ui.css, a CSS animation GTK runs only then and leaves out when
+        its animations are off); "grab-still" leaves the flash out also for
+        the shell's own Reduce motion."""
+        ctx = self.outer.get_style_context()
+        if on:
+            (ctx.add_class if kitetouch.reduce_motion() else ctx.remove_class)("grab-still")
+            ctx.add_class("grabbed")
+        else:
+            ctx.remove_class("grabbed")
+            ctx.remove_class("grab-still")
+
+    def _touch_select(self):
+        """A finger's quick tap (or hold) chose this tab."""
+        self.strip.hover_only(None)
+        self.strip.on_select(self.tab)
+
+    def _move_window(self, press, event):
+        """A finger slid past the slop on this tab before the hold (or on a
+        tab that was not chosen): the window moves with it, as GtkWindow's
+        own title-bar drag would have moved it (gdk_window_begin_move_drag
+        for the finger's device, from where it went down)."""
+        try:
+            gdkwin = self.get_toplevel().get_window()
+            if gdkwin is None or press is None:
+                return
+            self._touch_block.set_state(Gtk.EventSequenceState.CLAIMED)
+            gdkwin.begin_move_drag_for_device(event.get_device(), 1, int(press.x_root), int(press.y_root),
+                                              event.time)
+        except (AttributeError, TypeError, ValueError):
+            pass
+        finally:
+            self._touch_block.reset()
+            tap = getattr(self, "kite_hold", None)
+            if tap is not None:
+                tap.cancel()                  # the window has the finger now: no tap, no hold
+
     def set_before_active(self, on):
         ctx = self.outer.get_style_context()
         (ctx.add_class if on else ctx.remove_class)("before-active")
@@ -1040,6 +1108,8 @@ class TitleTab(Gtk.EventBox):
             self._show_close()
 
     def _enter(self, _w, _event):
+        if kitetouch.touch_crossing(_event):    # no hover look from a finger
+            return False
         # One tab at a time: a "leave" swallowed by the guard below (or lost
         # while the row re-lays out under a fast pointer) must not leave the
         # old tab looking hovered.
@@ -1058,8 +1128,14 @@ class TitleTab(Gtk.EventBox):
         # the tab. Hiding the button on it brings the tab back under the
         # pointer, which shows the button again, and so on without end (a
         # terminal at 100 % CPU, 2026-12-04). Only a pointer that really is
-        # outside the tab ends the hover.
+        # outside the tab ends the hover. A finger's leave always ends it:
+        # get_pointer() reads the mouse, not the finger. So does a leave after
+        # which the pointer is over none of this program's windows (another
+        # window, or the compositor's touch shield, took it): get_pointer()
+        # then still reads where the mouse was left.
         try:
+            if kitetouch.touch_crossing(event) or kitetouch.pointer_gone(event):
+                raise TypeError("touch")
             x, y = self.get_pointer()
             alloc = self.get_allocation()
             if kitetabs.pointer_inside(x, y, alloc.width, alloc.height):
@@ -1075,6 +1151,7 @@ class TitleTab(Gtk.EventBox):
     # ------------------------------------------------------ drag and drop --
     def _drag_begin(self, _w, ctx):
         self._refused = False
+        self.set_grabbed(False)               # the picture is the tab as it looks, never the flash
         alloc = self.get_allocation()
         try:
             import cairo

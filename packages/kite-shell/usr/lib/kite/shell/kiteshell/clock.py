@@ -24,6 +24,30 @@ The calendar's weeks start on Sunday with mdy (as in the United States) and
 on Monday otherwise (owner, 2026-12-02); an open calendar follows a change
 at once (its own shellconf watch, only while it is open).
 
+Windows 11's layout (owner, 2026-12-07): the pop-up is as tall as the room
+above the bar on any screen, the calendar at the bottom and the
+notifications filling everything above it up to the top (the list scrolls
+when it is long). It slides in from the screen's right edge, whether the
+clock opened it or a finger swiped in from that edge (kite-edge; it then
+follows the finger, kiteshell/popup.py drag_*); with Reduce motion it fades.
+
+The month pages one month at a time, snapping: the arrows; the mouse wheel
+(one month a notch); a touchpad's two-finger scroll (one month per gesture,
+however far it goes: MonthPager adds up its small steps and pages once,
+until the fingers lift or rest a moment); a finger swiped up or down over
+the month (one month per swipe, up: the next).
+
+Paging slides (owner, 2026-12-07: "paginated scrolling"): the old month
+slides out and the new one in, up for the next month and down for the
+previous, in SLIDE_MS. A finger drags the days with it (the neighbouring
+month comes into view behind them) and on the lift they snap to the next
+or previous month once the swipe went far enough (swipe_months), or back.
+Only the days move; the day names and the month's title stay. The
+neighbour is a picture of the days drawn once when a slide starts; the
+frames come from GTK's frame clock and stop with the slide. With Reduce
+motion (the shell's, or GTK's animations off) the month changes at once
+and a finger's swipe does not drag the days.
+
 Costs while idle: one wake a minute.
 """
 import datetime
@@ -156,6 +180,109 @@ def month_title(year, month, order=None):
     if date_order(order) == "ymd":
         return "%d %s" % (year, month_name(month))
     return "%s %d" % (month_name(month), year)
+
+
+# ------------------------------------------------- paging the month
+
+WHEEL_STEP = 1.0        # a mouse wheel notch, in GDK's smooth scroll units
+PAGE_AT = 1.0           # a touchpad gesture pages once it went this far
+GESTURE_GAP_MS = 250    # a pause this long ends a gesture (wheels send no stop)
+SWIPE_PX = 40           # a finger swipe over the month pages from this far ...
+SWIPE_RATIO = 1.5       # ... when it is this much more up-and-down than sideways
+
+
+class MonthPager:
+    """Scrolling turned into whole months (pure: no GTK). Each call gives
+    the months to turn: -1 (back), 0 or 1 (on). Scrolling down turns on.
+
+    A mouse wheel turns one month a notch. Anything else that scrolls
+    smoothly (a touchpad's two fingers) adds up its small steps and turns ONE
+    month per gesture: once it has gone PAGE_AT, the rest of that gesture
+    does nothing, so a long or quick swipe never skips several months. A
+    gesture ends with GDK's scroll stop (the fingers lift) or a pause of
+    GESTURE_GAP_MS between events (event times, no timer)."""
+
+    def __init__(self):
+        self.total = 0.0
+        self.paged = False
+        self.last = None
+
+    def _new_gesture(self, time_ms):
+        if self.last is None or time_ms < self.last or time_ms - self.last > GESTURE_GAP_MS:
+            self.total = 0.0
+            self.paged = False
+        self.last = time_ms
+
+    def notch(self, down):
+        """A wheel's discrete step (GDK_SCROLL_UP / DOWN)."""
+        return 1 if down else -1
+
+    def smooth(self, dy, time_ms, wheel=False, stop=False):
+        self._new_gesture(time_ms)
+        if stop:
+            self.total, self.paged = 0.0, False
+            return 0
+        if wheel:
+            self.total += dy
+            if abs(self.total) >= WHEEL_STEP:
+                step = 1 if self.total > 0 else -1
+                self.total -= step * WHEEL_STEP
+                return step
+            return 0
+        if self.paged:
+            return 0
+        self.total += dy
+        if abs(self.total) >= PAGE_AT:
+            self.paged = True
+            return 1 if self.total > 0 else -1
+        return 0
+
+
+SLIDE_MS = 200          # a page's slide
+SLIDE_MIN_MS = 60       # ... and the shortest snap that is left of one
+SWIPE_START_PX = 14     # a finger drags the days once it went this far up or down (the touch slop)
+
+
+def slide_ease(t):
+    """Ease-out (cubic) for the month's slide, T in 0..1."""
+    t = min(1.0, max(0.0, t))
+    return 1.0 - (1.0 - t) ** 3
+
+
+def slide_layout(dy, height):
+    """Where the days are while they slide: the shown month at DY (px; up is
+    negative), and the neighbour that comes into view: (shown_y, side,
+    neighbour_y) with SIDE 1 for the next month (below), -1 for the previous
+    (above), 0 for none (at rest)."""
+    if not dy or height <= 0:
+        return 0.0, 0, 0.0
+    dy = max(-float(height), min(float(height), float(dy)))
+    side = 1 if dy < 0 else -1
+    return dy, side, dy + side * height
+
+
+def slide_settle(dx, dy, height):
+    """Where a finger's drag of the days goes on the lift: (months, target
+    offset). Far enough up or down (swipe_months): a month on, the days
+    sliding all the way out; else back to rest."""
+    months = swipe_months(dx, dy)
+    return months, -months * float(height)
+
+
+def slide_duration(start, target, height):
+    """How long the rest of a slide from START to TARGET takes (ms)."""
+    if height <= 0:
+        return 0
+    part = abs(target - start) / float(height)
+    return int(max(SLIDE_MIN_MS, min(1.0, part) * SLIDE_MS))
+
+
+def swipe_months(dx, dy):
+    """A finger's swipe of DX, DY px over the month: 1 (up: the next
+    month), -1 (down) or 0 (too short, or sideways)."""
+    if abs(dy) < SWIPE_PX or abs(dy) < SWIPE_RATIO * abs(dx):
+        return 0
+    return 1 if dy < 0 else -1
 
 
 def ms_to_next_minute(now_seconds):
@@ -318,7 +445,7 @@ def _make_calendar(app):
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("GdkPixbuf", "2.0")
-    from gi.repository import GdkPixbuf, Gio, GLib, Gtk, Pango
+    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
     from . import popup, tips
 
     def image(name, size=16):
@@ -376,8 +503,11 @@ def _make_calendar(app):
 
     class Calendar(popup.Popup):
         """Notifications on top (newest first), the calendar under them: two
-        cards in one pop-up, as on Windows 11."""
+        cards in one pop-up, as on Windows 11: as tall as the screen
+        allows, sliding in from the right."""
         name = "calendar"
+        slide_from = "right"
+        fill_height = True
 
         def __init__(self, app):
             super().__init__(app)
@@ -388,6 +518,9 @@ def _make_calendar(app):
             self.today = None
             self.picked = None
             self.page = None                    # (year, month) shown
+            self.pager = MonthPager()
+            self.month_slide, self.month_anim, self.month_tick = None, None, 0     # the month's slide (build_month)
+            self.swiping, self.swiped = None, False
 
         def build(self):
             self.card.get_style_context().add_class("kite-stack")
@@ -417,14 +550,18 @@ def _make_calendar(app):
             self.notes.pack_start(head, False, False, 0)
             self.scroller = Gtk.ScrolledWindow()
             self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-            self.scroller.set_propagate_natural_height(True)
+            # It takes all the height the calendar leaves (the card is as
+            # tall as the screen allows); a long list scrolls in it.
+            self.scroller.set_vexpand(True)
             self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             self.list.get_style_context().add_class("notes-list")
             self.scroller.add(self.list)
             self.notes.pack_start(self.scroller, True, True, 0)
             self.empty = Gtk.Label(label="No new notifications")
             self.empty.get_style_context().add_class("notes-empty")
-            self.notes.pack_start(self.empty, False, False, 0)
+            self.empty.set_vexpand(True)
+            self.empty.set_valign(Gtk.Align.CENTER)
+            self.notes.pack_start(self.empty, True, True, 0)
             stack.pack_start(self.notes, True, True, 0)
 
             # -- the calendar --
@@ -445,6 +582,7 @@ def _make_calendar(app):
         def build_month(self):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             box.get_style_context().add_class("kite-month")
+            self.month_box = box
             head = Gtk.Box(spacing=4)
             head.get_style_context().add_class("month-head")
             self.month_label = Gtk.Label(xalign=0)
@@ -459,14 +597,20 @@ def _make_calendar(app):
                 button.connect("clicked", lambda _b, d=delta: self.turn(d))
                 head.pack_start(button, False, False, 0)
             box.pack_start(head, False, False, 0)
-            self.grid = Gtk.Grid(column_homogeneous=True, row_spacing=2, column_spacing=2)
-            self.grid.get_style_context().add_class("month-grid")
+            # the day names stay; the days slide (in a window of their own,
+            # which clips them: see on_slide_draw)
+            names = Gtk.Grid(column_homogeneous=True, column_spacing=2)
+            names.get_style_context().add_class("month-grid")
+            names.get_style_context().add_class("month-names")
             self.heads = []
             for col in range(7):
                 lab = Gtk.Label()
                 lab.get_style_context().add_class("month-dayname")
-                self.grid.attach(lab, col, 0, 1, 1)
+                names.attach(lab, col, 0, 1, 1)
                 self.heads.append(lab)
+            box.pack_start(names, False, False, 0)
+            self.grid = Gtk.Grid(column_homogeneous=True, row_spacing=2, column_spacing=2)
+            self.grid.get_style_context().add_class("month-grid")
             self.cells = []
             for row in range(6):
                 for col in range(7):
@@ -475,10 +619,243 @@ def _make_calendar(app):
                     cell.set_halign(Gtk.Align.CENTER)
                     cell.add(Gtk.Label())
                     cell.connect("clicked", self.on_day)
-                    self.grid.attach(cell, col, row + 1, 1, 1)
+                    self.grid.attach(cell, col, row, 1, 1)
                     self.cells.append(cell)
-            box.pack_start(self.grid, False, False, 0)
-            return box
+            self.slider = Gtk.EventBox()
+            self.slider.set_visible_window(True)
+            self.slider.get_style_context().add_class("kite-month-events")
+            self.slider.add(self.grid)
+            self.slider.connect("draw", self.on_slide_draw)
+            box.pack_start(self.slider, False, False, 0)
+            # Scrolling and a finger's swipe page the month (MonthPager,
+            # swipe_months); the day buttons and arrows keep their clicks.
+            # The event box has a window of its own (visible_window): GTK 3
+            # gives an input-only event box a window BELOW its children, so a
+            # scroll over a day button skipped it and went to the popup (the
+            # month did not turn on the Fujitsu, 2026-12-07). Its window is
+            # the children's parent, so their scrolls reach it; the CSS keeps
+            # it see-through.
+            pages = Gtk.EventBox()
+            pages.set_visible_window(True)
+            pages.get_style_context().add_class("kite-month-events")
+            pages.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
+            pages.connect("scroll-event", self.on_scroll)
+            pages.add(box)
+            # A finger's swipe: the gesture watches in the capture phase (so
+            # the day buttons under the finger keep their own taps) and never
+            # claims the touch, so a day button always gets its lift too (a
+            # swipe ends off the button: no click).
+            self.swipe = Gtk.GestureDrag.new(pages)
+            self.swipe.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            self.swipe.connect("drag-begin", self.on_swipe_begin)
+            self.swipe.connect("drag-update", self.on_swipe_update)
+            self.swipe.connect("drag-end", self.on_swipe)
+            self.swipe.connect("cancel", self.on_swipe_cancel)
+            self.month_slide = None          # [offset, side, neighbour picture]: the days are sliding
+            self.month_anim = None     # (start µs, ms, from, to, months) of a slide running on
+            self.month_tick = 0
+            self.swiping = None        # a finger drags the days: True; recognised as no swipe: False
+            return pages
+
+        def on_scroll(self, _widget, event):
+            """The wheel and the touchpad page one month at a time."""
+            if event.direction == Gdk.ScrollDirection.SMOOTH:
+                ok, _dx, dy = event.get_scroll_deltas()
+                if not ok:
+                    return True
+                device = event.get_source_device()
+                source = device.get_source() if device is not None else None
+                wheel = source == Gdk.InputSource.MOUSE and dy != 0 and float(dy).is_integer()
+                try:
+                    stop = bool(event.is_scroll_stop_event())     # the fingers lifted
+                except (AttributeError, TypeError):
+                    stop = False
+                step = self.pager.smooth(dy, event.time, wheel=wheel, stop=stop)
+            elif event.direction in (Gdk.ScrollDirection.UP, Gdk.ScrollDirection.DOWN):
+                step = self.pager.notch(event.direction == Gdk.ScrollDirection.DOWN)
+            else:
+                step = 0
+            if step:
+                self.turn(step)
+            return True
+
+        # ---- a finger's swipe (it drags the days, then snaps) ----
+        @staticmethod
+        def _finger(gesture):
+            """The gesture follows a finger on the touch screen (its master
+            device reads as a mouse: the event's source device tells)."""
+            try:
+                event = gesture.get_last_event(gesture.get_last_updated_sequence())
+                device = event.get_source_device() if event is not None else None
+                return device is not None and device.get_source() == Gdk.InputSource.TOUCHSCREEN
+            except (AttributeError, TypeError):
+                return False
+
+        def on_swipe_begin(self, gesture, _x, _y):
+            self.swiping = None if self._finger(gesture) else False
+            self.swiped = False
+
+        def on_swipe_update(self, gesture, dx, dy):
+            if self.swiping is False:
+                return
+            if self.swiping is None:
+                if abs(dy) < SWIPE_START_PX or abs(dy) < SWIPE_RATIO * abs(dx):
+                    if abs(dx) >= SWIPE_START_PX:
+                        self.swiping = False          # sideways: not a page
+                    return
+                self.swiping = True
+                self.swiped = True                    # no day click from this touch
+                self.finish_slide()
+            if not self.reduced():
+                self.follow(dy)
+
+        def on_swipe(self, gesture, dx, dy):
+            """The finger lifted: on to the next month (up) or the previous
+            (down) when it went far enough, else back."""
+            swiping, self.swiping = self.swiping, None
+            if not swiping:
+                return
+            months, target = slide_settle(dx, dy, self.slide_height())
+            if self.reduced() or self.month_slide is None:
+                self.drop_slide()
+                if months:
+                    self.turn(months, animate=False)
+                return
+            self.settle(target, months)
+
+        def on_swipe_cancel(self, _gesture, _sequence):
+            """The touch was taken back (an edge swipe, the compositor's held
+            lift): the days go back, no month turns."""
+            if self.swiping:
+                self.swiping = None
+                if self.month_slide is not None:
+                    self.settle(0.0, 0)
+
+        # ---- the slide ----
+        def reduced(self):
+            try:
+                from . import motion
+                if motion.reduced():
+                    return True
+            except Exception:
+                pass
+            settings = Gtk.Settings.get_default()
+            return settings is not None and not settings.get_property("gtk-enable-animations")
+
+        def slide_height(self):
+            return max(1, self.grid.get_allocated_height() + self.grid.get_row_spacing())
+
+        def picture(self, page):
+            """The days of PAGE drawn once (the neighbour that comes into
+            view), or None. The live days are put back at once."""
+            try:
+                import cairo
+                alloc = self.grid.get_allocation()
+                window = self.slider.get_window()
+                if window is None or alloc.width <= 0 or alloc.height <= 0:
+                    return None
+                scale = self.slider.get_scale_factor()
+                surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, alloc.width * scale, alloc.height * scale)
+                surface.set_device_scale(scale, scale)
+                # the days' looks (today's mark, the other month's days) are
+                # taken at once, without their CSS transitions ("month-picture")
+                self.month_box.get_style_context().add_class("month-picture")
+                self.fill_days(*page)
+                self.restyle_days()
+                self.grid.size_allocate(alloc)        # the new numbers laid out now (GTK draws nothing before)
+                self.grid.draw(cairo.Context(surface))
+                return surface
+            except Exception as e:
+                print("kiteshell.clock: the month's picture: %s" % e)
+                return None
+            finally:
+                self.fill_days(*self.page)
+                try:
+                    self.restyle_days()
+                    self.grid.size_allocate(self.grid.get_allocation())
+                except (AttributeError, TypeError):
+                    pass
+                self.month_box.get_style_context().remove_class("month-picture")
+
+        def restyle_days(self):
+            for cell in self.cells:
+                cell.reset_style()
+                cell.get_child().set_attributes(None)     # its text laid out again in the new weight
+
+        def follow(self, dy, keep_title=False):
+            """The days at DY px (up is negative), the neighbour month in view
+            behind them."""
+            height = self.slide_height()
+            dy, side, _ny = slide_layout(dy, height)
+            if side == 0:
+                if self.month_slide is not None:
+                    self.month_slide[0] = 0.0
+                    self.slider.queue_draw()
+                return
+            if self.month_slide is None or self.month_slide[1] != side:
+                self.month_slide = [dy, side, self.picture(step_month(self.page[0], self.page[1], side))]
+            self.month_slide[0] = dy
+            self.slider.queue_draw()
+
+        def settle(self, target, months):
+            """Slide on from where the days are to TARGET (px), then turn
+            MONTHS (0: back to rest)."""
+            start = self.month_slide[0] if self.month_slide is not None else 0.0
+            ms = slide_duration(start, target, self.slide_height())
+            self.month_anim = (None, ms, start, target, months)
+            if not self.month_tick:
+                self.month_tick = self.slider.add_tick_callback(self.on_slide_tick)
+
+        def on_slide_tick(self, _widget, clock):
+            if self.month_anim is None:
+                self.month_tick = 0
+                return False
+            start, ms, begin, target, months = self.month_anim
+            now = clock.get_frame_time()
+            if start is None:
+                start = now
+                self.month_anim = (start, ms, begin, target, months)
+            t = slide_ease((now - start) / 1000.0 / max(1, ms))
+            if t >= 1.0:
+                self.month_tick = 0
+                self.finish_slide()
+                return False
+            if self.month_slide is not None:
+                self.month_slide[0] = begin + (target - begin) * t
+            self.slider.queue_draw()
+            return True
+
+        def finish_slide(self):
+            """A slide still running ends at once where it was going."""
+            anim, self.month_anim = self.month_anim, None
+            if self.month_tick:
+                self.slider.remove_tick_callback(self.month_tick)
+                self.month_tick = 0
+            if anim is not None and anim[4]:
+                self.page = step_month(self.page[0], self.page[1], anim[4])
+                self.show_month()
+            self.drop_slide()
+
+        def drop_slide(self):
+            if self.month_slide is not None:
+                self.month_slide = None
+                self.slider.queue_draw()
+
+        def on_slide_draw(self, widget, cr):
+            """While the days slide: the live days moved by the offset, the
+            neighbour's picture beside them (the slider's window clips both)."""
+            if self.month_slide is None:
+                return False
+            dy, side, picture = self.month_slide
+            cr.save()
+            cr.translate(0, dy)
+            widget.propagate_draw(self.grid, cr)
+            cr.restore()
+            if picture is not None and side:
+                alloc = self.grid.get_allocation()
+                cr.set_source_surface(picture, alloc.x, alloc.y + dy + side * self.slide_height())
+                cr.paint()
+            return True
 
         def show_month(self):
             year, month = self.page
@@ -486,6 +863,10 @@ def _make_calendar(app):
             for col, lab in enumerate(self.heads):
                 lab.set_text(weekday_short((first + col) % 7))
             self.month_label.set_text(month_title(year, month))
+            self.fill_days(year, month)
+
+        def fill_days(self, year, month):
+            first = first_weekday()
             days = [d for week in month_grid(year, month, first) for d in week]
             for cell, (day, inside) in zip(self.cells, days):
                 cell.kite_date = day
@@ -499,14 +880,27 @@ def _make_calendar(app):
                         ctx.remove_class(name)
                 cell.set_tooltip_text(None)
 
-        def turn(self, delta):
-            self.page = step_month(self.page[0], self.page[1], delta)
-            self.show_month()
+        def turn(self, delta, animate=True):
+            """DELTA months on (the arrows, the wheel, a touchpad, a swipe):
+            the old month slides out and the new one in (up for the next),
+            unless motion is reduced. The title changes at once."""
+            self.finish_slide()
+            if not delta:
+                return
+            if not animate or self.reduced() or not self.slider.get_mapped():
+                self.page = step_month(self.page[0], self.page[1], delta)
+                self.show_month()
+                return
+            side = 1 if delta > 0 else -1
+            self.month_slide = [0.0, side, self.picture(step_month(self.page[0], self.page[1], delta))]
+            self.month_label.set_text(month_title(*step_month(self.page[0], self.page[1], delta)))
+            self.settle(-side * float(self.slide_height()), delta)
 
         def on_day(self, cell):
             day = getattr(cell, "kite_date", None)
-            if day is None:
-                return
+            if day is None or getattr(self, "swiped", False) or self.month_slide is not None:
+                return                                # the finger swiped the month: no day click
+            self.finish_slide()
             self.picked = day
             if (day.year, day.month) != tuple(self.page):
                 self.page = (day.year, day.month)
@@ -547,6 +941,8 @@ def _make_calendar(app):
                 print("kiteshell.clock: %s" % e)
             self.set_today()
             self.picked = None
+            self.month_anim = None
+            self.drop_slide()
             self.page = (self.today.year, self.today.month)
             self.show_month()
             if self.midnight:
@@ -567,11 +963,12 @@ def _make_calendar(app):
                 self.dnd_handler = self.app.connect("action-state-changed::do-not-disturb",
                                                     lambda *_a: self.show_dnd())
             self.show_dnd()
-            # The list gets the height the calendar leaves.
-            cal_height = self.cal_card.get_preferred_height()[1]
-            spare = self.room - cal_height - popup.GAP - 60     # 60: the list's header and padding
-            self.scroller.set_max_content_height(max(96, spare))
             self.fill()
+
+        def default_anchor(self):
+            """A finger's swipe opens it as the clock does (its pill marked)."""
+            panel = getattr(self.app, "parts", {}).get("panel")
+            return getattr(panel, "clock_button", None)
 
         def hidden(self):
             try:
@@ -579,6 +976,8 @@ def _make_calendar(app):
                 shellconf.unwatch(self.on_choices)
             except Exception:
                 pass
+            self.swiping = None
+            self.finish_slide()                    # no frame callback outlives the open calendar
             if self.midnight:
                 GLib.source_remove(self.midnight)
                 self.midnight = 0

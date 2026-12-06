@@ -1,8 +1,103 @@
 # Troubleshooting
 
-**Show the boot menu / boot messages.** Hold **Esc** right after the firmware
-logo for the GRUB menu. Press `e` on an entry and remove `quiet splash` to see
-messages.
+## When something goes wrong
+
+These work on every computer KiteOS runs on, not only the Chromebook. Try them
+in this order: each one loses less than the next.
+
+**An app does not answer.** After 5 seconds (10 for an older X11 app) a veil
+covers it with **Wait**, **Close** and **Close and reopen**. Or press
+**Ctrl+Shift+Esc** for Task Manager, pick the app and click **End task** (it is
+asked to quit, and ended 3 seconds later if it does not).
+
+**The taskbar, Start or the whole desktop do not answer.** Press
+**Ctrl+Alt+Delete** (Chromebook keyboard: **Ctrl+Alt+Backspace**). The safety
+screen comes up even when the desktop is stuck, because it is a small program
+of its own: **Task Manager**, **Restart the desktop** (the taskbar, Start and
+notifications start again; open windows stay open), **Lock**, **Sign out**,
+**Restart**, **Shut down**, or **Cancel**. **Settings > Troubleshoot > Restart
+the desktop** does the same from Settings.
+
+**The power button.**
+- A press shows the power menu (Sleep, Hibernate, Shut down, Restart, Sign out;
+  Settings > Battery chooses what a press does).
+- When the desktop is not running (the login screen, a text console, or after
+  it stopped) a press puts the computer to **sleep**, so nothing is lost; once
+  hibernation is set up it sleeps and then hibernates, as closing the lid does.
+- Without the desktop, holding the button for **5 seconds** shuts down cleanly.
+- Holding it longer (4 to 10 seconds, depending on the computer) makes the
+  firmware cut the power: work that is not saved is lost, and it is the only
+  thing holding the button does while the desktop runs but is stuck. Try
+  Ctrl+Alt+Delete and the keys below first.
+
+**Everything is frozen, even the pointer (usually memory).** Wait half a
+minute: KiteOS takes memory from apps before the desktop, and ends the biggest
+app (Brave's tabs first) when memory runs out. To end it at once, press
+**Alt+SysRq+F**: it ends the process the out-of-memory killer would pick,
+usually a browser tab.
+
+**The SysRq key.** Hold **Alt**, press and release **SysRq**, then press the
+letter while still holding Alt.
+- Most PCs: **SysRq** is **PrtSc** (on some laptops **Fn+PrtSc**).
+- Chromebooks whose top row has a screenshot key: that key.
+- The HP Chromebook 11 G8 EE and other Chromebooks with the classic top row
+  have no SysRq key: use Ctrl+Alt+Backspace and the text console instead.
+
+**Nothing answers at all: restart without holding the power button.** Hold
+Alt+SysRq and type **R E I S U B**, a second or two between letters: **R**
+takes the keyboard back from the desktop, **E** asks every program to quit,
+**I** ends the rest, **S** writes everything still in memory to disk, **U**
+makes the disks read-only, **B** restarts. Work that is not saved is lost, but
+the disk is left tidy, which holding the power button does not promise. A
+kernel crash (a panic) restarts the computer by itself after 10 seconds.
+
+**A text console.** **Ctrl+Alt+F2** (up to F6) gives a login prompt in text,
+also when the screen is black; sign in with your user name and password. Back
+to the desktop: **Ctrl+Alt+F7**. On a Chromebook keyboard the top-row keys are
+the F keys: **Ctrl+Alt + the second top-row key** for the console, **Ctrl+Alt
++ the seventh** to go back. On a text console Ctrl+Alt+Delete (and
+Ctrl+Alt+Backspace) does nothing: plain Debian would restart at once, so KiteOS
+turns that off; type `sudo reboot` to restart. From the console:
+- `loginctl terminate-user $USER` signs you out (everything open is closed);
+  the login screen comes back on Ctrl+Alt+F7.
+- `sudo systemctl restart greetd` starts the login screen again.
+- `sudo kite-update --repair` and `sudo kite-update --previous` (below).
+
+**Settings > Troubleshoot.** Buttons for the common fixes, no terminal needed:
+**Restart Wi-Fi** (then **Restart the service** if that was not enough),
+**Reset Bluetooth**, **Restart sound** (no password), **Restart the desktop**,
+**Repair updates** and **Go back to the previous version**, and the list of
+keys that always work.
+
+**An update went wrong.**
+- `sudo kite-update --repair` (Settings > Troubleshoot > **Repair updates**)
+  finishes an update that was cut short (a power cut, a closed window: it runs
+  `dpkg --configure -a` and `apt-get -f install`, but never removes a package
+  by itself; it tells you which one it would), then checks every installed
+  KiteOS package's files and installs again any that are damaged, at the same
+  version. It needs the internet only for a damaged package that was not
+  installed by kite-update.
+- `sudo kite-update --previous` (**Go back to the previous version**) puts back
+  the KiteOS packages you had before the last update. Every update keeps them
+  in `/var/cache/kite-update/previous`, so this works without the internet;
+  without that record (the first update after installing) it downloads the
+  release before the installed one. Your files and settings stay. Run it again
+  to go back one more release. `kite-update` would bring the newer release
+  back: wait for a fixed one.
+- Every `kite-update` also finishes an unfinished installation before and
+  after it installs anything.
+
+**The computer does not start (or did not finish starting last time).** After
+a start that did not finish (a freeze, a kernel crash, the power cut before
+the system was up), the boot menu shows for 5 seconds by itself;
+normally it stays hidden. Choose **Advanced options for KiteOS** to start an
+older kernel or recovery mode. To see the menu any time, hold **Esc** right
+after the firmware logo. Press `e` on an entry and remove `quiet splash` to see
+the start-up messages. (The menu only shows by itself where GRUB can write its
+small state file: a plain ext4 or FAT `/boot`, not an encrypted, LVM or btrfs
+one.)
+
+## Specific problems
 
 **Hibernation doesn't work.**
 ```bash
@@ -27,8 +122,9 @@ sudo reboot
 Regenerate the map with `sudo systemctl restart kite-chromebook-setup keyd`.
 To switch it off: `sudo systemctl disable --now keyd`.
 
-**Black screen / login loop after the splash.** Switch to a text console with
-Ctrl+Alt+(top-row key 2), log in, and check `journalctl -b -u greetd` (the
+**Black screen / login loop after the splash.** Switch to a text console
+(Ctrl+Alt+F2; Chromebook keyboard: Ctrl+Alt + the second top-row key), log in,
+and check `journalctl -b -u greetd` (the
 login screen) and `~/.local/state/kite/session.log` (your desktop: Wayfire and
 the shell write there; the previous session's is `session.log.old`).
 `/usr/sbin/kite-session-switch status` says which login screen is chosen;
@@ -48,7 +144,10 @@ folder's state; `sudo kite-storage verify --repair` fixes links. To bring
 everything back: `sudo kite-storage restore-app <pkg>`.
 
 **Running low on memory.** Close Brave tabs (use Brave's Memory Saver), check
-`cat /sys/kernel/debug/zswap/*` (as root) and `journalctl -u earlyoom`.
+`cat /sys/kernel/debug/zswap/*` (as root) and `journalctl -u earlyoom`. Which
+memory is protected: `systemctl show user.slice user-$(id -u).slice
+session-$XDG_SESSION_ID.scope -p MemoryLow`; apps started from the desktop
+run in their own `app-kite-*.scope` (`systemctl --user list-units 'app-kite-*'`).
 
 **Go back to ChromeOS.** Use the stock-firmware backup with the MrChromebox
 script ("Restore stock firmware"), then a ChromeOS recovery USB.

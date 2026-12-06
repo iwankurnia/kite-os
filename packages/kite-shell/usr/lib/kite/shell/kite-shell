@@ -53,6 +53,12 @@ def main(argv):
         if path in sys.path:
             sys.path.remove(path)
         sys.path.insert(0, path)
+    # Its own process name, not python3: earlyoom's --avoid list, Task Manager and pgrep -x match it.
+    try:
+        from kiteshell import procname
+        procname.set_name("kite-shell")
+    except Exception:                           # noqa: BLE001 - called python3 then
+        pass
     from kiteshell import app
     return app.main(argv)
 

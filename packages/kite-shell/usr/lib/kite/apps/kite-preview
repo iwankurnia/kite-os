@@ -73,6 +73,7 @@ def make_app():
     import cairo
 
     common.use_toolkit()
+    import kitetouch
     import kiteui
 
     kiteui.init(PRGNAME, extra_css=common.APPS_CSS)
@@ -1120,9 +1121,28 @@ def make_app():
             self.view.connect("size-allocate", lambda *_: self.request())
             self.view.connect("drag-data-get", self._drag_get)
             self.view.connect("drag-data-received", self._drag_received)
+            # a finger by kitetouch's rule: a quick tap on a page selects it
+            # (on the lift, so an edge swipe chooses nothing), a tap on the
+            # chosen page goes to it again; a page is dragged only as the
+            # second step (touch and hold a SELECTED page, then slide past
+            # drag_px); before that GTK sees neither its press nor its
+            # motion. The moment the hold completes the thumbnail flashes
+            # (kitetouch.ItemFlash, painted over it) and keeps a grabbed
+            # look until the lift, the right click or the drag. A hold on a
+            # page that is not selected only selects it.
+            # (only pages that can be dragged: a PDF's, not a folder's pictures)
+            self.reorderable = False
+            self.flash = kitetouch.ItemFlash(self.view)
+            kitetouch.hold_gate(self.view, lambda x, y: self.view.get_path_at_pos(int(x), int(y)),
+                                on_hold=lambda path: self.reorderable and self.flash.start(path),
+                                on_unhold=lambda _i: self.flash.stop(),
+                                is_selected=lambda path: self.view.path_is_selected(path),
+                                select=lambda path: kitetouch.select_only(self.view, path),
+                                activate=lambda path: self.win.sidebar_chose(path.get_indices()[0]))
             self._busy = False
 
         def set_reorderable(self, on):
+            self.reorderable = bool(on)
             if on:
                 self.view.enable_model_drag_source(Gdk.ModifierType.BUTTON1_MASK,
                                                    [Gtk.TargetEntry.new(PAGE_TARGET, Gtk.TargetFlags.SAME_WIDGET, 0)],

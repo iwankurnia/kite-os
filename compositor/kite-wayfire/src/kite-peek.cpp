@@ -852,11 +852,15 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         return {(int)std::floor(at.x) - og.x, (int)std::floor(at.y) - og.y};
     }
 
+    // Only while the card has the pointer: after a finger kite-touch's
+    // shield holds it (the card got a leave) and the cursor is hidden where
+    // the mouse was left, so its position says nothing (a tile closing would
+    // otherwise light up whatever lies under that spot).
     void update_hover()
     {
         const auto p = cursor();
         int h = -1;
-        for (int i = 0; i < (int)tiles.size(); i++)
+        for (int i = 0; inside && (i < (int)tiles.size()); i++)
         {
             if (tiles[i]->tile & p)
             {

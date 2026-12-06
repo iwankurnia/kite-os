@@ -47,6 +47,29 @@ def test_gestures(tmp_path):
     assert r.returncode == 0, r.stdout
 
 
+def test_drag_threshold_matches_the_apps():
+    """The held finger's drag threshold is the one KiteOS's apps use
+    (ui/kitetouch.py drag_px(): DRAG_MM, at least DRAG_MIN_PX, the same
+    fallback px per mm), so the compositor and the app agree on what is a
+    drag and what is the right click."""
+    import re
+    sys.path.insert(0, os.path.join(REPO, "packages", "kite-shell", "usr", "lib", "kite", "ui"))
+    try:
+        import kitetouch
+    except Exception as e:                         # needs GTK
+        pytest.skip("kitetouch: %s" % e)
+    text = read(os.path.join(SRC, "src", "kite-touchpad-gesture.hpp"))
+    lp = text[text.index("class longpress_t"):]
+    number = lambda name: float(re.search(r"double %s\s*=\s*([\d.]+);" % name, lp).group(1))
+    assert number("drag_mm") == kitetouch.DRAG_MM
+    assert number("drag_min_px") == kitetouch.DRAG_MIN_PX
+    assert number("px_per_mm") == kitetouch.FALLBACK_PX_PER_MM
+    assert int(re.search(r"uint32_t delay_ms\s*=\s*(\d+);", lp).group(1)) == kitetouch.HOLD_MS
+    # the same rule: the largest of the two distances, past the threshold
+    assert "std::max(std::fabs(x - x0), std::fabs(y - y0)) > drag_px()" in lp
+    assert "std::max(drag_min_px, std::round(drag_mm * px_per_mm))" in lp
+
+
 def test_gesture_header_has_no_wayfire():
     assert "#include <wayfire" not in read(os.path.join(SRC, "src", "kite-touchpad-gesture.hpp"))
 
@@ -61,7 +84,18 @@ def test_plugin_sources():
     assert xml.get("name") == "kite-touchpad"
     options = {o.get("name") for o in xml.iter("option")}
     assert options == {"mode", "speed", "scroll_speed"}
-    assert "wlr_seat_touch_notify_cancel" in code and "TP_BTN_RIGHT" in code
+    # The long press (hold, then lift without a drag) cancels the app's touch
+    # through kite-touch-cancel.hpp (also through a menu's grab) and clicks
+    # the right button.
+    cancel = read(os.path.join(SRC, "src", "kite-touch-cancel.hpp"))
+    assert "wlr_seat_touch_notify_cancel" in cancel and "wlr_seat_touch_send_cancel" in cancel
+    assert '#include "kite-touch-cancel.hpp"' in code and "cancel_client_touch(lp_id)" in code
+    assert "TP_BTN_RIGHT" in code
+    # the click goes out at the lift, not when the timer runs out
+    long_press = code[code.index("void long_press()"):code.index("void right_click()")]
+    assert "cancel_client_touch" not in long_press and "TP_BTN_RIGHT" not in long_press
+    up = code[code.index("on_up ="):]
+    assert "lp.up(" in up[:1500] and "right_click();" in up[:1500]
     meson = read(os.path.join(SRC, "meson.build"))
     assert "'kite-touchpad'" in meson and "touchpad-gesture" in meson
 

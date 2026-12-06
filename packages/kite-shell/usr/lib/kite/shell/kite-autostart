@@ -5,15 +5,19 @@ in memory.
 
 1. Tell D-Bus and systemd where the session is (so apps they start can draw).
 2. Start the KiteOS parts: the shell (through kite-shell-guard, which starts
-   it again if it crashes), the idle watcher.
+   it again whenever it ends while the session goes on), the idle watcher
+   (through kite-idle-guard, which starts it again after a crash).
 3. Start the XDG autostart entries (/etc/xdg/autostart, ~/.config/autostart)
    that apply to this desktop: Hidden, OnlyShowIn, NotShowIn and TryExec are
    honoured, and the entries listed in /usr/share/kite/shell/autostart-skip
-   (helpers of the X11 session) are left out.
+   (helpers of the X11 session) are left out. Each runs in a scope of its
+   own (kite-run-app), apart from the desktop, except the session's own
+   helpers (the keyring, a polkit agent: ESSENTIAL).
 
   kite-autostart            do all of it
   kite-autostart --list     print what step 3 would start, start nothing
 """
+import fnmatch
 import os
 import shlex
 import shutil
@@ -31,11 +35,23 @@ SESSION_VARS = ("WAYLAND_DISPLAY", "DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSIO
 # The KiteOS parts, in order: each is a list of choices (the file that must
 # be there, what to run), the first one that is there is started.
 GUARD = SHELL_DIR + "/kite-shell-guard"
+IDLE_GUARD = SHELL_DIR + "/kite-idle-guard"
 PARTS = (
     # bar, Start, notifications: one process, started again after a crash
     ((GUARD, ["/bin/sh", GUARD]), (SHELL_DIR + "/kite-shell", [SHELL_DIR + "/kite-shell"])),
-    ((SHELL_DIR + "/kite-idle", [SHELL_DIR + "/kite-idle"]),),
+    # dim, lock, sleep when idle: swayidle, started again after a crash (run
+    # directly where it can be, so Task Manager sees it by its own name)
+    ((IDLE_GUARD, [IDLE_GUARD]), (IDLE_GUARD, ["/bin/sh", IDLE_GUARD]),
+     (SHELL_DIR + "/kite-idle", [SHELL_DIR + "/kite-idle"])),
+    # warn once when the disk is nearly full (waits for the shell's notifications)
+    ((SHELL_DIR + "/kite-diskwarn", [SHELL_DIR + "/kite-diskwarn"]),),
 )
+# Step 3's apps run in a scope of their own (app-kite-<id>-<pid>.scope), so
+# the desktop's memory protection (session-N.scope) is not theirs and they are
+# ended before the desktop when memory runs out. Not the parts above, and not
+# these entries, which belong to the session (as Task Manager's ESSENTIAL_STARTUP).
+RUN_APP = SHELL_DIR + "/kite-run-app"
+ESSENTIAL = ("polkit-*-authentication-agent*.desktop", "gnome-keyring-*.desktop")
 
 
 def config_dirs():
@@ -113,6 +129,14 @@ def entries():
     return out
 
 
+def in_scope(name, argv):
+    """ARGV of autostart entry NAME, started through kite-run-app."""
+    if any(fnmatch.fnmatch(name, pattern) for pattern in ESSENTIAL) or not os.access(RUN_APP, os.X_OK):
+        return argv
+    ident = name[:-len(".desktop")] if name.endswith(".desktop") else name
+    return [RUN_APP, "--id", ident, "--"] + argv
+
+
 def spawn(argv):
     try:
         subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True)
@@ -142,8 +166,8 @@ def main(args):
             if os.path.isfile(need) and os.access(argv[0], os.X_OK):
                 spawn(argv)
                 break
-    for _name, argv in entries():
-        spawn(argv)
+    for name, argv in entries():
+        spawn(in_scope(name, argv))
     return 0
 
 

@@ -27,22 +27,34 @@
 // read when the first finger goes down, so a change applies at the next touch.
 //
 // Touchscreen mode (the default): touches reach the apps as they always did
-// (not IGNOREd) and only a LONG PRESS is watched, as in Windows: one finger
-// held still (14 px) for 500 ms sends wl_touch cancel to the app that has it
-// (wlr_seat_touch_notify_cancel, wlroots 0.18 types/seat/wlr_seat_touch.c: it
-// sends the cancel and drops that client's touch points, so the finger's
-// later motion and up reach the app as nothing), then the pointer is warped
-// to the finger and a right click goes out through the virtual pointer. The
-// rest of that touch stays with Wayfire (its own finger state and focus are
-// left consistent); its motion is IGNOREd. A second finger, a movement past
-// the slop or lifting early cancels the long press with no side effect; a
-// drag on a title bar (kite-decor) moves past the slop, so it is not touched.
+// (not IGNOREd) and only a LONG PRESS is watched, by the touch rule (owner,
+// 2026-12-07; the timing and distances are longpress_t's):
+//
+// - one finger held still (14 px) for 500 ms is HELD (grabbed): nothing is
+//   sent, the app keeps the touch;
+// - held, then moved past the drag threshold (4 mm, at least 16 px: the one
+//   KiteOS's apps use, ui/kitetouch.py drag_px()): the app drags (it saw
+//   every movement); no menu;
+// - held, then lifted without passing it: the RIGHT CLICK, as in Windows.
+//   Before Wayfire handles that lift the app's touch is cancelled
+//   (kite-touch-cancel.hpp: wl_touch.cancel, also through a menu's grab,
+//   then its touch points are dropped, so the lift reaches it as nothing),
+//   the pointer is warped to the finger and a right click goes out through
+//   the virtual pointer (the cursor goes back where it was once Wayfire has
+//   handled the lift). Wayfire still gets the lift, so its own finger state
+//   and focus stay consistent.
+// - moving past the slop before 500 ms, a second finger or lifting early: no
+//   long press at all (a scroll, a swipe, a tap), with no side effect; a drag
+//   on a title bar (kite-decor) moves past the slop, so it is not touched.
+// - a touch another KiteOS plug-in has taken (kite-touch-mark.hpp taken():
+//   Task view, where a hold grabs the window) is left alone.
+//
 // No hint is drawn (Windows' growing circle): it would need a surface or a
 // render hook kept alive for every touch.
 //
 // Battery: touchscreen mode costs a few comparisons per touch event and one
 // 500 ms one-shot timer per touch (cancelled by the second finger, movement or
-// lift); touchpad mode a few multiplications per event and one 220 ms
+// lift; nothing else runs while a finger is held); touchpad mode a few multiplications per event and one 220 ms
 // one-shot timer after a tap. Nothing while the screen is not touched.
 //
 // Not done: touch positions are scaled by the size of the output the pointer
@@ -50,6 +62,7 @@
 // Wayfire's edge swipes and the 3-finger touch gestures are off in this mode.
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 #include <wayfire/core.hpp>
 #include <wayfire/nonstd/wlroots-full.hpp>
@@ -64,6 +77,8 @@ extern "C" {
 #include <wlr/interfaces/wlr_pointer.h>
 }
 
+#include "kite-touch-cancel.hpp"
+#include "kite-touch-mark.hpp"
 #include "kite-touchpad-gesture.hpp"
 
 namespace kite
@@ -79,7 +94,8 @@ class touchpad_plugin_t : public wf::plugin_interface_t
     bool pad_mode = false; // the mode of the touch in progress
     int active = 0;        // fingers down
     int lp_id = -1;
-    double lp_x = 0, lp_y = 0; // where the finger went down, in the layout
+    double lp_x = 0, lp_y = 0; // where the watched finger is, in the layout
+    std::optional<wf::pointf_t> lp_back; // where the cursor was before a long press
 
   public:
     void init() override
@@ -100,6 +116,7 @@ class touchpad_plugin_t : public wf::plugin_interface_t
         on_down.disconnect();
         on_motion.disconnect();
         on_up.disconnect();
+        on_up_done.disconnect();
         timer.disconnect();
         lp_timer.disconnect();
         release_all(wf::get_current_time());
@@ -171,40 +188,72 @@ class touchpad_plugin_t : public wf::plugin_interface_t
         }
     }
 
+    /** Layout pixels per millimetre of the output the pointer is on (the
+     *  one scale() measures), or kitetouch's fallback. */
+    static double ppmm()
+    {
+        auto &layout = wf::get_core().output_layout;
+        auto at     = wf::get_core().get_cursor_position();
+        auto output = layout ? layout->get_output_at(at.x, at.y) : nullptr;
+        if (!output && layout)
+        {
+            output = layout->get_next_output(nullptr);
+        }
+
+        if (output && output->handle && (output->handle->phys_width >= 40))
+        {
+            const double v = output->get_screen_size().width / (double)output->handle->phys_width;
+            if ((v >= 1.0) && (v <= 40.0))
+            {
+                return v;
+            }
+        }
+
+        return 5.0;
+    }
+
     /** Touchscreen mode: the long press (see the top). */
-    void watch_down(wlr_touch_down_event *e)
+    void watch_down(wlr_touch_down_event *e, bool taken)
     {
         double sx, sy;
         scale(sx, sy);
+        lp.px_per_mm = ppmm();
         lp.down(e->touch_id, e->time_msec, e->x * sx, e->y * sy);
         lp_timer.disconnect();
-        if (lp.deadline())
+        if (lp.deadline() && !taken)
         {
             lp_id = e->touch_id;
             wlr_cursor_absolute_to_layout_coords(wf::get_core().get_wlr_cursor(), &e->touch->base,
                 e->x, e->y, &lp_x, &lp_y);
             lp_timer.set_timeout(lp.delay_ms, [=] () { long_press(); });
+        } else if (taken)
+        {
+            lp.disarm(); // another plug-in's gesture: no long press for this touch
         }
     }
 
+    /** 500 ms held still: the touch is held. Nothing goes out yet; the lift
+     *  (right_click) or a drag decides. */
     void long_press()
     {
-        if (!lp.fire(lp.deadline()))
-        {
-            return;
-        }
+        lp.fire(lp.deadline());
+    }
 
-        // The app that has the finger: cancel its touch (it ignores the rest).
-        auto seat  = wf::get_core().get_current_seat();
-        auto point = wlr_seat_touch_get_point(seat, lp_id);
-        if (point && point->client)
-        {
-            wlr_seat_touch_notify_cancel(seat, point->client);
-        }
+    /** The held finger lifted without a drag: the app's touch is cancelled
+     *  (it never sees this lift) and the right button clicks at the finger. */
+    void right_click()
+    {
+        kite::touch::cancel_client_touch(lp_id);
 
-        // The right click, at the finger: the pointer goes there (a zero move
-        // makes Wayfire work out the pointer focus), presses and lets go.
+        // The pointer goes there (a zero move makes Wayfire work out the
+        // pointer focus), presses and lets go.
         const uint32_t now = wf::get_current_time();
+        const wf::pointf_t was = wf::get_core().get_cursor_position();
+        if (!std::isnan(was.x) && !std::isnan(was.y))
+        {
+            lp_back = was;
+        }
+
         wf::get_core().warp_cursor({lp_x, lp_y});
         touchpad_action_t m{touchpad_action_t::MOVE};
         m.time = now;
@@ -237,7 +286,10 @@ class touchpad_plugin_t : public wf::plugin_interface_t
         active++;
         if (!pad_mode)
         {
-            watch_down(ev->event);
+            // Taken already (IGNOREd by kite-scale-titles in Task view, which
+            // runs first) or flagged as taken: no long press for it.
+            watch_down(ev->event, (ev->mode == wf::input_event_processing_mode_t::IGNORE) ||
+                kite::touch::taken());
             return; // the touch goes on to the apps
         }
 
@@ -256,17 +308,24 @@ class touchpad_plugin_t : public wf::plugin_interface_t
 
         if (!pad_mode)
         {
-            if (lp.fired(ev->event->touch_id))
-            {
-                ev->mode = wf::input_event_processing_mode_t::IGNORE;
-            } else if (lp.deadline())
+            // The touch stays the app's (a held finger that moves on is the
+            // app's drag); only the long press's distances are followed.
+            const int id = ev->event->touch_id;
+            if (lp.deadline() || lp.held(id))
             {
                 double sx, sy;
                 scale(sx, sy);
-                lp.motion(ev->event->touch_id, ev->event->x * sx, ev->event->y * sy);
+                lp.motion(id, ev->event->x * sx, ev->event->y * sy);
                 if (!lp.deadline())
                 {
                     lp_timer.disconnect();
+                }
+
+                if (lp.held(id) && (id == lp_id))
+                {
+                    // where the right click goes if the finger lifts here
+                    wlr_cursor_absolute_to_layout_coords(wf::get_core().get_wlr_cursor(),
+                        &ev->event->touch->base, ev->event->x, ev->event->y, &lp_x, &lp_y);
                 }
             }
 
@@ -289,14 +348,46 @@ class touchpad_plugin_t : public wf::plugin_interface_t
         active = std::max(0, active - 1);
         if (!pad_mode)
         {
-            lp.up(ev->event->touch_id);
+            const bool menu = lp.up(ev->event->touch_id);
             lp_timer.disconnect();
+            if (menu && !kite::touch::taken() && (ev->mode != wf::input_event_processing_mode_t::IGNORE))
+            {
+                right_click(); // before Wayfire hands the lift on: the app sees none
+            }
+
+            if (lp_back && (active == 0) && !restore_connected)
+            {
+                // The menu is open; once Wayfire has handled the lift the
+                // hidden cursor goes back where the mouse left it, so nothing
+                // hovers under the finger and the pointer comes back there.
+                // Connected now, so it runs after kite-touch's post-event
+                // listener: the shield holds the pointer before the cursor
+                // moves, and nothing at the mouse's spot gets an enter.
+                restore_connected = true;
+                wf::get_core().connect(&on_up_done);
+            }
+
             return; // Wayfire and the app see the lift as they always did
         }
 
         ev->mode = wf::input_event_processing_mode_t::IGNORE;
         gestures.up(ev->event->touch_id, ev->event->time_msec);
         flush();
+    };
+
+    bool restore_connected = false; // on_up_done is waiting for the post-event signal
+
+    wf::signal::connection_t<wf::post_input_event_signal<wlr_touch_up_event>> on_up_done =
+        [this] (wf::post_input_event_signal<wlr_touch_up_event>*)
+    {
+        on_up_done.disconnect();
+        restore_connected = false;
+        if (lp_back && (active == 0))
+        {
+            const wf::pointf_t back = *lp_back;
+            lp_back.reset();
+            wf::get_core().warp_cursor(back);
+        }
     };
 
     /** Send what the gestures decided, and arm the wait for a drag. */

@@ -125,8 +125,10 @@ def fake_shell(tmp_path, script):
 
 
 def run_guard(tmp_path, shell, display=""):
+    # No logind session, no real notification, no card: the guard's outside world is faked.
     env = dict(os.environ, KITE_SHELL_BIN=shell, XDG_CACHE_HOME=str(tmp_path / "cache"),
-               XDG_RUNTIME_DIR=str(tmp_path), WAYLAND_DISPLAY=display)
+               XDG_RUNTIME_DIR=str(tmp_path), WAYLAND_DISPLAY=display, XDG_SESSION_ID="",
+               KITE_GUARD_NOTIFY="true", KITE_SAFETY_BIN=str(tmp_path / "no-safety"))
     return subprocess.run(["sh", GUARD], env=env, capture_output=True, text=True, timeout=30)
 
 
@@ -139,17 +141,21 @@ def crash_lines(tmp_path):
 def test_guard_restarts_after_a_crash(tmp_path):
     counter = tmp_path / "runs"
     shell = fake_shell(tmp_path, 'n=$(cat "%s" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "%s"\n'
-                       '[ $n -lt 3 ] && kill -SEGV $$\nexit 0\n' % (counter, counter))
+                       '[ $n -lt 3 ] && kill -SEGV $$\n'
+                       'mkdir -p "%s/kite" && : > "%s/kite/shell-ending"\nexit 0\n'
+                       % (counter, counter, tmp_path, tmp_path))
     result = run_guard(tmp_path, shell)
     assert result.returncode == 0
-    assert counter.read_text().strip() == "3"                     # two crashes, then a clean exit
+    assert counter.read_text().strip() == "3"                     # two crashes, then the end for the session
     lines = crash_lines(tmp_path)
     assert len(lines) == 2 and all("signal 11" in line for line in lines)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
-def test_guard_stops_on_a_clean_exit_and_without_the_compositor(tmp_path):
-    shell = fake_shell(tmp_path, "exit 0\n")
+def test_guard_stops_on_a_marked_end_and_without_the_compositor(tmp_path):
+    # A clean exit alone is started again now (tests/shell/test_recovery.py);
+    # signing out marks the end first.
+    shell = fake_shell(tmp_path, 'mkdir -p "%s/kite" && : > "%s/kite/shell-ending"\nexit 0\n' % (tmp_path, tmp_path))
     assert run_guard(tmp_path, shell).returncode == 0
     assert crash_lines(tmp_path) == []
     # the compositor has gone (no socket): the session is over, no restart
@@ -165,7 +171,7 @@ def test_guard_stops_its_shell_on_sigterm(tmp_path):
     import time
     shell = fake_shell(tmp_path, "trap 'exit 0' TERM\nwhile :; do sleep 0.1; done\n")
     env = dict(os.environ, KITE_SHELL_BIN=shell, XDG_CACHE_HOME=str(tmp_path / "cache"),
-               XDG_RUNTIME_DIR=str(tmp_path), WAYLAND_DISPLAY="")
+               XDG_RUNTIME_DIR=str(tmp_path), WAYLAND_DISPLAY="", XDG_SESSION_ID="", KITE_GUARD_NOTIFY="true")
     guard = subprocess.Popen(["sh", GUARD], env=env)
     time.sleep(0.5)
     guard.send_signal(signal.SIGTERM)

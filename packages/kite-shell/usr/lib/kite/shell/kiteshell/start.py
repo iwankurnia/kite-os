@@ -102,6 +102,13 @@ RECENT_KEEP = 10
 
 
 # --------------------------------------------------------------- picture --
+def _touch(event):
+    """An enter made from a finger: no hover look on Start's tiles (owner,
+    2026-12-07: no hover from touch)."""
+    from .taskbar import from_touch
+    return from_touch(event)
+
+
 def shared_avatar(size):
     """KiteOS's one account picture (kiteui.Avatar, A1-12): your picture, or
     the same default picture the login and lock screens and Settings show.
@@ -1218,7 +1225,8 @@ def _make_start(app):
             ev.where = where
             ev.box = t
             ev.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
-            ev.connect("enter-notify-event", lambda *_: t.get_style_context().add_class("hover") or False)
+            ev.connect("enter-notify-event", lambda _w, e: (not _touch(e)
+                                                            and t.get_style_context().add_class("hover")) or False)
             ev.connect("leave-notify-event", lambda w, e: (e.detail != Gdk.NotifyType.INFERIOR
                                                            and t.get_style_context().remove_class("hover")) or False)
             ev.connect("button-press-event", self.on_button)
@@ -1577,10 +1585,12 @@ def _make_start(app):
         def launch(self, app_id):
             """Start the app. GLib starts it through a short-lived middle
             process, so it is not the shell's child: it lives on when the
-            shell ends or restarts."""
+            shell ends or restarts. It runs in a scope of its own, apart
+            from the desktop (kiteshell.appscope)."""
+            from . import appscope
             self.cfg = record_use(self.cfg, app_id)
             self.save()
-            ctx = self.window.get_display().get_app_launch_context()
+            ctx = appscope.hook(self.window.get_display().get_app_launch_context(), app_id)
             try:
                 self.by_id[app_id]["info"].launch_uris_as_manager(
                     [], ctx, GLib.SpawnFlags.SEARCH_PATH, None, None, None, None)

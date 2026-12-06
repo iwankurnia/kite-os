@@ -24,10 +24,38 @@ them to the compositor:
                   back in "last used" order gets the focus (one flick right:
                   the previous window, as a quick Alt+Tab does).
 
+Sideways swipes now change the desktop (owner, 2026-12-07): Wayfire's vswipe
+plug-in (three fingers, sideways only, [vswipe] in wayfire.ini) follows the
+fingers itself, so while it is in the compositor's plug-in list the h-*
+steps are left to it. Without it (an older config) the first step of a
+sideways swipe is a desktop step here (left: the next desktop, as the
+content follows the fingers); the Alt+Tab card path above is then no longer
+used, but kept for its tests and the X11 session's switcher.
+
+Touch screen edge swipes (kite-edge, compositor/kite-wayfire): the shell
+watches kite-edge/watch and gets {"event": "edge-swipe", "edge", "phase",
+"distance", "speed"}:
+
+    bottom, begin       Task view opens (not closed: a swipe only opens)
+    right, begin/move   the notification centre and calendar slide in from
+                        the right with the finger (kiteshell/clock.py's
+                        Calendar, popup.Popup's drag_* methods)
+    right, end          it opens all the way or goes back, by how far and
+                        how fast the finger went; cancel: it goes back
+    left                Back, Android style: the floating Back indicator
+                        (kiteshell/backbubble.py) follows the finger on
+                        begin/move and leaves on end/cancel; the
+                        compositor alone decides Back and sends XF86Back
+                        on a committed lift
+
 Costs nothing while idle: one D-Bus name on the shell's own connection and
-one open socket to the compositor that is silent until a plug-in starts or
-stops.
+two open sockets to the compositor that are silent until a plug-in starts or
+stops, or a finger swipes in from an edge. The Back indicator's surface is
+made on the first left-edge swipe and unmapped between swipes.
 """
+import configparser
+import os
+
 from gi.repository import Gio, GLib
 
 from . import wf
@@ -66,6 +94,87 @@ def pick(order, steps):
     return order[steps % len(order)]
 
 
+def compositor_plugins(path=None):
+    """The plug-ins in the compositor's config (the one kite-shell-config
+    builds), as a set; empty when it cannot be read."""
+    if path is None:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+        path = os.path.join(base, "kite", "wayfire.ini")
+    parser = configparser.ConfigParser(interpolation=None, strict=False, comment_prefixes=("#",),
+                                       inline_comment_prefixes=None)
+    try:
+        with open(path, encoding="utf-8") as f:
+            parser.read_file(f)
+        return set(parser.get("core", "plugins", fallback="").split())
+    except (OSError, configparser.Error, UnicodeError):
+        return set()
+
+
+def desktop_step(kind):
+    """The desktop step for a sideways swipe without vswipe: the first
+    h-next (the fingers moved left: the next desktop) or h-prev; 0 else."""
+    return {"h-next": 1, "h-prev": -1}.get(kind, 0)
+
+
+EDGE_METHOD = "kite-edge/watch"
+
+
+class Edges:
+    """kite-edge's touch screen edge swipes (see the top)."""
+
+    def __init__(self, app, gestures):
+        self.app = app
+        self.gestures = gestures
+        self.watch = None
+        if EDGE_METHOD in wf.methods():
+            self.watch = wf.Watch(self.on_event, method=EDGE_METHOD)
+
+    def calendar(self):
+        try:
+            from . import clock
+            return clock.calendar(self.app)
+        except Exception as e:
+            print("kiteshell.gestures: calendar: %s" % e)
+            return None
+
+    def back_bubble(self):
+        try:
+            from . import backbubble
+            return backbubble.get()
+        except Exception as e:
+            print("kiteshell.gestures: Back indicator: %s" % e)
+            return None
+
+    def on_event(self, event):
+        if not isinstance(event, dict) or event.get("event") != "edge-swipe":
+            return
+        edge, phase = event.get("edge"), event.get("phase")
+        distance = float(event.get("distance") or 0)
+        speed = float(event.get("speed") or 0)
+        if edge == "bottom" and phase == "begin":
+            if not self.gestures.task_view(True) and not self.gestures.scale_on:
+                wf.call("scale/toggle")
+        elif edge == "right":
+            cal = self.calendar()
+            if cal is None:
+                return
+            if phase == "begin":
+                cal.drag_begin(distance)
+            elif phase == "move":
+                cal.drag_to(distance)
+            elif phase == "end":
+                cal.drag_end(distance, speed)
+            elif phase == "cancel":
+                cal.drag_end(0, -1.0)
+        elif edge == "left":
+            bubble = self.back_bubble()     # only draws: Back is the compositor's
+            if bubble is not None:
+                try:
+                    bubble.on_event(event)
+                except Exception as e:      # never let drawing stop the gestures
+                    print("kiteshell.gestures: Back indicator: %s" % e)
+
+
 class Gestures:
     def __init__(self, app=None):
         self.app = app
@@ -73,6 +182,8 @@ class Gestures:
         self.steps = 0
         self.stepped = False                # a sideways swipe has opened the card
         self.switcher = None                # kite-switcher there? asked on the first swipe
+        self.vswipe = None                  # vswipe in the compositor? read on the first swipe
+        self.desk_stepped = False           # this sideways swipe has made its desktop step
         self.watch = wf.Watch(self.on_event, ["plugin-activation-state-changed"])
 
     def has_switcher(self):
@@ -94,9 +205,34 @@ class Gestures:
             app.activate_action("task-view", None)
         return True
 
+    def has_vswipe(self):
+        if self.vswipe is None:
+            self.vswipe = "vswipe" in compositor_plugins()
+        return self.vswipe
+
+    def desktop_swipe(self, kind):
+        """A sideways swipe changes the desktop (True: handled here). With
+        vswipe the compositor does it all; without, one step per swipe."""
+        if self.has_vswipe():
+            return True
+        if kind == "h-begin":
+            self.desk_stepped = False
+        elif desktop_step(kind) and not self.desk_stepped:
+            self.desk_stepped = True
+            app = self.app
+            name = "desktop-right" if desktop_step(kind) > 0 else "desktop-left"
+            if app is not None and app.lookup_action(name) is not None:
+                app.activate_action(name, None)
+            else:
+                from . import desktops
+                desktops.get().step(desktop_step(kind))
+        return True
+
     def swipe(self, kind):
         try:
             if kind in ("up", "down") and self.task_view(kind == "up"):
+                pass
+            elif kind.startswith("h-") and self.desktop_swipe(kind):
                 pass
             elif kind == "up" and not self.scale_on:
                 wf.call("scale/toggle")
@@ -136,6 +272,11 @@ def start(app):
     """Answer org.kiteos.Switcher on the shell's session-bus connection."""
     global _state
     _state = Gestures(app)
+    try:
+        _state.edges = Edges(app, _state)
+    except Exception as e:                   # the edge swipes are extra: never stop the gestures
+        print("kiteshell.gestures: edge swipes: %s" % e)
+        _state.edges = None
     group = Gio.SimpleActionGroup()
     action = Gio.SimpleAction.new("swipe", GLib.VariantType.new("s"))
     action.connect("activate", lambda _a, param: _state.swipe(param.get_string()))

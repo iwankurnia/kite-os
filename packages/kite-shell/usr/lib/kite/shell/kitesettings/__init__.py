@@ -12,4 +12,4 @@ the GTK code and tested in tests/shell/test_settings_*.py.
 """
 
 PAGES = ("network", "vpn", "bluetooth", "printers", "display", "graphics", "sound", "notifications",
-         "appearance", "accessibility", "battery", "keyboard", "touchpad", "datetime", "region", "users", "signin", "apps", "drivers", "firmware", "about")
+         "appearance", "accessibility", "battery", "keyboard", "touchpad", "datetime", "region", "users", "signin", "apps", "drivers", "firmware", "troubleshoot", "about")

@@ -16,6 +16,28 @@ files dragged in from Files or an app are moved or copied to the desktop,
 icons dragged out give their files to Files or the app. A press on the bare
 wallpaper clears the selection and closes the shell's pop-ups.
 
+Touch (kitetouch.TapToOpen, the owner's rules of 2026-12-07): a quick tap
+on an icon that is not selected selects it (on the lift: nothing is
+selected on a finger's press, as an edge swipe starts with one), a tap on a
+selected icon opens it (so a double tap still opens, with no time limit
+between the taps). A finger resting on an icon that is not selected for
+kitetouch.HOLD_MS selects it, and only that. Touch and hold a SELECTED icon
+(still within kitetouch.SLOP_PX) to grab it, then slide past
+kitetouch.drag_px() to drag it (and the rest of the selection); held and
+lifted without sliding, it is the right-click menu (the compositor's
+kite-touchpad). The moment the hold completes the icon flashes (its
+highlight brightens to the accent and back twice within kitetouch.FLASH_MS)
+and keeps a firmer grabbed look until the lift or the drag (Reduce motion:
+that look at once, no flash). A slide before the hold does nothing; a
+finger that slides on the bare wallpaper past kitetouch.drag_px() draws the
+rubber band, and a quick tap there clears the selection. A touch the
+compositor takes back (its edge swipe, wl_touch.cancel) selects nothing and
+leaves no rubber band: what was selected before it is put back. Select in
+the menus starts selection mode (kitefiles/selectmode.py): every icon shows
+a round tick box, a tap ticks or unticks it (a finger's on the lift), and a
+small pill above the taskbar says how many are ticked, with Select all and
+Done (Escape also ends it).
+
 Keys (the desktop takes the keyboard when it is clicked): arrows move the
 selection (Shift extends it, Ctrl moves without selecting), Enter opens,
 Alt+Enter shows Properties, F2 renames in place, Delete moves to the Trash,
@@ -36,13 +58,16 @@ Battery: while idle nothing runs. One Gio directory monitor on the desktop
 folder and one on the home trash's folder (inotify; no wake-ups without a
 change), the desktop.json watch the wallpaper already has. The icon layer
 draws only when something changes, and only the cells that changed for a
-hover. Thumbnails are made on one worker thread that ends when its queue is
+hover. A finger held on an icon: one 500 ms one-shot timer while it is
+down, then for the 350 ms of the grabbed flash a 16 ms redraw of that one
+icon. Thumbnails are made on one worker thread that ends when its queue is
 empty. A change on the desktop is read once, 120 ms after the last event.
 
     python3 -m kiteshell.desktop    run it alone (with a wallpaper of its own)
 """
 import os
 import shutil
+import sys
 import threading
 
 import gi
@@ -53,7 +78,17 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell, Pango, PangoCairo  # noqa: E402
 
 from . import desktopdata as data  # noqa: E402  (also puts KiteOS Files' modules on the path)
-from kitefiles import engine, names, thumbs, trash  # noqa: E402
+from kitefiles import engine, names, selectmode, thumbs, trash  # noqa: E402
+
+# The shared KiteOS UI helpers (kitetouch: the touch rule, the tick box):
+# /usr/lib/kite/ui, or the tree's own ui beside shell/ when run from it.
+for _ui in (os.environ.get("KITE_UI_LIB"),
+            os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "ui")):
+    if _ui and os.path.isfile(os.path.join(_ui, "kitetouch.py")):
+        if _ui not in sys.path:
+            sys.path.append(_ui)
+        break
+import kitetouch  # noqa: E402
 
 SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
 BACKGROUNDS = os.environ.get("KITE_BACKGROUNDS", "/usr/share/backgrounds/kite")
@@ -80,7 +115,9 @@ def log(text):
 def spawn(argv):
     """Start a program and forget it (GSubprocess reaps it)."""
     try:
-        Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE)
+        proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE)
+        from . import appscope          # an app in a scope of its own
+        appscope.move(proc.get_identifier(), argv[0])
         return True
     except GLib.Error as e:
         log("%s: %s" % (argv[0], e.message))
@@ -153,6 +190,14 @@ class Desktop:
         self.hover = None
         self.drop_target = None
         self.press = None              # (x, y, id, single, event) of the left press
+        self.press_touch = False       # ... made by a finger
+        # a finger's hold on an icon: it flashes (kitetouch.GrabFlash, drawn
+        # in on_draw) and keeps a grabbed look until the lift or the drag
+        self.flash = kitetouch.GrabFlash(self.queue_item)
+        self.tap = kitetouch.TapToOpen(on_hold=self.flash.start, on_unhold=lambda _i: self.flash.stop(),
+                                       on_select=self.hold_selects, on_cancel=self.touch_cancelled)
+        self.touch_saved = None        # the selection before a finger's press on the wallpaper
+        self.select_mode = False       # selection mode: tick boxes, a tap ticks
         self.band = None               # (x0, y0, x1, y1) of the rubber band
         self.band_base = set()
         self.drag_ids = []
@@ -255,7 +300,57 @@ class Desktop:
         self.entry.connect("key-press-event", self.on_entry_key)
         self.entry.connect("focus-out-event", self.on_entry_focus_out)
         self.layer.add_overlay(self.entry)
+        self.layer.add_overlay(self.build_select_pill())
         self.layer.show_all()
+
+    def build_select_pill(self):
+        """Selection mode's floating pill, centred above the taskbar: how
+        many icons are ticked, Select all, Done."""
+        pill = Gtk.Box(spacing=6)
+        pill.get_style_context().add_class("kite-desktop-selectpill")
+        pill.set_halign(Gtk.Align.CENTER)
+        pill.set_valign(Gtk.Align.END)
+        self.select_label = Gtk.Label(label=selectmode.HINT)
+        self.select_label.get_style_context().add_class("count")
+        pill.pack_start(self.select_label, False, False, 0)
+        for label, callback, cls in (("Select all", self.select_all, None),
+                                     ("Done", lambda: self.set_select_mode(False), "suggested-action")):
+            b = Gtk.Button(label=label)
+            if cls:
+                b.get_style_context().add_class(cls)
+            b.set_can_focus(False)       # the keys stay with the icons
+            b.connect("clicked", lambda _b, cb=callback: cb())
+            pill.pack_start(b, False, False, 0)
+        pill.show_all()
+        pill.set_no_show_all(True)
+        pill.hide()
+        self.select_pill = pill
+        return pill
+
+    def set_select_mode(self, on):
+        """Selection mode on or off (the menus' Select, the pill's Done,
+        Escape): every icon shows a tick box and a tap ticks it."""
+        on = bool(on)
+        if on == self.select_mode:
+            return
+        self.select_mode = on
+        self.tap.reset()
+        self.press = None
+        if on:
+            panel = self.area.get_margin_bottom()
+            self.select_pill.set_margin_bottom(panel + 16)
+            self.update_select_pill()
+            self.select_pill.show()
+        else:
+            self.select_pill.hide()
+        self.area.queue_draw()
+
+    def update_select_pill(self):
+        if self.select_mode:
+            self.select_label.set_text(selectmode.count_text(len([i for i in self.selected if i in self.items])))
+
+    def select_all(self):
+        self.redraw_selection(lambda: self.selected.update(self.places.keys()))
 
     def load_style(self):
         path = os.path.join(SHARE, "desktop.css")
@@ -665,6 +760,8 @@ class Desktop:
         cut = set(self.clipboard.cut_paths()) if self.clipboard is not None else set()
         accent = self.accent()
         soft = tuple(c + (1 - c) * 0.40 for c in accent)
+        flash = getattr(self, "flash", None)
+        flash = flash if flash is not None and flash.active else None
         single = len(self.selected) == 1
         # The one selected icon shows its whole name over its neighbours, so
         # it is drawn last.
@@ -702,14 +799,18 @@ class Desktop:
                 fill, edge = 0.44, 0.90
             elif ident == self.hover:
                 fill, edge = 0.20, 0.0
-            if fill:
+            # a finger's hold: the grabbed flash brightens the highlight to the
+            # accent itself and back (kitetouch.flash_level), then a firmer look
+            grab = flash.level(ident) if flash is not None else 0.0
+            if fill or grab:
                 rounded(cr, bx, y + 1.5, bw, bottom - y - 2, HUG_RADIUS)
-                cr.set_source_rgba(*(soft + (fill,)))
-                if edge:
+                colour = tuple(s_ + (a_ - s_) * grab for s_, a_ in zip(soft, accent))
+                cr.set_source_rgba(*(colour + (fill + (0.86 - fill) * grab,)))
+                if edge or grab:
                     # selected: the accent itself as a 1 px line round it
                     cr.fill_preserve()
-                    cr.set_source_rgba(*(accent + (edge,)))
-                    cr.set_line_width(1)
+                    cr.set_source_rgba(*(accent + (edge + (1.0 - edge) * grab,)))
+                    cr.set_line_width(1 + grab)
                     cr.stroke()
                 else:
                     cr.fill()
@@ -736,6 +837,12 @@ class Desktop:
                 cr.stroke()
             alpha = 0.5 if item.path and item.path in cut else 1.0
             self.draw_icon(cr, item, x + (w - self.px) / 2.0, top, alpha)
+            if self.select_mode:
+                # selection mode: the round tick box at the highlight's top left
+                radius = max(8, min(11, self.px // 5))
+                # on the wallpaper, as the names: a dark see-through inside, a white rim
+                kitetouch.paint_tick(cr, bx + 3 + radius, y + 4 + radius, radius, selected, accent,
+                                     (1, 1, 1, 0.9), (0, 0, 0, 0.3))
             if ident == self.rename_id:
                 continue
             tx = x + 3
@@ -743,7 +850,7 @@ class Desktop:
             # ring of five shadows smeared the letters). On a light part of
             # the wallpaper a soft dark plate goes behind the name so it
             # still reads (A2-10); a selected or hovered icon has its own fill.
-            if not fill and bottom <= y + h - 1:
+            if not fill and not grab and bottom <= y + h - 1:
                 pw = logical.width + 8
                 px_ = x + (w - pw) / 2.0
                 light_under = self.light_under(int(px_), int(text_y - 1), int(pw), int(logical.height + 2))
@@ -864,6 +971,34 @@ class Desktop:
         self.queue_item(old)
         self.queue_item(ident)
 
+    def toggle_tick(self, ident):
+        """Selection mode: tick or untick one icon."""
+        ticked = selectmode.toggled(self.selected, ident)
+        self.redraw_selection(lambda: (self.selected.clear(), self.selected.update(ticked)))
+        self.focus = self.anchor = ident
+
+    def hold_selects(self, ident):
+        """A finger rested on an icon that was not selected for
+        kitetouch.HOLD_MS: it is selected, and that is all (no grab)."""
+        if self.select_mode or self.press is None or self.press[2] != ident or ident is None:
+            return
+        self.select_only(ident)
+
+    def touch_cancelled(self):
+        """The compositor took the finger's touch back (its edge swipe, or a
+        held lift that becomes a right click): nothing it began stays, no
+        rubber band, and the selection from before a touch on the wallpaper
+        is put back."""
+        self.press = None
+        saved, self.touch_saved = self.touch_saved, None
+        if self.band is not None:
+            band, self.band = self.band, None
+            xs, ys = (band[0], band[2]), (band[1], band[3])
+            self.area.queue_draw_area(int(min(xs)) - 2, int(min(ys)) - 2,
+                                      int(max(xs) - min(xs)) + 5, int(max(ys) - min(ys)) + 5)
+        if saved is not None and saved != self.selected:
+            self.redraw_selection(lambda: (self.selected.clear(), self.selected.update(saved)))
+
     def select_only(self, ident):
         self.redraw_selection(lambda: (self.selected.clear(), ident and self.selected.add(ident)))
         self.focus = self.anchor = ident
@@ -871,6 +1006,8 @@ class Desktop:
     def redraw_selection(self, change):
         before = set(self.selected)
         change()
+        if self.select_mode:
+            self.update_select_pill()
         for ident in before ^ self.selected:
             self.queue_item(ident)
         if len(before) == 1 or len(self.selected) == 1:
@@ -897,26 +1034,81 @@ class Desktop:
         ident = self.hit(event.x, event.y)
         ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
         shift = bool(event.state & Gdk.ModifierType.SHIFT_MASK)
+        touch = kitetouch.is_touch(event)
+        if event.button == 3 and event.type == Gdk.EventType.BUTTON_PRESS and self.tap.active:
+            # a finger held and lifted: kite-touchpad cancelled the touch
+            # (no lift comes) and right-clicks here; the touch is over,
+            # nothing opens, and a rubber band it began goes away
+            self.tap.secondary()
+            self.press = None
+            if self.band is not None:
+                band, self.band = self.band, None
+                xs, ys = (band[0], band[2]), (band[1], band[3])
+                self.area.queue_draw_area(int(min(xs)) - 2, int(min(ys)) - 2,
+                                          int(max(xs) - min(xs)) + 5, int(max(ys) - min(ys)) + 5)
+        if not touch and event.type == Gdk.EventType.BUTTON_PRESS:
+            self.tap.reset()
         if event.button == 3:
+            # a right click, or a finger's long press (kite-touchpad); in
+            # selection mode the icon joins the ticked ones (selectmode.py)
+            if event.type != Gdk.EventType.BUTTON_PRESS:
+                return True
+            picked = selectmode.menu_pick(self.selected, ident, self.select_mode)
+            if picked != self.selected:
+                if ident is not None and ident not in self.selected:
+                    self.anchor = ident
+                self.redraw_selection(lambda: (self.selected.clear(), self.selected.update(picked)))
             if ident is not None:
-                if ident not in self.selected:
-                    self.select_only(ident)
                 self.focus = ident
                 self.show_icon_menu(event)
             else:
-                self.redraw_selection(self.selected.clear)
                 self.show_desktop_menu(event)
             return True
         if event.button != 1:
             return False
         if event.type == Gdk.EventType._2BUTTON_PRESS:
-            if ident is not None:
+            # GTK's double click is the mouse's; a finger opens by the touch
+            # rule (kitetouch.TapToOpen), and in selection mode nothing opens
+            if ident is not None and not touch and not self.select_mode:
                 self.press = None
                 self.open_ids([ident] if ident not in self.selected else self.selection())
             return True
         if event.type != Gdk.EventType.BUTTON_PRESS:
             return True
         self.keyboard = False
+        if self.select_mode:
+            self.press = None
+            if touch:
+                # a finger ticks on its quick lift (on_release), so an edge
+                # swipe ticks nothing
+                self.tap.press(ident, False, event.x, event.y, event.time, kitetouch.drag_px(self.area),
+                               hold=False)
+                self.press_touch = True
+                self.press = (event.x, event.y, ident, False, event.copy())
+                return True
+            if ident is not None:
+                self.toggle_tick(ident)
+            return True
+        if touch and not (ctrl or shift):
+            # a finger selects nothing on its press (an edge swipe starts as
+            # one, then the compositor cancels it): a quick tap selects on
+            # the lift (on_release), a tap on a selected icon opens it, a
+            # finger resting on an icon that is not selected for
+            # kitetouch.HOLD_MS selects it (hold_selects); held still on a
+            # SELECTED icon for HOLD_MS it is grabbed, and a slide then drags
+            # the selection (on_motion); held and lifted, the compositor's
+            # right click. A slide before the hold does nothing; on the
+            # wallpaper a slide past drag_px() draws the rubber band
+            self.tap.press(ident, ident is not None and ident in self.selected, event.x, event.y, event.time,
+                           kitetouch.drag_px(self.area))
+            self.press_touch = True
+            self.band = None
+            self.touch_saved = set(self.selected) if ident is None else None
+            if ident is not None:
+                self.focus = ident
+            self.press = (event.x, event.y, ident, False, event.copy())
+            return True
+        self.press_touch = touch
         single = False
         if ident is not None:
             if ctrl:
@@ -946,7 +1138,10 @@ class Desktop:
 
     def on_motion(self, _area, event):
         if self.press is None or not (event.state & Gdk.ModifierType.BUTTON1_MASK):
-            self.set_hover(self.hit(event.x, event.y))
+            # a finger leaves no hover behind (in selection mode a tap sets
+            # no press, and nothing would clear the hover after the lift)
+            if not kitetouch.is_touch(event):
+                self.set_hover(self.hit(event.x, event.y))
             return False
         x0, y0, ident, _single, start = self.press
         if self.band is not None:
@@ -961,7 +1156,23 @@ class Desktop:
             self.area.queue_draw_area(int(min(xs)) - 2, int(min(ys)) - 2,
                                       int(max(xs) - min(xs)) + 5, int(max(ys) - min(ys)) + 5)
             return True
-        if ident is not None and self.area.drag_check_threshold(int(x0), int(y0), int(event.x), int(event.y)):
+        if self.press_touch:
+            if ident is None and self.tap.state == self.tap.PASSIVE and not self.select_mode \
+                    and kitetouch.beyond_drag(self.area, x0, y0, event.x, event.y, True):
+                # a finger's slide on the wallpaper: the rubber band, from
+                # where it went down (a cancel puts the selection back)
+                self.redraw_selection(self.selected.clear)
+                self.band = (x0, y0, event.x, event.y)
+                self.band_base = set(self.selected)
+                return self.on_motion(_area, event)
+            # a finger drags only a SELECTED icon it held still for HOLD_MS
+            # and then moved past drag_px() (kitetouch's drag rule); before
+            # the hold, on an icon that was not selected, and in selection
+            # mode, a slide does nothing
+            if ident is None or self.tap.motion(event.x, event.y, event.time) != kitetouch.DRAG:
+                return True
+        if ident is not None and (self.press_touch or
+                                  kitetouch.beyond_drag(self.area, x0, y0, event.x, event.y, False)):
             self.drag_ids = self.selection()
             self.press = (x0, y0, ident, False, start)
             self.area.drag_begin_with_coordinates(self.targets,
@@ -973,6 +1184,28 @@ class Desktop:
         if event.button != 1:
             return False
         press, self.press = self.press, None
+        self.touch_saved = None
+        if kitetouch.is_touch(event) and self.tap.active:
+            ident = press[2] if press is not None else None
+            on_icon = self.tap.item is not None
+            wallpaper = self.tap.state == self.tap.PASSIVE and self.band is None
+            tapped = bool(event.time) and 0 <= event.time - self.tap.t0 < kitetouch.HOLD_MS \
+                and not self.tap.strayed(event.x, event.y)
+            decision = self.tap.release(event.x, event.y, event.time)
+            if self.select_mode:
+                if ident is not None and decision in (kitetouch.SELECT, kitetouch.OPEN):
+                    self.toggle_tick(ident)                # a quick tap ticks or unticks
+                return True
+            if decision == kitetouch.OPEN and ident is not None:
+                self.open_ids([ident] if ident not in self.selected else self.selection())
+            elif decision == kitetouch.SELECT and ident is not None:
+                self.select_only(ident)
+            if on_icon:
+                return True
+            if wallpaper:
+                if tapped:
+                    self.redraw_selection(self.selected.clear)   # a quick tap on the wallpaper
+                return True
         if self.band is not None:
             band = self.band
             self.band = None
@@ -1062,6 +1295,7 @@ class Desktop:
     def on_drag_end(self, _area, _context):
         self.drag_ids = []
         self.press = None
+        self.tap.cancel()
         self.set_drop_target(None)
 
     def set_drop_target(self, ident):
@@ -1303,7 +1537,8 @@ class Desktop:
 
     # ----------------------------------------------------------- opening --
     def launch_context(self):
-        return Gdk.Display.get_default().get_app_launch_context()
+        from . import appscope          # apps in a scope of their own
+        return appscope.launch_context()
 
     def open_ids(self, ids):
         for ident in ids:
@@ -1606,6 +1841,9 @@ class Desktop:
             self.refresh()
             return True
         if k == Gdk.KEY_Escape:
+            if self.select_mode:
+                self.set_select_mode(False)      # the ticked icons stay selected
+                return True
             self.redraw_selection(self.selected.clear)
             return True
         if k == Gdk.KEY_Menu or (k == Gdk.KEY_F10 and shift):
@@ -1677,6 +1915,13 @@ class Desktop:
             row.connect("activate", lambda *_a: GLib.idle_add(lambda: (callback(), False)[1]))
         menu.append(row)
         return row
+
+    def select_item(self, menu):
+        """The menus' selection entry: Select, or Done selecting in
+        selection mode (selectmode.menu_entry); never a check item."""
+        label, turn_on = selectmode.menu_entry(self.select_mode)
+        return self.item(menu, label, "object-select-symbolic",
+                         callback=lambda: self.set_select_mode(turn_on))
 
     @staticmethod
     def separator(menu):
@@ -1811,6 +2056,8 @@ class Desktop:
                       callback=lambda key=key: self.sort_now(key))
         self.item(menu, "Sort by", "view-sort-ascending-symbolic", submenu=sort)
         self.item(menu, "Refresh", "view-refresh-symbolic", self.refresh)
+        # selection mode, for a finger (the long press opens this menu)
+        self.select_item(menu)
         # Always there, greyed while there is nothing to paste (A1-29).
         self.item(menu, "Paste", "edit-paste-symbolic", lambda: self.paste(at), sensitive=bool(can_paste))
         self.separator(menu)
@@ -1861,8 +2108,12 @@ class Desktop:
             self.separator(menu)
             self.item(menu, "Set as desktop background", "preferences-desktop-wallpaper-symbolic",
                       lambda: self.set_background(one.path))
+        self.separator(menu)
+        # a long press on an icon opens this menu: Select starts selection
+        # mode with the icons it was opened on ticked; in the mode they have
+        # joined the ticked ones already, so it reads Done selecting
+        self.select_item(menu)
         if one is not None:
-            self.separator(menu)
             self.item(menu, "Properties", "document-properties-symbolic", lambda: self.properties(one.id))
         return menu
 

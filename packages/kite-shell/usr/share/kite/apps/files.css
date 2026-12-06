@@ -195,3 +195,15 @@ flowbox.kite-files-tiles > flowboxchild:selected {
 flowbox.kite-files-tiles > flowboxchild:focus { outline: none; box-shadow: inset 0 0 0 1px @kf_accent_line; }
 levelbar.kite-files-drive-bar block { min-height: 6px; }
 levelbar.kite-files-drive-bar.kite-full block.filled { background-color: #c42b1c; }
+
+/* ---- selection mode (Select): for a touch screen ----
+ * The Select button stays pressed in the accent's soft fill while the mode
+ * is on; a bar over the files says how many are ticked, with Select all and
+ * Done (the tick boxes themselves are drawn by view.py, kitetouch.paint_tick). */
+button.kite-files-tool:checked { background-color: @kf_accent_soft; color: @kf_accent; box-shadow: none; }
+.kite-files-selectbar {
+    padding: 6px 12px 6px 16px;
+    min-height: 32px;
+    background-color: mix(@kf_surface, @kf_accent, 0.14);   /* solid: the same over any layer */
+}
+.kite-files-selectbar-count { font-weight: 600; }

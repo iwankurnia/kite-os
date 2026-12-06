@@ -299,6 +299,9 @@ enable_hibernate_power_policy() {
 [Login]
 HandleLidSwitch=suspend-then-hibernate
 HandleLidSwitchExternalPower=suspend
+# A press of the power button while the desktop's shell is not running (its
+# menu takes the button otherwise): sleep, then hibernate, like the lid.
+HandlePowerKey=suspend-then-hibernate
 EOF
     cat > "$SLEEP_DROPIN" <<EOF
 # Written by $PROG once hibernation was configured.

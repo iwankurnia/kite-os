@@ -158,6 +158,24 @@ button.kite-title-tab-close:hover { background-color: alpha(@theme_fg_color, 0.0
 button.kite-title-tab-close:active { background-color: alpha(@theme_fg_color, 0.14); }
 .kite-title-tab-dot-slot { min-width: 22px; min-height: 22px; }
 .kite-title-tab-dot { min-width: 8px; min-height: 8px; border-radius: 999px; background-color: alpha(@theme_fg_color, 0.72); }
+/* A finger's hold grabbed the tab (kitetouch, owner 2026-12-07): the accent
+ * pulses over it twice in 350 ms, then a subtle grabbed look stays until the
+ * lift or the drag. Inset shadows tint over the tab's own background (the
+ * chosen tab's page colour too), in light, dark and mixed mode alike. GTK
+ * runs the animation only then, and not at all with its animations off;
+ * .grab-still is the shell's own Reduce motion. */
+@keyframes kite-grab-flash {
+    from { box-shadow: inset 0 0 0 1px alpha(@theme_selected_bg_color, 0.85), inset 0 0 0 999px alpha(@theme_selected_bg_color, 0.14); }
+    50%  { box-shadow: inset 0 0 0 2px @theme_selected_bg_color, inset 0 0 0 999px alpha(@theme_selected_bg_color, 0.42); }
+    to   { box-shadow: inset 0 0 0 1px alpha(@theme_selected_bg_color, 0.85), inset 0 0 0 999px alpha(@theme_selected_bg_color, 0.14); }
+}
+.kite-title-tab.grabbed .kite-title-tab-body,
+headerbar.kite-header .kite-title-tab.grabbed .kite-title-tab-body {
+    box-shadow: inset 0 0 0 1px alpha(@theme_selected_bg_color, 0.85), inset 0 0 0 999px alpha(@theme_selected_bg_color, 0.14);
+    animation: kite-grab-flash 175ms ease-in-out 2;
+}
+.kite-title-tab.grabbed.grab-still .kite-title-tab-body,
+headerbar.kite-header .kite-title-tab.grabbed.grab-still .kite-title-tab-body { animation: none; }
 scrolledwindow.kite-title-tab-scroller scrollbar { opacity: 0; min-height: 0; min-width: 0; }
 /* the arrows at the ends of a tab row that does not fit (24 px: 3 px) */
 headerbar.kite-header button.kite-title-tab-scroll {

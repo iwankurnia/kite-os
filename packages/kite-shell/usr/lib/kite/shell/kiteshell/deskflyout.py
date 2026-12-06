@@ -155,6 +155,9 @@ class Flyout:
         if event.detail == Gdk.NotifyType.INFERIOR:
             return False
         if entering:
+            from .taskbar import from_touch
+            if from_touch(event):
+                return False                     # a finger: no flyout (the tap opens Task view)
             self.hover.enter_button()
         else:
             self.hover.leave_button()

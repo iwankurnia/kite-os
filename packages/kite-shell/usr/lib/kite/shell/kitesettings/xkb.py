@@ -94,6 +94,7 @@ COMMANDS = {
     "files": (DESKTOP, "Open Files"),
     "terminal": (DESKTOP, "Open Terminal"),
     "tasks": (DESKTOP, "Open Task Manager"),
+    "safety": (DESKTOP, "Safety options: Task Manager, restart the desktop, sign out"),
     "settings": (DESKTOP, "Open Settings"),
     "screenshot": (DESKTOP, "Take a picture of the screen"),
     "screenshot_area": (DESKTOP, "Take a picture of part of the screen"),

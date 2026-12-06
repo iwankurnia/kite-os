@@ -6,6 +6,13 @@
     Flight mode       only with a radio (Wi-Fi, Bluetooth or mobile): every
                       radio off and back as it was (kiteshell/flight.py); the
                       Wi-Fi and Bluetooth tiles still switch their own radio
+    Mobile hotspot    only with a Wi-Fi card that can be an access point
+                      (NetworkManager): on = this computer's internet shared
+                      over Wi-Fi (kiteshell/hotspot.py: beside its own Wi-Fi
+                      connection on cards that can do both); its ">", a long
+                      press or a right click opens its page: name, password
+                      (shown on request, copied with a click), band and the
+                      devices connected. Flight mode turns it off.
     VPN tile          only when a VPN connection exists (NetworkManager): a
                       click connects the last one used (or disconnects), its
                       ">" opens a chooser of the VPNs, as Wi-Fi's does
@@ -51,7 +58,9 @@ do-not-disturb state, the media players) is listened to only while the card
 is open.
 
 Costs while idle: no timer. Wakes when the network, the battery's numbers or
-the volume change.
+the volume change. The hotspot's Controller (made with the NetworkManager
+client) only waits for "active connections changed"; it counts devices
+(`iw event`) only while the hotspot is on and this card is open.
 """
 import os
 
@@ -560,6 +569,7 @@ class Status:
         self.battery = None             # {"icon", "text", "percent"}, None without a battery
         self.volume = None              # {"icon", "percent", "muted"}, None without sound
         self.client = None              # NM.Client
+        self.hotspot = None             # hotspot.Controller, once NetworkManager answers
         self.nm_handlers = {}           # NM object -> [handler ids]
         self.ap = None
         self.upower = None
@@ -605,6 +615,12 @@ class Status:
                        "notify::activating-connection", "notify::wireless-enabled",
                        "device-added", "device-removed"):
             self.client.connect(signal, lambda *_a: self.update_network())
+        try:
+            from . import hotspot
+            # one for the shell; it takes away a kiteap0 a crash left behind
+            self.hotspot = hotspot.Controller(self.client, NM, tidy_at_start=True)
+        except Exception as e:
+            print("kiteshell.quick: hotspot: %s" % e)
         self.update_network()
 
     def watch(self, obj, *signals):
@@ -621,13 +637,15 @@ class Status:
         client = self.client
         state = None
         if client is not None and client.get_nm_running():
-            wifi = [d for d in client.get_devices() if d.get_device_type() == NM.DeviceType.WIFI]
+            from .hotspot import client_wifi_devices
+            wifi = client_wifi_devices(client.get_devices(), NM)        # not the hotspot's kiteap0
             for device in [o for o in self.nm_handlers if o not in wifi and o is not self.ap]:
                 self.unwatch(device)
             ap = None
             for device in wifi:
                 self.watch(device, "notify::active-access-point")
-                ap = ap or device.get_active_access_point()
+                if device.get_mode() != getattr(NM, "80211Mode").AP:    # not the hotspot it sends
+                    ap = ap or device.get_active_access_point()
             if ap is not self.ap:
                 if self.ap is not None:
                     self.unwatch(self.ap)
@@ -1052,6 +1070,11 @@ def sign_out():
     """End the session: logind's way, else by ending the compositor."""
     import signal
     import subprocess
+    try:                    # kite-shell-guard must not start the shell again
+        from . import app as shell_app
+        shell_app.mark_ending()
+    except Exception:       # outside the shell (tests, Settings): nothing to mark
+        pass
     for command in session_end_commands(os.environ.get("XDG_SESSION_ID")):
         try:
             if subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -1113,8 +1136,9 @@ def _make_card(app):
     # ------------------------------------------------------------ main page parts
     class Tile(Gtk.Box):
         """102 x 40: the icon (a click switches) and, for Wi-Fi and Bluetooth,
-        a ">" part that opens the chooser; the name under it, on two centred
-        lines when it needs them."""
+        a ">" part that opens the chooser (a long press or a right click on
+        the tile does too); the name under it, on two centred lines when it
+        needs them."""
 
         def __init__(self, title, on_toggle, on_more=None, more_tip=None):
             super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -1132,6 +1156,13 @@ def _make_card(app):
                 more.set_tooltip_text(more_tip or "Choose a %s" % ("network" if title == "Wi-Fi" else "device"))
                 more.connect("clicked", lambda _b: on_more())
                 self.face.pack_start(more, False, False, 0)    # the › at the right, no line before it
+                # As Windows 11: a long press (finger) or a right click on
+                # the tile opens what its › opens, and does not switch it.
+                self.long_press = Gtk.GestureLongPress.new(self.main)
+                self.long_press.set_touch_only(True)       # a slow mouse click still switches it
+                self.long_press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+                self.long_press.connect("pressed", self.on_long_press, on_more)
+                self.main.connect("button-press-event", self.on_button, on_more)
             # Wrapped to the tile's width (a small natural width, so a name
             # never widens its column); "…" only past the second line.
             self.label = label(title, "tile-title", wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
@@ -1141,6 +1172,18 @@ def _make_card(app):
             self.pack_start(self.label, False, False, 0)
             # The name is under the tile: a tooltip only while it is cut.
             tips.when_cut(self, self.label)
+
+        @staticmethod
+        def on_long_press(gesture, _x, _y, on_more):
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)     # no click after it
+            on_more()
+
+        @staticmethod
+        def on_button(_button, event, on_more):
+            if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:
+                on_more()
+                return True
+            return False
 
         def set(self, icon, text, on):
             self.icon.set_from_icon_name(icon, Gtk.IconSize.MENU)
@@ -1326,10 +1369,9 @@ def _make_card(app):
             client = self.card.status.client
             self.device = None
             if client is not None and client.get_nm_running():
-                for device in client.get_devices():
-                    if device.get_device_type() == self.card.NM.DeviceType.WIFI:
-                        self.device = device
-                        break
+                from .hotspot import client_wifi_devices
+                wifi = client_wifi_devices(client.get_devices(), self.card.NM)
+                self.device = wifi[0] if wifi else None
             if self.device is not None:
                 for signal in ("access-point-added", "access-point-removed", "notify::active-access-point",
                                "notify::state"):
@@ -1905,6 +1947,172 @@ def _make_card(app):
         def toggle_row(self, row):
             self.card.choose_power(row.key)
 
+    class HotspotPage(Page):
+        """The mobile hotspot (kiteshell.hotspot): the switch in the head;
+        what it is doing (or why it cannot start); the question when
+        turning it on would leave a Wi-Fi network; the network's name, its
+        password (dots until asked, a copy button), the band and the
+        devices connected; a link into Settings > Network."""
+
+        def __init__(self, card):
+            super().__init__(card, "Mobile hotspot", "network", "More hotspot settings")
+            self.secret = None                  # the password, read when the page opens
+            self.reveal = False
+            self.copied = 0
+            # above the list (always in view): what it is doing, the question
+            top = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "hotspot-body")
+            self.state = label("", "hotspot-state", xalign=0, wrap=True, max_width_chars=36)
+            top.pack_start(self.state, False, False, 0)
+            # the question (Windows asks too): Wi-Fi will be left
+            self.ask = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "hotspot-ask")
+            self.ask_text = label("", xalign=0, wrap=True, max_width_chars=36)
+            buttons = Gtk.Box(spacing=8)
+            yes = css(Gtk.Button(label="Turn on"), "action", "suggested")
+            yes.connect("clicked", lambda _b: self.answer(True))
+            no = css(Gtk.Button(label="Cancel"), "action")
+            no.connect("clicked", lambda _b: self.answer(False))
+            buttons.pack_end(yes, False, False, 0)
+            buttons.pack_end(no, False, False, 0)
+            self.ask.pack_start(self.ask_text, False, False, 0)
+            self.ask.pack_start(buttons, False, False, 0)
+            self.ask.show_all()
+            self.ask.set_no_show_all(True)
+            self.ask.hide()
+            top.pack_start(self.ask, False, False, 0)
+            top.show_all()
+            self.pack_start(top, False, False, 0)
+            self.reorder_child(top, 1)                      # under the head, as Bluetooth's question
+            body = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "hotspot-body")
+            grid = css(Gtk.Grid(column_spacing=12, row_spacing=2), "hotspot-details")
+            self.name = self.detail(grid, 0, "Network name")
+            self.secret_label = self.detail(grid, 1, "Password")
+            tools = Gtk.Box(spacing=2, valign=Gtk.Align.CENTER)
+            self.eye = css(Gtk.Button(), "round", "flat-round", "hotspot-tool")
+            self.eye.add(image("view-reveal-symbolic"))
+            self.eye.set_tooltip_text("Show the password")
+            self.eye.connect("clicked", lambda _b: self.show_secret(not self.reveal))
+            self.copy = css(Gtk.Button(), "round", "flat-round", "hotspot-tool")
+            self.copy.add(image("edit-copy-symbolic"))
+            self.copy.set_tooltip_text("Copy the password")
+            self.copy.connect("clicked", lambda _b: self.copy_secret())
+            tools.pack_start(self.eye, False, False, 0)
+            tools.pack_start(self.copy, False, False, 0)
+            grid.attach(tools, 2, 1, 1, 1)
+            self.band = self.detail(grid, 2, "Band")
+            self.devices_key = None
+            self.devices = self.detail(grid, 3, "Devices")
+            body.pack_start(grid, False, False, 0)
+            self.list.pack_start(body, False, False, 0)
+            body.show_all()
+            for part in (self.devices, self.devices_key):      # only while it is on
+                part.set_no_show_all(True)
+                part.hide()
+
+        def detail(self, grid, line, key):
+            name = label(key, "hotspot-key", xalign=0)
+            value = label("", "hotspot-value", xalign=0, ellipsize=Pango.EllipsizeMode.END, hexpand=True,
+                          selectable=False)
+            tips.when_cut(value, value)
+            grid.attach(name, 0, line, 1, 1)
+            # the password's line has its two buttons in a third column
+            grid.attach(value, 1, line, 1 if key == "Password" else 2, 1)
+            if key == "Devices":
+                self.devices_key = name
+            return value
+
+        @property
+        def hs(self):
+            return self.card.status.hotspot
+
+        def entered(self):
+            self.secret, self.reveal = None, False
+            if self.hs is not None:
+                self.hs.password(self.got_secret)
+            self.refresh()
+
+        def left(self):
+            self.secret, self.reveal = None, False         # not kept once the page is left
+            if self.copied:
+                GLib.source_remove(self.copied)
+                self.copied = 0
+            self.copy.get_child().set_from_icon_name("edit-copy-symbolic", Gtk.IconSize.MENU)
+
+        def got_secret(self, value):
+            if self.card.page != "hotspot":
+                return
+            self.secret = value
+            self.refresh()
+
+        def refresh(self):
+            hs = self.hs
+            if hs is None:
+                self.set_switch(False)
+                self.switch.set_sensitive(False)
+                self.state.set_text("The network service is not running.")
+                return
+            from . import hotspot
+            view = hs.view()
+            on = view["phase"] in (hotspot.ON, hotspot.STARTING)
+            self.set_switch(on)
+            self.switch.set_sensitive(view["phase"] != hotspot.STOPPING)
+            self.state.set_text(hotspot.state_words(view))
+            ctx = self.state.get_style_context()
+            (ctx.add_class if view["error"] and view["phase"] == hotspot.OFF else ctx.remove_class)("row-error")
+            self.ask_text.set_text(view["ask"])
+            self.ask.set_visible(bool(view["ask"]))
+            self.name.set_text(view["ssid"])
+            if self.secret:
+                self.secret_label.set_text(self.secret if self.reveal else "•" * len(self.secret))
+            else:
+                self.secret_label.set_text("Made when you first turn it on" if not view["saved"] else "…")
+            for button in (self.eye, self.copy):
+                button.set_sensitive(bool(self.secret))
+            band = hotspot.band_words(view["band"])
+            if view["channel"] and (view["mode"] == "share" or view["phase"] != hotspot.OFF):
+                band += ", channel %d" % view["channel"]   # sharing Wi-Fi: that network's
+            self.band.set_text(band)
+            counted = view["phase"] == hotspot.ON and view["devices"] is not None
+            self.devices.set_text("%d connected" % view["devices"] if counted else "")
+            self.devices.set_visible(counted)
+            self.devices_key.set_visible(counted)
+
+        def show_secret(self, on):
+            self.reveal = on
+            self.eye.get_child().set_from_icon_name("view-conceal-symbolic" if on else "view-reveal-symbolic",
+                                                    Gtk.IconSize.MENU)
+            self.eye.set_tooltip_text("Hide the password" if on else "Show the password")
+            self.refresh()
+
+        def copy_secret(self):
+            if not self.secret:
+                return
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(self.secret, -1)
+            self.copy.get_child().set_from_icon_name("object-select-symbolic", Gtk.IconSize.MENU)
+            self.copy.set_tooltip_text("Copied")
+            if self.copied:
+                GLib.source_remove(self.copied)
+            self.copied = GLib.timeout_add(1500, self.copy_done)
+
+        def copy_done(self):
+            self.copied = 0
+            self.copy.get_child().set_from_icon_name("edit-copy-symbolic", Gtk.IconSize.MENU)
+            self.copy.set_tooltip_text("Copy the password")
+            return False
+
+        def answer(self, yes):
+            if self.hs is not None:
+                self.hs.answer(yes)
+
+        def switched(self, on):
+            if self.hs is None:
+                return
+            # no refresh here: the Controller tells (a switch set again inside
+            # its own notify would come back as a second, opposite click)
+            if on:
+                self.hs.start()
+            else:
+                self.hs.stop()
+
     class Body(Gtk.Box):
         """The card's contents at QUICK_WIDTH (wider only if what is inside
         cannot shrink to it), so every page is the same width."""
@@ -2152,6 +2360,9 @@ def _make_card(app):
             self.wifi = Tile("Wi-Fi", self.toggle_wifi, lambda: self.show_page("wifi"))
             self.bt = Tile("Bluetooth", self.toggle_bluetooth, lambda: self.show_page("bluetooth"))
             self.flight = Tile("Flight mode", self.toggle_flight)
+            self.hotspot = Tile("Mobile hotspot", self.toggle_hotspot, lambda: self.show_page("hotspot"),
+                                "Hotspot details")
+            self.hotspot_viewing = False
             self.vpn = Tile("VPN", self.toggle_vpn, lambda: self.show_page("vpn"), "Choose a VPN")
             self.dnd = Tile("Do not disturb", self.toggle_dnd)
             from . import osk
@@ -2216,6 +2427,8 @@ def _make_card(app):
             self.stack.add_named(self.bt_page, "bluetooth")
             self.stack.add_named(self.vpn_page, "vpn")
             self.stack.add_named(self.out_page, "output")
+            self.hotspot_page = HotspotPage(self)
+            self.stack.add_named(self.hotspot_page, "hotspot")
 
             foot = css(Gtk.Box(spacing=0), "quick-foot")
             self.battery_box = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
@@ -2291,6 +2504,8 @@ def _make_card(app):
                 self.theme_page.left()
             elif old == "power":
                 self.power_page.left()
+            elif old == "hotspot":
+                self.hotspot_page.left()
             T = Gtk.StackTransitionType
             from . import motion
             how = motion.stack(T.SLIDE_LEFT if name != "main" else T.SLIDE_RIGHT) if animate else T.NONE
@@ -2307,6 +2522,8 @@ def _make_card(app):
                 self.theme_page.entered()
             elif name == "power":
                 self.power_page.entered()
+            elif name == "hotspot":
+                self.hotspot_page.entered()
             else:
                 self.refresh()
 
@@ -2349,6 +2566,7 @@ def _make_card(app):
             self.media.start()
             from . import shellconf
             shellconf.watch(self.on_choices)
+            self.view_hotspot(True)
             self.refresh()
 
         def hidden(self):
@@ -2357,6 +2575,7 @@ def _make_card(app):
             from . import shellconf
             shellconf.unwatch(self.on_choices)
             self.status.unlisten(self.refresh)
+            self.view_hotspot(False)
             self.bluetooth.stop()
             self.unwatch_vpns()
             if self.brightness is not None and self.brightness_handler:
@@ -2420,6 +2639,17 @@ def _make_card(app):
                 on = flight.is_on()
                 self.flight.set("airplane-mode-symbolic", "Flight mode", on)
                 wanted.append(self.flight)
+            hs = self.status.hotspot
+            if hs is not None and self.is_open and not self.hotspot_viewing:
+                self.view_hotspot(True)         # NetworkManager answered after the card opened
+            if hs is not None and hs.available():
+                from . import hotspot
+                view = hs.view()
+                self.hotspot.set("network-wireless-hotspot-symbolic", hotspot.tile_text(view),
+                                 view["phase"] in (hotspot.ON, hotspot.STARTING))
+                why = view["error"] or view["reason"]
+                self.hotspot.set_tooltip_text(why or None)
+                wanted.append(self.hotspot)
             vpn = vpn_state(self.vpns)
             if vpn is not None:
                 icon = "network-vpn-acquiring-symbolic" if vpn["busy"] else "network-vpn-symbolic"
@@ -2499,6 +2729,41 @@ def _make_card(app):
             network = self.status.network
             if network:
                 self.status.set_wifi(not network["wifi_on"])
+
+        # ---- the mobile hotspot (kiteshell.hotspot; the Controller is Status's) ----
+        def view_hotspot(self, on):
+            """While the card is open: follow the hotspot and count its devices."""
+            hs = self.status.hotspot
+            if hs is None or on == self.hotspot_viewing:
+                return
+            self.hotspot_viewing = on
+            if on:
+                hs.listen(self.on_hotspot)
+                hs.add_viewer()
+            else:
+                hs.unlisten(self.on_hotspot)
+                hs.remove_viewer()
+
+        def on_hotspot(self):
+            if not self.is_open:
+                return
+            hs = self.status.hotspot
+            if hs is not None and hs.view()["ask"] and self.page != "hotspot":
+                self.show_page("hotspot")       # the question is asked there
+            self.refresh_tiles()
+            if self.page == "hotspot":
+                self.hotspot_page.refresh()
+
+        def toggle_hotspot(self):
+            hs = self.status.hotspot
+            if hs is None:
+                return
+            from . import hotspot
+            view = hs.view()
+            if view["phase"] == hotspot.OFF and view["reason"]:
+                self.show_page("hotspot")       # says why it cannot start
+                return
+            hs.toggle()
 
         # ---- VPN (NetworkManager; listened to only while the card is open) ----
         def watch_vpns(self):

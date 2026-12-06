@@ -28,10 +28,36 @@ MODULES = ("wallpaper", "panel", "desktop", "notify", "osd", "start", "gestures"
            "tablet", "autobright")
 FIRST = ("wallpaper", "panel")
 DEBUG = bool(os.environ.get("KITE_SHELL_DEBUG"))
+# How the process ends, for kite-shell-guard: any end is followed by a new
+# start while the session goes on, except a second copy (ALREADY) and a
+# deliberate end for the session (mark_ending() first). A signal ends it
+# with 128 + the signal's number.
+ALREADY = 3
+ENDING_MARK = "shell-ending"
 
 
 def log(text):
     print("kite-shell: %s" % text, flush=True)
+
+
+def ending_path():
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+    return os.path.join(runtime, "kite", ENDING_MARK)
+
+
+def mark_ending():
+    """Say to kite-shell-guard that the shell is about to end for the rest
+    of the session (signing out), so it is not started again. The guard
+    ignores a mark older than two minutes."""
+    path = ending_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("%d\n" % os.getpid())
+        return True
+    except OSError as e:
+        log("ending mark: %s" % e)
+        return False
 
 
 def load_styles(names=STYLES, folder=None):
@@ -101,6 +127,7 @@ class Shell(Gtk.Application):
         self.parts = {}                        # module name -> what its start() returned
         self.pending = []
         self.restart_wanted = False            # the `restart` action: run again after quitting
+        self.exit_status = 0                   # 128 + N after signal N
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
@@ -115,7 +142,7 @@ class Shell(Gtk.Application):
             action.connect("activate", handler)
             self.add_action(action)
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-            GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, self.on_signal)
+            GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, self.on_signal, int(sig))
         for name in self.modules:
             if name in FIRST:
                 start_module(self, name)
@@ -144,7 +171,11 @@ class Shell(Gtk.Application):
                         log("%s: %s" % (name[10:], e))
         Gtk.Application.do_shutdown(self)
 
-    def on_signal(self):
+    def on_signal(self, sig=signal.SIGTERM):
+        """Quit cleanly (the parts' stop() run) and end with 128 + SIG, so
+        kite-shell-guard starts the shell again unless the session is ending
+        (a `kill` of a stuck shell must not leave the session without one)."""
+        self.exit_status = 128 + int(sig)
         self.quit()
         return GLib.SOURCE_REMOVE
 
@@ -190,7 +221,8 @@ def main(argv):
     except GLib.Error as e:
         log("cannot start: %s" % e.message)
         return 1
-    if app.get_is_remote():
+    remote = app.get_is_remote()
+    if remote:
         log("already running")          # run() only wakes the first copy and returns
     status = app.run(argv[:1])
     if app.restart_wanted:
@@ -198,7 +230,9 @@ def main(argv):
         sys.stdout.flush()
         sys.stderr.flush()
         os.execv(sys.executable, [sys.executable] + sys.argv)
-    return status
+    if remote:
+        return ALREADY                   # kite-shell-guard leaves the first copy be
+    return status or app.exit_status
 
 
 def run_alone(module_name, argv=None):

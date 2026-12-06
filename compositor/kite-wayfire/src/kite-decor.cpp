@@ -1250,8 +1250,20 @@ class kite_decor_t : public wf::plugin_interface_t
     // jumped there. Signals run in connection order and the plugin list puts
     // kite-decor before move (a per-output plugin also connects only when its
     // output exists), so this runs first. warp_cursor sends no pointer events.
+    // Once Wayfire has handled the touch the cursor goes back where it was
+    // (on_raw_touch_down_done): the move plugin has its grab point by then
+    // and follows the finger itself (move.cpp, get_global_input_coords), so
+    // the mouse pointer is never left under the finger, where its focus
+    // would make the tapped widget hover (kite-touch). That listener is
+    // connected here, while the touch-down is handled, so it comes last in
+    // the post-event signal, after kite-touch's: kite-touch's shield holds
+    // the pointer before the cursor goes back, and the surface under the
+    // resting mouse gets no enter (and no leave just after) from each tap.
+    // It disconnects itself once it has run.
+    std::optional<wf::pointf_t> warped_from;
+
     wf::signal::connection_t<wf::input_event_signal<wlr_touch_down_event>> on_raw_touch_down =
-        [] (wf::input_event_signal<wlr_touch_down_event> *ev)
+        [this] (wf::input_event_signal<wlr_touch_down_event> *ev)
     {
         if (!ev->event || (ev->event->touch_id != 0) || !ev->event->touch)
         {
@@ -1286,7 +1298,33 @@ class kite_decor_t : public wf::plugin_interface_t
             return;
         }
 
+        const wf::pointf_t was = wf::get_core().get_cursor_position();
+        if (!warped_from && !std::isnan(was.x) && !std::isnan(was.y))
+        {
+            warped_from = was;
+        }
+
         wf::get_core().warp_cursor({box.x + ev->event->x * box.width, box.y + ev->event->y * box.height});
+        if (warped_from && !restore_connected)
+        {
+            restore_connected = true;
+            wf::get_core().connect(&on_raw_touch_down_done);
+        }
+    };
+
+    bool restore_connected = false; // on_raw_touch_down_done is waiting for the post-event signal
+
+    wf::signal::connection_t<wf::post_input_event_signal<wlr_touch_down_event>> on_raw_touch_down_done =
+        [this] (wf::post_input_event_signal<wlr_touch_down_event>*)
+    {
+        on_raw_touch_down_done.disconnect();
+        restore_connected = false;
+        if (warped_from)
+        {
+            const wf::pointf_t back = *warped_from;
+            warped_from.reset();
+            wf::get_core().warp_cursor(back);
+        }
     };
 
     wf::signal::connection_t<wf::txn::new_transaction_signal> on_new_tx =

@@ -37,6 +37,10 @@ int main()
     expect(z.hit(205, 630) == -1, "the gap between is nobody's");
     expect(z.hit(99, 630) == -1, "left of the first");
     expect(z.hit(150, 599) == -1, "above the first");
+    // The zone itself (its size: a dragged window shrinks to it).
+    expect(z.zone_at(250, 630) && z.zone_at(250, 630)->width == 100 && z.zone_at(250, 630)->desktop == 1,
+        "zone_at gives the second thumbnail");
+    expect(z.zone_at(205, 630) == nullptr, "and nothing in the gap");
 
     // Overlap: the first wins.
     z.set(-1, {{0, 0, 50, 50, 4}, {25, 25, 50, 50, 5}});

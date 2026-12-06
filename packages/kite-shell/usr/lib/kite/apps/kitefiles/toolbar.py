@@ -7,7 +7,8 @@ a path) taking the free width, and the search field (a fixed 280 px, about
 a quarter of the default window) at its right.
 
 The command row: New (a menu), Cut, Copy, Paste, Rename and Delete as icon
-buttons, then Sort, View and "…" menus. The buttons follow the window's
+buttons, Select (selection mode: tick boxes, for touch), then Sort, View and
+"…" menus. The buttons follow the window's
 actions ("win.cut" ...), so they are greyed out exactly when the action is
 (nothing selected, a read-only folder)."""
 import gi
@@ -49,6 +50,8 @@ MENU_DECOR = {
     "win.new-text-file": ("document-new-symbolic", None),
     "win.folder-with": (None, None),
     "win.select-all": ("edit-select-all-symbolic", "<Control>a"),
+    "win.start-selecting": ("object-select-symbolic", None),
+    "win.done-selecting": ("object-select-symbolic", None),
     "win.reload": ("view-refresh-symbolic", "F5"),
     "win.new-folder": ("folder-new-symbolic", "<Control><Shift>n"),
     "win.new-window": ("window-new-symbolic", "<Control>n"),
@@ -143,6 +146,23 @@ def menu_button(label, icon, model, tooltip=None, chevron=True):
         kiteui.add_class(menu, "kite-files-menu")
     if tooltip and not label:
         b.set_tooltip_text(tooltip)
+    return b
+
+
+def toggle_button(label, icon, action):
+    """A labelled command-row button that stays pressed while its window
+    action's boolean state is on (Select: selection mode). No tooltip: its
+    words are on screen."""
+    b = Gtk.ToggleButton()
+    b.set_focus_on_click(False)
+    kiteui.add_class(b, "kite-round", "flat", "compact", "kite-files-tool", "labelled")
+    box = Gtk.Box(spacing=6)
+    box.pack_start(kiteui.icon_image(icon, 16), False, False, 0)
+    box.pack_start(Gtk.Label(label=label), False, False, 0)
+    box.set_halign(Gtk.Align.CENTER)
+    b.add(box)
+    b.set_valign(Gtk.Align.CENTER)
+    b.set_action_name(action)
     return b
 
 
@@ -285,6 +305,11 @@ class Toolbar(Gtk.Box):
                                   ("edit-rename-symbolic", "Rename (F2)", "win.rename"),
                                   ("edit-delete-symbolic", "Delete (Delete)", "win.remove")):
             cmd.pack_start(_icon_button(icon, tip, action), False, False, 0)
+        cmd.pack_start(separator(), False, False, 0)
+        # Selection mode, for a touch screen: each item shows a tick box and a
+        # tap ticks it (no Ctrl or Shift on a finger)
+        self.select = toggle_button("Select", "object-select-symbolic", "win.select-mode")
+        cmd.pack_start(self.select, False, False, 0)
         cmd.pack_start(separator(), False, False, 0)
         self.sort = menu_button("Sort", "view-sort-ascending-symbolic", sort_menu)
         self.view = menu_button("View", "view-grid-symbolic", view_menu)

@@ -59,6 +59,23 @@ def status_main():
     return 0
 
 
+def in_scope():
+    """The host is an app (several): it moves itself, once, into a scope of
+    its own, app-kite-apphost-<pid>.scope in the user's app.slice, with the
+    out-of-memory score apps have (kiteshell.appscope). D-Bus starts it in
+    the session bus's own service, whose memory is protected for the
+    session's helpers (session.slice). Its apps' windows share the scope; what
+    they start (a file opened from Files) stays in it as their children. One
+    asynchronous D-Bus call, sent at once; on any failure it stays where it is."""
+    try:
+        if apphost.SHELL_DIR not in sys.path:
+            sys.path.append(apphost.SHELL_DIR)
+        from kiteshell import appscope
+        return appscope.move(os.getpid(), "apphost")
+    except Exception:                           # noqa: BLE001 - the host runs all the same
+        return False
+
+
 def main(argv):
     if any(a in ("-h", "--help") for a in argv[1:]):
         print(__doc__.strip())
@@ -71,6 +88,7 @@ def main(argv):
         return 1
     faulthandler.enable()                       # a crash leaves its Python stack in the session log
     faulthandler.register(signal.SIGUSR2, all_threads=True)
+    in_scope()
 
     import gi
     gi.require_version("Gtk", "3.0")

@@ -3,6 +3,7 @@
 
   kite-tasks                  open it (Ctrl+Shift+Esc)
   kite-tasks --dump           print the app groups once, for tests and bug reports
+  kite-tasks --gpu            print the graphics chips and what used them over a second
   kite-tasks --help           this text
 
 Processes are grouped the way Windows does it: an app with everything it
@@ -18,6 +19,10 @@ while it is open come and go within 2 seconds. Memory is each
 process's private memory (RssAnon, like Windows' "private working set": a
 shared library is not counted again for every process), readable for every
 process without root. CPU is the share of the whole machine, as on Windows.
+GPU is, as on Windows, the busiest graphics engine (3D, Video ...) an app
+used, from the kernel's DRM fdinfo; the Performance tab has a page for each
+graphics chip. Linux shows that for your own processes only, all of them to
+the administrator.
 
 "Run as administrator" starts it again through pkexec (polkit action
 org.kiteos.tasks): then it can end other users' and system processes too.
@@ -69,9 +74,22 @@ SESSION_CONFIG_DIRS = "/usr/share/kite/shell/xdg-config:/usr/share/kite/xdg-conf
 # Start, notifications), the session scripts, the idle watcher and the lock
 # screen, plus what every session has (systemd, D-Bus, the keyring,
 # accessibility). Names as the kernel keeps them: 15 characters at most.
+# A script's process is named after its interpreter on current kernels
+# ("python3", "sh"), so the script's own name counts too (program_name()):
+# the guards that keep the shell and the idle watcher running are listed by
+# that name. The desktop's Python programs (kite-shell, kite-lock,
+# kite-greeter, kite-safety) also name themselves (kiteshell.procname), for
+# earlyoom's --avoid list; either name matches here.
 DESKTOP_SHELL = {"systemd", "(sd-pam)", "wayfire", "Xwayland", "kite-shell", "kite-session", "kite-autostart",
-                 "kite-idle", "swayidle", "kite-lock", "kite-greeter", "greetd", "cage", "dbus-run-sessio",
-                 "dbus-daemon", "dbus-broker", "at-spi-bus-laun", "at-spi2-registr", "gnome-keyring-d"}
+                 "kite-idle", "kite-idle-guard", "kite-shell-guard", "swayidle", "kite-lock", "kite-greeter",
+                 "kite-safety",
+                 "greetd", "cage", "dbus-run-sessio", "dbus-daemon", "dbus-broker", "at-spi-bus-laun",
+                 "at-spi2-registr", "gnome-keyring-d"}
+# Desktop processes that can be started again instead: the shell's row offers
+# "Restart the desktop" (kite-desktop-restart, which also works when the shell
+# is stuck: kite-shell-guard starts it again). Only for one's own session,
+# never from the administrator's window (it runs as root).
+DESKTOP_RESTART = {"kite-shell": ["kite-desktop-restart"]}
 INTERPRETERS = ("python", "perl", "ruby", "node", "sh", "bash", "dash")
 # One process that serves several KiteOS apps (Files, Text Editor, Settings
 # ...; /usr/lib/kite/apps/kite-apphost): its row says so, since ending it
@@ -321,6 +339,390 @@ def battery():
     return None
 
 
+# ---------------------------------------------------------- graphics chips --
+# Graphics use per app comes from DRM fdinfo (/proc/PID/fdinfo/N of an open
+# /dev/dri file): for each client of a chip the kernel keeps how long each
+# engine has been busy for it (i915, amdgpu: nanoseconds; xe: the chip's own
+# clock cycles against its total) and how much memory it holds. Anyone can
+# read it for their own processes, root for all, so without administrator
+# rights the figures count your own apps only. Nothing is read while Task
+# Manager is closed; open, it is read on the window's one-second tick: which
+# files of which process are the chip's is remembered, and a process's files
+# are looked through again only when it is new or every GPU_RESCAN seconds.
+UDEV = os.environ.get("KITE_UDEV", "/run/udev")
+POWER_STATE = os.environ.get("KITE_POWER_STATE", "/run/kite/power")      # kite-power's mode
+GPU_VENDORS = {"0x8086": "Intel", "0x1002": "AMD", "0x10de": "NVIDIA", "0x1af4": "Virtio", "0x15ad": "VMware",
+               "0x1234": "QEMU", "0x80ee": "VirtualBox"}
+# Display-only drivers (the firmware's frame buffer, USB display adapters): no engines, not a GPU
+GPU_SKIP_DRIVERS = {"simpledrm", "efidrm", "vesadrm", "ofdrm", "vkms", "vgem", "evdi", "udl", "gm12u320", "gud"}
+# Drivers known to report engine time in fdinfo; for any other (nvidia, nouveau ...) no client
+# with engine figures means "not reported", not "idle"
+GPU_BUSY_DRIVERS = {"i915", "xe", "amdgpu", "msm", "panfrost", "panthor", "v3d", "etnaviv", "lima", "powervr"}
+# The kernel's engine names (i915, xe, amdgpu) as Windows' Task Manager names them, in its order
+ENGINE_LABELS = {"render": "3D", "gfx": "3D", "rcs": "3D", "copy": "Copy", "bcs": "Copy", "dma": "Copy",
+                 "sdma": "Copy", "video": "Video", "vcs": "Video", "dec": "Video", "video-enhance": "Video Enhance",
+                 "vecs": "Video Enhance", "vpe": "Video Enhance", "enc": "Video Encode", "jpeg": "JPEG",
+                 "compute": "Compute", "ccs": "Compute"}
+ENGINE_ORDER = ("3D", "Copy", "Video", "Video Enhance", "Video Encode", "Compute", "JPEG")
+# The engines shown for a chip before any app has used it (so the page does not change shape)
+GPU_ENGINES = {"i915": ("3D", "Copy", "Video", "Video Enhance"), "xe": ("3D", "Copy", "Video", "Video Enhance"),
+               "amdgpu": ("3D", "Copy", "Video", "Video Encode")}
+# How often a process's open files are looked through again for new chip
+# files (a video starting opens one): seconds for a process that has some,
+# for one that has none, and the second look at a process just seen.
+GPU_RESCAN, GPU_RESCAN_IDLE, GPU_SECOND_LOOK = 10.0, 30.0, 3.0
+_MEM_KEY = re.compile(r"drm-(total|shared|resident|active|purgeable)-(.+)$")
+_SIZE_UNITS = {"": 1, "B": 1, "KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30, "TiB": 1 << 40}
+
+
+def _leading_int(text, default=0):
+    f = (text or "").split(None, 1)
+    return int(f[0]) if f and f[0].isdigit() else default
+
+
+def fdinfo_size(text):
+    """A memory figure of DRM fdinfo ("157484 KiB", "24 MiB", "0") in bytes."""
+    f = (text or "").split()
+    if not f or not f[0].isdigit():
+        return 0
+    return int(f[0]) * _SIZE_UNITS.get(f[1] if len(f) > 1 else "", 1)
+
+
+def parse_fdinfo(text):
+    """One DRM client from /proc/PID/fdinfo/N, or None for a file that is not
+    one: {driver, id, pdev, engines {name: ns}, cycles {name: (cycles, total
+    cycles)}, capacity {name: engines of that kind}, memory {region: {total,
+    shared, resident ...: bytes}}}."""
+    kv = {}
+    for line in (text or "").splitlines():
+        k, sep, v = line.partition(":")
+        if sep and k.startswith("drm-"):
+            kv[k.strip()] = v.strip()
+    if "drm-driver" not in kv:
+        return None
+    c = {"driver": kv["drm-driver"], "id": kv.get("drm-client-id"), "pdev": kv.get("drm-pdev"),
+         "engines": {}, "cycles": {}, "capacity": {}, "memory": {}}
+    cycles, totals, legacy = {}, {}, {}
+    for k, v in kv.items():
+        if k.startswith("drm-engine-capacity-"):
+            c["capacity"][k[20:]] = max(1, _leading_int(v, 1))
+        elif k.startswith("drm-engine-"):
+            c["engines"][k[11:]] = _leading_int(v)
+        elif k.startswith("drm-total-cycles-"):
+            totals[k[17:]] = _leading_int(v)
+        elif k.startswith("drm-cycles-"):
+            cycles[k[11:]] = _leading_int(v)
+        elif k.startswith("drm-memory-"):                 # amdgpu before the common keys: resident
+            legacy[k[11:]] = fdinfo_size(v)
+        else:
+            m = _MEM_KEY.match(k)
+            if m:
+                c["memory"].setdefault(m.group(2), {})[m.group(1)] = fdinfo_size(v)
+    for region, size in legacy.items():
+        c["memory"].setdefault(region, {}).setdefault("resident", size)
+    for name, n in cycles.items():
+        if name in totals:
+            c["cycles"][name] = (n, totals[name])
+    return c
+
+
+def dedicated_region(region):
+    """Video memory on the card (amdgpu "vram", i915/xe "local0"); anything
+    else (system0, stolen-system0, gtt, cpu) is the computer's own memory."""
+    return region.startswith(("vram", "local"))
+
+
+def client_memory(c):
+    """(dedicated, shared, shared with other clients) bytes a client holds."""
+    out = [0, 0, 0]
+    for region, m in c["memory"].items():
+        res = m.get("resident", m.get("total", 0))
+        if dedicated_region(region):
+            out[0] += res
+        else:
+            out[1] += res
+            out[2] += min(m.get("shared", 0), res)
+    return tuple(out)
+
+
+def engine_label(raw):
+    """3D, Copy, Video ... for the kernel's engine name (render, gfx, rcs ...)."""
+    base = re.sub(r"_\d+$", "", raw)
+    return ENGINE_LABELS.get(base) or base.replace("-", " ").replace("_", " ").capitalize()
+
+
+def engine_sort(label):
+    return (ENGINE_ORDER.index(label) if label in ENGINE_ORDER else len(ENGINE_ORDER), label)
+
+
+def by_label(raw):
+    """{kernel engine: %} -> {label: %}, in Windows' order. Two kernel engines
+    under one label (amdgpu enc and enc_1) show the busier one."""
+    out = {}
+    for name, pct in raw.items():
+        lab = engine_label(name)
+        out[lab] = max(out.get(lab, 0.0), pct)
+    return dict(sorted(out.items(), key=lambda kv: engine_sort(kv[0])))
+
+
+def combine(*engine_maps):
+    """Several processes' {(chip, kernel engine): %} added up (an app's
+    processes), each engine at most 100 %."""
+    out = {}
+    for m in engine_maps:
+        for k, v in (m or {}).items():
+            out[k] = min(100.0, out.get(k, 0.0) + v)
+    return out
+
+
+def busiest(engines):
+    """(%, chip, label) of the busiest engine, as Windows' GPU column shows
+    it; (0.0, None, "") when nothing ran."""
+    best = (0.0, None, "")
+    per = {}
+    for (slot, raw), pct in (engines or {}).items():
+        k = (slot, engine_label(raw))
+        per[k] = max(per.get(k, 0.0), pct)
+    for (slot, lab), pct in sorted(per.items(), key=lambda kv: (kv[0][0], engine_sort(kv[0][1]))):
+        if pct > best[0]:
+            best = (pct, slot, lab)
+    return best
+
+
+def udev_properties(subsystem, name):
+    """udev's database entry of a device (/run/udev/data/+pci:0000:00:02.0)."""
+    out = {}
+    for line in read(os.path.join(UDEV, "data", "+%s:%s" % (subsystem, name))).splitlines():
+        if line.startswith("E:") and "=" in line:
+            k, _, v = line[2:].partition("=")
+            out[k] = v
+    return out
+
+
+def gpu_name(vendor, model_db, vendor_db, driver):
+    """A name people know: "Intel Iris Xe Graphics" from udev's hardware
+    database ("TigerLake-LP GT2 [Iris Xe Graphics]"), else the maker."""
+    maker = GPU_VENDORS.get(vendor) or re.sub(
+        r"\s*\[[^\]]*\]|,?\s+(Inc\.?|Corporation|Corp\.?|Co\.,? Ltd\.?|Ltd\.?|GmbH)$", "", vendor_db).strip()
+    if model_db:
+        inner = re.search(r"\[([^\]]+)\]\s*$", model_db)
+        model = inner.group(1) if inner else model_db
+        return ("%s %s" % (maker, model)).strip() if maker and not model.startswith(maker) else model
+    if maker:
+        return "%s graphics" % maker
+    return "Graphics (%s)" % driver if driver else "Graphics"
+
+
+def gpus():
+    """The graphics chips, in card order, one per device: [{key, slot, card,
+    path, driver, vendor, name, model}]. Display-only devices (the
+    firmware frame buffer, USB display adapters) are left out."""
+    base = os.path.join(SYS, "class/drm")
+    try:
+        cards = [n for n in os.listdir(base) if re.match(r"card\d+$", n)]
+    except OSError:
+        return []
+    out, seen = [], set()
+    for card in sorted(cards, key=lambda n: int(n[4:])):
+        link = os.path.join(base, card, "device")
+        if not os.path.exists(link):
+            continue
+        dev = os.path.realpath(link)
+        slot = os.path.basename(dev)
+        drv = os.path.join(dev, "driver")
+        driver = os.path.basename(os.path.realpath(drv)) if os.path.exists(drv) else ""
+        if slot in seen or driver in GPU_SKIP_DRIVERS:
+            continue
+        seen.add(slot)
+        vendor = read(os.path.join(dev, "vendor")).strip()
+        sub = os.path.join(dev, "subsystem")
+        props = udev_properties(os.path.basename(os.path.realpath(sub)) if os.path.exists(sub) else "pci", slot)
+        model = props.get("ID_MODEL_FROM_DATABASE", "")
+        out.append({"key": "gpu:" + slot, "slot": slot, "card": os.path.join(base, card), "path": dev,
+                    "driver": driver, "vendor": vendor,
+                    "name": gpu_name(vendor, model, props.get("ID_VENDOR_FROM_DATABASE", ""), driver),
+                    "model": model})
+    return out
+
+
+def gpu_awake(g):
+    """False while the chip sleeps (runtime power management): then nothing
+    else of it is read, since reading some files wakes it."""
+    return read(os.path.join(g["path"], "power/runtime_status")).strip() != "suspended"
+
+
+def gpu_freq(g):
+    """(current, maximum now, the chip's own maximum) MHz of an awake chip,
+    None where not known: i915's gt0 (or the older card files), xe's
+    tile0/gt0, amdgpu's pp_dpm_sclk. The maximum now is below the chip's own
+    where it is capped (kite-power does in Battery saver)."""
+    gt, card, xe = (os.path.join(g["card"], "gt/gt0/rps_"), os.path.join(g["card"], "gt_"),
+                    os.path.join(g["path"], "tile0/gt0/freq0/"))
+    for cur, mx, top in ((gt + "act_freq_mhz", gt + "max_freq_mhz", gt + "RP0_freq_mhz"),
+                         (card + "act_freq_mhz", card + "max_freq_mhz", card + "RP0_freq_mhz"),
+                         (xe + "act_freq", xe + "max_freq", xe + "rp0_freq")):
+        c = read(cur).strip()
+        if c.isdigit():
+            m, t = read(mx).strip(), read(top).strip()
+            m = int(m) if m.isdigit() else None
+            return int(c), m, (int(t) if t.isdigit() else m)
+    mhz = []
+    for line in read(os.path.join(g["path"], "pp_dpm_sclk")).splitlines():
+        m = re.match(r"\s*\d+:\s*(\d+)\s*mhz(\s*\*)?", line, re.I)
+        if m:
+            mhz.append((int(m.group(1)), bool(m.group(2))))
+    if mhz:
+        top = max(v for v, _ in mhz)
+        return next((v for v, on in mhz if on), None), top, top
+    return None, None, None
+
+
+def gpu_device_figures(g):
+    """What an awake amdgpu chip says of itself, for everyone's use, not
+    only your own: {busy %, vram used, vram total} (empty elsewhere)."""
+    out = {}
+    for key, name in (("busy", "gpu_busy_percent"), ("vram_used", "mem_info_vram_used"),
+                      ("vram_total", "mem_info_vram_total")):
+        v = read(os.path.join(g["path"], name)).strip()
+        if v.isdigit():
+            out[key] = int(v)
+    return out
+
+
+class GpuSampler:
+    """Graphics use per process and per chip between two calls of sample().
+    After a call: pid_engines {pid: {(chip, kernel engine): %}}, engines
+    {chip: {kernel engine: %}}, memory {chip: {"dedicated", "shared"}},
+    users {chip: pids}, reporting {chips whose clients report engine time};
+    readable(pid) says whether the process could be looked at."""
+
+    def __init__(self, devices=None, rescan=GPU_RESCAN, rescan_idle=GPU_RESCAN_IDLE, second_look=GPU_SECOND_LOOK):
+        self.devices = gpus() if devices is None else devices
+        self.by_slot = {g["slot"]: g for g in self.devices}
+        self.rescan, self.rescan_idle, self.second_look = rescan, rescan_idle, second_look
+        self.files = {}           # pid -> {"start", "next", "looks", "fds": [(fd, client key, chip)], "denied"}
+        self.slot_of = {}         # "renderD128" -> chip
+        self.prev = {}            # client key -> (time, engines, cycles)
+        self.last = None
+        self.interval = 0.0
+        self.pid_engines, self.engines, self.memory, self.users = {}, {}, {}, {}
+        self.reporting = set()
+
+    def readable(self, pid):
+        f = self.files.get(pid)
+        return bool(f) and not f["denied"]
+
+    def chip_for(self, client, target):
+        if client.get("pdev") in self.by_slot:
+            return client["pdev"]
+        name = os.path.basename(target)
+        if name not in self.slot_of:
+            link = os.path.join(SYS, "class/drm", name, "device")
+            self.slot_of[name] = os.path.basename(os.path.realpath(link)) if os.path.exists(link) else None
+        return self.slot_of[name] if self.slot_of[name] in self.by_slot else client.get("pdev")
+
+    def scan(self, pid, f, now):
+        """Look through a process's open files for the chips' (/dev/dri/*):
+        one file per client is kept (a client's file is often open twice)."""
+        base = os.path.join(PROC, str(pid))
+        try:
+            names = os.listdir(os.path.join(base, "fd"))
+        except OSError:
+            f["denied"] = True                    # another user's process (or gone)
+            return {}
+        found = {}
+        for n in sorted(names, key=lambda x: int(x) if x.isdigit() else 0):
+            try:
+                target = os.readlink(os.path.join(base, "fd", n))
+            except OSError:
+                continue
+            if not target.startswith("/dev/dri/"):
+                continue
+            c = parse_fdinfo(read(os.path.join(base, "fdinfo", n)))
+            if c is None:
+                continue
+            slot = self.chip_for(c, target)
+            key = (slot, c["driver"], c["id"]) if c["id"] is not None else (slot, pid, n)
+            found.setdefault(key, (n, c, slot))
+        f["fds"] = [(n, key, slot) for key, (n, _c, slot) in found.items()]
+        # The next look: soon after the first one for a process that has just
+        # started (an app opens the chip as its window appears), then at
+        # intervals of a half to one and a half times the usual, so that the
+        # processes' looks spread over the ticks.
+        spread = 0.5 + ((pid * 7919 + f["looks"] * 104729) % 100) / 100.0
+        if f["looks"] == 0 and self.last is not None:
+            f["next"] = now + self.second_look * spread
+        else:
+            f["next"] = now + (self.rescan if found else self.rescan_idle) * spread
+        f["looks"] += 1
+        return {key: (c, slot) for key, (_n, c, slot) in found.items()}
+
+    def sample(self, procs, now=None):
+        """Read the clients of the processes PROCS ({pid: start time}) and
+        work out each one's use since the last call."""
+        now = time.monotonic() if now is None else now
+        for pid in [p for p, f in self.files.items() if procs.get(p) != f["start"]]:
+            del self.files[pid]                   # ended (or its number reused)
+        clients = {}                              # client key -> (pid, client, chip)
+        for pid in sorted(procs):
+            f = self.files.get(pid)
+            if f is None:
+                f = self.files[pid] = {"start": procs[pid], "next": now, "looks": 0, "fds": [], "denied": False}
+            if f["denied"]:
+                continue
+            if now >= f["next"]:
+                got = self.scan(pid, f, now)
+            else:
+                got = {}
+                for n, key, slot in f["fds"]:
+                    c = parse_fdinfo(read(os.path.join(PROC, str(pid), "fdinfo", n)))
+                    if c is None or (c["id"] is not None and key[2] != c["id"]):
+                        got = self.scan(pid, f, now)      # closed, or the number reused: look again
+                        break
+                    got[key] = (c, slot)
+            for key, (c, slot) in got.items():
+                clients.setdefault(key, (pid, c, slot))  # shared by two processes: the first one's
+        self.interval = now - self.last if self.last is not None else 0.0
+        self.last = now
+        pid_engines, engines, memory, users, prev = {}, {}, {}, {}, {}
+        shared_max = {}
+        for key, (pid, c, slot) in clients.items():
+            prev[key] = (now, c["engines"], c["cycles"])
+            users.setdefault(slot, set()).add(pid)
+            dev = engines.setdefault(slot, {})
+            for raw in list(c["engines"]) + list(c["cycles"]):
+                dev.setdefault(raw, 0.0)
+            if c["engines"] or c["cycles"]:
+                self.reporting.add(slot)
+            ded, sh, sh_others = client_memory(c)
+            m = memory.setdefault(slot, {"dedicated": 0, "shared": 0})
+            m["dedicated"] += ded
+            m["shared"] += max(0, sh - sh_others)     # buffers shared between apps (windows on
+            shared_max[slot] = max(shared_max.get(slot, 0), sh_others)   # screen): counted once
+            p = self.prev.get(key)
+            dt = now - p[0] if p else 0.0
+            if dt <= 0:
+                continue
+            use = {}
+            for raw, ns in c["engines"].items():
+                if raw in p[1]:
+                    use[raw] = max(0, ns - p[1][raw]) / (dt * 1e9) * 100.0 / c["capacity"].get(raw, 1)
+            for raw, (cyc, total) in c["cycles"].items():
+                old = p[2].get(raw)
+                if raw not in c["engines"] and old and total > old[1]:
+                    use[raw] = max(0, cyc - old[0]) / (total - old[1]) * 100.0 / c["capacity"].get(raw, 1)
+            mine = pid_engines.setdefault(pid, {})
+            for raw, pct in use.items():
+                pct = min(100.0, pct)
+                mine[(slot, raw)] = min(100.0, mine.get((slot, raw), 0.0) + pct)
+                dev[raw] = min(100.0, dev[raw] + pct)
+        for slot, extra in shared_max.items():
+            memory[slot]["shared"] += extra
+        self.prev = prev
+        self.pid_engines, self.engines, self.memory, self.users = pid_engines, engines, memory, users
+        return self
+
+
 # --------------------------------------------------------------- processes --
 class Proc:
     __slots__ = ("pid", "ppid", "uid", "comm", "exe", "argv", "ticks", "start", "mem", "threads", "state")
@@ -495,7 +897,8 @@ class AppIndex:
 
 def group_processes(procs, uid, index, window_pids=None, admin=False, window_apps=None):
     """Group processes into apps. Returns a list of dicts:
-    key, kind ('app', 'background' or 'system'), name, icon, pids, endable.
+    key, kind ('app', 'background' or 'system'), name, icon, pids, endable,
+    restart (the command that starts a desktop process again, or None).
     WINDOW_PIDS: processes that have a window (None: not known, then a
     matching .desktop file makes an app). ADMIN: any process but the desktop's
     own and init can be ended. WINDOW_APPS: {pid: app id} of the windows; a
@@ -508,7 +911,7 @@ def group_processes(procs, uid, index, window_pids=None, admin=False, window_app
             p = procs[pid]
             parent = procs.get(p.ppid)
             chain.append(pid)
-            if (p.comm in DESKTOP_SHELL or parent is None or parent.comm in DESKTOP_SHELL
+            if (is_desktop(p) or parent is None or is_desktop(parent)
                     or parent.uid != p.uid or parent.pid <= 1):
                 root_of[pid] = pid
                 break
@@ -527,7 +930,7 @@ def group_processes(procs, uid, index, window_pids=None, admin=False, window_app
         p = procs[r]
         prog = program_name(p)
         mine = p.uid == uid
-        shell = p.comm in DESKTOP_SHELL
+        shell = is_desktop(p)
         app = None
         if mine and not shell and prog in APP_HOSTS:
             app = APP_HOSTS[prog]
@@ -549,8 +952,22 @@ def group_processes(procs, uid, index, window_pids=None, admin=False, window_app
             "icon": app["icon"] if app else None,
             "pids": sorted(pids),
             "endable": not shell and r > 1 and (mine or admin),
+            "restart": restart_command(p, uid, admin),
         })
     return out
+
+
+def is_desktop(p):
+    """One of the desktop's own processes (DESKTOP_SHELL), by its kernel
+    name or, for a script, by the script's name."""
+    return p.comm in DESKTOP_SHELL or program_name(p) in DESKTOP_SHELL
+
+
+def restart_command(p, uid, admin=False):
+    """What starts desktop process P again ("Restart the desktop"), or None."""
+    if admin or p.uid != uid:
+        return None
+    return DESKTOP_RESTART.get(p.comm) or DESKTOP_RESTART.get(program_name(p))
 
 
 def app_windows(views):
@@ -752,6 +1169,44 @@ def dump():
         print("%-10s %-32s %3d proc %9s" % (g["kind"], g["name"][:32], len(g["pids"]), fmt_bytes(mem)))
 
 
+def gpu_report(seconds=1.0):
+    """Print the graphics chips and what used them over SECONDS (two
+    readings), with the time a reading took."""
+    procs = {pid: p.start for pid, p in list_procs().items()}
+    s = GpuSampler()
+    t0 = time.perf_counter()
+    s.sample(procs)
+    first = time.perf_counter() - t0
+    time.sleep(seconds)
+    t0 = time.perf_counter()
+    s.sample(procs)
+    again = time.perf_counter() - t0
+    if not s.devices:
+        print("no graphics chip found")
+    for i, g in enumerate(s.devices):
+        awake = gpu_awake(g)
+        cur, mx, top = gpu_freq(g) if awake else (None, None, None)
+        labels = by_label(s.engines.get(g["slot"], {}))
+        mem = s.memory.get(g["slot"], {})
+        print("GPU %d  %s  [%s, driver %s, %s]" % (i, g["name"], g["slot"], g["driver"] or "none",
+                                                 "awake" if awake else "asleep"))
+        if cur is not None:
+            print("  frequency %d MHz, at most %s MHz now, %s MHz top" % (cur, mx or "?", top or "?"))
+        print("  " + ("   ".join("%s %.1f%%" % kv for kv in labels.items()) if labels else
+                      "no engine figures" + ("" if g["slot"] in s.reporting or g["driver"] in GPU_BUSY_DRIVERS
+                                             else " (not reported by the driver)")))
+        print("  shared memory %s, dedicated %s, %d processes" % (
+            fmt_bytes(mem.get("shared", 0)), fmt_bytes(mem.get("dedicated", 0)), len(s.users.get(g["slot"], ()))))
+    names = list_procs()
+    rows = sorted(((busiest(e), pid) for pid, e in s.pid_engines.items()), reverse=True)
+    for (pct, slot, lab), pid in rows[:10]:
+        p = names.get(pid)
+        print("  %6.1f%%  %-14s %6d %s" % (pct, lab or "-", pid, program_name(p) if p else "?"))
+    print("%d processes, %d looked at, %d chip files; a reading took %.1f ms (first %.1f ms)" % (
+        len(procs), sum(1 for p in procs if s.readable(p)), sum(len(f["fds"]) for f in s.files.values()),
+        again * 1000, first * 1000))
+
+
 # ===================================================================== UI ==
 # The look is the shared KiteOS toolkit (kiteui + kite-ui.css) and
 # /usr/share/kite/apps/tasks.css. Compact: 720 x 500 by default (owner's
@@ -763,9 +1218,36 @@ def dump():
 # the theme's own base colour.
 COLOURS = {"cpu": None, "memory": (0.55, 0.22, 0.65), "swap": (0.80, 0.30, 0.55),
            "disk": (0.18, 0.55, 0.32),
-           "network": (0.80, 0.40, 0.10), "battery": (0.10, 0.55, 0.55)}
+           "network": (0.80, 0.40, 0.10), "battery": (0.10, 0.55, 0.55), "gpu": (0.16, 0.45, 0.85)}
 HEAT = (0.949, 0.663, 0.231)
 HISTORY = 60
+GPU_ENGINE_MIN_WIDTH = 760          # the process list's width from which the GPU engine column is shown
+GPU_OWN_ONLY = "Your own apps only: Linux shows the system's and other people's graphics use to the administrator."
+
+
+def gpu_cell(pct):
+    """The GPU column's text: "—" where it cannot be known (another user's
+    process), else the busiest engine's share."""
+    return "—" if pct is None else "%.1f%%" % pct
+
+
+def gpu_engine_cell(pct, slot, label, chips):
+    """The GPU engine column: "3D", or "GPU 1 - Video" with several chips
+    (Windows' words); empty while the app uses none."""
+    if pct is None or pct < 0.05 or not label:
+        return ""
+    slots = [g["slot"] for g in chips]
+    if len(slots) > 1 and slot in slots:
+        return "GPU %d - %s" % (slots.index(slot), label)
+    return label
+
+
+def gpu_freq_text(mhz):
+    """A frequency for the GPU page: "817 MHz", "idle" while the chip rests
+    (i915 says 0), "—" when not known."""
+    if mhz is None:
+        return "—"
+    return "idle" if mhz == 0 else "%d MHz" % mhz
 
 
 def heat_colour(frac, base=(1.0, 1.0, 1.0)):
@@ -988,7 +1470,7 @@ def main_ui(gtk_settings=None):
 
     # Tree columns
     (C_KEY, C_ICON, C_NAME, C_CPU, C_CPU_T, C_CPU_BG, C_MEM, C_MEM_T, C_MEM_BG, C_WEIGHT, C_HEADER, C_ORDER,
-     C_DISK, C_DISK_T, C_DISK_BG, C_NET, C_NET_T, C_NET_BG) = range(18)
+     C_DISK, C_DISK_T, C_DISK_BG, C_NET, C_NET_T, C_NET_BG, C_GPU, C_GPU_T, C_GPU_BG, C_GPU_ENG) = range(22)
 
     class TaskManager(kiteui.Window):
         def __init__(self, application=None):
@@ -1005,6 +1487,9 @@ def main_ui(gtk_settings=None):
             self.prev_ticks = {}
             self.prev_cpu = cpu_ticks()
             self.prev_proc_cpu = self.prev_cpu
+            # Graphics chips: read only while the window is open, on its tick
+            self.gpu = GpuSampler()
+            self.gpu_acc, self.gpu_acc_t, self.gpu_pid = {}, 0.0, {}
             self.ncpu = cpu_info()[1]
             self.rows = {}
             self.groups = {}
@@ -1040,6 +1525,11 @@ def main_ui(gtk_settings=None):
                                               tooltip="Quit the selected app or process (Delete)", compact=True)
             self.end_btn.set_sensitive(False)
             self.end_btn.connect("clicked", self.on_end_task)
+            # The shell's row: it cannot be ended, but started again (shown
+            # only while that row is selected).
+            self.restart_btn = kiteui.pill_button("Restart the desktop", icon="view-refresh-symbolic", compact=True)
+            self.restart_btn.set_no_show_all(True)
+            self.restart_btn.connect("clicked", self.on_restart_desktop)
             self.admin_btn = None
             if self.admin:
                 admin = kiteui.label("Administrator", "kite-chip", "accent")
@@ -1052,7 +1542,8 @@ def main_ui(gtk_settings=None):
                 self.admin_btn.connect("clicked", self.on_run_as_admin)
 
             for name, label, widget in (
-                    ("processes", "Processes", self.page("Processes", self.build_processes(), admin, self.end_btn)),
+                    ("processes", "Processes", self.page("Processes", self.build_processes(), admin,
+                                                         self.restart_btn, self.end_btn)),
                     ("performance", "Performance", self.page("Performance", self.build_performance())),
                     ("startup", "Start-up apps", self.page("Start-up apps", self.build_startup()))):
                 self.stack.add_titled(widget, name, label)
@@ -1217,11 +1708,11 @@ def main_ui(gtk_settings=None):
         # --------------------------------------------------- processes --
         def build_processes(self):
             self.store = Gtk.TreeStore(str, str, str, float, str, str, float, str, str, int, bool, int,
-                                       float, str, str, float, str, str)
+                                       float, str, str, float, str, str, float, str, str, str)
             self.filter = self.store.filter_new()
             self.filter.set_visible_func(self.visible)
             self.sorted = Gtk.TreeModelSort(model=self.filter)
-            for col in (C_NAME, C_CPU, C_MEM, C_DISK, C_NET):
+            for col in (C_NAME, C_CPU, C_MEM, C_DISK, C_NET, C_GPU):
                 self.sorted.set_sort_func(col, self.sort_func, col)
             self.sorted.set_sort_column_id(C_NAME, Gtk.SortType.ASCENDING)
             tv = Gtk.TreeView(model=self.sorted, enable_search=False, activate_on_single_click=False)
@@ -1238,6 +1729,9 @@ def main_ui(gtk_settings=None):
             name_col.set_expand(True)
             name_col.set_sort_column_id(C_NAME)
             tv.append_column(name_col)
+            gpu = (("GPU", C_GPU_T, C_GPU_BG, C_GPU,
+                    "The busiest graphics engine (3D, Video …) the app uses. "
+                    "Other users' processes only as administrator"),) if self.gpu.devices else ()
             for title, tcol, bgcol, scol, tip in (
                     ("CPU", C_CPU_T, C_CPU_BG, C_CPU, "Share of the whole processor"),
                     ("Memory", C_MEM_T, C_MEM_BG, C_MEM, "Private memory (what the app itself uses)"),
@@ -1245,7 +1739,7 @@ def main_ui(gtk_settings=None):
                      "Reading and writing storage. Other users' processes only as administrator"),
                     ("Network", C_NET_T, C_NET_BG, C_NET,
                      "TCP traffic. QUIC (UDP) traffic, which Brave uses for YouTube and Google, cannot be "
-                     "counted per app on Linux: Performance > Wi-Fi shows all traffic")):
+                     "counted per app on Linux: Performance > Wi-Fi shows all traffic")) + gpu:
                 r = Gtk.CellRendererText(xalign=1.0, xpad=8)
                 c = Gtk.TreeViewColumn(title, r, text=tcol, cell_background=bgcol, weight=C_WEIGHT)
                 c.set_min_width(76)
@@ -1253,6 +1747,16 @@ def main_ui(gtk_settings=None):
                 c.set_sort_column_id(scol)
                 tv.append_column(c)
                 c.get_button().set_tooltip_text(tip)
+            if self.gpu.devices:
+                r = Gtk.CellRendererText(xpad=8, ellipsize=Pango.EllipsizeMode.END)
+                c = Gtk.TreeViewColumn("GPU engine", r, text=C_GPU_ENG, weight=C_WEIGHT)
+                c.set_min_width(86)
+                c.set_sort_column_id(C_GPU_ENG)
+                tv.append_column(c)
+                c.get_button().set_tooltip_text("The graphics engine the app uses most")
+                # Only where there is room: at the default width the names come first
+                self.engine_col = c
+                tv.connect("size-allocate", self.on_tree_width)
             tv.get_selection().connect("changed", self.on_select)
             tv.connect("button-press-event", self.on_tree_click)
             sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
@@ -1263,6 +1767,11 @@ def main_ui(gtk_settings=None):
                 getattr(card, "set_margin_" + side)(12)
             card.set_margin_top(10)
             return card
+
+        def on_tree_width(self, _tv, alloc):
+            wide = alloc.width >= GPU_ENGINE_MIN_WIDTH          # the list's width does not depend on it
+            if wide != self.engine_col.get_visible():
+                GLib.idle_add(lambda: (self.engine_col.set_visible(wide), False)[1])
 
         def sort_func(self, model, a, b, col):
             # One list, no Apps / Background / System sections (owner's
@@ -1302,6 +1811,7 @@ def main_ui(gtk_settings=None):
             key = self.selected_key()
             g = self.target(key)
             self.end_btn.set_sensitive(bool(g and g["endable"]))
+            self.restart_btn.set_visible(bool(g and g.get("restart")))
 
         def target(self, key):
             """The group (or the single process) a row stands for."""
@@ -1314,7 +1824,8 @@ def main_ui(gtk_settings=None):
                 p = self.procs.get(pid)
                 if p:
                     return {"pids": [pid], "name": program_name(p),
-                            "endable": p.comm not in DESKTOP_SHELL and pid > 1 and (p.uid == self.uid or self.admin)}
+                            "endable": not is_desktop(p) and pid > 1 and (p.uid == self.uid or self.admin),
+                            "restart": restart_command(p, self.uid, self.admin)}
             return None
 
         def on_tree_click(self, tv, ev):
@@ -1324,6 +1835,10 @@ def main_ui(gtk_settings=None):
                     tv.get_selection().select_path(hit[0])
                     g = self.target(self.selected_key())
                     menu = Gtk.Menu()
+                    if g and g.get("restart"):
+                        again = Gtk.MenuItem(label="Restart the desktop")
+                        again.connect("activate", self.on_restart_desktop)
+                        menu.append(again)
                     item = Gtk.MenuItem(label="End task")
                     item.set_sensitive(bool(g and g["endable"]))
                     item.connect("activate", self.on_end_task)
@@ -1333,6 +1848,20 @@ def main_ui(gtk_settings=None):
                     menu.popup_at_pointer(ev)
                     return True
             return False
+
+        def on_restart_desktop(self, *_):
+            """The shell's row: start it again (kite-desktop-restart, also
+            when it is stuck); the apps stay open."""
+            g = self.target(self.selected_key())
+            cmd = g.get("restart") if g else None
+            if not cmd:
+                return
+            try:
+                subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            except OSError as e:
+                print("kite-tasks: %s: %s" % (cmd[0], e), file=sys.stderr)
+            GLib.timeout_add(1500, lambda: (self.refresh_processes(), False)[1])
 
         def on_end_task(self, *_):
             g = self.target(self.selected_key())
@@ -1399,6 +1928,7 @@ def main_ui(gtk_settings=None):
             self.groups = {g["key"]: g for g in groups}
             hung = hung_pids() if windows else set()
             total_mem = meminfo().get("MemTotal", 1)
+            gpu = self.gpu_since_refresh()
             seen = set()
             for g in groups:
                 gcpu = sum(cpu.get(p, 0.0) for p in g["pids"])
@@ -1408,21 +1938,23 @@ def main_ui(gtk_settings=None):
                 gnet = sum(net.get(p, 0.0) for p in g["pids"])
                 name = group_label(g["name"], g["pids"], hung)
                 icon = g["icon"] or ("application-x-executable" if g["kind"] != "system" else "system-run")
+                ggpu = self.gpu_use(gpu, g["pids"])
                 # apps (a window open) a little bolder, so they stand out in the one list
-                git = self.upsert(g["key"], None, icon, name, gcpu, gmem, total_mem, gdisk, gnet, g["kind"] == "app")
+                git = self.upsert(g["key"], None, icon, name, gcpu, gmem, total_mem, gdisk, gnet, g["kind"] == "app",
+                                  ggpu)
                 seen.add(g["key"])
                 if len(g["pids"]) > 1:
                     for pid in g["pids"]:
                         p = procs[pid]
                         k = "pid:%d" % pid
                         self.upsert(k, git, None, display_name(p) + "  ·  %d" % pid, cpu.get(pid, 0.0), p.mem,
-                                    total_mem, disk.get(pid), net.get(pid, 0.0))
+                                    total_mem, disk.get(pid), net.get(pid, 0.0), gpu=self.gpu_use(gpu, [pid]))
                         seen.add(k)
             # Traffic Linux cannot credit to an app (QUIC/UDP, e.g. Brave on
             # YouTube or Google): its own row, so the column adds up.
             it = self.upsert("net:other", None, "network-transmit-receive-symbolic", "Not per app (QUIC/UDP)",
                              0.0, 0, total_mem, None, getattr(self, "net_other", 0.0))
-            for col in (C_CPU_T, C_MEM_T, C_DISK_T):
+            for col in (C_CPU_T, C_MEM_T, C_DISK_T, C_GPU_T):
                 self.store.set_value(it, col, "")
             seen.add("net:other")
             for k in list(self.rows):
@@ -1469,7 +2001,25 @@ def main_ui(gtk_settings=None):
                 self.net_other = uncounted((card - prev_card) / el, rate) if prev_card is not None else 0.0
             proc.communicate_utf8_async(None, None, done)
 
-        def upsert(self, key, parent, icon, name, cpu, mem, total_mem, disk=None, net=0.0, bold=False):
+        def gpu_since_refresh(self):
+            """{pid: {(chip, engine): %}}: each process's mean graphics use
+            over the ticks since the last refresh of the list (kept when no
+            tick read the chips meanwhile)."""
+            if self.gpu_acc_t > 0:
+                self.gpu_pid = {pid: {k: v / self.gpu_acc_t for k, v in e.items()}
+                                for pid, e in self.gpu_acc.items()}
+                self.gpu_acc, self.gpu_acc_t = {}, 0.0
+            return self.gpu_pid
+
+        def gpu_use(self, gpu, pids):
+            """(%, chip, engine) of PIDS together; None when none of them
+            could be looked at (another user's processes)."""
+            if not any(self.gpu.readable(p) for p in pids):
+                return None
+            return busiest(combine(*(gpu.get(p) for p in pids)))
+
+        def upsert(self, key, parent, icon, name, cpu, mem, total_mem, disk=None, net=0.0, bold=False, gpu=None):
+            gpct = gpu[0] if gpu else None
             vals = {C_ICON: icon, C_NAME: name, C_CPU: cpu, C_CPU_T: "%.1f%%" % cpu,
                     C_CPU_BG: self.heat(cpu / 100.0), C_MEM: float(mem), C_MEM_T: fmt_bytes(mem),
                     C_MEM_BG: self.heat(mem / total_mem * 4),
@@ -1478,6 +2028,9 @@ def main_ui(gtk_settings=None):
                     C_DISK_BG: self.heat(disk / 10e6) if disk else None,
                     C_NET: net, C_NET_T: fmt_net(net),
                     C_NET_BG: self.heat(net / 2e6) if net else None,
+                    C_GPU: gpct if gpct is not None else -1.0, C_GPU_T: gpu_cell(gpct),
+                    C_GPU_BG: self.heat(gpct / 100.0) if gpct else None,
+                    C_GPU_ENG: gpu_engine_cell(gpct, gpu[1], gpu[2], self.gpu.devices) if gpu else "",
                     C_WEIGHT: int(Pango.Weight.SEMIBOLD if bold else Pango.Weight.NORMAL)}
             ref = self.rows.get(key)
             if ref and ref.valid():
@@ -1493,7 +2046,8 @@ def main_ui(gtk_settings=None):
             it = self.store.append(parent, [key, icon, name, cpu, vals[C_CPU_T], vals[C_CPU_BG], float(mem),
                                             vals[C_MEM_T], vals[C_MEM_BG], vals[C_WEIGHT], False, 0,
                                             vals[C_DISK], vals[C_DISK_T], vals[C_DISK_BG], net,
-                                            vals[C_NET_T], vals[C_NET_BG]])
+                                            vals[C_NET_T], vals[C_NET_BG], vals[C_GPU], vals[C_GPU_T],
+                                            vals[C_GPU_BG], vals[C_GPU_ENG]])
             self.rows[key] = Gtk.TreeRowReference.new(self.store, self.store.get_path(it))
             return it
 
@@ -1521,6 +2075,9 @@ def main_ui(gtk_settings=None):
             self.sync_disks()
             if self.iface:
                 self.add_resource("network", "Wi-Fi" if self.iface.startswith("wl") else "Ethernet", self.iface)
+            # A page for every graphics chip (two on laptops with a dedicated one), as Windows does
+            for i, g in enumerate(self.gpu.devices):
+                self.add_resource(g["key"], "GPU" if len(self.gpu.devices) == 1 else "GPU %d" % i, g["name"], gpu=g)
             if battery():
                 self.add_resource("battery", "Battery", "")
             self.tiles.connect("row-selected", lambda _l, r: r and self.detail.set_visible_child_name(r.key))
@@ -1549,9 +2106,10 @@ def main_ui(gtk_settings=None):
             self.tiles.remove(r["row"])
             self.detail.remove(r["page"])
 
-        def add_resource(self, key, label, subtitle, position=-1):
+        def add_resource(self, key, label, subtitle, position=-1, gpu=None):
             """A tile on the left and its page (graph, figures) on the right.
-            Drives come and go, so this also runs while the window is open."""
+            Drives come and go, so this also runs while the window is open.
+            GPU: a graphics chip's page also has a small graph per engine."""
             colour = COLOURS[key.split(":")[0]]
             row = Gtk.ListBoxRow()
             h = Gtk.Box(spacing=10)
@@ -1582,7 +2140,7 @@ def main_ui(gtk_settings=None):
             cap.pack_end(right, False, False, 0)
             page.pack_start(cap, False, False, 0)
             graph = Graph(colour)
-            graph.set_size_request(-1, 100 if key == "memory" else 140)
+            graph.set_size_request(-1, 100 if key == "memory" else 80 if gpu else 140)
             page.pack_start(graph, True, True, 0)
             swap = None
             if key == "memory":
@@ -1599,16 +2157,55 @@ def main_ui(gtk_settings=None):
             foot.pack_start(small_label("60 seconds", "kite-tasks-stat-label"), True, True, 0)
             foot.pack_end(small_label("0", "kite-tasks-stat-label", xalign=1.0), False, False, 0)
             page.pack_start(foot, False, False, 0)
+            engines = note = None
+            if gpu:
+                # Windows' small engine graphs (3D, Copy, Video, Video Enhance), in one row
+                engines = Gtk.Box(spacing=10, homogeneous=True, margin_top=4)
+                page.pack_start(engines, False, False, 0)
             grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=4,
                                min_children_per_line=2, column_spacing=16, row_spacing=6, margin_top=6)
             kiteui.add_class(grid, "kite-tasks-stats")
             page.pack_start(grid, False, False, 0)
+            if gpu:
+                note = small_label("", "kite-tasks-stat-label")
+                note.set_line_wrap(True)
+                note.set_max_width_chars(70)
+                note.set_no_show_all(True)
+                page.pack_start(note, False, False, 2)
             self.detail.add_named(page, key)
             row.show_all()
             page.show_all()
             self.res[key] = {"spark": spark, "value": val, "graph": graph, "grid": grid, "stats": {},
                              "cap_left": left, "cap_right": right, "swap": swap,
-                             "swap_cap": sr if swap else None, "row": row, "page": page, "mounts": []}
+                             "swap_cap": sr if swap else None, "row": row, "page": page, "mounts": [],
+                             "engines": engines, "engine": {}, "note": note, "gpu": gpu}
+            if gpu:
+                for lab in GPU_ENGINES.get(gpu["driver"], ("3D", "Copy", "Video", "Video Enhance")):
+                    self.engine_graph(key, lab)
+
+        def engine_graph(self, key, label):
+            """A small graph for one engine of a chip, its name and share
+            above it; None past the fourth (its use still counts in the
+            chip's)."""
+            r = self.res[key]
+            if label not in r["engine"]:
+                if len(r["engine"]) >= 4:
+                    return None
+                b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                cap = Gtk.Box(spacing=4)
+                name = kiteui.label(label, "kite-tasks-stat-label", ellipsize=True)
+                name.set_tooltip_text(label)
+                cap.pack_start(name, True, True, 0)
+                value = small_label("", "kite-tasks-stat-label", xalign=1.0)
+                cap.pack_end(value, False, False, 0)
+                b.pack_start(cap, False, False, 0)
+                graph = Graph(COLOURS["gpu"], small=True)
+                graph.set_size_request(-1, 30)
+                b.pack_start(graph, False, False, 0)
+                b.show_all()
+                r["engines"].pack_start(b, True, True, 0)
+                r["engine"][label] = (graph, value)
+            return r["engine"][label]
 
         def stats(self, key, pairs):
             """Show (label, value) pairs under the graph, updating in place."""
@@ -1708,6 +2305,8 @@ def main_ui(gtk_settings=None):
                                            ("Adapter", self.iface)])
                 self.prev_net = n
 
+            self.tick_gpu()
+
             if "battery" in self.res:
                 b = battery()
                 if b:
@@ -1719,6 +2318,74 @@ def main_ui(gtk_settings=None):
                     r["cap_right"].set_text("100%")
                     self.stats("battery", [("Charge", "%d%%" % b["capacity"]), ("Status", b["status"])])
             return True
+
+        def tick_gpu(self):
+            """Read the graphics chips' clients (only while the window is
+            shown) and update the chips' pages; the Processes list takes the
+            mean of these readings at its next refresh."""
+            if not self.gpu.devices or not self.get_visible():
+                return
+            if not self.procs:                      # the first tick, before the first list
+                self.procs = list_procs()
+            s = self.gpu.sample({pid: p.start for pid, p in self.procs.items()})
+            for pid, e in s.pid_engines.items():
+                acc = self.gpu_acc.setdefault(pid, {})
+                for k, v in e.items():
+                    acc[k] = acc.get(k, 0.0) + v * s.interval
+            self.gpu_acc_t += s.interval
+            if not s.interval:
+                return                              # one reading: no use to show yet
+            for g in s.devices:
+                r = self.res[g["key"]]
+                awake = gpu_awake(g)
+                own = gpu_device_figures(g) if awake else {}
+                labels = by_label(s.engines.get(g["slot"], {}))
+                known = g["slot"] in s.reporting or g["driver"] in GPU_BUSY_DRIVERS
+                util = own["busy"] if "busy" in own else max(labels.values(), default=0.0)
+                cur, mx, top = gpu_freq(g) if awake else (None, None, None)
+                mem = s.memory.get(g["slot"], {})
+                if known or "busy" in own:
+                    r["graph"].push(util)
+                    r["spark"].push(util)
+                for lab, pct in labels.items():
+                    shown = self.engine_graph(g["key"], lab)
+                    if shown:
+                        shown[0].push(pct)
+                        shown[1].set_text("%.0f%%" % pct)
+                for lab, (graph, value) in r["engine"].items():
+                    if lab not in labels:
+                        graph.push(0.0)
+                        value.set_text("0%" if known else "—")
+                r["engines"].set_visible(known)
+                if not awake:
+                    r["value"].set_text("Asleep")
+                elif known or "busy" in own:
+                    r["value"].set_text("%.0f%%" % util + ("  %d MHz" % cur if cur else ""))
+                else:
+                    r["value"].set_text("%d MHz" % cur if cur else g["driver"] or "—")
+                r["cap_left"].set_text("% Utilisation over 60 seconds (the busiest engine)" if known or "busy" in own
+                                       else "Utilisation: not reported by the %s driver" % (g["driver"] or "chip's"))
+                r["cap_right"].set_text("100%")
+                pairs = [("Utilisation", ("%.0f%%" % util if known or "busy" in own else "not reported")
+                          if awake else "asleep"),
+                         ("Frequency", gpu_freq_text(cur)), ("Maximum frequency", gpu_freq_text(mx)),
+                         ("Shared GPU memory", fmt_bytes(mem.get("shared", 0)))]
+                if "vram_total" in own or mem.get("dedicated"):
+                    pairs.append(("Dedicated GPU memory", fmt_bytes(own.get("vram_used", mem.get("dedicated", 0)))))
+                pairs += [("Processes using it", str(len(s.users.get(g["slot"], ())))),
+                          ("Driver", g["driver"] or "none")]
+                self.stats(g["key"], pairs)
+                notes = []
+                if not self.admin and "busy" not in own:
+                    notes.append(GPU_OWN_ONLY)
+                if mx and top and mx < top:
+                    notes.append("Its top speed is limited to %d MHz now%s; the chip can reach %d MHz." % (
+                        mx, " (Battery saver)" if read(POWER_STATE).strip() == "saving" else "", top))
+                if not known and "busy" not in own:
+                    notes.append("The %s driver does not say how busy the chip is, so only what is known is shown."
+                                 % (g["driver"] or "chip's"))
+                r["note"].set_text("  ".join(notes))
+                r["note"].set_visible(bool(notes))
 
         # ------------------------------------------------------ startup --
         def build_startup(self):
@@ -1776,6 +2443,9 @@ def main(argv):
         return 0
     if argv[:1] == ["--dump"]:
         dump()
+        return 0
+    if argv[:1] == ["--gpu"]:
+        gpu_report()
         return 0
     opts = parse_session_args(argv)
     if opts is None:

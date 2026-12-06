@@ -506,8 +506,9 @@ class Hang:
         if info is None:
             log("cannot reopen %s: no such app" % desktop)
             return
-        display = Gdk.Display.get_default()
-        context = display.get_app_launch_context() if display is not None else None
+        from . import appscope
+        # Started again in a scope of its own, apart from the desktop.
+        context = appscope.launch_context(info, Gdk.Display.get_default())
         try:
             info.launch([], context)
         except GLib.Error as e:

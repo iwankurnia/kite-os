@@ -14,8 +14,11 @@ proxy settings, org.gnome.system.proxy). VPNs have their own page (vpn.py).
 
 Flight mode (the shell's: `kite-shell-action flight-mode on|off`, its state
 in shell.ini, watched with one Gio file monitor while the page is on screen)
-and the mobile hotspot (a NetworkManager connection in mode "ap", shared
-IPv4, WPA2; it never starts by itself) are at the top and the bottom.
+and the mobile hotspot are at the top and the bottom. The hotspot is
+kiteshell.hotspot's Controller, as in quick settings (a NetworkManager
+connection "KiteOS hotspot" in mode "ap", shared IPv4, WPA2; beside the Wi-Fi
+connection on cards that can do both, through a second interface; it never
+starts by itself); this page has its own Controller only while on screen.
 """
 import gi
 
@@ -32,9 +35,11 @@ try:
     gi.require_version("NM", "1.0")
     from gi.repository import NM
     from .. import nmconn
+    from kiteshell import hotspot as shared_hotspot
 except (ValueError, ImportError):                   # libnm's bindings are not installed
     NM = None
     nmconn = None
+    shared_hotspot = None
 
 SCAN_EVERY = 20             # seconds, only while the page is on screen
 
@@ -91,7 +96,9 @@ class Page(BasePage):
             ("ip-settings", "IP settings", "fixed static ip address dns manual dhcp metered ipv6"),
             ("proxy", "Proxy", "proxy server pac script http"),
             ("hotspot", "Mobile hotspot", "share internet tethering access point phone"),
-            ("hotspot-edit", "Hotspot name and password", "ssid password band 5 ghz"))
+            ("hotspot-edit", "Hotspot name and password", "ssid password band 5 ghz"),
+            ("hotspot-password", "Hotspot password", "show copy key"),
+            ("hotspot-devices", "Devices on the hotspot", "connected phones clients"))
 
     def build(self):
         self.client = None
@@ -148,6 +155,9 @@ class Page(BasePage):
         widgets.show(self.proxy_section, proxy_schema() is not None)
 
         self.hotspot_busy = False
+        self.hs = None                      # kiteshell.hotspot.Controller while on screen
+        self.hotspot_secret = None
+        self.hotspot_reveal = False
         self.hotspot_switch = widgets.switch(False, self.on_hotspot)
         self.hotspot_row = self.row("hotspot", "", control=self.hotspot_switch,
                                     icon="network-wireless-hotspot-symbolic")
@@ -157,9 +167,23 @@ class Page(BasePage):
         hotspot_edit.connect("clicked", self.on_hotspot_edit)
         self.hotspot_edit_row = self.row("hotspot-edit", "", widgets.buttons(self.hotspot_name, hotspot_edit),
                                          icon="dialog-password-symbolic", title="Name and password")
+        self.hotspot_secret_label = kiteui.label("", "kite-muted", ellipsize=True)
+        self.hotspot_secret_label.set_max_width_chars(24)
+        self.hotspot_eye = kiteui.round_button("view-reveal-symbolic", "Show the password", compact=True)
+        self.hotspot_eye.connect("clicked", lambda *_: self.reveal_hotspot(not self.hotspot_reveal))
+        self.hotspot_copy = kiteui.round_button("edit-copy-symbolic", "Copy the password", compact=True)
+        self.hotspot_copy.connect("clicked", self.copy_hotspot)
+        self.hotspot_password_row = self.row("hotspot-password", None,
+                                             widgets.buttons(self.hotspot_secret_label, self.hotspot_eye,
+                                                             self.hotspot_copy),
+                                             icon="network-wireless-encrypted-symbolic", title="Password")
+        self.hotspot_devices_row = self.row("hotspot-devices", "", icon="smartphone-symbolic",
+                                            title="Connected devices")
         hotspot_card = kiteui.Card()
         hotspot_card.add_row(self.hotspot_row)
         hotspot_card.add_row(self.hotspot_edit_row)
+        hotspot_card.add_row(self.hotspot_password_row)
+        hotspot_card.add_row(self.hotspot_devices_row)
         self.hotspot_note = widgets.note("")
         self.hotspot_section = self.anchor("hotspot", widgets.section("Mobile hotspot", hotspot_card,
                                                                       self.hotspot_note))
@@ -193,6 +217,11 @@ class Page(BasePage):
         if not self.on_screen:
             return
         self.client = client
+        if shared_hotspot is not None:
+            self.hs = shared_hotspot.Controller(client, NM)
+            self.hs.listen(self.queue_refresh)
+            self.hs.add_viewer()
+            self.hs.password(self.got_hotspot_secret)
         for signal in ("device-added", "device-removed", "connection-added", "connection-removed",
                        "notify::wireless-enabled", "notify::wireless-hardware-enabled",
                        "notify::nm-running", "notify::primary-connection", "notify::active-connections"):
@@ -236,15 +265,21 @@ class Page(BasePage):
             if hasattr(obj, "kite_watched"):
                 obj.kite_watched = False
         self.handlers = []
+        if self.hs is not None:
+            self.hs.detach()                    # a hotspot that is on stays on (the shell keeps it)
+            self.hs = None
+        self.hotspot_secret, self.hotspot_reveal = None, False
         self.client = None
         self.pending = None
         self.busy_ssid = None
 
     # ----------------------------------------------------------------- devices --
     def wifi_device(self):
+        """The Wi-Fi card people connect with (not the hotspot's kiteap0)."""
         if self.client is None:
             return None
-        return next((d for d in self.client.get_devices() if isinstance(d, NM.DeviceWifi)), None)
+        return next((d for d in self.client.get_devices() if isinstance(d, NM.DeviceWifi)
+                     and d.get_iface() != shared_hotspot.AP_IFACE), None)
 
     def wired_devices(self):
         if self.client is None:
@@ -686,100 +721,100 @@ class Page(BasePage):
     def hotspot_connections(self):
         if self.client is None:
             return []
-        return [c for c in self.client.get_connections() if nmconn.is_hotspot(c)]
+        conn = shared_hotspot.our_connection(self.client.get_connections())
+        return [conn] if conn is not None else []
 
     def active_hotspot(self, wifi):
         active = wifi.get_active_connection() if wifi is not None else None
         conn = active.get_connection() if active is not None else None
         return active if conn is not None and nmconn.is_hotspot(conn) else None
 
-    def show_hotspot(self, wifi, wired):
-        can = wifi is not None and bool(wifi.get_capabilities() & NM.DeviceWifiCapabilities.AP)
+    def show_hotspot(self, wifi, _wired):
+        hs = self.hs
+        can = hs is not None and hs.available()
         widgets.show(self.hotspot_section, can)
         if not can:
             return
-        saved = self.hotspot_connections()
-        form = nmconn.hotspot_form(saved[0]) if saved else None
-        active = self.active_hotspot(wifi)
-        running = active is not None and wifi.get_state() == NM.DeviceState.ACTIVATED
-        starting = active is not None and not running
-        radio = self.client.wireless_get_enabled() and self.client.wireless_hardware_get_enabled()
-        self.hotspot_switch.set_quietly(active is not None)
-        self.hotspot_switch.set_sensitive(radio and not self.hotspot_busy)
-        if not radio:
-            words = "Turn Wi-Fi on to share a connection"
-        elif running:
-            words = "On: phones and other devices can join “%s”" % (form["ssid"] if form else "")
-        elif starting or self.hotspot_busy:
-            words = "Starting…"
+        H = shared_hotspot
+        view = hs.view()
+        phase = view["phase"]
+        if view["ask"] and not getattr(self, "hotspot_asking", False):
+            self.hotspot_asking = True
+            GLib.idle_add(self.ask_hotspot, view["ask"])
+        self.hotspot_switch.set_quietly(phase in (H.ON, H.STARTING))
+        self.hotspot_switch.set_sensitive(phase != H.STOPPING and (phase != H.OFF or not view["reason"]))
+        self.hotspot_row.set_subtitle(H.state_words(view))
+        self.hotspot_name.set_text(view["ssid"])
+        if view["saved"]:
+            band = H.band_words(view["band"] if phase != H.OFF else view["chosen_band"])
+            if view["mode"] == "share" and phase != H.OFF:
+                band += " (as your Wi-Fi)"
+            self.hotspot_edit_row.set_subtitle("Band: %s" % band)
         else:
-            words = "Off. Share this computer's internet connection with phones and other devices."
-        self.hotspot_row.set_subtitle(words)
-        if form:
-            self.hotspot_name.set_text(form["ssid"])
-            self.hotspot_edit_row.set_subtitle("Band: %s" % hotspot.band_words(form["band"]))
-        else:
-            self.hotspot_name.set_text(hotspot.default_name())
             self.hotspot_edit_row.set_subtitle("A password is made when you first turn it on")
-        cable = any(d.get_state() == NM.DeviceState.ACTIVATED for d in wired)
-        self.hotspot_note.set_text(
-            "This computer's Wi-Fi becomes the hotspot, so its own Wi-Fi connection is left while it is on; "
-            "the internet it shares comes from %s. A hotspot uses more battery." %
-            ("the wired connection" if cable else "a cable or a mobile modem"))
+        widgets.show(self.hotspot_password_row, view["saved"])
+        secret = self.hotspot_secret or ""
+        self.hotspot_secret_label.set_text(secret if self.hotspot_reveal else "•" * len(secret))
+        self.hotspot_eye.set_sensitive(bool(secret))
+        self.hotspot_copy.set_sensitive(bool(secret))
+        counted = phase == H.ON and view["devices"] is not None
+        widgets.show(self.hotspot_devices_row, counted)
+        if counted:
+            self.hotspot_devices_row.set_subtitle(
+                "None yet" if not view["devices"] else H.count_words(view["devices"]))
+        if view["mode"] == "share":
+            note = ("This computer stays on its Wi-Fi network and shares it: the hotspot uses the same "
+                    "band and channel. ")
+        elif view["mode"] == "own":
+            note = ("This computer's Wi-Fi becomes the hotspot, so it leaves any Wi-Fi network while it is "
+                    "on; the internet it shares comes from %s. " % (view["source"] or "a cable"))
+        else:
+            note = ""
+        self.hotspot_note.set_text(note + "A hotspot uses more battery: it is off until you turn it on.")
 
     def on_hotspot(self, on):
-        wifi = self.wifi_device()
-        if self.client is None or wifi is None:
+        if self.hs is None:
             return
         self.say("")
         if not on:
-            active = self.active_hotspot(wifi)
-            if active is not None:
-                self.client.deactivate_connection_async(active, None, self.on_hotspot_stopped, None)
+            self.hs.stop()
+            self.queue_refresh()
             return
-        saved = self.hotspot_connections()
-        self.hotspot_busy = True
-        if saved:
-            self.client.activate_connection_async(saved[0], wifi, None, None, self.on_hotspot_started, None)
-        else:
-            form = {"ssid": hotspot.default_name(), "password": hotspot.new_password(), "band": ""}
-            self.client.add_and_activate_connection_async(nmconn.hotspot_connection(form), wifi, None, None,
-                                                          self.on_hotspot_added, None)
+        self.hs.start()             # a question (Wi-Fi would be left) comes back through show_hotspot
         self.queue_refresh()
 
-    def on_hotspot_added(self, client, result, _data):
-        try:
-            client.add_and_activate_connection_finish(result)
-        except GLib.Error as e:
-            self.hotspot_failed(e.message)
-        self.hotspot_busy = False
+    def ask_hotspot(self, warn):
+        """Turning it on would leave the Wi-Fi network: ask first."""
+        yes = kiteui.confirm(self.window, "Turn on the mobile hotspot?", warn, ok="Turn on")
+        self.hotspot_asking = False
+        if self.hs is not None:
+            self.hs.answer(bool(yes))
+        self.queue_refresh()
+        return False
+
+    def got_hotspot_secret(self, value):
+        self.hotspot_secret = value
         self.queue_refresh()
 
-    def on_hotspot_started(self, client, result, _data):
-        try:
-            client.activate_connection_finish(result)
-        except GLib.Error as e:
-            self.hotspot_failed(e.message)
-        self.hotspot_busy = False
+    def reveal_hotspot(self, on):
+        self.hotspot_reveal = on
+        image = self.hotspot_eye.get_child()
+        if isinstance(image, Gtk.Image):
+            image.set_from_icon_name("view-conceal-symbolic" if on else "view-reveal-symbolic", Gtk.IconSize.MENU)
+        self.hotspot_eye.set_tooltip_text("Hide the password" if on else "Show the password")
         self.queue_refresh()
 
-    def on_hotspot_stopped(self, client, result, _data):
-        try:
-            client.deactivate_connection_finish(result)
-        except GLib.Error as e:
-            if self.on_screen:
-                self.say("The hotspot could not be turned off: %s" % e.message, "error")
-        self.queue_refresh()
-
-    def hotspot_failed(self, reason):
-        if self.on_screen:
-            self.say("The hotspot could not start: %s" % reason, "error")
+    def copy_hotspot(self, _button):
+        if self.hotspot_secret:
+            from gi.repository import Gdk
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(self.hotspot_secret, -1)
+            self.say("The hotspot's password is copied.")
 
     def on_hotspot_edit(self, _button):
         saved = self.hotspot_connections()
         if not saved:
             self.edit_hotspot(None, {"ssid": hotspot.default_name(), "password": hotspot.new_password(),
-                                     "band": ""})
+                                     "band": "bg"})
             return
         remote = saved[0]
 
@@ -804,7 +839,10 @@ class Page(BasePage):
         form.entry("ssid", "Network name", current["ssid"])
         form.entry("password", "Password", current["password"], password=True,
                    hint="At least 8 characters.")
-        form.drop("band", "Band", list(hotspot.BANDS), current.get("band") or "")
+        allowed = self.hs.view()["bands"] if self.hs is not None else ["bg"]
+        choices = [(b, words) for b, words in hotspot.BANDS if b in allowed]
+        band = current.get("band") if current.get("band") in allowed else "bg"
+        form.drop("band", "Band", choices, band)
         form.check = hotspot.check_hotspot
         values = form.ask()
         if values is None or self.client is None:
@@ -822,6 +860,8 @@ class Page(BasePage):
         except GLib.Error as e:
             if self.on_screen:
                 self.say("The hotspot settings were not saved: %s" % e.message, "error")
+        if self.hs is not None:
+            self.hs.password(self.got_hotspot_secret)
         self.queue_refresh()
 
     def on_hotspot_committed(self, remote, result, _data):
@@ -831,10 +871,10 @@ class Page(BasePage):
             if self.on_screen:
                 self.say("The hotspot settings were not saved: %s" % e.message, "error")
             return
-        wifi = self.wifi_device()
-        if wifi is not None and self.active_hotspot(wifi) is not None and self.client is not None:
-            # a running hotspot takes the new name and password by starting again
-            self.client.activate_connection_async(remote, wifi, None, None, self.on_hotspot_started, None)
+        if self.hs is not None:
+            self.hs.password(self.got_hotspot_secret)
+            if self.hs.phase == shared_hotspot.ON:
+                self.hs.restart()               # a running hotspot takes the new name and password
         self.queue_refresh()
 
     # ------------------------------------------------------------------ proxy --

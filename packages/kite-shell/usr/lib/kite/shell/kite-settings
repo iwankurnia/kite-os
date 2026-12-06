@@ -5,7 +5,7 @@
                            printers, display, graphics, sound,
                            notifications, appearance, accessibility, battery, keyboard,
                            touchpad, datetime, region, users,
-                           signin, apps, drivers, firmware, about)
+                           signin, apps, drivers, firmware, troubleshoot, about)
   kite-settings --list     the page ids
   kite-settings --help
 

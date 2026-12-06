@@ -10,6 +10,14 @@ case "$1" in
         rm -f /etc/tlp.d/62-kite-balanced.conf
         # and its drop-in that lets a second graphics chip sleep (by detection)
         rm -f /etc/tlp.d/63-kite-gpu.conf
+        # Ctrl+Alt+Delete on a text console back to Debian's (postinst masked
+        # it once): only our own mask, never one an administrator set.
+        if [ -e /var/lib/kite/ctrl-alt-del-masked ]; then
+            if [ "$(readlink /etc/systemd/system/ctrl-alt-del.target 2>/dev/null)" = /dev/null ]; then
+                systemctl unmask ctrl-alt-del.target >/dev/null 2>&1 || true
+            fi
+            rm -f /var/lib/kite/ctrl-alt-del-masked
+        fi
         ;;
 esac
 if [ "$1" = purge ]; then
@@ -20,11 +28,14 @@ if [ "$1" = purge ]; then
     grub_dropin=/etc/default/grub.d/kite-resume.cfg
     had_dropin=
     [ -e "$grub_dropin" ] && had_dropin=1
+    # grub.cfg still marks each boot for the failed-boot menu (the script
+    # itself, a conffile, has gone with the purge): rebuild it too.
+    grep -q 'kite-failed-boot 1' /boot/grub/grub.cfg 2>/dev/null && had_dropin=1
     rm -f "$grub_dropin" \
           /etc/systemd/logind.conf.d/70-kite-hibernate.conf \
           /etc/systemd/sleep.conf.d/70-kite-hibernate.conf
     # The GRUB drop-in only takes effect through grub.cfg: rebuild it so the
-    # resume= parameters go too.
+    # resume= parameters (and the failed-boot mark) go too.
     if [ -n "$had_dropin" ] && command -v update-grub >/dev/null 2>&1; then
         update-grub || true
     fi

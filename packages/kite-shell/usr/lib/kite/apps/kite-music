@@ -100,6 +100,7 @@ def make_app():
     from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gst, GstPbutils, Gtk, Pango, PangoCairo
     Gst.init(None)
     common.use_toolkit()
+    import kitetouch
     import kiteui
 
     kiteui.init(PRGNAME, extra_css=common.APPS_CSS)
@@ -317,7 +318,15 @@ def make_app():
                 col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
                 col.set_min_width(80)
             view.append_column(col)
-        view.connect("row-activated", lambda v, p, _c: on_activate(v, p.get_indices()[0]))
+        view.connect("row-activated", kitetouch.unless_touch(lambda v, p, _c: on_activate(v, p.get_indices()[0])))
+
+        # touch (kitetouch): a tap selects a song, a tap on the selected song
+        # plays it (a double tap still does), a long touch is the menu
+        def song_at(x, y):
+            hit = view.get_path_at_pos(int(x), int(y))
+            return hit[0] if hit else None
+        kitetouch.attach(view, song_at, lambda p: view.get_selection().path_is_selected(p),
+                         lambda p: on_activate(view, p.get_indices()[0]))
 
         def pressed(v, event):
             if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:
@@ -1046,7 +1055,8 @@ def make_app():
                 self.app.next()
             elif ctrl and key == Gdk.KEY_Left:
                 self.app.previous()
-            elif alt and key == Gdk.KEY_Left or (key == Gdk.KEY_BackSpace and not typing and self.detail):
+            elif (alt and key == Gdk.KEY_Left) or key == Gdk.KEY_Back \
+                    or (key == Gdk.KEY_BackSpace and not typing and self.detail):   # XF86Back: the left-edge swipe
                 self.go_back()
             elif key == Gdk.KEY_space and not typing:
                 self.app.play_pause()

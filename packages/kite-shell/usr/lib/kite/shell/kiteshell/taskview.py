@@ -38,6 +38,16 @@ surfaces (namespace `kite-taskview`, layer OVERLAY):
 scale cannot open on a desktop without windows; Task view then shows the
 strip alone over a dimmed screen with "No windows on this desktop".
 
+Touch (owner, 2026-12-07): a finger swiped sideways anywhere in Task view
+goes to the next desktop (leftwards) or the previous one (rightwards),
+Task view staying open as with the desktop keys. On empty space the
+backdrop below takes the touch (`backdrop_touch`); on a window the
+compositor does (kite-scale-titles, kite-taskview-touch.hpp: a tap picks the
+window, touch and hold grabs it, it shrinks over a desktop card and a lift
+there moves it to that desktop) and sends {"event": "swipe", "step": 1|-1}
+on the drop watch, which this module turns into the same desktop step. The
+distances are the compositor's (TAP_SLOP, SWIPE_PX, FLICK_PX in 250 ms).
+
 A click on empty space closes Task view, as in Windows (scale itself
 ignores it): a clear surface (layer TOP) lies over the screen and takes
 clicks everywhere but where scale shows a window, worked out from the
@@ -108,7 +118,27 @@ STRIP_MARGIN = 10 - SHADOW   # the strip's bottom margin (layer-shell); negative
 ZONES_MS = 60            # the strip's places are sent this long after the last change of its layout
 
 
+# A finger on the backdrop (the same distances as kite-taskview-touch.hpp).
+TAP_SLOP = 14
+SWIPE_PX = 60
+FLICK_PX = 30
+FLICK_MS = 250
+SWIPE_RATIO = 1.2
+
+
 # ------------------------------------------------------------ pure logic --
+
+def backdrop_touch(dx, dy, ms):
+    """What a finger that went down on empty space and lifted DX, DY px away
+    MS later was: "tap" (Task view closes, as a click there), 1 (swiped left:
+    the next desktop), -1 (right: the previous one) or None."""
+    import math
+    if math.hypot(dx, dy) <= TAP_SLOP:
+        return "tap"
+    if abs(dx) >= SWIPE_RATIO * abs(dy) and (abs(dx) >= SWIPE_PX or (abs(dx) >= FLICK_PX and ms <= FLICK_MS)):
+        return 1 if dx < 0 else -1
+    return None
+
 
 def thumb_size(output_width, output_height, count, has_new, largest=128):
     """Size of one desktop's picture in the strip: at most LARGEST px wide
@@ -404,10 +434,16 @@ def new_desktop_card(thumb, on_click):
     column.pack_start(frame, False, False, 0)
     column.pack_start(slot, False, False, 0)
     box.add(column)
-    box.connect("enter-notify-event", lambda *_a: frame.get_style_context().add_class("hover"))
+    box.connect("enter-notify-event", lambda _b, e: _touch(e) or frame.get_style_context().add_class("hover"))
     box.connect("leave-notify-event", lambda *_a: frame.get_style_context().remove_class("hover"))
     box.connect("button-release-event", lambda _b, e: e.button == 1 and on_click())
     return box
+
+
+def _touch(event):
+    """An enter made from a finger: no hover frame (owner, 2026-12-07)."""
+    from .taskbar import from_touch
+    return from_touch(event)
 
 
 def rounded(cr, x, y, w, h, r):
@@ -652,6 +688,7 @@ class TaskView:
         self.drop_hover = -1              # the desktop whose thumbnail a dragged tile is over
         self.zones_timer = 0
         self.closed_by_press = False      # a press on the taskbar closed it (see pressed_on_bar)
+        self.touch = None                 # a finger on the backdrop: (sequence, x, y, time) or "many"
         for name, handler in (("task-view", lambda *_a: self.toggle()),
                               ("desktop-new", lambda *_a: self.key_new()),
                               ("desktop-close", lambda *_a: self.key_close()),
@@ -1310,6 +1347,12 @@ class TaskView:
             self.send_zones({"zones": []})
 
     def on_drop_event(self, event):
+        if event.get("event") == "swipe":
+            # a finger swiped sideways over a window (kite-scale-titles)
+            step = event.get("step")
+            if step in (1, -1) and self.open:
+                self.key_step(step)
+            return
         if event.get("event") != "drop-target":
             return
         desktop = event.get("desktop")
@@ -1399,9 +1442,35 @@ class TaskView:
         self.backdrop.add(empty)
         self.empty = empty
         self.backdrop.connect("draw", self.draw_backdrop)
-        self.backdrop.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
-        self.backdrop.connect("button-press-event", lambda *_a: self.close() or True)
+        self.backdrop.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.TOUCH_MASK)
+        self.backdrop.connect("button-press-event", self.on_backdrop_press)
+        self.backdrop.connect("touch-event", self.on_backdrop_touch)
         self.backdrop.connect("key-press-event", self.on_backdrop_key)
+
+    def on_backdrop_press(self, _w, event):
+        """A click on empty space closes Task view; a finger is decided when
+        it lifts (on_backdrop_touch), so it can swipe instead."""
+        if not _touch(event):
+            self.close()
+        return True
+
+    def on_backdrop_touch(self, _w, event):
+        kind = event.get_event_type()
+        sequence = event.get_event_sequence()
+        ok, x, y = event.get_root_coords()
+        if kind == Gdk.EventType.TOUCH_BEGIN:
+            self.touch = (sequence, x, y, event.get_time()) if self.touch is None else "many"
+        elif kind == Gdk.EventType.TOUCH_END:
+            touch, self.touch = self.touch, None
+            if isinstance(touch, tuple) and touch[0] == sequence and ok:
+                what = backdrop_touch(x - touch[1], y - touch[2], event.get_time() - touch[3])
+                if what == "tap":
+                    self.close()
+                elif what in (1, -1) and self.open:
+                    self.key_step(what)
+        elif kind == Gdk.EventType.TOUCH_CANCEL:
+            self.touch = None                # kite-touchpad's long press took it (its right click closes)
+        return True
 
     def draw_backdrop(self, win, cr):
         """The screen dimmed a little on a desktop without windows; clear

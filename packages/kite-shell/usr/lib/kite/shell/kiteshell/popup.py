@@ -25,8 +25,24 @@ With Reduce motion (kiteshell/motion.py) the card only fades. With taskbar
 auto-hide (kiteshell/autohide.py) the card keeps the bar's height free below
 it, as the bar is then shown over the screen's bottom edge.
 
+A pop-up with `slide_from = "right"` (the calendar and notifications, as
+Windows 11's notification centre) slides in from the screen's right edge
+instead, flush right, and goes back the same way; `fill_height = True` makes
+its card as tall as the room above the bar. Its card then lies in a
+Gtk.Overlay and is placed by hand (`place_card`), so it can sit partly off
+the screen while it slides without the window growing. It can also follow a
+finger (kite-edge's swipe from the right edge, kiteshell/gestures.py):
+
+    popup.drag_begin(distance)   open it, DISTANCE px of it showing
+    popup.drag_to(distance)      the finger moved
+    popup.drag_end(distance, speed)   the finger lifted (speed px/ms,
+                                 inwards positive): it opens the rest of the
+                                 way when it is a third out or was flicked,
+                                 else it goes back and closes
+
 Costs nothing while closed: the surfaces are unmapped and nothing listens.
-The animation runs on the frame clock for 120 ms and stops.
+The animation runs on the frame clock for 120 ms and stops; a drag redraws
+only when the finger moves.
 """
 import gi
 gi.require_version("Gdk", "3.0")
@@ -40,6 +56,8 @@ SLIDE = 8               # how far the card travels while it fades in
 OPEN_MS = 120
 CLOSE_MS = 90
 BAR = 40                # the panel's height, when the work area cannot tell
+DRAG_OPEN = 1.0 / 3     # a dragged card opens when this much of it is out ...
+FLICK = 0.3             # ... or the finger was this fast inwards (px/ms)
 
 _current = None
 _closed_by_press = None
@@ -80,6 +98,30 @@ def place(centre, card_width, monitor_width, gap=GAP):
         x = int(round(centre - card_width / 2.0))
     x = min(x, monitor_width - card_width - gap)
     return max(gap, x)
+
+
+def slide_x(monitor_width, card_width, level, slide=True, gap=GAP):
+    """Left edge of a card that slides in from the right: flush right (GAP
+    from the edge) when LEVEL is 1, just off the screen at 0."""
+    x = monitor_width - card_width - gap
+    if slide:
+        x += int(round((1.0 - min(1.0, max(0.0, level))) * (card_width + gap)))
+    return x
+
+
+def drag_level(distance, card_width, gap=GAP):
+    """How far (0..1) a card dragged in by DISTANCE px is out."""
+    return min(1.0, max(0.0, float(distance) / max(1.0, card_width + gap)))
+
+
+def drag_opens(level, speed):
+    """A dragged card that the finger let go opens the rest of the way (True)
+    or goes back: a quick flick decides by its direction, else how far."""
+    if speed >= FLICK:
+        return True
+    if speed <= -FLICK:
+        return False
+    return level >= DRAG_OPEN
 
 
 def ease_out(t):
@@ -140,6 +182,8 @@ def set_tip(button, text):
 
 class Popup:
     name = "popup"
+    slide_from = None       # "right": slides in from the screen's right edge
+    fill_height = False     # the card is as tall as the room above the bar
 
     def mark_anchor(self, anchor):
         """The button that opened the card shows its hover pill while the
@@ -169,6 +213,9 @@ class Popup:
         self.room = 600             # height a card may fill, set on opening
         self.slide = SLIDE          # px it travels (0 with Reduce motion), set on opening
         self.below = 0              # px kept free under it (the bar's, with auto-hide)
+        self.overlay = None         # slide_from: the Gtk.Overlay the card lies in
+        self.card_rect = (0, 0, 0, 0)   # slide_from: where place_card put it (window px)
+        self.dragging = False       # a finger is sliding it (drag_*)
 
     # ---- for the pop-up itself ----
     def build(self):
@@ -189,7 +236,7 @@ class Popup:
         else:
             self.open(anchor)
 
-    def open(self, anchor=None):
+    def open(self, anchor=None, dragging=False):
         global _current
         if self.is_open:
             return
@@ -238,22 +285,25 @@ class Popup:
             self.shown()
         except Exception as e:
             print("kiteshell.%s: %s" % (self.name, e))
-        # The preferred width counts the margins: measure without the old one.
-        self.card.set_margin_start(0)
-        card_width = max(self.card.get_preferred_width()[1], 1)
-        self.card.set_margin_start(place(centre, card_width, width))
+        if self.overlay is None:
+            # The preferred width counts the margins: measure without the old one.
+            self.card.set_margin_start(0)
+            card_width = max(self.card.get_preferred_width()[1], 1)
+            self.card.set_margin_start(place(centre, card_width, width))
         self.level = 0.0
         self.apply_level()
         self.window.show()
         self.window.present()
         self.cover_other_monitors(display, monitor)
-        self.animate(1.0, OPEN_MS)
+        if not dragging:
+            self.animate(1.0, OPEN_MS)
 
     def close(self, animate=True):
         global _current
         if not self.is_open:
             return
         self.is_open = False
+        self.dragging = False
         if _current is self:
             _current = None
         for win in self.catchers:
@@ -285,19 +335,45 @@ class Popup:
         self.window.connect("key-press-event", self.on_key)
         self.window.connect("button-press-event", self.on_press)
         self.window.connect("delete-event", lambda *_a: True)
-        holder = Gtk.Box()
         self.card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.card.get_style_context().add_class("kite-popup-card")
         self.card.get_style_context().add_class("kite-" + self.name)
-        self.card.set_halign(Gtk.Align.START)
-        self.card.set_valign(Gtk.Align.END)
-        self.card.set_margin_bottom(GAP)
         content = self.build()
         if content is not None:
             self.card.pack_start(content, True, True, 0)
+        if self.slide_from == "right":
+            # Placed by hand (place_card): it may lie partly off the screen.
+            self.overlay = Gtk.Overlay()
+            self.overlay.add(Gtk.Box())
+            self.overlay.add_overlay(self.card)
+            self.overlay.connect("get-child-position", self.place_card)
+            self.overlay.show_all()
+            self.window.add(self.overlay)
+            return
+        holder = Gtk.Box()
+        self.card.set_halign(Gtk.Align.START)
+        self.card.set_valign(Gtk.Align.END)
+        self.card.set_margin_bottom(GAP)
         holder.pack_start(self.card, True, True, 0)
         holder.show()
         self.window.add(holder)
+
+    def place_card(self, overlay, widget, rect):
+        """Where a sliding card lies (Gtk.Overlay's get-child-position)."""
+        if widget is not self.card:
+            return False
+        width, height = overlay.get_allocated_width(), overlay.get_allocated_height()
+        w = max(1, min(self.card.get_preferred_width()[1], width - 2 * GAP))
+        room = max(1, height - 2 * GAP - self.below)
+        if self.fill_height:
+            h = room
+        else:
+            h = max(1, min(self.card.get_preferred_height_for_width(w)[1], room))
+        x = slide_x(width, w, self.level, self.slide > 0)
+        y = height - GAP - self.below - h
+        rect.x, rect.y, rect.width, rect.height = x, y, w, h
+        self.card_rect = (x, y, w, h)
+        return True
 
     def cover_other_monitors(self, display, mine):
         for i in range(display.get_n_monitors()):
@@ -319,17 +395,68 @@ class Popup:
         """A press nobody in the card took: outside the card it closes."""
         if not self.is_open:
             return True
-        area = self.card.get_allocation()
-        inside = (area.x <= event.x_root < area.x + area.width and
-                  area.y <= event.y_root < area.y + area.height)
+        if self.overlay is not None:
+            x, y, w, h = self.card_rect
+        else:
+            area = self.card.get_allocation()
+            x, y, w, h = area.x, area.y, area.width, area.height
+        inside = (x <= event.x_root < x + w and y <= event.y_root < y + h)
         if not inside:
             self.close()
         return True
 
     # ---- the fade and slide ----
     def apply_level(self):
+        if self.overlay is not None:
+            # Slides fully drawn; with Reduce motion (no slide) it fades.
+            self.card.set_opacity(1.0 if self.slide > 0 else self.level)
+            self.overlay.queue_allocate()
+            return
         self.card.set_opacity(self.level)
         self.card.set_margin_bottom(GAP + self.below - self.slide + int(round(self.slide * self.level)))
+
+    # ---- following a finger (slide_from only) ----
+    def card_width(self):
+        w = self.card_rect[2]
+        if w <= 1 and self.card is not None:
+            w = self.card.get_preferred_width()[1]
+        return max(1, w)
+
+    def drag_begin(self, distance=0):
+        """A finger swiped in from the edge: open it under the finger."""
+        if self.slide_from != "right":
+            self.open(self.default_anchor())
+            return
+        if self.is_open and not self.dragging:
+            return                          # already out: a swipe changes nothing
+        if not self.is_open:
+            self.open(self.default_anchor(), dragging=True)
+        self.stop_animation()
+        self.dragging = True
+        self.drag_to(distance)
+
+    def drag_to(self, distance):
+        if not self.dragging or not self.is_open:
+            return
+        level = drag_level(distance, self.card_width())
+        if self.slide <= 0:
+            level = 1.0 if level > 0 else 0.0     # Reduce motion: no following, it is just there
+        self.level = level
+        self.apply_level()
+
+    def drag_end(self, distance, speed=0.0):
+        if not self.dragging or not self.is_open:
+            return
+        self.dragging = False
+        level = drag_level(distance, self.card_width()) if distance > 0 else 0.0
+        if drag_opens(level, speed):
+            self.animate(1.0, max(40, int(OPEN_MS * (1.0 - self.level))))
+        else:
+            self.close()
+
+    def default_anchor(self):
+        """The button a drag-opened card belongs to (None: no button)."""
+        return None
 
     def animate(self, target, duration):
         self.stop_animation()

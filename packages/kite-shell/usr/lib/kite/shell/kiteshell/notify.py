@@ -74,7 +74,7 @@ from collections import deque
 from html import escape
 from html.parser import HTMLParser
 
-from . import notifyprefs
+from . import appscope, notifyprefs
 
 BUS_NAME = "org.freedesktop.Notifications"
 OBJECT_PATH = "/org/freedesktop/Notifications"
@@ -830,7 +830,8 @@ def _make_server(app):
 
         def on_link(self, _label, uri):
             try:
-                Gio.AppInfo.launch_default_for_uri(uri, None)
+                # The app opening it runs in a scope of its own (kiteshell.appscope).
+                Gio.AppInfo.launch_default_for_uri(uri, appscope.launch_context())
             except GLib.Error as e:
                 print("kiteshell.notify: %s" % e.message, file=sys.stderr)
             return True
@@ -1310,7 +1311,7 @@ def _make_server(app):
                     info = None
                 if info is not None:
                     try:
-                        info.launch([], Gdk.Display.get_default().get_app_launch_context())
+                        info.launch([], appscope.launch_context(info))
                     except GLib.Error as e:
                         print("kiteshell.notify: %s" % e.message, file=sys.stderr)
             self.forget(note_id)
@@ -1326,13 +1327,16 @@ def _make_server(app):
                 argv = ["kite-files", path] if GLib.find_program_in_path("kite-files") else \
                     ["gio", "open", os.path.dirname(path)]
                 try:
-                    GLib.spawn_async(argv, flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL
-                                     | GLib.SpawnFlags.STDERR_TO_DEV_NULL)
+                    # Files (or what gio opens) in a scope of its own, apart from the desktop.
+                    appscope.spawned(GLib.spawn_async(argv, flags=GLib.SpawnFlags.SEARCH_PATH
+                                                      | GLib.SpawnFlags.STDOUT_TO_DEV_NULL
+                                                      | GLib.SpawnFlags.STDERR_TO_DEV_NULL), argv[0])
                 except GLib.Error as e:
                     print("kiteshell.notify: %s" % e.message, file=sys.stderr)
                 return True
             try:
-                Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(path).get_uri(), None)
+                Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(path).get_uri(),
+                                                   appscope.launch_context())
             except GLib.Error as e:
                 print("kiteshell.notify: %s" % e.message, file=sys.stderr)
             return True

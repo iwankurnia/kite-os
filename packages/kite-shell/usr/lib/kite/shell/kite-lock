@@ -26,7 +26,17 @@ service kite-lock-signin, in a thread of its own, so the password box never
 waits for it) and says "Touch the fingerprint reader" or "Look at the
 camera" beside the box. If this program dies, the compositor keeps the screen
 covered; a small watcher then starts the lock screen again so that the
-password can still be typed. After unlocking nothing stays in memory.
+password can still be typed, as often as it takes (a short wait between
+tries that grows to 10 seconds, back to the shortest after a minute of
+steady running); it never unlocks. A lock screen that hangs instead of
+dying is caught when someone presses Ctrl+Alt+Delete: the watcher holds
+that key through the compositor (it works while locked), asks the lock
+screen to answer on its pipe, and ends and restarts one that does not
+answer within 3 seconds; one that answers brings up the password box.
+No timer checks it in between. After unlocking nothing stays in memory.
+While the watcher runs it holds $XDG_RUNTIME_DIR/kite/lock-watch.lock, so
+the Ctrl+Alt+Delete card (kite-safety) knows, without the session bus, that
+it must not come up over the lock screen.
 
 What is playing (an MPRIS player, playing or paused) shows at the bottom
 middle with previous / play-pause / next, as on a phone's lock screen
@@ -53,7 +63,11 @@ SELF = os.path.realpath(__file__)
 # uncaught error, so it counts as a crash.
 UNLOCKED, FAILED, CANNOT, REFUSED, TERMINATED = 0, 1, 3, 4, 5
 WAIT = 20                               # seconds the caller waits for the screen to be covered
-RESTARTS = 5                            # how often the watcher starts a dead lock screen again
+STEADY = 60                             # seconds of running after which the restart count starts again
+BACKOFF = (0.5, 1.0, 1.5, 3.0, 5.0, 10.0)   # waits before the 1st, 2nd ... restart in a row
+REFUSED_MAX = 30.0                      # the wait while the compositor refuses a new lock screen
+PING_KEY = "<ctrl> <alt> KEY_DELETE"    # the hang check, on demand
+PONG_WAIT = 3.0                         # seconds a lock screen has to answer it
 IDLE_BACK = 60                          # seconds without a key before the card gives way to the clock
 
 sys.path.insert(0, os.path.dirname(SELF))
@@ -116,16 +130,155 @@ def call():
 
 
 # ----------------------------------------------------------- the watcher --
-def watch(notify_fd):
-    """Run the lock screen; start it again when it dies while the screen is
-    locked (the compositor then keeps the screen covered, but nothing would
-    ask for the password). A lock screen that never locked is not started
-    again: the caller is told and the screen was never covered.
+def watch_lock_path():
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+    return os.path.join(runtime, "kite", "lock-watch.lock")
+
+
+def hold_watch_lock(path=None):
+    """Hold $XDG_RUNTIME_DIR/kite/lock-watch.lock for the life of the
+    watcher, that is while the screen is locked (or being locked): the
+    Ctrl+Alt+Delete card (kite-safety) and kite-shell-guard ask it before
+    they put anything on the screen, and it needs no session bus. The kernel
+    lets it go however the watcher ends; the lock screens it starts do not
+    inherit it. The descriptor, or None when it cannot be had."""
+    import fcntl
+    path = path or watch_lock_path()
+    fd = None
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except OSError as e:
+        print("kite-lock: no watcher lock (%s)" % e, file=sys.stderr, flush=True)
+        if fd is not None:
+            os.close(fd)
+        return None
+
+
+def words(said):
+    """The lines a lock screen wrote on its pipe ("locked", "pong", "refused")."""
+    return [w for w in said.split(b"\n") if w]
+
+
+def next_step(code, locked_now, ever_locked, ran_for, restarts):
+    """What the watcher does after a lock screen ended with CODE: ("done",
+    status) or ("again", seconds to wait, restarts so far). RAN_FOR: seconds
+    it ran; a minute of steady running starts the count afresh. A lock screen
+    that locked is always started again (never unlock on a failure: only the
+    password opens the screen); the waits grow from half a second to 10, and
+    to 30 while the compositor refuses a new lock screen (another program
+    holds the lock)."""
+    if code == UNLOCKED:
+        return ("done", UNLOCKED)
+    if not locked_now and not ever_locked:
+        return ("done", CANNOT)               # it never covered the screen: nothing to keep up
+    if ran_for >= STEADY:
+        restarts = 0
+    restarts += 1
+    wait = BACKOFF[min(restarts, len(BACKOFF)) - 1]
+    if code == REFUSED and not locked_now:
+        wait = min(REFUSED_MAX, wait * 3)
+    return ("again", wait, restarts)
+
+
+class HangCheck:
+    """Ctrl+Alt+Delete while locked, through the compositor's IPC (a binding
+    that works while the screen is locked, as the shell's power key). The
+    binding lives as long as this connection, so it goes with the watcher.
+    Costs nothing: a socket that is read only when the key is pressed."""
+
+    def __init__(self, key=PING_KEY):
+        self.key = key
+        self.sock = None
+        self.binding = None
+
+    def start(self):
+        import socket
+        try:
+            from kiteshell import wf
+            path = wf.socket_path()
+            if not path:
+                return None
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.settimeout(2.0)
+            self.sock.connect(path)
+            wf._send(self.sock, "command/register-binding", {"binding": self.key, "exec-always": True})
+            answer = wf._receive(self.sock)
+        except (OSError, ValueError, ImportError) as e:
+            print("kite-lock: no hang check (%s)" % e, file=sys.stderr, flush=True)
+            self.close()
+            return None
+        if not isinstance(answer, dict) or answer.get("result") != "ok" or "binding-id" not in answer:
+            print("kite-lock: no hang check (the compositor said %s)" % answer, file=sys.stderr, flush=True)
+            self.close()
+            return None
+        self.binding = answer["binding-id"]
+        return self
+
+    def fileno(self):
+        return self.sock.fileno()
+
+    def pressed(self):
+        """Read one event: True for our key, False for anything else, None
+        when the connection is gone (then there is no hang check any more)."""
+        try:
+            from kiteshell import wf
+            event = wf._receive(self.sock)
+        except (OSError, ValueError):
+            self.close()
+            return None
+        return (isinstance(event, dict) and event.get("event") == "command-binding"
+                and event.get("binding-id") == self.binding)
+
+    def close(self):
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+            self.sock = None
+
+
+def ping(ping_fd, read_end, said, timeout=None):
+    """Ask the lock screen to answer; "ok", "hung" or "gone" (it died: its
+    end of the pipe closed), and what it wrote meanwhile."""
+    try:
+        os.write(ping_fd, b"?")
+    except OSError:
+        return "gone", said
+    end = time.monotonic() + (PONG_WAIT if timeout is None else timeout)
+    before = said.count(b"pong")
+    while True:
+        left = end - time.monotonic()
+        if left <= 0:
+            return "hung", said
+        ready, _w, _x = select.select([read_end], [], [], left)
+        if not ready:
+            return "hung", said
+        chunk = os.read(read_end, 64)
+        if not chunk:
+            return "gone", said
+        said += chunk
+        if said.count(b"pong") > before:
+            return "ok", said
+
+
+def watch(notify_fd, screen_cmd=None, hang_check=None):
+    """Run the lock screen; start it again whenever it dies while the
+    screen is locked (the compositor then keeps the screen covered, but
+    nothing would ask for the password), and when it hangs (see HangCheck).
+    A lock screen that never locked is not started again: the caller is
+    told and the screen was never covered.
 
     The lock screen says "locked" on a pipe to this process, which passes it
-    on to the caller. This process imports nothing heavy and sleeps in
-    select() and wait()."""
+    on to the caller, and answers "pong" on the same pipe when it reads "?"
+    on a second one. This process imports nothing heavy and sleeps in
+    select() and wait(). SCREEN_CMD and HANG_CHECK replace the real ones in
+    tests."""
     child = None
+    screen_cmd = screen_cmd or [sys.executable, SELF, "--screen"]
 
     def stop(_signum, _frame):
         # The session is ending (or someone asked): the lock screen goes
@@ -149,48 +302,71 @@ def watch(notify_fd):
 
     restarts = 0
     ever_locked = False
+    keys = hang_check            # the Ctrl+Alt+Delete check, once the screen is locked
     while True:
-        read_end, write_end = os.pipe()
-        child = subprocess.Popen([sys.executable, SELF, "--screen", str(write_end)],
-                                 pass_fds=(write_end,), stdin=subprocess.DEVNULL)
+        read_end, write_end = os.pipe()        # lock screen -> watcher
+        ping_read, ping_write = os.pipe()      # watcher -> lock screen
+        began = time.monotonic()
+        child = subprocess.Popen(screen_cmd + [str(write_end), str(ping_read)],
+                                 pass_fds=(write_end, ping_read), stdin=subprocess.DEVNULL)
         os.close(write_end)
+        os.close(ping_read)
         said = b""
+        hung = False
         while True:                 # until the lock screen closes its end
+            fds = [read_end] + ([keys] if keys else [])
+            try:
+                ready, _w, _x = select.select(fds, [], [])
+            except InterruptedError:
+                continue
+            if keys and keys in ready:
+                got = keys.pressed()
+                if got is None:
+                    keys = False                 # gone: no hang check from now on
+                elif got and b"locked" in words(said):
+                    state, said = ping(ping_write, read_end, said)
+                    if state == "hung":
+                        print("kite-lock: the lock screen does not answer; ending it", file=sys.stderr, flush=True)
+                        hung = True
+                        child.kill()
+                        break
+                    if state == "gone":
+                        break
+                continue
             chunk = os.read(read_end, 64)
             if not chunk:
                 break
             said += chunk
-            if said.startswith(b"locked"):
+            if b"locked" in words(said) and not ever_locked:
                 ever_locked = True
                 tell(b"locked")
+                if keys is None:
+                    keys = HangCheck().start() or False
         os.close(read_end)
+        os.close(ping_write)
         code = child.wait()
-        locked_now = said.startswith(b"locked")
-        if code == UNLOCKED:
-            tell(b"locked" if locked_now else b"refused")
-            return UNLOCKED
-        if not locked_now and not ever_locked:
-            # It never covered the screen: nothing to keep up.
-            tell(b"refused")
-            return CANNOT
-        if code == REFUSED and not locked_now:
-            # A restarted lock screen was refused by the compositor: the
-            # screen stays covered by the compositor itself.
-            print("kite-lock: the compositor refused a new lock screen; the screen stays covered",
-                  file=sys.stderr, flush=True)
-            return FAILED
-        restarts += 1
-        if restarts > RESTARTS:
-            print("kite-lock: the lock screen keeps dying; the compositor keeps the screen covered",
-                  file=sys.stderr, flush=True)
-            return FAILED
-        print("kite-lock: the lock screen ended while locked (status %s); starting it again" % code,
+        locked_now = b"locked" in words(said)
+        step = next_step(code, locked_now, ever_locked, time.monotonic() - began, restarts)
+        if step[0] == "done":
+            if step[1] == UNLOCKED:
+                tell(b"locked" if locked_now else b"refused")
+            else:
+                tell(b"refused")
+            return step[1]
+        _, wait, restarts = step
+        if hung:
+            why = "it hung"
+        elif code == REFUSED and not locked_now:
+            why = "the compositor refused a new lock screen; the screen stays covered"
+        else:
+            why = "status %s" % code
+        print("kite-lock: the lock screen ended while locked (%s); starting it again in %.1f s" % (why, wait),
               file=sys.stderr, flush=True)
-        time.sleep(min(restarts, 3) * 0.5)
+        time.sleep(wait)
 
 
 # ------------------------------------------------------- the lock screen --
-def screen(notify_fd):
+def screen(notify_fd, ping_fd=None):
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
@@ -216,15 +392,29 @@ def screen(notify_fd):
         print("kite-lock: this session cannot be locked (no ext-session-lock-v1)", file=sys.stderr)
         return CANNOT
 
-    def tell(word):
+    def tell(word, close=False):
+        """A word for the watcher. The pipe stays open after "locked": the
+        answers to its hang check go the same way."""
         nonlocal notify_fd
         if notify_fd is not None:
             try:
                 os.write(notify_fd, word + b"\n")
-                os.close(notify_fd)
+            except OSError:
+                close = True
+            if close:
+                try:
+                    os.close(notify_fd)
+                except OSError:
+                    pass
+                notify_fd = None
+
+    # The watcher's pipes are this process's own: nothing it starts gets them.
+    for fd in (notify_fd, ping_fd):
+        if fd is not None:
+            try:
+                os.set_inheritable(fd, False)
             except OSError:
                 pass
-            notify_fd = None
 
     # One lock screen per session. A second one waits for the first to have
     # the screen covered and leaves.
@@ -238,8 +428,10 @@ def screen(notify_fd):
                 return UNLOCKED
             if not os.environ.get("KITE_LOCK_AGAIN"):      # it unlocked meanwhile: lock afresh
                 os.environ["KITE_LOCK_AGAIN"] = "1"
-                os.execv(sys.executable, [sys.executable, SELF, "--screen"] +
-                         ([str(notify_fd)] if notify_fd is not None else []))
+                passed = [fd for fd in (notify_fd, ping_fd) if fd is not None]
+                for fd in passed:
+                    os.set_inheritable(fd, True)
+                os.execv(sys.executable, [sys.executable, SELF, "--screen"] + [str(fd) for fd in passed])
             return CANNOT
         app.add_action(locked_action)
     except GLib.Error as e:
@@ -301,6 +493,30 @@ def screen(notify_fd):
                 threading.Thread(target=self.find_face, daemon=True).start()
             for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
                 GLib.unix_signal_add(GLib.PRIORITY_HIGH, signum, self.on_signal)
+            if ping_fd is not None:
+                GLib.io_add_watch(ping_fd, GLib.PRIORITY_HIGH, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR,
+                                  self.on_ping)
+
+        def on_ping(self, _fd, condition):
+            """The watcher's hang check (Ctrl+Alt+Delete was pressed): answer,
+            and bring up the password box as a key would."""
+            if condition & (GLib.IO_HUP | GLib.IO_ERR):
+                return False
+            try:
+                asked = os.read(ping_fd, 64)
+            except OSError:
+                return False
+            if not asked:
+                return False
+            if not self.unlocked:
+                self.last_input = time.monotonic()
+                for view in self.each():
+                    if view.stage == "clock":
+                        view.tick()
+                        view.show_stage("card")
+                self.try_signin()
+            tell(b"pong")
+            return True
 
         def on_locked(self, _lock):
             self.locked = True
@@ -314,7 +530,7 @@ def screen(notify_fd):
             if not self.locked:
                 print("kite-lock: the compositor refused the lock (is the screen locked by another program?)",
                       file=sys.stderr)
-                tell(b"refused")
+                tell(b"refused", close=True)
             self.leave(REFUSED)
 
         def on_signal(self):
@@ -610,9 +826,20 @@ def main(args):
     if args and args[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0
+    # Its own process name, not python3: earlyoom's --avoid list, Task Manager and pgrep -x match it.
+    # The wallpaper picture made in the background (--prepare) is no part of the desktop.
+    try:
+        from kiteshell import procname
+        procname.set_name("kite-lock-prep" if args and args[0] == "--prepare" else "kite-lock")
+    except Exception:                           # noqa: BLE001 - called python3 then
+        pass
     if args and args[0] in ("--watch", "--screen"):
         fd = int(args[1]) if len(args) > 1 and args[1].isdigit() else None
-        return watch(fd) if args[0] == "--watch" else screen(fd)
+        if args[0] == "--watch":
+            hold_watch_lock()           # kept open until this process ends
+            return watch(fd)
+        ping_fd = int(args[2]) if len(args) > 2 and args[2].isdigit() else None
+        return screen(fd, ping_fd)
     if args and args[0] == "--prepare":
         return prepare(args[1:])
     if args and args[0] == "--foreground":

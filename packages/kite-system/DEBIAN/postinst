@@ -15,9 +15,39 @@ build_plymouth_theme() {
     fi
 }
 
+# Rebuild grub.cfg when it does not have the current failed-boot mark yet:
+# only on an installed system that boots with GRUB, never in the live-build
+# chroot or the installer's target (Calamares runs update-grub itself).
+update_grub_once() {
+    cfg=/boot/grub/grub.cfg
+    [ -f "$cfg" ] && [ -x /etc/grub.d/01_kite_failed_boot ] || return 0
+    command -v update-grub >/dev/null 2>&1 || return 0
+    if command -v ischroot >/dev/null 2>&1 && ischroot; then
+        return 0
+    fi
+    grep -q 'kite-failed-boot 1' "$cfg" 2>/dev/null && return 0
+    update-grub >/dev/null 2>&1 || echo "kite-system: update-grub failed; run it once by hand" >&2
+}
+
+# Ctrl+Alt+Delete on a text console: plain Debian restarts at once
+# (ctrl-alt-del.target); KiteOS teaches the key as the safe one (the safety
+# screen in the desktop), so the target is masked: a press on a console then
+# does nothing (/usr/lib/systemd/system.conf.d/60-kite.conf turns off the
+# seven-press forced restart too). Done once, with a mark, so an
+# administrator's `systemctl unmask ctrl-alt-del.target` is kept on upgrades;
+# also in the live-build chroot, so the ISO and the systems installed from
+# it have it. postrm unmasks on remove.
+CAD_MARK=/var/lib/kite/ctrl-alt-del-masked
+mask_ctrl_alt_del() {
+    [ -e "$CAD_MARK" ] && return 0
+    systemctl mask ctrl-alt-del.target >/dev/null 2>&1 || return 0
+    mkdir -p "${CAD_MARK%/*}" && : > "$CAD_MARK" || true
+}
+
 case "$1" in
     configure)
         build_plymouth_theme
+        mask_ctrl_alt_del
         if [ -d /run/systemd/system ]; then
             systemctl daemon-reload || true
             systemd-tmpfiles --create kite-memory.conf >/dev/null 2>&1 || true
@@ -43,6 +73,12 @@ case "$1" in
         if [ -d /run/systemd/system ]; then
             sysctl -q -p /usr/lib/sysctl.d/60-kite.conf || true
         fi
+        # The GRUB menu after a boot that did not finish: Debian's
+        # grub-common.service clears the mark that /etc/grub.d/01_kite_failed_boot
+        # sets at each boot (without it the menu would show every time), and
+        # grub.cfg is written once with the new script in it.
+        systemctl enable grub-common.service >/dev/null 2>&1 || true
+        update_grub_once
         ;;
 esac
 exit 0
