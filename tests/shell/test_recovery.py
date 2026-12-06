@@ -456,6 +456,8 @@ def test_restart_ends_a_stuck_shell_and_the_guard_brings_it_back(tmp_path):
     """The real guard and kite-desktop-restart, a fake shell that ignores
     SIGTERM, no session bus: only the two test processes are visible (a
     /proc of links to them), so nothing else can be hit."""
+    if os.getuid() == 0:
+        pytest.skip("run as root: kite-desktop-restart is the signed-in person's, never root's")
     runs = tmp_path / "runs"
     shell = script(tmp_path, "kite-shell", 'trap "" TERM\necho $$ >> "%s"\nwhile :; do sleep 0.1; done\n' % runs)
     env = guard_env(tmp_path, shell)

@@ -793,6 +793,10 @@ def fake_sys(tmp_path):
 
 
 def helper(fs, *args):
+    if os.getuid() == 0:
+        # the helper honours its test switches only for a normal user (never
+        # root); as root (CI) tests/test-system.sh runs these checks as nobody
+        pytest.skip("run as root: the helper ignores its test switches")
     return subprocess.run(["bash", HELPER] + list(args), env=fs.env, capture_output=True, text=True)
 
 
