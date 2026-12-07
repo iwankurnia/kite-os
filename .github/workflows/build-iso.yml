@@ -1,5 +1,22 @@
 name: Build ISO
 
+# On a v* tag (owner, 2026-12-07: installed computers should not wait for the
+# ISO): once the tests pass, two jobs run side by side:
+#   debs          builds the KiteOS packages (scripts/build-debs.sh); then
+#   publish-debs  puts them and kite-packages.sha256 on the release and makes
+#                 it a full release, so kite-update offers it at once (it never
+#                 offers a pre-release);
+#   iso           builds the ISO (build.sh, which builds its own copy of the
+#                 packages to put on it) and attaches only the ISO and its
+#                 .sha256, so the release's packages and checksums stay the
+#                 ones publish-debs put there;
+#   vm-test       boots, installs and checks the release's ISO;
+#   latest        marks the release Latest once the VM test passed (never a
+#                 v1.* one). Until then the newest ISO on the releases page
+#                 stays the one before.
+# A manual run (no tag) builds both and the VM test checks that run's ISO;
+# nothing goes on a release.
+
 on:
   workflow_dispatch:
   push:
@@ -28,6 +45,58 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           tests/run-all.sh
 
+  # The packages for installed computers, beside the ISO (see the top).
+  debs:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install git (for the checkout)
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v5
+      - name: Build the packages
+        run: bash scripts/build-debs.sh out/debs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kite-debs
+          path: out/debs/*.deb
+          if-no-files-found: error
+
+  publish-debs:
+    needs: debs
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kite-debs
+          path: debs
+      - name: Put the packages on the release and make it a full release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd debs
+          sha256sum kite-*.deb | tee kite-packages.sha256
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --prerelease --latest=false \
+              --title "KiteOS ${TAG#v}" --generate-notes || true
+          fi
+          # Every file first, while it is still a pre-release (kite-update
+          # never looks at one), then the release goes full: kite-update on
+          # installed computers offers it from now on. "Latest" waits for
+          # the VM test (the latest job).
+          gh release upload "$TAG" kite-*.deb kite-packages.sha256 --clobber
+          gh release edit "$TAG" --prerelease=false --latest=false
+          gh release view "$TAG" --json isPrerelease,assets -q '"pre-release: \(.isPrerelease), files: \(.assets | length)"'
+
   iso:
     needs: test
     runs-on: ubuntu-24.04
@@ -51,8 +120,8 @@ jobs:
           compression-level: 0
       # On a v* tag, the ISO goes straight onto the GitHub release from here, so
       # it never has to be downloaded and uploaded again by hand. A release made
-      # beforehand (gh release create vX.Y --notes-file ...) keeps its notes and
-      # gets the files; otherwise the release is created with generated notes.
+      # beforehand (gh release create vX.Y --prerelease --notes-file ...) keeps
+      # its notes and gets the files.
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -76,23 +145,16 @@ jobs:
             iso=$name
           fi
           ls -l "$name"*
-          # The KiteOS packages too (kite-shell, kite-wayfire-plugins and the
-          # empty kite-desktop that moves 1.x systems to kite-shell
-          # included), for kite-update on installed systems.
-          (cd debs && sha256sum kite-*.deb) | sudo tee kite-packages.sha256
-          files="$(echo $iso) $name.sha256 kite-packages.sha256 $(ls debs/kite-*.deb)"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" $files --clobber
-          else
-            # 1.x and 2.x are separate lines. Since 2.0.2 (owner, 2026-12-03)
-            # "latest" is the newest 2.x (or later) release; a v1.* release
-            # is never made latest. kite-update from kite-system 1.3.4 (1.x)
-            # and 1.5.0 (2.x) picks from the release list itself, not "latest".
-            latest=true
-            case $TAG in v1.*) latest=false ;; esac
-            gh release create "$TAG" $files --verify-tag --latest="$latest" \
-              --title "KiteOS ${TAG#v}" --generate-notes
+          # The packages and kite-packages.sha256 come from publish-debs.
+          files="$(echo $iso) $name.sha256"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            # No release made beforehand (gh release create vX.Y
+            # --prerelease --notes-file ...), and publish-debs has not made
+            # one yet: a pre-release, which publish-debs makes a full one.
+            gh release create "$TAG" --verify-tag --prerelease --latest=false \
+              --title "KiteOS ${TAG#v}" --generate-notes || true
           fi
+          gh release upload "$TAG" $files --clobber
 
   # Once the ISO is built, boot it in QEMU, install it and check the
   # installed system (tests/vm/ci-vm-test.sh, ~10 min): the release's ISO on a
@@ -104,3 +166,20 @@ jobs:
     uses: ./.github/workflows/vm-test.yml
     with:
       tag: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+
+  # The VM test passed: the release becomes Latest (its ISO is the one the
+  # releases page offers). A v1.* release never does (1.x and 2.x are
+  # separate lines; since 2.0.2 "latest" is the newest 2.x).
+  latest:
+    needs: [vm-test, publish-debs]
+    if: startsWith(github.ref, 'refs/tags/v') && !startsWith(github.ref, 'refs/tags/v1.')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Mark the release Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: gh release edit "$TAG" --latest

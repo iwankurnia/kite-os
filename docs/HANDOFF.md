@@ -1331,13 +1331,31 @@ cores). On the device, use `sudo kite-resource-report`.
 
 ## Releasing
 
-Push a `v*` tag and the Build ISO workflow tests, builds and attaches
-`kiteos-<version>-amd64.iso` and its `.sha256` to the release for that tag,
-straight from the runner. To write the notes yourself, create the release
-first; the workflow then only adds the files:
+Push a `v*` tag and the Build ISO workflow (`.github/workflows/build-iso.yml`)
+runs the tests, then two jobs side by side (owner, 2026-12-07: installed
+computers should not wait for the ISO):
+
+- **debs → publish-debs** builds the KiteOS packages
+  (`scripts/build-debs.sh`), puts them and `kite-packages.sha256` on the
+  release, and makes it a full release. `kite-update` never offers a
+  pre-release, so installed computers get the update from that moment, while
+  the ISO is still building (about 15 minutes after the tag instead of an
+  hour).
+- **iso** builds the ISO and attaches only `kiteos-<version>-amd64.iso` (in
+  parts, see below) and its `.sha256`; the packages on the release stay the
+  ones publish-debs put there.
+
+Then **vm-test** boots, installs and checks the release's ISO, and **latest**
+marks the release Latest when it passed (never a v1.* one). The trade-off:
+the packages reach installed computers before the VM test has checked a fresh
+installation; the tests job still gates both.
+
+Create the release with its notes right after pushing the tag, as a
+pre-release (publish-debs makes it full):
 
 ```bash
-gh release create v1.2 --title "KiteOS 1.2" --notes-file notes.md   # creates the tag, starts the build
+git tag v2.1.2 && git push origin v2.1.2
+gh release create v2.1.2 --verify-tag --prerelease --latest=false --title "KiteOS 2.1.2" --notes-file docs/release-notes/2.1.2.md
 ```
 
 Since 2.0 the notes are kept in the repository first, one file per release:
@@ -1357,18 +1375,20 @@ cmd /c copy /b kiteos-1.6.0-amd64.iso.part00 + kiteos-1.6.0-amd64.iso.part01 kit
 The VM test joins them itself before it boots the ISO. A smaller ISO goes up
 whole, as before.
 
-Every release also carries the four `kite-*.deb` files and
+Every release also carries the `kite-*.deb` files and
 `kite-packages.sha256`, which `kite-update` on installed systems uses. So a
 fix that needs a new Debian package must add it to a kite package's
 `Depends` (as `libspa-0.2-bluetooth` is), not only to
 `live/config/package-lists`, or installed systems won't get it.
 
 "Latest" (owner, 2026-12-03): from v2.0.2 the newest 2.x release is marked
-latest (`gh release create v2.0.2 --latest ...`; the workflow does the same
-for any non-v1 tag) and a v1.* release never is (`--latest=false`).
+latest, by the workflow's latest job once the VM test passed, and a v1.*
+release never is.
 
 Without a release, a pushed tag gets one with generated notes. Manual runs
-(`gh workflow run build-iso.yml`) only leave the ISO as a 90-day artifact.
+(`gh workflow run build-iso.yml`) build both and leave the ISO and the
+packages as 90-day artifacts (`kiteos-iso`, `kite-debs`); nothing goes on a
+release.
 
 ## Continuing on another machine
 
