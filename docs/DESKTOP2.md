@@ -1037,9 +1037,22 @@ a sensor).
       and panel ("unknown") say nothing there). Only that last step runs
       v4l2-ctl, and only in the measuring process: the shell and Settings ask
       `any_camera()`, sysfs only.
-  - **Open:** the Fujitsu's own light sensor (`acpi-als`) reads 0 lux
-    (iio-sensor-proxy and the raw value, also while claimed) in a room the
-    camera reads as dim but lit, so auto brightness there has nothing to go on.
+- **Light from: sensor or camera** (owner, 2026-12-07): where a computer has
+  both, Settings > Display > Brightness offers "Light from" (`auto_brightness_source`
+  in `[kite-shell]`: `sensor` or `camera`; missing = the sensor). The sensor is
+  followed all the time; the camera is read at sign-in, unlock, wake and
+  Measure now. The shell switches at once (lets go of the old source, reads
+  the new one). `autobrightness.json` keeps one curve per unit
+  (`{"curves": {"lux": .., "camera": ..}}`; the older one-curve file is read).
+- **Calibrate covers every source** (owner, 2026-12-07): the source in use is
+  calibrated as before, then the other one is read once (camera 1 to 2 s, or
+  the sensor claimed for 1.5 s) and its curve slid to the same brightness.
+  Reset forgets every source's curve. Tried live on the Fujitsu: the switch
+  took a camera reading 0.1 s after the setting changed; Calibrate wrote both
+  curves.
+- **Open:** the Fujitsu's own light sensor (`acpi-als`) reads 0 lux
+  (iio-sensor-proxy and the raw value, also while claimed) in a room the
+  camera reads as dim but lit, so auto brightness there has nothing to go on; choosing the camera there works round it.
 
 ## Speaker enhancement (2026-12-04)
 

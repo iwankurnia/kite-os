@@ -318,3 +318,57 @@ def test_shift_saved_and_read_back():
     assert ab.parse_shift(text, "lux") == 0.0
     assert ab.parse_points(text, ab.CAMERA) == [[1.0, 50.0]]
     assert "shift" not in ab.dump_points([], "lux")
+
+
+# ---- the light source the owner chooses, and a curve per source (2026-12-07) ----
+def test_source_for_prefers_the_sensor_and_honours_the_choice():
+    assert ab.source_for({}, True, True) == "sensor"
+    assert ab.source_for({}, False, True) == "camera"
+    assert ab.source_for({}, False, False) is None
+    assert ab.source_for({ab.SOURCE_KEY: "camera"}, True, True) == "camera"
+    assert ab.source_for({ab.SOURCE_KEY: " Sensor "}, True, True) == "sensor"
+    # a choice the computer cannot follow falls back to what is there
+    assert ab.source_for({ab.SOURCE_KEY: "camera"}, True, False) == "sensor"
+    assert ab.source_for({ab.SOURCE_KEY: "sensor"}, False, True) == "camera"
+
+
+def test_each_source_keeps_its_own_curve():
+    text = ab.dump_points([[1.0, 50.0]], "lux", 0.5)
+    text = ab.dump_points([[2.0, 60.0]], ab.CAMERA, -1.0, text)
+    assert ab.parse_points(text, "lux") == [[1.0, 50.0]] and ab.parse_shift(text, "lux") == 0.5
+    assert ab.parse_points(text, ab.CAMERA) == [[2.0, 60.0]] and ab.parse_shift(text, ab.CAMERA) == -1.0
+    # Reset writes with no earlier text: only the source in use is left, empty
+    assert ab.parse_curves(ab.dump_points([], "lux")) == {"lux": {"points": []}}
+
+
+def test_the_older_one_curve_file_is_still_read():
+    old = '{"unit": "camera", "points": [[3.0, 40.0]], "shift": 1.5}'
+    assert ab.parse_points(old, ab.CAMERA) == [[3.0, 40.0]] and ab.parse_shift(old, ab.CAMERA) == 1.5
+    assert ab.parse_points(old, "lux") == []
+    both = ab.dump_points([[1.0, 50.0]], "lux", 0.0, old)
+    assert ab.parse_shift(both, ab.CAMERA) == 1.5 and ab.parse_points(both, "lux") == [[1.0, 50.0]]
+    assert ab.parse_curves("[1, 2]") == {} and ab.parse_curves("") == {}
+
+
+def test_calibration_gives_the_percent_at_that_light():
+    for unit, light in (("lux", 0.0), ("lux", 120.0), (ab.CAMERA, 2.0 ** 1.8), ("vendor", 16)):
+        points, shift = ab.calibration(light, 55, unit)
+        assert ab.target_for(light, points, unit, shift) == 55
+
+
+def test_calibrate_reads_and_calibrates_the_source_not_in_use(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    part = ab.Part(app=None)
+    part.sensor_found = part.camera_found = part.sensor_here = True
+    part.unit = "lux"
+    part.save_curve("lux", [], 0.7)                          # the sensor's own calibration
+    read = []
+    monkeypatch.setattr(part, "read_camera_once", lambda done: (read.append("camera"), done(ab.CAMERA, 3.5)))
+    monkeypatch.setattr(part, "read_sensor_once", lambda done: read.append("sensor"))
+    part.calibrate_others(40)
+    assert read == ["camera"]                                # the sensor in use is not read again
+    with open(ab.state_path(), encoding="utf-8") as f:
+        text = f.read()
+    points, shift = ab.parse_points(text, ab.CAMERA), ab.parse_shift(text, ab.CAMERA)
+    assert ab.target_for(3.5, points, ab.CAMERA, shift) == 40
+    assert ab.parse_shift(text, "lux") == 0.7               # kept

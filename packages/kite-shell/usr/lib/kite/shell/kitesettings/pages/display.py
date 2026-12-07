@@ -164,6 +164,8 @@ class Page(BasePage):
             ("saver_rate", "Lower refresh rate in Battery saver", "60 hz battery saver power 120 hz"),
             ("auto_brightness", "Adjust brightness automatically",
              "auto brightness light sensor ambient adaptive dim bright camera webcam"),
+            ("brightness_source", "Light from",
+             "auto brightness light sensor camera webcam source ambient"),
             ("brightness_calibrate", "Calibrate automatic brightness",
              "calibrate auto brightness reset learning measure camera light")) + \
         nightpanel.ROWS
@@ -246,19 +248,29 @@ class Page(BasePage):
                                                 "and at its own rate again afterwards",
                                   widgets.switch(saver_on, self.on_saver_rate)))
             self.body.pack_start(widgets.section("Battery", card), False, False, 0)
-        source = self.light_source()
-        if source:
+        found = self.light_sources()
+        if found:
+            source = self.light_source(found)
             camera = source == "camera"
             card = kiteui.Card()
-            if camera:
+            if camera and "sensor" not in found:
                 text = ("No light sensor here: the front camera looks at the room's light for a moment at "
                         "sign-in, unlock and wake (its light blinks), and the brightness learns from you")
+            elif camera:
+                text = ("The front camera looks at the room's light for a moment at sign-in, unlock and "
+                        "wake (its light blinks), and the brightness learns from you")
             else:
                 text = ("Follows the room's light and learns from the brightness you choose; the sensor is "
                         "only read while the screen is in use")
             card.add_row(self.row("auto_brightness", text,
-                                  widgets.switch(util.wf_bool("kite-shell", "auto_brightness", not camera),
+                                  widgets.switch(util.wf_bool("kite-shell", "auto_brightness", "sensor" in found),
                                                  self.on_auto_brightness)))
+            if len(found) > 1:
+                drop = widgets.dropdown((("sensor", "Light sensor"), ("camera", "Camera")), source,
+                                        self.on_light_source)
+                card.add_row(self.row("brightness_source",
+                                      "The light sensor follows the room all the time; the camera looks only "
+                                      "at sign-in, unlock and wake", drop))
             buttons = Gtk.Box(spacing=8)
             for label, what in ((("Measure now", "measure"),) if camera else ()) + \
                     (("Calibrate", "calibrate"), ("Reset", "reset")):
@@ -266,8 +278,10 @@ class Page(BasePage):
                 button.connect("clicked", lambda _b, what=what: self.brightness_action(what))
                 buttons.pack_start(button, False, False, 0)
             card.add_row(self.row("brightness_calibrate",
-                                  "Set the brightness you like with the slider, then Calibrate: the whole "
-                                  "curve moves to match it. Reset forgets what was learnt", buttons))
+                                  ("Set the brightness you like with the slider, then Calibrate: the whole "
+                                   "curve moves to match it%s. Reset forgets what was learnt"
+                                   % (", for the light sensor and the camera alike" if len(found) > 1 else "")),
+                                  buttons))
             self.body.pack_start(widgets.section("Brightness", card), False, False, 0)
         self.body.pack_start(widgets.note(
             "A change is tried first: if you do not confirm it within 15 seconds, it is undone."),
@@ -372,16 +386,28 @@ class Page(BasePage):
                          lambda _ok: self.on_screen and not self.applying and self.reload())
 
     @staticmethod
-    def light_source():
-        """"sensor", "camera" (no sensor, a colour camera) or None: only
-        then is there automatic brightness."""
+    def light_sources():
+        """What this computer can measure light with: [] (no automatic
+        brightness), ["sensor"], ["camera"] or both."""
         try:
             from kiteshell import autobright, camlight
         except ImportError:
-            return None
-        if autobright.has_sensor():
-            return "sensor"
-        return "camera" if camlight.any_camera() else None
+            return []
+        return [name for name, here in (("sensor", autobright.has_sensor()),
+                                        ("camera", camlight.any_camera())) if here]
+
+    @staticmethod
+    def light_source(found):
+        """The source in use, as the shell chooses it."""
+        from kiteshell import autobright
+        values = {autobright.SOURCE_KEY: util.wf_get("kite-shell", autobright.SOURCE_KEY)}
+        return autobright.source_for(values, "sensor" in found, "camera" in found)
+
+    def on_light_source(self, value):
+        """Saved for this account; the shell switches at once, and the page
+        is built again for the other source's words and buttons."""
+        kiteui.run_async(lambda: util.wf_set("kite-shell", "auto_brightness_source", value),
+                         lambda _ok: self.on_screen and not self.applying and self.reload())
 
     @staticmethod
     def brightness_action(what):

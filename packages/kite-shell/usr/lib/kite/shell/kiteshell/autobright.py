@@ -36,6 +36,8 @@ import re
 import sys
 
 KEY = "auto_brightness"
+SOURCE_KEY = "auto_brightness_source"   # "sensor" or "camera", where both are here
+SENSOR_READ_MS = 1500   # Calibrate reads a sensor that is not in use: claimed this long
 SENSOR = "net.hadess.SensorProxy"
 SENSOR_PATH = "/net/hadess/SensorProxy"
 LOCK_NAME = "org.kiteos.Lock"
@@ -116,6 +118,18 @@ def chosen(values, default=True):
     camera, which the owner switches on himself)."""
     value = (values or {}).get(KEY)
     return default if value is None else str(value).strip().lower() in ("true", "1", "yes", "on")
+
+
+def source_for(values, sensor, camera):
+    """The light source in use: "sensor", "camera" or None. The owner's
+    choice (SOURCE_KEY) where both are here; else the sensor (it follows the
+    light all the time), else the camera (sign-in, unlock and wake only)."""
+    want = str((values or {}).get(SOURCE_KEY) or "").strip().lower()
+    if want == "camera" and camera:
+        return "camera"
+    if want == "sensor" and sensor:
+        return "sensor"
+    return "sensor" if sensor else "camera" if camera else None
 
 
 def to_x(level):
@@ -205,14 +219,28 @@ def learn(points, level, percent, shift=0.0):
     return kept[-MAX_POINTS:]
 
 
+def parse_curves(text):
+    """{unit: {"points": .., "shift": ..}} from the JSON text: one curve per
+    light source (lux, vendor, camera), so each keeps its own calibration.
+    The older file held one curve, {"unit": .., "points": .., "shift": ..}."""
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    if isinstance(data.get("curves"), dict):
+        return {u: c for u, c in data["curves"].items() if isinstance(c, dict)}
+    if data.get("unit"):
+        return {data["unit"]: data}
+    return {}
+
+
 def parse_points(text, unit):
     """The saved points for UNIT from the JSON text; [] for anything else."""
     try:
-        data = json.loads(text)
-        if data.get("unit") != unit:
-            return []
-        out = [[float(x), float(p)] for x, p in data.get("points", [])]
-    except (ValueError, TypeError, AttributeError):
+        out = [[float(x), float(p)] for x, p in parse_curves(text).get(unit, {}).get("points", [])]
+    except (ValueError, TypeError):
         return []
     return out[-MAX_POINTS:]
 
@@ -220,17 +248,32 @@ def parse_points(text, unit):
 def parse_shift(text, unit):
     """Calibrate's slide for UNIT from the JSON text; 0 for anything else."""
     try:
-        data = json.loads(text)
-        return float(data.get("shift", 0.0)) if data.get("unit") == unit else 0.0
-    except (ValueError, TypeError, AttributeError):
+        return float(parse_curves(text).get(unit, {}).get("shift", 0.0))
+    except (ValueError, TypeError):
         return 0.0
 
 
-def dump_points(points, unit, shift=0.0):
-    data = {"unit": unit, "points": [[round(x, 3), round(p, 1)] for x, p in points]}
+def dump_points(points, unit, shift=0.0, text=""):
+    """The JSON text with UNIT's curve set to POINTS and SHIFT; the other
+    curves in TEXT (the file as it was) are kept."""
+    curves = parse_curves(text)
+    curve = {"points": [[round(x, 3), round(p, 1)] for x, p in points]}
     if shift:
-        data["shift"] = round(shift, 3)
-    return json.dumps(data)
+        curve["shift"] = round(shift, 3)
+    curves[unit] = curve
+    return json.dumps({"curves": curves})
+
+
+def calibration(light, percent, unit):
+    """(points, shift) that make PERCENT right at LIGHT for UNIT: no learnt
+    points, the default curve slid along the light scale, and one point to
+    hold it beyond the curve's ends."""
+    percent = clamp(percent, MIN_PERCENT, 100)
+    shift = default_x_for(percent, unit) - to_x(light)
+    points = []
+    if target_for(light, [], unit, shift) != round(percent):
+        points = learn([], light, percent, shift)
+    return points, shift
 
 
 def fade_values(start, end, steps=FADE_STEPS):
@@ -394,13 +437,8 @@ class Brain:
         if self.level is None:
             return False
         light = self.ambient if self.ambient is not None else self.level
-        percent = clamp(percent, MIN_PERCENT, 100)
-        self.points = []
-        self.shift = default_x_for(percent, self.unit) - to_x(light)
-        if target_for(light, [], self.unit, self.shift) != round(percent):
-            # Beyond the default curve's ends: a point holds it exactly.
-            self.points = learn([], light, percent, self.shift)
-        self.target = int(round(percent))
+        self.points, self.shift = calibration(light, percent, self.unit)
+        self.target = int(round(clamp(percent, MIN_PERCENT, 100)))
         return True
 
     def reset(self):
@@ -455,6 +493,8 @@ class Part:
         self.pending = None
         self.level = None
         self.camera_here = False
+        self.sensor_found = False           # what the computer has...
+        self.camera_found = False           # ...the *_here flags: what is in use
         self.measuring = None               # the camlight process while it runs
         self.after_measure = None           # "calibrate" waiting for a reading
 
@@ -465,14 +505,16 @@ class Part:
     # ---- start / stop ----
     def start(self):
         from . import shellconf, camlight
-        self.sensor_here = has_sensor()
-        # No sensor: the front camera, read only at sign-in, unlock, wake and
-        # on "Measure now", and only once the owner has switched it on.
-        self.camera_here = not self.sensor_here and camlight.any_camera()
+        self.sensor_found = has_sensor()
+        self.camera_found = camlight.any_camera()
+        # The sensor follows the light all the time; the front camera is read
+        # only at sign-in, unlock, wake and on "Measure now". Where both are
+        # here the owner chooses (Settings > Display), else the one there is.
+        self.choose_source(shellconf.read())
         if not self.here:
             return self                         # neither: nothing runs
         from . import media
-        self.on = chosen(shellconf.read(), default=self.sensor_here)
+        self.on = chosen(shellconf.read(), default=self.sensor_found)
         shellconf.watch(self.on_keys)
         self.add_action()
         media.brightness().add_user_hook(self.on_user)
@@ -497,10 +539,22 @@ class Part:
         if self.lock_watch:
             Gio.bus_unwatch_name(self.lock_watch)
 
+    def choose_source(self, values):
+        source = source_for(values, self.sensor_found, self.camera_found)
+        self.sensor_here = source == "sensor"
+        self.camera_here = source == "camera"
+
     def on_keys(self, keys):
         from . import shellconf
+        if SOURCE_KEY in keys:
+            if self.claimed:
+                self.release()                  # let go of the old source first
+            self.choose_source(shellconf.read())
+            self.unit = None                    # the new source's own curve is read
+            self.brain = Brain()
+            self.update()
         if KEY in keys:
-            self.on = chosen(shellconf.read(), default=self.sensor_here)
+            self.on = chosen(shellconf.read(), default=self.sensor_found)
             self.update()
 
     # ---- the shell action: kite-shell-action auto-brightness calibrate|reset|measure ----
@@ -522,13 +576,87 @@ class Part:
             if self.brain.level is None and self.camera_here:
                 self.after_measure = "calibrate"
                 self.measure()
-            elif self.brain.calibrate(media.brightness().percent):
-                self.save()
+            else:
+                percent = media.brightness().percent
+                if self.brain.calibrate(percent):
+                    self.save()
+                    self.calibrate_others(percent)
         elif what == "reset":
             target = self.brain.reset()
-            self.save()
+            self.save(only=True)                # every source's curve is forgotten
             if target is not None:
                 self.fade_to(target)
+
+    # ---- Calibrate every source: the others are read once, now ----
+    def calibrate_others(self, percent):
+        """PERCENT is right for the light now, for every source: the one not
+        in use takes one reading (the camera for 1 to 2 s, the sensor claimed
+        for SENSOR_READ_MS) and its curve is slid to match."""
+        def done(unit, level):
+            points, shift = calibration(level, percent, unit)
+            self.save_curve(unit, points, shift)
+            log("calibrated %s too: light %.2f, %d%%" % (unit, level, percent))
+        if self.camera_found and not self.camera_here:
+            self.read_camera_once(done)
+        if self.sensor_found and not self.sensor_here:
+            self.read_sensor_once(done)
+
+    def read_camera_once(self, done):
+        from gi.repository import Gio, GLib
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "camlight.py")
+
+        def finished(proc, result):
+            try:
+                _ok, out, _err = proc.communicate_utf8_finish(result)
+                value = float((out or "").strip())
+            except (GLib.Error, ValueError):
+                log("calibrate: no camera reading (exit %s)" % proc.get_exit_status())
+                return
+            done(CAMERA, 2.0 ** value)
+        try:
+            proc = Gio.Subprocess.new([sys.executable, script], Gio.SubprocessFlags.STDOUT_PIPE)
+        except GLib.Error as e:
+            log("calibrate: camera: %s" % e.message)
+            return
+        proc.communicate_utf8_async(None, None, finished)
+
+    def read_sensor_once(self, done):
+        """Claim the sensor, give it SENSOR_READ_MS to report, read, let go."""
+        from gi.repository import Gio, GLib
+        if self.bus is None:
+            return
+        bus = self.bus
+
+        def let_go():
+            bus.call(SENSOR, SENSOR_PATH, SENSOR, "ReleaseLight", None, None,
+                     Gio.DBusCallFlags.NO_AUTO_START, 2000, None, self.on_quiet)
+
+        def got_all(_bus, result):
+            try:
+                props = bus.call_finish(result).unpack()[0]
+            except GLib.Error as e:
+                log("calibrate: light sensor: %s" % e.message)
+                props = {}
+            let_go()
+            if props.get("HasAmbientLight") is not False and props.get("LightLevelUnit") \
+                    and "LightLevel" in props:
+                done(props["LightLevelUnit"], props["LightLevel"])
+
+        def read():
+            bus.call(SENSOR, SENSOR_PATH, "org.freedesktop.DBus.Properties", "GetAll",
+                     GLib.Variant("(s)", (SENSOR,)), GLib.VariantType.new("(a{sv})"),
+                     Gio.DBusCallFlags.NO_AUTO_START, 2000, None, got_all)
+            return False
+
+        def claimed(_bus, result):
+            try:
+                bus.call_finish(result)
+            except GLib.Error as e:
+                log("calibrate: light sensor: %s" % e.message)
+                return
+            GLib.timeout_add(SENSOR_READ_MS, read)
+        bus.call(SENSOR, SENSOR_PATH, SENSOR, "ClaimLight", None, None,
+                 Gio.DBusCallFlags.NONE, 5000, None, claimed)
 
     # ---- the conditions ----
     def update(self):
@@ -778,14 +906,25 @@ class Part:
         self.pending = None
         return False
 
-    def save(self):
-        if not self.unit:
-            return
+    def save(self, only=False):
+        """The source in use's curve; ONLY: and no other source's (Reset)."""
+        if self.unit:
+            self.save_curve(self.unit, self.brain.points, self.brain.shift, only)
+
+    @staticmethod
+    def save_curve(unit, points, shift, only=False):
         path = state_path()
+        text = ""
+        if not only:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+            except OSError:
+                pass
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path + ".tmp", "w", encoding="utf-8") as f:
-                f.write(dump_points(self.brain.points, self.unit, self.brain.shift))
+                f.write(dump_points(points, unit, shift, text))
             os.replace(path + ".tmp", path)
         except OSError as e:
             log("could not save: %s" % e)
@@ -829,8 +968,10 @@ def toggle():
 
 def main(argv):
     from . import camlight
+    from . import shellconf
     print("light sensor: %s" % has_sensor())
     print("camera: %s" % camlight.find_camera())
+    print("in use: %s" % source_for(shellconf.read(), has_sensor(), camlight.any_camera()))
     return 0
 
 
