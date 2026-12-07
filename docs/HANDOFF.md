@@ -1045,6 +1045,15 @@ In short:
 
 ## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
 
+- **Released 2026-12-08:** KiteOS **2.1.5** (kite-phone 1.1.0 with companion 1.0.25 pinned, kite-shell 2.1.5,
+  plug-ins 0.5.16; the first tag's tests failed on curl and a 0.5.15 check, it was moved twice before it
+  passed) and **2.1.6** (kite-phone 1.1.1: a window closed here closes the app on the phone, `am stack
+  remove`). Afterwards the Fujitsu was **put back to 2.1.4** at the owner's word: kite-shell 2.1.4, plug-ins
+  0.5.15, kite-phone purged with its pairing, settings, adb keys and the five packages it pulled in; the
+  phone's companion and its pairing entry are for the owner to remove on the phone. Next: update the
+  Fujitsu with `kite-update` to 2.1.6 and pair again. Open: draw KiteOS's own network-cellular-* icons
+  (they come from Adwaita now); Phone Link Photos/notifications tabs; a 5 GHz link for smooth streaming.
+
 - **2026-12-08 round (Fujitsu, Infinix HOT 60 Pro+, Android 16; kite-phone 1.1.0 still unreleased):**
   - Status: `GetPhoneStatus` (battery, Wi-Fi, mobile, link; `kitephone/status.py`), shown as an Android-style
     pill beside the phone's name in the Phone app and as a row at the top of Quick settings (kite-shell 2.1.5,
