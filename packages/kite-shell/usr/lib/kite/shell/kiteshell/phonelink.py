@@ -107,7 +107,8 @@ class PhoneLink:
                 return
             self.proxy.connect("g-signal", lambda _p, _s, signal, _x: signal == "Changed" and self.ask())
             self.ask()
-        Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES, None,
+        Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES |
+                                  Gio.DBusProxyFlags.DO_NOT_AUTO_START, None,  # only looks: never starts the agent
                                   NAME, PATH, NAME, None, got)
 
     def on_no_agent(self, *_a):

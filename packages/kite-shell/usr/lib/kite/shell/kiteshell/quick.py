@@ -2208,7 +2208,8 @@ def _make_card(app):
                     return
                 self.sub = self.proxy.connect("g-signal", self.on_signal)
                 self.ask()
-            Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES, None,
+            Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES |
+                                      Gio.DBusProxyFlags.DO_NOT_AUTO_START, None,  # only looks: never starts the agent
                                       "org.kiteos.Phone1", "/org/kiteos/Phone1", "org.kiteos.Phone1",
                                       None, got)
             self.timer = GLib.timeout_add_seconds(self.EVERY, lambda: (self.ask(), True)[1])

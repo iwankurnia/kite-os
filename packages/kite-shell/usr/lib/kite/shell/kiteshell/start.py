@@ -1016,8 +1016,14 @@ def _make_start(app):
             self.scroll = scroll
             self.area = area
             overlay = Gtk.Overlay()
-            overlay.add(scroll)
+            # in a box: with a scrolled window as its child, GTK's overlay
+            # keeps what it lays over the list off the scroll bar's strip,
+            # and the pinned title's line stopped short of the right edge
+            holder_box = Gtk.Box()
+            holder_box.pack_start(scroll, True, True, 0)
+            overlay.add(holder_box)
             overlay.add_overlay(self.build_pinned_heading())
+            self.pin_pass_through(overlay)
             # The drawer dims while a folder is open (a click on it closes the
             # folder: on_press_capture), and an app dragged out of the folder
             # onto it closes the folder, so the drag goes on in All apps.
@@ -1310,7 +1316,8 @@ def _make_start(app):
             return ia - ib
 
         # ---- the section's title pinned at the top while its apps scroll ----
-        PIN_TOP = 4         # the pinned title's text, from the list's top (a heading's own margin)
+        PIN_TOP = 12        # the pinned title's text, from the list's top (the first heading's too)
+        PIN_BOTTOM = 14     # and the room under it, clear of the apps (owner, 2026-12-08: more)
 
         def build_pinned_heading(self):
             """Owner, 2026-12-08: "when scroll the section title stick at the
@@ -1321,14 +1328,27 @@ def _make_start(app):
             Start sits still."""
             self.headings = []
             self.pinned = style(Gtk.Label(xalign=0, margin_start=24, margin_top=self.PIN_TOP,
-                                          margin_bottom=6), "heading")
-            self.pin_box = style(Gtk.EventBox(valign=Gtk.Align.START), "pinned-heading")
-            self.pin_box.add(self.pinned)
+                                          margin_bottom=self.PIN_BOTTOM), "heading")
+            # the bar (the card's colour and a line under it, the full width)
+            # and a soft shadow under that, clicks passing through both
+            bar = style(Gtk.EventBox(), "pinned-heading")
+            bar.add(self.pinned)
+            shade = style(Gtk.Box(), "pinned-shadow")
+            shade.set_size_request(-1, 8)
+            column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            column.pack_start(bar, False, False, 0)
+            column.pack_start(shade, False, False, 0)
+            self.pin_box = Gtk.EventBox(valign=Gtk.Align.START, visible_window=False)
+            self.pin_box.add(column)
+            column.show_all()
             self.pin_box.set_no_show_all(True)
             self.pin_idle = 0
             self.scroll.get_vadjustment().connect("value-changed", lambda *_a: self.pin_heading())
             self.content.connect("size-allocate", lambda *_a: self.pin_later())
             return self.pin_box
+
+        def pin_pass_through(self, overlay):
+            overlay.set_overlay_pass_through(self.pin_box, True)
 
         def add_heading(self, text, after_section=False):
             lab = self.heading(text, after_section)
@@ -1342,7 +1362,7 @@ def _make_start(app):
         def pin_heading(self):
             self.pin_idle = 0
             value = self.scroll.get_vadjustment().get_value()
-            height = self.pinned.get_preferred_height()[1] + self.PIN_TOP + 6
+            height = self.pinned.get_preferred_height()[1] + self.PIN_TOP + self.PIN_BOTTOM
             current = upcoming = None
             for lab in self.headings:
                 if not lab.get_mapped():
@@ -1361,9 +1381,6 @@ def _make_start(app):
             if show:
                 if self.pinned.get_text() != current.get_text():
                     self.pinned.set_text(current.get_text())
-                bar = self.scroll.get_vscrollbar()
-                self.pin_box.set_margin_end(bar.get_allocated_width() if bar.get_visible() else 0)
-                self.pinned.show()
                 self.pin_box.show()
             elif self.pin_box.get_visible():
                 self.pin_box.hide()
@@ -1372,8 +1389,9 @@ def _make_start(app):
         @staticmethod
         def heading(text, after_section=False):
             # A heading under another section stands clear of that section's apps.
-            lab = Gtk.Label(label=text, xalign=0, margin_start=10, margin_bottom=6,
-                            margin_top=18 if after_section else 4)
+            # (with the list's own 4 px the first heading's text sits where the pinned one does)
+            lab = Gtk.Label(label=text, xalign=0, margin_start=10, margin_bottom=10,
+                            margin_top=26 if after_section else 8)
             return style(lab, "heading")
 
         def refresh(self):

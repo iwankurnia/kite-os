@@ -52,13 +52,14 @@ window.kite-start-window {
 
 /* Section labels: small and muted. */
 .kite-start .heading {
-    font-size: 9pt;
-    font-weight: 600;
+    font-size: 10pt;   /* owner, 2026-12-08: slightly bigger (was 9pt) and bold */
+    font-weight: 700;
     color: alpha(@theme_fg_color, 0.62);
 }
 .kite-start .empty { color: alpha(@theme_fg_color, 0.55); }
 /* the section's title pinned at the top while its apps scroll (start.py) */
-.kite-start .pinned-heading { background-color: @theme_bg_color; }
+.kite-start .pinned-heading { background-color: @theme_bg_color; border-bottom: 1px solid alpha(@theme_fg_color, 0.10); }
+.kite-start .pinned-shadow { background-image: linear-gradient(to bottom, alpha(black, 0.05), alpha(black, 0)); }
 
 /* Tiles: an app's icon and name, a soft fill under the pointer. */
 .kite-start flowboxchild {
