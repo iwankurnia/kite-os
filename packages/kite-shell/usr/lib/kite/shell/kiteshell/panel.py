@@ -78,7 +78,8 @@ def status_icons(network, volume, battery, flight=False, phone=None):
     battery only with one. In flight mode a plane takes the network's place,
     or stands before it when a connection is up again (Wi-Fi switched back
     on in flight mode, a cable). PHONE (kiteshell.phonelink's state): the
-    KiteOS Phone phone's icon after the network's, while one is paired."""
+    KiteOS Phone phone's icon first, left of the network's (owner,
+    2026-12-08), while one is paired."""
     net = network["icon"] if network else "network-offline-symbolic"
     if flight:
         connected = bool(network) and network.get("detail") not in ("Off", "Not connected", "Connecting")
@@ -86,7 +87,7 @@ def status_icons(network, volume, battery, flight=False, phone=None):
     else:
         icons = [net]
     if phone:
-        icons.append(PHONE_ICON)
+        icons.insert(0, PHONE_ICON)
     icons.append(volume["icon"] if volume else "audio-volume-muted-symbolic")
     if battery:
         icons.append(battery["icon"])
@@ -272,6 +273,7 @@ class Panel:
         self.clock = None
         self.status = None
         self.phone = None           # kiteshell.phonelink: the paired phone, when there is one
+        self.phone_speed = None     # its link's response time beside its icon (a label, made when first needed)
         self.align = None
         self.config_monitor = None
         self.group_icons = []
@@ -903,6 +905,7 @@ class Panel:
                 image.show()
             else:
                 image.hide()
+        self.show_phone_speed(names, phone)
         tip = status.tooltip() if status else "Quick settings"
         if phone:
             from . import phonelink
@@ -910,6 +913,22 @@ class Panel:
         if self.flight:
             tip = "Flight mode is on\n" + tip
         popup.set_tip(self.quick_button, tip)
+
+    def show_phone_speed(self, names, phone):
+        """The phone link's response time beside its icon (kiteshell.phonelink)."""
+        from . import phonelink
+        text = phonelink.response_text(phone) if PHONE_ICON in names else ""
+        if self.phone_speed is None:
+            if not text:
+                return
+            self.phone_speed = Gtk.Label(label="")
+            self.phone_speed.get_style_context().add_class("phone-speed")
+            self.icons_box.pack_start(self.phone_speed, False, False, 0)
+        self.phone_speed.set_text(text)
+        self.phone_speed.set_visible(bool(text))
+        if text:
+            self.icons_box.reorder_child(self.phone_speed,
+                                         self.icons_box.get_children().index(self.status_images[names.index(PHONE_ICON)]) + 1)
 
     # ---- the shell's choices (shell.ini) ----
     def on_choices(self, keys):

@@ -5,9 +5,12 @@ Wi-Fi, sound and power").
 Nothing at all without KiteOS Phone (kite-phone) and a paired phone: the
 paired-phones file is watched (inotify), and only with a phone in it is the
 phone agent's bus name watched. While the agent runs its Changed signal says
-when to look again (GetState, and GetPhoneStatus for the battery, which the
-agent answers from what it last read and reads again at most every 10 s).
-No timer of its own.
+when to look again (GetState, and GetPhoneStatus for the battery and the
+link's response time, which the agent answers from what it last read and reads
+again at most every 10 s). While the phone is connected the response time
+shown on the taskbar is asked for again every EVERY s (one small read on the
+phone and, over Wi-Fi, one ping);
+nothing runs while it is away or none is paired.
 """
 import json
 import os
@@ -16,6 +19,18 @@ PHONES = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/
                       "kite", "phone", "phones.json")
 NAME, PATH = "org.kiteos.Phone1", "/org/kiteos/Phone1"
 ICON = "phone-symbolic"
+EVERY = 30
+
+
+def response_text(state):
+    """The taskbar's figure beside the phone's icon (owner, 2026-12-08): the
+    Wi-Fi link's response time, "59 ms"; "USB" on a cable; "" when not
+    connected or not known yet."""
+    if not state or not state.get("connected"):
+        return ""
+    if not state.get("wifi"):
+        return "USB"
+    return "%d ms" % state["ms"] if state.get("ms") is not None else ""
 
 
 def paired(path=None):
@@ -34,6 +49,10 @@ def tooltip_line(state):
     if not state.get("connected"):
         return "%s: not connected" % name
     line = "%s: connected by %s" % (name, "Wi-Fi" if state.get("wifi") else "cable")
+    if state.get("wifi") and state.get("speed"):
+        line += " %d Mbit/s" % state["speed"]
+    if state.get("ms") is not None:
+        line += " · %d ms" % state["ms"]
     if state.get("battery") is not None:
         line += ", battery %d %%%s" % (state["battery"], ", charging" if state.get("charging") else "")
     return line
@@ -49,6 +68,7 @@ class PhoneLink:
         self.watch = 0
         self.proxy = None
         self.monitor = None
+        self.timer = 0
         if not os.path.isdir("/usr/lib/kite/phone") and not os.environ.get("KITE_PHONE_ANYWAY"):
             return                                  # KiteOS Phone not installed
         from gi.repository import Gio, GLib
@@ -120,17 +140,37 @@ class PhoneLink:
         new = {"name": ph.get("name") or "Phone", "connected": ph.get("state") == "device",
                "wifi": bool(ph.get("wifi"))}
         old = self.state or {}
-        new["battery"], new["charging"] = old.get("battery"), old.get("charging")
+        for key in ("battery", "charging", "speed", "ms"):
+            new[key] = old.get(key) if new["connected"] else None
         if new != self.state:
             self.state = new
             self.callback()
+        self.phone_id = ph["id"]
         if new["connected"]:
-            self.call("GetPhoneStatus", GLib.Variant("(s)", (ph["id"],)), self.on_status)
+            self.ask_status()
+            if not self.timer:
+                self.timer = GLib.timeout_add_seconds(EVERY, self.on_timer)
+        elif self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+
+    def ask_status(self):
+        from gi.repository import GLib
+        self.call("GetPhoneStatus", GLib.Variant("(s)", (self.phone_id,)), self.on_status)
+
+    def on_timer(self):
+        if self.proxy and self.state and self.state.get("connected"):
+            self.ask_status()
+            return True
+        self.timer = 0
+        return False
 
     def on_status(self, st):
         if not self.state:
             return
-        new = dict(self.state, battery=st.get("battery"), charging=bool(st.get("charging")))
+        link = st.get("link") or {}
+        new = dict(self.state, battery=st.get("battery"), charging=bool(st.get("charging")),
+                   speed=st.get("wifi_link"), ms=link.get("ms"))
         if new != self.state:
             self.state = new
             self.callback()

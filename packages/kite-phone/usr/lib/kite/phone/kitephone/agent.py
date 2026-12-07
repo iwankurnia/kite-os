@@ -222,14 +222,36 @@ class Agent:
         if serial and phone_id not in self.reading and \
                 time.monotonic() - known.get("time", -STATUS_FRESH) >= STATUS_FRESH:
             self.reading.add(phone_id)
-            threading.Thread(target=self.status_worker, args=(phone_id, serial), daemon=True).start()
+            threading.Thread(target=self.status_worker, args=(phone_id, serial, bool(live.get("wifi"))),
+                             daemon=True).start()
         return json.dumps(out)
 
-    def status_worker(self, phone_id, serial):
+    def status_worker(self, phone_id, serial, wifi=False):
+        """The phone's status, and the link's response time: over Wi-Fi one
+        ping to the phone (one packet; the time of the status read itself is
+        mostly the phone's dumpsys, not the link), on a cable the read's own
+        time."""
         start = time.monotonic()
         rc, out, _ = self.adb.run("shell", status.COMMAND, serial=serial, timeout=15)
         ms = int((time.monotonic() - start) * 1000)
+        if wifi:
+            rtt = self.ping_once(phone_id)
+            ms = rtt if rtt is not None else ms
         idle(self.status_done, phone_id, status.parse(out) if rc == 0 else None, ms)
+
+    def ping_once(self, phone_id):
+        """One ping to the phone's Wi-Fi address: its round trip in ms, or None."""
+        import subprocess
+        host = ((self.reg.phones.get(phone_id) or {}).get("address") or "").rsplit(":", 1)[0]
+        if not host:
+            return None
+        try:
+            p = subprocess.run(["ping", "-n", "-q", "-c", "1", "-W", "1", host],
+                               capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        q = sessions.parse_ping(p.stdout)
+        return round(q["rtt"]) if q and q["loss"] < 100 else None
 
     def status_done(self, phone_id, phone, ms):
         self.reading.discard(phone_id)

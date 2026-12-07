@@ -82,8 +82,21 @@ def test_taskbar_phone_icon_and_tooltip():
     bat = {"icon": "battery-level-90-charging-symbolic"}
     assert panel.status_icons(net, vol, bat) == [net["icon"], vol["icon"], bat["icon"]]      # no phone
     phone = {"name": "Iwan's HOT 60 Pro+", "connected": True, "wifi": True, "battery": 82, "charging": True}
-    assert panel.status_icons(net, vol, bat, phone=phone) == [net["icon"], "phone-symbolic", vol["icon"], bat["icon"]]
+    assert panel.status_icons(net, vol, bat, phone=phone) == ["phone-symbolic", net["icon"], vol["icon"], bat["icon"]]
     assert phonelink.tooltip_line(phone) == "Iwan's HOT 60 Pro+: connected by Wi-Fi, battery 82 %, charging"
     assert phonelink.tooltip_line(dict(phone, connected=False)) == "Iwan's HOT 60 Pro+: not connected"
     assert phonelink.tooltip_line(dict(phone, wifi=False, battery=None)) == "Iwan's HOT 60 Pro+: connected by cable"
     assert phonelink.tooltip_line(None) == ""
+
+
+def test_taskbar_phone_response_time():
+    sys.path.insert(0, os.path.join(ROOT, "packages", "kite-shell", "usr", "lib", "kite", "shell"))
+    from kiteshell import phonelink
+    phone = {"name": "HOT", "connected": True, "wifi": True, "speed": 72, "ms": 41, "battery": 82, "charging": False}
+    assert phonelink.response_text(phone) == "41 ms"
+    assert phonelink.response_text(dict(phone, wifi=False)) == "USB"
+    assert phonelink.response_text(dict(phone, ms=None)) == ""
+    assert phonelink.response_text(dict(phone, ms=0)) == "0 ms"
+    assert phonelink.response_text(dict(phone, connected=False)) == ""
+    assert phonelink.response_text(None) == ""
+    assert phonelink.tooltip_line(phone) == "HOT: connected by Wi-Fi 72 Mbit/s · 41 ms, battery 82 %"

@@ -268,6 +268,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         with_minimize = (view->parent == nullptr);
         with_back = kite::is_phone_view(view);
         view->connect(&on_title);
+        view->connect(&on_app_id);
         view->connect(&on_activated);
         view->connect(&on_tiled);
         update_size_state();
@@ -1106,6 +1107,20 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     {
         mark_dirty();
         damage_bar();
+    };
+
+    // The app id can come after the frame is made (found on the Fujitsu,
+    // 2026-12-08: a phone window had no Back), so Back is decided again.
+    wf::signal::connection_t<wf::view_app_id_changed_signal> on_app_id = [this] (auto)
+    {
+        auto v = view.lock();
+        const bool phone = v && kite::is_phone_view(v.get());
+        if (phone != with_back)
+        {
+            with_back = phone;
+            mark_dirty();
+            damage_bar();
+        }
     };
 
     wf::signal::connection_t<wf::view_activated_state_signal> on_activated = [this] (auto)

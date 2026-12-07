@@ -5,7 +5,12 @@ middle, its name and a spinner, so a click is never met with nothing. It
 has the phone app's own app id, so the taskbar shows the app's icon from the
 start, and the app window's size: when the app's own window opens,
 kite-phoned puts it in this one's place and ends this one (SIGTERM), so the
-two look like one window; also when scrcpy ends, or after a while."""
+two look like one window; also when scrcpy ends, or after a while.
+
+Its title bar is drawn as kite-decor draws the app window's (owner,
+2026-12-08): Back at the left, the title left-aligned after it, the window
+buttons at the right, 32 px high; GTK's own bar would centre the title."""
+import os
 import signal
 import sys
 
@@ -15,11 +20,42 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, GLib, Gtk  # noqa: E402
 
 LONGEST_S = 20          # never left behind, whatever happens to the agent
+UI_DIR = "/usr/lib/kite/ui"
 
 CSS = b"""
 window.kite-phone-splash { background-color: @theme_base_color; }
 .kite-phone-splash-name { font-size: 15pt; }
+/* kite-decor's bar: 32 px, the window colour, Back 46 px wide at the left,
+ * the title 2 px after it */
+headerbar.kite-phone-splash-bar,
+headerbar.kite-phone-splash-bar:backdrop {
+    min-height: 32px; padding: 0 6px 0 0;
+    background-image: none; background-color: @theme_bg_color;
+    border: none; box-shadow: none;
+}
+headerbar.kite-phone-splash-bar button.titlebutton,
+headerbar.kite-phone-splash-bar button.titlebutton:backdrop { min-height: 32px; min-width: 46px; }
+headerbar.kite-phone-splash-bar .kite-phone-splash-title { font-weight: normal; font-size: 10pt; margin-left: -4px; }
 """
+
+
+def title_bar(name):
+    """Back, then the title on the left; the window buttons on the right."""
+    bar = Gtk.HeaderBar(show_close_button=True)
+    for cls in ("kite-header", "kite-phone-splash-bar"):
+        bar.get_style_context().add_class(cls)
+    bar.set_custom_title(Gtk.Box())           # no title in the middle
+    back = Gtk.Button.new_from_icon_name("go-previous-symbolic", Gtk.IconSize.MENU)
+    back.get_style_context().add_class("titlebutton")
+    back.set_tooltip_text("Back")
+    back.set_can_focus(False)
+    bar.pack_start(back)
+    title = Gtk.Label(label=name, xalign=0.0)
+    title.set_ellipsize(3)                    # Pango.EllipsizeMode.END
+    title.get_style_context().add_class("kite-phone-splash-title")
+    bar.pack_start(title)
+    bar.show_all()
+    return bar
 
 
 def main(argv):
@@ -41,6 +77,13 @@ def main(argv):
     icon = args[2] if len(args) > 2 else ""
     GLib.set_prgname(app_id)                  # the Wayland app id: the taskbar's icon
     GLib.set_application_name(name)
+    if os.path.isdir(UI_DIR):                 # the KiteOS look of window buttons
+        sys.path.insert(0, UI_DIR)
+        try:
+            import kiteui
+            kiteui.init()
+        except ImportError:
+            pass
     provider = Gtk.CssProvider()
     provider.load_from_data(CSS)
     win = Gtk.Window(title=name)
@@ -50,6 +93,7 @@ def main(argv):
     # the size the app's own window will have, so one takes the other's place
     win.set_default_size(*size)
     win.set_position(Gtk.WindowPosition.CENTER)
+    win.set_titlebar(title_bar(name))
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
     box.set_valign(Gtk.Align.CENTER)
     box.set_halign(Gtk.Align.CENTER)
