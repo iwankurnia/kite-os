@@ -1,0 +1,865 @@
+"""kite-phoned: the one process that talks to phones (org.kiteos.Phone1 on the
+session bus). The Phone app and phonectl are thin clients of it.
+
+It is started by D-Bus on first use, and at login only when a phone is
+paired (phonectl start, from XDG autostart). With a phone paired it stays,
+so it sees the phone come and go: Start lists the phone's apps only while
+the phone is connected. With no phone paired it ends itself after five
+minutes with nothing to do (one minute in Battery saver), and the adb server
+it started ends with it, so nothing about phones runs on a computer that has
+none. While it runs it waits on events: `adb track-devices` prints a new
+list only when a phone comes, goes or changes state, and the adb server
+waits on its sockets and on the phone's mDNS announcements. The only timed
+loop is the pairing window (an mDNS look every second for at most two
+minutes).
+
+One phone at a time (owner, 2026-12-07): a second phone is refused until the
+first is forgotten. Its id is still in every app id and file name, so a later
+version can lift the limit.
+"""
+import json
+import os
+import signal
+import sys
+import threading
+import time
+
+import gi
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+from . import adb as adbmod  # noqa: E402
+from . import companion, pairing, registry, sessions  # noqa: E402
+
+BUS_NAME = "org.kiteos.Phone1"
+PATH = "/org/kiteos/Phone1"
+ERR = "org.kiteos.Phone1.Error."
+IDLE = int(os.environ.get("KITE_PHONE_IDLE", "300"))
+IDLE_SAVING = 60
+# A launch for a phone not connected yet waits this long for it: the agent
+# was just started by a click in Start (adb has not listed the phones yet),
+# or a Wi-Fi phone is still reconnecting.
+LAUNCH_WAIT = 15
+# A phone that drops off (Wi-Fi blip, adb reconnecting) keeps its apps in
+# Start this long before they are taken away.
+AWAY_GRACE = 20
+# The keep-awake screen on the phone (companion.awake_args) closes itself
+# AWAKE_FOR s after it was last renewed; the agent renews it every
+# AWAKE_RENEW s while windows are open (one adb call, 2 minutes apart).
+AWAKE_FOR = 300
+AWAKE_RENEW = 120
+SHELL_LIB = "/usr/lib/kite/shell"
+
+XML = """
+<node>
+  <interface name="org.kiteos.Phone1">
+    <method name="GetState"><arg type="s" direction="out"/></method>
+    <method name="Ping"/>
+    <method name="StartPairing"><arg type="s" direction="out"/></method>
+    <method name="CancelPairing"/>
+    <method name="PairWithCode"><arg name="address" type="s"/><arg name="code" type="s"/></method>
+    <method name="ConnectAddress"><arg name="address" type="s"/></method>
+    <method name="ListApps"><arg name="phone" type="s"/><arg type="s" direction="out"/></method>
+    <method name="RefreshApps"><arg name="phone" type="s"/></method>
+    <method name="LaunchApp"><arg name="phone" type="s"/><arg name="package" type="s"/></method>
+    <method name="CloseApp"><arg name="phone" type="s"/><arg name="package" type="s"/></method>
+    <method name="Forget"><arg name="phone" type="s"/></method>
+    <method name="Disconnect"><arg name="phone" type="s"/></method>
+    <method name="SetSetting"><arg name="name" type="s"/><arg name="value" type="s"/></method>
+    <signal name="Changed"/>
+    <signal name="Message"><arg name="kind" type="s"/><arg name="text" type="s"/></signal>
+  </interface>
+</node>
+"""
+
+
+class Failure(Exception):
+    def __init__(self, name, text):
+        super().__init__(text)
+        self.name = name
+
+
+def idle(func, *args, **kwargs):
+    """Run FUNC on the main loop (from a worker thread)."""
+    GLib.idle_add(lambda: (func(*args, **kwargs), False)[1])
+
+
+class Session:
+    def __init__(self, phone_id, package, label, serial):
+        self.phone_id, self.package, self.label, self.serial = phone_id, package, label, serial
+        self.proc = None
+        self.started = 0.0
+        self.restarted = False
+        self.closing = False
+        self.log = ""
+        self.audio = True
+
+
+class Agent:
+    def __init__(self, loop, adb=None, reg=None, bus=None):
+        self.loop = loop
+        self.adb = adb or adbmod.Adb()
+        self.reg = reg or registry.Registry()
+        self.bus = bus
+        self.live = {}            # phone id -> {"serial", "state", "wifi"}
+        self.devices = []         # newest device list from adb
+        self.identifying = set()  # serials being asked who they are
+        self.unknown = {}         # serial -> reason it is not used (second phone)
+        self.sessions = {}        # (phone id, package) -> Session
+        self.pairing = None       # {"name", "payload", "status", "cancel": Event}
+        self.refreshing = set()
+        self.tracker = None
+        self.track_parser = adbmod.TrackParser()
+        self.last_call = time.monotonic()
+        self.reg_id = 0
+        self.remote_server = bool(os.environ.get("ADB_SERVER_SOCKET"))
+        self.waiting = {}         # (phone id, package) -> when the wait ends (monotonic)
+        self.settings = sessions.load_settings()
+        self.shown = {}           # phone id -> its launchers are in Start
+        self.hide_timers = {}     # phone id -> GLib source taking them away
+        self.keepers = {}         # phone id -> GLib source renewing its keep-awake screen
+
+    # ---------------------------------------------------------------- D-Bus
+    def export(self, bus):
+        self.bus = bus
+        info = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
+        self.reg_id = bus.register_object(PATH, info, self.on_call, None, None)
+
+    def emit(self, name, params=None):
+        if self.bus:
+            self.bus.emit_signal(None, PATH, BUS_NAME, name, params)
+
+    def changed(self):
+        self.emit("Changed")
+
+    def message(self, kind, text, notify=False):
+        """To the Phone app; with NOTIFY also a desktop notification: an app
+        opened from Start or the taskbar has nobody else to tell."""
+        self.emit("Message", GLib.Variant("(ss)", (kind, text)))
+        if notify:
+            try:
+                Gio.Subprocess.new(["notify-send", "-a", "Phone", "-i", "phone", "Phone", text],
+                                   Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
+            except GLib.Error:
+                pass
+
+    def on_call(self, _conn, _sender, _path, _iface, method, params, invocation):
+        self.last_call = time.monotonic()
+        args = params.unpack()
+        try:
+            result = getattr(self, "m_" + method)(*args)
+        except Failure as e:
+            invocation.return_dbus_error(ERR + e.name, str(e))
+            return
+        except Exception as e:      # never take the agent down for one call
+            invocation.return_dbus_error(ERR + "Failed", "%s: %s" % (type(e).__name__, e))
+            return
+        if result is None:
+            invocation.return_value(None)
+        else:
+            invocation.return_value(GLib.Variant("(s)", (result,)))
+
+    # ------------------------------------------------------------- methods
+    def state(self):
+        phones = []
+        for pid, rec in self.reg.phones.items():
+            live = self.live.get(pid, {})
+            phones.append({"id": pid, "name": rec.get("name", "Phone"), "android": rec.get("android", ""),
+                           "state": live.get("state", "away"), "wifi": live.get("wifi", False),
+                           "address": live.get("serial", "") if live.get("wifi") else "",
+                           "refreshing": pid in self.refreshing})
+        sess = [{"phone": s.phone_id, "package": s.package, "label": s.label}
+                for s in self.sessions.values()]
+        pair = None
+        if self.pairing:
+            pair = {k: self.pairing[k] for k in ("payload", "status", "error") if k in self.pairing}
+        waiting = [{"serial": s, "why": why} for s, why in self.unknown.items()]
+        return {"installed": adbmod.installed(), "phones": phones, "sessions": sess,
+                "pairing": pair, "other": waiting, "power": sessions.power_mode(),
+                "settings": dict(self.settings)}
+
+    def m_GetState(self):
+        return json.dumps(self.state())
+
+    def m_Ping(self):
+        return None
+
+    def need_tools(self):
+        if not adbmod.installed():
+            raise Failure("NotInstalled", "The phone tools are not installed yet.")
+
+    def need_phone(self, phone_id):
+        if not registry.valid_id(phone_id) or phone_id not in self.reg.phones:
+            raise Failure("NoPhone", "No paired phone with that name.")
+
+    def m_StartPairing(self):
+        self.need_tools()
+        if self.reg.phones:
+            raise Failure("OnePhone", "Forget %s first: KiteOS works with one phone at a time."
+                          % next(iter(self.reg.phones.values())).get("name", "the other phone"))
+        if self.pairing and self.pairing.get("status") in ("waiting", "pairing", "connecting"):
+            return self.pairing["payload"]
+        name, pw = pairing.make_name(), pairing.make_password()
+        cancel = threading.Event()
+        self.pairing = {"name": name, "payload": pairing.qr_payload(name, pw), "status": "waiting",
+                        "cancel": cancel}
+        self.ensure_tracking()
+        threading.Thread(target=self.pair_worker, args=(name, pw, cancel), daemon=True).start()
+        self.changed()
+        return self.pairing["payload"]
+
+    def m_CancelPairing(self):
+        if self.pairing:
+            self.pairing["cancel"].set()
+            self.pairing = None
+            self.changed()
+
+    def m_PairWithCode(self, address, code):
+        self.need_tools()
+        if self.reg.phones:
+            raise Failure("OnePhone", "Forget the paired phone first: one phone at a time.")
+        address, code = address.strip(), code.strip()
+        if not adbmod.valid_address(address):
+            raise Failure("BadAddress", "Type the address as the phone shows it, like 192.168.1.20:37123.")
+        if not (code.isdigit() and len(code) == 6):
+            raise Failure("BadCode", "The pairing code is the six digits the phone shows.")
+        cancel = threading.Event()
+        self.pairing = {"name": "", "payload": "", "status": "pairing", "cancel": cancel}
+        self.ensure_tracking()
+        threading.Thread(target=self.code_worker, args=(address, code, cancel), daemon=True).start()
+        self.changed()
+
+    def m_ConnectAddress(self, address):
+        self.need_tools()
+        address = address.strip()
+        if not adbmod.valid_address(address):
+            raise Failure("BadAddress", "Type the address as the phone shows it, like 192.168.1.20:37123.")
+        self.ensure_tracking()
+
+        def work():
+            ok = self.adb.connect(address)
+            idle(self.message, "info" if ok else "error",
+                 "Connected." if ok else "Could not reach the phone at %s. Is Wireless debugging on?" % address)
+        threading.Thread(target=work, daemon=True).start()
+
+    def m_ListApps(self, phone_id):
+        self.need_phone(phone_id)
+        apps = self.reg.apps(phone_id)
+        folder = registry.icons_dir(phone_id)
+        for a in apps:
+            icon = os.path.join(folder, a["package"] + ".png")
+            a["icon"] = icon if os.path.isfile(icon) else ""
+        return json.dumps(apps)
+
+    def m_RefreshApps(self, phone_id):
+        self.need_phone(phone_id)
+        self.need_tools()
+        serial = self.serial_of(phone_id)
+        if not serial:
+            raise Failure("Away", "%s is not connected." % self.reg.phones[phone_id].get("name", "The phone"))
+        if phone_id in self.refreshing:
+            return
+        self.refreshing.add(phone_id)
+        self.changed()
+        threading.Thread(target=self.apps_worker, args=(phone_id, serial), daemon=True).start()
+
+    def m_LaunchApp(self, phone_id, package):
+        self.need_phone(phone_id)
+        self.need_tools()
+        if not registry.valid_package(package):
+            raise Failure("BadPackage", "That is not an app name.")
+        key = (phone_id, package)
+        if key in self.sessions:
+            self.focus(phone_id, package)
+            return
+        serial = self.serial_of(phone_id)
+        if not serial:
+            if key not in self.waiting:
+                self.waiting[key] = time.monotonic() + LAUNCH_WAIT
+                self.ensure_tracking()
+                GLib.timeout_add_seconds(LAUNCH_WAIT, self.give_up_waiting, key)
+            return
+        self.start_session(phone_id, package, serial)
+
+    def away_text(self, phone_id):
+        return ("%s is not connected. Unlock it and check that it is on the same Wi-Fi, or plug it in."
+                % self.reg.phones.get(phone_id, {}).get("name", "The phone"))
+
+    def give_up_waiting(self, key):
+        if self.waiting.pop(key, None) is not None and key not in self.sessions:
+            self.message("error", self.away_text(key[0]), notify=True)
+        return False
+
+    def start_waiting(self):
+        """A phone came: open the apps that were waiting for it."""
+        for key in list(self.waiting):
+            serial = self.serial_of(key[0])
+            if serial and key[0] in self.reg.phones:
+                del self.waiting[key]
+                if key not in self.sessions:
+                    self.start_session(key[0], key[1], serial)
+
+    def start_session(self, phone_id, package, serial):
+        key = (phone_id, package)
+        label = package
+        for a in self.reg.apps(phone_id):
+            if a["package"] == package:
+                label = a["label"]
+        sessions.write_desktop(phone_id, package, label, self.reg.phones[phone_id].get("name", "Phone"))
+        s = Session(phone_id, package, label, serial)
+        # Two windows capturing the phone's sound would play it twice: only
+        # the first window carries sound.
+        s.audio = self.settings["sound"] and not any(o.audio for o in self.sessions.values())
+        self.sessions[key] = s
+        # every launch wakes the phone (it may have been put to sleep since)
+        self.wake(serial)
+        self.check_unlocked(phone_id, serial)
+        self.keep_awake(phone_id)
+        self.spawn(s)
+        self.changed()
+
+    def m_CloseApp(self, phone_id, package):
+        s = self.sessions.get((phone_id, package))
+        if s and s.proc:
+            s.closing = True
+            s.proc.send_signal(signal.SIGTERM)
+
+    def m_Forget(self, phone_id):
+        self.need_phone(phone_id)
+        for (pid, _pkg), s in list(self.sessions.items()):
+            if pid == phone_id and s.proc:
+                s.closing = True
+                s.proc.send_signal(signal.SIGTERM)
+        serial = self.serial_of(phone_id)
+        if serial and adbmod.is_wifi(serial):
+            self.adb.disconnect(serial)
+        self.reg.forget(phone_id)
+        self.shown.pop(phone_id, None)
+        src = self.hide_timers.pop(phone_id, None)
+        if src:
+            GLib.source_remove(src)
+        self.live.pop(phone_id, None)
+        self.unknown.clear()
+        self.changed()
+        self.message("info", "Forgotten. To take this computer's access away on the phone too: Developer "
+                     "options > Wireless debugging > Paired devices, and Revoke USB debugging authorisations.")
+
+    def m_Disconnect(self, phone_id):
+        """Close the phone's windows and drop a Wi-Fi connection (a cable
+        stays connected while it is plugged in)."""
+        self.need_phone(phone_id)
+        for (pid, _pkg), s in list(self.sessions.items()):
+            if pid == phone_id and s.proc:
+                s.closing = True
+                s.proc.send_signal(signal.SIGTERM)
+        live = self.live.get(phone_id)
+        if live and live["wifi"]:
+            threading.Thread(target=self.adb.disconnect, args=(live["serial"],), daemon=True).start()
+
+    def m_SetSetting(self, name, value):
+        if name not in sessions.DEFAULTS:
+            raise Failure("BadSetting", "No setting called %s." % name)
+        if value not in ("true", "false"):
+            raise Failure("BadSetting", "A setting is true or false.")
+        self.settings = sessions.save_settings({name: value == "true"})
+        self.changed()
+
+    # ------------------------------------------------- Start's phone apps
+    def update_launchers(self):
+        """Start lists a phone's apps only while the phone is connected."""
+        for pid in list(self.reg.phones):
+            if self.serial_of(pid):
+                src = self.hide_timers.pop(pid, None)
+                if src:
+                    GLib.source_remove(src)
+                if not self.shown.get(pid):
+                    self.show_launchers(pid)
+            elif self.shown.get(pid, True) and pid not in self.hide_timers:
+                self.hide_timers[pid] = GLib.timeout_add_seconds(AWAY_GRACE, self.hide_after_grace, pid)
+
+    def show_launchers(self, pid):
+        apps = self.reg.apps(pid)
+        if apps:
+            try:
+                sessions.sync_launchers(pid, apps, self.reg.phones[pid].get("name", "Phone"))
+            except OSError:
+                return
+        self.shown[pid] = True
+
+    def hide_launchers(self, pid):
+        try:
+            sessions.sync_launchers(pid, [], "")
+        except (OSError, ValueError):
+            pass
+        self.shown[pid] = False
+
+    def hide_after_grace(self, pid):
+        self.hide_timers.pop(pid, None)
+        if not self.serial_of(pid):
+            self.hide_launchers(pid)
+        return False
+
+    # ------------------------------------------------- keeping it awake
+    def wake(self, serial):
+        """Wake the phone (it may be asleep: Android switches every display
+        off then, and the window would stay black)."""
+        threading.Thread(target=self.adb.run, args=("shell", "input", "keyevent", "KEYCODE_WAKEUP"),
+                         kwargs={"serial": serial, "timeout": 10}, daemon=True).start()
+
+    def check_unlocked(self, phone_id, serial):
+        """After a restart Android runs no ordinary app until the phone has
+        been unlocked once (its storage is still encrypted): the window would
+        stay empty. Say so instead of leaving a blank window."""
+        def work():
+            rc, out, _ = self.adb.run("shell", sessions.USER_STATE_COMMAND, serial=serial, timeout=10)
+            if rc == 0 and out.strip() == "RUNNING_LOCKED":
+                name = self.reg.phones.get(phone_id, {}).get("name", "the phone")
+                idle(self.message, "error", "Unlock %s once: after a restart its apps cannot open until "
+                     "it has been unlocked." % name, True)
+        threading.Thread(target=work, daemon=True).start()
+
+    def keep_awake(self, phone_id):
+        """While a window of the phone is open, the companion's keep-awake
+        screen keeps the phone from sleeping (a locked phone sleeps about
+        10 s after it is woken, and a sleeping one shows nothing). It is
+        opened with the first window and renewed every AWAKE_RENEW s; it
+        closes itself AWAKE_FOR s after the last renewal, so a crashed agent
+        or a phone that went away cannot leave it up. Back on the phone
+        closes it too, and renewing never opens it again: the person is
+        using the phone."""
+        serial = self.serial_of(phone_id)
+        if not serial or phone_id in self.keepers:
+            return
+        if not any(pid == phone_id for pid, _ in self.sessions):
+            return
+        self.keepers[phone_id] = GLib.timeout_add_seconds(AWAKE_RENEW, self.renew_awake, phone_id)
+        self.awake_command(serial, "start")
+
+    def renew_awake(self, phone_id):
+        if phone_id not in self.keepers:
+            return False
+        serial = self.serial_of(phone_id)
+        if serial:                  # away for now: it may come back in time
+            self.awake_command(serial, "renew")
+        return True
+
+    def release_awake(self, phone_id):
+        """No window of the phone is open: the keep-awake screen closes."""
+        if any(pid == phone_id for pid, _ in self.sessions):
+            return
+        source = self.keepers.pop(phone_id, None)
+        if source is None:
+            return
+        GLib.source_remove(source)
+        serial = self.serial_of(phone_id)
+        if serial:
+            self.awake_command(serial, "stop")
+
+    def awake_command(self, serial, what):
+        """Runs off the main loop: adb may take seconds on a slow link."""
+        threading.Thread(target=self.run_awake, args=(serial, what), daemon=True).start()
+
+    def run_awake(self, serial, what, timeout=15):
+        if what == "start":
+            self.ensure_companion(serial)   # without it the phone may sleep; nothing else breaks
+        self.adb.run("shell", *companion.awake_args(what, AWAKE_FOR), serial=serial, timeout=timeout)
+
+    # ----------------------------------------------------------- tracking
+    def ensure_tracking(self):
+        if self.tracker or not adbmod.installed():
+            return
+        if not self.remote_server:
+            self.adb.start_server()
+        try:
+            launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE
+                                                  | Gio.SubprocessFlags.STDERR_SILENCE)
+            launcher.set_environ(["%s=%s" % kv for kv in self.adb.env.items()])
+            self.tracker = launcher.spawnv([self.adb.path, "track-devices", "-l"])
+        except GLib.Error as e:
+            self.message("error", "adb would not start: %s" % e.message)
+            return
+        self.track_stream = Gio.DataInputStream.new(self.tracker.get_stdout_pipe())
+        self.track_stream.read_bytes_async(4096, GLib.PRIORITY_DEFAULT, None, self.on_track)
+        self.tracker.wait_async(None, self.on_tracker_end)
+
+    def on_track(self, stream, res):
+        try:
+            data = stream.read_bytes_finish(res)
+        except GLib.Error:
+            return
+        if not data or data.get_size() == 0:
+            return
+        devices = self.track_parser.feed(data.get_data().decode("utf-8", "replace"))
+        if devices is not None:
+            self.on_devices(devices)
+        stream.read_bytes_async(4096, GLib.PRIORITY_DEFAULT, None, self.on_track)
+
+    def on_tracker_end(self, proc, res):
+        try:
+            proc.wait_finish(res)
+        except GLib.Error:
+            pass
+        if self.tracker is proc:
+            self.tracker = None
+            self.track_parser = adbmod.TrackParser()
+            # adb server went away (killed, crashed): start again in a while if
+            # anything still needs it
+            if self.busy():
+                GLib.timeout_add_seconds(5, lambda: (self.ensure_tracking(), False)[1])
+
+    def on_devices(self, devices):
+        self.devices = devices
+        live = {}
+        present = set()
+        ask = []
+        for d in devices:
+            present.add(d["serial"])
+            pid = self.reg.find_by_serial(d["serial"])
+            if pid is None:
+                if d["state"] == "device":
+                    # allowed on the phone since: ask who it is (a known
+                    # second phone is not asked again until one is forgotten)
+                    if self.unknown.get(d["serial"]) != "second-phone":
+                        self.unknown.pop(d["serial"], None)
+                        if d["serial"] not in self.identifying:
+                            self.identifying.add(d["serial"])
+                            ask.append(d)
+                elif d["state"] == "unauthorized":
+                    self.unknown[d["serial"]] = "unauthorized"
+                elif d["state"] == "no-permissions":
+                    self.unknown[d["serial"]] = "no-permissions"
+                continue
+            best = live.get(pid)
+            # USB beats Wi-Fi; a working connection beats an offline one
+            rank = (d["state"] == "device", not d["wifi"])
+            if best is None or rank > (best["state"] == "device", not best["wifi"]):
+                live[pid] = {"serial": d["serial"], "state": d["state"], "wifi": d["wifi"]}
+        for s in list(self.unknown):
+            if s not in present:
+                self.unknown.pop(s)
+        self.live = live
+        self.update_launchers()
+        self.changed()
+        if self.waiting:
+            self.start_waiting()
+        for d in ask:
+            threading.Thread(target=self.identify_worker, args=(d,), daemon=True).start()
+
+    def identify_worker(self, dev):
+        serial = dev["serial"]
+        rc, out, _ = self.adb.run("shell", "getprop ro.serialno; getprop ro.product.model; "
+                                  "getprop ro.build.version.release; settings get global device_name",
+                                  serial=serial, timeout=15)
+        lines = (out.splitlines() + ["", "", "", ""])[:4] if rc == 0 else ["", "", "", ""]
+        idle(self.identified, dev, [x.strip() for x in lines])
+
+    def identified(self, dev, props):
+        serial = dev["serial"]
+        self.identifying.discard(serial)
+        serialno, model, android, devname = props
+        if not serialno and not model:
+            return              # it went away while we asked; the next list tries again
+        pid = registry.phone_id_for(serialno, serial)
+        name = devname if devname and devname != "null" else model
+        guid = ""
+        if self.pairing and self.pairing.get("guid"):
+            guid = self.pairing["guid"]
+        if pid not in self.reg.phones and self.reg.phones:
+            self.unknown[serial] = "second-phone"
+            self.changed()
+            return
+        self.reg.add(pid, name, serial, android, guid)
+        if self.pairing and self.pairing.get("status") in ("connecting", "pairing"):
+            self.pairing["status"] = "done"
+            self.message("paired", name or "Phone")
+            GLib.timeout_add_seconds(3, self.clear_pairing)
+        self.on_devices(self.devices)
+        # A new phone's app list straight away (installs the companion)
+        if not self.reg.apps(pid) and pid not in self.refreshing:
+            self.refreshing.add(pid)
+            threading.Thread(target=self.apps_worker, args=(pid, serial), daemon=True).start()
+
+    def clear_pairing(self):
+        if self.pairing and self.pairing.get("status") in ("done", "failed"):
+            self.pairing = None
+            self.changed()
+        return False
+
+    def serial_of(self, phone_id):
+        live = self.live.get(phone_id)
+        return live["serial"] if live and live["state"] == "device" else None
+
+    # ------------------------------------------------------------ pairing
+    def pair_fail(self, text):
+        if self.pairing:
+            self.pairing["status"] = "failed"
+            self.pairing["error"] = text
+        self.changed()
+        GLib.timeout_add_seconds(30, self.clear_pairing)
+
+    def pair_status(self, status, **extra):
+        if self.pairing:
+            self.pairing["status"] = status
+            self.pairing.update(extra)
+            self.changed()
+
+    def pair_worker(self, name, pw, cancel):
+        deadline = time.monotonic() + pairing.TIMEOUT
+        addr = None
+        while not cancel.is_set() and time.monotonic() < deadline:
+            addr = pairing.find_service(self.adb.mdns(), name)
+            if addr:
+                break
+            cancel.wait(1.0)
+        if cancel.is_set():
+            return
+        if not addr:
+            idle(self.pair_fail, "The phone was not found. Both need to be on the same Wi-Fi network, "
+                                 "and the network must let devices see each other.")
+            return
+        idle(self.pair_status, "pairing")
+        guid = self.adb.pair(addr, pw)
+        if not guid:
+            idle(self.pair_fail, "The phone refused to pair. Try again with a new code.")
+            return
+        idle(self.pair_status, "connecting", guid=guid if guid != "paired" else "")
+        self.connect_after_pair(guid, addr.rsplit(":", 1)[0], cancel)
+
+    def code_worker(self, address, code, cancel):
+        guid = self.adb.pair(address, code)
+        if cancel.is_set():
+            return
+        if not guid:
+            idle(self.pair_fail, "The phone refused the code. Codes change each time: use the one showing now.")
+            return
+        idle(self.pair_status, "connecting", guid=guid if guid != "paired" else "")
+        self.connect_after_pair(guid, address.rsplit(":", 1)[0], cancel)
+
+    def connect_after_pair(self, guid, host, cancel):
+        """After pairing the phone offers a connection under the same name
+        (adb usually connects by itself; this makes sure)."""
+        deadline = time.monotonic() + 30
+        while not cancel.is_set() and time.monotonic() < deadline:
+            for inst, addr in pairing.connect_services(self.adb.mdns()).items():
+                if (guid != "paired" and inst.startswith(guid)) or addr.rsplit(":", 1)[0] == host:
+                    if any(d["serial"] in (addr, inst) or d["serial"].startswith(inst)
+                           for d in self.devices if d["state"] == "device"):
+                        return
+                    if self.adb.connect(addr):
+                        return
+            cancel.wait(1.0)
+        if not cancel.is_set():
+            idle(self.pair_fail, "Paired, but the phone did not connect. On the phone: Wireless debugging "
+                                 "> IP address & Port, then Connect by address here.")
+
+    # ---------------------------------------------------------- app lists
+    def apps_worker(self, phone_id, serial):
+        apps, source, icons = None, "", {}
+        try:
+            apps, icons = self.catalog_from_companion(phone_id, serial)
+            source = "companion"
+        except Failure:
+            apps = None
+        if apps is None:
+            rc, out, err = self.run_scrcpy_list(serial)
+            apps = sessions.parse_list_apps(out + "\n" + err) if rc == 0 else []
+            source = "scrcpy"
+        idle(self.apps_done, phone_id, apps, source, icons)
+
+    def ensure_companion(self, serial):
+        """The companion is on the phone and new enough, installing it if
+        not. False when it is not there and cannot be installed."""
+        rc, out, _ = self.adb.run("shell", "pm", "list", "packages", "--show-versioncode", companion.PACKAGE,
+                                  serial=serial, timeout=15)
+        version = companion.parse_version(out) if rc == 0 else 0
+        if version >= companion.MIN_VERSION:
+            return True
+        return os.path.isfile(companion.APK) and self.adb.install(serial, companion.APK)
+
+    def catalog_from_companion(self, phone_id, serial):
+        if not self.ensure_companion(serial):
+            raise Failure("NoCompanion", "no companion")
+        rc, data, _ = self.adb.shell(serial, "content", "read", "--uri", companion.CATALOG_URI,
+                                     timeout=30, binary=True)
+        apps = companion.parse_catalog(data) if rc == 0 else None
+        if apps is None:
+            raise Failure("NoCompanion", "no catalogue")
+        old = {a["package"]: a.get("icon_hash", "") for a in self.reg.apps(phone_id)}
+        folder = registry.icons_dir(phone_id)
+        icons = {}
+        for a in apps:
+            pkg = a["package"]
+            if not registry.valid_package(pkg):
+                continue
+            if old.get(pkg) == a["icon_hash"] and a["icon_hash"] and \
+                    os.path.isfile(os.path.join(folder, pkg + ".png")):
+                continue
+            rc, png, _ = self.adb.shell(serial, "content", "read", "--uri", companion.icon_uri(pkg),
+                                        timeout=10, binary=True)
+            if rc == 0 and companion.good_png(png):
+                icons[pkg] = png
+        return apps, icons
+
+    def run_scrcpy_list(self, serial):
+        import subprocess
+        env = sessions.scrcpy_env(os.environ, "x", "x.x", self.adb.path)
+        env.pop("SDL_APP_ID", None)
+        try:
+            p = subprocess.run([adbmod.tool("scrcpy"), "--serial=" + serial, "--list-apps"],
+                               capture_output=True, timeout=60, env=env)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return 1, "", str(e)
+        return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+
+    def apps_done(self, phone_id, apps, source, icons):
+        self.refreshing.discard(phone_id)
+        if phone_id not in self.reg.phones:
+            return                  # forgotten meanwhile
+        if apps:
+            folder = registry.icons_dir(phone_id)
+            os.makedirs(folder, exist_ok=True)
+            for pkg, png in icons.items():
+                tmp = os.path.join(folder, ".%s.tmp" % pkg)
+                with open(tmp, "wb") as f:
+                    f.write(png)
+                os.replace(tmp, os.path.join(folder, pkg + ".png"))
+            saved = self.reg.save_apps(phone_id, apps, source)
+            # every app gets a launcher: Start's "Apps on <phone>" section
+            sessions.sync_launchers(phone_id, saved, self.reg.phones[phone_id].get("name", "Phone"))
+        else:
+            self.message("error", "The phone's apps could not be read. Unlock the phone and try again.")
+        self.changed()
+
+    # ----------------------------------------------------------- sessions
+    def spawn(self, s):
+        env = sessions.scrcpy_env(os.environ, s.phone_id, s.package, self.adb.path,
+                                  server_path=adbmod.tool("scrcpy-server"))
+        argv = [adbmod.tool("scrcpy")] + sessions.scrcpy_args(
+            s.serial, s.package, s.label, sessions.power_mode(), audio=s.audio, restart=s.restarted,
+            size=sessions.display_size(*sessions.screen()), screen_off=self.settings["screen_off"])
+        launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
+        launcher.set_environ(["%s=%s" % kv for kv in env.items()])
+        try:
+            s.proc = launcher.spawnv(argv)
+        except GLib.Error as e:
+            self.sessions.pop((s.phone_id, s.package), None)
+            self.message("error", "The app could not be opened: %s" % e.message)
+            return
+        s.started = time.monotonic()
+        s.log = ""
+        stream = Gio.DataInputStream.new(s.proc.get_stdout_pipe())
+        stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.on_session_line, s)
+        s.proc.wait_async(None, self.on_session_end, s)
+
+    def on_session_line(self, stream, res, s):
+        try:
+            line, _len = stream.read_line_finish_utf8(res)
+        except GLib.Error:
+            return
+        if line is None:
+            return
+        s.log = (s.log + line + "\n")[-8192:]
+        stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.on_session_line, s)
+
+    def on_session_end(self, proc, res, s):
+        try:
+            proc.wait_finish(res)
+        except GLib.Error:
+            pass
+        ok = proc.get_if_exited() and proc.get_exit_status() == 0
+        quick = time.monotonic() - s.started < sessions.QUICK_FAIL
+        key = (s.phone_id, s.package)
+        if not ok and not s.closing and quick and not s.restarted and self.serial_of(s.phone_id):
+            s.restarted = True
+            s.serial = self.serial_of(s.phone_id)
+            self.spawn(s)
+            return
+        if self.sessions.get(key) is s:
+            del self.sessions[key]
+            self.release_awake(s.phone_id)
+        if not ok and not s.closing:
+            self.message("error", "%s: %s" % (s.label, sessions.failure_reason(s.log)), notify=True)
+        # scrcpy cannot add sound to a window already open: with the sound
+        # window closed, the next app opened carries it (LaunchApp)
+        self.last_call = time.monotonic()
+        self.changed()
+
+    def focus(self, phone_id, package):
+        want = sessions.app_id(phone_id, package).lower()
+        try:
+            if SHELL_LIB not in sys.path:
+                sys.path.insert(0, SHELL_LIB)
+            from kiteshell import wf
+            for v in wf.views():
+                if str(v.get("app-id", "")).lower() == want:
+                    wf.call("window-rules/focus-view", {"id": v["id"]})
+                    return True
+        except Exception:
+            pass
+        return False
+
+    # --------------------------------------------------------------- idle
+    def busy(self):
+        if self.reg.phones and adbmod.installed():
+            return True             # watching for the paired phone (see the top)
+        return bool(self.sessions or self.waiting or (self.pairing and self.pairing.get("status") != "failed")
+                    or self.refreshing or self.identifying)
+
+    def check_idle(self):
+        limit = IDLE_SAVING if sessions.power_mode() == "saving" else IDLE
+        if not self.busy() and time.monotonic() - self.last_call > limit:
+            self.stop()
+            return False
+        return True
+
+    def stop(self):
+        for s in self.sessions.values():
+            if s.proc:
+                s.closing = True
+                s.proc.send_signal(signal.SIGTERM)
+        # the keep-awake screens close now (not in a thread: the agent is
+        # about to end; a phone that went away closes its own in AWAKE_FOR s)
+        for pid, source in list(self.keepers.items()):
+            GLib.source_remove(source)
+            serial = self.serial_of(pid)
+            if serial:
+                self.run_awake(serial, "stop", timeout=5)
+        self.keepers.clear()
+        # nobody watches the phone now: its apps leave Start
+        for pid in list(self.reg.phones):
+            self.hide_launchers(pid)
+        if self.tracker:
+            t, self.tracker = self.tracker, None
+            t.send_signal(signal.SIGTERM)
+        if adbmod.installed() and not self.remote_server:
+            self.adb.kill_server()
+        self.loop.quit()
+
+
+def main(argv=None):
+    loop = GLib.MainLoop()
+    agent = Agent(loop)
+
+    def acquired(conn, _name):
+        pass
+
+    def lost(_conn, _name):
+        # another kite-phoned has the name (or the bus went away)
+        loop.quit()
+
+    def bus_ready(conn, _name):
+        agent.export(conn)
+
+    owner = Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
+                             bus_ready, acquired, lost)
+    if agent.reg.phones and adbmod.installed():
+        GLib.idle_add(lambda: (agent.ensure_tracking(), False)[1])
+        # launchers left from before (a crash, a power cut) go unless the
+        # phone shows up within the grace
+        GLib.idle_add(lambda: (agent.update_launchers(), False)[1])
+    GLib.timeout_add_seconds(30, agent.check_idle)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (agent.stop(), False)[1])
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: (agent.stop(), False)[1])
+    loop.run()
+    Gio.bus_unown_name(owner)
+    return 0

@@ -108,6 +108,32 @@ Each phase ends with a checkpoint for the owner. Sizes: S hours, M 1-2 days, L s
   Xiaomi's "USB debugging (Security settings)"): the spike records it. Two brands, no Pixel, no Samsung: the
   findings table says so.
 
+## 3b. Status (2026-12-07, all uncommitted on v2.x)
+- Phases 1-5 built. Tested in the Windows VMware VM against the Android 17 emulator (adb reached over an ssh
+  reverse tunnel). Not yet on a real phone or on the Fujitsu.
+- `tests/shell/test_phone_core.py` and `test_phone_agent.py`: 75 pass in the VM.
+- **Built since the plan:**
+  - keyboard through `--keyboard=sdk --prefer-text` (uhid loses the on-screen keyboard's text);
+  - a Phone settings page (connection, Disconnect, Connect by address, screen-off and sound switches);
+  - launchers in Start only while the phone is connected (20 s grace);
+  - the agent autostarts at login when a phone is paired and stays while one is.
+- **Locked phone:** a locked phone sleeps about 10 s after it is woken, and nothing sent over adb holds it
+  awake. Tried and failed: raising `screen_off_timeout`, and injected key presses every 3 or 7 s. The companion
+  (version 2, `MIN_VERSION = 2`) has a keep-awake screen (AwakeActivity: `FLAG_KEEP_SCREEN_ON`,
+  `showWhenLocked`, direct-boot aware, DUMP-guarded).
+  - The agent opens it with the first window, renews it every 2 minutes by broadcast and stops it by
+    broadcast. It closes itself 5 minutes after the last renewal.
+  - Verified: locked emulator awake for 45 s or more with YouTube live; asleep about 10 s after the last window
+    closes; together with screen-off, panel `powerMode=Off` while awake.
+- **After a restart, before the first unlock** (`am get-started-user-state` says RUNNING_LOCKED), no ordinary app
+  runs. The window would be blank, so the agent says "Unlock … once".
+- User guide: [USING.md](USING.md).
+- **Open:**
+  - the companion repo `iwankurnia/kite-phone-companion` is not created yet, and nothing is in git there;
+  - pinning the companion APK for the package;
+  - real phones (Sharp on Wi-Fi, Infinix over USB);
+  - phase 6 release notes.
+
 ## 4. Open questions for the owner
 1. Which phones (model, Android version) can be used? Without an Android 17 phone, Wi-Fi 2.0 cannot be tested and
    v1 would be USB + manual Wi-Fi pairing.

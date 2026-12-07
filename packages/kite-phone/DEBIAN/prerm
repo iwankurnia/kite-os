@@ -1,0 +1,8 @@
+#!/bin/sh
+# kite-phone: taking the package off takes the downloaded tools with it
+# (they are useless without the agent, and 40 MB).
+set -e
+if [ "$1" = remove ] && [ -x /usr/lib/kite/phone/kite-phone-tools ]; then
+    /usr/lib/kite/phone/kite-phone-tools remove >/dev/null 2>&1 || true
+fi
+exit 0

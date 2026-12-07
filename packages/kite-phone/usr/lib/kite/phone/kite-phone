@@ -1,0 +1,547 @@
+#!/usr/bin/python3
+"""KiteOS Phone: your Android phone's apps in KiteOS windows.
+
+    kite-phone
+
+A client of kite-phoned (org.kiteos.Phone1): it shows what the agent knows
+and asks it to do things; it keeps no state of its own.
+"""
+import json
+import os
+import subprocess
+import sys
+import warnings
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+sys.path.insert(0, "/usr/lib/kite/apps")
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+APP_ID = "org.kiteos.Phone"
+TOOLS = "/usr/lib/kite/phone/kite-phone-tools"
+NAME, PATH, IFACE = "org.kiteos.Phone1", "/org/kiteos/Phone1", "org.kiteos.Phone1"
+
+STATE_WORDS = {
+    "device": "Connected", "away": "Not connected", "offline": "Connecting",
+    "unauthorized": "Waiting for the phone to allow this computer", "connecting": "Connecting",
+    "authorizing": "Connecting",
+}
+PAIR_WORDS = {
+    "waiting": "Waiting for the phone to scan the code...",
+    "pairing": "Pairing...",
+    "connecting": "Paired. Connecting...",
+    "done": "Paired.",
+}
+OTHER_WORDS = {
+    "unauthorized": "A phone is plugged in. Allow USB debugging on its screen.",
+    "no-permissions": "A phone is plugged in, but this computer may not use it. Unplug it and plug it in again.",
+    "second-phone": "Another phone is connected. KiteOS works with one phone at a time: forget the paired "
+                    "phone first to use this one.",
+}
+
+
+def qr_matrix(text):
+    import qrcode
+    q = qrcode.QRCode(border=2, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    q.add_data(text)
+    q.make(fit=True)
+    return q.get_matrix()
+
+
+def main(argv):
+    if any(a in ("-h", "--help") for a in argv[1:]):
+        print(__doc__.strip())
+        return 0
+    app = make_app()
+    from gi.repository import GLib
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, lambda: (app.quit(), False)[1])
+    return app.run(argv[:1])
+
+
+def make_app():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import GdkPixbuf, Gio, GLib, Gtk
+
+    from kiteapps import common
+    common.use_toolkit()
+    import kiteui
+
+    kiteui.init("kite-phone", extra_css=common.APPS_CSS)
+    GLib.set_application_name("Phone")
+    Gtk.Window.set_default_icon_name("phone")
+
+    class QRCode(Gtk.DrawingArea):
+        def __init__(self):
+            super().__init__()
+            self.matrix = None
+            self.set_size_request(232, 232)
+            self.set_halign(Gtk.Align.CENTER)
+            self.connect("draw", self.on_draw)
+
+        def show_text(self, text):
+            try:
+                self.matrix = qr_matrix(text) if text else None
+            except ImportError:
+                self.matrix = None
+            self.queue_draw()
+
+        def on_draw(self, _w, cr):
+            if not self.matrix:
+                return
+            w, h = self.get_allocated_width(), self.get_allocated_height()
+            n = len(self.matrix)
+            cell = int(min(w, h) / n)
+            ox, oy = (w - cell * n) / 2, (h - cell * n) / 2
+            cr.set_source_rgb(1, 1, 1)          # dark mode too: phones read dark on light
+            cr.rectangle(ox, oy, cell * n, cell * n)
+            cr.fill()
+            cr.set_source_rgb(0, 0, 0)
+            for y, row in enumerate(self.matrix):
+                for x, on in enumerate(row):
+                    if on:
+                        cr.rectangle(ox + x * cell, oy + y * cell, cell, cell)
+            cr.fill()
+
+    class PhoneWindow(kiteui.Window):
+        def __init__(self, app):
+            super().__init__(application=app, title="Phone", default_size=(760, 600))
+            self.set_icon_name("phone")
+            self.proxy = None
+            self.state = {}
+            self.phone = None
+            self.apps = []
+            self.apps_for = None
+            self.busy_tools = False
+            self.want_settings = False    # the settings page was opened
+            self.updating = False         # set_active from the state, not a click
+
+            self.banner_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            self.msg_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)      # the newest message
+            self.other_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            self.banner_box.pack_start(self.msg_box, False, False, 0)
+            self.banner_box.pack_start(self.other_box, False, False, 0)
+            self.stack = Gtk.Stack()
+            self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+            self.stack.set_transition_duration(120)
+            self.stack.add_named(self.build_start(), "start")
+            self.stack.add_named(self.build_tools(), "tools")
+            self.stack.add_named(self.build_pair(), "pair")
+            self.stack.add_named(self.build_apps(), "apps")
+            self.stack.add_named(self.build_settings(), "settings")
+            outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self.banner_box.set_margin_start(16)
+            self.banner_box.set_margin_end(16)
+            self.banner_box.set_margin_top(8)
+            outer.pack_start(self.banner_box, False, False, 0)
+            outer.pack_start(self.stack, True, True, 0)
+            self.add(outer)
+
+            self.search = kiteui.search_entry("Search apps")
+            self.search.connect("search-changed", lambda *_: self.fill_apps())
+            self.search.set_no_show_all(True)
+            self.set_centre(self.search)
+            self.settings_button = kiteui.round_button("emblem-system-symbolic", "Phone settings")
+            self.settings_button.connect("clicked", lambda *_: self.open_settings(True))
+            self.settings_button.set_no_show_all(True)
+            self.header.pack_end(self.settings_button)
+            self.back_button = kiteui.round_button("go-previous-symbolic", "Back")
+            self.back_button.connect("clicked", lambda *_: self.open_settings(False))
+            self.back_button.set_no_show_all(True)
+            self.header.pack_start(self.back_button)
+            # no_show_all keeps show_all() off the buttons' icons too: shown
+            # here, so the buttons come up with them (shown by show_page)
+            self.settings_button.get_child().show()
+            self.back_button.get_child().show()
+
+            self.connect_agent()
+            # keep the agent from ending while this window is open (it ends
+            # itself after five idle minutes): one tiny call every two minutes
+            self.ping_id = GLib.timeout_add_seconds(120, self.ping)
+            self.connect("destroy", lambda *_: GLib.source_remove(self.ping_id))
+
+        # ------------------------------------------------------------ pages
+        def build_start(self):
+            self.start_spinner = Gtk.Spinner()
+            self.start_spinner.start()
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            box.set_valign(Gtk.Align.CENTER)
+            box.pack_start(self.start_spinner, False, False, 0)
+            return box
+
+        def build_tools(self):
+            self.tools_button = kiteui.pill_button("Install", suggested=True)
+            self.tools_button.connect("clicked", self.on_install_tools)
+            self.tools_text = kiteui.label(
+                "Phone apps open with scrcpy, which KiteOS downloads from its maker (about 18 MB, "
+                "checked against a fixed checksum) and keeps in /opt/kite-phone. It needs an "
+                "administrator's password.", "kite-muted", wrap=True, xalign=0.5)
+            box = kiteui.empty_state("phone", "Install the phone tools", None, self.tools_button)
+            box.pack_start(self.tools_text, False, False, 0)
+            self.tools_text.set_max_width_chars(60)
+            return box
+
+        def build_pair(self):
+            self.qr = QRCode()
+            self.pair_status = kiteui.label("", "kite-row-title", wrap=True, xalign=0.5)
+            self.pair_start = kiteui.pill_button("Pair a phone", suggested=True)
+            self.pair_start.connect("clicked", lambda *_: self.start_pairing())
+            self.pair_cancel = kiteui.pill_button("Cancel", flat=True)
+            self.pair_cancel.connect("clicked", lambda *_: self.call("CancelPairing"))
+            steps = kiteui.label(
+                "On the phone (Android 11 or newer): Settings > About phone, tap Build number seven times. "
+                "Then Settings > System > Developer options > Wireless debugging: switch it on, then "
+                "Pair device with QR code, and scan this. Both must be on the same Wi-Fi.\n\n"
+                "Or plug the phone in with a cable, switch on USB debugging in Developer options and "
+                "allow this computer on the phone's screen.", "kite-muted", wrap=True)
+            warning = kiteui.banner("Pairing lets this computer control the phone fully: see its screen, "
+                                    "open its apps and type into them. Pair only your own phone with "
+                                    "your own computer. KiteOS also puts a small app on the phone that "
+                                    "lists its apps with their icons; it has no internet access.", "warning")
+            # pairing code / address for phones whose camera cannot scan
+            self.addr_entry = Gtk.Entry(placeholder_text="IP address and port, like 192.168.1.20:37123")
+            self.code_entry = Gtk.Entry(placeholder_text="Six-digit code (for pairing)")
+            self.code_entry.set_max_length(6)
+            pair_code = kiteui.pill_button("Pair with code")
+            pair_code.connect("clicked", lambda *_: self.call(
+                "PairWithCode", self.addr_entry.get_text(), self.code_entry.get_text()))
+            connect = kiteui.pill_button("Connect", flat=True)
+            connect.connect("clicked", lambda *_: self.call("ConnectAddress", self.addr_entry.get_text()))
+            manual = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            manual.pack_start(kiteui.label("Pair device with pairing code, or connect to a phone already "
+                                           "paired, using what the phone shows:", "kite-muted", wrap=True),
+                              False, False, 0)
+            manual.pack_start(self.addr_entry, False, False, 0)
+            manual.pack_start(self.code_entry, False, False, 0)
+            row = Gtk.Box(spacing=8)
+            row.pack_start(pair_code, False, False, 0)
+            row.pack_start(connect, False, False, 0)
+            manual.pack_start(row, False, False, 0)
+            expander = Gtk.Expander(label="Use a code or an address instead")
+            expander.add(manual)
+            buttons = Gtk.Box(spacing=8)
+            buttons.set_halign(Gtk.Align.CENTER)
+            buttons.pack_start(self.pair_start, False, False, 0)
+            buttons.pack_start(self.pair_cancel, False, False, 0)
+            return kiteui.page(kiteui.page_title("Pair a phone"), warning, self.qr, self.pair_status, buttons,
+                               steps, expander, width=560)
+
+        def build_apps(self):
+            # its own two labels: kiteui.page_title leaves the subtitle out when empty
+            self.phone_name = kiteui.label("Phone", "kite-title")
+            self.phone_state = kiteui.label("", "kite-subtitle", wrap=True)
+            self.phone_title = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            self.phone_title.pack_start(self.phone_name, False, False, 0)
+            self.phone_title.pack_start(self.phone_state, False, False, 0)
+            self.sessions_card = kiteui.Card()
+            self.flow = Gtk.FlowBox(homogeneous=True, selection_mode=Gtk.SelectionMode.NONE,
+                                    max_children_per_line=8, min_children_per_line=3,
+                                    row_spacing=6, column_spacing=6)
+            self.flow.connect("child-activated", self.on_app_activated)
+            self.apps_empty = kiteui.label("", "kite-muted", wrap=True, xalign=0.5)
+            return kiteui.page(self.phone_title, self.sessions_card, self.apps_empty, self.flow, width=900)
+
+        def build_settings(self):
+            # Connection
+            self.conn_card = kiteui.Card()
+            self.disconnect_button = kiteui.pill_button("Disconnect", flat=True, compact=True)
+            self.disconnect_button.set_no_show_all(True)      # shown for Wi-Fi only (show_settings)
+            self.disconnect_button.get_child().show_all()
+            self.disconnect_button.connect("clicked", lambda *_: self.phone and self.call("Disconnect", self.phone["id"]))
+            self.conn_row = self.conn_card.add_row(kiteui.Row("Connection", "", icon="phone",
+                                                              control=self.disconnect_button))
+            self.addr_entry2 = Gtk.Entry(placeholder_text="192.168.1.20:37123")
+            self.addr_entry2.set_width_chars(20)
+            connect = kiteui.pill_button("Connect", compact=True)
+            connect.connect("clicked", lambda *_: self.call("ConnectAddress", self.addr_entry2.get_text()))
+            self.addr_entry2.connect("activate", lambda *_: connect.clicked())
+            addr = Gtk.Box(spacing=8)
+            addr.pack_start(self.addr_entry2, False, False, 0)
+            addr.pack_start(connect, False, False, 0)
+            self.conn_card.add_row(kiteui.Row(
+                "Connect by address", "On the phone: Developer options > Wireless debugging > "
+                "IP address & Port", control=addr))
+            help_text = kiteui.label(
+                "The phone connects by itself when Wireless debugging is on and both are on the same "
+                "Wi-Fi, or when it is plugged in with USB debugging on. Its apps show in Start only "
+                "while it is connected.", "kite-muted", wrap=True)
+            help_text.set_max_width_chars(110)      # as wide as the cards, not GTK's narrow default
+            # While apps are open
+            self.screen_switch = Gtk.Switch()
+            self.screen_switch.connect("notify::active", self.on_switch, "screen_off")
+            self.sound_switch = Gtk.Switch()
+            self.sound_switch.connect("notify::active", self.on_switch, "sound")
+            open_card = kiteui.Card()
+            open_card.add_row(kiteui.Row(
+                "Turn off the phone's screen", "Its own screen stays dark while its apps are open here. "
+                "The phone is kept awake either way, so the windows do not go black.",
+                control=self.screen_switch))
+            open_card.add_row(kiteui.Row(
+                "Play the phone's sound here", "Takes effect for apps opened after the change.",
+                control=self.sound_switch))
+            # The phone
+            phone_card = kiteui.Card()
+            read = kiteui.pill_button("Read", compact=True)
+            read.connect("clicked", lambda *_: self.phone and self.call("RefreshApps", self.phone["id"]))
+            phone_card.add_row(kiteui.Row("Read the app list again", "After you install or remove apps "
+                                          "on the phone", control=read))
+            forget = kiteui.pill_button("Forget...", destructive=True, compact=True)
+            forget.connect("clicked", lambda *_: self.forget())
+            phone_card.add_row(kiteui.Row("Forget this phone", "To use another phone, forget this "
+                                          "one first: KiteOS works with one phone at a time.", control=forget))
+            return kiteui.page(kiteui.page_title("Phone settings"),
+                               kiteui.section_label("Connection"), self.conn_card, help_text,
+                               kiteui.section_label("While its apps are open"), open_card,
+                               kiteui.section_label("This phone"), phone_card, width=640)
+
+        def open_settings(self, on):
+            self.want_settings = on
+            if self.phone and self.state.get("installed"):
+                self.show_page("settings" if on else "apps")
+                if on:
+                    self.show_settings()
+
+        def on_switch(self, switch, _pspec, name):
+            if not self.updating:
+                self.call("SetSetting", name, "true" if switch.get_active() else "false")
+
+        def show_settings(self):
+            ph = self.phone
+            if not ph:
+                return
+            conf = self.state.get("settings", {})
+            self.updating = True
+            self.screen_switch.set_active(bool(conf.get("screen_off")))
+            self.sound_switch.set_active(conf.get("sound", True))
+            self.updating = False
+            if ph["state"] == "device" and ph["wifi"]:
+                text = "Connected by Wi-Fi" + (" (%s)" % ph["address"] if ph.get("address") else "")
+            elif ph["state"] == "device":
+                text = "Connected by cable"
+            else:
+                text = STATE_WORDS.get(ph["state"], ph["state"])
+            self.conn_row.title.set_text(ph["name"])
+            self.conn_row.set_subtitle(text)
+            self.disconnect_button.set_visible(ph["state"] == "device" and ph["wifi"])
+
+        # ------------------------------------------------------------ agent
+        def connect_agent(self):
+            Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES, None,
+                                      NAME, PATH, IFACE, None, self.on_proxy)
+
+        def on_proxy(self, _src, res):
+            try:
+                self.proxy = Gio.DBusProxy.new_for_bus_finish(res)
+            except GLib.Error as e:
+                self.show_banner("The phone service could not be reached: %s" % e.message, "error")
+                return
+            self.proxy.connect("g-signal", self.on_signal)
+            self.refresh()
+
+        def call(self, method, *args, done=None):
+            if not self.proxy:
+                return
+            params = GLib.Variant("(%s)" % ("s" * len(args)), args) if args else None
+
+            def finish(proxy, res):
+                try:
+                    out = proxy.call_finish(res)
+                except GLib.Error as e:
+                    Gio.DBusError.strip_remote_error(e)
+                    self.show_banner(e.message, "error")
+                    return
+                if done:
+                    done(out.unpack()[0] if out.n_children() else None)
+            self.proxy.call(method, params, Gio.DBusCallFlags.NONE, 120000, None, finish)
+
+        def ping(self):
+            self.call("Ping")
+            return True
+
+        def on_signal(self, _proxy, _sender, signal, params):
+            if signal == "Changed":
+                self.refresh()
+            elif signal == "Message":
+                kind, text = params.unpack()
+                if kind == "paired":
+                    self.show_banner("%s is paired." % text, None)
+                else:
+                    self.show_banner(text, "error" if kind == "error" else None)
+
+        def refresh(self):
+            self.call("GetState", done=self.on_state)
+
+        def on_state(self, text):
+            self.state = json.loads(text)
+            phones = self.state["phones"]
+            self.phone = phones[0] if phones else None
+            self.show_other()
+            if not self.state["installed"]:
+                self.show_page("tools")
+            elif not self.phone:
+                self.show_page("pair")
+                self.show_pairing()
+            else:
+                self.show_page("settings" if self.want_settings else "apps")
+                self.show_phone()
+                self.show_settings()
+
+        def show_page(self, name):
+            self.stack.set_visible_child_name(name)
+            on_apps = name == "apps"
+            self.search.set_visible(on_apps)
+            self.settings_button.set_visible(on_apps)
+            self.back_button.set_visible(name == "settings")
+
+        def show_banner(self, text, kind):
+            close = kiteui.round_button("window-close-symbolic", "Close")
+            b = kiteui.banner(text, kind, close)
+            close.connect("clicked", lambda *_: b.destroy())
+            for child in self.msg_box.get_children():
+                child.destroy()
+            self.msg_box.pack_start(b, False, False, 0)
+            b.show_all()
+
+        def show_other(self):
+            for c in self.other_box.get_children():
+                c.destroy()
+            for o in self.state.get("other", []):
+                b = kiteui.banner(OTHER_WORDS.get(o["why"], o["why"]), "warning")
+                self.other_box.pack_start(b, False, False, 0)
+            self.other_box.show_all()
+
+        # ----------------------------------------------------------- tools
+        def on_install_tools(self, *_):
+            if self.busy_tools:
+                return
+            self.busy_tools = True
+            self.tools_button.set_sensitive(False)
+            self.tools_button.set_label("Installing...")
+
+            def work():
+                p = subprocess.run(["pkexec", TOOLS, "install"], capture_output=True, text=True)
+                return p.returncode, p.stderr.strip()
+
+            def done(result):
+                rc, err = result
+                self.busy_tools = False
+                self.tools_button.set_sensitive(True)
+                self.tools_button.set_label("Install")
+                if rc == 0:
+                    self.refresh()
+                elif rc not in (126, 127):          # 126/127: the password box was closed
+                    self.show_banner(err.replace("kite-phone-tools: ", "").capitalize()
+                                     or "The phone tools could not be installed.", "error")
+            kiteui.run_async(work, done)
+
+        # --------------------------------------------------------- pairing
+        def start_pairing(self):
+            self.call("StartPairing", done=lambda payload: self.refresh())
+
+        def show_pairing(self):
+            pr = self.state.get("pairing")
+            active = bool(pr) and pr.get("status") in ("waiting", "pairing", "connecting", "done")
+            self.qr.show_text(pr.get("payload") if active and pr.get("status") == "waiting" else "")
+            self.qr.set_visible(active and pr.get("status") == "waiting" and bool(pr.get("payload")))
+            if pr and pr.get("status") == "failed":
+                self.pair_status.set_text(pr.get("error", "Pairing did not work."))
+            elif active:
+                self.pair_status.set_text(PAIR_WORDS.get(pr["status"], ""))
+            else:
+                self.pair_status.set_text("")
+            self.pair_start.set_visible(not active)
+            self.pair_start.set_label("Try again" if pr and pr.get("status") == "failed" else "Pair a phone")
+            self.pair_cancel.set_visible(active)
+
+        # ------------------------------------------------------------ apps
+        def show_phone(self):
+            ph = self.phone
+            words = STATE_WORDS.get(ph["state"], ph["state"])
+            if ph["state"] == "device":
+                words += " by Wi-Fi" if ph["wifi"] else " by cable"
+            if ph.get("refreshing"):
+                words += ". Reading its apps..."
+            sub = "Android %s. %s" % (ph["android"], words) if ph["android"] else words
+            self.phone_name.set_text(ph["name"])
+            self.phone_state.set_text(sub)
+            self.sessions_card.clear()
+            for s in self.state["sessions"]:
+                close = kiteui.pill_button("Close", flat=True, compact=True)
+                close.connect("clicked", lambda _b, s=s: self.call("CloseApp", s["phone"], s["package"]))
+                self.sessions_card.add_row(kiteui.Row(s["label"], "Open in a window", icon="phone",
+                                                      control=close))
+            self.sessions_card.set_visible(bool(self.state["sessions"]))
+            self.sessions_card.show_all()
+            self.call("ListApps", ph["id"], done=self.on_apps)
+
+        def on_apps(self, text):
+            self.apps = json.loads(text)
+            self.apps_for = self.phone["id"] if self.phone else None
+            self.fill_apps()
+
+        def fill_apps(self):
+            for c in self.flow.get_children():
+                self.flow.remove(c)
+            term = self.search.get_text().strip().lower()
+            shown = [a for a in self.apps if not term or term in a["label"].lower() or term in a["package"]]
+            if not self.apps:
+                ph = self.phone or {}
+                self.apps_empty.set_text("Reading the phone's apps..." if ph.get("refreshing") else
+                                         "The phone's apps show here once it is connected.")
+            elif not shown:
+                self.apps_empty.set_text("No app is called that.")
+            self.apps_empty.set_visible(not shown)
+            for a in shown:
+                box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                box.set_margin_top(8)
+                box.set_margin_bottom(8)
+                image = None
+                if a.get("icon"):
+                    try:
+                        pb = GdkPixbuf.Pixbuf.new_from_file_at_size(a["icon"], 48, 48)
+                        image = Gtk.Image.new_from_pixbuf(pb)
+                    except GLib.Error:
+                        image = None
+                box.pack_start(image or kiteui.icon_image("phone", 48), False, False, 0)
+                name = kiteui.label(a["label"], xalign=0.5)
+                name.set_ellipsize(3)
+                name.set_max_width_chars(12)
+                box.pack_start(name, False, False, 0)
+                child = Gtk.FlowBoxChild()
+                child.add(box)
+                child.package = a["package"]
+                child.set_tooltip_text(a["label"])
+                self.flow.add(child)
+            self.flow.show_all()
+
+        def on_app_activated(self, _flow, child):
+            if self.phone:
+                self.call("LaunchApp", self.phone["id"], child.package)
+
+        def forget(self):
+            if not self.phone:
+                return
+            if kiteui.confirm(self, "Forget %s?" % self.phone["name"],
+                              "Its windows close and its app list, icons and launchers are removed from "
+                              "this computer. To pair it again you scan a new code.",
+                              ok="Forget", destructive=True):
+                self.call("Forget", self.phone["id"])
+
+    class App(kiteui.Application):
+        def __init__(self):
+            super().__init__(application_id=APP_ID)
+
+        def do_activate(self):
+            win = self.get_active_window()
+            if win is None:
+                # show_all only on a new window: on an open one it would bring
+                # back what the state hid (Disconnect on a cable, empty cards)
+                win = PhoneWindow(self)
+                win.show_all()
+            win.present()
+
+    return App()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

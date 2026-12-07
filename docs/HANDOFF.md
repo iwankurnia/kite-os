@@ -1043,6 +1043,29 @@ In short:
   minutes longer), the installer step on a real install, a real infrared
   camera, adding and recognising a face.
 
+## KiteOS Phone (2026-12-07, 2.x, uncommitted, opt-in package `kite-phone`)
+
+Android phone apps as KiteOS windows through scrcpy. Plan, decisions and status:
+[phone/PLAN.md](phone/PLAN.md) §3b. User guide: [phone/USING.md](phone/USING.md). The companion APK project is
+`Code\Personal\kite-phone-companion` on the Windows laptop: version 2, not in git yet.
+
+- **Tested:** in the VMware VM against the Android 17 emulator. Locked phone kept awake, screen-off, keyboard,
+  launchers following the connection, settings page. 75 unit tests pass. Not yet tried on a real phone or on
+  the Fujitsu.
+- **Battery:**
+  - Computer: while a phone is paired, the agent (one Python process) and an idle adb server stay running.
+    adb reports device changes; nothing polls.
+  - Keep-awake: one adb call every 2 minutes per phone with windows open.
+  - Windows: scrcpy decoding, at 15 fps and 2 Mbit/s in Battery saver.
+  - Phone: video encoding, and the screen stays awake. "Turn off the phone's screen" keeps the panel dark.
+  - Measured on nothing real yet; only the device can tell.
+- **Known issues:**
+  - On VMware's vmwgfx, Wayfire/Xwayland refuses scrcpy's dmabufs. The agent uses Mesa's software OpenGL there
+    (`sessions.py`, the GPU driver table).
+  - Android Studio's adb competes for a USB phone.
+  - The phone's power button puts it to sleep, and the windows go black.
+  - After a phone restart nothing opens until the first unlock; the agent says so.
+
 ## Open to-do list
 
 0. **Next session:** nothing is waiting to be released. **v1.6.0**

@@ -129,8 +129,11 @@ def shared_avatar(size):
 
 
 def classify(app):
-    """'hidden', 'settings', 'system' or 'app' (yours: stays loose)."""
+    """'hidden', 'settings', 'system', 'phone' (an app on your phone, from
+    KiteOS Phone: its own section) or 'app' (yours: stays loose)."""
     cats = set(app["categories"])
+    if PHONE_CATEGORY in cats:
+        return "phone"
     exe = os.path.basename(app.get("exec") or "")
     if exe in HIDDEN_EXEC or "Screensaver" in cats:
         return "hidden"
@@ -146,6 +149,29 @@ def classify(app):
     if cats & {"System", "Monitor", "TerminalEmulator", "Core", "Mixer"}:
         return "system"
     return "app"
+
+
+PHONE_CATEGORY = "X-KiteOS-Phone"
+
+
+def phone_sections(apps):
+    """KiteOS Phone's apps, a section per phone, under All apps (as macOS
+    puts iPhone apps apart): [(title, [desktop ids])], each by name. Not
+    in All apps, folders or your arrangement: the phone decides what is
+    there, and they come and go with it."""
+    phones = {}
+    for a in apps:
+        if classify(a) != "phone":
+            continue
+        key = a.get("phone") or ""
+        phones.setdefault(key, {"name": a.get("phone_name") or "", "apps": []})["apps"].append(a)
+    out = []
+    for key in sorted(phones, key=lambda k: natural_key(phones[k]["name"] or k)):
+        name = phones[key]["name"]
+        title = "Apps on %s" % name if name else "Phone apps"
+        ids = [a["id"] for a in sorted(phones[key]["apps"], key=lambda a: natural_key(a["name"]))]
+        out.append((title, ids))
+    return out
 
 
 def visible(apps):
@@ -194,7 +220,7 @@ def sync_config(cfg, apps, favourites=None):
     First run: FAVOURITES (else KiteOS's defaults) come first, then your
     other apps, then the Settings and System folders; a favourite that is a
     settings or system app is only in All apps, not also in its folder."""
-    shown = visible(apps)
+    shown = [a for a in visible(apps) if classify(a) != "phone"]
     ids = [a["id"] for a in shown]
     kind = {a["id"]: classify(a) for a in shown}
     if cfg is None:
@@ -582,7 +608,9 @@ def _make_start(app):
                          "generic": info.get_generic_name() or "",
                          "keywords": list(info.get_keywords() or []),
                          "categories": [c for c in (info.get_categories() or "").split(";") if c],
-                         "exec": info.get_executable() or "", "info": info})
+                         "exec": info.get_executable() or "", "info": info,
+                         "phone": info.get_string(PHONE_CATEGORY) or "",
+                         "phone_name": info.get_string(PHONE_CATEGORY + "-Name") or ""})
         return apps
 
     def style(widget, *names):
@@ -1186,7 +1214,7 @@ def _make_start(app):
             return Gtk.Image.new_from_surface(Gdk.cairo_surface_create_from_pixbuf(pb, scale, None))
 
         def tile(self, kind, key, where, ghost=False):
-            """WHERE: 'main', a folder name, 'recent' or 'search'. Only tiles
+            """WHERE: 'main', a folder name, 'recent', 'search' or 'phone'. Only tiles
             in All apps and in a folder can be dragged and dropped on."""
             t = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6), "tile")
             if ghost:
@@ -1206,7 +1234,7 @@ def _make_start(app):
                 t.pack_start(grid_, False, False, 0)
                 name = key
             else:
-                compact = where not in ("main", "recent", "search")    # in an open folder
+                compact = where not in ("main", "recent", "search", "phone")    # in an open folder
                 if compact:
                     t.set_size_request(FOLDER_TILE_W, -1)   # as wide as ever, however few apps
                 t.pack_start(self.icon(self.by_id[key], FOLDER_ICON if compact else APP_ICON), False, False, 0)
@@ -1230,7 +1258,7 @@ def _make_start(app):
             ev.connect("leave-notify-event", lambda w, e: (e.detail != Gdk.NotifyType.INFERIOR
                                                            and t.get_style_context().remove_class("hover")) or False)
             ev.connect("button-press-event", self.on_button)
-            if where in ("recent", "search") or ghost:
+            if where in ("recent", "search", "phone") or ghost:
                 return ev
             ev.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, [], Gdk.DragAction.MOVE)
             ev.drag_source_add_text_targets()
@@ -1315,6 +1343,10 @@ def _make_start(app):
                 self.main_flow = self.flow(items, "main", live=[self.item_key(i) for i in items])
                 self.flows.append(self.main_flow)
                 self.content.pack_start(self.main_flow, False, False, 0)
+                for title, ids in phone_sections(self.shown):
+                    self.content.pack_start(self.heading(title, True), False, False, 0)
+                    self.flows.append(self.flow([("app", i) for i in ids], "phone"))
+                    self.content.pack_start(self.flows[-1], False, False, 0)
             self.content.show_all()
             self.draw_panel()
             if q.strip() and self.flows:
@@ -1847,9 +1879,11 @@ def _make_start(app):
 
         # ---------------------------------------------------- right-click --
         def on_button(self, widget, event):
-            if event.button != 3 or widget.where == "search":
+            if event.button != 3 or widget.where in ("search", "phone"):
                 return False
             kind, key = widget.kite
+            if kind == "app" and classify(self.by_id[key]) == "phone":
+                return False                     # a phone app goes in no folder
             menu = style(Gtk.Menu(), "kite-menu")
             if kind == "app":
                 if widget.where not in ("main", "recent"):      # in a folder

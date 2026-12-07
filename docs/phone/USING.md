@@ -1,0 +1,92 @@
+# Your phone's apps on KiteOS
+
+KiteOS Phone shows your Android phone's apps as windows on the computer. Each app gets its own window and taskbar
+button, and you can open them from Start. You use them with the mouse, keyboard and touch screen, and the
+phone's sound plays on the computer. Underneath it is scrcpy over adb (Android's developer connection). Nothing
+goes through the internet.
+
+It is not on the ISO: install **KiteOS Phone** from App Centre, then open **Phone** and click **Install** under
+"Install the phone tools" (scrcpy and adb, about 18 MB, needs your password).
+
+You need Android 11 or later. Phone apps on separate windows need Android 13 or later.
+
+## Connecting a phone for the first time
+
+**On the phone:**
+
+1. Settings › About phone › tap **Build number** seven times. This turns on Developer options.
+2. Settings › System › Developer options:
+   - **Wireless debugging** on (computer and phone on the same Wi-Fi), or
+   - **USB debugging** on, if you use a cable.
+
+**On KiteOS**, open **Phone**:
+
+- **Wi-Fi, QR code:** choose **Pair a phone**. On the phone, go to Wireless debugging › **Pair device with QR
+  code** and scan the code on the screen.
+- **Wi-Fi, pairing code:** if the phone can't scan, choose Wireless debugging › **Pair device with pairing code**
+  on the phone. Open **Use a code or an address instead**, type the address and the six digits it shows,
+  and click **Pair with code**.
+- **Cable:** plug the phone in and tap **Allow** on the phone when it asks about USB debugging. That's all.
+
+Pairing gives this computer full control of the phone. Only pair computers you trust.
+
+From a terminal:
+
+```
+phonectl pair                    # shows the QR code to scan
+phonectl pair-code ADDR CODE     # "Pair device with pairing code"
+phonectl connect ADDR            # an already-paired phone at ip:port
+```
+
+## After that
+
+- On Wi-Fi the phone reconnects by itself whenever both are on the same network and Wireless debugging is on.
+  Android switches Wireless debugging off after a restart or a Wi-Fi change on some phones. If that happens,
+  switch it on again.
+- The phone's apps are in Start (search finds them) only **while the phone is connected**. They leave Start
+  20 seconds after the phone goes away, and come back when it reconnects.
+- Open an app from Start or from the Phone app. Opening it again brings its window forward.
+
+## Phone settings
+
+Open **Phone** and click the gear button.
+
+- **Connection:** the phone's name and how it is connected. **Disconnect** drops a Wi-Fi connection and closes
+  its windows. **Connect by address** connects to a phone that is already paired, at the ip:port shown in
+  Wireless debugging.
+- **Turn off the phone's screen:** the phone's own screen goes dark while its apps are open here. The apps keep
+  running and the windows keep working. This saves the phone's battery. From a terminal:
+  `phonectl set screen-off on`.
+- **Play the phone's sound here:** the first window carries the phone's sound. Turn it off to keep the sound
+  on the phone; it applies to apps opened after the change. From a terminal: `phonectl set sound off`.
+- **Read the app list again** and **Forget this phone**.
+
+## When the phone is locked
+
+You can leave the phone locked while you use its apps here. While windows are open, the KiteOS companion app on
+the phone shows a black screen over the lock screen that says the apps are open on your computer. It keeps the
+phone from falling asleep: a sleeping phone switches every display off, and the windows here would go black.
+
+- It unlocks nothing. Press **Back** on the phone and the lock screen is there as before.
+- After you press Back, KiteOS leaves the phone alone. If it then falls asleep, the windows go black until you
+  wake it or open another app from KiteOS.
+- It goes away when you close the last window. If the computer goes away (lid closed, cable pulled), it goes
+  away by itself within 5 minutes.
+- With **Turn off the phone's screen** on, the phone's screen stays dark the whole time.
+
+**After the phone restarts, unlock it once.** Until the first unlock Android runs no ordinary app, so a window
+would stay empty. KiteOS tells you when that is the case.
+
+## Battery
+
+- **Computer:** while a phone is paired, a small agent and adb wait for it (no polling: adb reports changes).
+  Each open window costs about as much as a video playing. In Battery saver the windows run at a lower frame
+  rate and quality.
+- **Phone:** each open window encodes video, and the screen stays awake while windows are open. Turn on **Turn
+  off the phone's screen** to save the phone's battery.
+
+## Known limits
+
+- One phone at a time.
+- Android Studio's own adb takes a USB phone away from KiteOS while it runs.
+- The phone's power button puts it to sleep, and the windows go black until you wake it.

@@ -1,0 +1,477 @@
+"""kite-phoned's decisions with a fake adb: which phone is which, USB before
+Wi-Fi, one phone at a time, what LaunchApp refuses, pairing, forgetting and
+ending when idle. Needs python3-gi (no phone, adb or session bus)."""
+import os
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "packages", "kite-phone", "usr", "lib", "kite", "phone"))
+
+from kitephone import agent as ag  # noqa: E402
+from kitephone import registry, sessions  # noqa: E402
+
+
+class FakeAdb:
+    path = "/fake/adb"
+
+    def __init__(self):
+        self.props = {}           # serial -> (serialno, model, android, device name)
+        self.calls = []
+        self.mdns_list = []
+        self.pair_answer = None
+        self.connected = []
+
+    def run(self, *args, serial=None, timeout=20, binary=False):
+        self.calls.append((serial,) + args)
+        if args[0] == "shell" and "getprop ro.serialno" in args[1]:
+            if serial not in self.props:
+                return 1, "", "device offline"
+            return 0, "\n".join(self.props[serial]) + "\n", ""
+        if args[:3] == ("shell", "pm", "list"):
+            return 0, "", ""
+        return 0, "", ""
+
+    def shell(self, serial, *args, **kw):
+        return 1, b"", "no provider"
+
+    def mdns(self):
+        return self.mdns_list
+
+    def pair(self, addr, code):
+        self.calls.append(("pair", addr, code))
+        return self.pair_answer
+
+    def connect(self, addr):
+        self.connected.append(addr)
+        return True
+
+    def disconnect(self, serial):
+        self.calls.append(("disconnect", serial))
+
+    def start_server(self):
+        return True
+
+    def kill_server(self):
+        self.calls.append(("kill-server",))
+
+    def install(self, serial, apk):
+        return False
+
+
+class Loop:
+    quitted = False
+
+    def quit(self):
+        self.quitted = True
+
+
+class Inline:
+    """threading.Thread that runs at once, in this thread."""
+
+    def __init__(self, target, args=(), kwargs=None, daemon=None):
+        self.target, self.args, self.kwargs = target, args, kwargs or {}
+
+    def start(self):
+        self.target(*self.args, **self.kwargs)
+
+
+def make(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(ag.threading, "Thread", Inline)
+    monkeypatch.setattr(ag, "idle", lambda f, *a, **k: f(*a, **k))
+    monkeypatch.setattr(ag.adbmod, "installed", lambda: True)
+    monkeypatch.setattr(ag.sessions, "POWER_FILE", str(tmp_path / "power"))
+    fake = FakeAdb()
+    a = ag.Agent(Loop(), adb=fake, reg=registry.Registry())
+    a.tracker = None               # `adb track-devices` is not run in the tests
+    a.apps_worker = lambda pid, serial: a.refreshing.discard(pid)
+    a.messages = []
+    a.message = lambda kind, text, notify=False: a.messages.append((kind, text))
+    return a, fake
+
+
+def dev(serial, state="device"):
+    return {"serial": serial, "state": state, "wifi": ":" in serial or "._adb-tls-connect." in serial}
+
+
+def test_first_phone_is_registered_second_is_refused(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "Iwan's AQUOS")
+    fake.props["INF"] = ("INFSERIAL9", "X6731", "16", "null")
+    a.on_devices([dev("AQ1")])
+    assert list(a.reg.phones) == ["aq1serial"]
+    assert a.reg.phones["aq1serial"]["name"] == "Iwan's AQUOS"
+    assert a.live["aq1serial"] == {"serial": "AQ1", "state": "device", "wifi": False}
+    a.on_devices([dev("AQ1"), dev("INF")])
+    assert list(a.reg.phones) == ["aq1serial"]
+    assert a.unknown == {"INF": "second-phone"}
+    assert a.state()["other"] == [{"serial": "INF", "why": "second-phone"}]
+    # the second phone unplugged: the note goes
+    a.on_devices([dev("AQ1")])
+    assert a.unknown == {}
+
+
+def test_usb_beats_wifi_and_offline(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    fake.props["192.168.1.5:4000"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("192.168.1.5:4000")])
+    assert a.live["aq1serial"]["wifi"]
+    a.on_devices([dev("192.168.1.5:4000"), dev("AQ1")])
+    assert a.live["aq1serial"]["serial"] == "AQ1"
+    a.on_devices([dev("192.168.1.5:4000"), dev("AQ1", "offline")])
+    assert a.live["aq1serial"]["serial"] == "192.168.1.5:4000"
+    assert a.reg.phones["aq1serial"]["name"] == "SH-M30"         # no device name: the model
+    a.on_devices([])
+    assert a.serial_of("aq1serial") is None
+    assert a.state()["phones"][0]["state"] == "away"
+
+
+def test_unauthorized_and_permissions_notes(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    a.on_devices([dev("NEW", "unauthorized"), dev("USB2", "no-permissions")])
+    assert a.unknown == {"NEW": "unauthorized", "USB2": "no-permissions"}
+    assert a.reg.phones == {}
+    # allowed on the phone: now it is asked who it is
+    fake.props["NEW"] = ("NEWSERIAL1", "X6731", "16", "")
+    a.on_devices([dev("NEW")])
+    assert list(a.reg.phones) == ["newserial1"] and a.unknown == {}
+
+
+def test_phone_that_went_away_while_asked(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    a.on_devices([dev("GONE")])          # getprop fails: not registered, asked again next time
+    assert a.reg.phones == {} and "GONE" not in a.identifying
+
+
+def test_launch_rules(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    spawned = []
+    a.spawn = lambda s: spawned.append(s)
+    focused = []
+    a.focus = lambda pid, pkg: focused.append(pkg) or True
+    for args, name in ((("nobody", "com.x"), "NoPhone"), (("../x", "com.x"), "NoPhone")):
+        try:
+            a.m_LaunchApp(*args)
+            assert False
+        except ag.Failure as e:
+            assert e.name == name
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    try:
+        a.m_LaunchApp("aq1serial", "../../bin/sh")
+        assert False
+    except ag.Failure as e:
+        assert e.name == "BadPackage"
+    a.reg.save_apps("aq1serial", [{"package": "com.whatsapp", "label": "WhatsApp"}], "scrcpy")
+    a.m_LaunchApp("aq1serial", "com.whatsapp")
+    assert len(spawned) == 1 and spawned[0].label == "WhatsApp" and spawned[0].audio
+    assert os.path.isfile(sessions.desktop_path("aq1serial", "com.whatsapp"))   # before the window opens
+    a.m_LaunchApp("aq1serial", "com.whatsapp")
+    assert len(spawned) == 1 and focused == ["com.whatsapp"]                    # no second window
+    a.m_LaunchApp("aq1serial", "com.android.settings")
+    assert len(spawned) == 2 and not spawned[1].audio                           # sound once
+    # not connected: the launch waits for the phone (a click in Start that
+    # started the agent, a Wi-Fi phone reconnecting) instead of failing
+    a.on_devices([])
+    a.ensure_tracking = lambda: None
+    a.m_LaunchApp("aq1serial", "com.other")
+    assert ("aq1serial", "com.other") in a.waiting and len(spawned) == 2 and a.busy()
+    a.on_devices([dev("AQ1")])
+    assert not a.waiting and len(spawned) == 3 and spawned[2].package == "com.other"
+    # ... and gives up with a message (a notification too) when it does not come
+    a.on_devices([])
+    a.m_LaunchApp("aq1serial", "com.late")
+    a.give_up_waiting(("aq1serial", "com.late"))
+    assert not a.waiting and "not connected" in a.messages[-1][1]
+
+
+def test_quick_failure_is_retried_once(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    spawned = []
+    a.spawn = lambda s: spawned.append(s.restarted)
+
+    class Proc:
+        def __init__(self, ok):
+            self.ok = ok
+
+        def wait_finish(self, res):
+            return True
+
+        def get_if_exited(self):
+            return True
+
+        def get_exit_status(self):
+            return 0 if self.ok else 1
+
+    a.m_LaunchApp("aq1serial", "com.x")
+    s = a.sessions[("aq1serial", "com.x")]
+    s.started = time.monotonic()
+    a.on_session_end(Proc(False), None, s)
+    assert spawned == [False, True] and ("aq1serial", "com.x") in a.sessions
+    s.started = time.monotonic()
+    s.log = "ERROR: Could not find any ADB device\n"
+    a.on_session_end(Proc(False), None, s)          # the second quick failure is shown
+    assert ("aq1serial", "com.x") not in a.sessions
+    assert a.messages[-1][0] == "error" and "not connected" in a.messages[-1][1]
+    # closed by the person: no message
+    a.m_LaunchApp("aq1serial", "com.y")
+    s = a.sessions[("aq1serial", "com.y")]
+    s.closing = True
+    n = len(a.messages)
+    a.on_session_end(Proc(False), None, s)
+    assert len(a.messages) == n
+
+
+def test_pairing(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    import threading
+    cancel = threading.Event()
+    name, pw = "kiteos-abc", "secret12"
+    a.pairing = {"name": name, "payload": "x", "status": "waiting", "cancel": cancel}
+    fake.mdns_list = [(name, "_adb-tls-pairing._tcp", "192.168.1.5:37000"),
+                      ("adb-AQ1-xyz", "_adb-tls-connect._tcp", "192.168.1.5:41000")]
+    fake.pair_answer = "adb-AQ1-xyz"
+    a.pair_worker(name, pw, cancel)
+    assert ("pair", "192.168.1.5:37000", pw) in fake.calls
+    assert fake.connected == ["192.168.1.5:41000"]
+    assert a.pairing["status"] == "connecting" and a.pairing["guid"] == "adb-AQ1-xyz"
+    fake.props["adb-AQ1-xyz._adb-tls-connect._tcp"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("adb-AQ1-xyz._adb-tls-connect._tcp")])
+    assert a.pairing["status"] == "done" and a.messages[-1] == ("paired", "SH-M30")
+    assert a.reg.phones["aq1serial"]["guid"] == "adb-AQ1-xyz"
+    # one phone at a time
+    try:
+        a.m_StartPairing()
+        assert False
+    except ag.Failure as e:
+        assert e.name == "OnePhone"
+
+
+def test_pairing_refused_and_typed_codes(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    import threading
+    cancel = threading.Event()
+    a.pairing = {"name": "kiteos-q", "payload": "x", "status": "waiting", "cancel": cancel}
+    fake.mdns_list = [("kiteos-q", "_adb-tls-pairing._tcp", "10.0.0.2:1")]
+    fake.pair_answer = None
+    a.pair_worker("kiteos-q", "pw", cancel)
+    assert a.pairing["status"] == "failed" and "refused" in a.pairing["error"]
+    for addr, code, name in (("10.0.0.2", "123456", "BadAddress"), ("10.0.0.2:5", "12345", "BadCode"),
+                             ("10.0.0.2:5", "12a456", "BadCode")):
+        try:
+            a.m_PairWithCode(addr, code)
+            assert False
+        except ag.Failure as e:
+            assert e.name == name
+
+
+def test_pairing_cancelled_stops_looking(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    import threading
+    cancel = threading.Event()
+    cancel.set()
+    a.pairing = None
+    a.pair_worker("kiteos-z", "pw", cancel)
+    assert not any(c[0] == "pair" for c in fake.calls if c)
+
+
+def test_forget_and_idle(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    fake.props["192.168.1.5:4000"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("192.168.1.5:4000")])
+    a.m_Forget("aq1serial")
+    assert a.reg.phones == {} and ("disconnect", "192.168.1.5:4000") in fake.calls
+    assert "Revoke" in a.messages[-1][1]
+    # idle: nothing open and no call for longer than the limit -> it ends, adb too
+    a.tracker = None
+    a.last_call = time.monotonic() - ag.IDLE - 1
+    assert a.check_idle() is False
+    assert a.loop.quitted and ("kill-server",) in fake.calls
+
+
+def test_idle_waits_for_windows_and_saving_is_quicker(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    a.sessions[("p", "com.x")] = ag.Session("p", "com.x", "X", "s")
+    a.last_call = time.monotonic() - 10 * ag.IDLE
+    assert a.check_idle() is True and not a.loop.quitted
+    a.sessions.clear()
+    (tmp_path / "power").write_text("saving\n")
+    a.last_call = time.monotonic() - ag.IDLE_SAVING - 1
+    assert a.check_idle() is False
+
+
+def test_remote_adb_server_is_left_alone(tmp_path, monkeypatch):
+    monkeypatch.setenv("ADB_SERVER_SOCKET", "tcp:192.168.195.1:5037")
+    a, fake = make(tmp_path, monkeypatch)
+    a.tracker = None
+    a.stop()
+    assert ("kill-server",) not in fake.calls
+
+
+def connect_with_apps(a, fake):
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    a.reg.save_apps("aq1serial", [{"package": "com.a", "label": "A"}, {"package": "com.b", "label": "B"}],
+                    "companion")
+
+
+def launchers():
+    folder = registry.apps_dir()
+    return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+
+
+def test_start_lists_phone_apps_only_while_connected(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    connect_with_apps(a, fake)
+    a.shown["aq1serial"] = False
+    a.update_launchers()
+    assert launchers() == ["phone.aq1serial.com.a.desktop", "phone.aq1serial.com.b.desktop"]
+    a.on_devices([])                       # gone: kept through a short blip...
+    assert "aq1serial" in a.hide_timers and len(launchers()) == 2
+    a.on_devices([dev("AQ1")])             # ...back in time: nothing changes
+    assert "aq1serial" not in a.hide_timers and len(launchers()) == 2
+    a.on_devices([])
+    a.hide_after_grace("aq1serial")        # still away when the grace ends
+    assert launchers() == [] and a.shown["aq1serial"] is False
+    a.on_devices([dev("AQ1", "offline")])  # offline is not connected
+    assert launchers() == []
+    a.on_devices([dev("AQ1")])             # back: the apps return to Start
+    assert len(launchers()) == 2
+    a.stop()                               # nobody watches the phone: they go
+    assert launchers() == []
+
+
+def test_agent_stays_while_a_phone_is_paired(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    connect_with_apps(a, fake)
+    a.on_devices([])
+    a.last_call = time.monotonic() - 10 * ag.IDLE
+    assert a.busy() and a.check_idle() is True and not a.loop.quitted
+
+
+def test_phone_kept_awake_while_windows_open(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    connect_with_apps(a, fake)
+    a.spawn = lambda s: None
+    timers, removed = {}, []
+
+    def add(secs, func, data):
+        timers[len(timers) + 1] = (secs, func, data)
+        return len(timers)
+
+    monkeypatch.setattr(ag.GLib, "timeout_add_seconds", add)
+    monkeypatch.setattr(ag.GLib, "source_remove", removed.append)
+
+    def awake(what):
+        args = tuple(ag.companion.awake_args(what, ag.AWAKE_FOR))
+        return [c for c in fake.calls if c == ("AQ1", "shell") + args]
+
+    a.m_LaunchApp("aq1serial", "com.a")
+    assert ("AQ1", "shell", "input", "keyevent", "KEYCODE_WAKEUP") in fake.calls   # woken
+    t = a.keepers["aq1serial"]
+    secs, tick, data = timers[t]
+    renewers = lambda: [k for k, v in timers.items() if v[1] == a.renew_awake]
+    assert len(awake("start")) == 1 and secs == ag.AWAKE_RENEW < ag.AWAKE_FOR
+    a.m_LaunchApp("aq1serial", "com.b")               # one screen per phone, not per window
+    assert len(awake("start")) == 1 and renewers() == [t]
+    # renewing while windows are open; a broadcast, never opens it again
+    assert tick(data) is True and len(awake("renew")) == 1
+    live = a.live.pop("aq1serial")                     # phone away for now: no call, keep renewing
+    assert tick(data) is True and len(awake("renew")) == 1
+    a.live["aq1serial"] = live
+
+    class Proc:
+        def wait_finish(self, res):
+            return True
+
+        def get_if_exited(self):
+            return True
+
+        def get_exit_status(self):
+            return 0
+
+    a.on_session_end(Proc(), None, a.sessions[("aq1serial", "com.a")])
+    assert not awake("stop") and t not in removed      # com.b still open
+    a.on_session_end(Proc(), None, a.sessions[("aq1serial", "com.b")])
+    assert len(awake("stop")) == 1 and t in removed and a.keepers == {}
+    assert tick(data) is False                         # a late tick ends itself
+    # stop() closes it too
+    a.m_LaunchApp("aq1serial", "com.a")
+    t2 = a.keepers["aq1serial"]
+    a.stop()
+    assert len(awake("stop")) == 2 and t2 in removed and a.keepers == {}
+
+
+def test_locked_since_restart_is_said(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    connect_with_apps(a, fake)
+    a.spawn = lambda s: None
+    state = {"v": "RUNNING_LOCKED\n"}
+    real_run = fake.run
+
+    def run(*args, **kw):
+        if args == ("shell", ag.sessions.USER_STATE_COMMAND):
+            return 0, state["v"], ""
+        return real_run(*args, **kw)
+
+    fake.run = run
+    a.m_LaunchApp("aq1serial", "com.a")
+    assert any("Unlock" in text for kind, text in a.messages)
+    a.messages.clear()
+    state["v"] = "RUNNING_UNLOCKED\n"
+    a.m_LaunchApp("aq1serial", "com.b")
+    assert not any("Unlock" in text for kind, text in a.messages)
+
+
+def test_companion_installed_for_keep_awake(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    apk = tmp_path / "companion.apk"
+    apk.write_bytes(b"apk")
+    monkeypatch.setattr(ag.companion, "APK", str(apk))
+    installed = []
+    fake.install = lambda serial, path: installed.append((serial, path)) or True
+    versions = {"v": 1}
+    real_run = fake.run
+
+    def run(*args, **kw):
+        if args[:3] == ("shell", "pm", "list"):
+            fake.calls.append((kw.get("serial"),) + args)
+            return 0, "package:%s versionCode:%d\n" % (ag.companion.PACKAGE, versions["v"]), ""
+        return real_run(*args, **kw)
+
+    fake.run = run
+    assert a.ensure_companion("AQ1") and installed == [("AQ1", str(apk))]   # old one replaced
+    versions["v"] = ag.companion.MIN_VERSION
+    assert a.ensure_companion("AQ1") and len(installed) == 1                # new enough
+    versions["v"] = 0
+    apk.unlink()
+    assert not a.ensure_companion("AQ1")                                      # none and no APK
+
+
+def test_settings_and_disconnect(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    fake.props["192.168.1.5:4000"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("192.168.1.5:4000")])
+    assert a.state()["settings"] == {"screen_off": False, "sound": True}
+    assert a.state()["phones"][0]["address"] == "192.168.1.5:4000"
+    a.m_SetSetting("screen_off", "true")
+    a.m_SetSetting("sound", "false")
+    assert sessions.load_settings() == {"screen_off": True, "sound": False}
+    for name, value in (("evil", "true"), ("sound", "yes")):
+        try:
+            a.m_SetSetting(name, value)
+            assert False
+        except ag.Failure as e:
+            assert e.name == "BadSetting"
+    a.spawn = lambda s: None
+    a.m_LaunchApp("aq1serial", "com.x")
+    assert not a.sessions[("aq1serial", "com.x")].audio      # sound off: no window carries it
+    a.m_Disconnect("aq1serial")
+    assert ("disconnect", "192.168.1.5:4000") in fake.calls
