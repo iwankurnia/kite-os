@@ -1067,8 +1067,8 @@ In short:
     step in phone windows; the **Back** button kite-decor now draws on a phone window's title bar ends there as
     a right click (scrcpy's Back). The phone's icon sits in the taskbar's status pill (kiteshell/phonelink.py,
     dimmed while away; no polling). Built on GitHub, not yet tried.
-  - Companion (iwankurnia/kite-phone-companion, Compose + Material 3) is at 1.0.23 on main; no release yet:
-    a release must be pinned in `scripts/phone-tools.conf` before kite-phone ships (test builds used a local pin).
+  - Companion (iwankurnia/kite-phone-companion, Compose + Material 3): **1.0.25 released** and pinned in
+    `scripts/phone-tools.conf` (MIN_VERSION 25); KiteOS 2.1.5 ships kite-phone 1.1.0 with it.
 - **Later on 2026-12-08 (same machine):**
   - Each phone app **follows its window** by default (`--flex-display` at the phone's density scaled to the
     window: 432 px at 168 dpi = the phone's 411 dp) or keeps **the phone's own size** (the earlier way, for

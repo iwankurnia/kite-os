@@ -30,7 +30,7 @@ CATALOG_URI = "content://%s/catalog" % AUTHORITY
 # companion 5+: {"auto_connect": true|false}, whether the KiteOS tile is on
 STATE_URI = "content://%s/state" % AUTHORITY
 APK = os.environ.get("KITE_PHONE_COMPANION", "/usr/lib/kite/phone/tools/kite-phone-companion.apk")
-MIN_VERSION = 2       # 2: the keep-awake screen
+MIN_VERSION = 25      # 25 (1.0.25): the KiteOS lock, icon bundles, debugging on demand (2: the keep-awake screen)
 # Auto-connect (companion 4+, the "KiteOS" Quick Settings tile): the companion
 # switches Wireless debugging on whenever the phone joins Wi-Fi. That needs
 # WRITE_SECURE_SETTINGS, which no app can ask for; the computer grants it
