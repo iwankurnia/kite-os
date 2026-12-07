@@ -1,0 +1,219 @@
+// kite-phone-keys: Up and Down in a KiteOS Phone window (an Android app shown
+// by scrcpy, app id "phone.<phone>.<package>") turn into one mouse-wheel step,
+// so TikTok, Reels and Shorts go to the next or previous video and lists
+// scroll (owner, 2026-12-08). Android apps react to the wheel scrcpy sends,
+// not to arrow keys; and the keys cannot be turned into swipes on the phone,
+// because Android passes the keys scrcpy injects to no accessibility service.
+//
+// - Only Up and Down, only with no Shift, Ctrl, Alt or Super held, and only
+//   while a phone window has the keyboard: every other window keeps its
+//   arrow keys. The key itself is taken (IGNORE), press and release.
+// - Down is a step down (the next video), Up a step up.
+// - Held: a step again after 400 ms, then every 120 ms (the key no longer
+//   reaches scrcpy, so its own repeat does not run).
+// - A wheel goes to the window under the pointer. If the pointer is not over
+//   the phone window it is put there for the step and back straight after;
+//   warp_cursor alone sends no pointer event, so a zero-length movement of
+//   this plug-in's virtual pointer makes Wayfire find the surface under it.
+//
+// The wheel comes from a virtual wlr_pointer of its own, announced as
+// kite-touchpad's is (core.cpp's virtual-pointer way): Wayfire's cursor
+// handles it as it handles any mouse.
+//
+// Battery: a few comparisons per key press; the repeat timer runs only while
+// Up or Down is held in a phone window.
+#include <optional>
+#include <string>
+
+#include <linux/input-event-codes.h>
+
+#include <wayfire/core.hpp>
+#include <wayfire/nonstd/wlroots-full.hpp>
+#include <wayfire/output.hpp>
+#include <wayfire/plugin.hpp>
+#include <wayfire/seat.hpp>
+#include <wayfire/signal-definitions.hpp>
+#include <wayfire/toplevel-view.hpp>
+#include <wayfire/util.hpp>
+
+extern "C" {
+#include <wlr/interfaces/wlr_pointer.h>
+}
+
+namespace kite
+{
+class phone_keys_t : public wf::plugin_interface_t
+{
+    wlr_pointer pointer{};
+    wlr_pointer_impl impl{"kite-phone-keys"};
+    bool have_pointer = false;
+    uint32_t held = 0;             // KEY_UP or KEY_DOWN, taken and held
+    wf::wl_timer<false> delay;
+    wf::wl_timer<true> repeat;
+
+    static constexpr int FIRST_REPEAT_MS = 400;
+    static constexpr int REPEAT_MS = 120;
+    static constexpr double STEP = 15.0;       // one wheel notch, as libinput reports it
+    static constexpr int32_t STEP_V120 = 120;  // the same in 120ths of a notch
+
+  public:
+    void init() override
+    {
+        wlr_pointer_init(&pointer, &impl, "KiteOS phone keys");
+        have_pointer = true;
+        wl_signal_emit_mutable(&wf::get_core().backend->events.new_input, &pointer.base);
+        wf::get_core().connect(&on_key);
+    }
+
+    void fini() override
+    {
+        on_key.disconnect();
+        stop();
+        if (have_pointer)
+        {
+            wlr_pointer_finish(&pointer);
+            have_pointer = false;
+        }
+    }
+
+    bool is_unloadable() override
+    {
+        return true;
+    }
+
+  private:
+    static wayfire_toplevel_view phone_window()
+    {
+        auto view = wf::toplevel_cast(wf::get_core().seat->get_active_view());
+        if (view && (view->get_app_id().rfind("phone.", 0) == 0))
+        {
+            return view;
+        }
+
+        return nullptr;
+    }
+
+    static wlr_keyboard *keyboard_of(wlr_input_device *dev)
+    {
+        return (dev && (dev->type == WLR_INPUT_DEVICE_KEYBOARD)) ? wlr_keyboard_from_input_device(dev) : nullptr;
+    }
+
+    void stop()
+    {
+        held = 0;
+        delay.disconnect();
+        repeat.disconnect();
+    }
+
+    wf::signal::connection_t<wf::input_event_signal<wlr_keyboard_key_event>> on_key =
+        [this] (wf::input_event_signal<wlr_keyboard_key_event> *ev)
+    {
+        if (!ev->event || (ev->mode == wf::input_event_processing_mode_t::IGNORE))
+        {
+            return;
+        }
+
+        const auto e = ev->event;
+        const uint32_t key = e->keycode;
+        if (e->state != WL_KEYBOARD_KEY_STATE_PRESSED)
+        {
+            if (held && (key == held))
+            {
+                ev->mode = wf::input_event_processing_mode_t::IGNORE; // its press was ours
+                stop();
+            }
+
+            return;
+        }
+
+        if ((key != KEY_UP) && (key != KEY_DOWN))
+        {
+            return;
+        }
+
+        auto kbd = keyboard_of(ev->device);
+        const uint32_t mods = kbd ? wlr_keyboard_get_modifiers(kbd) : 0;
+        if (mods & (WLR_MODIFIER_SHIFT | WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO))
+        {
+            return;
+        }
+
+        auto view = phone_window();
+        if (!view)
+        {
+            return;
+        }
+
+        ev->mode = wf::input_event_processing_mode_t::IGNORE;
+        stop();
+        held = key;
+        step(view, key, e->time_msec);
+        delay.set_timeout(FIRST_REPEAT_MS, [this] ()
+        {
+            repeat.set_timeout(REPEAT_MS, [this] ()
+            {
+                auto v = phone_window();
+                if (!held || !v)
+                {
+                    held = 0;
+                    return false;
+                }
+
+                step(v, held, wf::get_current_time());
+                return true;
+            });
+        });
+    };
+
+    void step(wayfire_toplevel_view view, uint32_t key, uint32_t time)
+    {
+        auto out = view->get_output();
+        if (!out)
+        {
+            return;
+        }
+
+        const auto g  = view->get_geometry();
+        const auto og = out->get_layout_geometry();
+        const wf::geometry_t box{g.x + og.x, g.y + og.y, g.width, g.height};
+        const wf::pointf_t at = wf::get_core().get_cursor_position();
+        std::optional<wf::pointf_t> back;
+        if (!(box & wf::point_t{(int)at.x, (int)at.y}))
+        {
+            back = at;
+            wf::get_core().warp_cursor({box.x + box.width / 2.0, box.y + box.height / 2.0});
+            nudge(time);
+        }
+
+        wlr_pointer_axis_event a{};
+        a.pointer = &pointer;
+        a.time_msec = time;
+        a.source = WL_POINTER_AXIS_SOURCE_WHEEL;
+        a.orientation = WL_POINTER_AXIS_VERTICAL_SCROLL;
+        a.relative_direction = WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL;
+        const int dir = (key == KEY_DOWN) ? 1 : -1;
+        a.delta = dir * STEP;
+        a.delta_discrete = dir * STEP_V120;
+        wl_signal_emit_mutable(&pointer.events.axis, &a);
+        wl_signal_emit_mutable(&pointer.events.frame, &pointer);
+
+        if (back)
+        {
+            wf::get_core().warp_cursor(*back);
+            nudge(time);
+        }
+    }
+
+    // A movement of nothing: Wayfire looks again at what is under the pointer.
+    void nudge(uint32_t time)
+    {
+        wlr_pointer_motion_event m{};
+        m.pointer   = &pointer;
+        m.time_msec = time;
+        wl_signal_emit_mutable(&pointer.events.motion, &m);
+        wl_signal_emit_mutable(&pointer.events.frame, &pointer);
+    }
+};
+}
+
+DECLARE_WAYFIRE_PLUGIN(kite::phone_keys_t);

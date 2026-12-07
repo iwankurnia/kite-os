@@ -14,6 +14,10 @@ import warnings
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 sys.path.insert(0, "/usr/lib/kite/apps")
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+STATUS_EVERY = 15       # the phone status is asked again this often while the Phone app shows it
+# D-Bus answers that only mean the phone agent went away for a moment
+AGENT_GONE = ("org.freedesktop.DBus.Error.NoReply", "org.freedesktop.DBus.Error.ServiceUnknown",
+              "org.freedesktop.DBus.Error.NameHasNoOwner", "org.freedesktop.DBus.Error.Disconnected")
 
 APP_ID = "org.kiteos.Phone"
 NAME, PATH, IFACE = "org.kiteos.Phone1", "/org/kiteos/Phone1", "org.kiteos.Phone1"
@@ -62,6 +66,7 @@ def make_app():
     from gi.repository import GdkPixbuf, Gio, GLib, Gtk
 
     from kiteapps import common
+    from kitephone import status
     common.use_toolkit()
     import kiteui
 
@@ -229,13 +234,47 @@ def make_app():
             self.phone_title = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             self.phone_title.pack_start(self.phone_name, False, False, 0)
             self.phone_title.pack_start(self.phone_state, False, False, 0)
+            # the phone's own state as in Android's status bar, at the right of
+            # its name (GetPhoneStatus); the link goes in the line under the name
+            # one soft pill: Wi-Fi, mobile (only with a mobile network), battery
+            self.status_bar = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER, halign=Gtk.Align.END)
+            self.status_bar.get_style_context().add_class("kite-phone-status")
+            self.wifi_icon = Gtk.Image.new_from_icon_name("network-wireless-offline-symbolic", Gtk.IconSize.MENU)
+            self.mobile_icon = Gtk.Image.new_from_icon_name("network-cellular-offline-symbolic", Gtk.IconSize.MENU)
+            self.battery_icon = Gtk.Image.new_from_icon_name("battery-missing-symbolic", Gtk.IconSize.MENU)
+            self.battery_text = kiteui.label("", "kite-subtitle")
+            for w in (self.wifi_icon, self.mobile_icon, self.battery_icon):
+                w.set_pixel_size(16)
+                w.set_valign(Gtk.Align.CENTER)
+            self.battery_text.set_valign(Gtk.Align.CENTER)
+            for w in (self.wifi_icon, self.mobile_icon, self.battery_icon, self.battery_text):
+                self.status_bar.pack_start(w, False, False, 0)
+            self.status_bar.set_margin_start(2)
+            self.status_bar.set_no_show_all(True)
+            self.status_timer = 0
+            self.link_words = ""
             self.sessions_card = kiteui.Card()
             self.flow = Gtk.FlowBox(homogeneous=True, selection_mode=Gtk.SelectionMode.NONE,
                                     max_children_per_line=8, min_children_per_line=3,
                                     row_spacing=6, column_spacing=6)
             self.flow.connect("child-activated", self.on_app_activated)
             self.apps_empty = kiteui.label("", "kite-muted", wrap=True, xalign=0.5)
-            return kiteui.page(self.phone_title, self.sessions_card, self.apps_empty, self.flow, width=900)
+            header = Gtk.Box(spacing=16)
+            css = Gtk.CssProvider()
+            css.load_from_data(b""".kite-phone-status { background-color: alpha(@theme_fg_color, 0.06);
+                border-radius: 999px; padding: 7px 14px; }
+                .kite-phone-status label { margin: 0; }""")
+            Gtk.StyleContext.add_provider_for_screen(header.get_screen() or self.get_screen(), css,
+                                                     Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            header.pack_start(self.phone_title, True, True, 0)
+            header.pack_start(self.status_bar, False, False, 0)
+            # while the phone is away: try to reach it now
+            self.reconnect_button = kiteui.pill_button("Reconnect", compact=True)
+            self.reconnect_button.set_valign(Gtk.Align.CENTER)
+            self.reconnect_button.connect("clicked", self.on_reconnect)
+            self.reconnect_button.set_no_show_all(True)
+            header.pack_start(self.reconnect_button, False, False, 0)
+            return kiteui.page(header, self.sessions_card, self.apps_empty, self.flow, width=900)
 
         def build_settings(self):
             # Connection
@@ -257,6 +296,17 @@ def make_app():
             self.conn_card.add_row(kiteui.Row(
                 "Connect by address", "On the phone: Developer options > Wireless debugging > "
                 "IP address & Port", control=addr))
+            self.cable_switch = Gtk.Switch()
+            self.cable_switch.connect("notify::active", self.on_switch, "prefer_cable")
+            self.conn_card.add_row(kiteui.Row(
+                "Use the cable when it is plugged in", "Off: the phone stays on Wi-Fi with the cable in, "
+                "for example while it only charges.", control=self.cable_switch))
+            to_wifi = kiteui.pill_button("Switch to Wi-Fi", compact=True)
+            to_wifi.connect("clicked", lambda *_: self.phone and self.call("SwitchToWifi", self.phone["id"]))
+            self.wifi_row = self.conn_card.add_row(kiteui.Row(
+                "Carry on over Wi-Fi", "Moves the connection to Wi-Fi through the cable, without pairing "
+                "again; then you can unplug it.", control=to_wifi))
+            self.wifi_row.set_no_show_all(True)
             help_text = kiteui.label(
                 "The phone connects by itself when Wireless debugging is on and both are on the same "
                 "Wi-Fi, or when it is plugged in with USB debugging on. Its apps show in Start only "
@@ -309,6 +359,7 @@ def make_app():
             self.updating = True
             self.screen_switch.set_active(bool(conf.get("screen_off")))
             self.sound_switch.set_active(conf.get("sound", True))
+            self.cable_switch.set_active(conf.get("prefer_cable", True))
             self.updating = False
             if ph["state"] == "device" and ph["wifi"]:
                 text = "Connected by Wi-Fi" + (" (%s)" % ph["address"] if ph.get("address") else "")
@@ -319,6 +370,10 @@ def make_app():
             self.conn_row.title.set_text(ph["name"])
             self.conn_row.set_subtitle(text)
             self.disconnect_button.set_visible(ph["state"] == "device" and ph["wifi"])
+            on_cable = ph["state"] == "device" and not ph["wifi"]
+            self.wifi_row.set_visible(on_cable)
+            if on_cable:
+                self.wifi_row.show_all()
 
         # ------------------------------------------------------------ agent
         def connect_agent(self):
@@ -343,6 +398,12 @@ def make_app():
                 try:
                     out = proxy.call_finish(res)
                 except GLib.Error as e:
+                    remote = Gio.DBusError.get_remote_error(e) or ""
+                    if remote in AGENT_GONE:
+                        # the phone agent is restarting (an update, a crash):
+                        # not the owner's business; ask again in a moment
+                        GLib.timeout_add_seconds(2, lambda: (self.refresh(), False)[1])
+                        return
                     Gio.DBusError.strip_remote_error(e)
                     self.show_banner(e.message, "error")
                     return
@@ -392,6 +453,8 @@ def make_app():
         def show_banner(self, text, kind):
             close = kiteui.round_button("window-close-symbolic", "Close")
             b = kiteui.banner(text, kind, close)
+            # "... is not connected" goes by itself once the phone is back
+            b.kite_away = "is not connected" in text
             close.connect("clicked", lambda *_: b.destroy())
             for child in self.msg_box.get_children():
                 child.destroy()
@@ -428,6 +491,13 @@ def make_app():
         # ------------------------------------------------------------ apps
         def show_phone(self):
             ph = self.phone
+            if ph["state"] == "device":
+                for child in self.msg_box.get_children():
+                    if getattr(child, "kite_away", False):
+                        child.destroy()
+            self.reconnect_button.set_visible(ph["state"] != "device")
+            self.reconnect_button.set_sensitive(True)
+            self.reconnect_button.set_label("Reconnect")
             words = STATE_WORDS.get(ph["state"], ph["state"])
             if ph["state"] == "device":
                 words += " by Wi-Fi" if ph["wifi"] else " by cable"
@@ -435,7 +505,11 @@ def make_app():
                 words += ". Reading its apps..."
             sub = "Android %s. %s" % (ph["android"], words) if ph["android"] else words
             self.phone_name.set_text(ph["name"])
-            self.phone_state.set_text(sub)
+            self.state_line = sub
+            if ph["state"] != "device":
+                self.link_words = ""
+                self.status_bar.hide()
+            self.show_state_line()
             self.sessions_card.clear()
             for s in self.state["sessions"]:
                 close = kiteui.pill_button("Close", flat=True, compact=True)
@@ -445,6 +519,58 @@ def make_app():
             self.sessions_card.set_visible(bool(self.state["sessions"]))
             self.sessions_card.show_all()
             self.call("ListApps", ph["id"], done=self.on_apps)
+            self.ask_status()
+
+        # ------------------------------------------------- phone status
+        def ask_status(self):
+            """Battery, Wi-Fi, mobile and the link: asked while this page is
+            shown, again every STATUS_EVERY s (the agent reads the phone
+            only when asked)."""
+            if self.phone:
+                self.call("GetPhoneStatus", self.phone["id"], done=self.on_status)
+            if not self.status_timer:
+                self.status_timer = GLib.timeout_add_seconds(STATUS_EVERY, self.on_status_timer)
+
+        def on_status_timer(self):
+            if self.get_mapped() and self.phone and self.stack.get_visible_child_name() == "apps":
+                self.call("GetPhoneStatus", self.phone["id"], done=self.on_status)
+                return True
+            self.status_timer = 0
+            return False
+
+        def on_reconnect(self, *_):
+            if not self.phone:
+                return
+            self.reconnect_button.set_sensitive(False)
+            self.reconnect_button.set_label("Reconnecting...")
+            self.call("Reconnect", self.phone["id"])
+            # the agent says Changed when it connects, or a Message when it cannot
+            GLib.timeout_add_seconds(8, lambda: (self.refresh(), False)[1])
+
+        def show_state_line(self):
+            self.phone_state.set_text(getattr(self, "state_line", "") + self.link_words)
+
+        def on_status(self, text):
+            st = json.loads(text)
+            link = st.get("link") or {}
+            if not link.get("connected") or st.get("battery") is None:
+                self.status_bar.hide()
+                return
+            self.wifi_icon.set_from_icon_name(status.wifi_icon(st), Gtk.IconSize.MENU)
+            self.wifi_icon.set_tooltip_text("Wi-Fi %s" % st["wifi"] if st.get("wifi") else "No Wi-Fi")
+            self.mobile_icon.set_from_icon_name(status.mobile_icon(st), Gtk.IconSize.MENU)
+            self.mobile_icon.set_tooltip_text(st.get("mobile") or "No mobile network")
+            self.battery_icon.set_from_icon_name(status.battery_icon(st), Gtk.IconSize.MENU)
+            self.battery_text.set_text("%d %%" % st["battery"])
+            self.battery_icon.set_tooltip_text("Battery %d %%%s" % (st["battery"],
+                                                                    ", charging" if st.get("charging") else ""))
+            for w in (self.wifi_icon, self.battery_icon, self.battery_text, self.status_bar):
+                w.show()
+            self.mobile_icon.set_visible(bool(st.get("mobile")))
+            # the link's answer time joins the line under the name
+            if link.get("ms") is not None:
+                self.link_words = " · %d ms" % link["ms"]
+                self.show_state_line()
 
         def on_apps(self, text):
             self.apps = json.loads(text)

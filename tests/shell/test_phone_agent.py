@@ -89,6 +89,8 @@ def make(tmp_path, monkeypatch):
     a = ag.Agent(Loop(), adb=fake, reg=registry.Registry())
     a.tracker = None               # `adb track-devices` is not run in the tests
     a.apps_worker = lambda pid, serial: a.refreshing.discard(pid)
+    a.run_scrcpy_encoders = lambda serial: ""      # no real scrcpy in the tests
+    a.measure_link = lambda phone_id: None          # no real ping in the tests
     a.messages = []
     a.message = lambda kind, text, notify=False: a.messages.append((kind, text))
     return a, fake
@@ -457,11 +459,11 @@ def test_settings_and_disconnect(tmp_path, monkeypatch):
     a, fake = make(tmp_path, monkeypatch)
     fake.props["192.168.1.5:4000"] = ("AQ1SERIAL", "SH-M30", "17", "")
     a.on_devices([dev("192.168.1.5:4000")])
-    assert a.state()["settings"] == {"screen_off": False, "sound": True}
+    assert a.state()["settings"] == {"screen_off": False, "sound": True, "prefer_cable": True}
     assert a.state()["phones"][0]["address"] == "192.168.1.5:4000"
     a.m_SetSetting("screen_off", "true")
     a.m_SetSetting("sound", "false")
-    assert sessions.load_settings() == {"screen_off": True, "sound": False}
+    assert sessions.load_settings() == {"screen_off": True, "sound": False, "prefer_cable": True}
     for name, value in (("evil", "true"), ("sound", "yes")):
         try:
             a.m_SetSetting(name, value)
@@ -540,7 +542,7 @@ def test_away_wifi_phone_is_looked_for_and_connected(tmp_path, monkeypatch):
     a.on_devices([dev(name)])
     assert a.away_id == 0                            # connected: nobody looks
     a.on_devices([])                                 # gone (Wi-Fi off)
-    assert a.away_id and timers[a.away_id][0] == ag.AWAY_CHECK
+    assert a.away_id and timers[a.away_id][0] == ag.AWAY_FIRST       # the first look comes soon
     fake.mdns_list = [("adb-AQ1SERIAL-x", "_adb-tls-connect._tcp", "192.168.0.5:46025")]
     timers[a.away_id][1]()                           # the look: announced again
     assert fake.connected == [name]
@@ -624,3 +626,145 @@ def test_companion_state_asked_again_until_its_lock_runs(tmp_path, monkeypatch):
     state["data"] = b'{"auto_connect":true,"lock":true}'          # setup finished on the phone
     again[0][1]()
     assert pid in a.linked and pid not in a.rechecks
+
+
+def test_launch_window_ends_when_the_app_window_opens(tmp_path, monkeypatch):
+    import types
+    a, fake = make(tmp_path, monkeypatch)
+    later = []
+    monkeypatch.setattr(ag.GLib, "timeout_add", lambda ms, f, *d: later.append((ms, f, d)) or 1)
+    views = []
+    monkeypatch.setitem(sys.modules, "kiteshell", types.ModuleType("kiteshell"))
+    monkeypatch.setitem(sys.modules, "kiteshell.wf", types.SimpleNamespace(views=lambda: views))
+    sys.modules["kiteshell"].wf = sys.modules["kiteshell.wf"]
+
+    class Proc:
+        signals = []
+
+        def send_signal(self, n):
+            self.signals.append(n)
+
+        def get_identifier(self):
+            return "4242"
+    s = ag.Session("aq1serial", "com.a", "A", "AQ1")
+    s.splash, s.splash_until = Proc(), ag.time.monotonic() + ag.SPLASH_MAX
+    want = ag.sessions.app_id("aq1serial", "com.a")
+    views.append({"app-id": want, "pid": 4242})       # only the launch window itself
+    assert a.look_for_window(s) is True and s.splash is not None
+    views.append({"app-id": want, "pid": 5000})       # the app's own window
+    assert a.look_for_window(s) is False and s.splash is None
+    ms, end, _ = later[-1]
+    assert ms == ag.SPLASH_AFTER_MS and not Proc.signals
+    end()
+    assert Proc.signals == [ag.signal.SIGTERM]
+    s.splash, s.splash_until = Proc(), ag.time.monotonic() - 1   # too long: ended anyway
+    assert a.look_for_window(s) is False and s.splash is None
+
+
+def test_away_phone_reached_at_its_last_address(tmp_path, monkeypatch):
+    # The laptop's restarted adb server did not hear the phone's announcement
+    # again (Infinix, 2026-12-08): its last address is tried too.
+    a, fake = make(tmp_path, monkeypatch)
+    monkeypatch.setattr(ag.GLib, "timeout_add_seconds", lambda *x: 1)
+    monkeypatch.setattr(ag.GLib, "source_remove", lambda s: None)
+    name = "adb-AQ1SERIAL-x._adb-tls-connect._tcp"
+    fake.props[name] = ("AQ1SERIAL", "SH-M30", "17", "")
+    fake.mdns_list = [("adb-AQ1SERIAL-x", "_adb-tls-connect._tcp", "192.168.0.5:43727")]
+    a.on_devices([dev(name)])
+    assert a.reg.phones["aq1serial"]["address"] == "192.168.0.5:43727"     # remembered
+    a.on_devices([])
+    fake.mdns_list = []                                 # not heard any more
+    a.away_worker()
+    assert fake.connected == ["192.168.0.5:43727"]
+
+
+def test_reconnect_says_so_when_the_phone_cannot_be_reached(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    monkeypatch.setattr(ag.GLib, "timeout_add_seconds", lambda *x: 1)
+    monkeypatch.setattr(ag.GLib, "source_remove", lambda s: None)
+    monkeypatch.setattr(ag.time, "sleep", lambda s: None)
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "Iwan's AQUOS")
+    a.on_devices([dev("AQ1")])
+    a.on_devices([])
+    a.m_Reconnect("aq1serial")
+    assert a.messages and "could not be reached" in a.messages[-1][1]
+
+
+def test_h265_falls_back_to_h264_once(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    a.reg.set_codec("aq1serial", "h265")
+    spawned = []
+    a.spawn_real = a.spawn
+    monkeypatch.setattr(a, "spawn", lambda s: (spawned.append(s.codec),
+                                               setattr(s, "codec", s.codec or a.reg.phones["aq1serial"]["codec"])))
+    s = ag.Session("aq1serial", "com.a", "A", "AQ1")
+    s.codec = "h265"
+    a.sessions[("aq1serial", "com.a")] = s
+    s.started = ag.time.monotonic()
+
+    class Proc:
+        def wait_finish(self, res):
+            pass
+
+        def get_if_exited(self):
+            return True
+
+        def get_exit_status(self):
+            return 1
+    a.on_session_end(Proc(), None, s)                  # failed at once with H.265
+    assert spawned == ["h264"] and a.reg.phones["aq1serial"]["codec"] == "h264"
+
+
+def test_cable_preference_and_switch_to_wifi(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    monkeypatch.setattr(ag.GLib, "timeout_add_seconds", lambda *x: 1)
+    monkeypatch.setattr(ag.GLib, "source_remove", lambda s: None)
+    monkeypatch.setattr(ag.time, "sleep", lambda s: None)
+    usb, wifi = "INF123", "192.168.0.181:5555"
+    for s in (usb, wifi):
+        fake.props[s] = ("INFSERIAL9", "X6886", "16", "Iwan's HOT")
+    a.on_devices([dev(usb), dev(wifi)])
+    pid = "infserial9"
+    assert a.live[pid]["serial"] == usb                       # the cable first
+    a.m_SetSetting("prefer_cable", "false")
+    assert a.live[pid]["serial"] == wifi                      # stays on Wi-Fi with the cable in
+    a.m_SetSetting("prefer_cable", "true")
+    a.on_devices([dev(usb)])
+    real = fake.run
+
+    def run(*args, **kw):
+        if args[:2] == ("shell", "ip -f inet addr show wlan0"):
+            return 0, "    inet 192.168.0.181/24 brd 192.168.0.255 scope global wlan0\\n", ""
+        return real(*args, **kw)
+    fake.run = run
+    a.m_SwitchToWifi(pid)
+    assert (usb, "tcpip", "5555") in fake.calls and fake.connected == [wifi]
+    assert a.reg.phones[pid]["address"] == wifi and a.settings["prefer_cable"] is False
+    try:
+        a.on_devices([dev(wifi)])
+        a.m_SwitchToWifi(pid)                                  # already on Wi-Fi
+        assert False
+    except ag.Failure:
+        pass
+
+
+def test_usb_debugging_switched_on_over_wifi(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    monkeypatch.setattr(ag.GLib, "timeout_add_seconds", lambda *x: 1)
+    monkeypatch.setattr(ag.GLib, "source_remove", lambda s: None)
+    real = fake.run
+    usb = {"on": "0"}
+
+    def run(*args, **kw):
+        if args[:2] == ("shell", "settings get global adb_enabled"):
+            return 0, usb["on"] + "\n", ""
+        if args[:2] == ("shell", "settings put global adb_enabled 1"):
+            usb["on"] = "1"
+        return real(*args, **kw)
+    fake.run = run
+    wifi = "192.168.0.181:43727"
+    fake.props[wifi] = ("INFSERIAL9", "X6886", "16", "")
+    a.on_devices([dev(wifi)])
+    assert usb["on"] == "1"

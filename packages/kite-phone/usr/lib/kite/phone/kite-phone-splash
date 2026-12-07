@@ -1,0 +1,83 @@
+#!/usr/bin/python3
+"""kite-phone-splash [--size=WxH] APP-ID LABEL [ICON]: the window a phone app opens in at
+once, while the phone starts it (a second or more): the app's icon in the
+middle, its name and a spinner, so a click is never met with nothing. It
+has the phone app's own app id, so the taskbar shows the app's icon from the
+start, and the app window's size: when the app's own window opens,
+kite-phoned puts it in this one's place and ends this one (SIGTERM), so the
+two look like one window; also when scrcpy ends, or after a while."""
+import signal
+import sys
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf, GLib, Gtk  # noqa: E402
+
+LONGEST_S = 20          # never left behind, whatever happens to the agent
+
+CSS = b"""
+window.kite-phone-splash { background-color: @theme_base_color; }
+.kite-phone-splash-name { font-size: 15pt; }
+"""
+
+
+def main(argv):
+    size = (380, 720)
+    args = []
+    for a in argv[1:]:
+        if a.startswith("--size="):
+            try:
+                w, h = (int(x) for x in a[len("--size="):].split("x"))
+                size = (max(200, w), max(300, h))
+            except ValueError:
+                pass
+        else:
+            args.append(a)
+    if len(args) < 2:
+        print(__doc__.strip())
+        return 2
+    app_id, name = args[0], args[1]
+    icon = args[2] if len(args) > 2 else ""
+    GLib.set_prgname(app_id)                  # the Wayland app id: the taskbar's icon
+    GLib.set_application_name(name)
+    provider = Gtk.CssProvider()
+    provider.load_from_data(CSS)
+    win = Gtk.Window(title=name)
+    win.get_style_context().add_class("kite-phone-splash")
+    Gtk.StyleContext.add_provider_for_screen(win.get_screen(), provider,
+                                             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    # the size the app's own window will have, so one takes the other's place
+    win.set_default_size(*size)
+    win.set_position(Gtk.WindowPosition.CENTER)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+    box.set_valign(Gtk.Align.CENTER)
+    box.set_halign(Gtk.Align.CENTER)
+    picture = None
+    if icon:
+        try:
+            picture = Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(icon, 96, 96))
+        except GLib.Error:
+            picture = None
+    if picture is None:
+        picture = Gtk.Image.new_from_icon_name("phone", Gtk.IconSize.DIALOG)
+        picture.set_pixel_size(96)
+    box.pack_start(picture, False, False, 0)
+    title = Gtk.Label(label=name)
+    title.get_style_context().add_class("kite-phone-splash-name")
+    box.pack_start(title, False, False, 0)
+    spinner = Gtk.Spinner()
+    spinner.set_size_request(24, 24)
+    spinner.start()
+    box.pack_start(spinner, False, False, 8)
+    win.add(box)
+    win.connect("destroy", Gtk.main_quit)
+    win.show_all()
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
+    GLib.timeout_add_seconds(LONGEST_S, lambda: (Gtk.main_quit(), False)[1])
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

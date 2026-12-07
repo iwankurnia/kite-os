@@ -122,6 +122,30 @@ class Registry:
         self.save()
         return rec
 
+    def set_address(self, phone_id, address):
+        """The phone's last Wi-Fi address (ip:port): Wireless debugging keeps
+        its port while it stays on, so the phone can be reached there even
+        when the laptop's adb no longer hears its announcement."""
+        rec = self.phones.get(phone_id)
+        if rec is not None and address and rec.get("address") != address:
+            rec["address"] = address
+            self.save()
+
+    def set_screen(self, phone_id, screen):
+        """The phone's own screen, [w px, h px, dpi] (sessions.parse_phone_screen)."""
+        rec = self.phones.get(phone_id)
+        if rec is not None and screen and rec.get("screen") != screen:
+            rec["screen"] = screen
+            rec.pop("screen_dp", None)
+            self.save()
+
+    def set_codec(self, phone_id, codec):
+        """The video codec this phone streams best (sessions.best_codec)."""
+        rec = self.phones.get(phone_id)
+        if rec is not None and codec and rec.get("codec") != codec:
+            rec["codec"] = codec
+            self.save()
+
     def find_by_serial(self, serial):
         for pid, rec in self.phones.items():
             if serial in rec.get("serials", []):

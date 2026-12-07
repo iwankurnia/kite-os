@@ -12,6 +12,7 @@ launchers in Start and on the taskbar run).
   phonectl close [PHONE] PKG     close that window
   phonectl forget [PHONE]        forget the phone and everything kept for it
   phonectl disconnect [PHONE]    close its windows and drop the Wi-Fi connection
+  phonectl reconnect [PHONE]     try to reach a phone that is away, now
   phonectl set screen-off on|off the phone's own screen dark while its apps are open
   phonectl set sound on|off      the phone's sound plays on this computer
   phonectl start                 start the phone agent if a phone is paired
@@ -177,6 +178,10 @@ def main(argv):
     if cmd == "disconnect":
         phone, _ = pick(state, rest)
         call(p, "Disconnect", phone)
+        return 0
+    if cmd == "reconnect":
+        phone, _ = pick(state, rest)
+        call(p, "Reconnect", phone)
         return 0
     if cmd == "set":
         if len(rest) != 2 or rest[0] not in SETTINGS or rest[1] not in ("on", "off"):

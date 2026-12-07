@@ -197,8 +197,20 @@ def test_scrcpy_args():
     assert "--turn-screen-off" in sessions.scrcpy_args("s", "com.x", "X", screen_off=True)
     a = sessions.scrcpy_args("s", "com.x", "X\nY", "ac", audio=False, restart=True, size="720x1280/320")
     assert "--new-display=720x1280/320" in a
-    assert "--start-app=+com.x" in a and "--max-fps=60" in a and "--no-audio" in a
+    assert "--start-app=+com.x" in a and "--max-fps=30" in a and "--no-audio" in a   # 30 at most
+    assert "--video-bit-rate=8M" in a
+    assert "--video-bit-rate=3M" in sessions.scrcpy_args("s", "com.x", "X", "ac", rate="3M")
     assert "--window-title=X Y" in a
+
+
+def test_bit_rate_follows_the_connection():
+    assert sessions.bit_rate("ac", "cable") == "8M"
+    assert sessions.bit_rate("ac", "wifi", 65) == "6M"           # the Infinix on 2.4 GHz
+    assert sessions.bit_rate("ac", "wifi", 19) == "2M"
+    assert sessions.bit_rate("ac", "wifi", 866) == "6M"          # never more than 6 on Wi-Fi
+    assert sessions.bit_rate("ac", "wifi", None) == "4M"         # not known
+    assert sessions.bit_rate("saving", "wifi", 65) == "2M"       # the mode's most
+    assert sessions.bit_rate("saving", "cable") == "2M"
 
 
 def test_scrcpy_env():
@@ -372,23 +384,41 @@ def test_launcher_for_every_app_and_none_for_gone(tmp_path, monkeypatch):
 
 def test_settings_file(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    assert sessions.load_settings() == {"screen_off": False, "sound": True}
+    assert sessions.load_settings() == {"screen_off": False, "sound": True, "prefer_cable": True}
     saved = sessions.save_settings({"screen_off": True, "evil": 1, "sound": "no"})
-    assert saved == {"screen_off": True, "sound": True}
-    assert sessions.load_settings() == {"screen_off": True, "sound": True}
+    assert saved == {"screen_off": True, "sound": True, "prefer_cable": True}
+    assert sessions.load_settings() == {"screen_off": True, "sound": True, "prefer_cable": True}
     (tmp_path / "kite" / "phone.json").write_text("not json")
-    assert sessions.load_settings() == {"screen_off": False, "sound": True}
+    assert sessions.load_settings() == {"screen_off": False, "sound": True, "prefer_cable": True}
     (tmp_path / "kite" / "phone.json").write_text('{"screen_off": "yes", "sound": false}')
-    assert sessions.load_settings() == {"screen_off": False, "sound": False}
+    assert sessions.load_settings() == {"screen_off": False, "sound": False, "prefer_cable": True}
 
 
 def test_display_follows_screen_scale():
     assert sessions.display_size() == "360x640/160"
     assert sessions.display_size(2) == "720x1280/320"
-    assert sessions.display_size(1.25) == "450x800/200"
-    assert sessions.display_size(1, room=700) == "360x610/160"      # a short screen
-    assert sessions.display_size(1, room=300) == "360x400/160"      # never tiny
+    assert sessions.display_size(1.25) == "448x800/200"                 # multiples of 8
+    assert sessions.display_size(1, room=700) == "344x608/152"          # a short screen: all of it smaller
+    assert sessions.display_size(1, room=300) == "216x384/96"           # never under 0.6 point per dp
     assert sessions.display_size(0.5) == "360x640/160" and sessions.display_size(None) == "360x640/160"
+
+
+def test_windows_take_the_phones_shape():
+    infinix = sessions.parse_phone_screen("Physical size: 1080x2400\nPhysical density: 420")
+    assert infinix == (1080, 2400, 420) and sessions.phone_screen_dp(infinix) == (411, 914)
+    # the phone's own screen as the display (apps such as TikTok size things
+    # by the main screen), the video scaled to this laptop's window
+    assert sessions.new_display(infinix, 1.25, 864.0) == ("1080x2400/420", (432, 968))
+    assert sessions.window_points(1.25, 864.0, sessions.phone_screen_dp(infinix)) == (346, 774)
+    assert sessions.new_display(None, 1.25) == ("448x800/200", None)
+    over = "Physical size: 1080x2400\nOverride size: 720x1600\nPhysical density: 420\nOverride density: 320"
+    assert sessions.parse_phone_screen(over) == (720, 1600, 320)             # its own Display size setting
+    assert sessions.parse_phone_screen("Physical size: 2400x1080\nPhysical density: 420") == (1080, 2400, 420)
+    assert sessions.parse_phone_screen("") is None
+    a = sessions.scrcpy_args("s", "com.x", "X", size="1080x2400/420", window=(432, 968))
+    assert "--new-display=1080x2400/420" in a and "--max-size=968" in a      # the video, not the display
+    assert "--flex-display" not in a                         # the display keeps the phone's size
+    assert "--flex-display" in sessions.scrcpy_args("s", "com.x", "X")
 
 
 def test_parse_wlr_randr():
@@ -436,5 +466,88 @@ def test_companion_link_words():
     args = companion.connected_args(150, "eyvan's laptop")
     assert args[:4] == ["am", "broadcast", "-a", "org.kiteos.phone.companion.CONNECTED"]
     assert args[4:10] == ["-p", "org.kiteos.phone.companion", "--ei", "for", "150", "--es"]
-    assert args[-1] == "'eyvan'\"'\"'s laptop'"                    # quoted for adb's shell
+    assert args[11] == "'eyvan'\"'\"'s laptop'"                    # quoted for adb's shell
     assert companion.setup_args() == ["am", "start", "-n", "org.kiteos.phone.companion/.SetupActivity"]
+
+
+def test_phone_address_from_its_announcement():
+    services = [("adb-15516705CT003604-CurjuY", "_adb-tls-connect._tcp", "192.168.0.181:43727")]
+    rec = {"serials": ["adb-15516705CT003604-CurjuY._adb-tls-connect._tcp"]}
+    assert pairing.address_of(services, "15516705ct003604", rec) == "192.168.0.181:43727"
+    assert pairing.address_of([], "15516705ct003604", rec) is None
+
+
+def test_codec_from_the_phones_encoders():
+    infinix = """    --video-codec=h264 --video-encoder=c2.mtk.avc.encoder             (hw) [vendor]
+    --video-codec=h264 --video-encoder=c2.android.avc.encoder         (sw)
+    --video-codec=h265 --video-encoder=c2.mtk.hevc.encoder            (hw) [vendor]
+    --video-codec=h265 --video-encoder=c2.android.hevc.encoder        (sw)
+    --video-codec=av1 --video-encoder=c2.android.av1.encoder          (sw)
+"""
+    assert sessions.parse_encoders(infinix) == {"h264", "h265"}
+    assert sessions.best_codec(sessions.parse_encoders(infinix)) == "h265"
+    assert sessions.best_codec({"h264"}) == "h264"              # software H.265 is not used
+    assert sessions.best_codec(sessions.parse_encoders("")) == "h264"
+    assert "--video-codec=h265" in sessions.scrcpy_args("s", "com.x", "X", codec="h265")
+    assert "--video-codec=h264" in sessions.scrcpy_args("s", "com.x", "X", codec="vp9")
+
+
+def test_video_buffer_only_over_wifi():
+    assert sessions.video_buffer("wifi") == 50 and sessions.video_buffer("cable") == 0
+    assert "--video-buffer=50" in sessions.scrcpy_args("s", "com.x", "X", buffer_ms=50)
+    assert "--video-buffer=0" in sessions.scrcpy_args("s", "com.x", "X")
+
+
+PING = """--- 192.168.0.181 ping statistics ---
+6 packets transmitted, 6 received, +12 duplicates, 0% packet loss, time 1002ms
+rtt min/avg/max/mdev = 15.039/70.793/155.649/57.465 ms
+"""
+
+
+def test_link_measured_by_ping():
+    assert sessions.parse_ping(PING) == {"rtt": 70.793, "jitter": 57.465, "loss": 0.0}
+    assert sessions.parse_ping("ping: connect: Network is unreachable") is None
+
+
+def test_stream_adjusts_to_the_connection():
+    infinix = sessions.parse_ping(PING)                      # 2.4 GHz, 65 Mbit/s, jitter 57 ms
+    assert sessions.stream_profile("ac", "wifi", 65, infinix) == (30, "6M", 60)
+    assert sessions.stream_profile("ac", "cable") == (60, "16M", 0)          # steady: the best
+    assert sessions.stream_profile("saving", "cable") == (15, "2M", 0)
+    clean = {"rtt": 4.0, "jitter": 2.0, "loss": 0.0}
+    assert sessions.stream_profile("ac", "wifi", 400, clean) == (30, "6M", 0)
+    jittery = {"rtt": 150.0, "jitter": 180.0, "loss": 3.0}
+    assert sessions.stream_profile("ac", "wifi", 65, jittery) == (30, "4M", 150)
+    poor = {"rtt": 90.0, "jitter": 40.0, "loss": 6.0}
+    assert sessions.stream_profile("ac", "wifi", 19, poor) == (20, "2M", 40)
+    assert sessions.stream_profile("saving", "wifi", 65, infinix) == (15, "2M", 60)
+    assert sessions.stream_profile("ac", "wifi", None, None) == (30, "4M", 50)   # not measured yet
+    a = sessions.scrcpy_args("s", "com.x", "X", "ac", fps=20, rate="2M", buffer_ms=40)
+    assert "--max-fps=20" in a and "--video-bit-rate=2M" in a and "--video-buffer=40" in a
+    assert "--max-fps=15" in sessions.scrcpy_args("s", "com.x", "X", "saving", fps=30)   # never above the mode
+
+
+def test_connected_says_whether_the_computer_shows_apps():
+    assert companion.connected_args(75, "k")[-3:] == ["--ez", "streaming", "false"]
+    assert companion.connected_args(75, "k", True)[-3:] == ["--ez", "streaming", "true"]
+
+
+def test_audio_follows_the_connection_and_the_picture():
+    assert sessions.audio_settings("cable") == ("256K", 50)
+    assert sessions.audio_settings("wifi", 72, {"jitter": 20.0, "loss": 0.0}, 20) == ("128K", 50)
+    assert sessions.audio_settings("wifi", 72, {"jitter": 120.0, "loss": 0.0}, 120) == ("128K", 120)  # in step
+    assert sessions.audio_settings("wifi", 19, None, 50) == ("64K", 50)                              # poor link
+    assert sessions.audio_settings("wifi", 72, {"loss": 6.0}, 60) == ("64K", 60)
+    assert sessions.audio_settings("cable", mode="saving") == ("64K", 50)
+    a = sessions.scrcpy_args("s", "com.x", "X", audio_rate="64K", audio_buffer_ms=120)
+    assert "--audio-bit-rate=64K" in a and "--audio-buffer=120" in a
+    a = sessions.scrcpy_args("s", "com.x", "X", audio=False)
+    assert "--no-audio" in a and not [x for x in a if x.startswith("--audio-")]
+
+
+def test_phone_wifi_address():
+    out = """30: wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq state UP group default qlen 3000
+    inet 192.168.0.181/24 brd 192.168.0.255 scope global wlan0
+       valid_lft forever preferred_lft forever"""
+    assert sessions.parse_wlan_ip(out) == "192.168.0.181"
+    assert sessions.parse_wlan_ip('Device "wlan0" does not exist.') is None

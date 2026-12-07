@@ -62,10 +62,13 @@ def parse_state(data):
 SETUP_ACTIVITY = PACKAGE + "/.SetupActivity"
 
 
-def connected_args(seconds, name):
-    """`adb shell` words: this computer (NAME) is connected for SECONDS."""
+def connected_args(seconds, name, streaming=False):
+    """`adb shell` words: this computer (NAME) is connected for SECONDS;
+    STREAMING: it shows the phone's apps now (companion 17+: Wi-Fi power
+    saving off meanwhile)."""
     return ["am", "broadcast", "-a", PACKAGE + ".CONNECTED", "-p", PACKAGE,
-            "--ei", "for", str(int(seconds)), "--es", "name", shlex.quote(name or "KiteOS")]
+            "--ei", "for", str(int(seconds)), "--es", "name", shlex.quote(name or "KiteOS"),
+            "--ez", "streaming", "true" if streaming else "false"]
 
 
 def disconnected_args():

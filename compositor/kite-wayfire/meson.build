@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.15',
+    version: '0.5.16',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -41,7 +41,8 @@ install_data('metadata/kite-animate.xml', 'metadata/kite-decor.xml', 'metadata/k
 # it to the front) need nothing beyond Wayfire; kite-touchpad (the touch screen
 # as a touchpad, loaded only in Touch mode Touchpad) neither, nor kite-touch
 # (a finger leaves no hover behind).
-foreach name : ['kite-magnifier', 'kite-follow-focus', 'kite-drag-raise', 'kite-touchpad', 'kite-touch']
+foreach name : ['kite-magnifier', 'kite-follow-focus', 'kite-drag-raise', 'kite-touchpad', 'kite-touch',
+                'kite-phone-keys']
     shared_module(name, 'src/' + name + '.cpp',
         dependencies: [wayfire, wlroots, wfconfig],
         install: true,

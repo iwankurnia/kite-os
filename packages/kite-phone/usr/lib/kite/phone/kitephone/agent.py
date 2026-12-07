@@ -29,7 +29,7 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
 from . import adb as adbmod  # noqa: E402
-from . import companion, pairing, registry, sessions  # noqa: E402
+from . import companion, pairing, registry, sessions, status  # noqa: E402
 
 BUS_NAME = "org.kiteos.Phone1"
 PATH = "/org/kiteos/Phone1"
@@ -45,12 +45,20 @@ LAUNCH_WAIT = 15
 # AWAKE_RENEW s while windows are open (one adb call, 2 minutes apart).
 AWAKE_FOR = 300
 AWAKE_RENEW = 120
+SPLASH = "/usr/lib/kite/phone/kite-phone-splash"
+SPLASH_MAX = 10         # the launch window goes after this many seconds at most
+SPLASH_AFTER_MS = 150   # ...and this long after the app's own window took its place
+SPLASH_LOOK_MS = 250    # looked for this often, only while the launch window is up
+QUALITY_FRESH = 60      # the link is measured again for a new window after this many seconds
+STATUS_FRESH = 10      # GetPhoneStatus reads the phone again after this many seconds
 LINK_FOR = 75           # the companion's lock service: connected for this long...
 LINK_RENEW = 30         # ...renewed this often (it closes its lock when the word lapses)
 # A paired Wi-Fi phone that is away: adb is asked every AWAY_CHECK s (60 in
 # Battery saver) whether it announces Wireless debugging again, and connected
 # to it if so (adb has no event for that). Only while a paired phone is away;
 # each look is one question to the local adb server, no network traffic.
+WIFI_PORT = 5555        # adb tcpip: the phone's adb on Wi-Fi, switched from the cable
+AWAY_FIRST = 3          # the first look, soon after the phone went away
 AWAY_CHECK = 15
 AWAY_CHECK_SAVING = 60
 SHELL_LIB = "/usr/lib/kite/shell"
@@ -71,6 +79,9 @@ XML = """
     <method name="Forget"><arg name="phone" type="s"/></method>
     <method name="Disconnect"><arg name="phone" type="s"/></method>
     <method name="SetSetting"><arg name="name" type="s"/><arg name="value" type="s"/></method>
+    <method name="GetPhoneStatus"><arg name="phone" type="s"/><arg type="s" direction="out"/></method>
+    <method name="Reconnect"><arg name="phone" type="s"/></method>
+    <method name="SwitchToWifi"><arg name="phone" type="s"/></method>
     <signal name="Changed"/>
     <signal name="Message"><arg name="kind" type="s"/><arg name="text" type="s"/></signal>
   </interface>
@@ -97,6 +108,9 @@ class Session:
         self.restarted = False
         self.closing = False
         self.log = ""
+        self.splash = None      # the launch window (kite-phone-splash) until the app shows
+        self.codec = None       # the video codec this window streams in
+        self.splash_until = 0.0
         self.audio = True
 
 
@@ -124,9 +138,13 @@ class Agent:
         self.keepers = {}         # phone id -> GLib source renewing its keep-awake screen
         self.awake_connected = set()  # phones kept awake while connected (auto-connect on)
         self.away_id = 0          # GLib source looking for a paired phone that is away
+        self.away_looked = False  # the first, early look is done
         self.linked = {}          # phone id -> GLib source renewing "connected" (companion lock)
         self.just_paired = set()  # phones to open the companion's setup on
         self.rechecks = set()     # phones whose companion state is asked again in a minute
+        self.status = {}          # phone id -> the last phone status read (GetPhoneStatus)
+        self.quality = {}         # phone id -> the link as last measured (measure_link)
+        self.reading = set()      # phones whose status is being read
         self.auto_checked = {}    # phone id -> the serial its auto-connect was read for
 
     # ---------------------------------------------------------------- D-Bus
@@ -187,6 +205,37 @@ class Agent:
         return {"installed": adbmod.installed(), "phones": phones, "sessions": sess,
                 "pairing": pair, "other": waiting, "power": sessions.power_mode(),
                 "settings": dict(self.settings)}
+
+    def m_GetPhoneStatus(self, phone_id):
+        """The phone's battery, Wi-Fi and mobile network and the link, as last
+        read; a read older than STATUS_FRESH s starts a new one in the
+        background (Changed follows). Only asked while the Phone app or Quick
+        settings is open: nothing reads the phone otherwise."""
+        self.need_phone(phone_id)
+        serial = self.serial_of(phone_id)
+        live = self.live.get(phone_id) or {}
+        known = self.status.get(phone_id, {})
+        out = dict(known.get("phone") or {})
+        out["link"] = {"connected": bool(serial), "how": "wifi" if live.get("wifi") else "cable",
+                       "ms": known.get("ms") if serial else None}
+        out["name"] = self.reg.phones[phone_id].get("name", "Phone")
+        if serial and phone_id not in self.reading and \
+                time.monotonic() - known.get("time", -STATUS_FRESH) >= STATUS_FRESH:
+            self.reading.add(phone_id)
+            threading.Thread(target=self.status_worker, args=(phone_id, serial), daemon=True).start()
+        return json.dumps(out)
+
+    def status_worker(self, phone_id, serial):
+        start = time.monotonic()
+        rc, out, _ = self.adb.run("shell", status.COMMAND, serial=serial, timeout=15)
+        ms = int((time.monotonic() - start) * 1000)
+        idle(self.status_done, phone_id, status.parse(out) if rc == 0 else None, ms)
+
+    def status_done(self, phone_id, phone, ms):
+        self.reading.discard(phone_id)
+        if phone is not None:
+            self.status[phone_id] = {"phone": phone, "ms": ms, "time": time.monotonic()}
+        self.changed()
 
     def m_GetState(self):
         return json.dumps(self.state())
@@ -325,6 +374,9 @@ class Agent:
         self.wake(serial)
         self.check_unlocked(phone_id, serial)
         self.keep_awake(phone_id)
+        if phone_id in self.linked:
+            self.renew_link(phone_id)   # streaming now: low-latency Wi-Fi on the phone
+        self.splash(s)
         self.spawn(s)
         self.changed()
 
@@ -365,12 +417,49 @@ class Agent:
         if live and live["wifi"]:
             threading.Thread(target=self.adb.disconnect, args=(live["serial"],), daemon=True).start()
 
+    def m_SwitchToWifi(self, phone_id):
+        """Connected by cable: carry on over Wi-Fi without pairing again. The
+        phone's adb listens on Wi-Fi (`adb tcpip`, trusted through the
+        cable's authorisation) until it restarts; Wireless debugging and
+        auto-connect take over after that."""
+        self.need_phone(phone_id)
+        live = self.live.get(phone_id) or {}
+        if not live or live.get("wifi") or live.get("state") != "device":
+            raise Failure("NotCable", "Switching to Wi-Fi works while the phone is connected by cable.")
+        serial = live["serial"]
+
+        def work():
+            rc, out, _ = self.adb.run("shell", "ip -f inet addr show wlan0", serial=serial, timeout=10)
+            ip = sessions.parse_wlan_ip(out) if rc == 0 else None
+            if not ip:
+                idle(self.message, "error", "The phone is not on Wi-Fi. Connect it to the same Wi-Fi "
+                     "as this computer first.")
+                return
+            self.adb.run("tcpip", str(WIFI_PORT), serial=serial, timeout=15)
+            address = "%s:%d" % (ip, WIFI_PORT)
+            for _ in range(5):
+                time.sleep(1.5)             # adb on the phone restarts to listen on Wi-Fi
+                if self.adb.connect(address):
+                    idle(self.switched_to_wifi, phone_id, address)
+                    return
+            idle(self.message, "error", "The phone did not answer on Wi-Fi at %s. Check that it is on "
+                 "the same Wi-Fi as this computer." % address)
+        threading.Thread(target=work, daemon=True).start()
+
+    def switched_to_wifi(self, phone_id, address):
+        self.reg.set_address(phone_id, address)
+        self.settings = sessions.save_settings({"prefer_cable": False})
+        self.message("info", "Now connected by Wi-Fi: you can unplug the cable.")
+        self.changed()
+
     def m_SetSetting(self, name, value):
         if name not in sessions.DEFAULTS:
             raise Failure("BadSetting", "No setting called %s." % name)
         if value not in ("true", "false"):
             raise Failure("BadSetting", "A setting is true or false.")
         self.settings = sessions.save_settings({name: value == "true"})
+        if name == "prefer_cable":
+            self.on_devices(self.devices)     # the other connection may carry it now
         self.changed()
 
     # ------------------------------------------------- Start's phone apps
@@ -429,21 +518,56 @@ class Agent:
         if self.away_phones() and adbmod.installed():
             if not self.away_id:
                 secs = AWAY_CHECK_SAVING if sessions.power_mode() == "saving" else AWAY_CHECK
+                if not self.away_looked:
+                    secs = AWAY_FIRST          # just gone (or the agent just started): look soon
+                self.away_looked = True
                 self.away_id = GLib.timeout_add_seconds(secs, self.on_away_check)
-        elif self.away_id:
-            GLib.source_remove(self.away_id)
-            self.away_id = 0
+        else:
+            self.away_looked = False
+            if self.away_id:
+                GLib.source_remove(self.away_id)
+                self.away_id = 0
 
     def on_away_check(self):
         self.away_id = 0
         threading.Thread(target=self.away_worker, daemon=True).start()
         return False
 
-    def away_worker(self):
+    def away_worker(self, only=None):
+        """Reach a paired phone that is away: by its announced name when the
+        laptop's adb hears it, else at its last address (Wireless debugging
+        keeps its port while it stays on; a restarted adb server does not
+        always hear the announcement again, found 2026-12-08). ONLY: just
+        that phone (Reconnect)."""
         live = {pid for pid in self.reg.phones if self.serial_of(pid)}
-        for _pid, name in pairing.away_targets(self.adb.mdns(), self.reg.phones, live):
-            self.adb.connect(name)
+        found = set()
+        for pid, name in pairing.away_targets(self.adb.mdns(), self.reg.phones, live):
+            if only in (None, pid):
+                found.add(pid)
+                self.adb.connect(name)
+        for pid in self.away_phones():
+            address = self.reg.phones.get(pid, {}).get("address")
+            if only in (None, pid) and pid not in found and address:
+                self.adb.connect(address)
         idle(self.watch_away)
+
+    def m_Reconnect(self, phone_id):
+        """The Phone app's Reconnect: try now; say so if the phone cannot be reached."""
+        self.need_phone(phone_id)
+        if self.serial_of(phone_id):
+            return
+
+        def work():
+            self.away_worker(only=phone_id)
+            time.sleep(2)               # adb lists a new connection a moment later
+            idle(self.reconnected, phone_id)
+        threading.Thread(target=work, daemon=True).start()
+
+    def reconnected(self, phone_id):
+        if not self.serial_of(phone_id):
+            name = self.reg.phones.get(phone_id, {}).get("name", "The phone")
+            self.message("error", "%s could not be reached. Check that Wireless debugging is on and that it "
+                         "is on the same Wi-Fi, or plug it in." % name)
 
     def check_auto_connect(self):
         """Once per connection: with auto-connect on (the companion's KiteOS
@@ -468,6 +592,37 @@ class Agent:
                 threading.Thread(target=self.auto_connect_worker, args=(pid, serial), daemon=True).start()
 
     def auto_connect_worker(self, phone_id, serial):
+        # its address for later (see away_worker): from the serial when it is
+        # one, else as announced now
+        rec = self.reg.phones.get(phone_id, {})
+        address = serial if adbmod.valid_address(serial) else pairing.address_of(self.adb.mdns(), phone_id, rec)
+        if address:
+            idle(self.reg.set_address, phone_id, address)
+        # USB debugging on (owner, 2026-12-08: plugging in should move the
+        # connection to the cable; with it off the phone offers only MTP on
+        # the cable). Its first USB connection asks "Allow USB debugging?" on
+        # the phone, once ("Always allow from this computer").
+        if adbmod.is_wifi(serial):
+            rc, out, _ = self.adb.run("shell", "settings get global adb_enabled", serial=serial, timeout=10)
+            if rc == 0 and out.strip() == "0":
+                self.adb.run("shell", "settings put global adb_enabled 1", serial=serial, timeout=10)
+        # the phone's own screen in dp, once per phone (its windows take its shape)
+        if "screen" not in rec:
+            rc, out, _ = self.adb.run("shell", "wm size; wm density", serial=serial, timeout=10)
+            screen = sessions.parse_phone_screen(out) if rc == 0 else None
+            if screen:
+                idle(self.reg.set_screen, phone_id, list(screen))
+        # the best codec, once per phone (its hardware encoders)
+        if "codec" not in rec:
+            codec = sessions.best_codec(sessions.parse_encoders(self.run_scrcpy_encoders(serial)))
+            idle(self.reg.set_codec, phone_id, codec)
+        # the link's delay, jitter and loss for the first window (six pings)
+        if adbmod.is_wifi(serial):
+            self.measure_link(phone_id)
+        # the phone's Wi-Fi sending speed for the first app's bit rate (one read)
+        if phone_id not in self.reading:
+            self.reading.add(phone_id)
+            self.status_worker(phone_id, serial)
         rc, data, _ = self.adb.shell(serial, "content", "read", "--uri", companion.STATE_URI,
                                      timeout=15, binary=True)
         state = companion.read_state(data if rc == 0 else b"")
@@ -514,7 +669,8 @@ class Agent:
         serial = self.serial_of(phone_id)
         if serial:
             import socket
-            args = companion.connected_args(LINK_FOR, socket.gethostname())
+            streaming = any(pid == phone_id for pid, _ in self.sessions)
+            args = companion.connected_args(LINK_FOR, socket.gethostname(), streaming)
             threading.Thread(target=self.adb.run, args=("shell", *args),
                              kwargs={"serial": serial, "timeout": 15}, daemon=True).start()
         return True
@@ -637,9 +793,14 @@ class Agent:
                     self.unknown[d["serial"]] = "no-permissions"
                 continue
             best = live.get(pid)
-            # USB beats Wi-Fi; a working connection beats an offline one
-            rank = (d["state"] == "device", not d["wifi"])
-            if best is None or rank > (best["state"] == "device", not best["wifi"]):
+            # USB beats Wi-Fi (unless the owner chose Wi-Fi with the cable in);
+            # a working connection beats an offline one
+            cable_first = self.settings.get("prefer_cable", True)
+
+            def rank_of(x):
+                return (x["state"] == "device", (not x["wifi"]) if cable_first else x["wifi"])
+            rank = rank_of(d)
+            if best is None or rank > rank_of(best):
                 live[pid] = {"serial": d["serial"], "state": d["state"], "wifi": d["wifi"]}
         for s in list(self.unknown):
             if s not in present:
@@ -820,6 +981,18 @@ class Agent:
                 icons[pkg] = png
         return apps, icons
 
+    def run_scrcpy_encoders(self, serial):
+        import subprocess
+        env = sessions.scrcpy_env(os.environ, "x", "x.x", self.adb.path,
+                                  server_path=adbmod.tool("scrcpy-server"))
+        env.pop("SDL_APP_ID", None)
+        try:
+            p = subprocess.run([adbmod.tool("scrcpy"), "--serial=" + serial, "--list-encoders"],
+                               capture_output=True, timeout=60, env=env)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")
+
     def run_scrcpy_list(self, serial):
         import subprocess
         env = sessions.scrcpy_env(os.environ, "x", "x.x", self.adb.path)
@@ -852,11 +1025,16 @@ class Agent:
 
     # ----------------------------------------------------------- sessions
     def spawn(self, s):
+        if s.codec is None:
+            s.codec = self.reg.phones.get(s.phone_id, {}).get("codec", "h264")
         env = sessions.scrcpy_env(os.environ, s.phone_id, s.package, self.adb.path,
                                   server_path=adbmod.tool("scrcpy-server"))
         argv = [adbmod.tool("scrcpy")] + sessions.scrcpy_args(
             s.serial, s.package, s.label, sessions.power_mode(), audio=s.audio, restart=s.restarted,
-            size=sessions.display_size(*sessions.screen()), screen_off=self.settings["screen_off"])
+            **dict(zip(("size", "window"),
+                       sessions.new_display(self.phone_screen(s.phone_id), *sessions.screen()))),
+            screen_off=self.settings["screen_off"],
+            codec=s.codec, **self.stream_settings(s.phone_id))
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
         launcher.set_environ(["%s=%s" % kv for kv in env.items()])
         try:
@@ -870,6 +1048,113 @@ class Agent:
         stream = Gio.DataInputStream.new(s.proc.get_stdout_pipe())
         stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.on_session_line, s)
         s.proc.wait_async(None, self.on_session_end, s)
+
+    # ---- the launch window (kite-phone-splash) ----
+    def splash(self, s):
+        """A window with the app's icon at once: the phone takes a second or
+        more to start the app, and a click should never be met with nothing.
+        Ended when the app's own window opens (look_for_window), by scrcpy
+        ending, or after SPLASH_MAX s."""
+        icon = os.path.join(registry.icons_dir(s.phone_id), s.package + ".png")
+        argv = [SPLASH, "--size=%dx%d" % sessions.window_points(*sessions.screen(),
+                                                               phone_dp=self.phone_dp(s.phone_id)),
+                sessions.app_id(s.phone_id, s.package), s.label]
+        if os.path.isfile(icon):
+            argv.append(icon)
+        try:
+            s.splash = Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE)
+        except GLib.Error:
+            s.splash = None
+            return
+        s.splash_until = time.monotonic() + SPLASH_MAX
+        GLib.timeout_add(SPLASH_LOOK_MS, self.look_for_window, s)
+
+    def look_for_window(self, s):
+        """While the launch window is up (only then): has the app's own
+        window opened? It has the same app id from another process."""
+        proc = s.splash
+        if proc is None:
+            return False
+        if time.monotonic() > s.splash_until:
+            self.end_splash(s)
+            return False
+        try:
+            if SHELL_LIB not in sys.path:
+                sys.path.insert(0, SHELL_LIB)
+            from kiteshell import wf
+            mine = str(proc.get_identifier() or "")
+            want = sessions.app_id(s.phone_id, s.package)
+            views = [v for v in wf.views() if v.get("app-id") == want]
+            splash = next((v for v in views if str(v.get("pid")) == mine), None)
+            app = next((v for v in views if str(v.get("pid")) != mine), None)
+            if app:
+                # the app's window takes the launch window's place, so the two
+                # look like one window whose spinner becomes the app
+                if splash and splash.get("geometry") and app.get("geometry"):
+                    g = dict(app["geometry"])
+                    g["x"], g["y"] = splash["geometry"]["x"], splash["geometry"]["y"]
+                    try:
+                        wf.call("window-rules/configure-view", {"id": app["id"], "geometry": g})
+                        wf.call("window-rules/focus-view", {"id": app["id"]})
+                    except Exception:
+                        pass
+                self.end_splash(s, delay_ms=SPLASH_AFTER_MS)
+                return False
+        except Exception:               # no compositor IPC: the time limit ends it
+            pass
+        return True
+
+    def end_splash(self, s, delay_ms=0):
+        proc, s.splash = getattr(s, "splash", None), None
+        if proc is None:
+            return
+        if delay_ms:
+            # the window maps a moment after its first texture
+            GLib.timeout_add(delay_ms, lambda: (proc.send_signal(signal.SIGTERM), False)[1])
+        else:
+            proc.send_signal(signal.SIGTERM)
+
+    def phone_screen(self, phone_id):
+        sc = (self.reg.phones.get(phone_id) or {}).get("screen")
+        return tuple(sc) if isinstance(sc, list) and len(sc) == 3 else None
+
+    def phone_dp(self, phone_id):
+        sc = self.phone_screen(phone_id)
+        return sessions.phone_screen_dp(sc) if sc else None
+
+    def stream_settings(self, phone_id):
+        """Frame rate, bit rate and video buffer for the connection as last
+        measured (sessions.stream_profile); a measurement older than
+        QUALITY_FRESH s is taken again for the next window."""
+        live = self.live.get(phone_id) or {}
+        how = "wifi" if live.get("wifi") else "cable"
+        phone = (self.status.get(phone_id) or {}).get("phone") or {}
+        q = self.quality.get(phone_id)
+        if how == "wifi" and (not q or time.monotonic() - q["time"] > QUALITY_FRESH):
+            threading.Thread(target=self.measure_link, args=(phone_id,), daemon=True).start()
+        mode = sessions.power_mode()
+        fps, rate, buffer_ms = sessions.stream_profile(mode, how, phone.get("wifi_link"), q)
+        audio_rate, audio_buffer_ms = sessions.audio_settings(how, phone.get("wifi_link"), q, buffer_ms, mode)
+        return {"fps": fps, "rate": rate, "buffer_ms": buffer_ms,
+                "audio_rate": audio_rate, "audio_buffer_ms": audio_buffer_ms}
+
+    def measure_link(self, phone_id):
+        """Six pings to the phone over Wi-Fi (about a second): its delay,
+        jitter and loss for stream_profile."""
+        import subprocess
+        address = (self.reg.phones.get(phone_id) or {}).get("address") or ""
+        host = address.rsplit(":", 1)[0]
+        if not host:
+            return
+        try:
+            p = subprocess.run(["ping", "-n", "-q", "-c", "6", "-i", "0.2", "-W", "1", host],
+                               capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return
+        q = sessions.parse_ping(p.stdout)
+        if q:
+            q["time"] = time.monotonic()
+            idle(self.quality.__setitem__, phone_id, q)
 
     def on_session_line(self, stream, res, s):
         try:
@@ -887,16 +1172,23 @@ class Agent:
         except GLib.Error:
             pass
         ok = proc.get_if_exited() and proc.get_exit_status() == 0
+        self.end_splash(s)
         quick = time.monotonic() - s.started < sessions.QUICK_FAIL
         key = (s.phone_id, s.package)
         if not ok and not s.closing and quick and not s.restarted and self.serial_of(s.phone_id):
             s.restarted = True
             s.serial = self.serial_of(s.phone_id)
+            if s.codec == "h265":
+                # the phone's H.265 did not work: H.264 now, and from now on
+                s.codec = "h264"
+                self.reg.set_codec(s.phone_id, "h264")
             self.spawn(s)
             return
         if self.sessions.get(key) is s:
             del self.sessions[key]
             self.release_awake(s.phone_id)
+            if s.phone_id in self.linked and not any(p == s.phone_id for p, _ in self.sessions):
+                self.renew_link(s.phone_id)     # the last window went: the phone's Wi-Fi may save power
         if not ok and not s.closing:
             self.message("error", "%s: %s" % (s.label, sessions.failure_reason(s.log)), notify=True)
         # scrcpy cannot add sound to a window already open: with the sound

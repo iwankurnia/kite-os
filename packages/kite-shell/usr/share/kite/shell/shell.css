@@ -492,6 +492,9 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
  * the player's icon and name small on top; the cover (64 px, radius 8),
  * the title and the artist, and previous / play-pause / next. 12 px in. */
 .kite-quick .media-card { padding: 10px 12px 12px; }
+/* KiteOS Phone's row above the tiles: name and link | a soft status pill */
+.kite-quick .phone-row { padding: 12px 14px; }
+.kite-quick .phone-status { background-color: alpha(@theme_fg_color, 0.07); border-radius: 999px; padding: 5px 11px; }
 .kite-quick .media-app { font-size: 8.5pt; color: @shell_muted; }
 .kite-quick .media-title { font-size: 10pt; font-weight: 600; }
 .kite-quick .media-artist { font-size: 9pt; color: @shell_muted; }

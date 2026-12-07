@@ -14,9 +14,14 @@ and taskbar are left off the display (right-click is Back).
 Battery: the stream is decoded on the computer (scrcpy 5 uses the graphics
 chip where it can). Frame rate and bit rate follow the power mode in
 /run/kite/power, read when the app is opened:
-  ac / full   60 fps, 8 Mbit/s
+  ac / full   30 fps, 4 Mbit/s
   balanced    30 fps, 4 Mbit/s
   saving      15 fps, 2 Mbit/s
+30 at most (owner, 2026-12-08): over a busy 2.4 GHz link (an Infinix on
+channel 1: ping 8 to 420 ms) 60 fps at 8 Mbit/s stuttered; half the frames
+need half the air time. The bit rate follows the connection (bit_rate): a
+cable gets 8 Mbit/s, Wi-Fi a tenth of the phone's sending speed (2 to 6
+Mbit/s); the power mode's rate above is the most it may have.
 """
 import json
 import subprocess
@@ -29,8 +34,8 @@ from . import registry
 POWER_FILE = os.environ.get("KITE_POWER_FILE", "/run/kite/power")
 
 PROFILES = {
-    "full": (60, "8M"),
-    "ac": (60, "8M"),
+    "full": (30, "8M"),
+    "ac": (30, "8M"),
     "balanced": (30, "4M"),
     "saving": (15, "2M"),
 }
@@ -38,14 +43,78 @@ PHONE_DP = (360, 640)
 TITLE_ROOM = 90            # title bar, taskbar and a margin, in screen points
 
 
-def display_size(scale=1.0, room=None):
-    """--new-display's WIDTHxHEIGHT/DPI: 360 x 640 dp at SCALE, shorter when
-    ROOM (the screen's free height, in points) cannot fit it."""
+def display_size(scale=1.0, room=None, phone_dp=None):
+    """--new-display's WIDTHxHEIGHT/DPI: the phone's own screen in dp
+    (PHONE_DP: its shape, e.g. 411 x 914 for a 9:20 phone, so apps lay out
+    as on the phone; owner, 2026-12-08: 360 x 640 made everything look big),
+    as tall as ROOM (the screen's free height, in points) allows: one dp is
+    at most one point. Shown pixel for pixel at SCALE. Sizes are multiples
+    of 8 (video encoders want that)."""
     scale = min(max(float(scale or 1.0), 1.0), 4.0)
-    w, h = PHONE_DP
+    w_dp, h_dp = phone_dp or PHONE_DP
+    k = 1.0                                   # points per dp
     if room:
-        h = max(400, min(h, int(room) - TITLE_ROOM))
-    return "%dx%d/%d" % (round(w * scale), round(h * scale), round(160 * scale))
+        k = min(1.0, max(0.6, (float(room) - TITLE_ROOM) / h_dp))
+
+    def px(dp):
+        return max(8, int(round(dp * k * scale / 8.0)) * 8)
+    return "%dx%d/%d" % (px(w_dp), px(h_dp), round(160 * k * scale))
+
+
+def phone_screen_dp(screen):
+    """(w px, h px, dpi) -> the phone's screen in dp (w, h)."""
+    w, h, d = screen
+    return int(round(w * 160.0 / d)), int(round(h * 160.0 / d))
+
+
+def new_display(screen=None, scale=1.0, room=None):
+    """(--new-display value, (window width, height) in pixels or None) for
+    an app window.
+
+    With the phone's own screen (w px, h px, dpi) the virtual display is that
+    screen exactly, so every app agrees on its size: some (TikTok) take their
+    sizes from the phone's main screen whatever display they draw on, and a
+    display of another density made them 2 to 2.5 times too big (owner,
+    2026-12-08). The video is scaled to the window (--max-size, display_size's
+    pixels for that shape) before it is sent, so Wi-Fi carries no more than
+    before; the display keeps its size (no --flex-display: it would make the
+    display the window's size at the phone's density, too small, and with it
+    --max-size made the display square).
+    Without it, display_size's own display, resized with the window."""
+    if not screen:
+        return display_size(scale, room), None
+    w, h, d = screen
+    window = display_size(scale, room, phone_screen_dp(screen)).split("/")[0]
+    return "%dx%d/%d" % (w, h, d), tuple(int(x) for x in window.split("x"))
+
+
+def parse_phone_screen(text):
+    """`wm size; wm density` -> the phone's screen (w px, h px, dpi), portrait, or None.
+    An override (Display size in its settings) counts over the physical."""
+    def last(label):
+        found = re.findall(r"(?:Override|Physical) %s: (\S+)" % label, text or "")
+        over = re.findall(r"Override %s: (\S+)" % label, text or "")
+        return (over or found or [None])[-1]
+    size, density = last("size"), last("density")
+    try:
+        w, h = (int(x) for x in size.split("x"))
+        d = int(density)
+    except (AttributeError, ValueError):
+        return None
+    if d <= 0:
+        return None
+    w, h = sorted((w, h))                     # portrait
+    return w, h, d
+
+
+def window_points(scale=1.0, room=None, phone_dp=None):
+    """The app window's size in points: the phone display (display_size)
+    shown pixel for pixel on a screen of SCALE (scrcpy sizes its window in
+    pixels on Wayland, SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY)."""
+    size = display_size(scale, room, phone_dp).split("/")[0]
+    w, h = (int(x) for x in size.split("x"))
+    scale = min(max(float(scale or 1.0), 1.0), 4.0)
+    return int(round(w / scale)), int(round(h / scale))
 
 
 def parse_outputs(text):
@@ -95,15 +164,117 @@ def app_id(phone_id, package):
     return "phone.%s.%s" % (phone_id, package)
 
 
-def scrcpy_args(serial, package, label, mode="balanced", audio=True, restart=False, size=None,
-                screen_off=False):
-    fps, rate = PROFILES.get(mode, PROFILES["balanced"])
+# A cable is steady and roomy (owner, 2026-12-08: "maximize the quality"):
+# 60 fps, 16 Mbit/s video, 256 kbit/s audio, outside Battery saver.
+CABLE_FPS, CABLE_RATE, CABLE_AUDIO = 60, "16M", "256K"
+
+
+def bit_rate(mode, how="wifi", link_mbps=None):
+    """scrcpy's --video-bit-rate for the connection: a cable takes the power
+    mode's most; Wi-Fi a tenth of the phone's sending speed (LINK_MBPS), 2 to
+    6 Mbit/s, 4 when it is not known; never more than the mode's."""
+    most = int(PROFILES.get(mode, PROFILES["balanced"])[1].rstrip("M"))
+    if how == "cable":
+        return "%dM" % most
+    want = 4 if not link_mbps else min(6, max(2, int(link_mbps) // 10))
+    return "%dM" % min(most, want)
+
+
+def parse_encoders(text):
+    """`scrcpy --list-encoders` -> the codecs the phone encodes in hardware."""
+    return {m.group(1) for m in re.finditer(r"--video-codec=(\w+)\s+--video-encoder=\S+\s+\(hw\)", text or "")}
+
+
+def best_codec(hardware):
+    """H.265 where the phone encodes it in hardware: about the same picture
+    in a third less data, which a busy Wi-Fi link needs (owner, 2026-12-08);
+    else H.264, which every phone has."""
+    return "h265" if "h265" in (hardware or set()) else "h264"
+
+
+# Over Wi-Fi frames arrive unevenly (the Infinix on 2.4 GHz: ping jitter about
+# 70 ms): held this long before they are shown, they are shown evenly, at
+# the cost of as much delay (scrcpy's audio buffer is 50 ms too, so sound
+# stays in step). A cable is steady: no buffer.
+WIFI_VIDEO_BUFFER_MS = 50
+
+
+def video_buffer(how="wifi"):
+    return WIFI_VIDEO_BUFFER_MS if how == "wifi" else 0
+
+
+def parse_ping(text):
+    """`ping -c N -i 0.2 ADDR` -> {"rtt", "jitter", "loss"} (ms, ms, per cent), or None."""
+    loss = re.search(r"([\d.]+)% packet loss", text or "")
+    rtt = re.search(r"= [\d.]+/([\d.]+)/[\d.]+/([\d.]+) ms", text or "")
+    if not loss or not rtt:
+        return None
+    return {"rtt": float(rtt.group(1)), "jitter": float(rtt.group(2)), "loss": float(loss.group(1))}
+
+
+AUDIO_BUFFER_MIN = 50   # scrcpy's own default: what Opus needs to play without gaps
+
+
+def audio_settings(how="wifi", link_mbps=None, quality=None, video_buffer_ms=0, mode="balanced"):
+    """(audio bit rate, audio buffer ms) for the connection (owner,
+    2026-12-08): Opus at 128 kbit/s on a cable or a good link, 64 on a poor
+    one or in Battery saver (it still sounds clean); the buffer never under
+    AUDIO_BUFFER_MIN and as long as the video buffer when that is longer, so
+    sound and picture stay together."""
+    q = quality or {}
+    poor = how == "wifi" and ((link_mbps is not None and link_mbps < 20) or q.get("loss", 0.0) >= 5)
+    if how != "wifi" and mode != "saving":
+        rate = CABLE_AUDIO
+    else:
+        rate = "64K" if poor or mode == "saving" else "128K"
+    return rate, max(AUDIO_BUFFER_MIN, int(video_buffer_ms or 0))
+
+
+def stream_profile(mode, how="wifi", link_mbps=None, quality=None):
+    """(fps, bit rate, video buffer ms) for the connection as measured, for
+    the smoothest picture it can carry (owner, 2026-12-08: "everything
+    automatically adjust based on connection"):
+      - a cable: 30 fps, the power mode's most, no buffer (it is steady);
+      - Wi-Fi: the rate from the phone's sending speed (bit_rate), a step
+        down when the link jitters over 100 ms or loses packets; a buffer
+        as long as the measured jitter (none on a clean link, at most
+        150 ms); 20 fps on a poor link (under 20 Mbit/s or 5 % loss);
+      - Battery saver keeps its 15 fps and 2 Mbit/s at most.
+    QUALITY: parse_ping's numbers, or None when not measured."""
+    fps, _most = PROFILES.get(mode, PROFILES["balanced"])
+    rate = int(bit_rate(mode, how, link_mbps).rstrip("M"))
+    if how != "wifi":
+        if mode == "saving":
+            return fps, "%dM" % rate, 0
+        return CABLE_FPS, CABLE_RATE, 0
+    q = quality or {}
+    jitter, loss = q.get("jitter"), q.get("loss", 0.0)
+    if (jitter is not None and jitter > 100) or loss >= 2:
+        rate = max(2, rate - 2)
+    poor = (link_mbps is not None and link_mbps < 20) or loss >= 5
+    if poor:
+        fps = min(fps, 20)
+    if jitter is None:
+        buffer_ms = WIFI_VIDEO_BUFFER_MS
+    else:
+        buffer_ms = 0 if jitter < 10 else min(150, int(round(jitter / 10.0)) * 10)
+    return fps, "%dM" % rate, buffer_ms
+
+
+def scrcpy_args(serial, package, label, mode="balanced", audio=True, restart=False, size=None, window=None,
+                screen_off=False, rate=None, codec="h264", buffer_ms=0, fps=None,
+                audio_rate="128K", audio_buffer_ms=AUDIO_BUFFER_MIN):
+    mode_fps, most = PROFILES.get(mode, PROFILES["balanced"])
+    fps = fps or mode_fps
+    if mode == "saving":
+        fps = min(fps, mode_fps)
+    rate = rate or most
     size = size or display_size()
     start = ("+" if restart else "") + package
     args = [
         "--serial=" + serial,
         "--new-display=" + size,
-        "--flex-display",
+    ] + (["--max-size=%d" % max(window)] if window else ["--flex-display"]) + [
         "--no-vd-system-decorations",
         # Typing: letters go to the phone as text, other keys (Enter, arrows,
         # Ctrl+C) as key events. Text is what KiteOS's on-screen keyboard
@@ -115,13 +286,20 @@ def scrcpy_args(serial, package, label, mode="balanced", audio=True, restart=Fal
         "--prefer-text",
         "--display-ime-policy=hide",
         "--start-app=" + start,
+        # the app's name only: scrcpy cannot change a title later, so a
+        # connection figure there would soon be stale (owner, 2026-12-08)
         "--window-title=" + (registry.clean_text(label) or package),
         "--max-fps=%d" % fps,
+        "--video-codec=" + (codec if codec in ("h264", "h265") else "h264"),
+        "--video-buffer=%d" % max(0, int(buffer_ms or 0)),
         "--video-bit-rate=" + rate,
         "--no-terminal-title",
     ]
     if not audio:
         args.append("--no-audio")
+    else:
+        args += ["--audio-bit-rate=" + audio_rate,
+                 "--audio-buffer=%d" % max(AUDIO_BUFFER_MIN, int(audio_buffer_ms or 0))]
     if screen_off:
         # The phone's own screen goes dark while its apps show here; the
         # phone stays awake (the companion's keep-awake screen, which this
@@ -132,7 +310,15 @@ def scrcpy_args(serial, package, label, mode="balanced", audio=True, restart=Fal
 
 # Settings, in ~/.config/kite/phone.json. screen_off: the phone's own screen
 # is dark while its apps are open here. sound: the phone's sound plays here.
-DEFAULTS = {"screen_off": False, "sound": True}
+# prefer_cable: a plugged-in cable carries the connection (off: stay on Wi-Fi
+# with the cable in, e.g. while it only charges).
+DEFAULTS = {"screen_off": False, "sound": True, "prefer_cable": True}
+
+
+def parse_wlan_ip(text):
+    """`ip -f inet addr show wlan0` -> the phone's Wi-Fi address, or None."""
+    m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)/", text or "")
+    return m.group(1) if m else None
 
 
 def settings_path():
@@ -197,6 +383,11 @@ def scrcpy_env(base, phone_id, package, adb_path, server_path=None, drivers=None
     if (gpu_drivers() if drivers is None else drivers) & SOFTWARE_GL_DRIVERS:
         env["LIBGL_ALWAYS_SOFTWARE"] = "1"
     env["SDL_APP_ID"] = app_id(phone_id, package)
+    # On a scaled screen (125 %) SDL took the display's pixels for points and
+    # the compositor stretched the picture: phone apps looked zoomed in and
+    # soft (owner, 2026-12-08). Sized in real pixels instead, a 360 dp phone
+    # display is 360 points wide, as sharp as the phone sends it.
+    env["SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY"] = "1"
     env["ADB"] = adb_path
     if server_path:
         env["SCRCPY_SERVER_PATH"] = server_path

@@ -67,9 +67,24 @@ def away_targets(services, phones, live):
     for pid, rec in phones.items():
         if pid in live:
             continue
-        seen = {s.split("." + CONNECT_TYPE)[0] for s in rec.get("serials", []) if ("." + CONNECT_TYPE) in s}
-        for inst in sorted(offered):
-            if inst in seen or inst.lower().startswith("adb-%s-" % pid):
-                out.append((pid, "%s.%s" % (inst, CONNECT_TYPE)))
-                break
+        inst = announced(offered, pid, rec)
+        if inst:
+            out.append((pid, "%s.%s" % (inst, CONNECT_TYPE)))
     return out
+
+
+def announced(offered, pid, rec):
+    """The instance name among OFFERED ({instance: address}) that is this
+    phone (a name it had before, or its serial in the name), or None."""
+    seen = {s.split("." + CONNECT_TYPE)[0] for s in rec.get("serials", []) if ("." + CONNECT_TYPE) in s}
+    for inst in sorted(offered):
+        if inst in seen or inst.lower().startswith("adb-%s-" % pid):
+            return inst
+    return None
+
+
+def address_of(services, pid, rec):
+    """The phone's ip:port as announced now, or None."""
+    offered = connect_services(services)
+    inst = announced(offered, pid, rec)
+    return offered.get(inst) if inst else None

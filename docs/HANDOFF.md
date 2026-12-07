@@ -1045,6 +1045,29 @@ In short:
 
 ## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
 
+- **2026-12-08 round (Fujitsu, Infinix HOT 60 Pro+, Android 16; kite-phone 1.1.0 still unreleased):**
+  - Status: `GetPhoneStatus` (battery, Wi-Fi, mobile, link; `kitephone/status.py`), shown as an Android-style
+    pill beside the phone's name in the Phone app and as a row at the top of Quick settings (kite-shell 2.1.5,
+    hidden when not connected); read only while one of them is open.
+  - Launch window `kite-phone-splash` at the app window's size; the app's window takes its place (Wayfire IPC).
+  - Reconnect: the phone's last address is remembered; an away phone is looked for after 3 s, then every 15 s,
+    by announcement and address; **Reconnect** button / `phonectl reconnect`. A restarted adb server did not
+    hear the announcement again (Wireless debugging stayed on).
+  - Cable: USB debugging is switched on over Wi-Fi (`adb_enabled`), so plugging in moves to the cable;
+    *Use the cable when it is plugged in* and **Switch to Wi-Fi** (`adb tcpip`) in the Phone settings.
+  - Streaming adapts per window (`sessions.stream_profile`, `audio_settings`): H.265 where the phone has a hardware
+    encoder (fallback H.264), 30 fps on Wi-Fi, bit rate from the link speed, buffer = measured jitter (6 pings),
+    audio 64/128 kbit/s; cable 60 fps, 16 Mbit/s, 256 kbit/s. Companion 17+ holds a low-latency Wi-Fi lock while
+    streaming. The busy 2.4 GHz network (duplicate packets) is the main limit.
+  - Display: the phone's own screen (1080x2400/420) with the video scaled by `--max-size`, no `--flex-display`:
+    apps like TikTok size themselves by the main screen, and another density made them 2-2.5x too big.
+    `SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1`: windows in real pixels (they were stretched 125 %).
+  - Up/Down: Android gives keys injected by scrcpy to no accessibility service, so the companion's key filter
+    never fired; compositor plug-in **kite-phone-keys** (kite-wayfire-plugins 0.5.16) turns them into a wheel
+    step in phone windows. Built on GitHub, not yet tried.
+  - Companion (iwankurnia/kite-phone-companion, Compose + Material 3) is at 1.0.20 on main; no release yet:
+    a release must be pinned in `scripts/phone-tools.conf` before kite-phone ships (test builds used a local pin).
+
 - **1.1.0 (owner, 2026-12-07): scrcpy and adb inside the package.** `scripts/fetch-phone-tools.sh` (run by
   `build-packages.sh`) fetches the release pinned in `scripts/phone-tools.conf`, checks its SHA-256 and puts
   adb, scrcpy, scrcpy-server, the licence files and a README into `/usr/lib/kite/phone/tools` (gitignored). The

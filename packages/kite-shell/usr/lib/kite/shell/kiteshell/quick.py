@@ -62,7 +62,9 @@ the volume change. The hotspot's Controller (made with the NetworkManager
 client) only waits for "active connections changed"; it counts devices
 (`iw event`) only while the hotspot is on and this card is open.
 """
+import json
 import os
+import sys
 
 POWER_STATE = os.environ.get("KITE_POWER_STATE", "/run/kite/power")
 KITE_POWER = os.environ.get("KITE_POWER", "/usr/sbin/kite-power")
@@ -2134,6 +2136,155 @@ def _make_card(app):
             for part in self.parts:
                 part.set_visible(on)
 
+    # ------------------------------------------------------------ the phone
+    class PhoneCard(Gtk.Box):
+        """At the top of quick settings, above the tiles, while KiteOS Phone's
+        phone is connected: its name and the link, and its Wi-Fi, mobile
+        network and battery as in Android's status bar. Asked of the phone agent only while quick
+        settings is open (it reads the phone when asked, at most every 10 s);
+        nothing at all without a paired phone. A click opens the Phone app."""
+
+        PHONES = os.path.expanduser("~/.local/state/kite/phone/phones.json")
+        EVERY = 15
+
+        def __init__(self):
+            # a row at the top of quick settings' own card (above the tiles),
+            # as the Phone app's header: name and link | the status pill;
+            # its line under it shows and hides with it (self.line)
+            super().__init__(orientation=Gtk.Orientation.VERTICAL)
+            self.set_no_show_all(True)
+            self.proxy = None
+            self.sub = 0
+            self.timer = 0
+            self.phone_id = None
+            row = css(Gtk.Box(spacing=12), "phone-row")
+            row.pack_start(image("phone", 20), False, False, 0)
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, valign=Gtk.Align.CENTER)
+            self.name = label("", "media-title", xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=1)
+            self.link_line = label("", "media-artist", xalign=0, ellipsize=Pango.EllipsizeMode.END,
+                                   max_width_chars=1)
+            text.pack_start(self.name, False, False, 0)
+            text.pack_start(self.link_line, False, False, 0)
+            row.pack_start(text, True, True, 0)
+            self.pill = css(Gtk.Box(spacing=6, valign=Gtk.Align.CENTER), "phone-status")
+            self.wifi_icon = image("network-wireless-offline-symbolic", 16)
+            self.mobile_icon = image("network-cellular-offline-symbolic", 16)
+            self.battery_icon = image("battery-missing-symbolic", 16)
+            self.battery_text = label("", "media-artist")
+            for w in (self.wifi_icon, self.mobile_icon, self.battery_icon, self.battery_text):
+                self.pill.pack_start(w, False, False, 0)
+            row.pack_start(self.pill, False, False, 0)
+            row.show_all()
+            self.pill.set_no_show_all(True)
+            self.mobile_icon.set_no_show_all(True)
+            click = Gtk.EventBox()
+            click.add(row)
+            click.show()
+            click.connect("button-release-event", self.on_click)
+            self.pack_start(click, False, False, 0)
+            self.line = css(Gtk.Box(), "quick-line")
+            self.line.set_no_show_all(True)
+
+        def hide(self):
+            super().hide()
+            self.line.hide()
+
+        def paired(self):
+            try:
+                with open(self.PHONES, encoding="utf-8") as f:
+                    return bool(json.load(f).get("phones"))
+            except (OSError, ValueError, AttributeError):
+                return False
+
+        def start(self):
+            if not self.paired():
+                self.hide()
+                return
+
+            def got(_src, res):
+                try:
+                    self.proxy = Gio.DBusProxy.new_for_bus_finish(res)
+                except GLib.Error:
+                    return
+                self.sub = self.proxy.connect("g-signal", self.on_signal)
+                self.ask()
+            Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES, None,
+                                      "org.kiteos.Phone1", "/org/kiteos/Phone1", "org.kiteos.Phone1",
+                                      None, got)
+            self.timer = GLib.timeout_add_seconds(self.EVERY, lambda: (self.ask(), True)[1])
+
+        def stop(self):
+            if self.timer:
+                GLib.source_remove(self.timer)
+                self.timer = 0
+            if self.proxy and self.sub:
+                self.proxy.disconnect(self.sub)
+            self.proxy, self.sub = None, 0
+
+        def on_signal(self, _proxy, _sender, signal, _params):
+            if signal == "Changed":
+                self.ask()
+
+        def call(self, method, args, done):
+            if not self.proxy:
+                return
+
+            def finish(proxy, res):
+                try:
+                    done(proxy.call_finish(res).unpack()[0])
+                except GLib.Error:
+                    self.hide()                 # no agent (it starts at sign-in with a phone paired)
+            self.proxy.call(method, args, Gio.DBusCallFlags.NO_AUTO_START, 5000, None, finish)
+
+        def ask(self):
+            self.call("GetState", None, self.on_state)
+
+        def on_state(self, text):
+            phones = json.loads(text).get("phones") or []
+            if not phones:
+                self.hide()
+                return
+            self.phone_id = phones[0]["id"]
+            self.call("GetPhoneStatus", GLib.Variant("(s)", (self.phone_id,)), self.on_status)
+
+        def on_status(self, text):
+            st = json.loads(text)
+            try:
+                if "/usr/lib/kite/phone" not in sys.path:
+                    sys.path.insert(0, "/usr/lib/kite/phone")
+                from kitephone import status
+            except ImportError:
+                self.hide()
+                return
+            link = st.get("link") or {}
+            # only while the phone is connected (owner, 2026-12-08), and only
+            # with a KiteOS Phone new enough to give the icons
+            if not link.get("connected") or st.get("battery") is None or not hasattr(status, "wifi_icon"):
+                self.hide()
+                return
+            self.name.set_text(st.get("name") or "Phone")
+            self.link_line.set_text(status.link_words(link))
+            self.wifi_icon.set_from_icon_name(status.wifi_icon(st), Gtk.IconSize.MENU)
+            self.wifi_icon.set_tooltip_text("Wi-Fi %s" % st["wifi"] if st.get("wifi") else "No Wi-Fi")
+            self.mobile_icon.set_from_icon_name(status.mobile_icon(st), Gtk.IconSize.MENU)
+            self.mobile_icon.set_tooltip_text(st.get("mobile") or "")
+            self.mobile_icon.set_visible(bool(st.get("mobile")))
+            self.battery_icon.set_from_icon_name(status.battery_icon(st), Gtk.IconSize.MENU)
+            self.battery_text.set_text("%d %%" % st["battery"])
+            self.pill.show()
+            self.show()
+            self.line.show()
+
+        def on_click(self, *_a):
+            try:
+                from gi.repository import Gio as _Gio
+                info = _Gio.DesktopAppInfo.new("org.kiteos.Phone.desktop")
+                if info:
+                    info.launch([], None)
+            except (GLib.Error, TypeError):
+                pass
+            return True
+
     # ------------------------------------------------------------ now playing
     class MediaCard(Gtk.Box):
         """Over quick settings while something plays or is paused (as
@@ -2345,6 +2496,7 @@ def _make_card(app):
             # gap, quick settings; they grow upwards from the bar.
             self.card.get_style_context().add_class("kite-stack")
             cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            self.phone = PhoneCard()
             self.media = MediaCard()
             cards.pack_start(self.media, False, False, 0)
             card = css(Body(orientation=Gtk.Orientation.VERTICAL), "kite-subcard", "quick-main")
@@ -2382,6 +2534,8 @@ def _make_card(app):
             # Battery saver <-> the last other choice; its › picks one of the three.
             self.mode = Tile("Power mode", self.toggle_power, lambda: self.show_page("power"),
                              "Choose a power mode")
+            body.pack_start(self.phone, False, False, 0)
+            body.pack_start(self.phone.line, False, False, 0)
             body.pack_start(self.tiles, False, False, 0)
             self.tiles_line = css(Gtk.Box(), "quick-line")
             body.pack_start(self.tiles_line, False, False, 0)
@@ -2564,6 +2718,7 @@ def _make_card(app):
                 self.dnd_handler = self.app.connect("action-state-changed::do-not-disturb",
                                                     lambda *_a: self.refresh_tiles())
             self.media.start()
+            self.phone.start()
             from . import shellconf
             shellconf.watch(self.on_choices)
             self.view_hotspot(True)
@@ -2572,6 +2727,7 @@ def _make_card(app):
         def hidden(self):
             self.show_page("main", animate=False)          # closing resets the card
             self.media.stop()
+            self.phone.stop()
             from . import shellconf
             shellconf.unwatch(self.on_choices)
             self.status.unlisten(self.refresh)

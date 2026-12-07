@@ -52,6 +52,13 @@ phonectl connect ADDR            # an already-paired phone at ip:port
   unlock; Back does nothing), and with the tile on the phone switches Wireless debugging on whenever it joins
   Wi-Fi, so the computer finds it again by itself.
 - Open an app from Start or from the Phone app. Opening it again brings its window forward.
+  A window with the app's icon opens at once and gives way to the app when the phone has started it.
+- **The phone's status** is beside its name in the Phone app and at the top of Quick settings (only while it is
+  connected): Wi-Fi, mobile network and battery as in Android's status bar, and how quickly the phone answers.
+  It is read from the phone only while one of the two is open.
+- **Reconnect:** a phone that is away is looked for by itself (soon, then every 15 s; every minute in Battery
+  saver), by its Wi-Fi announcement and at its last address. The Phone app's **Reconnect** button, or
+  `phonectl reconnect`, tries at once and says so when the phone cannot be reached.
 
 ## Phone settings
 
