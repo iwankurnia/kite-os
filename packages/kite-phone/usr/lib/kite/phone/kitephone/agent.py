@@ -82,6 +82,7 @@ XML = """
     <method name="GetPhoneStatus"><arg name="phone" type="s"/><arg type="s" direction="out"/></method>
     <method name="Reconnect"><arg name="phone" type="s"/></method>
     <method name="SwitchToWifi"><arg name="phone" type="s"/></method>
+    <method name="ToggleFit"><arg name="phone" type="s"/><arg name="package" type="s"/><arg type="s" direction="out"/></method>
     <signal name="Changed"/>
     <signal name="Message"><arg name="kind" type="s"/><arg name="text" type="s"/></signal>
   </interface>
@@ -112,6 +113,7 @@ class Session:
         self.codec = None       # the video codec this window streams in
         self.splash_until = 0.0
         self.audio = True
+        self.reopen = False     # closed to open again the other way (ToggleFit)
 
 
 class Agent:
@@ -407,6 +409,21 @@ class Agent:
         if s and s.proc:
             s.closing = True
             s.proc.send_signal(signal.SIGTERM)
+
+    def m_ToggleFit(self, phone_id, package):
+        """The title bar's fit switch (kite-decor): the app follows its
+        window, or keeps the phone's own size; remembered, and an open
+        window reopens the new way. Returns "window" or "phone"."""
+        self.need_phone(phone_id)
+        if not registry.valid_package(package):
+            raise Failure("BadPackage", "That is not an app name.")
+        keep = package not in sessions.kept_phone_size()
+        sessions.keep_phone_size(package, keep)
+        s = self.sessions.get((phone_id, package))
+        if s and s.proc:
+            s.closing = s.reopen = True
+            s.proc.send_signal(signal.SIGTERM)
+        return "phone" if keep else "window"
 
     def m_Forget(self, phone_id):
         self.need_phone(phone_id)
@@ -1054,7 +1071,8 @@ class Agent:
         argv = [adbmod.tool("scrcpy")] + sessions.scrcpy_args(
             s.serial, s.package, s.label, sessions.power_mode(), audio=s.audio, restart=s.restarted,
             **dict(zip(("size", "window"),
-                       sessions.new_display(self.phone_screen(s.phone_id), *sessions.screen()))),
+                       sessions.new_display(self.phone_screen(s.phone_id), *sessions.screen(),
+                                            follow=s.package not in sessions.kept_phone_size()))),
             screen_off=self.settings["screen_off"],
             codec=s.codec, **self.stream_settings(s.phone_id))
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
@@ -1213,6 +1231,8 @@ class Agent:
                 self.renew_link(s.phone_id)     # the last window went: the phone's Wi-Fi may save power
         if not ok and not s.closing:
             self.message("error", "%s: %s" % (s.label, sessions.failure_reason(s.log)), notify=True)
+        if s.reopen and key not in self.sessions and self.serial_of(s.phone_id):
+            self.start_session(s.phone_id, s.package, self.serial_of(s.phone_id))
         # scrcpy cannot add sound to a window already open: with the sound
         # window closed, the next app opened carries it (LaunchApp)
         self.last_call = time.monotonic()

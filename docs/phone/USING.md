@@ -53,6 +53,13 @@ phonectl connect ADDR            # an already-paired phone at ip:port
   Wi-Fi, so the computer finds it again by itself.
 - Open an app from Start or from the Phone app. Opening it again brings its window forward.
   A window with the app's icon opens at once and gives way to the app when the phone has started it.
+- **An app's window** has Android's **Back** at the left of its title bar, and Up and Down scroll (the next or
+  previous video in TikTok, Reels and Shorts). The switch left of minimise sets how the app fits its window:
+  **following the window** (the default: it lays out again when you resize it) or **the phone's own size**
+  (for apps such as TikTok that come out too big when they follow it). The app reopens the new way, and KiteOS
+  remembers the choice for that app (`~/.config/kite/phone-fit`, or `phonectl fit APP-ID`).
+- **The taskbar** shows the phone beside Wi-Fi while one is paired, dimmed while it is away, with how quickly it
+  answers ("19 ms"; "USB" on a cable).
 - **The phone's status** is beside its name in the Phone app and at the top of Quick settings (only while it is
   connected): Wi-Fi, mobile network and battery as in Android's status bar, and how quickly the phone answers.
   It is read from the phone only while one of the two is open.

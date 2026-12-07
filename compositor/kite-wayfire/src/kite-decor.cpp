@@ -125,6 +125,7 @@ enum class button_t
     MAXIMIZE,
     CLOSE,
     BACK,     // a KiteOS Phone window's Android Back, at the left (kite-phone-back.hpp)
+    FIT,      // a KiteOS Phone window's fit switch, left of minimise (kite-phone-back.hpp)
 };
 
 enum class part_t
@@ -267,6 +268,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         this->view = view->weak_from_this();
         with_minimize = (view->parent == nullptr);
         with_back = kite::is_phone_view(view);
+        phone_size = with_back && kite::kept_phone_size(view->get_app_id());
         view->connect(&on_title);
         view->connect(&on_app_id);
         view->connect(&on_activated);
@@ -475,7 +477,8 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     wf::dimensions_t size{0, 0};
     bool hidden = false;
     bool with_minimize = true;
-    bool with_back = false;     // a KiteOS Phone window: Back at the bar's left
+    bool with_back = false;     // a KiteOS Phone window: Back at the bar's left, the fit switch
+    bool phone_size = false;    // ... and the app kept at the phone's size (else it follows the window)
 
     std::optional<wf::pointf_t> pointer;
     button_t hovered = button_t::NONE;
@@ -503,23 +506,29 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
     int button_count() const
     {
-        return with_minimize ? 3 : 2;
+        return (with_minimize ? 3 : 2) + (with_back ? 1 : 0);
     }
 
-    // The button at index i from the right (0 = close).
+    // The button at index i from the right (0 = close; a phone window's fit
+    // switch is the last, left of minimise).
     button_t button_at_index(int i) const
     {
-        switch (i)
+        if (i == 0)
         {
-          case 0:
             return button_t::CLOSE;
+        }
 
-          case 1:
+        if (i == 1)
+        {
             return button_t::MAXIMIZE;
+        }
 
-          default:
+        if ((i == 2) && with_minimize)
+        {
             return button_t::MINIMIZE;
         }
+
+        return button_t::FIT;
     }
 
     // As in Windows 11, the cells run edge to edge, from the window's top
@@ -721,6 +730,18 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
           {
             kite::phone_back_signal sig{v};
             wf::get_core().emit(&sig);
+            break;
+          }
+
+          case button_t::FIT:
+          {
+            // kite-phone reopens the app the other way
+            const std::string app_id = v->get_app_id();
+            if (kite::plain_app_id(app_id))
+            {
+                wf::get_core().run("phonectl fit " + app_id);
+            }
+
             break;
           }
 
@@ -946,6 +967,36 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             cairo_stroke(cr);
             break;
 
+          case button_t::FIT:
+            cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
+            if (phone_size)
+            {
+                // follows the window: two corners pulled apart (to the
+                // top right and the bottom left), as a window being widened
+                cairo_move_to(cr, x1 - 3.5, y0 - 0.5);
+                cairo_line_to(cr, x1 + 0.5, y0 - 0.5);
+                cairo_line_to(cr, x1 + 0.5, y0 + 3.5);
+                cairo_move_to(cr, x1 + 0.5, y0 - 0.5);
+                cairo_line_to(cr, cx + 1, cy - 1);
+                cairo_move_to(cr, x0 + 3.5, y1 + 0.5);
+                cairo_line_to(cr, x0 - 0.5, y1 + 0.5);
+                cairo_line_to(cr, x0 - 0.5, y1 - 3.5);
+                cairo_move_to(cr, x0 - 0.5, y1 + 0.5);
+                cairo_line_to(cr, cx - 1, cy + 1);
+                cairo_stroke(cr);
+            } else
+            {
+                // the phone's own size: a phone, 6 by 10, and its speaker
+                cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE);
+                cairo_rectangle(cr, std::floor(cx - 3) + 0.5, y0, 6, 2 * s - 1);
+                cairo_stroke(cr);
+                cairo_move_to(cr, std::floor(cx - 1), y0 + 2);
+                cairo_line_to(cr, std::floor(cx + 1) + 1, y0 + 2);
+                cairo_stroke(cr);
+            }
+
+            break;
+
           case button_t::NONE:
             break;
         }
@@ -1115,9 +1166,11 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     {
         auto v = view.lock();
         const bool phone = v && kite::is_phone_view(v.get());
-        if (phone != with_back)
+        const bool kept  = phone && kite::kept_phone_size(v->get_app_id());
+        if ((phone != with_back) || (kept != phone_size))
         {
-            with_back = phone;
+            with_back  = phone;
+            phone_size = kept;
             mark_dirty();
             damage_bar();
         }

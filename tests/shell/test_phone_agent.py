@@ -768,3 +768,35 @@ def test_usb_debugging_switched_on_over_wifi(tmp_path, monkeypatch):
     fake.props[wifi] = ("INFSERIAL9", "X6886", "16", "")
     a.on_devices([dev(wifi)])
     assert usb["on"] == "1"
+
+
+def test_fit_switch_reopens_the_app_the_other_way(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    started = []
+    monkeypatch.setattr(a, "start_session", lambda pid, pkg, serial: started.append((pid, pkg, serial)))
+    s = ag.Session("aq1serial", "com.a", "A", "AQ1")
+    s.started = ag.time.monotonic()
+
+    class Proc:
+        signals = []
+
+        def send_signal(self, n):
+            self.signals.append(n)
+
+        def wait_finish(self, res):
+            pass
+
+        def get_if_exited(self):
+            return True
+
+        def get_exit_status(self):
+            return 0
+    s.proc = Proc()
+    a.sessions[("aq1serial", "com.a")] = s
+    assert a.m_ToggleFit("aq1serial", "com.a") == "phone"          # follows the window by default
+    assert sessions.kept_phone_size() == {"com.a"} and Proc.signals == [ag.signal.SIGTERM]
+    a.on_session_end(s.proc, None, s)
+    assert started == [("aq1serial", "com.a", "AQ1")] and not a.messages   # reopened, quietly
+    assert a.m_ToggleFit("aq1serial", "com.a") == "window" and sessions.kept_phone_size() == set()

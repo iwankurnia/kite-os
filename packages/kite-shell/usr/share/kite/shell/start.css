@@ -57,6 +57,8 @@ window.kite-start-window {
     color: alpha(@theme_fg_color, 0.62);
 }
 .kite-start .empty { color: alpha(@theme_fg_color, 0.55); }
+/* the section's title pinned at the top while its apps scroll (start.py) */
+.kite-start .pinned-heading { background-color: @theme_bg_color; }
 
 /* Tiles: an app's icon and name, a soft fill under the pointer. */
 .kite-start flowboxchild {

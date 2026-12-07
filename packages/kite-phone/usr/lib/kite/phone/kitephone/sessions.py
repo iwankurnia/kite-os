@@ -67,11 +67,19 @@ def phone_screen_dp(screen):
     return int(round(w * 160.0 / d)), int(round(h * 160.0 / d))
 
 
-def new_display(screen=None, scale=1.0, room=None):
+def new_display(screen=None, scale=1.0, room=None, follow=True):
     """(--new-display value, (window width, height) in pixels or None) for
-    an app window.
+    an app window. Each app is one of two ways (owner, 2026-12-08: a switch
+    on the window's title bar, remembered per app, FIT_FILE):
 
-    With the phone's own screen (w px, h px, dpi) the virtual display is that
+    FOLLOW (the default): the display is the window, and follows it when it
+    is resized (--flex-display, None for the window): the window's pixels
+    at the phone's density scaled to them, so the app lays out in the
+    phone's dp as on the phone (1080 px at 420 dpi in a 432 px window: 432 px
+    at 168 dpi, 411 dp either way). Apps that size things by the phone's
+    main screen (TikTok) come out too big this way: those are kept at
+
+    the phone's own size: with the phone's own screen (w px, h px, dpi) the virtual display is that
     screen exactly, so every app agrees on its size: some (TikTok) take their
     sizes from the phone's main screen whatever display they draw on, and a
     display of another density made them 2 to 2.5 times too big (owner,
@@ -85,7 +93,38 @@ def new_display(screen=None, scale=1.0, room=None):
         return display_size(scale, room), None
     w, h, d = screen
     window = display_size(scale, room, phone_screen_dp(screen)).split("/")[0]
-    return "%dx%d/%d" % (w, h, d), tuple(int(x) for x in window.split("x"))
+    ww, wh = (int(x) for x in window.split("x"))
+    if follow:
+        return "%dx%d/%d" % (ww, wh, max(80, round(d * ww / float(w)))), None
+    return "%dx%d/%d" % (w, h, d), (ww, wh)
+
+
+# The apps kept at the phone's own size (new_display), one package name a
+# line; every other app follows its window. kite-decor reads it too, to draw
+# the title bar's switch (kite-phone-back.hpp).
+def fit_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "kite", "phone-fit")
+
+
+def kept_phone_size(path=None):
+    try:
+        with open(path or fit_path(), encoding="utf-8") as f:
+            return {line.strip() for line in f if registry.valid_package(line.strip())}
+    except OSError:
+        return set()
+
+
+def keep_phone_size(package, keep, path=None):
+    """Remember PACKAGE at the phone's size (KEEP) or following its window."""
+    path = path or fit_path()
+    kept = kept_phone_size(path)
+    (kept.add if keep else kept.discard)(package)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("".join(p + "\n" for p in sorted(kept)))
+    os.replace(tmp, path)
 
 
 def parse_phone_screen(text):

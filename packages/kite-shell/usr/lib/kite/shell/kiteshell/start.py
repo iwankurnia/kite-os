@@ -1014,8 +1014,10 @@ def _make_start(app):
             self.quick_scrollbar(scroll)
             scroll.add(area)
             self.scroll = scroll
+            self.area = area
             overlay = Gtk.Overlay()
             overlay.add(scroll)
+            overlay.add_overlay(self.build_pinned_heading())
             # The drawer dims while a folder is open (a click on it closes the
             # folder: on_press_capture), and an app dragged out of the folder
             # onto it closes the folder, so the drag goes on in All apps.
@@ -1307,6 +1309,66 @@ def _make_start(app):
             ib = fb.live.index(kb) if kb in fb.live else len(fb.live)
             return ia - ib
 
+        # ---- the section's title pinned at the top while its apps scroll ----
+        PIN_TOP = 4         # the pinned title's text, from the list's top (a heading's own margin)
+
+        def build_pinned_heading(self):
+            """Owner, 2026-12-08: "when scroll the section title stick at the
+            top". A copy of the section's title over the list's top, shown
+            once its own heading has scrolled under it, on the card's colour;
+            it gives way as the next section's heading comes up. Looked at
+            only when the list scrolls or is laid out: nothing runs while
+            Start sits still."""
+            self.headings = []
+            self.pinned = style(Gtk.Label(xalign=0, margin_start=24, margin_top=self.PIN_TOP,
+                                          margin_bottom=6), "heading")
+            self.pin_box = style(Gtk.EventBox(valign=Gtk.Align.START), "pinned-heading")
+            self.pin_box.add(self.pinned)
+            self.pin_box.set_no_show_all(True)
+            self.pin_idle = 0
+            self.scroll.get_vadjustment().connect("value-changed", lambda *_a: self.pin_heading())
+            self.content.connect("size-allocate", lambda *_a: self.pin_later())
+            return self.pin_box
+
+        def add_heading(self, text, after_section=False):
+            lab = self.heading(text, after_section)
+            self.headings.append(lab)
+            self.content.pack_start(lab, False, False, 0)
+
+        def pin_later(self):
+            if not self.pin_idle:
+                self.pin_idle = GLib.idle_add(self.pin_heading)
+
+        def pin_heading(self):
+            self.pin_idle = 0
+            value = self.scroll.get_vadjustment().get_value()
+            height = self.pinned.get_preferred_height()[1] + self.PIN_TOP + 6
+            current = upcoming = None
+            for lab in self.headings:
+                if not lab.get_mapped():
+                    continue
+                xy = lab.translate_coordinates(self.area, 0, 0)
+                if xy is None:
+                    continue
+                top = xy[1] - value
+                if top < self.PIN_TOP:
+                    current = lab
+                else:
+                    upcoming = top
+                    break
+            # the next heading close under it: no pinned title, so the two never overlap
+            show = current is not None and (upcoming is None or upcoming >= height)
+            if show:
+                if self.pinned.get_text() != current.get_text():
+                    self.pinned.set_text(current.get_text())
+                bar = self.scroll.get_vscrollbar()
+                self.pin_box.set_margin_end(bar.get_allocated_width() if bar.get_visible() else 0)
+                self.pinned.show()
+                self.pin_box.show()
+            elif self.pin_box.get_visible():
+                self.pin_box.hide()
+            return False
+
         @staticmethod
         def heading(text, after_section=False):
             # A heading under another section stands clear of that section's apps.
@@ -1320,13 +1382,14 @@ def _make_start(app):
                 self.content.remove(child)
                 child.destroy()
             self.flows = []
+            self.headings = []
             self.main_flow = None
             q = self.entry.get_text()
             if q.strip():
                 best, sett = search(self.shown, q, self.settings_ids)
                 for title, ids in (("Best matches", best), ("Settings", sett)):
                     if ids:
-                        self.content.pack_start(self.heading(title, bool(self.flows)), False, False, 0)
+                        self.add_heading(title, bool(self.flows))
                         self.flows.append(self.flow([("app", i) for i in ids], "search"))
                         self.content.pack_start(self.flows[-1], False, False, 0)
                 if not best and not sett:
@@ -1335,16 +1398,16 @@ def _make_start(app):
             else:
                 recent = recent_row(self.cfg, {a["id"] for a in self.shown})
                 if recent:
-                    self.content.pack_start(self.heading("Recent apps"), False, False, 0)
+                    self.add_heading("Recent apps")
                     self.flows.append(self.flow([("app", i) for i in recent], "recent"))
                     self.content.pack_start(self.flows[-1], False, False, 0)
-                self.content.pack_start(self.heading("All apps", bool(recent)), False, False, 0)
+                self.add_heading("All apps", bool(recent))
                 items = grid(self.shown, self.cfg)
                 self.main_flow = self.flow(items, "main", live=[self.item_key(i) for i in items])
                 self.flows.append(self.main_flow)
                 self.content.pack_start(self.main_flow, False, False, 0)
                 for title, ids in phone_sections(self.shown):
-                    self.content.pack_start(self.heading(title, True), False, False, 0)
+                    self.add_heading(title, True)
                     self.flows.append(self.flow([("app", i) for i in ids], "phone"))
                     self.content.pack_start(self.flows[-1], False, False, 0)
             self.content.show_all()

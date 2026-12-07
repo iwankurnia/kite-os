@@ -408,7 +408,11 @@ def test_windows_take_the_phones_shape():
     assert infinix == (1080, 2400, 420) and sessions.phone_screen_dp(infinix) == (411, 914)
     # the phone's own screen as the display (apps such as TikTok size things
     # by the main screen), the video scaled to this laptop's window
-    assert sessions.new_display(infinix, 1.25, 864.0) == ("1080x2400/420", (432, 968))
+    assert sessions.new_display(infinix, 1.25, 864.0, follow=False) == ("1080x2400/420", (432, 968))
+    # following the window (the default): the window's pixels at the
+    # phone's density scaled to them, the same 411 dp wide
+    assert sessions.new_display(infinix, 1.25, 864.0) == ("432x968/168", None)
+    assert round(432 * 160 / 168) == 411
     assert sessions.window_points(1.25, 864.0, sessions.phone_screen_dp(infinix)) == (346, 774)
     assert sessions.new_display(None, 1.25) == ("448x800/200", None)
     over = "Physical size: 1080x2400\nOverride size: 720x1600\nPhysical density: 420\nOverride density: 320"
@@ -551,3 +555,16 @@ def test_phone_wifi_address():
        valid_lft forever preferred_lft forever"""
     assert sessions.parse_wlan_ip(out) == "192.168.0.181"
     assert sessions.parse_wlan_ip('Device "wlan0" does not exist.') is None
+
+
+def test_fit_is_remembered_per_app(tmp_path):
+    path = str(tmp_path / "kite" / "phone-fit")
+    assert sessions.kept_phone_size(path) == set()                 # every app follows its window
+    sessions.keep_phone_size("com.zhiliaoapp.musically", True, path)
+    sessions.keep_phone_size("com.instagram.android", True, path)
+    assert sessions.kept_phone_size(path) == {"com.zhiliaoapp.musically", "com.instagram.android"}
+    sessions.keep_phone_size("com.instagram.android", False, path)
+    assert open(path).read() == "com.zhiliaoapp.musically\n"        # one a line: kite-decor reads it
+    with open(path, "a") as f:
+        f.write("not a package!\n")
+    assert sessions.kept_phone_size(path) == {"com.zhiliaoapp.musically"}
