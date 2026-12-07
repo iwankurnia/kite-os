@@ -838,6 +838,25 @@ def find_partitions():
 # package, name, summary, icon). The name, summary and icon come from the
 # catalogue when it is there; the written ones are the fallback. Only apps
 # Debian can install here are shown.
+# Optional parts of KiteOS (owner, 2026-12-08: "optional should be listed
+# on the store"): on the KiteOS releases, not on the ISO and not in Debian's
+# catalogue. Installed and removed with kite-update --add / --remove (the
+# file checked against the release, kept up to date like every kite-*
+# package). (package, name, what it does, icon, the command that opens it)
+KITE_EXTRAS = (
+    ("kite-phone", "KiteOS Phone",
+     "Your Android phone's apps in windows on this computer, its status on the taskbar",
+     "phone", ["/usr/lib/kite/phone/kite-phone"]),
+)
+
+
+def extra_installed(pkg):
+    """The installed version of an optional KiteOS part, or None."""
+    rc, out, _ = run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev} ${Version}", pkg], timeout=20)
+    status, _, version = (out or "").partition(" ")
+    return version.strip() if rc == 0 and status.startswith("ii") else None
+
+
 FEATURED = (
     ("org.gimp.GIMP", "gimp", "GIMP", "Edit photos and paint, with layers and filters", "gimp"),
     ("org.inkscape.Inkscape", "inkscape", "Inkscape", "Draw illustrations, logos and diagrams",
@@ -1541,6 +1560,11 @@ class AppCentre:
         self.home.pack_start(self.home_note, False, False, 0)
         self.featured = Gtk.Box(spacing=12, homogeneous=True)
         self.home.pack_start(self.featured, False, False, 0)
+        # KiteOS's own optional parts, before Debian's apps
+        self.home.pack_start(label("KiteOS extras", cls="kite-ac-shelf"), False, False, 4)
+        self.extras_list = list_card()
+        self.home.pack_start(self.extras_list, False, False, 0)
+        self.show_extras()
         self.shelves = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.home.pack_start(self.shelves, False, False, 0)
         self.disc_view.add_named(scroller, "home")
@@ -1622,6 +1646,51 @@ class AppCentre:
         self.win.queue_resize()                 # see show_disc
         self.shelves.show_all()
         return False
+
+    def show_extras(self):
+        """A row per optional KiteOS part: what it is, and Install, or Open
+        and Remove."""
+        clear(self.extras_list)
+        for pkg, name, summary, icon, opener in KITE_EXTRAS:
+            have = extra_installed(pkg)
+            c = list_row()
+            c.pack_start(app_image(icon, 32), False, False, 0)
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            text.set_valign(Gtk.Align.CENTER)
+            text.pack_start(label(name, ellipsize=True, cls="kite-ac-row-title"), False, False, 0)
+            text.pack_start(label(summary, wrap=True, cls="kite-ac-row-sub"), False, False, 0)
+            c.pack_start(text, True, True, 0)
+            if have:
+                remove = button("Remove", self.remove_extra, pkg, name)
+                remove.set_valign(Gtk.Align.CENTER)
+                c.pack_start(remove, False, False, 0)
+                opened = button("Open", lambda argv=opener: subprocess.Popen(argv, start_new_session=True),
+                                cls="suggested-action")
+                opened.set_valign(Gtk.Align.CENTER)
+                c.pack_start(opened, False, False, 0)
+            else:
+                add = button("Install", self.add_extra, pkg, name, cls="suggested-action")
+                add.set_valign(Gtk.Align.CENTER)
+                c.pack_start(add, False, False, 0)
+            self.extras_list.pack_start(c, False, False, 0)
+            c.show_all()
+        mark_last(self.extras_list)          # (shows the list: it hides itself while empty)
+
+    def add_extra(self, pkg, name):
+        if not self.idle_check():
+            return
+        self.run_task("Installing %s…" % name, [[KITE_UPDATE, "--add", pkg]],
+                      "%s is installed." % name,
+                      "Installing %s failed. See the details for why." % name,
+                      ping=False, after=lambda ok: self.show_extras())
+
+    def remove_extra(self, pkg, name):
+        if not self.idle_check():
+            return
+        self.run_task("Removing %s…" % name, [[KITE_UPDATE, "--remove", pkg]],
+                      "%s is removed." % name,
+                      "Removing %s failed. See the details for why." % name,
+                      ping=False, after=lambda ok: self.show_extras())
 
     def shop_card(self, row, big=False):
         """A tile: icon, name, one line about it, and Install or Open."""

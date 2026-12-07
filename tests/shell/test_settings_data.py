@@ -586,3 +586,17 @@ def test_tidy_error_shortens_traces():
     assert net.tidy_error("Short and plain") == "Short and plain"
     assert net.tidy_error("") == "" and net.tidy_error(None) == ""
     assert len(net.tidy_error("x" * 500)) <= 200
+
+
+def test_about_shows_the_release_installed(tmp_path):
+    # owner, 2026-12-08: 2.1.6 changed only kite-phone, and About still said
+    # 2.1.5 (kite-shell's version); kite-update now notes the release.
+    pytest = __import__("pytest")
+    about = pytest.importorskip("kitesettings.pages.about")
+    packages = [("kite-shell", "2.1.5"), ("kite-system", "1.5.2")]
+    note = tmp_path / "release"
+    note.write_text("v2.1.6\n")
+    assert about.kite_version(packages, str(note)) == "2.1.6"
+    assert about.kite_version(packages, str(tmp_path / "none")) == "2.1.5"      # no note: kite-shell's
+    note.write_text("rubbish\n")
+    assert about.kite_version(packages, str(note)) == "2.1.5"

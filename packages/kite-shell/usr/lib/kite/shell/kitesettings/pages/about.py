@@ -25,9 +25,22 @@ def gather():
             "kernel": sysinfo.kernel()}
 
 
-def kite_version(packages):
-    """KiteOS's own version, from its packages (A1-15): os-release names
-    Debian, which KiteOS is built on, not KiteOS."""
+RELEASE_FILE = "/var/lib/kite/release"
+
+
+def kite_version(packages, release_file=RELEASE_FILE):
+    """KiteOS's own version: the release installed, as kite-update (or the
+    ISO) noted it ("v2.1.7" -> "2.1.7"; owner, 2026-12-08: a release that
+    changes only some packages showed kite-shell's older version). Without
+    that note, from its packages (A1-15): os-release names Debian, which
+    KiteOS is built on, not KiteOS."""
+    try:
+        with open(release_file, encoding="utf-8") as f:
+            tag = f.read().strip()
+        if tag.startswith("v") and tag[1:].replace(".", "").isdigit():
+            return tag[1:]
+    except OSError:
+        pass
     found = dict(packages)
     for name in ("kite-shell", "kite-system", "kite-desktop"):
         if found.get(name):

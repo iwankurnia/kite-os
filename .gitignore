@@ -39,3 +39,6 @@ live/config/**/*kite-vmtest*
 # made by scripts/fetch-phone-tools.sh (scrcpy, adb: shipped in kite-phone, not kept in git)
 packages/kite-phone/usr/lib/kite/phone/tools/
 packages/kite-phone/usr/lib/kite/phone/tools.new/
+
+# written by build.sh for a release build (Settings > About)
+live/config/includes.chroot/var/lib/kite/release

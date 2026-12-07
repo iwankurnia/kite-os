@@ -88,6 +88,13 @@ rm -f live/config/packages.chroot/kite-phone_*.deb
 # The installer shows the release version: the tag's (tag builds set
 # KITE_VERSION=1.2.3), else the version of the desktop on the ISO
 # (kite-shell's), never a number left over from an older release.
+# A release build (the tag's KITE_VERSION) also notes its release on the
+# system, as kite-update does after each update: Settings > About shows it.
+rm -f live/config/includes.chroot/var/lib/kite/release
+if [ -n "${KITE_VERSION:-}" ]; then
+    mkdir -p live/config/includes.chroot/var/lib/kite
+    echo "v$KITE_VERSION" > live/config/includes.chroot/var/lib/kite/release
+fi
 KITE_VERSION=${KITE_VERSION:-$(sed -n 's/^Version: *//p' packages/kite-shell/DEBIAN/control)}
 if [ -n "$KITE_VERSION" ]; then
     b=live/config/includes.chroot/etc/calamares/branding/kite/branding.desc

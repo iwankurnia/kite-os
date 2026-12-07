@@ -5,9 +5,10 @@ button, and you can open them from Start. You use them with the mouse, keyboard 
 phone's sound plays on the computer. Underneath it is scrcpy over adb (Android's developer connection). Nothing
 goes through the internet.
 
-It is not on the ISO. Download `kite-phone_<version>_amd64.deb` from the KiteOS release on GitHub and open it
-(App Centre installs it), or run `sudo apt install ./kite-phone_*_amd64.deb`. It brings scrcpy and adb with it
-(about 40 MB), so there is nothing more to install; afterwards `kite-update` keeps it up to date.
+It is not on the ISO. Install it from **App Centre > Home > KiteOS extras > KiteOS Phone > Install** (or
+`kite-update --add kite-phone`); **Remove** there takes it away again. It comes from your KiteOS release on GitHub,
+checked like every update, and brings scrcpy and adb with it (about 40 MB), so there is nothing more to install;
+afterwards `kite-update` keeps it up to date.
 
 You need Android 11 or later. Phone apps on separate windows need Android 13 or later.
 

@@ -706,6 +706,7 @@ ku_py() { python3 - "$KU" <<PYEOF
 import importlib.machinery, importlib.util, sys
 loader = importlib.machinery.SourceFileLoader("ku", sys.argv[1])
 spec = importlib.util.spec_from_loader("ku", loader); ku = importlib.util.module_from_spec(spec); loader.exec_module(ku)
+import tempfile; ku.RELEASE_FILE = tempfile.mkdtemp() + "/release"     # never the real /var/lib/kite/release
 from itertools import zip_longest
 def vkey(v): return [int(x) for x in v.split(".")]
 newer = lambda a, b: vkey(a) > vkey(b)          # dpkg isn't available everywhere the tests run
@@ -827,6 +828,37 @@ with contextlib.redirect_stdout(io.StringIO()):
     ku.main([]); ku.main(["--again"])
 assert len(calls) == 1 and calls[0][-1] == "--again", calls'
 check "kite-update accepts --again (its own re-run), still rejects other options" bash -c "! python3 '$KU' --bogus 2>/dev/null"
+check "an update notes the release installed (Settings > About shows it), a bad note is no release" ku_py '
+ku.record_release("v2.1.7"); assert ku.installed_release() == "v2.1.7"
+open(ku.RELEASE_FILE, "w").write("rubbish"); assert ku.installed_release() is None
+ku.record_release(None); assert not ku.os.path.exists(ku.RELEASE_FILE) and ku.installed_release() is None'
+check "--add installs an optional part from the installed release, checked; --remove purges it; others refused" ku_py '
+import contextlib, io
+rel = {"tag_name": "v2.1.6", "assets": [{"name": "kite-packages.sha256", "browser_download_url": "https://x/s"},
+       {"name": "kite-phone_1.1.1_amd64.deb", "browser_download_url": "https://x/p"}]}
+newest = {"tag_name": "v2.1.9", "assets": [{"name": "kite-phone_1.2.0_amd64.deb", "browser_download_url": "https://x/q"}]}
+ku.record_release("v2.1.6")
+ku.line = lambda *a: 2
+ku.all_releases = lambda get=None: [newest, rel]
+ku.fetch = lambda url, binary=False: ("a" * 64 + "  kite-phone_1.1.1_amd64.deb") if url.endswith("/s") else b"deb"
+ku.hashlib.sha256 = lambda d: type("H", (), {"hexdigest": lambda self: "a" * 64})()
+ku.recover = lambda: True; ku.remember_current = lambda paths: None
+got = []
+ku.install = lambda paths, **k: got.append([ku.os.path.basename(p) for p in paths]) or 0
+ku.installed_version = {}.get
+with contextlib.redirect_stdout(io.StringIO()):
+    assert ku.extra("kite-phone", True) == 0
+assert got == [["kite-phone_1.1.1_amd64.deb"]], got          # the installed release, not the newest
+purged = []
+ku.installed_version = {"kite-phone": "1.1.1"}.get
+ku.run = lambda cmd, **k: purged.append(cmd) or type("R", (), {"returncode": 0})()
+with contextlib.redirect_stdout(io.StringIO()):
+    assert ku.extra("kite-phone", True) == 0 and got == [["kite-phone_1.1.1_amd64.deb"]]   # there already
+    assert ku.extra("kite-phone", False) == 0
+assert purged and purged[0][:2] == ["apt-get", "purge"] and purged[0][-1] == "kite-phone"
+with contextlib.redirect_stderr(io.StringIO()):
+    assert ku.extra("kite-system", False) == 2 and ku.extra("bash", True) == 2'
+check "kite-update --add needs exactly one package" bash -c "! python3 '$KU' --add 2>/dev/null"
 check "a release still building (no packages yet) says so, not up to date" ku_py '
 import contextlib, io
 release["assets"] = []
@@ -925,7 +957,7 @@ todo = [("kite-shell", "2.0.14", "2.0.15", None), ("kite-system", "1.4.0", "1.5.
 rc, out, err = out_err(ku.keep_previous, todo, rels, ku.Downloads(getter(rels)), "v2.0.15")
 prev = os.path.join(CACHE, "previous")
 undo = json.load(open(os.path.join(prev, "undo.json")))
-assert undo == {"release": "v2.0.15", "packages": {"kite-shell": "2.0.14", "kite-system": "1.4.0"}}, undo
+assert undo == {"release": "v2.0.15", "from": None, "packages": {"kite-shell": "2.0.14", "kite-system": "1.4.0"}}, undo
 assert open(ku.cached_deb(prev, "kite-shell", "2.0.14"), "rb").read() == b"shell 2.0.14 from the cache"
 assert open(ku.cached_deb(prev, "kite-system", "1.4.0"), "rb").read() == b"v2.0.14/kite-system_1.4.0_all.deb" and err == "", err'
 check "update: a damaged cached package is never used (checksum), a missing one is only a note" ku_py "$ku_rec"'
@@ -941,7 +973,7 @@ offline = ku.Downloads(lambda *a, **k: 1 / 0)
 rc, out, err = out_err(ku.keep_previous, [("kite-system", "1.4.0", "1.5.0", None)], [], offline, "v2.0.15")
 prev = os.path.join(CACHE, "previous")
 undo = json.load(open(os.path.join(prev, "undo.json")))
-assert undo == {"release": "v2.0.15", "packages": {"kite-shell": "2.0.14", "kite-system": "1.4.0"}}, undo
+assert undo == {"release": "v2.0.15", "from": None, "packages": {"kite-shell": "2.0.14", "kite-system": "1.4.0"}}, undo
 assert ku.cached_deb(prev, "kite-shell", "2.0.14") and ku.cached_deb(prev, "kite-system", "1.4.0") and err == "", err
 # a version recorded by the earlier try wins (it is the one from before the update)
 out_err(ku.keep_previous, [("kite-shell", "2.0.14.9", "2.0.15", None)], [], offline, "v2.0.15")
@@ -950,7 +982,7 @@ assert ku.cached_deb(prev, "kite-shell", "2.0.14")
 # the next release starts a record of its own
 put("current", "kite-shell_2.0.15_all.deb", b"shell 2.0.15")
 out_err(ku.keep_previous, [("kite-shell", "2.0.15", "2.0.16", None)], [], offline, "v2.0.16")
-assert json.load(open(os.path.join(prev, "undo.json"))) == {"release": "v2.0.16", "packages": {"kite-shell": "2.0.15"}}'
+assert json.load(open(os.path.join(prev, "undo.json"))) == {"release": "v2.0.16", "from": None, "packages": {"kite-shell": "2.0.15"}}'
 check "install: simulated first; one that would remove a package is refused, nothing installed" ku_py "$ku_rec"'
 ku.run = fake_run({"apt-get -s -q install": (0, "Inst kite-shell [2.0.14] (2.0.15 local-deb [all])\nRemv someapp [1.0]\n")})
 rc, out, err = out_err(ku.install, ["/nonexistent/kite-shell_2.0.15_all.deb"])
