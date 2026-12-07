@@ -2168,7 +2168,8 @@ def _make_card(app):
             row.pack_start(text, True, True, 0)
             self.pill = css(Gtk.Box(spacing=6, valign=Gtk.Align.CENTER), "phone-status")
             self.wifi_icon = image("network-wireless-offline-symbolic", 16)
-            self.mobile_icon = image("network-cellular-offline-symbolic", 16)
+            # shown only with a mobile network (kitephone.status.mobile_icon sets it)
+            self.mobile_icon = image("network-cellular-signal-%s-symbolic" % "none", 16)
             self.battery_icon = image("battery-missing-symbolic", 16)
             self.battery_text = label("", "media-artist")
             for w in (self.wifi_icon, self.mobile_icon, self.battery_icon, self.battery_text):

@@ -106,7 +106,10 @@ def phone_words(st):
     return " · ".join(parts)
 
 
-# ---- icons, as in Android's status bar (the KiteOS icon theme has all of them) ----
+# ---- icons, as in Android's status bar ----
+# The KiteOS theme draws the Wi-Fi and battery ones; the mobile network's
+# (network-cellular-*) come from Adwaita, which the theme inherits, until
+# KiteOS draws its own. The mobile icon shows only with a mobile network.
 STRENGTH = ("none", "weak", "ok", "good", "excellent")
 
 
@@ -117,9 +120,8 @@ def wifi_icon(st):
 
 
 def mobile_icon(st):
-    if not st or not st.get("mobile"):
-        return "network-cellular-offline-symbolic"
-    return "network-cellular-signal-%s-symbolic" % STRENGTH[max(0, min(4, st.get("mobile_bars", 0)))]
+    bars = st.get("mobile_bars", 0) if st and st.get("mobile") else 0
+    return "network-cellular-signal-%s-symbolic" % STRENGTH[max(0, min(4, bars))]
 
 
 def battery_icon(st):

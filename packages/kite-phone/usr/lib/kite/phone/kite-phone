@@ -299,7 +299,7 @@ def make_app():
             self.status_bar = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
             self.status_bar.get_style_context().add_class("kite-phone-status")
             self.wifi_icon = Gtk.Image.new_from_icon_name("network-wireless-offline-symbolic", Gtk.IconSize.MENU)
-            self.mobile_icon = Gtk.Image.new_from_icon_name("network-cellular-offline-symbolic", Gtk.IconSize.MENU)
+            self.mobile_icon = Gtk.Image.new_from_icon_name(status.mobile_icon(None), Gtk.IconSize.MENU)
             self.battery_icon = Gtk.Image.new_from_icon_name("battery-missing-symbolic", Gtk.IconSize.MENU)
             self.battery_text = kiteui.label("", "kite-subtitle")
             for w in (self.wifi_icon, self.mobile_icon, self.battery_icon):

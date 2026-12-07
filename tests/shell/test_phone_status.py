@@ -64,7 +64,7 @@ def test_wifi_bars_and_link_words():
 def test_status_bar_icons():
     st = status.parse(INFINIX)
     assert status.wifi_icon(st) == "network-wireless-signal-excellent-symbolic"
-    assert status.mobile_icon(st) == "network-cellular-offline-symbolic"
+    assert status.mobile_icon(st) == "network-cellular-signal-none-symbolic"     # (hidden without one)
     assert status.battery_icon(st) == "battery-level-80-charging-symbolic"
     st = status.parse(ON_MOBILE)
     assert status.wifi_icon(st) == "network-wireless-offline-symbolic"
