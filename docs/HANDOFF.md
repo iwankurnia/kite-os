@@ -1068,7 +1068,15 @@ Android phone apps as KiteOS windows through scrcpy. Plan, decisions and status:
 
 ## Open to-do list
 
-0. **Next session:** nothing is waiting to be released. **v1.6.0**
+0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;
+   **v2.1.4** is the newest release (automatic brightness: Light from the
+   sensor or any camera, Calibrate for every source, the front camera on
+   tablets). Desktop 2.x details are in [DESKTOP2.md](DESKTOP2.md). Open: the
+   Fujitsu's light sensor reads 0 lux; **kite-phone** (opt-in package, in the
+   release but offered to nobody) still needs a real phone and the companion
+   APK in git ([phone/PLAN.md](phone/PLAN.md) §3b). The 1.x notes below are
+   history.
+   Earlier: nothing was waiting to be released. **v1.6.0**
    (2026-12-02, tag on ee21a10) is the newest release: many computers
    (firmware for every maker and kite-drivers, Secure Boot, legacy BIOS),
    Balanced mode, the charge limit, screen scale, finger and face sign-in with

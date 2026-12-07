@@ -36,7 +36,7 @@ import re
 import sys
 
 KEY = "auto_brightness"
-SOURCE_KEY = "auto_brightness_source"   # "sensor" or "camera", where both are here
+SOURCE_KEY = "auto_brightness_source"   # "sensor" or "camera:NAME" (camlight.named_cameras)
 SENSOR_READ_MS = 1500   # Calibrate reads a sensor that is not in use: claimed this long
 SENSOR = "net.hadess.SensorProxy"
 SENSOR_PATH = "/net/hadess/SensorProxy"
@@ -75,7 +75,11 @@ DEFAULT_VENDOR = ((0, 20), (8, 40), (16, 55), (32, 70), (64, 85), (128, 100))
 # The front camera's light (kiteshell.camlight) as 2 ** value: a lit room is
 # about 16 to 64. Cameras differ by a constant factor: Calibrate slides it.
 DEFAULT_CAMERA = ((0, 10), (4, 25), (16, 45), (64, 65), (256, 85), (1024, 100))
-CAMERA = "camera"
+CAMERA = "camera"       # a camera's unit is "camera:NAME"; plain "camera" is the older one-camera curve
+
+
+def is_camera(unit):
+    return unit == CAMERA or str(unit).startswith(CAMERA + ":")
 
 
 def log(text):
@@ -120,16 +124,27 @@ def chosen(values, default=True):
     return default if value is None else str(value).strip().lower() in ("true", "1", "yes", "on")
 
 
-def source_for(values, sensor, camera):
-    """The light source in use: "sensor", "camera" or None. The owner's
-    choice (SOURCE_KEY) where both are here; else the sensor (it follows the
-    light all the time), else the camera (sign-in, unlock and wake only)."""
-    want = str((values or {}).get(SOURCE_KEY) or "").strip().lower()
-    if want == "camera" and camera:
-        return "camera"
-    if want == "sensor" and sensor:
+def source_for(values, sensor, cameras, default_camera=None):
+    """The light source in use: "sensor", "camera:NAME" or None.
+
+    SENSOR: is there one; CAMERAS: the camera names (camlight.named_cameras).
+    The owner's choice (SOURCE_KEY) when it is here. Else the sensor (it
+    follows the light all the time), else the camera that faces the user
+    (DEFAULT_CAMERA(), called only then: it may ask v4l2-ctl), read at
+    sign-in, unlock and wake only. A plain "camera" (the older setting) or a
+    camera that has gone means that camera too."""
+    want = str((values or {}).get(SOURCE_KEY) or "").strip()
+    cameras = list(cameras or [])
+    if want.lower() == "sensor" and sensor:
         return "sensor"
-    return "sensor" if sensor else "camera" if camera else None
+    if want.startswith(CAMERA + ":") and want[len(CAMERA) + 1:] in cameras:
+        return want
+    if sensor and not is_camera(want.lower()):
+        return "sensor"
+    if not cameras:
+        return "sensor" if sensor else None
+    name = default_camera() if default_camera else None
+    return CAMERA + ":" + (name if name in cameras else cameras[0])
 
 
 def to_x(level):
@@ -142,7 +157,7 @@ def clamp(value, low=0, high=100):
 
 
 def default_curve(unit):
-    if unit == CAMERA:
+    if is_camera(unit):
         return DEFAULT_CAMERA
     return DEFAULT_LUX if unit == "lux" else DEFAULT_VENDOR
 
@@ -236,10 +251,19 @@ def parse_curves(text):
     return {}
 
 
+def curve_for(text, unit):
+    """UNIT's saved curve; a camera with none yet starts from the older
+    one-camera curve."""
+    curves = parse_curves(text)
+    if unit in curves:
+        return curves[unit]
+    return curves.get(CAMERA, {}) if is_camera(unit) else {}
+
+
 def parse_points(text, unit):
     """The saved points for UNIT from the JSON text; [] for anything else."""
     try:
-        out = [[float(x), float(p)] for x, p in parse_curves(text).get(unit, {}).get("points", [])]
+        out = [[float(x), float(p)] for x, p in curve_for(text, unit).get("points", [])]
     except (ValueError, TypeError):
         return []
     return out[-MAX_POINTS:]
@@ -248,7 +272,7 @@ def parse_points(text, unit):
 def parse_shift(text, unit):
     """Calibrate's slide for UNIT from the JSON text; 0 for anything else."""
     try:
-        return float(parse_curves(text).get(unit, {}).get("shift", 0.0))
+        return float(curve_for(text, unit).get("shift", 0.0))
     except (ValueError, TypeError):
         return 0.0
 
@@ -494,7 +518,8 @@ class Part:
         self.level = None
         self.camera_here = False
         self.sensor_found = False           # what the computer has...
-        self.camera_found = False           # ...the *_here flags: what is in use
+        self.camera_names = []              # ...(camlight.named_cameras)
+        self.camera = None                  # the camera in use, by name
         self.measuring = None               # the camlight process while it runs
         self.after_measure = None           # "calibrate" waiting for a reading
 
@@ -506,7 +531,7 @@ class Part:
     def start(self):
         from . import shellconf, camlight
         self.sensor_found = has_sensor()
-        self.camera_found = camlight.any_camera()
+        self.camera_names = [name for name, _dev in camlight.named_cameras()]
         # The sensor follows the light all the time; the front camera is read
         # only at sign-in, unlock, wake and on "Measure now". Where both are
         # here the owner chooses (Settings > Display), else the one there is.
@@ -540,9 +565,15 @@ class Part:
             Gio.bus_unwatch_name(self.lock_watch)
 
     def choose_source(self, values):
-        source = source_for(values, self.sensor_found, self.camera_found)
+        from . import camlight
+
+        def facing():
+            dev = camlight.find_camera()
+            return next((name for name, d in camlight.named_cameras() if d == dev), None)
+        source = source_for(values, self.sensor_found, self.camera_names, facing)
         self.sensor_here = source == "sensor"
-        self.camera_here = source == "camera"
+        self.camera_here = bool(source) and is_camera(source)
+        self.camera = source[len(CAMERA) + 1:] if self.camera_here else None
 
     def on_keys(self, keys):
         from . import shellconf
@@ -589,34 +620,42 @@ class Part:
 
     # ---- Calibrate every source: the others are read once, now ----
     def calibrate_others(self, percent):
-        """PERCENT is right for the light now, for every source: the one not
-        in use takes one reading (the camera for 1 to 2 s, the sensor claimed
-        for SENSOR_READ_MS) and its curve is slid to match."""
+        """PERCENT is right for the light now, for every source: the sensor,
+        when not in use, is claimed for SENSOR_READ_MS; every camera not in
+        use takes one reading (1 to 2 s each, one after another) and each
+        curve is slid to match."""
         def done(unit, level):
             points, shift = calibration(level, percent, unit)
             self.save_curve(unit, points, shift)
             log("calibrated %s too: light %.2f, %d%%" % (unit, level, percent))
-        if self.camera_found and not self.camera_here:
-            self.read_camera_once(done)
         if self.sensor_found and not self.sensor_here:
             self.read_sensor_once(done)
+        queue = [name for name in self.camera_names if name != self.camera]
 
-    def read_camera_once(self, done):
+        def next_camera(*_a):
+            if queue:
+                self.read_camera_once(queue.pop(0), done, next_camera)
+        next_camera()
+
+    def read_camera_once(self, name, done, then=None):
+        """One reading of the camera NAME: done(unit, light), then THEN()."""
         from gi.repository import Gio, GLib
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "camlight.py")
 
         def finished(proc, result):
             try:
                 _ok, out, _err = proc.communicate_utf8_finish(result)
-                value = float((out or "").strip())
+                done("%s:%s" % (CAMERA, name), 2.0 ** float((out or "").strip()))
             except (GLib.Error, ValueError):
-                log("calibrate: no camera reading (exit %s)" % proc.get_exit_status())
-                return
-            done(CAMERA, 2.0 ** value)
+                log("calibrate: no reading from %s (exit %s)" % (name, proc.get_exit_status()))
+            if then:
+                then()
         try:
-            proc = Gio.Subprocess.new([sys.executable, script], Gio.SubprocessFlags.STDOUT_PIPE)
+            proc = Gio.Subprocess.new([sys.executable, script, name], Gio.SubprocessFlags.STDOUT_PIPE)
         except GLib.Error as e:
             log("calibrate: camera: %s" % e.message)
+            if then:
+                then()
             return
         proc.communicate_utf8_async(None, None, finished)
 
@@ -733,7 +772,8 @@ class Part:
             return
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "camlight.py")
         try:
-            self.measuring = Gio.Subprocess.new([sys.executable, script], Gio.SubprocessFlags.STDOUT_PIPE)
+            self.measuring = Gio.Subprocess.new([sys.executable, script, self.camera or ""],
+                                                Gio.SubprocessFlags.STDOUT_PIPE)
         except GLib.Error as e:
             log("camera: %s" % e.message)
             return
@@ -752,7 +792,7 @@ class Part:
         if not self.claimed:
             return
         self.brain.released()               # each reading counts afresh
-        self.read({"LightLevelUnit": CAMERA, "LightLevel": 2.0 ** value})
+        self.read({"LightLevelUnit": "%s:%s" % (CAMERA, self.camera), "LightLevel": 2.0 ** value})
         if then == "calibrate":
             self.on_action("calibrate")
 
@@ -971,7 +1011,10 @@ def main(argv):
     from . import shellconf
     print("light sensor: %s" % has_sensor())
     print("camera: %s" % camlight.find_camera())
-    print("in use: %s" % source_for(shellconf.read(), has_sensor(), camlight.any_camera()))
+    names = [name for name, _dev in camlight.named_cameras()]
+    print("cameras: %s" % ", ".join(names))
+    print("in use: %s" % source_for(shellconf.read(), has_sensor(), names, lambda: next(
+        (n for n, d in camlight.named_cameras() if d == camlight.find_camera()), None)))
     return 0
 
 

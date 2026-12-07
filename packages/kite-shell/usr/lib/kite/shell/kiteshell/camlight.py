@@ -8,6 +8,7 @@ light = log2(mean / exposure seconds), mean of the luma 0..1. A lit room reads
 about 4 to 6; a dark one below 0. Cameras differ, which is what Settings >
 Display > Calibrate is for. The camera's own settings are put back afterwards.
 
+Usage: camlight.py [NAME], NAME a camera as named_cameras() gives it.
 Exit status: 0 printed a value, 1 no usable camera, 3 the camera is busy
 (another app has it: it is never disturbed).
 
@@ -77,6 +78,24 @@ def cameras(root=None):
     return found
 
 
+def camera_name(label, node):
+    """The name shown for a camera: its label up to the first colon ("FJ
+    Camera: FJ Camera" -> "FJ Camera"), or the node when it has none."""
+    return label.split(":", 1)[0].strip() or node
+
+
+def named_cameras(root=None):
+    """[(name, /dev/videoN)] of the colour cameras, sysfs only. The name is
+    what Settings shows and what the owner's choice stores (node numbers can
+    change between starts); two cameras of one name get " 2", " 3" ..."""
+    out, seen = [], {}
+    for dev, label, _folder in cameras(root):
+        name = camera_name(label, os.path.basename(dev))
+        seen[name] = seen.get(name, 0) + 1
+        out.append((name if seen[name] == 1 else "%s %d" % (name, seen[name]), dev))
+    return out
+
+
 def any_camera(root=None):
     """True when there is a colour camera to measure with (no v4l2-ctl run)."""
     return bool(cameras(root))
@@ -91,7 +110,7 @@ def max_pixels(dev):
     return max((int(w) * int(h) for w, h in re.findall(r"Size: \w+ (\d+)x(\d+)", out)), default=0)
 
 
-def find_camera(root=None, pixels=None):
+def find_camera(root=None, pixels=None, name=None):
     """/dev/videoN of the camera that faces the user, or None.
 
     A tablet has a second colour camera on its back, which reads whatever it
@@ -101,7 +120,13 @@ def find_camera(root=None, pixels=None):
     more than one is still level, the one with the smallest largest picture
     wins: the rear camera is the high-resolution one (Fujitsu FARQ27011: rear
     "FJ 5M Camera" 1920x1440, front "FJ Camera" 1280x720). Only then is
-    v4l2-ctl asked (PIXELS, for tests)."""
+    v4l2-ctl asked (PIXELS, for tests).
+
+    NAME (from named_cameras): that camera, when it is still here."""
+    if name:
+        for shown, dev in named_cameras(root):
+            if shown == name:
+                return dev
     found = cameras(root)
     if len(found) < 2:
         return found[0][0] if found else None
@@ -224,8 +249,10 @@ def measure(dev):
         set_ctrl(dev, auto_name, saved[0])
 
 
-def main(_argv):
-    dev = find_camera()
+def main(argv):
+    """camlight.py [NAME]: measure with the camera of that name (as
+    named_cameras gives it), or the one that faces the user."""
+    dev = find_camera(name=argv[1] if len(argv) > 1 else None)
     if dev is None:
         log("no colour camera")
         return 1

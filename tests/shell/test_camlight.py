@@ -150,3 +150,14 @@ def test_max_pixels_reads_the_largest_size(monkeypatch):
         stdout = "\tSize: Discrete 640x480\n\tSize: Discrete 1920x1440\n\tSize: Discrete 1280x720\n"
     monkeypatch.setattr(cl, "run", lambda *a, **k: Out())
     assert cl.max_pixels("/dev/video0") == 1920 * 1440
+
+
+def test_named_cameras_and_a_chosen_one(tmp_path):
+    root = fake_v4l(tmp_path, dict(FUJITSU, video4=("FJ Camera: FJ Camera", 0)))
+    assert cl.named_cameras(root) == [("FJ 5M Camera", "/dev/video0"), ("FJ Camera", "/dev/video2"),
+                                      ("FJ Camera 2", "/dev/video4")]
+    assert cl.find_camera(root, name="FJ 5M Camera") == "/dev/video0"
+    assert cl.find_camera(root, name="FJ Camera 2") == "/dev/video4"
+    # gone: the one that faces the user
+    assert cl.find_camera(root, pixels=FUJITSU_PIXELS.get, name="Gone") == "/dev/video2"
+    assert cl.camera_name("", "video7") == "video7"

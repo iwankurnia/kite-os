@@ -322,14 +322,37 @@ def test_shift_saved_and_read_back():
 
 # ---- the light source the owner chooses, and a curve per source (2026-12-07) ----
 def test_source_for_prefers_the_sensor_and_honours_the_choice():
-    assert ab.source_for({}, True, True) == "sensor"
-    assert ab.source_for({}, False, True) == "camera"
-    assert ab.source_for({}, False, False) is None
-    assert ab.source_for({ab.SOURCE_KEY: "camera"}, True, True) == "camera"
-    assert ab.source_for({ab.SOURCE_KEY: " Sensor "}, True, True) == "sensor"
+    cams = ["FJ 5M Camera", "FJ Camera"]
+    front = lambda: "FJ Camera"                                   # noqa: E731
+    assert ab.source_for({}, True, cams, front) == "sensor"
+    assert ab.source_for({}, False, cams, front) == "camera:FJ Camera"
+    assert ab.source_for({}, False, []) is None
+    assert ab.source_for({ab.SOURCE_KEY: "camera:FJ 5M Camera"}, True, cams, front) == "camera:FJ 5M Camera"
+    assert ab.source_for({ab.SOURCE_KEY: " Sensor "}, True, cams, front) == "sensor"
+    # the older plain "camera" and a camera that has gone: the front one
+    assert ab.source_for({ab.SOURCE_KEY: "camera"}, True, cams, front) == "camera:FJ Camera"
+    assert ab.source_for({ab.SOURCE_KEY: "camera:Gone"}, True, cams, front) == "camera:FJ Camera"
     # a choice the computer cannot follow falls back to what is there
-    assert ab.source_for({ab.SOURCE_KEY: "camera"}, True, False) == "sensor"
-    assert ab.source_for({ab.SOURCE_KEY: "sensor"}, False, True) == "camera"
+    assert ab.source_for({ab.SOURCE_KEY: "camera:FJ Camera"}, True, []) == "sensor"
+    assert ab.source_for({ab.SOURCE_KEY: "sensor"}, False, cams, front) == "camera:FJ Camera"
+    assert ab.source_for({}, False, cams) == "camera:FJ 5M Camera"   # no facing answer: the first
+
+
+def test_the_facing_camera_is_only_asked_for_when_needed():
+    asked = []
+    ab.source_for({}, True, ["A", "B"], lambda: asked.append(1))
+    ab.source_for({ab.SOURCE_KEY: "camera:B"}, True, ["A", "B"], lambda: asked.append(1))
+    assert asked == []
+
+
+def test_each_camera_has_its_own_curve_starting_from_the_older_one():
+    assert ab.is_camera("camera") and ab.is_camera("camera:FJ Camera") and not ab.is_camera("lux")
+    assert ab.default_curve("camera:FJ Camera") == ab.DEFAULT_CAMERA
+    old = '{"unit": "camera", "points": [[3.0, 40.0]], "shift": 1.5}'
+    assert ab.parse_shift(old, "camera:FJ Camera") == 1.5      # starts from the older curve
+    text = ab.dump_points([], "camera:FJ Camera", -0.5, old)
+    assert ab.parse_shift(text, "camera:FJ Camera") == -0.5
+    assert ab.parse_shift(text, "camera:FJ 5M Camera") == 1.5   # not calibrated yet
 
 
 def test_each_source_keeps_its_own_curve():
@@ -359,16 +382,36 @@ def test_calibration_gives_the_percent_at_that_light():
 def test_calibrate_reads_and_calibrates_the_source_not_in_use(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     part = ab.Part(app=None)
-    part.sensor_found = part.camera_found = part.sensor_here = True
+    part.sensor_found = part.sensor_here = True
+    part.camera_names = ["FJ 5M Camera", "FJ Camera"]
     part.unit = "lux"
     part.save_curve("lux", [], 0.7)                          # the sensor's own calibration
     read = []
-    monkeypatch.setattr(part, "read_camera_once", lambda done: (read.append("camera"), done(ab.CAMERA, 3.5)))
+    light = {"FJ 5M Camera": 0.11, "FJ Camera": 3.5}
+
+    def camera(name, done, then=None):
+        read.append(name)
+        done("camera:" + name, light[name])
+        if then:
+            then()
+    monkeypatch.setattr(part, "read_camera_once", camera)
     monkeypatch.setattr(part, "read_sensor_once", lambda done: read.append("sensor"))
     part.calibrate_others(40)
-    assert read == ["camera"]                                # the sensor in use is not read again
+    assert read == ["FJ 5M Camera", "FJ Camera"]           # every camera, one after another
     with open(ab.state_path(), encoding="utf-8") as f:
         text = f.read()
-    points, shift = ab.parse_points(text, ab.CAMERA), ab.parse_shift(text, ab.CAMERA)
-    assert ab.target_for(3.5, points, ab.CAMERA, shift) == 40
+    for name, level in light.items():
+        unit = "camera:" + name
+        assert ab.target_for(level, ab.parse_points(text, unit), unit, ab.parse_shift(text, unit)) == 40
     assert ab.parse_shift(text, "lux") == 0.7               # kept
+
+
+def test_calibrate_with_a_camera_in_use_reads_the_sensor_and_the_other_camera(monkeypatch):
+    part = ab.Part(app=None)
+    part.sensor_found, part.camera_here, part.camera = True, True, "FJ Camera"
+    part.camera_names = ["FJ 5M Camera", "FJ Camera"]
+    read = []
+    monkeypatch.setattr(part, "read_camera_once", lambda name, done, then=None: read.append(name))
+    monkeypatch.setattr(part, "read_sensor_once", lambda done: read.append("sensor"))
+    part.calibrate_others(40)
+    assert read == ["sensor", "FJ 5M Camera"]

@@ -251,9 +251,9 @@ class Page(BasePage):
         found = self.light_sources()
         if found:
             source = self.light_source(found)
-            camera = source == "camera"
+            camera = source != "sensor"
             card = kiteui.Card()
-            if camera and "sensor" not in found:
+            if camera and "sensor" not in dict(found):
                 text = ("No light sensor here: the front camera looks at the room's light for a moment at "
                         "sign-in, unlock and wake (its light blinks), and the brightness learns from you")
             elif camera:
@@ -263,14 +263,16 @@ class Page(BasePage):
                 text = ("Follows the room's light and learns from the brightness you choose; the sensor is "
                         "only read while the screen is in use")
             card.add_row(self.row("auto_brightness", text,
-                                  widgets.switch(util.wf_bool("kite-shell", "auto_brightness", "sensor" in found),
+                                  widgets.switch(util.wf_bool("kite-shell", "auto_brightness",
+                                                              "sensor" in dict(found)),
                                                  self.on_auto_brightness)))
             if len(found) > 1:
-                drop = widgets.dropdown((("sensor", "Light sensor"), ("camera", "Camera")), source,
-                                        self.on_light_source)
+                drop = widgets.dropdown(found, source, self.on_light_source)
                 card.add_row(self.row("brightness_source",
-                                      "The light sensor follows the room all the time; the camera looks only "
-                                      "at sign-in, unlock and wake", drop))
+                                      "The light sensor follows the room all the time; a camera looks only "
+                                      "at sign-in, unlock and wake" if "sensor" in dict(found) else
+                                      "The camera looks at the room's light only at sign-in, unlock and wake",
+                                      drop))
             buttons = Gtk.Box(spacing=8)
             for label, what in ((("Measure now", "measure"),) if camera else ()) + \
                     (("Calibrate", "calibrate"), ("Reset", "reset")):
@@ -280,7 +282,7 @@ class Page(BasePage):
             card.add_row(self.row("brightness_calibrate",
                                   ("Set the brightness you like with the slider, then Calibrate: the whole "
                                    "curve moves to match it%s. Reset forgets what was learnt"
-                                   % (", for the light sensor and the camera alike" if len(found) > 1 else "")),
+                                   % (", for every light sensor and camera" if len(found) > 1 else "")),
                                   buttons))
             self.body.pack_start(widgets.section("Brightness", card), False, False, 0)
         self.body.pack_start(widgets.note(
@@ -387,21 +389,27 @@ class Page(BasePage):
 
     @staticmethod
     def light_sources():
-        """What this computer can measure light with: [] (no automatic
-        brightness), ["sensor"], ["camera"] or both."""
+        """What this computer can measure light with, as [(value, label)]:
+        the light sensor first, then every camera by name; [] = no automatic
+        brightness. Sysfs only."""
         try:
             from kiteshell import autobright, camlight
         except ImportError:
             return []
-        return [name for name, here in (("sensor", autobright.has_sensor()),
-                                        ("camera", camlight.any_camera())) if here]
+        found = [("sensor", "Light sensor")] if autobright.has_sensor() else []
+        return found + [("%s:%s" % (autobright.CAMERA, name), name) for name, _dev in camlight.named_cameras()]
 
     @staticmethod
     def light_source(found):
         """The source in use, as the shell chooses it."""
-        from kiteshell import autobright
+        from kiteshell import autobright, camlight
         values = {autobright.SOURCE_KEY: util.wf_get("kite-shell", autobright.SOURCE_KEY)}
-        return autobright.source_for(values, "sensor" in found, "camera" in found)
+        names = [label for value, label in found if value != "sensor"]
+
+        def facing():
+            dev = camlight.find_camera()
+            return next((name for name, d in camlight.named_cameras() if d == dev), None)
+        return autobright.source_for(values, "sensor" in dict(found), names, facing)
 
     def on_light_source(self, value):
         """Saved for this account; the shell switches at once, and the page

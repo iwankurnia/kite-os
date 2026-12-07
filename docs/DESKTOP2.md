@@ -1037,16 +1037,23 @@ a sensor).
       and panel ("unknown") say nothing there). Only that last step runs
       v4l2-ctl, and only in the measuring process: the shell and Settings ask
       `any_camera()`, sysfs only.
-- **Light from: sensor or camera** (owner, 2026-12-07): where a computer has
-  both, Settings > Display > Brightness offers "Light from" (`auto_brightness_source`
-  in `[kite-shell]`: `sensor` or `camera`; missing = the sensor). The sensor is
+- **Light from: the sensor or any camera** (owner, 2026-12-07): where a
+  computer has more than one source, Settings > Display > Brightness offers
+  "Light from": the light sensor, then every camera by name
+  (`camlight.named_cameras()`: the label up to its first colon, " 2" for a
+  second of the same name; node numbers can change between starts).
+  `auto_brightness_source` in `[kite-shell]`: `sensor` or `camera:NAME`;
+  missing = the sensor, else the camera that faces the user; the older plain
+  `camera`, or a camera that has gone, means that one too. Each camera has its
+  own curve (unit `camera:NAME`), which starts from the older one-camera curve. The sensor is
   followed all the time; the camera is read at sign-in, unlock, wake and
   Measure now. The shell switches at once (lets go of the old source, reads
   the new one). `autobrightness.json` keeps one curve per unit
   (`{"curves": {"lux": .., "camera": ..}}`; the older one-curve file is read).
 - **Calibrate covers every source** (owner, 2026-12-07): the source in use is
-  calibrated as before, then the other one is read once (camera 1 to 2 s, or
-  the sensor claimed for 1.5 s) and its curve slid to the same brightness.
+  calibrated as before, then every other one is read once (the sensor
+  claimed for 1.5 s; each camera 1 to 2 s, one after another) and its curve
+  slid to the same brightness.
   Reset forgets every source's curve. Tried live on the Fujitsu: the switch
   took a camera reading 0.1 s after the setting changed; Calibrate wrote both
   curves.
