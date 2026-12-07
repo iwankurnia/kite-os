@@ -239,7 +239,7 @@ make_swap_at() {
 move_to_base() {
     local size=$1 fstype=$2 old=$SWAPFILE disk
     [ "$old" != "$SWAP_BASE" ] || return 0
-    swap_active "$old" && ! in_chroot || return 0
+    if ! swap_active "$old" || in_chroot; then return 0; fi
     disk=$(df --output=avail -BM / | tail -n1 | tr -dc '0-9')
     if ! can_build_beside "$disk" "$size"; then
         warn "no room to move $old back to $SWAP_BASE; keeping $old"
