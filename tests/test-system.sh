@@ -859,6 +859,20 @@ assert purged and purged[0][:2] == ["apt-get", "purge"] and purged[0][-1] == "ki
 with contextlib.redirect_stderr(io.StringIO()):
     assert ku.extra("kite-system", False) == 2 and ku.extra("bash", True) == 2'
 check "kite-update --add needs exactly one package" bash -c "! python3 '$KU' --add 2>/dev/null"
+check "up to date as root (the --again re-run after kite-system came) still notes the release; --check never" ku_py '
+import contextlib, io
+rel = {"tag_name": "v2.1.7", "assets": [{"name": "kite-shell_2.1.7_all.deb"}]}
+ku.line = lambda *a: 2
+ku.fetch = lambda url, binary=False: __import__("json").dumps([rel])
+ku.plan = lambda r: []
+ku.os.geteuid = lambda: 0
+with contextlib.redirect_stdout(io.StringIO()):
+    assert ku.main(["--check"]) == 0
+assert ku.installed_release() is None
+with contextlib.redirect_stdout(io.StringIO()):
+    assert ku.main(["--again"]) == 0
+assert ku.installed_release() == "v2.1.7"'
+
 check "a release still building (no packages yet) says so, not up to date" ku_py '
 import contextlib, io
 release["assets"] = []

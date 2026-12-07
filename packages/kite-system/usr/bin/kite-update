@@ -976,6 +976,12 @@ def main(args):
     todo = plan(release)
     if not todo:
         print("KiteOS is up to date (latest release %s)." % tag)
+        # Noted here too: the update that brought a kite-update that notes
+        # releases was installed by the one before it, and its own re-run
+        # (--again) finds nothing left to do (2.1.7 on the Fujitsu). Only
+        # as root (sudo, pkexec, App Centre), never by --check.
+        if not check_only and os.geteuid() == 0:
+            record_release(tag)
         return 0
     print("Updates in KiteOS %s:" % tag)
     for pkg, have, version, _ in todo:
