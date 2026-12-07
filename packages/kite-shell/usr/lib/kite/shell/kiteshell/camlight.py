@@ -27,39 +27,100 @@ GOOD = (40, 200)        # a frame in this range is measured as it is
 TRIES = 4
 SKIP = 3                # frames dropped after a change, so it has settled
 IR_WORDS = re.compile(r"(^|[^a-z])(ir|infrared)([^a-z]|$)", re.I)
+FRONT_WORDS = re.compile(r"(^|[^a-z])(front|user)([^a-z]|$)", re.I)
+REAR_WORDS = re.compile(r"(^|[^a-z])(rear|back|world)([^a-z]|$)", re.I)
 
 
 def log(text):
     print("camlight: %s" % text, file=sys.stderr, flush=True)
 
 
-def find_camera(root=None):
-    """/dev/videoN of the first colour camera, or None. From sysfs: the first
-    node (index 0) of each camera, infrared cameras (Windows Hello) left out."""
+def _read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def _usb_attr(folder, attr):
+    """ATTR of the camera's device (the interface, then the USB device above
+    it): physical_location/panel or removable. "" when not there."""
+    device = os.path.join(folder, "device")
+    for where in (device, os.path.join(device, "..")):
+        value = _read(os.path.join(where, attr))
+        if value:
+            return value
+    return ""
+
+
+def cameras(root=None):
+    """[(/dev/videoN, label, sysfs folder)] of the colour cameras, in node
+    order: the first node (index 0) of each, infrared ones (Windows Hello)
+    left out. From sysfs only, so cheap enough for the shell."""
     base = os.path.join(root or os.environ.get("KITE_SYS", "/sys"), "class", "video4linux")
     try:
         names = sorted(os.listdir(base), key=lambda n: int(re.sub(r"\D", "", n) or 0))
     except OSError:
-        return None
+        return []
+    found = []
     for name in names:
         if not name.startswith("video"):
             continue
         folder = os.path.join(base, name)
-        try:
-            with open(os.path.join(folder, "index"), encoding="utf-8") as f:
-                if f.read().strip() != "0":
-                    continue
-        except OSError:
-            pass
-        try:
-            with open(os.path.join(folder, "name"), encoding="utf-8", errors="replace") as f:
-                label = f.read().strip()
-        except OSError:
-            label = ""
+        if _read(os.path.join(folder, "index")) not in ("", "0"):
+            continue
+        label = _read(os.path.join(folder, "name"))
         if IR_WORDS.search(label):
             continue
-        return "/dev/" + name
-    return None
+        found.append(("/dev/" + name, label, folder))
+    return found
+
+
+def any_camera(root=None):
+    """True when there is a colour camera to measure with (no v4l2-ctl run)."""
+    return bool(cameras(root))
+
+
+def max_pixels(dev):
+    """Width x height of DEV's largest picture, or 0 when v4l2-ctl cannot tell."""
+    try:
+        out = run(["-d", dev, "--list-formats-ext"]).stdout
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    return max((int(w) * int(h) for w, h in re.findall(r"Size: \w+ (\d+)x(\d+)", out)), default=0)
+
+
+def find_camera(root=None, pixels=None):
+    """/dev/videoN of the camera that faces the user, or None.
+
+    A tablet has a second colour camera on its back, which reads whatever it
+    points at (often the table). In order: a name saying front/user wins and
+    rear/back/world loses (Surface-style names); then the firmware's panel
+    location (front wins, back loses); then built in over plugged in. When
+    more than one is still level, the one with the smallest largest picture
+    wins: the rear camera is the high-resolution one (Fujitsu FARQ27011: rear
+    "FJ 5M Camera" 1920x1440, front "FJ Camera" 1280x720). Only then is
+    v4l2-ctl asked (PIXELS, for tests)."""
+    found = cameras(root)
+    if len(found) < 2:
+        return found[0][0] if found else None
+
+    def rank(entry):
+        _dev, label, folder = entry
+        named = -1 if FRONT_WORDS.search(label) else 1 if REAR_WORDS.search(label) else 0
+        panel = _usb_attr(folder, os.path.join("physical_location", "panel"))
+        placed = {"front": -1, "back": 1}.get(panel, 0)
+        built_in = 1 if _usb_attr(folder, "removable") == "removable" else 0
+        return (named, placed, built_in)
+
+    best = min(rank(e) for e in found)
+    level = [e for e in found if rank(e) == best]
+    if len(level) == 1:
+        return level[0][0]
+    pixels = pixels or max_pixels
+    sizes = [(pixels(dev) or float("inf"), i, dev) for i, (dev, _l, _f) in enumerate(level)]
+    return min(sizes)[2]
 
 
 CTRL = re.compile(r"^\s*(\w+)\s+0x[0-9a-f]+\s+\((\w+)\)\s*:\s*(.*)$")
@@ -157,8 +218,10 @@ def measure(dev):
             exposure = better
         return light_value(mean, exposure)
     finally:
-        set_ctrl(dev, auto_name, saved[0])
+        # Exposure first, while it is still manual: once auto exposure is back
+        # on, the driver marks the exposure inactive and ignores the write.
         set_ctrl(dev, exp_name, saved[1])
+        set_ctrl(dev, auto_name, saved[0])
 
 
 def main(_argv):

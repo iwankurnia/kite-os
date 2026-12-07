@@ -468,7 +468,7 @@ class Part:
         self.sensor_here = has_sensor()
         # No sensor: the front camera, read only at sign-in, unlock, wake and
         # on "Measure now", and only once the owner has switched it on.
-        self.camera_here = not self.sensor_here and camlight.find_camera() is not None
+        self.camera_here = not self.sensor_here and camlight.any_camera()
         if not self.here:
             return self                         # neither: nothing runs
         from . import media

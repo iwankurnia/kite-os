@@ -1019,9 +1019,27 @@ a sensor).
   (`DEFAULT_CAMERA`). Off until switched on (the switch defaults off without a
   sensor). Read ONLY at sign-in, unlock, wake and Measure now; not at undim,
   no timer. **Battery**: about 1 to 2 s of camera per reading, nothing
-  in between. Not yet tried on a real camera: cameras without
+  in between. Cameras without
   `exposure_time_absolute`/`auto_exposure` controls or without YUYV give no
-  reading (logged), and whether the Lenovo's 04f2:b7f5 colour node behaves.
+  reading (logged); whether the Lenovo's 04f2:b7f5 colour node behaves is not
+  known yet.
+  - **Tried on the Fujitsu (FARQ27011), 2026-12-07** (it has a sensor, so the
+    program was run by hand): 1.7 s a reading on the front camera; both
+    cameras' settings came back unchanged. Two fixes came from it:
+    - **Exposure put back first**, then auto exposure: with auto back on, UVC
+      marks the exposure inactive and ignores the write (both cameras were
+      left at the measured exposure before).
+    - **Which camera** (tablets have one on the back, which reads the table):
+      `find_camera` ranks by name (front/user wins, rear/back/world loses),
+      then the firmware's `physical_location/panel` (front/back), then built in
+      over removable; still level, the smallest largest picture wins (rear
+      "FJ 5M Camera" 1920 x 1440 loses to front "FJ Camera" 1280 x 720; names
+      and panel ("unknown") say nothing there). Only that last step runs
+      v4l2-ctl, and only in the measuring process: the shell and Settings ask
+      `any_camera()`, sysfs only.
+  - **Open:** the Fujitsu's own light sensor (`acpi-als`) reads 0 lux
+    (iio-sensor-proxy and the raw value, also while claimed) in a room the
+    camera reads as dim but lit, so auto brightness there has nothing to go on.
 
 ## Speaker enhancement (2026-12-04)
 

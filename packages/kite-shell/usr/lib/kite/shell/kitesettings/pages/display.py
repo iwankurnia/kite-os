@@ -381,7 +381,7 @@ class Page(BasePage):
             return None
         if autobright.has_sensor():
             return "sensor"
-        return "camera" if camlight.find_camera() else None
+        return "camera" if camlight.any_camera() else None
 
     @staticmethod
     def brightness_action(what):
