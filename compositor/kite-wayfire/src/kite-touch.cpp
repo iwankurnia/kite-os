@@ -45,14 +45,31 @@
 //   back where it was after using it under the finger, so the mouse pointer
 //   comes back where the mouse left it.
 //
+// A drag by touch (owner, 2026-12-07: after dropping a folder on Files'
+// sidebar, a tap on a file opened the sidebar row beside it): when an app
+// starts a drag from a finger, wlroots' drag takes that finger over (its
+// touch grab), and the app never gets the finger's lift. GTK 3 then keeps a
+// touch that never ends: a GDK touch grab for the finger's slot, which every
+// later finger reuses (wl_touch ids are slots), and since GDK ends the
+// oldest grab of a slot first, each tap from then on went to the widget the
+// tap before it landed on (the first went to where the drag began, the next
+// to that sidebar row, and so on). An app cannot end GDK's grab itself. So
+// when a touch drag ends, the app that started it is remembered, and just
+// before the next finger comes down it is sent wl_touch.cancel
+// (wlr_seat_touch_send_cancel: GDK cancels only touches it still holds, so
+// the finger's stale touch goes and nothing else). Then, not at the drop:
+// by the next touch the app has long finished the drop and its drag, so the
+// cancel can disturb neither.
+//
 // Touchpad mode (kite-touchpad turns the screen into a touchpad, its virtual
 // pointer is the pointer): touches are left alone, nothing is shielded.
 //
 // Battery: no timer, no polling. Per touch-down and lift a few comparisons
 // and, after the down, one scene update (Wayfire looks once at what is under
 // the cursor); the first pointer event after touch takes the node out (one
-// more look), every other pointer event costs one comparison. Nothing else
-// on a computer without a touch screen.
+// more look), every other pointer event costs one comparison. A drag adds
+// one listener while it lasts, and at most one cancel at the next touch.
+// Nothing else on a computer without a touch screen.
 #include <memory>
 #include <optional>
 #include <string>
@@ -69,6 +86,7 @@
 #include <wayfire/scene-render.hpp>
 #include <wayfire/scene.hpp>
 #include <wayfire/signal-definitions.hpp>
+#include <wayfire/util.hpp>
 
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_touch.h>
@@ -124,6 +142,11 @@ class touch_plugin_t : public wf::plugin_interface_t
 {
     touch_shield_t rules;
     std::shared_ptr<shield_node_t> node;
+    // A touch drag's finger (see "A drag by touch" above): the drag under
+    // way, and the app whose finger a finished one took (null: none).
+    wf::wl_listener_wrapper on_start_drag, on_drag_destroy, on_owner_gone;
+    wlr_drag *drag = nullptr;
+    wlr_seat_client *stale_owner = nullptr;
 
   public:
     void init() override
@@ -145,6 +168,8 @@ class touch_plugin_t : public wf::plugin_interface_t
         core.connect(&on_tool_axis);
         core.connect(&on_tool_button);
         core.connect(&on_proximity);
+        on_start_drag.set_callback([=] (void *data) { drag_started(static_cast<wlr_drag*>(data)); });
+        on_start_drag.connect(&core.get_current_seat()->events.start_drag);
     }
 
     void fini() override
@@ -164,6 +189,10 @@ class touch_plugin_t : public wf::plugin_interface_t
         on_tool_axis.disconnect();
         on_tool_button.disconnect();
         on_proximity.disconnect();
+        on_start_drag.disconnect();
+        on_drag_destroy.disconnect();
+        forget_owner();
+        drag = nullptr;
         rules.reset();
         sync();
     }
@@ -244,6 +273,60 @@ class touch_plugin_t : public wf::plugin_interface_t
         return touch_shield_t::point_t{box.x + e->x * box.width, box.y + e->y * box.height};
     }
 
+    void drag_started(wlr_drag *d)
+    {
+        on_drag_destroy.disconnect();
+        drag = d;
+        if (!d)
+        {
+            return;
+        }
+
+        on_drag_destroy.set_callback([=] (void*) { drag_ended(); });
+        on_drag_destroy.connect(&d->events.destroy);
+    }
+
+    /** A drag ended: if a finger made it, its app keeps a touch that will
+     *  never get its lift. */
+    void drag_ended()
+    {
+        on_drag_destroy.disconnect();
+        auto d = drag;
+        drag = nullptr;
+        if (!d || (d->grab_type != WLR_DRAG_GRAB_KEYBOARD_TOUCH) || !d->seat_client)
+        {
+            return;
+        }
+
+        forget_owner();
+        stale_owner = d->seat_client;
+        on_owner_gone.set_callback([=] (void*) { forget_owner(); });
+        on_owner_gone.connect(&stale_owner->events.destroy);
+    }
+
+    void forget_owner()
+    {
+        on_owner_gone.disconnect();
+        stale_owner = nullptr;
+    }
+
+    /** Before the next finger comes down: the app a touch drag took a
+     *  finger from is told that touch is cancelled. */
+    void cancel_stale_touch()
+    {
+        if (!stale_owner)
+        {
+            return;
+        }
+
+        auto owner = stale_owner;
+        forget_owner();
+        if (auto seat = wf::get_core().get_current_seat())
+        {
+            wlr_seat_touch_send_cancel(seat, owner);
+        }
+    }
+
     /** A mouse, touchpad or pen event, or kite-touchpad's right click. */
     void pointer_input()
     {
@@ -256,6 +339,7 @@ class touch_plugin_t : public wf::plugin_interface_t
     wf::signal::connection_t<wf::input_event_signal<wlr_touch_down_event>> on_down =
         [this] (wf::input_event_signal<wlr_touch_down_event> *ev)
     {
+        cancel_stale_touch(); // first, whoever this finger is for
         if (!ev->event || (ev->mode == wf::input_event_processing_mode_t::IGNORE) || touchpad_mode())
         {
             return;

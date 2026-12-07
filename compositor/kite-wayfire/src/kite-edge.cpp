@@ -61,6 +61,22 @@
 // the desktop never keeps it (back_end() in kite-edge-swipe.hpp). The
 // desktop's own touch is cancelled at recognition, before any lift, so it
 // selects nothing either.
+// Focus (owner, 2026-12-07: "the front app lost focus for a moment" on a
+// swipe with a maximised window behind it): Wayfire focuses and raises what a
+// finger lands on at the very touch-down (wm.cpp, wayfire_focus's tap
+// gesture), so the window or desktop under the strip came forward until the
+// swipe was recognised. A touch-down in a strip that would move the keyboard
+// to something else now holds that back: this plug-in is activated on the
+// output for the length of Wayfire's handling of the down
+// (CAPABILITY_MANAGE_DESKTOP, the capability wayfire_focus asks for, so its
+// check_focus_surface does nothing) and deactivated in the post-event signal.
+// The touch itself still goes to the app or desktop under the finger. If it
+// turns out not to be a swipe (the finger lifts, goes too slowly, along the
+// edge or outwards, or a second finger comes) what it landed on is focused
+// then, as Wayfire would have done; a recognised swipe leaves the keyboard
+// where it is (hold_focus() and held_focus_after_*() in kite-edge-swipe.hpp).
+// A title bar or border under the strip is not held: a move or resize starts
+// at the down and needs that capability itself.
 // Brave/Chromium, Firefox and GNOME apps go back on it; KiteOS's own apps
 // with a Back button answer it too (Gdk.KEY_Back). A pointer button 8 is not
 // sent as well, or apps that know both would go back twice.
@@ -97,6 +113,7 @@
 #include <wayfire/seat.hpp>
 #include <wayfire/signal-definitions.hpp>
 #include <wayfire/toplevel-view.hpp>
+#include <wayfire/unstable/wlr-surface-node.hpp>
 #include <wayfire/util.hpp>
 #include <wayfire/view-helpers.hpp>
 #include <wayfire/view.hpp>
@@ -119,6 +136,17 @@ class edge_plugin_t : public wf::plugin_interface_t
     std::weak_ptr<wf::toplevel_view_interface_t> back_target;
     bool back_target_was_active = false;
     std::set<wf::ipc::client_interface_t*> watchers;
+    // Wayfire's tap-to-focus held back at a touch-down in a strip (see
+    // "Focus" above): active on HOLD_OUTPUT only while Wayfire handles that
+    // down; what the finger landed on waits in HELD_VIEW until the touch is
+    // known to be a tap or a swipe.
+    wf::plugin_activation_data_t focus_hold = {
+        .name = "kite-edge",
+        .capabilities = wf::CAPABILITY_MANAGE_DESKTOP,
+    };
+    wf::output_t *hold_output = nullptr;
+    std::weak_ptr<wf::view_interface_t> held_view;
+    int held_id = -1;
     wf::shared_data::ref_ptr_t<wf::ipc::method_repository_t> ipc;
 
   public:
@@ -126,6 +154,7 @@ class edge_plugin_t : public wf::plugin_interface_t
     {
         auto& core = wf::get_core();
         core.connect(&on_down);
+        core.connect(&on_down_done);
         core.connect(&on_motion);
         core.connect(&on_up);
         ipc->register_method("kite-edge/watch", on_watch);
@@ -135,6 +164,7 @@ class edge_plugin_t : public wf::plugin_interface_t
     void fini() override
     {
         on_down.disconnect();
+        on_down_done.disconnect();
         on_motion.disconnect();
         on_up.disconnect();
         on_client_gone.disconnect();
@@ -148,6 +178,9 @@ class edge_plugin_t : public wf::plugin_interface_t
         swipe.reset();
         watching = false;
         back_target.reset();
+        release_hold();
+        held_view.reset();
+        held_id = -1;
     }
 
     bool is_unloadable() override
@@ -315,6 +348,13 @@ class edge_plugin_t : public wf::plugin_interface_t
         const auto p   = layout_point(ev->event->touch, ev->event->x, ev->event->y);
         wf::output_t *out = set_area(ev->event->touch, p);
         const bool recognised_before = (swipe.edge() != edge_t::NONE) && !swipe.cancelled();
+        if (held_id >= 0)
+        {
+            // A second finger: the first is no edge swipe (unless it was
+            // recognised already), so it gets the focus Wayfire held for it.
+            settle(held_focus_after_second_finger(recognised_before));
+        }
+
         watching = swipe.down(ev->event->touch_id, ev->event->time_msec, p.x, p.y);
         if (recognised_before && swipe.cancelled())
         {
@@ -333,7 +373,89 @@ class edge_plugin_t : public wf::plugin_interface_t
             // perhaps goes to the desktop under the strip.
             record_back_target(out);
         }
+
+        if (watching)
+        {
+            maybe_hold_focus(ev->event->touch_id, p);
+        }
     };
+
+    // After Wayfire handled a touch-down: its tap-to-focus has run (or not,
+    // while held), so the hold on the output goes.
+    wf::signal::connection_t<wf::post_input_event_signal<wlr_touch_down_event>> on_down_done =
+        [this] (wf::post_input_event_signal<wlr_touch_down_event>*)
+    {
+        release_hold();
+    };
+
+    /** At a watched touch-down: holds Wayfire's focus back when it would move
+     *  the keyboard from what has it to what lies under P (hold_focus()). */
+    void maybe_hold_focus(int id, wf::pointf_t p)
+    {
+        auto hit = kite::touch::find_node_under(p);
+        if (!hit || !hit->node)
+        {
+            return;
+        }
+
+        auto view = wf::node_to_view(hit->node.get());
+        const bool on_surface = dynamic_cast<wf::scene::wlr_surface_node_t*>(hit->node.get()) != nullptr;
+        const bool takes_keyboard = view && view->is_mapped() && view->get_keyboard_focus_surface();
+        const bool is_active = view && (view == wf::get_core().seat->get_active_view());
+        if (!hold_focus(true, on_surface, takes_keyboard, is_active))
+        {
+            return;
+        }
+
+        // Wayfire focuses the output under the first finger before its tap
+        // gesture asks that output, so the hold goes on that one.
+        auto out = wf::get_core().output_layout->get_output_at(p.x, p.y);
+        if (!out || !out->activate_plugin(&focus_hold))
+        {
+            return; // something else holds the desktop: Wayfire will not focus either
+        }
+
+        hold_output = out;
+        held_view   = view->weak_from_this();
+        held_id     = id;
+    }
+
+    void release_hold()
+    {
+        if (hold_output)
+        {
+            hold_output->deactivate_plugin(&focus_hold);
+            hold_output = nullptr;
+        }
+    }
+
+    /** Settles a held focus: FOCUS gives it now, as Wayfire's tap-to-focus
+     *  would have at the touch-down (check_focus_surface: raised and focused,
+     *  if no plug-in holds the desktop meanwhile); DROP forgets it. */
+    void settle(held_focus_t what)
+    {
+        if ((what == held_focus_t::WAIT) || (held_id < 0))
+        {
+            return;
+        }
+
+        auto locked = held_view.lock();
+        wayfire_view view{locked};
+        held_view.reset();
+        held_id = -1;
+        if ((what != held_focus_t::FOCUS) || !view || !view->is_mapped() || !view->get_keyboard_focus_surface())
+        {
+            return;
+        }
+
+        auto out = wf::get_core().seat->get_active_output();
+        if (!out || !out->can_activate_plugin(wf::CAPABILITY_MANAGE_DESKTOP))
+        {
+            return;
+        }
+
+        wf::get_core().default_wm->focus_raise_view(view);
+    }
 
     wf::signal::connection_t<wf::input_event_signal<wlr_touch_motion_event>> on_motion =
         [this] (wf::input_event_signal<wlr_touch_motion_event> *ev)
@@ -350,7 +472,13 @@ class edge_plugin_t : public wf::plugin_interface_t
         }
 
         const auto p = layout_point(ev->event->touch, ev->event->x, ev->event->y);
-        switch (swipe.motion(id, ev->event->time_msec, p.x, p.y))
+        const auto result = swipe.motion(id, ev->event->time_msec, p.x, p.y);
+        if (id == held_id)
+        {
+            settle(held_focus_after_motion(result));
+        }
+
+        switch (result)
         {
           case edge_swipe_t::RECOGNISED:
             ev->mode = wf::input_event_processing_mode_t::IGNORE;
@@ -389,7 +517,13 @@ class edge_plugin_t : public wf::plugin_interface_t
         // the app's touch points are gone already after a recognised swipe.
         const int id = ev->event->touch_id;
         const bool left_cancelled = swipe.owns(id) && (swipe.edge() == edge_t::LEFT) && swipe.cancelled();
-        if (swipe.up(id))
+        const bool ended_swipe = swipe.up(id);
+        if (id == held_id)
+        {
+            settle(held_focus_after_lift(ended_swipe)); // a tap in the strip: focused now
+        }
+
+        if (ended_swipe)
         {
             if (swipe.edge() == edge_t::LEFT)
             {

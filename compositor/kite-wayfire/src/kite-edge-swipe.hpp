@@ -454,6 +454,64 @@ inline back_choice_t choose_back_target(const back_candidate_t& active,
     return c;
 }
 
+/** Wayfire focuses and raises what a finger lands on at the very touch-down
+ *  (wm.cpp: wayfire_focus's tap gesture completes on the down), before a
+ *  swipe from the edge can be told from a tap. With a maximised window behind
+ *  the app in front, the strip lies over that window, and it came forward for
+ *  a moment on every edge swipe (owner, 2026-12-07). So in a strip that focus
+ *  is held back while the touch may still be a swipe, and given afterwards
+ *  if it is not one.
+ *
+ *  HOLD it when the touch is WATCHED (it started in a strip), lands ON_SURFACE
+ *  (an app's or the desktop's own surface: never a window's title bar or
+ *  border, whose move or resize must start at the down), on something that
+ *  TAKES_KEYBOARD, and that IS_ACTIVE not already (then nothing would change). */
+inline bool hold_focus(bool watched, bool on_surface, bool takes_keyboard, bool is_active)
+{
+    return watched && on_surface && takes_keyboard && !is_active;
+}
+
+/** What becomes of a held focus. */
+enum class held_focus_t
+{
+    WAIT,  // the touch may still be an edge swipe
+    FOCUS, // it is not one after all: focus what it landed on, as Wayfire would have
+    DROP,  // it is one: the swipe's own rules decide the keyboard
+};
+
+/** The held focus after the watched finger's motion gave RESULT. */
+inline held_focus_t held_focus_after_motion(edge_swipe_t::result_t result)
+{
+    switch (result)
+    {
+      case edge_swipe_t::RECOGNISED:
+      case edge_swipe_t::SWIPING:
+        return held_focus_t::DROP;
+      case edge_swipe_t::IDLE:
+        return held_focus_t::FOCUS; // too slow, along the edge or outwards
+      case edge_swipe_t::WATCHING:
+        break;
+    }
+
+    return held_focus_t::WAIT;
+}
+
+/** The held focus as the watched finger lifts: ENDED_SWIPE is what
+ *  edge_swipe_t::up() returned (a recognised swipe ended). A tap in the strip
+ *  focuses on the lift; a swipe drops it. */
+inline held_focus_t held_focus_after_lift(bool ended_swipe)
+{
+    return ended_swipe ? held_focus_t::DROP : held_focus_t::FOCUS;
+}
+
+/** The held focus when a second finger comes before the swipe is
+ *  recognised (RECOGNISED: it was already): not an edge swipe, so the first
+ *  finger focuses what it landed on, as Wayfire would have at its down. */
+inline held_focus_t held_focus_after_second_finger(bool recognised)
+{
+    return recognised ? held_focus_t::DROP : held_focus_t::FOCUS;
+}
+
 /** What has the keyboard as a left-edge swipe ends. */
 enum class focus_now_t
 {

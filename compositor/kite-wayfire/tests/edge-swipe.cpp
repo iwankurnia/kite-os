@@ -308,5 +308,29 @@ int main()
         std::puts("edge-swipe: all cases hold");
     }
 
+    // Wayfire's focus at a touch-down in a strip is held while it may be a
+    // swipe (owner, 2026-12-07: the app in front lost focus for a moment).
+    {
+        using H = kite::held_focus_t;
+        expect(kite::hold_focus(true, true, true, false), "strip, over a window behind: held");
+        expect(!kite::hold_focus(false, true, true, false), "not in a strip: Wayfire focuses as always");
+        expect(!kite::hold_focus(true, false, true, false), "a title bar or border: not held (move and resize start at the down)");
+        expect(!kite::hold_focus(true, true, false, false), "the taskbar (no keyboard): not held");
+        expect(!kite::hold_focus(true, true, true, true), "the app in front itself: nothing to hold");
+        expect(kite::held_focus_after_motion(R::WATCHING) == H::WAIT, "watching: still held");
+        expect(kite::held_focus_after_motion(R::RECOGNISED) == H::DROP, "recognised: dropped");
+        expect(kite::held_focus_after_motion(R::SWIPING) == H::DROP, "swiping: dropped");
+        expect(kite::held_focus_after_motion(R::IDLE) == H::FOCUS, "not a swipe after all: focused");
+        expect(kite::held_focus_after_lift(false) == H::FOCUS, "a tap in the strip: focused on the lift");
+        expect(kite::held_focus_after_lift(true) == H::DROP, "a swipe ended: dropped");
+        expect(kite::held_focus_after_second_finger(false) == H::FOCUS, "second finger before recognition: focused");
+        expect(kite::held_focus_after_second_finger(true) == H::DROP, "second finger after recognition: dropped");
+
+        // A slow press in the left strip stops being a swipe: focus then.
+        auto s = chromebook();
+        expect(s.down(0, 0, 2, 400), "left strip watched");
+        expect(kite::held_focus_after_motion(s.motion(0, 800, 3, 400)) == H::FOCUS, "too slow: focused");
+    }
+
     return failures ? 1 : 0;
 }
