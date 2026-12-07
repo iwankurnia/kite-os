@@ -57,7 +57,8 @@ phonectl connect ADDR            # an already-paired phone at ip:port
   previous video in TikTok, Reels and Shorts). The switch left of minimise sets how the app fits its window:
   **following the window** (the default: it lays out again when you resize it) or **the phone's own size**
   (for apps such as TikTok that come out too big when they follow it). The app reopens the new way, and KiteOS
-  remembers the choice for that app (`~/.config/kite/phone-fit`, or `phonectl fit APP-ID`).
+  remembers the choice for that app (`~/.config/kite/phone-fit`, or `phonectl fit APP-ID`). The button beside
+  it shows the app on the **whole screen**; **F11** brings the window back.
 - **The taskbar** shows the phone beside Wi-Fi while it is connected, with how quickly it answers ("19 ms";
   "USB" on a cable).
 - **The phone's status** is beside its name in the Phone app and at the top of Quick settings (only while it is

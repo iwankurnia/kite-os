@@ -125,7 +125,8 @@ enum class button_t
     MAXIMIZE,
     CLOSE,
     BACK,     // a KiteOS Phone window's Android Back, at the left (kite-phone-back.hpp)
-    FIT,      // a KiteOS Phone window's fit switch, left of minimise (kite-phone-back.hpp)
+    FIT,      // a KiteOS Phone window's fit switch, left of full screen (kite-phone-back.hpp)
+    FULLSCREEN, // a KiteOS Phone window's full screen, left of minimise (F11 leaves it)
 };
 
 enum class part_t
@@ -506,11 +507,11 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
     int button_count() const
     {
-        return (with_minimize ? 3 : 2) + (with_back ? 1 : 0);
+        return (with_minimize ? 3 : 2) + (with_back ? 2 : 0);
     }
 
-    // The button at index i from the right (0 = close; a phone window's fit
-    // switch is the last, left of minimise).
+    // The button at index i from the right (0 = close; a phone window's full
+    // screen comes left of minimise, its fit switch last).
     button_t button_at_index(int i) const
     {
         if (i == 0)
@@ -523,12 +524,13 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             return button_t::MAXIMIZE;
         }
 
-        if ((i == 2) && with_minimize)
+        const int base = with_minimize ? 3 : 2;
+        if (i < base)
         {
             return button_t::MINIMIZE;
         }
 
-        return button_t::FIT;
+        return (i == base) ? button_t::FULLSCREEN : button_t::FIT;
     }
 
     // As in Windows 11, the cells run edge to edge, from the window's top
@@ -732,6 +734,17 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             wf::get_core().emit(&sig);
             break;
           }
+
+          case button_t::FULLSCREEN:
+            // the whole screen (owner, 2026-12-08); F11 (KiteOS's
+            // toggle_fullscreen) brings the window back. A phone app that
+            // follows its window lays itself out for the screen.
+            if (v->get_output())
+            {
+                wf::get_core().default_wm->fullscreen_request(v, v->get_output(), true);
+            }
+
+            break;
 
           case button_t::FIT:
           {
@@ -964,6 +977,24 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             cairo_move_to(cr, x0 + s - 0.5, y0 - 0.5);
             cairo_line_to(cr, x0 - 0.5, cy);
             cairo_line_to(cr, x0 + s - 0.5, y1 + 0.5);
+            cairo_stroke(cr);
+            break;
+
+          case button_t::FULLSCREEN:
+            // four corners, as in the full-screen symbol of video players
+            cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE);
+            cairo_move_to(cr, x0, y0 + 3);
+            cairo_line_to(cr, x0, y0);
+            cairo_line_to(cr, x0 + 3, y0);
+            cairo_move_to(cr, x1 - 3, y0);
+            cairo_line_to(cr, x1, y0);
+            cairo_line_to(cr, x1, y0 + 3);
+            cairo_move_to(cr, x1, y1 - 3);
+            cairo_line_to(cr, x1, y1);
+            cairo_line_to(cr, x1 - 3, y1);
+            cairo_move_to(cr, x0 + 3, y1);
+            cairo_line_to(cr, x0, y1);
+            cairo_line_to(cr, x0, y1 - 3);
             cairo_stroke(cr);
             break;
 

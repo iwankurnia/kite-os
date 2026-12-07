@@ -26,7 +26,9 @@ echo "  ok   ${#py[@]} Python files compile"
 find packages -name __pycache__ -prune -exec rm -rf {} +
 echo "  ok"
 echo "== package build"
-d=$(mktemp -d); scripts/build-packages.sh "$d"; rm -rf "$d"
+# (no download of the phone tools here: the tests run offline, without curl;
+# the release's own package build fetches and checks them)
+d=$(mktemp -d); KITE_NO_PHONE_TOOLS=1 scripts/build-packages.sh "$d"; rm -rf "$d"
 tests/test-system.sh
 tests/test-hardware.sh
 tests/test-bios.sh

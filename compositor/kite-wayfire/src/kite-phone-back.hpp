@@ -9,7 +9,8 @@
 // screen size. kite-phone remembers the apps kept at the phone's size, one
 // package name a line, in ~/.config/kite/phone-fit; kite-decor reads it to
 // draw the switch and runs `phonectl fit APP-ID` when it is clicked (the app
-// reopens the other way).
+// reopens the other way). A full-screen button sits beside it (kite-decor
+// alone: Wayfire's fullscreen request; F11 leaves it).
 #pragma once
 
 #include <cstdlib>
