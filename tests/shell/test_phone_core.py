@@ -224,6 +224,7 @@ def test_scrcpy_env():
     assert "SDL_VIDEO_DRIVER" not in sessions.scrcpy_env({}, "a", "b.c", "/adb", drivers=set())
     assert "LIBGL_ALWAYS_SOFTWARE" not in sessions.scrcpy_env({}, "a", "b.c", "/adb", drivers={"i915"})
     assert sessions.scrcpy_env({}, "a", "b.c", "/adb", drivers={"vmwgfx"})["LIBGL_ALWAYS_SOFTWARE"] == "1"
+    assert sessions.scrcpy_env({}, "a", "b.c", "/adb", drivers=set())["SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY"] == "1"
 
 
 def test_gpu_drivers(tmp_path):
@@ -409,10 +410,12 @@ def test_windows_take_the_phones_shape():
     # the phone's own screen as the display (apps such as TikTok size things
     # by the main screen), the video scaled to this laptop's window
     assert sessions.new_display(infinix, 1.25, 864.0, follow=False) == ("1080x2400/420", (432, 968))
-    # following the window (the default): the window's pixels at the
-    # phone's density scaled to them, the same 411 dp wide
-    assert sessions.new_display(infinix, 1.25, 864.0) == ("432x968/168", None)
-    assert round(432 * 160 / 168) == 411
+    # following the window (the default): KiteOS's own size, one dp a point
+    # in the screen's pixels (200 dpi at 125 %), the phone's 411 dp wide, as
+    # tall as the screen allows
+    assert sessions.new_display(infinix, 1.25, 864.0) == ("512x968/200", None)
+    assert sessions.window_points(1.25, 864.0, (411, 914), follow=True) == (410, 774)
+    assert sessions.follow_display(1, None, (411, 914)) == "408x912/160"         # room enough: the phone's height
     assert sessions.window_points(1.25, 864.0, sessions.phone_screen_dp(infinix)) == (346, 774)
     assert sessions.new_display(None, 1.25) == ("448x800/200", None)
     over = "Physical size: 1080x2400\nOverride size: 720x1600\nPhysical density: 420\nOverride density: 320"
@@ -464,9 +467,11 @@ def test_away_phone_found_by_its_announced_name():
 
 
 def test_companion_link_words():
-    assert companion.read_state(b'{"auto_connect":true,"lock":true}') == {"auto_connect": True, "lock": True}
-    assert companion.read_state(b'{"auto_connect":true}') == {"auto_connect": True, "lock": False}
-    assert companion.read_state(b"") == {"auto_connect": False, "lock": False}
+    no = {"usb_on_demand": False}
+    assert companion.read_state(b'{"auto_connect":true,"lock":true}') == dict(no, auto_connect=True, lock=True)
+    assert companion.read_state(b'{"auto_connect":true}') == dict(no, auto_connect=True, lock=False)
+    assert companion.read_state(b"") == dict(no, auto_connect=False, lock=False)
+    assert companion.read_state(b'{"auto_connect":true,"lock":true,"usb_on_demand":true}')["usb_on_demand"]
     args = companion.connected_args(150, "eyvan's laptop")
     assert args[:4] == ["am", "broadcast", "-a", "org.kiteos.phone.companion.CONNECTED"]
     assert args[4:10] == ["-p", "org.kiteos.phone.companion", "--ei", "for", "150", "--es"]
@@ -568,3 +573,10 @@ def test_fit_is_remembered_per_app(tmp_path):
     with open(path, "a") as f:
         f.write("not a package!\n")
     assert sessions.kept_phone_size(path) == {"com.zhiliaoapp.musically"}
+
+
+def test_encoder_settings_for_a_steady_stream():
+    a = sessions.scrcpy_args("s", "com.x", "X", size="512x968/200")
+    assert "--video-codec-options=priority:int=0,i-frame-interval:int=60,latency:int=1" in a
+    b = sessions.scrcpy_args("s", "com.x", "X", size="512x968/200", encoder_options=False)
+    assert not any(x.startswith("--video-codec-options") for x in b)

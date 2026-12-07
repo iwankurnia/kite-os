@@ -625,7 +625,9 @@ class Card:
         cr.restore()
         current = self.index == view.current
         hover = self.hover
-        if view.drop_hover == self.index:
+        # (the taskbar's desktops flyout, deskflyout.Flyout, draws these
+        # thumbnails too and takes no drops: it has no drop_hover)
+        if getattr(view, "drop_hover", -1) == self.index:
             # a window tile is held over this desktop: letting go moves it here
             colour = accent(area)
             rounded(cr, 0.5, 0.5, w - 1, h - 1, radius)

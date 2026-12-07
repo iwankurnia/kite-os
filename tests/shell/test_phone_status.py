@@ -83,6 +83,8 @@ def test_taskbar_phone_icon_and_tooltip():
     assert panel.status_icons(net, vol, bat) == [net["icon"], vol["icon"], bat["icon"]]      # no phone
     phone = {"name": "Iwan's HOT 60 Pro+", "connected": True, "wifi": True, "battery": 82, "charging": True}
     assert panel.status_icons(net, vol, bat, phone=phone) == ["phone-symbolic", net["icon"], vol["icon"], bat["icon"]]
+    # not connected: no phone on the taskbar at all
+    assert panel.status_icons(net, vol, bat, phone=dict(phone, connected=False)) == [net["icon"], vol["icon"], bat["icon"]]
     assert phonelink.tooltip_line(phone) == "Iwan's HOT 60 Pro+: connected by Wi-Fi, battery 82 %, charging"
     assert phonelink.tooltip_line(dict(phone, connected=False)) == "Iwan's HOT 60 Pro+: not connected"
     assert phonelink.tooltip_line(dict(phone, wifi=False, battery=None)) == "Iwan's HOT 60 Pro+: connected by cable"

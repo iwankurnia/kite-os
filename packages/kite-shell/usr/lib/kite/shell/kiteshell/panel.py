@@ -78,15 +78,15 @@ def status_icons(network, volume, battery, flight=False, phone=None):
     battery only with one. In flight mode a plane takes the network's place,
     or stands before it when a connection is up again (Wi-Fi switched back
     on in flight mode, a cable). PHONE (kiteshell.phonelink's state): the
-    KiteOS Phone phone's icon first, left of the network's (owner,
-    2026-12-08), while one is paired."""
+    KiteOS Phone phone's icon first, left of the network's, only while it
+    is connected (owner, 2026-12-08)."""
     net = network["icon"] if network else "network-offline-symbolic"
     if flight:
         connected = bool(network) and network.get("detail") not in ("Off", "Not connected", "Connecting")
         icons = [PLANE, net] if connected else [PLANE]
     else:
         icons = [net]
-    if phone:
+    if phone and phone.get("connected"):
         icons.insert(0, PHONE_ICON)
     icons.append(volume["icon"] if volume else "audio-volume-muted-symbolic")
     if battery:
@@ -900,14 +900,12 @@ class Panel:
             if i < len(names):
                 image.set_from_icon_name(names[i], Gtk.IconSize.MENU)
                 image.set_pixel_size(STATUS_ICON)
-                # the phone's icon is dimmed while it is away
-                image.set_opacity(0.45 if names[i] == PHONE_ICON and not (phone or {}).get("connected") else 1.0)
                 image.show()
             else:
                 image.hide()
         self.show_phone_speed(names, phone)
         tip = status.tooltip() if status else "Quick settings"
-        if phone:
+        if phone and phone.get("connected"):
             from . import phonelink
             tip += "\n" + phonelink.tooltip_line(phone)
         if self.flight:

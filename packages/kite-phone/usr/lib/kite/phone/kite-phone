@@ -106,9 +106,61 @@ def make_app():
                         cr.rectangle(ox + x * cell, oy + y * cell, cell, cell)
             cr.fill()
 
+    class PhoneArt(Gtk.DrawingArea):
+        """The phone, drawn as Phone Link shows one: a rounded frame and its
+        screen, lit in the accent colour while it is connected, dark while
+        it is away."""
+
+        def __init__(self):
+            super().__init__()
+            self.set_size_request(96, 176)
+            self.set_halign(Gtk.Align.CENTER)
+            self.connected = False
+            self.connect("draw", self.on_draw)
+
+        def set_connected(self, on):
+            if on != self.connected:
+                self.connected = on
+                self.queue_draw()
+
+        @staticmethod
+        def rounded(cr, x, y, w, h, r):
+            import math
+            cr.new_sub_path()
+            cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+            cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+            cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+            cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+            cr.close_path()
+
+        def on_draw(self, _w, cr):
+            import cairo
+            ctx = self.get_style_context()
+            fg = ctx.get_color(Gtk.StateFlags.NORMAL)
+            ok, accent = ctx.lookup_color("theme_selected_bg_color")
+            w, h = self.get_allocated_width(), self.get_allocated_height()
+            pw, ph = 88, 172
+            x, y = (w - pw) / 2.0, (h - ph) / 2.0
+            self.rounded(cr, x, y, pw, ph, 16)                       # the frame
+            cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.85)
+            cr.fill()
+            sx, sy, sw, sh = x + 4, y + 4, pw - 8, ph - 8            # the screen
+            self.rounded(cr, sx, sy, sw, sh, 12)
+            if self.connected and ok:
+                g = cairo.LinearGradient(sx, sy, sx + sw, sy + sh)
+                g.add_color_stop_rgba(0, accent.red, accent.green, accent.blue, 1.0)
+                g.add_color_stop_rgba(1, accent.red * 0.55, accent.green * 0.55, accent.blue * 0.75, 1.0)
+                cr.set_source(g)
+            else:
+                cr.set_source_rgba(0.16, 0.16, 0.18, 1.0)
+            cr.fill()
+            cr.arc(x + pw / 2.0, y + 11, 2.5, 0, 6.2832)              # the camera
+            cr.set_source_rgba(0, 0, 0, 0.85)
+            cr.fill()
+
     class PhoneWindow(kiteui.Window):
         def __init__(self, app):
-            super().__init__(application=app, title="Phone", default_size=(760, 600))
+            super().__init__(application=app, title="Phone", default_size=(980, 640))
             self.set_icon_name("phone")
             self.proxy = None
             self.state = {}
@@ -143,17 +195,15 @@ def make_app():
             self.search.connect("search-changed", lambda *_: self.fill_apps())
             self.search.set_no_show_all(True)
             self.set_centre(self.search)
-            self.settings_button = kiteui.round_button("emblem-system-symbolic", "Phone settings")
-            self.settings_button.connect("clicked", lambda *_: self.open_settings(True))
+            # Phone settings sit at the foot of the phone's column (build_apps)
+            self.settings_button = Gtk.Button()     # kept for show_page; never shown
             self.settings_button.set_no_show_all(True)
-            self.header.pack_end(self.settings_button)
             self.back_button = kiteui.round_button("go-previous-symbolic", "Back")
             self.back_button.connect("clicked", lambda *_: self.open_settings(False))
             self.back_button.set_no_show_all(True)
             self.header.pack_start(self.back_button)
             # no_show_all keeps show_all() off the buttons' icons too: shown
             # here, so the buttons come up with them (shown by show_page)
-            self.settings_button.get_child().show()
             self.back_button.get_child().show()
 
             self.connect_agent()
@@ -228,16 +278,25 @@ def make_app():
                                steps, expander, width=560)
 
         def build_apps(self):
-            # its own two labels: kiteui.page_title leaves the subtitle out when empty
-            self.phone_name = kiteui.label("Phone", "kite-title")
-            self.phone_state = kiteui.label("", "kite-subtitle", wrap=True)
+            """Laid out as Windows 11's Phone Link (owner, 2026-12-08): the
+            phone in a column at the left (its picture, name, status, link,
+            the apps open here and its settings), its apps at the right."""
+            self.phone_art = PhoneArt()
+            self.phone_name = kiteui.label("Phone", "kite-title", wrap=True, xalign=0.5)
+            self.phone_name.set_justify(Gtk.Justification.CENTER)
+            self.phone_name.set_lines(2)            # a long name on two lines, then cut
+            self.phone_name.set_ellipsize(3)
+            self.phone_name.set_max_width_chars(18)
+            self.phone_android = kiteui.label("", "kite-muted", xalign=0.5)
+            self.phone_state = kiteui.label("", "kite-subtitle", wrap=True, xalign=0.5)
+            self.phone_state.set_justify(Gtk.Justification.CENTER)
             self.phone_title = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             self.phone_title.pack_start(self.phone_name, False, False, 0)
-            self.phone_title.pack_start(self.phone_state, False, False, 0)
+            self.phone_title.pack_start(self.phone_android, False, False, 0)
             # the phone's own state as in Android's status bar, at the right of
             # its name (GetPhoneStatus); the link goes in the line under the name
             # one soft pill: Wi-Fi, mobile (only with a mobile network), battery
-            self.status_bar = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER, halign=Gtk.Align.END)
+            self.status_bar = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
             self.status_bar.get_style_context().add_class("kite-phone-status")
             self.wifi_icon = Gtk.Image.new_from_icon_name("network-wireless-offline-symbolic", Gtk.IconSize.MENU)
             self.mobile_icon = Gtk.Image.new_from_icon_name("network-cellular-offline-symbolic", Gtk.IconSize.MENU)
@@ -249,32 +308,63 @@ def make_app():
             self.battery_text.set_valign(Gtk.Align.CENTER)
             for w in (self.wifi_icon, self.mobile_icon, self.battery_icon, self.battery_text):
                 self.status_bar.pack_start(w, False, False, 0)
-            self.status_bar.set_margin_start(2)
             self.status_bar.set_no_show_all(True)
             self.status_timer = 0
             self.link_words = ""
             self.sessions_card = kiteui.Card()
             self.flow = Gtk.FlowBox(homogeneous=True, selection_mode=Gtk.SelectionMode.NONE,
-                                    max_children_per_line=8, min_children_per_line=3,
-                                    row_spacing=6, column_spacing=6)
+                                    max_children_per_line=10, min_children_per_line=3,
+                                    row_spacing=6, column_spacing=6, valign=Gtk.Align.START)
             self.flow.connect("child-activated", self.on_app_activated)
             self.apps_empty = kiteui.label("", "kite-muted", wrap=True, xalign=0.5)
-            header = Gtk.Box(spacing=16)
             css = Gtk.CssProvider()
             css.load_from_data(b""".kite-phone-status { background-color: alpha(@theme_fg_color, 0.06);
                 border-radius: 999px; padding: 7px 14px; }
-                .kite-phone-status label { margin: 0; }""")
-            Gtk.StyleContext.add_provider_for_screen(header.get_screen() or self.get_screen(), css,
+                .kite-phone-status label { margin: 0; }
+                .kite-phone-side { background-color: alpha(@theme_fg_color, 0.03);
+                    border-right: 1px solid alpha(@theme_fg_color, 0.08); }""")
+            Gtk.StyleContext.add_provider_for_screen(self.get_screen(), css,
                                                      Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-            header.pack_start(self.phone_title, True, True, 0)
-            header.pack_start(self.status_bar, False, False, 0)
             # while the phone is away: try to reach it now
             self.reconnect_button = kiteui.pill_button("Reconnect", compact=True)
-            self.reconnect_button.set_valign(Gtk.Align.CENTER)
+            self.reconnect_button.set_halign(Gtk.Align.CENTER)
             self.reconnect_button.connect("clicked", self.on_reconnect)
             self.reconnect_button.set_no_show_all(True)
-            header.pack_start(self.reconnect_button, False, False, 0)
-            return kiteui.page(header, self.sessions_card, self.apps_empty, self.flow, width=900)
+            settings = kiteui.pill_button("Phone settings", icon="emblem-system-symbolic", flat=True)
+            settings.set_halign(Gtk.Align.CENTER)
+            settings.connect("clicked", lambda *_: self.open_settings(True))
+            self.sessions_label = kiteui.section_label("Open on this computer")
+            self.sessions_label.set_no_show_all(True)
+
+            # the phone's column
+            side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            side.set_size_request(280, -1)
+            side.get_style_context().add_class("kite-phone-side")
+            top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=20)
+            top.set_margin_top(28)
+            for w in (self.phone_art, self.phone_title, self.status_bar, self.phone_state,
+                      self.reconnect_button, self.sessions_label, self.sessions_card):
+                top.pack_start(w, False, False, 0)
+            scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+            scroll.add(top)
+            side.pack_start(scroll, True, True, 0)
+            settings.set_margin_bottom(14)
+            side.pack_start(settings, False, False, 0)
+
+            # its apps
+            self.apps_title = kiteui.label("Apps", "kite-title")
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=24)
+            body.pack_start(self.apps_title, False, False, 0)
+            body.pack_start(self.apps_empty, False, False, 0)
+            body.pack_start(self.flow, False, False, 0)
+            right = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+            right.add(body)
+            self.apps_scroll = right
+
+            page = Gtk.Box()
+            page.pack_start(side, False, False, 0)
+            page.pack_start(right, True, True, 0)
+            return page
 
         def build_settings(self):
             # Connection
@@ -503,7 +593,9 @@ def make_app():
                 words += " by Wi-Fi" if ph["wifi"] else " by cable"
             if ph.get("refreshing"):
                 words += ". Reading its apps..."
-            sub = "Android %s. %s" % (ph["android"], words) if ph["android"] else words
+            sub = words
+            self.phone_android.set_text("Android %s" % ph["android"] if ph["android"] else "")
+            self.phone_art.set_connected(ph["state"] == "device")
             self.phone_name.set_text(ph["name"])
             self.state_line = sub
             if ph["state"] != "device":
@@ -516,8 +608,11 @@ def make_app():
                 close.connect("clicked", lambda _b, s=s: self.call("CloseApp", s["phone"], s["package"]))
                 self.sessions_card.add_row(kiteui.Row(s["label"], "Open in a window", icon="phone",
                                                       control=close))
+            # (show_all only with rows: it would show the empty card's line too)
+            if self.state["sessions"]:
+                self.sessions_card.show_all()
             self.sessions_card.set_visible(bool(self.state["sessions"]))
-            self.sessions_card.show_all()
+            self.sessions_label.set_visible(bool(self.state["sessions"]))
             self.call("ListApps", ph["id"], done=self.on_apps)
             self.ask_status()
 
@@ -567,15 +662,19 @@ def make_app():
             for w in (self.wifi_icon, self.battery_icon, self.battery_text, self.status_bar):
                 w.show()
             self.mobile_icon.set_visible(bool(st.get("mobile")))
-            # the link's answer time joins the line under the name
+            # the link's answer time joins the line under the status
             if link.get("ms") is not None:
                 self.link_words = " · %d ms" % link["ms"]
                 self.show_state_line()
 
         def on_apps(self, text):
+            first = not self.apps
             self.apps = json.loads(text)
             self.apps_for = self.phone["id"] if self.phone else None
             self.fill_apps()
+            if first:
+                # the list starts at its top (focus on an app had scrolled it down)
+                GLib.idle_add(lambda: self.apps_scroll.get_vadjustment().set_value(0) or False)
 
         def fill_apps(self):
             for c in self.flow.get_children():

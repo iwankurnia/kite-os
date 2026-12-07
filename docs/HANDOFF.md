@@ -1067,8 +1067,27 @@ In short:
     step in phone windows; the **Back** button kite-decor now draws on a phone window's title bar ends there as
     a right click (scrcpy's Back). The phone's icon sits in the taskbar's status pill (kiteshell/phonelink.py,
     dimmed while away; no polling). Built on GitHub, not yet tried.
-  - Companion (iwankurnia/kite-phone-companion, Compose + Material 3) is at 1.0.20 on main; no release yet:
+  - Companion (iwankurnia/kite-phone-companion, Compose + Material 3) is at 1.0.23 on main; no release yet:
     a release must be pinned in `scripts/phone-tools.conf` before kite-phone ships (test builds used a local pin).
+- **Later on 2026-12-08 (same machine):**
+  - Each phone app **follows its window** by default (`--flex-display` at the phone's density scaled to the
+    window: 432 px at 168 dpi = the phone's 411 dp) or keeps **the phone's own size** (the earlier way, for
+    apps like TikTok). Per package in `~/.config/kite/phone-fit`; the switch on the title bar (kite-decor,
+    left of minimise) runs `phonectl fit APP-ID` → `ToggleFit`, which reopens the app. Back on the title bar
+    works since kite-phone-keys sends its right click after the click on the bar is over (an idle call);
+    kite-decor decides Back again when the app id comes after the frame. Plug-ins 114ad2a installed here.
+  - Taskbar: the phone left of Wi-Fi only while connected, with its response time (one ping every 30 s while
+    connected, "USB" on a cable); taskbar and Quick settings never start the agent (DO_NOT_AUTO_START).
+  - Loading window: kite-decor's bar drawn in GTK (Back, title on the left).
+  - Start: sticky section titles (pinned copy over the list, full width, line and soft shadow), 10 pt bold.
+  - Companion 1.0.21-1.0.23: **debugging on demand** (USB and wireless on at a remembered Wi-Fi, a computer's
+    USB cable or the tile; off when no computer comes within 15 min, 10 min after it lets go, or with no Wi-Fi
+    and no cable); several icons in one read (`icons/a+b+...`; the agent falls back to one a read).
+    The off path is being tried on the Infinix (2026-12-08, 03:20-03:50): reading the companion's state
+    reopens debugging, so a test must not read it.
+  - Phone app laid out like Windows 11's Phone Link: the phone in a column at the left (drawn phone, name,
+    status, link, Reconnect, apps open here, Phone settings), its apps at the right. Photos and notifications
+    as tabs are the next step, not started.
 
 - **1.1.0 (owner, 2026-12-07): scrcpy and adb inside the package.** `scripts/fetch-phone-tools.sh` (run by
   `build-packages.sh`) fetches the release pinned in `scripts/phone-tools.conf`, checks its SHA-256 and puts

@@ -73,11 +73,13 @@ def new_display(screen=None, scale=1.0, room=None, follow=True):
     on the window's title bar, remembered per app, FIT_FILE):
 
     FOLLOW (the default): the display is the window, and follows it when it
-    is resized (--flex-display, None for the window): the window's pixels
-    at the phone's density scaled to them, so the app lays out in the
-    phone's dp as on the phone (1080 px at 420 dpi in a 432 px window: 432 px
-    at 168 dpi, 411 dp either way). Apps that size things by the phone's
-    main screen (TikTok) come out too big this way: those are kept at
+    is resized (--flex-display, None for the window), at KiteOS's own size:
+    one dp a point (follow_display, in the screen's own pixels: 200 dpi at
+    125 %), the phone's width in dp, as tall as the screen allows. Shrinking the phone's whole tall shape to fit made
+    everything 15 % smaller than KiteOS's own text (owner, 2026-12-08: "why
+    it looks so small"); a following display need not be the phone's shape.
+    Apps that size things by the phone's main screen come out too big this
+    way: those are kept at
 
     the phone's own size: with the phone's own screen (w px, h px, dpi) the virtual display is that
     screen exactly, so every app agrees on its size: some (TikTok) take their
@@ -95,8 +97,22 @@ def new_display(screen=None, scale=1.0, room=None, follow=True):
     window = display_size(scale, room, phone_screen_dp(screen)).split("/")[0]
     ww, wh = (int(x) for x in window.split("x"))
     if follow:
-        return "%dx%d/%d" % (ww, wh, max(80, round(d * ww / float(w)))), None
+        return follow_display(scale, room, phone_screen_dp(screen)), None
     return "%dx%d/%d" % (w, h, d), (ww, wh)
+
+
+def follow_display(scale=1.0, room=None, phone_dp=None):
+    """A following display's WIDTHxHEIGHT/DPI: one dp a point at SCALE
+    (KiteOS's own size), the phone's width in dp, its height or what the
+    screen's free height ROOM allows (not under 320 dp), multiples of 8."""
+    scale = min(max(float(scale or 1.0), 1.0), 4.0)
+    w_dp, h_dp = phone_dp or PHONE_DP
+    if room:
+        h_dp = min(h_dp, max(320, int(float(room) - TITLE_ROOM)))
+
+    def px(dp):
+        return max(8, int(round(dp * scale / 8.0)) * 8)
+    return "%dx%d/%d" % (px(w_dp), px(h_dp), round(160 * scale))
 
 
 # The apps kept at the phone's own size (new_display), one package name a
@@ -146,11 +162,12 @@ def parse_phone_screen(text):
     return w, h, d
 
 
-def window_points(scale=1.0, room=None, phone_dp=None):
-    """The app window's size in points: the phone display (display_size)
-    shown pixel for pixel on a screen of SCALE (scrcpy sizes its window in
-    pixels on Wayland, SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY)."""
-    size = display_size(scale, room, phone_dp).split("/")[0]
+def window_points(scale=1.0, room=None, phone_dp=None, follow=False):
+    """The app window's size in points: the phone display (display_size, or
+    follow_display for an app that follows its window) shown pixel for
+    pixel on a screen of SCALE (scrcpy sizes its window in pixels on
+    Wayland, SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY)."""
+    size = (follow_display if follow else display_size)(scale, room, phone_dp).split("/")[0]
     w, h = (int(x) for x in size.split("x"))
     scale = min(max(float(scale or 1.0), 1.0), 4.0)
     return int(round(w / scale)), int(round(h / scale))
@@ -300,9 +317,19 @@ def stream_profile(mode, how="wifi", link_mbps=None, quality=None):
     return fps, "%dM" % rate, buffer_ms
 
 
+# The phone's video encoder, for a steady stream over a jittery link (owner,
+# 2026-12-08: "best experience"; the Infinix's MediaTek H.265 and H.264 take
+# them): real-time priority; a key frame (the large ones) every 60 s instead
+# of scrcpy's 10, as over adb's TCP nothing is lost that one would repair,
+# and each was a burst a busy 2.4 GHz link stuttered on; no frame held back
+# inside the encoder. A phone whose encoder refuses them gets the window
+# again without them (kite-phoned, on_session_end).
+ENCODER_OPTIONS = "priority:int=0,i-frame-interval:int=60,latency:int=1"
+
+
 def scrcpy_args(serial, package, label, mode="balanced", audio=True, restart=False, size=None, window=None,
                 screen_off=False, rate=None, codec="h264", buffer_ms=0, fps=None,
-                audio_rate="128K", audio_buffer_ms=AUDIO_BUFFER_MIN):
+                audio_rate="128K", audio_buffer_ms=AUDIO_BUFFER_MIN, encoder_options=True):
     mode_fps, most = PROFILES.get(mode, PROFILES["balanced"])
     fps = fps or mode_fps
     if mode == "saving":
@@ -333,7 +360,7 @@ def scrcpy_args(serial, package, label, mode="balanced", audio=True, restart=Fal
         "--video-buffer=%d" % max(0, int(buffer_ms or 0)),
         "--video-bit-rate=" + rate,
         "--no-terminal-title",
-    ]
+    ] + (["--video-codec-options=" + ENCODER_OPTIONS] if encoder_options else [])
     if not audio:
         args.append("--no-audio")
     else:
@@ -426,6 +453,9 @@ def scrcpy_env(base, phone_id, package, adb_path, server_path=None, drivers=None
     # the compositor stretched the picture: phone apps looked zoomed in and
     # soft (owner, 2026-12-08). Sized in real pixels instead, a 360 dp phone
     # display is 360 points wide, as sharp as the phone sends it.
+    # (Tried for apps that follow their window, 2026-12-08: sized in points,
+    # one pixel a point at 160 dpi, a third fewer pixels; the owner went back
+    # to the laptop's own pixels.)
     env["SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY"] = "1"
     env["ADB"] = adb_path
     if server_path:

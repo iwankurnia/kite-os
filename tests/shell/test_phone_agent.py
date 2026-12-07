@@ -1,6 +1,7 @@
 """kite-phoned's decisions with a fake adb: which phone is which, USB before
 Wi-Fi, one phone at a time, what LaunchApp refuses, pairing, forgetting and
 ending when idle. Needs python3-gi (no phone, adb or session bus)."""
+import json
 import os
 import sys
 import time
@@ -216,7 +217,11 @@ def test_quick_failure_is_retried_once(tmp_path, monkeypatch):
     s = a.sessions[("aq1serial", "com.x")]
     s.started = time.monotonic()
     a.on_session_end(Proc(False), None, s)
-    assert spawned == [False, True] and ("aq1serial", "com.x") in a.sessions
+    # first again without the encoder settings (a phone may refuse them), then restarted
+    assert spawned == [False, False] and not s.encoder_options and ("aq1serial", "com.x") in a.sessions
+    s.started = time.monotonic()
+    a.on_session_end(Proc(False), None, s)
+    assert spawned == [False, False, True] and ("aq1serial", "com.x") in a.sessions
     s.started = time.monotonic()
     s.log = "ERROR: Could not find any ADB device\n"
     a.on_session_end(Proc(False), None, s)          # the second quick failure is shown
@@ -714,7 +719,10 @@ def test_h265_falls_back_to_h264_once(tmp_path, monkeypatch):
         def get_exit_status(self):
             return 1
     a.on_session_end(Proc(), None, s)                  # failed at once with H.265
-    assert spawned == ["h264"] and a.reg.phones["aq1serial"]["codec"] == "h264"
+    assert spawned == ["h265"] and not s.encoder_options   # first: the same, without the encoder settings
+    s.started = ag.time.monotonic()
+    a.on_session_end(Proc(), None, s)                  # failed at once again
+    assert spawned == ["h265", "h264"] and a.reg.phones["aq1serial"]["codec"] == "h264"
 
 
 def test_cable_preference_and_switch_to_wifi(tmp_path, monkeypatch):
@@ -800,3 +808,78 @@ def test_fit_switch_reopens_the_app_the_other_way(tmp_path, monkeypatch):
     a.on_session_end(s.proc, None, s)
     assert started == [("aq1serial", "com.a", "AQ1")] and not a.messages   # reopened, quietly
     assert a.m_ToggleFit("aq1serial", "com.a") == "window" and sessions.kept_phone_size() == set()
+
+
+def bundle(icons):
+    out = b""
+    for name, png in icons.items():
+        out += len(name).to_bytes(4, "big") + name.encode() + len(png).to_bytes(4, "big") + png
+    return out
+
+
+def test_icons_read_many_at_once(tmp_path, monkeypatch):
+    # One read for up to ICONS_AT_ONCE icons (a round trip each took minutes
+    # over Wi-Fi); an older companion that has no bundle: one icon a read.
+    a, fake = make(tmp_path, monkeypatch)
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    monkeypatch.setattr(a, "ensure_companion", lambda serial: True)
+    png = ag.companion.PNG_MAGIC + b"icon"
+    pkgs = ["com.app%d" % i for i in range(45)]
+    catalog = json.dumps({"apps": [{"package": p, "label": p, "icon_hash": "h"} for p in pkgs]}).encode()
+    reads = []
+    old = {"on": False}
+
+    def shell(serial, *args, **kw):
+        uri = args[-1]
+        reads.append(uri)
+        if uri == ag.companion.CATALOG_URI:
+            return 0, catalog, ""
+        if "/icons/" in uri and not old["on"]:
+            return 0, bundle({p: png for p in uri.rsplit("/", 1)[1].split("+")}), ""
+        if "/icon/" in uri:
+            return 0, png, ""
+        return 0, b"Error: no such file", ""
+
+    fake.shell = shell
+    apps, icons = a.catalog_from_companion("aq1serial", "AQ1")
+    assert len(icons) == 45 and len(reads) == 3                 # the catalogue, 40, then 5
+    reads.clear()
+    old["on"] = True
+    apps, icons = a.catalog_from_companion("aq1serial", "AQ1")
+    assert len(icons) == 45 and len(reads) == 1 + 1 + 45        # one bundle tried, then one by one
+
+
+def test_parse_icon_bundle():
+    png = ag.companion.PNG_MAGIC + b"x"
+    assert ag.companion.parse_icon_bundle(bundle({"com.a": png, "com.b": png})) == {"com.a": png, "com.b": png}
+    assert ag.companion.parse_icon_bundle(b"Error: java.io.FileNotFoundException") == {}
+    cut = bundle({"com.a": png, "com.b": png})[:-3]
+    assert ag.companion.parse_icon_bundle(cut) == {"com.a": png}       # a cut-off read keeps what came whole
+    assert ag.companion.parse_icon_bundle(bundle({"com.a": b"GIF89a"})) == {}
+
+
+def test_usb_debugging_left_to_a_companion_that_switches_it(tmp_path, monkeypatch):
+    # Companion 1.0.24+: USB debugging on only with a computer's cable in
+    # (owner, 2026-12-08), so the computer no longer switches it on over Wi-Fi.
+    for state, expect in ((b'{"auto_connect":true,"lock":true,"usb_on_demand":true}', False),
+                          (b'{"auto_connect":true,"lock":true}', True)):
+        a, fake = make(tmp_path, monkeypatch)
+        monkeypatch.setattr(ag.GLib, "timeout_add_seconds", lambda *x: 1)
+        monkeypatch.setattr(ag, "idle", lambda f, *args: None)
+        monkeypatch.setattr(a, "measure_link", lambda pid: None)
+        monkeypatch.setattr(a, "status_worker", lambda pid, serial, wifi=False: None)
+        monkeypatch.setattr(a, "run_scrcpy_encoders", lambda serial: "")
+        fake.shell = lambda serial, *args, **kw: (0, state, "")
+        fake.run_real = fake.run
+
+        def run(*args, serial=None, timeout=20, binary=False):
+            if args[:2] == ("shell", "settings get global adb_enabled"):
+                fake.calls.append((serial,) + args)
+                return 0, "0\n", ""
+            return fake.run_real(*args, serial=serial, timeout=timeout, binary=binary)
+        fake.run = run
+        a.reg.phones["p1"] = {"name": "P", "screen": [1080, 2400, 420], "codec": "h264"}
+        a.auto_connect_worker("p1", "192.168.0.5:5555")
+        put = [c for c in fake.calls if "settings put global adb_enabled 1" in " ".join(c[1:])]
+        assert bool(put) is expect

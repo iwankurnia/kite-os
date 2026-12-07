@@ -39,15 +39,18 @@ GRANT = "android.permission.WRITE_SECURE_SETTINGS"
 
 
 def read_state(data):
-    """The state file -> {"auto_connect": bool, "lock": bool}; both False
-    for anything unexpected (an older companion has no state or no lock)."""
+    """The state file -> {"auto_connect", "lock", "usb_on_demand"}, all
+    False for anything unexpected (an older companion has no state, no lock,
+    or switches no USB debugging itself: 1.0.24 and later do, on with a
+    computer's cable and off without)."""
     try:
         state = json.loads(data.decode("utf-8") if isinstance(data, bytes) else data)
     except (ValueError, UnicodeDecodeError, AttributeError):
         state = None
     if not isinstance(state, dict):
         state = {}
-    return {"auto_connect": state.get("auto_connect") is True, "lock": state.get("lock") is True}
+    return {"auto_connect": state.get("auto_connect") is True, "lock": state.get("lock") is True,
+            "usb_on_demand": state.get("usb_on_demand") is True}
 
 
 def parse_state(data):
@@ -103,6 +106,41 @@ def awake_args(what, seconds=300):
 
 def icon_uri(package):
     return "content://%s/icon/%s" % (AUTHORITY, package)
+
+
+ICONS_AT_ONCE = 40      # icons in one read (companion 1.0.23 and later); the companion takes up to 60
+
+
+def icons_uri(packages):
+    """Several icons in one read: a round trip each took minutes over Wi-Fi."""
+    return "content://%s/icons/%s" % (AUTHORITY, "+".join(packages))
+
+
+def parse_icon_bundle(data):
+    """The icons read's bytes -> {package: png}: for each, the name's length
+    (4 bytes, big-endian), the name, the PNG's length, the PNG. Whatever is
+    not that (an older companion's error text, a cut-off read) ends it."""
+    out = {}
+    if not isinstance(data, bytes):
+        return out
+    i = 0
+    while i + 4 <= len(data):
+        n = int.from_bytes(data[i:i + 4], "big")
+        if not 0 < n <= 255 or i + 4 + n + 4 > len(data):
+            break
+        try:
+            name = data[i + 4:i + 4 + n].decode("ascii")
+        except UnicodeDecodeError:
+            break
+        i += 4 + n
+        size = int.from_bytes(data[i:i + 4], "big")
+        if size > MAX_ICON or i + 4 + size > len(data):
+            break
+        png = data[i + 4:i + 4 + size]
+        i += 4 + size
+        if good_png(png):
+            out[name] = png
+    return out
 
 
 def parse_version(text):

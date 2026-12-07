@@ -107,6 +107,7 @@ class Session:
         self.proc = None
         self.started = 0.0
         self.restarted = False
+        self.encoder_options = True     # sessions.ENCODER_OPTIONS (off when the phone refused them)
         self.closing = False
         self.log = ""
         self.splash = None      # the launch window (kite-phone-splash) until the app shows
@@ -637,11 +638,17 @@ class Agent:
         address = serial if adbmod.valid_address(serial) else pairing.address_of(self.adb.mdns(), phone_id, rec)
         if address:
             idle(self.reg.set_address, phone_id, address)
+        # the companion's state: auto-connect, its lock, who switches USB debugging
+        rc, data, _ = self.adb.shell(serial, "content", "read", "--uri", companion.STATE_URI,
+                                     timeout=15, binary=True)
+        state = companion.read_state(data if rc == 0 else b"")
         # USB debugging on (owner, 2026-12-08: plugging in should move the
         # connection to the cable; with it off the phone offers only MTP on
         # the cable). Its first USB connection asks "Allow USB debugging?" on
-        # the phone, once ("Always allow from this computer").
-        if adbmod.is_wifi(serial):
+        # the phone, once ("Always allow from this computer"). A companion
+        # that switches it on with the cable itself is left to it (owner,
+        # 2026-12-08: off when no cable is in).
+        if adbmod.is_wifi(serial) and not state["usb_on_demand"]:
             rc, out, _ = self.adb.run("shell", "settings get global adb_enabled", serial=serial, timeout=10)
             if rc == 0 and out.strip() == "0":
                 self.adb.run("shell", "settings put global adb_enabled 1", serial=serial, timeout=10)
@@ -662,9 +669,6 @@ class Agent:
         if phone_id not in self.reading:
             self.reading.add(phone_id)
             self.status_worker(phone_id, serial)
-        rc, data, _ = self.adb.shell(serial, "content", "read", "--uri", companion.STATE_URI,
-                                     timeout=15, binary=True)
-        state = companion.read_state(data if rc == 0 else b"")
         if state["lock"]:
             idle(self.link, phone_id)               # the companion keeps it awake itself
             return
@@ -1006,18 +1010,27 @@ class Agent:
             raise Failure("NoCompanion", "no catalogue")
         old = {a["package"]: a.get("icon_hash", "") for a in self.reg.apps(phone_id)}
         folder = registry.icons_dir(phone_id)
+        need = [a["package"] for a in apps if registry.valid_package(a["package"]) and not (
+            old.get(a["package"]) == a["icon_hash"] and a["icon_hash"] and
+            os.path.isfile(os.path.join(folder, a["package"] + ".png")))]
         icons = {}
-        for a in apps:
-            pkg = a["package"]
-            if not registry.valid_package(pkg):
-                continue
-            if old.get(pkg) == a["icon_hash"] and a["icon_hash"] and \
-                    os.path.isfile(os.path.join(folder, pkg + ".png")):
-                continue
-            rc, png, _ = self.adb.shell(serial, "content", "read", "--uri", companion.icon_uri(pkg),
-                                        timeout=10, binary=True)
-            if rc == 0 and companion.good_png(png):
-                icons[pkg] = png
+        bundles = True
+        for i in range(0, len(need), companion.ICONS_AT_ONCE):
+            part = need[i:i + companion.ICONS_AT_ONCE]
+            if bundles:
+                # many icons in one read (one round trip, one start of the reader on the phone)
+                rc, data, _ = self.adb.shell(serial, "content", "read", "--uri", companion.icons_uri(part),
+                                             timeout=60, binary=True)
+                got = companion.parse_icon_bundle(data) if rc == 0 else {}
+                icons.update({p: png for p, png in got.items() if p in part})
+                if got:
+                    continue
+                bundles = False         # an older companion: one icon a read
+            for pkg in part:
+                rc, png, _ = self.adb.shell(serial, "content", "read", "--uri", companion.icon_uri(pkg),
+                                            timeout=10, binary=True)
+                if rc == 0 and companion.good_png(png):
+                    icons[pkg] = png
         return apps, icons
 
     def run_scrcpy_encoders(self, serial):
@@ -1066,15 +1079,16 @@ class Agent:
     def spawn(self, s):
         if s.codec is None:
             s.codec = self.reg.phones.get(s.phone_id, {}).get("codec", "h264")
+        follow = s.package not in sessions.kept_phone_size()
         env = sessions.scrcpy_env(os.environ, s.phone_id, s.package, self.adb.path,
                                   server_path=adbmod.tool("scrcpy-server"))
         argv = [adbmod.tool("scrcpy")] + sessions.scrcpy_args(
             s.serial, s.package, s.label, sessions.power_mode(), audio=s.audio, restart=s.restarted,
             **dict(zip(("size", "window"),
                        sessions.new_display(self.phone_screen(s.phone_id), *sessions.screen(),
-                                            follow=s.package not in sessions.kept_phone_size()))),
+                                            follow=follow))),
             screen_off=self.settings["screen_off"],
-            codec=s.codec, **self.stream_settings(s.phone_id))
+            codec=s.codec, encoder_options=s.encoder_options, **self.stream_settings(s.phone_id))
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
         launcher.set_environ(["%s=%s" % kv for kv in env.items()])
         try:
@@ -1096,8 +1110,9 @@ class Agent:
         Ended when the app's own window opens (look_for_window), by scrcpy
         ending, or after SPLASH_MAX s."""
         icon = os.path.join(registry.icons_dir(s.phone_id), s.package + ".png")
-        argv = [SPLASH, "--size=%dx%d" % sessions.window_points(*sessions.screen(),
-                                                               phone_dp=self.phone_dp(s.phone_id)),
+        argv = [SPLASH, "--size=%dx%d" % sessions.window_points(
+                    *sessions.screen(), phone_dp=self.phone_dp(s.phone_id),
+                    follow=s.package not in sessions.kept_phone_size()),
                 sessions.app_id(s.phone_id, s.package), s.label]
         if os.path.isfile(icon):
             argv.append(icon)
@@ -1215,6 +1230,13 @@ class Agent:
         self.end_splash(s)
         quick = time.monotonic() - s.started < sessions.QUICK_FAIL
         key = (s.phone_id, s.package)
+        if not ok and not s.closing and quick and s.encoder_options and self.serial_of(s.phone_id):
+            # the phone's encoder may refuse sessions.ENCODER_OPTIONS: once
+            # without them, before anything else is given up
+            s.encoder_options = False
+            s.serial = self.serial_of(s.phone_id)
+            self.spawn(s)
+            return
         if not ok and not s.closing and quick and not s.restarted and self.serial_of(s.phone_id):
             s.restarted = True
             s.serial = self.serial_of(s.phone_id)
