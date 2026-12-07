@@ -40,14 +40,19 @@ IDLE_SAVING = 60
 # was just started by a click in Start (adb has not listed the phones yet),
 # or a Wi-Fi phone is still reconnecting.
 LAUNCH_WAIT = 15
-# A phone that drops off (Wi-Fi blip, adb reconnecting) keeps its apps in
-# Start this long before they are taken away.
-AWAY_GRACE = 20
 # The keep-awake screen on the phone (companion.awake_args) closes itself
 # AWAKE_FOR s after it was last renewed; the agent renews it every
 # AWAKE_RENEW s while windows are open (one adb call, 2 minutes apart).
 AWAKE_FOR = 300
 AWAKE_RENEW = 120
+LINK_FOR = 75           # the companion's lock service: connected for this long...
+LINK_RENEW = 30         # ...renewed this often (it closes its lock when the word lapses)
+# A paired Wi-Fi phone that is away: adb is asked every AWAY_CHECK s (60 in
+# Battery saver) whether it announces Wireless debugging again, and connected
+# to it if so (adb has no event for that). Only while a paired phone is away;
+# each look is one question to the local adb server, no network traffic.
+AWAY_CHECK = 15
+AWAY_CHECK_SAVING = 60
 SHELL_LIB = "/usr/lib/kite/shell"
 
 XML = """
@@ -116,8 +121,13 @@ class Agent:
         self.waiting = {}         # (phone id, package) -> when the wait ends (monotonic)
         self.settings = sessions.load_settings()
         self.shown = {}           # phone id -> its launchers are in Start
-        self.hide_timers = {}     # phone id -> GLib source taking them away
         self.keepers = {}         # phone id -> GLib source renewing its keep-awake screen
+        self.awake_connected = set()  # phones kept awake while connected (auto-connect on)
+        self.away_id = 0          # GLib source looking for a paired phone that is away
+        self.linked = {}          # phone id -> GLib source renewing "connected" (companion lock)
+        self.just_paired = set()  # phones to open the companion's setup on
+        self.rechecks = set()     # phones whose companion state is asked again in a minute
+        self.auto_checked = {}    # phone id -> the serial its auto-connect was read for
 
     # ---------------------------------------------------------------- D-Bus
     def export(self, bus):
@@ -331,13 +341,11 @@ class Agent:
                 s.closing = True
                 s.proc.send_signal(signal.SIGTERM)
         serial = self.serial_of(phone_id)
+        self.unlink(phone_id, serial)
         if serial and adbmod.is_wifi(serial):
             self.adb.disconnect(serial)
         self.reg.forget(phone_id)
         self.shown.pop(phone_id, None)
-        src = self.hide_timers.pop(phone_id, None)
-        if src:
-            GLib.source_remove(src)
         self.live.pop(phone_id, None)
         self.unknown.clear()
         self.changed()
@@ -352,6 +360,7 @@ class Agent:
             if pid == phone_id and s.proc:
                 s.closing = True
                 s.proc.send_signal(signal.SIGTERM)
+        self.unlink(phone_id, self.serial_of(phone_id))
         live = self.live.get(phone_id)
         if live and live["wifi"]:
             threading.Thread(target=self.adb.disconnect, args=(live["serial"],), daemon=True).start()
@@ -366,16 +375,15 @@ class Agent:
 
     # ------------------------------------------------- Start's phone apps
     def update_launchers(self):
-        """Start lists a phone's apps only while the phone is connected."""
+        """Start lists a phone's apps only while the phone is connected: a
+        phone that drops off takes them away at once (owner, 2026-12-07; no
+        grace for Wi-Fi blips)."""
         for pid in list(self.reg.phones):
             if self.serial_of(pid):
-                src = self.hide_timers.pop(pid, None)
-                if src:
-                    GLib.source_remove(src)
                 if not self.shown.get(pid):
                     self.show_launchers(pid)
-            elif self.shown.get(pid, True) and pid not in self.hide_timers:
-                self.hide_timers[pid] = GLib.timeout_add_seconds(AWAY_GRACE, self.hide_after_grace, pid)
+            elif self.shown.get(pid, True):
+                self.hide_launchers(pid)
 
     def show_launchers(self, pid):
         apps = self.reg.apps(pid)
@@ -392,12 +400,6 @@ class Agent:
         except (OSError, ValueError):
             pass
         self.shown[pid] = False
-
-    def hide_after_grace(self, pid):
-        self.hide_timers.pop(pid, None)
-        if not self.serial_of(pid):
-            self.hide_launchers(pid)
-        return False
 
     # ------------------------------------------------- keeping it awake
     def wake(self, serial):
@@ -418,6 +420,110 @@ class Agent:
                      "it has been unlocked." % name, True)
         threading.Thread(target=work, daemon=True).start()
 
+    def away_phones(self):
+        """Paired phones that were connected over Wi-Fi and are not now."""
+        return [pid for pid, rec in self.reg.phones.items() if not self.serial_of(pid)
+                and any(("." + pairing.CONNECT_TYPE) in s or ":" in s for s in rec.get("serials", []))]
+
+    def watch_away(self):
+        if self.away_phones() and adbmod.installed():
+            if not self.away_id:
+                secs = AWAY_CHECK_SAVING if sessions.power_mode() == "saving" else AWAY_CHECK
+                self.away_id = GLib.timeout_add_seconds(secs, self.on_away_check)
+        elif self.away_id:
+            GLib.source_remove(self.away_id)
+            self.away_id = 0
+
+    def on_away_check(self):
+        self.away_id = 0
+        threading.Thread(target=self.away_worker, daemon=True).start()
+        return False
+
+    def away_worker(self):
+        live = {pid for pid in self.reg.phones if self.serial_of(pid)}
+        for _pid, name in pairing.away_targets(self.adb.mdns(), self.reg.phones, live):
+            self.adb.connect(name)
+        idle(self.watch_away)
+
+    def check_auto_connect(self):
+        """Once per connection: with auto-connect on (the companion's KiteOS
+        tile) the phone is kept awake the whole time it is connected, not
+        only while a window is open, so it neither sleeps nor locks by
+        itself. A phone that went away is let go."""
+        for pid in list(self.auto_checked):
+            if not self.serial_of(pid):
+                self.auto_checked.pop(pid)
+                self.awake_connected.discard(pid)
+                source = self.linked.pop(pid, None)
+                if source is not None:
+                    GLib.source_remove(source)
+                if not any(p == pid for p, _ in self.sessions):
+                    source = self.keepers.pop(pid, None)
+                    if source is not None:
+                        GLib.source_remove(source)
+        for pid in self.live:
+            serial = self.serial_of(pid)
+            if serial and self.auto_checked.get(pid) != serial:
+                self.auto_checked[pid] = serial
+                threading.Thread(target=self.auto_connect_worker, args=(pid, serial), daemon=True).start()
+
+    def auto_connect_worker(self, phone_id, serial):
+        rc, data, _ = self.adb.shell(serial, "content", "read", "--uri", companion.STATE_URI,
+                                     timeout=15, binary=True)
+        state = companion.read_state(data if rc == 0 else b"")
+        if state["lock"]:
+            idle(self.link, phone_id)               # the companion keeps it awake itself
+            return
+        if state["auto_connect"]:
+            idle(self.keep_connected_awake, phone_id)
+        # not linked yet (setup on the phone not finished, e.g. right after
+        # pairing): ask again in a minute while it stays connected
+        idle(self.recheck_later, phone_id)
+
+    def recheck_later(self, phone_id):
+        if phone_id in self.rechecks:
+            return
+
+        def again():
+            self.rechecks.discard(phone_id)
+            if self.serial_of(phone_id) and phone_id not in self.linked:
+                self.auto_checked.pop(phone_id, None)
+                self.check_auto_connect()
+            return False
+        self.rechecks.add(phone_id)
+        GLib.timeout_add_seconds(LINK_RENEW, again)
+
+    def link(self, phone_id):
+        """Tell the companion this computer is connected, and keep saying so."""
+        if phone_id in self.linked or not self.serial_of(phone_id):
+            return
+        self.linked[phone_id] = GLib.timeout_add_seconds(LINK_RENEW, self.renew_link, phone_id)
+        self.renew_link(phone_id)
+
+    def unlink(self, phone_id, serial):
+        """Tell the companion this computer is going (its lock closes)."""
+        source = self.linked.pop(phone_id, None)
+        if source is not None:
+            GLib.source_remove(source)
+            if serial:
+                self.adb.run("shell", *companion.disconnected_args(), serial=serial, timeout=5)
+
+    def renew_link(self, phone_id):
+        if phone_id not in self.linked:
+            return False
+        serial = self.serial_of(phone_id)
+        if serial:
+            import socket
+            args = companion.connected_args(LINK_FOR, socket.gethostname())
+            threading.Thread(target=self.adb.run, args=("shell", *args),
+                             kwargs={"serial": serial, "timeout": 15}, daemon=True).start()
+        return True
+
+    def keep_connected_awake(self, phone_id):
+        if self.serial_of(phone_id):
+            self.awake_connected.add(phone_id)
+            self.keep_awake(phone_id)
+
     def keep_awake(self, phone_id):
         """While a window of the phone is open, the companion's keep-awake
         screen keeps the phone from sleeping (a locked phone sleeps about
@@ -428,9 +534,9 @@ class Agent:
         closes it too, and renewing never opens it again: the person is
         using the phone."""
         serial = self.serial_of(phone_id)
-        if not serial or phone_id in self.keepers:
-            return
-        if not any(pid == phone_id for pid, _ in self.sessions):
+        if not serial or phone_id in self.keepers or phone_id in self.linked:
+            return                  # linked: the companion's lock keeps it awake
+        if not any(pid == phone_id for pid, _ in self.sessions) and phone_id not in self.awake_connected:
             return
         self.keepers[phone_id] = GLib.timeout_add_seconds(AWAKE_RENEW, self.renew_awake, phone_id)
         self.awake_command(serial, "start")
@@ -444,8 +550,9 @@ class Agent:
         return True
 
     def release_awake(self, phone_id):
-        """No window of the phone is open: the keep-awake screen closes."""
-        if any(pid == phone_id for pid, _ in self.sessions):
+        """No window of the phone is open: the keep-awake screen closes,
+        unless the phone is kept awake while connected (auto-connect)."""
+        if any(pid == phone_id for pid, _ in self.sessions) or phone_id in self.awake_connected:
             return
         source = self.keepers.pop(phone_id, None)
         if source is None:
@@ -538,6 +645,8 @@ class Agent:
             if s not in present:
                 self.unknown.pop(s)
         self.live = live
+        self.check_auto_connect()
+        self.watch_away()
         self.update_launchers()
         self.changed()
         if self.waiting:
@@ -568,6 +677,8 @@ class Agent:
             self.unknown[serial] = "second-phone"
             self.changed()
             return
+        if pid not in self.reg.phones:
+            self.just_paired.add(pid)               # open the companion's setup there
         self.reg.add(pid, name, serial, android, guid)
         if self.pairing and self.pairing.get("status") in ("connecting", "pairing"):
             self.pairing["status"] = "done"
@@ -672,13 +783,22 @@ class Agent:
         rc, out, _ = self.adb.run("shell", "pm", "list", "packages", "--show-versioncode", companion.PACKAGE,
                                   serial=serial, timeout=15)
         version = companion.parse_version(out) if rc == 0 else 0
-        if version >= companion.MIN_VERSION:
-            return True
-        return os.path.isfile(companion.APK) and self.adb.install(serial, companion.APK)
+        ok = version >= companion.MIN_VERSION or (
+            os.path.isfile(companion.APK) and self.adb.install(serial, companion.APK))
+        if ok:
+            # auto-connect (the KiteOS tile); harmless when already granted,
+            # refused by a companion too old to ask for it
+            self.adb.run("shell", *companion.grant_args(), serial=serial, timeout=15)
+        return ok
 
     def catalog_from_companion(self, phone_id, serial):
         if not self.ensure_companion(serial):
             raise Failure("NoCompanion", "no companion")
+        if phone_id in self.just_paired:
+            # first pairing: the companion is installed and allowed; its setup
+            # opens now, not after the icons (minutes over Wi-Fi)
+            self.just_paired.discard(phone_id)
+            self.adb.run("shell", *companion.setup_args(), serial=serial, timeout=15)
         rc, data, _ = self.adb.shell(serial, "content", "read", "--uri", companion.CATALOG_URI,
                                      timeout=30, binary=True)
         apps = companion.parse_catalog(data) if rc == 0 else None
@@ -828,6 +948,15 @@ class Agent:
         # nobody watches the phone now: its apps leave Start
         for pid in list(self.reg.phones):
             self.hide_launchers(pid)
+        if self.away_id:
+            GLib.source_remove(self.away_id)
+            self.away_id = 0
+        for pid, source in list(self.linked.items()):
+            GLib.source_remove(source)
+            serial = self.serial_of(pid)
+            if serial:
+                self.adb.run("shell", *companion.disconnected_args(), serial=serial, timeout=5)
+        self.linked.clear()
         if self.tracker:
             t, self.tracker = self.tracker, None
             t.send_signal(signal.SIGTERM)

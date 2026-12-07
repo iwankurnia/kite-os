@@ -19,7 +19,7 @@ What changes for KiteOS (decided by the owner on 2026-12-07, gates G1-G3 and foc
 |---|---|---|
 | Mode A + Mode B (Android 11-16 companion toggle) | **Android 17 Wi-Fi 2.0 + USB**; Mode B postponed until the spike shows a need | Mode B is the OEM-flaky part (C-05, C-06 drop out) |
 | Rust + zbus agent, toolkit open | **Python + Gio D-Bus** agent as a systemd user unit; manager app in **GTK 3 with kiteui**, like the other KiteOS apps | Same stack as kite-shell; no new toolchain |
-| Package adb 37 and scrcpy 4 in the distro | **Opt-in `kite-phone`** that downloads upstream scrcpy 4 (its Linux release bundles adb 37 and the server) with a **pinned SHA-256**, the kite-face pattern | Not on the ISO (2 GiB limit, keep light); Debian has neither version |
+| Package adb 37 and scrcpy 4 in the distro | **Opt-in `kite-phone`** that **carries** upstream scrcpy (5.0.1 now; its Linux release bundles adb 37 and the server), fetched at build time with a **pinned SHA-256** (`scripts/phone-tools.conf`). Until 1.1.0 it downloaded them on first use (the kite-face pattern); owner, 2026-12-07: inside the package | Not on the ISO (2 GiB limit, keep light); Debian has neither version |
 | "No shell changes; cannot focus a running window" | The manager **focuses an already-running phone window** through Wayfire IPC (`kiteshell/wf.py`, ipc-rules `focus-view`); manager stays a standalone app | We own the compositor; ipc + ipc-rules + xdg-activation are enabled in KiteOS 2.x |
 | Generic distro | KiteOS rules apply: **battery first**, British English UI, nothing always-on unasked, detect hardware instead of assuming | CLAUDE.md |
 
@@ -59,9 +59,11 @@ Each phase ends with a checkpoint for the owner. Sizes: S hours, M 1-2 days, L s
 ### Phase 1: `kite-phone` package and installer (M)  — P-01..P-03
 - New package `packages/kite-phone` (built by `scripts/build-debs.sh`, on the release, NOT on the ISO, offered in
   App Centre): Python agent, manager app, `phonectl`, udev rules for USB (`android-sdk-platform-tools-common`).
-- `/usr/lib/kite/kite-phone-tools install|remove|status` (root via pkexec, polkit `org.kiteos.phone`): fetches the
-  pinned scrcpy 4.x release tarball, checks SHA-256, unpacks to `/opt/kite-phone/<version>`; adb used only from
-  there (`ADB=` for every scrcpy start). Same shape as `kite-face`.
+- ~~`kite-phone-tools install|remove|status`~~ (1.0.0, removed in 1.1.0): since 1.1.0
+  `scripts/fetch-phone-tools.sh` puts the pinned scrcpy release (checked against its SHA-256) into
+  `/usr/lib/kite/phone/tools` inside the package at build time; adb used only from there (`ADB=` for every scrcpy
+  start). scrcpy's adb is Google's prebuilt platform-tools r37.0.1, shipped as scrcpy ships it; its README and
+  the release's licence files are in `tools/`.
 - Tests: checksum refusal, install/remove leaves nothing behind (rig container).
 
 ### Phase 2: Agent `kite-phoned` (L)  — A-01..A-07 (A-07 reduced)

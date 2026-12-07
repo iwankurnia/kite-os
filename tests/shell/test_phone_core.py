@@ -295,17 +295,9 @@ def test_companion_keep_awake_commands():
 
 
 # ---------------------------------------------------------------- tools --
-def load_tools(tmp_path, monkeypatch):
-    import importlib.machinery
-    import importlib.util
-    monkeypatch.setenv("KITE_PHONE_ROOT", str(tmp_path / "opt"))
-    monkeypatch.setenv("KITE_PHONE_CACHE", str(tmp_path / "cache"))
-    path = os.path.join(PHONE, "kite-phone-tools")
-    loader = importlib.machinery.SourceFileLoader("kite_phone_tools", path)
-    spec = importlib.util.spec_from_loader("kite_phone_tools", loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-    return mod
+# kite-phone carries scrcpy and adb: scripts/fetch-phone-tools.sh puts the
+# pinned release (scripts/phone-tools.conf) into the package tree at build time.
+FETCH = os.path.join(ROOT, "scripts", "fetch-phone-tools.sh")
 
 
 def release_tar(files, top="scrcpy-linux-x86_64-v5.0.1"):
@@ -319,62 +311,49 @@ def release_tar(files, top="scrcpy-linux-x86_64-v5.0.1"):
     return buf.getvalue()
 
 
-class Response(io.BytesIO):
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-
-def test_tools_install_checks_and_cleans(tmp_path, monkeypatch):
-    tools = load_tools(tmp_path, monkeypatch)
-    monkeypatch.setattr(tools.platform, "machine", lambda: "x86_64")
-    good = release_tar({"adb": b"ADB", "scrcpy": b"SCRCPY", "scrcpy-server": b"JAR", "icon.png": b"P"})
-    monkeypatch.setitem(tools.ASSETS, "x86_64", ("s.tar.gz", hashlib.sha256(good).hexdigest()))
-    # a tampered download is refused and leaves nothing
-    try:
-        tools.install(opener=lambda url, timeout: Response(good + b"x"))
-        assert False
-    except tools.Refused as e:
-        assert "checksum" in str(e)
-    assert tools.current() is None
-    assert not os.listdir(str(tmp_path / "cache"))
-    # the real one goes in /opt/kite-phone/<version> with current pointing at it
-    tools.install(opener=lambda url, timeout: Response(good))
-    assert tools.current() == tools.VERSION
-    folder = tmp_path / "opt" / tools.VERSION
-    assert (folder / "adb").read_bytes() == b"ADB" and os.access(str(folder / "scrcpy"), os.X_OK)
-    assert not os.path.exists(str(tmp_path / "cache" / "s.tar.gz"))
-    assert tools.status()["ready"]
-    # an old version goes when a new one is installed
-    (tmp_path / "opt" / "4.1").mkdir()
-    tools.install(opener=lambda url, timeout: (_ for _ in ()).throw(AssertionError("no download needed")))
-    assert sorted(os.listdir(str(tmp_path / "opt"))) == [tools.VERSION, "current"]
-    tools.remove()
-    assert not os.path.exists(str(tmp_path / "opt"))
+def run_fetch(tmp_path, data, sha=None):
+    import subprocess
+    (tmp_path / "release.tar.gz").write_bytes(data)
+    conf = tmp_path / "phone-tools.conf"
+    conf.write_text("SCRCPY_VERSION=5.0.1\nSCRCPY_ASSET=s.tar.gz\nSCRCPY_SHA256=%s\n"
+                    % (sha or hashlib.sha256(data).hexdigest()))
+    env = dict(os.environ, PHONE_TOOLS_CONF=str(conf), SCRCPY_URL="file://%s" % (tmp_path / "release.tar.gz"),
+               KITE_PHONE_TOOLS_CACHE=str(tmp_path / "cache"))
+    dest = tmp_path / "tools"
+    p = subprocess.run(["bash", FETCH, str(dest)], env=env, capture_output=True, text=True)
+    return p, dest
 
 
-def test_tools_refuse_bad_tars(tmp_path, monkeypatch):
-    tools = load_tools(tmp_path, monkeypatch)
-    monkeypatch.setattr(tools.platform, "machine", lambda: "x86_64")
-    for files in ({"adb": b"a", "scrcpy": b"s"},                      # no server
-                  {"../../evil": b"x", "adb": b"a", "scrcpy": b"s", "scrcpy-server": b"j"}):
-        data = release_tar(files)
-        monkeypatch.setitem(tools.ASSETS, "x86_64", ("s.tar.gz", hashlib.sha256(data).hexdigest()))
-        try:
-            tools.install(opener=lambda url, timeout, d=data: Response(d))
-            assert False, files
-        except (tools.Refused, tarfile.TarError):
-            pass
-        assert tools.current() is None
-        assert not os.path.exists(str(tmp_path / "evil"))
-    monkeypatch.setattr(tools.platform, "machine", lambda: "aarch64")
-    try:
-        tools.install()
-        assert False
-    except tools.Refused as e:
-        assert "aarch64" in str(e)
+def test_the_pinned_release_goes_into_the_package(tmp_path):
+    good = release_tar({"adb": b"ADB", "scrcpy": b"SCRCPY", "scrcpy-server": b"JAR", "LICENSE": b"Apache",
+                        "icon.png": b"P"})
+    p, dest = run_fetch(tmp_path, good)
+    assert p.returncode == 0, p.stderr
+    assert (dest / "adb").read_bytes() == b"ADB" and os.access(str(dest / "scrcpy"), os.X_OK)
+    assert not os.access(str(dest / "scrcpy-server"), os.X_OK)
+    assert (dest / "licences" / "LICENSE").read_bytes() == b"Apache"
+    assert "scrcpy 5.0.1" in (dest / "README").read_text()
+    assert not (dest / "icon.png").exists()
+    # the cached copy is used again without a download
+    (tmp_path / "release.tar.gz").unlink()
+    p, _ = run_fetch(tmp_path, good)
+    assert p.returncode == 0, p.stderr
+
+
+def test_a_tampered_or_incomplete_release_changes_nothing(tmp_path):
+    good = release_tar({"adb": b"ADB", "scrcpy": b"SCRCPY", "scrcpy-server": b"JAR"})
+    p, dest = run_fetch(tmp_path, good + b"x", sha=hashlib.sha256(good).hexdigest())
+    assert p.returncode != 0 and "checksum" in p.stderr
+    assert not dest.exists() and not os.listdir(str(tmp_path / "cache"))
+    p, dest = run_fetch(tmp_path, release_tar({"adb": b"a", "scrcpy": b"s"}))       # no server
+    assert p.returncode != 0 and "scrcpy-server" in p.stderr and not dest.exists()
+
+
+def test_the_tools_are_found_in_the_package():
+    assert adb.OPT == "/usr/lib/kite/phone/tools" or os.environ.get("KITE_PHONE_OPT")
+    assert companion.APK.endswith("/tools/kite-phone-companion.apk") or os.environ.get("KITE_PHONE_COMPANION")
+    build = open(os.path.join(ROOT, "build.sh")).read()
+    assert "rm -f live/config/packages.chroot/kite-phone_*.deb" in build       # not on the ISO
 
 
 def test_launcher_for_every_app_and_none_for_gone(tmp_path, monkeypatch):
@@ -428,3 +407,34 @@ def test_parse_wlr_randr():
 def test_own_adb_port():
     assert adb.Adb(path="/x", env={}).env["ANDROID_ADB_SERVER_PORT"] == adb.PORT
     assert "ANDROID_ADB_SERVER_PORT" not in adb.Adb(path="/x", env={"ADB_SERVER_SOCKET": "tcp:h:1"}).env
+
+
+def test_auto_connect_grant():
+    assert companion.grant_args() == ["pm", "grant", "org.kiteos.phone.companion",
+                                      "android.permission.WRITE_SECURE_SETTINGS"]
+
+
+def test_away_phone_found_by_its_announced_name():
+    services = [("adb-15516705CT003604-CurjuY", "_adb-tls-connect._tcp.", "192.168.0.181:46025"),
+                ("adb-OTHER123-Ab", "_adb-tls-connect._tcp", "192.168.0.9:41000"),
+                ("adb-15516705CT003604-CurjuY", "_adb-tls-pairing._tcp", "192.168.0.181:37000")]
+    by_name = {"15516705ct003604": {"serials": ["adb-15516705CT003604-CurjuY._adb-tls-connect._tcp"]}}
+    assert pairing.away_targets(services, by_name, set()) == [
+        ("15516705ct003604", "adb-15516705CT003604-CurjuY._adb-tls-connect._tcp")]
+    by_serial = {"15516705ct003604": {"serials": ["192.168.0.181:37727"]}}       # never seen by name
+    assert pairing.away_targets(services, by_serial, set())[0][0] == "15516705ct003604"
+    assert pairing.away_targets(services, by_name, {"15516705ct003604"}) == []   # connected
+    assert pairing.away_targets([], by_name, set()) == []
+    stranger = {"aq1serial": {"serials": ["adb-AQ1SERIAL-x._adb-tls-connect._tcp"]}}
+    assert pairing.away_targets(services, stranger, set()) == []
+
+
+def test_companion_link_words():
+    assert companion.read_state(b'{"auto_connect":true,"lock":true}') == {"auto_connect": True, "lock": True}
+    assert companion.read_state(b'{"auto_connect":true}') == {"auto_connect": True, "lock": False}
+    assert companion.read_state(b"") == {"auto_connect": False, "lock": False}
+    args = companion.connected_args(150, "eyvan's laptop")
+    assert args[:4] == ["am", "broadcast", "-a", "org.kiteos.phone.companion.CONNECTED"]
+    assert args[4:10] == ["-p", "org.kiteos.phone.companion", "--ei", "for", "150", "--es"]
+    assert args[-1] == "'eyvan'\"'\"'s laptop'"                    # quoted for adb's shell
+    assert companion.setup_args() == ["am", "start", "-n", "org.kiteos.phone.companion/.SetupActivity"]

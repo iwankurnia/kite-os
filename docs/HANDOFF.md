@@ -1043,7 +1043,16 @@ In short:
   minutes longer), the installer step on a real install, a real infrared
   camera, adding and recognising a face.
 
-## KiteOS Phone (2026-12-07, 2.x, uncommitted, opt-in package `kite-phone`)
+## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
+
+- **1.1.0 (owner, 2026-12-07): scrcpy and adb inside the package.** `scripts/fetch-phone-tools.sh` (run by
+  `build-packages.sh`) fetches the release pinned in `scripts/phone-tools.conf`, checks its SHA-256 and puts
+  adb, scrcpy, scrcpy-server, the licence files and a README into `/usr/lib/kite/phone/tools` (gitignored). The
+  package is amd64 now. Gone: `kite-phone-tools`, its polkit action, the Phone app's Install page and
+  `phonectl install-tools`. `build.sh` keeps kite-phone off the ISO (live-build installs everything in
+  `packages.chroot`; the 2.1.4 ISO still carries kite-phone 1.0.0). scrcpy's adb is Google's prebuilt
+  platform-tools binary, redistributed as scrcpy's own release does. App Centre cannot list kite-phone (it reads
+  AppStream); installing is the .deb from the release, then kite-update keeps it current.
 
 Android phone apps as KiteOS windows through scrcpy. Plan, decisions and status:
 [phone/PLAN.md](phone/PLAN.md) §3b. User guide: [phone/USING.md](phone/USING.md). The companion APK project is

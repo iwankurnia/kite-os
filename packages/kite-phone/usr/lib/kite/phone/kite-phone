@@ -8,7 +8,6 @@ and asks it to do things; it keeps no state of its own.
 """
 import json
 import os
-import subprocess
 import sys
 import warnings
 
@@ -17,7 +16,6 @@ sys.path.insert(0, "/usr/lib/kite/apps")
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 APP_ID = "org.kiteos.Phone"
-TOOLS = "/usr/lib/kite/phone/kite-phone-tools"
 NAME, PATH, IFACE = "org.kiteos.Phone1", "/org/kiteos/Phone1", "org.kiteos.Phone1"
 
 STATE_WORDS = {
@@ -112,7 +110,6 @@ def make_app():
             self.phone = None
             self.apps = []
             self.apps_for = None
-            self.busy_tools = False
             self.want_settings = False    # the settings page was opened
             self.updating = False         # set_active from the state, not a click
 
@@ -170,15 +167,14 @@ def make_app():
             return box
 
         def build_tools(self):
-            self.tools_button = kiteui.pill_button("Install", suggested=True)
-            self.tools_button.connect("clicked", self.on_install_tools)
-            self.tools_text = kiteui.label(
-                "Phone apps open with scrcpy, which KiteOS downloads from its maker (about 18 MB, "
-                "checked against a fixed checksum) and keeps in /opt/kite-phone. It needs an "
-                "administrator's password.", "kite-muted", wrap=True, xalign=0.5)
-            box = kiteui.empty_state("phone", "Install the phone tools", None, self.tools_button)
-            box.pack_start(self.tools_text, False, False, 0)
-            self.tools_text.set_max_width_chars(60)
+            # Only seen when the tools KiteOS Phone carries are gone (a broken
+            # installation): kite-phone ships scrcpy and adb itself.
+            text = kiteui.label(
+                "The phone tools that come with KiteOS Phone are missing. Install KiteOS Phone again "
+                "(sudo apt install --reinstall kite-phone).", "kite-muted", wrap=True, xalign=0.5)
+            box = kiteui.empty_state("phone", "The phone tools are missing", None, None)
+            box.pack_start(text, False, False, 0)
+            text.set_max_width_chars(60)
             return box
 
         def build_pair(self):
@@ -410,30 +406,6 @@ def make_app():
                 self.other_box.pack_start(b, False, False, 0)
             self.other_box.show_all()
 
-        # ----------------------------------------------------------- tools
-        def on_install_tools(self, *_):
-            if self.busy_tools:
-                return
-            self.busy_tools = True
-            self.tools_button.set_sensitive(False)
-            self.tools_button.set_label("Installing...")
-
-            def work():
-                p = subprocess.run(["pkexec", TOOLS, "install"], capture_output=True, text=True)
-                return p.returncode, p.stderr.strip()
-
-            def done(result):
-                rc, err = result
-                self.busy_tools = False
-                self.tools_button.set_sensitive(True)
-                self.tools_button.set_label("Install")
-                if rc == 0:
-                    self.refresh()
-                elif rc not in (126, 127):          # 126/127: the password box was closed
-                    self.show_banner(err.replace("kite-phone-tools: ", "").capitalize()
-                                     or "The phone tools could not be installed.", "error")
-            kiteui.run_async(work, done)
-
         # --------------------------------------------------------- pairing
         def start_pairing(self):
             self.call("StartPairing", done=lambda payload: self.refresh())
@@ -484,7 +456,12 @@ def make_app():
                 self.flow.remove(c)
             term = self.search.get_text().strip().lower()
             shown = [a for a in self.apps if not term or term in a["label"].lower() or term in a["package"]]
-            if not self.apps:
+            connected = bool(self.phone) and self.phone.get("state") == "device"
+            if not connected:
+                # no apps while the phone is away (owner, 2026-12-07), as in Start
+                shown = []
+                self.apps_empty.set_text("The phone is not connected. Its apps show here when it is.")
+            elif not self.apps:
                 ph = self.phone or {}
                 self.apps_empty.set_text("Reading the phone's apps..." if ph.get("refreshing") else
                                          "The phone's apps show here once it is connected.")

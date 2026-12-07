@@ -8,6 +8,13 @@ mkdir -p "$OUT"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
+# kite-phone carries scrcpy and adb (scripts/phone-tools.conf): fetched and
+# checked before the packages are built. KITE_NO_PHONE_TOOLS=1 skips it (no
+# network); kite-phone is then built without them and is not for release.
+if [ -d "$REPO/packages/kite-phone" ] && [ -z "${KITE_NO_PHONE_TOOLS:-}" ]; then
+    "$REPO/scripts/fetch-phone-tools.sh"
+fi
+
 for src in "$REPO"/packages/*/; do
     name=$(basename "$src")
     root=$WORK/$name

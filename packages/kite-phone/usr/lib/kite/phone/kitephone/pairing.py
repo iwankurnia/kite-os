@@ -53,3 +53,23 @@ def find_service(services, name, kind=PAIRING_TYPE):
 def connect_services(services):
     """{instance: address} of every phone offering a Wi-Fi connection."""
     return {inst: addr for inst, stype, addr in services if stype.rstrip(".") == CONNECT_TYPE}
+
+
+def away_targets(services, phones, live):
+    """[(phone id, adb name to connect)] for paired phones that are not
+    connected (LIVE: the connected ids) but announce Wireless debugging on
+    the network. Wireless debugging gets a new port every time it is switched
+    on, and adb does not always connect by itself; the announced name
+    ("adb-<serial>-<tag>._adb-tls-connect._tcp") connects whatever the port.
+    A phone is known by a name it had before, or by its serial in the name."""
+    out = []
+    offered = connect_services(services)
+    for pid, rec in phones.items():
+        if pid in live:
+            continue
+        seen = {s.split("." + CONNECT_TYPE)[0] for s in rec.get("serials", []) if ("." + CONNECT_TYPE) in s}
+        for inst in sorted(offered):
+            if inst in seen or inst.lower().startswith("adb-%s-" % pid):
+                out.append((pid, "%s.%s" % (inst, CONNECT_TYPE)))
+                break
+    return out

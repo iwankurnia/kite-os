@@ -1,5 +1,6 @@
 #!/bin/sh
-# kite-phone: "purge" also takes off the tools downloaded into /opt/kite-phone.
+# kite-phone: "purge" also takes off what KiteOS Phone 1.0.0 downloaded into
+# /opt/kite-phone (from 1.1.0 the tools come inside the package).
 set -e
 if [ "$1" = purge ]; then
     rm -rf /opt/kite-phone

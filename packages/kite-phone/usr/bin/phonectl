@@ -16,7 +16,6 @@ launchers in Start and on the taskbar run).
   phonectl set sound on|off      the phone's sound plays on this computer
   phonectl start                 start the phone agent if a phone is paired
                                  (run at login; does nothing otherwise)
-  phonectl install-tools         download scrcpy and adb (administrator)
 
 PHONE can be left out: there is one phone at a time.
 """
@@ -31,7 +30,6 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
 NAME, PATH, IFACE = "org.kiteos.Phone1", "/org/kiteos/Phone1", "org.kiteos.Phone1"
-TOOLS = "/usr/lib/kite/phone/kite-phone-tools"
 SETTINGS = {"screen-off": "screen_off", "sound": "sound"}
 
 
@@ -99,8 +97,6 @@ def main(argv):
     if cmd in ("-h", "--help", "help"):
         print(__doc__.strip())
         return 0
-    if cmd == "install-tools":
-        return subprocess.call(["pkexec", TOOLS, "install"])
     if cmd == "start":
         # login: nothing runs for phones on a computer that has none paired
         if paired():
@@ -110,7 +106,7 @@ def main(argv):
     state = json.loads(call(p, "GetState"))
     if cmd == "state":
         if not state["installed"]:
-            print("The phone tools are not installed: phonectl install-tools")
+            print("The phone tools are missing: sudo apt install --reinstall kite-phone")
         for ph in state["phones"]:
             how = " (Wi-Fi)" if ph["wifi"] else ""
             print("%s  %s  Android %s  %s%s" % (ph["id"], ph["name"], ph["android"] or "?", ph["state"], how))

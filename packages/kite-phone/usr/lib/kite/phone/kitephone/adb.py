@@ -1,15 +1,15 @@
 """Talking to adb: the commands kite-phoned runs and the text they print.
 
-Only the adb that kite-phone-tools put in /opt/kite-phone is used (scrcpy's
-own release carries it), never one on the PATH: a Debian adb is too old for
-Wi-Fi pairing that reconnects by itself. The parsers are plain functions so
+Only the adb kite-phone carries in /usr/lib/kite/phone/tools is used (from
+scrcpy's own release, scripts/phone-tools.conf), never one on the PATH: a
+Debian adb is too old for Wi-Fi pairing that reconnects by itself. The parsers are plain functions so
 the tests can feed them what a real adb printed.
 """
 import os
 import re
 import subprocess
 
-OPT = os.environ.get("KITE_PHONE_OPT", "/opt/kite-phone/current")
+OPT = os.environ.get("KITE_PHONE_OPT", "/usr/lib/kite/phone/tools")
 # KiteOS Phone's own adb server port, not adb's usual 5037: an adb server
 # that Android Studio or a developer runs is neither taken over (adb
 # restarts a server of another version) nor stopped when the agent ends.

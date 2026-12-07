@@ -333,12 +333,7 @@ def test_start_lists_phone_apps_only_while_connected(tmp_path, monkeypatch):
     a.shown["aq1serial"] = False
     a.update_launchers()
     assert launchers() == ["phone.aq1serial.com.a.desktop", "phone.aq1serial.com.b.desktop"]
-    a.on_devices([])                       # gone: kept through a short blip...
-    assert "aq1serial" in a.hide_timers and len(launchers()) == 2
-    a.on_devices([dev("AQ1")])             # ...back in time: nothing changes
-    assert "aq1serial" not in a.hide_timers and len(launchers()) == 2
-    a.on_devices([])
-    a.hide_after_grace("aq1serial")        # still away when the grace ends
+    a.on_devices([])                       # gone: the apps leave Start at once
     assert launchers() == [] and a.shown["aq1serial"] is False
     a.on_devices([dev("AQ1", "offline")])  # offline is not connected
     assert launchers() == []
@@ -450,9 +445,12 @@ def test_companion_installed_for_keep_awake(tmp_path, monkeypatch):
     assert a.ensure_companion("AQ1") and installed == [("AQ1", str(apk))]   # old one replaced
     versions["v"] = ag.companion.MIN_VERSION
     assert a.ensure_companion("AQ1") and len(installed) == 1                # new enough
+    grants = [c for c in fake.calls if c[1:4] == ("shell", "pm", "grant")]
+    assert len(grants) == 2 and grants[0][-1] == "android.permission.WRITE_SECURE_SETTINGS"   # auto-connect
     versions["v"] = 0
     apk.unlink()
     assert not a.ensure_companion("AQ1")                                      # none and no APK
+    assert len([c for c in fake.calls if c[1:4] == ("shell", "pm", "grant")]) == 2           # no grant then
 
 
 def test_settings_and_disconnect(tmp_path, monkeypatch):
@@ -475,3 +473,154 @@ def test_settings_and_disconnect(tmp_path, monkeypatch):
     assert not a.sessions[("aq1serial", "com.x")].audio      # sound off: no window carries it
     a.m_Disconnect("aq1serial")
     assert ("disconnect", "192.168.1.5:4000") in fake.calls
+
+
+def test_connected_phone_kept_awake_with_auto_connect(tmp_path, monkeypatch):
+    # The companion's KiteOS tile on: the phone is kept awake the whole time it
+    # is connected (it neither sleeps nor locks by itself), not only while a
+    # window is open; read once per connection; let go when it goes away.
+    a, fake = make(tmp_path, monkeypatch)
+    timers, removed = {}, []
+
+    def add(secs, func, *data):
+        timers[len(timers) + 1] = (secs, func, data)
+        return len(timers)
+
+    monkeypatch.setattr(ag.GLib, "timeout_add_seconds", add)
+    monkeypatch.setattr(ag.GLib, "source_remove", removed.append)
+    state = {"data": b'{"auto_connect":true}'}
+    reads = []
+
+    def shell(serial, *args, **kw):
+        if args[-1] == ag.companion.STATE_URI:
+            reads.append(serial)
+            return 0, state["data"], ""
+        return 1, b"", "no provider"
+
+    fake.shell = shell
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "Iwan's AQUOS")
+    starts = lambda: [c for c in fake.calls if c[1:4] == ("shell", "am", "start")]     # noqa: E731
+    stops = lambda: [c for c in fake.calls if c[-1:] and "STOP" in " ".join(c[1:])]   # noqa: E731
+    a.on_devices([dev("AQ1")])
+    pid = "aq1serial"
+    assert pid in a.awake_connected and pid in a.keepers and len(starts()) == 1
+    a.on_devices([dev("AQ1")])                      # the same connection: not read again
+    assert reads == ["AQ1"] and len(starts()) == 1
+    a.release_awake(pid)                            # no window open: it stays up
+    assert pid in a.keepers and not stops()
+    t = a.keepers[pid]
+    a.on_devices([])                                # the phone went away: let go
+    assert pid not in a.awake_connected and pid not in a.keepers and t in removed
+    state["data"] = b'{"auto_connect":false}'       # tile off: only windows keep it awake
+    a.on_devices([dev("AQ1")])
+    assert reads == ["AQ1", "AQ1"] and pid not in a.keepers and len(starts()) == 1
+
+
+def test_parse_auto_connect_state():
+    assert ag.companion.parse_state(b'{"auto_connect":true}') is True
+    for data in (b'{"auto_connect":false}', b"", b"no", b'{"auto_connect":"true"}', b"[1]"):
+        assert ag.companion.parse_state(data) is False
+
+
+def test_away_wifi_phone_is_looked_for_and_connected(tmp_path, monkeypatch):
+    # Wireless debugging switched on again gets a new port; adb does not
+    # always connect by itself: the agent looks (only while the phone is away)
+    # and connects by the announced name.
+    a, fake = make(tmp_path, monkeypatch)
+    timers, removed = {}, []
+
+    def add(secs, func, *data):
+        timers[len(timers) + 1] = (secs, func)
+        return len(timers)
+
+    monkeypatch.setattr(ag.GLib, "timeout_add_seconds", add)
+    monkeypatch.setattr(ag.GLib, "source_remove", removed.append)
+    name = "adb-AQ1SERIAL-x._adb-tls-connect._tcp"
+    fake.props[name] = ("AQ1SERIAL", "SH-M30", "17", "Iwan's AQUOS")
+    a.on_devices([dev(name)])
+    assert a.away_id == 0                            # connected: nobody looks
+    a.on_devices([])                                 # gone (Wi-Fi off)
+    assert a.away_id and timers[a.away_id][0] == ag.AWAY_CHECK
+    fake.mdns_list = [("adb-AQ1SERIAL-x", "_adb-tls-connect._tcp", "192.168.0.5:46025")]
+    timers[a.away_id][1]()                           # the look: announced again
+    assert fake.connected == [name]
+    a.on_devices([dev(name)])                        # back: the looking stops
+    assert a.away_id == 0 and removed
+
+
+def test_companion_lock_is_told_connected_instead_of_keep_awake(tmp_path, monkeypatch):
+    # Companion 9+ with its accessibility service running: the computer only
+    # says "connected" (renewed); the companion's own lock keeps the phone
+    # awake, so the old keep-awake screen is never opened.
+    a, fake = make(tmp_path, monkeypatch)
+    timers, removed = {}, []
+
+    def add(secs, func, *data):
+        timers[len(timers) + 1] = (secs, func, data)
+        return len(timers)
+
+    monkeypatch.setattr(ag.GLib, "timeout_add_seconds", add)
+    monkeypatch.setattr(ag.GLib, "source_remove", removed.append)
+    fake.shell = lambda serial, *args, **kw: (0, b'{"auto_connect":true,"lock":true}', "") \
+        if args[-1] == ag.companion.STATE_URI else (1, b"", "")
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "Iwan's AQUOS")
+    said = lambda what: [c for c in fake.calls if c[1:5] == ("shell", "am", "broadcast", "-a")  # noqa: E731
+                         and c[5].endswith(what)]
+    a.on_devices([dev("AQ1")])
+    pid = "aq1serial"
+    assert pid in a.linked and len(said(".CONNECTED")) == 1
+    secs, renew, data = timers[a.linked[pid]]
+    assert secs == ag.LINK_RENEW < ag.LINK_FOR
+    assert renew(*data) is True and len(said(".CONNECTED")) == 2
+    a.keep_awake(pid)                                # a window opens: no keep-awake screen
+    assert pid not in a.keepers and not [c for c in fake.calls if c[1:4] == ("shell", "am", "start")]
+    a.m_Disconnect(pid)                              # the owner disconnects: the lock is told
+    assert pid not in a.linked and len(said(".DISCONNECTED")) == 1
+
+
+def test_first_pairing_opens_the_companion_setup(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    assert "aq1serial" in a.just_paired
+    monkeypatch.setattr(a, "ensure_companion", lambda serial: True)
+    order = []
+    real_run = fake.run
+    fake.run = lambda *args, **kw: (order.append(args[1:3]), real_run(*args, **kw))[1]
+
+    def shell(serial, *args, **kw):
+        order.append(("read", args[-1]))
+        return 1, b"", ""
+    fake.shell = shell
+    monkeypatch.setattr(a, "apps_done", lambda *x: None)
+    ag.Agent.apps_worker(a, "aq1serial", "AQ1")
+    assert ("AQ1", "shell") + tuple(ag.companion.setup_args()) in fake.calls
+    assert order[0] == ("am", "start")              # before the catalogue and its icons
+    ag.Agent.apps_worker(a, "aq1serial", "AQ1")      # only the first time
+    assert len([c for c in fake.calls if c[1:] == ("shell",) + tuple(ag.companion.setup_args())]) == 1
+
+
+def test_companion_state_asked_again_until_its_lock_runs(tmp_path, monkeypatch):
+    # Right after pairing the companion's setup is not done yet: the agent
+    # asks again a minute later (only while connected and not linked).
+    a, fake = make(tmp_path, monkeypatch)
+    timers = {}
+
+    def add(secs, func, *data):
+        timers[len(timers) + 1] = (secs, func, data)
+        return len(timers)
+
+    monkeypatch.setattr(ag.GLib, "timeout_add_seconds", add)
+    monkeypatch.setattr(ag.GLib, "source_remove", lambda s: None)
+    state = {"data": b'{"auto_connect":false,"lock":false}'}
+    fake.shell = lambda serial, *args, **kw: (0, state["data"], "") \
+        if args[-1] == ag.companion.STATE_URI else (1, b"", "")
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    pid = "aq1serial"
+    assert pid not in a.linked and pid in a.rechecks
+    again = [t for t in timers.values() if t[0] == ag.LINK_RENEW and t[1].__name__ == "again"]
+    assert len(again) == 1
+    state["data"] = b'{"auto_connect":true,"lock":true}'          # setup finished on the phone
+    again[0][1]()
+    assert pid in a.linked and pid not in a.rechecks

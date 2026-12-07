@@ -5,8 +5,9 @@ button, and you can open them from Start. You use them with the mouse, keyboard 
 phone's sound plays on the computer. Underneath it is scrcpy over adb (Android's developer connection). Nothing
 goes through the internet.
 
-It is not on the ISO: install **KiteOS Phone** from App Centre, then open **Phone** and click **Install** under
-"Install the phone tools" (scrcpy and adb, about 18 MB, needs your password).
+It is not on the ISO. Download `kite-phone_<version>_amd64.deb` from the KiteOS release on GitHub and open it
+(App Centre installs it), or run `sudo apt install ./kite-phone_*_amd64.deb`. It brings scrcpy and adb with it
+(about 40 MB), so there is nothing more to install; afterwards `kite-update` keeps it up to date.
 
 You need Android 11 or later. Phone apps on separate windows need Android 13 or later.
 
@@ -43,8 +44,13 @@ phonectl connect ADDR            # an already-paired phone at ip:port
 - On Wi-Fi the phone reconnects by itself whenever both are on the same network and Wireless debugging is on.
   Android switches Wireless debugging off after a restart or a Wi-Fi change on some phones. If that happens,
   switch it on again.
-- The phone's apps are in Start (search finds them) only **while the phone is connected**. They leave Start
-  20 seconds after the phone goes away, and come back when it reconnects.
+- The phone's apps are in Start (search finds them) and in the Phone app only **while the phone is connected**.
+  They leave the moment it goes away, and come back when it reconnects.
+- **On the phone** (companion setup, opened after pairing): the KiteOS accessibility service, no battery
+  restrictions, auto-start and the **KiteOS** Quick Settings tile. Then, while the computer is connected, the
+  phone does not sleep or lock by itself: after a quiet spell the **KiteOS lock** appears (touch and hold to
+  unlock; Back does nothing), and with the tile on the phone switches Wireless debugging on whenever it joins
+  Wi-Fi, so the computer finds it again by itself.
 - Open an app from Start or from the Phone app. Opening it again brings its window forward.
 
 ## Phone settings

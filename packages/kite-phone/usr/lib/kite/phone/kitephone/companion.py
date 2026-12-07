@@ -22,12 +22,64 @@ windows go black). See awake_args.
 import json
 import os
 import re
+import shlex
 
 PACKAGE = "org.kiteos.phone.companion"
 AUTHORITY = PACKAGE
 CATALOG_URI = "content://%s/catalog" % AUTHORITY
-APK = os.environ.get("KITE_PHONE_COMPANION", "/opt/kite-phone/current/kite-phone-companion.apk")
+# companion 5+: {"auto_connect": true|false}, whether the KiteOS tile is on
+STATE_URI = "content://%s/state" % AUTHORITY
+APK = os.environ.get("KITE_PHONE_COMPANION", "/usr/lib/kite/phone/tools/kite-phone-companion.apk")
 MIN_VERSION = 2       # 2: the keep-awake screen
+# Auto-connect (companion 4+, the "KiteOS" Quick Settings tile): the companion
+# switches Wireless debugging on whenever the phone joins Wi-Fi. That needs
+# WRITE_SECURE_SETTINGS, which no app can ask for; the computer grants it
+# over adb once the phone is paired. The companion writes no other setting.
+GRANT = "android.permission.WRITE_SECURE_SETTINGS"
+
+
+def read_state(data):
+    """The state file -> {"auto_connect": bool, "lock": bool}; both False
+    for anything unexpected (an older companion has no state or no lock)."""
+    try:
+        state = json.loads(data.decode("utf-8") if isinstance(data, bytes) else data)
+    except (ValueError, UnicodeDecodeError, AttributeError):
+        state = None
+    if not isinstance(state, dict):
+        state = {}
+    return {"auto_connect": state.get("auto_connect") is True, "lock": state.get("lock") is True}
+
+
+def parse_state(data):
+    """Is auto-connect on (the KiteOS tile)?"""
+    return read_state(data)["auto_connect"]
+
+
+# Companion 9+: its accessibility service (KiteService) keeps a connected
+# phone from sleeping or locking by itself and shows the KiteOS lock after a
+# quiet spell. The computer only says it is connected, renewed every
+# LINK_RENEW s and lapsing LINK_FOR s after the last word.
+SETUP_ACTIVITY = PACKAGE + "/.SetupActivity"
+
+
+def connected_args(seconds, name):
+    """`adb shell` words: this computer (NAME) is connected for SECONDS."""
+    return ["am", "broadcast", "-a", PACKAGE + ".CONNECTED", "-p", PACKAGE,
+            "--ei", "for", str(int(seconds)), "--es", "name", shlex.quote(name or "KiteOS")]
+
+
+def disconnected_args():
+    return ["am", "broadcast", "-a", PACKAGE + ".DISCONNECTED", "-p", PACKAGE]
+
+
+def setup_args():
+    """Open the companion's setup on the phone (after a first pairing)."""
+    return ["am", "start", "-n", SETUP_ACTIVITY]
+
+
+def grant_args():
+    """The adb shell command that lets the companion switch Wireless debugging."""
+    return ["pm", "grant", PACKAGE, GRANT]
 AWAKE_ACTIVITY = PACKAGE + "/.AwakeActivity"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 MAX_ICON = 512 * 1024
