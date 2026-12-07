@@ -1249,6 +1249,11 @@ class Agent:
         if self.sessions.get(key) is s:
             del self.sessions[key]
             self.release_awake(s.phone_id)
+            # closed here: closed on the phone too, not left in its recent apps
+            serial = self.serial_of(s.phone_id)
+            if serial and not s.reopen:
+                threading.Thread(target=self.adb.run, args=("shell", sessions.close_task_command(s.package)),
+                                 kwargs={"serial": serial, "timeout": 15}, daemon=True).start()
             if s.phone_id in self.linked and not any(p == s.phone_id for p, _ in self.sessions):
                 self.renew_link(s.phone_id)     # the last window went: the phone's Wi-Fi may save power
         if not ok and not s.closing:

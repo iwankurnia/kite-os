@@ -883,3 +883,36 @@ def test_usb_debugging_left_to_a_companion_that_switches_it(tmp_path, monkeypatc
         a.auto_connect_worker("p1", "192.168.0.5:5555")
         put = [c for c in fake.calls if "settings put global adb_enabled 1" in " ".join(c[1:])]
         assert bool(put) is expect
+
+
+def test_closed_window_closes_the_app_on_the_phone(tmp_path, monkeypatch):
+    # owner, 2026-12-08: closing an app's window here takes it off the phone
+    # too (scrcpy ends it, but Android kept it in the recent apps)
+    a, fake = make(tmp_path, monkeypatch)
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    monkeypatch.setattr(ag.threading, "Thread", lambda target, args=(), kwargs=None, daemon=None:
+                        type("T", (), {"start": lambda self: target(*args, **(kwargs or {}))})())
+    s = ag.Session("aq1serial", "com.x.y", "X", "AQ1")
+    s.started = ag.time.monotonic() - 60
+
+    class Proc:
+        def wait_finish(self, res):
+            pass
+
+        def get_if_exited(self):
+            return True
+
+        def get_exit_status(self):
+            return 0
+    a.sessions[("aq1serial", "com.x.y")] = s
+    a.on_session_end(Proc(), None, s)
+    sent = [c for c in fake.calls if len(c) > 2 and "am stack remove" in str(c[2])]
+    assert len(sent) == 1 and "com\\.x\\.y" in sent[0][2] and sent[0][0] == "AQ1"
+    fake.calls.clear()
+    s2 = ag.Session("aq1serial", "com.x.y", "X", "AQ1")
+    s2.started, s2.reopen = ag.time.monotonic() - 60, True     # the fit switch: it opens again at once
+    a.sessions[("aq1serial", "com.x.y")] = s2
+    monkeypatch.setattr(a, "start_session", lambda *x: None)
+    a.on_session_end(Proc(), None, s2)
+    assert not [c for c in fake.calls if len(c) > 2 and "am stack remove" in str(c[2])]

@@ -53,6 +53,8 @@ phonectl connect ADDR            # an already-paired phone at ip:port
   Wi-Fi, so the computer finds it again by itself.
 - Open an app from Start or from the Phone app. Opening it again brings its window forward.
   A window with the app's icon opens at once and gives way to the app when the phone has started it.
+  Closing the window closes the app on the phone too (it leaves the phone's recent apps), unless the phone's
+  own screen is showing it.
 - **An app's window** has Android's **Back** at the left of its title bar, and Up and Down scroll (the next or
   previous video in TikTok, Reels and Shorts). The switch left of minimise sets how the app fits its window:
   **following the window** (the default: it lays out again when you resize it) or **the phone's own size**

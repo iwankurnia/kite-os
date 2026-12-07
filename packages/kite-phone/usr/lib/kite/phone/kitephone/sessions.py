@@ -574,3 +574,18 @@ def failure_reason(log):
     if errors:
         return registry.clean_text(errors[-1], 160)
     return "The app could not be opened."
+
+
+def close_task_command(package):
+    """The shell line that takes PACKAGE's tasks off the phone once its
+    window here is closed (owner, 2026-12-08: "make sure the app also closes
+    on the phone"). scrcpy ends the app on its own display, but Android
+    keeps the task in the phone's recent apps; `am stack remove` takes it
+    away. Not while the phone's own screen shows that app (it is in use
+    there). PACKAGE must be registry.valid_package (letters, digits, dots)."""
+    pat = package.replace(".", "\\.")
+    return ("top=$(dumpsys activity activities 2>/dev/null | grep -m1 topResumedActivity); "
+            "case \"$top\" in *' %s/'*) exit 0;; esac; "
+            "for t in $(dumpsys activity recents 2>/dev/null | "
+            "sed -n 's/.*Task{[0-9a-f]* #\\([0-9]*\\) .*[AI]=[0-9]*:%s[ }].*/\\1/p'); "
+            "do am stack remove $t; done" % (package, pat))

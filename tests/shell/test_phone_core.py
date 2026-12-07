@@ -580,3 +580,9 @@ def test_encoder_settings_for_a_steady_stream():
     assert "--video-codec-options=priority:int=0,i-frame-interval:int=60,latency:int=1" in a
     b = sessions.scrcpy_args("s", "com.x", "X", size="512x968/200", encoder_options=False)
     assert not any(x.startswith("--video-codec-options") for x in b)
+
+
+def test_close_task_command():
+    cmd = sessions.close_task_command("com.twitter.android")
+    assert "am stack remove" in cmd and "com\\.twitter\\.android[ }]" in cmd
+    assert "*' com.twitter.android/'*) exit 0" in cmd        # in use on the phone's own screen: left alone
