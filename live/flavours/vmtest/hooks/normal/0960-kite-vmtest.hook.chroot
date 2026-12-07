@@ -9,6 +9,11 @@ chmod 0755 /usr/local/bin/kite-vmtest
 rm -f /etc/ssh/ssh_host_*
 systemctl enable ssh.service
 systemctl enable open-vm-tools.service 2>/dev/null || true
+# The screen follows the VMware window: VMware Tools passes the window's size
+# to vmwgfx only with resolutionKMS on (unset = off on this Wayland desktop);
+# kite-vm-resize (kite-shell) then sets it in the compositor.
+mkdir -p /etc/vmware-tools
+printf '[resolutionKMS]\nenable=true\n' >> /etc/vmware-tools/tools.conf
 systemctl enable kite-vmtest-awake.service
 # Fail the build if sshd would refuse the config or still take passwords.
 mkdir -p /run/sshd

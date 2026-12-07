@@ -74,6 +74,28 @@ check "/swapfile already: nothing done" test "$(START=/swapfile DISK=20000 movet
 check "no room beside it: /swapfile2 kept" test "$(START=/swapfile2 DISK=5000 movetest)" = "/swapfile2,"
 check "new one will not switch on: removed, /swapfile2 kept" \
     test "$(START=/swapfile2 DISK=20000 ON_FAILS=1 movetest)" = "make /swapfile 10240,on /swapfile,rm /swapfile,/swapfile2,"
+echo "== kite-vm-resize (the screen follows the VM window)"
+VMR=$REPO/packages/kite-shell/usr/lib/kite/shell/kite-vm-resize
+mkdir -p "$T/vmsys/class/drm/card0-Virtual-1" "$T/vmsys/class/drm/card0-Virtual-2" "$T/vmsys/drivers/vmwgfx"
+printf 'connected\n' > "$T/vmsys/class/drm/card0-Virtual-1/status"
+printf '1668x998\n4096x2160\n' > "$T/vmsys/class/drm/card0-Virtual-1/modes"
+printf 'disconnected\n' > "$T/vmsys/class/drm/card0-Virtual-2/status"
+mkdir -p "$T/vmsys/class/drm/card0/device"; ln -s "$T/vmsys/drivers/vmwgfx" "$T/vmsys/class/drm/card0/device/driver"
+check "the connected virtual screen's preferred size is wanted" \
+    test "$(bash -c ". '$VMR'; SYS='$T/vmsys'; wanted_sizes card0")" = "Virtual-1 1668x998"
+check "the card's driver is read from sysfs" test "$(bash -c ". '$VMR'; SYS='$T/vmsys'; card_driver card0")" = vmwgfx
+randr='Virtual-1 "(null) (null) (Virtual-1)"
+  Enabled: yes
+  Modes:
+    1280x800 px, 60.000000 Hz (preferred, current)
+    4096x2160 px, 60.000000 Hz
+eDP-1 "laptop"
+    1920x1080 px, 60.000000 Hz (preferred, current)'
+check "wlr-randr's current size of that screen" test "$(bash -c ". '$VMR'; current_size Virtual-1" <<< "$randr")" = 1280x800
+check "a screen not in this session: no size" test -z "$(bash -c ". '$VMR'; current_size HDMI-A-1" <<< "$randr")"
+check "the rule matches virtual graphics only, on hotplug" \
+    grep -q 'ENV{HOTPLUG}=="1", DRIVERS=="vmwgfx|virtio_gpu|qxl|vboxvideo"' "$REPO/packages/kite-shell/usr/lib/udev/rules.d/72-kite-vm-resize.rules"
+
 check "old one will not switch off: new one off and removed, /swapfile2 kept" \
     test "$(START=/swapfile2 DISK=20000 OFF_FAILS=1 movetest)" = "make /swapfile 10240,on /swapfile,off /swapfile2,off /swapfile,rm /swapfile,/swapfile2,"
 
