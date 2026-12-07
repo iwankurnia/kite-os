@@ -72,3 +72,18 @@ def test_status_bar_icons():
     assert status.battery_icon(st) == "battery-level-40-symbolic"
     assert status.battery_icon({"battery": 100, "charging": True}) == "battery-level-100-charged-symbolic"
     assert status.battery_icon({}) == "battery-missing-symbolic"
+
+
+def test_taskbar_phone_icon_and_tooltip():
+    sys.path.insert(0, os.path.join(ROOT, "packages", "kite-shell", "usr", "lib", "kite", "shell"))
+    from kiteshell import panel, phonelink
+    net = {"icon": "network-wireless-signal-excellent-symbolic", "detail": "Residence4"}
+    vol = {"icon": "audio-volume-high-symbolic"}
+    bat = {"icon": "battery-level-90-charging-symbolic"}
+    assert panel.status_icons(net, vol, bat) == [net["icon"], vol["icon"], bat["icon"]]      # no phone
+    phone = {"name": "Iwan's HOT 60 Pro+", "connected": True, "wifi": True, "battery": 82, "charging": True}
+    assert panel.status_icons(net, vol, bat, phone=phone) == [net["icon"], "phone-symbolic", vol["icon"], bat["icon"]]
+    assert phonelink.tooltip_line(phone) == "Iwan's HOT 60 Pro+: connected by Wi-Fi, battery 82 %, charging"
+    assert phonelink.tooltip_line(dict(phone, connected=False)) == "Iwan's HOT 60 Pro+: not connected"
+    assert phonelink.tooltip_line(dict(phone, wifi=False, battery=None)) == "Iwan's HOT 60 Pro+: connected by cable"
+    assert phonelink.tooltip_line(None) == ""

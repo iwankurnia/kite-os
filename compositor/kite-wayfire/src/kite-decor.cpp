@@ -35,6 +35,7 @@
 // so a resize costs no new blur. Nothing runs per frame; where the window
 // area is repainted anyway, the shadow adds a few textured quads (as a GTK
 // window's own shadow does).
+#include "kite-phone-back.hpp"
 #include "kite-hang-mark.hpp"
 #include "kite-preview.hpp"
 
@@ -123,6 +124,7 @@ enum class button_t
     MINIMIZE,
     MAXIMIZE,
     CLOSE,
+    BACK,     // a KiteOS Phone window's Android Back, at the left (kite-phone-back.hpp)
 };
 
 enum class part_t
@@ -264,6 +266,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     {
         this->view = view->weak_from_this();
         with_minimize = (view->parent == nullptr);
+        with_back = kite::is_phone_view(view);
         view->connect(&on_title);
         view->connect(&on_activated);
         view->connect(&on_tiled);
@@ -471,6 +474,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     wf::dimensions_t size{0, 0};
     bool hidden = false;
     bool with_minimize = true;
+    bool with_back = false;     // a KiteOS Phone window: Back at the bar's left
 
     std::optional<wf::pointf_t> pointer;
     button_t hovered = button_t::NONE;
@@ -524,6 +528,12 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     wf::geometry_t button_box(int i) const
     {
         return {size.width - (i + 1) * BUTTON_WIDTH, 0, BUTTON_WIDTH, top()};
+    }
+
+    // A phone window's Back, at the bar's left edge.
+    wf::geometry_t back_box() const
+    {
+        return {0, 0, BUTTON_WIDTH, top()};
     }
 
     // Whether p (inside the window) is on a caption button: they reach the
@@ -585,6 +595,11 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
         if (p.y < top())
         {
+            if (with_back && (p.x < BUTTON_WIDTH))
+            {
+                return {part_t::BUTTON, button_t::BACK, 0};
+            }
+
             for (int i = 0; i < button_count(); i++)
             {
                 auto b = button_box(i);
@@ -701,6 +716,13 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             wf::get_core().default_wm->minimize_request(v, true);
             break;
 
+          case button_t::BACK:
+          {
+            kite::phone_back_signal sig{v};
+            wf::get_core().emit(&sig);
+            break;
+          }
+
           case button_t::NONE:
             break;
         }
@@ -787,10 +809,24 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             draw_glyph(cr, b, box, glyph);
         }
 
+        if (with_back)
+        {
+            const auto box = back_box();
+            const bool is_hov = (hovered == button_t::BACK), is_pr = (pressed == button_t::BACK);
+            if (is_hov || is_pr)
+            {
+                kite::preview::set_ink(cr, bg, is_pr ? 0.09 : 0.06, is_pr ? 0.09 : 0.06);
+                cairo_rectangle(cr, box.x, box.y, box.width, box.height);
+                cairo_fill(cr);
+            }
+
+            draw_glyph(cr, button_t::BACK, box, fg);
+        }
+
         // Title, left-aligned after the margin, ellipsised before the buttons.
         if (auto v = view.lock())
         {
-            const int text_left  = TITLE_MARGIN;
+            const int text_left  = with_back ? (BUTTON_WIDTH + 2) : TITLE_MARGIN;
             const int text_right = button_box(button_count() - 1).x - 8;
             if (text_right > text_left)
             {
@@ -827,6 +863,12 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
                 const auto box = button_box(i);
                 cairo_rectangle(cr, box.x, box.y, box.width, box.height);
             }
+        }
+
+        if (with_back && ((hovered == button_t::BACK) || (pressed == button_t::BACK)))
+        {
+            const auto box = back_box();
+            cairo_rectangle(cr, box.x, box.y, box.width, box.height);
         }
 
         cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
@@ -889,6 +931,17 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             cairo_line_to(cr, x1 + 0.5, y1 + 0.5);
             cairo_move_to(cr, x1 + 0.5, y0 - 0.5);
             cairo_line_to(cr, x0 - 0.5, y1 + 0.5);
+            cairo_stroke(cr);
+            break;
+
+          case button_t::BACK:
+            // ←: a shaft and a chevron, 10 px wide like the other glyphs
+            cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
+            cairo_move_to(cr, x1 + 0.5, cy);
+            cairo_line_to(cr, x0 - 0.5, cy);
+            cairo_move_to(cr, x0 + s - 0.5, y0 - 0.5);
+            cairo_line_to(cr, x0 - 0.5, cy);
+            cairo_line_to(cr, x0 + s - 0.5, y1 + 0.5);
             cairo_stroke(cr);
             break;
 

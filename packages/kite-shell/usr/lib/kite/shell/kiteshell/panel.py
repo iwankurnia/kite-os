@@ -69,20 +69,24 @@ def taskbar_align(path=None):
 
 
 PLANE = "airplane-mode-symbolic"
+PHONE_ICON = "phone-symbolic"     # KiteOS Phone's phone (kiteshell.phonelink)
 
 
-def status_icons(network, volume, battery, flight=False):
+def status_icons(network, volume, battery, flight=False, phone=None):
     """The quick-settings pill's icons, left to right: the network and the
     volume always (offline or muted when there is no such service), the
     battery only with one. In flight mode a plane takes the network's place,
     or stands before it when a connection is up again (Wi-Fi switched back
-    on in flight mode, a cable)."""
+    on in flight mode, a cable). PHONE (kiteshell.phonelink's state): the
+    KiteOS Phone phone's icon after the network's, while one is paired."""
     net = network["icon"] if network else "network-offline-symbolic"
     if flight:
         connected = bool(network) and network.get("detail") not in ("Off", "Not connected", "Connecting")
         icons = [PLANE, net] if connected else [PLANE]
     else:
         icons = [net]
+    if phone:
+        icons.append(PHONE_ICON)
     icons.append(volume["icon"] if volume else "audio-volume-muted-symbolic")
     if battery:
         icons.append(battery["icon"])
@@ -267,6 +271,7 @@ class Panel:
         self.tray = None
         self.clock = None
         self.status = None
+        self.phone = None           # kiteshell.phonelink: the paired phone, when there is one
         self.align = None
         self.config_monitor = None
         self.group_icons = []
@@ -482,6 +487,8 @@ class Panel:
             from . import quick
             self.status = quick.status()
             self.status.listen(self.on_status)
+            from . import phonelink
+            self.phone = phonelink.PhoneLink(self.on_status)
         except Exception as e:
             self.part_failed("quick settings", e)
         self.on_status()
@@ -880,8 +887,9 @@ class Panel:
 
     def on_status(self):
         status = self.status
+        phone = self.phone.state if self.phone else None
         names = status_icons(status.network if status else None, status.volume if status else None,
-                             status.battery if status else None, self.flight)
+                             status.battery if status else None, self.flight, phone)
         while len(self.status_images) < len(names):
             image = symbolic("image-missing", STATUS_ICON)
             self.icons_box.pack_start(image, False, False, 0)
@@ -890,10 +898,15 @@ class Panel:
             if i < len(names):
                 image.set_from_icon_name(names[i], Gtk.IconSize.MENU)
                 image.set_pixel_size(STATUS_ICON)
+                # the phone's icon is dimmed while it is away
+                image.set_opacity(0.45 if names[i] == PHONE_ICON and not (phone or {}).get("connected") else 1.0)
                 image.show()
             else:
                 image.hide()
         tip = status.tooltip() if status else "Quick settings"
+        if phone:
+            from . import phonelink
+            tip += "\n" + phonelink.tooltip_line(phone)
         if self.flight:
             tip = "Flight mode is on\n" + tip
         popup.set_tip(self.quick_button, tip)

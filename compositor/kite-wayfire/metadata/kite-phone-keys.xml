@@ -2,7 +2,7 @@
 <wayfire>
 	<plugin name="kite-phone-keys">
 		<_short>KiteOS phone keys</_short>
-		<_long>In a KiteOS Phone window (an app of the paired Android phone) the Up and Down keys turn into one mouse-wheel step: the next or previous video in TikTok, Reels or Shorts, and scrolling in lists. Only Up and Down, only without Shift, Ctrl, Alt or Super, and only while a phone window has the keyboard; every other window keeps its arrow keys.</_long>
+		<_long>In a KiteOS Phone window (an app of the paired Android phone) the Up and Down keys turn into one mouse-wheel step: the next or previous video in TikTok, Reels or Shorts, and scrolling in lists. Only Up and Down, only without Shift, Ctrl, Alt or Super, and only while a phone window has the keyboard; every other window keeps its arrow keys. The Back button on a phone window's title bar (kite-decor) sends Android's Back through it too.</_long>
 		<category>Utility</category>
 	</plugin>
 </wayfire>

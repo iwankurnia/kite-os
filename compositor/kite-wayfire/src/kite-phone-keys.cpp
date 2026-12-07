@@ -20,9 +20,15 @@
 // kite-touchpad's is (core.cpp's virtual-pointer way): Wayfire's cursor
 // handles it as it handles any mouse.
 //
+// The Back button kite-decor draws on a phone window's title bar
+// (kite-phone-back.hpp) ends here too: a right click inside the window, which
+// scrcpy turns into Android's Back (its default mouse binding), sent the same
+// way as the wheel step.
+//
 // Battery: a few comparisons per key press; the repeat timer runs only while
 // Up or Down is held in a phone window.
 #include <optional>
+#include <utility>
 #include <string>
 
 #include <linux/input-event-codes.h>
@@ -39,6 +45,8 @@
 extern "C" {
 #include <wlr/interfaces/wlr_pointer.h>
 }
+
+#include "kite-phone-back.hpp"
 
 namespace kite
 {
@@ -63,11 +71,13 @@ class phone_keys_t : public wf::plugin_interface_t
         have_pointer = true;
         wl_signal_emit_mutable(&wf::get_core().backend->events.new_input, &pointer.base);
         wf::get_core().connect(&on_key);
+        wf::get_core().connect(&on_back);
     }
 
     void fini() override
     {
         on_key.disconnect();
+        on_back.disconnect();
         stop();
         if (have_pointer)
         {
@@ -165,24 +175,70 @@ class phone_keys_t : public wf::plugin_interface_t
         });
     };
 
-    void step(wayfire_toplevel_view view, uint32_t key, uint32_t time)
+    wf::signal::connection_t<kite::phone_back_signal> on_back = [this] (kite::phone_back_signal *ev)
+    {
+        if (!ev->view || !kite::is_phone_view(ev->view))
+        {
+            return;
+        }
+
+        const uint32_t time = wf::get_current_time();
+        auto [back, ok] = over(ev->view, time, true);
+        if (!ok)
+        {
+            return;
+        }
+
+        for (auto state : {WL_POINTER_BUTTON_STATE_PRESSED, WL_POINTER_BUTTON_STATE_RELEASED})
+        {
+            wlr_pointer_button_event b{};
+            b.pointer = &pointer;
+            b.time_msec = time;
+            b.button = BTN_RIGHT;
+            b.state = state;
+            wl_signal_emit_mutable(&pointer.events.button, &b);
+            wl_signal_emit_mutable(&pointer.events.frame, &pointer);
+        }
+
+        if (back)
+        {
+            wf::get_core().warp_cursor(*back);
+            nudge(time);
+        }
+    };
+
+    // The pointer over VIEW's middle (ALWAYS: also when it is over the window
+    // already, as on a click on its title bar): (where it was, to go back
+    // to, if it moved; whether it is over the window now).
+    std::pair<std::optional<wf::pointf_t>, bool> over(wayfire_toplevel_view view, uint32_t time,
+        bool always = false)
     {
         auto out = view->get_output();
         if (!out)
         {
-            return;
+            return {std::nullopt, false};
         }
 
         const auto g  = view->get_geometry();
         const auto og = out->get_layout_geometry();
         const wf::geometry_t box{g.x + og.x, g.y + og.y, g.width, g.height};
         const wf::pointf_t at = wf::get_core().get_cursor_position();
-        std::optional<wf::pointf_t> back;
-        if (!(box & wf::point_t{(int)at.x, (int)at.y}))
+        if (!always && (box & wf::point_t{(int)at.x, (int)at.y}))
         {
-            back = at;
-            wf::get_core().warp_cursor({box.x + box.width / 2.0, box.y + box.height / 2.0});
-            nudge(time);
+            return {std::nullopt, true};
+        }
+
+        wf::get_core().warp_cursor({box.x + box.width / 2.0, box.y + box.height / 2.0});
+        nudge(time);
+        return {at, true};
+    }
+
+    void step(wayfire_toplevel_view view, uint32_t key, uint32_t time)
+    {
+        auto [back, ok] = over(view, time);
+        if (!ok)
+        {
+            return;
         }
 
         wlr_pointer_axis_event a{};

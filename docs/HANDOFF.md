@@ -1064,7 +1064,9 @@ In short:
     `SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1`: windows in real pixels (they were stretched 125 %).
   - Up/Down: Android gives keys injected by scrcpy to no accessibility service, so the companion's key filter
     never fired; compositor plug-in **kite-phone-keys** (kite-wayfire-plugins 0.5.16) turns them into a wheel
-    step in phone windows. Built on GitHub, not yet tried.
+    step in phone windows; the **Back** button kite-decor now draws on a phone window's title bar ends there as
+    a right click (scrcpy's Back). The phone's icon sits in the taskbar's status pill (kiteshell/phonelink.py,
+    dimmed while away; no polling). Built on GitHub, not yet tried.
   - Companion (iwankurnia/kite-phone-companion, Compose + Material 3) is at 1.0.20 on main; no release yet:
     a release must be pinned in `scripts/phone-tools.conf` before kite-phone ships (test builds used a local pin).
 
