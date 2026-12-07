@@ -258,3 +258,63 @@ def test_claim_policy():
     assert not ab.wants_claim(True, True, False, False, False)    # asleep
     assert not ab.wants_claim(True, True, True, True, False)      # locked
     assert not ab.wants_claim(True, True, True, False, True)      # idle-dimmed
+
+
+# ---------------------------------------------------------- calibrate --
+def test_camera_default_off_sensor_default_on():
+    assert ab.chosen({}) is True
+    assert ab.chosen({}, default=False) is False
+    assert ab.chosen({"auto_brightness": "true"}, default=False) is True
+
+
+def test_calibrate_slides_the_curve_to_the_owner():
+    brain = ab.Brain(unit=ab.CAMERA)
+    brain.on_light(30.0, now=0.0)
+    assert brain.calibrate(72)
+    assert brain.points == [] and brain.shift != 0.0
+    assert ab.target_for(30.0, brain.points, ab.CAMERA, brain.shift) == 72
+    # the rest of the curve keeps its shape: brighter is brighter, darker darker
+    assert ab.target_for(300.0, [], ab.CAMERA, brain.shift) > 72
+    assert ab.target_for(3.0, [], ab.CAMERA, brain.shift) < 72
+
+
+def test_calibrate_beyond_the_curve_keeps_a_point():
+    brain = ab.Brain(unit="lux")
+    brain.on_light(5000.0, now=0.0)
+    assert brain.calibrate(100)
+    assert ab.target_for(5000.0, brain.points, "lux", brain.shift) == 100
+    brain.on_light(0.0, now=100.0)
+    brain2 = ab.Brain(unit="lux")
+    brain2.on_light(0.0, now=0.0)
+    assert brain2.calibrate(5)
+    assert ab.target_for(0.0, brain2.points, "lux", brain2.shift) == 5
+
+
+def test_calibrate_needs_a_reading():
+    assert not ab.Brain(unit=ab.CAMERA).calibrate(50)
+
+
+def test_learning_after_calibrate_stays_on_the_slid_scale():
+    brain = ab.Brain(unit=ab.CAMERA)
+    brain.on_light(30.0, now=0.0)
+    brain.calibrate(70)
+    brain.on_user(80)
+    assert ab.target_for(30.0, brain.points, ab.CAMERA, brain.shift) == 80
+
+
+def test_reset_forgets_points_and_shift():
+    brain = ab.Brain(unit=ab.CAMERA)
+    brain.on_light(30.0, now=0.0)
+    brain.calibrate(90)
+    brain.on_user(95)
+    target = brain.reset()
+    assert brain.points == [] and brain.shift == 0.0
+    assert target == ab.target_for(30.0, [], ab.CAMERA)
+
+
+def test_shift_saved_and_read_back():
+    text = ab.dump_points([[1.0, 50.0]], ab.CAMERA, 1.25)
+    assert ab.parse_shift(text, ab.CAMERA) == 1.25
+    assert ab.parse_shift(text, "lux") == 0.0
+    assert ab.parse_points(text, ab.CAMERA) == [[1.0, 50.0]]
+    assert "shift" not in ab.dump_points([], "lux")

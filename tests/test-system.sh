@@ -54,6 +54,29 @@ check "the new file takes the other name: /swapfile -> /swapfile2" test "$(other
 check "and back: /swapfile2 -> /swapfile" test "$(other_swapfile /swapfile2)" = /swapfile
 check "any other name -> /swapfile" test "$(other_swapfile /swapfile.new)" = /swapfile
 
+# move_to_base, with the system calls replaced by a log: the swap file always
+# ends up as /swapfile again (new one on first, old one off, old one removed).
+movetest() {
+    bash -c ". '$REPO/packages/kite-system/usr/sbin/kite-hibernate-setup'; set +e
+        L=$T/move.log; : > \$L
+        swap_active() { true; }; in_chroot() { false; }
+        df() { printf 'Avail\n%sM\n' \"\$DISK\"; }
+        make_swap_at() { echo \"make \$1 \$2\" >> \$L; }
+        swapon() { echo \"on \$1\" >> \$L; return \${ON_FAILS:-0}; }
+        swapoff() { echo \"off \$1\" >> \$L; return \${OFF_FAILS:-0}; }
+        rm() { echo \"rm \$2\" >> \$L; }
+        log() { :; }; warn() { :; }
+        SWAPFILE=\$START; move_to_base 10240 ext4; echo \"\$SWAPFILE\" >> \$L; tr '\n' ',' < \$L"
+}
+check "/swapfile2 is moved back to /swapfile" \
+    test "$(START=/swapfile2 DISK=20000 movetest)" = "make /swapfile 10240,on /swapfile,off /swapfile2,rm /swapfile2,/swapfile,"
+check "/swapfile already: nothing done" test "$(START=/swapfile DISK=20000 movetest)" = "/swapfile,"
+check "no room beside it: /swapfile2 kept" test "$(START=/swapfile2 DISK=5000 movetest)" = "/swapfile2,"
+check "new one will not switch on: removed, /swapfile2 kept" \
+    test "$(START=/swapfile2 DISK=20000 ON_FAILS=1 movetest)" = "make /swapfile 10240,on /swapfile,rm /swapfile,/swapfile2,"
+check "old one will not switch off: new one off and removed, /swapfile2 kept" \
+    test "$(START=/swapfile2 DISK=20000 OFF_FAILS=1 movetest)" = "make /swapfile 10240,on /swapfile,off /swapfile2,off /swapfile,rm /swapfile,/swapfile2,"
+
 RESUME_CONF=$T/initramfs/resume
 GRUB_DROPIN=$T/grub.d/kite-resume.cfg
 write_resume_config 1111-root 528384 >/dev/null

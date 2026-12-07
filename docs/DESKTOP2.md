@@ -1003,6 +1003,25 @@ a sensor).
 - Tests: `tests/shell/test_autobright.py` (pure logic). Not yet tried on
   a screen, in the VM (no sensor there, so it must show nothing) or on the
   Fujitsu.
+- **Calibrate and Reset** (owner, 2026-12-07; Settings > Display > Brightness,
+  `kite-shell-action auto-brightness calibrate|reset|measure`): Calibrate takes
+  the brightness now as right for the light now, drops the learnt points and
+  slides the whole default curve along the light scale (`shift` in
+  autobrightness.json, log2 units; owner points live on the slid scale);
+  beyond the curve's ends one point holds it. Reset forgets points and shift.
+- **The front camera where there is no sensor** (owner, 2026-12-07, after his
+  Windows tool for the Yoga Slim 7): `kiteshell/camlight.py` finds the first
+  colour camera in sysfs (infrared cameras and metadata nodes left out),
+  checks it is free (another app streaming = not touched, exit 3), sets manual
+  exposure with v4l2-ctl, aims a 320 x 240 YUYV frame at mid grey (up to four
+  frames) and prints log2(mean / seconds); the camera's own exposure settings
+  are put back. autobright uses 2 ** value as unit `camera`
+  (`DEFAULT_CAMERA`). Off until switched on (the switch defaults off without a
+  sensor). Read ONLY at sign-in, unlock, wake and Measure now; not at undim,
+  no timer. **Battery**: about 1 to 2 s of camera per reading, nothing
+  in between. Not yet tried on a real camera: cameras without
+  `exposure_time_absolute`/`auto_exposure` controls or without YUYV give no
+  reading (logged), and whether the Lenovo's 04f2:b7f5 colour node behaves.
 
 ## Speaker enhancement (2026-12-04)
 

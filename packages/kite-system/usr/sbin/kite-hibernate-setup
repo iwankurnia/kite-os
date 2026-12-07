@@ -20,8 +20,8 @@
 set -euo pipefail
 
 PROG=kite-hibernate-setup
-# The swap file is /swapfile or /swapfile2: a resize builds the new file under
-# the other name, because a swap file in use cannot be renamed.
+# The swap file is /swapfile. A resize builds the new file as /swapfile2
+# (a swap file in use cannot be renamed), then move_to_base brings it back.
 SWAP_BASE=${KITE_SWAPFILE:-/swapfile}
 SWAPFILE=$SWAP_BASE
 GRUB_DROPIN=/etc/default/grub.d/kite-resume.cfg
@@ -231,6 +231,37 @@ make_swap_at() {
     esac
 }
 
+# The swap file always ends up as /swapfile. A file in use cannot be renamed,
+# so when it is /swapfile2 (after a resize, or left by an older release), a
+# new /swapfile is made beside it (fallocate: instant on ext4), switched on,
+# and the old one switched off, which moves its pages across. If there is no
+# room, or a step fails, the swap file stays where it is and still works.
+move_to_base() {
+    local size=$1 fstype=$2 old=$SWAPFILE disk
+    [ "$old" != "$SWAP_BASE" ] || return 0
+    swap_active "$old" && ! in_chroot || return 0
+    disk=$(df --output=avail -BM / | tail -n1 | tr -dc '0-9')
+    if ! can_build_beside "$disk" "$size"; then
+        warn "no room to move $old back to $SWAP_BASE; keeping $old"
+        return 0
+    fi
+    log "moving the swap file back to $SWAP_BASE"
+    make_swap_at "$SWAP_BASE" "$size" "$fstype"
+    if ! swapon "$SWAP_BASE"; then
+        rm -f "$SWAP_BASE"
+        warn "could not switch $SWAP_BASE on; keeping $old"
+        return 0
+    fi
+    if ! swapoff "$old"; then
+        swapoff "$SWAP_BASE" || true
+        rm -f "$SWAP_BASE"
+        warn "could not switch $old off; keeping it"
+        return 0
+    fi
+    rm -f "$old"
+    SWAPFILE=$SWAP_BASE
+}
+
 create_swapfile() {
     local size=$1 fstype=$2
     if swap_active "$SWAPFILE" && ! in_chroot; then
@@ -251,6 +282,7 @@ create_swapfile() {
             fi
             rm -f "$SWAPFILE"
             SWAPFILE=$new   # fstab and the resume offset follow it
+            move_to_base "$size" "$fstype"
             return 0
         fi
         local used avail
@@ -368,6 +400,7 @@ do_apply() {
     fi
     if [ -f "$SWAPFILE" ] && (( have >= target )) && file_is_swap "$SWAPFILE"; then
         log "keeping existing swap file ($have MiB)"
+        move_to_base "$have" "$fstype"
     else
         local avail
         avail=$(df --output=avail -BM / | tail -n1 | tr -dc '0-9')

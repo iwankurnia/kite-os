@@ -163,7 +163,9 @@ class Page(BasePage):
             ("main", "Main screen", "primary main display taskbar start notifications desktop icons"),
             ("saver_rate", "Lower refresh rate in Battery saver", "60 hz battery saver power 120 hz"),
             ("auto_brightness", "Adjust brightness automatically",
-             "auto brightness light sensor ambient adaptive dim bright")) + \
+             "auto brightness light sensor ambient adaptive dim bright camera webcam"),
+            ("brightness_calibrate", "Calibrate automatic brightness",
+             "calibrate auto brightness reset learning measure camera light")) + \
         nightpanel.ROWS
 
     def build(self):
@@ -244,12 +246,28 @@ class Page(BasePage):
                                                 "and at its own rate again afterwards",
                                   widgets.switch(saver_on, self.on_saver_rate)))
             self.body.pack_start(widgets.section("Battery", card), False, False, 0)
-        if self.light_sensor():
+        source = self.light_source()
+        if source:
+            camera = source == "camera"
             card = kiteui.Card()
-            card.add_row(self.row("auto_brightness", "Follows the room's light and learns from the brightness you "
-                                  "choose; the sensor is only read while the screen is in use",
-                                  widgets.switch(util.wf_bool("kite-shell", "auto_brightness", True),
+            if camera:
+                text = ("No light sensor here: the front camera looks at the room's light for a moment at "
+                        "sign-in, unlock and wake (its light blinks), and the brightness learns from you")
+            else:
+                text = ("Follows the room's light and learns from the brightness you choose; the sensor is "
+                        "only read while the screen is in use")
+            card.add_row(self.row("auto_brightness", text,
+                                  widgets.switch(util.wf_bool("kite-shell", "auto_brightness", not camera),
                                                  self.on_auto_brightness)))
+            buttons = Gtk.Box(spacing=8)
+            for label, what in ((("Measure now", "measure"),) if camera else ()) + \
+                    (("Calibrate", "calibrate"), ("Reset", "reset")):
+                button = kiteui.pill_button(label, compact=True)
+                button.connect("clicked", lambda _b, what=what: self.brightness_action(what))
+                buttons.pack_start(button, False, False, 0)
+            card.add_row(self.row("brightness_calibrate",
+                                  "Set the brightness you like with the slider, then Calibrate: the whole "
+                                  "curve moves to match it. Reset forgets what was learnt", buttons))
             self.body.pack_start(widgets.section("Brightness", card), False, False, 0)
         self.body.pack_start(widgets.note(
             "A change is tried first: if you do not confirm it within 15 seconds, it is undone."),
@@ -354,13 +372,23 @@ class Page(BasePage):
                          lambda _ok: self.on_screen and not self.applying and self.reload())
 
     @staticmethod
-    def light_sensor():
-        """Only a computer with an ambient light sensor has the switch."""
+    def light_source():
+        """"sensor", "camera" (no sensor, a colour camera) or None: only
+        then is there automatic brightness."""
         try:
-            from kiteshell import autobright
-            return autobright.has_sensor()
+            from kiteshell import autobright, camlight
         except ImportError:
-            return False
+            return None
+        if autobright.has_sensor():
+            return "sensor"
+        return "camera" if camlight.find_camera() else None
+
+    @staticmethod
+    def brightness_action(what):
+        """The shell does it (it holds the light reading)."""
+        kiteui.run_async(lambda: subprocess.run(["kite-shell-action", "auto-brightness", what],
+                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                                timeout=5, check=False))
 
     def on_auto_brightness(self, on):
         kiteui.run_async(lambda: util.wf_set("kite-shell", "auto_brightness", "true" if on else "false"))

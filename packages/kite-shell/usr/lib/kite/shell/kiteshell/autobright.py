@@ -70,6 +70,10 @@ LEARN_DELAY_MS = 1500
 # Vendor units are unknown and coarse, so only their order is assumed.
 DEFAULT_LUX = ((0, 15), (10, 30), (50, 45), (200, 60), (1000, 80), (5000, 100))
 DEFAULT_VENDOR = ((0, 20), (8, 40), (16, 55), (32, 70), (64, 85), (128, 100))
+# The front camera's light (kiteshell.camlight) as 2 ** value: a lit room is
+# about 16 to 64. Cameras differ by a constant factor: Calibrate slides it.
+DEFAULT_CAMERA = ((0, 10), (4, 25), (16, 45), (64, 65), (256, 85), (1024, 100))
+CAMERA = "camera"
 
 
 def log(text):
@@ -107,10 +111,11 @@ def has_sensor(root=None):
     return False
 
 
-def chosen(values):
-    """Is Auto on? Missing: on (it only matters where a sensor exists)."""
+def chosen(values, default=True):
+    """Is Auto on? Missing: DEFAULT (on with a light sensor; off with only the
+    camera, which the owner switches on himself)."""
     value = (values or {}).get(KEY)
-    return True if value is None else str(value).strip().lower() in ("true", "1", "yes", "on")
+    return default if value is None else str(value).strip().lower() in ("true", "1", "yes", "on")
 
 
 def to_x(level):
@@ -123,7 +128,21 @@ def clamp(value, low=0, high=100):
 
 
 def default_curve(unit):
+    if unit == CAMERA:
+        return DEFAULT_CAMERA
     return DEFAULT_LUX if unit == "lux" else DEFAULT_VENDOR
+
+
+def default_x_for(percent, unit):
+    """Where on the default curve's light scale it gives PERCENT (the ends
+    for anything beyond them)."""
+    anchors = [(to_x(level), p) for level, p in default_curve(unit)]
+    if percent <= anchors[0][1]:
+        return anchors[0][0]
+    for (x0, p0), (x1, p1) in zip(anchors, anchors[1:]):
+        if p0 <= percent <= p1:
+            return x0 if p1 == p0 else x0 + (x1 - x0) * (percent - p0) / (p1 - p0)
+    return anchors[-1][0]
 
 
 def knots(points, unit):
@@ -148,10 +167,12 @@ def knots(points, unit):
     return fixed
 
 
-def target_for(level, points, unit):
-    """Brightness (whole per cent, MIN_PERCENT..100) for this light."""
+def target_for(level, points, unit, shift=0.0):
+    """Brightness (whole per cent, MIN_PERCENT..100) for this light. SHIFT
+    (from Calibrate) slides the light scale: the owner's points are kept on
+    the slid scale too."""
     anchors = knots(points, unit)
-    x = to_x(level)
+    x = to_x(level) + shift
     if x <= anchors[0][0]:
         value = anchors[0][1]
     elif x >= anchors[-1][0]:
@@ -165,12 +186,12 @@ def target_for(level, points, unit):
     return int(clamp(round(value), MIN_PERCENT, 100))
 
 
-def learn(points, level, percent):
+def learn(points, level, percent, shift=0.0):
     """POINTS with the owner's PERCENT for LEVEL added: points of similar
     light go, points of brighter light are at least as bright and of dimmer
     light at most as bright (the curve stays monotonic), the oldest go when
     there are too many. Returns a new list [[x, per cent], ...], oldest first."""
-    x, percent = to_x(level), float(clamp(percent, MIN_PERCENT, 100))
+    x, percent = to_x(level) + shift, float(clamp(percent, MIN_PERCENT, 100))
     kept = []
     for ox, op in points:
         if abs(ox - x) < SIMILAR:
@@ -196,8 +217,20 @@ def parse_points(text, unit):
     return out[-MAX_POINTS:]
 
 
-def dump_points(points, unit):
-    return json.dumps({"unit": unit, "points": [[round(x, 3), round(p, 1)] for x, p in points]})
+def parse_shift(text, unit):
+    """Calibrate's slide for UNIT from the JSON text; 0 for anything else."""
+    try:
+        data = json.loads(text)
+        return float(data.get("shift", 0.0)) if data.get("unit") == unit else 0.0
+    except (ValueError, TypeError, AttributeError):
+        return 0.0
+
+
+def dump_points(points, unit, shift=0.0):
+    data = {"unit": unit, "points": [[round(x, 3), round(p, 1)] for x, p in points]}
+    if shift:
+        data["shift"] = round(shift, 3)
+    return json.dumps(data)
 
 
 def fade_values(start, end, steps=FADE_STEPS):
@@ -251,19 +284,21 @@ class Brain:
     After on_light() or tick(), next_check is the time to call tick() again
     (a hold that may complete with no new reading), or None."""
 
-    def __init__(self, points=None, unit="lux"):
+    def __init__(self, points=None, unit="lux", shift=0.0):
         self.unit = unit
         self.points = [list(p) for p in (points or [])]
+        self.shift = float(shift)
         self.level = None           # the last light reading
         self.ambient = None         # the light the brightness follows
         self.samples = []           # (time, reading), the last LONG_S seconds
         self.target = None          # the per cent last aimed at
         self.next_check = None
 
-    def set_unit(self, unit, points=None):
+    def set_unit(self, unit, points=None, shift=0.0):
         if unit != self.unit:
             self.unit = unit
             self.points = [list(p) for p in (points or [])]
+            self.shift = float(shift)
             self.target = None
             self.ambient = None
             self.samples = []
@@ -335,7 +370,7 @@ class Brain:
             self.next_check = now + POLL_S
 
     def _aim(self, force=False):
-        want = target_for(self.ambient, self.points, self.unit)
+        want = target_for(self.ambient, self.points, self.unit, self.shift)
         if not force and self.target is not None and abs(want - self.target) < HYSTERESIS:
             return None
         self.target = want
@@ -347,9 +382,37 @@ class Brain:
         if self.level is None:
             return False
         light = self.ambient if self.ambient is not None else self.level
-        self.points = learn(self.points, light, percent)
+        self.points = learn(self.points, light, percent, self.shift)
         self.target = int(percent)
         return True
+
+    def calibrate(self, percent):
+        """Calibrate: PERCENT is right for the light now. The learnt points
+        go and the whole default curve slides along the light scale so that
+        it gives PERCENT here (as a camera that reads darker or brighter than
+        another needs). False when no light has been read yet."""
+        if self.level is None:
+            return False
+        light = self.ambient if self.ambient is not None else self.level
+        percent = clamp(percent, MIN_PERCENT, 100)
+        self.points = []
+        self.shift = default_x_for(percent, self.unit) - to_x(light)
+        if target_for(light, [], self.unit, self.shift) != round(percent):
+            # Beyond the default curve's ends: a point holds it exactly.
+            self.points = learn([], light, percent, self.shift)
+        self.target = int(round(percent))
+        return True
+
+    def reset(self):
+        """Forget the learnt points and Calibrate's slide; the target for
+        the light now, or None."""
+        self.points = []
+        self.shift = 0.0
+        if self.level is None:
+            return None
+        light = self.ambient if self.ambient is not None else self.level
+        self.target = target_for(light, [], self.unit)
+        return self.target
 
     def released(self):
         """The sensor was let go: the next reading counts afresh."""
@@ -391,16 +454,27 @@ class Part:
         self.learn_id = 0
         self.pending = None
         self.level = None
+        self.camera_here = False
+        self.measuring = None               # the camlight process while it runs
+        self.after_measure = None           # "calibrate" waiting for a reading
+
+    @property
+    def here(self):
+        return self.sensor_here or self.camera_here
 
     # ---- start / stop ----
     def start(self):
-        from . import shellconf
+        from . import shellconf, camlight
         self.sensor_here = has_sensor()
-        if not self.sensor_here:
-            return self                         # no sensor: nothing runs
+        # No sensor: the front camera, read only at sign-in, unlock, wake and
+        # on "Measure now", and only once the owner has switched it on.
+        self.camera_here = not self.sensor_here and camlight.find_camera() is not None
+        if not self.here:
+            return self                         # neither: nothing runs
         from . import media
-        self.on = chosen(shellconf.read())
+        self.on = chosen(shellconf.read(), default=self.sensor_here)
         shellconf.watch(self.on_keys)
+        self.add_action()
         media.brightness().add_user_hook(self.on_user)
         self.watch_system()
         self.watch_dim()
@@ -426,12 +500,42 @@ class Part:
     def on_keys(self, keys):
         from . import shellconf
         if KEY in keys:
-            self.on = chosen(shellconf.read())
+            self.on = chosen(shellconf.read(), default=self.sensor_here)
             self.update()
+
+    # ---- the shell action: kite-shell-action auto-brightness calibrate|reset|measure ----
+    def add_action(self):
+        from gi.repository import Gio, GLib
+        action = Gio.SimpleAction.new("auto-brightness", GLib.VariantType.new("s"))
+        action.connect("activate", lambda _a, value: self.on_action(value.get_string()))
+        self.app.add_action(action)
+
+    def on_action(self, what):
+        if not (self.on and self.claimed):
+            log("%s: automatic brightness is off" % what)
+            return
+        if what == "measure":
+            if self.camera_here:
+                self.measure()
+        elif what == "calibrate":
+            from . import media
+            if self.brain.level is None and self.camera_here:
+                self.after_measure = "calibrate"
+                self.measure()
+            elif self.brain.calibrate(media.brightness().percent):
+                self.save()
+        elif what == "reset":
+            target = self.brain.reset()
+            self.save()
+            if target is not None:
+                self.fade_to(target)
 
     # ---- the conditions ----
     def update(self):
-        want = wants_claim(self.on, self.sensor_here, self.awake, self.locked, self.dimmed)
+        # The camera is not read while dimmed anyway; undimming is no reason
+        # to read it again (only sign-in, unlock, wake and Measure now are).
+        dimmed = self.dimmed if self.sensor_here else False
+        want = wants_claim(self.on, self.here, self.awake, self.locked, dimmed)
         if want and not self.claimed:
             self.claim()
         elif not want and self.claimed:
@@ -449,7 +553,7 @@ class Part:
             self.sleep_sub = self.bus.signal_subscribe(
                 "org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
                 "/org/freedesktop/login1", None, Gio.DBusSignalFlags.NONE, self.on_sleep)
-            if self.claimed:
+            if self.claimed and not self.camera_here:
                 self.send_claim()
         Gio.bus_get(Gio.BusType.SYSTEM, None, got)
 
@@ -489,8 +593,40 @@ class Part:
     # ---- the sensor ----
     def claim(self):
         self.claimed = True
-        if self.bus is not None:
+        if self.camera_here:
+            self.measure()
+        elif self.bus is not None:
             self.send_claim()
+
+    # ---- the camera: one reading, about 1 to 2 s with the camera light on ----
+    def measure(self):
+        from gi.repository import Gio, GLib
+        if self.measuring is not None:
+            return
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "camlight.py")
+        try:
+            self.measuring = Gio.Subprocess.new([sys.executable, script], Gio.SubprocessFlags.STDOUT_PIPE)
+        except GLib.Error as e:
+            log("camera: %s" % e.message)
+            return
+        self.measuring.communicate_utf8_async(None, None, self.on_measured)
+
+    def on_measured(self, proc, result):
+        from gi.repository import GLib
+        self.measuring = None
+        then, self.after_measure = self.after_measure, None
+        try:
+            _ok, out, _err = proc.communicate_utf8_finish(result)
+            value = float((out or "").strip())
+        except (GLib.Error, ValueError):
+            log("camera: no reading (exit %s)" % proc.get_exit_status())
+            return
+        if not self.claimed:
+            return
+        self.brain.released()               # each reading counts afresh
+        self.read({"LightLevelUnit": CAMERA, "LightLevel": 2.0 ** value})
+        if then == "calibrate":
+            self.on_action("calibrate")
 
     def send_claim(self):
         from gi.repository import Gio
@@ -543,7 +679,7 @@ class Part:
                     text = f.read()
             except OSError:
                 pass
-            self.brain.set_unit(unit, parse_points(text, unit))
+            self.brain.set_unit(unit, parse_points(text, unit), parse_shift(text, unit))
         if "LightLevel" in props and self.unit:
             self.level = props["LightLevel"]
             self.decided(self.brain.on_light(self.level))
@@ -576,7 +712,7 @@ class Part:
             GLib.source_remove(self.check_id)
             self.check_id = 0
         self.brain.released()
-        if self.bus is None:
+        if self.bus is None or self.camera_here:
             return
         if self.sub:
             self.bus.signal_unsubscribe(self.sub)
@@ -638,16 +774,21 @@ class Part:
     def store(self):
         self.learn_id = 0
         if self.pending is not None and self.brain.on_user(self.pending):
-            path = state_path()
-            try:
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path + ".tmp", "w", encoding="utf-8") as f:
-                    f.write(dump_points(self.brain.points, self.unit))
-                os.replace(path + ".tmp", path)
-            except OSError as e:
-                log("could not save: %s" % e)
+            self.save()
         self.pending = None
         return False
+
+    def save(self):
+        if not self.unit:
+            return
+        path = state_path()
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                f.write(dump_points(self.brain.points, self.unit, self.brain.shift))
+            os.replace(path + ".tmp", path)
+        except OSError as e:
+            log("could not save: %s" % e)
 
 
 _part = None
@@ -667,7 +808,11 @@ def stop(_app):
 # ----------------------------------------------- for the quick settings tile --
 def available():
     """Whether the Auto brightness tile and Settings switch are shown."""
-    return _part is not None and _part.sensor_here
+    return _part is not None and _part.here
+
+
+def uses_camera():
+    return _part is not None and _part.camera_here
 
 
 def enabled():
@@ -683,7 +828,9 @@ def toggle():
 
 
 def main(argv):
+    from . import camlight
     print("light sensor: %s" % has_sensor())
+    print("camera: %s" % camlight.find_camera())
     return 0
 
 
