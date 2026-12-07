@@ -23,10 +23,14 @@
 // The Back button kite-decor draws on a phone window's title bar
 // (kite-phone-back.hpp) ends here too: a right click inside the window, which
 // scrcpy turns into Android's Back (its default mouse binding), sent the same
-// way as the wheel step.
+// way as the wheel step. It is sent once the click on the title bar is over
+// (an idle call): sent while the release was still being handled, the title
+// bar still held the pointer and the right click went to it, not to the app
+// (found on the Fujitsu, 2026-12-08).
 //
 // Battery: a few comparisons per key press; the repeat timer runs only while
 // Up or Down is held in a phone window.
+#include <memory>
 #include <optional>
 #include <utility>
 #include <string>
@@ -58,6 +62,8 @@ class phone_keys_t : public wf::plugin_interface_t
     uint32_t held = 0;             // KEY_UP or KEY_DOWN, taken and held
     wf::wl_timer<false> delay;
     wf::wl_timer<true> repeat;
+    wf::wl_idle_call back_later;
+    std::weak_ptr<wf::toplevel_view_interface_t> back_view;
 
     static constexpr int FIRST_REPEAT_MS = 400;
     static constexpr int REPEAT_MS = 120;
@@ -78,6 +84,7 @@ class phone_keys_t : public wf::plugin_interface_t
     {
         on_key.disconnect();
         on_back.disconnect();
+        back_later.disconnect();
         stop();
         if (have_pointer)
         {
@@ -182,8 +189,20 @@ class phone_keys_t : public wf::plugin_interface_t
             return;
         }
 
+        back_view = ev->view->weak_from_this();
+        back_later.run_once([this] ()
+        {
+            if (auto v = back_view.lock())
+            {
+                send_back(v.get());
+            }
+        });
+    };
+
+    void send_back(wayfire_toplevel_view view)
+    {
         const uint32_t time = wf::get_current_time();
-        auto [back, ok] = over(ev->view, time, true);
+        auto [back, ok] = over(view, time, true);
         if (!ok)
         {
             return;
@@ -205,7 +224,7 @@ class phone_keys_t : public wf::plugin_interface_t
             wf::get_core().warp_cursor(*back);
             nudge(time);
         }
-    };
+    }
 
     // The pointer over VIEW's middle (ALWAYS: also when it is over the window
     // already, as on a click on its title bar): (where it was, to go back
