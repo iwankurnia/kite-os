@@ -1045,6 +1045,12 @@ In short:
 
 ## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
 
+- **2.1.14 (2026-12-09):** KiteOS Phone removed (App Centre, purge at 00:57) left kite-phoned running from its
+  deleted files and the Phone tile in Quick settings (it showed for any paired phone; the pairing stays in
+  ~/.local/state/kite/phone). kite-phone 1.2.3: DEBIAN/prerm stops every signed-in user's agent on
+  remove/deconfigure (`systemctl --user --machine=USER@.host stop`), DEBIAN/postinst try-restarts a running one
+  after an install or update (nothing did; it kept the old code). kite-shell 2.1.12: phonelink.paired (used by
+  the taskbar and Quick settings) also needs /usr/lib/kite/phone/kite-phoned.
 - **2.1.13 (2026-12-09):** at the owner's word ("better for app streaming via Wi-Fi capped as before") kite-phone
   1.2.2 drops 2.1.9's Wi-Fi levels (WIFI_LEVELS / wifi_level, up to the cable's 60 fps / 16 Mbit/s / 256 kbit/s)
   and restores the 2.1.8 Wi-Fi rules: the power mode's 30 fps (20 on a poor link: under 20 Mbit/s or 5 % loss),

@@ -2274,11 +2274,9 @@ def _make_card(app):
             self.line.hide()
 
         def paired(self):
-            try:
-                with open(self.PHONES, encoding="utf-8") as f:
-                    return bool(json.load(f).get("phones"))
-            except (OSError, ValueError, AttributeError):
-                return False
+            """A phone is paired and KiteOS Phone is installed (phonelink.paired)."""
+            from . import phonelink
+            return phonelink.paired(self.PHONES)
 
         def link_from_files(self):
             """The tile with no agent to ask (it ends a while after the link is

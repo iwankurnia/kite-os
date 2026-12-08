@@ -179,6 +179,12 @@ check "sleep hook restores only after waking (post)" bash -c "grep -q '\"\$1\" =
 U=$REPO/packages/kite-chromebook/usr/lib/systemd/system/kite-ec-events.service
 check "boot service saves the masks, only on a Chrome EC" bash -c "grep -qx 'ConditionPathExists=/dev/cros_ec' '$U' && grep -q 'kite-ec-events save' '$U'"
 check "kite-chromebook enables the boot service" grep -q 'systemctl enable kite-ec-events.service' "$REPO/packages/kite-chromebook/DEBIAN/postinst"
+# KiteOS Phone removed: each signed-in user's agent ends (owner, 2026-12-09:
+# it kept running from its deleted files); updated: a running one restarts
+check "kite-phone stops each user's phone agent when it is removed" bash -c \
+    "sh -n '$REPO/packages/kite-phone/DEBIAN/prerm' && grep -q 'remove|deconfigure)' '$REPO/packages/kite-phone/DEBIAN/prerm' && grep -q 'stop kite-phoned.service' '$REPO/packages/kite-phone/DEBIAN/prerm'"
+check "kite-phone restarts a running phone agent after an update" bash -c \
+    "sh -n '$REPO/packages/kite-phone/DEBIAN/postinst' && grep -q 'try-restart kite-phoned.service' '$REPO/packages/kite-phone/DEBIAN/postinst'"
 
 echo "== boot splash builder"
 if [ -f /usr/share/plymouth/themes/spinner/spinner.plymouth ]; then

@@ -35,7 +35,16 @@ def response_text(state):
     return ("%d ms" % state["ms"] + fps) if state.get("ms") is not None else ""
 
 
-def paired(path=None):
+# KiteOS Phone's agent: without it (the package removed) there is no phone,
+# whatever pairing it left in the state folder (owner, 2026-12-09: the
+# Phone tile stayed in Quick settings after KiteOS Phone was removed)
+AGENT = os.environ.get("KITE_PHONE_AGENT", "/usr/lib/kite/phone/kite-phoned")
+
+
+def paired(path=None, agent=None):
+    """A phone is paired and KiteOS Phone is installed."""
+    if not os.path.exists(agent or AGENT):
+        return False
     try:
         with open(path or PHONES, encoding="utf-8") as f:
             return bool(json.load(f).get("phones"))

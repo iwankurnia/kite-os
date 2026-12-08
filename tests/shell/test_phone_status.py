@@ -141,3 +141,18 @@ def test_status_read_succeeds_with_nothing_playing():
     # found 2026-12-08: with no media session the last grep found nothing, the
     # read's exit code was 1 and the whole status was dropped
     assert status.COMMAND.rstrip().endswith("true")
+
+
+def test_no_phone_without_kite_phone(tmp_path):
+    # owner, 2026-12-09: KiteOS Phone removed, the Phone tile stayed in Quick
+    # settings (its pairing is kept in the state folder for a reinstall)
+    sys.path.insert(0, os.path.join(ROOT, "packages", "kite-shell", "usr", "lib", "kite", "shell"))
+    from kiteshell import phonelink
+    phones = tmp_path / "phones.json"
+    phones.write_text('{"phones": {"p1": {"name": "Sense 10"}}}')
+    agent = tmp_path / "kite-phoned"
+    assert not phonelink.paired(str(phones), str(agent))          # not installed
+    agent.write_text("")
+    assert phonelink.paired(str(phones), str(agent))              # installed and paired
+    phones.write_text('{"phones": {}}')
+    assert not phonelink.paired(str(phones), str(agent))          # installed, none paired
