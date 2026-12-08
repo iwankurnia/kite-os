@@ -1058,8 +1058,12 @@ In short:
   release (no plug-in build tools on the Fujitsu; the owner chose to release directly). The first v2.1.15 tag's
   debs job failed (kite-touch.cpp needed <wayfire/input-device.hpp>); the tag was moved. Also in 2.1.15:
   mesa-vulkan-drivers on the ISO (kite-base list) and in kite-shell 2.1.14's Depends (owner: Claude desktop logged
-  that Vulkan would not start; ~131 MB). Open questions to the owner: rtkit (RealtimeKit, 141 KB, for PipeWire's
-  real-time audio threads) and at-spi2-core (the accessibility bus) are not installed.
+  that Vulkan would not start; ~131 MB), rtkit (RealtimeKit for PipeWire's audio threads) and at-spi2-core (the
+  accessibility bus), the owner's "include everything". kite-session passes the session's output through a
+  named pipe and one grep that drops Wayfire 0.9 / wlroots 0.18's harmless floods: "Cannot map device ... not
+  found in this cursor" (Wayfire's refresh_device_mappings tries every keyboard and switch) and "A configure is
+  scheduled for/sent to an uninitialized xdg_surface/wlr_layer_surface_v1" (Wayfire configures before the first
+  commit). Fixing those in Wayfire itself would need a patched Wayfire.
 - **2.1.14 (2026-12-09):** KiteOS Phone removed (App Centre, purge at 00:57) left kite-phoned running from its
   deleted files and the Phone tile in Quick settings (it showed for any paired phone; the pairing stays in
   ~/.local/state/kite/phone). kite-phone 1.2.3: DEBIAN/prerm stops every signed-in user's agent on

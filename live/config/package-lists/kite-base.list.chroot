@@ -60,6 +60,11 @@ pipewire
 pipewire-pulse
 pipewire-alsa
 wireplumber
+# RealtimeKit: real-time priority for PipeWire's audio threads (and the
+# browsers' and Electron apps' audio), so sound does not stutter while the
+# computer is busy (owner, 2026-12-09: "RealtimeKit not available"). 141 kB;
+# its daemon starts only when asked. Also a kite-shell dependency.
+rtkit
 # PipeWire's Bluetooth audio (libspa-0.2-bluetooth) is a dependency of
 # kite-shell, so kite-update brings it to installed systems too.
 alsa-utils

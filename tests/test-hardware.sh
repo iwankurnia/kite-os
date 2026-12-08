@@ -187,6 +187,10 @@ check "video decoding for Intel (new and old) and AMD" bash -c \
     "grep -qx intel-media-va-driver '$LISTS/kite-base.list.chroot' && grep -qx i965-va-driver '$LISTS/kite-base.list.chroot' && grep -qx mesa-va-drivers '$LISTS/kite-base.list.chroot'"
 check "Vulkan drivers on the ISO and in kite-shell's dependencies (updates bring them)" bash -c \
     "grep -qx mesa-vulkan-drivers '$LISTS/kite-base.list.chroot' && grep -q 'mesa-vulkan-drivers' '$REPO/packages/kite-shell/DEBIAN/control'"
+check "RealtimeKit and the accessibility bus on the ISO and in kite-shell's dependencies" bash -c \
+    "grep -qx rtkit '$LISTS/kite-base.list.chroot' && grep -qx at-spi2-core '$LISTS/kite-desktop.list.chroot' && grep -q 'rtkit, at-spi2-core' '$REPO/packages/kite-shell/DEBIAN/control'"
+check "the session log leaves out Wayfire's two harmless floods, keeps the rest" bash -c \
+    "noise=\$(sed -n \"s/^noise='\\(.*\\)'\$/\\1/p\" '$REPO/packages/kite-shell/usr/lib/kite/shell/kite-session'); [ -n \"\$noise\" ] && printf '%s\\n' 'x Cannot map device \"Lid Switch\" to output (not found in this cursor)' 'x A configure is scheduled for an uninitialized xdg_surface 0x1' 'a real line' | grep -v -E \"\$noise\" | grep -qx 'a real line' && [ \"\$(printf '%s\\n' 'x Cannot map device \"Lid Switch\" to output (not found in this cursor)' | grep -v -E \"\$noise\" | wc -l)\" = 0 ]"
 check "build: the stick gets the firmware packages and their index (fetch-firmware.sh), not kept in git" bash -c \
     "grep -q '^scripts/fetch-firmware.sh\$' '$REPO/build.sh' && grep -qx 'live/config/includes.binary/kite/firmware/' '$REPO/.gitignore' && grep -qx 'live/config/includes.chroot/usr/share/kite/firmware/' '$REPO/.gitignore'"
 check "installer: unused firmware goes after the packages step and before the initramfs is built; never fails the install" bash -c \

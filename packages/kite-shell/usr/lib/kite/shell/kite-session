@@ -78,7 +78,22 @@ export KITE_START_APP=/usr/lib/kite/shell/kite-start
 log="${XDG_STATE_HOME:-$HOME/.local/state}/kite"
 mkdir -p "$log" "${XDG_CONFIG_HOME:-$HOME/.config}/kite"
 [ -f "$log/session.log" ] && mv -f "$log/session.log" "$log/session.log.old"
-exec >"$log/session.log" 2>&1
+# The log, without the lines that Wayfire 0.9 on wlroots 0.18 writes in
+# their dozens and that mean nothing (owner, 2026-12-09): its device mapping
+# tries every keyboard and switch ("Cannot map device ... not found in this
+# cursor"), and it configures a window or panel before its first commit
+# ("A configure is scheduled for/sent to an uninitialized ..."). One grep
+# reads the session's output through a named pipe and waits, idle, between
+# lines; without mkfifo or grep the log is written as it comes.
+noise='Cannot map device ".*" to output \(not found in this cursor\)|A configure is (scheduled for|sent to) an uninitialized (xdg_surface|wlr_layer_surface_v1)'
+pipe="${XDG_RUNTIME_DIR:-/tmp}/kite-session-log.$$"
+if mkfifo -m 600 "$pipe" 2>/dev/null && command -v grep >/dev/null 2>&1; then
+    grep --line-buffered -v -E "$noise" <"$pipe" >"$log/session.log" &
+    exec >"$pipe" 2>&1
+    rm -f "$pipe"
+else
+    exec >"$log/session.log" 2>&1
+fi
 
 /usr/lib/kite/shell/kite-shell-init || true
 kite-shell-config build || true

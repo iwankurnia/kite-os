@@ -94,6 +94,10 @@ pavucontrol
 accountsservice
 gnome-keyring
 libpam-gnome-keyring
+# The accessibility bus (screen readers and other assistive tools; apps
+# logged "Accessibility bus not found" without it, owner 2026-12-09). 214 kB;
+# its bus starts when the first app asks for it. Also a kite-shell dependency.
+at-spi2-core
 # SVG icons (the KiteOS theme is SVG): GTK draws nothing without it. No other
 # icon pack (Papirus went 2026-12-02, owner): KiteOS inherits Adwaita, hicolor
 librsvg2-common
