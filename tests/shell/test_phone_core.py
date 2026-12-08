@@ -206,17 +206,16 @@ def test_scrcpy_args():
 def test_bit_rate_follows_the_connection():
     assert sessions.bit_rate("ac", "cable") == "16M"
     assert sessions.bit_rate("balanced", "cable") == "16M"                        # as a cable, outside Battery saver
-    assert sessions.bit_rate("ac", "wifi", 65) == "6M"           # 65 Mbit/s, not measured by ping: fair
+    # Wi-Fi capped as before 2.1.9 (owner, 2026-12-09): 2 to 6 Mbit/s, the mode's most
+    assert sessions.bit_rate("ac", "wifi", 65) == "6M"           # the Infinix on 2.4 GHz
     assert sessions.bit_rate("ac", "wifi", 19) == "2M"
     clean = {"rtt": 4.0, "jitter": 2.0, "loss": 0.0}
-    assert sessions.bit_rate("ac", "wifi", 390, clean) == "16M"  # the Sense 10 on 5 GHz: the cable's
-    assert sessions.bit_rate("ac", "wifi", 866) == "6M"          # fast but not pinged: fair
+    assert sessions.bit_rate("ac", "wifi", 390, clean) == "6M"   # the Sense 10 on 5 GHz: never more than 6
+    assert sessions.bit_rate("balanced", "wifi", 390, clean) == "4M"   # Balanced's most
     assert sessions.bit_rate("ac", "wifi", None) == "4M"         # not known
+    assert sessions.bit_rate("ac", "wifi", 65, {"jitter": 120.0, "loss": 0.0}) == "4M"   # jittery: 2 less
     assert sessions.bit_rate("saving", "wifi", 65) == "2M"       # Battery saver's most
     assert sessions.bit_rate("saving", "cable") == "2M"
-    assert sessions.wifi_level(390, clean) == "great" and sessions.wifi_level(65, {"jitter": 30.0, "loss": 0.0}) == "good"
-    assert sessions.wifi_level(65, {"jitter": 57.0, "loss": 0.0}) == "fair"
-    assert sessions.wifi_level(65, {"jitter": 120.0, "loss": 0.0}) == "poor"
 
 
 def test_scrcpy_env():
@@ -530,14 +529,15 @@ def test_link_measured_by_ping():
 
 def test_stream_adjusts_to_the_connection():
     infinix = sessions.parse_ping(PING)                      # 2.4 GHz, 65 Mbit/s, jitter 57 ms
-    assert sessions.stream_profile("ac", "wifi", 65, infinix) == (30, "6M", 60)         # fair
+    assert sessions.stream_profile("ac", "wifi", 65, infinix) == (30, "6M", 60)
     assert sessions.stream_profile("ac", "cable") == (60, "16M", 0)          # steady: the best
     assert sessions.stream_profile("saving", "cable") == (15, "2M", 0)
     clean = {"rtt": 4.0, "jitter": 2.0, "loss": 0.0}
-    assert sessions.stream_profile("ac", "wifi", 400, clean) == (60, "16M", 0)          # great: as a cable
-    assert sessions.stream_profile("ac", "wifi", 80, {"jitter": 20.0, "loss": 0.0}) == (30, "8M", 20)  # good
+    # Wi-Fi as before 2.1.9 (owner, 2026-12-09): 30 fps and 6 Mbit/s at most, the cable keeps 60 and 16
+    assert sessions.stream_profile("ac", "wifi", 400, clean) == (30, "6M", 0)
+    assert sessions.stream_profile("ac", "wifi", 80, {"jitter": 20.0, "loss": 0.0}) == (30, "6M", 20)
     jittery = {"rtt": 150.0, "jitter": 180.0, "loss": 3.0}
-    assert sessions.stream_profile("ac", "wifi", 65, jittery) == (20, "4M", 150)       # poor
+    assert sessions.stream_profile("ac", "wifi", 65, jittery) == (30, "4M", 150)
     poor = {"rtt": 90.0, "jitter": 40.0, "loss": 6.0}
     assert sessions.stream_profile("ac", "wifi", 19, poor) == (20, "2M", 40)
     assert sessions.stream_profile("saving", "wifi", 65, infinix) == (15, "2M", 60)
@@ -558,8 +558,8 @@ def test_connected_says_whether_the_computer_shows_apps():
 def test_audio_follows_the_connection_and_the_picture():
     assert sessions.audio_settings("cable") == ("256K", 50)
     assert sessions.audio_settings("wifi", 72, {"jitter": 20.0, "loss": 0.0}, 20) == ("128K", 50)
-    assert sessions.audio_settings("wifi", 390, {"jitter": 2.0, "loss": 0.0}, 0) == ("256K", 50)    # great
-    assert sessions.audio_settings("wifi", 72, {"jitter": 120.0, "loss": 0.0}, 120) == ("64K", 120)  # poor, in step
+    assert sessions.audio_settings("wifi", 390, {"jitter": 2.0, "loss": 0.0}, 0) == ("128K", 50)    # Wi-Fi's most
+    assert sessions.audio_settings("wifi", 72, {"jitter": 120.0, "loss": 0.0}, 120) == ("128K", 120)  # in step
     assert sessions.audio_settings("wifi", 19, None, 50) == ("64K", 50)                              # poor link
     assert sessions.audio_settings("wifi", 72, {"loss": 6.0}, 60) == ("64K", 60)
     assert sessions.audio_settings("cable", mode="saving") == ("64K", 50)

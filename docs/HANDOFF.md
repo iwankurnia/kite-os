@@ -1045,6 +1045,12 @@ In short:
 
 ## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
 
+- **2.1.13 (2026-12-09):** at the owner's word ("better for app streaming via Wi-Fi capped as before") kite-phone
+  1.2.2 drops 2.1.9's Wi-Fi levels (WIFI_LEVELS / wifi_level, up to the cable's 60 fps / 16 Mbit/s / 256 kbit/s)
+  and restores the 2.1.8 Wi-Fi rules: the power mode's 30 fps (20 on a poor link: under 20 Mbit/s or 5 % loss),
+  2-6 Mbit/s from a tenth of the phone's sending speed, never over the mode's most (4 in Balanced, 8 on mains),
+  2 less on a jittery link (over 100 ms or 2 % loss), sound 128 kbit/s (64 poor). The cable keeps 60 / 16 / 256,
+  Battery saver 15 fps / 2 Mbit/s; the jitter buffer and the measuring before each window are unchanged.
 - **2.1.12 (2026-12-08, late night):** the Sharp Sense 10 on the Fujitsu's USB-C port stayed on Wi-Fi with the
   cable in. Three causes: (1) the port gives 3 A and the phone says "AC powered", so the companion's onUsb (battery
   EXTRA_PLUGGED) called it a charger and kept USB debugging off; companion **1.0.28** also counts the sticky

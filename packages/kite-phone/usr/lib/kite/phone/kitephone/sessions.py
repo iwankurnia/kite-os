@@ -225,46 +225,36 @@ def app_id(phone_id, package):
 CABLE_FPS, CABLE_RATE, CABLE_AUDIO = 60, "16M", "256K"
 
 
-# Wi-Fi, by how good the link measured (owner, 2026-12-08: "the cap is like
-# a cable connection, but dynamically adjusted by connection speed and
-# ping"): level -> (frame rate, most video Mbit/s, sound). A great link gets
-# the cable's 60 fps, 16 Mbit/s and 256 kbit/s.
-WIFI_LEVELS = {
-    "great": (60, 16, "256K"),   # 150 Mbit/s or more, jitter under 15 ms, no loss
-    "good": (30, 10, "128K"),    # 50 Mbit/s or more, jitter under 50 ms, loss under 2 %
-    "fair": (30, 6, "128K"),     # in between, or not measured yet
-    "poor": (20, 4, "64K"),      # under 20 Mbit/s, jitter over 100 ms or 5 % loss
-}
-
-
-def wifi_level(link_mbps=None, quality=None):
-    """The Wi-Fi link's level (WIFI_LEVELS) from the phone's sending speed
-    (LINK_MBPS) and six pings (QUALITY: parse_ping's numbers)."""
-    q = quality or {}
-    jitter, loss = q.get("jitter"), q.get("loss", 0.0)
-    if (link_mbps is not None and link_mbps < 20) or loss >= 5 or (jitter is not None and jitter > 100):
-        return "poor"
-    if link_mbps is None or jitter is None:
-        return "fair"
-    if link_mbps >= 150 and jitter < 15 and loss == 0:
-        return "great"
-    if link_mbps >= 50 and jitter < 50 and loss < 2:
-        return "good"
-    return "fair"
-
-
 def bit_rate(mode, how="wifi", link_mbps=None, quality=None):
     """scrcpy's --video-bit-rate for the connection: a cable the cable's
-    16 Mbit/s; Wi-Fi a tenth of the phone's sending speed, at least 2 and at
-    most its level's (WIFI_LEVELS), 4 when the speed is not known; Battery
-    saver 2 at most either way."""
+    16 Mbit/s; Wi-Fi as before 2.1.9 (owner, 2026-12-09: "better for app
+    streaming via Wi-Fi capped as before"): a tenth of the phone's sending
+    speed, 2 to 6 Mbit/s (4 when it is not known), never more than the power
+    mode's, 2 less when the link jitters over 100 ms or loses packets;
+    Battery saver 2 at most either way."""
     if mode == "saving":
         return PROFILES["saving"][1]
     if how == "cable":
         return CABLE_RATE
-    cap = WIFI_LEVELS[wifi_level(link_mbps, quality)][1]
-    want = 4 if not link_mbps else max(2, int(link_mbps) // 10)
-    return "%dM" % min(cap, want)
+    most = int(PROFILES.get(mode, PROFILES["balanced"])[1].rstrip("M"))
+    rate = min(most, 4 if not link_mbps else min(WIFI_MOST_MBPS, max(2, int(link_mbps) // 10)))
+    if wifi_shaky(quality):
+        rate = max(2, rate - 2)
+    return "%dM" % rate
+
+
+WIFI_MOST_MBPS = 6      # Wi-Fi's most, whatever the link (the cable's is 16)
+
+
+def wifi_poor(link_mbps=None, quality=None):
+    """A poor Wi-Fi link: under 20 Mbit/s, or 5 % of the pings lost."""
+    return (link_mbps is not None and link_mbps < 20) or (quality or {}).get("loss", 0.0) >= 5
+
+
+def wifi_shaky(quality=None):
+    """A link that jitters over 100 ms or loses packets (2 % or more)."""
+    q = quality or {}
+    return (q.get("jitter") is not None and q["jitter"] > 100) or q.get("loss", 0.0) >= 2
 
 
 def parse_encoders(text):
@@ -303,9 +293,9 @@ AUDIO_BUFFER_MIN = 50   # scrcpy's own default: what Opus needs to play without 
 
 
 def audio_settings(how="wifi", link_mbps=None, quality=None, video_buffer_ms=0, mode="balanced"):
-    """(audio bit rate, audio buffer ms) for the connection (owner,
-    2026-12-08): Opus at 128 kbit/s on a cable or a good link, 64 on a poor
-    one or in Battery saver (it still sounds clean); the buffer never under
+    """(audio bit rate, audio buffer ms) for the connection: Opus at the
+    cable's 256 kbit/s on a cable, 128 on Wi-Fi, 64 on a poor link or in
+    Battery saver (it still sounds clean); the buffer never under
     AUDIO_BUFFER_MIN and as long as the video buffer when that is longer, so
     sound and picture stay together."""
     if mode == "saving":
@@ -313,20 +303,17 @@ def audio_settings(how="wifi", link_mbps=None, quality=None, video_buffer_ms=0, 
     elif how != "wifi":
         rate = CABLE_AUDIO
     else:
-        rate = WIFI_LEVELS[wifi_level(link_mbps, quality)][2]
+        rate = "64K" if wifi_poor(link_mbps, quality) else "128K"
     return rate, max(AUDIO_BUFFER_MIN, int(video_buffer_ms or 0))
 
 
 def stream_profile(mode, how="wifi", link_mbps=None, quality=None):
-    """(fps, bit rate, video buffer ms) for the connection as measured, for
-    the smoothest picture it can carry (owner, 2026-12-08: "everything
-    automatically adjust based on connection"):
+    """(fps, bit rate, video buffer ms) for the connection as measured:
       - a cable: 60 fps, 16 Mbit/s, no buffer (it is steady);
-      - Wi-Fi: up to the cable's, by the link's level (wifi_level,
-        WIFI_LEVELS: 60 fps and 16 Mbit/s on a great link, 30 and 10 on a
-        good one, 30 and 6 on a fair one, 20 and 4 on a poor one), the rate
-        a tenth of the phone's sending speed within that; a buffer as long
-        as the measured jitter (none on a clean link, at most 150 ms);
+      - Wi-Fi as before 2.1.9 (owner, 2026-12-09): the power mode's 30 fps,
+        20 on a poor link (wifi_poor); the rate from bit_rate (2 to 6 Mbit/s);
+        a buffer as long as the measured jitter (none on a clean link, at
+        most 150 ms, 50 when not measured yet);
       - Battery saver keeps its 15 fps and 2 Mbit/s either way.
     QUALITY: parse_ping's numbers, or None when not measured."""
     rate = bit_rate(mode, how, link_mbps, quality)
@@ -335,11 +322,12 @@ def stream_profile(mode, how="wifi", link_mbps=None, quality=None):
     elif how != "wifi":
         return CABLE_FPS, rate, 0
     else:
-        fps = WIFI_LEVELS[wifi_level(link_mbps, quality)][0]
+        fps = PROFILES.get(mode, PROFILES["balanced"])[0]
+        if wifi_poor(link_mbps, quality):
+            fps = min(fps, 20)
     if how != "wifi":
         return fps, rate, 0
-    q = quality or {}
-    jitter = q.get("jitter")
+    jitter = (quality or {}).get("jitter")
     if jitter is None:
         buffer_ms = WIFI_VIDEO_BUFFER_MS
     else:
