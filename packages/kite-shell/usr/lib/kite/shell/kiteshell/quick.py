@@ -1247,7 +1247,8 @@ def _make_card(app):
         """A chooser page: back arrow, title, switch; a list; a link into
         Settings at the bottom."""
 
-        def __init__(self, card, title, settings_page, settings_text, switch=True, on_refresh=None):
+        def __init__(self, card, title, settings_page, settings_text, switch=True, on_refresh=None,
+                     settings_argv=None):
             super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             css(self, "chooser")
             self.card = card
@@ -1293,7 +1294,7 @@ def _make_card(app):
             self.pack_start(self.empty, False, False, 0)
             more = css(Gtk.Button(), "link-row")
             more.add(label(settings_text, xalign=0))
-            more.connect("clicked", lambda _b: card.launch(["kite-settings", settings_page]))
+            more.connect("clicked", lambda _b: card.launch(settings_argv or ["kite-settings", settings_page]))
             self.pack_end(more, False, False, 0)
 
         def searching(self, on):
@@ -1919,6 +1920,47 @@ def _make_card(app):
             if row.key != thememode.current():
                 thememode.switch(row.key)
 
+    class PhonesPage(Page):
+        """KiteOS Phone's phones (owner, 2026-12-08: several phones, one
+        connected at a time): the switch is the phone link, a click on a
+        phone takes it into use; the one in use is marked."""
+
+        def __init__(self, card):
+            super().__init__(card, "Phone", "", "Open Phone", settings_argv=["kite-phone"])
+
+        def entered(self):
+            self.refresh()
+
+        def left(self):
+            self.clear()
+
+        def refresh(self):
+            phone = self.card.phone
+            link = phone.link
+            self.set_switch(bool(link and link["on"]))
+            phones = phone.phones or phone.phones_from_files()
+            self.message("" if phones else "No phone is paired. Open Phone to pair one.")
+            for row, ph in zip(self.show_rows([p["id"] for p in phones]), phones):
+                row.icon.set_from_icon_name("phone-symbolic", Gtk.IconSize.MENU)
+                row.icon.set_pixel_size(GLYPH)
+                row.name.set_text(ph.get("name") or "Phone")
+                if ph.get("active"):
+                    connected = ph.get("state") == "device"
+                    row.sub.set_text("In use · " + ("Connected" if connected else
+                                                    "Not connected" if link and link["on"] else "Phone link off"))
+                else:
+                    row.sub.set_text("Paired")
+                ctx = row.get_style_context()
+                (ctx.add_class if ph.get("active") else ctx.remove_class)("current")
+
+        def switched(self, on):
+            self.card.phone.switch_link(on)
+
+        def toggle_row(self, row):
+            phones = self.card.phone.phones or self.card.phone.phones_from_files()
+            if not any(p["id"] == row.key and p.get("active") for p in phones):
+                self.card.phone.use_phone(row.key)
+
     class PowerPage(Page):
         """Battery saver, Balanced or Best performance (kite-power): a click
         picks one at once; the one in force (or asked for) is marked, as on
@@ -2145,6 +2187,7 @@ def _make_card(app):
         nothing at all without a paired phone. A click opens the Phone app."""
 
         PHONES = os.path.expanduser("~/.local/state/kite/phone/phones.json")
+        SETTINGS = os.path.expanduser("~/.config/kite/phone.json")
         EVERY = 15
 
         def __init__(self):
@@ -2157,6 +2200,12 @@ def _make_card(app):
             self.sub = 0
             self.timer = 0
             self.phone_id = None
+            # the Phone tile (owner, 2026-12-08: the phone link on and off):
+            # {"on", "connected", "name"} or None without a paired phone;
+            # on_link_change() is told when it changes
+            self.link = None
+            self.on_link_change = lambda: None
+            self.phones = []              # GetState's phones, the one in use first
             row = css(Gtk.Box(spacing=12), "phone-row")
             row.pack_start(image("phone", 20), False, False, 0)
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, valign=Gtk.Align.CENTER)
@@ -2231,7 +2280,75 @@ def _make_card(app):
             except (OSError, ValueError, AttributeError):
                 return False
 
+        def link_from_files(self):
+            """The tile with no agent to ask (it ends a while after the link is
+            switched off): what the settings file says, not connected."""
+            if not self.paired():
+                return None
+            on = True
+            try:
+                with open(self.SETTINGS, encoding="utf-8") as f:
+                    on = json.load(f).get("link", True) is not False
+            except (OSError, ValueError, AttributeError):
+                pass
+            return {"on": on, "connected": False, "name": "Phone"}
+
+        def phones_from_files(self):
+            """The paired phones with no agent to ask: phones.json, the one
+            chosen (phone.json's "active", else the first) in use."""
+            try:
+                with open(self.PHONES, encoding="utf-8") as f:
+                    phones = json.load(f).get("phones") or {}
+            except (OSError, ValueError, AttributeError):
+                return []
+            try:
+                with open(self.SETTINGS, encoding="utf-8") as f:
+                    active = json.load(f).get("active") or ""
+            except (OSError, ValueError, AttributeError):
+                active = ""
+            ids = list(phones) if isinstance(phones, dict) else []
+            if active not in ids:
+                active = ids[0] if ids else ""
+            ids.sort(key=lambda pid: pid != active)
+            return [{"id": pid, "name": (phones[pid] or {}).get("name") or "Phone", "active": pid == active,
+                     "state": "away"} for pid in ids]
+
+        def use_phone(self, phone_id):
+            """Take another paired phone into use (the agent starts if need be)."""
+            def got(_src, res):
+                try:
+                    conn = Gio.bus_get_finish(res)
+                except GLib.Error:
+                    return
+                conn.call("org.kiteos.Phone1", "/org/kiteos/Phone1", "org.kiteos.Phone1", "SetActivePhone",
+                          GLib.Variant("(s)", (phone_id,)), None, Gio.DBusCallFlags.NONE, 10000, None,
+                          lambda *_a: GLib.timeout_add(500, lambda: (self.ask(), False)[1]))
+            Gio.bus_get(Gio.BusType.SESSION, None, got)
+
+        def set_link_view(self, view):
+            if view != self.link:
+                self.link = view
+                self.on_link_change()
+
+        def switch_link(self, on):
+            """The Phone tile: the link on or off. Starts the agent if it is
+            not running (switching on), unlike everything else here."""
+            if self.link is None:
+                return
+            self.set_link_view(dict(self.link, on=on, connected=self.link["connected"] and on))
+
+            def got(_src, res):
+                try:
+                    conn = Gio.bus_get_finish(res)
+                except GLib.Error:
+                    return
+                conn.call("org.kiteos.Phone1", "/org/kiteos/Phone1", "org.kiteos.Phone1", "SetSetting",
+                          GLib.Variant("(ss)", ("link", "true" if on else "false")), None,
+                          Gio.DBusCallFlags.NONE, 10000, None, None)
+            Gio.bus_get(Gio.BusType.SESSION, None, got)
+
         def start(self):
+            self.set_link_view(self.link_from_files())
             if not self.paired():
                 self.hide()
                 return
@@ -2270,16 +2387,25 @@ def _make_card(app):
                     done(proxy.call_finish(res).unpack()[0])
                 except GLib.Error:
                     self.hide()                 # no agent (it starts at sign-in with a phone paired)
+                    self.set_link_view(self.link_from_files())
             self.proxy.call(method, args, Gio.DBusCallFlags.NO_AUTO_START, 5000, None, finish)
 
         def ask(self):
             self.call("GetState", None, self.on_state)
 
         def on_state(self, text):
-            phones = json.loads(text).get("phones") or []
+            state = json.loads(text)
+            phones = state.get("phones") or []
+            if phones != self.phones:
+                self.phones = phones
+                self.on_link_change()
             if not phones:
                 self.hide()
+                self.set_link_view(None)
                 return
+            self.set_link_view({"on": (state.get("settings") or {}).get("link", True) is not False,
+                                "connected": phones[0].get("state") == "device",
+                                "name": phones[0].get("name") or "Phone"})
             self.phone_id = phones[0]["id"]
             self.call("GetPhoneStatus", GLib.Variant("(s)", (self.phone_id,)), self.on_status)
 
@@ -2568,6 +2694,7 @@ def _make_card(app):
             self.card.get_style_context().add_class("kite-stack")
             cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
             self.phone = PhoneCard()
+            self.phone.on_link_change = self.on_phone_change
             self.media = MediaCard()
             cards.pack_start(self.media, False, False, 0)
             card = css(Body(orientation=Gtk.Orientation.VERTICAL), "kite-subcard", "quick-main")
@@ -2588,6 +2715,9 @@ def _make_card(app):
             self.hotspot_viewing = False
             self.vpn = Tile("VPN", self.toggle_vpn, lambda: self.show_page("vpn"), "Choose a VPN")
             self.dnd = Tile("Do not disturb", self.toggle_dnd)
+            # KiteOS Phone's link (owner, 2026-12-08), only with a phone paired;
+            # its › opens the Phone app
+            self.phone_tile = Tile("Phone", self.toggle_phone, lambda: self.show_page("phones"), "Choose a phone")
             from . import osk
             self.osk = Tile(osk.TITLE, self.toggle_osk)       # On-screen keyboard
             self.osk.set_tooltip_text(osk.TOOLTIP)
@@ -2654,6 +2784,8 @@ def _make_card(app):
             self.stack.add_named(self.out_page, "output")
             self.hotspot_page = HotspotPage(self)
             self.stack.add_named(self.hotspot_page, "hotspot")
+            self.phones_page = PhonesPage(self)
+            self.stack.add_named(self.phones_page, "phones")
 
             foot = css(Gtk.Box(spacing=0), "quick-foot")
             self.battery_box = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
@@ -2731,6 +2863,8 @@ def _make_card(app):
                 self.power_page.left()
             elif old == "hotspot":
                 self.hotspot_page.left()
+            elif old == "phones":
+                self.phones_page.left()
             T = Gtk.StackTransitionType
             from . import motion
             how = motion.stack(T.SLIDE_LEFT if name != "main" else T.SLIDE_RIGHT) if animate else T.NONE
@@ -2749,6 +2883,8 @@ def _make_card(app):
                 self.power_page.entered()
             elif name == "hotspot":
                 self.hotspot_page.entered()
+            elif name == "phones":
+                self.phones_page.entered()
             else:
                 self.refresh()
 
@@ -2861,6 +2997,12 @@ def _make_card(app):
                     if on else "Bluetooth")
                 self.bt.set("bluetooth-active-symbolic" if on else "bluetooth-disabled-symbolic", text, on)
                 wanted.append(self.bt)
+            link = self.phone.link
+            if link is not None:
+                text = link["name"] if link["connected"] else ("Not connected" if link["on"] else "Phone")
+                self.phone_tile.set("phone-symbolic", text, link["on"])
+                self.phone_tile.set_tooltip_text("Phone link: %s" % ("on" if link["on"] else "off"))
+                wanted.append(self.phone_tile)
             if self.has_radios(network, bluetooth):
                 from . import flight
                 on = flight.is_on()
@@ -3133,6 +3275,15 @@ def _make_card(app):
 
         def toggle_bluetooth(self):
             self.bluetooth.set_powered(not self.bluetooth.state["powered"])
+
+        def on_phone_change(self):
+            self.refresh_tiles()
+            if self.page == "phones":
+                self.phones_page.refresh()
+
+        def toggle_phone(self):
+            if self.phone.link is not None:
+                self.phone.switch_link(not self.phone.link["on"])
 
         def toggle_dnd(self):
             if self.app.lookup_action("do-not-disturb") is None:

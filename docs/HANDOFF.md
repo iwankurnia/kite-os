@@ -1045,6 +1045,29 @@ In short:
 
 ## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
 
+- **2.1.10 (2026-12-08, night):** companion **1.0.27** pinned (MIN_VERSION 27). kite-phone 1.2.0
+  (`kitephone/extras.py`, `library.py`, `pages.py`): the phone's notifications as KiteOS notifications (the
+  companion is a NotificationListenerService allowed over adb with `cmd notification allow_listener`; one idle
+  `adb exec-out content read --uri .../events` carries a JSON line per notification and each ringer change;
+  closing a card here dismisses it on the phone, its no-typing buttons press the phone's); the clipboard both
+  ways (the companion's ClipBridge run as adb's shell by `app_process` from its APK, plus `wl-paste --watch`;
+  echoes and password-manager copies are not sent); Ring / Vibrate / Mute set by the shell's `cmd audio
+  set-ringer-mode` (an app's silent turns Do Not Disturb on; the shell's is a plain mute) and vibrate while
+  connected (the companion puts the ring back itself when the computer goes); Phone app tabs Apps / Photos /
+  Files / Manage (photos and app lists read through the companion's provider, files listed with `stat`, moved
+  with adb pull/push; drags out copy into ~/.cache/kite/phone first; GTK list rows get no clicks of their own:
+  presses, right-clicks and drags go through the list); several phones, one in use (settings "active",
+  `SetActivePhone`, the agent lists the active phone first so the taskbar and Quick settings follow it). The
+  companion shows the KiteOS lock at once on connect, holds a dim screen lock while connected so Android's
+  timeout never locks the phone, closes the lock on disconnect. kite-shell 2.1.10: Phone tile and Phone page in
+  Quick settings (the link on/off; choose the phone); notification cards on the OVERLAY layer (TOP under a
+  full-screen app) and never hidden for a pop-up; a replaces_id from before a shell restart no longer
+  overwrites another app's notification in the list (the agent also forgets its ids when the notification
+  service changes hands). Found on the way: the phone status read failed whenever nothing played (grep's exit
+  code; the command now ends with `true`); the phone is reachable under two adb names and the agent moves
+  between them, so the Phone app's pages keep the same phone across names. Battery: three idle processes while
+  a phone is connected (events, clipboard bridge, wl-paste), none with the phone away or Phone off. Not tried
+  on the phone: a notification's buttons, closing one here, install / uninstall / Save APK in Manage.
 - **2.1.9 (2026-12-08, evening):** companion **1.0.26** pinned (MIN_VERSION 26: wallpaper provider, MIRROR
   broadcast). kite-phone 1.1.2: the phone's sound is one scrcpy of its own for the whole connection
   (sessions.sound_args, retried every 30 s while the phone is locked); the phone drawn with its wallpaper and a

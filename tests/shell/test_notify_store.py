@@ -201,3 +201,21 @@ def test_module_functions_without_server():
         notify.dismiss(1)
         notify.clear_history()
         notify.invoke(1, "default")
+
+
+def test_stale_id_from_another_app_keeps_that_apps_notification():
+    # found 2026-12-08: the shell started again (ids from 1), the phone agent
+    # still held an id from before and "replaced" another app's notification,
+    # which left the list
+    s = Store()
+    mine = note("mine", app="Test")
+    s.add(mine)
+    s.close(mine.id)                                    # its card gone, still in the list
+    phone = note("from the phone", app="WhatsApp")
+    s.add(phone, replaces_id=mine.id)
+    assert phone.id != mine.id
+    assert sorted(r["summary"] for r in s.history()) == ["from the phone", "mine"]
+    # the same app replacing its own (no card any more): kept as before
+    again = note("from the phone, again", app="WhatsApp")
+    s.add(again, replaces_id=phone.id)
+    assert again.id == phone.id

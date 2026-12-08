@@ -11,9 +11,13 @@ import re
 COMMAND = ('dumpsys battery | grep -E "level:|status:|AC powered|USB powered|Wireless powered"; '
            'echo @@WIFI; dumpsys wifi | grep -m1 "mWifiInfo"; '
            'echo @@TEL; dumpsys telephony.registry | grep -m2 -E "mSignalStrength=|mServiceState="; '
+           # ring, vibrate or silent (0 silent, 1 vibrate, 2 normal)
+           'echo @@RINGER; settings get global mode_ringer; '
            # what the phone plays (owner, 2026-12-08), from the sessions stack
            'echo @@MEDIA; dumpsys media_session | sed -n "/Sessions Stack/,\\$p" | '
-           'grep -E "package=|active=|state=PlaybackState|description="')
+           'grep -E "package=|active=|state=PlaybackState|description="; '
+           # a part with nothing in it (no music: grep finds nothing) is not a failed read
+           'true')
 
 
 def wifi_bars(rssi):
@@ -27,9 +31,10 @@ def wifi_bars(rssi):
 
 
 def parse(text):
-    """COMMAND's output -> {battery, charging, wifi, wifi_bars, mobile, mobile_bars}.
+    """COMMAND's output -> {battery, charging, wifi, wifi_bars, mobile, mobile_bars,
+    wifi_link, media, ringer ("normal", "vibrate", "silent" or None)}.
     A part the phone did not answer is None."""
-    battery = wifi = carrier = None
+    battery = wifi = carrier = ringer = None
     charging = False
     rssi = None
     link_mbps = None
@@ -47,6 +52,12 @@ def parse(text):
             continue
         if line == "@@MEDIA":
             part = "media"
+            continue
+        if line == "@@RINGER":
+            part = "ringer"
+            continue
+        if part == "ringer":
+            ringer = {"0": "silent", "1": "vibrate", "2": "normal"}.get(line, ringer)
             continue
         if part == "media":
             media_lines.append(line)
@@ -92,6 +103,7 @@ def parse(text):
         "wifi_link": link_mbps if wifi else None,
         "mobile_bars": mobile_bars if mobile_on else 0,
         "media": parse_media(media_lines),
+        "ringer": ringer,
     }
 
 

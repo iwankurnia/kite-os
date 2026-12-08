@@ -153,10 +153,9 @@ def layer_window(monitor=None, keyboard=False):
 
 
 def toasts(show):
-    """Notification pop-ups (kiteshell.notify's cards) step aside while one
-    of these cards is open: none shows over it (a new one waits unseen, the
-    open list has it already) and their time stops, so they come back
-    afterwards with the time they had left."""
+    """Notification pop-ups (kiteshell.notify's cards) stay in front while
+    one of these cards is open (owner, 2026-12-08); their time stops, so
+    they are still there to read when it closes."""
     try:
         from . import notify
         server = notify.server()

@@ -22,7 +22,7 @@ launchers in Start and on the taskbar run).
   phonectl start                 start the phone agent if a phone is paired
                                  (run at login; does nothing otherwise)
 
-PHONE can be left out: there is one phone at a time.
+PHONE can be left out: the phone in use (several can be paired, one is used at a time).
 """
 import json
 import os
@@ -75,13 +75,13 @@ def pick(state, argv, need_pkg=False):
     if need_pkg:
         if len(args) == 2:
             return args[0], args[1]
-        if len(args) == 1 and len(phones) == 1:
-            return phones[0], args[0]
+        if len(args) == 1 and phones:
+            return phones[0], args[0]           # the phone in use (the agent lists it first)
         raise SystemExit("phonectl: say which app (and which phone)")
     if args:
         return args[0], None
-    if len(phones) == 1:
-        return phones[0], None
+    if phones:
+        return phones[0], None                  # the phone in use
     raise SystemExit("phonectl: no phone is paired" if not phones else "phonectl: say which phone")
 
 

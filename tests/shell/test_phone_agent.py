@@ -117,21 +117,21 @@ def dev(serial, state="device"):
     return {"serial": serial, "state": state, "wifi": ":" in serial or "._adb-tls-connect." in serial}
 
 
-def test_first_phone_is_registered_second_is_refused(tmp_path, monkeypatch):
+def test_second_phone_is_paired_but_not_taken_into_use(tmp_path, monkeypatch):
+    # owner, 2026-12-08: several phones, one connected at a time
     a, fake = make(tmp_path, monkeypatch)
     fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "Iwan's AQUOS")
     fake.props["INF"] = ("INFSERIAL9", "X6731", "16", "null")
     a.on_devices([dev("AQ1")])
-    assert list(a.reg.phones) == ["aq1serial"]
+    assert list(a.reg.phones) == ["aq1serial"] and a.active_phone() == "aq1serial"
     assert a.reg.phones["aq1serial"]["name"] == "Iwan's AQUOS"
     assert a.live["aq1serial"] == {"serial": "AQ1", "state": "device", "wifi": False}
     a.on_devices([dev("AQ1"), dev("INF")])
-    assert list(a.reg.phones) == ["aq1serial"]
-    assert a.unknown == {"INF": "second-phone"}
-    assert a.state()["other"] == [{"serial": "INF", "why": "second-phone"}]
-    # the second phone unplugged: the note goes
-    a.on_devices([dev("AQ1")])
-    assert a.unknown == {}
+    assert sorted(a.reg.phones) == ["aq1serial", "infserial9"]      # remembered
+    assert list(a.live) == ["aq1serial"] and a.active_phone() == "aq1serial"   # not in use
+    assert "paired too" in a.messages[-1][1]
+    st = a.state()["phones"]
+    assert [p["id"] for p in st] == ["aq1serial", "infserial9"] and st[0]["active"] and not st[1]["active"]
 
 
 def test_usb_beats_wifi_and_offline(tmp_path, monkeypatch):
@@ -270,12 +270,11 @@ def test_pairing(tmp_path, monkeypatch):
     a.on_devices([dev("adb-AQ1-xyz._adb-tls-connect._tcp")])
     assert a.pairing["status"] == "done" and a.messages[-1] == ("paired", "SH-M30")
     assert a.reg.phones["aq1serial"]["guid"] == "adb-AQ1-xyz"
-    # one phone at a time
-    try:
-        a.m_StartPairing()
-        assert False
-    except ag.Failure as e:
-        assert e.name == "OnePhone"
+    # another phone may be paired now (several phones, one in use)
+    a.ensure_tracking = lambda: None
+    a.pair_worker = lambda *args: None
+    assert a.m_StartPairing()
+    a.m_CancelPairing()
 
 
 def test_pairing_refused_and_typed_codes(tmp_path, monkeypatch):
@@ -481,11 +480,14 @@ def test_settings_and_disconnect(tmp_path, monkeypatch):
     a, fake = make(tmp_path, monkeypatch)
     fake.props["192.168.1.5:4000"] = ("AQ1SERIAL", "SH-M30", "17", "")
     a.on_devices([dev("192.168.1.5:4000")])
-    assert a.state()["settings"] == {"screen_off": False, "sound": True, "prefer_cable": True}
+    assert a.state()["settings"] == {"screen_off": False, "sound": True, "prefer_cable": True, "link": True,
+                                     "notifications": True, "clipboard": True, "vibrate": True, "active": ""}
     assert a.state()["phones"][0]["address"] == "192.168.1.5:4000"
     a.m_SetSetting("screen_off", "true")
     a.m_SetSetting("sound", "false")
-    assert sessions.load_settings() == {"screen_off": True, "sound": False, "prefer_cable": True}
+    assert sessions.load_settings() == {"screen_off": True, "sound": False, "prefer_cable": True, "link": True,
+                                        "notifications": True, "clipboard": True, "vibrate": True,
+                                        "active": ""}
     for name, value in (("evil", "true"), ("sound", "yes")):
         try:
             a.m_SetSetting(name, value)
@@ -1124,3 +1126,30 @@ def test_companion_brought_up_to_date_on_each_connection(tmp_path, monkeypatch):
     a.reg.phones["p1"] = {"name": "P", "screen": [1080, 2400, 420], "codec": "h264"}
     a.auto_connect_worker("p1", "192.168.0.5:5555")
     assert checked == ["192.168.0.5:5555"]
+
+
+def test_switching_phones(tmp_path, monkeypatch):
+    # owner, 2026-12-08: choose the phone in quick settings or the Phone app
+    a, fake = make(tmp_path, monkeypatch)
+    fake.props["192.168.1.5:4000"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    fake.props["INF"] = ("INFSERIAL9", "X6731", "16", "null")
+    a.on_devices([dev("192.168.1.5:4000"), dev("INF")])
+    assert a.active_phone() == "aq1serial" and list(a.live) == ["aq1serial"]
+    a.spawn = lambda s: None
+    a.m_LaunchApp("aq1serial", "com.x")
+    proc = FakeProc()
+    a.sessions[("aq1serial", "com.x")].proc = proc
+    a.m_SetActivePhone("infserial9")
+    assert proc.signals                                         # the old phone's windows close
+    assert ("disconnect", "192.168.1.5:4000") in fake.calls     # its Wi-Fi connection is dropped
+    assert a.active_phone() == "infserial9" and list(a.live) == ["infserial9"]   # the cable one at once
+    assert sessions.load_settings()["active"] == "infserial9"
+    assert a.state()["phones"][0]["id"] == "infserial9"         # first: what shows one phone shows it
+    # forgetting the phone in use: the other one is in use
+    a.m_Forget("infserial9")
+    assert a.active_phone() == "aq1serial" and "infserial9" not in a.reg.phones
+    try:
+        a.m_SetActivePhone("nope")
+        assert False
+    except ag.Failure:
+        pass

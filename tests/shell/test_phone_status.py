@@ -37,7 +37,7 @@ mWifiInfo SSID: <unknown ssid>, BSSID: <none>, RSSI: -127
 def test_infinix_on_wifi_without_mobile():
     st = status.parse(INFINIX)
     assert st == {"battery": 76, "charging": True, "wifi": "Residence4", "wifi_bars": 4,
-                  "mobile": None, "mobile_bars": 0, "wifi_link": 65, "media": None}
+                  "mobile": None, "mobile_bars": 0, "wifi_link": 65, "media": None, "ringer": None}
     assert status.phone_words(st) == "Battery 76 %, charging · Wi-Fi Residence4 · No mobile network"
 
 
@@ -135,3 +135,9 @@ def test_frame_rate_with_the_link():
     assert phonelink.response_text(phone) == "5 ms · 30 fps"
     assert phonelink.response_text(dict(phone, fps=None)) == "5 ms"
     assert phonelink.response_text(dict(phone, wifi=False)) == "USB · 30 fps"
+
+
+def test_status_read_succeeds_with_nothing_playing():
+    # found 2026-12-08: with no media session the last grep found nothing, the
+    # read's exit code was 1 and the whole status was dropped
+    assert status.COMMAND.rstrip().endswith("true")

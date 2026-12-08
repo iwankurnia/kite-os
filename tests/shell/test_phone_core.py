@@ -392,15 +392,17 @@ def test_launcher_for_every_app_and_none_for_gone(tmp_path, monkeypatch):
 
 
 def test_settings_file(tmp_path, monkeypatch):
+    NEW = {"link": True, "notifications": True, "clipboard": True, "vibrate": True,     # owner, 2026-12-08
+           "active": ""}
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    assert sessions.load_settings() == {"screen_off": False, "sound": True, "prefer_cable": True}
+    assert sessions.load_settings() == {"screen_off": False, "sound": True, "prefer_cable": True, **NEW}
     saved = sessions.save_settings({"screen_off": True, "evil": 1, "sound": "no"})
-    assert saved == {"screen_off": True, "sound": True, "prefer_cable": True}
-    assert sessions.load_settings() == {"screen_off": True, "sound": True, "prefer_cable": True}
+    assert saved == {"screen_off": True, "sound": True, "prefer_cable": True, **NEW}
+    assert sessions.load_settings() == {"screen_off": True, "sound": True, "prefer_cable": True, **NEW}
     (tmp_path / "kite" / "phone.json").write_text("not json")
-    assert sessions.load_settings() == {"screen_off": False, "sound": True, "prefer_cable": True}
+    assert sessions.load_settings() == {"screen_off": False, "sound": True, "prefer_cable": True, **NEW}
     (tmp_path / "kite" / "phone.json").write_text('{"screen_off": "yes", "sound": false}')
-    assert sessions.load_settings() == {"screen_off": False, "sound": False, "prefer_cable": True}
+    assert sessions.load_settings() == {"screen_off": False, "sound": False, "prefer_cable": True, **NEW}
 
 
 def test_display_follows_screen_scale():
@@ -546,8 +548,11 @@ def test_stream_adjusts_to_the_connection():
 
 
 def test_connected_says_whether_the_computer_shows_apps():
-    assert companion.connected_args(75, "k")[-3:] == ["--ez", "streaming", "false"]
-    assert companion.connected_args(75, "k", True)[-3:] == ["--ez", "streaming", "true"]
+    assert companion.connected_args(75, "k")[-6:-3] == ["--ez", "streaming", "false"]
+    assert companion.connected_args(75, "k", True)[-6:-3] == ["--ez", "streaming", "true"]
+    # vibrate while connected (owner, 2026-12-08), sent with every renewal
+    assert companion.connected_args(75, "k")[-3:] == ["--ez", "vibrate", "false"]
+    assert companion.connected_args(75, "k", vibrate=True)[-3:] == ["--ez", "vibrate", "true"]
 
 
 def test_audio_follows_the_connection_and_the_picture():

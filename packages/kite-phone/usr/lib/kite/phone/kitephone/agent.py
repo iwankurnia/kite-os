@@ -29,7 +29,7 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
 from . import adb as adbmod  # noqa: E402
-from . import companion, pairing, registry, sessions, status  # noqa: E402
+from . import companion, extras, pairing, registry, sessions, status  # noqa: E402
 
 BUS_NAME = "org.kiteos.Phone1"
 PATH = "/org/kiteos/Phone1"
@@ -90,6 +90,8 @@ XML = """
     <method name="MirrorScreen"><arg name="phone" type="s"/></method>
     <method name="MediaKey"><arg name="phone" type="s"/><arg name="key" type="s"/></method>
     <method name="ToggleFit"><arg name="phone" type="s"/><arg name="package" type="s"/><arg type="s" direction="out"/></method>
+    <method name="SetRinger"><arg name="phone" type="s"/><arg name="mode" type="s"/></method>
+    <method name="SetActivePhone"><arg name="phone" type="s"/></method>
     <signal name="Changed"/>
     <signal name="Message"><arg name="kind" type="s"/><arg name="text" type="s"/></signal>
   </interface>
@@ -128,7 +130,9 @@ class Session:
         self.fps_at = 0.0
 
 
-class Agent:
+class Agent(extras.PhoneExtras):
+    failure = Failure       # for extras.PhoneExtras
+
     def __init__(self, loop, adb=None, reg=None, bus=None):
         self.loop = loop
         self.adb = adb or adbmod.Adb()
@@ -163,6 +167,7 @@ class Agent:
         self.quality = {}         # phone id -> the link as last measured (measure_link)
         self.reading = set()      # phones whose status is being read
         self.auto_checked = {}    # phone id -> the serial its auto-connect was read for
+        self.init_extras()        # notifications, clipboard (extras.PhoneExtras)
 
     # ---------------------------------------------------------------- D-Bus
     def export(self, bus):
@@ -207,12 +212,20 @@ class Agent:
     # ------------------------------------------------------------- methods
     def state(self):
         phones = []
-        for pid, rec in self.reg.phones.items():
+        active = self.active_phone()
+        # the phone in use first: everything that shows one phone (the
+        # taskbar, quick settings, phonectl) shows that one
+        order = sorted(self.reg.phones, key=lambda pid: pid != active)
+        for pid in order:
+            rec = self.reg.phones[pid]
             live = self.live.get(pid, {})
             phones.append({"id": pid, "name": rec.get("name", "Phone"), "android": rec.get("android", ""),
                            "state": live.get("state", "away"), "wifi": live.get("wifi", False),
                            "address": live.get("serial", "") if live.get("wifi") else "",
+                           # for the Phone app's Photos and Manage (they use adb themselves)
+                           "serial": live.get("serial", "") if live.get("state") == "device" else "",
                            "refreshing": pid in self.refreshing,
+                           "active": pid == active,
                            "wallpaper": registry.wallpaper_path(pid)
                            if os.path.isfile(registry.wallpaper_path(pid)) else ""})
         sess = [{"phone": s.phone_id, "package": s.package, "label": s.label}
@@ -283,6 +296,10 @@ class Agent:
 
     def status_done(self, phone_id, phone, ms):
         self.reading.discard(phone_id)
+        if phone is not None and phone_id in self.ringer_known:
+            # the events stream says each change as it happens: a read that
+            # started before it is not allowed to bring the old one back
+            phone["ringer"] = self.ringer_known[phone_id]
         if phone is not None:
             self.status[phone_id] = {"phone": phone, "ms": ms, "time": time.monotonic()}
         self.changed()
@@ -303,9 +320,7 @@ class Agent:
 
     def m_StartPairing(self):
         self.need_tools()
-        if self.reg.phones:
-            raise Failure("OnePhone", "Forget %s first: KiteOS works with one phone at a time."
-                          % next(iter(self.reg.phones.values())).get("name", "the other phone"))
+        self.want_link()       # pairing or connecting by hand: the link is wanted
         if self.pairing and self.pairing.get("status") in ("waiting", "pairing", "connecting"):
             return self.pairing["payload"]
         name, pw = pairing.make_name(), pairing.make_password()
@@ -325,8 +340,7 @@ class Agent:
 
     def m_PairWithCode(self, address, code):
         self.need_tools()
-        if self.reg.phones:
-            raise Failure("OnePhone", "Forget the paired phone first: one phone at a time.")
+        self.want_link()       # pairing or connecting by hand: the link is wanted
         address, code = address.strip(), code.strip()
         if not adbmod.valid_address(address):
             raise Failure("BadAddress", "Type the address as the phone shows it, like 192.168.1.20:37123.")
@@ -340,6 +354,7 @@ class Agent:
 
     def m_ConnectAddress(self, address):
         self.need_tools()
+        self.want_link()       # pairing or connecting by hand: the link is wanted
         address = address.strip()
         if not adbmod.valid_address(address):
             raise Failure("BadAddress", "Type the address as the phone shows it, like 192.168.1.20:37123.")
@@ -382,6 +397,8 @@ class Agent:
             self.focus(phone_id, package)
             return
         serial = self.serial_of(phone_id)
+        if not serial and not self.link_on():
+            raise Failure("LinkOff", "The phone link is off. Switch Phone on in Quick settings first.")
         if not serial:
             if key not in self.waiting:
                 self.waiting[key] = time.monotonic() + LAUNCH_WAIT
@@ -523,10 +540,18 @@ class Agent:
         self.unlink(phone_id, serial)
         if serial and adbmod.is_wifi(serial):
             self.adb.disconnect(serial)
+        was_active = phone_id == self.active_phone()
+        gone = set(self.reg.phones.get(phone_id, {}).get("serials", [])) | ({serial} if serial else set())
         self.reg.forget(phone_id)
         self.shown.pop(phone_id, None)
         self.live.pop(phone_id, None)
         self.unknown.clear()
+        if was_active:
+            self.settings = sessions.save_settings({"active": ""})    # the next one, if any
+            # (not the forgotten phone again, still in adb's list a moment)
+            self.on_devices([d for d in self.devices if d["serial"] not in gone])
+            self.away_looked = False
+            self.watch_away()
         self.changed()
         self.message("info", "Forgotten. To take this computer's access away on the phone too: Developer "
                      "options > Wireless debugging > Paired devices, and Revoke USB debugging authorisations.")
@@ -594,6 +619,10 @@ class Agent:
                     self.sound_off(pid)
         if name == "prefer_cable":
             self.on_devices(self.devices)     # the other connection may carry it now
+        if name in ("notifications", "clipboard", "vibrate"):
+            self.extras_setting(name, value == "true")
+        if name == "link":
+            self.link_switched(value == "true")
         self.changed()
 
     # ------------------------------------------------- Start's phone apps
@@ -644,12 +673,14 @@ class Agent:
         threading.Thread(target=work, daemon=True).start()
 
     def away_phones(self):
-        """Paired phones that were connected over Wi-Fi and are not now."""
-        return [pid for pid, rec in self.reg.phones.items() if not self.serial_of(pid)
+        """The phone in use, when it was connected over Wi-Fi and is not now
+        (the other paired phones are not looked for)."""
+        active = self.active_phone()
+        return [pid for pid, rec in self.reg.phones.items() if pid == active and not self.serial_of(pid)
                 and any(("." + pairing.CONNECT_TYPE) in s or ":" in s for s in rec.get("serials", []))]
 
     def watch_away(self):
-        if self.away_phones() and adbmod.installed():
+        if self.away_phones() and adbmod.installed() and self.link_on():
             if not self.away_id:
                 secs = AWAY_CHECK_SAVING if sessions.power_mode() == "saving" else AWAY_CHECK
                 if not self.away_looked:
@@ -721,10 +752,15 @@ class Agent:
                         GLib.source_remove(source)
                 self.sound_off(pid)             # the phone went: its sound with it
                 self.unwatch_drops(pid)
+                self.extras_off(pid)            # its notifications' stream, its clipboard
         for pid in self.live:
             serial = self.serial_of(pid)
             if serial and self.auto_checked.get(pid) != serial:
                 self.auto_checked[pid] = serial
+                if not self.reg.apps(pid) and pid not in self.refreshing:
+                    # a phone taken into use for the first time: its apps
+                    self.refreshing.add(pid)
+                    threading.Thread(target=self.apps_worker, args=(pid, serial), daemon=True).start()
                 threading.Thread(target=self.auto_connect_worker, args=(pid, serial), daemon=True).start()
                 self.sound_on(pid, serial)      # the phone's sound here for the whole connection
 
@@ -738,7 +774,12 @@ class Agent:
         # the companion as new as this KiteOS Phone needs (owner, 2026-12-08:
         # an update of KiteOS Phone updates the phone's companion when it next
         # connects): one read of its version; installed only when older
-        self.ensure_companion(serial)
+        if self.ensure_companion(serial):
+            # notifications (the companion as their listener, or no longer)
+            # and the clipboard, as the settings say (extras.PhoneExtras)
+            self.adb.run("shell", *companion.listener_args(self.settings.get("notifications", True)),
+                         serial=serial, timeout=15)
+            idle(self.extras_on, phone_id, serial)
         # the companion's state: auto-connect, its lock, who switches USB debugging
         rc, data, _ = self.adb.shell(serial, "content", "read", "--uri", companion.STATE_URI,
                                      timeout=15, binary=True)
@@ -825,7 +866,8 @@ class Agent:
         if serial:
             import socket
             streaming = any(pid == phone_id for pid, _ in self.sessions)
-            args = companion.connected_args(LINK_FOR, socket.gethostname(), streaming)
+            args = companion.connected_args(LINK_FOR, socket.gethostname(), streaming,
+                                            vibrate=self.settings.get("vibrate", True))
             threading.Thread(target=self.adb.run, args=("shell", *args),
                              kwargs={"serial": serial, "timeout": 15}, daemon=True).start()
         return True
@@ -884,7 +926,7 @@ class Agent:
 
     # ----------------------------------------------------------- tracking
     def ensure_tracking(self):
-        if self.tracker or not adbmod.installed():
+        if self.tracker or not adbmod.installed() or not self.link_on():
             return
         if not self.remote_server:
             self.adb.start_server()
@@ -930,9 +972,12 @@ class Agent:
         live = {}
         present = set()
         ask = []
+        active = self.active_phone()
         for d in devices:
             present.add(d["serial"])
             pid = self.reg.find_by_serial(d["serial"])
+            if pid is not None and pid != active:
+                continue            # another paired phone: not in use now (one at a time)
             if pid is None:
                 if d["state"] == "device":
                     # allowed on the phone since: ask who it is (a known
@@ -989,13 +1034,21 @@ class Agent:
         guid = ""
         if self.pairing and self.pairing.get("guid"):
             guid = self.pairing["guid"]
-        if pid not in self.reg.phones and self.reg.phones:
-            self.unknown[serial] = "second-phone"
+        new = pid not in self.reg.phones
+        pairing_now = bool(self.pairing and self.pairing.get("status") in ("waiting", "connecting", "pairing"))
+        self.reg.add(pid, name, serial, android, guid)
+        if new and (pairing_now or len(self.reg.phones) == 1):
+            # paired just now (or the first phone): the one in use
+            self.just_paired.add(pid)               # open the companion's setup there
+            if pid != self.active_phone():
+                self.use_phone(pid)
+        elif new:
+            # a phone that allowed this computer over its cable while another
+            # is in use: paired, not taken into use (one at a time)
+            self.message("info", "%s is paired too. Choose it in Quick settings or the Phone app to use "
+                         "it." % (name or "A phone"), True)
             self.changed()
             return
-        if pid not in self.reg.phones:
-            self.just_paired.add(pid)               # open the companion's setup there
-        self.reg.add(pid, name, serial, android, guid)
         if self.pairing and self.pairing.get("status") in ("connecting", "pairing"):
             self.pairing["status"] = "done"
             self.message("paired", name or "Phone")
@@ -1609,9 +1662,116 @@ class Agent:
             pass
         return False
 
+    # ------------------------------------------------- several phones
+    def active_phone(self):
+        """The paired phone in use: the one chosen, else the first; None
+        without a phone."""
+        want = self.settings.get("active", "")
+        if want in self.reg.phones:
+            return want
+        return next(iter(self.reg.phones), None)
+
+    def m_SetActivePhone(self, phone_id):
+        """Use another paired phone (quick settings, the Phone app): the
+        one in use now lets go (its windows, sound, notifications and
+        clipboard end; a Wi-Fi connection is dropped), the chosen one is
+        connected as soon as it can be."""
+        self.need_phone(phone_id)
+        if phone_id == self.active_phone():
+            if not self.serial_of(phone_id):
+                self.m_Reconnect(phone_id)
+            return
+        self.use_phone(phone_id)
+        self.want_link()
+        self.changed()
+
+    def use_phone(self, phone_id):
+        old = self.active_phone()
+        if old and old != phone_id:
+            self.let_go(old)
+        self.settings = sessions.save_settings({"active": phone_id})
+        self.on_devices(self.devices)           # already connected (a cable): in use at once
+        if not self.serial_of(phone_id):
+            self.away_looked = False
+            self.watch_away()
+            threading.Thread(target=self.away_worker, kwargs={"only": phone_id}, daemon=True).start()
+
+    def let_go(self, phone_id):
+        """A phone no longer in use: all it had here ends."""
+        for (pid, _pkg), s in list(self.sessions.items()):
+            if pid == phone_id and s.proc:
+                s.closing = True
+                s.proc.send_signal(signal.SIGTERM)
+        for key in [k for k in self.waiting if k[0] == phone_id]:
+            self.waiting.pop(key, None)
+        serial = self.serial_of(phone_id)
+        self.unlink(phone_id, serial)
+        self.sound_off(phone_id)
+        self.unwatch_drops(phone_id)
+        self.extras_off(phone_id)
+        self.auto_checked.pop(phone_id, None)
+        self.awake_connected.discard(phone_id)
+        source = self.keepers.pop(phone_id, None)
+        if source is not None:
+            GLib.source_remove(source)
+        live = self.live.pop(phone_id, None)
+        if live and live.get("wifi"):
+            threading.Thread(target=self.adb.disconnect, args=(live["serial"],), daemon=True).start()
+        self.hide_launchers(phone_id)
+
+    # ---------------------------------------------------------- phone link
+    def link_on(self):
+        return self.settings.get("link", True)
+
+    def want_link(self):
+        if not self.link_on():
+            self.settings = sessions.save_settings({"link": True})
+            self.changed()
+
+    def link_switched(self, on):
+        """Phone in Quick settings (owner, 2026-12-08). Off: the phone's
+        windows close, a Wi-Fi connection is dropped, adb stops (a cable is
+        not used either) and nothing looks for the phone; the agent ends
+        after its idle minutes. On: it looks for the phone at once."""
+        if on:
+            self.ensure_tracking()
+            self.away_looked = False
+            self.watch_away()
+            threading.Thread(target=self.away_worker, daemon=True).start()
+            return
+        for (_pid, _pkg), s in list(self.sessions.items()):
+            if s.proc:
+                s.closing = True
+                s.proc.send_signal(signal.SIGTERM)
+        self.waiting.clear()
+        for pid in list(self.live):
+            serial = self.serial_of(pid)
+            self.unlink(pid, serial)
+            self.sound_off(pid)
+            self.unwatch_drops(pid)
+            self.extras_off(pid)
+            self.auto_checked.pop(pid, None)
+            self.awake_connected.discard(pid)
+            source = self.keepers.pop(pid, None)
+            if source is not None:
+                GLib.source_remove(source)
+        if self.away_id:
+            GLib.source_remove(self.away_id)
+            self.away_id = 0
+        if self.tracker:
+            t, self.tracker = self.tracker, None
+            t.send_signal(signal.SIGTERM)
+        self.live = {}
+        self.update_launchers()
+        if adbmod.installed() and not self.remote_server:
+            # Wi-Fi connections end with the server; the phone keeps its
+            # Wireless debugging (the companion closes it when no computer comes)
+            threading.Thread(target=self.adb.kill_server, daemon=True).start()
+        self.last_call = time.monotonic()
+
     # --------------------------------------------------------------- idle
     def busy(self):
-        if self.reg.phones and adbmod.installed():
+        if self.reg.phones and adbmod.installed() and self.link_on():
             return True             # watching for the paired phone (see the top)
         return bool(self.sessions or self.waiting or (self.pairing and self.pairing.get("status") != "failed")
                     or self.refreshing or self.identifying)
@@ -1639,6 +1799,7 @@ class Agent:
         # nobody watches the phone now: its apps leave Start
         for pid in list(self.reg.phones):
             self.hide_launchers(pid)
+            self.extras_off(pid)
         if self.away_id:
             GLib.source_remove(self.away_id)
             self.away_id = 0

@@ -73,6 +73,35 @@ phonectl connect ADDR            # an already-paired phone at ip:port
 - **The phone's status** is beside its name in the Phone app and at the top of Quick settings (only while it is
   connected): Wi-Fi, mobile network and battery as in Android's status bar, and how quickly the phone answers.
   It is read from the phone only while one of the two is open.
+- **Notifications:** the phone's notifications come up here while it is connected, with the app's icon and the
+  sender's picture. A click opens the app here; buttons that need no typing (such as *Mark as read*) work from
+  here; closing one here closes it on the phone too, and one gone on the phone goes here too. Each phone app is
+  in **Settings > Notifications** like any other app. Ongoing ones (music, downloads, calls) and silent ones
+  are left on the phone.
+- **Clipboard:** text copied on the phone can be pasted here, and text copied here can be pasted on the phone.
+  A password manager's copies stay on this computer. Text only.
+- **Ring, Vibrate, Mute** under the phone in the Phone app sets the phone's ringer (Mute is Android's own mute, not Do Not Disturb). While it is connected a
+  ringing phone vibrates instead (**Vibrate while connected**) and rings again when it goes; a mode you choose
+  in between is left as it is.
+- **Photos** (the tab at the top of the Phone app): the phone's photos and videos, newest first. Double-click
+  opens one here; drag one, or a selection, into Files to copy it there; **Save to Pictures** puts the
+  selection in Pictures > Phone. Drop files on the page (or **Send to phone**) to put them in the phone's
+  Download folder.
+- **Files** (the next tab): the phone's storage, folder by folder (**Hidden files** shows the rest). Click a
+  folder to open it and a file to open it here; drag one into Files to copy it there; drop files or folders on
+  the page (or **Send here**) to put them in the folder shown. Each one's menu saves it to Downloads, renames or
+  deletes it; deleting is for good, the phone has no bin for it.
+- **Manage** (the next tab): every app on the phone with its version and size, **User** (the apps you
+  installed), **System** (the phone's own) or **All**, by name or size. Open, Stop, Save APK and Uninstall are on each app's menu (right-click
+  or the ... button); drag an app into Files to save its APK there. Drop an APK on the page, or choose
+  **Install**, to install it on the phone.
+- **Several phones, one at a time:** pair as many phones as you like (**Add a phone** under the phone's name, or
+  in Phone settings > Phones); one is connected at a time. Choose it with **Switch phone** under its name, in
+  Phone settings > Phones, or with the > of **Phone** in Quick settings. Switching closes the first phone's
+  windows and lets go of it, then connects the chosen one. A phone plugged in that already allows this
+  computer is remembered, not taken into use.
+- **Phone in Quick settings** switches the link: off closes the phone's windows, drops the connection (cable
+  too) and stops looking for the phone, so nothing runs for it; on looks for it at once. Its > opens Phone.
 - **Reconnect:** a phone that is away is looked for by itself (soon, then every 15 s; every minute in Battery
   saver), by its Wi-Fi announcement and at its last address. The Phone app's **Reconnect** button, or
   `phonectl reconnect`, tries at once and says so when the phone cannot be reached.
@@ -89,6 +118,9 @@ Open **Phone** and click the gear button.
   `phonectl set screen-off on`.
 - **Play the phone's sound here:** the first window carries the phone's sound. Turn it off to keep the sound
   on the phone; it applies to apps opened after the change. From a terminal: `phonectl set sound off`.
+- **Shared with this computer:** **Phone notifications**, **Share the clipboard** and **Vibrate while
+  connected** (all on at first). Phone notifications needs the companion's notification access on the phone,
+  which KiteOS gives it over adb (and takes back when you switch this off).
 - **Read the app list again** and **Forget this phone**.
 
 ## When the phone is locked
@@ -110,13 +142,17 @@ would stay empty. KiteOS tells you when that is the case.
 ## Battery
 
 - **Computer:** while a phone is paired, a small agent and adb wait for it (no polling: adb reports changes).
+  With **Phone** off in Quick settings nothing waits: the agent ends after a few idle minutes. While the phone
+  is connected three idle processes wait for its notifications and the two clipboards (no polling: each is
+  told when something changes).
   Each open window costs about as much as a video playing. In Battery saver the windows run at a lower frame
   rate and quality.
-- **Phone:** each open window encodes video, and the screen stays awake while windows are open. Turn on **Turn
+- **Phone:** each open window encodes video, and the screen stays awake while windows are open. The
+  notification listener and the clipboard bridge only wait. Turn on **Turn
   off the phone's screen** to save the phone's battery.
 
 ## Known limits
 
-- One phone at a time.
+- One phone connected at a time (several can be paired).
 - Android Studio's own adb takes a USB phone away from KiteOS while it runs.
 - The phone's power button puts it to sleep, and the windows go black until you wake it.

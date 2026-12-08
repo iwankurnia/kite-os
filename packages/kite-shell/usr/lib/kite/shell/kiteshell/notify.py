@@ -382,10 +382,15 @@ class Store:
                     group[group.index(old)] = note
             self.record(note)
             return "replaced" if note in self.shown else "queued"
-        if replaces_id:
+        past = self.past_record(replaces_id) if replaces_id else None
+        if replaces_id and (past is None or past.get("app_name") == note.app):
             note.id = replaces_id             # the specification: answer with the same id
             self.last_id = max(self.last_id, replaces_id)
         else:
+            # no id asked for, or one that is now another app's notification
+            # in the list (the sender kept it from before the shell started
+            # again, and the numbers began anew): a new one, so the other
+            # notification stays in the list (found 2026-12-08)
             note.id = self.new_id()
         self.record(note)
         if self.dnd and note.urgency < CRITICAL:
@@ -543,6 +548,17 @@ INTERFACE_XML = """
 
 _server = None
 _css_loaded = False
+
+
+def fullscreen_in_front():
+    """Is the window in front full screen? (False when the compositor
+    cannot say.)"""
+    try:
+        from . import wf
+        front = wf.views()
+    except Exception:
+        return False
+    return bool(front) and bool(front[0].get("fullscreen")) and not front[0].get("minimized")
 
 
 def server():
@@ -1076,7 +1092,10 @@ def _make_server(app):
             if GtkLayerShell.is_supported():
                 GtkLayerShell.init_for_window(win)
                 GtkLayerShell.set_namespace(win, NAMESPACE)
-                GtkLayerShell.set_layer(win, GtkLayerShell.Layer.TOP)
+                # in front of everything, the taskbar's pop-ups too (owner,
+                # 2026-12-08); show_window puts them back under a full-screen
+                # app (TOP), as before
+                GtkLayerShell.set_layer(win, GtkLayerShell.Layer.OVERLAY)
                 GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.BOTTOM, True)
                 GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.RIGHT, True)
                 GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
@@ -1141,10 +1160,10 @@ def _make_server(app):
             self.win.input_shape_combine_region(region)
 
         def put(self, note):
-            """A new card at the bottom of the stack. While a panel pop-up
-            is open (suppressed) the card waits unseen, its time stopped: the
-            open notification list shows it already; it comes up when the
-            pop-up closes."""
+            """A new card at the bottom of the stack. It comes up at once,
+            in front of everything, also over an open quick settings or
+            calendar (owner, 2026-12-08: it used to wait unseen until the
+            pop-up closed). While the pop-up is open its time waits (start_timer)."""
             win = self.window()
             from . import autohide
             self.box.set_margin_bottom(GAP + autohide.room())
@@ -1153,8 +1172,7 @@ def _make_server(app):
             self.cards[note.id] = card
             self.box.pack_start(card.revealer, False, False, 0)
             card.revealer.show_all()
-            if not self.suppressed:
-                self.show_window()
+            self.show_window()
             card.revealer.set_reveal_child(True)
             card.start_timer()
 
@@ -1166,6 +1184,13 @@ def _make_server(app):
             monitor = screens.main_monitor()                # where the taskbar is
             if GtkLayerShell.is_supported() and monitor is not None:
                 GtkLayerShell.set_monitor(win, monitor)
+            if GtkLayerShell.is_supported():
+                # a full-screen app in front (a video, a game, a slide show):
+                # the cards stay under it, as they always did; else in front
+                # of everything. One look at the compositor, only when cards
+                # come up
+                GtkLayerShell.set_layer(win, GtkLayerShell.Layer.TOP if fullscreen_in_front()
+                                        else GtkLayerShell.Layer.OVERLAY)
             win.show()
             self.hold_bar()
 
@@ -1179,20 +1204,17 @@ def _make_server(app):
                 print("kiteshell.notify: %s" % e, file=sys.stderr)
 
         def suppress(self, on):
-            """kiteshell.popup: a panel pop-up opened (ON) or closed. While
-            one is open no card shows over it and no card's time runs."""
+            """kiteshell.popup: a panel pop-up opened (ON) or closed. The
+            cards no longer step aside for it (owner, 2026-12-08: they stay
+            in front of everything, quick settings and the calendar too);
+            only their time stops while one is open, so a card is still
+            there to read when it closes."""
             on = bool(on)
             if on == self.suppressed:
                 return
             self.suppressed = on
-            if on:
-                self.hovered = False          # its window goes: no "leave" will come
             self.set_paused()
-            if on:
-                if self.win is not None and self.win.get_visible():
-                    self.win.hide()
-                self.hold_bar()
-            elif self.cards:
+            if not on and self.cards:
                 self.show_window()
 
         def close(self, note_id, reason):

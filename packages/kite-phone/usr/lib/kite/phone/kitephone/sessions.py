@@ -410,7 +410,14 @@ def scrcpy_args(serial, package, label, mode="balanced", audio=True, restart=Fal
 # is dark while its apps are open here. sound: the phone's sound plays here.
 # prefer_cable: a plugged-in cable carries the connection (off: stay on Wi-Fi
 # with the cable in, e.g. while it only charges).
-DEFAULTS = {"screen_off": False, "sound": True, "prefer_cable": True}
+# link: Phone in Quick settings (off: no connection at all); notifications,
+# clipboard: shared with the phone (companion 1.0.27+); vibrate: a ringing
+# phone vibrates while connected (owner, 2026-12-08)
+DEFAULTS = {"screen_off": False, "sound": True, "prefer_cable": True, "link": True,
+            "notifications": True, "clipboard": True, "vibrate": True,
+            # the paired phone in use (owner, 2026-12-08: several phones, one
+            # connected at a time); "" or one no longer paired: the first
+            "active": ""}
 
 
 def parse_wlan_ip(text):
