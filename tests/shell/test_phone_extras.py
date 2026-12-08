@@ -439,3 +439,13 @@ def test_notes_forgotten_when_the_shell_starts_again(tmp_path, monkeypatch):
     a.on_event("aq1serial", json.dumps({"type": "posted", "key": "k1", "package": "com.x", "app": "X",
                                         "title": "T", "text": "again"}))
     assert a.bus.calls[-1][1][1] == 0
+
+
+def test_streams_move_with_the_connection(tmp_path, monkeypatch):
+    a, fake, spawned = connected(tmp_path, monkeypatch)
+    a.extras_on("aq1serial", "192.168.1.5:4000")
+    old = list(spawned)
+    a.extras_moved("aq1serial", "AQ1")
+    assert not a.events and not a.clips                          # the Wi-Fi ones end
+    assert all(p.signals == [15] for p in old)
+    a.extras_moved("aq1serial", "AQ1")                           # nothing running: nothing to do

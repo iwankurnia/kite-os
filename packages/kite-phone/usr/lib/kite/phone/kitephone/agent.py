@@ -757,6 +757,13 @@ class Agent(extras.PhoneExtras):
             serial = self.serial_of(pid)
             if serial and self.auto_checked.get(pid) != serial:
                 self.auto_checked[pid] = serial
+                # the connection moved (Wi-Fi to the cable or back): the
+                # phone's sound, notifications and clipboard move with it
+                # (found 2026-12-08: the sound stayed on Wi-Fi with the cable
+                # in, and stuttered while the picture was smooth)
+                if (self.sound.get(pid) or {}).get("serial") not in (None, serial):
+                    self.sound_off(pid)
+                self.extras_moved(pid, serial)
                 if not self.reg.apps(pid) and pid not in self.refreshing:
                     # a phone taken into use for the first time: its apps
                     self.refreshing.add(pid)

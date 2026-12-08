@@ -128,6 +128,14 @@ class PhoneExtras:
         if self.settings.get("clipboard", True):
             self.clip_on(phone_id, serial)
 
+    def extras_moved(self, phone_id, serial):
+        """The phone's connection moved to SERIAL: its streams that ran on
+        the other one end (they start again on this one: extras_on)."""
+        if (self.events.get(phone_id) or {}).get("serial") not in (None, serial):
+            self.events_off(phone_id)
+        if (self.clips.get(phone_id) or {}).get("serial") not in (None, serial):
+            self.clip_off(phone_id)
+
     def extras_off(self, phone_id):
         """The phone went: its streams end (their adb ends with it anyway)."""
         self.companion_ok.discard(phone_id)

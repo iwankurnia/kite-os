@@ -1153,3 +1153,22 @@ def test_switching_phones(tmp_path, monkeypatch):
         assert False
     except ag.Failure:
         pass
+
+
+def test_sound_moves_with_the_connection(tmp_path, monkeypatch):
+    # found 2026-12-08: plugged in, the windows went over the cable but the
+    # sound stayed on Wi-Fi and stuttered
+    a, fake = make(tmp_path, monkeypatch)
+    a.auto_connect_worker = lambda pid, serial: None
+    fake.props["192.168.1.5:4000"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("192.168.1.5:4000")])
+    wifi_sound = a.sound["aq1serial"]["proc"]
+    assert "--serial=192.168.1.5:4000" in a.sound_spawned[-1]
+    assert "--audio-output-buffer=10" in a.sound_spawned[-1]
+    a.on_devices([dev("192.168.1.5:4000"), dev("AQ1")])          # the cable goes in
+    assert wifi_sound.signals == [15]
+    assert "--serial=AQ1" in a.sound_spawned[-1] and a.sound["aq1serial"]["serial"] == "AQ1"
+    cable_sound = a.sound["aq1serial"]["proc"]
+    a.on_devices([dev("192.168.1.5:4000")])                      # and out again
+    assert cable_sound.signals == [15] and "--serial=192.168.1.5:4000" in a.sound_spawned[-1]

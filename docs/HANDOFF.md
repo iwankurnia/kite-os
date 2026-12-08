@@ -1045,6 +1045,16 @@ In short:
 
 ## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
 
+- **2.1.12 (2026-12-08, late night):** the Sharp Sense 10 on the Fujitsu's USB-C port stayed on Wi-Fi with the
+  cable in. Three causes: (1) the port gives 3 A and the phone says "AC powered", so the companion's onUsb (battery
+  EXTRA_PLUGGED) called it a charger and kept USB debugging off; companion **1.0.28** also counts the sticky
+  `android.hardware.usb.action.USB_STATE` connected + configured (only a host configures the phone's USB) and
+  looks again 5 s after plugging in (MIN_VERSION 28); (2) TLP's USB autosuspend (2 s) kept dropping the phone off
+  the bus (udev add/remove every 2-3 s, adb offline/authorizing): kite-system 1.5.5 sets `USB_EXCLUDE_PHONE=1`
+  (TLP keeps MTP/adb/PTP devices awake); (3) kite-phone 1.2.1: when the phone's serial changes (Wi-Fi to cable or
+  back) the sound scrcpy, the events stream and the clipboard bridge restart on the new one (they stayed on
+  Wi-Fi and the sound stuttered), and the sound has `--audio-output-buffer=10`. Diagnosed with `udevadm monitor`
+  and the phone's logcat (`UsbFfs: connection terminated`, `libusbconfigfs`).
 - **2.1.10 (2026-12-08, night):** companion **1.0.27** pinned (MIN_VERSION 27). kite-phone 1.2.0
   (`kitephone/extras.py`, `library.py`, `pages.py`): the phone's notifications as KiteOS notifications (the
   companion is a NotificationListenerService allowed over adb with `cmd notification allow_listener`; one idle

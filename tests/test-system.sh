@@ -536,6 +536,9 @@ check "TLP on battery: PCIe powersupersave, runtime PM, Wi-Fi power saving" bash
     "grep -qx 'PCIE_ASPM_ON_BAT=powersupersave' '$TC' && grep -qx 'RUNTIME_PM_ON_BAT=auto' '$TC' && grep -qx 'WIFI_PWR_ON_BAT=on' '$TC'"
 check "TLP: Bluetooth adapter never autosuspended (headphones), off on battery only when unused" bash -c \
     "grep -qx 'USB_EXCLUDE_BTUSB=1' '$TC' && grep -qx 'DEVICES_TO_DISABLE_ON_BAT_NOT_IN_USE=\"bluetooth\"' '$TC'"
+# A phone on the cable stays awake: suspended after 2 s idle, its adb
+# connection dropped every few seconds (owner's Sharp Sense 10, 2026-12-08)
+check "TLP leaves a phone on the cable awake (MTP or adb)" grep -qx 'USB_EXCLUDE_PHONE=1' "$TC"
 check "TLP is a kite-system dependency (kite-update brings it)" grep -q 'ca-certificates, tlp$' "$REPO/packages/kite-system/DEBIAN/control"
 check "kite-power.service ordered after multi-user.target like tlp.service (no ordering cycle at boot)" \
     grep -qx 'After=multi-user.target tlp.service' "$REPO/packages/kite-system/usr/lib/systemd/system/kite-power.service"

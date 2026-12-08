@@ -685,6 +685,9 @@ def screen_entry(phone_id, phone_name):
     ])
 
 
+AUDIO_OUTPUT_BUFFER = 10      # ms, scrcpy --audio-output-buffer (its default is 5)
+
+
 def sound_args(serial, audio_rate="128K", audio_buffer_ms=AUDIO_BUFFER_MIN):
     """The phone's sound on its own (owner, 2026-12-08: with two apps open,
     closing the one that carried the sound sent it back to the phone; then
@@ -695,6 +698,9 @@ def sound_args(serial, audio_rate="128K", audio_buffer_ms=AUDIO_BUFFER_MIN):
     return ["--serial=" + serial, "--no-video", "--no-window", "--no-control",
             "--audio-bit-rate=" + audio_rate,
             "--audio-buffer=%d" % max(AUDIO_BUFFER_MIN, int(audio_buffer_ms or 0)),
+            # scrcpy's playback buffer: 5 ms by default, which crackles when
+            # the computer is busy a moment; 10 is scrcpy's own advice
+            "--audio-output-buffer=%d" % AUDIO_OUTPUT_BUFFER,
             "--no-terminal-title"]
 
 
