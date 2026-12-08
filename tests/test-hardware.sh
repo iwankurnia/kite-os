@@ -185,6 +185,8 @@ assert 'firmware-sof-signed' not in kd.TRIM      # kite-chromebook depends on it
 PY"
 check "video decoding for Intel (new and old) and AMD" bash -c \
     "grep -qx intel-media-va-driver '$LISTS/kite-base.list.chroot' && grep -qx i965-va-driver '$LISTS/kite-base.list.chroot' && grep -qx mesa-va-drivers '$LISTS/kite-base.list.chroot'"
+check "Vulkan drivers on the ISO and in kite-shell's dependencies (updates bring them)" bash -c \
+    "grep -qx mesa-vulkan-drivers '$LISTS/kite-base.list.chroot' && grep -q 'mesa-vulkan-drivers' '$REPO/packages/kite-shell/DEBIAN/control'"
 check "build: the stick gets the firmware packages and their index (fetch-firmware.sh), not kept in git" bash -c \
     "grep -q '^scripts/fetch-firmware.sh\$' '$REPO/build.sh' && grep -qx 'live/config/includes.binary/kite/firmware/' '$REPO/.gitignore' && grep -qx 'live/config/includes.chroot/usr/share/kite/firmware/' '$REPO/.gitignore'"
 check "installer: unused firmware goes after the packages step and before the initramfs is built; never fails the install" bash -c \

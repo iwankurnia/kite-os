@@ -7,6 +7,10 @@ libgl1-mesa-dri
 intel-media-va-driver
 i965-va-driver
 mesa-va-drivers
+# Vulkan for Intel, AMD and the open NVIDIA driver (owner, 2026-12-09: Claude
+# desktop logged that it could not start Vulkan; browsers' WebGPU and games use
+# it). About 131 MB installed; kite-shell depends on it so updates bring it.
+mesa-vulkan-drivers
 
 # Core system
 systemd-sysv

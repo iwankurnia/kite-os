@@ -78,6 +78,7 @@
 #include <wayfire/config/config-manager.hpp>
 #include <wayfire/core.hpp>
 #include <wayfire/config-backend.hpp>
+#include <wayfire/input-device.hpp>
 #include <wayfire/nonstd/wlroots-full.hpp>
 #include <wayfire/output-layout.hpp>
 #include <wayfire/output.hpp>

@@ -1055,7 +1055,11 @@ In short:
   the first detach, after the shell looked; the chassis fallback (no keyboard) never fires because the AT keyboard
   always counts. kite-shell 2.1.13: tablet.SwitchScan watches /dev/input (inotify) when no switch was found at
   start and hands a new switch to SwitchWatcher (Part.switch_appeared). Neither was tried on the device before the
-  release (no plug-in build tools on the Fujitsu; the owner chose to release directly).
+  release (no plug-in build tools on the Fujitsu; the owner chose to release directly). The first v2.1.15 tag's
+  debs job failed (kite-touch.cpp needed <wayfire/input-device.hpp>); the tag was moved. Also in 2.1.15:
+  mesa-vulkan-drivers on the ISO (kite-base list) and in kite-shell 2.1.14's Depends (owner: Claude desktop logged
+  that Vulkan would not start; ~131 MB). Open questions to the owner: rtkit (RealtimeKit, 141 KB, for PipeWire's
+  real-time audio threads) and at-spi2-core (the accessibility bus) are not installed.
 - **2.1.14 (2026-12-09):** KiteOS Phone removed (App Centre, purge at 00:57) left kite-phoned running from its
   deleted files and the Phone tile in Quick settings (it showed for any paired phone; the pairing stays in
   ~/.local/state/kite/phone). kite-phone 1.2.3: DEBIAN/prerm stops every signed-in user's agent on
