@@ -1112,3 +1112,15 @@ def test_handed_over_app_closed_here_closes_on_the_phone(tmp_path, monkeypatch):
     sent = [" ".join(str(x) for x in c[1:]) for c in fake.calls]
     assert "topResumedActivity" in [c for c in sent if "am stack remove" in c][0]   # an ordinary close: in use is kept
     assert not any("MIRROR" in c for c in sent)
+
+
+def test_companion_brought_up_to_date_on_each_connection(tmp_path, monkeypatch):
+    # owner, 2026-12-08: a KiteOS Phone update with a newer companion updates
+    # the phone's when it next connects
+    a, fake = make(tmp_path, monkeypatch)
+    checked = []
+    monkeypatch.setattr(a, "ensure_companion", lambda serial: checked.append(serial) or True)
+    monkeypatch.setattr(a, "status_worker", lambda pid, serial, wifi=False: None)
+    a.reg.phones["p1"] = {"name": "P", "screen": [1080, 2400, 420], "codec": "h264"}
+    a.auto_connect_worker("p1", "192.168.0.5:5555")
+    assert checked == ["192.168.0.5:5555"]

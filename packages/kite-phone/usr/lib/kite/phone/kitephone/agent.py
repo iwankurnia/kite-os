@@ -735,6 +735,10 @@ class Agent:
         address = serial if adbmod.valid_address(serial) else pairing.address_of(self.adb.mdns(), phone_id, rec)
         if address:
             idle(self.reg.set_address, phone_id, address)
+        # the companion as new as this KiteOS Phone needs (owner, 2026-12-08:
+        # an update of KiteOS Phone updates the phone's companion when it next
+        # connects): one read of its version; installed only when older
+        self.ensure_companion(serial)
         # the companion's state: auto-connect, its lock, who switches USB debugging
         rc, data, _ = self.adb.shell(serial, "content", "read", "--uri", companion.STATE_URI,
                                      timeout=15, binary=True)
