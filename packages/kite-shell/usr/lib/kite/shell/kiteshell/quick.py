@@ -2163,6 +2163,11 @@ def _make_card(app):
             self.name = label("", "media-title", xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=1)
             self.link_line = label("", "media-artist", xalign=0, ellipsize=Pango.EllipsizeMode.END,
                                    max_width_chars=1)
+            # the link, its delay and the frame rate: on two lines when one is
+            # too short (owner, 2026-12-08: it was cut)
+            self.link_line.set_line_wrap(True)
+            self.link_line.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            self.link_line.set_lines(2)
             text.pack_start(self.name, False, False, 0)
             text.pack_start(self.link_line, False, False, 0)
             row.pack_start(text, True, True, 0)
