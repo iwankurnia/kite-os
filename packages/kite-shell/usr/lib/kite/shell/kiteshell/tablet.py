@@ -651,6 +651,56 @@ class KeyboardWatcher:
             self.monitor = None
 
 
+class SwitchScan:
+    """A tablet-mode switch that appears after start (owner, 2026-12-09: the
+    Fujitsu's intel-hid adds its "Intel HID switches" device only when the
+    keyboard is first detached, so at start there was none, and with its
+    keyboard always attached the keyboard fallback never saw tablet mode).
+    /dev/input is watched with inotify (no timer) and looked at RESCAN_MS
+    after a change; TAKE(paths) is given the switches found and says whether
+    it could use them (a node udev has not yet opened to the user is tried
+    again at the next change). The watch ends once one is taken."""
+
+    def __init__(self, take):
+        self.take = take
+        self.monitor = None
+        self.timer = 0
+
+    def start(self):
+        from gi.repository import Gio, GLib
+        try:
+            self.monitor = Gio.File.new_for_path(os.environ.get("KITE_DEV_INPUT", "/dev/input")).monitor_directory(
+                Gio.FileMonitorFlags.NONE, None)
+            self.monitor.connect("changed", lambda *_a: self.later())
+        except GLib.Error as e:
+            log("cannot watch /dev/input: %s" % e.message)
+            self.monitor = None
+        return self
+
+    def later(self):
+        from gi.repository import GLib
+        if self.timer:
+            GLib.source_remove(self.timer)
+        self.timer = GLib.timeout_add(RESCAN_MS, self.look)
+
+    def look(self):
+        from gi.repository import GLib
+        self.timer = 0
+        found = switch_devices()
+        if found and self.take(found):
+            self.stop()
+        return GLib.SOURCE_REMOVE
+
+    def stop(self):
+        from gi.repository import GLib
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+        if self.monitor is not None:
+            self.monitor.cancel()
+            self.monitor = None
+
+
 class System:
     """The IO of Policy, on the real system."""
 
@@ -696,6 +746,7 @@ class Part:
         self.policy = None
         self.watcher = None             # the tablet-mode source (switch or keyboard watch)
         self.keyboards = None           # the shared KeyboardWatcher, while someone listens
+        self.switch_scan = None         # SwitchScan: waiting for a switch that comes later
         self.touch = False              # a touch screen exists (looked at once, at start)
 
     # ---- the keyboard watch, shared by tablet mode and the on-screen keyboard ----
@@ -739,10 +790,27 @@ class Part:
                 self.policy.source = fallback = chassis_is_tabletlike()
         if self.watcher is None and fallback:
             state = self.keyboard_watch(self.policy.set_tablet)
+        if not switches:
+            self.switch_scan = SwitchScan(self.switch_appeared).start()
         if state:
             self.policy.set_tablet(True)
         self.policy.update()
         return self
+
+    def switch_appeared(self, paths):
+        """A tablet-mode switch came after start (SwitchScan): it is the
+        source from now on, in place of the keyboard fallback."""
+        watcher = SwitchWatcher(paths, self.policy.set_tablet)
+        state = watcher.start()
+        if state is None:
+            return False                        # not readable yet: tried at the next change
+        self.keyboard_unwatch(self.policy.set_tablet)
+        self.watcher = watcher
+        self.policy.source = True
+        log("tablet-mode switch %s: tablet mode %s" % (" ".join(paths), "on" if state else "off"))
+        self.policy.set_tablet(bool(state))
+        self.policy.update()
+        return True
 
     def follow_automatic(self):
         """Run the keyboard watch for the on-screen keyboard exactly while
@@ -768,6 +836,9 @@ class Part:
             self.follow_automatic()
 
     def stop(self):
+        if self.switch_scan is not None:
+            self.switch_scan.stop()
+            self.switch_scan = None
         if isinstance(self.watcher, SwitchWatcher):
             self.watcher.stop()
         if self.keyboards is not None:

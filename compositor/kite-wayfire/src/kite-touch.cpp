@@ -77,6 +77,7 @@
 
 #include <wayfire/config/config-manager.hpp>
 #include <wayfire/core.hpp>
+#include <wayfire/config-backend.hpp>
 #include <wayfire/nonstd/wlroots-full.hpp>
 #include <wayfire/output-layout.hpp>
 #include <wayfire/output.hpp>
@@ -148,11 +149,77 @@ class touch_plugin_t : public wf::plugin_interface_t
     wlr_drag *drag = nullptr;
     wlr_seat_client *stale_owner = nullptr;
 
+    // Touch and pen follow a turned screen (owner, 2026-12-09: rotated, the
+    // touch screen did not turn with it). wlroots turns a touch or pen device's
+    // positions by the transform of the output it is MAPPED to; kiteshell's
+    // tablet.py maps every touch screen and pen to the built-in screen
+    // (`[input-device:NAME] output`) while rotation is on. Wayfire 0.9 applies
+    // that only when a device or an output is added (input-manager.cpp,
+    // refresh_device_mappings), and not before it is running, so the mapping
+    // written at rotation was never in force. Here it is applied whenever the
+    // config is reloaded (kite-shell-config writes it), the output layout
+    // changes (a turn, a screen plugged in) or a device comes, and once after
+    // start. Nothing runs between those events.
+    wf::wl_idle_call map_later;
+
+    void map_direct_inputs()
+    {
+        auto& core = wf::get_core();
+        auto *cursor = core.get_wlr_cursor();
+        if (!cursor || !core.config_backend)
+        {
+            return;
+        }
+
+        for (auto& dev : core.get_input_devices())
+        {
+            wlr_input_device *handle = dev->get_wlr_handle();
+            if (!handle || ((handle->type != WLR_INPUT_DEVICE_TOUCH) &&
+                            (handle->type != WLR_INPUT_DEVICE_TABLET)))
+            {
+                continue;
+            }
+
+            std::string name;
+            auto section = core.config_backend->get_input_device_section(handle);
+            auto option  = section ? section->get_option("output") : nullptr;
+            if (option)
+            {
+                name = option->get_value_str();
+            }
+
+            if (name.empty() && (handle->type == WLR_INPUT_DEVICE_TOUCH))
+            {
+                auto *touch = wlr_touch_from_input_device(handle);
+                name = (touch && touch->output_name) ? touch->output_name : "";
+            }
+
+            wf::output_t *output = name.empty() ? nullptr : core.output_layout->find_output(name);
+            wlr_cursor_map_input_to_output(cursor, handle, output ? output->handle : nullptr);
+        }
+    }
+
+    void map_soon()
+    {
+        map_later.run_once([this] { map_direct_inputs(); });
+    }
+
+    wf::signal::connection_t<wf::reload_config_signal> on_reload =
+        [this] (wf::reload_config_signal*) { map_soon(); };
+    wf::signal::connection_t<wf::input_device_added_signal> on_device_added =
+        [this] (wf::input_device_added_signal*) { map_soon(); };
+    wf::signal::connection_t<wf::output_layout_configuration_changed_signal> on_layout_changed =
+        [this] (wf::output_layout_configuration_changed_signal*) { map_soon(); };
+
   public:
     void init() override
     {
         node = std::make_shared<shield_node_t>(rules);
         auto& core = wf::get_core();
+        core.connect(&on_reload);
+        core.connect(&on_device_added);
+        core.output_layout->connect(&on_layout_changed);
+        map_soon();
         core.connect(&on_down);
         core.connect(&on_down_done);
         core.connect(&on_up);
@@ -174,6 +241,10 @@ class touch_plugin_t : public wf::plugin_interface_t
 
     void fini() override
     {
+        on_reload.disconnect();
+        on_device_added.disconnect();
+        on_layout_changed.disconnect();
+        map_later.disconnect();
         on_down.disconnect();
         on_down_done.disconnect();
         on_up.disconnect();

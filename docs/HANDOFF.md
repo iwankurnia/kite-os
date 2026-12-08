@@ -1045,6 +1045,17 @@ In short:
 
 ## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
 
+- **2.1.15 (2026-12-09), the Fujitsu (chassis 32, detachable, Wacom touch + pen):** (1) touch did not turn with
+  the screen: tablet.py maps touch/pen to the built-in output (`[input-device:NAME] output`) while rotating and
+  wlroots 0.18 turns mapped touch/tablet input by the output transform (wlr_cursor.c apply_output_transform), but
+  Wayfire 0.9 applies `output` only in refresh_device_mappings (a device or output added, and only once RUNNING),
+  never on a config reload; plug-ins 0.5.18: kite-touch maps every touch and tablet device itself on
+  reload_config_signal, input_device_added_signal and output_layout_configuration_changed_signal (and once after
+  start). (2) No on-screen keyboard on detaching: intel-hid creates "Intel HID switches" (SW_TABLET_MODE) only at
+  the first detach, after the shell looked; the chassis fallback (no keyboard) never fires because the AT keyboard
+  always counts. kite-shell 2.1.13: tablet.SwitchScan watches /dev/input (inotify) when no switch was found at
+  start and hands a new switch to SwitchWatcher (Part.switch_appeared). Neither was tried on the device before the
+  release (no plug-in build tools on the Fujitsu; the owner chose to release directly).
 - **2.1.14 (2026-12-09):** KiteOS Phone removed (App Centre, purge at 00:57) left kite-phoned running from its
   deleted files and the Phone tile in Quick settings (it showed for any paired phone; the pairing stays in
   ~/.local/state/kite/phone). kite-phone 1.2.3: DEBIAN/prerm stops every signed-in user's agent on
