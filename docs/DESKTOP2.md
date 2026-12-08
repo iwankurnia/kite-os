@@ -1200,6 +1200,20 @@ use in front of them, so they sound neutral (Harman target).
 - **Battery:** about 1.3 % of one core while playing (10 biquads, Fujitsu in
   Battery saver), 0 while quiet; the watcher costs no CPU between events.
   Not yet heard on real headphones (the owner had none to hand).
+- **Boost (kite-shell 2.1.11, 2026-12-08):** Galaxy Buds Pro played quietly
+  on the Fujitsu with everything at 100 % (SBC, hardware volume at the buds'
+  maximum, the signal peaking near 0 dBFS): the buds themselves cap the level.
+  `kite-headphones boost 0|3|6|9|12` (Settings > Sound, "Headphone boost",
+  shown while the output is headphones and swh-plugins is installed) keeps a
+  per-device level in `~/.config/kite/headphones-boost` ("<key> = <dB>"). The
+  filter then runs even with no correction: the per-channel chain ends in the
+  speaker enhancement's fast look-ahead limiter, stereo-linked, its input
+  gain as the boost and its ceiling at -1 dB. Measured at the buds: a -20 dB
+  tone came out at -14.0 with +6; a -3 dB tone was held at about -1. About
+  1 % of one core while playing, 0 while quiet. Measuring tip: WirePlumber
+  moves a capture of a sink that has a smart filter to the filter's own
+  monitor (before the filter); link `pw-record` (node.autoconnect=false) to
+  the sink's monitor ports by hand.
 
 ## State and open points
 

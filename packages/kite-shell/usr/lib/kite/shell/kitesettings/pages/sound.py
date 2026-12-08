@@ -28,7 +28,8 @@ With a built-in microphone: the Noise reduction switch (kite-mic: WebRTC
 noise suppression in front of the computer's own microphone, never used for
 headsets or Bluetooth). The row shows only where there is one.
 
-With headphones as the output: Headphone correction (kite-headphones:
+With headphones as the output: Headphone boost (louder than full volume,
+through a limiter, kept per device) and Headphone correction (kite-headphones:
 AutoEq's equaliser for that model). Bluetooth headphones are recognised by
 name; "Choose" picks the model (or Off, or back to recognising by name).
 """
@@ -169,6 +170,11 @@ class Side:
             self.phones_row = self.card.add_row(page.row("output-headphones", control=choose))
             self.phones_state = {}
             widgets.show(self.phones_row, False)
+            self.boost = widgets.dropdown([("0", "Off")], "0", self.on_boost)
+            self.boost_row = self.card.add_row(page.row(
+                "output-boost", "Louder headphones when full volume is not enough, without distortion",
+                control=self.boost))
+            widgets.show(self.boost_row, False)
             for row in (self.enhance_row, self.mode_row, self.leveller_row):
                 widgets.show(row, False)
         if inputs:
@@ -282,6 +288,15 @@ class Side:
         widgets.show(self.phones_row, bool(state.get("headphones")))
         if state.get("headphones"):
             self.phones_row.set_subtitle(headphones_summary(state))
+        levels = state.get("boosts") or []
+        widgets.show(self.boost_row, bool(state.get("headphones") and levels))
+        if levels:
+            self.boost.set_items([(str(db), "+%d dB" % db if db else "Off") for db in levels],
+                                 str(state.get("boost", 0)))
+
+    def on_boost(self, db):
+        kiteui.run_async(lambda: subprocess.run([HEADPHONES, "boost", db], capture_output=True, timeout=30),
+                         lambda _r: None)
 
     def on_choose_headphones(self):
         state = self.phones_state
@@ -492,6 +507,7 @@ class Page(BasePage):
             ("output-mode", "Sound mode", "music movie voice dolby film speech call"),
             ("output-leveller", "Volume leveller", "loudness normalise normalize loud quiet adverts"),
             ("output-headphones", "Headphone correction", "headphones earbuds autoeq equaliser eq neutral harman"),
+            ("output-boost", "Headphone boost", "headphones earbuds louder quiet too low volume boost gain"),
             ("devices", "All sound devices", "default output input set as default"),
             ("profiles", "Device modes", "profile hdmi analogue analog headset a2dp hfp call mode card"),
             ("apps", "App volume", "mixer per app volume each app brave video"))

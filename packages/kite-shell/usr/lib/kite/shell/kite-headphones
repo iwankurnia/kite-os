@@ -13,6 +13,13 @@ the model is chosen in Settings > Sound. A choice is kept per device
 (~/.config/kite/headphones: "<Bluetooth address or wired> = <model | off>").
 A Bluetooth speaker or anything not in the list is left alone.
 
+Loudness boost (KiteOS 2.1.11): some earbuds play quietly even at full
+volume (Galaxy Buds on SBC). A boost of 3 to 12 dB is kept per device too
+(~/.config/kite/headphones-boost: "<key> = <dB>"); it runs through the
+speaker enhancement's look-ahead limiter (swh-plugins), whose input gain
+lifts the sound and whose ceiling (-1 dB) stops it clipping. It works with
+or without a correction, and on any Bluetooth output or wired headphones.
+
 How it runs: kite-headphones.service follows the default output with
 `pactl subscribe` (events, no polling). When it is headphones with a
 correction, it starts a PipeWire filter-chain (biquads, the same blocks as
@@ -20,6 +27,7 @@ the speaker enhancement) as a smart filter on that output; otherwise none
 runs. About 1 % of one core while playing, nothing while quiet.
 
 Usage: kite-headphones run | state | list | search <words> | set <model> | set off | set auto
+       | boost <0|3|6|9|12>
 """
 import gzip
 import json
@@ -34,6 +42,12 @@ DATABASE = "/usr/share/kite/audio/headphones.tsv.gz"
 FILTER_NAME = "kite.headphones.input"
 WIRED = "wired"
 KINDS = {"PK": "bq_peaking", "LSC": "bq_lowshelf", "HSC": "bq_highshelf"}
+BOOSTS = (0, 3, 6, 9, 12)
+LADSPA = os.environ.get("LADSPA_PATH", "/usr/lib/ladspa").split(":")[0]
+# The speaker enhancement's limiter (swh-plugins), with its input gain as the boost.
+LIMITER = ("fast_lookahead_limiter_1913", "fastLookaheadLimiter",
+           ("Input 1", "Input 2"), ("Output 1", "Output 2"))
+CEILING = -1.0
 
 
 # ---------------------------------------------------------------- database --
@@ -169,6 +183,41 @@ def save_choice(key, model, path=None):
             f.write("%s = %s\n" % (k, v))
 
 
+def boost_file():
+    return choices_file() + "-boost"
+
+
+def boosts(path=None):
+    """{key: dB} of the devices with a boost."""
+    out = {}
+    for key, value in choices(path or boost_file()).items():
+        try:
+            db = int(float(value))
+        except ValueError:
+            continue
+        if db in BOOSTS and db:
+            out[key] = db
+    return out
+
+
+def save_boost(key, db, path=None):
+    path = path or boost_file()
+    chosen = boosts(path)
+    if db:
+        chosen[key] = db
+    else:
+        chosen.pop(key, None)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("# kite-headphones: <Bluetooth address or wired> = <boost in dB>\n")
+        for k, v in sorted(chosen.items()):
+            f.write("%s = %d\n" % (k, v))
+
+
+def have_limiter(folder=None):
+    return os.path.exists(os.path.join(folder or LADSPA, LIMITER[0] + ".so"))
+
+
 def model_for(key, description, db, chosen):
     """(model name or None, how): how is "chosen", "recognised", "off" or ""."""
     pick = chosen.get(key)
@@ -181,19 +230,37 @@ def model_for(key, description, db, chosen):
 
 
 # ------------------------------------------------------------------ config --
-def config(entry, target):
-    name, _form, source, preamp, eq = entry
-    nodes = ['{ type = builtin name = pre label = linear control = { "Mult" = %.6f "Add" = 0.0 } }'
-             % (10 ** (preamp / 20.0))]
-    links = []
-    last = "pre"
-    for n, (kind, freq, gain, q) in enumerate(eq, 1):
-        node = "eq%d" % n
-        nodes.append('{ type = builtin name = %s label = %s control = { "Freq" = %g "Q" = %g "Gain" = %g } }'
-                     % (node, KINDS[kind], freq, q, gain))
-        links.append('{ output = "%s:Out" input = "%s:In" }' % (last, node))
-        last = node
-    return """# Written by kite-headphones: %(model)s (AutoEq, measured by %(source)s).
+def config(entry, target, boost=0):
+    """The filter-chain for ENTRY's correction (None: none) and BOOST dB.
+    Both channels run the same chain; with a boost the two meet in one
+    stereo-linked limiter, so the picture does not lean to one side."""
+    if entry:
+        name, _form, source, preamp, eq = entry
+        about = "%s (AutoEq, measured by %s)" % (name, source)
+    else:
+        preamp, eq, about = 0.0, [], "no correction"
+    if boost:
+        about += ", boost %d dB" % boost
+    nodes, links, outs = [], [], []
+    for ch in ("L", "R"):
+        nodes.append('{ type = builtin name = pre%s label = linear control = { "Mult" = %.6f "Add" = 0.0 } }'
+                     % (ch, 10 ** (preamp / 20.0)))
+        last = "pre" + ch
+        for n, (kind, freq, gain, q) in enumerate(eq, 1):
+            node = "eq%d%s" % (n, ch)
+            nodes.append('{ type = builtin name = %s label = %s control = { "Freq" = %g "Q" = %g "Gain" = %g } }'
+                         % (node, KINDS[kind], freq, q, gain))
+            links.append('{ output = "%s:Out" input = "%s:In" }' % (last, node))
+            last = node
+        outs.append(last + ":Out")
+    if boost:
+        plugin, label, ins, outp = LIMITER
+        nodes.append('{ type = ladspa name = boost plugin = %s label = %s control = { '
+                     '"Input gain (dB)" = %g "Limit (dB)" = %g "Release time (s)" = 0.1 } }'
+                     % (plugin, label, boost, CEILING))
+        links += ['{ output = "%s" input = "boost:%s" }' % (o, i) for o, i in zip(outs, ins)]
+        outs = ["boost:%s" % o for o in outp]
+    return """# Written by kite-headphones: %(about)s.
 context.properties = { log.level = 2 }
 context.spa-libs = {
     audio.convert.* = audioconvert/libspa-audioconvert
@@ -217,8 +284,8 @@ context.modules = [
                 links = [
                     %(links)s
                 ]
-                inputs = [ "pre:In" ]
-                outputs = [ "%(last)s:Out" ]
+                inputs = [ "preL:In" "preR:In" ]
+                outputs = [ %(outs)s ]
             }
             capture.props = {
                 node.name = "%(filter)s"
@@ -238,9 +305,9 @@ context.modules = [
         }
     }
 ]
-""" % {"model": name, "source": source, "nodes": "\n                    ".join(nodes),
-       "links": "\n                    ".join(links), "last": last, "filter": FILTER_NAME,
-       "target": target}
+""" % {"about": about, "nodes": "\n                    ".join(nodes),
+       "links": "\n                    ".join(links), "outs": " ".join('"%s"' % o for o in outs),
+       "filter": FILTER_NAME, "target": target}
 
 
 # ------------------------------------------------------------------ daemon --
@@ -248,7 +315,7 @@ class Runner:
     def __init__(self, db):
         self.db = db
         self.child = None
-        self.running = None          # (sink, model) the filter is for
+        self.running = None          # (sink, model, boost) the filter is for
 
     def want(self):
         here = current()
@@ -256,7 +323,8 @@ class Runner:
             return None
         sink, key, description = here
         model, _how = model_for(key, description, self.db, choices())
-        return (sink, model) if model else None
+        boost = boosts().get(key, 0) if have_limiter() else 0
+        return (sink, model, boost) if model or boost else None
 
     def update(self):
         wanted = self.want()
@@ -267,13 +335,13 @@ class Runner:
             print("kite-headphones: no correction for the current output")
             sys.stdout.flush()
             return
-        sink, model = wanted
+        sink, model, boost = wanted
         folder = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "kite")
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, "headphones.conf")
         with open(path, "w") as f:
-            f.write(config(self.db[model.casefold()], sink))
-        print("kite-headphones: %s on %s" % (model, sink))
+            f.write(config(self.db[model.casefold()] if model else None, sink, boost))
+        print("kite-headphones: %s, boost %d dB, on %s" % (model or "no correction", boost, sink))
         sys.stdout.flush()
         self.child = subprocess.Popen(["pipewire", "-c", path])
         self.running = wanted
@@ -321,7 +389,8 @@ def state():
     db = load()
     model, how = model_for(key, description, db, choices())
     return json.dumps({"headphones": True, "sink": sink, "key": key, "name": description or "Wired headphones",
-                       "model": model or "", "how": how, "count": len(db)})
+                       "model": model or "", "how": how, "count": len(db),
+                       "boost": boosts().get(key, 0), "boosts": list(BOOSTS) if have_limiter() else []})
 
 
 def tell_service():
@@ -360,7 +429,25 @@ def main(argv):
             save_choice(here[1], db[value.casefold()][0])
         tell_service()
         return 0
-    print("usage: kite-headphones run | state | list | search <words> | set <model>|off|auto",
+    if len(args) == 2 and args[0] == "boost":
+        here = current()
+        if not here:
+            print("kite-headphones: the current output is not headphones", file=sys.stderr)
+            return 1
+        try:
+            db = int(args[1])
+        except ValueError:
+            db = -1
+        if db not in BOOSTS:
+            print("kite-headphones: the boost is one of %s dB" % ", ".join(map(str, BOOSTS)), file=sys.stderr)
+            return 1
+        if db and not have_limiter():
+            print("kite-headphones: the boost needs swh-plugins (the limiter)", file=sys.stderr)
+            return 1
+        save_boost(here[1], db)
+        tell_service()
+        return 0
+    print("usage: kite-headphones run | state | list | search <words> | set <model>|off|auto | boost <dB>",
           file=sys.stderr)
     return 2
 

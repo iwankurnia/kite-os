@@ -80,7 +80,7 @@ def test_config_is_a_smart_filter_with_the_correction():
     assert "libpipewire-module-filter-chain" in text and "filter.smart = true" in text
     assert 'node.name = "alsa_output.analog"' in text and "priority.session = 0" in text
     assert text.count("bq_peaking") + text.count("bq_lowshelf") + text.count("bq_highshelf") == \
-        len(db["sennheiser hd 600"][4])
+        2 * len(db["sennheiser hd 600"][4])                   # one chain per channel
     assert '"Mult" = %.6f' % (10 ** (-6.3 / 20)) in text      # AutoEq's preamp
     assert text.count("{") == text.count("}") and text.count("[") == text.count("]")
 
@@ -96,3 +96,28 @@ def test_service_and_package():
     from kitesettings import pactl
     assert pactl.is_own_filter("kite.headphones.input", {})
     assert pactl.is_own_filter("x", {"filter.smart.name": "kite-headphones"})
+
+
+def test_boost_per_device(tmp_path):
+    path = str(tmp_path / "kite" / "headphones-boost")
+    kh.save_boost("AA:BB", 6, path)
+    kh.save_boost(kh.WIRED, 9, path)
+    kh.save_boost(kh.WIRED, 0, path)                          # off removes the line
+    assert kh.boosts(path) == {"AA:BB": 6}
+    with open(path, "a") as f:
+        f.write("CC:DD = 7\nEE:FF = loud\n")                   # not a boost level: ignored
+    assert kh.boosts(path) == {"AA:BB": 6}
+
+
+def test_boost_runs_through_one_stereo_limiter():
+    text = kh.config(None, "bluez_output.AA.1", 6)            # a boost with no correction
+    assert "type = ladspa name = boost plugin = fast_lookahead_limiter_1913" in text
+    assert '"Input gain (dB)" = 6 "Limit (dB)" = -1' in text
+    assert 'outputs = [ "boost:Output 1" "boost:Output 2" ]' in text
+    assert 'input = "boost:Input 1"' in text and 'input = "boost:Input 2"' in text
+    both = kh.config(db["sennheiser hd 600"], "alsa_output.analog", 3)
+    assert both.count("bq_peaking") + both.count("bq_lowshelf") + both.count("bq_highshelf") == \
+        2 * len(db["sennheiser hd 600"][4])
+    assert both.count("{") == both.count("}") and both.count("[") == both.count("]")
+    plain = kh.config(db["sennheiser hd 600"], "alsa_output.analog")
+    assert "ladspa" not in plain and 'outputs = [ "eq' in plain
