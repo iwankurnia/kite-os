@@ -225,15 +225,46 @@ def app_id(phone_id, package):
 CABLE_FPS, CABLE_RATE, CABLE_AUDIO = 60, "16M", "256K"
 
 
-def bit_rate(mode, how="wifi", link_mbps=None):
-    """scrcpy's --video-bit-rate for the connection: a cable takes the power
-    mode's most; Wi-Fi a tenth of the phone's sending speed (LINK_MBPS), 2 to
-    6 Mbit/s, 4 when it is not known; never more than the mode's."""
-    most = int(PROFILES.get(mode, PROFILES["balanced"])[1].rstrip("M"))
+# Wi-Fi, by how good the link measured (owner, 2026-12-08: "the cap is like
+# a cable connection, but dynamically adjusted by connection speed and
+# ping"): level -> (frame rate, most video Mbit/s, sound). A great link gets
+# the cable's 60 fps, 16 Mbit/s and 256 kbit/s.
+WIFI_LEVELS = {
+    "great": (60, 16, "256K"),   # 150 Mbit/s or more, jitter under 15 ms, no loss
+    "good": (30, 10, "128K"),    # 50 Mbit/s or more, jitter under 50 ms, loss under 2 %
+    "fair": (30, 6, "128K"),     # in between, or not measured yet
+    "poor": (20, 4, "64K"),      # under 20 Mbit/s, jitter over 100 ms or 5 % loss
+}
+
+
+def wifi_level(link_mbps=None, quality=None):
+    """The Wi-Fi link's level (WIFI_LEVELS) from the phone's sending speed
+    (LINK_MBPS) and six pings (QUALITY: parse_ping's numbers)."""
+    q = quality or {}
+    jitter, loss = q.get("jitter"), q.get("loss", 0.0)
+    if (link_mbps is not None and link_mbps < 20) or loss >= 5 or (jitter is not None and jitter > 100):
+        return "poor"
+    if link_mbps is None or jitter is None:
+        return "fair"
+    if link_mbps >= 150 and jitter < 15 and loss == 0:
+        return "great"
+    if link_mbps >= 50 and jitter < 50 and loss < 2:
+        return "good"
+    return "fair"
+
+
+def bit_rate(mode, how="wifi", link_mbps=None, quality=None):
+    """scrcpy's --video-bit-rate for the connection: a cable the cable's
+    16 Mbit/s; Wi-Fi a tenth of the phone's sending speed, at least 2 and at
+    most its level's (WIFI_LEVELS), 4 when the speed is not known; Battery
+    saver 2 at most either way."""
+    if mode == "saving":
+        return PROFILES["saving"][1]
     if how == "cable":
-        return "%dM" % most
-    want = 4 if not link_mbps else min(6, max(2, int(link_mbps) // 10))
-    return "%dM" % min(most, want)
+        return CABLE_RATE
+    cap = WIFI_LEVELS[wifi_level(link_mbps, quality)][1]
+    want = 4 if not link_mbps else max(2, int(link_mbps) // 10)
+    return "%dM" % min(cap, want)
 
 
 def parse_encoders(text):
@@ -277,12 +308,12 @@ def audio_settings(how="wifi", link_mbps=None, quality=None, video_buffer_ms=0, 
     one or in Battery saver (it still sounds clean); the buffer never under
     AUDIO_BUFFER_MIN and as long as the video buffer when that is longer, so
     sound and picture stay together."""
-    q = quality or {}
-    poor = how == "wifi" and ((link_mbps is not None and link_mbps < 20) or q.get("loss", 0.0) >= 5)
-    if how != "wifi" and mode != "saving":
+    if mode == "saving":
+        rate = "64K"
+    elif how != "wifi":
         rate = CABLE_AUDIO
     else:
-        rate = "64K" if poor or mode == "saving" else "128K"
+        rate = WIFI_LEVELS[wifi_level(link_mbps, quality)][2]
     return rate, max(AUDIO_BUFFER_MIN, int(video_buffer_ms or 0))
 
 
@@ -290,31 +321,30 @@ def stream_profile(mode, how="wifi", link_mbps=None, quality=None):
     """(fps, bit rate, video buffer ms) for the connection as measured, for
     the smoothest picture it can carry (owner, 2026-12-08: "everything
     automatically adjust based on connection"):
-      - a cable: 30 fps, the power mode's most, no buffer (it is steady);
-      - Wi-Fi: the rate from the phone's sending speed (bit_rate), a step
-        down when the link jitters over 100 ms or loses packets; a buffer
-        as long as the measured jitter (none on a clean link, at most
-        150 ms); 20 fps on a poor link (under 20 Mbit/s or 5 % loss);
-      - Battery saver keeps its 15 fps and 2 Mbit/s at most.
+      - a cable: 60 fps, 16 Mbit/s, no buffer (it is steady);
+      - Wi-Fi: up to the cable's, by the link's level (wifi_level,
+        WIFI_LEVELS: 60 fps and 16 Mbit/s on a great link, 30 and 10 on a
+        good one, 30 and 6 on a fair one, 20 and 4 on a poor one), the rate
+        a tenth of the phone's sending speed within that; a buffer as long
+        as the measured jitter (none on a clean link, at most 150 ms);
+      - Battery saver keeps its 15 fps and 2 Mbit/s either way.
     QUALITY: parse_ping's numbers, or None when not measured."""
-    fps, _most = PROFILES.get(mode, PROFILES["balanced"])
-    rate = int(bit_rate(mode, how, link_mbps).rstrip("M"))
+    rate = bit_rate(mode, how, link_mbps, quality)
+    if mode == "saving":
+        fps = PROFILES["saving"][0]
+    elif how != "wifi":
+        return CABLE_FPS, rate, 0
+    else:
+        fps = WIFI_LEVELS[wifi_level(link_mbps, quality)][0]
     if how != "wifi":
-        if mode == "saving":
-            return fps, "%dM" % rate, 0
-        return CABLE_FPS, CABLE_RATE, 0
+        return fps, rate, 0
     q = quality or {}
-    jitter, loss = q.get("jitter"), q.get("loss", 0.0)
-    if (jitter is not None and jitter > 100) or loss >= 2:
-        rate = max(2, rate - 2)
-    poor = (link_mbps is not None and link_mbps < 20) or loss >= 5
-    if poor:
-        fps = min(fps, 20)
+    jitter = q.get("jitter")
     if jitter is None:
         buffer_ms = WIFI_VIDEO_BUFFER_MS
     else:
         buffer_ms = 0 if jitter < 10 else min(150, int(round(jitter / 10.0)) * 10)
-    return fps, "%dM" % rate, buffer_ms
+    return fps, rate, buffer_ms
 
 
 # The phone's video encoder, for a steady stream over a jittery link (owner,
@@ -360,6 +390,8 @@ def scrcpy_args(serial, package, label, mode="balanced", audio=True, restart=Fal
         "--video-buffer=%d" % max(0, int(buffer_ms or 0)),
         "--video-bit-rate=" + rate,
         "--no-terminal-title",
+        # the frame rate shown, once a second, for the link's figures (fps_of)
+        "--print-fps",
     ] + (["--video-codec-options=" + ENCODER_OPTIONS] if encoder_options else [])
     if not audio:
         args.append("--no-audio")
@@ -532,11 +564,26 @@ def sync_launchers(phone_id, apps, phone_name):
     for pkg, a in want.items():
         if _write_desktop(phone_id, pkg, a.get("label") or pkg, phone_name)[1]:
             written += 1
-    prefix = "phone.%s." % phone_id
     folder = registry.apps_dir()
+    screen = os.path.join(folder, app_id(phone_id, SCREEN) + ".desktop")
+    if want:                      # the phone's own screen, with its apps
+        text = screen_entry(phone_id, phone_name)
+        try:
+            with open(screen, encoding="utf-8") as f:
+                same = f.read() == text
+        except OSError:
+            same = False
+        if not same:
+            os.makedirs(folder, exist_ok=True)
+            with open(screen + ".tmp", "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(screen + ".tmp", screen)
+            written += 1
+    prefix = "phone.%s." % phone_id
     if os.path.isdir(folder):
         for name in os.listdir(folder):
-            if name.startswith(prefix) and name.endswith(".desktop") and name[len(prefix):-8] not in want:
+            if name.startswith(prefix) and name.endswith(".desktop") and name[len(prefix):-8] not in want \
+                    and not (want and name[len(prefix):-8] == SCREEN):
                 os.unlink(os.path.join(folder, name))
                 removed += 1
     return written, removed
@@ -576,16 +623,134 @@ def failure_reason(log):
     return "The app could not be opened."
 
 
-def close_task_command(package):
+# The phone's own screen in a window (owner, 2026-12-08: a click on the
+# phone in the Phone app): its session's "package" (Session, app id
+# phone.<phone>.screen; kite-decor shows no fit switch for it).
+SCREEN = "screen"
+
+
+def mirror_args(serial, label, mode="balanced", window=None, screen_off=False, rate=None, codec="h264",
+                buffer_ms=0, fps=None, encoder_options=True, **_audio):
+    """scrcpy for the phone's own screen, mirrored: the picture scaled to
+    the window (--max-size, the window's long side in pixels), keys and
+    typing as in the app windows, no sound (sound_args carries it)."""
+    mode_fps, most = PROFILES.get(mode, PROFILES["balanced"])
+    fps = fps or mode_fps
+    if mode == "saving":
+        fps = min(fps, mode_fps)
+    args = ["--serial=" + serial]
+    if window:
+        args.append("--max-size=%d" % max(window))
+    args += [
+        "--keyboard=sdk",
+        "--prefer-text",
+        "--window-title=" + (registry.clean_text(label) or "Phone"),
+        "--max-fps=%d" % fps,
+        "--video-codec=" + (codec if codec in ("h264", "h265") else "h264"),
+        "--video-buffer=%d" % max(0, int(buffer_ms or 0)),
+        "--video-bit-rate=" + (rate or most),
+        "--no-audio",
+        "--no-terminal-title",
+        "--print-fps",
+    ] + (["--video-codec-options=" + ENCODER_OPTIONS] if encoder_options else [])
+    if screen_off:
+        args.append("--turn-screen-off")
+    return args
+
+
+def screen_entry(phone_id, phone_name):
+    """Start's launcher for the phone's own screen, among its apps."""
+    phone_name = registry.clean_text(phone_name) or "Phone"
+    return "\n".join([
+        "[Desktop Entry]",
+        "Type=Application",
+        "Name=Phone screen",
+        "Comment=%s's own screen, here" % phone_name,
+        "TryExec=phonectl",
+        "Exec=phonectl screen %s" % phone_id,
+        "Icon=phone",
+        "StartupWMClass=%s" % app_id(phone_id, SCREEN),
+        "Categories=X-KiteOS-Phone;",
+        "Terminal=false",
+        "X-KiteOS-Phone=%s" % phone_id,
+        "X-KiteOS-Phone-Name=%s" % phone_name,
+        "",
+    ])
+
+
+def sound_args(serial, audio_rate="128K", audio_buffer_ms=AUDIO_BUFFER_MIN):
+    """The phone's sound on its own (owner, 2026-12-08: with two apps open,
+    closing the one that carried the sound sent it back to the phone; then
+    "a dedicated stream for sound only when the phone connects"): no
+    picture, no window, no control, one per phone for as long as it is
+    connected (kite-phoned), as a speaker would be. The windows carry no
+    sound: two captures of the phone's sound would play it twice."""
+    return ["--serial=" + serial, "--no-video", "--no-window", "--no-control",
+            "--audio-bit-rate=" + audio_rate,
+            "--audio-buffer=%d" % max(AUDIO_BUFFER_MIN, int(audio_buffer_ms or 0)),
+            "--no-terminal-title"]
+
+
+# A protected video (DRM) in a phone app's window (owner, 2026-12-08: stuck
+# on a black TikTok video, no way to scroll on): Android marks the app's
+# window SENSITIVE_FOR_PRIVACY and, on a display that is captured, also
+# DROP_INPUT, so every touch, key and scroll from here is dropped. KiteOS
+# then moves the app to the phone's own screen (no DROP_INPUT there: the
+# phone's own touches work), and back once the window is no longer sensitive.
+DROPPED_RE = re.compile(r"Dropping \w+ event targeting \S+ ([A-Za-z][\w.]*)/\S+ .*DROP_INPUT")
+WINDOW_RE = re.compile(r"name=[0-9a-f]+ ([A-Za-z][\w.]*)/\S+, id=\d+, displayId=(\d+), inputConfig=([^,]*),"
+                       r".*?ActivityRecord\{\S+ u\d+ \S+ t(\d+)\}")
+
+
+def dropped_package(line):
+    """A logcat line of InputDispatcher dropping input for a protected
+    window -> that app's package, else None."""
+    m = DROPPED_RE.search(line or "")
+    return m.group(1) if m else None
+
+
+def app_windows(text, package):
+    """`dumpsys input` -> PACKAGE's windows: [{display, task, sensitive, drop}]."""
+    out = []
+    for m in WINDOW_RE.finditer(text or ""):
+        if m.group(1) == package:
+            config = m.group(3)
+            out.append({"display": int(m.group(2)), "task": int(m.group(4)),
+                        "sensitive": "SENSITIVE_FOR_PRIVACY" in config, "drop": "DROP_INPUT" in config})
+    return out
+
+
+def line_buffered(argv, which=None):
+    """ARGV run by stdbuf -oL (coreutils), so scrcpy writes each line as it
+    comes (its stdout into a pipe is otherwise buffered by the 4 KB)."""
+    import shutil
+    stdbuf = (which or shutil.which)("stdbuf")
+    return [stdbuf, "-oL"] + list(argv) if stdbuf else list(argv)
+
+
+FPS_RE = re.compile(r"^INFO: (\d+) fps\b")
+
+
+def fps_of(line):
+    """scrcpy --print-fps's line ("INFO: 30 fps", "INFO: 58 fps (+2 frames
+    skipped)") -> the frames shown in the last second, else None."""
+    m = FPS_RE.match((line or "").strip())
+    return int(m.group(1)) if m else None
+
+
+def close_task_command(package, even_in_use=False):
     """The shell line that takes PACKAGE's tasks off the phone once its
     window here is closed (owner, 2026-12-08: "make sure the app also closes
     on the phone"). scrcpy ends the app on its own display, but Android
     keeps the task in the phone's recent apps; `am stack remove` takes it
     away. Not while the phone's own screen shows that app (it is in use
-    there). PACKAGE must be registry.valid_package (letters, digits, dots)."""
+    there), unless EVEN_IN_USE (it is there only because KiteOS handed it
+    over for a protected video). PACKAGE must be registry.valid_package
+    (letters, digits, dots)."""
     pat = package.replace(".", "\\.")
-    return ("top=$(dumpsys activity activities 2>/dev/null | grep -m1 topResumedActivity); "
-            "case \"$top\" in *' %s/'*) exit 0;; esac; "
-            "for t in $(dumpsys activity recents 2>/dev/null | "
+    keep = "" if even_in_use else (
+        "top=$(dumpsys activity activities 2>/dev/null | grep -m1 topResumedActivity); "
+        "case \"$top\" in *' %s/'*) exit 0;; esac; " % package)
+    return (keep + "for t in $(dumpsys activity recents 2>/dev/null | "
             "sed -n 's/.*Task{[0-9a-f]* #\\([0-9]*\\) .*[AI]=[0-9]*:%s[ }].*/\\1/p'); "
-            "do am stack remove $t; done" % (package, pat))
+            "do am stack remove $t; done" % pat)

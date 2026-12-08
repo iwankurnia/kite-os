@@ -204,13 +204,19 @@ def test_scrcpy_args():
 
 
 def test_bit_rate_follows_the_connection():
-    assert sessions.bit_rate("ac", "cable") == "8M"
-    assert sessions.bit_rate("ac", "wifi", 65) == "6M"           # the Infinix on 2.4 GHz
+    assert sessions.bit_rate("ac", "cable") == "16M"
+    assert sessions.bit_rate("balanced", "cable") == "16M"                        # as a cable, outside Battery saver
+    assert sessions.bit_rate("ac", "wifi", 65) == "6M"           # 65 Mbit/s, not measured by ping: fair
     assert sessions.bit_rate("ac", "wifi", 19) == "2M"
-    assert sessions.bit_rate("ac", "wifi", 866) == "6M"          # never more than 6 on Wi-Fi
+    clean = {"rtt": 4.0, "jitter": 2.0, "loss": 0.0}
+    assert sessions.bit_rate("ac", "wifi", 390, clean) == "16M"  # the Sense 10 on 5 GHz: the cable's
+    assert sessions.bit_rate("ac", "wifi", 866) == "6M"          # fast but not pinged: fair
     assert sessions.bit_rate("ac", "wifi", None) == "4M"         # not known
-    assert sessions.bit_rate("saving", "wifi", 65) == "2M"       # the mode's most
+    assert sessions.bit_rate("saving", "wifi", 65) == "2M"       # Battery saver's most
     assert sessions.bit_rate("saving", "cable") == "2M"
+    assert sessions.wifi_level(390, clean) == "great" and sessions.wifi_level(65, {"jitter": 30.0, "loss": 0.0}) == "good"
+    assert sessions.wifi_level(65, {"jitter": 57.0, "loss": 0.0}) == "fair"
+    assert sessions.wifi_level(65, {"jitter": 120.0, "loss": 0.0}) == "poor"
 
 
 def test_scrcpy_env():
@@ -372,14 +378,16 @@ def test_the_tools_are_found_in_the_package():
 def test_launcher_for_every_app_and_none_for_gone(tmp_path, monkeypatch):
     use_home(tmp_path, monkeypatch)
     apps = [{"package": "com.a", "label": "A"}, {"package": "com.b", "label": "B"}]
-    assert sessions.sync_launchers("abc123", apps, "AQUOS") == (2, 0)
+    assert sessions.sync_launchers("abc123", apps, "AQUOS") == (3, 0)          # and "Phone screen"
     assert sessions.sync_launchers("abc123", apps, "AQUOS") == (0, 0)          # nothing rewritten
     sessions.write_desktop("zzz999", "com.a", "A", "Other")
-    assert sessions.sync_launchers("abc123", apps[:1], "AQUOS sense10") == (1, 1)   # renamed phone, b gone
+    assert sessions.sync_launchers("abc123", apps[:1], "AQUOS sense10") == (2, 1)   # renamed phone, b gone
     names = sorted(os.listdir(registry.apps_dir()))
-    assert names == ["phone.abc123.com.a.desktop", "phone.zzz999.com.a.desktop"]
+    assert names == ["phone.abc123.com.a.desktop", "phone.abc123.screen.desktop", "phone.zzz999.com.a.desktop"]
     assert "X-KiteOS-Phone-Name=AQUOS sense10" in open(sessions.desktop_path("abc123", "com.a")).read()
-    assert sessions.sync_launchers("abc123", [], "") == (0, 1)        # phone away: all of its go
+    screen = open(os.path.join(registry.apps_dir(), "phone.abc123.screen.desktop")).read()
+    assert "Exec=phonectl screen abc123" in screen and "StartupWMClass=phone.abc123.screen" in screen
+    assert sessions.sync_launchers("abc123", [], "") == (0, 2)        # phone away: all of its go
     assert sorted(os.listdir(registry.apps_dir())) == ["phone.zzz999.com.a.desktop"]
 
 
@@ -520,13 +528,14 @@ def test_link_measured_by_ping():
 
 def test_stream_adjusts_to_the_connection():
     infinix = sessions.parse_ping(PING)                      # 2.4 GHz, 65 Mbit/s, jitter 57 ms
-    assert sessions.stream_profile("ac", "wifi", 65, infinix) == (30, "6M", 60)
+    assert sessions.stream_profile("ac", "wifi", 65, infinix) == (30, "6M", 60)         # fair
     assert sessions.stream_profile("ac", "cable") == (60, "16M", 0)          # steady: the best
     assert sessions.stream_profile("saving", "cable") == (15, "2M", 0)
     clean = {"rtt": 4.0, "jitter": 2.0, "loss": 0.0}
-    assert sessions.stream_profile("ac", "wifi", 400, clean) == (30, "6M", 0)
+    assert sessions.stream_profile("ac", "wifi", 400, clean) == (60, "16M", 0)          # great: as a cable
+    assert sessions.stream_profile("ac", "wifi", 80, {"jitter": 20.0, "loss": 0.0}) == (30, "8M", 20)  # good
     jittery = {"rtt": 150.0, "jitter": 180.0, "loss": 3.0}
-    assert sessions.stream_profile("ac", "wifi", 65, jittery) == (30, "4M", 150)
+    assert sessions.stream_profile("ac", "wifi", 65, jittery) == (20, "4M", 150)       # poor
     poor = {"rtt": 90.0, "jitter": 40.0, "loss": 6.0}
     assert sessions.stream_profile("ac", "wifi", 19, poor) == (20, "2M", 40)
     assert sessions.stream_profile("saving", "wifi", 65, infinix) == (15, "2M", 60)
@@ -544,7 +553,8 @@ def test_connected_says_whether_the_computer_shows_apps():
 def test_audio_follows_the_connection_and_the_picture():
     assert sessions.audio_settings("cable") == ("256K", 50)
     assert sessions.audio_settings("wifi", 72, {"jitter": 20.0, "loss": 0.0}, 20) == ("128K", 50)
-    assert sessions.audio_settings("wifi", 72, {"jitter": 120.0, "loss": 0.0}, 120) == ("128K", 120)  # in step
+    assert sessions.audio_settings("wifi", 390, {"jitter": 2.0, "loss": 0.0}, 0) == ("256K", 50)    # great
+    assert sessions.audio_settings("wifi", 72, {"jitter": 120.0, "loss": 0.0}, 120) == ("64K", 120)  # poor, in step
     assert sessions.audio_settings("wifi", 19, None, 50) == ("64K", 50)                              # poor link
     assert sessions.audio_settings("wifi", 72, {"loss": 6.0}, 60) == ("64K", 60)
     assert sessions.audio_settings("cable", mode="saving") == ("64K", 50)
@@ -586,3 +596,49 @@ def test_close_task_command():
     cmd = sessions.close_task_command("com.twitter.android")
     assert "am stack remove" in cmd and "com\\.twitter\\.android[ }]" in cmd
     assert "*' com.twitter.android/'*) exit 0" in cmd        # in use on the phone's own screen: left alone
+
+
+def test_mirror_and_wallpaper_words():
+    a = sessions.mirror_args("s", "Iwan's Sense 10", window=(432, 968), codec="h265", fps=30, rate="4M",
+                             buffer_ms=40, audio_rate="128K", audio_buffer_ms=50)
+    assert "--max-size=968" in a and "--no-audio" in a and "--video-codec=h265" in a
+    assert not any(x.startswith(("--new-display", "--start-app", "--flex-display")) for x in a)
+    assert "--turn-screen-off" in sessions.mirror_args("s", "P", screen_off=True)
+    assert companion.mirror_args(True)[-2:] == ["on", "true"] and companion.mirror_args(False)[-1] == "false"
+    assert companion.wallpaper_grant_args() == ["appops", "set", "org.kiteos.phone.companion",
+                                                "MANAGE_EXTERNAL_STORAGE", "allow"]
+    assert companion.good_jpeg(b"\xff\xd8\xffx") and not companion.good_jpeg(b"\x89PNG")
+
+
+# The Sense 10 (Android 17), TikTok on a protected video in its window (display 65)
+PROTECTED = """      2: name=a27a87b com.ss.android.ugc.trill/com.ss.android.ugc.aweme.splash.SplashActivity, id=28179, displayId=65, inputConfig=DROP_INPUT | SENSITIVE_FOR_PRIVACY, alpha=1, frame=[0,0][488,968], globalScale=1, applicationInfo.name=ActivityRecord{127938366 u0 com.ss.android.ugc.trill/com.ss.android.ugc.aweme.splash.SplashActivity t751}, applicationInfo.token=0xb4000077d734c7f0, touchableRegion=[0,0][488,968], ownerPid=15205, ownerUid=10386, dispatchingTimeout=5000ms, token=0xb400007747579850, touchOcclusionMode=BLOCK_UNTRUSTED, canOccludePresentation
+      6: name=Background for abadf66 SurfaceView[com.ss.android.ugc.trill/com.ss.android.ugc.aweme.splash.SplashActivity]#28189, id=28189, displayId=65, inputConfig=NO_INPUT_CHANNEL | NOT_VISIBLE | DROP_INPUT | SENSITIVE_FOR_PRIVACY, alpha=1"""
+
+
+def test_protected_video_seen_and_left():
+    assert sessions.app_windows(PROTECTED, "com.ss.android.ugc.trill") == [
+        {"display": 65, "task": 751, "sensitive": True, "drop": True}]
+    on_phone = PROTECTED.replace("displayId=65, inputConfig=DROP_INPUT | SENSITIVE_FOR_PRIVACY",
+                                 "displayId=0, inputConfig=SENSITIVE_FOR_PRIVACY")
+    assert sessions.app_windows(on_phone, "com.ss.android.ugc.trill")[0] == \
+        {"display": 0, "task": 751, "sensitive": True, "drop": False}
+    normal = PROTECTED.replace("inputConfig=DROP_INPUT | SENSITIVE_FOR_PRIVACY", "inputConfig=0x0")
+    assert not sessions.app_windows(normal, "com.ss.android.ugc.trill")[0]["sensitive"]
+    assert sessions.app_windows(PROTECTED, "com.other") == []
+    dropped = ("W/InputDispatcher( 2666): Dropping MOTION event targeting f9af83d com.ss.android.ugc.trill/"
+               "com.ss.android.ugc.aweme.splash.SplashActivity as requested by the input configuration "
+               "{DROP_INPUT | SENSITIVE_FOR_PRIVACY}")
+    assert sessions.dropped_package(dropped) == "com.ss.android.ugc.trill"
+    assert sessions.dropped_package("W/InputDispatcher( 2666): channel is unrecoverably broken") is None
+
+
+def test_frame_rate_read_from_scrcpy():
+    assert sessions.fps_of("INFO: 30 fps") == 30
+    assert sessions.fps_of("INFO: 58 fps (+2 frames skipped)") == 58
+    assert sessions.fps_of("INFO: Renderer: opengl") is None and sessions.fps_of(None) is None
+    assert "--print-fps" in sessions.scrcpy_args("s", "com.x", "X") and "--print-fps" in sessions.mirror_args("s", "P")
+
+
+def test_scrcpy_lines_come_as_they_are_written():
+    assert sessions.line_buffered(["scrcpy", "-x"], lambda n: "/usr/bin/stdbuf") == ["/usr/bin/stdbuf", "-oL", "scrcpy", "-x"]
+    assert sessions.line_buffered(["scrcpy"], lambda n: None) == ["scrcpy"]

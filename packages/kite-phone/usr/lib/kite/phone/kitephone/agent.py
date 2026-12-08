@@ -49,6 +49,11 @@ SPLASH = "/usr/lib/kite/phone/kite-phone-splash"
 SPLASH_MAX = 10         # the launch window goes after this many seconds at most
 SPLASH_AFTER_MS = 150   # ...and this long after the app's own window took its place
 SPLASH_LOOK_MS = 250    # looked for this often, only while the launch window is up
+MEASURE_AFTER = 0.5     # s between asking for low-latency Wi-Fi and measuring the link for a window
+ON_PHONE_CHECK = 2      # s between looks at an app moved to the phone's screen for a protected video
+ON_PHONE_MAX = 15 * 60  # s it is looked at, then left on the phone
+FPS_FRESH = 5           # s a window's frame rate counts after scrcpy last printed it
+SOUND_RETRY = 30        # the phone's sound tried again after this many seconds when it ended at once
 QUALITY_FRESH = 60      # the link is measured again for a new window after this many seconds
 STATUS_FRESH = 10      # GetPhoneStatus reads the phone again after this many seconds
 LINK_FOR = 75           # the companion's lock service: connected for this long...
@@ -82,6 +87,8 @@ XML = """
     <method name="GetPhoneStatus"><arg name="phone" type="s"/><arg type="s" direction="out"/></method>
     <method name="Reconnect"><arg name="phone" type="s"/></method>
     <method name="SwitchToWifi"><arg name="phone" type="s"/></method>
+    <method name="MirrorScreen"><arg name="phone" type="s"/></method>
+    <method name="MediaKey"><arg name="phone" type="s"/><arg name="key" type="s"/></method>
     <method name="ToggleFit"><arg name="phone" type="s"/><arg name="package" type="s"/><arg type="s" direction="out"/></method>
     <signal name="Changed"/>
     <signal name="Message"><arg name="kind" type="s"/><arg name="text" type="s"/></signal>
@@ -115,6 +122,10 @@ class Session:
         self.splash_until = 0.0
         self.audio = True
         self.reopen = False     # closed to open again the other way (ToggleFit)
+        self.on_phone = None    # {"task", "display"} while a protected video sends it to the phone's screen
+        self.handing = False    # moving it there or back now
+        self.fps = None         # frames shown in the last second (scrcpy --print-fps)
+        self.fps_at = 0.0
 
 
 class Agent:
@@ -128,6 +139,9 @@ class Agent:
         self.identifying = set()  # serials being asked who they are
         self.unknown = {}         # serial -> reason it is not used (second phone)
         self.sessions = {}        # (phone id, package) -> Session
+        self.sound = {}           # phone id -> the sound-only scrcpy (sessions.sound_args) while it is connected
+        self.sound_retry = {}     # phone id -> GLib source trying the sound again (it ended at once)
+        self.drop_watch = {}      # phone id -> the logcat watching for input Android drops (protected videos)
         self.pairing = None       # {"name", "payload", "status", "cancel": Event}
         self.refreshing = set()
         self.tracker = None
@@ -198,7 +212,9 @@ class Agent:
             phones.append({"id": pid, "name": rec.get("name", "Phone"), "android": rec.get("android", ""),
                            "state": live.get("state", "away"), "wifi": live.get("wifi", False),
                            "address": live.get("serial", "") if live.get("wifi") else "",
-                           "refreshing": pid in self.refreshing})
+                           "refreshing": pid in self.refreshing,
+                           "wallpaper": registry.wallpaper_path(pid)
+                           if os.path.isfile(registry.wallpaper_path(pid)) else ""})
         sess = [{"phone": s.phone_id, "package": s.package, "label": s.label}
                 for s in self.sessions.values()]
         pair = None
@@ -220,7 +236,7 @@ class Agent:
         known = self.status.get(phone_id, {})
         out = dict(known.get("phone") or {})
         out["link"] = {"connected": bool(serial), "how": "wifi" if live.get("wifi") else "cable",
-                       "ms": known.get("ms") if serial else None}
+                       "ms": known.get("ms") if serial else None, "fps": self.stream_fps(phone_id)}
         out["name"] = self.reg.phones[phone_id].get("name", "Phone")
         if serial and phone_id not in self.reading and \
                 time.monotonic() - known.get("time", -STATUS_FRESH) >= STATUS_FRESH:
@@ -228,6 +244,15 @@ class Agent:
             threading.Thread(target=self.status_worker, args=(phone_id, serial, bool(live.get("wifi"))),
                              daemon=True).start()
         return json.dumps(out)
+
+    def stream_fps(self, phone_id):
+        """The frame rate shown by the phone's busiest window now (scrcpy
+        --print-fps, once a second), or None without a window streaming.
+        Several windows: the highest (a still screen sends few frames)."""
+        now = time.monotonic()
+        rates = [s.fps for (pid, _p), s in self.sessions.items()
+                 if pid == phone_id and s.fps is not None and now - s.fps_at < FPS_FRESH]
+        return max(rates) if rates else None
 
     def status_worker(self, phone_id, serial, wifi=False):
         """The phone's status, and the link's response time: over Wi-Fi one
@@ -391,10 +416,11 @@ class Agent:
                 label = a["label"]
         sessions.write_desktop(phone_id, package, label, self.reg.phones[phone_id].get("name", "Phone"))
         s = Session(phone_id, package, label, serial)
-        # Two windows capturing the phone's sound would play it twice: only
-        # the first window carries sound.
-        s.audio = self.settings["sound"] and not any(o.audio for o in self.sessions.values())
+        # the sound comes from a session of its own (sound_on), never a
+        # window: closing a window then leaves it where it is
+        s.audio = False
         self.sessions[key] = s
+        self.sound_on(phone_id, serial)
         # every launch wakes the phone (it may have been put to sleep since)
         self.wake(serial)
         self.check_unlocked(phone_id, serial)
@@ -402,7 +428,8 @@ class Agent:
         if phone_id in self.linked:
             self.renew_link(phone_id)   # streaming now: low-latency Wi-Fi on the phone
         self.splash(s)
-        self.spawn(s)
+        self.spawn_measured(s)
+        self.watch_drops(phone_id, serial)
         self.changed()
 
     def m_CloseApp(self, phone_id, package):
@@ -410,6 +437,66 @@ class Agent:
         if s and s.proc:
             s.closing = True
             s.proc.send_signal(signal.SIGTERM)
+
+    def m_MediaKey(self, phone_id, key):
+        """Play/pause, next or previous for what the phone plays (the Phone
+        app's and Quick settings' buttons); its status is read again a
+        moment later so the title follows."""
+        self.need_phone(phone_id)
+        argv = status.media_key_args(key)
+        if argv is None:
+            raise Failure("BadKey", "No media key called %s." % key)
+        serial = self.serial_of(phone_id)
+        if not serial:
+            raise Failure("Away", self.away_text(phone_id))
+
+        def work():
+            self.adb.run("shell", *argv, serial=serial, timeout=10)
+            time.sleep(0.6)                     # the app takes a moment to change its state
+            self.status_worker(phone_id, serial, bool((self.live.get(phone_id) or {}).get("wifi")))
+        self.reading.add(phone_id)
+        threading.Thread(target=work, daemon=True).start()
+
+    def close_on_phone(self, serial, package, handed_over=False):
+        """A window closed here: its app is paused if it is what the phone
+        plays (owner, 2026-12-08: the music went on on the phone after its
+        window closed), then taken off the phone's recent apps. HANDED_OVER
+        (on the phone's screen for a protected video): closed there too, and
+        the KiteOS lock back."""
+        rc, out, _ = self.adb.run("shell", status.COMMAND, serial=serial, timeout=15)
+        media = status.parse(out).get("media") if rc == 0 else None
+        if media and media.get("playing") and media.get("package") == package:
+            self.adb.run("shell", "cmd", "media_session", "dispatch", "pause", serial=serial, timeout=10)
+        self.adb.run("shell", sessions.close_task_command(package, even_in_use=handed_over),
+                     serial=serial, timeout=15)
+        if handed_over:
+            self.adb.run("shell", *companion.mirror_args(False), serial=serial, timeout=10)
+
+    def m_MirrorScreen(self, phone_id):
+        """The phone's own screen in a window (a click on the phone in the
+        Phone app, or Start's "Phone screen"); the companion closes its
+        lock meanwhile (MIRROR) and shows it again when the window closes."""
+        self.need_phone(phone_id)
+        self.need_tools()
+        key = (phone_id, sessions.SCREEN)
+        if key in self.sessions:
+            self.focus(phone_id, sessions.SCREEN)
+            return
+        serial = self.serial_of(phone_id)
+        if not serial:
+            raise Failure("Away", self.away_text(phone_id))
+        name = self.reg.phones[phone_id].get("name", "Phone")
+        s = Session(phone_id, sessions.SCREEN, name, serial)
+        s.audio = False
+        self.sessions[key] = s
+        self.wake(serial)
+        self.adb.run("shell", *companion.mirror_args(True), serial=serial, timeout=10)
+        self.keep_awake(phone_id)
+        self.sound_on(phone_id, serial)
+        if phone_id in self.linked:
+            self.renew_link(phone_id)
+        self.spawn_measured(s)
+        self.changed()
 
     def m_ToggleFit(self, phone_id, package):
         """The title bar's fit switch (kite-decor): the app follows its
@@ -498,6 +585,13 @@ class Agent:
         if value not in ("true", "false"):
             raise Failure("BadSetting", "A setting is true or false.")
         self.settings = sessions.save_settings({name: value == "true"})
+        if name == "sound":
+            # at once, for the phones connected now
+            for pid in list(self.live):
+                if value == "true" and self.serial_of(pid):
+                    self.sound_on(pid, self.serial_of(pid))
+                else:
+                    self.sound_off(pid)
         if name == "prefer_cable":
             self.on_devices(self.devices)     # the other connection may carry it now
         self.changed()
@@ -625,11 +719,14 @@ class Agent:
                     source = self.keepers.pop(pid, None)
                     if source is not None:
                         GLib.source_remove(source)
+                self.sound_off(pid)             # the phone went: its sound with it
+                self.unwatch_drops(pid)
         for pid in self.live:
             serial = self.serial_of(pid)
             if serial and self.auto_checked.get(pid) != serial:
                 self.auto_checked[pid] = serial
                 threading.Thread(target=self.auto_connect_worker, args=(pid, serial), daemon=True).start()
+                self.sound_on(pid, serial)      # the phone's sound here for the whole connection
 
     def auto_connect_worker(self, phone_id, serial):
         # its address for later (see away_worker): from the serial when it is
@@ -652,6 +749,17 @@ class Agent:
             rc, out, _ = self.adb.run("shell", "settings get global adb_enabled", serial=serial, timeout=10)
             if rc == 0 and out.strip() == "0":
                 self.adb.run("shell", "settings put global adb_enabled 1", serial=serial, timeout=10)
+        # the wallpaper, once per connection, for the phone's picture in the
+        # Phone app (companion 1.0.26+; nothing on an older one or a live wallpaper)
+        rc, data, _ = self.adb.shell(serial, "content", "read", "--uri", companion.WALLPAPER_URI,
+                                     timeout=20, binary=True)
+        if rc == 0 and companion.good_jpeg(data):
+            path = registry.wallpaper_path(phone_id)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".tmp", "wb") as f:
+                f.write(data)
+            os.replace(path + ".tmp", path)
+            idle(self.changed)
         # the phone's own screen in dp, once per phone (its windows take its shape)
         if "screen" not in rec:
             rc, out, _ = self.adb.run("shell", "wm size; wm density", serial=serial, timeout=10)
@@ -993,6 +1101,8 @@ class Agent:
             # auto-connect (the KiteOS tile); harmless when already granted,
             # refused by a companion too old to ask for it
             self.adb.run("shell", *companion.grant_args(), serial=serial, timeout=15)
+            # the wallpaper, for the phone's picture in the Phone app
+            self.adb.run("shell", *companion.wallpaper_grant_args(), serial=serial, timeout=15)
         return ok
 
     def catalog_from_companion(self, phone_id, serial):
@@ -1082,13 +1192,22 @@ class Agent:
         follow = s.package not in sessions.kept_phone_size()
         env = sessions.scrcpy_env(os.environ, s.phone_id, s.package, self.adb.path,
                                   server_path=adbmod.tool("scrcpy-server"))
-        argv = [adbmod.tool("scrcpy")] + sessions.scrcpy_args(
-            s.serial, s.package, s.label, sessions.power_mode(), audio=s.audio, restart=s.restarted,
-            **dict(zip(("size", "window"),
-                       sessions.new_display(self.phone_screen(s.phone_id), *sessions.screen(),
-                                            follow=follow))),
-            screen_off=self.settings["screen_off"],
-            codec=s.codec, encoder_options=s.encoder_options, **self.stream_settings(s.phone_id))
+        if s.package == sessions.SCREEN:
+            window = sessions.new_display(self.phone_screen(s.phone_id), *sessions.screen(), follow=False)[1]
+            argv = [adbmod.tool("scrcpy")] + sessions.mirror_args(
+                s.serial, s.label, sessions.power_mode(), window=window, screen_off=self.settings["screen_off"],
+                codec=s.codec, encoder_options=s.encoder_options, **self.stream_settings(s.phone_id))
+        else:
+            argv = [adbmod.tool("scrcpy")] + sessions.scrcpy_args(
+                s.serial, s.package, s.label, sessions.power_mode(), audio=s.audio, restart=s.restarted,
+                **dict(zip(("size", "window"),
+                           sessions.new_display(self.phone_screen(s.phone_id), *sessions.screen(),
+                                                follow=follow))),
+                screen_off=self.settings["screen_off"],
+                codec=s.codec, encoder_options=s.encoder_options, **self.stream_settings(s.phone_id))
+        # into a pipe scrcpy keeps its lines until 4 KB are full: the frame
+        # rate (once a second) came minutes late; line by line instead
+        argv = sessions.line_buffered(argv)
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
         launcher.set_environ(["%s=%s" % kv for kv in env.items()])
         try:
@@ -1102,6 +1221,22 @@ class Agent:
         stream = Gio.DataInputStream.new(s.proc.get_stdout_pipe())
         stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.on_session_line, s)
         s.proc.wait_async(None, self.on_session_end, s)
+
+    def spawn_measured(self, s):
+        """Over Wi-Fi: the link measured again just before the stream starts
+        (about a second, while the launch window shows), now that the phone's
+        Wi-Fi saves no power (renew_link asked the companion): measured
+        while it saved power, a 390 Mbit/s 5 GHz link pinged 12 to 777 ms and
+        got a fair link's settings. A cable starts at once."""
+        if not (self.live.get(s.phone_id) or {}).get("wifi"):
+            self.spawn(s)
+            return
+
+        def work():
+            time.sleep(MEASURE_AFTER)           # the companion's low-latency Wi-Fi takes a moment
+            self.measure_link(s.phone_id)
+            idle(lambda: self.sessions.get((s.phone_id, s.package)) is s and self.spawn(s))
+        threading.Thread(target=work, daemon=True).start()
 
     # ---- the launch window (kite-phone-splash) ----
     def splash(self, s):
@@ -1218,7 +1353,11 @@ class Agent:
             return
         if line is None:
             return
-        s.log = (s.log + line + "\n")[-8192:]
+        fps = sessions.fps_of(line)
+        if fps is not None:
+            s.fps, s.fps_at = fps, time.monotonic()     # not kept in the log: it would push errors out
+        else:
+            s.log = (s.log + line + "\n")[-8192:]
         stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.on_session_line, s)
 
     def on_session_end(self, proc, res, s):
@@ -1251,19 +1390,206 @@ class Agent:
             self.release_awake(s.phone_id)
             # closed here: closed on the phone too, not left in its recent apps
             serial = self.serial_of(s.phone_id)
-            if serial and not s.reopen:
-                threading.Thread(target=self.adb.run, args=("shell", sessions.close_task_command(s.package)),
+            if serial and s.package == sessions.SCREEN:
+                # the mirror closed: the companion's lock comes back
+                threading.Thread(target=self.adb.run, args=("shell", *companion.mirror_args(False)),
                                  kwargs={"serial": serial, "timeout": 15}, daemon=True).start()
-            if s.phone_id in self.linked and not any(p == s.phone_id for p, _ in self.sessions):
-                self.renew_link(s.phone_id)     # the last window went: the phone's Wi-Fi may save power
+            elif serial and not s.reopen:
+                threading.Thread(target=self.close_on_phone, args=(serial, s.package, s.on_phone is not None),
+                                 daemon=True).start()
+            if not any(p == s.phone_id and pkg != sessions.SCREEN for p, pkg in self.sessions):
+                self.unwatch_drops(s.phone_id)
+            if s.on_phone is not None:
+                self.message("info", "%s is closed." % s.label)
+            if not any(p == s.phone_id for p, _ in self.sessions):
+                if s.phone_id in self.linked:
+                    self.renew_link(s.phone_id)     # the last window went: the phone's Wi-Fi may save power
         if not ok and not s.closing:
             self.message("error", "%s: %s" % (s.label, sessions.failure_reason(s.log)), notify=True)
         if s.reopen and key not in self.sessions and self.serial_of(s.phone_id):
             self.start_session(s.phone_id, s.package, self.serial_of(s.phone_id))
-        # scrcpy cannot add sound to a window already open: with the sound
-        # window closed, the next app opened carries it (LaunchApp)
         self.last_call = time.monotonic()
         self.changed()
+
+    # --------------------------------------------- protected videos (DRM)
+    def watch_drops(self, phone_id, serial):
+        """While any app window of the phone is open: the phone's log, only
+        InputDispatcher's warnings, to hear when Android drops our input to
+        a protected window (sessions.DROPPED_RE). Battery: an idle logcat on
+        the phone, which wakes only for such a warning; no polling."""
+        if phone_id in self.drop_watch:
+            return
+        argv = [self.adb.path, "-s", serial, "logcat", "-T", "1", "-v", "brief", "InputDispatcher:W", "*:S"]
+        env = dict(adbmod.own_server(os.environ))
+        try:
+            launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
+            launcher.set_environ(["%s=%s" % kv for kv in env.items()])
+            proc = launcher.spawnv(argv)
+        except (GLib.Error, TypeError):
+            return
+        entry = {"proc": proc, "lines": 0}
+        self.drop_watch[phone_id] = entry
+        stream = Gio.DataInputStream.new(proc.get_stdout_pipe())
+
+        def on_line(src, res):
+            try:
+                line, _len = src.read_line_finish_utf8(res)
+            except GLib.Error:
+                line = None
+            if line is None or self.drop_watch.get(phone_id) is not entry:
+                if self.drop_watch.get(phone_id) is entry:
+                    del self.drop_watch[phone_id]
+                return
+            entry["lines"] += 1
+            # (-T 1 starts with the newest line already in the log: an old one)
+            pkg = sessions.dropped_package(line) if entry["lines"] > 1 else None
+            if pkg:
+                self.to_phone(phone_id, pkg)
+            src.read_line_async(GLib.PRIORITY_DEFAULT, None, on_line)
+        stream.read_line_async(GLib.PRIORITY_DEFAULT, None, on_line)
+
+    def unwatch_drops(self, phone_id):
+        entry = self.drop_watch.pop(phone_id, None)
+        if entry:
+            try:
+                entry["proc"].send_signal(signal.SIGTERM)
+            except GLib.Error:
+                pass
+
+    def to_phone(self, phone_id, package):
+        """The app shows a protected video and Android drops our input: it
+        goes to the phone's own screen (the KiteOS lock out of the way) so the
+        owner scrolls on there; back here when it is no longer protected
+        (owner, 2026-12-08)."""
+        s = self.sessions.get((phone_id, package))
+        serial = self.serial_of(phone_id)
+        if s is None or s.on_phone is not None or s.handing or not serial:
+            return
+        s.handing = True
+
+        def work():
+            rc, out, _ = self.adb.run("shell", "dumpsys input", serial=serial, timeout=15)
+            wins = [w for w in sessions.app_windows(out if rc == 0 else "", package) if w["display"] != 0]
+            if not wins:
+                idle(setattr, s, "handing", False)
+                return
+            task, display = wins[0]["task"], wins[0]["display"]
+            self.adb.run("shell", *companion.mirror_args(True), serial=serial, timeout=10)
+            self.adb.run("shell", "input keyevent KEYCODE_WAKEUP; am display move-stack %d 0" % task,
+                         serial=serial, timeout=15)
+            idle(self.on_phone_now, s, task, display)
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_phone_now(self, s, task, display):
+        s.handing = False
+        s.on_phone = {"task": task, "display": display, "since": time.monotonic()}
+        self.message("info", "%s is showing a protected video, which cannot be shown here: carry on on your "
+                     "phone. It comes back here when the next video can be." % s.label, notify=True)
+        GLib.timeout_add_seconds(ON_PHONE_CHECK, self.check_on_phone, s)
+
+    def check_on_phone(self, s):
+        """Every ON_PHONE_CHECK s while the app is on the phone's screen:
+        back to its window here once it is no longer protected. After
+        ON_PHONE_MAX s it is left on the phone (and looked at no more)."""
+        if s.on_phone is None or self.sessions.get((s.phone_id, s.package)) is not s:
+            return False
+        serial = self.serial_of(s.phone_id)
+        if not serial:
+            return False
+        if time.monotonic() - s.on_phone["since"] > ON_PHONE_MAX:
+            s.on_phone = None
+            return False
+        if s.handing:
+            return True
+        s.handing = True
+
+        def work():
+            rc, out, _ = self.adb.run("shell", "dumpsys input", serial=serial, timeout=15)
+            wins = sessions.app_windows(out if rc == 0 else "", s.package)
+            if rc != 0 or any(w["sensitive"] for w in wins) or s.on_phone is None:
+                idle(setattr, s, "handing", False)
+                return
+            self.adb.run("shell", "am display move-stack %d %d" % (s.on_phone["task"], s.on_phone["display"]),
+                         serial=serial, timeout=15)
+            self.adb.run("shell", *companion.mirror_args(False), serial=serial, timeout=10)
+            idle(self.back_here, s)
+        threading.Thread(target=work, daemon=True).start()
+        return True
+
+    def back_here(self, s):
+        s.handing = False
+        s.on_phone = None
+        self.message("info", "%s is back here." % s.label)
+        self.focus(s.phone_id, s.package)
+
+    # ------------------------------------------------------------- sound
+    def sound_on(self, phone_id, serial):
+        """The phone's sound here for as long as the phone is connected
+        (owner, 2026-12-08: a stream of its own, as a speaker, not tied to
+        the windows; sessions.sound_args); nothing with "Play the phone's
+        sound here" off or when it runs already. Battery: one scrcpy, sound
+        only, for the whole connection: the phone encodes its sound (Opus)
+        and the computer plays it; with nothing playing it is near silence,
+        a few kbit/s."""
+        self.sound_retry.pop(phone_id, None)
+        if not self.settings["sound"] or phone_id in self.sound:
+            return
+        env = sessions.scrcpy_env(os.environ, phone_id, "sound", self.adb.path,
+                                  server_path=adbmod.tool("scrcpy-server"))
+        st = self.stream_settings(phone_id)
+        argv = [adbmod.tool("scrcpy")] + sessions.sound_args(serial, st["audio_rate"], st["audio_buffer_ms"])
+        try:
+            proc = self.spawn_sound(argv, env)
+        except GLib.Error as e:
+            self.message("error", "The phone's sound could not be played here: %s" % e.message)
+            return
+        entry = {"proc": proc, "started": time.monotonic(), "serial": serial}
+        self.sound[phone_id] = entry
+        proc.wait_async(None, lambda p, res: self.on_sound_end(p, res, phone_id, entry))
+
+    @staticmethod
+    def spawn_sound(argv, env):
+        launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_SILENCE |
+                                              Gio.SubprocessFlags.STDERR_SILENCE)
+        launcher.set_environ(["%s=%s" % kv for kv in env.items()])
+        return launcher.spawnv(argv)
+
+    def sound_off(self, phone_id):
+        retry = self.sound_retry.pop(phone_id, None)
+        if retry:
+            GLib.source_remove(retry)
+        entry = self.sound.pop(phone_id, None)
+        if entry:
+            entry["stopping"] = True
+            try:
+                entry["proc"].send_signal(signal.SIGTERM)
+            except GLib.Error:
+                pass
+
+    def on_sound_end(self, proc, res, phone_id, entry):
+        try:
+            proc.wait_finish(res)
+        except GLib.Error:
+            pass
+        if self.sound.get(phone_id) is not entry or entry.get("stopping"):
+            return
+        del self.sound[phone_id]
+        # ended by itself while the phone is still connected (the connection
+        # moved to the cable, a hiccup): again at once; when it ended at once
+        # (Android lets sound be captured only from an unlocked phone),
+        # again in SOUND_RETRY s, while the phone stays connected
+        serial = self.serial_of(phone_id)
+        if not serial:
+            return
+        if time.monotonic() - entry["started"] >= sessions.QUICK_FAIL:
+            self.sound_on(phone_id, serial)
+        elif phone_id not in self.sound_retry:
+            def again():
+                self.sound_retry.pop(phone_id, None)
+                if self.serial_of(phone_id):
+                    self.sound_on(phone_id, self.serial_of(phone_id))
+                return False
+            self.sound_retry[phone_id] = GLib.timeout_add_seconds(SOUND_RETRY, again)
 
     def focus(self, phone_id, package):
         want = sessions.app_id(phone_id, package).lower()

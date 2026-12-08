@@ -146,3 +146,23 @@ def test_target_elsewhere_switches():
 
 def test_target_none():
     assert taskbar.drag_target([], 0) == (None, None)
+
+
+def test_arranging_buttons_by_drag_and_drop():
+    # owner, 2026-12-08: arrange the taskbar's icons with drag and drop
+    from kiteshell.taskbar import arranged_pins
+    saved = ["brave.desktop", "files.desktop", "term.desktop", "gone.desktop"]
+    pins = ["brave.desktop", "files.desktop", "term.desktop"]          # gone.desktop is not installed now
+    # a pin moved: the pins in the bar's new order, the missing one kept after them
+    keys = ["files.desktop", "brave.desktop", "term.desktop", "x.desktop"]
+    assert arranged_pins(saved, pins, keys, "files.desktop") == \
+        ["files.desktop", "brave.desktop", "term.desktop", "gone.desktop"]
+    # a running app left among the pins: pinned there
+    keys = ["brave.desktop", "x.desktop", "files.desktop", "term.desktop"]
+    assert arranged_pins(saved, pins, keys, "x.desktop") == \
+        ["brave.desktop", "x.desktop", "files.desktop", "term.desktop", "gone.desktop"]
+    # ... let go after the pins, or not pinnable (no launcher): not pinned
+    keys = ["brave.desktop", "files.desktop", "term.desktop", "x.desktop"]
+    assert arranged_pins(saved, pins, keys, "x.desktop") == saved
+    keys = ["brave.desktop", "x", "files.desktop", "term.desktop"]
+    assert arranged_pins(saved, pins, keys, "x", pinnable=False) == saved

@@ -13,6 +13,7 @@ launchers in Start and on the taskbar run).
   phonectl forget [PHONE]        forget the phone and everything kept for it
   phonectl disconnect [PHONE]    close its windows and drop the Wi-Fi connection
   phonectl reconnect [PHONE]     try to reach a phone that is away, now
+  phonectl screen [PHONE]        the phone's own screen in a window
   phonectl fit APP-ID            switch an app between following its window and
                                  the phone's own size (the title bar's switch;
                                  APP-ID is its window's, phone.<phone>.<package>)
@@ -185,6 +186,14 @@ def main(argv):
     if cmd == "reconnect":
         phone, _ = pick(state, rest)
         call(p, "Reconnect", phone)
+        return 0
+    if cmd == "screen":
+        phone, _ = pick(state, rest)
+        try:
+            call(p, "MirrorScreen", phone)
+        except SystemExit as e:
+            notify(str(e).replace("phonectl: ", ""))
+            raise
         return 0
     if cmd == "fit":
         parts = rest[0].split(".", 2) if len(rest) == 1 else []

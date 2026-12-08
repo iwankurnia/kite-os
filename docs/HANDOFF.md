@@ -1045,6 +1045,18 @@ In short:
 
 ## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
 
+- **2.1.9 (2026-12-08, evening):** companion **1.0.26** pinned (MIN_VERSION 26: wallpaper provider, MIRROR
+  broadcast). kite-phone 1.1.2: the phone's sound is one scrcpy of its own for the whole connection
+  (sessions.sound_args, retried every 30 s while the phone is locked); the phone drawn with its wallpaper and a
+  click (or Start's "Phone screen", `phonectl screen`) mirrors its own screen with the lock away (MIRROR on/off);
+  now playing from `dumpsys media_session` with the status (MediaKey; a closed window pauses its own music);
+  Wi-Fi levels up to the cable's 60 fps / 16 Mbit/s / 256 kbit/s (sessions.wifi_level), the link measured
+  just before each window with low-latency Wi-Fi on; protected (DRM) videos: a logcat watch on InputDispatcher
+  sees DROP_INPUT, the app's task moves to display 0 (`am display move-stack`, lock away) and back when its
+  window is no longer SENSITIVE_FOR_PRIVACY (checked every 2 s, 15 min at most); fps from `--print-fps` (scrcpy
+  run by `stdbuf -oL`: its stdout into a pipe was 4 KB-buffered). kite-shell 2.1.9: taskbar drag to arrange
+  (taskbar.arranged_pins), now playing in Quick settings, Screenshot on Area. Plug-ins 0.5.17: no fit switch on
+  the mirrored screen. Battery saver caps phone windows at 15 fps / 2 Mbit/s whatever the link.
 - **Released 2026-12-08:** KiteOS **2.1.5** (kite-phone 1.1.0 with companion 1.0.25 pinned, kite-shell 2.1.5,
   plug-ins 0.5.16; the first tag's tests failed on curl and a 0.5.15 check, it was moved twice before it
   passed) and **2.1.6** (kite-phone 1.1.1: a window closed here closes the app on the phone, `am stack

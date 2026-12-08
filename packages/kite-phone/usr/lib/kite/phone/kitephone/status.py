@@ -10,7 +10,10 @@ import re
 
 COMMAND = ('dumpsys battery | grep -E "level:|status:|AC powered|USB powered|Wireless powered"; '
            'echo @@WIFI; dumpsys wifi | grep -m1 "mWifiInfo"; '
-           'echo @@TEL; dumpsys telephony.registry | grep -m2 -E "mSignalStrength=|mServiceState="')
+           'echo @@TEL; dumpsys telephony.registry | grep -m2 -E "mSignalStrength=|mServiceState="; '
+           # what the phone plays (owner, 2026-12-08), from the sessions stack
+           'echo @@MEDIA; dumpsys media_session | sed -n "/Sessions Stack/,\\$p" | '
+           'grep -E "package=|active=|state=PlaybackState|description="')
 
 
 def wifi_bars(rssi):
@@ -33,6 +36,7 @@ def parse(text):
     mobile_bars = 0
     mobile_on = False
     part = "battery"
+    media_lines = []
     for line in (text or "").splitlines():
         line = line.strip()
         if line == "@@WIFI":
@@ -40,6 +44,12 @@ def parse(text):
             continue
         if line == "@@TEL":
             part = "tel"
+            continue
+        if line == "@@MEDIA":
+            part = "media"
+            continue
+        if part == "media":
+            media_lines.append(line)
             continue
         if part == "battery":
             m = re.match(r"level:\s*(\d+)", line)
@@ -81,7 +91,48 @@ def parse(text):
         "mobile": carrier if mobile_on else None,
         "wifi_link": link_mbps if wifi else None,
         "mobile_bars": mobile_bars if mobile_on else 0,
+        "media": parse_media(media_lines),
     }
+
+
+def parse_media(lines):
+    """`dumpsys media_session`'s sessions stack (package=, active=,
+    state=PlaybackState {state=PLAYING(3)...}, description=Title, Artist,
+    Album) -> what the phone plays: {package, title, artist, album, playing},
+    the first session playing or paused with a title (the stack is in
+    Android's own order: the newest first), or None."""
+    sessions, cur = [], None
+    for line in lines or []:
+        line = line.strip()
+        if line.startswith("package="):
+            cur = {"package": line.split("=", 1)[1].strip(), "active": False, "state": None, "description": None}
+            sessions.append(cur)
+        elif cur is None:
+            continue
+        elif line.startswith("active="):
+            cur["active"] = line.split("=", 1)[1].strip() == "true"
+        elif "state=PlaybackState" in line:
+            m = re.search(r"state=PlaybackState \{state=(\w+)", line)
+            cur["state"] = m.group(1) if m else None
+        elif "description=" in line:
+            d = line.split("description=", 1)[1].strip()
+            cur["description"] = None if d in ("", "null") else d
+    for want in ("PLAYING", "PAUSED"):
+        for sess in sessions:
+            if sess["state"] == want and sess["description"]:
+                parts = [p.strip() for p in sess["description"].rsplit(", ", 2)]
+                parts = [None if p in ("", "null") else p for p in parts] + [None, None]
+                return {"package": sess["package"], "title": parts[0], "artist": parts[1], "album": parts[2],
+                        "playing": want == "PLAYING"}
+    return None
+
+
+MEDIA_KEYS = ("play-pause", "next", "previous")
+
+
+def media_key_args(key):
+    """`adb shell` words for a media key to the phone's playing app, or None."""
+    return ["cmd", "media_session", "dispatch", key] if key in MEDIA_KEYS else None
 
 
 def link_words(link):
@@ -91,6 +142,8 @@ def link_words(link):
     words = "Connected by %s" % ("Wi-Fi" if link.get("how") == "wifi" else "cable")
     if link.get("ms") is not None:
         words += " · %d ms" % link["ms"]          # how long the phone takes to answer
+    if link.get("fps") is not None:
+        words += " · %d fps" % link["fps"]        # what a window streams now
     return words
 
 

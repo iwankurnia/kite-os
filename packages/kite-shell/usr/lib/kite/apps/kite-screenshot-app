@@ -26,6 +26,7 @@ MODES = {
     "area": ("Area", "edit-select-all-symbolic", "Drag a rectangle on the screen to choose what to keep."),
     "window": ("Window", "window-new-symbolic", "Click the window you want a picture of."),
 }
+DEFAULT_MODE = "area"    # owner, 2026-12-08: the app opens on Area (was the whole screen)
 
 
 def main(argv):
@@ -61,7 +62,7 @@ def make_app():
         def __init__(self, app):
             super().__init__(application=app, title="Screenshot", default_size=(640, 290))     # wide enough for the three tabs to sit in the true centre
             self.set_icon_name("kite-screenshot")
-            self.mode = "screen"
+            self.mode = DEFAULT_MODE
             self.delay = 0
             self.temp = None          # the picture just taken (not yet saved)
             self.saved_path = None
@@ -79,7 +80,8 @@ def make_app():
             self.back_button.show_all()
             self.back_button.set_no_show_all(True)
             self.header.pack_start(self.back_button)
-            self.mode_group = kiteui.pill_group([(k, v[0], v[1]) for k, v in MODES.items()], self.set_mode)
+            self.mode_group = kiteui.pill_group([(k, v[0], v[1]) for k, v in MODES.items()], self.set_mode,
+                                                active=DEFAULT_MODE)
             self.set_centre(self.mode_group)
             self.connect("destroy", lambda *_: self.drop_temp())
             # Back to taking another (the "Take another" button): XF86Back,

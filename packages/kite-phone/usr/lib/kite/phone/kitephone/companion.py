@@ -30,7 +30,7 @@ CATALOG_URI = "content://%s/catalog" % AUTHORITY
 # companion 5+: {"auto_connect": true|false}, whether the KiteOS tile is on
 STATE_URI = "content://%s/state" % AUTHORITY
 APK = os.environ.get("KITE_PHONE_COMPANION", "/usr/lib/kite/phone/tools/kite-phone-companion.apk")
-MIN_VERSION = 25      # 25 (1.0.25): the KiteOS lock, icon bundles, debugging on demand (2: the keep-awake screen)
+MIN_VERSION = 26      # 26 (1.0.26): the wallpaper, MIRROR; 25: the KiteOS lock, icon bundles, debugging on demand
 # Auto-connect (companion 4+, the "KiteOS" Quick Settings tile): the companion
 # switches Wireless debugging on whenever the phone joins Wi-Fi. That needs
 # WRITE_SECURE_SETTINGS, which no app can ask for; the computer grants it
@@ -86,6 +86,27 @@ def setup_args():
 def grant_args():
     """The adb shell command that lets the companion switch Wireless debugging."""
     return ["pm", "grant", PACKAGE, GRANT]
+
+
+def wallpaper_grant_args():
+    """Lets the companion read the wallpaper (Android 14+: only with "all
+    files" access, an app op; companion 1.0.26+ asks for nothing else with it)."""
+    return ["appops", "set", PACKAGE, "MANAGE_EXTERNAL_STORAGE", "allow"]
+
+
+WALLPAPER_URI = "content://%s/wallpaper" % AUTHORITY
+MAX_WALLPAPER = 2 * 1024 * 1024
+
+
+def good_jpeg(data):
+    return isinstance(data, bytes) and data[:3] == b"\xff\xd8\xff" and len(data) <= MAX_WALLPAPER
+
+
+def mirror_args(on):
+    """Companion 1.0.26+: the computer mirrors the phone's own screen (ON):
+    the KiteOS lock closes and stays away; off: it shows again at once."""
+    return ["am", "broadcast", "-a", PACKAGE + ".MIRROR", "-p", PACKAGE,
+            "--ez", "on", "true" if on else "false"]
 AWAKE_ACTIVITY = PACKAGE + "/.AwakeActivity"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 MAX_ICON = 512 * 1024

@@ -92,9 +92,25 @@ def make(tmp_path, monkeypatch):
     a.apps_worker = lambda pid, serial: a.refreshing.discard(pid)
     a.run_scrcpy_encoders = lambda serial: ""      # no real scrcpy in the tests
     a.measure_link = lambda phone_id: None          # no real ping in the tests
+    a.sound_spawned = []                            # no real sound scrcpy in the tests
+    a.spawn_sound = lambda argv, env: a.sound_spawned.append(argv) or FakeProc()
     a.messages = []
     a.message = lambda kind, text, notify=False: a.messages.append((kind, text))
     return a, fake
+
+
+class FakeProc:
+    def __init__(self):
+        self.signals, self.ended = [], None
+
+    def send_signal(self, n):
+        self.signals.append(n)
+
+    def wait_async(self, cancellable, callback):
+        self.ended = callback
+
+    def wait_finish(self, res):
+        pass
 
 
 def dev(serial, state="device"):
@@ -172,12 +188,13 @@ def test_launch_rules(tmp_path, monkeypatch):
         assert e.name == "BadPackage"
     a.reg.save_apps("aq1serial", [{"package": "com.whatsapp", "label": "WhatsApp"}], "scrcpy")
     a.m_LaunchApp("aq1serial", "com.whatsapp")
-    assert len(spawned) == 1 and spawned[0].label == "WhatsApp" and spawned[0].audio
+    assert len(spawned) == 1 and spawned[0].label == "WhatsApp" and not spawned[0].audio   # sound on its own
+    assert len(a.sound_spawned) == 1 and "--no-video" in a.sound_spawned[0]
     assert os.path.isfile(sessions.desktop_path("aq1serial", "com.whatsapp"))   # before the window opens
     a.m_LaunchApp("aq1serial", "com.whatsapp")
     assert len(spawned) == 1 and focused == ["com.whatsapp"]                    # no second window
     a.m_LaunchApp("aq1serial", "com.android.settings")
-    assert len(spawned) == 2 and not spawned[1].audio                           # sound once
+    assert len(spawned) == 2 and not spawned[1].audio and len(a.sound_spawned) == 1   # sound once
     # not connected: the launch waits for the phone (a click in Start that
     # started the agent, a Wi-Fi phone reconnecting) instead of failing
     a.on_devices([])
@@ -339,13 +356,13 @@ def test_start_lists_phone_apps_only_while_connected(tmp_path, monkeypatch):
     connect_with_apps(a, fake)
     a.shown["aq1serial"] = False
     a.update_launchers()
-    assert launchers() == ["phone.aq1serial.com.a.desktop", "phone.aq1serial.com.b.desktop"]
+    assert launchers() == ["phone.aq1serial.com.a.desktop", "phone.aq1serial.com.b.desktop", "phone.aq1serial.screen.desktop"]
     a.on_devices([])                       # gone: the apps leave Start at once
     assert launchers() == [] and a.shown["aq1serial"] is False
     a.on_devices([dev("AQ1", "offline")])  # offline is not connected
     assert launchers() == []
     a.on_devices([dev("AQ1")])             # back: the apps return to Start
-    assert len(launchers()) == 2
+    assert len(launchers()) == 3                    # with "Phone screen"
     a.stop()                               # nobody watches the phone: they go
     assert launchers() == []
 
@@ -477,7 +494,7 @@ def test_settings_and_disconnect(tmp_path, monkeypatch):
             assert e.name == "BadSetting"
     a.spawn = lambda s: None
     a.m_LaunchApp("aq1serial", "com.x")
-    assert not a.sessions[("aq1serial", "com.x")].audio      # sound off: no window carries it
+    assert not a.sessions[("aq1serial", "com.x")].audio and "aq1serial" not in a.sound   # sound off: none
     a.m_Disconnect("aq1serial")
     assert ("disconnect", "192.168.1.5:4000") in fake.calls
 
@@ -916,3 +933,182 @@ def test_closed_window_closes_the_app_on_the_phone(tmp_path, monkeypatch):
     monkeypatch.setattr(a, "start_session", lambda *x: None)
     a.on_session_end(Proc(), None, s2)
     assert not [c for c in fake.calls if len(c) > 2 and "am stack remove" in str(c[2])]
+
+
+def test_sound_for_the_whole_connection(tmp_path, monkeypatch):
+    # owner, 2026-12-08: the phone's sound is a stream of its own while the
+    # phone is connected, as a speaker, not tied to any window
+    a, fake = make(tmp_path, monkeypatch)
+    later = []
+    monkeypatch.setattr(ag.GLib, "timeout_add_seconds", lambda secs, f, *d: later.append((secs, f)) or 7)
+    monkeypatch.setattr(ag.GLib, "source_remove", lambda src: None)
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    assert len(a.sound_spawned) == 1 and "aq1serial" in a.sound          # on connecting, no window yet
+    a.spawn = lambda s: None
+    a.m_LaunchApp("aq1serial", "com.a")
+    assert len(a.sound_spawned) == 1                                      # the windows add none
+
+    class Ended:
+        def wait_finish(self, res):
+            pass
+
+        def get_if_exited(self):
+            return True
+
+        def get_exit_status(self):
+            return 0
+    s = a.sessions[("aq1serial", "com.a")]
+    s.started = ag.time.monotonic() - 60
+    a.on_session_end(Ended(), None, s)
+    assert "aq1serial" in a.sound                                         # all windows closed: it plays on
+    a.m_SetSetting("sound", "false")
+    assert "aq1serial" not in a.sound
+    a.m_SetSetting("sound", "true")
+    assert "aq1serial" in a.sound and len(a.sound_spawned) == 2
+    # ended at once (a locked phone): tried again later, not in a loop
+    entry = a.sound["aq1serial"]
+    a.on_sound_end(entry["proc"], None, "aq1serial", entry)
+    assert "aq1serial" not in a.sound and later and later[-1][0] == ag.SOUND_RETRY
+    later[-1][1]()
+    assert "aq1serial" in a.sound and len(a.sound_spawned) == 3
+    proc = a.sound["aq1serial"]["proc"]
+    a.on_devices([])                                                      # the phone went: its sound too
+    assert "aq1serial" not in a.sound and proc.signals == [ag.signal.SIGTERM]
+
+def test_phone_screen_mirrored_with_the_lock_away(tmp_path, monkeypatch):
+    # owner, 2026-12-08: a click on the phone shows its own screen; the
+    # companion's lock closes meanwhile and comes back when the window closes
+    a, fake = make(tmp_path, monkeypatch)
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    spawned = []
+    a.spawn = lambda s: spawned.append(s)
+    a.m_MirrorScreen("aq1serial")
+    s = a.sessions[("aq1serial", sessions.SCREEN)]
+    assert spawned == [s] and not s.audio and len(a.sound_spawned) == 1
+    sent = [" ".join(c[1:]) for c in fake.calls]
+    assert any("MIRROR" in c and "on true" in c for c in sent)
+    a.m_MirrorScreen("aq1serial")
+    assert spawned == [s]                                     # open already: brought forward
+
+    class Ended:
+        def wait_finish(self, res):
+            pass
+
+        def get_if_exited(self):
+            return True
+
+        def get_exit_status(self):
+            return 0
+    s.started = ag.time.monotonic() - 60
+    fake.calls.clear()
+    a.on_session_end(Ended(), None, s)
+    sent = [" ".join(str(x) for x in c[1:]) for c in fake.calls]
+    assert any("MIRROR" in c and "on false" in c for c in sent)
+    assert not any("am stack remove" in c for c in sent)       # no app task to close for it
+
+
+def test_closed_window_pauses_its_music_on_the_phone(tmp_path, monkeypatch):
+    # owner, 2026-12-08: music played on, on the phone, after its window closed
+    a, fake = make(tmp_path, monkeypatch)
+    playing = ("@@MEDIA\n      package=com.music\n      active=true\n"
+               "      state=PlaybackState {state=PLAYING(3)}\n      metadata: size=1, description=Song, Artist, Album")
+    fake.run_real = fake.run
+    fake.run = lambda *args, serial=None, timeout=20, binary=False: (
+        fake.calls.append((serial,) + args) or (0, playing, "")) if "@@MEDIA" in " ".join(args) \
+        else fake.run_real(*args, serial=serial, timeout=timeout, binary=binary)
+    a.close_on_phone("AQ1", "com.music")
+    sent = [" ".join(str(x) for x in c[1:]) for c in fake.calls]
+    assert any("dispatch pause" in c for c in sent) and any("am stack remove" in c for c in sent)
+    fake.calls.clear()
+    a.close_on_phone("AQ1", "com.other")                      # another app's music plays on
+    sent = [" ".join(str(x) for x in c[1:]) for c in fake.calls]
+    assert not any("dispatch pause" in c for c in sent)
+
+
+def test_wifi_window_measures_the_link_first(tmp_path, monkeypatch):
+    # the link measured with the phone's Wi-Fi out of power saving, just
+    # before the stream starts; a cable starts at once
+    a, fake = make(tmp_path, monkeypatch)
+    monkeypatch.setattr(ag.time, "sleep", lambda s: None)
+    steps = []
+    a.measure_link = lambda pid: steps.append("measure")
+    a.spawn = lambda s: steps.append("spawn")
+    s = ag.Session("p1", "com.a", "A", "192.168.0.5:5555")
+    a.sessions[("p1", "com.a")] = s
+    a.live["p1"] = {"serial": "192.168.0.5:5555", "state": "device", "wifi": True}
+    a.spawn_measured(s)
+    assert steps == ["measure", "spawn"]
+    steps.clear()
+    a.live["p1"]["wifi"] = False
+    a.spawn_measured(s)
+    assert steps == ["spawn"]
+
+
+def test_protected_video_goes_to_the_phone_and_back(tmp_path, monkeypatch):
+    # owner, 2026-12-08: stuck on a protected TikTok video, Android dropping
+    # every input from here; the app goes to the phone's screen (lock away),
+    # and back into its window once the video is no longer protected
+    a, fake = make(tmp_path, monkeypatch)
+    timers = []
+    monkeypatch.setattr(ag.GLib, "timeout_add_seconds", lambda secs, f, *d: timers.append((f, d)) or 9)
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    a.focus = lambda pid, pkg: True
+    s = ag.Session("aq1serial", "com.tt", "TikTok", "AQ1")
+    a.sessions[("aq1serial", "com.tt")] = s
+    state = {"input": "      2: name=a27a87b com.tt/com.tt.Main, id=1, displayId=65, inputConfig=DROP_INPUT | "
+                      "SENSITIVE_FOR_PRIVACY, alpha=1, applicationInfo.name=ActivityRecord{1 u0 com.tt/.Main t751}, x"}
+    fake.run_real = fake.run
+
+    def run(*args, serial=None, timeout=20, binary=False):
+        fake.calls.append((serial,) + args)
+        if args[:2] == ("shell", "dumpsys input"):
+            return 0, state["input"], ""
+        return 0, "", ""
+    fake.run = run
+    a.to_phone("aq1serial", "com.tt")
+    sent = [" ".join(str(x) for x in c[1:]) for c in fake.calls]
+    assert any("MIRROR" in c and "on true" in c for c in sent)
+    assert any("am display move-stack 751 0" in c for c in sent)
+    assert s.on_phone["task"] == 751 and s.on_phone["display"] == 65 and "carry on on your phone" in a.messages[-1][1]
+    check, data = timers[-1]
+    fake.calls.clear()
+    state["input"] = state["input"].replace("displayId=65, inputConfig=DROP_INPUT | SENSITIVE_FOR_PRIVACY",
+                                            "displayId=0, inputConfig=SENSITIVE_FOR_PRIVACY")
+    assert check(*data) is True and s.on_phone is not None           # still protected: stays on the phone
+    assert not any("move-stack 751 65" in " ".join(str(x) for x in c[1:]) for c in fake.calls)
+    state["input"] = state["input"].replace("inputConfig=SENSITIVE_FOR_PRIVACY", "inputConfig=0x0")
+    check(*data)
+    sent = [" ".join(str(x) for x in c[1:]) for c in fake.calls]
+    assert any("am display move-stack 751 65" in c for c in sent)
+    assert any("MIRROR" in c and "on false" in c for c in sent)
+    assert s.on_phone is None and "back here" in a.messages[-1][1]
+
+
+def test_link_reports_the_busiest_windows_frame_rate(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    now = ag.time.monotonic()
+    for pkg, fps, at in (("com.a", 12, now), ("com.b", 30, now), ("com.c", 60, now - 60)):
+        s = ag.Session("p1", pkg, pkg, "S")
+        s.fps, s.fps_at = fps, at
+        a.sessions[("p1", pkg)] = s
+    assert a.stream_fps("p1") == 30          # the busiest one still printing (com.c went quiet)
+    assert a.stream_fps("p2") is None
+
+
+def test_handed_over_app_closed_here_closes_on_the_phone(tmp_path, monkeypatch):
+    # owner, 2026-12-08: closing a window while its app is on the phone's
+    # screen for a protected video closes it there too, the lock back
+    a, fake = make(tmp_path, monkeypatch)
+    a.close_on_phone("AQ1", "com.tt", handed_over=True)
+    sent = [" ".join(str(x) for x in c[1:]) for c in fake.calls]
+    closing = [c for c in sent if "am stack remove" in c]
+    assert closing and "topResumedActivity" not in closing[0]           # even though it is on the screen
+    assert any("MIRROR" in c and "on false" in c for c in sent)
+    fake.calls.clear()
+    a.close_on_phone("AQ1", "com.tt")
+    sent = [" ".join(str(x) for x in c[1:]) for c in fake.calls]
+    assert "topResumedActivity" in [c for c in sent if "am stack remove" in c][0]   # an ordinary close: in use is kept
+    assert not any("MIRROR" in c for c in sent)

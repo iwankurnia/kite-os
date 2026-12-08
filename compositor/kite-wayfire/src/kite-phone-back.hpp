@@ -44,6 +44,13 @@ inline std::string phone_package(const std::string& app_id)
     return (dot == std::string::npos) ? "" : app_id.substr(dot + 1);
 }
 
+// The phone's own screen mirrored (phonectl screen): no fit switch, it has
+// one size only.
+inline bool is_phone_screen(const std::string& app_id)
+{
+    return phone_package(app_id) == "screen";
+}
+
 // Whether the app is kept at the phone's own size (phone-fit lists it).
 inline bool kept_phone_size(const std::string& app_id)
 {

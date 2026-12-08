@@ -62,8 +62,9 @@ def main(argv):
 def make_app():
     import gi
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
     gi.require_version("GdkPixbuf", "2.0")
-    from gi.repository import GdkPixbuf, Gio, GLib, Gtk
+    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 
     from kiteapps import common
     from kitephone import status
@@ -108,20 +109,39 @@ def make_app():
 
     class PhoneArt(Gtk.DrawingArea):
         """The phone, drawn as Phone Link shows one: a rounded frame and its
-        screen, lit in the accent colour while it is connected, dark while
-        it is away."""
+        screen showing the phone's own wallpaper while it is connected (the
+        accent colour until the wallpaper has been read), dark while it is
+        away. A click opens the phone's own screen here (owner, 2026-12-08)."""
 
         def __init__(self):
             super().__init__()
             self.set_size_request(96, 176)
             self.set_halign(Gtk.Align.CENTER)
             self.connected = False
+            self.wallpaper = None
+            self.wallpaper_from = None      # (path, mtime) the picture was read from
             self.connect("draw", self.on_draw)
 
         def set_connected(self, on):
             if on != self.connected:
                 self.connected = on
                 self.queue_draw()
+
+        def set_wallpaper(self, path):
+            try:
+                key = (path, os.path.getmtime(path)) if path else None
+            except OSError:
+                key = None
+            if key == self.wallpaper_from:
+                return
+            self.wallpaper_from = key
+            self.wallpaper = None
+            if key:
+                try:
+                    self.wallpaper = GdkPixbuf.Pixbuf.new_from_file(path)
+                except GLib.Error:
+                    self.wallpaper = None
+            self.queue_draw()
 
         @staticmethod
         def rounded(cr, x, y, w, h, r):
@@ -146,7 +166,21 @@ def make_app():
             cr.fill()
             sx, sy, sw, sh = x + 4, y + 4, pw - 8, ph - 8            # the screen
             self.rounded(cr, sx, sy, sw, sh, 12)
-            if self.connected and ok:
+            if self.connected and self.wallpaper is not None:
+                # the wallpaper fills the screen, its middle shown (as the
+                # phone's home screen shows it), cropped by the rounded screen
+                pw0, ph0 = self.wallpaper.get_width(), self.wallpaper.get_height()
+                k = max(sw / float(pw0), sh / float(ph0))
+                cr.save()
+                cr.clip()
+                cr.translate(sx + (sw - pw0 * k) / 2.0, sy + (sh - ph0 * k) / 2.0)
+                cr.scale(k, k)
+                Gdk.cairo_set_source_pixbuf(cr, self.wallpaper, 0, 0)
+                cr.paint()
+                cr.restore()
+                self.rounded(cr, sx, sy, sw, sh, 12)
+                cr.set_source_rgba(0, 0, 0, 0)
+            elif self.connected and ok:
                 g = cairo.LinearGradient(sx, sy, sx + sw, sy + sh)
                 g.add_color_stop_rgba(0, accent.red, accent.green, accent.blue, 1.0)
                 g.add_color_stop_rgba(1, accent.red * 0.55, accent.green * 0.55, accent.blue * 0.75, 1.0)
@@ -282,6 +316,13 @@ def make_app():
             phone in a column at the left (its picture, name, status, link,
             the apps open here and its settings), its apps at the right."""
             self.phone_art = PhoneArt()
+            # a click on the phone: its own screen here
+            self.art_click = Gtk.EventBox()
+            self.art_click.add(self.phone_art)
+            self.art_click.set_halign(Gtk.Align.CENTER)
+            self.art_click.connect("button-release-event", self.on_art_click)
+            self.art_click.connect("realize", lambda w: w.get_window().set_cursor(
+                Gdk.Cursor.new_from_name(w.get_display(), "pointer")))
             self.phone_name = kiteui.label("Phone", "kite-title", wrap=True, xalign=0.5)
             self.phone_name.set_justify(Gtk.Justification.CENTER)
             self.phone_name.set_lines(2)            # a long name on two lines, then cut
@@ -321,6 +362,19 @@ def make_app():
             css.load_from_data(b""".kite-phone-status { background-color: alpha(@theme_fg_color, 0.06);
                 border-radius: 999px; padding: 7px 14px; }
                 .kite-phone-status label { margin: 0; }
+                .kite-phone-apps-head { border-bottom: 1px solid transparent; }
+                .kite-phone-apps-head.scrolled { border-bottom-color: alpha(@theme_fg_color, 0.10); }
+                .kite-phone-apps-shadow { background-image: linear-gradient(to bottom, alpha(black, 0.05),
+                    alpha(black, 0)); }
+                .kite-phone-tile { padding: 10px 4px 8px; border-radius: 8px;
+                    transition: background-color 100ms ease-out; }
+                .kite-phone-tile.hover { background-color: alpha(@theme_fg_color, 0.06); }
+                flowboxchild:selected .kite-phone-tile { background-color: alpha(@theme_selected_bg_color, 0.12); }
+                flowboxchild { padding: 0; outline: none; background: none; border: none; box-shadow: none; }
+                flowboxchild:focus { outline-color: @theme_selected_bg_color; outline-style: solid;
+                    outline-width: 2px; outline-offset: -2px; -gtk-outline-radius: 8px; }
+                .kite-phone-now { background-color: alpha(@theme_fg_color, 0.06); border-radius: 10px;
+                    padding: 8px 10px; }
                 .kite-phone-side { background-color: alpha(@theme_fg_color, 0.03);
                     border-right: 1px solid alpha(@theme_fg_color, 0.08); }""")
             Gtk.StyleContext.add_provider_for_screen(self.get_screen(), css,
@@ -342,7 +396,40 @@ def make_app():
             side.get_style_context().add_class("kite-phone-side")
             top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=20)
             top.set_margin_top(28)
-            for w in (self.phone_art, self.phone_title, self.status_bar, self.phone_state,
+            # what the phone plays, under its picture (owner, 2026-12-08)
+            self.now = Gtk.Box(spacing=8)
+            self.now.get_style_context().add_class("kite-phone-now")
+            self.now_icon = Gtk.Image()
+            self.now.pack_start(self.now_icon, False, False, 0)
+            # the words take the card's room between the icon and the buttons
+            # (their natural width is one character, so the card never grows)
+            # (no hexpand: GTK passes it up, and the whole phone column took half the window)
+            words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+            words.set_size_request(80, -1)
+            self.now_title = kiteui.label("", "kite-row-title", xalign=0)
+            self.now_artist = kiteui.label("", "kite-muted", xalign=0)
+            for w in (self.now_title, self.now_artist):
+                w.set_ellipsize(3)
+                w.set_width_chars(1)
+                w.set_max_width_chars(1)
+                w.set_halign(Gtk.Align.FILL)
+            words.pack_start(self.now_title, False, False, 0)
+            words.pack_start(self.now_artist, False, False, 0)
+            self.now.pack_start(words, True, True, 0)
+            self.now_play = None
+            for icon, tip, key in (("media-skip-backward-symbolic", "Previous", "previous"),
+                                   ("media-playback-start-symbolic", "Play", "play-pause"),
+                                   ("media-skip-forward-symbolic", "Next", "next")):
+                b = kiteui.round_button(icon, tip, compact=True)
+                b.set_valign(Gtk.Align.CENTER)
+                b.connect("clicked", lambda _b, k=key: self.media_key(k))
+                self.now.pack_start(b, False, False, 0)
+                if key == "play-pause":
+                    self.now_play = b
+            self.now.show_all()
+            self.now.set_no_show_all(True)
+            self.now.hide()
+            for w in (self.art_click, self.now, self.phone_title, self.status_bar, self.phone_state,
                       self.reconnect_button, self.sessions_label, self.sessions_card):
                 top.pack_start(w, False, False, 0)
             scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
@@ -352,14 +439,45 @@ def make_app():
             side.pack_start(settings, False, False, 0)
 
             # its apps
+            # "Apps" stays at the top while the grid scrolls (owner, 2026-12-08:
+            # as Start's section titles): above the scroller, with Start's
+            # line and soft shadow once the grid has moved under it
             self.apps_title = kiteui.label("Apps", "kite-title")
+            self.apps_head = Gtk.EventBox()
+            self.apps_head.get_style_context().add_class("kite-phone-apps-head")
+            self.apps_head.add(self.apps_title)
+            self.apps_title.set_margin_start(24)
+            self.apps_title.set_margin_top(20)
+            self.apps_title.set_margin_bottom(12)
             body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=24)
-            body.pack_start(self.apps_title, False, False, 0)
+            body.set_margin_top(4)
             body.pack_start(self.apps_empty, False, False, 0)
             body.pack_start(self.flow, False, False, 0)
-            right = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-            right.add(body)
-            self.apps_scroll = right
+            scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+            scroller.add(body)
+            self.apps_scroll = scroller
+            # in a box: GTK's overlay keeps off a scrolled window's scroll bar strip
+            holder = Gtk.Box()
+            holder.pack_start(scroller, True, True, 0)
+            shade = Gtk.Box(valign=Gtk.Align.START)
+            shade.get_style_context().add_class("kite-phone-apps-shadow")
+            shade.set_size_request(-1, 8)
+            shade.set_no_show_all(True)
+            over = Gtk.Overlay()
+            over.add(holder)
+            over.add_overlay(shade)
+            over.set_overlay_pass_through(shade, True)
+
+            def scrolled(adj):
+                under = adj.get_value() > 0
+                if under != shade.get_visible():
+                    shade.set_visible(under)
+                    (self.apps_head.get_style_context().add_class if under
+                     else self.apps_head.get_style_context().remove_class)("scrolled")
+            scroller.get_vadjustment().connect("value-changed", scrolled)
+            right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            right.pack_start(self.apps_head, False, False, 0)
+            right.pack_start(over, True, True, 0)
 
             page = Gtk.Box()
             page.pack_start(side, False, False, 0)
@@ -596,6 +714,8 @@ def make_app():
             sub = words
             self.phone_android.set_text("Android %s" % ph["android"] if ph["android"] else "")
             self.phone_art.set_connected(ph["state"] == "device")
+            self.phone_art.set_wallpaper(ph.get("wallpaper") or "")
+            self.art_click.set_tooltip_text("Show the phone's screen here" if ph["state"] == "device" else None)
             self.phone_name.set_text(ph["name"])
             self.state_line = sub
             if ph["state"] != "device":
@@ -633,6 +753,34 @@ def make_app():
             self.status_timer = 0
             return False
 
+        def show_now(self, media):
+            if not media or not media.get("title"):
+                self.now.hide()
+                return
+            self.now_title.set_text(media["title"])
+            self.now_artist.set_text(" · ".join(x for x in (media.get("artist"), media.get("album")) if x))
+            icon = next((a.get("icon") for a in self.apps if a.get("package") == media.get("package")), None)
+            try:
+                self.now_icon.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(icon, 32, 32))
+            except (GLib.Error, TypeError):
+                self.now_icon.set_from_icon_name("audio-x-generic-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
+            playing = bool(media.get("playing"))
+            self.now_play.get_child().set_from_icon_name(
+                "media-playback-pause-symbolic" if playing else "media-playback-start-symbolic", Gtk.IconSize.MENU)
+            self.now_play.set_tooltip_text("Pause" if playing else "Play")
+            self.now.show()
+
+        def media_key(self, key):
+            if self.phone:
+                self.call("MediaKey", self.phone["id"], key)
+                # the agent reads the phone again a moment after the key
+                GLib.timeout_add(1200, lambda: (self.ask_status(), False)[1])
+
+        def on_art_click(self, _w, event):
+            if event.button == 1 and self.phone and self.phone.get("state") == "device":
+                self.call("MirrorScreen", self.phone["id"])
+            return True
+
         def on_reconnect(self, *_):
             if not self.phone:
                 return
@@ -650,6 +798,7 @@ def make_app():
             link = st.get("link") or {}
             if not link.get("connected") or st.get("battery") is None:
                 self.status_bar.hide()
+                self.now.hide()
                 return
             self.wifi_icon.set_from_icon_name(status.wifi_icon(st), Gtk.IconSize.MENU)
             self.wifi_icon.set_tooltip_text("Wi-Fi %s" % st["wifi"] if st.get("wifi") else "No Wi-Fi")
@@ -662,9 +811,12 @@ def make_app():
             for w in (self.wifi_icon, self.battery_icon, self.battery_text, self.status_bar):
                 w.show()
             self.mobile_icon.set_visible(bool(st.get("mobile")))
+            self.show_now(st.get("media"))
             # the link's answer time joins the line under the status
             if link.get("ms") is not None:
                 self.link_words = " · %d ms" % link["ms"]
+                if link.get("fps") is not None:
+                    self.link_words += " · %d fps" % link["fps"]
                 self.show_state_line()
 
         def on_apps(self, text):
@@ -673,8 +825,11 @@ def make_app():
             self.apps_for = self.phone["id"] if self.phone else None
             self.fill_apps()
             if first:
-                # the list starts at its top (focus on an app had scrolled it down)
-                GLib.idle_add(lambda: self.apps_scroll.get_vadjustment().set_value(0) or False)
+                # the list starts at its top: no app takes the keyboard's
+                # focus by itself (GTK scrolled to it), and the list is put at
+                # its top once it is laid out
+                self.set_focus(None)
+                GLib.timeout_add(300, lambda: self.apps_scroll.get_vadjustment().set_value(0) or False)
 
         def fill_apps(self):
             for c in self.flow.get_children():
@@ -694,9 +849,10 @@ def make_app():
                 self.apps_empty.set_text("No app is called that.")
             self.apps_empty.set_visible(not shown)
             for a in shown:
+                # a tile as Start's: a soft fill under the pointer (not from a
+                # finger), the keyboard's accent ring (owner, 2026-12-08)
                 box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-                box.set_margin_top(8)
-                box.set_margin_bottom(8)
+                box.get_style_context().add_class("kite-phone-tile")
                 image = None
                 if a.get("icon"):
                     try:
@@ -709,12 +865,24 @@ def make_app():
                 name.set_ellipsize(3)
                 name.set_max_width_chars(12)
                 box.pack_start(name, False, False, 0)
+                hover = Gtk.EventBox()
+                hover.add(box)
+                hover.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+                hover.connect("enter-notify-event", lambda _w, e, t=box: (
+                    not self.from_touch(e) and t.get_style_context().add_class("hover")) or False)
+                hover.connect("leave-notify-event", lambda _w, e, t=box: (
+                    e.detail != Gdk.NotifyType.INFERIOR and t.get_style_context().remove_class("hover")) or False)
                 child = Gtk.FlowBoxChild()
-                child.add(box)
+                child.add(hover)
                 child.package = a["package"]
                 child.set_tooltip_text(a["label"])
                 self.flow.add(child)
             self.flow.show_all()
+
+        @staticmethod
+        def from_touch(event):
+            device = event.get_source_device()
+            return bool(device) and device.get_source() == Gdk.InputSource.TOUCHSCREEN
 
         def on_app_activated(self, _flow, child):
             if self.phone:

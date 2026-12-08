@@ -2183,6 +2183,35 @@ def _make_card(app):
             click.show()
             click.connect("button-release-event", self.on_click)
             self.pack_start(click, False, False, 0)
+            # what the phone plays (owner, 2026-12-08): its app's icon, the
+            # title and artist, previous / play-pause / next; read with the
+            # status, so nothing more is asked of the phone
+            self.media = css(Gtk.Box(spacing=10), "phone-media")
+            self.media_icon = Gtk.Image()
+            self.media.pack_start(self.media_icon, False, False, 0)
+            words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+            self.media_title = label("", "media-title", xalign=0, ellipsize=Pango.EllipsizeMode.END,
+                                     max_width_chars=1)
+            self.media_artist = label("", "media-artist", xalign=0, ellipsize=Pango.EllipsizeMode.END,
+                                      max_width_chars=1)
+            words.pack_start(self.media_title, False, False, 0)
+            words.pack_start(self.media_artist, False, False, 0)
+            self.media.pack_start(words, True, True, 0)
+            self.media_play = None
+            for icon, tip, key in (("media-skip-backward-symbolic", "Previous", "previous"),
+                                   ("media-playback-start-symbolic", "Play", "play-pause"),
+                                   ("media-skip-forward-symbolic", "Next", "next")):
+                b = css(Gtk.Button(valign=Gtk.Align.CENTER), "media-button")
+                b.add(image(icon, 16))
+                b.set_tooltip_text(tip)
+                b.connect("clicked", lambda _b, k=key: self.media_key(k))
+                self.media.pack_start(b, False, False, 0)
+                if key == "play-pause":
+                    self.media_play = b
+            self.media.show_all()
+            self.media.set_no_show_all(True)
+            self.media.hide()
+            self.pack_start(self.media, False, False, 0)
             self.line = css(Gtk.Box(), "quick-line")
             self.line.set_no_show_all(True)
 
@@ -2274,8 +2303,43 @@ def _make_card(app):
             self.battery_icon.set_from_icon_name(status.battery_icon(st), Gtk.IconSize.MENU)
             self.battery_text.set_text("%d %%" % st["battery"])
             self.pill.show()
+            self.show_media(st.get("media"))
             self.show()
             self.line.show()
+
+        def show_media(self, media):
+            if not media or not media.get("title"):
+                self.media.hide()
+                return
+            self.media_title.set_text(media["title"])
+            self.media_artist.set_text(" · ".join(x for x in (media.get("artist"), media.get("album")) if x))
+            icon = os.path.expanduser("~/.local/share/kite/phone/icons/%s/%s.png"
+                                      % (self.phone_id, media.get("package", "")))
+            try:
+                from gi.repository import GdkPixbuf as _Pixbuf
+                self.media_icon.set_from_pixbuf(_Pixbuf.Pixbuf.new_from_file_at_size(icon, 28, 28))
+            except (GLib.Error, TypeError):
+                self.media_icon.set_from_icon_name("audio-x-generic-symbolic", Gtk.IconSize.MENU)
+                self.media_icon.set_pixel_size(20)
+            playing = bool(media.get("playing"))
+            self.media_play.get_child().set_from_icon_name(
+                "media-playback-pause-symbolic" if playing else "media-playback-start-symbolic", Gtk.IconSize.MENU)
+            self.media_play.set_tooltip_text("Pause" if playing else "Play")
+            self.media.show()
+
+        def media_key(self, key):
+            if self.proxy and self.phone_id:
+                self.proxy.call("MediaKey", GLib.Variant("(ss)", (self.phone_id, key)),
+                                Gio.DBusCallFlags.NO_AUTO_START, 10000, None,
+                                lambda proxy, res: self.after_key(proxy, res))
+
+        def after_key(self, proxy, res):
+            try:
+                proxy.call_finish(res)
+            except GLib.Error:
+                return
+            # the agent reads the phone again a moment after the key
+            GLib.timeout_add(1200, lambda: (self.ask(), False)[1])
 
         def on_click(self, *_a):
             try:

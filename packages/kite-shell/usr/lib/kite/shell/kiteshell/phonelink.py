@@ -20,6 +20,7 @@ PHONES = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/
 NAME, PATH = "org.kiteos.Phone1", "/org/kiteos/Phone1"
 ICON = "phone-symbolic"
 EVERY = 30
+EVERY_STREAMING = 5       # while a phone window streams: its frame rate changes
 
 
 def response_text(state):
@@ -28,9 +29,10 @@ def response_text(state):
     connected or not known yet."""
     if not state or not state.get("connected"):
         return ""
+    fps = " · %d fps" % state["fps"] if state.get("fps") is not None else ""
     if not state.get("wifi"):
-        return "USB"
-    return "%d ms" % state["ms"] if state.get("ms") is not None else ""
+        return "USB" + fps
+    return ("%d ms" % state["ms"] + fps) if state.get("ms") is not None else ""
 
 
 def paired(path=None):
@@ -53,6 +55,8 @@ def tooltip_line(state):
         line += " %d Mbit/s" % state["speed"]
     if state.get("ms") is not None:
         line += " · %d ms" % state["ms"]
+    if state.get("fps") is not None:
+        line += " · %d fps" % state["fps"]
     if state.get("battery") is not None:
         line += ", battery %d %%%s" % (state["battery"], ", charging" if state.get("charging") else "")
     return line
@@ -141,7 +145,7 @@ class PhoneLink:
         new = {"name": ph.get("name") or "Phone", "connected": ph.get("state") == "device",
                "wifi": bool(ph.get("wifi"))}
         old = self.state or {}
-        for key in ("battery", "charging", "speed", "ms"):
+        for key in ("battery", "charging", "speed", "ms", "fps"):
             new[key] = old.get(key) if new["connected"] else None
         if new != self.state:
             self.state = new
@@ -149,11 +153,22 @@ class PhoneLink:
         self.phone_id = ph["id"]
         if new["connected"]:
             self.ask_status()
-            if not self.timer:
-                self.timer = GLib.timeout_add_seconds(EVERY, self.on_timer)
+            self.schedule()
         elif self.timer:
             GLib.source_remove(self.timer)
             self.timer = 0
+
+    def schedule(self):
+        """Asked again every EVERY s, or EVERY_STREAMING s while a window
+        streams (its frame rate is shown)."""
+        from gi.repository import GLib
+        every = EVERY_STREAMING if (self.state or {}).get("fps") is not None else EVERY
+        if self.timer and getattr(self, "every", None) == every:
+            return
+        if self.timer:
+            GLib.source_remove(self.timer)
+        self.every = every
+        self.timer = GLib.timeout_add_seconds(every, self.on_timer)
 
     def ask_status(self):
         from gi.repository import GLib
@@ -164,14 +179,16 @@ class PhoneLink:
             self.ask_status()
             return True
         self.timer = 0
-        return False
+        return False      # (schedule() keeps the timer at the right pace)
 
     def on_status(self, st):
         if not self.state:
             return
         link = st.get("link") or {}
         new = dict(self.state, battery=st.get("battery"), charging=bool(st.get("charging")),
-                   speed=st.get("wifi_link"), ms=link.get("ms"))
+                   speed=st.get("wifi_link"), ms=link.get("ms"), fps=link.get("fps"))
         if new != self.state:
             self.state = new
             self.callback()
+        if self.timer:
+            self.schedule()

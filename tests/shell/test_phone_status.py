@@ -37,7 +37,7 @@ mWifiInfo SSID: <unknown ssid>, BSSID: <none>, RSSI: -127
 def test_infinix_on_wifi_without_mobile():
     st = status.parse(INFINIX)
     assert st == {"battery": 76, "charging": True, "wifi": "Residence4", "wifi_bars": 4,
-                  "mobile": None, "mobile_bars": 0, "wifi_link": 65}
+                  "mobile": None, "mobile_bars": 0, "wifi_link": 65, "media": None}
     assert status.phone_words(st) == "Battery 76 %, charging · Wi-Fi Residence4 · No mobile network"
 
 
@@ -102,3 +102,36 @@ def test_taskbar_phone_response_time():
     assert phonelink.response_text(dict(phone, connected=False)) == ""
     assert phonelink.response_text(None) == ""
     assert phonelink.tooltip_line(phone) == "HOT: connected by Wi-Fi 72 Mbit/s · 41 ms, battery 82 %"
+
+
+def test_now_playing_from_the_sessions_stack():
+    lines = """      package=com.iwankurnia.music
+      active=true
+      state=PlaybackState {state=PLAYING(3), position=57461, buffered position=124917, speed=1.0}
+      metadata: size=38, description=Rose Petals, S. Carey, Hundred Acres
+      package=com.android.bluetooth
+      active=false
+      state=PlaybackState {state=ERROR(7), position=0}
+      metadata: size=0, description=null""".splitlines()
+    m = status.parse_media(lines)
+    assert m == {"package": "com.iwankurnia.music", "title": "Rose Petals", "artist": "S. Carey",
+                 "album": "Hundred Acres", "playing": True}
+    paused = [x.replace("PLAYING(3)", "PAUSED(2)") for x in lines]
+    assert status.parse_media(paused)["playing"] is False
+    assert status.parse_media(lines[4:]) is None                    # nothing playing or paused
+    assert status.parse_media([]) is None
+    assert status.parse("@@MEDIA\n" + "\n".join(lines))["media"]["title"] == "Rose Petals"
+    assert status.media_key_args("next") == ["cmd", "media_session", "dispatch", "next"]
+    assert status.media_key_args("rm -rf") is None
+
+
+def test_frame_rate_with_the_link():
+    sys.path.insert(0, os.path.join(ROOT, "packages", "kite-shell", "usr", "lib", "kite", "shell"))
+    from kiteshell import phonelink
+    assert status.link_words({"connected": True, "how": "wifi", "ms": 5, "fps": 30}) == \
+        "Connected by Wi-Fi · 5 ms · 30 fps"
+    assert status.link_words({"connected": True, "how": "wifi", "ms": 5, "fps": None}) == "Connected by Wi-Fi · 5 ms"
+    phone = {"name": "S", "connected": True, "wifi": True, "ms": 5, "fps": 30}
+    assert phonelink.response_text(phone) == "5 ms · 30 fps"
+    assert phonelink.response_text(dict(phone, fps=None)) == "5 ms"
+    assert phonelink.response_text(dict(phone, wifi=False)) == "USB · 30 fps"

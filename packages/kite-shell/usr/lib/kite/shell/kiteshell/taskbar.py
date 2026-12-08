@@ -59,6 +59,7 @@ DEFAULT_PINS = (
 )
 SUFFIX = ".desktop"
 PEEK_DELAY_MS = 400            # resting on a button this long shows its windows' previews
+MOVE_TARGET = "application/x-kite-taskbar-button"   # a button dragged along the bar
 DRAG_RAISE_MS = 700            # a drag held over a button this long brings its app's window up
 ALL_DESKTOPS_KEY = "taskbar_all_desktops"   # kite-shell key: apps of every desktop (default) or this one's
 
@@ -206,6 +207,23 @@ def group_key(app_ids, index):
         if name:
             return "window:" + name.lower()
     return "window:"
+
+
+def arranged_pins(saved, pins, keys, moved, pinnable=True):
+    """The pins after a button was dragged to a new place (owner,
+    2026-12-08: arrange the taskbar's icons with drag and drop). KEYS: the
+    buttons on the bar from left to right as the drag left them; MOVED: the
+    one dragged. Pins keep KEYS' order; MOVED, when not pinned, is pinned if
+    it was left among the pins, a pin after it (and can be: PINNABLE; let go
+    after the pins it stays unpinned). Pins not on the bar (an app not
+    installed now) keep their places after the rest."""
+    pinned = set(pins)
+    want = [k for k in keys if k in pinned]
+    if moved not in pinned and pinnable and moved in keys:
+        at = keys.index(moved)
+        if any(k in pinned for k in keys[at + 1:]):
+            want.insert(len([k for k in keys[:at] if k in pinned]), moved)
+    return want + [p for p in saved if p not in want and p not in keys]
 
 
 def order(pins, running):
@@ -476,6 +494,7 @@ class Taskbar:
         self.infos = {}                         # desktop id -> Gio.DesktopAppInfo
         self.saved = None
         self.pins = []
+        self.moving = None                      # the button being dragged to a new place
         self.path = pins_path()
         self.read_apps()
         self.read_pins()
@@ -652,6 +671,41 @@ class Taskbar:
         if everywhere != self.everywhere:
             self.everywhere = everywhere
             self.sync()
+
+    # ---- arranging the buttons (drag and drop) ----
+    def start_move(self, key):
+        self.moving = key
+        self.hide_peek(now=True)
+
+    def move_over(self, key):
+        """The dragged button takes the place of the one it is over, live."""
+        if self.moving is None or key == self.moving:
+            return
+        dragged, over = self.buttons.get(self.moving), self.buttons.get(key)
+        if dragged is None or over is None or over.button.get_parent() is not self.inline \
+                or dragged.button.get_parent() is not self.inline:
+            return
+        children = self.inline.get_children()
+        self.inline.reorder_child(dragged.button, children.index(over.button))
+
+    def finish_move(self):
+        """Keep the order the drag left (save the pins), once."""
+        key, self.moving = self.moving, None
+        if key is None:
+            return
+        keys = [k for c in self.inline.get_children() for k, b in self.buttons.items() if b.button is c]
+        self.saved = arranged_pins(self.saved or [], self.pins, keys, key, key in self.infos)
+        try:
+            save_pins(self.saved, self.path)
+        except OSError as e:
+            print("kiteshell.taskbar: %s" % e)
+        self.pins = [p for p in self.saved if p in self.infos]
+        self.sync()
+
+    def cancel_move(self):
+        if self.moving is not None:
+            self.moving = None
+            self.sync()                         # the buttons back where they were
 
     def toggle_pin(self, desktop_id):
         self.saved = toggle_pin(self.pins, desktop_id)
@@ -865,6 +919,16 @@ class AppButton:
         # window up (Taskbar.drag). The button is a drop site that accepts
         # nothing, so it hears the drag without a drop on it doing anything.
         self.button.drag_dest_set(0, [], 0)
+        # ... and a drag source: dragged along the bar, it takes a new place
+        # (Taskbar.move_over / finish_move). Only after the pointer moved a
+        # few pixels, so a click stays a click.
+        from gi.repository import Gdk
+        self.button.drag_source_set(Gdk.ModifierType.BUTTON1_MASK,
+                                    [Gtk.TargetEntry.new(MOVE_TARGET, Gtk.TargetFlags.SAME_APP, 0)],
+                                    Gdk.DragAction.MOVE)
+        self.button.connect("drag-begin", self.on_move_begin)
+        self.button.connect("drag-failed", self.on_move_failed)
+        self.button.connect("drag-end", lambda *_a: self.bar.finish_move())
         self.button.connect("drag-motion", self.on_drag_motion)
         self.button.connect("drag-leave", self.on_drag_leave)
         self.button.connect("drag-drop", self.on_drag_drop)
@@ -1151,9 +1215,24 @@ class AppButton:
         GLib.timeout_add(desktops.SWITCH_MS + 40, lambda: (self.toggle_group(raise_only=True), False)[1])
         return True
 
+    # ---- dragged to a new place on the bar ----
+    def on_move_begin(self, button, context):
+        self.bar.start_move(self.key)
+        info = self.info
+        if info is not None and info.get_icon() is not None:
+            button.drag_source_set_icon_gicon(info.get_icon())
+
+    def on_move_failed(self, _button, _context, _result):
+        self.bar.cancel_move()                  # let go off the bar: nothing changes
+        return True                             # no slide-back animation
+
     # ---- a drag held over the button ----
     def on_drag_motion(self, _button, context, _x, _y, time):
         from gi.repository import Gdk
+        if self.bar.moving is not None:         # a taskbar button being arranged
+            Gdk.drag_status(context, Gdk.DragAction.MOVE, time)
+            self.bar.move_over(self.key)
+            return True
         Gdk.drag_status(context, 0, time)       # no drop here
         if self.bar.drag.key != self.key:
             self.button.set_state_flags(self.bar.Gtk.StateFlags.PRELIGHT, False)
@@ -1168,6 +1247,9 @@ class AppButton:
         self.bar.drag.leave(self.key)
 
     def on_drag_drop(self, _button, context, _x, _y, time):
+        if self.bar.moving is not None:
+            self.bar.Gtk.drag_finish(context, True, False, time)    # drag-end keeps the order
+            return True
         self.on_drag_leave(None, context, time)
         self.bar.Gtk.drag_finish(context, False, False, time)
         return True

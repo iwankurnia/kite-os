@@ -269,6 +269,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         this->view = view->weak_from_this();
         with_minimize = (view->parent == nullptr);
         with_back = kite::is_phone_view(view);
+        with_fit  = with_back && !kite::is_phone_screen(view->get_app_id());
         phone_size = with_back && kite::kept_phone_size(view->get_app_id());
         view->connect(&on_title);
         view->connect(&on_app_id);
@@ -480,6 +481,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     bool with_minimize = true;
     bool with_back = false;     // a KiteOS Phone window: Back at the bar's left, the fit switch
     bool phone_size = false;    // ... and the app kept at the phone's size (else it follows the window)
+    bool with_fit = false;      // ... and the fit switch (not on the phone's own screen, mirrored)
 
     std::optional<wf::pointf_t> pointer;
     button_t hovered = button_t::NONE;
@@ -507,7 +509,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
     int button_count() const
     {
-        return (with_minimize ? 3 : 2) + (with_back ? 2 : 0);
+        return (with_minimize ? 3 : 2) + (with_back ? 1 : 0) + (with_fit ? 1 : 0);
     }
 
     // The button at index i from the right (0 = close; a phone window's full
@@ -1198,10 +1200,12 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         auto v = view.lock();
         const bool phone = v && kite::is_phone_view(v.get());
         const bool kept  = phone && kite::kept_phone_size(v->get_app_id());
-        if ((phone != with_back) || (kept != phone_size))
+        const bool fit   = phone && !kite::is_phone_screen(v->get_app_id());
+        if ((phone != with_back) || (kept != phone_size) || (fit != with_fit))
         {
             with_back  = phone;
             phone_size = kept;
+            with_fit   = fit;
             mark_dirty();
             damage_bar();
         }

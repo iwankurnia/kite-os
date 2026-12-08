@@ -36,6 +36,11 @@ def icons_dir(phone_id):
     return os.path.join(data_dir(), "kite", "phone", "icons", phone_id)
 
 
+def wallpaper_path(phone_id):
+    """The phone's wallpaper as last read (the Phone app draws the phone with it)."""
+    return os.path.join(data_dir(), "kite", "phone", "wallpaper", phone_id + ".jpg")
+
+
 def apps_dir():
     return os.path.join(data_dir(), "applications")
 
@@ -171,6 +176,10 @@ class Registry:
                         os.unlink(p)
                         removed.append(p)
                 os.rmdir(folder)
+        wallpaper = wallpaper_path(phone_id)
+        if os.path.isfile(wallpaper):
+            os.unlink(wallpaper)
+            removed.append(wallpaper)
         prefix = "phone.%s." % phone_id
         if os.path.isdir(apps_dir()):
             for name in os.listdir(apps_dir()):
