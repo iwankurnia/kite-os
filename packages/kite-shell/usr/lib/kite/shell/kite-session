@@ -82,10 +82,14 @@ mkdir -p "$log" "${XDG_CONFIG_HOME:-$HOME/.config}/kite"
 # their dozens and that mean nothing (owner, 2026-12-09): its device mapping
 # tries every keyboard and switch ("Cannot map device ... not found in this
 # cursor"), and it configures a window or panel before its first commit
-# ("A configure is scheduled for/sent to an uninitialized ..."). One grep
+# ("A configure is scheduled for/sent to an uninitialized ..."), and its
+# command plug-in looks up every kind of binding (plain, repeatable_,
+# always_, release_) for each command at each reload and names the ones a
+# command does not use ("The option command/..binding_X is neither
+# specified nor has a default value"). One grep
 # reads the session's output through a named pipe and waits, idle, between
 # lines; without mkfifo or grep the log is written as it comes.
-noise='Cannot map device ".*" to output \(not found in this cursor\)|A configure is (scheduled for|sent to) an uninitialized (xdg_surface|wlr_layer_surface_v1)'
+noise='Cannot map device ".*" to output \(not found in this cursor\)|A configure is (scheduled for|sent to) an uninitialized (xdg_surface|wlr_layer_surface_v1)|The option command/(repeatable_|always_|release_)?binding_[A-Za-z0-9_]+ is neither specified nor has a default value'
 pipe="${XDG_RUNTIME_DIR:-/tmp}/kite-session-log.$$"
 if mkfifo -m 600 "$pipe" 2>/dev/null && command -v grep >/dev/null 2>&1; then
     grep --line-buffered -v -E "$noise" <"$pipe" >"$log/session.log" &

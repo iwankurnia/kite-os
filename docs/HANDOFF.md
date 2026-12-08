@@ -1045,6 +1045,22 @@ In short:
 
 ## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
 
+- **2.1.16 (2026-12-09), the audit after 2.1.15:** PipeWire, WirePlumber and pipewire-pulse still ran SCHED_OTHER,
+  nice 0 with rtkit installed. PipeWire 1.4's module-rt asks org.freedesktop.portal.Realtime first and falls back
+  to RealtimeKit only when the portal is missing; xdg-desktop-portal 1.20.3 answers "Realtime error: Could not get
+  pidns for pid N: Could not fstatat ns/pid: Not a directory", so RealtimeKit is never asked (a throwaway
+  `pipewire -c` with `rtportal.enabled = false` got nice -11 from RealtimeKit; with the portal, 0). Debian grants
+  the limits to @pipewire (pipewire-bin's /etc/security/limits.d/25-pw-rlimits.conf); KiteOS accounts (Calamares
+  defaultGroups, Settings' AccountsService CreateUser) are not in it. kite-shell 2.1.15:
+  /etc/security/limits.d/25-kite-sound.conf gives uids 1000:59999 rtprio 95, nice -19, memlock 4194304 (Debian's
+  values), applied by pam_limits in /usr/lib/pam.d/systemd-user, so only from the next start of the user's
+  systemd manager (a restart; the manager can outlive a sign-out). module-rt then sets real-time directly, no
+  portal or RealtimeKit needed. Not yet seen working on the device (needs the restart). The session-log filter
+  also drops Wayfire's command plug-in lines "The option command/(repeatable_|always_|release_)?binding_X is
+  neither specified nor has a default value" (it looks up every binding kind for each command at each reload;
+  758 → 236 lines on the Fujitsu). Other audit findings (Secure Boot off on the Fujitsu, charge limit unset at
+  87 % battery health, s2idle vs deep, an i915 intel_pps_vdd_on_unlocked warning, thermald's "Unknown group
+  power", alsa-utils' 90-alsa-restore.rules GOTO) were reported to the owner, not changed.
 - **2.1.15 (2026-12-09), the Fujitsu (chassis 32, detachable, Wacom touch + pen):** (1) touch did not turn with
   the screen: tablet.py maps touch/pen to the built-in output (`[input-device:NAME] output`) while rotating and
   wlroots 0.18 turns mapped touch/tablet input by the output transform (wlr_cursor.c apply_output_transform), but
