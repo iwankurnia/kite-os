@@ -30,7 +30,7 @@ CATALOG_URI = "content://%s/catalog" % AUTHORITY
 # companion 5+: {"auto_connect": true|false}, whether the KiteOS tile is on
 STATE_URI = "content://%s/state" % AUTHORITY
 APK = os.environ.get("KITE_PHONE_COMPANION", "/usr/lib/kite/phone/tools/kite-phone-companion.apk")
-MIN_VERSION = 31      # 31 (1.0.31): also looks every 2 s while streaming (X); 30 (1.0.30): looks again for videos (Shorts); 29 (1.0.29): what the apps shown here are doing (window keys); 28 (1.0.28): a computer's USB-C cable that charges fast is a computer's; 27 (1.0.27):
+MIN_VERSION = 39      # 39 (1.0.39): the real media volume, full while streaming; 38 (1.0.38): the full-volume hold always released; 37 (1.0.37): MEDIA, the media volume in hello and media events; 36 (1.0.36): media volume full while windows are open; 35 (1.0.35): no app-window detection, keys untouched; 31 (1.0.31): also looks every 2 s while streaming (X); 30 (1.0.30): looks again for videos (Shorts); 29 (1.0.29): what the apps shown here are doing (window keys); 28 (1.0.28): a computer's USB-C cable that charges fast is a computer's; 27 (1.0.27):
                       # notifications, clipboard, ringer, photos, packages; 26: the wallpaper,
                       # MIRROR; 25: the KiteOS lock, icon bundles, debugging on demand
 # Auto-connect (companion 4+, the "KiteOS" Quick Settings tile): the companion
@@ -228,6 +228,12 @@ def ringer_args(mode):
     return ["cmd", "audio", "set-ringer-mode", mode.upper()]
 
 
+def volume_args(level):
+    """The media volume from the Phone app's slider (owner, 2026-12-10); while
+    phone windows hold it at full, the companion keeps it for afterwards."""
+    return command_args("MEDIA", ints=[("level", max(0, int(level)))])
+
+
 def dismiss_args(key):
     return command_args("DISMISS", strings=[("key", key)])
 
@@ -301,31 +307,34 @@ def parse_clip_line(line):
     return None
 
 
+def _int(v):
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
 def parse_event(line):
     """One line of the events stream -> a dict with "type" ("hello", "posted",
-    "removed", "ringer", "apps"), or None for anything else. hello and ringer
-    carry "ringer" (normal, vibrate, silent or None). hello and apps carry
-    "apps" (companion 1.0.29+): what the apps shown here are doing, as
-    {"typing": [...], "players": [...], "videos": [...]} (shown_apps), or None
-    when hello comes from an older companion that does not say it. A posted
-    notification has key,
+    "removed", "ringer", "media"), or None for anything else (an older
+    companion's "apps" too). hello and ringer carry "ringer" (normal, vibrate,
+    silent or None); hello and media carry "volume" and "volume_max" (the
+    media volume as chosen, 0..max, or None; companion 1.0.37). A posted notification has key,
     package, app, title, text, when, actions [{index, title}] and maybe a
     picture (PNG in base64)."""
     try:
         doc = json.loads(line)
     except (ValueError, TypeError):
         return None
-    if not isinstance(doc, dict) or doc.get("type") not in ("hello", "posted", "removed", "ringer", "apps"):
+    if not isinstance(doc, dict) or doc.get("type") not in ("hello", "posted", "removed", "ringer", "media"):
         return None
-    if doc["type"] == "apps":
-        return {"type": "apps", "apps": shown_apps(doc) or shown_apps({})}
+    if doc["type"] == "media":
+        return {"type": "media", "ringer": None, "volume": _int(doc.get("level")), "volume_max": _int(doc.get("max"))}
     if doc["type"] in ("hello", "ringer"):
         # the ringer as it is when the stream opens, and each time it changes
         mode = doc.get("ringer" if doc["type"] == "hello" else "mode")
-        event = {"type": doc["type"], "ringer": mode if mode in RINGER_MODES else None}
+        out = {"type": doc["type"], "ringer": mode if mode in RINGER_MODES else None}
         if doc["type"] == "hello":
-            event["apps"] = shown_apps(doc.get("apps"))
-        return event
+            out["volume"] = _int(doc.get("media"))
+            out["volume_max"] = _int(doc.get("mediaMax"))
+        return out
     if not isinstance(doc.get("key"), str) or not doc["key"]:
         return None
     if doc["type"] == "removed":
@@ -346,27 +355,6 @@ MAX_THUMB = 512 * 1024
 
 
 PACKAGE_RE = re.compile(r"[A-Za-z0-9_.]{1,200}")
-
-
-APP_KINDS = ("typing", "players", "videos")
-
-
-def packages_of(value):
-    """A list of package names: names only (letters, digits, dots and
-    underscores), sorted; [] when it is not a list."""
-    if not isinstance(value, list):
-        return []
-    return sorted({p for p in value if isinstance(p, str) and PACKAGE_RE.fullmatch(p)})
-
-
-def shown_apps(value):
-    """What the companion says the apps shown here are doing (owner,
-    2026-12-09): "typing" (the focus is a text field), "players" (a media
-    player, playing or paused), "videos" (a video view covers half the
-    window); each a sorted list of packages. None when VALUE is not that."""
-    if not isinstance(value, dict):
-        return None
-    return {kind: packages_of(value.get(kind)) for kind in APP_KINDS}
 
 
 def parse_frames(data, good, max_size):

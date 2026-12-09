@@ -82,8 +82,7 @@ def test_event_lines():
     e = companion.parse_event(line)
     assert e["type"] == "posted" and e["app"] == "WhatsApp" and e["actions"] == [{"index": 1, "title": "Mark as read"}]
     assert companion.parse_event('{"type":"removed","key":"k"}') == {"type": "removed", "key": "k"}
-    assert companion.parse_event('{"type":"hello","ringer":"vibrate"}') == {"type": "hello", "ringer": "vibrate",
-                                                                          "apps": None}
+    assert companion.parse_event('{"type":"hello","ringer":"vibrate"}') ==         {"type": "hello", "ringer": "vibrate", "volume": None, "volume_max": None}
     assert companion.parse_event('{"type":"ringer","mode":"loud"}') == {"type": "ringer", "ringer": None}
     for junk in ("", "nonsense", '{"type":"posted"}', '{"type":"other","key":"k"}', "[1]"):
         assert companion.parse_event(junk) is None
@@ -452,42 +451,24 @@ def test_streams_move_with_the_connection(tmp_path, monkeypatch):
     a.extras_moved("aq1serial", "AQ1")                           # nothing running: nothing to do
 
 
-def test_apps_events_parsed():
-    # companion 1.0.29+ says what the apps shown here are doing
-    hello = companion.parse_event('{"type":"hello","ringer":"normal","apps":'
-                                  '{"typing":["com.b","com.a","bad name"],"players":["com.v"],"videos":5}}')
-    assert hello == {"type": "hello", "ringer": "normal",
-                     "apps": {"typing": ["com.a", "com.b"], "players": ["com.v"], "videos": []}}
-    assert companion.parse_event('{"type":"apps","videos":["com.zhiliaoapp.musically"]}') == {
-        "type": "apps", "apps": {"typing": [], "players": [], "videos": ["com.zhiliaoapp.musically"]}}
-    assert companion.parse_event('{"type":"apps"}') == {
-        "type": "apps", "apps": {"typing": [], "players": [], "videos": []}}
-
-
-def test_apps_file_for_the_compositor(tmp_path, monkeypatch):
-    # owner, 2026-12-09: kite-phone-keys takes the arrows and Space only in a
-    # window with a video, never while a text field is in focus, and nowhere
-    # the companion does not say it
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
-    a, fake, spawned = connected(tmp_path, monkeypatch)
-    path = os.path.join(extras.apps_dir(), "aq1serial")
-    a.on_event("aq1serial", '{"type":"hello","ringer":"normal"}')
-    assert not os.path.exists(path)                     # an older companion: no file
-    a.on_event("aq1serial", '{"type":"hello","ringer":"normal","apps":{}}')
-    assert open(path).read() == ""                      # says it, nothing going on
-    a.on_event("aq1serial", '{"type":"apps","typing":["com.whatsapp"],"players":["com.google.android.youtube"],'
-                            '"videos":["com.google.android.youtube","com.zhiliaoapp.musically"]}')
-    assert open(path).read().splitlines() == ["typing com.whatsapp", "player com.google.android.youtube",
-                                              "video com.google.android.youtube", "video com.zhiliaoapp.musically"]
-    a.events_off("aq1serial")
-    assert not os.path.exists(path)                     # the stream gone: no file
-    # left behind by an agent that ended without tidying up: cleared at start
-    extras.write_apps("old", {"typing": ["com.x"]})
-    a.init_extras()
-    assert os.listdir(extras.apps_dir()) == []
+def test_apps_events_ignored():
+    # owner, 2026-12-10: no detection; an older companion's app reports are ignored
+    assert companion.parse_event('{"type":"hello","ringer":"normal","apps":{"typing":["com.a"]}}') == {
+        "type": "hello", "ringer": "normal", "volume": None, "volume_max": None}
+    assert companion.parse_event('{"type":"apps","videos":["com.zhiliaoapp.musically"]}') is None
 
 
 def test_seek_keys_go_to_the_phone():
     assert status.media_key_args("rewind") == ["cmd", "media_session", "dispatch", "rewind"]
     assert status.media_key_args("fast-forward") == ["cmd", "media_session", "dispatch", "fast-forward"]
     assert status.media_key_args("seek") is None
+
+
+def test_media_volume_said_and_set():
+    # companion 1.0.37: the media volume in hello and in media events, MEDIA to set it
+    assert companion.parse_event('{"type":"hello","ringer":"silent","media":7,"mediaMax":15}') ==         {"type": "hello", "ringer": "silent", "volume": 7, "volume_max": 15}
+    assert companion.parse_event('{"type":"media","level":0,"max":25}') ==         {"type": "media", "ringer": None, "volume": 0, "volume_max": 25}
+    assert companion.parse_event('{"type":"media","level":"x","max":25}')["volume"] is None
+    assert companion.volume_args(9) == ["am", "broadcast", "-n", companion.COMMANDS, "-a",
+                                        "org.kiteos.phone.companion.MEDIA", "--ei", "level", "9"]
+    assert companion.volume_args(-3)[-1] == "0"

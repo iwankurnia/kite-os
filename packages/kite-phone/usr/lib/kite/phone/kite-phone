@@ -393,6 +393,32 @@ def make_app():
             self.status_row = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
             self.status_row.pack_start(self.status_bar, False, False, 0)
             self.status_row.pack_start(self.ringer, False, False, 0)
+            # the phone's media volume (owner, 2026-12-10) under them: while
+            # phone windows are open the phone turns it up to full for this
+            # computer, and the slider moves with it
+            self.volume_icon = kiteui.icon_image("audio-volume-high-symbolic", 16)
+            self.volume_icon.set_valign(Gtk.Align.CENTER)
+            self.volume_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 15, 1)
+            self.volume_scale.set_draw_value(False)
+            self.volume_scale.set_size_request(196, -1)
+            self.volume_scale.set_valign(Gtk.Align.CENTER)
+            # change-value: only a move by hand (pointer or keys), never one
+            # set from the phone's status (on Windows the slider once sent 0
+            # by itself as the window opened, muting the phone, 2026-12-10)
+            self.volume_scale.connect("value-changed", lambda *_: self.show_volume_icon())
+            self.volume_scale.connect("change-value", self.on_volume)
+            self.volume_scale.connect("button-press-event", lambda *_: setattr(self, "volume_held", True))
+            self.volume_scale.connect("button-release-event", lambda *_: setattr(self, "volume_held", False))
+            self.volume_held = False
+            self.volume_send = 0
+            self.volume_row = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER)
+            self.volume_row.get_style_context().add_class("kite-phone-status")
+            self.volume_row.get_style_context().add_class("kite-phone-volume")
+            self.volume_row.pack_start(self.volume_icon, False, False, 0)
+            self.volume_row.pack_start(self.volume_scale, False, False, 0)
+            self.volume_row.show_all()
+            self.volume_row.set_no_show_all(True)
+            self.volume_row.hide()
             self.status_timer = 0
             self.link_words = ""
             self.sessions_card = kiteui.Card()
@@ -406,6 +432,7 @@ def make_app():
                 border-radius: 999px; padding: 7px 14px; }
                 .kite-phone-status label { margin: 0; }
                 .kite-phone-ringer { padding: 3px; }
+                .kite-phone-volume { padding: 2px 14px; }
                 .kite-phone-ring { min-width: 30px; min-height: 24px; padding: 0; border-radius: 999px;
                     background: none; border: none; box-shadow: none; }
                 .kite-phone-ring:hover { background-color: alpha(@theme_fg_color, 0.08); }
@@ -482,7 +509,7 @@ def make_app():
             self.now.show_all()
             self.now.set_no_show_all(True)
             self.now.hide()
-            for w in (self.art_click, self.now, self.phone_title, self.status_row, self.phone_state,
+            for w in (self.art_click, self.now, self.phone_title, self.status_row, self.volume_row, self.phone_state,
                       self.reconnect_button, self.sessions_label, self.sessions_card):
                 top.pack_start(w, False, False, 0)
             scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
@@ -885,6 +912,7 @@ def make_app():
                 self.link_words = ""
                 self.status_bar.hide()
                 self.ringer.hide()
+                self.volume_row.hide()
             self.show_state_line()
             self.sessions_card.clear()
             for s in self.state["sessions"]:
@@ -955,6 +983,47 @@ def make_app():
             if self.phone:
                 self.call("SetRinger", self.phone["id"], mode)
 
+        def show_volume(self, level, top):
+            """The media volume as the phone said it; not while the slider is
+            held or about to send."""
+            if level is None or not top:
+                self.volume_row.hide()
+                return
+            if self.volume_held or self.volume_send:
+                return
+            self.updating = True
+            self.volume_scale.set_range(0, top)
+            self.volume_scale.set_value(level)
+            self.updating = False
+            self.show_volume_icon()
+            self.volume_row.show()
+
+        def show_volume_icon(self):
+            level = int(self.volume_scale.get_value())
+            top = int(self.volume_scale.get_adjustment().get_upper())
+            name = ("muted" if level <= 0 else "low" if level < top / 3 else
+                    "medium" if level < top * 2 / 3 else "high")
+            self.volume_icon.set_from_icon_name("audio-volume-%s-symbolic" % name, Gtk.IconSize.MENU)
+            tip = "Phone media volume: off" if level <= 0 else "Phone media volume: %d of %d" % (level, top)
+            self.volume_scale.set_tooltip_text(tip)
+            self.volume_icon.set_tooltip_text(tip)
+
+        def on_volume(self, scale, _scroll, _value):
+            """The slider moved by hand: sent to the phone once it rests for
+            150 ms (a drag sends one level, not each)."""
+            if self.updating:
+                return False
+            if self.volume_send:
+                GLib.source_remove(self.volume_send)
+
+            def send():
+                self.volume_send = 0
+                if self.phone:
+                    self.call("SetVolume", self.phone["id"], str(int(scale.get_value())))
+                return False
+            self.volume_send = GLib.timeout_add(150, send)
+            return False                # GTK moves the slider
+
         def show_ringer(self, mode):
             self.updating = True
             for m, b in self.ring_buttons.items():
@@ -987,6 +1056,7 @@ def make_app():
                 self.status_bar.hide()
                 self.now.hide()
                 self.ringer.hide()
+                self.volume_row.hide()
                 return
             self.wifi_icon.set_from_icon_name(status.wifi_icon(st), Gtk.IconSize.MENU)
             self.wifi_icon.set_tooltip_text("Wi-Fi %s" % st["wifi"] if st.get("wifi") else "No Wi-Fi")
@@ -1003,6 +1073,7 @@ def make_app():
             if st.get("ringer"):
                 self.show_ringer(st["ringer"])
             self.ringer.set_visible(bool(st.get("ringer")))
+            self.show_volume(st.get("volume"), st.get("volume_max"))
             # the link's answer time joins the line under the status
             if link.get("ms") is not None:
                 self.link_words = " · %d ms" % link["ms"]

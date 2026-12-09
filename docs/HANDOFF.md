@@ -1411,6 +1411,34 @@ Short's SurfaceView existed (it covers 81 % of the window once playing), and a p
 companion 1.0.30 looks again at 1 s and 3 s. YouTube's media session stays STOPPED in Shorts, so only the
 video-view check catches them.
 
+### Phone window keys: detection removed (2026-12-10, KiteOS 2.1.22, kite-phone 1.2.8, plug-ins 0.5.21)
+
+Owner, after the video/typing/pager detection kept missing in X and Shorts: "remove all detection ... just let
+the keyboard works as it is". Every key now reaches the app; only Ctrl+Up/Down (one wheel step) is taken
+(`kite-phone-keymap.hpp`). Gone: the swipe (`kite-phone-swipe.hpp`), Space's tap and media keys, the phone-apps
+file kite-phone wrote, and on the phone companion 1.0.35's ShownApps/Players/FOCUS/DUMP and its Up/Down key
+filter (its accessibility service reads no window content again). The touchpad finger was removed the same day
+(owner: "just use them as normal for scrolling"; `kite-phone-drag.hpp` and its test gone), after the Windows
+port's 1:1 version, which read the touchpad's contacts in millimetres, still did not feel right. Companion 1.0.36
+puts the media volume at full while the computer streams windows and back after:
+Android applies the phone's volume before scrcpy captures the sound, so the phone's volume turned the computer's
+sound down too. kite-phone-windows 1.0.9 does the same. Not yet compiled here: the plug-in needs
+build-compositor.yml (no compiler on the Windows laptop); phone shell tests pass in the rig apart from the six
+that need GLib.
+
+Media volume slider (owner: "controll device volume in the kite-phone", the phone's media volume; Windows and
+KiteOS 1:1). Companion 1.0.37 adds MEDIA (`--ei level`) and the volume in hello (`media`, `mediaMax`) and in
+`media` events (from Android's VOLUME_CHANGED_ACTION, said only when the shown level changes). While windows
+stream the companion turns the volume up to full. 1.0.38
+always releases a hold on streaming=false (a restart mid-stream had left one) and logs
+the broadcasts (tag KiteEvents). 1.0.39 (pinned, MIN_VERSION 39; logs gone) reports and sets the real level,
+held at full too (owner: "companion app max the volume to 100%, but kite-phone dont see that"); 1.0.37 had
+shown and set the level to go back to. The agent keeps `volume_known` like `ringer_known`; GetPhoneStatus has `volume`
+and `volume_max`; D-Bus SetVolume(phone, level as a string); `phonectl volume [PHONE] LEVEL`. The Phone app's
+slider sends 150 ms after it rests, only for a move by hand (GtkRange change-value; on Windows the slider once
+sent 0 by itself as the window opened). Testing: `cmd media_session volume --set` does nothing on the SH-M33;
+use `cmd audio set-volume 3 N`. Battery: no new process or timer; one broadcast per volume change on the phone.
+
 ### Two-finger touchpad scrolling as a finger (2026-12-10, plug-ins 0.5.20, not released)
 
 Owner: two-finger scrolling in a phone window, any direction, as touching the screen; audit first, then

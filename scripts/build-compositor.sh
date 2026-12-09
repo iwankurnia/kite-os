@@ -38,7 +38,7 @@ root=$WORK/root
 DESTDIR=$root meson install -C "$WORK/build" --no-rebuild >/dev/null
 # The test programs are not shipped.
 find "$root" \( -name 'easing-table' -o -name 'drag-hover' -o -name 'touchpad-gesture' -o -name 'hang-state' \
-    -o -name 'phone-swipe' -o -name 'phone-keymap' -o -name 'phone-drag' \) -delete
+    -o -name 'phone-keymap' \) -delete
 
 find "$root" -type d -exec chmod 755 {} +
 find "$root" -type f -exec chmod 644 {} +

@@ -91,6 +91,7 @@ XML = """
     <method name="MediaKey"><arg name="phone" type="s"/><arg name="key" type="s"/></method>
     <method name="ToggleFit"><arg name="phone" type="s"/><arg name="package" type="s"/><arg type="s" direction="out"/></method>
     <method name="SetRinger"><arg name="phone" type="s"/><arg name="mode" type="s"/></method>
+    <method name="SetVolume"><arg name="phone" type="s"/><arg name="level" type="s"/></method>
     <method name="SetActivePhone"><arg name="phone" type="s"/></method>
     <signal name="Changed"/>
     <signal name="Message"><arg name="kind" type="s"/><arg name="text" type="s"/></signal>
@@ -251,6 +252,8 @@ class Agent(extras.PhoneExtras):
         out["link"] = {"connected": bool(serial), "how": "wifi" if live.get("wifi") else "cable",
                        "ms": known.get("ms") if serial else None, "fps": self.stream_fps(phone_id)}
         out["name"] = self.reg.phones[phone_id].get("name", "Phone")
+        vol = self.volume_known.get(phone_id)
+        out["volume"], out["volume_max"] = vol if vol else (None, None)
         if serial and phone_id not in self.reading and \
                 time.monotonic() - known.get("time", -STATUS_FRESH) >= STATUS_FRESH:
             self.reading.add(phone_id)

@@ -56,15 +56,12 @@ phonectl connect ADDR            # an already-paired phone at ip:port
   A window with the app's icon opens at once and gives way to the app when the phone has started it.
   Closing the window closes the app on the phone too (it leaves the phone's recent apps), unless the phone's
   own screen is showing it.
-- **An app's window** has Android's **Back** at the left of its title bar. While the app shows a video
-  (a player such as YouTube's, or a video filling the window as in TikTok, Reels and Shorts), **Up and Down**
-  swipe to the previous or next video, **Space** plays and pauses, and **Left and Right** rewind and go
-  forward. Everywhere else these keys are the app's, and always while you type in a text field.
-  **Ctrl+Up and Ctrl+Down** scroll one step in any app's window. This needs the companion 1.0.29 or newer.
-  **Two fingers on the touchpad** move the app as a finger on the phone's screen would, in any direction:
-  lists and pages follow your fingers, a quick flick keeps them going, and side-to-side scrolling swipes
-  carousels and pages. It works in the window you are using, with the pointer over the app (not its title
-  bar); a mouse wheel still scrolls as before, and a light brush of the touchpad does nothing. The switch left of minimise sets how the app fits its window:
+- **An app's window** has Android's **Back** at the left of its title bar. Every key reaches the app as you
+  type it; **Ctrl+Up and Ctrl+Down** scroll one step in any app's window. While a phone window is open, the
+  phone's media volume is at full and your computer's volume sets how loud the app is; it goes back to what
+  it was when the last phone window closes. The **slider under the phone's status** in the Phone app sets the
+  phone's media volume and shows it as it is, full while phone windows are open; `phonectl volume LEVEL` too.
+  **Two fingers on the touchpad** scroll the app as they scroll anything else. The switch left of minimise sets how the app fits its window:
   **following the window** (the default: it lays out again when you resize it) or **the phone's own size**
   (for apps such as TikTok that come out too big when they follow it). The app reopens the new way, and KiteOS
   remembers the choice for that app (`~/.config/kite/phone-fit`, or `phonectl fit APP-ID`). The button beside

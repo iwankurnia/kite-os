@@ -14,6 +14,7 @@ launchers in Start and on the taskbar run).
   phonectl disconnect [PHONE]    close its windows and drop the Wi-Fi connection
   phonectl reconnect [PHONE]     try to reach a phone that is away, now
   phonectl screen [PHONE]        the phone's own screen in a window
+  phonectl volume [PHONE] LEVEL  the phone's media volume
   phonectl fit APP-ID            switch an app between following its window and
                                  the phone's own size (the title bar's switch;
                                  APP-ID is its window's, phone.<phone>.<package>)
@@ -194,6 +195,10 @@ def main(argv):
         except SystemExit as e:
             notify(str(e).replace("phonectl: ", ""))
             raise
+        return 0
+    if cmd == "volume" and rest and rest[-1].isdigit():
+        phone, _ = pick(state, rest[:-1])
+        call(p, "SetVolume", phone, rest[-1])
         return 0
     if cmd == "fit":
         parts = rest[0].split(".", 2) if len(rest) == 1 else []
