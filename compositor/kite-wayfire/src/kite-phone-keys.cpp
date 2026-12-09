@@ -47,6 +47,16 @@
 // bar still held the pointer and the right click went to it, not to the app
 // (found on the Fujitsu, 2026-12-08).
 //
+// Two fingers on the touchpad over the active phone window scroll it as a
+// finger on the phone would (owner, 2026-12-10; kite-phone-drag.hpp has the
+// rules): the scroll amounts become a left-button drag of the virtual
+// pointer, the pointer put back where it was when the finger is lifted. Only
+// the touchpad's finger scrolling, with no modifier held, over the window's
+// picture (not its title bar); a mouse wheel stays a wheel. Wayfire 0.9 lets
+// no plug-in drop a scroll event, so the taken ones go on with their amount
+// set to nothing (the app sees a scroll that stops, and no scrolling). Any
+// other movement or click of the pointer lifts the finger first.
+//
 // Battery: a few comparisons per key press (and, for the five keys in a
 // phone window, one small file read); the swipe's 8 ms timer runs only for
 // the 200 ms of a swipe, the repeat timer only while a key is held in a
@@ -56,6 +66,7 @@
 #include <memory>
 #include <optional>
 #include <utility>
+#include <vector>
 #include <string>
 
 #include <linux/input-event-codes.h>
@@ -74,6 +85,7 @@ extern "C" {
 }
 
 #include "kite-phone-back.hpp"
+#include "kite-phone-drag.hpp"
 #include "kite-phone-keymap.hpp"
 #include "kite-phone-swipe.hpp"
 
@@ -107,6 +119,11 @@ class phone_keys_t : public wf::plugin_interface_t
     std::optional<swipe_t> swipe;
     wf::wl_timer<true> swipe_tick;
 
+    // Two-finger scrolling as a finger (kite-phone-drag.hpp).
+    std::optional<kite::phone_drag::drag_t> drag;
+    wf::pointf_t drag_back;               // where the pointer was
+    wf::wl_timer<false> drag_idle;
+
   public:
     void init() override
     {
@@ -115,15 +132,24 @@ class phone_keys_t : public wf::plugin_interface_t
         wl_signal_emit_mutable(&wf::get_core().backend->events.new_input, &pointer.base);
         wf::get_core().connect(&on_key);
         wf::get_core().connect(&on_back);
+        wf::get_core().connect(&on_axis);
+        wf::get_core().connect(&on_motion);
+        wf::get_core().connect(&on_motion_absolute);
+        wf::get_core().connect(&on_button);
     }
 
     void fini() override
     {
         on_key.disconnect();
         on_back.disconnect();
+        on_axis.disconnect();
+        on_motion.disconnect();
+        on_motion_absolute.disconnect();
+        on_button.disconnect();
         back_later.disconnect();
         stop();
         end_swipe(wf::get_current_time());
+        end_drag(wf::get_current_time());
         if (have_pointer)
         {
             wlr_pointer_finish(&pointer);
@@ -331,9 +357,9 @@ class phone_keys_t : public wf::plugin_interface_t
     // the pointer put back after it.
     void click(wayfire_toplevel_view view, uint32_t which)
     {
-        if (swipe)
+        if (swipe || drag)
         {
-            return;     // the left button is down for a swipe
+            return;     // the left button is down for a swipe or a scroll
         }
 
         const uint32_t time = wf::get_current_time();
@@ -381,7 +407,7 @@ class phone_keys_t : public wf::plugin_interface_t
     // Ctrl+Up / Ctrl+Down: one wheel notch over VIEW (Down a step down).
     void wheel(wayfire_toplevel_view view, uint32_t key, uint32_t time)
     {
-        if (swipe)
+        if (swipe || drag)
         {
             return;
         }
@@ -415,7 +441,7 @@ class phone_keys_t : public wf::plugin_interface_t
     // it, end_swipe() lets it go. None while one is on the way.
     void start_swipe(wayfire_toplevel_view view, uint32_t key, uint32_t time)
     {
-        if (swipe)
+        if (swipe || drag)
         {
             return;
         }
@@ -473,6 +499,154 @@ class phone_keys_t : public wf::plugin_interface_t
             wf::get_core().warp_cursor(*back);
             nudge(time);
         }
+    }
+
+    // ---------------------------------------- two-finger scrolling as a finger
+
+    wf::signal::connection_t<wf::input_event_signal<wlr_pointer_axis_event>> on_axis =
+        [this] (wf::input_event_signal<wlr_pointer_axis_event> *ev)
+    {
+        auto e = ev->event;
+        if (!e || (e->pointer == &pointer) || (e->source != WL_POINTER_AXIS_SOURCE_FINGER))
+        {
+            return;
+        }
+
+        const double delta = e->delta;
+        if (!drag)
+        {
+            if ((delta == 0) || swipe || (wf::get_core().seat->get_keyboard_modifiers() != 0))
+            {
+                return;
+            }
+
+            auto box = picture_under_pointer();
+            if (!box)
+            {
+                return;
+            }
+
+            const wf::pointf_t at = wf::get_core().get_cursor_position();
+            drag.emplace(*box, kite::phone_drag::point_t{at.x, at.y});
+            drag_back = at;
+        }
+
+        // taken: the app gets the scroll with nothing in it
+        e->delta = 0;
+        e->delta_discrete = 0;
+        if (delta == 0)
+        {
+            end_drag(e->time_msec);         // the fingers left the touchpad
+            return;
+        }
+
+        const bool vertical = (e->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL);
+        apply(drag->scroll(vertical ? 0 : delta, vertical ? delta : 0), e->time_msec);
+        drag_idle.disconnect();
+        drag_idle.set_timeout(kite::phone_drag::IDLE_MS, [this] ()
+        {
+            end_drag(wf::get_current_time());   // the fingers rest: no long press
+        });
+    };
+
+    // Any other movement or click of a pointer lifts the finger first.
+    wf::signal::connection_t<wf::input_event_signal<wlr_pointer_motion_event>> on_motion =
+        [this] (wf::input_event_signal<wlr_pointer_motion_event> *ev)
+    {
+        if (drag && ev->event && (ev->event->pointer != &pointer))
+        {
+            end_drag(ev->event->time_msec);
+        }
+    };
+
+    wf::signal::connection_t<wf::input_event_signal<wlr_pointer_motion_absolute_event>> on_motion_absolute =
+        [this] (wf::input_event_signal<wlr_pointer_motion_absolute_event> *ev)
+    {
+        if (drag && ev->event && (ev->event->pointer != &pointer))
+        {
+            end_drag(ev->event->time_msec);
+        }
+    };
+
+    wf::signal::connection_t<wf::input_event_signal<wlr_pointer_button_event>> on_button =
+        [this] (wf::input_event_signal<wlr_pointer_button_event> *ev)
+    {
+        if (drag && ev->event && (ev->event->pointer != &pointer))
+        {
+            end_drag(ev->event->time_msec);
+        }
+    };
+
+    // The picture of the active phone window, when the pointer is over it (its
+    // title bar is not): layout pixels.
+    static std::optional<kite::phone_drag::box_t> picture_under_pointer()
+    {
+        wayfire_view under = wf::get_core().get_cursor_focus_view();
+        auto view = wf::toplevel_cast(under);
+        if (!view || !kite::is_phone_view(under) || (wf::get_core().seat->get_active_view() != under))
+        {
+            return std::nullopt;
+        }
+
+        auto out = view->get_output();
+        if (!out)
+        {
+            return std::nullopt;
+        }
+
+        const auto g  = view->get_geometry();
+        const auto og = out->get_layout_geometry();
+        const auto m  = view->toplevel()->current().margins;
+        const kite::phone_drag::box_t box{(double)(g.x + og.x + m.left), (double)(g.y + og.y + m.top),
+            (double)(g.width - m.left - m.right), (double)(g.height - m.top - m.bottom)};
+        const wf::pointf_t at = wf::get_core().get_cursor_position();
+        if ((box.w < 64) || (box.h < 64) || !kite::phone_drag::inside(box, {at.x, at.y}, 0))
+        {
+            return std::nullopt;
+        }
+
+        return box;
+    }
+
+    void apply(const std::vector<kite::phone_drag::op_t>& ops, uint32_t time)
+    {
+        using kind = kite::phone_drag::op_kind_t;
+        for (const auto& op : ops)
+        {
+            switch (op.kind)
+            {
+              case kind::PRESS:
+                wf::get_core().warp_cursor({op.at.x, op.at.y});
+                nudge(time);
+                button(BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED, time);
+                break;
+
+              case kind::MOVE:
+                wf::get_core().warp_cursor({op.at.x, op.at.y});
+                nudge(time);
+                break;
+
+              case kind::RELEASE:
+                button(BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED, time);
+                break;
+            }
+        }
+    }
+
+    // Lift the finger (if down) and put the pointer back where it was.
+    void end_drag(uint32_t time)
+    {
+        if (!drag)
+        {
+            return;
+        }
+
+        drag_idle.disconnect();
+        const auto ops = drag->stop();
+        drag.reset();
+        apply(ops, time);
+        wf::get_core().warp_cursor(drag_back);
+        nudge(time);
     }
 
     void button(uint32_t which, wl_pointer_button_state state, uint32_t time)

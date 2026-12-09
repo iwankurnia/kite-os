@@ -60,7 +60,11 @@ phonectl connect ADDR            # an already-paired phone at ip:port
   (a player such as YouTube's, or a video filling the window as in TikTok, Reels and Shorts), **Up and Down**
   swipe to the previous or next video, **Space** plays and pauses, and **Left and Right** rewind and go
   forward. Everywhere else these keys are the app's, and always while you type in a text field.
-  **Ctrl+Up and Ctrl+Down** scroll one step in any app's window. This needs the companion 1.0.29 or newer. The switch left of minimise sets how the app fits its window:
+  **Ctrl+Up and Ctrl+Down** scroll one step in any app's window. This needs the companion 1.0.29 or newer.
+  **Two fingers on the touchpad** move the app as a finger on the phone's screen would, in any direction:
+  lists and pages follow your fingers, a quick flick keeps them going, and side-to-side scrolling swipes
+  carousels and pages. It works in the window you are using, with the pointer over the app (not its title
+  bar); a mouse wheel still scrolls as before, and a light brush of the touchpad does nothing. The switch left of minimise sets how the app fits its window:
   **following the window** (the default: it lays out again when you resize it) or **the phone's own size**
   (for apps such as TikTok that come out too big when they follow it). The app reopens the new way, and KiteOS
   remembers the choice for that app (`~/.config/kite/phone-fit`, or `phonectl fit APP-ID`). The button beside

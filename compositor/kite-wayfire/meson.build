@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.19',
+    version: '0.5.20',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -85,6 +85,11 @@ test('phone-swipe', phone_swipe)
 phone_keymap = executable('phone-keymap', 'tests/phone-keymap.cpp',
     include_directories: include_directories('src'))
 test('phone-keymap', phone_keymap)
+
+# kite-phone-drag.hpp: two-finger touchpad scrolling as a finger in a phone window.
+phone_drag = executable('phone-drag', 'tests/phone-drag.cpp',
+    include_directories: include_directories('src'))
+test('phone-drag', phone_drag)
 
 # kite-touchpad's gestures (meson test).
 touchpad_gesture = executable('touchpad-gesture', 'tests/touchpad-gesture.cpp',

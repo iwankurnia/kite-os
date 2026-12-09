@@ -1406,9 +1406,23 @@ mirror, the stream gone): only Ctrl+Up/Down are taken. Space in a video app with
 Battery: the companion looks at the windows only while the computer streams apps, 150 ms after things settle;
 players through Android's callbacks. Tested: meson 10/10 and the phone shell tests in the rig. Not yet on a
 real phone: whether apps honour rewind/fast-forward, and how well the video-view check finds TikTok-style
-players. Audited, not built: two-finger touchpad scrolling as a finger on the phone (owner asked for the audit
-first; plan: start under the pointer, press only after movement, lift on axis stop or idle, follow natural
-scrolling).
+players. Found on his phone (2026-12-10, YouTube Shorts): the companion looked 150 ms after a tap, before the
+Short's SurfaceView existed (it covers 81 % of the window once playing), and a playing video sends no event;
+companion 1.0.30 looks again at 1 s and 3 s. YouTube's media session stays STOPPED in Shorts, so only the
+video-view check catches them.
+
+### Two-finger touchpad scrolling as a finger (2026-12-10, plug-ins 0.5.20, not released)
+
+Owner: two-finger scrolling in a phone window, any direction, as touching the screen; audit first, then
+"go ahead". `kite-phone-drag.hpp` (meson test `phone-drag`) holds the rules, `kite-phone-keys` drives its
+virtual pointer: only finger-source axis events from a real device, no modifier, over the active phone
+window's picture (decoration margins left out). The finger touches only after 24 px of scrolling (never a
+tap), starts at the pointer kept out of the window's outer quarters, follows 1:1 in layout pixels, is lifted
+12 px from an edge (a new touch after 24 px more), on the axis stop and after 150 ms at rest (never a long
+press); the pointer goes back where it was. Wayfire 0.9 supports IGNORE only for button, key and touch-down
+events, so taken axis events go on with delta 0 (the client sees an axis stop). Any other pointer motion or
+click lifts the finger first. Mouse wheels are untouched. Not tried on a real touchpad yet: the 1:1 scale
+(Wayfire's touchpad scroll speed may apply after the signal), how Android flings at the edge lift.
 
 ## Open to-do list
 
