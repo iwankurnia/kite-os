@@ -303,20 +303,29 @@ def parse_clip_line(line):
 
 def parse_event(line):
     """One line of the events stream -> a dict with "type" ("hello", "posted",
-    "removed", "ringer"), or None for anything else. hello and ringer carry
-    "ringer" (normal, vibrate, silent or None). A posted notification has key,
+    "removed", "ringer", "apps"), or None for anything else. hello and ringer
+    carry "ringer" (normal, vibrate, silent or None). hello and apps carry
+    "apps" (companion 1.0.29+): what the apps shown here are doing, as
+    {"typing": [...], "players": [...], "videos": [...]} (shown_apps), or None
+    when hello comes from an older companion that does not say it. A posted
+    notification has key,
     package, app, title, text, when, actions [{index, title}] and maybe a
     picture (PNG in base64)."""
     try:
         doc = json.loads(line)
     except (ValueError, TypeError):
         return None
-    if not isinstance(doc, dict) or doc.get("type") not in ("hello", "posted", "removed", "ringer"):
+    if not isinstance(doc, dict) or doc.get("type") not in ("hello", "posted", "removed", "ringer", "apps"):
         return None
+    if doc["type"] == "apps":
+        return {"type": "apps", "apps": shown_apps(doc) or shown_apps({})}
     if doc["type"] in ("hello", "ringer"):
         # the ringer as it is when the stream opens, and each time it changes
         mode = doc.get("ringer" if doc["type"] == "hello" else "mode")
-        return {"type": doc["type"], "ringer": mode if mode in RINGER_MODES else None}
+        event = {"type": doc["type"], "ringer": mode if mode in RINGER_MODES else None}
+        if doc["type"] == "hello":
+            event["apps"] = shown_apps(doc.get("apps"))
+        return event
     if not isinstance(doc.get("key"), str) or not doc["key"]:
         return None
     if doc["type"] == "removed":
@@ -334,6 +343,30 @@ def parse_event(line):
 
 JPEG_MAGIC = b"\xff\xd8\xff"
 MAX_THUMB = 512 * 1024
+
+
+PACKAGE_RE = re.compile(r"[A-Za-z0-9_.]{1,200}")
+
+
+APP_KINDS = ("typing", "players", "videos")
+
+
+def packages_of(value):
+    """A list of package names: names only (letters, digits, dots and
+    underscores), sorted; [] when it is not a list."""
+    if not isinstance(value, list):
+        return []
+    return sorted({p for p in value if isinstance(p, str) and PACKAGE_RE.fullmatch(p)})
+
+
+def shown_apps(value):
+    """What the companion says the apps shown here are doing (owner,
+    2026-12-09): "typing" (the focus is a text field), "players" (a media
+    player, playing or paused), "videos" (a video view covers half the
+    window); each a sorted list of packages. None when VALUE is not that."""
+    if not isinstance(value, dict):
+        return None
+    return {kind: packages_of(value.get(kind)) for kind in APP_KINDS}
 
 
 def parse_frames(data, good, max_size):

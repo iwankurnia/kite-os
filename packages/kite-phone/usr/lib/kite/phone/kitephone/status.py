@@ -139,7 +139,7 @@ def parse_media(lines):
     return None
 
 
-MEDIA_KEYS = ("play-pause", "next", "previous")
+MEDIA_KEYS = ("play-pause", "next", "previous", "rewind", "fast-forward")   # the last two: Left and Right in an app window
 
 
 def media_key_args(key):

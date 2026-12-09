@@ -50,6 +50,39 @@ def picture_dir():
     return os.path.join(base, "kite", "phone-notes")
 
 
+def apps_dir():
+    """Where kite-phone-keys (the compositor) reads what the phone's apps
+    are doing: one file per phone, named by its id."""
+    base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    return os.path.join(base, "kite", "phone-apps")
+
+
+APP_LINES = (("typing", "typing"), ("players", "player"), ("videos", "video"))
+
+
+def write_apps(phone_id, apps):
+    """The companion says (hello, apps) what the apps shown here are doing:
+    one line per app and kind in the phone's file, "typing <package>",
+    "player <package>" or "video <package>". None (an older companion, or
+    the events stream gone): no file, so kite-phone-keys leaves the keys to
+    the apps in that phone's windows (owner, 2026-12-09: the arrows and
+    Space are the phone's only with a video, a typing key is never lost)."""
+    path = os.path.join(apps_dir(), phone_id)
+    try:
+        if apps is None:
+            os.unlink(path)
+            return
+        os.makedirs(apps_dir(), mode=0o700, exist_ok=True)
+        tmp = path + ".new"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("".join("%s %s\n" % (word, p) for kind, word in APP_LINES for p in apps.get(kind, [])))
+        os.replace(tmp, path)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        print("kite-phone: apps state: %s" % e, flush=True)
+
+
 def note_body(text):
     """A notification's words for the shell's body (it takes simple markup)."""
     return escape(text or "", quote=False)
@@ -78,6 +111,12 @@ class PhoneExtras:
         self.clip_last = None         # the text last shared (either way): not sent back
         self.clip_pending = None      # (text, GLib source) waiting to go to the phone
         self.ringer_known = {}        # phone id -> its ringer as the events stream last said
+        # apps files an agent that ended without tidying up left behind
+        try:
+            for name in os.listdir(apps_dir()):
+                os.unlink(os.path.join(apps_dir(), name))
+        except OSError:
+            pass
 
     # ------------------------------------------------------------ helpers
     @staticmethod
@@ -175,11 +214,13 @@ class PhoneExtras:
 
     def events_off(self, phone_id):
         self.ringer_known.pop(phone_id, None)
+        write_apps(phone_id, None)
         self.stop_proc(self.events.pop(phone_id, None))
 
     def on_events_end(self, phone_id, entry):
         if self.events.get(phone_id) is entry and not entry.get("stopping"):
             del self.events[phone_id]
+            write_apps(phone_id, None)
             # it ended by itself with the phone still there (the companion
             # was updated, a hiccup): again in a while, not in a loop
             def again():
@@ -193,6 +234,10 @@ class PhoneExtras:
         event = companion.parse_event(line)
         if not event:
             return
+        if event["type"] in ("hello", "apps"):
+            write_apps(phone_id, event["apps"])
+            if event["type"] == "apps":
+                return
         if event["type"] in ("hello", "ringer"):
             self.ringer_now(phone_id, event["ringer"])
             return
