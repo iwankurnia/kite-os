@@ -20,6 +20,9 @@ AGENT_GONE = ("org.freedesktop.DBus.Error.NoReply", "org.freedesktop.DBus.Error.
               "org.freedesktop.DBus.Error.NameHasNoOwner", "org.freedesktop.DBus.Error.Disconnected")
 
 APP_ID = "org.kiteos.Phone"
+# Phone settings > Restart the phone link (owner, 2026-12-10): the agent's
+# user service, stopped and started; the app's bus proxy follows the new one.
+RESTART_COMMAND = ["systemctl", "--user", "restart", "kite-phoned.service"]
 NAME, PATH, IFACE = "org.kiteos.Phone1", "/org/kiteos/Phone1", "org.kiteos.Phone1"
 
 STATE_WORDS = {
@@ -628,6 +631,11 @@ def make_app():
                 "Carry on over Wi-Fi", "Moves the connection to Wi-Fi through the cable, without pairing "
                 "again; then you can unplug it.", control=to_wifi))
             self.wifi_row.set_no_show_all(True)
+            self.restart_button = kiteui.pill_button("Restart", compact=True)
+            self.restart_button.connect("clicked", self.on_restart_link)
+            self.conn_card.add_row(kiteui.Row(
+                "Restart the phone link", "When sound, apps or notifications get stuck. The phone's open "
+                "apps here close, and it connects again by itself.", control=self.restart_button))
             help_text = kiteui.label(
                 "The phone connects by itself when Wireless debugging is on and both are on the same "
                 "Wi-Fi, or when it is plugged in with USB debugging on. Its apps show in Start only "
@@ -1045,6 +1053,39 @@ def make_app():
             self.call("Reconnect", self.phone["id"])
             # the agent says Changed when it connects, or a Message when it cannot
             GLib.timeout_add_seconds(8, lambda: (self.refresh(), False)[1])
+
+        def on_restart_link(self, *_):
+            """Restart the phone service (kite-phoned), off the main loop; the
+            agent reconnects the phone and says Changed when it is back."""
+            self.restart_button.set_sensitive(False)
+            self.restart_button.set_label("Restarting...")
+
+            def back(*_):
+                self.restart_button.set_label("Restart")
+                self.restart_button.set_sensitive(True)
+                self.refresh()
+                return False
+
+            def done(proc, res):
+                try:
+                    ok = proc.wait_check_finish(res)
+                except GLib.Error:
+                    ok = False
+                if not ok:
+                    self.show_banner("The phone link could not be restarted.", "error")
+                    back()
+                    return
+                # give the new agent a moment to find the phone before the buttons come back
+                GLib.timeout_add_seconds(3, back)
+
+            try:
+                proc = Gio.Subprocess.new(RESTART_COMMAND, Gio.SubprocessFlags.STDOUT_SILENCE
+                                          | Gio.SubprocessFlags.STDERR_SILENCE)
+            except GLib.Error as e:
+                self.show_banner("The phone link could not be restarted: %s" % e.message, "error")
+                back()
+                return
+            proc.wait_check_async(None, done)
 
         def show_state_line(self):
             self.phone_state.set_text(getattr(self, "state_line", "") + self.link_words)

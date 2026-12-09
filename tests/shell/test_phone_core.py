@@ -647,3 +647,19 @@ def test_frame_rate_read_from_scrcpy():
 def test_scrcpy_lines_come_as_they_are_written():
     assert sessions.line_buffered(["scrcpy", "-x"], lambda n: "/usr/bin/stdbuf") == ["/usr/bin/stdbuf", "-oL", "scrcpy", "-x"]
     assert sessions.line_buffered(["scrcpy"], lambda n: None) == ["scrcpy"]
+
+
+def test_phone_settings_can_restart_the_phone_link():
+    """Phone settings > Restart the phone link (owner, 2026-12-10): the agent's
+    user service, run off the main loop, the button busy until it is back."""
+    with open(os.path.join(PHONE, "kite-phone"), encoding="utf-8") as f:
+        app = f.read()
+    assert 'RESTART_COMMAND = ["systemctl", "--user", "restart", "kite-phoned.service"]' in app
+    assert '"Restart the phone link"' in app and "control=self.restart_button" in app
+    body = app[app.index("def on_restart_link"):app.index("def show_state_line")]
+    assert "Gio.Subprocess.new(RESTART_COMMAND" in body and "wait_check_async" in body
+    assert 'set_label("Restarting...")' in body and "set_sensitive(False)" in body
+    assert "subprocess.run" not in body          # never blocks the window
+    # the unit it restarts is the one the package ships
+    unit = os.path.join(ROOT, "packages", "kite-phone", "usr", "lib", "systemd", "user", "kite-phoned.service")
+    assert os.path.isfile(unit)

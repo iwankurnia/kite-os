@@ -1045,6 +1045,22 @@ In short:
 
 ## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
 
+- **2.1.23 (2026-12-10), kite-shell 2.1.18 + kite-phone 1.2.9:** (1) the phone's sound stayed on the earbuds after
+  switching to the speaker. scrcpy (static SDL 3.4.18) opens the default output by its name, so its stream carries
+  `target.object = <sink>`; WirePlumber 0.5's lutils.checkFollowDefault would give it `target.node = -1` (follow the
+  default, as PulseAudio did), but only when the linked target IS the default node, and KiteOS's smart filters
+  (kite.headphones.input, kite.speaker.input) sit in between, so the check never matched; SDL itself never migrated
+  (watched with pactl: the stream stayed pinned after the default changed). kite-shell ships
+  /usr/share/wireplumber/scripts/kite/follow-default.lua (a select-target hook before
+  linking/find-defined-target: an audio stream whose own target names the real default, via
+  lutils.findDefaultLinkable, gets target.node -1 in the default metadata; skips node.link-group filters,
+  dont-move, dont-reconnect and streams with a target already in the metadata) and
+  wireplumber.conf.d/60-kite-follow-default.conf, which adds it as a WANT of policy.standard through
+  wireplumber.components.rules (a profile "optional" entry loads nothing unless wanted; "required" would stop
+  WirePlumber on a script error). Tried live: Buds → speaker → Buds, the phone followed both ways through the
+  filters. Note `pw-metadata 0` lists only subject 0; use `pw-metadata -n default <id>`. (2) KiteOS Phone ›
+  Phone settings › Connection › "Restart the phone link": `systemctl --user restart kite-phoned.service` through
+  Gio.Subprocess (async), the button busy for ~3 s after; the bus proxy follows the new agent. Tried live.
 - **2.1.17 (2026-12-09), audit follow-ups (owner's picks), kite-shell 2.1.16; built by four parallel helpers, each
   tried live by the owner:** (1) Screenshot records video: kiteapps/screenrec.py builds `setpriv --pdeathsig INT --
   wf-recorder [-g geometry] -c h264_vaapi -d /dev/dri/renderD128` (software `libx264 -p preset=veryfast -x yuv420p`
