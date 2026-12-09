@@ -1,6 +1,7 @@
 // Checks kite-phone-keymap.hpp, what kite-phone-keys does with each key in a
 // phone window. Exit status 0 when every case holds; each failure is printed.
 #include <cstdio>
+#include <initializer_list>
 
 #include "kite-phone-keymap.hpp"
 
