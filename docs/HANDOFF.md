@@ -1252,8 +1252,10 @@ Android phone apps as KiteOS windows through scrcpy. Plan, decisions and status:
 
 Android 13 (LineageOS 20) apps as KiteOS windows through Waydroid 1.6.3. Planned with the owner the same day
 (decisions in [android/PLAN.md](android/PLAN.md), user guide [android/USING.md](android/USING.md), release-note
-draft [android/RELEASE-NOTE-DRAFT.md](android/RELEASE-NOTE-DRAFT.md)). Built on the Windows laptop in a worktree
-of v2.x, **uncommitted** until the owner has reviewed the diff; tried in the VMware test VM only.
+[release-notes/2.1.18.md](release-notes/2.1.18.md)). Built on the Windows laptop (commit a08e344 on v2.x) and
+**released in 2.1.18** (2026-12-09); tried in the VMware test VM only, not yet on a real computer. Copy and paste
+between Android and KiteOS (Waydroid's clipboard through `pyshim/pyclip.py`) is built but was not tried end to end,
+so the release note leaves it out.
 
 - **Package:** `packages/kite-android` (1.0.0): the agent `kite-androidd` (user service, D-Bus
   `org.kiteos.Android1`, ends after 2 idle minutes), the manager `kite-android` ("Android Subsystem"),
