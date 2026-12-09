@@ -1392,6 +1392,24 @@ Tried in the VM: the list, defaults, ~/Projects and ~/DCIM switched on (Android 
 switching off while Android runs unmounts at once, the switch in the window. Not done: a folder made while the
 window is open appears at its next refresh (no folder watcher, for the battery).
 
+### Phone window keys for videos (2026-12-10, KiteOS 2.1.19, kite-phone 1.2.5, plug-ins 0.5.19)
+
+Owner: with a video in a phone app's window, Up/Down swipe 40 % of the window's height from the centre (Down:
+the finger goes up), Space plays and pauses, Left/Right rewind and go forward; Ctrl+Up/Down one wheel step in
+every phone window; everywhere else, and while a text field has the focus, the keys are the app's. The rules
+are in `kite-phone-keymap.hpp` (meson test `phone-keymap`), the swipe numbers in `kite-phone-swipe.hpp`;
+kite-phone-windows carries the same rules in `Core/PhoneKeymap.cs`. Companion 1.0.29 says on the events stream
+which apps shown here are typed in, have a media player (its media sessions, needs notification access) or
+show a video view covering half the window; kite-phone writes it to `$XDG_RUNTIME_DIR/kite/phone-apps/<phone>`
+("typing|player|video <package>" lines), which the plug-in reads per key press. No file (older companion, the
+mirror, the stream gone): only Ctrl+Up/Down are taken. Space in a video app with no player taps the middle.
+Battery: the companion looks at the windows only while the computer streams apps, 150 ms after things settle;
+players through Android's callbacks. Tested: meson 10/10 and the phone shell tests in the rig. Not yet on a
+real phone: whether apps honour rewind/fast-forward, and how well the video-view check finds TikTok-style
+players. Audited, not built: two-finger touchpad scrolling as a finger on the phone (owner asked for the audit
+first; plan: start under the pointer, press only after movement, lift on axis stop or idle, follow natural
+scrolling).
+
 ## Open to-do list
 
 0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;
