@@ -14,8 +14,8 @@ after Android has stopped and nobody asks. It:
   (lifecycle.py);
 - turns Waydroid's launchers into KiteOS ones (launchers.py), when Waydroid
   writes them (a file monitor while Android runs);
-- runs setup, Update Android and Erase through pkexec (helper.py) and passes
-  their progress on.
+- runs setup, Update Android, Erase and ARM translation on/off through
+  pkexec (helper.py, arm.py) and passes their progress on.
 """
 import json
 import os
@@ -28,7 +28,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
-from . import launchers, lifecycle, paths, pins, shares  # noqa: E402
+from . import arm, launchers, lifecycle, paths, pins, shares  # noqa: E402
 
 BUS_NAME = "org.kiteos.Android1"
 PATH = "/org/kiteos/Android1"
@@ -57,6 +57,10 @@ XML = """
       <arg type="s" name="key" direction="in"/><arg type="b" name="on" direction="in"/>
     </method>
     <method name="ReadAndroidId"/>
+    <method name="SetArm">
+      <arg type="b" name="on" direction="in"/><arg type="s" name="translator" direction="in"/>
+    </method>
+    <method name="ArmFromFile"><arg type="s" name="path" direction="in"/></method>
     <signal name="Changed"/>
     <signal name="Message"><arg type="s" name="kind"/><arg type="s" name="text"/></signal>
   </interface>
@@ -120,6 +124,7 @@ class Agent:
         self.monitor = None              # Gio.FileMonitor on Waydroid's launchers
         self.helper = None               # pkexec'd helper running
         self.android_id = ""
+        self.arm_failed = False          # the last ARM download failed: offer "Use an archive file"
         self.first_start = False
         self.after_stop = []             # callables to run when Android has stopped
         self.last_call = time.monotonic()
@@ -177,11 +182,22 @@ class Agent:
             "shares": [{"key": k, "label": label, "folder": folder, "android": android, "on": on}
                        for k, label, folder, android, on in shares.rows()],
             "android_id": self.android_id,
+            "arm": self.arm_status(),
             "register_url": REGISTER_URL,
             "freeze_after": lifecycle.FREEZE_AFTER,
             "stop_after": lifecycle.STOP_AFTER,
             "stop_after_saving": lifecycle.STOP_AFTER_SAVING,
         })
+
+    def arm_status(self):
+        """What the Android Subsystem shows about ARM translation."""
+        pinned = pins.load(arm.PINS)
+        have = arm.installed()
+        name = have["name"] if have else arm.choose()
+        tr = arm.translator(pinned, name) if name else None
+        return {"on": bool(have), "name": name, "label": tr["label"] if tr else "",
+                "for": tr["for"] if tr else "", "size": tr["size"] if tr else 0,
+                "source": tr["source"] if tr else "", "available": bool(tr), "failed": self.arm_failed}
 
     def set_state(self, state, error=None):
         self.state = state
@@ -676,7 +692,7 @@ class Agent:
             self.after_stop.append(then)
             self.stop()
 
-    def run_setup(self, args, erase=False, start_after=False):
+    def run_setup(self, args, erase=False, start_after=False, stdin_path=None):
         """ARGS for kite-android-setup. ERASE: the user's Android data goes
         afterwards (a change between Android only and With Google Play: the
         two cannot share it). START_AFTER: Android's first start follows
@@ -695,9 +711,16 @@ class Agent:
                 self.run_setup(["erase"], start_after=True)
                 return
             self.state = "stopped" if pins.installed() else "unset"
+            if args[0] in ("arm-on", "arm-file"):
+                self.arm_failed = not ok
             if not ok:
                 self.error = out or "Setting up Android did not work."
                 self.message("error", self.error, True)
+            elif args[0] in ("arm-on", "arm-file"):
+                self.message("info", "ARM translation is on. Apps made only for phones can be installed now; "
+                             "Android starts with it the next time you open an app.")
+            elif args[0] == "arm-off":
+                self.message("info", "ARM translation is off.")
             elif args[0] == "update":
                 self.message("info", "Android is updated.")
             elif args[0] == "install" or start_after:
@@ -707,11 +730,40 @@ class Agent:
             self.changed()
             self.arm_exit()
 
-        self.run_helper(paths.SETUP, args, finished, progress=True)
+        self.run_helper(paths.SETUP, args, finished, progress=True, stdin_path=stdin_path)
+
+    def m_SetArm(self, on, name):
+        """ARM translation on (the translator for this processor, or NAME:
+        LIBNDK or LIBHOUDINI) or off. Android stops for it."""
+        if not pins.installed():
+            raise Failure("Set Android up first.")
+        if self.state == "setting-up":
+            raise Failure("Android is being set up already.")
+        if name and name not in arm.NAMES:
+            raise Failure("Unknown translator: %s" % name)
+        if on:
+            if not name and not arm.choose():
+                raise Failure("ARM translation works on Intel and AMD processors only.")
+            args = ["arm-on"] + ([name] if name else [])
+        else:
+            args = ["arm-off"]
+        self.with_android_stopped(lambda: self.run_setup(args))
+
+    def m_ArmFromFile(self, path):
+        """ARM translation on from the person's own copy of the translator's
+        archive. The agent opens it as that person and passes it to the
+        helper on stdin: the helper never takes a path."""
+        if not pins.installed():
+            raise Failure("Set Android up first.")
+        if self.state == "setting-up":
+            raise Failure("Android is being set up already.")
+        if not os.path.isfile(path) or not os.access(path, os.R_OK):
+            raise Failure("%s cannot be read." % path)
+        self.with_android_stopped(lambda: self.run_setup(["arm-file"], stdin_path=path))
 
     def m_SetShare(self, key, on):
-        if key not in shares.KEYS:
-            raise Failure("Unknown folder: %s" % key)
+        if key not in [row[0] for row in shares.rows()]:
+            raise Failure("No such folder to share: %s" % key)
         data = shares.load_settings()
         chosen = data.get("shares") if isinstance(data.get("shares"), dict) else {}
         chosen[key] = bool(on)
@@ -737,10 +789,13 @@ class Agent:
         self.request("android-id", None)
 
     # -------------------------------------------------------------- helpers
-    def run_helper(self, program, args, done, progress=False):
+    def run_helper(self, program, args, done, progress=False, stdin_path=None):
         """pkexec PROGRAM ARGS; its JSON lines update progress, the Android
-        ID and the error; DONE(ok, error text)."""
+        ID and the error; DONE(ok, error text). STDIN_PATH: a file of the
+        person's, opened here (as them) and given to PROGRAM as stdin."""
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
+        if stdin_path:
+            launcher.set_stdin_file_path(stdin_path)
         try:
             proc = launcher.spawnv([PKEXEC, program] + list(args))
         except GLib.Error as e:

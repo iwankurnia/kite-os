@@ -1,12 +1,19 @@
-"""KiteOS folders Android apps can see (owner, 2026-12-09: Download,
-Pictures, Documents, Music and Videos by default, each one a switch to change
-later).
+"""KiteOS folders Android apps can see. Every folder in the home folder is
+listed with its own switch (owner, 2026-12-09); Downloads, Pictures,
+Documents and Music are shared until switched off, every other folder (Videos
+included) only once switched on.
 
 Each shared folder is mounted with bindfs over the matching folder of
 Android's storage (/sdcard/Download, ...) once Android runs, and unmounted
 when it stops: Android sees the files as its own (media_rw), and what an
 Android app saves there is the person's own file on the KiteOS side. A change
 of the switches applies at once (helper.share explains the timing).
+
+The usual folders go to Android's own folders of the same kind (Videos to
+Movies); any other folder goes to a folder of its own name at the top of
+Android's storage. Android's storage does not tell capitals from small
+letters, and its own folders (Android, DCIM, ...) must never be covered, so a
+name that would land on one of them gets " (KiteOS)" added.
 """
 import json
 import os
@@ -24,6 +31,11 @@ FOLDERS = (
     ("videos", "VIDEOS", "Videos", "Movies", "Videos"),
 )
 KEYS = tuple(f[0] for f in FOLDERS)
+SHARED_BY_DEFAULT = ("download", "pictures", "documents", "music")
+OTHER = "home/"                # key of any other folder: home/<its name>
+# Android's own folders at the top of its storage: never mounted over
+ANDROID_OWN = ("Android", "DCIM", "Alarms", "Audiobooks", "Notifications", "Podcasts", "Recordings",
+               "Ringtones", "Movies", "Download", "Pictures", "Documents", "Music")
 ANDROID_MEDIA_UID = 1023       # media_rw: owns Android's shared storage
 
 
@@ -43,12 +55,6 @@ def save_settings(data, path=None):
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1)
     os.replace(tmp, path)
-
-
-def shared(settings):
-    """{key: on} for every folder; all on unless switched off."""
-    chosen = settings.get("shares") if isinstance(settings.get("shares"), dict) else {}
-    return {key: bool(chosen.get(key, True)) for key in KEYS}
 
 
 def user_dirs(home_dir):
@@ -74,17 +80,60 @@ def user_dirs(home_dir):
     return out
 
 
+def usable_name(name):
+    """A folder name that can be offered: not hidden, and nothing that
+    Android's storage or the mount table would spell differently."""
+    return (bool(name) and not name.startswith(".") and "\\" not in name
+            and not any(ord(c) < 32 or ord(c) == 127 for c in name))
+
+
+def folders(home_dir):
+    """Every folder that can be shared: [(key, label, KiteOS folder,
+    Android folder, shared by default)]. The usual folders first, in their
+    usual order, then every other folder in the home folder from A to Z."""
+    dirs = user_dirs(home_dir)
+    out = [(key, label, dirs[xdg], android, key in SHARED_BY_DEFAULT)
+           for key, xdg, _default, android, label in FOLDERS]
+    taken = {os.path.realpath(d) for d in dirs.values()}
+    used = {n.casefold() for n in ANDROID_OWN}
+    try:
+        entries = list(os.scandir(home_dir))
+    except OSError:
+        entries = []
+    for entry in sorted(entries, key=lambda e: (e.name.casefold(), e.name)):
+        try:
+            if not entry.is_dir(follow_symlinks=False) or not usable_name(entry.name):
+                continue
+        except OSError:
+            continue
+        if os.path.realpath(entry.path) in taken:
+            continue
+        android, n = entry.name, 1
+        while android.casefold() in used:
+            n += 1
+            android = "%s (KiteOS)" % entry.name if n == 2 else "%s (KiteOS %d)" % (entry.name, n - 1)
+        used.add(android.casefold())
+        out.append((OTHER + entry.name, entry.name, entry.path, android, False))
+    return out
+
+
+def shared(settings, entries):
+    """{key: on} for ENTRIES (from folders()): what the person chose, else
+    the default."""
+    chosen = settings.get("shares") if isinstance(settings.get("shares"), dict) else {}
+    return {key: bool(chosen.get(key, default)) for key, _l, _f, _a, default in entries}
+
+
 def plan(home_dir, settings):
     """[(key, KiteOS folder, Android folder name)] for the switched-on
-    folders. Only folders inside the home folder are ever offered."""
-    dirs = user_dirs(home_dir)
-    on = shared(settings)
+    folders. Only folders inside the home folder are ever shared."""
+    entries = folders(home_dir)
+    on = shared(settings, entries)
     out = []
     home_real = os.path.realpath(home_dir)
-    for key, xdg, _default, android, _label in FOLDERS:
+    for key, _label, folder, android, _default in entries:
         if not on[key]:
             continue
-        folder = dirs[xdg]
         real = os.path.realpath(folder)
         if not real.startswith(home_real + os.sep):
             continue
@@ -95,6 +144,6 @@ def plan(home_dir, settings):
 def rows(home_dir=None, settings=None):
     """For the Android app: [(key, label, KiteOS folder, Android folder, on)]."""
     home_dir = home_dir or paths.home()
-    dirs = user_dirs(home_dir)
-    on = shared(settings if settings is not None else load_settings())
-    return [(key, label, dirs[xdg], android, on[key]) for key, xdg, _d, android, label in FOLDERS]
+    entries = folders(home_dir)
+    on = shared(settings if settings is not None else load_settings(), entries)
+    return [(key, label, folder, android, on[key]) for key, label, folder, android, _d in entries]

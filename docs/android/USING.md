@@ -58,9 +58,11 @@ because Android tells them it is not a certified phone.
 - **Uninstalling:** each app's **…** menu in the Android Subsystem has **App info** and **Uninstall**.
 - **Android's own apps** (Settings, Files, Contacts and the rest) are not in Start. They are under **Android's own
   apps** in the Android Subsystem, and in Android's own screen.
-- **Files:** Downloads, Pictures, Documents, Music and Videos are shared with Android apps, as Android's Download,
-  Pictures, Documents, Music and Movies. What an Android app saves there is an ordinary file in your folder. Switch
-  each folder on or off under **Shared folders** in the Android Subsystem; the change applies at once.
+- **Files:** **Shared folders** in the Android Subsystem lists every folder in your home folder, each with its own
+  switch; the change applies at once. Downloads, Pictures, Documents and Music are shared until you switch them off,
+  as Android's Download, Pictures, Documents and Music; every other folder only once you switch it on. Videos
+  becomes Android's Movies, any other folder a folder of its own name in Android (with " (KiteOS)" added when the
+  name is one of Android's own, such as DCIM). What an Android app saves there is an ordinary file in your folder.
 - **Clipboard:** text copied in an Android app can be pasted in KiteOS, and the other way round.
 - **Internet:** Android uses the computer's connection.
 
@@ -77,6 +79,24 @@ Android runs only while one of its apps is open.
 So Android apps do not run, sync or show notifications in the background. That is the price of the battery rule,
 chosen on purpose. Nothing of Android runs while no Android window is open, apart from a small KiteOS agent that
 waits for you to open one and ends after two idle minutes.
+
+## Apps made for phones (ARM)
+
+Most phones have ARM processors, and some Android apps (many games, media and messaging apps) carry code made
+only for them. Such an app does not install, or closes at once, until **ARM translation** is on: in the Android
+Subsystem, under **Apps made for phones**, switch **ARM translation** on.
+
+- KiteOS downloads a translator for your processor: Google's **libndk_translation** on AMD (18 MB), Intel's
+  **libhoudini** on Intel (75 MB). KiteOS cannot include either itself: they are Google's and Intel's own software,
+  kept by the Android community on GitHub, and neither company checks or supports them there. KiteOS checks every
+  file against the copy it audited for this release (see [ARM.md](ARM.md)).
+- Android stops while the translator is installed, and starts with it the next time you open an app.
+- Translated apps are slower, and use more battery while they are open, than apps made for computers.
+- Switching it off removes the translator; apps made only for phones then stop working, but they and their data
+  stay.
+- If the download does not work (the copies on GitHub have gone), **Use an archive file…** takes the translator's
+  archive (.zip) if you have it; every file in it is still checked.
+- An app that starts ARM programs of its own (rare) still does not work: see [ARM.md](ARM.md), binfmt_misc.
 
 ## Changing or removing it
 
@@ -99,14 +119,19 @@ androidctl open PACKAGE        # open an app in its own window
 androidctl full                # Android's own screen in one window
 androidctl install FILE.apk    # install an app file
 androidctl stop                # stop Android now
+androidctl shares              # every folder that can be shared, and which are
 androidctl share pictures off  # stop sharing a folder (download, pictures, documents, music, videos)
+androidctl share ~/Projects on # share any other folder of your home folder
+androidctl arm on              # ARM translation on (off: androidctl arm off)
+androidctl arm file X.zip      # ARM translation from your own copy of the translator's archive
 ```
 
 ## Known limits
 
 - Android apps do not run in the background (see Battery).
 - Apps that need a certified device, Google's SafetyNet or Play Integrity may refuse to run.
-- Only apps built for x86-64 (or that ship an x86-64 version) run. Apps only for phones' ARM processors do not.
+- Apps made only for phones' ARM processors need **ARM translation** (above), on Intel and AMD processors. Some
+  still do not work with it, and those that do are slower.
 - Graphics are drawn by the processor in a virtual machine and on computers whose graphics Android cannot use
   directly. Apps work but heavy games are slow there.
 - Closing Android's own screen (**Open Android**) has, once in our tests, stopped Android's graphics. Apps then

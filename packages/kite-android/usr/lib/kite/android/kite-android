@@ -30,7 +30,8 @@ STATE_WORDS = {
     "setting-up": "Setting up…",
     "unset": "Not set up",
 }
-WHAT_WORDS = {"system": "Android", "vendor": "Android's drivers", "fdroid": "F-Droid"}
+WHAT_WORDS = {"system": "Android", "vendor": "Android's drivers", "fdroid": "F-Droid",
+              "arm": "the ARM translator"}
 VARIANT_TEXT = {
     "VANILLA": ("Android only",
                 "Android 13 (LineageOS 20). Apps come from F-Droid, which is installed for you, "
@@ -59,6 +60,8 @@ def progress_words(p):
         return "Checking %s…" % what, frac
     if step == "unpack":
         return "Unpacking %s…" % what, frac
+    if step == "receive":
+        return "Reading the archive… %s" % size_words(done), None
     if step == "init":
         return "Preparing Android…", None
     if step == "erased":
@@ -240,7 +243,8 @@ def make_app(apks):
             else:
                 bar.set_fraction(max(0.0, min(1.0, frac)))
             self.bar, self.step = bar, kiteui.label(text, wrap=True)
-            return kiteui.page(kiteui.page_title("Setting up Android",
+            arm_step = (st.get("progress") or {}).get("what") == "arm"
+            return kiteui.page(kiteui.page_title("Setting up ARM translation" if arm_step else "Setting up Android",
                                                  "You can close this window; setting up carries on."),
                                self.step, bar,
                                kiteui.label("A download that is cut off carries on from where it stopped.",
@@ -311,6 +315,9 @@ def make_app(apks):
                                         icon="folder", control=switch))
             parts.append(card)
 
+            # ARM translation
+            parts.extend(self.arm_parts(st.get("arm") or {}))
+
             # Android itself
             parts.append(kiteui.section_label("Android"))
             card = kiteui.Card()
@@ -334,6 +341,66 @@ def make_app(apks):
                                     control=remove))
             parts.append(card)
             return kiteui.page(*parts)
+
+        def arm_parts(self, a):
+            """The "Apps made for phones" section (owner, 2026-12-09: off by
+            default, a switch here and `androidctl arm`)."""
+            parts = [kiteui.section_label("Apps made for phones")]
+            card = kiteui.Card()
+            if not a.get("available"):
+                card.add_row(kiteui.Row("ARM translation", "Not available for this computer's processor: it works "
+                                        "on Intel and AMD processors.", icon="dialog-information-symbolic"))
+                parts.append(card)
+                return parts
+            switch = Gtk.Switch(active=bool(a.get("on")))
+            switch.connect("notify::active", lambda s, _p: self.toggle_arm(s.get_active(), a))
+            card.add_row(kiteui.Row(
+                "ARM translation",
+                "Runs apps made only for phones' ARM processors, through %s (a %s download). Translated apps "
+                "are slower and use more battery while they are open." % (a["label"], size_words(a["size"])),
+                icon="applications-system-symbolic", control=switch))
+            if a.get("failed") and not a.get("on"):
+                use = kiteui.pill_button("Use an archive file…")
+                use.connect("clicked", lambda _b: self.choose_arm_file(a))
+                card.add_row(kiteui.Row("Download did not work", "If you have the translator's archive (.zip "
+                                        "from %s), KiteOS can use it; every file in it is checked." % a["source"],
+                                        icon="document-open-symbolic", control=use))
+            parts.append(card)
+            return parts
+
+        def toggle_arm(self, on, a):
+            if on == bool(a.get("on")):
+                return
+            if on:
+                ok = kiteui.confirm(
+                    self.win, "Switch ARM translation on?",
+                    "KiteOS downloads %s (%s) for your %s processor from %s, a copy kept by the Android "
+                    "community. KiteOS cannot include it: it is %s's own software, not checked or supported by "
+                    "them. KiteOS checks every file against the copy it audited for this release. Android stops "
+                    "while it is installed." % (a["label"], size_words(a["size"]), a["for"], a["source"],
+                                                "Google" if a.get("name") == "LIBNDK" else "Intel"),
+                    ok="Switch on")
+            else:
+                ok = kiteui.confirm(
+                    self.win, "Switch ARM translation off?",
+                    "Apps made only for phones stop working until it is on again; they and their data stay. "
+                    "Android stops while the translator is removed.", ok="Switch off")
+            if ok:
+                self.call("SetArm", [on, ""], "(bs)")
+            else:
+                GLib.idle_add(lambda: (self.show(), False)[1])    # the switch back as it was
+
+        def choose_arm_file(self, a):
+            dialog = Gtk.FileChooserNative.new("The translator's archive", self.win, Gtk.FileChooserAction.OPEN,
+                                               "Use", "Cancel")
+            filt = Gtk.FileFilter()
+            filt.set_name("Zip archives (.zip)")
+            filt.add_pattern("*.zip")
+            filt.add_mime_type("application/zip")
+            dialog.add_filter(filt)
+            if dialog.run() == Gtk.ResponseType.ACCEPT and dialog.get_filename():
+                self.call("ArmFromFile", [dialog.get_filename()], "(s)")
+            dialog.destroy()
 
         def apps_card(self, apps):
             card = kiteui.Card()

@@ -11,9 +11,16 @@
 #   containers of its own, both are switched off. lxc.service itself (once at
 #   start-up: AppArmor profiles, autostart containers) is left on.
 # - An agent already running for a signed-in user starts again on the new
-#   version.
+#   version. That comes first: stopping, the agent stops Android properly
+#   (thawing it first if it is paused). Stopping Waydroid's container service
+#   under a paused Android leaves a frozen container nothing can stop, and
+#   every later start then fails ("Container is already running"); seen in
+#   the VM on the 1.0.0 -> 1.1.0 upgrade, 2026-12-09.
 set -e
 if [ "$1" = configure ]; then
+    for user in $(loginctl list-users --no-legend 2>/dev/null | awk '{print $2}'); do
+        systemctl --user --machine="$user@.host" try-restart kite-androidd.service >/dev/null 2>&1 || true
+    done
     now=
     [ -d /run/systemd/system ] && now=--now
     # shellcheck disable=SC2086
@@ -22,8 +29,5 @@ if [ "$1" = configure ]; then
         # shellcheck disable=SC2086
         systemctl disable $now lxc-net.service lxc-monitord.service >/dev/null 2>&1 || true
     fi
-    for user in $(loginctl list-users --no-legend 2>/dev/null | awk '{print $2}'); do
-        systemctl --user --machine="$user@.host" try-restart kite-androidd.service >/dev/null 2>&1 || true
-    done
 fi
 exit 0

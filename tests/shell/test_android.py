@@ -1,7 +1,7 @@
 """KiteOS Android Subsystem (packages/kite-android): pins, shared folders,
 graphics by detection, launchers, the freeze-then-stop rule, Waydroid's
-config, downloads, the root helper's folder safety, kite-update's backports
-source and the parts of other packages it touches. No Waydroid, GTK or
+config, downloads, ARM translation, the root helper's folder safety,
+kite-update's backports source and the parts of other packages it touches. No Waydroid, GTK or
 network needed."""
 import hashlib
 import importlib.machinery
@@ -19,7 +19,8 @@ PKG = os.path.join(ROOT, "packages", "kite-android")
 LIB = os.path.join(PKG, "usr", "lib", "kite", "android")
 sys.path.insert(0, LIB)
 
-from kiteandroid import gpu, helper, launchers, lifecycle, paths, pins, shares  # noqa: E402
+from kiteandroid import arm, gpu, helper, launchers, lifecycle, paths, pins, shares  # noqa: E402
+import zipfile  # noqa: E402
 
 
 def load_script(name, path):
@@ -73,13 +74,47 @@ def test_shares_default_on_and_user_dirs(tmp_path):
     assert dirs["DOWNLOAD"] == os.path.join(home, "Unduhan")
     assert dirs["MUSIC"] == os.path.join(home, "Music")         # "$HOME" = turned off: the usual folder
     assert dirs["VIDEOS"] == "/srv/videos"
-    assert shares.shared({}) == {k: True for k in shares.KEYS}
+    on = shares.shared({}, shares.folders(home))
+    assert [k for k in shares.KEYS if on[k]] == ["download", "pictures", "documents", "music"]
     # only folders inside the home folder are ever shared
     plan = shares.plan(home, {"shares": {"pictures": False}})
     keys = [k for k, _f, _a in plan]
     assert "videos" not in keys and "pictures" not in keys
     assert ("download", os.path.join(home, "Unduhan"), "Download") in plan
     assert dict((k, a) for k, _f, a in shares.plan(home, {})).get("videos") is None
+
+
+def test_shares_every_home_folder(tmp_path):
+    home = str(tmp_path)
+    for name in ("Pictures", "Projects", "android", "Movies", "dcim", ".cache", "Back\\slash", "Desktop"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "notes.txt").write_text("x")
+    os.symlink(str(tmp_path / "Projects"), str(tmp_path / "Link"))
+    entries = shares.folders(home)
+    keys = [e[0] for e in entries]
+    # the usual five first, in order; then the rest A to Z; Pictures not twice
+    assert keys[:5] == list(shares.KEYS)
+    assert keys[5:] == ["home/android", "home/dcim", "home/Desktop", "home/Movies", "home/Projects"]
+    android = {e[0]: e[3] for e in entries}
+    # never over Android's own folders, whatever the capitals
+    assert android["home/android"] == "android (KiteOS)"
+    assert android["home/dcim"] == "dcim (KiteOS)"
+    assert android["home/Movies"] == "Movies (KiteOS)"
+    assert android["home/Projects"] == "Projects"
+    # other folders are off until switched on, and then shared
+    assert all(not on for k, on in shares.shared({}, entries).items() if k.startswith("home/"))
+    plan = shares.plan(home, {"shares": {"home/Projects": True, "videos": True}})
+    assert ("home/Projects", os.path.join(home, "Projects"), "Projects") in plan
+    assert ("videos", os.path.join(home, "Videos"), "Movies") in plan
+    rows = shares.rows(home, {"shares": {"music": False}})
+    assert [r[4] for r in rows][:5] == [True, True, True, False, False]
+
+
+def test_shares_folder_with_the_same_name_in_another_case(tmp_path):
+    for name in ("Work", "work"):
+        (tmp_path / name).mkdir()
+    android = [e[3] for e in shares.folders(str(tmp_path))[5:]]
+    assert sorted(a.casefold() for a in android) == ["work", "work (kiteos)"]
 
 
 def test_shares_android_names():
@@ -91,7 +126,7 @@ def test_shares_android_names():
 def test_shares_settings_round_trip(tmp_path):
     path = str(tmp_path / "kite" / "android.json")
     shares.save_settings({"shares": {"music": False}}, path)
-    assert shares.shared(shares.load_settings(path))["music"] is False
+    assert shares.load_settings(path)["shares"]["music"] is False
 
 
 # ----------------------------------------------------------------- gpu --
@@ -286,6 +321,164 @@ def test_space_needed():
     assert helper.needed_bytes(want) == int(1_200_000_000 * 3.5)
 
 
+# ------------------------------------------------------ ARM translation --
+SHARE = os.path.join(PKG, "usr", "share", "kite", "android")
+
+
+def test_arm_pins_and_lists_shipped():
+    pinned = pins.load(os.path.join(SHARE, "arm.conf"))
+    for name, lib, count in (("LIBNDK", "libndk_translation.so", 170), ("LIBHOUDINI", "libhoudini.so", 643)):
+        tr = arm.translator(pinned, name)
+        assert tr and tr["lib"] == lib and len(tr["urls"]) >= 2
+        # every mirror is the same pinned commit
+        commit = pinned[name + "_COMMIT"]
+        assert all(u.startswith("https://codeload.github.com/") and u.endswith("/zip/" + commit)
+                   for u in tr["urls"])
+        files = arm.file_list(name, os.path.join(SHARE, "arm", name.lower() + ".sha256"))
+        rels = [rel for _sha, rel in files]
+        assert len(files) == count and lib in [r.split("/")[-1] for r in rels]
+        # the audit: no binfmt_misc entries, start-up files or binfmt runners
+        assert not [r for r in rels if r.startswith(("etc/binfmt_misc", "etc/init")) or "binfmt" in r
+                    or r in ("bin/houdini", "bin/houdini64")]
+
+
+def test_arm_choose_by_processor(tmp_path):
+    cpu = tmp_path / "cpuinfo"
+    for vendor, want in (("AuthenticAMD", "LIBNDK"), ("GenuineIntel", "LIBHOUDINI"), ("CentaurHauls", None)):
+        cpu.write_text("processor\t: 0\nvendor_id\t: %s\nmodel name\t: x\n" % vendor)
+        assert arm.choose(str(cpu)) == want
+    assert arm.choose(str(tmp_path / "missing")) is None
+
+
+def test_arm_list_refuses_paths_outside(tmp_path):
+    bad = tmp_path / "x.sha256"
+    for row in ("%s  ../etc/passwd" % ("a" * 64), "%s  /lib/x.so" % ("a" * 64), "%s  data/x" % ("a" * 64),
+                "%s  lib/../../x" % ("a" * 64), "nothex  lib/x.so"):
+        bad.write_text(row + "\n")
+        with pytest.raises(arm.Problem):
+            arm.file_list("LIBNDK", str(bad))
+
+
+def fake_mirror(tmp_path, files, extra=None, top="vendor_x-123"):
+    """A zip shaped like the mirror's archive, and its SHA-256 list."""
+    zpath = tmp_path / "mirror.zip"
+    with zipfile.ZipFile(zpath, "w") as z:
+        for rel, data in dict(files, **(extra or {})).items():
+            z.writestr("%s/prebuilts/%s" % (top, rel), data)
+        z.writestr("%s/README.md" % top, b"readme")
+    listed = [(hashlib.sha256(data).hexdigest(), rel) for rel, data in sorted(files.items())]
+    return str(zpath), listed
+
+
+def test_arm_extract_checks_every_file_and_removes(tmp_path):
+    files = {"lib/libhoudini.so": b"x86 lib", "lib/arm/libc.so": b"arm libc", "lib64/arm64/libc.so": b"arm64"}
+    zpath, listed = fake_mirror(tmp_path, files, extra={"etc/binfmt_misc/arm_exe": b":arm_exe:..."})
+    root = tmp_path / "overlay" / "system"
+    (root / "lib").mkdir(parents=True)
+    (root / "lib" / "someone-elses.so").write_bytes(b"keep")
+    seen = []
+    arm.extract(zpath, listed, str(root), lambda d, t: seen.append((d, t)))
+    assert (root / "lib" / "arm" / "libc.so").read_bytes() == b"arm libc"
+    assert not (root / "etc").exists()                                  # binfmt never installed
+    if hasattr(os, "O_PATH"):
+        assert oct(os.stat(root / "lib" / "arm" / "libc.so").st_mode & 0o777) == "0o644"
+    assert seen[-1][0] == seen[-1][1] == sum(len(v) for v in files.values())
+    arm.remove(listed, str(root))
+    assert not (root / "lib" / "arm").exists() and not (root / "lib64").exists()
+    assert (root / "lib" / "someone-elses.so").read_bytes() == b"keep"   # not ours: stays
+
+
+def test_arm_extract_wrong_file_installs_nothing(tmp_path):
+    files = {"lib/a.so": b"good", "lib/b.so": b"good too"}
+    zpath, listed = fake_mirror(tmp_path, files)
+    listed[1] = ("0" * 64, listed[1][1])                                # the archive's b.so is not KiteOS's
+    root = tmp_path / "system"
+    with pytest.raises(arm.Problem):
+        arm.extract(zpath, listed, str(root))
+    assert not [f for _d, _s, fs in os.walk(root) for f in fs]          # not even a.so, no .kite-part
+
+
+def test_arm_extract_missing_file(tmp_path):
+    zpath, listed = fake_mirror(tmp_path, {"lib/a.so": b"a"})
+    listed.append(("1" * 64, "lib/missing.so"))
+    with pytest.raises(arm.Problem, match="missing"):
+        arm.extract(zpath, listed, str(tmp_path / "system"))
+
+
+@pytest.mark.skipif(not hasattr(os, "O_PATH"), reason="Linux only")
+def test_arm_extract_never_through_a_link(tmp_path):
+    zpath, listed = fake_mirror(tmp_path, {"lib/arm/a.so": b"a"})
+    root = tmp_path / "system"
+    (root / "lib").mkdir(parents=True)
+    (tmp_path / "elsewhere").mkdir()
+    os.symlink(str(tmp_path / "elsewhere"), str(root / "lib" / "arm"))
+    with pytest.raises(arm.Problem, match="link"):
+        arm.extract(zpath, listed, str(root))
+    assert not os.listdir(tmp_path / "elsewhere")
+
+
+def test_arm_properties_and_configure(tmp_path, monkeypatch):
+    pinned = pins.load(os.path.join(SHARE, "arm.conf"))
+    props = arm.properties("LIBHOUDINI", pinned)
+    assert props["ro.dalvik.vm.native.bridge"] == "libhoudini.so"
+    assert "arm64-v8a" in props["ro.product.cpu.abilist"]
+    assert not [k for k in props if "exec" in k]                       # binfmt stays off
+    assert arm.properties("LIBNDK", pinned)["ro.ndk_translation.version"] == "0.2.3"
+    # configure() adds them while a translator is installed, and takes them away after
+    monkeypatch.setattr(arm, "PINS", os.path.join(SHARE, "arm.conf"))
+    state = tmp_path / "arm.json"
+    monkeypatch.setattr(arm, "state_file", lambda: str(state))
+    cfg = tmp_path / "waydroid.cfg"
+    cfg.write_text("[properties]\npersist.waydroid.width = 1200\n")
+    fake_drm(tmp_path / "sys", [("renderD128", "i915", True)])
+    arm.save_installed("LIBHOUDINI", "a" * 64, str(state))
+    helper.configure(str(cfg), str(tmp_path / "sys"))
+    text = cfg.read_text()
+    assert "ro.dalvik.vm.native.bridge = libhoudini.so" in text and "persist.waydroid.width = 1200" in text
+    arm.clear_installed(str(state))
+    helper.configure(str(cfg), str(tmp_path / "sys"))
+    text = cfg.read_text()
+    assert "native.bridge" not in text and "abilist" not in text and "persist.waydroid.width = 1200" in text
+
+
+def test_arm_helper_tries_each_mirror(tmp_path, monkeypatch):
+    data = b"the archive"
+    tr = {"label": "Intel's libhoudini", "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+          "urls": ["https://codeload.github.com/gone/x/zip/c", "https://codeload.github.com/copy/x/zip/c"]}
+    asked = []
+
+    def fake_download(item, dest, what, opener=None):
+        asked.append(item["url"])
+        if "gone" in item["url"]:
+            raise OSError("HTTP Error 404: Not Found")
+        with open(dest, "wb") as f:
+            f.write(data)
+        return dest
+
+    monkeypatch.setattr(helper, "download", fake_download)
+    helper.fetch_translator(tr, str(tmp_path / "a.zip"))
+    assert asked == tr["urls"] and (tmp_path / "a.zip").read_bytes() == data
+    tr["urls"] = tr["urls"][:1]
+    with pytest.raises(helper.Failure, match="Use an archive file"):
+        helper.fetch_translator(tr, str(tmp_path / "b.zip"))
+
+
+def test_arm_helper_receive(tmp_path, capsys):
+    helper.receive(io.BytesIO(b"zipbytes"), str(tmp_path / "in.zip"))
+    assert (tmp_path / "in.zip").read_bytes() == b"zipbytes"
+    with pytest.raises(helper.Failure):
+        helper.receive(io.BytesIO(b""), str(tmp_path / "empty.zip"))
+    with pytest.raises(helper.Failure, match="too big"):
+        helper.receive(io.BytesIO(b"x" * 10), str(tmp_path / "big.zip"), limit=5)
+
+
+def test_arm_helper_commands(capsys):
+    # only the two translator names, never a path
+    assert helper.main_setup(["kite-android-setup", "arm-on", "/tmp/x.zip"]) == 2
+    assert helper.main_setup(["kite-android-setup", "arm-file", "../x"]) == 2
+    assert helper.main_setup(["kite-android-setup", "arm-off", "now"]) == 2
+
+
 # ------------------------------------------------ helper: folder safety --
 @pytest.mark.skipif(not hasattr(os, "O_PATH"), reason="Linux only")
 def test_open_dir_refuses_links(tmp_path):
@@ -461,6 +654,7 @@ def test_kite_phone_ignores_waydroid():
 def test_package_files():
     control = open(os.path.join(PKG, "DEBIAN", "control"), encoding="utf-8").read()
     assert "Package: kite-android" in control and "waydroid (>= 1.6.3)" in control
+    assert "Version: 1.1.0" in control
     policy = open(os.path.join(PKG, "usr", "share", "polkit-1", "actions", "org.kiteos.android.policy"),
                   encoding="utf-8").read()
     # the no-password action is only the start/stop helper
@@ -474,6 +668,10 @@ def test_package_files():
     for name in ("Waydroid.desktop", "waydroid.app.install.desktop", "waydroid.market.desktop"):
         assert name in preinst
         assert os.path.isfile(os.path.join(PKG, "usr", "share", "applications", name))
+    # an upgrade restarts the agents (which stop Android, thawing it first) before Waydroid's container
+    # service is stopped: the other way round leaves a frozen container nothing can stop
+    postinst = open(os.path.join(PKG, "DEBIAN", "postinst"), encoding="utf-8").read()
+    assert postinst.index("try-restart kite-androidd.service") < postinst.index("disable $now waydroid-container")
     modprobe = open(os.path.join(PKG, "etc", "modprobe.d", "kite-android.conf"), encoding="utf-8").read()
     assert "devices=binder,hwbinder,vndbinder" in modprobe
 

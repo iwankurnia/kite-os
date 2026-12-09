@@ -1334,6 +1334,64 @@ so the release note leaves it out.
     `/usr` dated 2026-12-07, before this work). Check whether the vmtest build (or the release ISO) makes them
     so; Debian has 755.
 
+### ARM translation (2026-12-09, KiteOS 2.1.19, kite-android 1.1.0)
+
+Apps made only for phones' ARM processors, through a native bridge in Android. Audit, decisions and design in
+[android/ARM.md](android/ARM.md); user side in [android/USING.md](android/USING.md); release note
+[release-notes/2.1.19.md](release-notes/2.1.19.md).
+
+- **Decisions (owner):** by processor (libndk_translation on AMD, libhoudini on Intel); downloaded on switch-on,
+  never shipped (asked to pack them first; withdrawn after the licence fact check: libndk's licence allows
+  redistribution only with the sale of an AMD processor, libhoudini has none); binfmt_misc left out; a switch in
+  the manager, off by default, plus `androidctl arm on|off|file`.
+- **Code:** `kiteandroid/arm.py` (pins, per-file lists, extraction checked file by file, removal), helper
+  `arm-on` / `arm-file` (stdin, the agent opens the person's file) / `arm-off`, agent `SetArm` and
+  `ArmFromFile` and an `arm` block in `Status`, the manager's "Apps made for phones" section.
+  Pins: `/usr/share/kite/android/arm.conf` and `arm/{libndk,libhoudini}.sha256` (170 and 643 files).
+- **Tried in the VMware VM (Intel, so libhoudini), from the released 2.1.18 plus kite-android 1.1.0:**
+  - Switching on: 18 s (75 MB from the first mirror), 643 files and 208 MB in `/var/lib/waydroid/overlay/system`.
+    Waydroid's own `[properties]` are enough: Android reports `ro.dalvik.vm.native.bridge=libhoudini.so` and the
+    ARM ABIs, and both zygotes start with `-XX:NativeBridge=libhoudini.so`. The community script's `resetprop`
+    (a Magisk binary) is not needed.
+  - Two ARM-only F-Droid apps (picked from F-Droid's index, checked by its SHA-256): UDP Bus
+    (`libudphub.so`) and RetroDrawing (libGDX) install with `primaryCpuAbi=arm64-v8a`; RetroDrawing opens in
+    its own window and draws, with `libhoudini.so` mapped in its process. Before switching on, the same apps
+    were refused.
+  - KiteOS's binfmt_misc table stays as it was (`python3.13` only).
+  - Off: every file, empty folder, property and the state file go; the apps and their data stay.
+    "Use an archive file" (the zip given on stdin): 4 s. A zip with one byte changed in `lib64/libhoudini.so`
+    is refused ("not the file KiteOS checked") and nothing is installed. libndk: downloaded and all 170 files
+    checked, then removed again; **Android was not started with it**, because its licence allows running it
+    only on AMD processors and the VM is Intel. Nothing is left in the download cache.
+  - The switch and both confirmations in the manager window.
+- **Found and fixed on the way (also in 2.1.18):** upgrading kite-android while Android is paused left a
+  frozen container that nothing could stop (`postinst` stopped Waydroid's container service before restarting
+  the agents; a frozen container cannot be stopped), and every later start failed with "Container is already
+  running". `postinst` now restarts the agents first (they thaw and stop Android); tried again in the VM with
+  Android paused: container stopped, the next open worked. A test holds the order.
+- **Seen once, not from ARM translation:** Android's System UI crashed at the first start (KeyguardService,
+  before ARM was on) and Launcher3 crashed once inflating its recents view (Java); apps kept working.
+- **Not tried:** libndk running on a real AMD computer; a real Intel laptop; heavy games; the cost on battery
+  (only a real laptop can tell; nothing runs for it while no ARM app is open). Not proven: that the mirror's
+  files are Google's and Intel's unaltered builds (ARM.md says how that could be checked).
+- **Tooling:** `tests/vmware/kitevmw.ps1 put` (Windows OpenSSH `scp`) failed with exit 1 this time while `ssh`
+  worked; Git Bash's own `scp` with the same key worked. Not looked into.
+
+### Shared folders: every home folder (2026-12-09, KiteOS 2.1.19)
+
+Owner: list every folder of the home folder with a switch; Downloads, Pictures, Documents and Music shared by
+default (Videos no longer). `kiteandroid/shares.py` `folders()`: the five usual folders first (XDG user-dirs, as
+before), then every other visible, real (not a link) folder directly in the home folder, A to Z, key
+`home/<name>`, off by default. Another folder goes to a top-level Android folder of its own name; a name that
+matches one of Android's own folders (Android, DCIM, Movies, ...; Android's storage ignores capitals) gets
+" (KiteOS)" so Android's own folders are never covered. `androidctl shares` lists them; `androidctl share`
+takes a key, a folder name or a path. Settings key stays `shares` in `~/.config/kite/android.json`; on a
+computer where Videos was never switched by hand it is now off (said in the release note).
+Tried in the VM: the list, defaults, ~/Projects and ~/DCIM switched on (Android shows `Projects` and
+`DCIM (KiteOS)`, its own DCIM untouched), a file saved from Android lands in ~/Projects as the person's own,
+switching off while Android runs unmounts at once, the switch in the window. Not done: a folder made while the
+window is open appears at its next refresh (no folder watcher, for the battery).
+
 ## Open to-do list
 
 0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;

@@ -7,6 +7,14 @@ kite-androidd. Two programs, two polkit actions (org.kiteos.android.policy):
                                              (apps and data are kept)
   kite-android-setup erase                   the calling user's Android apps
                                              and data (images kept)
+  kite-android-setup arm-on [LIBNDK|LIBHOUDINI]  ARM translation on: download
+                                             the translator for this processor
+                                             (or the one named), check each
+                                             file, put it in Android (arm.py)
+  kite-android-setup arm-file [NAME]         the same from an archive on stdin
+                                             (the person's own copy; the
+                                             agent opens it as that person)
+  kite-android-setup arm-off                 ARM translation off: its files go
       (an administrator's password once: auth_admin_keep)
 
   kite-android-run prepare                   before Android starts: no shared
@@ -36,7 +44,7 @@ import time
 import urllib.request
 import zipfile
 
-from . import gpu, paths, pins, shares
+from . import arm, gpu, paths, pins, shares
 
 USER_AGENT = "KiteOS-Android-Subsystem"
 CHUNK = 1 << 20
@@ -53,7 +61,10 @@ BINDFS = os.environ.get("KITE_BINDFS", "bindfs")
 # (owner, 2026-12-09); Waydroid's own "freeze when the screen times out" off:
 # kite-androidd freezes and stops Android itself, by the windows.
 PROPERTIES = {"persist.waydroid.multi_windows": "true", "persist.waydroid.suspend": "false"}
-KITE_KEYS = set(PROPERTIES) | set(gpu.SOFTWARE_PROPS)
+KITE_KEYS = set(PROPERTIES) | set(gpu.SOFTWARE_PROPS) | arm.KEYS
+# What each download is called in a failure message.
+WHAT_NAMES = {"system": "Android image", "vendor": "Android drivers image", "fdroid": "F-Droid app",
+              "arm": "ARM translator"}
 
 
 def emit(**fields):
@@ -139,8 +150,8 @@ def download(item, dest, what, opener=None):
     emit(step="check", what=what, done=0, total=item["size"])
     if sha256_of(part, what) != item["sha256"]:
         os.unlink(part)
-        raise Failure("The downloaded %s image is damaged (its checksum is wrong). "
-                      "Try again." % what)
+        raise Failure("The downloaded %s is damaged (its checksum is wrong). "
+                      "Try again." % WHAT_NAMES.get(what, what))
     os.replace(part, dest)
     return dest
 
@@ -195,7 +206,14 @@ def configure(cfg_path=None, sys_root=None):
     choice = gpu.choose(sys_root)
     for key in KITE_KEYS:
         cfg.remove_option("properties", key)
-    for key, value in dict(PROPERTIES, **choice["properties"]).items():
+    wanted = dict(PROPERTIES, **choice["properties"])
+    translator = arm.installed()
+    if translator:
+        try:
+            wanted.update(arm.properties(translator["name"]))
+        except arm.Problem:
+            pass
+    for key, value in wanted.items():
         cfg.set("properties", key, value)
     if choice["drm_device"]:
         cfg.set("waydroid", "drm_device", choice["drm_device"])
@@ -266,6 +284,104 @@ def update():
     if not have:
         raise Failure("Android is not set up yet.")
     install(have["variant"])
+
+
+# --------------------------------------------------------- ARM translation --
+
+def arm_on(name=None, stdin=None):
+    """Install the translator NAME (or the one for this processor) from its
+    pinned mirrors, or from the archive on STDIN (a binary file object), and
+    switch Android's native bridge on. Android is stopped for it; it starts
+    with the translator next time."""
+    name = name or arm.choose()
+    if not name:
+        raise Failure("ARM translation works on Intel and AMD processors only, and this computer's "
+                      "processor is neither.")
+    pinned = pins.load(arm.PINS)
+    tr = arm.translator(pinned, name)
+    if not tr:
+        raise Failure("This KiteOS release has no complete pin for %s." % name)
+    try:
+        files = arm.file_list(name)
+    except arm.Problem as e:
+        raise Failure(str(e))
+    os.makedirs(paths.CACHE_DIR, exist_ok=True)
+    zip_path = os.path.join(paths.CACHE_DIR, "arm-%s-%s.zip" % (name.lower(), tr["sha256"][:12]))
+    if free_bytes(paths.CACHE_DIR) < tr["size"] * 4:
+        raise Failure("ARM translation needs about %s of free space; this computer has %s."
+                      % (size_words(tr["size"] * 4), size_words(free_bytes(paths.CACHE_DIR))))
+    try:
+        if stdin is not None:
+            receive(stdin, zip_path)
+        else:
+            fetch_translator(tr, zip_path)
+        stop_container()
+        have = arm.installed()
+        if have and have["name"] != name:
+            arm.remove(arm.file_list(have["name"]), arm.overlay_dir())
+        emit(step="unpack", what="arm", done=0, total=1)
+        arm.extract(zip_path, files, arm.overlay_dir(),
+                    lambda done, total: emit(step="unpack", what="arm", done=done, total=total))
+    except arm.Problem as e:
+        raise Failure(str(e))
+    finally:
+        for leftover in (zip_path, zip_path + ".part"):
+            if stdin is not None or leftover == zip_path:
+                try:
+                    os.unlink(leftover)
+                except OSError:
+                    pass
+    arm.save_installed(name, tr["sha256"])
+    configure()
+    run([WAYDROID, "upgrade", "-o"])
+    emit(step="done", what="arm", done=1, total=1, name=name)
+
+
+def fetch_translator(tr, zip_path):
+    """Each pinned URL in turn (the same commit in other copies of the
+    mirror) until one gives the archive with the pinned checksum."""
+    tried = []
+    for url in tr["urls"]:
+        try:
+            download(dict(tr, url=url), zip_path, "arm")
+            return
+        except (Failure, OSError, ValueError) as e:
+            tried.append("%s: %s" % (url.split("/")[3] if url.count("/") > 3 else url, e))
+    raise Failure("%s could not be downloaded from any of its %d sources (%s). If you have its archive, "
+                  "use \"Use an archive file\" instead." % (tr["label"], len(tr["urls"]), "; ".join(tried)))
+
+
+def receive(stdin, dest, limit=1 << 30):
+    """The archive the agent passes on stdin -> DEST (at most LIMIT bytes).
+    Its files are checked one by one when they are unpacked."""
+    done = 0
+    with open(dest, "wb") as out:
+        while True:
+            block = stdin.read(CHUNK)
+            if not block:
+                break
+            done += len(block)
+            if done > limit:
+                raise Failure("That file is too big to be the translator's archive.")
+            out.write(block)
+            emit(step="receive", what="arm", done=done, total=0)
+    if not done:
+        raise Failure("No archive arrived.")
+
+
+def arm_off():
+    """Remove the translator's files and switch the native bridge off."""
+    have = arm.installed()
+    stop_container()
+    if have:
+        try:
+            arm.remove(arm.file_list(have["name"]), arm.overlay_dir())
+        except arm.Problem as e:
+            raise Failure(str(e))
+    arm.clear_installed()
+    configure()
+    run([WAYDROID, "upgrade", "-o"])
+    emit(step="done", what="arm", done=1, total=1, name="")
 
 
 # ------------------------------------------------------------ shared folders --
@@ -436,8 +552,19 @@ def main_setup(argv):
             update()
         elif argv[1:] == ["erase"]:
             erase()
+        elif argv[1:2] in (["arm-on"], ["arm-file"]) and len(argv) <= 3 and (
+                len(argv) == 2 or argv[2] in arm.NAMES):
+            caller()
+            if not pins.installed():
+                raise Failure("Android is not set up yet.")
+            arm_on(argv[2] if len(argv) == 3 else None,
+                   stdin=sys.stdin.buffer if argv[1] == "arm-file" else None)
+        elif argv[1:] == ["arm-off"]:
+            caller()
+            arm_off()
         else:
-            emit(error="usage: kite-android-setup install VANILLA|GAPPS | update | erase")
+            emit(error="usage: kite-android-setup install VANILLA|GAPPS | update | erase | "
+                       "arm-on [LIBNDK|LIBHOUDINI] | arm-file [NAME] | arm-off")
             return 2
     except (Failure, ValueError, OSError) as e:
         emit(error=str(e))

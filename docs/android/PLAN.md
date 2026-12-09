@@ -15,9 +15,10 @@ the state and measurements are in [HANDOFF.md](../HANDOFF.md#kiteos-android-subs
 | Waydroid source | Debian trixie-backports, added by `kite-update --add kite-android` for Waydroid's packages only (APT pin), taken away by `--remove`. Not on the ISO. |
 | Android image | Pinned per KiteOS release (`/usr/share/kite/android/images.conf`: URL, size, SHA-256); a newer pin offers "Update Android" and keeps apps and data. |
 | Idle | Freeze (cgroup freezer) 10 s after the last Android window closes; stop 5 min later (1 min in Battery saver). |
-| Shared folders | Downloads, Pictures, Documents, Music and Videos by default, each switchable in the manager (and `androidctl share`). |
+| Shared folders | Every folder of the home folder is listed with a switch (2.1.19); Downloads, Pictures, Documents and Music are on by default, the rest (Videos included) off. Manager and `androidctl share`. |
 | Remove | Takes everything: Android, its apps and their data, Waydroid and the backports source. |
 | Testing | Local tests in Docker, plus Waydroid and both images downloaded inside the VMware test VM. |
+| ARM translation (2.1.19) | Downloaded on switch-on, never shipped (licences); by processor: libndk_translation on AMD, libhoudini on Intel; binfmt_misc left out; a switch in the manager, off by default. Audit and design in [ARM.md](ARM.md). |
 
 Assumptions not vetoed: a root helper behind pkexec (`kite-android-run`, `kite-android-setup`) with its own polkit
 actions; Debian's `waydroid-container.service` disabled (the agent starts the container on demand); Waydroid's

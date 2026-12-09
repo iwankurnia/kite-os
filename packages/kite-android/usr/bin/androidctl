@@ -16,8 +16,16 @@ Android apps' launchers in Start and on the taskbar run).
   androidctl setup VANILLA|GAPPS set Android up: VANILLA = Android only,
                                  GAPPS = with Google Play (asks for your password)
   androidctl update              install the newer pinned Android images
-  androidctl share FOLDER on|off share a KiteOS folder with Android apps
-                                 (download, pictures, documents, music, videos)
+  androidctl shares               the folders that can be shared, and which are
+  androidctl share FOLDER on|off share a folder of your home folder with Android
+                                 apps (download, pictures, documents, music,
+                                 videos, or any folder's name or path)
+  androidctl arm on|off          ARM translation: apps made only for phones'
+                                 ARM processors (downloads the translator for
+                                 this processor; asks for your password)
+  androidctl arm on libndk|libhoudini   a particular translator (for testing)
+  androidctl arm file ARCHIVE.zip       the translator from your own copy of
+                                 its archive (when the download does not work)
 """
 import json
 import os
@@ -28,6 +36,20 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
 NAME, PATH, IFACE = "org.kiteos.Android1", "/org/kiteos/Android1", "org.kiteos.Android1"
+
+
+def share_key(word):
+    """A shared folder's key from its key (pictures), its name (Projects)
+    or its path (~/Projects)."""
+    rows = json.loads(call("Status")[0])["shares"]
+    for share in rows:
+        if word == share["key"]:
+            return word
+    path = os.path.abspath(os.path.expanduser(word))
+    for share in rows:
+        if path == share["folder"] or word == share["label"]:
+            return share["key"]
+    return word                       # the agent says it is not one
 
 
 def call(method, args=None, sig=None, timeout=30000):
@@ -52,6 +74,11 @@ def main(argv):
             st = json.loads(call("Status")[0])
             print("Android:", st["description"] or "not set up")
             print("State:  ", st["state"])
+            arm = st.get("arm") or {}
+            if arm.get("on"):
+                print("ARM:     on (%s)" % arm.get("label"))
+            elif arm.get("available"):
+                print("ARM:     off (%s for this processor)" % arm.get("label"))
             if st.get("error"):
                 print("Last error:", st["error"])
             for app in st["apps"]:
@@ -82,8 +109,16 @@ def main(argv):
             call("Setup", [rest[0].upper()], "(s)")
         elif cmd == "update" and not rest:
             call("Update")
+        elif cmd == "shares" and not rest:
+            for share in json.loads(call("Status")[0])["shares"]:
+                print("%s	%s	%s" % ("on" if share["on"] else "off", share["folder"], share["android"]))
         elif cmd == "share" and len(rest) == 2 and rest[1] in ("on", "off"):
-            call("SetShare", [rest[0], rest[1] == "on"], "(sb)")
+            call("SetShare", [share_key(rest[0]), rest[1] == "on"], "(sb)")
+        elif cmd == "arm" and rest[:1] in (["on"], ["off"]) and len(rest) <= 2 and (
+                len(rest) == 1 or (rest[0] == "on" and rest[1].lower() in ("libndk", "libhoudini"))):
+            call("SetArm", [rest[0] == "on", rest[1].upper() if len(rest) == 2 else ""], "(bs)")
+        elif cmd == "arm" and len(rest) == 2 and rest[0] == "file":
+            call("ArmFromFile", [os.path.abspath(rest[1])], "(s)")
         else:
             print(__doc__.strip(), file=sys.stderr)
             return 2
