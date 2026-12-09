@@ -232,7 +232,10 @@ def test_kite_touch_listens_after_kite_decor_and_before_kite_hang():
 
 def test_meson_builds_and_tests_kite_touch():
     meson = read(os.path.join(SRC, "meson.build"))
-    assert "version: '0.5.20'" in meson
+    # 0.5.18 or later (kite-touch maps touch and pen to the turned screen);
+    # not one exact number, so a later plug-ins release does not break this.
+    found = re.search(r"version: '(\d+)\.(\d+)\.(\d+)'", meson)
+    assert found and tuple(int(n) for n in found.groups()) >= (0, 5, 18), found
     loop = re.search(r"foreach name : \[([^\]]*)\]\n    shared_module\(name, 'src/' \+ name \+ '\.cpp',\n"
                      r"        dependencies: \[wayfire, wlroots, wfconfig\]", meson)
     assert loop and "'kite-touch'" in loop.group(1)
