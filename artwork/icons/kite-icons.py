@@ -1742,6 +1742,17 @@ app("kite-camera", [
     shp(circle(54, 58, 5), "#2A3A7A", 0.55, cast=False),
     shp(circle(49.5, 53.5, 2.6), W_, 0.75, cast=False),
     shp(circle(75, 44.5, 2.4), RED, cast=False)])
+# KiteOS Android Subsystem (kite-android, 2026-12-10): a slate phone, as the
+# device icons are, whose green screen holds a 2 x 2 grid of app tiles: "a
+# phone's apps here". Green as Android is, never its robot or its logo. The
+# Calculator is a green body with keys; this one is slate with a green screen.
+# Waydroid's own entries (Start, App Centre before it is installed) show it.
+app("kite-android", [
+    shp(rrect(36, 27.5, 36, 53, 6.5), hue(SLATE, 27.5, 80.5)),
+    shp(rrect(40.5, 33, 27, 40, 3), lg(0, 33, 0, 73, "#5FCB8E", GREEN), cast=False),
+    shp("".join(rrect(x, y, 9, 9, 2.3) for x in (43.75, 55.25) for y in (42.75, 54.25)), W_, 0.94, cast=False),
+    shp(line(50.5, 77, 57.5, 77, 2), "#9AA3B2", cast=False)])
+alias("scalable/apps/kite-android", "waydroid")
 # The symbolic set is drawn on the pixel grid like the rest of it (the
 # coloured set above turned GRID off): 1 px lines.
 GRID = True

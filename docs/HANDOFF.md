@@ -1045,6 +1045,11 @@ In short:
 
 ## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
 
+- **2.1.24 (2026-12-10), kite-shell 2.1.19:** App Centre showed a placeholder for KiteOS Android Subsystem: its
+  KITE_EXTRAS icon (and every kite-android .desktop) is `waydroid`, which only Waydroid's own package ships. The
+  KiteOS theme now draws `kite-android` (artwork/icons/kite-icons.py: a slate phone, green screen, 2 x 2 white app
+  tiles; no Android robot or logo; inside the 108-unit frame's 27–81 box) with `waydroid` as its alias, so it shows
+  before and after installing. Regenerated with `kite-icons.py ... --copies`; a fresh run equals the theme.
 - **2.1.23 (2026-12-10), kite-shell 2.1.18 + kite-phone 1.2.9:** (1) the phone's sound stayed on the earbuds after
   switching to the speaker. scrcpy (static SDL 3.4.18) opens the default output by its name, so its stream carries
   `target.object = <sink>`; WirePlumber 0.5's lutils.checkFollowDefault would give it `target.node = -1` (follow the
