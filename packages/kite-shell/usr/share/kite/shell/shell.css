@@ -280,34 +280,36 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 /* ---------------------------------------------------------------- quick settings */
 
 /* After Windows 11's (owner, 2026-12-02): 356 px wide with the border (wider, owner 2026-12-04)
- * (QUICK_WIDTH in quick.py); one 12 px step everywhere: tiles 102 x 48 three
- * a row, 12 px apart and 12 px in from the edges, the label under them (two
- * centred lines when needed); thin sliders with a round thumb, both tracks
- * the same length; a footer strip. The slider and footer glyphs line up on
- * the same 12 px edges as the tiles. The Wi-Fi and Bluetooth choosers slide
- * in inside the same card. While something plays, a now-playing card sits
+ * (QUICK_WIDTH in quick.py); Windows 11's roomy inside (owner, 2026-12-09):
+ * everything 20 px in from the card's edges, tiles 96 x 44 three a row and
+ * 12 px apart, the label under them (two centred lines when needed); thin
+ * sliders with a round thumb, both tracks the same length; a footer strip.
+ * The slider and footer glyphs line up on the same 20 px edges as the tiles.
+ * The Wi-Fi and Bluetooth choosers slide in inside the same card. While something plays, a now-playing card sits
  * 12 px above it (two cards in one pop-up, as the calendar's). */
 .kite-popup-card.kite-stack.kite-quick { min-width: 0; }
 .kite-quick .quick-main { padding: 0; }
-.kite-quick .quick-tiles { padding: 12px; }
+.kite-quick .quick-tiles { padding: 20px 20px 16px; }
 .kite-quick .quick-line { min-height: 1px; background-color: alpha(@theme_fg_color, 0.08); }
-/* 6 px on the left (the 32 px icon cell puts its glyph 12 px in), 12 px on
- * the right (the output button has no padding of its own). */
-.kite-quick .quick-sliders { padding: 12px 12px 12px 6px; }
+/* 14 px on the left (the 32 px icon cell puts its glyph 6 px further in, so
+ * 20 px from the edge), 20 px on the right (the output button has no padding
+ * of its own). */
+.kite-quick .quick-sliders { padding: 16px 20px 16px 14px; }
 .kite-quick .quick-foot {
     /* the battery button's 6 px and the 32 px buttons' 7 px round an 18 px
-     * glyph put the glyphs 12 px in */
-    padding: 6px 5px 6px 6px;
+     * glyph put the glyphs 20 px in */
+    padding: 8px 13px 8px 14px;
     border-top: 1px solid @borders;
     border-radius: 0 0 12px 12px;
     background-color: alpha(@theme_fg_color, 0.045);
 }
 
 /* Tiles: off = light neutral fill with a hairline; on = the accent. */
-/* 102 x 40, wide and low as Windows 11's; radius 40 / 8 = 5 px. */
+/* 96 x 44 (owner, 2026-12-09); a 5 px radius
+ * (owner, 2026-12-09). */
 .kite-quick .tile-face {
-    min-height: 38px;           /* 40 with the border */
-    min-width: 100px;           /* 102 with the border */
+    min-height: 42px;           /* 44 with the border */
+    min-width: 94px;            /* 96 with the border: (356 - 2 - 2 x 20 - 2 x 12) / 3 */
     border-radius: 5px;
     border: 1px solid alpha(@theme_fg_color, 0.12);
     /* a little depth, never glossy: white to about #F7F7F7 */
@@ -316,7 +318,7 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
     transition: background-color 120ms ease-out, border-color 120ms ease-out;
 }
 .kite-quick .tile-face button {
-    min-height: 38px;
+    min-height: 42px;
     min-width: 0;
     padding: 0;
     border: none;
@@ -492,12 +494,13 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 
 /* The now-playing card over quick settings (Windows 11's media flyout):
  * the player's icon and name small on top; the cover (64 px, radius 8),
- * the title and the artist, and previous / play-pause / next. 12 px in. */
-.kite-quick .media-card { padding: 10px 12px 12px; }
+ * the title and the artist, and previous / play-pause / next. 20 px in, as
+ * the tiles under it. */
+.kite-quick .media-card { padding: 14px 20px 16px; }
 /* KiteOS Phone's row above the tiles: name and link | a soft status pill */
-.kite-quick .phone-row { padding: 12px 14px; }
+.kite-quick .phone-row { padding: 14px 20px; }
 /* what the phone plays, under its row (kiteshell/quick.py PhoneCard) */
-.kite-quick .phone-media { padding: 0 14px 12px 14px; }
+.kite-quick .phone-media { padding: 0 20px 14px 20px; }
 .kite-quick .phone-status { background-color: alpha(@theme_fg_color, 0.07); border-radius: 999px; padding: 5px 11px; }
 .kite-quick .media-app { font-size: 8.5pt; color: @shell_muted; }
 .kite-quick .media-title { font-size: 10pt; font-weight: 600; }
