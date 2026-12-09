@@ -1,7 +1,9 @@
 """The side bar: places (home and the XDG folders), Recent, Trash, Devices
 (Gio.VolumeMonitor, live), Network (GVfs bookmarks and network mounts) and
 the person's GTK bookmarks. It listens to the volume monitor and the
-bookmarks file only while its window exists."""
+bookmarks file only while its window exists, and holds the shared UDisks
+client (udisks.Client) for the drive tools in a drive's right-click menu
+(Format…, Check and repair, Eject, Properties: drivetools.py)."""
 import os
 
 import gi
@@ -11,7 +13,7 @@ from gi.repository import Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from . import names, trash  # noqa: E402
+from . import drivetools, names, trash, udisks  # noqa: E402
 
 BOOKMARKS = os.path.expanduser("~/.config/gtk-3.0/bookmarks")
 PIN_EDGE = 6        # px at the top and bottom of a row where a drop bookmarks a folder
@@ -101,16 +103,31 @@ def remove_bookmark(uri):
 
 
 class PlaceRow(Gtk.ListBoxRow):
-    def __init__(self, kind, label, icon, location=None, obj=None, eject=None):
+    def __init__(self, kind, label, icon, location=None, obj=None, eject=None, detail=None, indent=False,
+                 arrow=None):
         super().__init__()
-        self.kind = kind              # place, computer, trash, recent, mount, volume, bookmark, network
+        # place, computer, trash, recent, mount, volume, bookmark, network;
+        # udrive (a drive with several partitions, its rows under it), udisk
+        # (something on a drive GVfs does not list: blank, unreadable, an
+        # internal disk's partition)
+        self.kind = kind
         self.location = location      # a path, "computer:", "trash:", "recent:" or a URI
         self.obj = obj                # Gio.Mount / Gio.Volume
+        self.where = None             # (mount path, device, UDisks block) for the drive tools
         box = Gtk.Box(spacing=12)
+        if indent:
+            box.set_margin_start(18)
+        if arrow:
+            box.pack_start(kiteui.icon_image(arrow, 12), False, False, 0)
+            box.set_spacing(6)
         image = kiteui.icon_image(icon, 16)
         box.pack_start(image, False, False, 0)
         text = kiteui.label(label, ellipsize=True)
         box.pack_start(text, True, True, 0)
+        if detail:
+            note = kiteui.label(detail, "kite-muted", "kite-small", ellipsize=True)
+            note.set_max_width_chars(14)
+            box.pack_start(note, False, False, 0)
         if eject is not None:
             button = kiteui.round_button("media-eject-symbolic", "Eject", compact=True)
             kiteui.add_class(button, "kite-files-eject")
@@ -121,7 +138,8 @@ class PlaceRow(Gtk.ListBoxRow):
 
 class Sidebar(Gtk.Box):
     """Signals: open(location), mount-failed(message), dropped(paths, location, op),
-    bookmarked(added_paths, dropped_paths).
+    bookmarked(added_paths, dropped_paths), drive(action, where) for the drive
+    tools (drivetools.act), eject(Gio.Mount / Gio.Volume / Gio.Drive).
 
     A drop on a row moves or copies into that place; a drop in the gap
     between two rows or in the space under the list bookmarks the folders
@@ -135,6 +153,7 @@ class Sidebar(Gtk.Box):
         "dropped": (GObject.SignalFlags.RUN_FIRST, None, (object, str, str)),
         "eject": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         "bookmarked": (GObject.SignalFlags.RUN_FIRST, None, (object, object)),
+        "drive": (GObject.SignalFlags.RUN_FIRST, None, (str, object)),
     }
 
     def __init__(self):
@@ -163,7 +182,7 @@ class Sidebar(Gtk.Box):
         self._handlers = [self.volumes.connect(sig, lambda *_: self._queue_rebuild())
                           for sig in ("mount-added", "mount-removed", "mount-changed",
                                       "volume-added", "volume-removed", "volume-changed",
-                                      "drive-connected", "drive-disconnected")]
+                                      "drive-connected", "drive-disconnected", "drive-changed")]
         self._bookmark_monitor = None
         try:
             self._bookmark_monitor = Gio.File.new_for_path(BOOKMARKS).monitor_file(Gio.FileMonitorFlags.NONE, None)
@@ -179,10 +198,17 @@ class Sidebar(Gtk.Box):
         except (GLib.Error, OSError):
             pass
         self._rebuild_source = 0
+        self._udisks = udisks.Client.acquire()       # released when the window goes
+        self._udisks.listen(self._queue_rebuild)      # drives, partitions, mounts: UDisks' own signals
+        self._collapsed = set()                       # drives whose partitions are folded away
         self.connect("destroy", self._destroyed)
         self.rebuild()
 
     def _destroyed(self, *_):
+        if self._udisks is not None:
+            self._udisks.unlisten(self._queue_rebuild)
+            self._udisks = None
+            udisks.Client.release()
         for h in self._handlers:
             self.volumes.disconnect(h)
         self._handlers = []
@@ -217,19 +243,39 @@ class Sidebar(Gtk.Box):
         add(None, PlaceRow("trash", "Trash", "user-trash-full-symbolic" if full else "user-trash-symbolic",
                            "trash:"))
 
-        # Devices
+        # Devices: Computer, the system's file system, then every drive
+        # UDisks knows (a drive with several partitions as a row with its
+        # partitions under it), matched to GVfs' mounts and volumes; then
+        # what GVfs has that is on no local drive (phones, disc images).
         add("Devices", PlaceRow("computer", "Computer", "computer-symbolic", "computer:"))
-        add("Devices", PlaceRow("place", "File system", "drive-harddisk-symbolic", "/"))
+        root = PlaceRow("place", "File system", "drive-harddisk-symbolic", "/")
+        root.where = ("/", None, None)
+        add("Devices", root)
         network_rows = []
-        seen_volumes = set()
-        for mount in self.volumes.get_mounts():
-            if mount.is_shadowed():
-                continue
+        mounts = [m for m in self.volumes.get_mounts() if not m.is_shadowed()]
+        volumes = self.volumes.get_volumes()
+        objs = self._udisks.snapshot() if self._udisks is not None else None
+        if objs:
+            groups, mounts, volumes = drivetools.pair(objs, mounts, volumes, udisks.system_device_numbers())
+            for node, items, gdrive in groups:
+                eject = (lambda d=gdrive: self.emit("eject", d)) if gdrive is not None and \
+                    drivetools.can_eject(gdrive) else None
+                child = not node.single
+                if child:
+                    collapsed = node.drive in self._collapsed
+                    head = PlaceRow("udrive", node.title, items[0].icon if items else "drive-harddisk-symbolic",
+                                    eject=eject, arrow="pan-end-symbolic" if collapsed else "pan-down-symbolic")
+                    head.drive = node.drive
+                    head.gdrive = gdrive
+                    head.where = (None, None, udisks.whole_disk(objs, node.drive))
+                    add("Devices", head)
+                    if collapsed:
+                        continue
+                for it in items:
+                    add("Devices", self._item_row(it, None if child else eject, gdrive, child))
+        for mount in mounts:
             root = mount.get_root()
             path = root.get_path()
-            volume = mount.get_volume()
-            if volume is not None:
-                seen_volumes.add(volume)
             label = mount.get_name()
             icon = _symbolic(mount.get_symbolic_icon() or mount.get_icon(), "drive-removable-media-symbolic")
             uri = root.get_uri()
@@ -242,10 +288,8 @@ class Sidebar(Gtk.Box):
                 network_rows.append(PlaceRow("mount", label, icon, location, mount, eject))
             else:
                 add("Devices", PlaceRow("mount", label, icon, location, mount, eject))
-        for volume in self.volumes.get_volumes():
-            if volume in seen_volumes or volume.get_mount() is not None:
-                continue
-            if not volume.can_mount():
+        for volume in volumes:
+            if volume.get_mount() is not None or not volume.can_mount():
                 continue
             icon = _symbolic(volume.get_symbolic_icon() or volume.get_icon(), "drive-harddisk-symbolic")
             add("Devices", PlaceRow("volume", volume.get_name(), icon, None, volume))
@@ -266,6 +310,25 @@ class Sidebar(Gtk.Box):
             add("Bookmarks", row)
         self.list.show_all()
         self.select_location(self._current)
+
+    def _item_row(self, it, eject, gdrive, child):
+        """A row for a drivetools.Item: open (a mount), openable (a GVfs
+        volume, or a file system UDisks can mount), or not (its reason shown)."""
+        if it.mount is not None:
+            m = it.mount
+            if eject is None and (m.can_eject() or m.can_unmount()) and not child:
+                eject = (lambda: self.emit("eject", m))
+            row = PlaceRow("mount", it.title, it.icon, it.path, m, eject, indent=child)
+        elif it.path:
+            row = PlaceRow("udisk", it.title, it.icon, it.path, eject=eject, indent=child)
+        elif it.gvolume is not None:
+            row = PlaceRow("volume", it.title, it.icon, None, it.gvolume, eject, detail=it.reason, indent=child)
+        else:
+            row = PlaceRow("udisk", it.title, it.icon, None, eject=eject, detail=it.reason, indent=child)
+        row.where = it.where
+        row.item = it
+        row.gdrive = gdrive
+        return row
 
     def _add(self, section, row):
         row.section = section
@@ -306,6 +369,18 @@ class Sidebar(Gtk.Box):
 
     # ------------------------------------------------------------ clicks ---
     def _activated(self, _list, row):
+        if row.kind == "udrive":
+            self._collapsed.symmetric_difference_update({row.drive})
+            self._queue_rebuild()
+            return
+        if row.kind == "udisk" and not row.location:
+            it = row.item
+            if it.info.state == "closed":
+                drivetools.open_block(self.get_toplevel(), it.info.fs, lambda path: self.emit("open", path))
+            else:
+                self.emit("failed", "“%s”: %s. Right-click it for what can be done (Format… deletes what is "
+                                    "on it)." % (it.title, it.info.reason or "Files cannot open it"))
+            return
         if row.kind == "volume":
             self._mount_volume(row.obj)
             return
@@ -372,7 +447,7 @@ class Sidebar(Gtk.Box):
             mi = Gtk.MenuItem(label=text)
             mi.connect("activate", lambda *_: cb())
             menu.append(mi)
-        if row.location and row.kind not in ("volume", "network"):
+        if row.location and row.kind not in ("volume", "network", "udrive"):
             item("Open", lambda: self.emit("open", row.location))
             item("Open in new tab", lambda: self.emit("open-tab", row.location))
             if row.kind not in ("trash", "recent", "computer"):
@@ -383,6 +458,21 @@ class Sidebar(Gtk.Box):
             item("Remove from bookmarks", lambda: remove_bookmark(row.bookmark_uri))
         if row.kind == "mount" and row.obj is not None and (row.obj.can_eject() or row.obj.can_unmount()):
             item("Eject" if row.obj.can_eject() else "Unmount", lambda: self.emit("eject", row.obj))
+        if row.kind == "udrive":
+            item("Show partitions" if row.drive in self._collapsed else "Hide partitions",
+                 lambda: self._activated(self.list, row))
+        if row.kind == "volume" and row.obj is not None and drivetools.can_eject(row.obj):
+            item("Eject", lambda: self.emit("eject", row.obj))
+        elif row.kind in ("udisk", "udrive", "volume") and getattr(row, "gdrive", None) is not None and \
+                drivetools.can_eject(row.gdrive):
+            item("Eject", lambda: self.emit("eject", row.gdrive))
+        where = row.where or (drivetools.locate(row.obj) if row.kind in ("mount", "volume") and row.obj else None)
+        if where is not None:
+            tools = drivetools.actions_for(where)
+            if tools and menu.get_children():
+                menu.append(Gtk.SeparatorMenuItem())
+            for label, action in tools:
+                item(label, lambda a=action: self.emit("drive", a, where))
         if not menu.get_children():
             return False
         menu.show_all()
@@ -400,7 +490,7 @@ class Sidebar(Gtk.Box):
         if pin_zone(alloc.y, alloc.height, y):
             return "pin", None
         if row.kind in ("trash", "place", "bookmark") or \
-                (row.kind == "mount" and row.location and row.location.startswith("/")):
+                (row.kind in ("mount", "udisk") and row.location and row.location.startswith("/")):
             return "into", row
         return None, None
 

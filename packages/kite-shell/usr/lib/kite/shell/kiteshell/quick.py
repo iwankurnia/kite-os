@@ -338,6 +338,19 @@ def vpn_subtitle(vpn, busy_text=None):
     return {VPN_ON: "Connected", VPN_BUSY: "Connecting…"}.get(vpn.get("state"), "Not connected")
 
 
+# User services tied to this session's screen that outlive it otherwise: the
+# user's systemd manager keeps running after a sign-out, and the GTK portal
+# (file choosers, ...) then loses its display and ends "failed" ("Error
+# reading events from display: Broken pipe"). Stopped first; D-Bus starts it
+# again in the next session.
+DISPLAY_SERVICES = ("xdg-desktop-portal-gtk.service",)
+
+
+def before_session_end_command():
+    """Run (and waited for, briefly) before "Sign out" ends the session."""
+    return ["systemctl", "--user", "stop"] + list(DISPLAY_SERVICES)
+
+
 def session_end_commands(session_id):
     """What "Sign out" runs, in order, until one works."""
     commands = []
@@ -1076,6 +1089,11 @@ def sign_out():
         from . import app as shell_app
         shell_app.mark_ending()
     except Exception:       # outside the shell (tests, Settings): nothing to mark
+        pass
+    try:
+        subprocess.run(before_session_end_command(), stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=3)
+    except (OSError, subprocess.SubprocessError):
         pass
     for command in session_end_commands(os.environ.get("XDG_SESSION_ID")):
         try:

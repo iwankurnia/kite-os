@@ -1,5 +1,5 @@
 Package: kite-shell
-Version: 2.1.15
+Version: 2.1.16
 Section: x11
 Priority: optional
 Architecture: all
@@ -12,12 +12,12 @@ Depends: kite-system (>= 1.5.1), kite-wayfire-plugins, dmz-cursor-theme, libglx-
  gir1.2-gtklayershell-0.1, gir1.2-gtksessionlock-0.1, libgtk-session-lock0, gir1.2-libxfce4windowing-0.0,
  gir1.2-nm-1.0, gir1.2-upowerglib-1.0, gir1.2-dbusmenu-gtk3-0.4, gir1.2-accountsservice-1.0, accountsservice,
  gir1.2-vte-2.91, gir1.2-gtksource-4, gsettings-desktop-schemas, dconf-gsettings-backend, libglib2.0-bin,
- wlr-randr, brightnessctl, grim, slurp, wl-clipboard, pulseaudio-utils, libnotify-bin, libinput-tools,
- libarchive-tools, gvfs, udisks2, polkitd, pkexec, gir1.2-polkit-1.0, procps,
+ wlr-randr, brightnessctl, grim, slurp, wf-recorder, wl-clipboard, pulseaudio-utils, libnotify-bin, libinput-tools,
+ libarchive-tools, gvfs, udisks2, dosfstools, exfatprogs, e2fsprogs, ntfs-3g, libblockdev-tools, polkitd, pkexec, gir1.2-polkit-1.0, procps,
  gnome-keyring, libpam-gnome-keyring, libspa-0.2-bluetooth, libxcb-shape0,
  iio-sensor-proxy, wireless-regdb, iw, dnsmasq-base, swh-plugins, libspa-0.2-modules, libpipewire-0.3-modules,
  librsvg2-common, adwaita-icon-theme, hicolor-icon-theme, fonts-inter, fonts-jetbrains-mono,
- gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good,
+ gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad,
  gstreamer1.0-plugins-ugly, gstreamer1.0-libav, gstreamer1.0-gtk3, gstreamer1.0-gl,
  gir1.2-poppler-0.18, webp-pixbuf-loader, qpdf
 Recommends: gvfs-fuse, gvfs-backends, fonts-roboto | fonts-dejavu-core, brave-browser, onlyoffice-desktopeditors

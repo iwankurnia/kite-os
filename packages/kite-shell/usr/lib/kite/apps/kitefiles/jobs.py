@@ -1,5 +1,6 @@
 """Background work with a progress card at the bottom of the window: copy,
-move, delete for ever, trash, empty trash, extract and compress. The work
+move, delete for ever, trash, empty trash, extract, compress, and the drive
+jobs (format, check, repair). The work
 runs on a thread; its questions (a name clash, an error) are asked on the
 main loop while the thread waits. A 250 ms timer updates the card only while
 a job runs."""
@@ -109,6 +110,15 @@ class JobManager:
         card = rec["card"]
         if p is None:
             card.bar.pulse()
+            return
+        describe = getattr(p, "describe", None)       # a drive job (udisks.Progress): its own words
+        if describe is not None:
+            fraction, words = describe()
+            if fraction is None:
+                card.bar.pulse()
+            else:
+                card.bar.set_fraction(fraction)
+            card.detail.set_text(words)
             return
         if p.phase == "counting":
             card.bar.pulse()
@@ -224,6 +234,13 @@ class JobManager:
         """Any other work (extract, compress, empty trash): WORK(cancel)."""
         cancel = threading.Event()
         self._start(title, icon, lambda: work(cancel), None, cancel, done, verb)
+
+    def task(self, title, icon, verb, work, progress=None, cancel=None, done=None):
+        """Work with its own PROGRESS (an object with describe() -> (fraction
+        or None, words)) and CANCEL (anything with set() and is_set()), as
+        the drive jobs have (drivetools.py): WORK(cancel)."""
+        cancel = cancel if cancel is not None else threading.Event()
+        self._start(title, icon, lambda: work(cancel), progress, cancel, done, verb)
 
     # ---------------------------------------------------------- questions --
     def _ask_conflict(self, c, reply):

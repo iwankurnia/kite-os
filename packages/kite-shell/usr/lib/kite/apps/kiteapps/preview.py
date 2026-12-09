@@ -6,8 +6,10 @@ turns, deletions and inserted pages, PDF coordinates, search order, and a
 small EXIF reader for the Inspector. tests/shell/test_apps_preview.py tests
 all of it.
 """
+import math
 import os
 import struct
+import sys
 import time
 
 from . import common, imglist
@@ -315,11 +317,39 @@ def fit_into(width, height, box_w, box_h):
 
 
 # ---------------------------------------------------------------- colour --
-ADJUST_NONE = (0.0, 0.0, 0.0)            # exposure (stops), contrast, saturation
+# A picture's colour state is one tuple:
+#   (exposure in stops -2..+2, contrast, saturation, warmth -1..+1,
+#    sharpen 0..1, filter name)
+# Older three-number tuples still work: normal_adjust() fills in the rest.
+FILTERS = (("original", "Original", "No filter"),
+           ("mono", "Mono", "Black and white"),
+           ("noir", "Noir", "Black and white with deep shadows"),
+           ("sepia", "Sepia", "Brown tones, like an old print"),
+           ("vivid", "Vivid", "Richer colours and more contrast"),
+           ("fade", "Fade", "Softer colours and lifted shadows"),
+           ("cool", "Cool", "A cooler, bluer light"),
+           ("warm", "Warm", "A warmer, golden light"))
+FILTER_NAMES = tuple(f[0] for f in FILTERS)
+ADJUST_NONE = (0.0, 0.0, 0.0, 0.0, 0.0, "original")
+
+
+def normal_adjust(adjust):
+    """ADJUST as the full six-part tuple (numbers first, then the filter)."""
+    adjust = tuple(adjust or ())
+    nums = [float(v) for v in adjust[:5] if not isinstance(v, str)]
+    name = next((v for v in adjust if isinstance(v, str)), "original")
+    return tuple((nums + [0.0] * 5)[:5]) + (name if name in FILTER_NAMES else "original",)
 
 
 def adjust_is_identity(adjust):
-    return all(abs(v) < 1e-6 for v in adjust)
+    a = normal_adjust(adjust)
+    return all(abs(v) < 1e-6 for v in a[:5]) and a[5] == "original"
+
+
+def with_filter(adjust, name):
+    """ADJUST with its filter changed to NAME: the sliders stay as they are
+    (Original takes the filter away and nothing else)."""
+    return normal_adjust(adjust)[:5] + (name if name in FILTER_NAMES else "original",)
 
 
 def adjust_lut(exposure, contrast):
@@ -341,18 +371,420 @@ def saturation_factor(saturation):
     return max(0.0, 1.0 + max(-1.0, min(1.0, saturation)))
 
 
+def _s_curve(x, k):
+    """More contrast in the middle tones, black and white kept (K 0..<1)."""
+    return x - k * math.sin(2.0 * math.pi * x) / (2.0 * math.pi)
+
+
+def _duotone(dark, light):
+    return lambda x, c: dark[c] + (light[c] - dark[c]) * _s_curve(x, 0.15)
+
+
+# name: (saturation factor, tone curve per channel (x 0..1, channel 0..2) or None)
+_LOOKS = {
+    "original": (1.0, None),
+    "mono": (0.0, lambda x, c: _s_curve(x, 0.25)),
+    "noir": (0.0, lambda x, c: _s_curve(x ** 1.15, 0.8)),
+    "sepia": (0.0, _duotone((0.16, 0.10, 0.06), (1.0, 0.94, 0.80))),
+    "vivid": (1.45, lambda x, c: _s_curve(x, 0.35)),
+    "fade": (0.7, lambda x, c: (0.10, 0.09, 0.08)[c] + ((0.95, 0.94, 0.92)[c] - (0.10, 0.09, 0.08)[c]) * x),
+    "cool": (0.95, lambda x, c: x ** (1.12, 1.02, 0.88)[c]),
+    "warm": (1.08, lambda x, c: x ** (0.88, 0.97, 1.16)[c]),
+}
+
+
+def _warmth_curve(warmth):
+    """Warmer: more red and less blue in the middle tones (black stays black,
+    white nearly white); cooler the other way. None at 0."""
+    w = max(-1.0, min(1.0, warmth))
+    if abs(w) < 1e-6:
+        return None
+
+    def curve(x, c):
+        if c == 0:
+            return (x ** (1.0 - 0.3 * w)) * (1.0 + 0.06 * w)
+        if c == 1:
+            return x ** (1.0 - 0.04 * w)
+        return (x ** (1.0 + 0.3 * w)) * (1.0 - 0.06 * w)
+    return curve
+
+
+def _table(fn):
+    return bytes(max(0, min(255, int(round(fn(v / 255.0) * 255.0)))) for v in range(256))
+
+
+def warmth_luts(warmth):
+    """(red, green, blue) 256-byte tables for WARMTH (-1 cool .. +1 warm)."""
+    curve = _warmth_curve(warmth) or (lambda x, c: x)
+    return tuple(_table(lambda x, c=c: curve(x, c)) for c in range(3))
+
+
+def filter_look(name):
+    """(saturation factor, (red, green, blue) tables or None) for a filter."""
+    sat, curve = _LOOKS.get(name, _LOOKS["original"])
+    if curve is None:
+        return sat, None
+    return sat, tuple(_table(lambda x, c=c: curve(x, c)) for c in range(3))
+
+
+def colour_plan(adjust):
+    """How to apply ADJUST, in passes that each run in C over the whole
+    picture: (tables before, saturation factor, tables after, sharpen).
+    Tables are (red, green, blue) 256-byte strings or None; the saturation
+    pass is skipped at 1.0, and then both table passes are one. None when
+    ADJUST changes nothing.
+
+    Order: exposure and contrast, then the saturation (the slider times the
+    filter's), then the filter's tone curves and the warmth, then sharpening
+    last."""
+    e, c, s, w, sh, name = normal_adjust(adjust)
+    if adjust_is_identity((e, c, s, w, sh, name)):
+        return None
+    before = None
+    if abs(e) > 1e-6 or abs(c) > 1e-6:
+        lut = bytes(adjust_lut(e, c))
+        before = (lut, lut, lut)
+    look_sat, _ = _LOOKS.get(name, _LOOKS["original"])
+    sat = saturation_factor(s) * look_sat
+    look = _LOOKS.get(name, _LOOKS["original"])[1]
+    warm = _warmth_curve(w)
+    after = None
+    if look is not None or warm is not None:
+        def curve(x, ch):
+            if look is not None:
+                x = max(0.0, min(1.0, look(x, ch)))
+            if warm is not None:
+                x = warm(x, ch)
+            return x
+        after = tuple(_table(lambda x, ch=ch: curve(x, ch)) for ch in range(3))
+    if abs(sat - 1.0) < 1e-6:
+        sat = 1.0
+        if before is not None and after is not None:
+            before = tuple(bytes(before[ch]).translate(after[ch]) for ch in range(3))
+            after = None
+        elif after is not None:
+            before, after = after, None
+    return before, sat, after, max(0.0, min(1.0, sh))
+
+
 def apply_adjust_rgb(rgb, adjust):
     """One pixel (r, g, b in 0..255) through ADJUST: the same maths as the
-    fast path on the whole picture, for tests and for a single colour."""
-    lut = adjust_lut(adjust[0], adjust[1])
-    r, g, b = (lut[int(v)] for v in rgb)
-    s = saturation_factor(adjust[2])
-    grey = 0.30 * r + 0.59 * g + 0.11 * b          # GdkPixbuf's weights (saturate_and_pixelate)
-    return tuple(max(0, min(255, int(round(grey + (v - grey) * s)))) for v in (r, g, b))
+    fast path on the whole picture (without sharpening, which needs the
+    neighbours), for tests and for a single colour."""
+    plan = colour_plan(adjust)
+    r, g, b = (int(v) for v in rgb)
+    if plan is None:
+        return (r, g, b)
+    before, sat, after, _sharpen = plan
+    if before is not None:
+        r, g, b = before[0][r], before[1][g], before[2][b]
+    if sat != 1.0:
+        grey = 0.30 * r + 0.59 * g + 0.11 * b          # GdkPixbuf's weights (saturate_and_pixelate)
+        r, g, b = (max(0, min(255, int(grey + (v - grey) * sat))) for v in (r, g, b))
+    if after is not None:
+        r, g, b = after[0][r], after[1][g], after[2][b]
+    return (r, g, b)
+
+
+def packed(raw, width, height, n, rowstride):
+    """RAW pixel rows without the padding at their ends (GdkPixbuf pads
+    rows to four bytes, and its last row is not padded)."""
+    row = width * n
+    if rowstride == row:
+        return bytes(raw[:row * height])
+    mv = memoryview(raw)
+    return b"".join(mv[y * rowstride:y * rowstride + row] for y in range(height))
+
+
+def apply_luts(raw, width, height, n, rowstride, luts):
+    """Pixel bytes (N = 3 or 4 channels) with each colour channel through
+    its 256-byte table in LUTS (red, green, blue); alpha as it was. All in
+    C: bytes.translate on each channel's slice. Returns (bytes, rowstride)."""
+    data = packed(raw, width, height, n, rowstride)
+    lr, lg, lb = luts
+    if lr == lg == lb:
+        out = bytearray(data.translate(lr))
+        if n == 4:
+            out[3::4] = data[3::4]
+    else:
+        out = bytearray(data)
+        out[0::n] = data[0::n].translate(lr)
+        out[1::n] = data[1::n].translate(lg)
+        out[2::n] = data[2::n].translate(lb)
+    return bytes(out), width * n
+
+
+def split_alpha(data, n):
+    """Packed RGBA (N 4) -> (packed RGB, alpha bytes); RGB stays as it is."""
+    if n != 4:
+        return data, None
+    rgb = bytearray(len(data) // 4 * 3)
+    for c in range(3):
+        rgb[c::3] = data[c::4]
+    return bytes(rgb), data[3::4]
+
+
+def join_alpha(rgb, alpha):
+    if alpha is None:
+        return rgb
+    out = bytearray(len(alpha) * 4)
+    for c in range(3):
+        out[c::4] = rgb[c::3]
+    out[3::4] = alpha
+    return bytes(out)
+
+
+# ------------------------------------------- pictures in cairo (no GTK) --
+# Blur, pixelate and sharpen work on cairo image surfaces: pixman does the
+# per-pixel work in C (and SIMD), Python only arranges the passes.
+_RGB24_OFFSETS = (2, 1, 0) if sys.byteorder == "little" else (1, 2, 3)     # where R, G, B sit
+
+
+def rgb24_bytes(rgb, width, height):
+    """Packed RGB bytes -> the bytes of a cairo RGB24 surface (rows of
+    width x 4: the stride cairo uses for RGB24)."""
+    data = bytearray(width * 4 * height)
+    for c, off in enumerate(_RGB24_OFFSETS):
+        data[off::4] = rgb[c::3]
+    return data
+
+
+def rgb_surface(rgb, width, height):
+    """Packed RGB bytes -> a cairo RGB24 surface (on its own bytearray)."""
+    import cairo
+    return cairo.ImageSurface.create_for_data(rgb24_bytes(rgb, width, height), cairo.FORMAT_RGB24,
+                                              width, height, width * 4)
+
+
+def surface_rgb(surf):
+    """A cairo RGB24 surface -> packed RGB bytes."""
+    surf.flush()
+    width, height, stride = surf.get_width(), surf.get_height(), surf.get_stride()
+    data = bytes(surf.get_data())
+    if stride != width * 4:
+        data = packed(data, width, height, 4, stride)
+    out = bytearray(width * height * 3)
+    for c, off in enumerate(_RGB24_OFFSETS):
+        out[c::3] = data[off::4]
+    return bytes(out)
+
+
+def _scaled(src, sx, sy, sw, sh, tw, th, fmt, filt):
+    """The part (SX, SY, SW, SH) of SRC drawn into a new TW x TH surface."""
+    import cairo
+    out = cairo.ImageSurface(fmt, tw, th)
+    cr = cairo.Context(out)
+    cr.scale(tw / float(sw), th / float(sh))
+    cr.set_source_surface(src, -sx, -sy)
+    pat = cr.get_source()
+    pat.set_filter(filt)
+    pat.set_extend(cairo.EXTEND_PAD)
+    cr.set_operator(cairo.OPERATOR_SOURCE)
+    cr.paint()
+    out.flush()
+    return out
+
+
+# ----------------------------------------------------------------- sharpen --
+SHARPEN_MAX = 2.0                     # the unsharp mask's amount at the slider's end
+
+
+def sharpen_radius(width, height):
+    """How far the blur behind the unsharp mask reaches (a shrink factor):
+    a little further on big photos, so the slider looks alike on all."""
+    return 3 if max(width, height) > 3000 else 2
+
+
+_INVERT = bytes(range(255, -1, -1))
+
+
+def sharpen_rgb(rgb, width, height, strength):
+    """Packed RGB bytes sharpened by STRENGTH (0..1, the slider) with an
+    unsharp mask: out = orig + amount x (orig - blurred), clamped.
+
+    Without numpy, and without a loop over the pixels: the difference is
+    split into its positive and negative parts by saturating sums,
+    a - b = invert(invert(a) + b), where cairo's ADD saturates (pixman,
+    SIMD) and invert is bytes.translate over a surface's own bytearray.
+    blur(invert(x)) = invert(blur(x)), so the inverted blur is blurred
+    straight from the inverted picture. Five byte passes, six paints."""
+    import cairo
+    if strength <= 0:
+        return rgb
+    amount = strength * SHARPEN_MAX
+    w, h = width, height
+    fmt = cairo.FORMAT_RGB24
+    stride = w * 4                      # cairo's stride for RGB24 (format_stride_for_width)
+    k = sharpen_radius(w, h)
+
+    def surface(buf):                   # BUF stays the surface's memory: no copies
+        return cairo.ImageSurface.create_for_data(buf, fmt, w, h, stride)
+
+    def blurred(src):
+        small = _scaled(src, 0, 0, w, h, max(1, (w + k - 1) // k), max(1, (h + k - 1) // k), fmt,
+                        cairo.FILTER_GOOD)
+        buf = bytearray(stride * h)
+        out = surface(buf)
+        cr = cairo.Context(out)
+        cr.scale(w / float(small.get_width()), h / float(small.get_height()))
+        cr.set_source_surface(small, 0, 0)
+        cr.get_source().set_filter(cairo.FILTER_BILINEAR)
+        cr.get_source().set_extend(cairo.EXTEND_PAD)
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.paint()
+        out.flush()
+        return buf, out
+
+    def add(buf, src, alpha=1.0):        # buf = min(255, buf + alpha x src), per byte
+        dst = surface(buf)
+        cr = cairo.Context(dst)
+        cr.set_operator(cairo.OPERATOR_ADD)
+        cr.set_source_surface(src, 0, 0)
+        while alpha > 1e-3:
+            cr.paint_with_alpha(min(1.0, alpha))
+            alpha -= 1.0
+        dst.flush()
+        return buf
+
+    orig_buf = rgb24_bytes(rgb, w, h)
+    orig = surface(orig_buf)
+    inv_buf = orig_buf.translate(_INVERT)                       # 1 - o
+    _blur_buf, blur = blurred(orig)                              # b
+    inv_blur_buf, _inv_blur = blurred(surface(inv_buf))          # 1 - b
+    pos = surface(add(inv_buf, blur).translate(_INVERT))          # max(0, o - b)
+    neg = surface(add(inv_blur_buf, orig).translate(_INVERT))     # max(0, b - o)
+    up = add(orig_buf, pos, amount).translate(_INVERT)            # 1 - min(1, o + a.pos)
+    out = surface(add(up, neg, amount).translate(_INVERT))
+    return surface_rgb(out)
+
+
+# --------------------------------------------------------- blur, pixelate --
+# A blur or pixelate mark averages its area down to a coarse grid of cells
+# and paints that grid back over the area (pixelate: square cells; blur:
+# the same grid smoothed). Only the grid's colours are left, so letters,
+# numbers and faces smaller than a cell cannot be read back, whatever the
+# zoom. The cell is at least OBSCURE_BLOCK pixels of the picture, a sixth
+# of the area's short side, and 1/150 of the picture's long side.
+OBSCURE = ("blur", "pixelate")
+OBSCURE_BLOCK = 14.0
+
+
+def obscure_cells(width, height, pic_w, pic_h):
+    """(columns, rows) of the grid for a WIDTH x HEIGHT area (picture pixels)
+    on a PIC_W x PIC_H picture."""
+    block = max(OBSCURE_BLOCK, min(width, height) / 6.0, max(pic_w, pic_h) / 150.0)
+    return max(1, int(round(width / block))), max(1, int(round(height / block)))
+
+
+def obscure_rect(shape, pic_w, pic_h):
+    """The area of a blur or pixelate mark, in whole pixels of the picture
+    (x, y, w, h), or None when nothing of it is on the picture."""
+    pts = shape["points"]
+    if not pts:
+        return None
+    rect = clamp_rect(normalise_rect(pts[0][0], pts[0][1], pts[-1][0], pts[-1][1]), pic_w, pic_h)
+    return rect if rect[2] >= 1 and rect[3] >= 1 else None
+
+
+def obscure_grid(surf, x, y, width, height, cols, rows):
+    """The area (X, Y, WIDTH, HEIGHT) of SURF averaged down to COLS x ROWS
+    (ARGB32). It shrinks in steps of at most 8 so that every pixel counts:
+    cairo's box filter looks at no more than 16 in one go."""
+    import cairo
+    src, sx, sy, sw, sh = surf, x, y, float(width), float(height)
+    while True:
+        tw = cols if sw / cols <= 8 else int(math.ceil(sw / 8.0))
+        th = rows if sh / rows <= 8 else int(math.ceil(sh / 8.0))
+        out = _scaled(src, sx, sy, sw, sh, tw, th, cairo.FORMAT_ARGB32, cairo.FILTER_GOOD)
+        if (tw, th) == (cols, rows):
+            return out
+        src, sx, sy, sw, sh = out, 0, 0, float(tw), float(th)
+
+
+def soften_grid(grid, k=4):
+    """GRID four times larger and smoothed (bilinear, then a box blur one cell
+    wide each way): a blur, with no more detail than the grid had. Every
+    pass is on the small grid, so it costs next to nothing."""
+    import cairo
+    gw, gh = grid.get_width(), grid.get_height()
+    fmt = cairo.FORMAT_ARGB32
+    big = _scaled(grid, 0, 0, gw, gh, gw * k, gh * k, fmt, cairo.FILTER_BILINEAR)
+    taps = range(-(k // 2), k // 2 + 1)
+    for dx, dy in ((1, 0), (0, 1)):
+        out = cairo.ImageSurface(fmt, gw * k, gh * k)
+        cr = cairo.Context(out)
+        # a running mean: copy n goes in with weight 1/n. SOURCE through an
+        # alpha mask is a plain mix of the two (premultiplied, alpha too),
+        # rounded once a step, so the mean does not creep up as ADD's did
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        for n, t in enumerate(taps, 1):
+            cr.set_source_surface(big, t * dx, t * dy)
+            cr.get_source().set_extend(cairo.EXTEND_PAD)
+            cr.paint_with_alpha(1.0 / n)
+        out.flush()
+        big = out
+    return big
+
+
+def paint_obscure(cr, grid, rect, kind, replace=True):
+    """Paint GRID over RECT (x, y, w, h in CR's units): square cells for
+    pixelate, smoothed for blur. REPLACE: the area takes the grid's pixels
+    (see-through ones too), so nothing of what was under it is left."""
+    import cairo
+    x, y, w, h = rect
+    src = soften_grid(grid) if kind == "blur" else grid
+    sw, sh = src.get_width(), src.get_height()
+    cr.save()
+    cr.rectangle(x, y, w, h)
+    cr.clip()
+    cr.translate(x, y)
+    cr.scale(w / float(sw), h / float(sh))
+    cr.set_source_surface(src, 0, 0)
+    pat = cr.get_source()
+    pat.set_filter(cairo.FILTER_NEAREST if kind == "pixelate" else cairo.FILTER_BILINEAR)
+    pat.set_extend(cairo.EXTEND_PAD)
+    if replace:
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+    cr.paint()
+    cr.restore()
+
+
+# ------------------------------------------------------------- straighten --
+STRAIGHTEN_MAX = 45.0                 # degrees either way
+
+
+def straighten_rect(width, height, angle):
+    """(w, h) of the largest upright rectangle inside a WIDTH x HEIGHT
+    picture turned by ANGLE degrees about its centre (so no empty corner
+    shows), as floats."""
+    if width <= 0 or height <= 0:
+        return 0.0, 0.0
+    a = math.radians(angle)
+    sin_a, cos_a = abs(math.sin(a)), abs(math.cos(a))
+    if sin_a < 1e-12:
+        return float(width), float(height)
+    longer_w = width >= height
+    side_long, side_short = (width, height) if longer_w else (height, width)
+    if side_short <= 2.0 * sin_a * cos_a * side_long or abs(sin_a - cos_a) < 1e-10:
+        # two corners of the rectangle touch the longer side
+        half = 0.5 * side_short
+        return (half / sin_a, half / cos_a) if longer_w else (half / cos_a, half / sin_a)
+    cos_2a = cos_a * cos_a - sin_a * sin_a
+    return ((width * cos_a - height * sin_a) / cos_2a, (height * cos_a - width * sin_a) / cos_2a)
+
+
+def straighten_size(width, height, angle):
+    """The picture's size in whole pixels after Straighten: the largest
+    upright rectangle, less a pixel at each side (the edge pixels are only
+    partly covered once turned)."""
+    if abs(angle) < 1e-6:
+        return width, height
+    w, h = straighten_rect(width, height, angle)
+    return max(1, int(math.floor(w)) - 2), max(1, int(math.floor(h)) - 2)
 
 
 # ---------------------------------------------------------------- markup --
-SHAPES = ("pen", "line", "arrow", "rect", "ellipse", "text")
+SHAPES = ("pen", "line", "arrow", "rect", "ellipse", "text", "blur", "pixelate")
 
 
 def make_shape(kind, points, colour, width, text=None, size=None):
@@ -403,11 +835,13 @@ def simplify_stroke(points, tolerance=1.0):
 # A picture's edits are a list of steps, replayed on the original:
 #   ("rotate", 90 | 180 | 270)   ("flip", "h" | "v")
 #   ("crop", x, y, w, h)         ("resize", w, h)
-#   ("shape", shape_dict)
-# plus one colour adjustment for the whole picture. Shapes drawn before a
+#   ("straighten", degrees)      (turned about the centre, clockwise for
+#                                 more than 0, and cut to straighten_size)
+#   ("shape", shape_dict)        (blur and pixelate marks are shapes too)
+# plus one colour state for the whole picture (see "colour" above). Shapes drawn before a
 # turn, crop or resize are painted into the picture at that step, so they
 # move with it; the shapes after the last such step stay editable.
-GEOMETRY = ("rotate", "flip", "crop", "resize")
+GEOMETRY = ("rotate", "flip", "crop", "resize", "straighten")
 
 
 def size_after(width, height, steps):
@@ -419,6 +853,8 @@ def size_after(width, height, steps):
             width, height = step[3], step[4]
         elif step[0] == "resize":
             width, height = step[1], step[2]
+        elif step[0] == "straighten":
+            width, height = straighten_size(width, height, step[1])
     return width, height
 
 

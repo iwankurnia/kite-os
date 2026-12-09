@@ -2,11 +2,11 @@
 Type=Application
 Name=Screenshot
 GenericName=Screenshot Tool
-Comment=Take a picture of the screen, an area or a window
+Comment=Take a picture or a video of the screen, an area or a window
 Exec=kite-screenshot-app
 Icon=kite-screenshot
 Terminal=false
 StartupNotify=true
 StartupWMClass=kite-screenshot
 Categories=Utility;Graphics;
-Keywords=capture;screen;grab;snip;
+Keywords=capture;screen;grab;snip;record;recording;video;screencast;

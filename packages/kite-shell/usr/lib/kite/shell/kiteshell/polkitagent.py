@@ -147,6 +147,7 @@ ACTIONS = {
     "org.kiteos.face": "set up face sign-in",
     "org.kiteos.login-theme": "change the sign-in screen background",
     "org.kiteos.tasks": "run as an administrator",
+    "org.kiteos.journal": "read the system's messages",
 }
 
 # "Changing the graphics driver needs your password" -> "change the ..."

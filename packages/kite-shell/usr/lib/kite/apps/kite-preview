@@ -1,6 +1,8 @@
 #!/usr/bin/python3
-"""KiteOS Preview: look at pictures and PDFs, mark them up, turn, crop and
-resize pictures, rearrange and merge PDF pages, and export to other formats.
+"""KiteOS Preview: look at pictures and PDFs, mark them up, turn, straighten,
+crop and resize pictures, blur or pixelate parts of them, change their
+colours and filters, rearrange and merge PDF pages, and export to other
+formats.
 
     kite-preview [FILE ...]
 
@@ -178,6 +180,8 @@ def make_app():
             cr.rotate(-math.pi / 2)
 
     def draw_shape(cr, s):
+        if s["kind"] in pv.OBSCURE:          # painted by paint_shapes(), which has the pixels under it
+            return
         r, g, b = pv.hex_to_rgb(s["colour"])
         cr.set_source_rgb(r, g, b)
         pts, kind, width = s["points"], s["kind"], s["width"] or 1
@@ -235,6 +239,37 @@ def make_app():
             cr.restore()
             cr.stroke()
 
+    def draw_obscure_draft(cr, s, zoom):
+        """A blur or pixelate area while it is being dragged out: a dashed
+        frame on a light veil (it is worked out once, on release)."""
+        pts = s["points"]
+        x, y, w, h = pv.normalise_rect(pts[0][0], pts[0][1], pts[-1][0], pts[-1][1])
+        cr.save()
+        cr.rectangle(x, y, w, h)
+        cr.set_source_rgba(1, 1, 1, 0.35)
+        cr.fill_preserve()
+        cr.set_line_width(1.5 / zoom)
+        cr.set_dash([4.0 / zoom, 3.0 / zoom])
+        cr.set_source_rgba(0, 0, 0, 0.75)
+        cr.stroke()
+        cr.restore()
+
+    def paint_shapes(cr, surf, shapes, pic_w, pic_h):
+        """SHAPES painted in order with CR on SURF (CR in picture pixels,
+        SURF the same size): a blur or pixelate mark takes what is under it
+        by then, earlier marks included."""
+        for s in shapes:
+            if s["kind"] in pv.OBSCURE:
+                rect = pv.obscure_rect(s, pic_w, pic_h)
+                if rect is None:
+                    continue
+                surf.flush()
+                grid = pv.obscure_grid(surf, rect[0], rect[1], rect[2], rect[3],
+                                       *pv.obscure_cells(rect[2], rect[3], pic_w, pic_h))
+                pv.paint_obscure(cr, grid, rect, s["kind"])
+            else:
+                draw_shape(cr, s)
+
     def bake(px, shapes):
         """PX with SHAPES painted into it."""
         if not shapes:
@@ -244,8 +279,7 @@ def make_app():
         cr = cairo.Context(surf)
         Gdk.cairo_set_source_pixbuf(cr, px, 0, 0)
         cr.paint()
-        for s in shapes:
-            draw_shape(cr, s)
+        paint_shapes(cr, surf, shapes, w, h)
         surf.flush()
         out = Gdk.pixbuf_get_from_surface(surf, 0, 0, w, h)
         return out if px.get_has_alpha() else flatten(out)
@@ -263,31 +297,61 @@ def make_app():
             return px.new_subpixbuf(x, y, w, h).copy()
         if kind == "resize":
             return px.scale_simple(step[1], step[2], GdkPixbuf.InterpType.HYPER)
+        if kind == "straighten":
+            return straightened(px, step[1])
         return px
 
-    def apply_adjust(px, adjust):
-        """Exposure, contrast and saturation over the whole picture, all in
-        C: exposure and contrast are one byte table (bytes.translate), the
-        saturation is GdkPixbuf's own. No numpy (it leaves installed
-        computers without a face sign-in camera)."""
-        if pv.adjust_is_identity(adjust):
+    def straightened(px, angle):
+        """PX turned ANGLE degrees (clockwise for more than 0) about its
+        centre and cut to the largest upright rectangle: one cairo paint."""
+        if abs(angle) < 1e-6:
             return px
-        w, h, n, rs = px.get_width(), px.get_height(), px.get_n_channels(), px.get_rowstride()
+        w, h = px.get_width(), px.get_height()
+        cw, ch = pv.straighten_size(w, h, angle)
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, cw, ch)
+        cr = cairo.Context(surf)
+        cr.translate(cw / 2.0, ch / 2.0)
+        cr.rotate(math.radians(angle))
+        cr.translate(-w / 2.0, -h / 2.0)
+        Gdk.cairo_set_source_pixbuf(cr, px, 0, 0)
+        cr.get_source().set_filter(cairo.FILTER_GOOD)
+        cr.paint()
+        surf.flush()
+        out = Gdk.pixbuf_get_from_surface(surf, 0, 0, cw, ch)
+        return out if px.get_has_alpha() else flatten(out)
+
+    def pixbuf_from(data, has_alpha, w, h, rowstride):
+        return GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(data), GdkPixbuf.Colorspace.RGB,
+                                               has_alpha, 8, w, h, rowstride)
+
+    def apply_adjust(px, adjust):
+        """The colour state over the whole picture, every pass in C (see
+        pv.colour_plan): byte tables per channel (bytes.translate on each
+        channel's slice), GdkPixbuf's own saturation, and an unsharp mask
+        made of cairo paints and byte tables (pv.sharpen_rgb). No numpy (it leaves
+        installed computers without a face sign-in camera)."""
+        plan = pv.colour_plan(adjust)
+        if plan is None:
+            return px
+        before, sat, after, sharpen = plan
+        w, h, n = px.get_width(), px.get_height(), px.get_n_channels()
+        alpha = px.get_has_alpha()
         out = px
-        if abs(adjust[0]) > 1e-6 or abs(adjust[1]) > 1e-6:
-            raw = px.read_pixel_bytes().get_data()
-            new = bytearray(raw.translate(bytes(pv.adjust_lut(adjust[0], adjust[1]))))
-            if n == 4:                           # the alpha channel stays as it was
-                for y in range(h):
-                    row = y * rs
-                    new[row + 3:row + w * 4:4] = raw[row + 3:row + w * 4:4]
-            out = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(bytes(new)), GdkPixbuf.Colorspace.RGB,
-                                                  px.get_has_alpha(), 8, w, h, rs)
-        f = pv.saturation_factor(adjust[2])
-        if abs(f - 1.0) > 1e-6:
+        if before is not None:
+            data, rs = pv.apply_luts(out.read_pixel_bytes().get_data(), w, h, n, out.get_rowstride(), before)
+            out = pixbuf_from(data, alpha, w, h, rs)
+        if sat != 1.0:
             dest = out.copy()
-            out.saturate_and_pixelate(dest, f, False)
+            out.saturate_and_pixelate(dest, sat, False)
             out = dest
+        if after is not None:
+            data, rs = pv.apply_luts(out.read_pixel_bytes().get_data(), w, h, n, out.get_rowstride(), after)
+            out = pixbuf_from(data, alpha, w, h, rs)
+        if sharpen > 0:
+            data = pv.packed(out.read_pixel_bytes().get_data(), w, h, n, out.get_rowstride())
+            rgb, a = pv.split_alpha(data, n)
+            rgb = pv.sharpen_rgb(rgb, w, h, sharpen)
+            out = pixbuf_from(pv.join_alpha(rgb, a), alpha, w, h, w * n)
         return out
 
     def render_steps(base, steps, adjust):
@@ -447,6 +511,8 @@ def make_app():
             self.anim_iter, self.anim_source = None, 0
             self.draft = None              # the shape being drawn
             self.drag_mode = None
+            self.straighten = None         # degrees while Straighten is open: drawn turned, with its frame
+            self._grids = []               # (pixbuf, marks up to one, its grid): blur and pixelate, worked out once
             self.set_can_focus(True)
             self.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK |
                             Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
@@ -470,6 +536,7 @@ def make_app():
         def set_picture(self, pixbuf, pic_w, pic_h, refit):
             self.stop_animation()
             self.pixbuf = pixbuf
+            self._grids = [e for e in self._grids if e[0] is pixbuf]     # never keeps an old picture alive
             self.pic_w, self.pic_h = pic_w, pic_h
             self.preview_scale = pixbuf.get_width() / float(pic_w) if (pixbuf is not None and pic_w) else 1.0
             if refit or self.fit:
@@ -510,6 +577,7 @@ def make_app():
         def clear(self):
             self.stop_animation()
             self.pixbuf = None
+            self._grids = []
             self.queue_draw()
 
         # -- zoom and place --
@@ -701,6 +769,83 @@ def make_app():
                 self.win.update_ui()
             self.queue_draw()
 
+        def paint_obscure_mark(self, cr, shapes, i, view=True):
+            """Paint the blur or pixelate mark SHAPES[I] with CR (in picture
+            pixels). Its grid comes from the picture as shown under it, with
+            the marks before it, and is kept until either changes: panning,
+            zooming and other redraws reuse it."""
+            shape = shapes[i]
+            rect = pv.obscure_rect(shape, self.pic_w, self.pic_h)
+            if rect is None:
+                return
+            grid = self._obscure_grid(shapes, i, rect)
+            if grid is None:
+                return
+            if view and self.pixbuf.get_has_alpha():  # the checked ground under see-through parts
+                cr.rectangle(*rect)
+                cr.set_source_rgb(0.92, 0.92, 0.92)
+                cr.fill()
+            pv.paint_obscure(cr, grid, rect, shape["kind"], replace=not view)
+
+        def _obscure_grid(self, shapes, i, rect):
+            prefix = shapes[:i + 1]
+            for pb, marks, grid in self._grids:
+                if pb is self.pixbuf and len(marks) == len(prefix) and all(a is b for a, b in zip(marks, prefix)):
+                    return grid
+            ps = self.preview_scale
+            pw, ph = self.pixbuf.get_width(), self.pixbuf.get_height()
+            x, y, w, h = rect
+            x0, y0 = max(0, int(math.floor(x * ps))), max(0, int(math.floor(y * ps)))
+            x1, y1 = min(pw, int(math.ceil((x + w) * ps))), min(ph, int(math.ceil((y + h) * ps)))
+            if x1 <= x0 or y1 <= y0:
+                return None
+            # only the part under the mark is turned into a surface
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, x1 - x0, y1 - y0)
+            c = cairo.Context(surf)
+            Gdk.cairo_set_source_pixbuf(c, self.pixbuf.new_subpixbuf(x0, y0, x1 - x0, y1 - y0), 0, 0)
+            c.paint()
+            if i:
+                c.translate(-x0, -y0)
+                c.scale(ps, ps)
+                for j in range(i):
+                    if shapes[j]["kind"] in pv.OBSCURE:
+                        self.paint_obscure_mark(c, shapes, j, view=False)
+                    else:
+                        draw_shape(c, shapes[j])
+            grid = pv.obscure_grid(surf, x * ps - x0, y * ps - y0, w * ps, h * ps,
+                                   *pv.obscure_cells(w, h, self.pic_w, self.pic_h))
+            self._grids = [e for e in self._grids if e[0] is self.pixbuf][-31:] + [(self.pixbuf, prefix, grid)]
+            return grid
+
+        def _draw_straighten_frame(self, cr, aw, ah):
+            """What Straighten keeps: the largest upright rectangle, with a
+            grid to line the picture up against; the rest darkened."""
+            cw, ch = pv.straighten_rect(self.pic_w, self.pic_h, self.straighten)
+            z = self.zoom
+            cx = self.ox + self.pic_w * z / 2.0
+            cy = self.oy + self.pic_h * z / 2.0
+            w, h = cw * z, ch * z
+            x, y = cx - w / 2.0, cy - h / 2.0
+            cr.save()
+            cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+            cr.rectangle(0, 0, aw, ah)
+            cr.rectangle(x, y, w, h)
+            cr.set_source_rgba(0, 0, 0, 0.5)
+            cr.fill()
+            cr.set_line_width(1)
+            cells = 6
+            for n in range(1, cells):
+                cr.move_to(int(x + w * n / cells) + 0.5, y)
+                cr.line_to(int(x + w * n / cells) + 0.5, y + h)
+                cr.move_to(x, int(y + h * n / cells) + 0.5)
+                cr.line_to(x + w, int(y + h * n / cells) + 0.5)
+            cr.set_source_rgba(1, 1, 1, 0.45)
+            cr.stroke()
+            cr.rectangle(int(x) + 0.5, int(y) + 0.5, int(w), int(h))
+            cr.set_source_rgb(1, 1, 1)
+            cr.stroke()
+            cr.restore()
+
         def _pinch(self, _g, scale):
             ok, x, y = self.pinch.get_bounding_box_center()
             self.set_zoom(getattr(self, "_pinch_start", self.zoom) * scale, (x, y) if ok else None)
@@ -712,6 +857,13 @@ def make_app():
             Gtk.render_background(ctx, cr, 0, 0, aw, ah)
             if self.pixbuf is None:
                 return False
+            cr.save()
+            if self.straighten:                      # turned about the picture's centre while Straighten is open
+                cx = self.ox + self.pic_w * self.zoom / 2.0
+                cy = self.oy + self.pic_h * self.zoom / 2.0
+                cr.translate(cx, cy)
+                cr.rotate(math.radians(self.straighten))
+                cr.translate(-cx, -cy)
             s = self.zoom / self.preview_scale
             cr.save()
             cr.translate(self.ox, self.oy)
@@ -735,9 +887,17 @@ def make_app():
                 cr.scale(self.zoom, self.zoom)
                 cr.rectangle(0, 0, self.pic_w, self.pic_h)
                 cr.clip()
-                for shape in shapes:
-                    draw_shape(cr, shape)
+                for i, shape in enumerate(shapes):
+                    if shape["kind"] not in pv.OBSCURE:
+                        draw_shape(cr, shape)
+                    elif shape is self.draft:
+                        draw_obscure_draft(cr, shape, self.zoom)
+                    else:
+                        self.paint_obscure_mark(cr, shapes, i)
                 cr.restore()
+            cr.restore()
+            if self.straighten is not None:
+                self._draw_straighten_frame(cr, aw, ah)
             rect = self.selection_on_screen()
             if rect:
                 x, y, w, h = rect
@@ -1399,7 +1559,11 @@ def make_app():
                    ("arrow", "Arrow (A)", "kite-preview-arrow-symbolic", Gdk.KEY_a),
                    ("rect", "Rectangle (R)", "kite-preview-rect-symbolic", Gdk.KEY_r),
                    ("ellipse", "Oval (O)", "kite-preview-ellipse-symbolic", Gdk.KEY_o),
-                   ("text", "Text (T)", "insert-text-symbolic", Gdk.KEY_t))
+                   ("text", "Text (T)", "insert-text-symbolic", Gdk.KEY_t),
+                   ("blur", "Blur an area: drag over faces, names or numbers (B)", "view-conceal-symbolic",
+                    Gdk.KEY_b),
+                   ("pixelate", "Pixelate an area: drag over faces, names or numbers (P)",
+                    "view-app-grid-symbolic", Gdk.KEY_p))
     PDF_TOOLS = (("select", "Select text (S)", "kite-preview-textselect-symbolic", Gdk.KEY_s),
                  ("highlight", "Highlight the text you select (H)", "kite-preview-highlight-symbolic", Gdk.KEY_h),
                  ("underline", "Underline the text you select (U)", "format-text-underline-symbolic", Gdk.KEY_u),
@@ -1427,6 +1591,7 @@ def make_app():
             self.render_key, self.rendered = None, None
             self.selection = None
             self.adjust_preview = None
+            self._colour = pv.ADJUST_NONE    # the colour state while Adjust colour or Filters is open
             # a PDF
             self.sources = []
             self.pdf_hist = pv.History(((), ()))
@@ -1646,18 +1811,29 @@ def make_app():
                 b.connect("clicked", lambda *_: handler())
                 box.pack_start(b, False, False, 0)
                 return b
+            def menu(box, icon, tip, pop):
+                b = Gtk.MenuButton()
+                b.add(kiteui.icon_image(icon))
+                kiteui.add_class(b, "kite-round", "flat")
+                b.set_tooltip_text(tip)
+                b.set_popover(pop)
+                box.pack_start(b, False, False, 0)
+                return b
             self.crop_button = act(img, "kite-preview-crop-symbolic", "Crop to the selection (Ctrl+K)", self.crop)
-            self.adjust_button = Gtk.MenuButton()
-            self.adjust_button.add(kiteui.icon_image("kite-preview-adjust-symbolic"))
-            kiteui.add_class(self.adjust_button, "kite-round", "flat")
-            self.adjust_button.set_tooltip_text("Adjust colour")
+            self.straighten_pop = self._build_straighten()
+            menu(img, "rotation-allowed-symbolic", "Straighten", self.straighten_pop)
             self.adjust_pop = self._build_adjust()
-            self.adjust_button.set_popover(self.adjust_pop)
-            img.pack_start(self.adjust_button, False, False, 0)
+            self.adjust_button = menu(img, "kite-preview-adjust-symbolic", "Adjust colour", self.adjust_pop)
+            self.filters_pop = self._build_filters()
+            menu(img, "applications-graphics-symbolic", "Filters", self.filters_pop)
             act(img, "kite-preview-resize-symbolic", "Resize…", self.resize_dialog)
-            act(img, "object-rotate-right-symbolic", "Rotate right (Ctrl+R)", lambda: self.rotate(90))
-            act(img, "object-flip-horizontal-symbolic", "Flip left to right", lambda: self.flip("h"))
-            act(img, "object-flip-vertical-symbolic", "Flip upside down", lambda: self.flip("v"))
+            # below about 820 px these three give way, so that the bar (now with
+            # Straighten, Filters, Blur and Pixelate) still lets the window narrow
+            # past 640 px; the picture's right-click menu has all three
+            self.narrow_actions = (
+                act(img, "object-rotate-right-symbolic", "Rotate right (Ctrl+R)", lambda: self.rotate(90)),
+                act(img, "object-flip-horizontal-symbolic", "Flip left to right", lambda: self.flip("h")),
+                act(img, "object-flip-vertical-symbolic", "Flip upside down", lambda: self.flip("v")))
             pdf = Gtk.Box(spacing=2)
             act(pdf, "object-rotate-left-symbolic", "Rotate the page left", lambda: self.rotate_pages(-90))
             act(pdf, "object-rotate-right-symbolic", "Rotate the page right", lambda: self.rotate_pages(90))
@@ -1694,6 +1870,14 @@ def make_app():
             bar.pack_end(close, False, False, 0)
             return bar
 
+        # The sliders of Adjust colour: (name, low end, tooltip). They run from
+        # -100 to 100 (Sharpen from 0); see _adjust_values for the units.
+        ADJUST_SLIDERS = (("Exposure", -100, "Darker to the left, brighter to the right"),
+                          ("Contrast", -100, "Flatter to the left, more contrast to the right"),
+                          ("Saturation", -100, "Greyer to the left, more colourful to the right"),
+                          ("Warmth", -100, "Cooler, bluer light to the left; warmer, golden light to the right"),
+                          ("Sharpen", 0, "Crisper edges and fine detail to the right"))
+
         def _build_adjust(self):
             pop = Gtk.Popover()
             kiteui.add_class(pop, "kite-menu")
@@ -1701,16 +1885,18 @@ def make_app():
             box.set_border_width(12)
             box.set_size_request(280, -1)
             self.adjust_scales = []
-            for name in ("Exposure", "Contrast", "Saturation"):
+            for name, low, tip in self.ADJUST_SLIDERS:
                 box.pack_start(kiteui.label(name, "kite-section"), False, False, 0)
-                scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, -100, 100, 1)
+                scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, 100, 1)
                 scale.set_draw_value(False)
+                scale.set_tooltip_text(tip)
                 scale.add_mark(0, Gtk.PositionType.BOTTOM, None)
                 scale.connect("value-changed", lambda *_: self._adjust_moved())
                 box.pack_start(scale, False, False, 0)
                 self.adjust_scales.append(scale)
             row = Gtk.Box(spacing=8)
             reset = kiteui.pill_button("Reset", compact=True)
+            reset.set_tooltip_text("Reset the sliders (keeps the filter)")
             reset.connect("clicked", lambda *_: self._adjust_reset())
             done = kiteui.pill_button("Done", suggested=True, compact=True)
             done.connect("clicked", lambda *_: pop.popdown())
@@ -1719,8 +1905,94 @@ def make_app():
             box.pack_start(row, False, False, 4)
             box.show_all()
             pop.add(box)
-            pop.connect("show", lambda *_: self._adjust_opened())
-            pop.connect("closed", lambda *_: self._adjust_closed())
+            pop.connect("show", lambda *_: self._colour_opened())
+            pop.connect("closed", lambda *_: self._colour_closed())
+            return pop
+
+        FILTER_THUMB = (76, 57)                  # the box a filter's preview fits in
+
+        def _build_filters(self):
+            """One button per filter, each showing the picture in that look
+            (drawn once per picture and colour state, when the strip opens)."""
+            pop = Gtk.Popover()
+            kiteui.add_class(pop, "kite-menu")
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            box.set_border_width(12)
+            box.pack_start(kiteui.label("Filters", "kite-section"), False, False, 0)
+            strip = Gtk.Box(spacing=4)
+            self.filter_buttons = {}
+            for name, title, tip in pv.FILTERS:
+                b = Gtk.Button()
+                kiteui.add_class(b, "kite-round", "flat", "kite-preview-swatch")
+                b.set_tooltip_text(tip)
+                tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                tile.set_border_width(2)
+                image = Gtk.Image()
+                image.set_size_request(*self.FILTER_THUMB)
+                tile.pack_start(image, False, False, 0)
+                tile.pack_start(kiteui.label(title, xalign=0.5), False, False, 0)
+                b.add(tile)
+                b.image = image
+                b.connect("clicked", lambda _b, n=name: self._filter_chosen(n))
+                strip.pack_start(b, False, False, 0)
+                self.filter_buttons[name] = b
+            scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
+                                          vscrollbar_policy=Gtk.PolicyType.NEVER)
+            scroller.set_propagate_natural_width(True)
+            scroller.set_propagate_natural_height(True)
+            scroller.add(strip)
+            self.filters_scroller = scroller
+            box.pack_start(scroller, False, False, 0)
+            row = Gtk.Box(spacing=8)
+            row.pack_start(kiteui.label("Original takes the filter away; Adjust colour stays as it is.",
+                                        "kite-muted", xalign=0.0), True, True, 0)
+            done = kiteui.pill_button("Done", suggested=True, compact=True)
+            done.connect("clicked", lambda *_: pop.popdown())
+            row.pack_end(done, False, False, 0)
+            box.pack_start(row, False, False, 0)
+            box.show_all()
+            pop.add(box)
+            pop.connect("show", lambda *_: (self._colour_opened(), self._fill_filters()))
+            # as wide as the window allows (a popover stays inside it); the strip scrolls beyond that
+            pop.connect("show", lambda *_: scroller.set_max_content_width(max(240, self.get_allocated_width() - 96)))
+            pop.connect("closed", lambda *_: self._colour_closed())
+            return pop
+
+        def _build_straighten(self):
+            pop = Gtk.Popover()
+            kiteui.add_class(pop, "kite-menu")
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            box.set_border_width(12)
+            box.set_size_request(320, -1)
+            box.pack_start(kiteui.label("Straighten", "kite-section"), False, False, 0)
+            m = pv.STRAIGHTEN_MAX
+            scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, -m, m, 0.1)
+            scale.set_digits(1)
+            scale.set_value_pos(Gtk.PositionType.RIGHT)
+            scale.connect("format-value", lambda _s, v: "0°" if abs(v) < 0.05 else "%+.1f°" % v)
+            scale.set_tooltip_text("Level the picture, up to %d° each way" % m)
+            for mark in (-m, 0, m):
+                scale.add_mark(mark, Gtk.PositionType.BOTTOM, None)
+            scale.connect("value-changed", lambda *_: self._straighten_moved())
+            self.straighten_scale = scale
+            box.pack_start(scale, False, False, 0)
+            hint = kiteui.label("Line the picture up with the grid. The corners that turn out of the frame "
+                                "are cut off.", "kite-muted", xalign=0.0)
+            hint.set_line_wrap(True)
+            hint.set_max_width_chars(36)
+            box.pack_start(hint, False, False, 0)
+            row = Gtk.Box(spacing=8)
+            reset = kiteui.pill_button("Reset", compact=True)
+            reset.connect("clicked", lambda *_: scale.set_value(0))
+            done = kiteui.pill_button("Done", suggested=True, compact=True)
+            done.connect("clicked", lambda *_: pop.popdown())
+            row.pack_end(done, False, False, 0)
+            row.pack_end(reset, False, False, 0)
+            box.pack_start(row, False, False, 4)
+            box.show_all()
+            pop.add(box)
+            pop.connect("show", lambda *_: self._straighten_opened())
+            pop.connect("closed", lambda *_: self._straighten_closed())
             return pop
 
         # ------------------------------------------------------ the menus --
@@ -1971,6 +2243,7 @@ def make_app():
             self.load_failed = None
             self.img_hist.reset(((), pv.ADJUST_NONE))
             self.render_key = self.rendered = None
+            self._colour_base = self._filter_key = None    # the last picture's colour previews go with it
             self.selection = None
             self.stack.set_visible_child_name("image")
             self.sidebar.select(idx)
@@ -2207,63 +2480,134 @@ def make_app():
                 self.selection = None
                 self.push_image(steps=self.img_hist.state[0] + (("resize", state["w"], state["h"]),), refit=True)
 
-        # -- adjust colour (live on a screen-sized copy, the whole picture at Done) --
+        # -- colour: Adjust colour and Filters (live on a screen-sized copy,
+        #    the whole picture once, when the popover closes) --
         def _adjust_values(self):
-            e, c, s = (sc.get_value() / 100.0 for sc in self.adjust_scales)
-            return (round(e * 2.0, 2), round(c, 2), round(s, 2))
+            """The colour state the sliders and the chosen filter make."""
+            e, c, s, w, sh = (sc.get_value() / 100.0 for sc in self.adjust_scales)
+            return (round(e * 2.0, 2), round(c, 2), round(s, 2), round(w, 2), round(sh, 2), self._colour[5])
 
-        def _adjust_opened(self):
+        def _colour_opened(self):
+            """Adjust colour or Filters opened: both start from the picture's
+            colour state."""
             self._adjust_busy = True
-            adjust = self.img_hist.state[1]
-            self.adjust_scales[0].set_value(adjust[0] * 50.0)
-            self.adjust_scales[1].set_value(adjust[1] * 100.0)
-            self.adjust_scales[2].set_value(adjust[2] * 100.0)
+            adjust = self._colour = pv.normal_adjust(self.img_hist.state[1])
+            for scale, value in zip(self.adjust_scales, (adjust[0] * 50.0, adjust[1] * 100.0, adjust[2] * 100.0,
+                                                         adjust[3] * 100.0, adjust[4] * 100.0)):
+                scale.set_value(value)
             self._adjust_busy = False
-            self._adjust_base = None
             self._adjust_idle = 0
+            self._mark_filter()
 
         def _adjust_moved(self):
             if getattr(self, "_adjust_busy", False) or self.base is None:
                 return
+            self._colour = self._adjust_values()
+            self._colour_changed()
+
+        def _filter_chosen(self, name):
+            if self.base is None:
+                return
+            self._colour = pv.with_filter(self._colour, name)
+            self._mark_filter()
+            self._colour_changed()
+
+        def _mark_filter(self):
+            for name, b in self.filter_buttons.items():
+                ctx = b.get_style_context()
+                (ctx.add_class if name == self._colour[5] else ctx.remove_class)("chosen")
+
+        def _colour_changed(self):
             if not getattr(self, "_adjust_idle", 0):
                 self._adjust_idle = GLib.idle_add(self._adjust_live)
 
+        def colour_base(self):
+            """The picture as the edits so far make it, without the colour
+            state and the shapes still on top, at about the screen's size:
+            what the colour previews and the filter strip start from. Kept
+            until the picture or its edits change."""
+            steps = self.img_hist.state[0]
+            head = steps[:len(steps) - len(pv.split_steps(steps)[1])]
+            cached = getattr(self, "_colour_base", None)
+            if cached and cached[0] is self.base and cached[1] == head:
+                return cached[2]
+            px, _ = render_steps(self.base, head, pv.ADJUST_NONE)
+            sw, sh = screen_size()
+            w, h = px.get_width(), px.get_height()
+            f = min(1.0, sw / float(w), sh / float(h))
+            if f < 1:
+                px = px.scale_simple(max(1, int(w * f)), max(1, int(h * f)), GdkPixbuf.InterpType.BILINEAR)
+            self._colour_base = (self.base, head, px)
+            return px
+
         def _adjust_live(self):
             self._adjust_idle = 0
-            if self._adjust_base is None:
-                steps = self.img_hist.state[0]
-                head = steps[:len(steps) - len(pv.split_steps(steps)[1])]
-                px, _ = render_steps(self.base, head, pv.ADJUST_NONE)
-                sw, sh = screen_size()
-                w, h = px.get_width(), px.get_height()
-                f = min(1.0, sw / float(w), sh / float(h))
-                self._adjust_base = px.scale_simple(max(1, int(w * f)), max(1, int(h * f)),
-                                                    GdkPixbuf.InterpType.BILINEAR) if f < 1 else px
-            try:
-                self.adjust_preview = apply_adjust(self._adjust_base, self._adjust_values())
-            except ImportError:
+            if self.base is None:
                 return False
+            self.adjust_preview = apply_adjust(self.colour_base(), self._colour)
             w, h = self.image_size()
             self.image_view.set_picture(self.adjust_preview, w, h, refit=False)
             return False
+
+        def _fill_filters(self):
+            """The strip's previews: the picture small, in each filter with
+            the sliders as they are. Drawn again only when the picture, its
+            edits or the sliders have changed since the last time."""
+            if self.base is None:
+                return
+            base = self.colour_base()
+            key = (base, self._colour[:5])
+            last = getattr(self, "_filter_key", None)
+            if last is not None and last[0] is key[0] and last[1] == key[1]:
+                return
+            self._filter_key = key
+            tw, th = pv.fit_into(base.get_width(), base.get_height(), *self.FILTER_THUMB)
+            small = base.scale_simple(tw, th, GdkPixbuf.InterpType.BILINEAR)
+            for name, b in self.filter_buttons.items():
+                b.image.set_from_pixbuf(apply_adjust(small, self._colour[:5] + (name,)))
 
         def _adjust_reset(self):
             for sc in self.adjust_scales:
                 sc.set_value(0)
 
-        def _adjust_closed(self):
+        def _colour_closed(self):
             if getattr(self, "_adjust_idle", 0):
                 GLib.source_remove(self._adjust_idle)
                 self._adjust_idle = 0
-            values = self._adjust_values()
+            values = getattr(self, "_colour", None)
             self.adjust_preview = None
-            self._adjust_base = None
-            if self.base is None:
+            if self.base is None or values is None:
                 return
-            if values != self.img_hist.state[1]:
+            if values != pv.normal_adjust(self.img_hist.state[1]):
                 self.push_image(adjust=values)
             else:
                 self.refresh_image()
+
+        # -- straighten (drawn turned by the view; the whole picture at Done) --
+        def _straighten_opened(self):
+            self._straighten_busy = True
+            self.straighten_scale.set_value(0)
+            self._straighten_busy = False
+            if self.base is None:
+                return
+            self.selection = None
+            self.image_view.straighten = 0.0
+            self.image_view.queue_draw()
+
+        def _straighten_moved(self):
+            if getattr(self, "_straighten_busy", False) or self.image_view.straighten is None:
+                return
+            self.image_view.straighten = self.straighten_scale.get_value()
+            self.image_view.queue_draw()
+
+        def _straighten_closed(self):
+            angle = round(self.straighten_scale.get_value(), 1)
+            was = self.image_view.straighten
+            self.image_view.straighten = None
+            self.image_view.queue_draw()
+            if was is None or self.base is None or abs(angle) < 0.05:
+                return
+            self.push_image(steps=self.img_hist.state[0] + (("straighten", angle),), refit=True)
 
         # -- the rest for pictures --
         def final_picture(self):
@@ -2284,6 +2628,8 @@ def make_app():
                 None,
                 ("Rotate left", lambda: self.rotate(-90), have, "object-rotate-left-symbolic", "Ctrl+L"),
                 ("Rotate right", lambda: self.rotate(90), have, "object-rotate-right-symbolic", "Ctrl+R"),
+                ("Flip left to right", lambda: self.flip("h"), have, "object-flip-horizontal-symbolic"),
+                ("Flip upside down", lambda: self.flip("v"), have, "object-flip-vertical-symbolic"),
                 None,
                 ("Set as wallpaper", self.set_wallpaper, have, "preferences-desktop-wallpaper-symbolic")])
 
@@ -3431,7 +3777,7 @@ def make_app():
 
         def _apply_narrow(self):
             n = self.narrow or 0
-            for w in (self.rotate_button, self.zoom_out_button, self.zoom_in_button):
+            for w in (self.rotate_button, self.zoom_out_button, self.zoom_in_button) + self.narrow_actions:
                 w.set_visible(n == 0)
             if self.slideshow_on:
                 return False

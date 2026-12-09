@@ -1,5 +1,7 @@
 """Preview: kinds, settings, export choices, crop and resize maths, colour,
-edit history, PDF page list and coordinates, search order and EXIF (no GTK)."""
+filters, sharpening, blur and pixelate, straighten, edit history, PDF page
+list and coordinates, search order and EXIF (no GTK; pycairo for the
+picture passes)."""
 import configparser
 import os
 import struct
@@ -186,6 +188,136 @@ def test_adjust():
     assert pv.apply_adjust_rgb((10, 20, 30), pv.ADJUST_NONE) == (10, 20, 30)
 
 
+def test_colour_state_six_parts_and_old_tuples():
+    assert pv.ADJUST_NONE == (0.0, 0.0, 0.0, 0.0, 0.0, "original")
+    assert pv.normal_adjust((0.5, 0, 0)) == (0.5, 0.0, 0.0, 0.0, 0.0, "original")   # three-number states
+    assert pv.normal_adjust(None) == pv.ADJUST_NONE
+    assert pv.normal_adjust((0, 0, 0, 0, 0, "nonsense"))[5] == "original"
+    assert pv.adjust_is_identity((0, 0, 0)) and pv.adjust_is_identity(pv.ADJUST_NONE)
+    assert not pv.adjust_is_identity(pv.with_filter(pv.ADJUST_NONE, "sepia"))
+    assert not pv.adjust_is_identity((0, 0, 0, 0.3, 0, "original"))
+    assert not pv.adjust_is_identity((0, 0, 0, 0, 0.3, "original"))
+    # Original takes the filter away and leaves the sliders alone
+    state = pv.with_filter((0.4, 0.2, -0.1, 0.3, 0.5, "original"), "vivid")
+    assert state == (0.4, 0.2, -0.1, 0.3, 0.5, "vivid")
+    assert pv.with_filter(state, "original") == (0.4, 0.2, -0.1, 0.3, 0.5, "original")
+    assert pv.colour_plan(pv.ADJUST_NONE) is None and pv.colour_plan((0, 0, 0)) is None
+
+
+def test_warmth():
+    assert pv.warmth_luts(0) == (bytes(range(256)),) * 3
+    r, g, b = pv.warmth_luts(1.0)
+    assert all(r[v] >= v for v in range(250)) and all(b[v] <= v for v in range(256))
+    assert r[128] > 140 and b[128] < 115                    # clearly warmer in the middle tones
+    assert r[0] == g[0] == b[0] == 0                        # black stays black
+    cr, cg, cb = pv.warmth_luts(-1.0)
+    assert cb[128] > 140 and cr[128] < 115                  # cooler: the other way
+    for lut in (r, g, b, cr, cg, cb):
+        assert all(lut[i] <= lut[i + 1] for i in range(255))   # no banding back on itself
+    warm = pv.apply_adjust_rgb((128, 128, 128), (0, 0, 0, 0.5, 0, "original"))
+    assert warm[0] > 128 > warm[2]
+
+
+def test_filters():
+    names = [f[0] for f in pv.FILTERS]
+    assert names[0] == "original" and len(names) == len(set(names)) >= 7
+    for need in ("mono", "sepia", "vivid", "fade", "cool", "warm"):
+        assert need in names
+    for _name, title, tip in pv.FILTERS:
+        assert 0 < len(title) <= 8 and title[0].isupper() and tip     # short labels, with a tooltip
+    assert "Black and white" in dict((f[0], f[2]) for f in pv.FILTERS)["mono"]
+    colour = (200, 120, 40)
+    look = {n: pv.apply_adjust_rgb(colour, pv.with_filter(pv.ADJUST_NONE, n)) for n in names}
+    assert look["original"] == colour
+    assert look["mono"][0] == look["mono"][1] == look["mono"][2]
+    assert look["noir"][0] == look["noir"][1] == look["noir"][2]
+    assert look["sepia"][0] > look["sepia"][1] > look["sepia"][2]      # brown, from any colour
+    assert pv.apply_adjust_rgb((40, 120, 200), pv.with_filter(pv.ADJUST_NONE, "sepia"))[0] > \
+        pv.apply_adjust_rgb((40, 120, 200), pv.with_filter(pv.ADJUST_NONE, "sepia"))[2]
+    spread = lambda c: max(c) - min(c)                                   # noqa: E731
+    assert spread(look["vivid"]) > spread(colour) > spread(look["fade"])
+    black = pv.apply_adjust_rgb((0, 0, 0), pv.with_filter(pv.ADJUST_NONE, "fade"))
+    white = pv.apply_adjust_rgb((255, 255, 255), pv.with_filter(pv.ADJUST_NONE, "fade"))
+    assert min(black) > 10 and max(white) < 250                          # lifted blacks, soft whites
+    grey = (128, 128, 128)
+    cool = pv.apply_adjust_rgb(grey, pv.with_filter(pv.ADJUST_NONE, "cool"))
+    warm = pv.apply_adjust_rgb(grey, pv.with_filter(pv.ADJUST_NONE, "warm"))
+    assert cool[2] > cool[0] and warm[0] > warm[2]
+    # a filter and the sliders together: brighter than the filter alone
+    assert sum(pv.apply_adjust_rgb(colour, (0.5, 0, 0, 0, 0, "sepia"))) > sum(look["sepia"])
+
+
+def test_colour_plan_passes():
+    """As few passes over the picture as the state needs."""
+    before, sat, after, sharpen = pv.colour_plan((0.5, 0.2, 0, 0, 0, "original"))
+    assert before[0] == before[1] == before[2] and sat == 1.0 and after is None and sharpen == 0
+    before, sat, after, _ = pv.colour_plan((0.5, 0, 0, 0.4, 0, "original"))
+    assert before[0] != before[2] and sat == 1.0 and after is None       # exposure and warmth: one pass
+    before, sat, after, _ = pv.colour_plan((0, 0, 0, 0, 0, "mono"))
+    assert before is None and sat == 0.0 and after is not None
+    before, sat, after, _ = pv.colour_plan((0, 0, 0.5, 0, 0, "vivid"))
+    assert abs(sat - 1.5 * 1.45) < 1e-9                                   # the slider times the filter
+    assert pv.colour_plan((0, 0, 0, 0, 2.0, "original"))[3] == 1.0        # sharpen is 0..1
+
+
+def _rgb_bytes(pixels):
+    return bytes(v for p in pixels for v in p)
+
+
+def test_apply_luts_channels_alpha_and_row_padding():
+    luts = pv.colour_plan((0.3, 0, 0, 0.6, 0, "original"))[0]
+    pixels = [(10, 20, 30), (200, 100, 50), (255, 255, 255), (0, 0, 0), (90, 180, 45)]
+    # RGB, 5 x 1 with rows padded to 16 bytes, and a second row
+    w, h, rs = 5, 2, 16
+    raw = bytearray(rs * (h - 1) + w * 3)
+    for y in range(h):
+        raw[y * rs:y * rs + w * 3] = _rgb_bytes(pixels)
+    out, out_rs = pv.apply_luts(bytes(raw), w, h, 3, rs, luts)
+    assert out_rs == 15 and len(out) == 30
+    want = [pv.apply_adjust_rgb(p, (0.3, 0, 0, 0.6, 0, "original")) for p in pixels]
+    assert out[:15] == out[15:] == _rgb_bytes(want)
+    # RGBA: the alpha bytes are kept
+    rgba = bytes(v for p in pixels for v in p + (7,))
+    out, out_rs = pv.apply_luts(rgba, w, 1, 4, 20, luts)
+    assert out[3::4] == bytes([7] * 5) and pv.split_alpha(out, 4)[0] == _rgb_bytes(want)
+    same = pv.colour_plan((0.5, 0, 0, 0, 0, "original"))[0]               # one table for all three
+    out, _ = pv.apply_luts(rgba, w, 1, 4, 20, same)
+    assert out[3::4] == bytes([7] * 5)
+    rgb, alpha = pv.split_alpha(rgba, 4)
+    assert pv.join_alpha(rgb, alpha) == rgba and pv.split_alpha(rgb, 3) == (rgb, None)
+
+
+def test_sharpen_is_an_unsharp_mask():
+    import cairo
+    w, h = 40, 12
+    flat = bytes([120, 90, 60]) * (w * h)
+    assert pv.sharpen_rgb(flat, w, h, 1.0) == flat                      # nothing to sharpen
+    assert pv.sharpen_rgb(flat, w, h, 0) == flat
+    # a soft step from dark to light: sharpening overshoots on both sides of it
+    row = [60] * 16 + [90, 130, 160] + [190] * 21
+    step = bytes(v for x in row for v in (x, x, x)) * h
+    out = pv.sharpen_rgb(step, w, h, 1.0)
+    mid = out[(h // 2) * w * 3:(h // 2 + 1) * w * 3:3]
+    assert min(mid[10:20]) < 60 and max(mid[16:26]) > 190                # darker before, lighter after
+    assert abs(mid[0] - 60) <= 2 and abs(mid[-1] - 190) <= 2             # far from the edge: as it was
+    # the arithmetic is out = clamp(o + a (o - blur)) with cairo's own blur
+    import random
+    rnd = random.Random(4)
+    w, h = 23, 17
+    rgb = bytes(rnd.randrange(256) for _ in range(w * h * 3))
+    k = pv.sharpen_radius(w, h)
+    surf = pv.rgb_surface(rgb, w, h)
+    small = pv._scaled(surf, 0, 0, w, h, (w + k - 1) // k, (h + k - 1) // k, cairo.FORMAT_RGB24, cairo.FILTER_GOOD)
+    blur = pv.surface_rgb(pv._scaled(small, 0, 0, small.get_width(), small.get_height(), w, h,
+                                     cairo.FORMAT_RGB24, cairo.FILTER_BILINEAR))
+    for strength in (0.3, 1.0):
+        a = strength * pv.SHARPEN_MAX
+        got = pv.sharpen_rgb(rgb, w, h, strength)
+        diffs = [abs(max(0, min(255, o + a * (o - b))) - g) for o, b, g in zip(rgb, blur, got)]
+        assert max(diffs) <= 5 and sum(diffs) / len(diffs) < 1.0
+    assert pv.surface_rgb(pv.rgb_surface(rgb, w, h)) == rgb               # the conversions are exact
+
+
 # --------------------------------------------------------------- markup --
 def test_markup_geometry():
     (ax, ay), (bx, by) = pv.arrow_head(0, 0, 100, 0, 4)
@@ -206,6 +338,153 @@ def test_steps():
     segments, tail = pv.split_steps(steps)
     assert segments == [(["s1"], ("rotate", 90)), (["s2"], ("crop", 0, 0, 10, 20))]
     assert tail == ["s3"]
+
+
+def test_obscure_cells():
+    assert pv.obscure_cells(300, 25, 640, 300) == (21, 2)               # at least 14 px a cell
+    assert pv.obscure_cells(10, 10, 640, 300) == (1, 1)                 # a small area is one colour
+    assert pv.obscure_cells(600, 600, 800, 800) == (6, 6)               # a face: six cells across
+    cols, rows = pv.obscure_cells(300, 60, 6000, 4000)                  # a big photo: cells of 40 px
+    assert (cols, rows) == (8, 2)
+    shape = pv.make_shape("blur", [(-20, 50), (30, 10)], "#E5484D", 4)
+    assert "blur" in pv.SHAPES and "pixelate" in pv.SHAPES and pv.OBSCURE == ("blur", "pixelate")
+    assert pv.obscure_rect(shape, 100, 100) == (0, 10, 30, 40)          # cut to the picture
+    assert pv.obscure_rect(pv.make_shape("pixelate", [(200, 200), (300, 300)], None, 0), 100, 100) is None
+
+
+def _obscured(cairo, draw, rect, kind, size):
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, *size)
+    cr = cairo.Context(surf)
+    cr.set_source_rgb(1, 1, 1)
+    cr.paint()
+    draw(cr)
+    x, y, w, h = rect
+    grid = pv.obscure_grid(surf, x, y, w, h, *pv.obscure_cells(w, h, *size))
+    pv.paint_obscure(cairo.Context(surf), grid, rect, kind)
+    surf.flush()
+    return surf, bytes(surf.get_data())
+
+
+def test_blur_and_pixelate_leave_nothing_to_read():
+    """Two different fine patterns with the same average in every cell come
+    out the same: only the coarse grid is left, not the strokes."""
+    import cairo
+    size, rect = (140, 28), (0, 0, 140, 28)                             # ten by two cells of 14 px
+
+    def checks(odd):
+        def draw(cr):
+            cr.set_source_rgb(0, 0, 0)
+            for y in range(28):
+                for x in range(140):
+                    if (x + y) % 2 == odd:
+                        cr.rectangle(x, y, 1, 1)
+            cr.fill()
+        return draw
+    for kind in pv.OBSCURE:
+        _s, a = _obscured(cairo, checks(0), rect, kind, size)
+        _s, b = _obscured(cairo, checks(1), rect, kind, size)
+        assert max(abs(p - q) for p, q in zip(a, b)) <= 2, kind
+
+
+def test_pixelated_text_loses_its_detail():
+    import cairo
+
+    def text(cr):
+        cr.set_source_rgb(0, 0, 0)
+        cr.select_font_face("Sans")
+        cr.set_font_size(15)
+        cr.move_to(4, 20)
+        cr.show_text("Account 1234 5678")
+    rect, size = (0, 4, 168, 22), (168, 30)
+
+    def edges(data, stride, y):
+        row = data[y * stride:y * stride + 168 * 4:4]                  # one channel along a row
+        return sum(1 for i in range(1, len(row)) if abs(row[i] - row[i - 1]) > 24)
+    plain = cairo.ImageSurface(cairo.FORMAT_ARGB32, *size)
+    c = cairo.Context(plain)
+    c.set_source_rgb(1, 1, 1)
+    c.paint()
+    text(c)
+    plain.flush()
+    before = max(edges(bytes(plain.get_data()), plain.get_stride(), y) for y in range(8, 22))
+    surf, data = _obscured(cairo, text, rect, "pixelate", size)
+    stride = surf.get_stride()
+    cols, rows = pv.obscure_cells(168, 22, *size)
+    after = max(edges(data, stride, y) for y in range(8, 22))
+    assert before > 30 and after <= cols - 1                            # at most one change per cell
+    cell_w, cell_h = 168 // cols, 22 // rows
+    first_cell = {data[y * stride + x * 4:y * stride + x * 4 + 3]
+                  for y in range(5, 4 + cell_h - 1) for x in range(1, cell_w - 1)}
+    assert len(first_cell) == 1                                         # a cell is one flat colour
+    surf, data = _obscured(cairo, text, rect, "blur", size)
+    assert max(edges(data, surf.get_stride(), y) for y in range(8, 22)) <= 2   # no sharp strokes at all
+
+
+def test_straighten_rectangle():
+    import math
+    assert pv.straighten_rect(400, 300, 0) == (400.0, 300.0)
+    assert pv.straighten_size(400, 300, 0) == (400, 300)
+    w, h = pv.straighten_rect(100, 100, 45)
+    assert abs(w - 100 / math.sqrt(2)) < 1e-6 and abs(h - w) < 1e-6
+    for (pw, ph) in ((4000, 3000), (3000, 4000), (1000, 200), (500, 500)):
+        for angle in (-45, -20, -7.5, -0.3, 0.3, 2, 10, 33, 45):
+            w, h = pv.straighten_rect(pw, ph, angle)
+            assert 0 < w <= pw and 0 < h <= ph
+
+            def inside(scale):
+                """Every corner of the (scaled) rectangle, turned back, is on the picture."""
+                a = math.radians(angle)
+                for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                    x, y = sx * w * scale / 2, sy * h * scale / 2
+                    u = x * math.cos(a) + y * math.sin(a)
+                    v = -x * math.sin(a) + y * math.cos(a)
+                    if abs(u) > pw / 2 + 1e-6 or abs(v) > ph / 2 + 1e-6:
+                        return False
+                return True
+            assert inside(1.0) and not inside(1.01), (pw, ph, angle)     # fits, and is the largest
+            assert pv.straighten_rect(pw, ph, -angle) == (w, h)           # the same either way
+            iw, ih = pv.straighten_size(pw, ph, angle)
+            assert iw <= w - 2 and ih <= h - 2 and iw >= w - 3 and ih >= h - 3
+    assert pv.straighten_size(4000, 3000, 5)[0] < 4000                  # the turned corners are cut off
+    assert pv.straighten_size(2, 2, 30) == (1, 1)
+
+
+def test_new_steps_and_undo():
+    blur = pv.make_shape("blur", [(10, 10), (60, 40)], "#E5484D", 4)
+    pix = pv.make_shape("pixelate", [(0, 0), (20, 20)], "#E5484D", 4)
+    steps = (("shape", blur), ("straighten", 5.0), ("shape", pix))
+    assert "straighten" in pv.GEOMETRY
+    assert pv.size_after(4000, 3000, steps) == pv.straighten_size(4000, 3000, 5.0)
+    assert pv.size_after(400, 300, (("straighten", -3.0), ("rotate", 90))) == \
+        tuple(reversed(pv.straighten_size(400, 300, -3.0)))
+    segments, tail = pv.split_steps(steps)
+    assert segments == [([blur], ("straighten", 5.0))] and tail == [pix]   # baked before the turn
+    h = pv.History(((), pv.ADJUST_NONE))
+    h.push((steps[:1], pv.ADJUST_NONE))
+    h.push((steps[:2], pv.ADJUST_NONE))
+    h.push((steps[:2], pv.with_filter(pv.ADJUST_NONE, "sepia")))
+    h.push((steps, (0, 0, 0, 0.2, 0.4, "sepia")))
+    assert h.undo() == (steps[:2], pv.with_filter(pv.ADJUST_NONE, "sepia"))
+    assert h.undo() == (steps[:2], pv.ADJUST_NONE)
+    assert h.undo() == (steps[:1], pv.ADJUST_NONE)
+    assert h.redo() == (steps[:2], pv.ADJUST_NONE)
+    assert h.dirty
+
+
+def test_new_tools_and_keys_are_wired():
+    """Blur and pixelate are picture tools with their own keys (B, P), no
+    key twice; Straighten, Filters, Warmth and Sharpen are in the bar."""
+    import re
+    with open(os.path.join(PKG, "usr", "lib", "kite", "apps", "kite-preview"), encoding="utf-8") as f:
+        code = f.read()
+    block = code.split("IMAGE_TOOLS = (", 1)[1].split("PDF_TOOLS", 1)[0]
+    keys = re.findall(r"Gdk\.KEY_(\w)\b", block)
+    assert len(keys) == len(set(keys)) == 9 and "b" in keys and "p" in keys
+    for tool in ('"blur"', '"pixelate"'):
+        assert tool in block
+    for words in ('"Straighten"', '"Filters"', '("Warmth"', '("Sharpen"', '"Adjust colour"'):
+        assert words in code, words
+    assert "numpy" not in code.replace("No numpy", "")                   # still none
 
 
 def test_history():

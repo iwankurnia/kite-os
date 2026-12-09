@@ -69,6 +69,33 @@ turns that off; type `sudo reboot` to restart. From the console:
 **Repair updates** and **Go back to the previous version**, and the list of
 keys that always work.
 
+**Find out what went wrong (Settings > Troubleshoot).**
+- **System log** shows the journal's messages, newest first: **This start** or
+  **The start before**; **Errors**, **Warnings and errors** (the default) or
+  **Everything**; a search field; and a filter by app or service. Click a
+  message to see the whole entry, every field, with **Copy**. It is read when
+  you open it, change a choice, press Refresh or **Show more** (2,000 messages
+  at a time); nothing runs while it only sits there, and leaving the page
+  forgets what was read. Below the messages, **KiteOS logs** opens the
+  desktop session's and the shell's own logs (`~/.local/state/kite/session.log`,
+  `~/.cache/kite/shell.log`, their `.old` copies from the start before, and
+  `shell-crash.log`).
+- An account outside the `adm` and `systemd-journal` groups sees only its own
+  apps' messages. **Show system messages too** reads the system's as well
+  through `pkexec journalctl` (your password; journalctl exits as soon as it
+  has read, nothing stays running as root). Each new read asks again; **Only
+  my apps** goes back.
+- **Report a problem** saves `KiteOS problem report YYYY-MM-DD HH.MM.zip` on
+  your desktop (your home folder when there is no desktop folder): facts
+  about the computer and KiteOS, services that failed, warnings and errors
+  from this start and the one before (the system's too if you chose **Show
+  system messages too** first: one more password question), the KiteOS logs
+  and the crash list, with a `README.txt` that says what is inside. You can
+  untick any part first. Nothing is sent anywhere. Serial numbers, MAC
+  addresses, Wi-Fi network names, the machine id, your account name, full
+  name and the computer's name are taken out, and your home folder's path is
+  written as `~`. IP addresses and app names are kept.
+
 **An update went wrong.**
 - `sudo kite-update --repair` (Settings > Troubleshoot > **Repair updates**)
   finishes an update that was cut short (a power cut, a closed window: it runs

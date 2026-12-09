@@ -36,6 +36,8 @@ unzip
 e2fsprogs
 dosfstools
 exfatprogs
+ntfs-3g
+libblockdev-tools
 grub-efi-amd64
 efibootmgr
 # GRUB's files for computers without UEFI (legacy BIOS). Not the grub-pc

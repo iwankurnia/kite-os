@@ -20,6 +20,7 @@ wlr-randr
 brightnessctl
 grim
 slurp
+wf-recorder
 wl-clipboard
 # Night light (Settings > Display): warmer colours in the evening through the
 # compositor's gamma control; 14 KB, 45 KB installed, no Recommends; runs only

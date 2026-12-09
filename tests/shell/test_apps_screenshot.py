@@ -60,3 +60,17 @@ def test_pictures_dir(tmp_path):
 
 def test_delays():
     assert shots.DELAYS == (0, 3, 10)
+
+
+def test_unique_name_for_other_words(tmp_path):
+    got = shots.unique_name(str(tmp_path), now=1_700_000_000, word="Screen recording", ext=".mp4")
+    assert os.path.basename(got).startswith("Screen recording ") and got.endswith(".mp4")
+    assert os.path.basename(shots.unique_name(str(tmp_path), now=1_700_000_000)).startswith("Screenshot ")
+
+
+def test_user_dir(tmp_path, monkeypatch):
+    def no_xdg_user_dir(*a, **kw):
+        raise FileNotFoundError("xdg-user-dir")
+    monkeypatch.setattr(shots.subprocess, "run", no_xdg_user_dir)
+    assert shots.user_dir("VIDEOS", "Videos", {"XDG_VIDEOS_DIR": "/v"}, str(tmp_path)) == "/v"
+    assert shots.user_dir("NOSUCHKIND", "Fallback", {}, str(tmp_path)) == os.path.join(str(tmp_path), "Fallback")

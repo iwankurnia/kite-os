@@ -10,27 +10,34 @@ OWN_APP_IDS = {"kite-screenshot", "kite-wallpaper", "kite-panel", "kite-popup", 
 DELAYS = (0, 3, 10)
 
 
-def pictures_dir(env=None, home=None):
+def user_dir(key, fallback, env=None, home=None):
+    """The XDG user folder KEY (PICTURES, VIDEOS): $XDG_<KEY>_DIR, else what
+    xdg-user-dir says, else ~/FALLBACK."""
     env = os.environ if env is None else env
     home = home or os.path.expanduser("~")
-    base = env.get("XDG_PICTURES_DIR")
+    base = env.get("XDG_%s_DIR" % key)
     if not base:
         try:
-            out = subprocess.run(["xdg-user-dir", "PICTURES"], capture_output=True, text=True, timeout=3).stdout.strip()
+            out = subprocess.run(["xdg-user-dir", key], capture_output=True, text=True, timeout=3).stdout.strip()
             base = out if out and out != home else None
         except (OSError, subprocess.SubprocessError):
             base = None
-    return os.path.join(base or os.path.join(home, "Pictures"), "Screenshots")
+    return base or os.path.join(home, fallback)
 
 
-def unique_name(folder, now=None):
-    """'Screenshot 2026-12-01 10:30:00.png' in FOLDER, never overwriting
-    (a second in the same second gets ' (2)')."""
+def pictures_dir(env=None, home=None):
+    return os.path.join(user_dir("PICTURES", "Pictures", env, home), "Screenshots")
+
+
+def unique_name(folder, now=None, word="Screenshot", ext=".png"):
+    """'Screenshot 2026-12-01 10-30-00.png' in FOLDER, never overwriting
+    (a second in the same second gets ' (2)'). Screen recordings use
+    WORD "Screen recording" and EXT ".mp4"."""
     stamp = time.strftime("%Y-%m-%d %H-%M-%S", time.localtime(now))
-    path = os.path.join(folder, "Screenshot %s.png" % stamp)
+    path = os.path.join(folder, "%s %s%s" % (word, stamp, ext))
     n = 2
     while os.path.exists(path):
-        path = os.path.join(folder, "Screenshot %s (%d).png" % (stamp, n))
+        path = os.path.join(folder, "%s %s (%d)%s" % (word, stamp, n, ext))
         n += 1
     return path
 

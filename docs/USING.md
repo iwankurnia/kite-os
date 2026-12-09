@@ -393,6 +393,44 @@ sudo kite-storage remove gimp
 kite-storage status
 ```
 
+## Drives in Files: format, check and partitions
+
+Every drive shows in Files' side bar under **Devices** and in **Computer**,
+also ones Files cannot open, with the reason beside the name (*Blank*,
+*Can't read this drive*, *Locked*, *Swap space*, *Can't open it here (ISO
+9660)* for an installer image written to a stick). A drive with several
+partitions is a row with its partitions under it (click the row to fold
+them away); in Computer it has its own heading.
+
+Right-click a drive (or one of its partitions) for:
+
+- **Format drive…**: the whole drive becomes one partition. Pick a name and
+  a type: **exFAT** (the default; works with Windows, Mac, cameras and
+  phones), **FAT32** (older devices; files up to 4 GB) or **ext4** (Linux
+  only; keeps permissions). exFAT and FAT32 drives up to 2 TB get an MBR
+  partition table, the layout cameras and older devices read; ext4 and
+  bigger drives get GPT. *Erase everything first* writes zeros over the
+  whole drive (slow). A removable drive is opened again afterwards.
+- **Partitions…**: the drive's layout as a bar and a list. Make a new
+  partition in free space, format or delete one, or resize one. Resizing is
+  offered only where the system's tools can do it (ext4 grows and shrinks;
+  exFAT and FAT32 cannot be resized here, and the window says so).
+- **Format partition…**: format just that partition; the rest of the drive
+  is left as it is.
+- **Check and repair**: checks the file system (it is closed for that and
+  opened again after) and offers a repair if it finds problems.
+- **Eject** and **Properties** (model, size, how full, file system,
+  partition table, connection).
+
+What Files allows:
+
+| Drive | Format, partitions, check |
+| --- | --- |
+| A drive you plugged in (USB stick, SD card, external disk) | Yes, after a plain "Are you sure?" |
+| An internal disk with nothing on it in use | Yes: type the disk's name to confirm anything that deletes, then give the administrator password |
+| The disk KiteOS runs from (/, /boot, /boot/efi, /home or swap on it) | Never; only Properties |
+| Anything in a RAID or LVM set, a disc drive, an empty card reader | Never |
+
 ## Updating
 
 App Centre → Updates → **Update all**, or `sudo kite-storage update`

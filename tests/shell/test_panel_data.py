@@ -277,6 +277,8 @@ def test_bluetooth_state():
 def test_sign_out_commands():
     assert quick.session_end_commands("c2") == [["loginctl", "terminate-session", "c2"]]
     assert quick.session_end_commands(None) == []
+    # the GTK portal goes before the screen does (else it ends "failed")
+    assert quick.before_session_end_command() == ["systemctl", "--user", "stop", "xdg-desktop-portal-gtk.service"]
 
 
 # ---------------------------------------------------------------- tray --

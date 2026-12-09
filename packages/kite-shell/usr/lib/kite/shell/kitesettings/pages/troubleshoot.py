@@ -2,6 +2,11 @@
 without restarting the computer (recovery audit, fix I): Wi-Fi, Bluetooth,
 sound, the desktop, updates. What each button runs is in ../troubleshoot.py.
 
+"Find out what went wrong" (../problems.py): System log, a sub-page shown in
+place of the other sections with a Back button, and Report a problem, which
+saves one zip on the desktop. Leaving the page closes System log and forgets
+what it read.
+
 The command runs in the background (Gio.Subprocess) and the row shows its
 latest line, then whether it worked. One repair at a time: the buttons wait
 while one runs. Settings stays open in the background until it has finished
@@ -17,7 +22,7 @@ from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import troubleshoot, widgets  # noqa: E402
+from .. import problems, troubleshoot, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 CHROMEBOOK_KEYS = os.environ.get("KITE_CHROMEBOOK_KEYD", "/etc/keyd/kite-chromebook.conf")
@@ -59,6 +64,8 @@ class Page(BasePage):
             ("desktop", "Restart the desktop", "taskbar start menu frozen stuck shell"),
             ("repair", "Repair updates", "update broken interrupted install upgrade"),
             ("previous", "Go back to the previous version", "downgrade rollback undo update"),
+            ("log", "System log", "journal journalctl messages errors warnings events what went wrong logs"),
+            ("report", "Report a problem", "bug report zip logs help support send crash"),
             ("keys", "Keys that always work", "ctrl alt delete task manager power button frozen safety"))
 
     def build(self):
@@ -98,9 +105,51 @@ class Page(BasePage):
         if os.path.exists(CHROMEBOOK_KEYS):     # keyd maps it on a Chromebook keyboard, which has no Delete key
             keys_note = widgets.note("On this keyboard, press Ctrl+Alt+Backspace for Ctrl+Alt+Delete.")
 
+        self.problems = problems.Problems(self)
         intro = widgets.note("When something stops working, try these before you restart the computer.")
-        return widgets.column(intro, widgets.section("Quick fixes", fixes), widgets.section("Updates", updates),
+        main = widgets.column(intro, widgets.section("Quick fixes", fixes), widgets.section("Updates", updates),
+                              self.problems.section(),
                               widgets.section("Keys that always work", keys, *([keys_note] if keys_note else [])))
+        # System log is shown in place of the rest (a sub-page): the stack is as tall as what is on show
+        self.stack = Gtk.Stack()
+        self.stack.set_vhomogeneous(False)
+        self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self.stack.add_named(main, "main")
+        self.log_open = False
+        return self.stack
+
+    # ------------------------------------------------------------ system log --
+    def open_log(self):
+        view = self.problems.log_view()
+        if view.get_parent() is None:
+            self.stack.add_named(view, "log")
+        view.show()
+        self.stack.set_visible_child_name("log")
+        self.log_open = True
+        self.to_top()
+        view.opened()
+
+    def close_log(self):
+        if not getattr(self, "log_open", False):
+            return
+        self.log_open = False
+        self.problems.view.closed()
+        self.stack.set_visible_child_name("main")
+        self.to_top()
+
+    def to_top(self):
+        scroller = getattr(self.window, "built", {}).get(self.id) if self.window is not None else None
+        if scroller is not None:
+            adj = scroller.get_vadjustment()
+            adj.set_value(adj.get_lower())
+        refit = getattr(self.window, "refit", None)
+        if refit is not None and self.on_screen:
+            GLib.idle_add(refit, self.id)
+
+    def hidden(self):
+        """Off screen: System log closes and drops what it read (nothing
+        else here runs by itself; a repair or a report keeps going)."""
+        self.close_log()
 
     # ------------------------------------------------------------------ rows --
     def repair_row(self, key, icon, text):

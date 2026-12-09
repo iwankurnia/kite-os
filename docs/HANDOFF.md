@@ -1045,6 +1045,34 @@ In short:
 
 ## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
 
+- **2.1.17 (2026-12-09), audit follow-ups (owner's picks), kite-shell 2.1.16; built by four parallel helpers, each
+  tried live by the owner:** (1) Screenshot records video: kiteapps/screenrec.py builds `setpriv --pdeathsig INT --
+  wf-recorder [-g geometry] -c h264_vaapi -d /dev/dri/renderD128` (software `libx264 -p preset=veryfast -x yuv420p`
+  only if VA fails in the first piece's first 5 s), `--audio-backend=pulse --audio=<sink>.monitor|<source>`, `-r 30` in
+  Battery saver; Pause = SIGINT (piece-NNN.mp4 in a hidden ".<name>.parts" folder beside the target), Resume = same
+  command, Stop joins with GStreamer `splitmuxsrc ! h264parse/aacparse ! mp4mux` (no re-encode; one piece is renamed);
+  two StatusNotifierItems (Pause/Resume, Stop) on private bus connections while recording, plus the notification
+  with Stop. wf-recorder 0.5 has no pause of its own. (2) Preview: Blur/Pixelate marks (coarse grid, ≥14 px cells),
+  Straighten (−45..45°, largest upright rectangle), Warmth and Sharpen (per-channel LUTs, unsharp mask, no numpy),
+  Filters; under ~820 px Rotate right and Flips leave the markup bar (Flips are in the right-click menu); see
+  docs/PREVIEW.md. (3) Files: kitefiles/udisks.py (UDisks2 2.10 over D-Bus, the safety rule `drive_access`: the
+  system disk and anything holding /, /boot, /boot/efi, /home, /usr, /var, live medium or active swap = Properties
+  only; removable mounted only under /media = plain confirm; internal with nothing mounted = polkit admin + typed
+  model name for destructive actions) and drivetools.py (Format drive/partition, Partitions window, New, Delete,
+  Resize — FS then partition when shrinking, partition then FS when growing; greying from Manager.CanFormat/CanCheck/
+  CanRepair/CanResize — Check and repair, Eject, Properties); the sidebar's Devices is a tree, unreadable drives show
+  their reason. vfat resize needs libblockdev-tools' vfat-resize (not only libparted-fs-resize0t64); exFAT cannot be
+  resized. Tried on the owner's Kingston stick (the KiteOS ISO on it, wiped with his yes). (4) Settings > Troubleshoot:
+  kitesettings/journal.py (journalctl JSON, -b 0/-1, priority 3/4/7, app filter, search; system messages through
+  `pkexec journalctl` once per read, org.kiteos.journal.policy auth_admin without keep: journalctl can also vacuum),
+  report.py (zip on the desktop; Scrubber removes home path, names, host name, serials, MACs, SSIDs, machine id),
+  problems.py (the views). (5) "Sign out" stops xdg-desktop-portal-gtk first (quick.before_session_end_command): the
+  user manager outlives the session and the portal otherwise ends "failed" ("Error reading events from display:
+  Broken pipe"); the safety screen's sign-out is unchanged. Depends added: wf-recorder, gstreamer1.0-plugins-bad,
+  dosfstools, exfatprogs, e2fsprogs, ntfs-3g, libblockdev-tools; ISO lists: wf-recorder (desktop), ntfs-3g and
+  libblockdev-tools (base). Secure Boot on the Fujitsu stays off (firmware in Setup Mode, and Debian's lockdown
+  stops hibernation). Battery: nothing new runs while idle; recording costs one wf-recorder (hardware H.264, frames
+  only on screen changes); the System log reads only on demand.
 - **2.1.16 (2026-12-09), the audit after 2.1.15:** PipeWire, WirePlumber and pipewire-pulse still ran SCHED_OTHER,
   nice 0 with rtkit installed. PipeWire 1.4's module-rt asks org.freedesktop.portal.Realtime first and falls back
   to RealtimeKit only when the portal is missing; xdg-desktop-portal 1.20.3 answers "Realtime error: Could not get

@@ -23,7 +23,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from . import archive, dialogs, engine, jobs, names, openwith, places, selectmode, tabs, trash, undo  # noqa: E402
+from . import archive, dialogs, drivetools, engine, jobs, names, openwith, places, selectmode, tabs, trash, udisks, undo  # noqa: E402,E501
 from .computer import ComputerView, home_and_folders  # noqa: E402
 from .preview import PreviewPane  # noqa: E402
 from .sidebar import DIR_ICONS, Sidebar, add_bookmark, user_dirs  # noqa: E402
@@ -92,10 +92,10 @@ class Page:
         self.trash_timer = 0
         self.computer = None              # Computer's tiles (computer.py), made the first time
 
-    def show_computer(self, on, open_path=None):
+    def show_computer(self, on, open_path=None, menu=None):
         """Computer shows tiles in place of the file list (A4-29)."""
         if on and self.computer is None:
-            self.computer = ComputerView(open_path)
+            self.computer = ComputerView(open_path, menu)
             self.box.pack_start(self.computer, True, True, 0)
         if self.computer is not None:
             self.computer.set_no_show_all(not on)       # a later show_all() keeps the hidden one hidden
@@ -145,6 +145,8 @@ class FilesWindow(kiteui.Window):
         self._close_after_jobs = False
         self._special_icons = {}
         self._places = {}
+        self._computer_client = None        # the UDisks client Computer listens to while the window lives
+        self._computer_source = 0
 
         self._build_actions()
         self._build_header()
@@ -232,7 +234,8 @@ class FilesWindow(kiteui.Window):
         self.sidebar.connect("failed", lambda _s, msg: kiteui.message(self, "Could not open", msg, error=True))
         self.sidebar.connect("dropped", self._sidebar_dropped)
         self.sidebar.connect("bookmarked", self._sidebar_bookmarked)
-        self.sidebar.connect("eject", lambda _s, mount: self._eject(mount))
+        self.sidebar.connect("eject", lambda _s, obj: drivetools.eject(self, obj))
+        self.sidebar.connect("drive", lambda _s, action, where: drivetools.act(self, action, where))
         main.pack_start(self.sidebar, False, False, 0)
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -593,7 +596,7 @@ class FilesWindow(kiteui.Window):
         else:
             tab.history.location = location
         page.stop_special()
-        page.show_computer(location == "computer:", self.go)
+        page.show_computer(location == "computer:", self._computer_open, self._computer_menu)
         page.view.columns["date"].set_title("Deleted" if location == "trash:" else
                                             "Opened" if location == "recent:" else "Modified")
         # The third column says what it holds here (A4-7): a file's type in a
@@ -826,11 +829,32 @@ class FilesWindow(kiteui.Window):
                                                         folder_icons.get(keys.get(path), "folder")))
                        for label, path in home_and_folders(user_dirs())]
             tiles = [("File system", "/", Gio.ThemedIcon.new("drive-harddisk-system"))]
-            for mount in Gio.VolumeMonitor.get().get_mounts():
+            monitor = Gio.VolumeMonitor.get()
+            mounts = [m for m in monitor.get_mounts() if not m.is_shadowed()]
+            client = udisks.Client.current()
+            objs = client.snapshot() if client is not None else None
+            if client is not None and self._computer_client is None:
+                self._computer_client = client            # drives coming and going: Computer is shown again
+                client.listen(self._computer_changed)
+            groups = []
+            if objs:
+                found, mounts, _volumes = drivetools.pair(objs, mounts, monitor.get_volumes(),
+                                                          udisks.system_device_numbers())
+                for node, items, _gdrive in found:
+                    these = []
+                    for it in items:
+                        icon = (it.mount.get_icon() if it.mount is not None else None) or \
+                            Gio.ThemedIcon.new(it.icon.replace("-symbolic", ""))
+                        these.append((it.title, it.path, icon) if it.path else (it.title, it, icon, it.reason))
+                    if node.single:
+                        tiles += these
+                    else:
+                        groups.append((node.title, these))
+            for mount in mounts:
                 root = mount.get_root().get_path()
-                if root and root != "/" and not mount.is_shadowed():
+                if root and root != "/":
                     tiles.append((mount.get_name(), root, mount.get_icon() or Gio.ThemedIcon.new("drive-harddisk")))
-            page.computer.show_places(folders, tiles)
+            page.computer.show_places(folders, tiles, groups)
 
     def _drive_space(self, page, e):
         def done(f, result):
@@ -1895,11 +1919,101 @@ class FilesWindow(kiteui.Window):
                       "compress", lambda cancel: archive.compress(paths, out, fmt, cancel), done)
 
     # ------------------------------------------------------ devices, drops --
+    def leave_paths(self, roots):
+        """Tabs showing a folder on ROOTS (mount points about to go) go Home."""
+        for root in roots:
+            root = root.rstrip("/")
+            if not root:
+                continue
+            for t in list(self.model):
+                if t.location and (t.location == root or t.location.startswith(root + "/")):
+                    self._go_in(t, HOME)
+
+    def _computer_changed(self):
+        if not self._computer_source:
+            self._computer_source = GLib.timeout_add(300, self._computer_again)
+
+    def _computer_again(self):
+        self._computer_source = 0
+        page = self.page
+        if page is not None and self.location == "computer:" and page.computer is not None:
+            self._show_computer(page)
+        return False
+
+    def _computer_open(self, target):
+        """A tile in Computer was opened: a folder or open drive (its path),
+        else a drivetools.Item (mount it, or say why it cannot be opened)."""
+        if isinstance(target, str):
+            self.go(target)
+        elif target.gvolume is not None:
+            self.sidebar._mount_volume(target.gvolume)
+        elif target.info.state == "closed":
+            drivetools.open_block(self, target.info.fs, self.go)
+        else:
+            kiteui.message(self, "“%s”: %s" % (target.title, target.info.reason or "Files cannot open it"),
+                           "Right-click it for what can be done. Format… makes it usable, and deletes what is on it.")
+
+    def _computer_menu(self, target, event):
+        """Right-click on a drive tile in Computer: open it, and the drive
+        tools (drivetools.py) when the drive is one UDisks knows."""
+        if not isinstance(target, str):
+            self._computer_item_menu(target, event)
+            return
+        path = target
+        mount = None
+        for m in Gio.VolumeMonitor.get().get_mounts():
+            if m.get_root().get_path() == path and not m.is_shadowed():
+                mount = m
+        menu = Gtk.Menu()
+        kiteui.add_class(menu, "kite-files-menu")
+
+        def item(text, cb):
+            mi = Gtk.MenuItem(label=text)
+            mi.connect("activate", lambda *_: cb())
+            menu.append(mi)
+        item("Open", lambda: self.go(path))
+        item("Open in new tab", lambda: self.open_in_new_tab(path, background=False))
+        if mount is not None and (mount.can_eject() or mount.can_unmount()):
+            item("Eject" if mount.can_eject() else "Unmount", lambda: self._eject(mount))
+        where = drivetools.locate(mount) if mount is not None else (path, None)
+        tools = drivetools.actions_for(where)
+        if tools:
+            menu.append(Gtk.SeparatorMenuItem())
+        for label, action in tools:
+            item(label, lambda a=action: drivetools.act(self, a, where))
+        if "properties" not in [a for _l, a in tools]:
+            item("Properties", lambda: dialogs.Properties(self, [Entry(path)]))
+        menu.attach_to_widget(self, None)
+        menu.connect("deactivate", lambda m: GLib.idle_add(m.destroy))
+        menu.show_all()
+        menu.popup_at_pointer(event)
+
+    def _computer_item_menu(self, it, event):
+        menu = Gtk.Menu()
+        kiteui.add_class(menu, "kite-files-menu")
+
+        def item(text, cb):
+            mi = Gtk.MenuItem(label=text)
+            mi.connect("activate", lambda *_: cb())
+            menu.append(mi)
+        if it.gvolume is not None or it.info.state == "closed":
+            item("Open", lambda: self._computer_open(it))
+        tools = drivetools.actions_for(it.where)
+        if tools and menu.get_children():
+            menu.append(Gtk.SeparatorMenuItem())
+        for label, action in tools:
+            item(label, lambda a=action: drivetools.act(self, a, it.where))
+        if not menu.get_children():
+            return
+        menu.attach_to_widget(self, None)
+        menu.connect("deactivate", lambda m: GLib.idle_add(m.destroy))
+        menu.show_all()
+        menu.popup_at_pointer(event)
+
     def _eject(self, mount):
         root = mount.get_root().get_path()
-        for t in list(self.model):
-            if root and t.location and t.location.startswith(root):
-                self._go_in(t, HOME)
+        if root:
+            self.leave_paths([root])
         op = Gtk.MountOperation(parent=self)
 
         def done(m, result, eject):
@@ -1951,6 +2065,12 @@ class FilesWindow(kiteui.Window):
         return False
 
     def _destroyed(self, *_):
+        if self._computer_client is not None:
+            self._computer_client.unlisten(self._computer_changed)
+            self._computer_client = None
+        if self._computer_source:
+            GLib.source_remove(self._computer_source)
+            self._computer_source = 0
         for t in self.model:
             if t.page is not None:
                 t.page.stop_special()
