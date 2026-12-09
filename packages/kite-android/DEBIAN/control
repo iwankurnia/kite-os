@@ -1,0 +1,17 @@
+Package: kite-android
+Version: 1.0.0
+Section: utils
+Priority: optional
+Architecture: all
+Maintainer: KiteOS builder <root@localhost>
+Depends: kite-shell (>= 2.1.16), waydroid (>= 1.6.3), python3, python3-gi, gir1.2-gtk-3.0,
+ gir1.2-glib-2.0, pkexec, bindfs, wl-clipboard, wlr-randr, libnotify-bin
+Description: KiteOS Android Subsystem: Android apps in their own windows
+ Runs Android 13 (LineageOS 20) apps in their own KiteOS windows, with their
+ names and icons in Start and on the taskbar, through Waydroid. Set up from
+ the Android Subsystem app: Android only (with F-Droid) or with Google Play.
+ Android runs only while one of its apps is open: it is paused when its last
+ window closes and stopped a few minutes later. Downloads, Pictures,
+ Documents, Music and Videos are shared with Android apps (each can be
+ switched off). Waydroid comes from Debian's trixie-backports, which
+ kite-update adds for this package only.

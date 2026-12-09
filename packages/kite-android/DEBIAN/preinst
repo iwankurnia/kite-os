@@ -1,0 +1,17 @@
+#!/bin/sh
+# kite-android: Waydroid's own launchers make way for KiteOS's (the full
+# Android screen as "Android", .apk files and market: links through
+# androidctl, which starts Android when it is not running). Waydroid's files
+# are kept under a .waydroid name and come back when kite-android goes.
+set -e
+divert() {
+    dpkg-divert --package kite-android --add --rename \
+        --divert "/usr/share/kite/android/diverted/$(basename "$1").waydroid" "$1" >/dev/null
+}
+if [ "$1" = install ] || [ "$1" = upgrade ]; then
+    mkdir -p /usr/share/kite/android/diverted
+    divert /usr/share/applications/Waydroid.desktop
+    divert /usr/share/applications/waydroid.app.install.desktop
+    divert /usr/share/applications/waydroid.market.desktop
+fi
+exit 0

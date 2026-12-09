@@ -74,7 +74,20 @@ RELEASE_FILE = os.environ.get("KITE_RELEASE_FILE", "/var/lib/kite/release")
 # Optional parts of KiteOS: on the releases, not on the ISO, installed by
 # choice (App Centre's KiteOS extras, --add) and then kept up to date like
 # every kite-* package.
-EXTRAS = ("kite-phone",)
+EXTRAS = ("kite-phone", "kite-android")
+# Debian packages an optional part needs that only Debian's backports have
+# (kite-android: Waydroid and its gbinder libraries are in trixie-backports
+# only). --add writes a backports source pinned so that ONLY these come from
+# it (owner, 2026-12-09: "backports, only with kite-android"); --remove takes
+# it away again. A computer without the part never reads backports.
+BACKPORTS = {"kite-android": ("waydroid", "python3-gbinder", "libgbinder*", "libglibutil*")}
+APT_SOURCES = os.environ.get("KITE_APT_SOURCES", "/etc/apt/sources.list.d")
+APT_PREFERENCES = os.environ.get("KITE_APT_PREFERENCES", "/etc/apt/preferences.d")
+OS_RELEASE = os.environ.get("KITE_OS_RELEASE", "/etc/os-release")
+DEBIAN_KEYRING = "/usr/share/keyrings/debian-archive-keyring.gpg"
+# What --add brought in besides the part itself (the Debian packages it
+# depends on): --remove purges those that are still only there for it.
+ADDED_DIR = os.environ.get("KITE_EXTRAS_STATE", "/var/lib/kite/extras")
 # A dropped or refused connection while downloading. URLError, TimeoutError
 # and ssl.SSLError are all OSErrors; a body cut short is an HTTPException.
 NETWORK_ERRORS = (urllib.error.URLError, OSError, http.client.HTTPException)
@@ -145,6 +158,20 @@ def installed_version(pkg):
         return None
     status, _, version = r.stdout.partition(" ")
     return version.strip() if r.returncode == 0 and status.startswith("ii") else None
+
+
+def present(pkg):
+    """Whether dpkg still knows PKG at all: installed, or left half-way or as
+    configuration files by a removal that failed. Such a package is purged
+    again by --remove rather than reported as not installed."""
+    if installed_version(pkg) is not None:
+        return True
+    try:
+        r = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}", pkg], capture_output=True, text=True)
+    except OSError:
+        return False
+    status = r.stdout.strip()
+    return r.returncode == 0 and len(status) >= 2 and status[1] != "n"
 
 
 def newer(a, b):
@@ -865,6 +892,166 @@ def previous(get=None, is_newer=newer):
     return 0
 
 
+def debian_codename(path=None):
+    try:
+        with open(path or OS_RELEASE, encoding="utf-8") as f:
+            for row in f:
+                if row.startswith("VERSION_CODENAME="):
+                    return row.split("=", 1)[1].strip().strip('"') or None
+    except OSError:
+        pass
+    return None
+
+
+def apt_source_texts(folder=None):
+    """The text of every apt source file but kite-update's own."""
+    folder = folder or APT_SOURCES
+    texts = []
+    for path in sorted(glob.glob(os.path.join(folder, "*.sources")) + glob.glob(os.path.join(folder, "*.list"))
+                       + [os.path.join(os.path.dirname(folder), "sources.list")]):
+        if os.path.basename(path).startswith("kite-backports"):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                texts.append(f.read())
+        except OSError:
+            pass
+    return texts
+
+
+def has_suite(suite, folder=None):
+    """True when the person's own apt sources already have SUITE (Debian's
+    installer settings add trixie-backports to every installed KiteOS)."""
+    for text in apt_source_texts(folder):
+        for stanza in re.split(r"\n\s*\n", text):
+            for row in stanza.splitlines():
+                words = row.split()
+                if words[:1] == ["deb"] and suite in words:                  # one-line style
+                    return True
+                if words[:1] == ["Suites:"] and suite in words[1:] \
+                        and not re.search(r"^Enabled:\s*no\s*$", stanza, re.M | re.I):   # deb822
+                    return True
+    return False
+
+
+def debian_mirror(folder=None):
+    """The Debian mirror this computer already uses (deb822 or one-line
+    sources), else deb.debian.org."""
+    for text in apt_source_texts(folder):
+        for m in re.finditer(r"(?:^URIs:\s*|^deb\s+(?:\[[^\]]*\]\s+)?)(https?://\S+)", text, re.M):
+            uri = m.group(1).rstrip("/")
+            if "/debian" in uri and "security" not in uri and "/debian-security" not in uri:
+                return uri
+    return "http://deb.debian.org/debian"
+
+
+def backports_files(pkg):
+    return (os.path.join(APT_SOURCES, "kite-backports.sources"),
+            os.path.join(APT_PREFERENCES, "kite-backports"))
+
+
+def write_backports(pkg, codename=None, mirror=None):
+    """The backports source and its pin for PKG's packages. True when it
+    was written (or is there already).
+
+    When the computer already has backports (Debian's installer settings add
+    it), only the pin is written: PKG's packages come from there, and the
+    person's own use of backports is left as it was. Otherwise kite-update
+    adds the source itself, and nothing but PKG's packages may come from it."""
+    names = BACKPORTS.get(pkg)
+    if not names:
+        return True
+    codename = codename or debian_codename()
+    if not codename:
+        warn("Cannot tell which Debian release this is (no VERSION_CODENAME in %s)." % OS_RELEASE)
+        return False
+    suite = codename + "-backports"
+    source, prefs = backports_files(pkg)
+    own_source = not has_suite(suite)
+    os.makedirs(os.path.dirname(prefs), exist_ok=True)
+    if own_source:
+        os.makedirs(os.path.dirname(source), exist_ok=True)
+        with open(source, "w", encoding="utf-8") as f:
+            f.write("# Written by kite-update --add %s: only the packages pinned in\n"
+                    "# /etc/apt/preferences.d/kite-backports come from here.\n"
+                    "Types: deb\nURIs: %s\nSuites: %s\nComponents: main\nSigned-By: %s\n"
+                    % (pkg, mirror or debian_mirror(), suite, DEBIAN_KEYRING))
+    else:
+        try:
+            os.unlink(source)
+        except OSError:
+            pass
+    with open(prefs, "w", encoding="utf-8") as f:
+        f.write("# Written by kite-update --add %s.\n"
+                "Package: %s\nPin: release n=%s\nPin-Priority: 500\n" % (pkg, " ".join(names), suite))
+        if own_source:
+            f.write("\nPackage: *\nPin: release n=%s\nPin-Priority: -1\n" % suite)
+    return True
+
+
+def remove_backports(pkg):
+    if pkg not in BACKPORTS:
+        return
+    for path in backports_files(pkg):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def installed_packages():
+    r = run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev} ${Package}\n"], capture=True)
+    return {row.split()[1] for row in (r.stdout or "").splitlines()
+            if row.startswith("ii") and len(row.split()) > 1}
+
+
+def added_file(pkg):
+    return os.path.join(ADDED_DIR, pkg + ".added")
+
+
+def remember_added(pkg, before, after):
+    added = sorted(after - before - {pkg})
+    os.makedirs(ADDED_DIR, exist_ok=True)
+    with open(added_file(pkg), "w", encoding="utf-8") as f:
+        json.dump(added, f)
+    return added
+
+
+def purge_added(pkg):
+    """The Debian packages --add brought in for PKG that nothing else asked
+    for since (still marked automatically installed): purged, never one a
+    person installed by hand."""
+    try:
+        with open(added_file(pkg), encoding="utf-8") as f:
+            added = [p for p in json.load(f) if isinstance(p, str)]
+    except (OSError, ValueError):
+        return 0
+    if not added:
+        try:
+            os.unlink(added_file(pkg))
+        except OSError:
+            pass
+        return 0
+    auto = set((run(["apt-mark", "showauto"], capture=True).stdout or "").split())
+    have = installed_packages()
+    todo = [p for p in added if p in auto and p in have]
+    rc = 0
+    if todo:
+        sim = run(["apt-get", "-s", "-q", "purge"] + todo, capture=True)
+        extra_gone = [p for p in removals(sim.stdout or "") if p not in todo]
+        if extra_gone:
+            # one of them is needed by something else: leave them all
+            say("Keeping %s: other software uses %s." % (", ".join(todo), ", ".join(extra_gone)))
+        else:
+            say("Removing what was installed with %s: %s…" % (pkg, ", ".join(todo)))
+            rc = run(["apt-get", "purge", "-y", "-q", "-o", "DPkg::Lock::Timeout=%d" % LOCK_WAIT] + todo).returncode
+    try:
+        os.unlink(added_file(pkg))
+    except OSError:
+        pass
+    return rc
+
+
 def extra(pkg, add, get=None):
     """--add / --remove: an optional part of KiteOS (EXTRAS). Added from the
     installed release when it is known (so it matches the rest), else from
@@ -875,7 +1062,11 @@ def extra(pkg, add, get=None):
         return 2
     have = installed_version(pkg)
     if not add:
-        if have is None:
+        if not present(pkg):
+            # what an earlier removal that failed half-way left: the
+            # packages --add brought, and the backports source
+            purge_added(pkg)
+            remove_backports(pkg)
             say("%s is not installed." % pkg)
             return 0
         say("Removing %s…" % pkg)
@@ -883,6 +1074,8 @@ def extra(pkg, add, get=None):
         if rc != 0:
             warn("Removing %s did not work (status %d)." % (pkg, rc))
             return 1
+        purge_added(pkg)
+        remove_backports(pkg)
         say("%s is removed." % pkg)
         return 0
     if have is not None:
@@ -921,10 +1114,16 @@ def extra(pkg, add, get=None):
         if not recover():
             warn("Not installing on top of an unfinished installation.")
             return 1
+        if not write_backports(pkg):
+            return 1
+        before = installed_packages()
         rc = install([path])
         ok = recover()
         if rc == 0 and ok:
             remember_current([path])
+            remember_added(pkg, before, installed_packages())
+    if (rc != 0 or not ok) and installed_version(pkg) is None:
+        remove_backports(pkg)
     if rc != 0 or not ok:
         warn("Installing %s did not finish (status %d). %s"
              % (pkg, rc, "Nothing was changed." if rc == REFUSED else REPAIR_HINT))

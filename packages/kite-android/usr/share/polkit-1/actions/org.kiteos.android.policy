@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- The KiteOS Android Subsystem (kite-android). Two helpers:
+     kite-android-run mounts the person's own shared folders into their
+     Android before it starts and stops Waydroid's container service after
+     it stops: the person at the computer may do that without a password
+     (every Android app opened would ask otherwise); it takes no path from
+     its caller. kite-android-setup downloads and installs Android's images,
+     updates them or erases the person's Android: an administrator's
+     password, asked once for a while. -->
+<policyconfig>
+  <vendor>KiteOS</vendor>
+  <action id="org.kiteos.android.run">
+    <description>Start or stop Android</description>
+    <message>Starting or stopping Android needs your password</message>
+    <icon_name>waydroid</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/kite/android/kite-android-run</annotate>
+  </action>
+  <action id="org.kiteos.android.setup">
+    <description>Set up, update or erase Android</description>
+    <message>Setting up Android needs your password</message>
+    <icon_name>waydroid</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/kite/android/kite-android-setup</annotate>
+  </action>
+</policyconfig>

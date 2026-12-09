@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install in Android
+NoDisplay=true
+MimeType=application/vnd.android.package-archive;
+Exec=androidctl install %f
+Icon=waydroid
+Terminal=false

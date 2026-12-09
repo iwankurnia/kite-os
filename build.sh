@@ -84,6 +84,9 @@ cp out/debs/*.deb live/config/packages.chroot/
 # opt-in (about 40 MB with scrcpy and adb): it is on the release for
 # kite-update and App Centre, not on the ISO.
 rm -f live/config/packages.chroot/kite-phone_*.deb
+# The KiteOS Android Subsystem is opt-in too (Waydroid from backports, Android
+# images downloaded at setup): App Centre and kite-update --add only.
+rm -f live/config/packages.chroot/kite-android_*.deb
 
 # The installer shows the release version: the tag's (tag builds set
 # KITE_VERSION=1.2.3), else the version of the desktop on the ISO

@@ -1248,6 +1248,90 @@ Android phone apps as KiteOS windows through scrcpy. Plan, decisions and status:
   - The phone's power button puts it to sleep, and the windows go black.
   - After a phone restart nothing opens until the first unlock; the agent says so.
 
+## KiteOS Android Subsystem (2026-12-09, 2.x, opt-in package `kite-android`)
+
+Android 13 (LineageOS 20) apps as KiteOS windows through Waydroid 1.6.3. Planned with the owner the same day
+(decisions in [android/PLAN.md](android/PLAN.md), user guide [android/USING.md](android/USING.md), release-note
+draft [android/RELEASE-NOTE-DRAFT.md](android/RELEASE-NOTE-DRAFT.md)). Built on the Windows laptop in a worktree
+of v2.x, **uncommitted** until the owner has reviewed the diff; tried in the VMware test VM only.
+
+- **Package:** `packages/kite-android` (1.0.0): the agent `kite-androidd` (user service, D-Bus
+  `org.kiteos.Android1`, ends after 2 idle minutes), the manager `kite-android` ("Android Subsystem"),
+  `kite-android-splash`, `androidctl`, two root helpers behind pkexec (`kite-android-setup`: download, checks,
+  `waydroid init`, erase, change; `kite-android-run`: prepare, share, release, android-id) with their polkit
+  actions, `pyshim/pyclip.py` (Waydroid's clipboard through wl-clipboard). The postinst disables Debian's
+  `waydroid-container.service` (and lxc-net/lxc-monitord on a fresh install with no other LXC containers; lxc.service
+  is a oneshot and stays); the preinst diverts Waydroid's own `Waydroid.desktop`; `binder_linux` gets
+  `devices=binder,hwbinder,vndbinder` from `/etc/modprobe.d/kite-android.conf`.
+- **kite-update 1.5.6:** `--add kite-android` adds trixie-backports for Waydroid's packages only (APT pin 500 for
+  them, -1 for everything else; if the computer already has backports, as Calamares installs do, only the pin is
+  written), records what it added and `--remove` purges exactly that and takes the source away again. A failed
+  `--add` also takes it away. `has_suite` reads one-line and deb822 sources and skips `Enabled: no` stanzas.
+- **Also changed:** App Centre (kite-storage 1.3.2) offers it under KiteOS extras; kite-phone ignores Waydroid's
+  adb device (`adb.py`); `build.sh` builds it but no package list puts it on the ISO.
+- **Images:** pinned in `/usr/share/kite/android/images.conf` (URL, size, SHA-256 from Waydroid's OTA feeds;
+  F-Droid 2.0.3 from F-Droid's index). To move to newer images, follow the comment at its top.
+- **Window behaviour (Waydroid's, read from its hwcomposer source):** each app task gets an `xdg_toplevel` as big
+  as Android's display, maximised by Waydroid, transparent outside the app, with the input region limited to the
+  app plus 15 px (Android 13 and later). Clicks beside the app reach the window behind it (checked in the VM).
+  Android draws its own caption (Back, minimise, maximise, close) instead of KiteOS's frame. The agent focuses an
+  already-open app's window through Wayfire's IPC when it is opened again, because Wayland windows cannot raise
+  themselves. Opening **Open Android** (the full UI) closes the separate app windows; that is Waydroid's design.
+- **Shared folders:** bindfs mounts over `/data/media/0/<folder>` made by `kite-android-run share` **after**
+  Android is ready (mounts made before the container starts are invisible to apps: Android 13's MediaProvider reads
+  through vold's `/mnt/pass_through` bind, and only later mounts propagate). Files Android saves are owned by the
+  user, `--create-with-perms=u=rwD,go=rD`.
+- **GPU:** by detection (`gpu.py`): software (Android reports ANGLE over SwiftShader) on VMware's vmwgfx, on
+  NVIDIA and with no render node; otherwise the render node Waydroid would pick, preferring the chip that drives
+  the built-in screen (`boot_vga`) so a second chip can sleep. Only software was tried (VM).
+- **Tried in the VMware VM (2026-12-09):** `--add` through kite-update (backports already there: only the pin);
+  set-up of Android only through the GUI (about 11 min at about 2.5 MB/s; images 1.83 GB + 0.56 GB, the download
+  cache cleared afterwards); first start ready in about 30 s (60 s another time), F-Droid installed; an app opens
+  from paused in about 0.84 s; closing the last window paused Android within about 12 s; installing an APK from
+  stopped 46 s with the launcher and icon in Start and on the taskbar; Android's network works; shared folders both
+  ways; raising an open app; clicking through beside an app. Start has the installed apps (F-Droid) with their
+  icons, Exec `androidctl open PACKAGE`. Memory with F-Droid open: about 1.8 GB used of the VM's 3.9 GB
+  (system_server 341 MB, systemui 314 MB, launcher3 314 MB, F-Droid 290 MB, settings 207 MB, surfaceflinger
+  196 MB). Disk: the images 2.3 GB in /var/lib/waydroid (via /var/lib/kite/android/images), Android's data
+  about 250 MB.
+- **Timers, measured in the VM:** last window closed → paused after 12-13 s (45 s when the app was opened less
+  than 45 s before: the launch grace) → stopped 5 min later (17:18:04 → 17:23:02); in Battery saver stopped 60 s
+  after pausing. While paused the container's cgroup used 0 µs of processor in 30 s (`cgroup.freeze` 1). Android
+  only set-up from a fresh add: 15 min, first start ready in 26 s with F-Droid installed by itself. Once, in an
+  earlier run, Android was woken 175 s after pausing and did not stop; a debug run
+  could not repeat it (screen off, screen on and mouse moves do not wake it). Watch for it on a real laptop.
+- **Change, Register, Erase, Remove (VM):** Change to With Google Play: 16.5 min (1.2 GB download, the vendor
+  image kept), first start 2.7 min, Google Play opens in its own window at "Sign in". Register… wakes Android
+  just to read the Android ID (`android-id` request; it pauses again afterwards) and opens the dialog by
+  itself; registering with a real Google account was not done. Erase: apps, data and Start entries gone, the
+  image kept. Remove: `kite-update --remove kite-android` purges the package, what `--add` brought (bindfs,
+  libfuse2t64, libgbinder1, libglibutil1, liblxc-common, liblxc1t64, lxc, python3-gbinder, waydroid), the
+  backports pin, the diversions, every user's Android data and the images. Fresh `--add` afterwards: Waydroid's
+  container service, lxc-net and lxc-monitord disabled; lxc.service (a oneshot) left.
+- **Found and fixed in the VM:** the postrm stopped half-way under `set -e` (a loop ending in a false `&&`
+  test), so dpkg left kite-android as "config files"; `kite-update --remove` then said "not installed" and left
+  Waydroid installed. Fixed in the postrm (and a sandboxed postrm purge test), and kite-update's remove now
+  purges a package dpkg still knows in any state (`present()`) and always finishes what `--add` recorded. The
+  root helpers wrote `__pycache__` into /usr/lib/kite/android, which kept the folder after a purge: they now set
+  `sys.dont_write_bytecode` and the postrm removes any left.
+- **Battery:** nothing of Android runs with no Android window open: the container is frozen (cgroup freezer, no
+  CPU) 10 s after the last window and stopped 5 min later (1 min in Battery saver), so its about 1.8 GB is freed.
+  The agent waits on Wayfire's view events (no polling) and ends 2 minutes after Android stops. Android apps never
+  run or notify in the background; that is the trade the owner chose. lxc-net (dnsmasq on lxcbr0) is switched
+  off on fresh installs; Waydroid brings its own network up only while Android runs. While an app is open the
+  cost is Android itself (about 1.8 GB of memory, and the processor for its rendering, in software on unknown
+  chips); only a real laptop can tell the watts.
+- **Known issues:**
+  - Closing the full Android window once (of three tries) crashed Waydroid's hardware composer
+    (`xdg_toplevel_handle_close`, null mutex in `hwcomposer.waydroid.so`), and SurfaceFlinger and system_server
+    with it; Android came back on FallbackHome and opened no windows until it was stopped and started again. It
+    is Waydroid's bug; USING.md tells the user to click Stop.
+  - Android's own title bar instead of KiteOS's frame.
+  - Not tried: a real computer's GPU path, With Google Play's Play Store after registering, touch.
+  - Seen in the test VM, not caused by kite-android: `/usr` and `/etc` are `drwxrwxr-x` (group-writable,
+    `/usr` dated 2026-12-07, before this work). Check whether the vmtest build (or the release ISO) makes them
+    so; Debian has 755.
+
 ## Open to-do list
 
 0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;

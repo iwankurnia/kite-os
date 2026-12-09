@@ -847,7 +847,17 @@ KITE_EXTRAS = (
     ("kite-phone", "KiteOS Phone",
      "Your Android phone's apps in windows on this computer, its status on the taskbar",
      "phone", ["/usr/lib/kite/phone/kite-phone"]),
+    ("kite-android", "KiteOS Android Subsystem",
+     "Android apps in their own windows, from F-Droid or Google Play; Android runs only while one is open",
+     "waydroid", ["/usr/lib/kite/android/kite-android"]),
 )
+# What Remove takes away besides the program, said before it does (owner,
+# 2026-12-09: removing the Android Subsystem takes Android, its apps and
+# their data, for every account).
+EXTRA_REMOVE_WARNING = {
+    "kite-android": "Android, every Android app and what the apps saved inside Android are removed, "
+                    "for every account on this computer. Files in your shared KiteOS folders stay.",
+}
 
 
 def extra_installed(pkg):
@@ -1686,6 +1696,11 @@ class AppCentre:
 
     def remove_extra(self, pkg, name):
         if not self.idle_check():
+            return
+        if pkg in EXTRA_REMOVE_WARNING and self.ask(
+                "<b>Remove %s?</b>\n\n%s" % (GLib.markup_escape_text(name),
+                                               GLib.markup_escape_text(EXTRA_REMOVE_WARNING[pkg])),
+                [("Cancel", 1, None), ("Remove", 0, "destructive-action")], default=1) != 0:
             return
         self.run_task("Removing %s…" % name, [[KITE_UPDATE, "--remove", pkg]],
                       "%s is removed." % name,

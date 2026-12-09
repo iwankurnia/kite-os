@@ -1,0 +1,463 @@
+#!/usr/bin/python3
+"""Android Subsystem: Android apps on KiteOS (set up, apps, shared folders).
+
+    kite-android [FILE.apk]
+
+A client of kite-androidd (org.kiteos.Android1): it shows what the agent
+knows and asks it to do things; it keeps no state of its own and polls
+nothing (the agent's Changed signal says when to look again).
+"""
+import json
+import os
+import sys
+import warnings
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+sys.path.insert(0, "/usr/lib/kite/apps")
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+APP_ID = "org.kiteos.AndroidSubsystem"
+NAME, PATH, IFACE = "org.kiteos.Android1", "/org/kiteos/Android1", "org.kiteos.Android1"
+AGENT_GONE = ("org.freedesktop.DBus.Error.NoReply", "org.freedesktop.DBus.Error.ServiceUnknown",
+              "org.freedesktop.DBus.Error.NameHasNoOwner", "org.freedesktop.DBus.Error.Disconnected")
+
+STATE_WORDS = {
+    "stopped": "Not running. It starts when you open an Android app.",
+    "starting": "Starting…",
+    "running": "Running",
+    "frozen": "Paused: no Android window is open. It stops in a few minutes.",
+    "stopping": "Stopping…",
+    "setting-up": "Setting up…",
+    "unset": "Not set up",
+}
+WHAT_WORDS = {"system": "Android", "vendor": "Android's drivers", "fdroid": "F-Droid"}
+VARIANT_TEXT = {
+    "VANILLA": ("Android only",
+                "Android 13 (LineageOS 20). Apps come from F-Droid, which is installed for you, "
+                "or from app files (.apk). No account needed."),
+    "GAPPS": ("With Google Play",
+              "Android 13 (LineageOS 20) with Google Play. After setup, register this computer "
+              "with your Google account once."),
+}
+
+
+def size_words(n):
+    n = int(n or 0)
+    return "%.1f GB" % (n / 1e9) if n >= 1e9 else "%d MB" % max(1, n // 1000000)
+
+
+def progress_words(p):
+    """The agent's progress -> (text, fraction or None)."""
+    if not p:
+        return "Getting ready…", None
+    step, what = p.get("step"), WHAT_WORDS.get(p.get("what"), p.get("what") or "")
+    done, total = int(p.get("done") or 0), int(p.get("total") or 0)
+    frac = (done / total) if total else None
+    if step == "download":
+        return "Downloading %s… %s of %s" % (what, size_words(done), size_words(total)), frac
+    if step == "check":
+        return "Checking %s…" % what, frac
+    if step == "unpack":
+        return "Unpacking %s…" % what, frac
+    if step == "init":
+        return "Preparing Android…", None
+    if step == "erased":
+        return "Erasing apps and data…", None
+    return "Setting up…", None
+
+
+def main(argv):
+    if any(a in ("-h", "--help") for a in argv[1:]):
+        print(__doc__.strip())
+        return 0
+    app = make_app([a for a in argv[1:] if a.lower().endswith(".apk")])
+    from gi.repository import GLib
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, lambda: (app.quit(), False)[1])
+    return app.run(argv[:1])
+
+
+def make_app(apks):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
+
+    from kiteapps import common
+    common.use_toolkit()
+    import kiteui
+
+    kiteui.init("kite-android", extra_css=common.APPS_CSS)
+    GLib.set_application_name("Android Subsystem")
+    Gtk.Window.set_default_icon_name("waydroid")
+
+    def app_icon(path, size=32):
+        if path and path.startswith("/") and os.path.isfile(path):
+            try:
+                return Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(path, size, size))
+            except GLib.Error:
+                pass
+        image = Gtk.Image.new_from_icon_name("waydroid", Gtk.IconSize.DND)
+        image.set_pixel_size(size)
+        return image
+
+    class Main:
+        def __init__(self, application):
+            self.app = application
+            self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            self.status = None
+            self.choice = "VANILLA"
+            self.register_wanted = False      # Register clicked, the number not read yet
+            self.win = kiteui.Window(application=application, title="Android Subsystem", default_size=(760, 680))
+            self.open_full = kiteui.pill_button("Open Android", icon="waydroid")
+            self.open_full.connect("clicked", lambda _b: self.call("OpenFull"))
+            self.win.header.pack_end(self.open_full)
+            self.holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self.win.add(self.holder)
+            self.bus.signal_subscribe(NAME, IFACE, "Changed", PATH, None, Gio.DBusSignalFlags.NONE,
+                                      lambda *_a: self.refresh())
+            self.bus.signal_subscribe(NAME, IFACE, "Message", PATH, None, Gio.DBusSignalFlags.NONE,
+                                      self.on_message)
+            # an .apk dropped anywhere on the window is installed
+            self.win.drag_dest_set(Gtk.DestDefaults.ALL, [], Gdk.DragAction.COPY)
+            self.win.drag_dest_add_uri_targets()
+            self.win.connect("drag-data-received", self.on_drop)
+            self.toast = None
+            self.win.show_all()
+            self.refresh()
+
+        # ---------------------------------------------------------- D-Bus
+        def call(self, method, args=None, sig=None, done=None):
+            params = GLib.Variant(sig, tuple(args)) if sig else None
+
+            def finished(bus, result):
+                try:
+                    r = bus.call_finish(result)
+                except GLib.Error as e:
+                    if Gio.DBusError.get_remote_error(e) in AGENT_GONE:
+                        return
+                    text = Gio.DBusError.strip_remote_error(e) if Gio.DBusError.is_remote_error(e) else e.message
+                    if method == "ReadAndroidId":
+                        self.register_wanted = False
+                        self.show()
+                    kiteui.message(self.win, "Android Subsystem", text, error=True)
+                    return
+                if done:
+                    done(r.unpack())
+
+            self.bus.call(NAME, PATH, IFACE, method, params, None, Gio.DBusCallFlags.NONE, 60000, None, finished)
+
+        def refresh(self):
+            def got(result):
+                try:
+                    self.status = json.loads(result[0])
+                except (ValueError, IndexError):
+                    return
+                self.show()
+                if self.register_wanted and self.status.get("android_id"):
+                    self.register_wanted = False
+                    self.register_dialog()
+            self.call("Status", done=got)
+
+        def on_message(self, _conn, _sender, _path, _iface, _signal, params):
+            kind, text = params.unpack()
+            if kind == "error" and self.register_wanted:
+                self.register_wanted = False
+                self.show()
+            if kind == "error":
+                kiteui.message(self.win, "Android Subsystem", text, error=True)
+
+        def on_drop(self, _w, _ctx, _x, _y, data, _info, _time):
+            for uri in data.get_uris() or []:
+                path = Gio.File.new_for_uri(uri).get_path()
+                if path and path.lower().endswith(".apk"):
+                    self.call("Install", [path], "(s)")
+
+        # ---------------------------------------------------------- pages
+        def show(self):
+            st = self.status
+            state = st["state"]
+            if state == "setting-up" and getattr(self, "bar", None) is not None:
+                text, frac = progress_words(st.get("progress"))
+                self.step.set_text(text)
+                self.bar.pulse() if frac is None else self.bar.set_fraction(max(0.0, min(1.0, frac)))
+                return
+            self.bar = self.step = None
+            for child in self.holder.get_children():
+                self.holder.remove(child)
+            if state == "setting-up":
+                body = self.setting_up_page(st)
+            elif state == "unset":
+                body = self.setup_page(st)
+            else:
+                body = self.main_page(st)
+            self.holder.pack_start(body, True, True, 0)
+            self.holder.show_all()
+            self.open_full.set_visible(state not in ("unset", "setting-up"))
+
+        def setup_page(self, st):
+            parts = [kiteui.page_title("Android apps on KiteOS",
+                                       "Android apps run in their own windows, with their icons in Start "
+                                       "and on the taskbar.")]
+            if st.get("error"):
+                parts.append(kiteui.banner(st["error"], "error"))
+            parts.append(kiteui.section_label("Choose Android"))
+            card = kiteui.Card()
+            group = None
+            for variant in ("VANILLA", "GAPPS"):
+                title, text = VARIANT_TEXT[variant]
+                radio = Gtk.RadioButton.new_from_widget(group)
+                group = group or radio
+                radio.set_active(self.choice == variant)
+                radio.connect("toggled", lambda b, v=variant: b.get_active() and self.choose(v))
+                text += " Download %s." % size_words(st["download"].get(variant))
+                card.add_row(kiteui.Row(title, text, icon="waydroid" if variant == "VANILLA" else "system-software-install",
+                                        control=radio, on_activate=lambda r=radio: r.set_active(True)))
+            parts.append(card)
+            need = int(st["download"].get(self.choice, 0) * 3.5)
+            free = int(st.get("free") or 0)
+            room = "Android takes about %s on this computer; %s is free." % (size_words(need), size_words(free))
+            parts.append(kiteui.label(room, "kite-muted", wrap=True))
+            if free and free < need:
+                parts.append(kiteui.banner("There is not enough free space. Remove some files or apps first.",
+                                           "warning"))
+            parts.append(kiteui.banner(self.battery_words(st)))
+            go = kiteui.pill_button("Set up Android", suggested=True)
+            go.set_halign(Gtk.Align.END)
+            go.connect("clicked", lambda _b: self.call("Setup", [self.choice], "(s)"))
+            parts.append(go)
+            return kiteui.page(*parts)
+
+        def choose(self, variant):
+            self.choice = variant
+            GLib.idle_add(lambda: (self.show(), False)[1])     # the space needed changes
+
+        def setting_up_page(self, st):
+            text, frac = progress_words(st.get("progress"))
+            bar = Gtk.ProgressBar()
+            if frac is None:
+                bar.pulse()
+            else:
+                bar.set_fraction(max(0.0, min(1.0, frac)))
+            self.bar, self.step = bar, kiteui.label(text, wrap=True)
+            return kiteui.page(kiteui.page_title("Setting up Android",
+                                                 "You can close this window; setting up carries on."),
+                               self.step, bar,
+                               kiteui.label("A download that is cut off carries on from where it stopped.",
+                                            "kite-muted", wrap=True))
+
+        def battery_words(self, st):
+            return ("Battery: Android runs only while one of its apps is open. It pauses %d seconds after "
+                    "its last window closes and stops after %d minutes (%d minute in Battery saver), so "
+                    "Android apps do not run or show notifications in the background."
+                    % (st["freeze_after"], st["stop_after"] // 60, max(1, st["stop_after_saving"] // 60)))
+
+        def main_page(self, st):
+            state = st["state"]
+            parts = [kiteui.page_title("Android Subsystem", st.get("description") or "")]
+            if st.get("error") and state == "stopped":
+                parts.append(kiteui.banner(st["error"], "error"))
+            if st.get("update"):
+                up = kiteui.pill_button("Update Android")
+                up.connect("clicked", lambda _b: self.confirm_update())
+                parts.append(kiteui.banner("This KiteOS release has a newer Android. Your apps and their data "
+                                           "are kept.", button=up))
+            status = kiteui.Card()
+            control = None
+            if state in ("running", "frozen", "starting"):
+                control = kiteui.pill_button("Stop")
+                control.connect("clicked", lambda _b: self.call("Stop"))
+            status.add_row(kiteui.Row("Android", STATE_WORDS.get(state, state), icon="waydroid", control=control))
+            if st.get("variant") == "GAPPS":
+                reg = kiteui.pill_button("Reading the number…" if self.register_wanted else "Register…")
+                reg.set_sensitive(not self.register_wanted)
+                reg.connect("clicked", lambda _b: self.register_dialog())
+                status.add_row(kiteui.Row("Google Play", "Register this computer with your Google account "
+                                          "once, so that you can sign in to Google Play.", icon="system-software-install",
+                                          control=reg))
+            parts.append(status)
+
+            # the apps
+            head = Gtk.Box(spacing=8)
+            head.pack_start(kiteui.section_label("Apps"), True, True, 0)
+            add = kiteui.pill_button("Install app file…")
+            add.connect("clicked", lambda _b: self.choose_apk())
+            head.pack_end(add, False, False, 0)
+            parts.append(head)
+            visible = [a for a in st["apps"] if not a["hidden"]]
+            hidden = [a for a in st["apps"] if a["hidden"]]
+            if visible:
+                parts.append(self.apps_card(visible))
+            else:
+                parts.append(kiteui.card_box(kiteui.empty_state(
+                    "waydroid", "No apps yet",
+                    "Open Android once, install an app file (.apk), or drop one on this window.")))
+            if hidden:
+                more = Gtk.Expander(label="Android's own apps (%d)" % len(hidden))
+                more.add(self.apps_card(hidden))
+                parts.append(more)
+
+            # shared folders
+            parts.append(kiteui.section_label("Shared folders"))
+            parts.append(kiteui.label("Android apps can open and save files in these folders. What they save "
+                                      "there is yours, as any other file.", "kite-muted", wrap=True))
+            card = kiteui.Card()
+            for share in st["shares"]:
+                switch = Gtk.Switch(active=share["on"])
+                switch.connect("notify::active", lambda s, _p, k=share["key"]:
+                               self.call("SetShare", [k, s.get_active()], "(sb)"))
+                where = share["folder"].replace(os.path.expanduser("~"), "Home", 1)
+                card.add_row(kiteui.Row(share["label"], "%s, shown in Android as %s" % (where, share["android"]),
+                                        icon="folder", control=switch))
+            parts.append(card)
+
+            # Android itself
+            parts.append(kiteui.section_label("Android"))
+            card = kiteui.Card()
+            card.add_row(kiteui.Row("Battery", self.battery_words(st)[len("Battery: "):], icon="battery"))
+            other = "GAPPS" if st.get("variant") == "VANILLA" else "VANILLA"
+            change = kiteui.pill_button("Change…")
+            change.connect("clicked", lambda _b: self.confirm_change(other))
+            card.add_row(kiteui.Row("Change to %s" % VARIANT_TEXT[other][0],
+                                    "Downloads %s. Android's apps and their data are erased."
+                                    % size_words(st["download"].get(other)), icon="view-refresh-symbolic",
+                                    control=change))
+            erase = kiteui.pill_button("Erase…", destructive=True)
+            erase.connect("clicked", lambda _b: self.confirm_erase())
+            card.add_row(kiteui.Row("Erase apps and data", "Android starts again as new. Your shared "
+                                    "KiteOS folders are not touched.", icon="edit-delete-symbolic",
+                                    control=erase))
+            remove = kiteui.pill_button("App Centre")
+            remove.connect("clicked", lambda _b: self.spawn(["kite-app-centre"]))
+            card.add_row(kiteui.Row("Remove the Android Subsystem", "In App Centre, KiteOS extras. Removing it "
+                                    "takes Android, its apps and their data away.", icon="system-software-install",
+                                    control=remove))
+            parts.append(card)
+            return kiteui.page(*parts)
+
+        def apps_card(self, apps):
+            card = kiteui.Card()
+            for a in apps:
+                box = Gtk.Box(spacing=6)
+                more = Gtk.MenuButton()
+                more.add(kiteui.icon_image("view-more-symbolic"))
+                kiteui.add_class(more, "kite-round", "flat")
+                more.set_tooltip_text("More")
+                menu = Gtk.Menu()
+                for label, method in (("App info", "Info"), ("Uninstall", "Uninstall")):
+                    item = Gtk.MenuItem(label=label)
+                    item.connect("activate", lambda _i, m=method, p=a["pkg"], n=a["name"]: self.app_action(m, p, n))
+                    menu.append(item)
+                menu.show_all()
+                more.set_popup(menu)
+                opener = kiteui.pill_button("Open")
+                opener.connect("clicked", lambda _b, p=a["pkg"]: self.call("Open", [p], "(s)"))
+                box.pack_start(opener, False, False, 0)
+                box.pack_start(more, False, False, 0)
+                card.add_row(kiteui.Row(a["name"], a["pkg"], icon=app_icon(a["icon"]), control=box,
+                                        on_activate=lambda p=a["pkg"]: self.call("Open", [p], "(s)")))
+            return card
+
+        # ---------------------------------------------------------- actions
+        def app_action(self, method, pkg, name):
+            if method == "Uninstall" and not kiteui.confirm(
+                    self.win, "Uninstall %s?" % name, "The app and its data are removed from Android.",
+                    ok="Uninstall", destructive=True):
+                return
+            self.call(method, [pkg], "(s)")
+
+        def choose_apk(self):
+            dialog = Gtk.FileChooserNative.new("Install an Android app", self.win, Gtk.FileChooserAction.OPEN,
+                                               "Install", "Cancel")
+            filt = Gtk.FileFilter()
+            filt.set_name("Android apps (.apk)")
+            filt.add_pattern("*.apk")
+            filt.add_mime_type("application/vnd.android.package-archive")
+            dialog.add_filter(filt)
+            if dialog.run() == Gtk.ResponseType.ACCEPT and dialog.get_filename():
+                self.call("Install", [dialog.get_filename()], "(s)")
+            dialog.destroy()
+
+        def confirm_update(self):
+            if kiteui.confirm(self.win, "Update Android?", "Android stops while it updates. Your apps and "
+                              "their data are kept.", ok="Update"):
+                self.call("Update")
+
+        def confirm_change(self, variant):
+            title = VARIANT_TEXT[variant][0]
+            if kiteui.confirm(self.win, "Change to %s?" % title,
+                              "Android's apps and their data are erased, and %s is downloaded."
+                              % title, ok="Change", destructive=True):
+                self.call("Setup", [variant], "(s)")
+
+        def confirm_erase(self):
+            if kiteui.confirm(self.win, "Erase Android's apps and data?",
+                              "Every Android app and what it saved inside Android is removed. Files in "
+                              "your shared KiteOS folders stay.", ok="Erase", destructive=True):
+                self.call("Erase")
+
+        def register_dialog(self):
+            st = self.status or {}
+            if not st.get("android_id"):
+                # read from Android, which the agent wakes or starts for it;
+                # the dialog opens by itself when the number has come
+                self.register_wanted = True
+                self.call("ReadAndroidId", done=lambda _r: None)
+                self.show()
+                return
+            number = st["android_id"]
+            dialog = Gtk.Dialog(title="Register with Google", transient_for=self.win, modal=True)
+            kiteui.dialog_look(dialog)
+            box = dialog.get_content_area()
+            box.set_spacing(10)
+            # dialog_look draws no title strip and the content area no border:
+            # the title is the first line, with a message dialog's margins
+            for side in ("start", "end", "top"):
+                getattr(box, "set_margin_" + side)(24)
+            box.set_margin_bottom(16)
+            title = Gtk.Label(xalign=0)
+            title.set_markup("<span size='13pt' weight='600'>Register with Google</span>")
+            box.pack_start(title, False, False, 0)
+            for w in (kiteui.label("1. Copy this number (Google calls it the Android ID):", wrap=True),
+                      kiteui.label(number, "kite-title", selectable=True),
+                      kiteui.label("2. Open Google's page, sign in with your Google account, paste the "
+                                   "number and choose Register.", wrap=True),
+                      kiteui.label("3. Wait a few minutes, then stop Android and open Google Play again.",
+                                   wrap=True)):
+                box.pack_start(w, False, False, 0)
+            copy = dialog.add_button("Copy number", 1)
+            dialog.add_button("Open Google's page", 2).get_style_context().add_class("suggested-action")
+            dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+            copy.connect("clicked", lambda _b: Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(number, -1))
+            dialog.show_all()
+            while True:
+                r = dialog.run()
+                if r == 2:
+                    Gio.AppInfo.launch_default_for_uri(st["register_url"], None)
+                elif r != 1:
+                    break
+            dialog.destroy()
+
+        def spawn(self, argv):
+            try:
+                Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE)
+            except GLib.Error:
+                pass
+
+    class App(Gtk.Application):
+        def __init__(self):
+            super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
+            self.main = None
+
+        def do_activate(self):
+            if self.main is None:
+                self.main = Main(self)
+                for apk in apks:
+                    self.main.call("Install", [os.path.abspath(apk)], "(s)")
+            self.main.win.present()
+
+    return App()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

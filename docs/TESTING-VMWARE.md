@@ -25,6 +25,7 @@ changes: CI, `tests/run-all.sh` and release builds are as before
 | `includes.chroot/etc/systemd/system/ssh.service.d/kite-vmtest.conf` | host keys made at boot (none on the ISO, so they change every boot) |
 | `includes.chroot/usr/local/bin/kite-vmtest` | the guest helper (below) |
 | `includes.chroot/etc/systemd/system/kite-vmtest-awake.service` | a logind block inhibitor (idle, sleep, lid) for the whole boot, so the test VM never sleeps or suspends while the owner is away (owner, 2026-12-03) |
+| `includes.chroot/etc/skel/.config/kite/idle.conf` | the test account's screen is never switched off, dimmed or locked, and the VM never sleeps (all 0, "never"; the shell turns that into Wayfire's `dpms_timeout -1`), so the VMware window is never black (owner, 2026-12-09). A VM installed before this: `kitevmw.ps1 run` with Settings › Battery's times set to Never, or the same file in `~/.config/kite/` |
 | `hooks/normal/0960-kite-vmtest.hook.chroot` | enables ssh, VMware Tools and kite-vmtest-awake; fails the build if sshd would take passwords |
 
 The public key comes from `KITE_VMTEST_PUBKEY` at build time and is written to

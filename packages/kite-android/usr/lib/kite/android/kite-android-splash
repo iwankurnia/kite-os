@@ -1,0 +1,66 @@
+#!/usr/bin/python3
+"""kite-android-splash PACKAGE NAME ICON: the window an Android app opened
+from Start shows while Android starts (15-30 s cold). It wears the app's own
+window id (waydroid.PACKAGE), so the taskbar shows the app at once and the
+app's own window takes its button; kite-androidd closes it (SIGTERM) when
+the app's window opens, or when Android could not start."""
+import os
+import re
+import signal
+import sys
+import warnings
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+
+
+def main(argv):
+    if len(argv) != 4 or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]{1,200}", argv[1]):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    pkg, name, icon = argv[1], argv[2][:80], argv[3]
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import GdkPixbuf, GLib, Gtk
+    sys.path.insert(0, "/usr/lib/kite/apps")
+    try:
+        from kiteapps import common
+        common.use_toolkit()
+        import kiteui
+        kiteui.init("kite-android-splash", extra_css=common.APPS_CSS)
+    except Exception:
+        kiteui = None
+    GLib.set_prgname("waydroid." + pkg)
+    win = Gtk.Window(title=name)
+    win.set_wmclass("waydroid." + pkg, "waydroid." + pkg)
+    win.set_default_size(360, 520)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+    box.set_valign(Gtk.Align.CENTER)
+    box.set_halign(Gtk.Align.CENTER)
+    image = Gtk.Image()
+    if icon.startswith("/") and os.path.isfile(icon):
+        try:
+            image.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(icon, 96, 96))
+        except GLib.Error:
+            image.set_from_icon_name("waydroid", Gtk.IconSize.DIALOG)
+    else:
+        image.set_from_icon_name(icon or "waydroid", Gtk.IconSize.DIALOG)
+        image.set_pixel_size(96)
+    title = Gtk.Label(label=name)
+    title.get_style_context().add_class("kite-page-title" if kiteui else "title")
+    spinner = Gtk.Spinner()
+    spinner.start()
+    note = Gtk.Label(label="Starting Android…")
+    note.get_style_context().add_class("dim-label")
+    for w in (image, title, spinner, note):
+        box.pack_start(w, False, False, 0)
+    win.add(box)
+    win.connect("destroy", Gtk.main_quit)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
+    win.show_all()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
