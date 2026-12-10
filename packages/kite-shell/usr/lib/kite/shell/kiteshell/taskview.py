@@ -253,15 +253,31 @@ def window_holes(views, ox=0, oy=0, size=None):
     return out
 
 
-def strip_origin(workarea, width, height):
+def strip_origin(workarea, width, height, lift=0):
     """Where the strip's layer-shell surface (anchored to the bottom edge
     only, STRIP_MARGIN above it) has its top-left corner, in the output's own
     coordinates: centred in the output's work area (what the taskbar leaves),
-    its bottom edge STRIP_MARGIN above the work area's. WORKAREA is
-    Wayfire's {x, y, width, height}."""
+    its bottom edge STRIP_MARGIN above the work area's, and LIFT more
+    (bar_lift: the room of a taskbar that hides). WORKAREA is Wayfire's
+    {x, y, width, height}."""
     x = workarea.get("x", 0) + (workarea.get("width", 0) - width) // 2
-    y = workarea.get("y", 0) + workarea.get("height", 0) - STRIP_MARGIN - height
+    y = workarea.get("y", 0) + workarea.get("height", 0) - STRIP_MARGIN - lift - height
     return x, y
+
+
+def bar_lift():
+    """Task view brings a hidden taskbar up (owner, 2026-12-10: "when
+    taskbar is hide, then I open task viewer please show the taskbar"). A bar
+    that hides keeps no place of its own, so the work area runs to the
+    screen's foot: the desktop strip and the click-catching backdrop stay
+    this much higher, clear of the bar, while Task view is open. 0 when the
+    bar keeps its place (no auto-hide, or "maximized" with nothing filling
+    the screen)."""
+    try:
+        from . import autohide
+        return autohide.room()
+    except Exception:
+        return 0
 
 
 def drop_zones(origin, rects):
@@ -689,6 +705,7 @@ class TaskView:
         self.drop_watch = None            # the compositor's "a tile is over a thumbnail": only while open
         self.drop_hover = -1              # the desktop whose thumbnail a dragged tile is over
         self.zones_timer = 0
+        self.lift = 0                      # bar_lift() while open
         self.closed_by_press = False      # a press on the taskbar closed it (see pressed_on_bar)
         self.touch = None                 # a finger on the backdrop: (sequence, x, y, time) or "many"
         for name, handler in (("task-view", lambda *_a: self.toggle()),
@@ -848,6 +865,7 @@ class TaskView:
             if self.drop_watch is None and "drop-zones" in self.plugin and "drop-watch" in self.plugin:
                 self.drop_watch = wf.Watch(self.on_drop_event, method=PLUGIN + "drop-watch")
         self.open, self.mode = True, mode
+        self.hold_bar(True)
         self.set_text("")
         self.refresh()
         self.backdrop_mode(mode)
@@ -859,7 +877,22 @@ class TaskView:
         self.strip.show()
         self.schedule_zones()
 
+    def hold_bar(self, on):
+        """Keep the taskbar up while Task view is open, the strip and the
+        backdrop above it (bar_lift)."""
+        from . import autohide
+        if on:
+            self.lift = bar_lift()
+            from gi.repository import GtkLayerShell as L
+            if L.is_supported():
+                for win, base in ((getattr(self, "strip", None), STRIP_MARGIN), (getattr(self, "backdrop", None), 0)):
+                    if win is not None and L.is_layer_window(win):
+                        L.set_margin(win, L.Edge.BOTTOM, base + self.lift)
+        autohide.hold("taskview", on)
+
     def hide(self):
+        if self.open:
+            self.hold_bar(False)
         self.open, self.mode = False, None
         self.return_view = None
         if self.view_watch is not None:
@@ -1324,7 +1357,7 @@ class TaskView:
             a = card.root.get_allocation()
             if pos is not None:
                 rects.append((card.index, pos[0], pos[1], a.width, a.height))
-        data = {"zones": drop_zones(strip_origin(info.get("workarea") or {}, width, height), rects)}
+        data = {"zones": drop_zones(strip_origin(info.get("workarea") or {}, width, height, self.lift), rects)}
         if info.get("id") is not None:
             data["output-id"] = info["id"]
         self.send_zones(data)

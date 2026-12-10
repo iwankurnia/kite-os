@@ -109,6 +109,30 @@ def test_strip_origin_is_centred_above_the_taskbar():
     assert x2 == 100 + 300
 
 
+def test_task_view_brings_a_hidden_taskbar_up(monkeypatch):
+    """Owner, 2026-12-10: a hidden taskbar comes up while Task view is open;
+    the strip and the backdrop stay clear of it."""
+    from kiteshell import autohide
+    # a bar that hides keeps no place: the work area runs to the screen's foot
+    work = {"x": 0, "y": 0, "width": 1366, "height": 768}
+    _, y = taskview.strip_origin(work, 400, 120, lift=autohide.HEIGHT)
+    assert y == 768 - taskview.STRIP_MARGIN - autohide.HEIGHT - 120
+    monkeypatch.setattr(autohide, "room", lambda: 40)
+    assert taskview.bar_lift() == 40
+    monkeypatch.setattr(autohide, "room", lambda: 0)
+    assert taskview.bar_lift() == 0
+    # it holds the bar while open, and lets it go as it closes
+    view = taskview.TaskView.__new__(taskview.TaskView)
+    view.strip = view.backdrop = None
+    view.lift = 0
+    view.hold_bar(True)
+    assert "taskview" in autohide.held()
+    view.hold_bar(False)
+    assert "taskview" not in autohide.held()
+    src = open(taskview.__file__, encoding="utf-8").read()
+    assert "self.hold_bar(True)" in src and "self.hold_bar(False)" in src
+
+
 def test_drop_zones_follow_the_strip():
     zones = taskview.drop_zones((100, 600), [(0, 12, 8, 128, 90), (1, 152, 8, 128, 90), (2, 0, 0, 0, 5)])
     assert zones == [
