@@ -1045,6 +1045,10 @@ In short:
 
 ## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
 
+- **2.1.25 (2026-12-10), kite-shell 2.1.20, kite-phone 1.2.10, kite-system 1.5.7, kite-storage 1.3.3, plug-ins
+  0.5.22:** Waydroid dropped (kite-android retired by kite-update), the on-screen keyboard's taskbar button, lock
+  and login keyboard, key sounds and closing order, kite-rotate's turn animation, the camera upright on a turn,
+  and KiteOS Phone's touch fix; each has its own section below ("KiteOS Android Subsystem: removed" onwards).
 - **2.1.24 (2026-12-10), kite-shell 2.1.19:** App Centre showed a placeholder for KiteOS Android Subsystem: its
   KITE_EXTRAS icon (and every kite-android .desktop) is `waydroid`, which only Waydroid's own package ships. The
   KiteOS theme now draws `kite-android` (artwork/icons/kite-icons.py: a slate phone, green screen, 2 x 2 white app

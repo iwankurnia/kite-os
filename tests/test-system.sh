@@ -698,6 +698,8 @@ printf '#!/bin/sh\necho "$@" >> %s\n' "$T/hs/iw.log" > "$T/hs/iw"; chmod +x "$T/
 # these tests as root, so there the helper runs as nobody (setpriv).
 khu=""
 if [ "$(id -u)" = 0 ] && command -v setpriv >/dev/null 2>&1; then
+    # a copy nobody can read (a checkout in a private home folder is not)
+    cp "$KH" "$T/hs/kite-hotspot"; KH=$T/hs/kite-hotspot
     chmod -R a+rwX "$T/hs"; chmod a+rx "$T"
     khu="setpriv --reuid=65534 --regid=65534 --clear-groups"
 fi
@@ -1319,8 +1321,9 @@ mnt "$SP/prerm" upgrade
 check "kite-system prerm: upgrade leaves the units enabled" test ! -e "$T/mnt/calls"
 mnt "$SP/prerm" remove
 check "kite-system prerm: remove disables zswap and first-boot hibernation" bash -c "grep -qx 'systemctl disable kite-zswap.service' '$T/mnt/calls' && grep -qx 'systemctl disable kite-hibernate-firstboot.service' '$T/mnt/calls'"
+# (and grub.cfg: not this computer's own, which may carry the failed-boot mark)
 sed -e "s#/etc/#$T/mnt/etc/#g" -e "s#/usr/share/plymouth/#$T/mnt/plymouth/#g" -e "s#/var/lib/kite/#$T/mnt/var/lib/kite/#g" \
-    "$SP/postrm" > "$T/mnt/system-postrm"
+    -e "s#/boot/grub/#$T/mnt/boot/grub/#g" "$SP/postrm" > "$T/mnt/system-postrm"
 : > "$T/mnt/calls"; mnt "$T/mnt/system-postrm" purge
 check "kite-system purge without a resume drop-in skips update-grub" bash -c "! grep -q update-grub '$T/mnt/calls'"
 touch "$T/mnt/etc/default/grub.d/kite-resume.cfg"; mnt "$T/mnt/system-postrm" purge
