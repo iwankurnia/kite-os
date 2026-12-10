@@ -406,3 +406,43 @@ def test_battery_rules_in_the_app():
     assert "Gst.PadProbeReturn.REMOVE" in app
     assert "_disarm_watch()" in app and "def _drop_pipeline" in app
     assert "PrepareForSleep" in app and "view-minimized" in app
+
+
+# ---- the picture upright when the screen turns (2026-12-10) ----
+def test_screen_quarter_reads_the_built_in_screen():
+    text = ('[{"name": "HDMI-A-1", "enabled": true, "transform": "180"},'
+            ' {"name": "eDP-1", "enabled": true, "transform": "90"}]')
+    assert cd.screen_quarter(text) == 1
+    assert cd.screen_quarter('[{"name": "eDP-1", "enabled": true, "transform": "flipped-270"}]') == 3
+    assert cd.screen_quarter("not json") == 0 and cd.screen_quarter("") == 0
+    assert cd.screen_quarter('[{"name": "HDMI-A-1", "enabled": true, "transform": "90"}]') == 0
+
+
+def test_facings_sharpest_of_two_faces_away():
+    assert cd.facings([]) == [] and cd.facings([2_000_000]) == ["front"]       # a laptop's webcam
+    assert cd.facings([5_000_000, 2_000_000]) == ["back", "front"]           # the Fujitsu: FJ 5M, FJ
+    assert cd.facings([1_000_000, 8_000_000, 2_000_000]) == ["front", "back", "front"]
+
+
+def test_front_and_back_turn_opposite_ways_and_upright_needs_none():
+    for facing in ("front", "back"):
+        assert cd.image_turn(0, facing) == 0
+    assert {cd.image_turn(1, "front"), cd.image_turn(1, "back")} == {1, 3}     # tried on the Fujitsu
+    assert cd.image_turn(2, "front") == cd.image_turn(2, "back") == 2
+
+
+def test_turn_and_mirror_make_one_direction():
+    assert cd.video_direction(0, False) == "identity" and cd.video_direction(0, True) == "horiz"
+    assert cd.video_direction(1, False) == "90r" and cd.video_direction(3, False) == "90l"
+    assert cd.video_direction(1, True) == "ul-lr" and cd.video_direction(3, True) == "ur-ll"
+    assert cd.video_direction(2, True) == "vert" and cd.video_direction(5, False) == "90r"
+    assert [cd.pixbuf_turn(t) for t in range(4)] == [0, 270, 180, 90]        # GdkPixbuf turns anticlockwise
+
+
+def test_only_the_front_camera_is_mirrored():
+    """The back camera came out mirrored (owner, 2026-12-10): mirroring is for
+    the camera that faces the person."""
+    code = open(os.path.join(ROOT, "packages", "kite-shell", "usr", "lib", "kite", "apps", "kite-camera"), encoding="utf-8").read()
+    assert 'return bool(self.prefs.get(key)) and self.facing() == "front"' in code
+    assert 'self.mirrors("mirror_preview")' in code and code.count('self.mirrors("mirror_saved")') == 2
+    assert '"Mirror the front camera\'s preview"' in code

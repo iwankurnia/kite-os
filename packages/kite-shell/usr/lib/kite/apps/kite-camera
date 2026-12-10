@@ -96,6 +96,7 @@ def make_app():
             self.choices = cd.sizes(self.modes)
             self.device = device
             self.test = test
+            self.facing = "front"
 
         def source(self, mode):
             if self.device is not None:
@@ -169,6 +170,7 @@ def make_app():
                 return
             self.list.append(cam)
             self.list.sort(key=lambda c: (getattr(c, "path", ""), c.name))
+            self.assign_facings()
             if notify:
                 self.changed("added", cam)
 
@@ -180,7 +182,15 @@ def make_app():
                 for cam in list(self.list):
                     if cam.id == gone:
                         self.list.remove(cam)
+                        self.assign_facings()
                         self.changed("removed", cam)
+
+        def assign_facings(self):
+            """Which way each camera faces (cameradata.facings: the sharpest of two
+            or more faces away), for turning its picture with the screen."""
+            pixels = [max([m.width * m.height for m in c.modes] or [0]) for c in self.list]
+            for cam, facing in zip(self.list, cd.facings(pixels)):
+                cam.facing = facing
 
         def find(self, ident):
             for c in self.list:
@@ -297,6 +307,10 @@ def make_app():
             self.ipc = None
             self.sleep_sub = 0
             self.power_monitor = None
+            # The screen's turn (owner, 2026-12-10: the camera's picture turns
+            # with the screen): read now and again whenever a screen changes.
+            self.screen_turn = self.read_screen_turn()
+            self.watch_screens()
 
             self._build(widget)
             self.cameras = Cameras(self._cameras_changed)
@@ -624,14 +638,14 @@ def make_app():
             pq.set_property("max-size-bytes", 0)
             pq.set_property("max-size-time", 0)
             view = [pq]
-            mirror = bool(self.prefs.get("mirror_preview"))
+            method = self.view_method()
             if self.sink_el.find_property("rotate-method") is not None:
-                Gst.util_set_object_arg(self.sink_el, "rotate-method", "horiz" if mirror else "identity")
+                Gst.util_set_object_arg(self.sink_el, "rotate-method", method)
             else:
-                # Always there, so M changes it while the picture runs
-                # (identity passes frames through untouched).
+                # Always there, so M and a turning screen change it while the
+                # picture runs (identity passes frames through untouched).
                 flip = make("videoflip", "view-flip")
-                Gst.util_set_object_arg(flip, "video-direction", "horiz" if mirror else "identity")
+                Gst.util_set_object_arg(flip, "video-direction", method)
                 view.append(flip)
             if self.sink_kind == "cairo":
                 view.append(make("videoconvert", "view-convert"))
@@ -661,9 +675,11 @@ def make_app():
             rq.set_property("max-size-buffers", 0)
             rq.set_property("max-size-bytes", 0)
             chain = [rq]
-            if self.prefs.get("mirror_saved"):
+            turns = self.turns()                 # a video keeps the turn it started with
+            mirror = self.mirrors("mirror_saved")
+            if turns or mirror:
                 flip = make("videoflip", "rec-flip")
-                Gst.util_set_object_arg(flip, "video-direction", "horiz")
+                Gst.util_set_object_arg(flip, "video-direction", cd.video_direction(turns, mirror))
                 chain.append(flip)
             chain.append(make("videoconvert", "rec-convert"))
             nv12 = make("capsfilter", "rec-format")
@@ -894,12 +910,15 @@ def make_app():
                 return
             self._flash()
             folder = cd.special_dir(cd.PHOTO)
-            mirror = bool(self.prefs.get("mirror_saved"))
+            mirror = self.mirrors("mirror_saved")
+            turns = self.turns()
 
             def got(pixbuf, err):
                 if pixbuf is None:
                     self._show_note("The photo could not be taken: %s." % (err or "no picture"))
                     return
+                if turns:
+                    pixbuf = pixbuf.rotate_simple(cd.pixbuf_turn(turns))
                 if mirror:
                     pixbuf = pixbuf.flip(True)
 
@@ -1189,15 +1208,69 @@ def make_app():
         def toggle_mirror(self):
             if self.count_id or self.recording:
                 return
-            mirror = not self.prefs.get("mirror_preview")
-            self.prefs.set("mirror_preview", mirror)
-            method = "horiz" if mirror else "identity"
+            self.prefs.set("mirror_preview", not self.prefs.get("mirror_preview"))
+            self.apply_view_method()
+            self._menu_changed()
+
+        # ---- the picture upright when the screen turns ----
+        def turns(self):
+            """Clockwise quarter turns that keep this camera's picture upright now."""
+            return cd.image_turn(self.screen_turn, self.facing())
+
+        def view_method(self):
+            return cd.video_direction(self.turns(), self.mirrors("mirror_preview"))
+
+        def facing(self):
+            return getattr(self.cam, "facing", "front") if self.cam is not None else "front"
+
+        def mirrors(self, key):
+            """A mirror setting applies to a camera that faces the person only, as
+            on a phone (owner, 2026-12-10: the back camera came out mirrored)."""
+            return bool(self.prefs.get(key)) and self.facing() == "front"
+
+        def apply_view_method(self):
+            method = self.view_method()
             flip = self.pipeline.get_by_name("view-flip") if self.pipeline is not None else None
             if self.sink_el.find_property("rotate-method") is not None:
                 Gst.util_set_object_arg(self.sink_el, "rotate-method", method)
             elif flip is not None:
                 Gst.util_set_object_arg(flip, "video-direction", method)
-            self._menu_changed()
+
+        @staticmethod
+        def read_screen_turn():
+            import subprocess
+            try:
+                out = subprocess.run(["wlr-randr", "--json"], capture_output=True, text=True, timeout=3).stdout
+            except (OSError, subprocess.SubprocessError):
+                return 0
+            return cd.screen_quarter(out)
+
+        def watch_screens(self):
+            """A screen that turns changes its size: GDK says so (no polling)."""
+            display = Gdk.Display.get_default()
+            if display is None:
+                return
+            for i in range(display.get_n_monitors()):
+                display.get_monitor(i).connect("notify::geometry", lambda *_a: self.screen_changed())
+            display.connect("monitor-added", lambda _d, m: (
+                m.connect("notify::geometry", lambda *_a: self.screen_changed()), self.screen_changed()))
+
+        def screen_changed(self):
+            def got(proc, res):
+                try:
+                    _ok, out, _err = proc.communicate_utf8_finish(res)
+                except GLib.Error:
+                    return
+                turn = cd.screen_quarter(out)
+                if turn != self.screen_turn:
+                    self.screen_turn = turn
+                    self.apply_view_method()     # the preview turns at once; a recording keeps its turn
+            try:
+                proc = Gio.Subprocess.new(["wlr-randr", "--json"], Gio.SubprocessFlags.STDOUT_PIPE
+                                          | Gio.SubprocessFlags.STDERR_SILENCE)
+            except GLib.Error:
+                return
+            proc.communicate_utf8_async(None, None, got)
 
         def _flash(self):
             ctx = self.flash.get_style_context()
@@ -1445,9 +1518,9 @@ def make_app():
                 item("Off" if not s else "%d seconds" % s, Gtk.ButtonRole.RADIO, s == current,
                      lambda s=s: (self.prefs.set("timer", s), self._update_timer()))
             sep()
-            item("Mirror the preview", Gtk.ButtonRole.CHECK, bool(self.prefs.get("mirror_preview")),
+            item("Mirror the front camera's preview", Gtk.ButtonRole.CHECK, bool(self.prefs.get("mirror_preview")),
                  self.toggle_mirror, not busy)
-            item("Mirror saved photos and videos", Gtk.ButtonRole.CHECK, bool(self.prefs.get("mirror_saved")),
+            item("Mirror the front camera's photos and videos", Gtk.ButtonRole.CHECK, bool(self.prefs.get("mirror_saved")),
                  lambda: self.prefs.set("mirror_saved", not self.prefs.get("mirror_saved")), not busy)
             item("Record sound with videos", Gtk.ButtonRole.CHECK, bool(self.prefs.get("sound")),
                  lambda: self.mic_button.set_active(not self.prefs.get("sound")), not busy)

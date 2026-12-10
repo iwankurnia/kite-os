@@ -70,11 +70,20 @@ Not taken: effects, documents and barcodes, Pro controls (later, below).
   is on and a microphone exists; without one the video is saved silent and
   the window says so. Elapsed time over the picture and in the title bar's tag.
   A freedesktop thumbnail is written so Files shows the video at once.
-- **Mirror**: the preview is mirrored by default (as a looking glass);
-  saved photos and videos are not, unless "Mirror saved photos and videos" is
-  ticked. Both in Camera settings (the gear at the title bar's end); M flips
-  the preview at once, without restarting the picture (not while recording
-  or counting down).
+- **Mirror**: the front camera's preview is mirrored by default (as a looking
+  glass); its saved photos and videos are not, unless "Mirror the front
+  camera's photos and videos" is ticked. Both in Camera settings (the gear at
+  the title bar's end); M flips the preview at once, without restarting the
+  picture (not while recording or counting down). A camera that faces away is
+  never mirrored, as on a phone (2026-12-10).
+- **Upright when the screen turns** (2026-12-10): a tablet's cameras turn with
+  it, so their picture is turned back to stay upright: the preview at once
+  when the screen turns (GDK's monitor geometry changes; the turn is read
+  from `wlr-randr --json`, no polling), photos and videos as they are taken (a
+  video keeps the turn it started with). Which way a camera faces is not told
+  by the firmware on every computer (the Fujitsu's says "unknown"), so with
+  two or more cameras the sharpest faces away and the others face the person;
+  a single camera faces the person (cameradata.facings, image_turn).
 - **Picture size**: "Automatic" or any size the camera offers, each with its
   frame rate ("1280 × 720 · HD · 30 fps"). Automatic takes the largest size
   that runs at 24 fps or more: up to Full HD in Best performance and on the

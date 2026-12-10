@@ -14,6 +14,10 @@ without a screen or a camera (tests/shell/test_apps_camera.py).
   Visibility                  why the window counts as out of sight
   parse_level(text)           the microphone's peak from a "level" message
   Prefs                       ~/.config/kite/camera.json
+  screen_quarter(json)        the built-in screen's turn (wlr-randr --json)
+  facings(pixels)             which cameras face away (the sharpest of two or more)
+  image_turn(quarter, facing) quarter turns that keep a camera's picture upright
+  video_direction(turns, mirror) / pixbuf_turn(turns)   for GStreamer / GdkPixbuf
 """
 import os
 import re
@@ -742,3 +746,65 @@ def test_setup(environ=None):
         elif w == "tone":
             out["tone"] = True
     return out
+
+
+# ---- the picture upright when the screen turns (owner, 2026-12-10) ----
+# A tablet's cameras turn with it: with the screen turned, a camera's picture
+# is turned the other way, so it is turned back here (as a phone does). The
+# screen's turn is its output transform (wlr-randr); a camera that faces away
+# turns its picture one way, one that faces the person the other (Android's
+# sensor-orientation rule). FRONT_SIGN / BACK_SIGN give those directions.
+SCREEN_QUARTERS = {"normal": 0, "90": 1, "180": 2, "270": 3,
+                   "flipped": 0, "flipped-90": 1, "flipped-180": 2, "flipped-270": 3}
+INTERNAL_SCREENS = ("eDP", "LVDS", "DSI")
+FRONT_SIGN, BACK_SIGN = 1, -1
+
+
+def screen_quarter(text):
+    """The built-in screen's turn in quarters (0 to 3) from `wlr-randr --json`;
+    0 when there is none or the text is not understood."""
+    import json
+    try:
+        outputs = json.loads(text or "[]")
+    except ValueError:
+        return 0
+    for out in outputs if isinstance(outputs, list) else []:
+        if not isinstance(out, dict) or not out.get("enabled", True):
+            continue
+        if str(out.get("name", "")).split("-")[0] in INTERNAL_SCREENS:
+            return SCREEN_QUARTERS.get(str(out.get("transform", "normal")), 0)
+    return 0
+
+
+def facings(pixels):
+    """"front" or "back" for each camera, given each one's largest picture in
+    pixels. Firmware rarely says (the Fujitsu's says "unknown"), so: one camera
+    faces the person (a laptop's); of two or more, the sharpest faces away, as
+    on tablets and phones, and the rest face the person."""
+    if len(pixels) < 2:
+        return ["front"] * len(pixels)
+    best = max(range(len(pixels)), key=lambda i: pixels[i])
+    return ["back" if i == best else "front" for i in range(len(pixels))]
+
+
+def image_turn(quarter, facing):
+    """Quarter turns clockwise that keep the picture upright on a screen turned
+    QUARTER quarters, for a camera FACING "front" or "back"."""
+    sign = BACK_SIGN if facing == "back" else FRONT_SIGN
+    return (sign * int(quarter)) % 4
+
+
+# GStreamer's video-direction for a turn (clockwise quarters) and then a mirror
+# left to right on the screen.
+DIRECTIONS = {(0, False): "identity", (1, False): "90r", (2, False): "180", (3, False): "90l",
+              (0, True): "horiz", (1, True): "ul-lr", (2, True): "vert", (3, True): "ur-ll"}
+
+
+def video_direction(turns, mirror):
+    return DIRECTIONS[(int(turns) % 4, bool(mirror))]
+
+
+def pixbuf_turn(turns):
+    """GdkPixbuf.PixbufRotation's angle (counter-clockwise degrees) for TURNS
+    clockwise quarter turns."""
+    return (360 - 90 * (int(turns) % 4)) % 360
