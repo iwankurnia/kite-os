@@ -1045,6 +1045,9 @@ In short:
 
 ## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
 
+- **2.1.26 (2026-12-10), kite-shell 2.1.21:** the taskbar hides only for the focused maximised window (new
+  `maximized` mode; `overlap` follows the focused window too), a bottom-edge swipe brings a hidden bar up, and
+  Settings' four-way "Hide the taskbar"; see "Taskbar: hide only for a maximised window" below.
 - **2.1.25 (2026-12-10), kite-shell 2.1.20, kite-phone 1.2.10, kite-system 1.5.7, kite-storage 1.3.3, plug-ins
   0.5.22:** Waydroid dropped (kite-android retired by kite-update), the on-screen keyboard's taskbar button, lock
   and login keyboard, key sounds and closing order, kite-rotate's turn animation, the camera upright on a turn,
