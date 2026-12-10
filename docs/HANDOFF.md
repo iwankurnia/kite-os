@@ -1622,6 +1622,15 @@ change (one IPC read 100 ms after it), and the touch hold is one timer only afte
     build-iso.yml`, or a tag), read the VM test (boot through the shim,
     firmware trim, peripherals hook), then try the stick on the Lenovo with
     Secure Boot on (live session only: Windows stays) and on the Chromebook.
+13. **KiteOS Phone: smoother app windows** (owner, 2026-12-11, written on the
+   Mac; continue on the Fujitsu). The macOS edition (kite-phone-mac v1.0.0)
+   streams visibly smoother with the same phone: it decodes on the GPU, while
+   KiteOS's stock scrcpy decodes in software on the CPU. The plan, in order:
+   measure (`top`, `intel_gpu_top`, `vainfo`, the fps figure), GPU renderer
+   and codec by laptop, laptop Wi-Fi power save off while streaming, the Mac's
+   scroll tuning, then KiteOS Phone's own client decoding with VA-API
+   (GStreamer). Everything is in [phone/SMOOTHER-STREAMING.md](phone/SMOOTHER-STREAMING.md);
+   nothing built yet.
 
 ## How it was built and tested (so you can repeat it)
 
