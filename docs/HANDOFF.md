@@ -1339,6 +1339,29 @@ Owner's requests, one after another, each tried on the Fujitsu (test debs 2.1.20
   taskbar slide down. A show() during the wait cancels it. Reduce motion closes at once.
 Battery: nothing new runs while idle; the lock and login screens add one fd watch on the switch.
 
+## The screen turns with an animation; the camera stays upright (2026-12-10, plug-ins 0.5.22, kite-shell 2.1.20)
+
+- **kite-rotate** (owner: "smooth animation", turn and fade): kiteshell/tablet.py's Screen.rotate asks
+  `kite-rotate/prepare {"output"}` over IPC (unless Reduce motion), waits TURN_WAIT_MS (60), then sets the
+  transform. The plug-in copies the next frame (post hook, glBlitFramebuffer into its own framebuffer_t),
+  and on output_configuration_changed_signal with OUTPUT_TRANSFORM_CHANGE draws for `duration` (350 ms) the
+  copy turning by kite-turn.hpp's degrees() and fading out while the live frame turns in from -deg, both
+  with render_transformed_texture in a centred ortho projection; set_redraw_always only during the turn; a
+  prepare with no turn is forgotten after 1.5 s. Tried on the Fujitsu: smooth, the defaults (direction 1,
+  invert_y false) right. Only the automatic rotation animates (Settings > Display does not ask yet).
+  **Lesson:** adding a NEW plug-in to a running session (kite-shell-config build after installing it)
+  crashed Wayfire and the whole session: Wayfire reads plug-ins' metadata only at start, and an
+  option_wrapper_t for an unknown option throws. kite-rotate reads its options with
+  config.get_option<T>() and a default (kite-drag-raise already did). A new plug-in is tried after a
+  sign-out/in, not loaded live. Built with build-compositor.yml on a pushed wip/rotate-turn branch.
+- **Camera upright** (owner: "the camera not rotate correctly"): kite-camera turns the preview (the
+  view-flip / sink rotate-method), photos (GdkPixbuf.rotate_simple) and new recordings (rec-flip) by
+  cameradata.image_turn(screen quarter from `wlr-randr --json`, facing); re-read when a GdkMonitor's
+  geometry changes. Facing: the firmware's USB physical_location says "unknown" on the Fujitsu, so the
+  sharpest of two or more cameras faces away (FJ 5M Camera), the others face the person; FRONT_SIGN 1,
+  BACK_SIGN -1, checked on both cameras. Then "why the back camera mirror?": the mirror settings apply to
+  a front-facing camera only (CameraWindow.mirrors), their menu words say so.
+
 ## Open to-do list
 
 0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;

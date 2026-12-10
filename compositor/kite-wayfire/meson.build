@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.21',
+    version: '0.5.22',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -125,7 +125,8 @@ if json.found()
     endif
     # kite-edge: one-finger swipes in from the touch screen's edges (tells the
     # shell over IPC; nothing else needed).
-    foreach name : ['kite-switcher', 'kite-peek', 'kite-keyboard', 'kite-a11y-keys', 'kite-edge']
+    # kite-rotate: the screen turns with an animation (the shell asks over IPC).
+    foreach name : ['kite-switcher', 'kite-peek', 'kite-keyboard', 'kite-a11y-keys', 'kite-edge', 'kite-rotate']
         shared_module(name, 'src/' + name + '.cpp',
             dependencies: preview_deps,
             cpp_args: preview_args,
@@ -157,6 +158,11 @@ if json.found() and wl_protocols.found() and wl_scanner.found()
 else
     warning('nlohmann_json, wayland-protocols or wayland-scanner not found: kite-hang is not built')
 endif
+
+# kite-rotate's turn maths (meson test).
+turn = executable('turn', 'tests/turn.cpp',
+    include_directories: include_directories('src'))
+test('turn', turn)
 
 # kite-hang's rules (meson test).
 hang_state = executable('hang-state', 'tests/hang-state.cpp',

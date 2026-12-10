@@ -389,6 +389,12 @@ def write_state(data, path=None):
     os.replace(tmp, path)
 
 
+# The turn animation (compositor plug-in kite-rotate, owner 2026-12-10): asked to
+# copy the screen's picture just before the screen turns; it copies the next
+# frame, so the turn itself waits this long.
+TURN_WAIT_MS = 60
+
+
 class Screen:
     """The compositor side: turn the built-in screen, map touch to it."""
 
@@ -414,8 +420,29 @@ class Screen:
             state = {"name": name, "had": own_value(listing, "output:" + name, "transform"), "mapped": []}
             state["mapped"] = self.map_inputs(name)
             write_state(state)
+        if self.prepare_turn(name):
+            from gi.repository import GLib
+            GLib.timeout_add(TURN_WAIT_MS, lambda: (self.set_transform(name, transform), False)[1])
+        else:
+            self.set_transform(name, transform)
+
+    def set_transform(self, name, transform):
         code, _ = run(["kite-shell-config", "set", "output:" + name, "transform", transform])
         log("screen %s turned %s%s" % (name, transform, "" if code == 0 else " FAILED"))
+
+    @staticmethod
+    def prepare_turn(name):
+        """Ask kite-rotate to copy the screen's picture before it turns, for the
+        turn animation. False when there is none: the plug-in is not loaded
+        (no kite-wayfire-plugins, an older one) or Reduce motion is on."""
+        try:
+            from . import shellconf, wf
+            if shellconf.get_bool("reduce_motion", False):
+                return False
+            reply = wf.call("kite-rotate/prepare", {"output": name}, timeout=0.5)
+        except Exception:
+            return False
+        return isinstance(reply, dict) and reply.get("result") == "ok"
 
     def map_inputs(self, name):
         """Touch screens and pens go to the built-in screen so that wlroots

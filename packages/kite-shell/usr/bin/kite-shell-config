@@ -266,7 +266,8 @@ OWN_ADDONS = (("kite-place", "place"),             # title bars never off screen
                                                    # kite-decor, before kite-hang: signal order)
               ("kite-edge", "kite-touch"),         # one-finger swipes in from the screen's edges
               ("kite-hang", "ipc-rules"),          # apps that stop responding: dimmed, the dialog
-              ("kite-phone-keys", "ipc"))          # a phone app's window: Up/Down swipe, Space/Left/Right media
+              ("kite-phone-keys", "ipc"),          # a phone app's window: Up/Down swipe, Space/Left/Right media
+              ("kite-rotate", "ipc"))              # the screen turns with an animation (tablet.py asks)
 
 
 TRUE = ("true", "1", "yes", "on")
