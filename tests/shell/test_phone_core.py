@@ -548,8 +548,11 @@ def test_stream_adjusts_to_the_connection():
 
 
 def test_connected_says_whether_the_computer_shows_apps():
-    assert companion.connected_args(75, "k")[-6:-3] == ["--ez", "streaming", "false"]
-    assert companion.connected_args(75, "k", True)[-6:-3] == ["--ez", "streaming", "true"]
+    assert companion.connected_args(75, "k")[-9:-6] == ["--ez", "streaming", "false"]
+    assert companion.connected_args(75, "k", True)[-9:-6] == ["--ez", "streaming", "true"]
+    # low-latency Wi-Fi on the phone only over Wi-Fi (companion 1.0.40)
+    assert companion.connected_args(75, "k", True)[-6:-3] == ["--ez", "wifi_link", "false"]
+    assert companion.connected_args(75, "k", True, wifi_link=True)[-6:-3] == ["--ez", "wifi_link", "true"]
     # vibrate while connected (owner, 2026-12-08), sent with every renewal
     assert companion.connected_args(75, "k")[-3:] == ["--ez", "vibrate", "false"]
     assert companion.connected_args(75, "k", vibrate=True)[-3:] == ["--ez", "vibrate", "true"]

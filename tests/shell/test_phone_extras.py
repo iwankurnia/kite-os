@@ -308,6 +308,30 @@ def test_vibrate_setting_goes_with_the_link(tmp_path, monkeypatch):
     assert last[-3:] == ("--ez", "vibrate", "false")
 
 
+def test_low_latency_wifi_only_over_wifi(tmp_path, monkeypatch):
+    """Over a cable the companion's low-latency Wi-Fi lock broke the phone's
+    own Wi-Fi (SH-M33, 2026-12-10): streaming still says windows are open
+    (media volume), wifi_link says whether the stream goes over Wi-Fi."""
+    a, fake, spawned = connected(tmp_path, monkeypatch)
+    a.linked["aq1serial"] = 1
+    a.sessions[("aq1serial", "com.x")] = object()
+
+    def last():
+        call = [c for c in fake.calls if "CONNECTED" in " ".join(map(str, c))][-1]
+        i = call.index("streaming")
+        j = call.index("wifi_link")
+        return call[i + 1], call[j + 1]
+
+    a.renew_link("aq1serial")
+    assert last() == ("true", "true")                    # 192.168.1.5:4000
+    monkeypatch.setattr(a, "serial_of", lambda pid: "357787510082895")
+    a.renew_link("aq1serial")
+    assert last() == ("true", "false")                   # a USB cable
+    del a.sessions[("aq1serial", "com.x")]
+    a.renew_link("aq1serial")
+    assert last() == ("false", "false")
+
+
 # ------------------------------------------------- Photos and Manage (library)
 class LibAdb:
     """adb for kitephone.library: answers reads from a table, pulls write a file."""

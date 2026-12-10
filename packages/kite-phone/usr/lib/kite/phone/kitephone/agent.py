@@ -446,7 +446,7 @@ class Agent(extras.PhoneExtras):
         self.check_unlocked(phone_id, serial)
         self.keep_awake(phone_id)
         if phone_id in self.linked:
-            self.renew_link(phone_id)   # streaming now: low-latency Wi-Fi on the phone
+            self.renew_link(phone_id)   # streaming now: low-latency Wi-Fi on the phone (over Wi-Fi only)
         self.splash(s)
         self.spawn_measured(s)
         self.watch_drops(phone_id, serial)
@@ -877,7 +877,8 @@ class Agent(extras.PhoneExtras):
             import socket
             streaming = any(pid == phone_id for pid, _ in self.sessions)
             args = companion.connected_args(LINK_FOR, socket.gethostname(), streaming,
-                                            vibrate=self.settings.get("vibrate", True))
+                                            vibrate=self.settings.get("vibrate", True),
+                                            wifi_link=adbmod.is_wifi(serial))
             threading.Thread(target=self.adb.run, args=("shell", *args),
                              kwargs={"serial": serial, "timeout": 15}, daemon=True).start()
         return True

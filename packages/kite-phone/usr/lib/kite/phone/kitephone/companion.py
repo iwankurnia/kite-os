@@ -30,7 +30,7 @@ CATALOG_URI = "content://%s/catalog" % AUTHORITY
 # companion 5+: {"auto_connect": true|false}, whether the KiteOS tile is on
 STATE_URI = "content://%s/state" % AUTHORITY
 APK = os.environ.get("KITE_PHONE_COMPANION", "/usr/lib/kite/phone/tools/kite-phone-companion.apk")
-MIN_VERSION = 39      # 39 (1.0.39): the real media volume, full while streaming; 38 (1.0.38): the full-volume hold always released; 37 (1.0.37): MEDIA, the media volume in hello and media events; 36 (1.0.36): media volume full while windows are open; 35 (1.0.35): no app-window detection, keys untouched; 31 (1.0.31): also looks every 2 s while streaming (X); 30 (1.0.30): looks again for videos (Shorts); 29 (1.0.29): what the apps shown here are doing (window keys); 28 (1.0.28): a computer's USB-C cable that charges fast is a computer's; 27 (1.0.27):
+MIN_VERSION = 40      # 40 (1.0.40): low-latency Wi-Fi only over Wi-Fi (wifi_link), one lock; 39 (1.0.39): the real media volume, full while streaming; 38 (1.0.38): the full-volume hold always released; 37 (1.0.37): MEDIA, the media volume in hello and media events; 36 (1.0.36): media volume full while windows are open; 35 (1.0.35): no app-window detection, keys untouched; 31 (1.0.31): also looks every 2 s while streaming (X); 30 (1.0.30): looks again for videos (Shorts); 29 (1.0.29): what the apps shown here are doing (window keys); 28 (1.0.28): a computer's USB-C cable that charges fast is a computer's; 27 (1.0.27):
                       # notifications, clipboard, ringer, photos, packages; 26: the wallpaper,
                       # MIRROR; 25: the KiteOS lock, icon bundles, debugging on demand
 # Auto-connect (companion 4+, the "KiteOS" Quick Settings tile): the companion
@@ -67,14 +67,18 @@ def parse_state(data):
 SETUP_ACTIVITY = PACKAGE + "/.SetupActivity"
 
 
-def connected_args(seconds, name, streaming=False, vibrate=False):
+def connected_args(seconds, name, streaming=False, vibrate=False, wifi_link=False):
     """`adb shell` words: this computer (NAME) is connected for SECONDS;
-    STREAMING: it shows the phone's apps now (companion 17+: Wi-Fi power
-    saving off meanwhile); VIBRATE: a ringing phone vibrates instead while
-    connected and rings again when the computer goes (companion 1.0.27+)."""
+    STREAMING: it shows the phone's apps now (companion 1.0.36+: media volume
+    full meanwhile); WIFI_LINK: over Wi-Fi, not a cable (companion 1.0.40+:
+    Wi-Fi power saving off only while streaming over Wi-Fi; over a cable the
+    low-latency lock broke the phone's own Wi-Fi, 2026-12-10); VIBRATE: a
+    ringing phone vibrates instead while connected and rings again when the
+    computer goes (companion 1.0.27+)."""
     return ["am", "broadcast", "-a", PACKAGE + ".CONNECTED", "-p", PACKAGE,
             "--ei", "for", str(int(seconds)), "--es", "name", shlex.quote(name or "KiteOS"),
             "--ez", "streaming", "true" if streaming else "false",
+            "--ez", "wifi_link", "true" if wifi_link else "false",
             "--ez", "vibrate", "true" if vibrate else "false"]
 
 
