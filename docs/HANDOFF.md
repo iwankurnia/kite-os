@@ -1631,6 +1631,13 @@ change (one IPC read 100 ms after it), and the touch hold is one timer only afte
    scroll tuning, then KiteOS Phone's own client decoding with VA-API
    (GStreamer). Everything is in [phone/SMOOTHER-STREAMING.md](phone/SMOOTHER-STREAMING.md);
    nothing built yet.
+14. **KiteOS Phone: mapped keys** (owner, 2026-12-11, written on the Mac;
+   continue on the Fujitsu). Port the macOS edition's key mapper: keys play
+   taps, swipes, holds, a W/A/S/D joystick and recorded macros, per app, with
+   TikTok/Instagram/YouTube presets, an editor over the window and a toggle.
+   Same JSON keymaps as the Mac. Plays through KiteOS Phone's own client if
+   to-do 13 builds one, else a virtual wlr_touch in kite-phone-keys. Plan in
+   [phone/KEY-MAPPER.md](phone/KEY-MAPPER.md); nothing built yet.
 
 ## How it was built and tested (so you can repeat it)
 
