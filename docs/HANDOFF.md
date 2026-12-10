@@ -1045,6 +1045,11 @@ In short:
 
 ## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
 
+- **2.1.28 (2026-12-10), kite-phone 1.2.11, companion 1.0.40:** over a USB cable the companion's low-latency Wi-Fi
+  lock (two of them) collapsed the SH-M33's Wi-Fi uplink and Android blocklisted network after network (report
+  in the owner's ~/Documents/kite-phone-wifi-lock on eyvan-farq27011). `connected_args` now sends `wifi_link`
+  (`adb.is_wifi(serial)`); the companion takes ONE lock only while streaming AND over Wi-Fi (no extra: the
+  phone's USB state decides). `streaming` itself is unchanged (media volume). MIN_VERSION 40.
 - **2.1.27 (2026-12-10), kite-shell 2.1.22:** Task view holds a hidden taskbar up while it is open
   (`autohide.hold("taskview")`), its desktop strip and click-catching backdrop lifted by the bar's room
   (`taskview.bar_lift`). The Mac layout (Part 2 of docs/notes/taskbar-hide-and-mac-layout.md) was built and
