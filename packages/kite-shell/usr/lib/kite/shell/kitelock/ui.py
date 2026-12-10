@@ -44,6 +44,8 @@ PORTRAIT = 128                  # px, the person's picture on the sign-in
 COVER = 56                      # px, the now-playing cover (corners 56 / 8)
 MEDIA_WIDTH = 400               # px, the now-playing card
 MEDIA_LIFT = 84                 # px, from the bottom (above the corners' row)
+MEDIA_ROOM = 64                 # px: the media card's height before it is first laid out
+MEDIA_GAP = 8                   # px between the media card and the sign-in moved up above it
 FIELD_WIDTH = 300               # px, the text box (and the button that can take its place)
 CLOCK_AREA = (0.2, 0.05, 0.6, 0.45)
 KEYBOARD_LIFT = 76                      # px: the corners' row, between the sign-in and the on-screen keyboard     # where the large clock is, as parts of the screen
@@ -823,11 +825,11 @@ class Screen(Gtk.Overlay):
         return button
 
     # ---- the on-screen keyboard (kitelock/keyboard.py) ----
-    def add_keyboard(self):
+    def add_keyboard(self, person=True):
         """The Keyboard button in the bottom-right corner and the board above the
         bottom row, typing into the sign-in box; hidden until shown."""
         from . import keyboard
-        self.keyboard = keyboard.Panel(self.card.entry)
+        self.keyboard = keyboard.Panel(self.card.entry, person)
         self.add_overlay(self.keyboard)          # at the very bottom; the corners move up above it
         self.keyboard.show()
         self.keyboard_button = self.add_corner_button(keyboard.KEYBOARD_ICON, "Keyboard",
@@ -844,15 +846,26 @@ class Screen(Gtk.Overlay):
 
     def place_keyboard(self):
         """The board shows only with the sign-in, at the very bottom; the corner
-        buttons sit just above it and the sign-in moves up out of their way."""
+        buttons and what is playing (the lock screen's media card) sit just above
+        it, as they sit above the bottom edge without it, and the sign-in moves up
+        out of their way (owner, 2026-12-10: the media card was under the keys)."""
         if self.keyboard is None:
             return
         up = self.keyboard_on and self.stage == "card"
         self.keyboard.set_reveal_child(up)
+        if up:
+            self.keyboard.board.click.prepare()   # wake the sound path for the key sound (oskclick)
+        else:
+            self.keyboard.board.click.close()     # the sound path may sleep again
         keys = self.keyboard.keys_height() if up else 0
         for revealer in self.corners:
             revealer.set_margin_bottom(keys)
-        self.middle.set_margin_bottom(keys + KEYBOARD_LIFT if up else 0)
+        media = 0
+        if self.media is not None:
+            self.media.set_margin_bottom(MEDIA_LIFT + keys)
+            if up and self.media.get_visible():
+                media = max(self.media.get_allocated_height(), MEDIA_ROOM) + MEDIA_GAP
+        self.middle.set_margin_bottom(keys + KEYBOARD_LIFT + media if up else 0)
         context = self.keyboard_button.get_style_context()
         (context.add_class if up else context.remove_class)("kl-on")
 
@@ -875,3 +888,4 @@ class Screen(Gtk.Overlay):
         if on_command is not None:
             self.on_media_command = on_command
         self.media.update(player)
+        self.place_keyboard()                       # it moves up with the on-screen keyboard

@@ -154,7 +154,7 @@ def run(windowed):
             # by itself when the device is in tablet mode or a touch screen has no
             # keyboard (no person yet: the device alone decides), and it follows
             # the tablet-mode switch; the Keyboard button opens and closes it.
-            self.view.add_keyboard()
+            self.view.add_keyboard(person=False)   # no one signed in yet: key sounds on
             self.keyboard_mode = keyboard.Mode()
             self.view.show_keyboard(self.keyboard_mode.start(self.view.show_keyboard))
             self.power_buttons = {}

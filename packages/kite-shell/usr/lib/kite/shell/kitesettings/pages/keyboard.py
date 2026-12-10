@@ -58,7 +58,8 @@ def gather():
             "delay": delay, "rate": rate, "chosen": util.keys_chosen(), "in_use": util.wf_keys(),
             "choices": xkb.layout_choices(), "shortcuts": xkb.shortcuts(text),
             "own": read_own_shortcuts(), "busy": text,
-            "osk_auto": util.wf_bool("kite-shell", "osk_auto", True)}
+            "osk_auto": util.wf_bool("kite-shell", "osk_auto", True),
+            "osk_sound": util.wf_bool("kite-shell", "osk_sound", True)}
 
 
 class Page(BasePage):
@@ -72,6 +73,7 @@ class Page(BasePage):
             ("repeat", "Key repeat", "delay rate hold"),
             ("window-keys", "Window keys", "chromebook standard super search"),
             ("osk-auto", "On-screen keyboard", "touch screen tablet automatic show hide virtual typing"),
+            ("osk-sound", "Key sounds", "on-screen keyboard click tap sound touch typing"),
             ("own-shortcuts", "Your own shortcuts", "custom shortcut command app key add"),
             ("shortcuts", "Keyboard shortcuts", "keys hotkeys list"))
 
@@ -122,6 +124,10 @@ class Page(BasePage):
         osk_card.add_row(self.row("osk-auto", "Shown on a touch screen when no keyboard is attached (a USB or "
                                   "Bluetooth keyboard counts). The Keyboard tile switches it for now", self.osk_auto,
                                   title="Show the on-screen keyboard automatically"))
+        # owner, 2026-12-10: a sound at each key of the on-screen keyboard (kiteshell/oskclick.py)
+        self.osk_sound = widgets.switch(True, self.on_osk_sound)
+        osk_card.add_row(self.row("osk-sound", "A soft tap at each key of the on-screen keyboard. Muting the "
+                                  "computer silences it", self.osk_sound, title="Key sounds"))
 
         self.own_card = kiteui.Card()
         add_own = kiteui.pill_button("Add a shortcut", icon="list-add-symbolic")
@@ -159,6 +165,7 @@ class Page(BasePage):
         self.delay_value.set_text("%d ms" % info["delay"])
         self.rate_value.set_text("%d / s" % info["rate"])
         self.osk_auto.set_quietly(info["osk_auto"])
+        self.osk_sound.set_quietly(info["osk_sound"])
         self.keys_pill.set_active_id(info["chosen"])
         self.show_keys_note(info["chosen"], info["in_use"])
         self.fill_own(info["own"])
@@ -300,6 +307,9 @@ class Page(BasePage):
 
     def on_osk_auto(self, on):
         kiteui.run_async(lambda: util.wf_set("kite-shell", "osk_auto", "true" if on else "false"))
+
+    def on_osk_sound(self, on):
+        kiteui.run_async(lambda: util.wf_set("kite-shell", "osk_sound", "true" if on else "false"))
 
     def on_keys(self, style):
         def done(in_use):

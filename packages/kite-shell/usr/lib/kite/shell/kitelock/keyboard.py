@@ -163,13 +163,15 @@ def load_styles():
 class Panel(Gtk.Revealer):
     """The board in a revealer at the bottom of a screen, typing into ENTRY."""
 
-    def __init__(self, entry):
+    def __init__(self, entry, person=True):
+        """PERSON: the screen belongs to someone (the lock screen), whose key
+        sound choice counts; the login screen has no one yet."""
         super().__init__(halign=Gtk.Align.FILL, valign=Gtk.Align.END)
-        from kiteshell import oskview
+        from kiteshell import oskclick, oskview
         load_styles()
         self.set_transition_type(Gtk.RevealerTransitionType.SLIDE_UP)
         self.set_transition_duration(200)
-        self.board = oskview.Board(EntrySend(entry))
+        self.board = oskview.Board(EntrySend(entry), oskclick.Click(values_known=person))
         self.add(self.board)
         self.board.show()
         self.width = self.height = 0

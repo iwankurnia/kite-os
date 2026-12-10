@@ -1317,6 +1317,22 @@ Owner's requests, one after another, each tried on the Fujitsu (test debs 2.1.20
   futex; found with faulthandler on SIGWINCH); both signals now go through later() (an idle call), as a
   focused field always did. A stuck kite-osk also keeps the input method bound, and Wayfire refuses a second
   ("Trying to bind to input-method-v1 while another input method is active"), so every new kite-osk was cut off.
+- **Key sound** ("Play sound when clicking on osk", then "a little" lower, then 50 %): kiteshell/oskclick.py, a
+  soft tap (osk-key.wav from artwork/render-sounds.py tap(), level 0.11) as a finger goes down, on the desktop
+  board and the lock/login boards; Settings > Keyboard > Key sounds (`osk_sound`, missing: on). Findings, all
+  measured by recording the default sink's monitor with parec and counting bursts: a kept GStreamer pulsesink
+  player lost every tap after the first (EOS then pause cut it; rewinding never replayed), a fresh pulsesink
+  stream lost its first tap while the smart filters linked; `pw-play` per tap is reliable because a pw_stream
+  pulls only once linked. The sound card sleeps after 1 s (snd_hda_intel power_save 1, TLP) and waking eats a
+  30 ms tap, so a silent `pw-cat` from /dev/zero keeps the path awake from the board opening until 10 s after
+  the last key (a key with the path asleep plays WAKE_MS 250 later). A "no sound" during testing turned out to
+  be Settings > Troubleshoot > Restart sound leaving the card with no profiles (Dummy Output only); a second
+  restart of pipewire + wireplumber brought it back. Not investigated further.
+- **Several fingers at once** left keys down: Board.seq_id numbered touch sequences by their place in a list,
+  so lifting one renumbered the others; each now keeps its number until it lifts, and the last lift drops any
+  stray touch press.
+- **Lock screen media card** (what is playing) sat under the keys: it moves up by the keys' height
+  (MEDIA_LIFT + keys) and the sign-in makes room above it.
 Battery: nothing new runs while idle; the lock and login screens add one fd watch on the switch.
 
 ## Open to-do list

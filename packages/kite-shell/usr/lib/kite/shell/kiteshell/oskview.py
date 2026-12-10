@@ -90,11 +90,14 @@ class Press:
 
 
 class Board(Gtk.DrawingArea):
-    def __init__(self, send):
+    def __init__(self, send, click=None):
         """SEND is the Wayland side (oskwl.ImeClient or a stand-in): the
-        board calls send.commit_text(str) and send.tap(name)/press/release."""
+        board calls send.commit_text(str) and send.tap(name)/press/release.
+        CLICK plays the key sound (oskclick.Click; one is made when not given)."""
         super().__init__()
+        from . import oskclick
         self.send = send
+        self.click = click if click is not None else oskclick.Click()
         self.get_style_context().add_class("kite-osk-board")
         self.page = M.LETTERS
         self.shift = M.Shift()
@@ -317,6 +320,7 @@ class Board(Gtk.DrawingArea):
         press = Press(ident, cell)
         self.presses.append(press)
         key = self.rows[cell[0]][cell[1]]
+        self.click.play()                    # the key sound, as the finger goes down (oskclick)
         self.act_on_press(press, key)
         self.queue_draw()
 
@@ -425,20 +429,36 @@ class Board(Gtk.DrawingArea):
         return True
 
     # Gdk.EventSequence wrappers differ per event: number them as they begin.
+    # A finger keeps its number until it lifts (2026-12-10: numbering by the
+    # place in the list renumbered the fingers after one that lifted, so
+    # their lifts did not find their presses and those keys stayed down).
     seqs = None
+    next_seq = 0
 
     def seq_id(self, seq):
         if self.seqs is None:
             self.seqs = []
-        for i, s in enumerate(self.seqs):
+        for s, n in self.seqs:
             if s == seq:
-                return i
-        self.seqs.append(seq)
-        return len(self.seqs) - 1
+                return n
+        n = self.next_seq
+        self.next_seq += 1
+        self.seqs.append((seq, n))
+        return n
 
     def forget_seq(self, seq):
         if self.seqs:
-            self.seqs = [s for s in self.seqs if s != seq]
+            self.seqs = [(s, n) for s, n in self.seqs if s != seq]
+        if not self.seqs:
+            self.drop_touches()
+
+    def drop_touches(self):
+        """No finger is down: a touch press still held (an end that never came)
+        is let go without typing."""
+        for p in [p for p in self.presses if isinstance(p.ident, tuple) and p.ident[0] == "touch"]:
+            self.stop_timers(p)
+            self.presses.remove(p)
+            self.queue_draw()
 
 
 class Keyboard:
@@ -607,6 +627,7 @@ class Keyboard:
         if not self.shown:
             self.board.offset = 0 if self.reduce_motion() else float(total)
             self.shown = True
+            self.board.click.prepare()           # wake the sound path for the key sound (oskclick)
             self.win.show_all()
         self.slide(0.0, then=self.settled, phase=M.OPENING)
 
@@ -638,6 +659,7 @@ class Keyboard:
         self.slide(float(total), then=self.unmap, phase=M.CLOSING)
 
     def unmap(self):
+        self.board.click.close()             # the key sound's player goes with the board
         self.publish(M.HIDDEN)
         self.win.hide()
         self.shown = False

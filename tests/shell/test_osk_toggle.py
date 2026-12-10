@@ -157,3 +157,47 @@ def test_signals_reach_the_board_through_the_main_loop():
     assert "lambda: (later(keyboard.toggle), GLib.SOURCE_CONTINUE)[1]" in oskview
     assert "lambda: (later(keyboard.hide_key), GLib.SOURCE_CONTINUE)[1]" in oskview
     assert "(keyboard.toggle(), GLib" not in oskview and "(keyboard.hide_key(), GLib" not in oskview
+
+
+def test_several_fingers_at_once_leave_no_key_down():
+    """Two keys touched together, the first finger lifted first: the second's
+    lift must find its press (2026-12-10: it was renumbered, and the key
+    stayed down). Runs the board's own touch handling on a stand-in board."""
+    import types
+    from gi.repository import Gdk
+    from kiteshell import oskview
+
+    class Key:
+        def __init__(self, ch):
+            self.kind, self.ch = oskview.M.CHAR, ch
+
+        def types(self, shift):
+            return self.ch
+
+    typed = []
+    board = types.SimpleNamespace(presses=[], seqs=None, next_seq=0, rows=[[Key("a"), Key("b"), Key("c")]],
+                                  queue_draw=lambda: None, stop_timers=lambda p: None,
+                                  act_on_press=lambda p, k: None, click=types.SimpleNamespace(play=lambda: None),
+                                  cell_at=lambda x, y: (0, int(x // 10)),
+                                  act_on_release=lambda key: typed.append(key.ch))
+    for name in ("begin", "move", "end", "on_touch", "seq_id", "forget_seq", "drop_touches"):
+        setattr(board, name, types.MethodType(getattr(oskview.Board, name), board))
+
+    class Seq:
+        pass
+
+    def touch(kind, seq, x):
+        board.on_touch(None, types.SimpleNamespace(sequence=seq, type=kind, x=x, y=5))
+    one, two, three = Seq(), Seq(), Seq()
+    touch(Gdk.EventType.TOUCH_BEGIN, one, 5)        # a
+    touch(Gdk.EventType.TOUCH_BEGIN, two, 15)       # b, while a is held
+    touch(Gdk.EventType.TOUCH_END, one, 5)          # the first finger lifts first
+    touch(Gdk.EventType.TOUCH_BEGIN, three, 25)     # c, while b is still held
+    touch(Gdk.EventType.TOUCH_END, two, 15)
+    touch(Gdk.EventType.TOUCH_END, three, 25)
+    assert typed == ["a", "b", "c"] and board.presses == []
+    # an end that never comes: the last finger lifting lets the stray press go, untyped
+    touch(Gdk.EventType.TOUCH_BEGIN, one, 5)
+    board.presses.append(oskview.Press(("touch", 99), (0, 1)))
+    touch(Gdk.EventType.TOUCH_END, one, 5)
+    assert board.presses == [] and typed == ["a", "b", "c", "a"]

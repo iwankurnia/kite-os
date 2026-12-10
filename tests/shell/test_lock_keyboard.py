@@ -100,11 +100,11 @@ def test_keys_go_into_the_sign_in_box():
 
 def test_both_screens_have_the_button_and_the_mode_watch():
     ui = read("kitelock", "ui.py")
-    assert "def add_keyboard(self):" in ui and '"Keyboard"' in read("kitelock", "ui.py")
+    assert "def add_keyboard(self, person=True):" in ui and '"Keyboard"' in read("kitelock", "ui.py")
     assert "self.keyboard_on and self.stage == \"card\"" in ui   # only with the sign-in
     # the board at the very bottom, the corners just above it (owner, 2026-12-10)
     assert "revealer.set_margin_bottom(keys)" in ui and "set_margin_bottom(KEYBOARD_LIFT)" not in ui
-    assert "self.middle.set_margin_bottom(keys + KEYBOARD_LIFT if up else 0)" in ui
+    assert "self.middle.set_margin_bottom(keys + KEYBOARD_LIFT + media if up else 0)" in ui
     assert "self.board.headroom = 0" in read("kitelock", "keyboard.py")   # no clear strip over the corners
     # a key typed on a physical keyboard hides it
     assert "view.hide_on_typing(event)" in read("kite-lock") and "self.view.hide_on_typing(event)" in read("kite-greeter")
@@ -112,7 +112,7 @@ def test_both_screens_have_the_button_and_the_mode_watch():
     assert "keyboard.Mode(shellconf.values())" in lock and "view.add_keyboard()" in lock
     assert "self.keyboard_mode.stop()" in lock
     greeter = read("kite-greeter")
-    assert "keyboard.Mode()" in greeter and "self.view.add_keyboard()" in greeter
+    assert "keyboard.Mode()" in greeter and "self.view.add_keyboard(person=False)" in greeter
     css = open(os.path.join(ROOT, "usr", "share", "kite", "shell", "lock.css"), encoding="utf-8").read()
     assert "button.kl-pill.kl-on" in css
 
@@ -140,3 +140,14 @@ def test_a_physical_key_hides_the_board_but_a_modifier_does_not():
     assert ui.Screen.hide_on_typing(view, Event(False)) and view.shown is False
     view.keyboard_on = False
     assert not ui.Screen.hide_on_typing(view, Event(False))
+
+
+def test_what_is_playing_moves_up_with_the_keyboard():
+    """The lock screen's media card sat under the keys (owner, 2026-12-10): it
+    moves up by the keys' height, and the sign-in makes room above it."""
+    ui = read("kitelock", "ui.py")
+    place = ui[ui.index("    def place_keyboard(self):"):ui.index("    def hide_on_typing(self, event):")]
+    assert "self.media.set_margin_bottom(MEDIA_LIFT + keys)" in place
+    assert "self.middle.set_margin_bottom(keys + KEYBOARD_LIFT + media if up else 0)" in place
+    set_media = ui[ui.index("    def set_media(self, player, on_command=None):"):]
+    assert "self.place_keyboard()" in set_media      # a player that starts while the keys are up
