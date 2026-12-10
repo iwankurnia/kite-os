@@ -35,6 +35,36 @@ owner's OK → commit, push, release).
    30 fps / a few Mbit/s on Wi-Fi). The Mac asks the phone for 70 % of its
    pixels, but a 1× Chromebook screen already asks for fewer.
 
+## Why the Mac's picture is clearer (not the bit rate)
+
+The Mac uses KiteOS's bit-rate rules unchanged (`stream_settings`: a tenth of
+the phone's Wi-Fi link speed, clamped 2–6M, 4M unknown, minus 2M on jitter;
+16M on a cable). On 2026-12-11 every Mac window opened at 6M, H.264, 30 fps,
+no buffer: KiteOS picks the same for that phone on that Wi-Fi. The clearer
+picture comes from elsewhere:
+
+- **Android draws at a higher dpi.** A Mac window asks for 224 dpi (Retina 2×
+  × the 70 % share), so every dp has 1.4 pixels and text and icons get more
+  detail. On a 1× screen KiteOS asks for 160 dpi: one pixel a dp.
+- **The panel.** The MacBook Air is about 224 pixels per inch; the
+  Chromebook 11's 1366×768 panel about 135.
+- **The Mac's scaling.** The 552×1144 picture is scaled up to the window's
+  physical pixels by Core Animation's high-quality filter, which softens
+  compression blocks rather than showing them.
+- **More bits per pixel.** At 6M the 70 % share gives each pixel about half
+  again as many bits as a full-Retina request, so fast scrolling shows fewer
+  compression artefacts.
+- **Not the codec.** The Mac is on H.264 for this phone (its first H.265 try
+  failed and it remembered H.264, KiteOS's fallback too); at the same bit
+  rate H.265 should be a little sharper.
+
+For KiteOS: on a scaled screen (Fujitsu at 125 % or more) Android already
+draws above 160 dpi, so 2e (a smaller share) trades a little sharpness for
+smoothness: measure both. On a 1× screen the only clarity lever is asking for
+more dpi than the screen (for example 1.4× at 160 → 224 dpi, scaled down by
+the GPU): sharper text, but more pixels to encode and decode, so only after
+§4 moves decoding to the GPU.
+
 ## 1. Measure first (both laptops, about 10 minutes)
 
 - `top` while scrolling a feed in one phone window: `scrcpy` at 80 % or more
