@@ -49,6 +49,11 @@ from . import oskmodel as M  # noqa: E402
 
 NAMESPACE = "kite-osk"
 SLIDE_MS = 180
+# Closing is opening in reverse (owner, 2026-12-10): opening slides the board up,
+# then the windows shrink; closing first gives the windows their room back (they
+# grow under the still-shown board, the taskbar staying where it is), and only
+# then slides the board and the taskbar down, over windows already in place.
+CLOSE_WAIT_MS = 160
 # Test-only hooks for the animation audit (docs/KEYBOARD.md), off unless set: KITE_OSK_SLOW=12 makes the
 # slide 12 times slower, KITE_OSK_FRAMELOG=1 prints each frame's time and offset.
 SLOW = float(os.environ.get("KITE_OSK_SLOW", "1") or 1)
@@ -473,6 +478,7 @@ class Keyboard:
         self.purpose = 0             # the last text field's kind (its page when the board opens)
         self.tick = 0
         self.leaving = False
+        self.close_wait = 0          # the pause before the closing slide (CLOSE_WAIT_MS)
 
     # ---- called by the Wayland side ----
     # Owner, 2026-12-10: "since text area focus a bit problematic, dont automate
@@ -618,6 +624,7 @@ class Keyboard:
             self.build()
         if self.shown and not self.leaving:
             return
+        self.cancel_close_wait()             # opened again before the closing slide began
         plan = self.plan()
         sizes = plan[0]
         self.apply_sizes(plan)
@@ -654,9 +661,27 @@ class Keyboard:
         if not self.shown or self.leaving:
             return
         self.board.cancel_presses()
-        total = self.board.headroom + self.board.sizes[3]
+        total = float(self.board.headroom + self.board.sizes[3])
         self.leaving = True
-        self.slide(float(total), then=self.unmap, phase=M.CLOSING)
+        if self.reduce_motion():
+            self.slide(total, then=self.unmap, phase=M.CLOSING)
+            return
+        # The windows first: CLOSING now gives the taskbar's room back (oskmodel.
+        # taskbar_zone), with the slide starting CLOSE_WAIT_MS from now, so the
+        # taskbar holds its place until then; the board slides when the wait is over.
+        start = GLib.get_monotonic_time() + CLOSE_WAIT_MS * 1000
+        self.announce_slide(M.CLOSING, self.board.offset, total, start)
+
+        def go():
+            self.close_wait = 0
+            self.slide(total, then=self.unmap, phase=M.CLOSING)
+            return GLib.SOURCE_REMOVE
+        self.close_wait = GLib.timeout_add(CLOSE_WAIT_MS, go)
+
+    def cancel_close_wait(self):
+        if self.close_wait:
+            GLib.source_remove(self.close_wait)
+            self.close_wait = 0
 
     def unmap(self):
         self.board.click.close()             # the key sound's player goes with the board

@@ -110,9 +110,10 @@ def test_nothing_in_the_keyboard_polls():
         assert code.count("idle_add") == (1 if name in ("osk.py", "oskview.py") else 0), name
     view = open(os.path.join(FOLDER, "oskview.py"), encoding="utf-8").read()
     # the only timers: held-key repeat (delay + tick, only while a key is held), the
-    # warm-up end, the flush and the start-up grace (all one-shot); the field-to-field
-    # hide debounce went with the automatic hiding (owner, 2026-12-10)
-    assert view.count("GLib.timeout_add(") == 5
+    # warm-up end, the flush, the start-up grace and the pause before the closing
+    # slide (all one-shot); the field-to-field hide debounce went with the
+    # automatic hiding (owner, 2026-12-10)
+    assert view.count("GLib.timeout_add(") == 6
 
 
 def test_nothing_runs_without_a_touch_screen_and_the_watch_follows_automatic():

@@ -201,3 +201,24 @@ def test_several_fingers_at_once_leave_no_key_down():
     board.presses.append(oskview.Press(("touch", 99), (0, 1)))
     touch(Gdk.EventType.TOUCH_END, one, 5)
     assert board.presses == [] and typed == ["a", "b", "c", "a"]
+
+
+def test_closing_gives_the_windows_room_first_then_slides():
+    """Closing is opening in reverse (owner, 2026-12-10): CLOSING is announced at
+    once with the slide starting CLOSE_WAIT_MS later, so the taskbar gives the
+    windows their room back and holds its place; the board slides after the wait."""
+    from kiteshell import oskmodel, oskview
+    view = read("kiteshell", "oskview.py")
+    hide = view[view.index("    def hide(self):"):view.index("    def cancel_close_wait(self):")]
+    assert hide.index("self.announce_slide(M.CLOSING") < hide.index("GLib.timeout_add(CLOSE_WAIT_MS, go)")
+    assert "start = GLib.get_monotonic_time() + CLOSE_WAIT_MS * 1000" in hide
+    assert 80 <= oskview.CLOSE_WAIT_MS <= 300
+    # the taskbar drops the keyboard's room as soon as it reads CLOSING...
+    assert oskmodel.taskbar_zone(oskmodel.CLOSING, 40, 245) == 40
+    # ...and stays lifted until the slide's start time
+    t0 = 1_000_000
+    assert oskmodel.lift_at(245, 0.0, 300.0, 180, t0, t0 - 100_000) == 245
+    assert oskmodel.lift_at(245, 0.0, 300.0, 180, t0, t0 + 180_000) == 0
+    # opened again during the wait: the pending slide is cancelled
+    show = view[view.index("    def show(self, purpose, fresh=True):"):]
+    assert "self.cancel_close_wait()" in show[:400]

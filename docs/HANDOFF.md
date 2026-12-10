@@ -1333,6 +1333,10 @@ Owner's requests, one after another, each tried on the Fujitsu (test debs 2.1.20
   stray touch press.
 - **Lock screen media card** (what is playing) sat under the keys: it moves up by the keys' height
   (MEDIA_LIFT + keys) and the sign-in makes room above it.
+- **Closing in reverse** ("on osk close, move the window first then close osk"): hide() announces CLOSING at
+  once with the slide's start CLOSE_WAIT_MS (160) ahead, so the taskbar gives the windows their room back and
+  holds its lift (oskmodel.lift_at before t0) while they re-lay out under the board; then the board and the
+  taskbar slide down. A show() during the wait cancels it. Reduce motion closes at once.
 Battery: nothing new runs while idle; the lock and login screens add one fd watch on the switch.
 
 ## Open to-do list
