@@ -515,8 +515,9 @@ def _heal(target):
     """A finger's touch that reached TARGET (widget, event window, device,
     source device) was cancelled: give the widget a touch cancel its own
     gestures follow (GTK 3 turned the finger into a button press for them,
-    and passes a cancel of a pointer-emulating touch on to nobody), and take
-    the pressed look (:active) off it and what it holds."""
+    and passes a cancel of a pointer-emulating touch on to nobody), a leave
+    (so its hover look goes), and take the pressed look (:active) off it and
+    what it holds."""
     _WATCH["heal"] = 0
     widget, window, device, source = target[:4]
     try:
@@ -532,6 +533,21 @@ def _heal(target):
         if source is not None:
             ev.set_source_device(source)
         Gtk.main_do_event(ev)
+        # and a leave: a button that the finger's enter lit keeps its hover
+        # look until it is told the pointer went (owner, 2026-12-10: the
+        # tab pills stayed lit after a held touch the compositor took back)
+        leave = Gdk.Event.new(Gdk.EventType.LEAVE_NOTIFY)
+        leave.crossing.window = window
+        leave.crossing.send_event = 1
+        leave.crossing.mode = Gdk.CrossingMode.TOUCH_END
+        leave.crossing.detail = Gdk.NotifyType.ANCESTOR
+        leave.crossing.time = Gdk.CURRENT_TIME
+        leave.crossing.x = leave.crossing.y = -1.0
+        if device is not None:
+            leave.set_device(device)
+        if source is not None:
+            leave.set_source_device(source)
+        Gtk.main_do_event(leave)
         _unpress(widget)
     except (AttributeError, TypeError, ValueError):
         pass

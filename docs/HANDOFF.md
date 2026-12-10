@@ -1362,6 +1362,27 @@ Battery: nothing new runs while idle; the lock and login screens add one fd watc
   BACK_SIGN -1, checked on both cameras. Then "why the back camera mirror?": the mirror settings apply to
   a front-facing camera only (CameraWindow.mirrors), their menu words say so.
 
+## KiteOS Phone: a finger scrolls, it does not tap (2026-12-10, kite-phone 1.2.10, kite-shell 2.1.20)
+
+Owner: "scrolling with touchscreen clicked the item in all tab ... learn from start menu". Found with an
+instrumented copy of the app (a Gdk.event_handler_set logger, app id org.kiteos.PhoneDebug, opening off):
+- **Apps:** a finger on a tile (an EventBox with its own window, no touch mask) became a pretend mouse
+  press with NO motion between press and lift: the scrolled window saw no slide, did not scroll, and the
+  lift opened the app. Start's tiles get GDK_TOUCH_MASK from their drag source's gesture, so the finger
+  stays a touch and the scrolled window takes the slide. The tiles now add TOUCH_MASK and
+  BUTTON_MOTION_MASK. **Lesson:** a child with its own window inside a kinetic scrolled window must ask
+  for touch, or slides become taps. My first try (kitetouch.hold_gate on every tab) did not help: the
+  press it waited for never came with any movement.
+- **Photos:** KiteOS Files' rule (owner): kitetouch.hold_gate, tap selects, tap on a selected photo
+  opens, a held selected photo flashes (pages.TileFlash, a GrabFlash painted over the FlowBoxChild after
+  the list draws) and drags past drag_px(); kinetic scrolling is held off while held.
+- **Files:** no hover from a finger (pages.no_touch_hover: touch enter/motion stopped after the drag
+  source's handlers). **Manage** was already right.
+- **kitetouch._heal** also sends a LEAVE (mode TOUCH_END) to the window of a cancelled touch: the tab
+  pills stayed lit after a held touch the compositor took back (every KiteOS app).
+Tried on the Fujitsu with 1.2.10~test2 / 2.1.20~test11. Battery: nothing new runs; the flash only while
+an item is held.
+
 ## Open to-do list
 
 0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;

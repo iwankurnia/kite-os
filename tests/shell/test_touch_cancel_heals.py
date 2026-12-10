@@ -162,3 +162,30 @@ def test_every_window_and_touch_rule_installs_the_watch():
     init = text[text.index("class TapToOpen:"):]
     init = init[init.index("def __init__"):init.index("def reset")]
     assert "watch_cancels()" in init and "_LIVE.add(self)" in init
+
+
+def test_the_cancel_also_takes_the_hover_away():
+    """Owner, 2026-12-10: the tab pills stayed lit after a held touch the
+    compositor took back. The widget the finger reached is told the pointer
+    went (a leave), so its hover look goes with the press."""
+    if not Gtk.init_check(None)[0] or Gdk.Display.get_default() is None:
+        pytest.skip("no display")
+    kitetouch.watch_cancels()
+    win = Gtk.Window()
+    win.set_default_size(200, 100)
+    pill = Gtk.EventBox()
+    pill.set_above_child(False)
+    pill.add(Gtk.Label(label="Apps"))
+    left = []
+    pill.connect("leave-notify-event", lambda _w, e: left.append((e.mode, e.detail)) or False)
+    pill.connect("touch-event", lambda *_: False)
+    pill.add_events(Gdk.EventMask.TOUCH_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+    win.add(pill)
+    win.show_all()
+    _spin(60)
+    _KEEP.append(win)
+    _touch(pill, Gdk.EventType.TOUCH_BEGIN, 20, 20, 1000)
+    assert left == []
+    _touch(pill, Gdk.EventType.TOUCH_CANCEL, 20, 20, 0)
+    _spin()
+    assert left == [(Gdk.CrossingMode.TOUCH_END, Gdk.NotifyType.ANCESTOR)]

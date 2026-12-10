@@ -1177,7 +1177,14 @@ def make_app():
                 box.pack_start(name, False, False, 0)
                 hover = Gtk.EventBox()
                 hover.add(box)
-                hover.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+                # as Start's tiles (their drag source's gesture asks for it):
+                # a finger reaches the list as a touch, so a slide scrolls it
+                # and the scrolled window, taking the slide, keeps the tap
+                # from the tile. Without it the tile's window got a pretend
+                # mouse press with no movement: nothing scrolled and the
+                # lift opened the app (owner, 2026-12-10)
+                hover.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK
+                                 | Gdk.EventMask.BUTTON_MOTION_MASK | Gdk.EventMask.TOUCH_MASK)
                 hover.connect("enter-notify-event", lambda _w, e, t=box: (
                     not self.from_touch(e) and t.get_style_context().add_class("hover")) or False)
                 hover.connect("leave-notify-event", lambda _w, e, t=box: (

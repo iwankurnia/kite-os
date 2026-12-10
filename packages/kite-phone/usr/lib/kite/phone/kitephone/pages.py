@@ -30,6 +30,7 @@ from datetime import datetime
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 
 import kiteui
+import kitetouch  # noqa: E402  (beside kiteui)
 
 from . import adb as adbmod
 from . import companion, library
@@ -178,6 +179,35 @@ class Page(Gtk.Box):
 
 
 # ---------------------------------------------------------------- Photos
+def no_touch_hover(widget):
+    """No hover look from a finger (owner, 2026-12-10: "scrolling still
+    hovering the item"; 2026-12-07: no hover from touch): a list lights the
+    row under the pointer on an enter or a motion, and a finger brings both.
+    Connect after a drag source: its handlers still see the finger."""
+    def touch(_w, event):
+        return kitetouch.touch_crossing(event) if event.type in (
+            Gdk.EventType.ENTER_NOTIFY, Gdk.EventType.LEAVE_NOTIFY) else kitetouch.is_touch(event)
+    widget.connect("enter-notify-event", touch)
+    widget.connect("motion-notify-event", touch)
+
+
+class TileFlash(kitetouch.GrabFlash):
+    """The grabbed flash (kitetouch, as in KiteOS Files) over a held tile of
+    a GtkFlowBox, painted over it after the list has drawn it."""
+
+    def __init__(self, flow):
+        self.flow = flow
+        super().__init__(lambda _child: flow.queue_draw())
+        flow.connect_after("draw", self._draw)
+
+    def _draw(self, flow, cr):
+        level = self.level()
+        if level > 0 and self.item is not None:
+            a = self.item.get_allocation()
+            kitetouch.paint_grab(cr, a.x, a.y, a.width, a.height, kitetouch.accent_of(flow), level)
+        return False
+
+
 class PhotosPage(Page):
     PAGE = 120
     TILE = 132
@@ -204,9 +234,21 @@ class PhotosPage(Page):
                                 activate_on_single_click=False, max_children_per_line=40,
                                 min_children_per_line=2, row_spacing=4, column_spacing=4,
                                 valign=Gtk.Align.START)
-        self.flow.connect("child-activated", lambda _f, child: self.open_item(child.item))
+        self.flow.connect("child-activated", kitetouch.unless_touch(lambda _f, child: self.open_item(child.item)))
         self.flow.connect("selected-children-changed", lambda *_: self.save_button.set_sensitive(
             bool(self.flow.get_selected_children())))
+        # A finger, as in KiteOS Files (owner, 2026-12-10): a tap selects a
+        # photo, a tap on a selected photo opens it; a selected photo held
+        # flashes (grabbed), lifted then it is the compositor's right click
+        # (the menu below), moved past the drag distance it is dragged. A
+        # slide only scrolls. Before the drag source and the right-click:
+        # its handlers go first.
+        self.flash = TileFlash(self.flow)
+        kitetouch.hold_gate(self.flow, lambda x, y: self.flow.get_child_at_pos(int(x), int(y)),
+                            on_hold=self.on_hold, on_unhold=self.on_unhold,
+                            is_selected=lambda child: child.is_selected(),
+                            select=lambda child: kitetouch.select_only(self.flow, child),
+                            activate=lambda child: self.open_item(child.item))
         # a right-click: Open, Save to Pictures, Delete (owner, 2026-12-08)
         self.flow.connect("button-press-event", self.on_press)
         self.empty = kiteui.label("", "kite-muted", wrap=True, xalign=0.5)
@@ -354,6 +396,19 @@ class PhotosPage(Page):
                 image.set_from_pixbuf(kiteui.square_pixbuf(pb, self.TILE))
             except GLib.Error:
                 pass
+
+    def on_hold(self, child):
+        self.flash.start(child)
+        # held: the slide that follows drags instead of scrolling
+        scroller = self.flow.get_ancestor(Gtk.ScrolledWindow)
+        if scroller is not None:
+            scroller.set_kinetic_scrolling(False)
+
+    def on_unhold(self, _child):
+        self.flash.stop()
+        scroller = self.flow.get_ancestor(Gtk.ScrolledWindow)
+        if scroller is not None:
+            scroller.set_kinetic_scrolling(True)
 
     def selected_items(self):
         return [c.item for c in self.flow.get_selected_children()]
@@ -535,6 +590,7 @@ class FilesPage(Page):
         self.card.connect("drag-begin", lambda _w, ctx: self.on_drag_begin(self.pressed, ctx))
         self.card.connect("drag-data-get", self.on_drag_get)
         self.card.connect("drag-failed", lambda _w, _c, result: debug("files drag failed:", result) or False)
+        no_touch_hover(self.card)
         self.card.connect("drag-end", lambda *_: setattr(self, "drag", None))
         self.empty = kiteui.label("", "kite-muted", wrap=True, xalign=0.5)
         self.empty.set_no_show_all(True)
