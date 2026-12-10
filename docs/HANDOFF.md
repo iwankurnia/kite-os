@@ -1045,6 +1045,10 @@ In short:
 
 ## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
 
+- **2.1.27 (2026-12-10), kite-shell 2.1.22:** Task view holds a hidden taskbar up while it is open
+  (`autohide.hold("taskview")`), its desktop strip and click-catching backdrop lifted by the bar's room
+  (`taskview.bar_lift`). The Mac layout (Part 2 of docs/notes/taskbar-hide-and-mac-layout.md) was built and
+  then dropped by the owner the same day; nothing of it is in the tree.
 - **2.1.26 (2026-12-10), kite-shell 2.1.21:** the taskbar hides only for the focused maximised window (new
   `maximized` mode; `overlap` follows the focused window too), a bottom-edge swipe brings a hidden bar up, and
   Settings' four-way "Hide the taskbar"; see "Taskbar: hide only for a maximised window" below.
