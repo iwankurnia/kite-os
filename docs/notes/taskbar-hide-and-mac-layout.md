@@ -135,3 +135,13 @@ back and forth live, then the Fujitsu.
 ## Open questions (Part 2, ask before building it)
 - The logo menu's exact list and whether "Sleep" means sleep or hibernate here.
 - Whether the dock should show a separator between pinned and running-only apps.
+
+## Part 2 dropped (owner, 2026-12-10)
+The Mac layout was built and tried on the Chromebook through twelve test
+packages (status bar and dock, frosted glass, Control Center, Apps view,
+the "Sky" redesign, a softer pass), then dropped: "just drop mac os layout
+completely, its hard to get it". Nothing of it was committed; KiteOS keeps
+the Windows-style taskbar only. The work is kept outside the repo, on the
+Chromebook, in ~/Downloads/kite-test/mac-layout-dropped-2026-12-10/
+(`tracked.patch` for `git apply`, `new-files.tar.gz` for the six new files),
+should it ever be picked up again.
