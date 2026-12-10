@@ -847,17 +847,12 @@ KITE_EXTRAS = (
     ("kite-phone", "KiteOS Phone",
      "Your Android phone's apps in windows on this computer, its status on the taskbar",
      "phone", ["/usr/lib/kite/phone/kite-phone"]),
-    ("kite-android", "KiteOS Android Subsystem",
-     "Android apps in their own windows, from F-Droid or Google Play; Android runs only while one is open",
-     "waydroid", ["/usr/lib/kite/android/kite-android"]),
 )
+# (The Android Subsystem was here until 2026-12-10, when the
+# owner dropped Waydroid from KiteOS; kite-update removes it where it is.)
 # What Remove takes away besides the program, said before it does (owner,
-# 2026-12-09: removing the Android Subsystem takes Android, its apps and
-# their data, for every account).
-EXTRA_REMOVE_WARNING = {
-    "kite-android": "Android, every Android app and what the apps saved inside Android are removed, "
-                    "for every account on this computer. Files in your shared KiteOS folders stay.",
-}
+# 2026-12-09), for a part whose removal deletes more than itself. None now.
+EXTRA_REMOVE_WARNING = {}
 
 
 def extra_installed(pkg):

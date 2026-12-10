@@ -185,12 +185,6 @@ check "kite-phone stops each user's phone agent when it is removed" bash -c \
     "sh -n '$REPO/packages/kite-phone/DEBIAN/prerm' && grep -q 'remove|deconfigure)' '$REPO/packages/kite-phone/DEBIAN/prerm' && grep -q 'stop kite-phoned.service' '$REPO/packages/kite-phone/DEBIAN/prerm'"
 check "kite-phone restarts a running phone agent after an update" bash -c \
     "sh -n '$REPO/packages/kite-phone/DEBIAN/postinst' && grep -q 'try-restart kite-phoned.service' '$REPO/packages/kite-phone/DEBIAN/postinst'"
-check "kite-android stops each user's Android agent and the container when it is removed" bash -c \
-    "sh -n '$REPO/packages/kite-android/DEBIAN/prerm' && grep -q 'remove|deconfigure)' '$REPO/packages/kite-android/DEBIAN/prerm' && grep -q 'stop kite-androidd.service' '$REPO/packages/kite-android/DEBIAN/prerm' && grep -q 'stop waydroid-container.service' '$REPO/packages/kite-android/DEBIAN/prerm'"
-check "kite-android keeps Waydroid's container off until an app is opened, restarts its agent after an update" bash -c \
-    "sh -n '$REPO/packages/kite-android/DEBIAN/postinst' && grep -q 'disable \$now waydroid-container.service' '$REPO/packages/kite-android/DEBIAN/postinst' && grep -q 'disable \$now lxc-net.service lxc-monitord.service' '$REPO/packages/kite-android/DEBIAN/postinst' && grep -q 'try-restart kite-androidd.service' '$REPO/packages/kite-android/DEBIAN/postinst'"
-check "kite-android hides Waydroid's own launchers while installed and gives them back when removed" bash -c \
-    "sh -n '$REPO/packages/kite-android/DEBIAN/preinst' && sh -n '$REPO/packages/kite-android/DEBIAN/postrm' && grep -q 'dpkg-divert --package kite-android --add' '$REPO/packages/kite-android/DEBIAN/preinst' && grep -q 'dpkg-divert --package kite-android --remove' '$REPO/packages/kite-android/DEBIAN/postrm'"
 
 echo "== boot splash builder"
 if [ -f /usr/share/plymouth/themes/spinner/spinner.plymouth ]; then
@@ -842,6 +836,7 @@ ku.subprocess.run = lambda *a, **k: type("R", (), {"returncode": 0})()
 ku.recover = lambda: True; ku.keep_previous = lambda *a: None; ku.remember_current = lambda *a: None
 calls = []
 ku.os.execv = lambda prog, argv: calls.append(argv)
+ku.present = lambda pkg: False                    # nothing retired to take away
 with contextlib.redirect_stdout(io.StringIO()):
     ku.main([]); ku.main(["--again"])
 assert len(calls) == 1 and calls[0][-1] == "--again", calls'
@@ -876,50 +871,55 @@ with contextlib.redirect_stdout(io.StringIO()):
 assert purged and purged[0][:2] == ["apt-get", "purge"] and purged[0][-1] == "kite-phone"
 with contextlib.redirect_stderr(io.StringIO()):
     assert ku.extra("kite-system", False) == 2 and ku.extra("bash", True) == 2'
-check "--add kite-android brings Waydroid from backports (only those packages); --remove and a failed --add take the source away" ku_py '
-import contextlib, io, os
-rel = {"tag_name": "v2.1.18", "assets": [{"name": "kite-packages.sha256", "browser_download_url": "https://x/s"},
-       {"name": "kite-android_1.0.0_all.deb", "browser_download_url": "https://x/a"}]}
-ku.record_release("v2.1.18"); ku.line = lambda *a: 2; ku.all_releases = lambda get=None: [rel]
-ku.fetch = lambda url, binary=False: ("a" * 64 + "  kite-android_1.0.0_all.deb") if url.endswith("/s") else b"deb"
-ku.hashlib.sha256 = lambda d: type("H", (), {"hexdigest": lambda self: "a" * 64})()
-ku.recover = lambda: True; ku.remember_current = lambda paths: None
-src, prefs = ku.backports_files("kite-android")
-seen = []
-ku.install = lambda paths, **k: seen.append(os.path.exists(src) and os.path.exists(prefs)) or 0
-ku.installed_version = {}.get
-with contextlib.redirect_stdout(io.StringIO()):
-    assert ku.extra("kite-android", True) == 0
-assert seen == [True], seen                       # the source was there when apt installed it
-assert "trixie-backports" in open(src).read() and "Pin-Priority: -1" in open(prefs).read()
-ku.installed_version = {"kite-android": "1.0.0"}.get
-ku.run = lambda cmd, **k: type("R", (), {"returncode": 0, "stdout": ""})()
-with contextlib.redirect_stdout(io.StringIO()):
-    assert ku.extra("kite-android", False) == 0
-assert not os.path.exists(src) and not os.path.exists(prefs)
-ku.installed_version = {}.get; ku.install = lambda paths, **k: 1
-with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-    assert ku.extra("kite-android", True) == 1
-assert not os.path.exists(src)                    # a failed --add leaves no backports source behind'
 check "--remove after a removal that failed half-way purges the package again, then what --add brought" ku_py '
 import contextlib, io
 ku.installed_version = {}.get
-ku.remember_added("kite-android", {"bash"}, {"bash", "waydroid", "lxc"})
+ku.remember_added("kite-phone", {"bash"}, {"bash", "libfoo1", "libbar2"})
 ran = []
-ku.installed_packages = lambda: {"bash", "waydroid", "lxc"}
-auto = "waydroid lxc"                             # apt-mark showauto (split on white space)
+ku.installed_packages = lambda: {"bash", "libfoo1", "libbar2"}
+auto = "libfoo1 libbar2"                          # apt-mark showauto (split on white space)
 ku.run = lambda cmd, **k: ran.append(cmd) or type("R", (), {"returncode": 0,
                                                             "stdout": auto if cmd[:2] == ["apt-mark", "showauto"] else ""})()
 ku.present = lambda pkg: True                     # dpkg: "ic", configuration files left
 with contextlib.redirect_stdout(io.StringIO()):
-    assert ku.extra("kite-android", False) == 0
-assert any("kite-android" in c for c in ran), ran
-assert ran[-1][-2:] == ["lxc", "waydroid"], ran
-ku.remember_added("kite-android", {"bash"}, {"bash", "waydroid"}); ran.clear()
+    assert ku.extra("kite-phone", False) == 0
+assert any("kite-phone" in c for c in ran), ran
+assert ran[-1][-2:] == ["libbar2", "libfoo1"], ran
+ku.remember_added("kite-phone", {"bash"}, {"bash", "libfoo1"}); ran.clear()
 ku.present = lambda pkg: False                    # the package is gone, the record is not
 with contextlib.redirect_stdout(io.StringIO()):
-    assert ku.extra("kite-android", False) == 0
-assert ran and ran[-1][-1] == "waydroid" and not any(c[-1] == "kite-android" for c in ran), ran'
+    assert ku.extra("kite-phone", False) == 0
+assert ran and ran[-1][-1] == "libfoo1" and not any(c[-1] == "kite-phone" for c in ran), ran'
+check "the Android Subsystem is gone from KiteOS (owner, 2026-12-10): no package, no --add, no App Centre entry" bash -c \
+    "[ ! -e '$REPO/packages/kite-android' ] && ! grep -q 'kite-android' '$REPO/packages/kite-storage/usr/bin/kite-app-centre' && ! grep -rqi 'waydroid' '$REPO/packages/kite-phone' '$REPO/build.sh' && [ ! -e '$REPO/packages/kite-shell/usr/share/icons/KiteOS/scalable/apps/waydroid.svg' ]"
+check "an update takes the retired Android Subsystem off a computer: purged, then what --add brought, then the backports source" ku_py '
+import contextlib, io, os
+assert "kite-android" not in ku.EXTRAS and "kite-android" in ku.RETIRED
+src, prefs = ku.backports_files()
+for path in (src, prefs):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").write("# Written by kite-update --add kite-android\n")
+ku.remember_added("kite-android", {"bash"}, {"bash", "waydroid", "lxc"})
+ran = []
+ku.installed_packages = lambda: {"bash", "waydroid", "lxc"}
+ku.run = lambda cmd, **k: ran.append(cmd) or type("R", (), {"returncode": 0,
+                                                            "stdout": "waydroid lxc" if cmd[:2] == ["apt-mark", "showauto"] else ""})()
+ku.present = lambda pkg: pkg == "kite-android"
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    assert ku.retire() == 0
+assert "no longer includes KiteOS Android Subsystem" in out.getvalue(), out.getvalue()
+purges = [c for c in ran if c[:2] == ["apt-get", "purge"]]
+assert purges[0][-1] == "kite-android" and purges[-1][-2:] == ["lxc", "waydroid"], purges
+assert not os.path.exists(src) and not os.path.exists(prefs)
+# not there: nothing is run; a failed purge leaves the rest for the next update
+ran.clear(); ku.present = lambda pkg: False
+assert ku.retire() == 0 and ran == []
+ku.present = lambda pkg: True
+ku.run = lambda cmd, **k: ran.append(cmd) or type("R", (), {"returncode": 100, "stdout": ""})()
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    assert ku.retire() == 1
+assert ran and all(c[-1] == "kite-android" for c in ran), ran'
 check "kite-update --add needs exactly one package" bash -c "! python3 '$KU' --add 2>/dev/null"
 check "up to date as root (the --again re-run after kite-system came) still notes the release; --check never" ku_py '
 import contextlib, io
@@ -928,6 +928,7 @@ ku.line = lambda *a: 2
 ku.fetch = lambda url, binary=False: __import__("json").dumps([rel])
 ku.plan = lambda r: []
 ku.os.geteuid = lambda: 0
+ku.present = lambda pkg: False                    # nothing retired to take away
 with contextlib.redirect_stdout(io.StringIO()):
     assert ku.main(["--check"]) == 0
 assert ku.installed_release() is None
