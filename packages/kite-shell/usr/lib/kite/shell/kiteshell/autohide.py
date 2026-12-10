@@ -6,23 +6,39 @@
     true      as Windows' "Automatically hide the taskbar": the bar slides
               away when the pointer leaves it and comes back when the
               pointer touches the bottom edge of the screen
-    overlap   the bar stays until a window covers its place, then hides
-              the same way (better than Windows for a laptop screen that
-              is mostly used with maximised windows)
+    overlap   the bar stays until the focused window covers its place, then
+              hides the same way (better than Windows for a laptop screen
+              that is mostly used with maximised windows)
+    maximized the bar stays until the focused window is maximised or full
+              screen, then hides the same way. It keeps its place (windows
+              end above it, as with auto-hide off) while no window on its
+              screen's desktop is maximised or full screen; with one, the
+              place goes and stays gone while the focus moves, so maximised
+              windows never resize at a change of focus (also read:
+              maximised, fullscreen)
 
-While it hides, windows have the whole screen. It stays up while one of its
+In both, only the focused window counts (owner, 2026-12-10): focus a window
+that does not cover the bar, or none, and the bar comes up; focus one that
+does and it goes again.
+
+While it hides, windows have the whole screen. A swipe up from the bottom
+edge of a touch screen brings a hidden bar back for a few seconds
+(reveal_by_touch(), from kiteshell/gestures.py); with the bar up the swipe
+opens Task view. It stays up while one of its
 pop-ups, Start, a menu, the keyboard (Super+T) or notification cards are
 on screen: those call hold(reason, True) and hold(reason, False).
 
-    autohide.mode()          "off", "always" or "overlap"
+    autohide.mode()          "off", "always", "overlap" or "maximized"
     autohide.room()          px that things floating over the bar's place
                              (pop-ups, Start, notification cards, the volume
                              pop-up) leave free at the bottom: the bar's
-                             height while auto-hide is on, else 0 (the bar's
-                             exclusive zone keeps them above it then)
+                             height while it has given its place up, else 0
+                             (the bar's exclusive zone keeps them above it)
     autohide.hold(reason, on)
+    autohide.reveal_by_touch()  True when a hidden bar came up for a finger
 
-The bar itself (kiteshell/panel.py) registers with set_handler().
+The bar itself (kiteshell/panel.py) registers with set_handler() and
+set_revealer(), and tells note_zone() what place it keeps.
 """
 from . import shellconf
 
@@ -31,8 +47,12 @@ HEIGHT = 40                 # the bar's height (panel.HEIGHT)
 TRIGGER = 2                 # px of the bottom edge that bring the bar back
 HIDE_DELAY_MS = 500         # the pointer gone this long: the bar slides away
 SLIDE_MS = 150
+TOUCH_MS = 3000            # a bar brought up by a finger stays this long after the last touch
+ALL_EDGES = 15              # tiled-edges of a maximised window (top, bottom, left, right)
 
 _handler = None
+_revealer = None
+_zone = None                # the bar's exclusive zone as it last set it (None: no bar)
 _holds = set()
 
 
@@ -40,6 +60,8 @@ def parse_mode(value):
     value = str(value or "").strip().lower()
     if value in ("overlap", "windows", "intellihide", "dodge"):
         return "overlap"
+    if value in ("maximized", "maximised", "fullscreen", "full-screen", "maximize", "maximise"):
+        return "maximized"
     if value in shellconf.TRUE or value == "always":
         return "always"
     return "off"
@@ -50,7 +72,26 @@ def mode():
 
 
 def room():
-    return HEIGHT if mode() != "off" else 0
+    if mode() == "off":
+        return 0
+    if _zone is not None and _zone > 0:
+        return 0                # "maximized" with nothing filling the screen: the zone keeps them up
+    return HEIGHT
+
+
+def zone(mode_, filled):
+    """The bar's exclusive zone: its height without auto-hide, and in
+    "maximized" mode while no window fills the screen (FILLED: fills() for
+    any window, focused or not); else 0."""
+    if mode_ == "off" or (mode_ == "maximized" and not filled):
+        return HEIGHT
+    return 0
+
+
+def note_zone(px):
+    """The bar says what place it keeps (None: no bar)."""
+    global _zone
+    _zone = px
 
 
 def hold(reason, on):
@@ -75,15 +116,35 @@ def set_handler(callback):
     _handler = callback
 
 
+def set_revealer(callback):
+    """CALLBACK() brings a hidden bar up for a finger and says whether it did."""
+    global _revealer
+    _revealer = callback
+
+
+def reveal_by_touch():
+    """A swipe up from the bottom edge: True when it brought the hidden bar
+    up (the swipe is then used up), False when the bar was already up or
+    there is none."""
+    if _revealer is None:
+        return False
+    try:
+        return bool(_revealer())
+    except Exception as e:
+        print("kiteshell.autohide: %s" % e)
+        return False
+
+
 def should_show(mode_, pointer, holds, covered):
     """Whether the bar is up: always without auto-hide; with it while the
     pointer is on it or something holds it; in "overlap" mode also while no
-    window covers its place."""
+    window covers its place, in "maximized" mode while none fills the screen
+    (COVERED: covers() or fills() for the focused window, see focused())."""
     if mode_ == "off":
         return True
     if pointer or holds:
         return True
-    if mode_ == "overlap":
+    if mode_ in ("overlap", "maximized"):
         return not covered
     return False
 
@@ -108,3 +169,30 @@ def covers(view, output, height=HEIGHT):
     if x + w <= 0 or x >= width:
         return False
     return y + h > screen - height and y < screen
+
+
+def fills(view, output):
+    """Whether VIEW (window-rules/list-views) fills OUTPUT's screen for the
+    "maximized" mode: a mapped app window, not minimised, on the desktop
+    OUTPUT shows, that is full screen or maximised (tiled to all four
+    edges: `tiled-edges` 15). Asked of the focused window only (focused())."""
+    if view.get("role") != "toplevel" or not view.get("mapped", True) or view.get("minimized"):
+        return False
+    if view.get("output-id") != output.get("id"):
+        return False
+    if not view.get("fullscreen") and view.get("tiled-edges") != ALL_EDGES:
+        return False
+    geo = view.get("geometry") or {}
+    width = (output.get("geometry") or {}).get("width", 0)
+    x, w = geo.get("x", 0), geo.get("width", 0)
+    return width > 0 and w > 0 and x + w > 0 and x < width      # on the desktop on screen
+
+
+def focused(views):
+    """The focused app window in VIEWS (window-rules/list-views), or None:
+    the only one "overlap" and "maximized" ask about (owner, 2026-12-10)."""
+    for view in views or ():
+        if isinstance(view, dict) and view.get("role") == "toplevel" and view.get("activated") \
+                and not view.get("minimized"):
+            return view
+    return None

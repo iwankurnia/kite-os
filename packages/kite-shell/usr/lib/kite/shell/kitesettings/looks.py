@@ -237,5 +237,16 @@ def truthy(value):
     return str(value).strip().lower() in ("true", "1", "yes", "on")
 
 
+# Hide the taskbar (kite-shell taskbar_autohide, read by kiteshell/autohide.py)
+AUTOHIDE = (("false", "Never"), ("true", "Always"), ("overlap", "When a window covers it"),
+            ("maximized", "When a window is maximised"))
+
+
+def autohide_choice(value):
+    """The AUTOHIDE id for a taskbar_autohide value (the shell's own reading)."""
+    from kiteshell import autohide
+    return {"off": "false", "always": "true"}.get(autohide.parse_mode(value), autohide.parse_mode(value))
+
+
 def wallpaper_key(output):
     return "wallpaper_%s" % output

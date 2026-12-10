@@ -1387,6 +1387,35 @@ instrumented copy of the app (a Gdk.event_handler_set logger, app id org.kiteos.
 Tried on the Fujitsu with 1.2.10~test2 / 2.1.20~test11. Battery: nothing new runs; the flash only while
 an item is held.
 
+## Taskbar: hide only for a maximised window (2026-12-10, kite-shell 2.1.21)
+
+Owner: "I want the taskbar hide intelligently rather than always"; planned with the mac layout in
+[notes/taskbar-hide-and-mac-layout.md](notes/taskbar-hide-and-mac-layout.md) (Part 1 is this; Part 2, the mac
+layout, is not started). Decisions there: only maximised or full-screen windows count, a fourth mode beside
+`overlap`, Never stays the default, a bottom swipe shows a hidden bar first.
+- **Only the focused window counts** (owner, after the first test build: "when window is maximize meaning
+  the focus window ... when switch focus to maximize one, then it close again", then "same apply for window
+  over"): `autohide.focused()` (the `activated` toplevel) decides for `overlap` and `maximized` alike;
+  focus a window that does not cover the bar (or none) and it comes up, focus one that does and it goes.
+  `view-focused` joined `COVER_EVENTS`.
+- **`taskbar_autohide = maximized`** (kiteshell/autohide.py `fills()`, `zone()`): the bar hides while the
+  focused window is full screen or maximised (`tiled-edges` 15 in window-rules/list-views, checked on the
+  Chromebook). Its 40 px exclusive zone is kept, as with auto-hide off, while no mapped, unminimised app
+  window on its screen's desktop is maximised or full screen; with one (focused or not) the zone goes and
+  stays gone while the focus moves, so maximised windows never resize at a change of focus (a smaller
+  window focused beside them has the bar over its foot). It comes back over the window for the pointer,
+  the holds or a finger. panel.py reads it with the same window events as `overlap` (`COVER_EVENTS`,
+  100 ms after they settle); the keyboard lift is dropped when a window takes a lifted bar's place.
+- **autohide.room()** now follows the bar's zone (`note_zone()`): pop-ups leave the bar's height free only
+  while the bar has no zone, so they do not sit 80 px up in the new mode.
+- **Touch** (every hiding mode): kiteshell/gestures.py asks `autohide.reveal_by_touch()` first at a bottom
+  edge swipe; a hidden bar comes up with a "touch" hold that ends 3 s (`TOUCH_MS`) after the last press on
+  the bar. With the bar up the swipe opens Task view as before.
+- **Settings > Appearance:** the switch is a drop-down, "Hide the taskbar": Never / Always / When a window
+  covers it / When a window is maximised (`looks.AUTOHIDE`; old values read through autohide.parse_mode).
+Battery: nothing new runs while idle; the window events are the ones `overlap` already used plus a focus
+change (one IPC read 100 ms after it), and the touch hold is one timer only after a touch reveal.
+
 ## Open to-do list
 
 0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;

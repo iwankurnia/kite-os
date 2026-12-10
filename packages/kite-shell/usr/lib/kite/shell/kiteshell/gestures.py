@@ -36,7 +36,9 @@ Touch screen edge swipes (kite-edge, compositor/kite-wayfire): the shell
 watches kite-edge/watch and gets {"event": "edge-swipe", "edge", "phase",
 "distance", "speed"}:
 
-    bottom, begin       Task view opens (not closed: a swipe only opens)
+    bottom, begin       a hidden taskbar comes up (auto-hide, owner 2026-12-10);
+                        with the taskbar up, Task view opens (not closed: a
+                        swipe only opens)
     right, begin/move   the notification centre and calendar slide in from
                         the right with the finger (kiteshell/clock.py's
                         Calendar, popup.Popup's drag_* methods)
@@ -152,6 +154,9 @@ class Edges:
         distance = float(event.get("distance") or 0)
         speed = float(event.get("speed") or 0)
         if edge == "bottom" and phase == "begin":
+            from . import autohide
+            if autohide.reveal_by_touch():
+                return                  # a hidden taskbar came up: this swipe is used up
             if not self.gestures.task_view(True) and not self.gestures.scale_on:
                 wf.call("scale/toggle")
         elif edge == "right":

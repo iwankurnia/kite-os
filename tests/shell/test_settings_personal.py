@@ -113,6 +113,12 @@ def test_shell_choices(home):
     got = looks.shell_choices()
     assert got == {"wallpaper_HDMI-A-1": "/p.jpg", "taskbar_autohide": "true", "slideshow_minutes": "30"}
     assert looks.truthy(got["taskbar_autohide"]) and not looks.truthy("false")
+    # Hide the taskbar: four choices, old values read the shell's way
+    assert [i for i, _l in looks.AUTOHIDE] == ["false", "true", "overlap", "maximized"]
+    assert [looks.autohide_choice(v) for v in ("true", "on", "", "false", "overlap", "dodge", "maximised",
+                                                "maximized")] == ["true", "true", "false", "false", "overlap",
+                                                                  "overlap", "maximized", "maximized"]
+    assert max(len(label) for _i, label in looks.AUTOHIDE) <= 26          # fits the drop-down (DROP_CHARS)
     assert looks.wallpaper_key("HDMI-A-1") == "wallpaper_HDMI-A-1"
     assert dict(looks.FITS)["fill"] == "Fill" and 30 in dict(looks.SLIDESHOW_MINUTES)
 

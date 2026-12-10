@@ -241,6 +241,81 @@ def test_autohide_covers():
     assert not autohide.covers(dict(win, role="desktop-environment"), out)
 
 
+def test_autohide_maximized_mode(config):
+    # owner, 2026-12-10: hide only for a maximised or full-screen window
+    for value in ("maximized", "maximised", "Fullscreen"):
+        assert autohide.parse_mode(value) == "maximized"
+    config("[kite-shell]\ntaskbar_autohide = maximized\n")
+    assert autohide.mode() == "maximized"
+    # nothing fills the screen: the bar keeps its place, like auto-hide off
+    assert autohide.should_show("maximized", False, set(), False)
+    assert autohide.zone("maximized", False) == autohide.HEIGHT
+    # a maximised window: the bar gives its place up and slides away
+    assert not autohide.should_show("maximized", False, set(), True)
+    assert autohide.zone("maximized", True) == 0
+    assert autohide.should_show("maximized", True, set(), True)            # the pointer brings it back
+    assert autohide.should_show("maximized", False, {"touch"}, True)       # so does a finger
+    assert autohide.zone("off", True) == autohide.HEIGHT
+    assert autohide.zone("always", False) == 0 and autohide.zone("overlap", False) == 0
+
+
+def test_autohide_room_follows_the_zone(config):
+    # pop-ups leave the bar's height free only while the bar has no zone of its own
+    config("[kite-shell]\ntaskbar_autohide = maximized\n")
+    try:
+        autohide.note_zone(autohide.HEIGHT)
+        assert autohide.room() == 0
+        autohide.note_zone(0)
+        assert autohide.room() == autohide.HEIGHT
+        config("[kite-shell]\ntaskbar_autohide = false\n")
+        assert autohide.room() == 0
+    finally:
+        autohide.note_zone(None)
+
+
+def test_autohide_fills():
+    out = {"id": 1, "geometry": {"x": 0, "y": 0, "width": 1366, "height": 768}}
+    win = {"role": "toplevel", "mapped": True, "output-id": 1, "tiled-edges": 15, "fullscreen": False,
+           "geometry": {"x": 0, "y": 0, "width": 1366, "height": 728}}
+    assert autohide.fills(win, out)                                         # maximised
+    assert autohide.fills(dict(win, **{"tiled-edges": 0, "fullscreen": True}), out)
+    assert not autohide.fills(dict(win, **{"tiled-edges": 0}), out)         # floating, even if it reaches the bar
+    assert not autohide.fills(dict(win, **{"tiled-edges": 7}), out)         # tiled to one half
+    assert not autohide.fills(dict(win, minimized=True), out)
+    assert not autohide.fills(dict(win, mapped=False), out)
+    assert not autohide.fills(dict(win, **{"output-id": 2}), out)
+    assert not autohide.fills(dict(win, geometry={"x": 1366, "y": 0, "width": 1366, "height": 728}), out)
+    assert not autohide.fills(dict(win, role="desktop-environment"), out)
+
+
+def test_autohide_only_the_focused_window_counts():
+    # owner, 2026-12-10: "meaning the focus window", for overlap and maximized alike
+    out = {"id": 1, "geometry": {"x": 0, "y": 0, "width": 1366, "height": 768}}
+    big = {"role": "toplevel", "mapped": True, "output-id": 1, "tiled-edges": 15, "activated": False,
+           "geometry": {"x": 0, "y": 0, "width": 1366, "height": 768}}
+    small = {"role": "toplevel", "mapped": True, "output-id": 1, "tiled-edges": 0, "activated": True,
+             "geometry": {"x": 300, "y": 100, "width": 600, "height": 400}}
+    bar = {"role": "desktop-environment", "app-id": "kite-panel", "activated": True}
+    views = [bar, big, small]
+    assert autohide.focused(views) is small
+    assert not autohide.fills(autohide.focused(views), out)                  # the bar shows
+    assert any(autohide.fills(v, out) for v in views)                        # its place stays given up
+    views = [bar, dict(big, activated=True), dict(small, activated=False)]
+    assert autohide.fills(autohide.focused(views), out)                      # focus the big one: it hides
+    assert autohide.focused([dict(small, minimized=True), bar]) is None      # nothing focused: it shows
+    assert autohide.focused([]) is None and autohide.focused(None) is None
+
+
+def test_autohide_touch_reveal():
+    asked = []
+    assert autohide.reveal_by_touch() is False                              # no bar registered
+    autohide.set_revealer(lambda: asked.append(1) or True)
+    try:
+        assert autohide.reveal_by_touch() is True and asked == [1]
+    finally:
+        autohide.set_revealer(None)
+
+
 def test_autohide_holds_reach_the_bar():
     seen = []
     autohide.set_handler(lambda: seen.append(autohide.held()))

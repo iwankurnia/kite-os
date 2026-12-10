@@ -31,16 +31,24 @@ Auto-hide (kiteshell/autohide.py, `kite-shell taskbar_autohide`): the bar
 gives up its exclusive zone and slides down out of sight, leaving a 2 px
 see-through strip along the bottom edge; the pointer on that strip brings it
 back. It stays up while something holds it (its pop-ups, Start, a menu, the
-keyboard, notification cards) and, in "overlap" mode, while no window covers
-its place (the compositor's window events say when that may have changed).
+keyboard, notification cards) and, in "overlap" mode, while the focused window
+does not cover its place (the compositor's window events say when that may
+have changed). In "maximized" mode it hides while the focused window is
+maximised or full screen (the same events). Its exclusive zone, kept as
+without auto-hide, goes while any window on its screen's desktop is maximised
+or full screen, so those windows keep their size when the focus moves; a
+smaller window focused beside them has the bar over its foot. A
+swipe up from a touch screen's bottom edge brings a hidden bar up
+(autohide.reveal_by_touch); it stays autohide.TOUCH_MS after the last touch.
 
 Flight mode (kiteshell/flight.py) puts a plane in the quick-settings pill.
 
 Costs while idle: the clock's wake once a minute; everything else waits for
 signals (windows, tray items, network, battery, volume, desktop.json,
 shell.ini, the notification history, Do not disturb). Auto-hide adds one
-timer of half a second after the pointer leaves the bar; "overlap" mode adds
-the compositor's window events, read 100 ms after they settle.
+timer of half a second after the pointer leaves the bar; "overlap" and
+"maximized" modes add the compositor's window events, read 100 ms after they
+settle; a bar brought up by a finger, one 3 s timer.
 """
 import json
 import os
@@ -235,9 +243,9 @@ from . import autohide, oskmodel, popup, shellconf  # noqa: E402
 NAMESPACE = "kite-panel"
 HEIGHT = 40
 # The compositor's events after which a window may cover the bar ("overlap").
-COVER_EVENTS = ["view-mapped", "view-unmapped", "view-geometry-changed", "view-minimized",
-                "view-fullscreen", "view-tiled", "view-set-output", "wset-workspace-changed",
-                "view-workspace-changed"]
+COVER_EVENTS = ["view-focused", "view-mapped", "view-unmapped", "view-geometry-changed",
+                "view-minimized", "view-fullscreen", "view-tiled", "view-set-output",
+                "wset-workspace-changed", "view-workspace-changed"]
 ICON = 16
 APP_ICON = 24
 KEYS_MODE = getattr(GtkLayerShell.KeyboardMode, "ON_DEMAND", GtkLayerShell.KeyboardMode.EXCLUSIVE)
@@ -334,9 +342,11 @@ class Panel:
         self.osk_line = oskmodel.Line()        # what the on-screen keyboard is doing (osk.py)
         self.pointer_in = False
         self.covered = False
+        self.filled = False                     # "maximized": some window fills the screen
         self.hide_due = 0
         self.cover_due = 0
         self.cover_watch = None
+        self.touch_due = 0
         self.window.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
         self.window.connect("enter-notify-event", self.on_pointer, True)
         self.window.connect("leave-notify-event", self.on_pointer, False)
@@ -536,6 +546,7 @@ class Panel:
         screens.watch(self.place)
         shellconf.watch(self.on_choices)
         autohide.set_handler(self.update_shown)
+        autohide.set_revealer(self.reveal_by_touch)
         # How many app buttons fit is worked out after each layout of the bar
         # (its width, the right end's), never on a timer.
         self.bar.connect("size-allocate", lambda *_a: self.room_soon())
@@ -549,6 +560,8 @@ class Panel:
 
     def on_bar_press(self, gesture, _n, _x, _y):
         popup.pressed_on_bar()
+        if self.touch_due:
+            self.touch_soon()                   # a bar up for a finger stays while it is used
         if self.flyout is not None:
             self.flyout.pressed()
         view = self.app.parts.get("taskview") if hasattr(self.app, "parts") else None
@@ -956,7 +969,10 @@ class Panel:
         if self.lift_tick:
             self.window.remove_tick_callback(self.lift_tick)
             self.lift_tick = 0
-        if self.hide_mode != "off":
+        if self.zone() == 0:
+            if self.lift:                # "maximized": a window took the place of a lifted bar
+                self.set_lift(0)
+                self.settle_window(0)
             return                       # an auto-hiding bar is not lifted: it is out of the way
         if line.state == oskmodel.HIDDEN:
             self.set_lift(0)
@@ -1033,8 +1049,15 @@ class Panel:
         from . import osk
         osk.toggle_keyboard()
 
+    def zone(self):
+        """The place the bar keeps (autohide.zone): HEIGHT or 0. In "maximized"
+        mode it goes while ANY window fills the screen, not only the focused
+        one, so maximised windows do not resize at every change of focus."""
+        return autohide.zone(self.hide_mode, self.filled)
+
     def apply_zone(self):
-        zone = HEIGHT if self.hide_mode == "off" else 0
+        zone = self.zone()
+        autohide.note_zone(zone)
         GtkLayerShell.set_exclusive_zone(self.window, oskmodel.taskbar_zone(self.osk_line.state, zone, self.osk_line.h))
 
     # ---- auto-hide ----
@@ -1044,7 +1067,7 @@ class Panel:
             return
         self.hide_mode = mode
         self.apply_zone()
-        if mode == "overlap":
+        if mode in ("overlap", "maximized"):
             from . import wf
             if self.cover_watch is None:
                 self.cover_watch = wf.Watch(lambda _e: self.cover_soon(), COVER_EVENTS)
@@ -1054,6 +1077,8 @@ class Panel:
                 self.cover_watch.close()
                 self.cover_watch = None
             self.covered = False
+            self.filled = False
+        self.apply_zone()
         self.update_shown()
 
     def on_pointer(self, _window, event, inside):
@@ -1103,21 +1128,53 @@ class Panel:
             self.cover_due = GLib.timeout_add(100, self.check_cover)
 
     def check_cover(self):
-        """Overlap mode: does a window cover the bar's place on its screen?"""
+        """Overlap mode: does the focused window cover the bar's place on its
+        screen? Maximized mode: does it fill that screen?"""
         from . import wf
         self.cover_due = 0
-        covered = False
+        covered = filled = False
         try:
             outputs = wf.call("window-rules/list-outputs")
             views = wf.call("window-rules/list-views")
         except wf.Error:
             outputs, views = [], []
         mine = self.output_info(outputs)
+        views = [v for v in views if isinstance(v, dict)] if isinstance(views, list) else []
+        view = autohide.focused(views)
         if mine is not None:
-            covered = any(autohide.covers(v, mine) for v in views if isinstance(v, dict))
+            test = autohide.fills if self.hide_mode == "maximized" else autohide.covers
+            covered = view is not None and test(view, mine)
+            filled = any(autohide.fills(v, mine) for v in views)
+        if filled != self.filled:
+            self.filled = filled
+            if self.hide_mode == "maximized":
+                # maximised windows grow into the bar's place as it goes, and
+                # give it back before the bar comes up
+                self.apply_zone()
+                self.move_lift(self.osk_line)
         if covered != self.covered:
             self.covered = covered
             self.update_shown()
+        return False
+
+    def reveal_by_touch(self):
+        """A swipe up from the bottom edge (kiteshell/gestures.py): a hidden
+        bar comes up and stays TOUCH_MS after the last touch on it. False
+        when it was already up, so the swipe opens Task view."""
+        if self.hide_mode == "off" or (self.reveal.get_reveal_child() and not self.hide_due):
+            return False
+        autohide.hold("touch", True)
+        self.touch_soon()
+        return True
+
+    def touch_soon(self):
+        if self.touch_due:
+            GLib.source_remove(self.touch_due)
+        self.touch_due = GLib.timeout_add(autohide.TOUCH_MS, self.touch_over)
+
+    def touch_over(self):
+        self.touch_due = 0
+        autohide.hold("touch", False)
         return False
 
     def output_info(self, outputs):

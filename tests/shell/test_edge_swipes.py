@@ -250,6 +250,14 @@ def test_edge_events_reach_task_view_and_the_calendar(monkeypatch):
     edges.calendar = lambda: cal
     edges.on_event({"event": "edge-swipe", "edge": "bottom", "phase": "begin", "distance": 60, "speed": 0.5})
     assert g.opened == 1
+    # a hidden taskbar comes up first (owner, 2026-12-10); Task view only once it is up
+    from kiteshell import autohide
+    autohide.set_revealer(lambda: True)
+    try:
+        edges.on_event({"event": "edge-swipe", "edge": "bottom", "phase": "begin", "distance": 60, "speed": 0.5})
+        assert g.opened == 1
+    finally:
+        autohide.set_revealer(None)
     for phase, d in (("begin", 55), ("move", 120), ("end", 200)):
         edges.on_event({"event": "edge-swipe", "edge": "right", "phase": phase, "distance": d, "speed": 0.2})
     edges.on_event({"event": "edge-swipe", "edge": "right", "phase": "cancel", "distance": 9, "speed": 0})
