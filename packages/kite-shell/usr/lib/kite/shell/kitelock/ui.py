@@ -45,7 +45,8 @@ COVER = 56                      # px, the now-playing cover (corners 56 / 8)
 MEDIA_WIDTH = 400               # px, the now-playing card
 MEDIA_LIFT = 84                 # px, from the bottom (above the corners' row)
 FIELD_WIDTH = 300               # px, the text box (and the button that can take its place)
-CLOCK_AREA = (0.2, 0.05, 0.6, 0.45)     # where the large clock is, as parts of the screen
+CLOCK_AREA = (0.2, 0.05, 0.6, 0.45)
+KEYBOARD_LIFT = 76                      # px: the corners' row, between the sign-in and the on-screen keyboard     # where the large clock is, as parts of the screen
 
 
 def load_css(*extra):
@@ -715,6 +716,7 @@ class Screen(Gtk.Overlay):
         middle = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.CENTER,
                          valign=Gtk.Align.CENTER)
         add_class(middle, "kl-middle")
+        self.middle = middle
         self.card = Card(on_submit, prompts)
         middle.pack_start(self.card, False, False, 0)
         page.add(middle)
@@ -756,6 +758,10 @@ class Screen(Gtk.Overlay):
         self.media = None
         self.on_media_command = None
 
+        # The on-screen keyboard (kitelock/keyboard.py), made by add_keyboard().
+        self.keyboard = None
+        self.keyboard_on = False
+
         self.tick()
         self.connect("map", lambda _w: self.show_stage(self.stage, animate=False))
 
@@ -781,6 +787,7 @@ class Screen(Gtk.Overlay):
         self.backdrop.set_mix(1.0 if stage == "card" else 0.0, animate)
         for revealer in self.corners:
             revealer.set_reveal_child(stage == "card")
+        self.place_keyboard()
         if stage == "card":
             self.card.focus()
 
@@ -814,6 +821,48 @@ class Screen(Gtk.Overlay):
         (self.left if left else self.right).pack_start(button, False, False, 0)
         button.show_all()
         return button
+
+    # ---- the on-screen keyboard (kitelock/keyboard.py) ----
+    def add_keyboard(self):
+        """The Keyboard button in the bottom-right corner and the board above the
+        bottom row, typing into the sign-in box; hidden until shown."""
+        from . import keyboard
+        self.keyboard = keyboard.Panel(self.card.entry)
+        self.add_overlay(self.keyboard)          # at the very bottom; the corners move up above it
+        self.keyboard.show()
+        self.keyboard_button = self.add_corner_button(keyboard.KEYBOARD_ICON, "Keyboard",
+                                                      lambda: self.show_keyboard(not self.keyboard_on))
+        self.connect("size-allocate", lambda _w, rect: self.keyboard and self.keyboard.fit(rect.width, rect.height))
+        return self.keyboard
+
+    def show_keyboard(self, on):
+        """Show or hide the board (the button, or the device's mode changing)."""
+        self.keyboard_on = bool(on)
+        self.place_keyboard()
+        if self.stage == "card":
+            self.card.focus()
+
+    def place_keyboard(self):
+        """The board shows only with the sign-in, at the very bottom; the corner
+        buttons sit just above it and the sign-in moves up out of their way."""
+        if self.keyboard is None:
+            return
+        up = self.keyboard_on and self.stage == "card"
+        self.keyboard.set_reveal_child(up)
+        keys = self.keyboard.keys_height() if up else 0
+        for revealer in self.corners:
+            revealer.set_margin_bottom(keys)
+        self.middle.set_margin_bottom(keys + KEYBOARD_LIFT if up else 0)
+        context = self.keyboard_button.get_style_context()
+        (context.add_class if up else context.remove_class)("kl-on")
+
+    def hide_on_typing(self, event):
+        """A key typed on a physical keyboard hides the on-screen one (the owner
+        calls this from its key handler). True when it was up."""
+        if not self.keyboard_on or event.is_modifier:
+            return False
+        self.show_keyboard(False)
+        return True
 
     def set_media(self, player, on_command=None):
         """Show what is playing (a kiteshell.mpris player) or nothing (None).

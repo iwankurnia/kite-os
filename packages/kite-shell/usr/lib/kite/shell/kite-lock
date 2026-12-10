@@ -377,7 +377,7 @@ def screen(notify_fd, ping_fd=None):
     except (ValueError, ImportError) as e:
         print("kite-lock: gtk-session-lock is missing: %s" % e, file=sys.stderr)
         return CANNOT
-    from kitelock import auth, clock, pamconv, people, signin, system, ui, wallpaper
+    from kitelock import auth, clock, keyboard, pamconv, people, signin, system, ui, wallpaper
     from kiteshell import mpris
 
     if not Gtk.init_check(sys.argv)[0]:
@@ -473,6 +473,12 @@ def screen(notify_fd, ping_fd=None):
         # -- start and end --
         def start(self):
             ui.load_css()
+            # The on-screen keyboard (kitelock/keyboard.py): shown by itself in
+            # tablet mode, with no keyboard on a touch screen, or with the
+            # Keyboard tile on; the Keyboard button always.
+            from kiteshell import shellconf
+            self.keyboard_mode = keyboard.Mode(shellconf.values())
+            self.keyboard_auto = self.keyboard_mode.start(self.on_keyboard_mode)
             self.lock.connect("locked", self.on_locked)
             self.lock.connect("finished", self.on_finished)
             self.lock.lock_lock()
@@ -553,6 +559,7 @@ def screen(notify_fd, ping_fd=None):
 
         def leave(self, result):
             self.result = result
+            self.keyboard_mode.stop()
             self.battery.stop()
             self.network.stop()
             self.players.stop()
@@ -582,6 +589,8 @@ def screen(notify_fd, ping_fd=None):
             view.set_battery(self.battery_state)
             view.set_network(self.network_state)
             view.set_media(self.player, self.media_command)
+            view.add_keyboard()
+            view.show_keyboard(self.keyboard_auto)
             if self.can_sleep:
                 view.add_corner_button("weather-clear-night-symbolic", "Sleep", self.sleep)
             window.add(view)
@@ -606,6 +615,7 @@ def screen(notify_fd, ping_fd=None):
         # -- input --
         def on_key(self, window, event, view):
             self.last_input = time.monotonic()
+            view.hide_on_typing(event)      # a physical key: the on-screen keyboard goes
             if view.stage == "clock":
                 # The first key brings the card. A letter or digit is also
                 # the first one of the password (one step fewer); Space,
@@ -768,6 +778,12 @@ def screen(notify_fd, ping_fd=None):
             self.player = self.players.current()
             for view in self.each():
                 view.set_media(self.player, self.media_command)
+
+        def on_keyboard_mode(self, on):
+            """Tablet mode came or went while the screen is locked."""
+            self.keyboard_auto = on
+            for view in self.each():
+                view.show_keyboard(on)
 
         def media_command(self, method):
             self.last_input = time.monotonic()

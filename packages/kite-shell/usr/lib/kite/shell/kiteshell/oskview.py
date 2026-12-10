@@ -16,6 +16,14 @@ once and a finger can slide from one key to another before it lifts. A
 character is typed when the finger lifts on it; Shift, the page keys, Hide
 and Backspace act when pressed. Backspace repeats while held.
 
+It opens with the taskbar's keyboard button (owner, 2026-12-10; SIGUSR2 from
+osk.py), never by itself when a text field takes the focus; the button closes
+it, and so does typing on a physical keyboard, but never a field losing the
+focus. With a text field, it types
+through the input method; with none, through the virtual keyboard
+(oskwl.CharKeys). The lock and login screens draw the same board inside
+themselves (kitelock/keyboard.py).
+
 Colours come from the shell's style names (shell.css, shell-dark.css), so
 light, dark and mixed mode and the accent colour apply as everywhere else.
 
@@ -45,7 +53,6 @@ SLIDE_MS = 180
 # slide 12 times slower, KITE_OSK_FRAMELOG=1 prints each frame's time and offset.
 SLOW = float(os.environ.get("KITE_OSK_SLOW", "1") or 1)
 FRAMELOG = bool(os.environ.get("KITE_OSK_FRAMELOG"))
-HIDE_DELAY_MS = 120          # a field to field move is deactivate then activate: do not blink
 WARM_MS = 250                     # how long the start-up mapping (Keyboard.warm) stays
 STARTUP_GRACE_MS = 700            # see run(): no window before the main loop has settled
 RETRY_MS, RETRY_TIMES = 400, 15      # the compositor loads the plug-in just after the tile is switched on
@@ -443,23 +450,25 @@ class Keyboard:
         self.win = None
         self.board = None
         self.shown = False
-        self.hide_timer = 0
+        self.purpose = 0             # the last text field's kind (its page when the board opens)
         self.tick = 0
         self.leaving = False
 
     # ---- called by the Wayland side ----
+    # Owner, 2026-12-10: "since text area focus a bit problematic, dont automate
+    # open and close on screen keyboard". A text field's focus no longer opens or
+    # closes the board; only the taskbar's keyboard button does (toggle()). A
+    # field that takes the focus while the board is up still picks its page
+    # (numbers for a number field).
     def activate(self, purpose=0):
         if FRAMELOG:
             log("activate shown=%s leaving=%s win=%s" % (self.shown, self.leaving, self.win is not None))
-        self.cancel_hide_timer()
-        was = self.vis.shown
-        want = self.vis.activate()
-        if self.board is not None and not self.shown:
-            self.board.reset(M.page_for(purpose))
-        if want:
-            self.show(purpose, fresh=not was)
+        self.vis.activate()
+        self.purpose = purpose
+        self.content(purpose)
 
     def content(self, purpose):
+        self.purpose = purpose
         if self.board is not None and self.shown and not self.board.presses:
             self.board.set_page(M.page_for(purpose))
 
@@ -467,23 +476,21 @@ class Keyboard:
         if FRAMELOG:
             log("deactivate shown=%s" % self.shown)
         self.vis.deactivate()
-        if self.shown and not self.hide_timer:
-            self.hide_timer = GLib.timeout_add(HIDE_DELAY_MS, self.hide_due)
-
-    def hide_due(self):
-        self.hide_timer = 0
-        if not self.vis.shown:
-            self.hide()
-        return GLib.SOURCE_REMOVE
-
-    def cancel_hide_timer(self):
-        if self.hide_timer:
-            GLib.source_remove(self.hide_timer)
-            self.hide_timer = 0
 
     def hide_key(self):
         self.vis.hide_key()
         self.hide()
+
+    def toggle(self):
+        """The taskbar's keyboard button (SIGUSR2), the only way the board opens
+        and closes: close it when it is up, else open it, with or without a text
+        field (with none, letters go through the virtual keyboard, oskwl.CharKeys)."""
+        if self.shown and not self.leaving:
+            self.hide()
+            return
+        if self.board is not None and not self.shown:
+            self.board.reset(M.page_for(self.purpose))
+        self.show(self.purpose)
 
     # ---- window ----
     def monitor_size(self):
@@ -625,7 +632,6 @@ class Keyboard:
     def hide(self):
         if not self.shown or self.leaving:
             return
-        self.cancel_hide_timer()
         self.board.cancel_presses()
         total = self.board.headroom + self.board.sizes[3]
         self.leaving = True
@@ -732,7 +738,8 @@ def run():
             time.sleep(RETRY_MS / 1000.0)
     relay.target = client
     client.on_content = lambda hint, purpose: keyboard.content(purpose)
-    # A key on a physical keyboard (seen through the keyboard grab) hides the board until the next field.
+    # A key on a physical keyboard (seen through the keyboard grab) hides the board
+    # (owner, 2026-12-10: "type on physical keyboard will automatically close the osk").
     client.on_physical_key = keyboard.hide_key
 
     def readable(_fd, _cond):
@@ -747,8 +754,16 @@ def run():
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, lambda: loop.quit() or GLib.SOURCE_REMOVE)
     # The taskbar's Hide button (kiteshell/panel.py) sends SIGUSR1: an event, nothing polls.
+    # Both go through later() (an idle call once the start-up grace is over),
+    # never straight from the signal's callback: mapping the layer-shell window
+    # (show_all) from inside it blocked kite-osk for good (2026-12-10: the
+    # taskbar's button then did nothing, and the next shell restart could not
+    # bind the input method beside the stuck one).
     GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR1,
-                         lambda: (keyboard.hide_key(), GLib.SOURCE_CONTINUE)[1])
+                         lambda: (later(keyboard.hide_key), GLib.SOURCE_CONTINUE)[1])
+    # Its keyboard button (open or close, 2026-12-10) sends SIGUSR2.
+    GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR2,
+                         lambda: (later(keyboard.toggle), GLib.SOURCE_CONTINUE)[1])
     log("ready")
     loop.run()
     keyboard.publish(M.HIDDEN)

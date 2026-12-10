@@ -331,7 +331,7 @@ class Panel:
         self.lift_line = None
         self.window.connect("size-allocate", lambda *_a: self.update_input())
         self.hide_mode = "off"
-        self.keyboard = oskmodel.Line()
+        self.osk_line = oskmodel.Line()        # what the on-screen keyboard is doing (osk.py)
         self.pointer_in = False
         self.covered = False
         self.hide_due = 0
@@ -344,22 +344,25 @@ class Panel:
         # open: the bar stays up until it closes.
         self.bar.connect("grab-notify", lambda _w, was: autohide.hold("menu", not was))
 
-        # Hide keyboard: the very left of the bar, only while the keyboard is up. In the
-        # centred layout the group is the bar's centre widget, which GTK centres on the
-        # whole bar, so this lone button never moves it.
+        # The keyboard button (owner, 2026-12-10: "when on screen keyboard is active,
+        # put a toggle on the left side of the taskbar"): the very left of the bar,
+        # while the on-screen keyboard is switched on (kite-osk running: the
+        # Keyboard tile, tablet mode or no keyboard attached); it opens the board
+        # anywhere, also with no text field, and closes it. In the centred layout
+        # the group is the bar's centre widget, which GTK centres on the whole bar,
+        # so this lone button never moves it.
+        self.kb_available = False
         self.hide_kb = Gtk.Button()
         self.hide_kb.set_valign(Gtk.Align.CENTER)
         self.hide_kb.get_style_context().add_class("panel-button")
         self.hide_kb.get_style_context().add_class("hide-keyboard")
-        chevron = Gtk.DrawingArea()
-        chevron.set_size_request(ICON, ICON)
-        chevron.connect("draw", self.draw_chevron)
-        self.hide_kb.add(chevron)
-        self.hide_kb.set_tooltip_text("Hide keyboard")
-        self.hide_kb.get_accessible().set_name("Hide keyboard")
+        kb_icon = Gtk.Image.new_from_icon_name("input-keyboard-symbolic", Gtk.IconSize.BUTTON)
+        kb_icon.set_pixel_size(ICON)
+        self.hide_kb.add(kb_icon)
         self.hide_kb.connect("clicked", self.on_hide_keyboard)
         self.hide_kb.set_no_show_all(True)
-        chevron.show()
+        kb_icon.show()
+        self.show_keyboard_words(False)
         self.bar.pack_start(self.hide_kb, False, False, 0)
 
         self.group = Gtk.Box(spacing=2)
@@ -942,8 +945,10 @@ class Panel:
         bar is lifted above it on the keyboard's own curve and clock, and carries its
         space once it is up: the windows resize once on opening and once on closing,
         and the bar never jumps."""
-        self.keyboard = line
-        self.hide_kb.set_visible(oskmodel.hide_button_visible(line.state))
+        self.osk_line = line
+        up = oskmodel.hide_button_visible(line.state)
+        self.hide_kb.set_visible(self.kb_available or up)
+        self.show_keyboard_words(up)
         self.apply_zone()
         self.move_lift(line)
 
@@ -1012,27 +1017,25 @@ class Panel:
         top = max(0, height - (HEIGHT + self.lift))
         gdk.input_shape_combine_region(cairo.Region(cairo.RectangleInt(0, top, width, height - top)), 0, 0)
 
-    def draw_chevron(self, area, cr):
-        """A thin chevron-down, in the text colour, the keyboard's stroke weight."""
-        w, h = area.get_allocated_width(), area.get_allocated_height()
-        c = area.get_style_context().get_color(Gtk.StateFlags.NORMAL)
-        cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
-        cr.set_line_width(1.4)
-        cr.set_line_cap(1)
-        cr.set_line_join(1)
-        cr.move_to(w / 2 - 5.5, h / 2 - 2.5)
-        cr.line_to(w / 2, h / 2 + 3)
-        cr.line_to(w / 2 + 5.5, h / 2 - 2.5)
-        cr.stroke()
-        return False
+    def keyboard_available(self, on):
+        """The on-screen keyboard is switched on (kite-osk runs) or off (osk.available)."""
+        self.kb_available = bool(on)
+        self.hide_kb.set_visible(self.kb_available or oskmodel.hide_button_visible(self.osk_line.state))
+
+    def show_keyboard_words(self, up):
+        words = "Hide keyboard" if up else "Show keyboard"
+        self.hide_kb.set_tooltip_text(words)
+        self.hide_kb.get_accessible().set_name(words)
+        ctx = self.hide_kb.get_style_context()
+        (ctx.add_class if up else ctx.remove_class)("keyboard-up")
 
     def on_hide_keyboard(self, _button):
         from . import osk
-        osk.hide_keyboard()
+        osk.toggle_keyboard()
 
     def apply_zone(self):
         zone = HEIGHT if self.hide_mode == "off" else 0
-        GtkLayerShell.set_exclusive_zone(self.window, oskmodel.taskbar_zone(self.keyboard.state, zone, self.keyboard.h))
+        GtkLayerShell.set_exclusive_zone(self.window, oskmodel.taskbar_zone(self.osk_line.state, zone, self.osk_line.h))
 
     # ---- auto-hide ----
     def apply_autohide(self):

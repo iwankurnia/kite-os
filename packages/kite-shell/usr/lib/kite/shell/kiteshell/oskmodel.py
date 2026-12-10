@@ -293,11 +293,13 @@ def page_for(purpose):
 
 # ------------------------------------------------------------- sizes --
 MAX_SHARE = 0.40             # the keyboard never takes more than this of the screen's height, as on phones
-MIN_KEY, MAX_KEY = 40, 60    # px: a touch target at least, and no more on a screen of unknown size
+MIN_KEY, MAX_KEY = 40, 66    # px: a touch target at least, and no more on a screen of unknown size (was 60)
 MAX_BOARD_W = 1180
 KEY_ASPECT = 1.4             # a key is never taller than this times its width (narrow portrait screens)
-FALLBACK_DIV = 18            # size unknown: a key is this fraction of the screen's height (was 13)
-PHONE_KEY_MM, TABLET_KEY_MM = 7.5, 9.0   # key height on a phone-sized screen, on a tablet or bigger
+FALLBACK_DIV = 16            # size unknown: a key is this fraction of the screen's height (was 13, then 18)
+# Key height on a phone-sized screen, on a tablet or bigger (owner, 2026-12-10: "a bit
+# taller"; was 7.5 and 9.0 mm).
+PHONE_KEY_MM, TABLET_KEY_MM = 8.0, 10.5
 PHONE_DIAG_MM, TABLET_DIAG_MM = 190.0, 300.0   # screen diagonal (mm) up to which a screen counts as a phone / from which a tablet
 POPUP_BELOW_MM = 8.0         # a key narrower than this gets the pop-up preview (phones); wider ones do not
 POPUP_FONT_RATIO = 2.2       # size unknown: pop-up when a key is narrower than this many font heights
@@ -330,8 +332,8 @@ def physical(screen_w, screen_h, mm_w=0, mm_h=0):
 
 
 def key_height_mm(mm_w, mm_h):
-    """The key height (mm) wanted on a screen of MM_W x MM_H mm: 7.5 mm on a
-    phone-sized screen (diagonal up to 190 mm, about 7.5 inches), 9 mm from a
+    """The key height (mm) wanted on a screen of MM_W x MM_H mm: 8 mm on a
+    phone-sized screen (diagonal up to 190 mm, about 7.5 inches), 10.5 mm from a
     300 mm diagonal (about 12 inches), in between on a straight line."""
     diag = (mm_w * mm_w + mm_h * mm_h) ** 0.5
     if diag <= PHONE_DIAG_MM:

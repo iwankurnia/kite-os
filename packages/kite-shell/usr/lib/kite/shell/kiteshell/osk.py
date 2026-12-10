@@ -196,6 +196,7 @@ class Runner:
         self.stopping = False
         proc = self.proc
         proc.wait_async(None, lambda p, r: self.on_exit(p, r))
+        available(True)
         return True
 
     def on_exit(self, proc, result):
@@ -206,6 +207,7 @@ class Runner:
         if proc is not self.proc:
             return
         self.proc = None
+        available(False)
         if _app is not None:
             follow(_app, oskmodel_line("hidden"))     # a keyboard that ended mid-slide must not leave the bar lifted
         if not self.stopping and wanted():
@@ -223,9 +225,22 @@ class Runner:
         except Exception:
             return False
 
+    def ask_toggle(self):
+        """The taskbar's keyboard button: SIGUSR2 to kite-osk, which opens the board
+        (no text field needed) or closes it. False when it is not running."""
+        if self.proc is None:
+            return False
+        import signal
+        try:
+            self.proc.send_signal(int(signal.SIGUSR2))
+            return True
+        except Exception:
+            return False
+
     def stop(self):
         self.stopping = True
         proc, self.proc = self.proc, None
+        available(False)
         if proc is not None:
             import signal
             try:
@@ -366,8 +381,21 @@ def follow(app, line):
 
 
 def hide_keyboard():
-    """Hide the keyboard (the taskbar button's click)."""
+    """Hide the keyboard."""
     return _runner is not None and _runner.ask_hide()
+
+
+def toggle_keyboard():
+    """Open or close the keyboard (the taskbar's keyboard button)."""
+    return _runner is not None and _runner.ask_toggle()
+
+
+def available(on):
+    """Tell the taskbar whether the keyboard is switched on (kite-osk running):
+    its keyboard button shows only then (owner, 2026-12-10)."""
+    panel = _app.parts.get("panel") if _app is not None else None
+    if panel is not None and hasattr(panel, "keyboard_available"):
+        panel.keyboard_available(on)
 
 
 def stop(_app):

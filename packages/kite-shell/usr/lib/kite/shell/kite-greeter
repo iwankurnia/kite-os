@@ -71,7 +71,7 @@ def run(windowed):
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, GLib, Gtk, Pango
-    from kitelock import clock, greetd, loginconf, people, sessions, signin, system, ui
+    from kitelock import clock, greetd, keyboard, loginconf, people, sessions, signin, system, ui
 
     if not Gtk.init_check(sys.argv)[0]:
         print("kite-greeter: no display", file=sys.stderr)
@@ -150,6 +150,13 @@ def run(windowed):
                     column.pack_start(button, False, False, 0)
                 self.view.left.pack_start(column, False, False, 0)
             self.build_session_chooser()
+            # The on-screen keyboard (kitelock/keyboard.py), owner 2026-12-10: shown
+            # by itself when the device is in tablet mode or a touch screen has no
+            # keyboard (no person yet: the device alone decides), and it follows
+            # the tablet-mode switch; the Keyboard button opens and closes it.
+            self.view.add_keyboard()
+            self.keyboard_mode = keyboard.Mode()
+            self.view.show_keyboard(self.keyboard_mode.start(self.view.show_keyboard))
             self.power_buttons = {}
             self.network = system.Network(self.view.set_network)
             self.network.start()
@@ -399,6 +406,7 @@ def run(windowed):
 
         # -- keys, clock, power --
         def on_key(self, window, event):
+            self.view.hide_on_typing(event)     # a physical key: the on-screen keyboard goes
             self.view.card.take_typing(window, event)
             if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
                 card = self.view.card

@@ -89,10 +89,50 @@ KEYS = {
 }
 
 
-def keymap_text():
-    """An xkb keymap holding just KEYS (xkb keycode = evdev code + 8)."""
-    codes = "".join(" <K%d> = %d;" % (code, code + 8) for code, _sym in KEYS.values())
-    syms = "".join(" key <K%d> { [ %s ] };" % (code, sym) for code, sym in KEYS.values())
+# Characters typed with no text field (owner, 2026-12-10: the taskbar's keyboard
+# button opens the board anywhere, also over apps that do not speak Wayland's
+# text input): each character gets a key of its own in the virtual keyboard's
+# keymap, as wtype does, and the keymap is sent again when a new one is needed.
+# Evdev codes 130..247 (xkb keycodes up to 255), clear of KEYS; when all are
+# taken, the character used longest ago gives up its key.
+CHAR_CODES = tuple(range(130, 248))
+
+
+def keysym_name(ch):
+    """The xkb keysym name of a character (xkbcommon reads "U00E9" as é)."""
+    return "U%04X" % ord(ch)
+
+
+class CharKeys:
+    """Which key types which character (no Wayland, so it is tested alone)."""
+
+    def __init__(self, codes=CHAR_CODES):
+        self.free = list(codes)
+        self.codes = {}                       # character -> code, least recently used first
+
+    def code(self, ch):
+        """(code, changed): the key for CH; CHANGED when the keymap must be sent again."""
+        if ch in self.codes:
+            code = self.codes.pop(ch)
+            self.codes[ch] = code
+            return code, False
+        if self.free:
+            code = self.free.pop(0)
+        else:
+            code = self.codes.pop(next(iter(self.codes)))
+        self.codes[ch] = code
+        return code, True
+
+    def symbols(self):
+        return [(code, keysym_name(ch)) for ch, code in self.codes.items()]
+
+
+def keymap_text(chars=()):
+    """An xkb keymap holding KEYS and the (code, keysym name) pairs CHARS
+    (xkb keycode = evdev code + 8)."""
+    keys = list(KEYS.values()) + list(chars)
+    codes = "".join(" <K%d> = %d;" % (code, code + 8) for code, _sym in keys)
+    syms = "".join(" key <K%d> { [ %s ] };" % (code, sym) for code, sym in keys)
     return ('xkb_keymap {\n'
             'xkb_keycodes "kite-osk" { minimum = 8; maximum = 255;%s };\n'
             'xkb_types "kite-osk" { include "complete" };\n'
@@ -257,6 +297,7 @@ class ImeClient:
         self.grabbing = not os.environ.get("KITE_OSK_NOGRAB")
         self.grab = oskmodel.Grab(self.forward_key, self.forward_modifiers, self.on_typing)
         self.on_physical_key = None
+        self.chars = CharKeys()
         self.serial = 0
         self.purpose = self.hint = 0
         self.closed = False
@@ -299,7 +340,7 @@ class ImeClient:
                         name, interface.encode(), min(version, offered), None)
 
     def send_keymap(self):
-        text = keymap_text().encode() + b"\0"
+        text = keymap_text(self.chars.symbols()).encode() + b"\0"
         fd = os.memfd_create("kite-osk-keymap", 0)
         try:
             os.write(fd, text)
@@ -389,10 +430,28 @@ class ImeClient:
 
     # ---- sending ----
     def commit_text(self, text):
-        """Type TEXT into the active field. False when none is active."""
+        """Type TEXT into the active field; with none active (the board opened from
+        the taskbar), through the virtual keyboard. False when neither can."""
         if not self.ctx:
-            return False
+            return self.type_keys(text)
         _marshal(self.lib, self.ctx, CTX_COMMIT_STRING, None, 1, 0, self.serial, text.encode("utf-8"))
+        self.flush()
+        return True
+
+    def type_keys(self, text):
+        """TEXT as key presses of the virtual keyboard, one key per character."""
+        if not self.vk:
+            return False
+        for ch in text:
+            if ch == "\n":
+                self.tap("Enter")
+                continue
+            code, changed = self.chars.code(ch)
+            if changed:
+                self.send_keymap()
+            stamp = int(time.monotonic() * 1000) & 0xFFFFFFFF
+            _marshal(self.lib, self.vk, VK_KEY, None, 1, 0, stamp, code, 1)
+            _marshal(self.lib, self.vk, VK_KEY, None, 1, 0, stamp, code, 0)
         self.flush()
         return True
 

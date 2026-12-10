@@ -1284,6 +1284,41 @@ purges kite-android (its postrm purge removes Android and its data), then what `
 (/var/lib/kite/extras/kite-android.added, only packages still marked automatic), then the
 kite-backports source and pin. A failed purge is retried at the next update.
 
+## On-screen keyboard: the taskbar button, the lock and login screens (2026-12-10, kite-shell 2.1.20)
+
+Owner's requests, one after another, each tried on the Fujitsu (test debs 2.1.20~test1..4):
+- **The taskbar's keyboard button** (kiteshell/panel.py, the old Hide chevron's place at the far left): shown while
+  kite-osk runs (the Keyboard tile, tablet mode, no keyboard on a touch screen: osk.available() tells the panel),
+  `input-keyboard-symbolic`, shaded (`.keyboard-up`) while the board is up. Click: osk.toggle_keyboard() ->
+  Runner.ask_toggle() -> SIGUSR2 -> oskview Keyboard.toggle().
+- **No opening or closing by focus** ("since text area focus a bit problematic, dont automate open and close"):
+  activate() only remembers the field's kind (its page) and deactivate() does nothing; the field-to-field hide
+  debounce timer is gone. Then "type on physical keyboard will automatically close the osk": a key seen through
+  the input method's keyboard grab hides it again (client.on_physical_key = keyboard.hide_key).
+- **Typing with no text field** (apps without Wayland text input): oskwl.CharKeys gives each character its own
+  key in the virtual keyboard's keymap (evdev codes 130..247, keysym "U%04X", least recently used reused, the
+  keymap re-sent only for a new character), as wtype does; commit_text() falls back to it when there is no
+  input-method context.
+- **Taller keys** ("a bit taller"): 10.5 mm on a laptop/tablet screen (was 9), 8 mm on a phone (was 7.5); size
+  unknown: a sixteenth of the height up to 66 px (was an eighteenth, 60). The Fujitsu: 53 px keys, 245 px board.
+- **Lock and login screens** ("so I can type my password"): the layer-shell keyboard cannot show over a session
+  lock or in cage, so kitelock/keyboard.py draws the same oskview.Board inside the screen (kitelock/ui.py
+  Screen.add_keyboard), typing into the sign-in box through EntrySend (insert-at-cursor, backspace, activate).
+  At the very bottom, the corner buttons moved up just above it; no preview strip there (headroom 0: it would
+  cover the corner buttons). A Keyboard corner button; a physical key hides it (Screen.hide_on_typing).
+  Automatic by device mode (Mode/wanted()): a touch screen and the SW_TABLET_MODE switch on (or no keyboard);
+  the lock screen also honours the Keyboard tile and Automatic off. The login screen reads the switch through
+  the existing uaccess rule (71-kite-input.rules), which logind applies to the greeter's _greetd session.
+  Limit: the Fujitsu's "Intel HID switches" appears only at the first detach after boot.
+- **Two bugs found on the way:** (1) panel.py used `self.keyboard` both for the OSK's oskmodel.Line and for
+  Super+T's True/False, so the new button crashed the osk and tablet parts at shell start ("left out
+  (AttributeError: 'bool' object has no attribute 'state')"); the Line is now `self.osk_line`. (2) Showing the
+  board straight from the SIGUSR2 callback blocked kite-osk for good in `win.show_all()` (main thread on a
+  futex; found with faulthandler on SIGWINCH); both signals now go through later() (an idle call), as a
+  focused field always did. A stuck kite-osk also keeps the input method bound, and Wayfire refuses a second
+  ("Trying to bind to input-method-v1 while another input method is active"), so every new kite-osk was cut off.
+Battery: nothing new runs while idle; the lock and login screens add one fd watch on the switch.
+
 ## Open to-do list
 
 0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;

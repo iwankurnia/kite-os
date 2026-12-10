@@ -124,11 +124,12 @@ def test_board_size_scales_and_is_capped():
     assert M.board_size(1000, 300)[0] == M.MIN_KEY
 
 
-def test_size_unknown_keys_are_an_eighteenth_of_the_height_and_smaller_than_before():
-    assert M.board_size(1668, 998)[0] == 998 // 18 == 55
-    assert M.board_size(998, 1668)[0] == M.MAX_KEY            # 1668 // 18 = 92, held to 60
+def test_size_unknown_keys_are_a_sixteenth_of_the_height():
+    # owner, 2026-12-10: "a bit taller" (was an eighteenth, held to 60 px)
+    assert M.board_size(1668, 998)[0] == 998 // 16 == 62
+    assert M.board_size(998, 1668)[0] == M.MAX_KEY == 66       # 1668 // 16 = 104, held to 66
     for w, h in ((1668, 998), (998, 1668)):
-        assert M.board_size(w, h)[3] / h < 0.31               # was 40 % and 25 %
+        assert M.board_size(w, h)[3] / h < 0.31
     assert M.board_size(998, 1668)[3] / 1668 < 0.20
 
 
@@ -146,14 +147,17 @@ def test_the_floor_wins_on_a_very_short_screen():
 
 
 def test_physical_size_sets_the_key_height_in_mm():
-    # a phone, 68 x 148 mm, 1080 x 2340 px: 7.5 mm keys
+    # owner, 2026-12-10: "a bit taller" (was 7.5 mm on a phone, 9 mm on a tablet)
+    # a phone, 68 x 148 mm, 1080 x 2340 px: 8 mm keys
     key_h, _g, _w, height = M.board_size(1080, 2340, 68, 148)
-    assert abs(key_h / (2340 / 148.0) - 7.5) < 0.2
-    # a tablet, 160 x 250 mm, 1600 x 2560: more than a phone, 9 mm from a 300 mm diagonal
+    assert abs(key_h / (2340 / 148.0) - 8.0) < 0.2
+    # a tablet, 160 x 250 mm, 1600 x 2560: more than a phone, 10.5 mm from a 300 mm diagonal
     key_t = M.board_size(1600, 2560, 160, 250)[0] / (2560 / 250.0)
-    assert 7.5 < key_t < 9.0 + 0.2
-    assert abs(M.key_height_mm(200, 260) - 9.0) < 1e-9 and M.key_height_mm(60, 130) == 7.5
+    assert 8.0 < key_t < 10.5 + 0.2
+    assert abs(M.key_height_mm(200, 260) - 10.5) < 1e-9 and M.key_height_mm(60, 130) == 8.0
     assert M.key_height_mm(100, 160) < M.key_height_mm(150, 230)
+    # the Fujitsu (290 x 170 mm, 1536 x 864 logical): 53 px keys, was 46
+    assert M.board_size(1536, 864, 290, 170)[0] == 53
 
 
 def test_physical_size_falls_back_when_the_output_reports_none_or_nonsense():
