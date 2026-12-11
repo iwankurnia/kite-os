@@ -1533,6 +1533,24 @@ then "do the same for start menu".
   open, mostly as it slides in. Nothing new runs while idle. Open:
   whether Battery saver should switch it off (the shell would then need an opaque bar again).
 
+## Quick settings Bluetooth list (2026-12-12, released in 2.1.32: kite-shell 2.1.25)
+
+Owner, after his Galaxy Buds Pro would not show up (they were not in pairing mode): "in quick setting while
+scannig only shows bluetooth with name, also dont automatically scanning on bluetooth page, give separation
+between paired device and new device". Asked which page: Quick settings only; Settings > Bluetooth unchanged.
+- **Named devices only** (`quick.bluetooth_devices`): a device nearby whose Alias is its address (BlueZ gives
+  it with dashes, `FE-67-E3-6D-CE-EC`) is left out; a paired one stays. The old `named` test compared the
+  Alias with the colon address and never matched.
+- **Two groups** (`bluetooth_groups`, `Page.show_grouped`, `.chooser-section` in shell.css): "Your devices"
+  (paired, connected first; heading hidden when none) and "Devices nearby" (always shown while on).
+- **Search on Refresh only:** `BluetoothPage.entered` and switching on no longer call `search()`; the line
+  under "Devices nearby" (`bluetooth_hint`) says "Looking for devices…" during a search, else "Press Refresh
+  to look for new devices." `searching()` refreshes the page so the line follows the search.
+- **Tests:** tests/shell/test_panel_data.py (`test_bluetooth_devices`, `test_bluetooth_groups_and_hint`).
+  Checked on the Fujitsu with a stand-in runner (no pytest there) and screenshots of the page drawn from the
+  repo with sample devices; not tried live before the release (no sudo in the session).
+- **Battery:** less than before: no discovery unless Refresh is pressed.
+
 ## Open to-do list
 
 0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;
