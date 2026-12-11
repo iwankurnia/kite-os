@@ -1,4 +1,4 @@
-"""Settings > Mouse and touchpad: tap to click, scrolling, pointer speed,
+"""Settings > Mouse and touchpad: tap to click, scrolling and its speed, pointer speed,
 how the touchpad scrolls and clicks, the touchpad off while a mouse is
 plugged in, pointer precision, and (with the compositor's follow-focus
 plug-in) focus that follows the mouse.
@@ -24,6 +24,11 @@ from ..page import BasePage  # noqa: E402
 BOOLS = {"tap_to_click": True, "natural_scroll": True, "disable_touchpad_while_typing": True,
          "mouse_natural_scroll": False, "left_handed_mode": False, "disable_touchpad_while_mouse": False}
 SPEEDS = ("touchpad_cursor_speed", "mouse_cursor_speed")
+# How far two fingers scroll a page, times libinput's own (Wayfire's
+# touchpad_scroll_speed, 1 by default); added for the owner, who found
+# 0.6 right once phone windows scrolled at his fingers' pace (2026-12-11).
+SCROLL_SPEED = "touchpad_scroll_speed"
+SCROLL_RANGE = (0.2, 2.0, 0.1, 1.0)     # low, high, step, default
 # libinput's choices as Wayfire names them; "default" (libinput's own) is
 # shown as what most touchpads do by default.
 SCROLL_METHODS = (("two-finger", "Two fingers"), ("edge", "Along the right edge"))
@@ -51,6 +56,10 @@ def gather():
             values[name] = float(util.wf_get("input", name, "0") or 0)
         except ValueError:
             values[name] = 0.0
+    try:
+        values[SCROLL_SPEED] = float(util.wf_get("input", SCROLL_SPEED, "") or SCROLL_RANGE[3])
+    except ValueError:
+        values[SCROLL_SPEED] = SCROLL_RANGE[3]
     for name in METHOD_DEFAULTS:
         values[name] = method_shown(name, util.wf_get("input", name, "default"))
     values["precision"] = (util.wf_get("input", "mouse_accel_profile", "default") or "default") != "flat"
@@ -67,6 +76,11 @@ def speed_words(value):
     return "%d %%" % round((value + 1) * 50)
 
 
+def scroll_words(value):
+    """The scrolling speed as a share of the usual: 0.6 -> "60 %"."""
+    return "%d %%" % round(value * 100)
+
+
 class Page(BasePage):
     id = "touchpad"
     title = "Mouse and touchpad"
@@ -77,6 +91,7 @@ class Page(BasePage):
             ("touch-scroll", "Natural scrolling", "touchpad reverse scroll direction"),
             ("typing", "Pause while typing", "touchpad palm disable"),
             ("touch-speed", "Touchpad pointer speed", "touchpad cursor"),
+            ("touch-scroll-speed", "Scrolling speed", "touchpad scroll fast slow two finger"),
             ("scroll-method", "Scroll with", "touchpad two finger edge scrolling method"),
             ("click-method", "Right-click with", "touchpad click method corner areas clickfinger two fingers"),
             ("touch-off", "Turn off the touchpad when a mouse is connected", "touchpad disable mouse plugged"),
@@ -99,6 +114,12 @@ class Page(BasePage):
                                       "Stops the pointer jumping while you type", "Pause while typing"))
         touch.add_row(self.slider_row("touch-speed", "touchpad_cursor_speed", "How far the pointer moves",
                                       "Pointer speed"))
+        low, high, step, usual = SCROLL_RANGE
+        self.scroll_slider = widgets.slider(low, high, step, usual, self.set_scroll_speed, settle_ms=250, width=200)
+        self.scroll_label = widgets.value_label(scroll_words(usual))
+        self.scroll_label.set_size_request(48, -1)
+        touch.add_row(self.row("touch-scroll-speed", "How far two fingers move a page",
+                               widgets.buttons(self.scroll_slider, self.scroll_label), title="Scrolling speed"))
         self.drops = {}
         touch.add_row(self.drop_row("scroll-method", "scroll_method", SCROLL_METHODS, "How you scroll a page"))
         touch.add_row(self.drop_row("click-method", "click_method", CLICK_METHODS,
@@ -160,6 +181,8 @@ class Page(BasePage):
         for option, slider in self.sliders.items():
             widgets.set_quietly(slider, lambda s=slider, o=option: s.set_value(values[o]))
             self.value_labels[option].set_text(speed_words(values[option]))
+        widgets.set_quietly(self.scroll_slider, lambda: self.scroll_slider.set_value(values[SCROLL_SPEED]))
+        self.scroll_label.set_text(scroll_words(values[SCROLL_SPEED]))
         for option, drop in self.drops.items():
             drop.set_quietly(values[option])
         self.precision.set_quietly(values["precision"])
@@ -181,6 +204,11 @@ class Page(BasePage):
 
     def on_follow_focus(self, on):
         kiteui.run_async(lambda: util.run([util.shell_config(), "plugin", "on" if on else "off", FOLLOW_FOCUS]))
+
+    def set_scroll_speed(self, value):
+        value = round(value, 2)
+        self.scroll_label.set_text(scroll_words(value))
+        kiteui.run_async(lambda: util.wf_set("input", SCROLL_SPEED, value))
 
     def set_speed(self, option, value):
         value = round(value, 2)

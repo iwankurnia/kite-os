@@ -126,6 +126,7 @@ enum class button_t
     CLOSE,
     BACK,     // a KiteOS Phone window's Android Back, at the left (kite-phone-back.hpp)
     FIT,      // a KiteOS Phone window's fit switch, left of full screen (kite-phone-back.hpp)
+    KEYS,     // a KiteOS Phone window's mapped keys menu, left of the fit switch
     FULLSCREEN, // a KiteOS Phone window's full screen, left of minimise (F11 leaves it)
 };
 
@@ -270,6 +271,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         with_minimize = (view->parent == nullptr);
         with_back = kite::is_phone_view(view);
         with_fit  = with_back && !kite::is_phone_screen(view->get_app_id());
+        with_keys = with_fit;
         phone_size = with_back && kite::kept_phone_size(view->get_app_id());
         view->connect(&on_title);
         view->connect(&on_app_id);
@@ -482,6 +484,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     bool with_back = false;     // a KiteOS Phone window: Back at the bar's left, the fit switch
     bool phone_size = false;    // ... and the app kept at the phone's size (else it follows the window)
     bool with_fit = false;      // ... and the fit switch (not on the phone's own screen, mirrored)
+    bool with_keys = false;     // ... and the mapped keys button (apps, as the fit switch)
 
     std::optional<wf::pointf_t> pointer;
     button_t hovered = button_t::NONE;
@@ -509,11 +512,11 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
     int button_count() const
     {
-        return (with_minimize ? 3 : 2) + (with_back ? 1 : 0) + (with_fit ? 1 : 0);
+        return (with_minimize ? 3 : 2) + (with_back ? 1 : 0) + (with_fit ? 1 : 0) + (with_keys ? 1 : 0);
     }
 
     // The button at index i from the right (0 = close; a phone window's full
-    // screen comes left of minimise, its fit switch last).
+    // screen comes left of minimise, then its fit switch, its keys button last).
     button_t button_at_index(int i) const
     {
         if (i == 0)
@@ -532,7 +535,12 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             return button_t::MINIMIZE;
         }
 
-        return (i == base) ? button_t::FULLSCREEN : button_t::FIT;
+        if (i == base)
+        {
+            return button_t::FULLSCREEN;
+        }
+
+        return (i == base + 1) ? button_t::FIT : button_t::KEYS;
     }
 
     // As in Windows 11, the cells run edge to edge, from the window's top
@@ -755,6 +763,18 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             if (kite::plain_app_id(app_id))
             {
                 wf::get_core().run("phonectl fit " + app_id);
+            }
+
+            break;
+          }
+
+          case button_t::KEYS:
+          {
+            // the window's own menu (KiteOS Phone's own window)
+            const std::string app_id = v->get_app_id();
+            if (kite::plain_app_id(app_id))
+            {
+                wf::get_core().run("phonectl keys " + app_id);
             }
 
             break;
@@ -1030,6 +1050,23 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
             break;
 
+          case button_t::KEYS:
+            // a keyboard: its outline, two rows of keys and a space bar
+            cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE);
+            cairo_rectangle(cr, x0 - 1, y0 + 1, 2 * s + 1, 2 * s - 3);
+            cairo_stroke(cr);
+            for (int k = 0; k < 4; k++)
+            {
+                cairo_rectangle(cr, std::floor(x0 + 1 + 2 * k), std::floor(y0 + 3), 1, 1);
+                cairo_rectangle(cr, std::floor(x0 + 2 + 2 * k), std::floor(y0 + 5), 1, 1);
+            }
+
+            cairo_fill(cr);
+            cairo_move_to(cr, x0 + 2, std::floor(y0 + 7) + 0.5);
+            cairo_line_to(cr, x1 - 2, std::floor(y0 + 7) + 0.5);
+            cairo_stroke(cr);
+            break;
+
           case button_t::NONE:
             break;
         }
@@ -1201,11 +1238,12 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         const bool phone = v && kite::is_phone_view(v.get());
         const bool kept  = phone && kite::kept_phone_size(v->get_app_id());
         const bool fit   = phone && !kite::is_phone_screen(v->get_app_id());
-        if ((phone != with_back) || (kept != phone_size) || (fit != with_fit))
+        if ((phone != with_back) || (kept != phone_size) || (fit != with_fit) || (fit != with_keys))
         {
             with_back  = phone;
             phone_size = kept;
             with_fit   = fit;
+            with_keys  = fit;
             mark_dirty();
             damage_bar();
         }

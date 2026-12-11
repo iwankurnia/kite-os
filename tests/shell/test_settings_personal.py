@@ -267,3 +267,20 @@ def test_sticky_keys_plugin_is_on_by_default_until_switched_off(home, tmp_path):
     # and on again
     assert config_cmd(home, plugins, "plugin", "on", "kite-a11y-keys").returncode == 0
     assert "kite-a11y-keys" in core()
+
+
+def test_touchpad_scrolling_speed(monkeypatch):
+    # Settings > Mouse and touchpad: Scrolling speed is Wayfire's
+    # touchpad_scroll_speed, shown as a share of the usual (owner: 0.6)
+    sys.path.insert(0, os.path.join(ROOT, "usr", "lib", "kite", "ui"))     # kiteui
+    from kitesettings import sysinfo, util
+    from kitesettings.pages import touchpad
+    assert touchpad.scroll_words(0.6) == "60 %" and touchpad.scroll_words(1.0) == "100 %"
+    saved = {"touchpad_scroll_speed": "0.6"}
+    monkeypatch.setattr(util, "wf_get", lambda section, key, default=None: saved.get(key, default))
+    monkeypatch.setattr(util, "wf_bool", lambda section, key, default=False: default)
+    monkeypatch.setattr(sysinfo, "pointing_devices", lambda: {"touchpad": True, "mouse": False})
+    monkeypatch.setattr(touchpad, "plugin_installed", lambda name: False)
+    assert touchpad.gather()["touchpad_scroll_speed"] == 0.6
+    saved.clear()
+    assert touchpad.gather()["touchpad_scroll_speed"] == 1.0      # not chosen: libinput's own

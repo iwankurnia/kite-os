@@ -91,6 +91,17 @@ class phone_keys_t : public wf::plugin_interface_t
     wf::option_wrapper_t<double> glide_share{"kite-phone-keys/glide"};
     wf::option_wrapper_t<double> glide_from{"kite-phone-keys/glide_from"};
     wf::option_wrapper_t<double> glide_time{"kite-phone-keys/glide_time"};
+    // Wayfire scales every touchpad scroll by this after the plug-ins have
+    // seen it (Settings > Mouse and touchpad > Scrolling speed): a phone
+    // window's pace is its own, so the plug-in divides it back out (owner,
+    // 2026-12-11: 0.6 for Linux apps made phone windows "slow now")
+    wf::option_wrapper_t<double> touchpad_scroll_speed{"input/touchpad_scroll_speed"};
+
+    double unscale(double amount) const
+    {
+        const double k = touchpad_scroll_speed;
+        return (k > 0.05) ? amount / k : amount;
+    }
     static constexpr uint32_t NEW_GESTURE_MS = 300;        // a pause this long without a stop: a new gesture
 
   public:
@@ -415,7 +426,7 @@ class phone_keys_t : public wf::plugin_interface_t
         }
 
         gesture_at = e->time_msec;
-        e->delta = gesture->scroll(vertical, e->delta, e->time_msec);
+        e->delta = unscale(gesture->scroll(vertical, e->delta, e->time_msec));
         e->delta_discrete = 0;
     };
 
@@ -477,7 +488,7 @@ class phone_keys_t : public wf::plugin_interface_t
             return false;
         }
 
-        scroll_event(vertical, out, now);
+        scroll_event(vertical, unscale(out), now);
         return true;
     }
 
