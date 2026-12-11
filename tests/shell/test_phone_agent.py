@@ -1048,6 +1048,43 @@ def test_wifi_window_measures_the_link_first(tmp_path, monkeypatch):
     assert steps == ["spawn"]
 
 
+def test_link_measures_pool_for_the_next_windows_buffer(tmp_path, monkeypatch):
+    # owner, 2026-12-11: the buffer follows what the link did lately, not one ping
+    a, fake = make(tmp_path, monkeypatch)
+    rough = {"rtt": 60.0, "jitter": 40.0, "loss": 0.0, "rtts": [30.0, 35.0, 150.0, 210.0, 40.0, 33.0]}
+    clean = {"rtt": 4.0, "jitter": 1.0, "loss": 0.0, "rtts": [4.0, 4.2, 4.1, 4.3, 4.0, 4.4]}
+    a.keep_link_measure("p1", rough, 100.0)
+    a.keep_link_measure("p1", clean, 160.0)
+    q = a.quality["p1"]
+    assert q["time"] == 160.0 and q["rtt"] == 4.0 and q["spread"] == 146.0
+    a.keep_link_measure("p1", clean, 500.0)                 # over five minutes on: both earlier ones are gone
+    assert len(a.link_history["p1"]) == 1 and a.quality["p1"]["spread"] < 1
+
+
+def test_streaming_window_measures_the_link_once_a_minute(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    measured = []
+    a.measure_link = lambda pid: measured.append(pid)
+    s = ag.Session("p1", "com.a", "A", "192.168.0.5:5555")
+    a.live["p1"] = {"serial": "192.168.0.5:5555", "state": "device", "wifi": True}
+    a.measure_while_streaming(s)                            # never measured: now
+    assert measured == ["p1"] and "p1" not in a.measuring
+    a.quality["p1"] = {"time": time.monotonic()}
+    a.measure_while_streaming(s)                            # fresh: not again
+    assert measured == ["p1"]
+    a.quality["p1"] = {"time": time.monotonic() - ag.QUALITY_FRESH - 1}
+    a.measuring.add("p1")
+    a.measure_while_streaming(s)                            # one already running
+    assert measured == ["p1"]
+    a.measuring.clear()
+    a.live["p1"]["wifi"] = False
+    a.measure_while_streaming(s)                            # a cable is not measured
+    assert measured == ["p1"]
+    a.live["p1"]["wifi"] = True
+    a.measure_while_streaming(s)
+    assert measured == ["p1", "p1"]
+
+
 def test_protected_video_goes_to_the_phone_and_back(tmp_path, monkeypatch):
     # owner, 2026-12-08: stuck on a protected TikTok video, Android dropping
     # every input from here; the app goes to the phone's screen (lock away),

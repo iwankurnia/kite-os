@@ -16,7 +16,7 @@ chip where it can). Frame rate and bit rate follow the power mode in
 /run/kite/power, read when the app is opened:
   ac / full   30 fps, 4 Mbit/s
   balanced    30 fps, 4 Mbit/s
-  saving      15 fps, 2 Mbit/s
+  saving      25 fps, 2 Mbit/s
 30 at most (owner, 2026-12-08): over a busy 2.4 GHz link (an Infinix on
 channel 1: ping 8 to 420 ms) 60 fps at 8 Mbit/s stuttered; half the frames
 need half the air time. The bit rate follows the connection (bit_rate): a
@@ -37,7 +37,10 @@ PROFILES = {
     "full": (30, "8M"),
     "ac": (30, "8M"),
     "balanced": (30, "4M"),
-    "saving": (15, "2M"),
+    # 25 fps in Battery saver (owner, 2026-12-11; was 15, then 30 at 80 %
+    # of the pixels, which he took back): smoother, still under the 30 and
+    # 60 of the other modes, at the same 2 Mbit/s
+    "saving": (25, "2M"),
 }
 PHONE_DP = (360, 640)
 TITLE_ROOM = 90            # title bar, taskbar and a margin, in screen points
@@ -281,12 +284,47 @@ def video_buffer(how="wifi"):
 
 
 def parse_ping(text):
-    """`ping -c N -i 0.2 ADDR` -> {"rtt", "jitter", "loss"} (ms, ms, per cent), or None."""
+    """`ping -c N -i 0.2 ADDR` -> {"rtt", "jitter", "loss", "rtts"} (ms, ms,
+    per cent, each reply's round trip in ms: empty with ping -q), or None."""
     loss = re.search(r"([\d.]+)% packet loss", text or "")
     rtt = re.search(r"= [\d.]+/([\d.]+)/[\d.]+/([\d.]+) ms", text or "")
     if not loss or not rtt:
         return None
-    return {"rtt": float(rtt.group(1)), "jitter": float(rtt.group(2)), "loss": float(loss.group(1))}
+    return {"rtt": float(rtt.group(1)), "jitter": float(rtt.group(2)), "loss": float(loss.group(1)),
+            "rtts": [float(t) for t in re.findall(r"time=([\d.]+) ms", text)]}
+
+
+# The video buffer from what the link did lately, not from one ping (owner,
+# 2026-12-11). Measured on the Fujitsu: a window opened while six pings
+# spread under 10 ms got no buffer, then frames came 80 to 300 ms late (p90)
+# for the rest of the stream. Every measurement (one at connect, one before
+# each window, one a minute while windows stream) is kept LINK_MEMORY s, and
+# the buffer is how late the slow round trips of all of them came: the 90th
+# percentile less the best (link_spread). For the next windows; a window
+# that is open keeps its buffer (scrcpy cannot change it, and a restart
+# would start the app again).
+LINK_MEMORY = 300
+WIFI_VIDEO_BUFFER_MOST = 250    # ms (owner, 2026-12-11; was 150): scrolling feels this much late at worst
+
+
+def link_spread(rtts):
+    """Round trips in ms -> how much later than the best the slow ones came
+    (the 90th percentile less the fastest), or None under three replies."""
+    if len(rtts) < 3:
+        return None
+    s = sorted(rtts)
+    return s[int(round(0.9 * (len(s) - 1)))] - s[0]
+
+
+def pooled_quality(history, now, memory=LINK_MEMORY):
+    """[(monotonic time, parse_ping's dict)] -> the latest measurement, with
+    "spread" (link_spread) over every reply of those within MEMORY s, or None."""
+    recent = [(t, q) for t, q in history if now - t <= memory and q]
+    if not recent:
+        return None
+    q = dict(recent[-1][1])
+    q["spread"] = link_spread([r for _t, x in recent for r in x.get("rtts") or []])
+    return q
 
 
 AUDIO_BUFFER_MIN = 50   # scrcpy's own default: what Opus needs to play without gaps
@@ -312,9 +350,10 @@ def stream_profile(mode, how="wifi", link_mbps=None, quality=None):
       - a cable: 60 fps, 16 Mbit/s, no buffer (it is steady);
       - Wi-Fi as before 2.1.9 (owner, 2026-12-09): the power mode's 30 fps,
         20 on a poor link (wifi_poor); the rate from bit_rate (2 to 6 Mbit/s);
-        a buffer as long as the measured jitter (none on a clean link, at
-        most 150 ms, 50 when not measured yet);
-      - Battery saver keeps its 15 fps and 2 Mbit/s either way.
+        a buffer as long as the slow round trips of the last minutes came
+        late (pooled_quality's spread; ping's jitter without it): none on a
+        clean link, at most WIFI_VIDEO_BUFFER_MOST, 50 when not measured yet;
+      - Battery saver keeps its 25 fps and 2 Mbit/s either way.
     QUALITY: parse_ping's numbers, or None when not measured."""
     rate = bit_rate(mode, how, link_mbps, quality)
     if mode == "saving":
@@ -327,11 +366,12 @@ def stream_profile(mode, how="wifi", link_mbps=None, quality=None):
             fps = min(fps, 20)
     if how != "wifi":
         return fps, rate, 0
-    jitter = (quality or {}).get("jitter")
-    if jitter is None:
+    q = quality or {}
+    late = q.get("spread") if q.get("spread") is not None else q.get("jitter")
+    if late is None:
         buffer_ms = WIFI_VIDEO_BUFFER_MS
     else:
-        buffer_ms = 0 if jitter < 10 else min(150, int(round(jitter / 10.0)) * 10)
+        buffer_ms = 0 if late < 10 else min(WIFI_VIDEO_BUFFER_MOST, int(round(late / 10.0)) * 10)
     return fps, rate, buffer_ms
 
 

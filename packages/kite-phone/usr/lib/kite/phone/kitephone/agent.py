@@ -166,6 +166,8 @@ class Agent(extras.PhoneExtras):
         self.rechecks = set()     # phones whose companion state is asked again in a minute
         self.status = {}          # phone id -> the last phone status read (GetPhoneStatus)
         self.quality = {}         # phone id -> the link as last measured (measure_link)
+        self.link_history = {}    # phone id -> [(time, ping's figures)] for the video buffer (pooled_quality)
+        self.measuring = set()    # phone ids whose link is being measured now
         self.reading = set()      # phones whose status is being read
         self.auto_checked = {}    # phone id -> the serial its auto-connect was read for
         self.init_extras()        # notifications, clipboard (extras.PhoneExtras)
@@ -1398,21 +1400,49 @@ class Agent(extras.PhoneExtras):
 
     def measure_link(self, phone_id):
         """Six pings to the phone over Wi-Fi (about a second): its delay,
-        jitter and loss for stream_profile."""
+        jitter and loss for stream_profile, and each round trip, kept with
+        the last few minutes' for the video buffer (pooled_quality)."""
         import subprocess
         address = (self.reg.phones.get(phone_id) or {}).get("address") or ""
         host = address.rsplit(":", 1)[0]
         if not host:
             return
         try:
-            p = subprocess.run(["ping", "-n", "-q", "-c", "6", "-i", "0.2", "-W", "1", host],
+            p = subprocess.run(["ping", "-n", "-c", "6", "-i", "0.2", "-W", "1", host],
                                capture_output=True, text=True, timeout=10)
         except (OSError, subprocess.TimeoutExpired):
             return
         q = sessions.parse_ping(p.stdout)
         if q:
-            q["time"] = time.monotonic()
-            idle(self.quality.__setitem__, phone_id, q)
+            idle(self.keep_link_measure, phone_id, q, time.monotonic())
+
+    def keep_link_measure(self, phone_id, q, now):
+        history = [(t, x) for t, x in self.link_history.get(phone_id, [])
+                   if now - t <= sessions.LINK_MEMORY] + [(now, q)]
+        self.link_history[phone_id] = history
+        pooled = sessions.pooled_quality(history, now)
+        pooled["time"] = now
+        self.quality[phone_id] = pooled
+
+    def measure_while_streaming(self, s):
+        """While a window streams over Wi-Fi, the link is measured again once
+        it is QUALITY_FRESH s old (six pings a minute: the radio is busy with
+        the stream anyway), so the next window's buffer follows what the
+        link did lately. Driven by scrcpy's frame-rate lines, no timer."""
+        pid = s.phone_id
+        if pid in self.measuring or not (self.live.get(pid) or {}).get("wifi"):
+            return
+        q = self.quality.get(pid)
+        if q and time.monotonic() - q["time"] <= QUALITY_FRESH:
+            return
+        self.measuring.add(pid)
+
+        def work():
+            try:
+                self.measure_link(pid)
+            finally:
+                idle(self.measuring.discard, pid)
+        threading.Thread(target=work, daemon=True).start()
 
     def on_session_line(self, stream, res, s):
         try:
@@ -1424,6 +1454,7 @@ class Agent(extras.PhoneExtras):
         fps = sessions.fps_of(line)
         if fps is not None:
             s.fps, s.fps_at = fps, time.monotonic()     # not kept in the log: it would push errors out
+            self.measure_while_streaming(s)
         else:
             s.log = (s.log + line + "\n")[-8192:]
         stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.on_session_line, s)

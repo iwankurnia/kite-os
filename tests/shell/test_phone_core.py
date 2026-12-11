@@ -189,7 +189,7 @@ def test_power_modes(tmp_path):
 def test_scrcpy_args():
     a = sessions.scrcpy_args("emulator-5554", "com.whatsapp", "WhatsApp", "saving")
     assert "--serial=emulator-5554" in a and "--start-app=com.whatsapp" in a
-    assert "--max-fps=15" in a and "--new-display=360x640/160" in a and "--flex-display" in a
+    assert "--max-fps=25" in a and "--new-display=360x640/160" in a and "--flex-display" in a
     assert "--no-vd-system-decorations" in a
     # typing works from a real keyboard and from KiteOS's on-screen one (text)
     assert "--keyboard=sdk" in a and "--prefer-text" in a and "--display-ime-policy=hide" in a
@@ -523,28 +523,69 @@ rtt min/avg/max/mdev = 15.039/70.793/155.649/57.465 ms
 
 
 def test_link_measured_by_ping():
-    assert sessions.parse_ping(PING) == {"rtt": 70.793, "jitter": 57.465, "loss": 0.0}
+    assert sessions.parse_ping(PING) == {"rtt": 70.793, "jitter": 57.465, "loss": 0.0, "rtts": []}
     assert sessions.parse_ping("ping: connect: Network is unreachable") is None
+
+
+PING_LINES = """PING 192.168.0.189 (192.168.0.189) 56(84) bytes of data.
+64 bytes from 192.168.0.189: icmp_seq=1 ttl=64 time=31.2 ms
+64 bytes from 192.168.0.189: icmp_seq=2 ttl=64 time=29.0 ms
+64 bytes from 192.168.0.189: icmp_seq=2 ttl=64 time=33.5 ms (DUP!)
+64 bytes from 192.168.0.189: icmp_seq=3 ttl=64 time=140 ms
+64 bytes from 192.168.0.189: icmp_seq=4 ttl=64 time=35.9 ms
+
+--- 192.168.0.189 ping statistics ---
+4 packets transmitted, 4 received, +1 duplicates, 0% packet loss, time 602ms
+rtt min/avg/max/mdev = 29.0/53.9/140/43.1 ms
+"""
+
+
+def test_each_round_trip_is_kept():
+    q = sessions.parse_ping(PING_LINES)
+    assert q["rtts"] == [31.2, 29.0, 33.5, 140.0, 35.9] and q["jitter"] == 43.1
+
+
+def test_link_spread_is_how_late_the_slow_replies_came():
+    assert sessions.link_spread([29.0, 31.2, 33.5, 35.9, 140.0]) == 140.0 - 29.0
+    assert sessions.link_spread([10.0] * 9 + [500.0]) == 0.0        # one in ten late: under the 90th
+    assert sessions.link_spread([10.0, 12.0]) is None               # too few to tell
+
+
+def test_video_buffer_follows_the_last_minutes_not_one_ping():
+    clean = {"rtt": 4.0, "jitter": 1.0, "loss": 0.0, "rtts": [4.0, 4.2, 4.1, 4.3, 4.0, 4.4]}
+    rough = {"rtt": 60.0, "jitter": 40.0, "loss": 0.0, "rtts": [30.0, 35.0, 150.0, 210.0, 40.0, 33.0]}
+    # a clean measurement just before a window no longer hides a rough minute before it
+    q = sessions.pooled_quality([(100.0, rough), (160.0, clean)], 161.0)
+    assert q["rtt"] == 4.0 and q["spread"] == 150.0 - 4.0     # 90th of the twelve replies, less the best
+    assert sessions.stream_profile("ac", "wifi", 80, q)[2] == 150
+    # older than LINK_MEMORY is forgotten
+    q = sessions.pooled_quality([(100.0, rough), (500.0, clean)], 501.0)
+    assert q["spread"] < 1 and sessions.stream_profile("ac", "wifi", 80, q)[2] == 0
+    assert sessions.pooled_quality([(1.0, rough)], 1000.0) is None
+    # the spread counts before ping's jitter, and never past the most
+    assert sessions.stream_profile("ac", "wifi", 80, {"jitter": 5.0, "loss": 0.0, "spread": 120.0})[2] == 120
+    assert sessions.stream_profile("ac", "wifi", 80, {"jitter": 5.0, "loss": 0.0, "spread": 900.0})[2] == 250
 
 
 def test_stream_adjusts_to_the_connection():
     infinix = sessions.parse_ping(PING)                      # 2.4 GHz, 65 Mbit/s, jitter 57 ms
     assert sessions.stream_profile("ac", "wifi", 65, infinix) == (30, "6M", 60)
     assert sessions.stream_profile("ac", "cable") == (60, "16M", 0)          # steady: the best
-    assert sessions.stream_profile("saving", "cable") == (15, "2M", 0)
+    assert sessions.stream_profile("saving", "cable") == (25, "2M", 0)       # 25 in Battery saver
     clean = {"rtt": 4.0, "jitter": 2.0, "loss": 0.0}
     # Wi-Fi as before 2.1.9 (owner, 2026-12-09): 30 fps and 6 Mbit/s at most, the cable keeps 60 and 16
     assert sessions.stream_profile("ac", "wifi", 400, clean) == (30, "6M", 0)
     assert sessions.stream_profile("ac", "wifi", 80, {"jitter": 20.0, "loss": 0.0}) == (30, "6M", 20)
     jittery = {"rtt": 150.0, "jitter": 180.0, "loss": 3.0}
-    assert sessions.stream_profile("ac", "wifi", 65, jittery) == (30, "4M", 150)
+    assert sessions.stream_profile("ac", "wifi", 65, jittery) == (30, "4M", 180)
+    assert sessions.stream_profile("ac", "wifi", 65, dict(jittery, jitter=900.0))[2] == 250   # the most
     poor = {"rtt": 90.0, "jitter": 40.0, "loss": 6.0}
     assert sessions.stream_profile("ac", "wifi", 19, poor) == (20, "2M", 40)
-    assert sessions.stream_profile("saving", "wifi", 65, infinix) == (15, "2M", 60)
+    assert sessions.stream_profile("saving", "wifi", 65, infinix) == (25, "2M", 60)
     assert sessions.stream_profile("ac", "wifi", None, None) == (30, "4M", 50)   # not measured yet
     a = sessions.scrcpy_args("s", "com.x", "X", "ac", fps=20, rate="2M", buffer_ms=40)
     assert "--max-fps=20" in a and "--video-bit-rate=2M" in a and "--video-buffer=40" in a
-    assert "--max-fps=15" in sessions.scrcpy_args("s", "com.x", "X", "saving", fps=30)   # never above the mode
+    assert "--max-fps=25" in sessions.scrcpy_args("s", "com.x", "X", "saving", fps=60)   # never above the mode
 
 
 def test_connected_says_whether_the_computer_shows_apps():
