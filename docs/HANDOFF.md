@@ -1629,8 +1629,16 @@ change (one IPC read 100 ms after it), and the touch hold is one timer only afte
    measure (`top`, `intel_gpu_top`, `vainfo`, the fps figure), GPU renderer
    and codec by laptop, laptop Wi-Fi power save off while streaming, the Mac's
    scroll tuning, then KiteOS Phone's own client decoding with VA-API
-   (GStreamer). Everything is in [phone/SMOOTHER-STREAMING.md](phone/SMOOTHER-STREAMING.md);
-   nothing built yet.
+   (GStreamer). Everything is in [phone/SMOOTHER-STREAMING.md](phone/SMOOTHER-STREAMING.md).
+   **2026-12-11 on the Fujitsu (committed, not released):** measured (the
+   link, not decoding, is what stutters; 5 GHz is the big gain), the video
+   buffer now follows five minutes of pings (next windows only, at most
+   250 ms), Battery saver 25 fps, fewer pixels tried and taken back, and the
+   touchpad glide in phone windows (plug-ins 0.5.23: finger pace ×2.5, one
+   axis, a glide only after a quick flick, 250 ms). Needs a release:
+   build-compositor.yml first, then kite-phone and the plug-ins. Next: port
+   the glide's values to the Windows edition (SMOOTHER-STREAMING §3), then
+   §4 (VA-API decoding).
 14. **KiteOS Phone: mapped keys** (owner, 2026-12-11, written on the Mac;
    continue on the Fujitsu). Port the macOS edition's key mapper: keys play
    taps, swipes, holds, a W/A/S/D joystick and recorded macros, per app, with

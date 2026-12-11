@@ -29,10 +29,17 @@
 // (found on the Fujitsu, 2026-12-08).
 //
 // Two fingers on the touchpad scroll as they do anywhere else (the finger
-// they once moved was removed, owner, 2026-12-10: "just use them as normal").
+// they once moved was removed, owner, 2026-12-10: "just use them as normal"),
+// tuned as on the Mac over a phone window (owner, 2026-12-11: "Glide like the
+// Mac"; kite-phone-glide.hpp has the rules): the page at the fingers' pace,
+// one axis a gesture, and a glide after the fingers lift, sent with the
+// virtual pointer as touchpad scrolling. Any other scrolling, a pointer
+// movement or a click stops a glide. A mouse wheel is left as it is, and so
+// is scrolling with a modifier held.
 //
-// Battery: a few comparisons per key press; the repeat timer runs only while
-// Ctrl+Up / Ctrl+Down is held in a phone window.
+// Battery: a few comparisons per key press and per scroll event; the repeat
+// timer runs only while Ctrl+Up / Ctrl+Down is held in a phone window, the
+// glide's 16 ms timer only while a glide is on (1.5 s at most).
 #include <memory>
 #include <optional>
 #include <utility>
@@ -42,6 +49,7 @@
 
 #include <wayfire/core.hpp>
 #include <wayfire/nonstd/wlroots-full.hpp>
+#include <wayfire/option-wrapper.hpp>
 #include <wayfire/output.hpp>
 #include <wayfire/plugin.hpp>
 #include <wayfire/seat.hpp>
@@ -54,6 +62,7 @@ extern "C" {
 }
 
 #include "kite-phone-back.hpp"
+#include "kite-phone-glide.hpp"
 #include "kite-phone-keymap.hpp"
 
 namespace kite
@@ -73,6 +82,17 @@ class phone_keys_t : public wf::plugin_interface_t
     static constexpr double STEP = 15.0;       // one wheel notch, as libinput reports it
     static constexpr int32_t STEP_V120 = 120;  // the same in 120ths of a notch
 
+    std::optional<kite::phone_glide::gesture_t> gesture;   // the two-finger scroll going on
+    uint32_t gesture_at = 0;                               // its last event
+    std::optional<kite::phone_glide::glide_t> glide;       // the glide after a lift
+    uint32_t glide_at = 0;
+    wf::wl_timer<true> glide_tick;
+    wf::option_wrapper_t<double> scroll_speed{"kite-phone-keys/scroll_speed"};
+    wf::option_wrapper_t<double> glide_share{"kite-phone-keys/glide"};
+    wf::option_wrapper_t<double> glide_from{"kite-phone-keys/glide_from"};
+    wf::option_wrapper_t<double> glide_time{"kite-phone-keys/glide_time"};
+    static constexpr uint32_t NEW_GESTURE_MS = 300;        // a pause this long without a stop: a new gesture
+
   public:
     void init() override
     {
@@ -81,13 +101,22 @@ class phone_keys_t : public wf::plugin_interface_t
         wl_signal_emit_mutable(&wf::get_core().backend->events.new_input, &pointer.base);
         wf::get_core().connect(&on_key);
         wf::get_core().connect(&on_back);
+        wf::get_core().connect(&on_axis);
+        wf::get_core().connect(&on_motion);
+        wf::get_core().connect(&on_motion_absolute);
+        wf::get_core().connect(&on_button);
     }
 
     void fini() override
     {
         on_key.disconnect();
         on_back.disconnect();
+        on_axis.disconnect();
+        on_motion.disconnect();
+        on_motion_absolute.disconnect();
+        on_button.disconnect();
         back_later.disconnect();
+        stop_glide();
         stop();
         if (have_pointer)
         {
@@ -323,6 +352,153 @@ class phone_keys_t : public wf::plugin_interface_t
         b.button = which;
         b.state = state;
         wl_signal_emit_mutable(&pointer.events.button, &b);
+        wl_signal_emit_mutable(&pointer.events.frame, &pointer);
+    }
+
+    // ---- two-finger scrolling over a phone window (kite-phone-glide.hpp) ----
+    static bool phone_under_pointer()
+    {
+        return kite::is_phone_view(wf::get_core().get_cursor_focus_view());
+    }
+
+    wf::signal::connection_t<wf::input_event_signal<wlr_pointer_axis_event>> on_axis =
+        [this] (wf::input_event_signal<wlr_pointer_axis_event> *ev)
+    {
+        auto e = ev->event;
+        if (!e || (e->pointer == &pointer))
+        {
+            return;                         // the glide's own
+        }
+
+        if (e->source != WL_POINTER_AXIS_SOURCE_FINGER)
+        {
+            stop_glide();
+            gesture.reset();                // a mouse wheel: as it is
+            return;
+        }
+
+        const bool vertical = (e->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL);
+        if (e->delta == 0)
+        {
+            // (not stopping a glide: the other axis' stop comes after the one
+            // that started it)
+            // the fingers lifted: a stop for each axis that moved
+            if (gesture)
+            {
+                const double speed = gesture->lift(vertical, e->time_msec);
+                const auto axis = gesture->axis();
+                if (speed != 0.0)
+                {
+                    start_glide(vertical, speed);
+                }
+
+                if ((speed != 0.0) || (axis == kite::phone_glide::axis_t::NONE) ||
+                    (vertical == (axis == kite::phone_glide::axis_t::VERTICAL)))
+                {
+                    gesture.reset();        // its own axis' stop ends it; the other's does not
+                }
+            }
+
+            return;
+        }
+
+        stop_glide();                       // new scrolling: the glide is over
+        if (!phone_under_pointer() || (wf::get_core().seat->get_keyboard_modifiers() != 0))
+        {
+            gesture.reset();
+            return;
+        }
+
+        if (!gesture || (e->time_msec - gesture_at > NEW_GESTURE_MS))
+        {
+            gesture.emplace((double)scroll_speed, (double)glide_share, (double)glide_from);   // read afresh: wayfire.ini changes apply at once
+        }
+
+        gesture_at = e->time_msec;
+        e->delta = gesture->scroll(vertical, e->delta, e->time_msec);
+        e->delta_discrete = 0;
+    };
+
+    // Any other movement or click of a pointer stops a glide.
+    wf::signal::connection_t<wf::input_event_signal<wlr_pointer_motion_event>> on_motion =
+        [this] (wf::input_event_signal<wlr_pointer_motion_event> *ev)
+    {
+        if (glide && ev->event && (ev->event->pointer != &pointer))
+        {
+            stop_glide();
+        }
+    };
+
+    wf::signal::connection_t<wf::input_event_signal<wlr_pointer_motion_absolute_event>> on_motion_absolute =
+        [this] (wf::input_event_signal<wlr_pointer_motion_absolute_event> *ev)
+    {
+        if (glide && ev->event && (ev->event->pointer != &pointer))
+        {
+            stop_glide();
+        }
+    };
+
+    wf::signal::connection_t<wf::input_event_signal<wlr_pointer_button_event>> on_button =
+        [this] (wf::input_event_signal<wlr_pointer_button_event> *ev)
+    {
+        if (glide && ev->event && (ev->event->pointer != &pointer))
+        {
+            stop_glide();
+        }
+    };
+
+    void start_glide(bool vertical, double speed)
+    {
+        glide.emplace(vertical, speed, (double)glide_time);
+        glide_at = wf::get_current_time();
+        glide_tick.set_timeout(kite::phone_glide::TICK_MS, [this] ()
+        {
+            return glide_step();
+        });
+    }
+
+    // One step of the glide; false once it is over (a stop is sent then).
+    bool glide_step()
+    {
+        if (!glide)
+        {
+            return false;
+        }
+
+        const uint32_t now = wf::get_current_time();
+        const double dt = (now > glide_at) ? (double)(now - glide_at) : 1.0;
+        glide_at = now;
+        const bool vertical = glide->vertical;
+        double out = 0.0;
+        if (!phone_under_pointer() || !glide->step(dt, out))
+        {
+            glide.reset();
+            scroll_event(vertical, 0.0, now);   // over: the scroll's stop
+            return false;
+        }
+
+        scroll_event(vertical, out, now);
+        return true;
+    }
+
+    void stop_glide()
+    {
+        glide.reset();
+        glide_tick.disconnect();
+    }
+
+    // Touchpad scrolling of AMOUNT from the virtual pointer (0: its stop).
+    void scroll_event(bool vertical, double amount, uint32_t time)
+    {
+        wlr_pointer_axis_event a{};
+        a.pointer = &pointer;
+        a.time_msec = time;
+        a.source = WL_POINTER_AXIS_SOURCE_FINGER;
+        a.orientation = vertical ? WL_POINTER_AXIS_VERTICAL_SCROLL : WL_POINTER_AXIS_HORIZONTAL_SCROLL;
+        a.relative_direction = WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL;
+        a.delta = amount;
+        a.delta_discrete = 0;
+        wl_signal_emit_mutable(&pointer.events.axis, &a);
         wl_signal_emit_mutable(&pointer.events.frame, &pointer);
     }
 
