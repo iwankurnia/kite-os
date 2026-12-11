@@ -455,14 +455,35 @@ def test_bluetooth_devices():
                                        "Paired": True, "Connected": True}},
         "/d/3": {"org.bluez.Device1": {"Alias": "AA:BB:CC:DD:EE:FF", "Address": "AA:BB:CC:DD:EE:FF"}},
         "/d/4": {"org.bluez.Device1": {"Alias": "Speaker", "Name": "Speaker"}},
+        # BlueZ calls a device with no name by its address with dashes
+        "/d/5": {"org.bluez.Device1": {"Alias": "FE-67-E3-6D-CE-EC", "Address": "FE:67:E3:6D:CE:EC"}},
+        # a paired device stays, name or not
+        "/d/6": {"org.bluez.Device1": {"Alias": "11-22-33-44-55-66", "Address": "11:22:33:44:55:66",
+                                       "Paired": True}},
     }
     devices = quick.bluetooth_devices(objects)
-    assert [d["name"] for d in devices] == ["Headphones", "Mouse", "Speaker", "AA:BB:CC:DD:EE:FF"]
+    # devices nearby with only an address are left out (owner, 2026-12-12)
+    assert [d["name"] for d in devices] == ["Headphones", "Mouse", "11-22-33-44-55-66", "Speaker"]
     assert devices[0]["icon"] == "audio-headphones-symbolic"
-    assert devices[2]["icon"] == "bluetooth-symbolic"
-    assert [quick.device_action(d) for d in devices] == ["Disconnect", "Connect", "Pair", "Pair"]
-    assert [quick.device_state_text(d) for d in devices[:3]] == ["Connected", "Paired", "Not paired"]
+    assert devices[3]["icon"] == "bluetooth-symbolic"
+    assert [quick.device_action(d) for d in devices] == ["Disconnect", "Connect", "Connect", "Pair"]
+    assert [quick.device_state_text(d) for d in devices] == ["Connected", "Paired", "Paired", "Not paired"]
     assert quick.device_state_text(devices[1], "Connecting…") == "Connecting…"
+
+
+def test_bluetooth_groups_and_hint():
+    """Quick settings > Bluetooth: "Your devices" (paired) apart from
+    "Devices nearby"; a search runs only on Refresh (owner, 2026-12-12)."""
+    devices = [{"name": "Buds", "paired": True, "connected": True},
+               {"name": "Mouse", "paired": True, "connected": False},
+               {"name": "Speaker", "paired": False, "connected": False}]
+    mine, nearby = quick.bluetooth_groups(devices)
+    assert [d["name"] for d in mine] == ["Buds", "Mouse"]
+    assert [d["name"] for d in nearby] == ["Speaker"]
+    assert quick.bluetooth_groups([]) == ([], [])
+    assert quick.bluetooth_hint(nearby, searching=False) == ""
+    assert quick.bluetooth_hint([], searching=True) == "Looking for devices…"
+    assert quick.bluetooth_hint([], searching=False) == "Press Refresh to look for new devices."
 
 
 def test_parse_sinks():

@@ -510,19 +510,40 @@ BT_ICONS = {
 def bluetooth_devices(objects):
     """From BlueZ's GetManagedObjects: [{"path", "name", "icon", "paired",
     "connected"}], connected first, then paired, then the others, by name.
-    Devices nearby without a name (only an address) come last."""
+    Devices nearby without a name (only an address, which BlueZ gives as
+    the Alias with dashes) are left out (owner, 2026-12-12); a paired one
+    stays, named or not."""
     out = []
     for path, interfaces in (objects or {}).items():
         dev = interfaces.get("org.bluez.Device1")
         if dev is None:
             continue
         name = dev.get("Alias") or dev.get("Name") or dev.get("Address") or "Device"
-        named = bool(dev.get("Name") or (dev.get("Alias") and dev.get("Alias") != dev.get("Address")))
+        address = dev.get("Address") or ""
+        alias = dev.get("Alias") or ""
+        named = bool(dev.get("Name") or (alias and alias not in (address, address.replace(":", "-"))))
+        if not named and not dev.get("Paired"):
+            continue
         out.append({"path": path, "name": name, "named": named,
                     "icon": BT_ICONS.get(dev.get("Icon") or "", "bluetooth-symbolic"),
                     "paired": bool(dev.get("Paired")), "connected": bool(dev.get("Connected"))})
     return sorted(out, key=lambda d: (not d["connected"], not d["paired"], not d["named"],
                                       d["name"].casefold()))
+
+
+def bluetooth_groups(devices):
+    """(your devices, devices nearby): the paired ones, then the rest, each
+    in bluetooth_devices' order."""
+    return ([d for d in devices if d.get("paired")],
+            [d for d in devices if not d.get("paired")])
+
+
+def bluetooth_hint(nearby, searching):
+    """The line under "Devices nearby" when none is listed. A search runs
+    only when Refresh is pressed (owner, 2026-12-12)."""
+    if nearby:
+        return ""
+    return "Looking for devices…" if searching else "Press Refresh to look for new devices."
 
 
 def device_state_text(dev, busy=None):
@@ -786,8 +807,9 @@ def status():
 class Bluetooth:
     """BlueZ on the system bus, listened to only between start() and stop().
     Discovery (looking for new devices) runs only during a search of the
-    Bluetooth page (scan.BluetoothScan: 20 s when the page opens or Refresh
-    is pressed), never longer than the page is shown."""
+    Bluetooth page (scan.BluetoothScan: 20 s when Refresh is pressed; not
+    when the page opens, owner 2026-12-12), never longer than the page is
+    shown."""
 
     def __init__(self, on_change):
         self.on_change = on_change
@@ -1271,6 +1293,7 @@ def _make_card(app):
             css(self, "chooser")
             self.card = card
             self.rows = {}
+            self.headings = {}                  # title -> its label (show_grouped)
             head = css(Gtk.Box(spacing=8), "chooser-head")
             back = css(Gtk.Button(), "round", "flat-round")
             back.add(image("go-previous-symbolic"))
@@ -1362,10 +1385,39 @@ def _make_card(app):
                 self.list.reorder_child(row, position)
             return [self.rows[k] for k in keys]
 
+        def show_grouped(self, groups):
+            """GROUPS: [(title, keys, show the title)]: one Row per key as
+            show_rows, each group under its title. Titles not named are
+            hidden. The rows, in order."""
+            rows = self.show_rows([k for _title, keys, _show in groups for k in keys])
+            by_key = dict(zip([k for _title, keys, _show in groups for k in keys], rows))
+            named = set()
+            position = 0
+            for title, keys, show in groups:
+                named.add(title)
+                head = self.headings.get(title)
+                if head is None:
+                    head = self.headings[title] = label(title, "chooser-section", xalign=0)
+                    head.set_no_show_all(True)
+                    self.list.pack_start(head, False, False, 0)
+                head.set_visible(show)
+                self.list.reorder_child(head, position)
+                position += 1
+                for key in keys:
+                    self.list.reorder_child(by_key[key], position)
+                    position += 1
+            for title, head in self.headings.items():
+                if title not in named:
+                    head.set_visible(False)
+            return rows
+
         def clear(self):
             for row in self.rows.values():
                 row.destroy()
             self.rows = {}
+            for head in self.headings.values():
+                head.destroy()
+            self.headings = {}
 
         def message(self, text):
             self.empty.set_text(text or "")
@@ -1648,7 +1700,6 @@ def _make_card(app):
                                            GLib.timeout_add_seconds, GLib.source_remove)
             self.busy = {}                      # path -> "Connecting…"
             self.errors = {}
-            self.was_on = False
             self.busy_word = ""
             self.build_prompt()
 
@@ -1699,16 +1750,21 @@ def _make_card(app):
             self.ask.set_visible(False)
 
         def entered(self):
-            # A search as the page opens (it used to run for as long as the
-            # page was shown; now it stops after 20 s, Refresh starts another).
-            self.was_on = self.card.bluetooth.state["powered"]
+            # No search as the page opens (owner, 2026-12-12): the devices
+            # BlueZ already knows are listed, Refresh looks for new ones
+            # for 20 s (kiteshell.scan).
             self.card.bluetooth.on_prompt = self.on_prompt      # pairing asks here
             self.card.bluetooth.register_agent()
-            self.search()
             self.refresh()
 
         def search(self):
             self.scan.start()
+
+        def searching(self, on):
+            """The Refresh button, and the line under "Devices nearby"."""
+            super().searching(on)
+            if self.card.page == "bluetooth":
+                self.refresh()
 
         def left(self):
             self.scan.stop()
@@ -1725,18 +1781,18 @@ def _make_card(app):
             on = bt.state["powered"]
             self.set_switch(on)
             self.offer_refresh(on)
-            turned_on, self.was_on = on and not self.was_on, on
             if not on:
                 self.scan.stop()
-                self.show_rows([])
+                self.show_grouped([])
                 self.message("Bluetooth is off.")
                 return
-            if turned_on:
-                self.search()                   # switched on here: look once, as on opening
             devices = bt.devices
             self.devs = {d["path"]: d for d in devices}
-            self.message("" if devices else "Looking for devices…")
-            for row, dev in zip(self.show_rows([d["path"] for d in devices]), devices):
+            mine, nearby = bluetooth_groups(devices)
+            self.message(bluetooth_hint(nearby, self.scan.busy))
+            rows = self.show_grouped([("Your devices", [d["path"] for d in mine], bool(mine)),
+                                      ("Devices nearby", [d["path"] for d in nearby], True)])
+            for row, dev in zip(rows, mine + nearby):
                 row.icon.set_from_icon_name(dev["icon"], Gtk.IconSize.MENU)
                 row.name.set_text(dev["name"])
                 row.sub.set_text(self.errors.get(dev["path"]) or device_state_text(dev, self.busy.get(dev["path"])))
