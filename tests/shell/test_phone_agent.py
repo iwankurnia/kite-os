@@ -253,6 +253,43 @@ def test_quick_failure_is_retried_once(tmp_path, monkeypatch):
     assert len(a.messages) == n
 
 
+def test_own_window_falls_back_to_scrcpy(tmp_path, monkeypatch):
+    # where the graphics chip cannot show the picture (exit 75 before the
+    # first frame), the same window opens again in scrcpy, and stays so
+    a, fake = make(tmp_path, monkeypatch)
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    a.own_window = {"h264": True}
+    spawned = []
+    a.spawn = lambda s: spawned.append(a.own_window_for(s.codec or "h264"))
+
+    class Proc:
+        def __init__(self, status):
+            self.status = status
+
+        def wait_finish(self, res):
+            return True
+
+        def get_if_exited(self):
+            return True
+
+        def get_exit_status(self):
+            return self.status
+
+    a.m_LaunchApp("aq1serial", "com.x")
+    s = a.sessions[("aq1serial", "com.x")]
+    s.codec, s.own = "h264", True
+    s.started = time.monotonic()
+    a.on_session_end(Proc(sessions.OWN_WINDOW_NO_PICTURE), None, s)
+    assert spawned == [True, False] and a.own_window["h264"] is False
+    assert ("aq1serial", "com.x") in a.sessions and s.encoder_options and not s.restarted
+    # scrcpy's own failures keep their retries (no own window now)
+    s.own = False
+    s.started = time.monotonic()
+    a.on_session_end(Proc(1), None, s)
+    assert len(spawned) == 3 and not s.encoder_options
+
+
 def test_pairing(tmp_path, monkeypatch):
     a, fake = make(tmp_path, monkeypatch)
     import threading

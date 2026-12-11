@@ -1638,8 +1638,13 @@ change (one IPC read 100 ms after it), and the touch hold is one timer only afte
    axis, a glide only after a hard flick, 2200 points a second, 50 %, 500 ms;
    tuned by the owner with sliders). Needs a release:
    build-compositor.yml first, then kite-phone and the plug-ins. Next: port
-   the glide's values to the Windows edition (SMOOTHER-STREAMING §3), then
-   §4 (VA-API decoding).
+   the glide's values to the Windows edition (SMOOTHER-STREAMING §3).
+   **§4 built the same day:** `kite-phone-window`, KiteOS Phone's own window
+   decoding on the graphics chip (GStreamer VA-API into the GTK window), used
+   wherever `--check` says it can, scrcpy elsewhere; tried on the Fujitsu
+   with the owner (picture, title bar, touch, typing, Back, fit, resize, the
+   phone's screen), preferred over scrcpy side by side. Try it on the
+   Chromebook before the release.
 14. **KiteOS Phone: mapped keys** (owner, 2026-12-11, written on the Mac;
    continue on the Fujitsu). Port the macOS edition's key mapper: keys play
    taps, swipes, holds, a W/A/S/D joystick and recorded macros, per app, with

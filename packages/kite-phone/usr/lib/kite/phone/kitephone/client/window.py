@@ -1,0 +1,465 @@
+# window.py: KiteOS Phone's own window for a phone app (or the phone's own
+# screen), in place of the scrcpy program where the graphics chip can decode
+# the stream (SMOOTHER-STREAMING.md §4). It takes the very options the agent
+# gives scrcpy (server.request_from_scrcpy_args) and behaves as scrcpy does
+# for KiteOS: the app id from SDL_APP_ID, a click is a touch, a right click is
+# Back (kite-decor's Back button sends one), the middle button Home, the
+# wheel and touchpad scroll (kite-phone-keys has already tuned the touchpad),
+# typing as text (--prefer-text), a window that follows its display
+# (--flex-display) resizes the phone's display, and "INFO: N fps" once a
+# second (--print-fps) for the agent.
+#   kite-phone-window [scrcpy options]       a window
+#   kite-phone-window --check h264|h265      exit 0 when this computer can
+#
+# Exit status: 0 when closed; 75 (EX_TEMPFAIL) when the picture could not
+# be decoded or drawn before the first frame, so the agent opens the window
+# with scrcpy instead; 1 on other errors.
+import os
+import queue
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+from gi.repository import GLib
+
+from kitephone.client import android, control, geometry, protocol, server
+
+EX_NO_PICTURE = 75
+RESIZE_AFTER_MS = 120           # a window being dragged asks for its size once it rests
+QUICK_FIRST_FRAME = 10.0        # no picture by then (after connecting): give up
+
+
+def log(level, text):
+    print("%s: %s" % (level, text), flush=True)
+
+
+class Session:
+    """The server on the phone and the two sockets; the picture goes to
+    VIDEO, control messages go out through send()."""
+
+    def __init__(self, request, adb, server_path, env):
+        self.r = request
+        self.adb = adb
+        self.server_path = server_path
+        self.env = env
+        self.scid = server.random_scid()
+        self.port = protocol.free_port()
+        self.proc = None
+        self.video_sock = None
+        self.control_sock = None
+        self.closing = False
+        self.out = queue.Queue(maxsize=server.CONTROL_QUEUE_LIMIT)
+
+    def run_adb(self, args):
+        p = subprocess.run([self.adb] + args, env=self.env, capture_output=True, text=True, timeout=30)
+        if p.returncode != 0:
+            raise RuntimeError("adb %s: %s" % (args[2] if len(args) > 2 else "", (p.stdout + p.stderr).strip()))
+
+    def start(self):
+        """Pushes and starts the server, connects both sockets: VideoStart."""
+        for kind, args in server.start_steps(self.r, self.scid, self.port, self.server_path):
+            if kind == "shell":
+                self.proc = subprocess.Popen([self.adb] + args, env=self.env, stdout=subprocess.PIPE,
+                                             stderr=subprocess.STDOUT, text=True)
+                threading.Thread(target=self._server_lines, daemon=True).start()
+            else:
+                self.run_adb(args)
+        try:
+            self.video_sock = protocol.connect_video(
+                self.port, stopped=lambda: self.closing or self.proc.poll() is not None)
+            if self.video_sock is None:
+                raise RuntimeError("the phone's server did not answer")
+            self.control_sock = protocol.connect_control(self.port)
+            if self.control_sock is None:
+                raise RuntimeError("no control connection")
+        finally:
+            subprocess.run([self.adb] + server.forward_remove_command(self.r, self.port), env=self.env,
+                           capture_output=True, timeout=10)
+        start = protocol.read_video_start(self.video_sock)
+        threading.Thread(target=self._writer, daemon=True).start()
+        threading.Thread(target=self._device_messages, daemon=True).start()
+        for msg in server.after_connect_messages(self.r):
+            self.send(msg)
+        return start
+
+    def _server_lines(self):
+        for line in self.proc.stdout:
+            line = line.rstrip()
+            if line and ("ERROR" in line or "WARN" in line or "Exception" in line):
+                log("WARN", "server: " + line)
+
+    def send(self, msg):
+        try:
+            self.out.put_nowait(msg)
+        except queue.Full:
+            if not control.is_droppable(msg):
+                self.out.put(msg)
+
+    def _writer(self):
+        while not self.closing:
+            msg = self.out.get()
+            if msg is None or not protocol.write_all(self.control_sock, msg):
+                return
+
+    def _device_messages(self):
+        reader = protocol.DeviceMessageReader()
+        while not self.closing:
+            try:
+                chunk = self.control_sock.recv(65536)
+            except OSError:
+                return
+            if not chunk:
+                return
+            try:
+                reader.feed(chunk)      # clipboard and the like: the companion carries those
+            except protocol.ProtocolError:
+                return
+
+    def packets(self):
+        return protocol.read_packets(self.video_sock)
+
+    def stop(self):
+        self.closing = True
+        try:
+            self.out.put_nowait(None)
+        except queue.Full:
+            pass
+        for s in (self.video_sock, self.control_sock):
+            if s is not None:
+                try:
+                    s.close()
+                except OSError:
+                    pass
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+
+
+class PhoneWindow:
+    def __init__(self, request, options, session, scale):
+        import gi
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
+        from gi.repository import Gdk, Gtk
+        from kitephone.client import video
+        self.Gdk, self.Gtk = Gdk, Gtk
+        self.r = request
+        self.opts = options
+        self.session = session
+        self.scale = scale
+        self.frame = (0, 0)             # the picture's size in pixels, from the stream
+        self.asked = None               # the display size last asked for (flex)
+        self.resize_id = 0
+        self.touches = {}               # GdkEventSequence -> pointer id
+        self.held_keys = {}             # hardware keycode -> repeat count
+        self.first_frame_at = None
+        self.status = 0
+        self.shown_before = 0
+
+        self.win = Gtk.Window(title=options.window_title or "Phone")
+        # no title bar of GTK's own: KiteOS's (kite-decor) is drawn instead,
+        # with Back and the fit switch on a phone window, as for scrcpy's
+        self.win.set_decorated(False)
+        self.area = Gtk.DrawingArea()
+        self.area.set_can_focus(True)
+        self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
+                             Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.SCROLL_MASK |
+                             Gdk.EventMask.SMOOTH_SCROLL_MASK | Gdk.EventMask.TOUCH_MASK |
+                             Gdk.EventMask.KEY_PRESS_MASK | Gdk.EventMask.KEY_RELEASE_MASK)
+        self.area.connect("draw", self.on_draw)
+        self.area.connect("button-press-event", self.on_button)
+        self.area.connect("button-release-event", self.on_button)
+        self.area.connect("motion-notify-event", self.on_motion)
+        self.area.connect("scroll-event", self.on_scroll)
+        self.area.connect("touch-event", self.on_touch)
+        self.area.connect("key-press-event", self.on_key)
+        self.area.connect("key-release-event", self.on_key)
+        self.area.connect("size-allocate", self.on_size)
+        self.win.add(self.area)
+        self.win.connect("delete-event", lambda *a: self.quit(0))
+        self.video = video.Video(request.video_codec, self.area, options.video_buffer_ms,
+                                 on_error=self.on_video_error, rect=self.window_rect)
+
+    # ------------------------------------------------------------ start
+    def open(self, start):
+        """START: the stream's VideoStart. The window opens at the picture's
+        size in points (one pixel a pixel on the screen, as scrcpy with
+        SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY), and the stream starts."""
+        self.frame = (start.width, start.height)
+        w, h = self.initial_points()
+        self.win.set_default_size(w, h)
+        self.win.show_all()
+        self.area.grab_focus()
+        self.video.start()
+        threading.Thread(target=self.read_stream, daemon=True).start()
+        GLib.timeout_add(1000, self.tick)
+
+    def initial_points(self):
+        fw, fh = self.frame
+        if self.r.flex and self.r.display_width > 0:
+            fw, fh = self.r.display_width, self.r.display_height
+        if self.r.max_size and max(fw, fh) > self.r.max_size:
+            k = self.r.max_size / float(max(fw, fh))
+            fw, fh = fw * k, fh * k
+        return max(1, round(fw / self.scale)), max(1, round(fh / self.scale))
+
+    def read_stream(self):
+        config = b""
+        try:
+            for head, payload in self.session.packets():
+                if self.session.closing:
+                    return
+                if isinstance(head, protocol.SessionHeader):
+                    GLib.idle_add(self.on_frame_size, head.width, head.height)
+                    continue
+                if head.config:
+                    config = payload
+                    continue
+                if config:
+                    payload, config = config + payload, b""
+                self.video.push(payload, head.pts)
+        except (OSError, EOFError, protocol.ProtocolError) as e:
+            if not self.session.closing:
+                log("INFO", "the stream ended: %s" % e)
+        GLib.idle_add(self.quit, 0 if self.first_frame_at else 1)
+
+    def tick(self):
+        shown = self.video.shown
+        if shown and self.first_frame_at is None:
+            self.first_frame_at = time.monotonic()
+            log("INFO", "picture: %s" % self.video.describe())
+        if self.opts.print_fps:
+            log("INFO", "%d fps" % (shown - self.shown_before))
+        self.shown_before = shown
+        return True
+
+    def on_video_error(self, text):
+        log("ERROR", "picture: " + text)
+        self.quit(EX_NO_PICTURE if self.first_frame_at is None else 1)
+        return False
+
+    def on_frame_size(self, w, h):
+        self.frame = (w, h)
+        self.place()
+        return False
+
+    def quit(self, status=0):
+        self.status = status
+        self.session.stop()
+        self.video.stop()
+        self.Gtk.main_quit()
+        return True
+
+    # ---------------------------------------------------------- drawing
+    def picture_rect(self):
+        a = self.area.get_allocation()
+        fw, fh = self.frame
+        if fw <= 0 or fh <= 0:
+            return 0, 0, a.width, a.height
+        return geometry.fit_rect(fw, fh, a.width, a.height)
+
+    def window_rect(self):
+        """The picture's area in the window, in points: all of it. waylandsink
+        centres the picture in it with bars (as picture_rect() does for
+        input), so the area's corner never moves: a subsurface's new position
+        applies only when the window itself next commits, and GTK does not
+        for a still window, so a moving corner left the picture a step behind
+        (on opening, in full screen) until the window lost focus (owner's
+        screenshots, 2026-12-11)."""
+        a = self.area.get_allocation()
+        return a.x, a.y, a.width, a.height
+
+    def place(self):
+        self.video.place()
+        self.area.queue_draw()
+
+    def on_draw(self, widget, cr):
+        cr.set_source_rgb(0, 0, 0)      # bars around a picture of another shape
+        cr.paint()
+        return False
+
+    def on_size(self, widget, alloc):
+        self.place()
+        if self.r.flex:
+            if self.resize_id:
+                GLib.source_remove(self.resize_id)
+            self.resize_id = GLib.timeout_add(RESIZE_AFTER_MS, self.ask_display_size)
+
+    def ask_display_size(self):
+        """A display that follows its window: the window's area in pixels."""
+        self.resize_id = 0
+        a = self.area.get_allocation()
+        size = geometry.display_pixels(a.width, a.height, self.scale)
+        if size and size != self.asked:
+            self.asked = size
+            self.session.send(control.resize_display(*size))
+        return False
+
+    # ------------------------------------------------------------ input
+    def position(self, x, y):
+        a = self.area.get_allocation()
+        fw, fh = self.frame
+        return geometry.position(x, y, a.width, a.height, fw, fh)
+
+    def on_button(self, widget, ev):
+        Gdk = self.Gdk
+        widget.grab_focus()
+        if ev.type not in (Gdk.EventType.BUTTON_PRESS, Gdk.EventType.BUTTON_RELEASE):
+            return True         # double and triple presses: the single ones already went
+        down = ev.type == Gdk.EventType.BUTTON_PRESS
+        if ev.get_source_device() and ev.get_source_device().get_source() == Gdk.InputSource.TOUCHSCREEN:
+            return True         # a finger comes as touch events too
+        if ev.button == 3:      # Back (kite-decor's Back button is a right click)
+            self.session.send(control.back_or_screen_on(android.KeyAction.DOWN if down else android.KeyAction.UP))
+            return True
+        if ev.button == 2:
+            self.session.send(control.inject_keycode(android.KeyAction.DOWN if down else android.KeyAction.UP,
+                                                     android.Key.HOME))
+            return True
+        if ev.button != 1:
+            return True
+        pos = self.position(ev.x, ev.y)
+        if pos is None:
+            return True
+        b = android.MotionButton.PRIMARY
+        self.session.send(control.inject_touch(
+            android.MotionAction.DOWN if down else android.MotionAction.UP, control.POINTER_ID_MOUSE, pos,
+            1.0 if down else 0.0, action_button=b, buttons=b if down else 0))
+        return True
+
+    def on_motion(self, widget, ev):
+        if not ev.state & self.Gdk.ModifierType.BUTTON1_MASK:
+            return False
+        src = ev.get_source_device()
+        if src and src.get_source() == self.Gdk.InputSource.TOUCHSCREEN:
+            return True
+        pos = self.position(ev.x, ev.y)
+        if pos is not None:
+            b = android.MotionButton.PRIMARY
+            self.session.send(control.inject_touch(android.MotionAction.MOVE, control.POINTER_ID_MOUSE, pos,
+                                                   1.0, buttons=b))
+        return True
+
+    def on_touch(self, widget, ev):
+        Gdk = self.Gdk
+        seq = ev.sequence
+        if ev.type == Gdk.EventType.TOUCH_BEGIN:
+            used = set(self.touches.values())
+            self.touches[seq] = next(i for i in range(32) if i not in used)
+            action = android.MotionAction.DOWN
+        elif ev.type == Gdk.EventType.TOUCH_UPDATE:
+            action = android.MotionAction.MOVE
+        elif ev.type in (Gdk.EventType.TOUCH_END, Gdk.EventType.TOUCH_CANCEL):
+            action = android.MotionAction.UP if ev.type == Gdk.EventType.TOUCH_END else android.MotionAction.CANCEL
+        else:
+            return False
+        pid = self.touches.get(seq)
+        if pid is None:
+            return True
+        if action in (android.MotionAction.UP, android.MotionAction.CANCEL):
+            self.touches.pop(seq, None)
+        pos = self.position(ev.x, ev.y)
+        if pos is not None:
+            self.session.send(control.inject_touch(action, pid, pos,
+                                                   0.0 if action == android.MotionAction.UP else 1.0))
+        return True
+
+    def on_scroll(self, widget, ev):
+        pos = self.position(ev.x, ev.y)
+        if pos is None:
+            return True
+        ok, dx, dy = ev.get_scroll_deltas()
+        if ok:
+            # one unit a wheel notch, as SDL: a touchpad comes already scaled
+            # and held to one axis by kite-phone-keys (its glide included)
+            h, v = geometry.scroll_amount(dx, dy)
+        else:
+            h, v = geometry.scroll_direction_amount(int(ev.direction))
+        if h or v:
+            self.session.send(control.inject_scroll(pos, h, v))
+        return True
+
+    def on_key(self, widget, ev):
+        Gdk = self.Gdk
+        down = ev.type == Gdk.EventType.KEY_PRESS
+        mode = self.opts.key_mode
+        code = android.key_event_keycode(ev.keyval, ev.state, mode)
+        if code is None:
+            if down:
+                ch = Gdk.keyval_to_unicode(ev.keyval)
+                text = chr(ch) if ch else ""
+                if text and text.isprintable() and android.text_is_injected(text, mode):
+                    self.session.send(control.inject_text(text))
+            return True
+        if down:
+            repeat = self.held_keys.get(ev.hardware_keycode, -1) + 1
+            self.held_keys[ev.hardware_keycode] = repeat
+        else:
+            repeat = 0
+            self.held_keys.pop(ev.hardware_keycode, None)
+        meta = android.meta_state(ev.state, ev.keyval, down)
+        self.session.send(control.inject_keycode(android.KeyAction.DOWN if down else android.KeyAction.UP,
+                                                 code, repeat, meta))
+        return True
+
+
+def check(codec):
+    from kitephone.client import video
+    return 0 if video.available(codec) else 1
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if len(argv) == 2 and argv[0] == "--check":
+        return check(argv[1])
+    try:
+        request, options = server.request_from_scrcpy_args(argv)
+    except server.BuildError as e:
+        log("ERROR", str(e))
+        return 1
+    # GTK would read some of scrcpy's options (--display) as its own
+    sys.argv[1:] = []
+    app_id = os.environ.get("SDL_APP_ID")
+    if app_id:
+        GLib.set_prgname(app_id)        # the Wayland app id KiteOS knows phone windows by
+    from kitephone import sessions
+    # the pixels a point the phone draws at (sessions.own_draw_scale, from
+    # the agent), else the screen's own
+    try:
+        scale = float(os.environ.get("KITE_PHONE_DRAW") or 0)
+    except ValueError:
+        scale = 0
+    scale = scale if scale >= 1.0 else (sessions.screen()[0] or 1.0)
+    adb = os.environ.get("ADB") or "adb"
+    server_path = os.environ.get("SCRCPY_SERVER_PATH") or "/usr/lib/kite/phone/tools/scrcpy-server"
+    session = Session(request, adb, server_path, dict(os.environ))
+    try:
+        start = session.start()
+    except Exception as e:      # adb, the server, the sockets: scrcpy's own words where it has them
+        log("ERROR", str(e))
+        session.stop()
+        return 1
+    log("INFO", "Device: %s, %dx%d, own window (GPU)" % (start.device_name, start.width, start.height))
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    try:
+        window = PhoneWindow(request, options, session, scale)
+    except Exception as e:      # no decoder or no Wayland sink after all: scrcpy instead
+        log("ERROR", "picture: %s" % e)
+        session.stop()
+        return EX_NO_PICTURE
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, window.quit, 0)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, window.quit, 0)
+
+    def no_picture():
+        if window.first_frame_at is None and not session.closing:
+            log("ERROR", "no picture after %d s" % QUICK_FIRST_FRAME)
+            window.quit(EX_NO_PICTURE)
+        return False
+
+    GLib.timeout_add(int(QUICK_FIRST_FRAME * 1000), no_picture)
+    window.open(start)
+    Gtk.main()
+    return window.status

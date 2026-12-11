@@ -128,6 +128,7 @@ class Session:
         self.on_phone = None    # {"task", "display"} while a protected video sends it to the phone's screen
         self.handing = False    # moving it there or back now
         self.fps = None         # frames shown in the last second (scrcpy --print-fps)
+        self.own = False        # in KiteOS Phone's own window (sessions.OWN_WINDOW), not scrcpy
         self.fps_at = 0.0
 
 
@@ -166,6 +167,7 @@ class Agent(extras.PhoneExtras):
         self.rechecks = set()     # phones whose companion state is asked again in a minute
         self.status = {}          # phone id -> the last phone status read (GetPhoneStatus)
         self.quality = {}         # phone id -> the link as last measured (measure_link)
+        self.own_window = {}      # codec -> whether KiteOS Phone's own window can show it here
         self.link_history = {}    # phone id -> [(time, ping's figures)] for the video buffer (pooled_quality)
         self.measuring = set()    # phone ids whose link is being measured now
         self.reading = set()      # phones whose status is being read
@@ -1260,18 +1262,25 @@ class Agent(extras.PhoneExtras):
         if s.codec is None:
             s.codec = self.reg.phones.get(s.phone_id, {}).get("codec", "h264")
         follow = s.package not in sessions.kept_phone_size()
+        s.own = self.own_window_for(s.codec)
+        program = sessions.OWN_WINDOW if s.own else adbmod.tool("scrcpy")
         env = sessions.scrcpy_env(os.environ, s.phone_id, s.package, self.adb.path,
                                   server_path=adbmod.tool("scrcpy-server"))
+        scale, room = sessions.screen()
+        if s.own:
+            # the phone draws fewer pixels; the window keeps its size in points
+            scale = sessions.own_draw_scale(scale)
+            env["KITE_PHONE_DRAW"] = "%.4f" % scale
         if s.package == sessions.SCREEN:
-            window = sessions.new_display(self.phone_screen(s.phone_id), *sessions.screen(), follow=False)[1]
-            argv = [adbmod.tool("scrcpy")] + sessions.mirror_args(
+            window = sessions.new_display(self.phone_screen(s.phone_id), scale, room, follow=False)[1]
+            argv = [program] + sessions.mirror_args(
                 s.serial, s.label, sessions.power_mode(), window=window, screen_off=self.settings["screen_off"],
                 codec=s.codec, encoder_options=s.encoder_options, **self.stream_settings(s.phone_id))
         else:
-            argv = [adbmod.tool("scrcpy")] + sessions.scrcpy_args(
+            argv = [program] + sessions.scrcpy_args(
                 s.serial, s.package, s.label, sessions.power_mode(), audio=s.audio, restart=s.restarted,
                 **dict(zip(("size", "window"),
-                           sessions.new_display(self.phone_screen(s.phone_id), *sessions.screen(),
+                           sessions.new_display(self.phone_screen(s.phone_id), scale, room,
                                                 follow=follow))),
                 screen_off=self.settings["screen_off"],
                 codec=s.codec, encoder_options=s.encoder_options, **self.stream_settings(s.phone_id))
@@ -1291,6 +1300,13 @@ class Agent(extras.PhoneExtras):
         stream = Gio.DataInputStream.new(s.proc.get_stdout_pipe())
         stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.on_session_line, s)
         s.proc.wait_async(None, self.on_session_end, s)
+
+    def own_window_for(self, codec):
+        """Whether CODEC opens in KiteOS Phone's own window: asked once
+        (about half a second), then known until the agent ends."""
+        if codec not in self.own_window:
+            self.own_window[codec] = sessions.own_window_works(codec)
+        return self.own_window[codec]
 
     def spawn_measured(self, s):
         """Over Wi-Fi: the link measured again just before the stream starts
@@ -1465,6 +1481,13 @@ class Agent(extras.PhoneExtras):
         except GLib.Error:
             pass
         ok = proc.get_if_exited() and proc.get_exit_status() == 0
+        if (s.own and not s.closing and proc.get_if_exited()
+                and proc.get_exit_status() == sessions.OWN_WINDOW_NO_PICTURE):
+            # the graphics chip could not show it: scrcpy, now and from now on
+            self.own_window[s.codec] = False
+            s.serial = self.serial_of(s.phone_id) or s.serial
+            self.spawn(s)
+            return
         self.end_splash(s)
         quick = time.monotonic() - s.started < sessions.QUICK_FAIL
         key = (s.phone_id, s.package)

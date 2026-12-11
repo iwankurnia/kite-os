@@ -771,6 +771,39 @@ def line_buffered(argv, which=None):
 
 FPS_RE = re.compile(r"^INFO: (\d+) fps\b")
 
+# KiteOS Phone's own window (kitephone/client, SMOOTHER-STREAMING.md §4):
+# the picture decoded on the graphics chip, with scrcpy's options. Used
+# wherever `kite-phone-window --check CODEC` says this computer can (a VA-API
+# decoder and a Wayland screen); scrcpy everywhere else, and for a window
+# that ends with NO_PICTURE (the picture could not be decoded or drawn).
+# KITE_PHONE_WINDOW=scrcpy in the agent's environment keeps scrcpy.
+OWN_WINDOW = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "kite-phone-window")
+OWN_WINDOW_NO_PICTURE = 75
+# In its own window the phone draws at 80 % of the screen's pixels a point,
+# never under one, and the graphics chip scales the picture up (owner,
+# 2026-12-11: "put back 80% laptop resolution render"; as KiteOS Phone for
+# macOS, which draws at 70 %). scrcpy can follow a window only in the
+# screen's pixels or in points, so its windows keep the screen's pixels.
+OWN_DRAW_SHARE = 0.8
+
+
+def own_draw_scale(scale=1.0):
+    """The pixels a point an own window's phone display is made at."""
+    scale = min(max(float(scale or 1.0), 1.0), 4.0)
+    return max(1.0, scale * OWN_DRAW_SHARE)
+
+
+def own_window_works(codec, env=None, run=None):
+    """True when kite-phone-window can show CODEC on this computer."""
+    env = os.environ if env is None else env
+    if env.get("KITE_PHONE_WINDOW") == "scrcpy" or not os.access(OWN_WINDOW, os.X_OK):
+        return False
+    try:
+        p = (run or subprocess.run)([OWN_WINDOW, "--check", codec], capture_output=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return p.returncode == 0
+
 
 def fps_of(line):
     """scrcpy --print-fps's line ("INFO: 30 fps", "INFO: 58 fps (+2 frames

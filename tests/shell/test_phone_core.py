@@ -707,3 +707,32 @@ def test_phone_settings_can_restart_the_phone_link():
     # the unit it restarts is the one the package ships
     unit = os.path.join(ROOT, "packages", "kite-phone", "usr", "lib", "systemd", "user", "kite-phoned.service")
     assert os.path.isfile(unit)
+
+
+def test_own_window_only_where_it_works(monkeypatch):
+    calls = []
+
+    class Done:
+        def __init__(self, code):
+            self.returncode = code
+
+    def run(argv, **kw):
+        calls.append(argv[1:])
+        return Done(0 if argv[-1] == "h265" else 1)
+
+    monkeypatch.setattr(sessions.os, "access", lambda path, mode: True)
+    assert sessions.own_window_works("h265", env={}, run=run)
+    assert not sessions.own_window_works("h264", env={}, run=run)
+    assert calls == [["--check", "h265"], ["--check", "h264"]]
+    # KITE_PHONE_WINDOW=scrcpy keeps scrcpy, without asking
+    assert not sessions.own_window_works("h265", env={"KITE_PHONE_WINDOW": "scrcpy"}, run=run)
+    assert len(calls) == 2
+
+
+def test_own_window_draws_at_80_per_cent():
+    # the own window: 80 % of the screen's pixels a point, never under one
+    assert sessions.own_draw_scale(1.25) == 1.0      # the Fujitsu: one pixel a point
+    assert sessions.own_draw_scale(1.0) == 1.0       # the Chromebook: as it was
+    assert abs(sessions.own_draw_scale(2.0) - 1.6) < 1e-9
+    # the window's size in points stays: the display is 80 % in pixels and dpi
+    assert sessions.follow_display(1.0, 864, (411, 914)) == "408x776/160"

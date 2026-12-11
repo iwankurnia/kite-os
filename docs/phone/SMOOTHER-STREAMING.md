@@ -244,6 +244,49 @@ Expected gain (A): per-window CPU from most of a core to a few percent,
 several windows smooth at once, and less battery, which KiteOS's
 battery-first rule favours.
 
+### Built 2026-12-11 (option A): `kite-phone-window`
+
+KiteOS Phone's own window, `usr/lib/kite/phone/kite-phone-window` with
+`kitephone/client/`:
+
+- `protocol.py`, `control.py`, `server.py`, `android.py`, `geometry.py`:
+  the scrcpy-server protocol, ported from kite-phone-mac's Swift with its
+  tests (`tests/shell/test_phone_client.py`). `server.request_from_scrcpy_args`
+  takes the very options the agent gives scrcpy, so the agent only swaps
+  the program (`sessions.OWN_WINDOW`).
+- `video.py`: `appsrc ! h26xparse ! vah26xdec ! waylandsink`, the sink drawing
+  on a subsurface of the GTK 3 window's own Wayland surface (GTK's handles
+  through ctypes; waylandsink is given GTK's Wayland connection). Frames stay
+  on the graphics chip. GTK 3's own GL area (`gtkglsink`) was tried and
+  copied every frame (13 % of a core against 2.8 %).
+- `window.py`: a GTK 3 window without a title bar of its own, so kite-decor
+  draws KiteOS's (Back, fit); app id from `SDL_APP_ID`; click = touch, right
+  click = Back, middle = Home, touchscreen = touches, scroll as SDL's units
+  (kite-phone-keys has tuned the touchpad), typing as text; a following
+  window resizes the phone's display; "INFO: N fps" for the agent.
+- The agent asks `kite-phone-window --check CODEC` once per codec and uses it
+  where it answers yes (a VA-API decoder, waylandsink, a Wayland screen);
+  scrcpy elsewhere, and for a window that exits 75 (no picture). In the
+  agent's environment `KITE_PHONE_WINDOW=scrcpy` keeps scrcpy.
+
+Lessons from making it fit (owner's screenshots):
+- A subsurface's position applies only when its window commits, and a still
+  GTK window does not: the picture sat at the window's shadow corner until
+  focus changed. The picture now takes the whole area (the sink centres it
+  with bars, so its corner never moves) and the window is drawn again when
+  the sink's surface appears and as it settles.
+- The video buffer is timed by the quickest arrival of the last 4 s, not the
+  first frame (a late first frame held every frame after it: "touch very
+  delay"). GStreamer adds 15 ms (measured) on top of the buffer.
+
+Measured on the Fujitsu (Iris Xe), X on 5 GHz: 28–30 fps at 2.5–2.8 % of a
+core for the whole program, against stock scrcpy's 2.8 % (this CPU decodes
+easily either way); side by side on the same display with the same
+settings the owner found the own window better (2026-12-11). Not tried on
+the Chromebook yet, where the processor is the weak part.
+`tests/measure/phone-gpu.py` compares the two (`--display ID` for a phone
+window's display); `--display-id` in the client shows an existing display.
+
 ## Suggested order
 
 1. Measure (§1) on the Fujitsu and the Chromebook, write the numbers here.
