@@ -14,21 +14,21 @@
 		<option name="glide" type="double">
 			<_short>Touchpad scrolling glide</_short>
 			<_long>The share of the fingers' speed a phone window goes on scrolling at after they lift (0: no glide; the Mac's is 0.4).</_long>
-			<default>0.4</default>
+			<default>0.5</default>
 			<min>0</min>
 			<max>1</max>
 		</option>
 		<option name="glide_from" type="double">
 			<_short>Touchpad flick speed for a glide</_short>
 			<_long>How fast two fingers must move as they lift (points a second) for a phone window to go on scrolling: slower, it stops where the fingers left it.</_long>
-			<default>600</default>
+			<default>2200</default>
 			<min>0</min>
 			<max>10000</max>
 		</option>
 		<option name="glide_time" type="double">
 			<_short>Touchpad glide length</_short>
 			<_long>How quickly a phone window's glide after a flick dies away: the milliseconds its speed takes to fall to a third (iOS and macOS: about 500).</_long>
-			<default>250</default>
+			<default>500</default>
 			<min>20</min>
 			<max>3000</max>
 		</option>

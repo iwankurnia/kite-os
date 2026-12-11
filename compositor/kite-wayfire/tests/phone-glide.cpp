@@ -73,10 +73,10 @@ int main()
     // the glide: a share of the fingers' speed at the lift
     {
         uint32_t t = 0;
-        auto s = steady(8.0, 10, t);               // 8 points every 8 ms = 1 point a ms
+        auto s = steady(24.0, 10, t);              // 24 points every 8 ms = 3 points a ms, a flick
         const double v = s.lift(true, t + 8);
-        expect(near(v, g::DEFAULT_SHARE * 1.0 * g::DEFAULT_SPEED * g::SDL_UNIT / g::POINTS_PER_STEP),
-            "lift: 40 % of the fingers' speed, scaled");
+        expect(near(v, g::DEFAULT_SHARE * 3.0 * g::DEFAULT_SPEED * g::SDL_UNIT / g::POINTS_PER_STEP),
+            "lift: the default share of the fingers' speed, scaled");
         expect(s.lift(false, t + 8) == 0.0, "the other axis' stop starts no glide");
         expect(s.lift(true, t + g::REST_MS + 1) == 0.0, "fingers that rested before lifting: no glide");
     }
@@ -97,7 +97,7 @@ int main()
             bad.scroll(true, 4.0, 1000 + i * 8);
         }
 
-        expect(bad.lift(true, 1080) == 0.0, "glide_from out of range: the default (600)");
+        expect(bad.lift(true, 1080) == 0.0, "glide_from out of range: the default (2200)");
     }
     {
         g::gesture_t s;

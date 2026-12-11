@@ -185,9 +185,13 @@ put in KiteOS's own `wayfire.ini` or the plug-in default to keep it):
 | Option | Default | Meaning | How it was found |
 |---|---|---|---|
 | `scroll_speed` | 2.5 | times the Mac's pace (1 = 64 points of finger per Android scroll step, the page under the fingers) | 1 felt too slow; before, 6.4 (SDL's 10 points a step) |
-| `glide` | 0.4 | the glide's share of the fingers' speed at the lift | the Mac's `momentumShare` |
-| `glide_from` | 600 | points a second the fingers must move at the lift to glide: a slow scroll stops where it is | owner: momentum only for a fast scroll |
-| `glide_time` | 250 | ms for the glide's speed to fall to a third (iOS/macOS about 500) | owner: 500 ran on too long |
+| `glide` | 0.5 | the glide's share of the fingers' speed at the lift | the Mac's `momentumShare` is 0.4 |
+| `glide_from` | 2200 | points a second the fingers must move at the lift to glide: a slow scroll stops where it is | owner: momentum only for a fast scroll |
+| `glide_time` | 500 | ms for the glide's speed to fall to a third (as iOS/macOS) | 500 with a 600 cut-off ran on too long; with only hard flicks gliding, 500 felt right |
+
+The final values were set by the owner himself with a temporary slider
+window that rewrote `[kite-phone-keys]` while he scrolled X (2026-12-11);
+the four were tried in steps before that (2.5 / 0.4 / 600 / 250 and 350).
 
 Also fixed: the fingers' speed is taken over the last 80 ms; fingers still
 for 50 ms before lifting do not glide; new scrolling, a pointer movement or a
@@ -200,9 +204,9 @@ a glide runs (1.5 s at most).
 `/proc/<wayfire>/maps`) and keeps running. Sign out and in to try a new build.
 
 **For the other editions:** the Windows port (kite-phone-windows) scrolls a
-touchpad as a wheel today; the same four values and rules (finger pace,
-axis lock from the first 3 points, glide only from 600 points a second, 40 %
-of it, falling to a third in 250 ms) are what to port there. The Mac keeps
+touchpad as a wheel today; the same four values and rules (finger pace ×2.5,
+axis lock from the first 3 points, glide only from 2200 points a second, 50 %
+of it, falling to a third in 500 ms) are what to port there. The Mac keeps
 macOS's own momentum at 40 %.
 
 ## 4. The real fix: decode on the GPU (a week or more)

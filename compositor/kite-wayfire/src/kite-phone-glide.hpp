@@ -18,10 +18,11 @@
 //   the fingers lift), SDL makes none and Android does not fling a wheel
 //   step, so the page stopped dead. At the lift, the fingers' speed over the
 //   last VELOCITY_MS goes on at a share of it (kite-phone-keys/glide,
-//   DEFAULT_SHARE, the Mac's momentumShare) and slows away
-//   over kite-phone-keys/glide_time ms (DEFAULT_GLIDE_TIME, the time it
-//   takes to fall to a third; iOS and macOS take about 500, which felt too
-//   long here, owner, 2026-12-11), sent every TICK_MS.
+//   DEFAULT_SHARE; the Mac's momentumShare is 0.4) and slows away over
+//   kite-phone-keys/glide_time ms (DEFAULT_GLIDE_TIME, the time it takes to
+//   fall to a third, as iOS and macOS), sent every TICK_MS.
+//   The defaults were tuned by the owner with sliders on the Fujitsu
+//   (2026-12-11): speed 2.5, glide 0.5, from 2200 points a second, 500 ms.
 //   Fingers that rested REST_MS before lifting leave no glide, and so do
 //   fingers slower than kite-phone-keys/glide_from (DEFAULT_GLIDE_FROM points
 //   a second) at the lift: only a quick flick glides, a slow scroll stops
@@ -44,10 +45,10 @@ constexpr double SDL_UNIT        = 10.0;  // touchpad points SDL makes one wheel
 constexpr double POINTS_PER_STEP = 64.0;  // finger travel for one Android scroll step (the Mac's)
 constexpr double DEFAULT_SPEED   = 2.5;   // times the Mac's pace (tunable)
 constexpr double LOCK_POINTS     = 3.0;   // travel that decides the gesture's axis
-constexpr double DEFAULT_SHARE   = 0.4;   // the glide's share of the fingers' speed (the Mac's momentumShare)
-constexpr double DEFAULT_GLIDE_TIME = 250.0; // (ms) the glide's speed falls to a third (1/e) in this time (tunable)
+constexpr double DEFAULT_SHARE   = 0.5;   // the glide's share of the fingers' speed (tunable)
+constexpr double DEFAULT_GLIDE_TIME = 500.0; // (ms) the glide's speed falls to a third (1/e) in this time (tunable)
 constexpr int VELOCITY_MS        = 80;    // the fingers' speed is taken over this long before the lift
-constexpr double DEFAULT_GLIDE_FROM = 600.0; // (points a second) slower fingers at the lift: no glide (tunable)
+constexpr double DEFAULT_GLIDE_FROM = 2200.0; // (points a second) slower fingers at the lift: no glide (tunable)
 constexpr int REST_MS            = 50;    // fingers still this long before lifting: no glide
 constexpr int TICK_MS            = 16;    // a glide step this often
 constexpr int GLIDE_MAX_MS       = 1500;  // and never longer

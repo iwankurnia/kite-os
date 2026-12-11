@@ -1635,7 +1635,8 @@ change (one IPC read 100 ms after it), and the touch hold is one timer only afte
    buffer now follows five minutes of pings (next windows only, at most
    250 ms), Battery saver 25 fps, fewer pixels tried and taken back, and the
    touchpad glide in phone windows (plug-ins 0.5.23: finger pace ×2.5, one
-   axis, a glide only after a quick flick, 250 ms). Needs a release:
+   axis, a glide only after a hard flick, 2200 points a second, 50 %, 500 ms;
+   tuned by the owner with sliders). Needs a release:
    build-compositor.yml first, then kite-phone and the plug-ins. Next: port
    the glide's values to the Windows edition (SMOOTHER-STREAMING §3), then
    §4 (VA-API decoding).
