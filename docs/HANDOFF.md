@@ -1551,6 +1551,41 @@ between paired device and new device". Asked which page: Quick settings only; Se
   repo with sample devices; not tried live before the release (no sudo in the session).
 - **Battery:** less than before: no discovery unless Refresh is pressed.
 
+## Phone picture quality and the laptop's own Wi-Fi (2026-12-12, released in 2.1.33: kite-phone 1.3.4, plug-ins 0.5.26)
+
+Owner: "in the title bar of an app stream I can reduce the quality by percent manually". His answers: the
+percentage is **resolution** ("agent can request smaller resolution and scale in the laptop"), for **that window
+only**, **80 % by default** at every open, a **new button with a menu of steps**.
+- **Button** (kite-decor `button_t::QUALITY`, a gauge, left of the keys button, app windows only like the fit
+  switch): runs `phonectl quality APP-ID` → agent `QualityMenu` → SIGUSR2 to the own window → `quality_menu`
+  (Gtk.Menu, steps `sessions.QUALITY_STEPS` 100…50, the window's own ticked). A step chosen is printed as
+  `QUALITY: N`; the agent (`session_line`) reopens the window at N like the fit switch (`s.reopen`), and
+  `start_session(quality=)` carries it over the reopen (the fit switch's too). A new open starts at the default.
+  scrcpy windows get a message (they draw at the screen's pixels).
+- **How fewer pixels:** the step is the own window's draw scale (`own_draw_scale(scale, quality)`, replacing the
+  fixed `OWN_DRAW_SHARE` 0.8): the phone display is made at scale × N % pixels a point and a lower dpi, so the
+  layout in dp stays; `KITE_PHONE_DRAW` and `KITE_PHONE_QUALITY` go to the window. `MIN_DRAW` 0.5 (80 dpi);
+  `display_size`/`follow_display` now accept scales under one. **Default** (`default_quality`): 80, or the next
+  step that keeps one pixel a point, so a 1x screen (the Chromebook) stays at 100 = as before; 1.25x = 80 = 1.0
+  as before.
+- **Checked on the Fujitsu** (Infinix over Wi-Fi): X at 60 % reopened from his pick in the gauge's menu, phone
+  display 312 × 584 / 120 dpi (80 %: 408 × 776 / 160); Files by Google captured from the phone at 80 % and 60 %
+  had the same layout. Not tried: resizing a window at 60 % (relies on scrcpy keeping the display's dpi on a
+  flex resize). Phone Settings on the Infinix is oversized on any virtual display (it sizes from the main screen).
+- **The laptop's own Wi-Fi** (from the "App stream resolution" session's findings; owner chose the values): the
+  Fujitsu's AX201 has channel 36 disabled (regdom 00), so it sits on Residence3 2.4 GHz while the phone is on
+  5 GHz at 259 Mbit/s; a 6 Mbit/s stream queued on the laptop's leg (pings 8–437 ms while streaming).
+  `sessions.host_wifi` reads the default route's interface (`/proc/net/route`) and, only if it is wireless,
+  `iw dev IF link` (freq, tx bitrate; iw comes with kite-shell), in `measure_link` (before a window, once a
+  minute while streaming: no new timer). `bit_rate`/`stream_profile` take `slower_link` (phone's or laptop's) and
+  cap at `HOST_24GHZ_MOST_MBPS` 3 while the laptop is on 2.4 GHz; under 20 Mbit/s the laptop link is poor (20 fps,
+  64K audio). A gateway ping was left out (the pings to the phone already cross the laptop's leg); no hint text
+  (his choice). Checked: X at 3M / 30 fps, the laptop received 3.2 Mbit/s over 10 s (6.6 before).
+- **Tests:** tests/shell/test_phone_core.py, test_phone_agent.py (258 phone tests with a stand-in runner, no
+  pytest on the Fujitsu); plug-ins compiled and their meson tests passed in run 48862911937.
+- **Battery:** lower quality steps send fewer pixels (less encoding on the phone, less Wi-Fi); the 3 Mbit/s cap
+  halves the radio's work on 2.4 GHz. One extra `iw` call per link measurement; nothing new runs while idle.
+
 ## Open to-do list
 
 0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;
