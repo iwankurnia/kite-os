@@ -16,7 +16,7 @@ chip where it can). Frame rate and bit rate follow the power mode in
 /run/kite/power, read when the app is opened:
   ac / full   30 fps, 4 Mbit/s
   balanced    30 fps, 4 Mbit/s
-  saving      25 fps, 2 Mbit/s
+  saving      30 fps, 2 Mbit/s
 30 at most (owner, 2026-12-08): over a busy 2.4 GHz link (an Infinix on
 channel 1: ping 8 to 420 ms) 60 fps at 8 Mbit/s stuttered; half the frames
 need half the air time. The bit rate follows the connection (bit_rate): a
@@ -37,10 +37,10 @@ PROFILES = {
     "full": (30, "8M"),
     "ac": (30, "8M"),
     "balanced": (30, "4M"),
-    # 25 fps in Battery saver (owner, 2026-12-11; was 15, then 30 at 80 %
-    # of the pixels, which he took back): smoother, still under the 30 and
-    # 60 of the other modes, at the same 2 Mbit/s
-    "saving": (25, "2M"),
+    # 30 fps in Battery saver (owner, 2026-12-11: "on battery saver cap app
+    # stream to 30fps"; was 15, then 25 the same day), the same as Wi-Fi in
+    # the other modes; only the cable's 60 stays above it. 2 Mbit/s as before.
+    "saving": (30, "2M"),
 }
 PHONE_DP = (360, 640)
 TITLE_ROOM = 90            # title bar, taskbar and a margin, in screen points
@@ -353,7 +353,7 @@ def stream_profile(mode, how="wifi", link_mbps=None, quality=None):
         a buffer as long as the slow round trips of the last minutes came
         late (pooled_quality's spread; ping's jitter without it): none on a
         clean link, at most WIFI_VIDEO_BUFFER_MOST, 50 when not measured yet;
-      - Battery saver keeps its 25 fps and 2 Mbit/s either way.
+      - Battery saver keeps its 30 fps and 2 Mbit/s either way.
     QUALITY: parse_ping's numbers, or None when not measured."""
     rate = bit_rate(mode, how, link_mbps, quality)
     if mode == "saving":

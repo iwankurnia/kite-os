@@ -1633,7 +1633,7 @@ change (one IPC read 100 ms after it), and the touch hold is one timer only afte
    **2026-12-11 on the Fujitsu (committed, not released):** measured (the
    link, not decoding, is what stutters; 5 GHz is the big gain), the video
    buffer now follows five minutes of pings (next windows only, at most
-   250 ms), Battery saver 25 fps, fewer pixels tried and taken back, and the
+   250 ms), Battery saver 30 fps, fewer pixels tried and taken back, and the
    touchpad glide in phone windows (plug-ins 0.5.23: finger pace ×2.5, one
    axis, a glide only after a hard flick, 2200 points a second, 50 %, 500 ms;
    tuned by the owner with sliders). Needs a release:

@@ -132,7 +132,7 @@ What this changes:
   window already open is never restarted (owner). Seen live: 40 to 70 ms on
   2.4 GHz, 0 to 20 ms once the phone moved to `Residence3_5G` 5 GHz (pings
   3/8/40 ms, frame delay p50 5 ms: the biggest gain measured).
-- **Battery saver: 25 fps** (owner; was 15) at the same 2 Mbit/s.
+- **Battery saver: 30 fps** (owner; was 15, briefly 25) at the same 2 Mbit/s.
 - **Fewer pixels: tried and taken back.** 70 % in Battery saver (as the Mac),
   then 80 % in every mode, were built (stock scrcpy can only use points or
   the screen's pixels, so 1 pixel a point on a 125 % screen); the owner took

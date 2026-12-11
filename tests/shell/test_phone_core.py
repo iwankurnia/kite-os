@@ -189,7 +189,7 @@ def test_power_modes(tmp_path):
 def test_scrcpy_args():
     a = sessions.scrcpy_args("emulator-5554", "com.whatsapp", "WhatsApp", "saving")
     assert "--serial=emulator-5554" in a and "--start-app=com.whatsapp" in a
-    assert "--max-fps=25" in a and "--new-display=360x640/160" in a and "--flex-display" in a
+    assert "--max-fps=30" in a and "--new-display=360x640/160" in a and "--flex-display" in a
     assert "--no-vd-system-decorations" in a
     # typing works from a real keyboard and from KiteOS's on-screen one (text)
     assert "--keyboard=sdk" in a and "--prefer-text" in a and "--display-ime-policy=hide" in a
@@ -571,7 +571,7 @@ def test_stream_adjusts_to_the_connection():
     infinix = sessions.parse_ping(PING)                      # 2.4 GHz, 65 Mbit/s, jitter 57 ms
     assert sessions.stream_profile("ac", "wifi", 65, infinix) == (30, "6M", 60)
     assert sessions.stream_profile("ac", "cable") == (60, "16M", 0)          # steady: the best
-    assert sessions.stream_profile("saving", "cable") == (25, "2M", 0)       # 25 in Battery saver
+    assert sessions.stream_profile("saving", "cable") == (30, "2M", 0)       # 30 in Battery saver
     clean = {"rtt": 4.0, "jitter": 2.0, "loss": 0.0}
     # Wi-Fi as before 2.1.9 (owner, 2026-12-09): 30 fps and 6 Mbit/s at most, the cable keeps 60 and 16
     assert sessions.stream_profile("ac", "wifi", 400, clean) == (30, "6M", 0)
@@ -581,11 +581,11 @@ def test_stream_adjusts_to_the_connection():
     assert sessions.stream_profile("ac", "wifi", 65, dict(jittery, jitter=900.0))[2] == 250   # the most
     poor = {"rtt": 90.0, "jitter": 40.0, "loss": 6.0}
     assert sessions.stream_profile("ac", "wifi", 19, poor) == (20, "2M", 40)
-    assert sessions.stream_profile("saving", "wifi", 65, infinix) == (25, "2M", 60)
+    assert sessions.stream_profile("saving", "wifi", 65, infinix) == (30, "2M", 60)
     assert sessions.stream_profile("ac", "wifi", None, None) == (30, "4M", 50)   # not measured yet
     a = sessions.scrcpy_args("s", "com.x", "X", "ac", fps=20, rate="2M", buffer_ms=40)
     assert "--max-fps=20" in a and "--video-bit-rate=2M" in a and "--video-buffer=40" in a
-    assert "--max-fps=25" in sessions.scrcpy_args("s", "com.x", "X", "saving", fps=60)   # never above the mode
+    assert "--max-fps=30" in sessions.scrcpy_args("s", "com.x", "X", "saving", fps=60)   # never above the mode
 
 
 def test_connected_says_whether_the_computer_shows_apps():
