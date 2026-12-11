@@ -1288,7 +1288,7 @@ def _make_card(app):
         Settings at the bottom."""
 
         def __init__(self, card, title, settings_page, settings_text, switch=True, on_refresh=None,
-                     settings_argv=None):
+                     settings_argv=None, settings_app=None):
             super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             css(self, "chooser")
             self.card = card
@@ -1335,7 +1335,10 @@ def _make_card(app):
             self.pack_start(self.empty, False, False, 0)
             more = css(Gtk.Button(), "link-row")
             more.add(label(settings_text, xalign=0))
-            more.connect("clicked", lambda _b: card.launch(settings_argv or ["kite-settings", settings_page]))
+            if settings_app:
+                more.connect("clicked", lambda _b: card.launch_app(settings_app))
+            else:
+                more.connect("clicked", lambda _b: card.launch(settings_argv or ["kite-settings", settings_page]))
             self.pack_end(more, False, False, 0)
 
         def searching(self, on):
@@ -2000,7 +2003,9 @@ def _make_card(app):
         phone takes it into use; the one in use is marked."""
 
         def __init__(self, card):
-            super().__init__(card, "Phone", "", "Open Phone", settings_argv=["kite-phone"])
+            # Through its .desktop file: the app lives in /usr/lib/kite/phone,
+            # not on PATH (a bare "kite-phone" opened nothing).
+            super().__init__(card, "Phone", "", "Open Phone", settings_app="org.kiteos.Phone.desktop")
 
         def entered(self):
             self.refresh()
@@ -3165,6 +3170,18 @@ def _make_card(app):
         def launch(self, argv):
             self.close()
             run(argv)
+
+        def launch_app(self, desktop_id):
+            """Start an app by its .desktop file, as Start does."""
+            self.close()
+            try:
+                info = Gio.DesktopAppInfo.new(desktop_id)
+                if info:
+                    info.launch([], None)
+                else:
+                    print("kiteshell.quick: no %s" % desktop_id)
+            except (GLib.Error, TypeError) as e:
+                print("kiteshell.quick: %s" % e)
 
         def toggle_wifi(self):
             network = self.status.network
