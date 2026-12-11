@@ -410,7 +410,8 @@ def test_display_follows_screen_scale():
     assert sessions.display_size(1.25) == "448x800/200"                 # multiples of 8
     assert sessions.display_size(1, room=700) == "344x608/152"          # a short screen: all of it smaller
     assert sessions.display_size(1, room=300) == "216x384/96"           # never under 0.6 point per dp
-    assert sessions.display_size(0.5) == "360x640/160" and sessions.display_size(None) == "360x640/160"
+    assert sessions.display_size(0.25) == "176x320/80"                   # never under half a pixel a point
+    assert sessions.display_size(None) == "360x640/160"
 
 
 def test_windows_take_the_phones_shape():
@@ -736,3 +737,25 @@ def test_own_window_draws_at_80_per_cent():
     assert abs(sessions.own_draw_scale(2.0) - 1.6) < 1e-9
     # the window's size in points stays: the display is 80 % in pixels and dpi
     assert sessions.follow_display(1.0, 864, (411, 914)) == "408x776/160"
+
+
+def test_picture_quality_per_window():
+    # the title bar's quality menu (owner, 2026-12-12): the phone draws at a
+    # share of the screen's pixels, the window keeps its size in points
+    assert sessions.QUALITY_STEPS == (100, 90, 80, 70, 60, 50)
+    # 80 % when the window opens, unless that is under one pixel a point
+    assert sessions.default_quality(1.25) == 80        # the Fujitsu: as before (1.0)
+    assert sessions.default_quality(1.0) == 100        # the Chromebook: as before (1.0)
+    assert sessions.default_quality(1.2) == 90         # the next step that keeps one pixel a point
+    assert sessions.default_quality(2.0) == 80
+    # a step chosen by hand goes under one pixel a point, never under half
+    assert sessions.own_draw_scale(1.25, 60) == 0.75
+    assert sessions.own_draw_scale(1.0, 50) == 0.5
+    assert sessions.own_draw_scale(1.0, 10) == sessions.MIN_DRAW == 0.5
+    assert sessions.own_draw_scale(1.25, 100) == 1.25
+    # the same layout in dp, fewer pixels: 60 % of 1.25 draws 0.75 a point
+    assert sessions.follow_display(0.75, None, (411, 914)) == "312x688/120"
+    # the window's answer from its menu
+    assert sessions.quality_of("QUALITY: 60") == 60
+    assert sessions.quality_of("QUALITY: 65") is None          # not a step
+    assert sessions.quality_of("INFO: 30 fps") is None and sessions.quality_of(None) is None

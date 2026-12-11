@@ -43,6 +43,9 @@ PROFILES = {
     "saving": (30, "2M"),
 }
 PHONE_DP = (360, 640)
+# The fewest pixels a point a phone display is drawn at (the quality menu's
+# lowest step on a 1x screen): 80 dpi.
+MIN_DRAW = 0.5
 TITLE_ROOM = 90            # title bar, taskbar and a margin, in screen points
 
 
@@ -53,7 +56,7 @@ def display_size(scale=1.0, room=None, phone_dp=None):
     as tall as ROOM (the screen's free height, in points) allows: one dp is
     at most one point. Shown pixel for pixel at SCALE. Sizes are multiples
     of 8 (video encoders want that)."""
-    scale = min(max(float(scale or 1.0), 1.0), 4.0)
+    scale = min(max(float(scale or 1.0), MIN_DRAW), 4.0)
     w_dp, h_dp = phone_dp or PHONE_DP
     k = 1.0                                   # points per dp
     if room:
@@ -108,7 +111,7 @@ def follow_display(scale=1.0, room=None, phone_dp=None):
     """A following display's WIDTHxHEIGHT/DPI: one dp a point at SCALE
     (KiteOS's own size), the phone's width in dp, its height or what the
     screen's free height ROOM allows (not under 320 dp), multiples of 8."""
-    scale = min(max(float(scale or 1.0), 1.0), 4.0)
+    scale = min(max(float(scale or 1.0), MIN_DRAW), 4.0)
     w_dp, h_dp = phone_dp or PHONE_DP
     if room:
         h_dp = min(h_dp, max(320, int(float(room) - TITLE_ROOM)))
@@ -800,18 +803,47 @@ def parse_timeout(text):
 # KITE_PHONE_WINDOW=scrcpy in the agent's environment keeps scrcpy.
 OWN_WINDOW = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "kite-phone-window")
 OWN_WINDOW_NO_PICTURE = 75
-# In its own window the phone draws at 80 % of the screen's pixels a point,
-# never under one, and the graphics chip scales the picture up (owner,
-# 2026-12-11: "put back 80% laptop resolution render"; as KiteOS Phone for
-# macOS, which draws at 70 %). scrcpy can follow a window only in the
-# screen's pixels or in points, so its windows keep the screen's pixels.
-OWN_DRAW_SHARE = 0.8
+# In its own window the phone draws at a share of the screen's pixels a
+# point, and the graphics chip scales the picture up (owner, 2026-12-11: "put
+# back 80% laptop resolution render"; as KiteOS Phone for macOS, which draws
+# at 70 %). The share is the window's picture quality, chosen from the title
+# bar's quality button (owner, 2026-12-12: "reduce the quality by percent
+# manually"), for that window only: each window opens at DEFAULT_QUALITY
+# again. The layout stays (the same dp, fewer pixels at a lower dpi); the
+# frame rate and bit rate are the connection's as before. scrcpy can follow a
+# window only in the screen's pixels or in points, so its windows keep the
+# screen's pixels and have no quality menu.
+QUALITY_STEPS = (100, 90, 80, 70, 60, 50)
+DEFAULT_QUALITY = 80
+QUALITY_RE = re.compile(r"^QUALITY: (\d+)$")
 
 
-def own_draw_scale(scale=1.0):
-    """The pixels a point an own window's phone display is made at."""
+def default_quality(scale=1.0):
+    """A window's quality when it opens: DEFAULT_QUALITY, or the next step
+    up that still draws one pixel a point (a 1x screen, the Chromebook: 100,
+    as before 2026-12-12)."""
     scale = min(max(float(scale or 1.0), 1.0), 4.0)
-    return max(1.0, scale * OWN_DRAW_SHARE)
+    for q in sorted(s for s in QUALITY_STEPS if s >= DEFAULT_QUALITY):
+        if scale * q / 100.0 >= 1.0 - 1e-9:
+            return q
+    return 100
+
+
+def own_draw_scale(scale=1.0, quality=None):
+    """The pixels a point an own window's phone display is made at: QUALITY
+    per cent of the screen's (default_quality when not given), never under
+    MIN_DRAW."""
+    scale = min(max(float(scale or 1.0), 1.0), 4.0)
+    q = default_quality(scale) if quality is None else quality
+    return max(MIN_DRAW, scale * q / 100.0)
+
+
+def quality_of(line):
+    """The own window's answer from its quality menu ("QUALITY: 60") -> 60;
+    None for any other line or a share that is not a step."""
+    m = QUALITY_RE.match((line or "").strip())
+    q = int(m.group(1)) if m else None
+    return q if q in QUALITY_STEPS else None
 
 
 def own_window_works(codec, env=None, run=None):

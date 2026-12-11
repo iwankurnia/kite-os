@@ -897,7 +897,7 @@ def test_fit_switch_reopens_the_app_the_other_way(tmp_path, monkeypatch):
     fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
     a.on_devices([dev("AQ1")])
     started = []
-    monkeypatch.setattr(a, "start_session", lambda pid, pkg, serial: started.append((pid, pkg, serial)))
+    monkeypatch.setattr(a, "start_session", lambda pid, pkg, serial, **kw: started.append((pid, pkg, serial)))
     s = ag.Session("aq1serial", "com.a", "A", "AQ1")
     s.started = ag.time.monotonic()
 
@@ -922,6 +922,78 @@ def test_fit_switch_reopens_the_app_the_other_way(tmp_path, monkeypatch):
     a.on_session_end(s.proc, None, s)
     assert started == [("aq1serial", "com.a", "AQ1")] and not a.messages   # reopened, quietly
     assert a.m_ToggleFit("aq1serial", "com.a") == "window" and sessions.kept_phone_size() == set()
+
+
+def test_quality_button_reaches_the_own_window(tmp_path, monkeypatch):
+    # the title bar's quality button: SIGUSR2 to KiteOS Phone's own window
+    # (its menu of steps); scrcpy's windows cannot draw fewer pixels
+    import signal as sig
+    a, fake = make(tmp_path, monkeypatch)
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    a.spawn = lambda s: None
+    a.m_LaunchApp("aq1serial", "com.x")
+    s = a.sessions[("aq1serial", "com.x")]
+
+    class Proc:
+        def __init__(self):
+            self.sent = []
+
+        def send_signal(self, n):
+            self.sent.append(n)
+
+    s.proc, s.own = Proc(), True
+    a.m_QualityMenu("aq1serial", "com.x")
+    assert s.proc.sent == [sig.SIGUSR2]
+    s.own = False
+    a.m_QualityMenu("aq1serial", "com.x")
+    assert s.proc.sent == [sig.SIGUSR2] and "own window" in a.messages[-1][1]
+
+
+def test_quality_chosen_reopens_this_window_only(tmp_path, monkeypatch):
+    # the window answers "QUALITY: N": it reopens at N, quietly; the next
+    # time the app is opened it is back at the default (owner, 2026-12-12)
+    a, fake = make(tmp_path, monkeypatch)
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    started = []
+    monkeypatch.setattr(a, "start_session",
+                        lambda pid, pkg, serial, quality=None: started.append((pkg, quality)))
+    s = ag.Session("aq1serial", "com.a", "A", "AQ1")
+    assert s.quality is None                        # the default, decided when it opens
+    s.started = ag.time.monotonic()
+    s.own, s.quality = True, 80
+
+    class Proc:
+        signals = []
+
+        def send_signal(self, n):
+            self.signals.append(n)
+
+        def wait_finish(self, res):
+            pass
+
+        def get_if_exited(self):
+            return True
+
+        def get_exit_status(self):
+            return 0
+    s.proc = Proc()
+    a.sessions[("aq1serial", "com.a")] = s
+    a.session_line(s, "QUALITY: 80")                # the same: nothing happens
+    assert Proc.signals == []
+    a.session_line(s, "QUALITY: 60")
+    assert Proc.signals == [ag.signal.SIGTERM] and s.quality == 60 and s.reopen
+    assert "QUALITY" not in s.log
+    a.on_session_end(s.proc, None, s)
+    assert started == [("com.a", 60)] and not a.messages
+    # the fit switch's reopen keeps the window's quality too
+    s2 = ag.Session("aq1serial", "com.b", "B", "AQ1")
+    s2.started, s2.own, s2.quality, s2.proc = ag.time.monotonic(), True, 70, Proc()
+    a.sessions[("aq1serial", "com.b")] = s2
+    a.m_ToggleFit("aq1serial", "com.b")
+    a.on_session_end(s2.proc, None, s2)
+    assert started[-1] == ("com.b", 70)
 
 
 def bundle(icons):
@@ -1027,7 +1099,7 @@ def test_closed_window_closes_the_app_on_the_phone(tmp_path, monkeypatch):
     s2 = ag.Session("aq1serial", "com.x.y", "X", "AQ1")
     s2.started, s2.reopen = ag.time.monotonic() - 60, True     # the fit switch: it opens again at once
     a.sessions[("aq1serial", "com.x.y")] = s2
-    monkeypatch.setattr(a, "start_session", lambda *x: None)
+    monkeypatch.setattr(a, "start_session", lambda *x, **kw: None)
     a.on_session_end(Proc(), None, s2)
     assert not [c for c in fake.calls if len(c) > 2 and "am stack remove" in str(c[2])]
 

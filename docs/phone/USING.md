@@ -66,6 +66,12 @@ phonectl connect ADDR            # an already-paired phone at ip:port
   (for apps such as TikTok that come out too big when they follow it). The app reopens the new way, and KiteOS
   remembers the choice for that app (`~/.config/kite/phone-fit`, or `phonectl fit APP-ID`). The button beside
   it shows the app on the **whole screen**; **F11** brings the window back.
+- **Picture quality:** the gauge button (left of the keyboard button) opens a menu of steps, 100 % to 50 %. The
+  phone then draws that share of your screen's pixels and the window scales it up: the layout stays the same,
+  the picture gets softer and the phone and Wi-Fi carry less. The app reopens at the step you chose (about a
+  second). It is for that window only: every app opens at **80 %** again next time (100 % on a screen at 1x,
+  where 80 % would be under one pixel a point). `phonectl quality APP-ID` opens the same menu. Only in KiteOS
+  Phone's own window, not where the phone's apps show through scrcpy.
 - **The phone's own screen:** click the phone in the Phone app (it shows your wallpaper) or choose **Phone screen**
   in Start: its whole screen in a window, the KiteOS lock out of the way until you close it.
 - **What the phone plays** shows under the phone in the Phone app and in Quick settings, with previous, play/pause

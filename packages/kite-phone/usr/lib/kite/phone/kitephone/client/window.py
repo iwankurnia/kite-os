@@ -163,6 +163,13 @@ class PhoneWindow:
         self.note_pop = None
         self.note_id = 0
         self.editor = None              # the key editor while it is open (editor.KeyEditor)
+        # the picture quality the phone draws at, in per cent (the agent's
+        # KITE_PHONE_QUALITY); a step chosen in quality_menu goes back to the
+        # agent, which opens the window again at it
+        try:
+            self.quality = int(os.environ.get("KITE_PHONE_QUALITY") or 0) or None
+        except ValueError:
+            self.quality = None
         if self.package:
             self.keys = keyplan.KeyMapper(session.send, lambda: self.frame, self.schedule)
             self.load_keys()
@@ -480,6 +487,40 @@ class PhoneWindow:
         self.win.present()
         return True
 
+    def quality_menu(self, *args):
+        """The title bar's quality button (phonectl quality -> SIGUSR2): the
+        steps, the window's own ticked. A step chosen is printed for the
+        agent ("QUALITY: 60"), which opens the window again at it."""
+        if not self.package:
+            return True
+        from kitephone import sessions
+        Gtk = self.Gtk
+        menu = Gtk.Menu()
+        head = Gtk.MenuItem(label="Picture quality")
+        head.set_sensitive(False)
+        menu.append(head)
+        group = None
+        for q in sessions.QUALITY_STEPS:
+            item = Gtk.RadioMenuItem.new_with_label_from_widget(group, "%d %%" % q)
+            group = group or item
+            item.set_active(q == self.quality)
+            item.connect("activate", self.on_quality, q)
+            menu.append(item)
+        menu.show_all()
+        menu.attach_to_widget(self.area, None)
+        # under the title bar's quality button: kite-decor's seventh 46-point
+        # cell from the right (close, maximise, minimise, full screen, fit, keys)
+        a = self.area.get_allocation()
+        r = self.Gdk.Rectangle()
+        r.x, r.y, r.width, r.height = max(0, a.width - 7 * 46), 0, 46, 1
+        menu.popup_at_rect(self.area.get_window(), r, self.Gdk.Gravity.NORTH_WEST, self.Gdk.Gravity.NORTH_WEST, None)
+        self.win.present()
+        return True
+
+    def on_quality(self, item, q):
+        if item.get_active() and q != self.quality:
+            log("QUALITY", "%d" % q)
+
     def edit_keys(self):
         """Edit keys...: the editor over the picture; Done or Escape saves."""
         if not self.keys or self.editor is not None:
@@ -574,7 +615,7 @@ def main(argv=None):
         scale = float(os.environ.get("KITE_PHONE_DRAW") or 0)
     except ValueError:
         scale = 0
-    scale = scale if scale >= 1.0 else (sessions.screen()[0] or 1.0)
+    scale = scale if scale >= sessions.MIN_DRAW else (sessions.screen()[0] or 1.0)
     adb = os.environ.get("ADB") or "adb"
     server_path = os.environ.get("SCRCPY_SERVER_PATH") or "/usr/lib/kite/phone/tools/scrcpy-server"
     session = Session(request, adb, server_path, dict(os.environ))
@@ -597,6 +638,7 @@ def main(argv=None):
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, window.quit, 0)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, window.quit, 0)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, window.keys_menu)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, window.quality_menu)
 
     def no_picture():
         if window.first_frame_at is None and not session.closing:

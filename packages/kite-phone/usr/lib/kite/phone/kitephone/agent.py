@@ -91,6 +91,7 @@ XML = """
     <method name="MediaKey"><arg name="phone" type="s"/><arg name="key" type="s"/></method>
     <method name="ToggleFit"><arg name="phone" type="s"/><arg name="package" type="s"/><arg type="s" direction="out"/></method>
     <method name="KeysMenu"><arg name="phone" type="s"/><arg name="package" type="s"/></method>
+    <method name="QualityMenu"><arg name="phone" type="s"/><arg name="package" type="s"/></method>
     <method name="SetRinger"><arg name="phone" type="s"/><arg name="mode" type="s"/></method>
     <method name="SetVolume"><arg name="phone" type="s"/><arg name="level" type="s"/></method>
     <method name="SetActivePhone"><arg name="phone" type="s"/></method>
@@ -125,11 +126,12 @@ class Session:
         self.codec = None       # the video codec this window streams in
         self.splash_until = 0.0
         self.audio = True
-        self.reopen = False     # closed to open again the other way (ToggleFit)
+        self.reopen = False     # closed to open again the other way (ToggleFit, a quality step)
         self.on_phone = None    # {"task", "display"} while a protected video sends it to the phone's screen
         self.handing = False    # moving it there or back now
         self.fps = None         # frames shown in the last second (scrcpy --print-fps)
         self.own = False        # in KiteOS Phone's own window (sessions.OWN_WINDOW), not scrcpy
+        self.quality = None     # its picture quality in per cent (sessions.QUALITY_STEPS; None: the default)
         self.fps_at = 0.0
 
 
@@ -435,7 +437,9 @@ class Agent(extras.PhoneExtras):
                 if key not in self.sessions:
                     self.start_session(key[0], key[1], serial)
 
-    def start_session(self, phone_id, package, serial):
+    def start_session(self, phone_id, package, serial, quality=None):
+        """QUALITY: the window's picture quality when it reopens (the quality
+        menu, the fit switch); a window opened anew starts at the default."""
         key = (phone_id, package)
         label = package
         for a in self.reg.apps(phone_id):
@@ -443,6 +447,7 @@ class Agent(extras.PhoneExtras):
                 label = a["label"]
         sessions.write_desktop(phone_id, package, label, self.reg.phones[phone_id].get("name", "Phone"))
         s = Session(phone_id, package, label, serial)
+        s.quality = quality
         # the sound comes from a session of its own (sound_on), never a
         # window: closing a window then leaves it where it is
         s.audio = False
@@ -554,6 +559,20 @@ class Agent(extras.PhoneExtras):
             self.message("info", "Mapped keys need KiteOS Phone's own window, which this computer cannot show.")
             return
         s.proc.send_signal(signal.SIGUSR1)
+
+    def m_QualityMenu(self, phone_id, package):
+        """The title bar's quality button (kite-decor): the window's menu of
+        quality steps, which its own window shows when sent SIGUSR2; a step
+        chosen comes back as a line (session_line). scrcpy's windows draw at
+        the screen's pixels and have no quality menu."""
+        self.need_phone(phone_id)
+        s = self.sessions.get((phone_id, package))
+        if not s or not s.proc:
+            raise Failure("NotOpen", "That app is not open.")
+        if not s.own:
+            self.message("info", "Picture quality needs KiteOS Phone's own window, which this computer cannot show.")
+            return
+        s.proc.send_signal(signal.SIGUSR2)
 
     def m_Forget(self, phone_id):
         self.need_phone(phone_id)
@@ -1348,9 +1367,13 @@ class Agent(extras.PhoneExtras):
                                   server_path=adbmod.tool("scrcpy-server"))
         scale, room = sessions.screen()
         if s.own:
-            # the phone draws fewer pixels; the window keeps its size in points
-            scale = sessions.own_draw_scale(scale)
+            # the phone draws fewer pixels (the window's quality); the window
+            # keeps its size in points
+            if s.quality is None:
+                s.quality = sessions.default_quality(scale)
+            scale = sessions.own_draw_scale(scale, s.quality)
             env["KITE_PHONE_DRAW"] = "%.4f" % scale
+            env["KITE_PHONE_QUALITY"] = "%d" % s.quality
         if s.package == sessions.SCREEN:
             window = sessions.new_display(self.phone_screen(s.phone_id), scale, room, follow=False)[1]
             argv = [program] + sessions.mirror_args(
@@ -1547,13 +1570,25 @@ class Agent(extras.PhoneExtras):
             return
         if line is None:
             return
+        self.session_line(s, line)
+        stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.on_session_line, s)
+
+    def session_line(self, s, line):
+        """One line from a window: its frame rate, a quality step chosen in
+        its menu (the window reopens at it, as the fit switch does), or
+        anything else for the log."""
         fps = sessions.fps_of(line)
+        quality = sessions.quality_of(line)
         if fps is not None:
             s.fps, s.fps_at = fps, time.monotonic()     # not kept in the log: it would push errors out
             self.measure_while_streaming(s)
+        elif quality is not None:
+            if quality != s.quality and s.proc and not s.closing:
+                s.quality = quality
+                s.closing = s.reopen = True
+                s.proc.send_signal(signal.SIGTERM)
         else:
             s.log = (s.log + line + "\n")[-8192:]
-        stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.on_session_line, s)
 
     def on_session_end(self, proc, res, s):
         try:
@@ -1610,7 +1645,7 @@ class Agent(extras.PhoneExtras):
         if not ok and not s.closing:
             self.message("error", "%s: %s" % (s.label, sessions.failure_reason(s.log)), notify=True)
         if s.reopen and key not in self.sessions and self.serial_of(s.phone_id):
-            self.start_session(s.phone_id, s.package, self.serial_of(s.phone_id))
+            self.start_session(s.phone_id, s.package, self.serial_of(s.phone_id), quality=s.quality)
         self.last_call = time.monotonic()
         self.changed()
 

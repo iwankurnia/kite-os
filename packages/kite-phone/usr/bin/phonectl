@@ -20,6 +20,8 @@ launchers in Start and on the taskbar run).
                                  APP-ID is its window's, phone.<phone>.<package>)
   phonectl keys APP-ID           that window's mapped keys menu (the title
                                  bar's keyboard button)
+  phonectl quality APP-ID        that window's picture quality menu (the title
+                                 bar's quality button; that window only)
   phonectl set screen-off on|off the phone's own screen dark while its apps are open
   phonectl set sound on|off      the phone's sound plays on this computer
   phonectl start                 start the phone agent if a phone is paired
@@ -213,6 +215,12 @@ def main(argv):
         if len(parts) != 3 or parts[0] != "phone":
             raise SystemExit("phonectl keys phone.<phone>.<package>")
         call(p, "KeysMenu", parts[1], parts[2])
+        return 0
+    if cmd == "quality":
+        parts = rest[0].split(".", 2) if len(rest) == 1 else []
+        if len(parts) != 3 or parts[0] != "phone":
+            raise SystemExit("phonectl quality phone.<phone>.<package>")
+        call(p, "QualityMenu", parts[1], parts[2])
         return 0
     if cmd == "set":
         if len(rest) != 2 or rest[0] not in SETTINGS or rest[1] not in ("on", "off"):

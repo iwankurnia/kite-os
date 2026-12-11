@@ -10,7 +10,10 @@
 // package name a line, in ~/.config/kite/phone-fit; kite-decor reads it to
 // draw the switch and runs `phonectl fit APP-ID` when it is clicked (the app
 // reopens the other way). A full-screen button sits beside it (kite-decor
-// alone: Wayfire's fullscreen request; F11 leaves it).
+// alone: Wayfire's fullscreen request; F11 leaves it). Left of the fit
+// switch, the keys button runs `phonectl keys APP-ID` and the quality button
+// `phonectl quality APP-ID` (owner, 2026-12-12): the window's own menu of
+// picture quality steps, for that window only.
 #pragma once
 
 #include <cstdlib>
