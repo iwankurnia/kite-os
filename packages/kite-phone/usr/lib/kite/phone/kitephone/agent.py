@@ -90,6 +90,7 @@ XML = """
     <method name="MirrorScreen"><arg name="phone" type="s"/></method>
     <method name="MediaKey"><arg name="phone" type="s"/><arg name="key" type="s"/></method>
     <method name="ToggleFit"><arg name="phone" type="s"/><arg name="package" type="s"/><arg type="s" direction="out"/></method>
+    <method name="KeysMenu"><arg name="phone" type="s"/><arg name="package" type="s"/></method>
     <method name="SetRinger"><arg name="phone" type="s"/><arg name="mode" type="s"/></method>
     <method name="SetVolume"><arg name="phone" type="s"/><arg name="level" type="s"/></method>
     <method name="SetActivePhone"><arg name="phone" type="s"/></method>
@@ -536,6 +537,19 @@ class Agent(extras.PhoneExtras):
             s.closing = s.reopen = True
             s.proc.send_signal(signal.SIGTERM)
         return "phone" if keep else "window"
+
+    def m_KeysMenu(self, phone_id, package):
+        """The title bar's keyboard button (kite-decor): the window's mapped
+        keys menu, which its own window (sessions.OWN_WINDOW) shows when
+        sent SIGUSR1. scrcpy's windows have no mapped keys."""
+        self.need_phone(phone_id)
+        s = self.sessions.get((phone_id, package))
+        if not s or not s.proc:
+            raise Failure("NotOpen", "That app is not open.")
+        if not s.own:
+            self.message("info", "Mapped keys need KiteOS Phone's own window, which this computer cannot show.")
+            return
+        s.proc.send_signal(signal.SIGUSR1)
 
     def m_Forget(self, phone_id):
         self.need_phone(phone_id)

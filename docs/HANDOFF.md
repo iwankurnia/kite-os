@@ -1645,6 +1645,13 @@ change (one IPC read 100 ms after it), and the touch hold is one timer only afte
    with the owner (picture, title bar, touch, typing, Back, fit, resize, the
    phone's screen), preferred over scrcpy side by side. Try it on the
    Chromebook before the release.
+14b. **Mapped keys built 2026-12-11** in the own window (to-do 14, way A):
+   presets, Ctrl+Alt+K, the title bar's keyboard button (plug-ins 0.5.24)
+   and the editor over the live picture; tried with the owner in YouTube.
+   Details in [phone/KEY-MAPPER.md](phone/KEY-MAPPER.md). Also the same day:
+   Settings > Mouse and touchpad > Scrolling speed (Wayfire's
+   touchpad_scroll_speed; the owner uses 0.6), and phone windows divide that
+   speed back out (kite-phone-keys), so their tuned pace stays.
 14. **KiteOS Phone: mapped keys** (owner, 2026-12-11, written on the Mac;
    continue on the Fujitsu). Port the macOS edition's key mapper: keys play
    taps, swipes, holds, a W/A/S/D joystick and recorded macros, per app, with

@@ -290,6 +290,32 @@ def test_own_window_falls_back_to_scrcpy(tmp_path, monkeypatch):
     assert len(spawned) == 3 and not s.encoder_options
 
 
+def test_keys_button_reaches_the_own_window(tmp_path, monkeypatch):
+    # the title bar's keyboard button: SIGUSR1 to KiteOS Phone's own window
+    # (its keys menu); scrcpy's windows have no mapped keys, so a message
+    import signal as sig
+    a, fake = make(tmp_path, monkeypatch)
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    a.spawn = lambda s: None
+    a.m_LaunchApp("aq1serial", "com.x")
+    s = a.sessions[("aq1serial", "com.x")]
+
+    class Proc:
+        def __init__(self):
+            self.sent = []
+
+        def send_signal(self, n):
+            self.sent.append(n)
+
+    s.proc, s.own = Proc(), True
+    a.m_KeysMenu("aq1serial", "com.x")
+    assert s.proc.sent == [sig.SIGUSR1]
+    s.own = False
+    a.m_KeysMenu("aq1serial", "com.x")
+    assert s.proc.sent == [sig.SIGUSR1] and "own window" in a.messages[-1][1]
+
+
 def test_pairing(tmp_path, monkeypatch):
     a, fake = make(tmp_path, monkeypatch)
     import threading

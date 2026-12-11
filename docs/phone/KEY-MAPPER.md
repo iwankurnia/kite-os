@@ -104,7 +104,39 @@ window.
 pressed; timers only while a swipe, hold, joystick or macro plays; the keymap
 is read when the window opens and when the file changes.
 
-## Suggested order
+## Built 2026-12-11 (way A, in KiteOS Phone's own window)
+
+Tried on the Fujitsu with the owner in YouTube ("Editor works").
+
+- `kitephone/client/keymap.py`: the model, presets (TikTok, Instagram,
+  YouTube) and store, `~/.local/state/kite/phone/keys/<package>.json` in the
+  Mac's format with evdev codes and a `"key"` name beside them ("Space",
+  "Down", `["W","A","S","D"]`); a preset is written to the app's file on
+  first load, as on the Mac. Tests: `tests/shell/test_phone_keymap.py`.
+- `kitephone/client/keyplan.py`: `KeyPlanner` (key -> timed touches, pure)
+  and `TouchPlayer`, wrapped as `KeyMapper` for the window; pointer ids
+  0x1000 + the binding's place; every finger let go when the window loses
+  the keyboard, the keys are switched off, edited, or the window closes.
+  Ctrl, Alt, AltGr and Super combinations are never taken (Ctrl+Up/Down is
+  kite-phone-keys'); Shift is ignored, as on the Mac.
+- `kitephone/client/editor.py`: the editor, a see-through GTK pop-up over
+  the live picture (the picture's own surface lies over the main window, a
+  pop-up over both), ported from `KeyEditorView.swift`: Tap · Swipe · Hold ·
+  Joystick · Macro, Record/Stop, Reset to preset, Clear all, Done; drag to
+  move, right-click for double tap, swipe speed, change key, delete.
+- The window (`window.py`): Ctrl+Alt+K switches the app's keys on and off,
+  remembered per app, with a "Keys on" / "Keys off" note (a pop-over, so it
+  shows over the picture); keys go to the editor while it is open.
+- The title bar's keyboard button: kite-decor (plug-ins 0.5.24), left of the
+  fit switch on app windows, runs `phonectl keys APP-ID` -> the agent's
+  KeysMenu -> SIGUSR1 to the window, which shows its menu under the button
+  (Mapped keys, Edit keys...). scrcpy's windows have no mapped keys (the
+  agent says so).
+
+Battery: nothing runs unless a mapped key is pressed; GLib timers only
+while a tap, swipe, hold, joystick or macro plays.
+
+## Suggested order (as planned)
 
 1. The format and the presets (Python model + tests, sharing the Mac's JSON).
 2. Playing keys: B (compositor `wlr_touch`) now, or A if the own client is

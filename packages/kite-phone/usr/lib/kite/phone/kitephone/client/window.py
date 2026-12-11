@@ -24,7 +24,7 @@ import time
 
 from gi.repository import GLib
 
-from kitephone.client import android, control, geometry, protocol, server
+from kitephone.client import android, control, geometry, keymap, keyplan, protocol, server
 
 EX_NO_PICTURE = 75
 RESIZE_AFTER_MS = 120           # a window being dragged asks for its size once it rests
@@ -156,6 +156,16 @@ class PhoneWindow:
         self.first_frame_at = None
         self.status = 0
         self.shown_before = 0
+        # mapped keys (KEY-MAPPER.md): an app's keys play touches; Ctrl+Alt+K
+        # or the title bar's keyboard button switches them off to type
+        self.package = request.package
+        self.keys = None
+        self.note_pop = None
+        self.note_id = 0
+        self.editor = None              # the key editor while it is open (editor.KeyEditor)
+        if self.package:
+            self.keys = keyplan.KeyMapper(session.send, lambda: self.frame, self.schedule)
+            self.load_keys()
 
         self.win = Gtk.Window(title=options.window_title or "Phone")
         # no title bar of GTK's own: KiteOS's (kite-decor) is drawn instead,
@@ -178,6 +188,8 @@ class PhoneWindow:
         self.area.connect("size-allocate", self.on_size)
         self.win.add(self.area)
         self.win.connect("delete-event", lambda *a: self.quit(0))
+        # no finger left down when the keyboard goes elsewhere
+        self.win.connect("focus-out-event", lambda *a: self.keys and self.keys.release_all())
         self.video = video.Video(request.video_codec, self.area, options.video_buffer_ms,
                                  on_error=self.on_video_error, rect=self.window_rect)
 
@@ -246,6 +258,8 @@ class PhoneWindow:
 
     def quit(self, status=0):
         self.status = status
+        if self.keys:
+            self.keys.release_all()
         self.session.stop()
         self.video.stop()
         self.Gtk.main_quit()
@@ -281,6 +295,8 @@ class PhoneWindow:
 
     def on_size(self, widget, alloc):
         self.place()
+        if self.editor is not None:
+            self.editor.place()
         if self.r.flex:
             if self.resize_id:
                 GLib.source_remove(self.resize_id)
@@ -380,9 +396,137 @@ class PhoneWindow:
             self.session.send(control.inject_scroll(pos, h, v))
         return True
 
+    # ------------------------------------------------------- mapped keys
+    def schedule(self, ms, work):
+        GLib.timeout_add(max(0, int(ms)), lambda: (work(), False)[1])
+
+    def load_keys(self):
+        try:
+            km = keymap.load(self.package)
+        except (OSError, ValueError) as e:
+            log("WARN", "keys: %s" % e)
+            return
+        self.keys.set_keymap(km)
+
+    def keys_on(self):
+        return bool(self.keys and self.keys.keymap is not None and self.keys.keymap.enabled)
+
+    def toggle_keys(self, *args):
+        if not self.keys:
+            return False
+        on = not self.keys_on()
+        try:
+            km = keymap.set_enabled(self.package, on)
+        except (OSError, ValueError) as e:
+            log("WARN", "keys: %s" % e)
+            return False
+        self.keys.set_keymap(km)          # lets every finger go
+        has = bool(km.bindings)
+        self.note("Keys on" if on and has else "Keys off" if not on else "Keys on (none set)")
+        return False
+
+    def note(self, text):
+        """A short note over the picture (a pop-over: the picture's own
+        surface lies over the window, a pop-over over both)."""
+        Gtk = self.Gtk
+        if self.note_pop is None:
+            self.note_pop = Gtk.Popover(relative_to=self.area, modal=False)
+            self.note_pop.set_position(Gtk.PositionType.BOTTOM)
+            label = Gtk.Label()
+            for side in ("start", "end"):
+                getattr(label, "set_margin_" + side)(14)
+            label.set_margin_top(8)
+            label.set_margin_bottom(8)
+            label.show()
+            self.note_pop.add(label)
+        a = self.area.get_allocation()
+        r = self.Gdk.Rectangle()
+        r.x, r.y, r.width, r.height = a.width // 2, 24, 1, 1
+        self.note_pop.set_pointing_to(r)
+        self.note_pop.get_child().set_text(text)
+        self.note_pop.popup()
+        if self.note_id:
+            GLib.source_remove(self.note_id)
+        self.note_id = GLib.timeout_add(1200, self.hide_note)
+
+    def hide_note(self):
+        self.note_id = 0
+        if self.note_pop:
+            self.note_pop.popdown()
+        return False
+
+    def keys_menu(self, *args):
+        """The title bar's keyboard button (phonectl keys -> SIGUSR1)."""
+        if not self.keys:
+            return True
+        Gtk = self.Gtk
+        menu = Gtk.Menu()
+        on = Gtk.CheckMenuItem(label="Mapped keys")
+        on.set_active(self.keys_on())
+        on.connect("toggled", lambda item: self.toggle_keys())
+        menu.append(on)
+        menu.append(Gtk.SeparatorMenuItem())
+        edit = Gtk.MenuItem(label="Edit keys\u2026")
+        edit.connect("activate", lambda item: GLib.idle_add(self.edit_keys))
+        menu.append(edit)
+        menu.show_all()
+        menu.attach_to_widget(self.area, None)
+        # under the title bar's keyboard button: kite-decor's sixth 46-point
+        # cell from the right (close, maximise, minimise, full screen, fit)
+        a = self.area.get_allocation()
+        r = self.Gdk.Rectangle()
+        r.x, r.y, r.width, r.height = max(0, a.width - 6 * 46), 0, 46, 1
+        menu.popup_at_rect(self.area.get_window(), r, self.Gdk.Gravity.NORTH_WEST, self.Gdk.Gravity.NORTH_WEST, None)
+        self.win.present()
+        return True
+
+    def edit_keys(self):
+        """Edit keys...: the editor over the picture; Done or Escape saves."""
+        if not self.keys or self.editor is not None:
+            return False
+        from kitephone.client import editor
+        try:
+            current = keymap.load(self.package)
+        except (OSError, ValueError) as e:
+            log("WARN", "keys: %s" % e)
+            return False
+        self.keys.release_all()
+        self.editor = editor.KeyEditor(self.win, self.area, current, keymap.preset_for(self.package),
+                                       lambda: self.frame, self.keys_edited)
+        return False
+
+    def keys_edited(self, edited):
+        self.editor = None
+        try:
+            keymap.save(edited, self.package)
+        except (OSError, ValueError) as e:
+            log("WARN", "keys: %s" % e)
+        self.keys.set_keymap(edited)
+        n = len(edited.bindings)
+        self.note("%d key%s saved" % (n, "" if n == 1 else "s") if n else "No keys mapped")
+        self.area.grab_focus()
+
     def on_key(self, widget, ev):
         Gdk = self.Gdk
+        if self.editor is not None:
+            return self.editor.key(ev)      # while editing, every key is the editor's
         down = ev.type == Gdk.EventType.KEY_PRESS
+        ctrl_alt = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK
+        if self.keys and ev.keyval in (Gdk.KEY_k, Gdk.KEY_K) and (ev.state & ctrl_alt) == ctrl_alt:
+            if down:
+                self.toggle_keys()
+            return True
+        if self.keys_on():
+            evdev = keymap.evdev_from_gtk_hardware_keycode(ev.hardware_keycode)
+            if evdev is not None:
+                if down:
+                    repeat = ev.hardware_keycode in self.held_keys
+                    if self.keys.key_down(evdev, int(ev.state), repeat=repeat):
+                        self.held_keys[ev.hardware_keycode] = self.held_keys.get(ev.hardware_keycode, -1) + 1
+                        return True
+                elif self.keys.key_up(evdev):
+                    self.held_keys.pop(ev.hardware_keycode, None)
+                    return True
         mode = self.opts.key_mode
         code = android.key_event_keycode(ev.keyval, ev.state, mode)
         if code is None:
@@ -452,6 +596,7 @@ def main(argv=None):
         return EX_NO_PICTURE
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, window.quit, 0)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, window.quit, 0)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, window.keys_menu)
 
     def no_picture():
         if window.first_frame_at is None and not session.closing:
