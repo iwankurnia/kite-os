@@ -1586,6 +1586,18 @@ only**, **80 % by default** at every open, a **new button with a menu of steps**
 - **Battery:** lower quality steps send fewer pixels (less encoding on the phone, less Wi-Fi); the 3 Mbit/s cap
   halves the radio's work on 2.4 GHz. One extra `iw` call per link measurement; nothing new runs while idle.
 
+## Quick settings Open Phone (2026-12-12, released in 2.1.34: kite-shell 2.1.26)
+
+Owner, with a screenshot: "cannot open kite-phone from this button". The Phone page's "Open Phone" ran a bare
+`kite-phone`, which is not on PATH (the package puts the app in `/usr/lib/kite/phone/kite-phone` and only
+`phonectl` in `/usr/bin`); `run()` printed the error to shell.log and nothing showed.
+- **Fix (b13dc48):** `Page` takes `settings_app` (a .desktop id) next to `settings_argv`; the Phone page passes
+  `org.kiteos.Phone.desktop` and the card's new `launch_app()` starts it with `Gio.DesktopAppInfo`, as Start
+  does. The other pages are unchanged.
+- **Checked** live on the Fujitsu: the file installed by hand with his sudo, `kite-desktop-restart`, button
+  clicked by the owner. No unit test (pytest is not on the Fujitsu).
+- **Battery:** no change.
+
 ## Open to-do list
 
 0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;
