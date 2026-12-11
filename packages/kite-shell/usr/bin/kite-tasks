@@ -1563,6 +1563,7 @@ def main_ui(gtk_settings=None):
             (an icon; the name too when opened)."""
             rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             kiteui.add_class(rail, "kite-tasks-rail")
+            kiteui.mica_side(rail)          # the frosted wallpaper under it while focused (kiteui)
             menu = kiteui.round_button("open-menu-symbolic", "Show the page names", toggle=True)
             menu.set_halign(Gtk.Align.START)
             menu.set_margin_start(10)

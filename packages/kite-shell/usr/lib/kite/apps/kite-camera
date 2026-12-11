@@ -423,6 +423,7 @@ def make_app():
             # microphone on the right edge (video only).
             bar = Gtk.Box()
             kiteui.add_class(bar, "kite-camera-bar")
+            kiteui.mica_side(bar)           # the frosted wallpaper under it while focused (owner, 2026-12-12)
             self.thumb = Gtk.Button()
             kiteui.add_class(self.thumb, "kite-camera-thumb")
             self.thumb.set_valign(Gtk.Align.CENTER)

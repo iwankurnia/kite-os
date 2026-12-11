@@ -531,6 +531,96 @@ FOLDER_ROOM = (28, 36, 44)
 FOLDER_ICON = 36        # app icons in an open folder (compact tiles)
 FOLDER_TILE_W = 100     # px, at least, of a tile in an open folder (wider with large text)
 APP_ICON = 42
+# The pinned section title's frosted pill (owner, 2026-12-12: "make the pills
+# like frosted glass", then "make the blur more and more spread"): the apps
+# under it are drawn at 1/PIN_BLUR of their size, smoothed PIN_BLUR_PASSES times
+# with a 3 x 3 average there, and scaled back up in two steps; PIN_BLUR_ROOM px
+# round it go in too, so colours from beside it spread into it.
+PIN_BLUR = 12
+PIN_BLUR_PASSES = 2
+PIN_BLUR_ROOM = 24
+FOLDER_RADIUS = 24     # px, the open folder's corners (start.css .folder; owner: "more rounded", then 24; was 8)
+# The open folder's blur spreads further than the pill's (owner, 2026-12-12: "in
+# the folder the blur should more spread"): (shrink, 3 x 3 passes, room in px).
+FOLDER_BLUR = (20, 3, 40)
+# Opening and closing a folder (owner, 2026-12-12: "give some animation when
+# open/close folder"): the card grows from FOLDER_ZOOM of its size as it fades
+# in; closing is the same backwards, a little quicker. Reduce motion keeps
+# only the fade.
+FOLDER_OPEN_MS = 180
+FOLDER_CLOSE_MS = 140
+FOLDER_ZOOM = 0.92
+
+def _box3(surface):
+    """SURFACE blurred once: each pixel the average of the 3 x 3 round it (the
+    edges padded), as nine shifted copies added at a ninth each."""
+    import cairo
+    out = cairo.ImageSurface(cairo.FORMAT_ARGB32, surface.get_width(), surface.get_height())
+    oc = cairo.Context(out)
+    oc.set_operator(cairo.OPERATOR_ADD)
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            oc.set_source_surface(surface, dx, dy)
+            oc.get_source().set_extend(cairo.EXTEND_PAD)
+            oc.paint_with_alpha(1.0 / 9)
+    return out
+
+
+def frosted_backdrop(cr, source, x, y, width, height, radius, base=None, cache=None,
+                     shrink=PIN_BLUR, passes=PIN_BLUR_PASSES, room=PIN_BLUR_ROOM):
+    """Paint what SOURCE (a GTK widget) draws at (X, Y, WIDTH, HEIGHT) of it,
+    blurred, into CR at (0, 0), clipped to a rectangle with RADIUS corners,
+    over BASE (an (r, g, b) colour, 0-1) so the sharp content under it does
+    not show through where the blurred copy is thin.
+    The compositor cannot blur inside a surface, so a frosted thing over the
+    surface's own content draws its blur itself. CACHE (a dict) keeps the
+    blurred copy while the place and SOURCE's height stay the same, so a
+    repaint with nothing moved costs one scaled paint. SHRINK, PASSES and ROOM
+    set how far it spreads (the pinned title's by default)."""
+    import cairo
+    key = (x, y, width, height, source.get_allocated_height(), shrink, passes, room)
+    mid = cache.get(key) if cache is not None else None
+    if mid is None:
+        small_w = max(1, -(-(width + 2 * room) // shrink))
+        small_h = max(1, -(-(height + 2 * room) // shrink))
+        small = cairo.ImageSurface(cairo.FORMAT_ARGB32, small_w, small_h)
+        sc = cairo.Context(small)
+        sc.scale(1.0 / shrink, 1.0 / shrink)
+        sc.translate(-(x - room), -(y - room))
+        source.draw(sc)
+        for _ in range(passes):
+            small = _box3(small)
+        # a third of the way up first, then the rest: smoother than one bilinear step
+        mid = cairo.ImageSurface(cairo.FORMAT_ARGB32, small_w * 3, small_h * 3)
+        mc = cairo.Context(mid)
+        mc.scale(3, 3)
+        mc.set_source_surface(small, 0, 0)
+        mc.get_source().set_filter(cairo.FILTER_BILINEAR)
+        mc.get_source().set_extend(cairo.EXTEND_PAD)
+        mc.paint()
+        if cache is not None:
+            cache.clear()
+            cache[key] = mid
+    r = max(0.0, min(radius, width / 2.0, height / 2.0))
+    cr.save()
+    cr.new_sub_path()
+    cr.arc(width - r, r, r, -1.5708, 0)
+    cr.arc(width - r, height - r, r, 0, 1.5708)
+    cr.arc(r, height - r, r, 1.5708, 3.14159)
+    cr.arc(r, r, r, 3.14159, 4.71239)
+    cr.close_path()
+    cr.clip()
+    if base is not None:
+        cr.set_source_rgb(*base)
+        cr.paint()
+    cr.translate(-room, -room)
+    cr.scale(shrink / 3.0, shrink / 3.0)
+    cr.set_source_surface(mid, 0, 0)
+    cr.get_source().set_filter(cairo.FILTER_BILINEAR)
+    cr.get_source().set_extend(cairo.EXTEND_PAD)
+    cr.paint()
+    cr.restore()
+
 
 _start = None
 _css_loaded = False
@@ -1027,6 +1117,8 @@ def _make_start(app):
             # The drawer dims while a folder is open (a click on it closes the
             # folder: on_press_capture), and an app dragged out of the folder
             # onto it closes the folder, so the drag goes on in All apps.
+            # clear (owner, 2026-12-12: "make backdrop transparent"; a blur on it
+            # was tried and dropped): it only catches the click that closes the folder
             self.layer = style(Gtk.EventBox(), "dim")
             self.dest(self.layer, "outside-panel")
             overlay.add_overlay(self.layer)
@@ -1044,15 +1136,23 @@ def _make_start(app):
             self.outside.connect("pressed", self.on_press_capture)
 
         def build_folder(self):
-            """An open folder: a card over the dimmed drawer, its name on top."""
-            self.frev = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.CROSSFADE,
-                                     transition_duration=120, halign=Gtk.Align.CENTER,
-                                     valign=Gtk.Align.CENTER)
+            """An open folder: a frosted card over the drawer, its name on top."""
+            # no transition of its own: fold_animate fades and zooms the card
+            self.frev = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.NONE,
+                                     halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+            self.flevel = 0.0                 # 0 closed .. 1 open (opacity, zoom)
+            self.fold_anim = None
+            self.fold_tick = 0
+            self.closing_folder = False
             # The revealer clips what it holds: the clear margin is the room
             # for the card's soft shadow.
             fcard = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=FOLDER_ROOM[0],
                                   margin_start=FOLDER_ROOM[1], margin_end=FOLDER_ROOM[1],
                                   margin_bottom=FOLDER_ROOM[2]), "folder")
+            # Frosted glass (owner, 2026-12-12: "do the same for folder"): the
+            # drawer's apps behind the card, blurred, under its tint (start.css .folder).
+            self.folder_blur_cache = {}
+            fcard.connect("draw", self.draw_folder_backdrop)
             # No fixed size: the card takes its apps' grid (fit_folder) and
             # its name. The overlay never gives it more than the drawer has,
             # so on a small screen or with large text it is cut to the drawer
@@ -1111,16 +1211,71 @@ def _make_start(app):
             return self.frev
 
         def fold(self, open_):
-            """Fade the folder card in or out. A closed card's revealer is
-            hidden as well: even unrevealed, its input window would sit over
-            the drawer's tiles and take their clicks."""
+            """Show the folder card (growing and fading in: fold_animate) or
+            take it away at once (an animated close is close_folder's). A
+            closed card's revealer is hidden as well: even unrevealed, its
+            input window would sit over the drawer's tiles and take their
+            clicks."""
             if open_:
+                self.closing_folder = False
                 self.frev.show()
                 self.frev.set_reveal_child(True)
-            elif self.frev.get_visible():
+                if self.fold_anim is None and self.flevel >= 1.0:
+                    return                    # already open (the panel drawn again)
+                self.set_flevel(self.flevel)  # no frame of a full card before the fade
+                self.fold_animate(1.0, FOLDER_OPEN_MS)
+                return
+            self.stop_fold_animation()
+            self.set_flevel(0.0)
+            if self.frev.get_visible():
                 self.frev.set_reveal_child(False)
                 if not self.frev.get_mapped():
                     self.frev.hide()
+
+        def set_flevel(self, level):
+            self.flevel = level
+            self.frev.set_opacity(level)
+            self.fcard.queue_draw()           # the zoom is applied as it draws
+
+        def fold_animate(self, target, duration, done=None):
+            """Take the folder's level to TARGET over DURATION ms (ease out),
+            then call DONE. A cut without animations or with Start not on screen."""
+            self.stop_fold_animation()
+            if (not Gtk.Settings.get_default().get_property("gtk-enable-animations")
+                    or not self.window.get_mapped()):
+                self.set_flevel(target)
+                if done is not None:
+                    done()
+                return
+            if target > 0 and self.flevel >= target:
+                self.set_flevel(0.0)          # a fresh open starts closed
+            self.fold_anim = (None, duration * 1000.0, self.flevel, target, done)
+            self.fold_tick = self.window.add_tick_callback(self.on_fold_tick)
+
+        def stop_fold_animation(self):
+            if self.fold_tick:
+                self.window.remove_tick_callback(self.fold_tick)
+            self.fold_tick = 0
+            self.fold_anim = None
+
+        def on_fold_tick(self, _widget, clock):
+            if self.fold_anim is None:
+                self.fold_tick = 0
+                return False
+            start, duration, begin, target, done = self.fold_anim
+            now = clock.get_frame_time()
+            if start is None:
+                self.fold_anim = (now, duration, begin, target, done)
+                start = now
+            t = min(1.0, (now - start) / duration)
+            self.set_flevel(begin + (target - begin) * ease_out(t))
+            if t < 1.0:
+                return True
+            self.fold_tick = 0
+            self.fold_anim = None
+            if done is not None:
+                done()
+            return False
 
         def on_folded(self, revealer, *_):
             if not revealer.get_reveal_child() and not revealer.get_child_revealed():
@@ -1322,30 +1477,75 @@ def _make_start(app):
         def build_pinned_heading(self):
             """Owner, 2026-12-08: "when scroll the section title stick at the
             top". A copy of the section's title over the list's top, shown
-            once its own heading has scrolled under it, on the card's colour;
+            once its own heading has scrolled under it, in a frosted pill;
             it gives way as the next section's heading comes up. Looked at
             only when the list scrolls or is laid out: nothing runs while
             Start sits still."""
             self.headings = []
-            self.pinned = style(Gtk.Label(xalign=0, margin_start=24, margin_top=self.PIN_TOP,
-                                          margin_bottom=self.PIN_BOTTOM), "heading")
-            # the bar (the card's colour and a line under it, the full width)
-            # and a soft shadow under that, clicks passing through both
-            bar = style(Gtk.EventBox(), "pinned-heading")
-            bar.add(self.pinned)
-            shade = style(Gtk.Box(), "pinned-shadow")
-            shade.set_size_request(-1, 8)
-            column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            column.pack_start(bar, False, False, 0)
-            column.pack_start(shade, False, False, 0)
+            # A pill (owner, 2026-12-12: "make the section subtitle stick as pills
+            # with solid background", then "make the pills like frosted glass"),
+            # the apps scrolling past beside it; clicks pass through. The label is the pill: GTK 3
+            # gives a label its CSS padding and line, an event box neither. Its
+            # text sits where the strip's did (24 px in, PIN_TOP down): the pill's
+            # margin, its 1 px line and its padding (start.css .pinned-heading:
+            # 6 px 14 px) add up to that.
+            self.pinned = style(Gtk.Label(xalign=0), "heading", "pinned-heading")
+            pill = Gtk.EventBox(halign=Gtk.Align.START, valign=Gtk.Align.START, visible_window=False,
+                                margin_start=24 - 15, margin_top=self.PIN_TOP - 7)
+            pill.add(self.pinned)
+            # frosted: before GTK paints the pill's tint, the apps under it, blurred
+            self.pin_blur_cache = {}
+            self.pinned.connect("draw", self.draw_pill_backdrop)
             self.pin_box = Gtk.EventBox(valign=Gtk.Align.START, visible_window=False)
-            self.pin_box.add(column)
-            column.show_all()
+            self.pin_box.add(pill)
+            pill.show_all()
             self.pin_box.set_no_show_all(True)
             self.pin_idle = 0
             self.scroll.get_vadjustment().connect("value-changed", lambda *_a: self.pin_heading())
             self.content.connect("size-allocate", lambda *_a: self.pin_later())
             return self.pin_box
+
+        def draw_pill_backdrop(self, label, cr):
+            """The apps under the pinned title, blurred, under the pill's
+            see-through tint and glass edge (start.css .pinned-heading)."""
+            xy = label.translate_coordinates(self.area, 0, 0)
+            width, height = label.get_allocated_width(), label.get_allocated_height()
+            if xy is None or width <= 0 or height <= 0:
+                return False
+            # the drawer's own colour under the blur (light or dark with the mode)
+            found, colour = label.get_style_context().lookup_color("theme_bg_color")
+            base = (colour.red, colour.green, colour.blue) if found else None
+            try:
+                frosted_backdrop(cr, self.area, xy[0], xy[1], width, height, height / 2.0,
+                                 base, self.pin_blur_cache)
+            except Exception:                # the pill just shows its tint
+                pass
+            return False
+
+        def draw_folder_backdrop(self, card, cr):
+            """The drawer's apps behind the open folder, blurred, under the
+            card's see-through tint and glass edge (start.css .folder). While
+            it opens or closes the card is drawn smaller, round its middle:
+            the scale is left on CR for GTK's own drawing of the card."""
+            from . import motion
+            xy = card.translate_coordinates(self.area, 0, 0)
+            width, height = card.get_allocated_width(), card.get_allocated_height()
+            if xy is None or width <= 0 or height <= 0:
+                return False
+            if self.flevel < 1.0 and not motion.reduced():
+                zoom = FOLDER_ZOOM + (1.0 - FOLDER_ZOOM) * self.flevel
+                cr.translate(width / 2.0, height / 2.0)
+                cr.scale(zoom, zoom)
+                cr.translate(-width / 2.0, -height / 2.0)
+            found, colour = card.get_style_context().lookup_color("theme_bg_color")
+            base = (colour.red, colour.green, colour.blue) if found else None
+            try:
+                shrink, passes, room = FOLDER_BLUR
+                frosted_backdrop(cr, self.area, xy[0], xy[1], width, height, FOLDER_RADIUS,
+                                 base, self.folder_blur_cache, shrink, passes, room)
+            except Exception:                # the card just shows its tint
+                pass
+            return False
 
         def pin_pass_through(self, overlay):
             overlay.set_overlay_pass_through(self.pin_box, True)
@@ -1801,11 +2001,21 @@ def _make_start(app):
             return False
 
         def close_folder(self):
+            """Shrink and fade the folder away (FOLDER_CLOSE_MS), then close it."""
+            if self.folder is None or self.closing_folder:
+                return
             self.rename_folder()
-            self.folder = None
-            self.draw_panel()
-            self.refresh()          # the folder's icon shows its new contents
-            self.window.set_focus(None)     # as on opening: no keyboard pop-up
+            self.closing_folder = True
+
+            def closed():
+                self.closing_folder = False
+                if self.folder is None:
+                    return
+                self.folder = None
+                self.draw_panel()
+                self.refresh()          # the folder's icon shows its new contents
+                self.window.set_focus(None)     # as on opening: no keyboard pop-up
+            self.fold_animate(0.0, FOLDER_CLOSE_MS, closed)
 
         def rename_folder(self, *_):
             if self.folder is None:

@@ -18,7 +18,15 @@
 @define-color unfocused_borders rgba(255, 255, 255, 0.10);
 
 /* shell.css */
-@define-color shell_bar @kite_dark_page;
+@define-color shell_bar alpha(@kite_dark_page, 0.85);   /* frosted, as in shell.css */
+@define-color shell_bar_edge alpha(white, 0.14);        /* the glass edge, as in shell.css */
+@define-color shell_bar_shine alpha(white, 0.05);
+/* start.css: the drawer's glass edge (its tint follows @theme_bg_color by itself) */
+@define-color start_glass_edge alpha(white, 0.14);
+@define-color start_glass_shine alpha(white, 0.05);
+/* shell.css and notify.css: the pop-ups' and notifications' glass edge */
+@define-color shell_glass_edge alpha(white, 0.14);
+@define-color shell_glass_shine alpha(white, 0.05);
 @define-color shell_surface @kite_dark_raised;
 @define-color shell_tile #373737;
 @define-color shell_tile_bottom #333333;
@@ -41,9 +49,6 @@
 
 /* polkitagent.css: red words that read on a dark card */
 @define-color polkit_danger @kite_dark_danger_text;
-
-/* The bar: a hair line on its top edge, lighter than the bar. */
-window.kite-panel .panel-bar { border-top-color: @kite_dark_stroke; }
 
 /* The calendar's other months' days and the muted footers: the palette's
  * secondary text (alpha(white, 0.32) would read under 4.5:1). */

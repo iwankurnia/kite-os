@@ -7,7 +7,7 @@
 .kite-camera-area { background-color: #000000; }
 
 /* The bar under the picture: one band, no line (the colour parts it). */
-.kite-camera-bar { background-color: @kite_page; padding: 10px 16px; min-height: 52px; }
+.kite-camera-bar { background-color: alpha(@kite_page, 0.90); padding: 10px 16px; min-height: 52px; }   /* over kiteui's Mica while focused */
 
 /* The shutter: a disc in the accent (photo) or red (video) inside a thin
  * ring of the same colour, the bar's colour between the two. */

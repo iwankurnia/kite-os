@@ -22,7 +22,22 @@
 /* Named for dark mode (shell-dark.css gives them its own values): the bar
  * itself (a step under the cards in dark mode), the quick-settings tiles,
  * a slider's disc, and the one soft shadow under every card. */
-@define-color shell_bar @theme_bg_color;
+/* The bar is frosted: this tint over the compositor's blur of what is behind
+ * it ([blur] in wayfire.ini), light here, dark in shell-dark.css. */
+@define-color shell_bar alpha(@theme_bg_color, 0.85);
+/* Its glass edge: a faint line along the top that parts it from what is
+ * above, and a bright hair line just under it where light catches the
+ * glass (shell-dark.css: a lighter line, a fainter shine). */
+@define-color shell_bar_edge alpha(black, 0.08);
+@define-color shell_bar_shine alpha(white, 0.70);
+/* The pop-ups (quick settings, the calendar and its notifications, the bar's
+ * overflow lists) are frosted the same way (owner, 2026-12-12): their own
+ * colour as an 85 % tint over the compositor's blur, and the same glass edge
+ * all round (dark mode: shell-dark.css). notify.css names them again for the
+ * notification cards. */
+@define-color shell_glass alpha(@shell_surface, 0.85);
+@define-color shell_glass_edge alpha(black, 0.08);
+@define-color shell_glass_shine alpha(white, 0.70);
 @define-color shell_tile @theme_base_color;
 @define-color shell_tile_bottom shade(@theme_base_color, 0.97);
 @define-color shell_thumb @theme_base_color;
@@ -41,7 +56,8 @@ window.kite-panel {
 }
 window.kite-panel .panel-bar {
     background-color: @shell_bar;
-    border-top: 1px solid @borders;
+    border-top: 1px solid @shell_bar_edge;
+    box-shadow: inset 0 1px @shell_bar_shine;
     /* The theme clips backgrounds to the padding box, which left the
      * see-through border line over whatever is behind the taskbar (the
      * wallpaper as a coloured gap between a window and the bar). */
@@ -228,8 +244,8 @@ window.kite-popup-window { background: transparent; }
 .kite-popup-card {
     padding: 16px;
     border-radius: 8px;
-    border: 1px solid @borders;
-    background-color: @shell_surface;
+    border: 1px solid @shell_glass_edge;
+    background-color: @shell_glass;
     color: @theme_fg_color;
     font-family: Inter, sans-serif;
     font-size: 10pt;
@@ -585,8 +601,8 @@ eventbox.kite-month-events { background: none; border: none; box-shadow: none; }
 }
 .kite-subcard {
     border-radius: 12px;
-    border: 1px solid @borders;
-    background-color: @shell_surface;
+    border: 1px solid @shell_glass_edge;
+    background-color: @shell_glass;
 }
 .kite-notes { padding: 10px 8px 10px 16px; }
 .kite-notes .notes-head { padding-right: 4px; margin-bottom: 6px; }
@@ -645,7 +661,7 @@ eventbox.kite-month-events { background: none; border: none; box-shadow: none; }
  * covers the screen above the bar and is see-through round the card. */
 .kite-popup-card,
 .kite-subcard {
-    box-shadow: 0 8px 24px @shell_shadow, 0 2px 6px @shell_shadow_near;
+    box-shadow: inset 0 1px @shell_glass_shine, 0 8px 24px @shell_shadow, 0 2px 6px @shell_shadow_near;
 }
 .kite-popup-card.kite-stack { box-shadow: none; }
 

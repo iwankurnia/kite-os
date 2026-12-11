@@ -3,7 +3,7 @@
  * The design language is in docs/DESKTOP2.md: greys and accent from the theme
  * (kite-accent recolours it from the wallpaper), a 1 px line round floating
  * things, section labels small and muted. Corners by size (kite-ui.css lists
- * the steps): the drawer 12 px, the open folder and the menus 8 px, a tile
+ * the steps): the drawer 12 px, the open folder 24 px, the menus 8 px, a tile
  * 8 px, buttons and rows 4 px; the search box a pill, as in Windows 11's
  * Start. No colour is fixed here except the shadows' black.
  */
@@ -12,20 +12,35 @@
 @define-color shell_shadow alpha(black, 0.14);
 @define-color shell_shadow_near alpha(black, 0.08);
 
+/* Start is frosted like the taskbar (shell.css): the compositor blurs what is
+ * behind it ([blur] in wayfire.ini) and the drawer is this see-through tint of
+ * the mode's own colour, with the same glass edge (dark mode: shell-dark.css).
+ * The compositor blurs only where the surface shows, so the clear surface
+ * round the drawer stays sharp. */
+@define-color start_glass alpha(@theme_bg_color, 0.85);
+/* the pinned section title's frosted pill (below): its tint over the blur */
+@define-color start_pill_glass alpha(@theme_base_color, 0.55);
+/* the open folder's frosted card: its tint over the blur, white mixed half
+ * and half with the taskbar's tint colour (owner: "not just plain white, but
+ * from white + tint like taskbar"); dark mode's base and background alike */
+@define-color start_folder_glass alpha(mix(@theme_base_color, @theme_bg_color, 0.5), 0.55);
+@define-color start_glass_edge alpha(black, 0.08);
+@define-color start_glass_shine alpha(white, 0.70);
+
 window.kite-start-window {
     background: none;
 }
 
 /* ---- the drawer ---- */
 .kite-start {
-    background-color: @theme_bg_color;
+    background-color: @start_glass;
     color: @theme_fg_color;
-    border: 1px solid @borders;
+    border: 1px solid @start_glass_edge;
     border-radius: 12px;
     /* The shell's one soft shadow (as on the panel's pop-ups, shell.css): drawn
        with the card, never animated on its own. The surface is see-through
        round the drawer; the taskbar and the screen's edge cut it. */
-    box-shadow: 0 8px 24px @shell_shadow, 0 2px 6px @shell_shadow_near;
+    box-shadow: inset 0 1px @start_glass_shine, 0 8px 24px @shell_shadow, 0 2px 6px @shell_shadow_near;
     font-family: Inter, sans-serif;
     font-size: 10pt;
 }
@@ -57,9 +72,19 @@ window.kite-start-window {
     color: alpha(@theme_fg_color, 0.62);
 }
 .kite-start .empty { color: alpha(@theme_fg_color, 0.55); }
-/* the section's title pinned at the top while its apps scroll (start.py) */
-.kite-start .pinned-heading { background-color: @theme_bg_color; border-bottom: 1px solid alpha(@theme_fg_color, 0.10); }
-.kite-start .pinned-shadow { background-image: linear-gradient(to bottom, alpha(black, 0.05), alpha(black, 0)); }
+/* the section's title pinned at the top while its apps scroll (start.py): a
+ * frosted glass pill. start.py paints the apps under it blurred
+ * (frosted_backdrop); this is the tint over them, with the drawer's glass edge
+ * and a soft shadow so it floats over the apps passing beside it. Its line and
+ * padding put the text where the section's own heading has it
+ * (start.py, build_pinned_heading). */
+.kite-start .pinned-heading {
+    background-color: @start_pill_glass;
+    border: 1px solid @start_glass_edge;
+    border-radius: 999px;
+    padding: 6px 14px;
+    box-shadow: inset 0 1px @start_glass_shine, 0 2px 6px @shell_shadow_near;
+}
 
 /* Tiles: an app's icon and name, a soft fill under the pointer. */
 .kite-start flowboxchild {
@@ -98,13 +123,17 @@ window.kite-start-window {
     background-color: alpha(@theme_fg_color, 0.07);
 }
 
-/* An open folder: a card over the dimmed drawer. */
-.kite-start .dim { background-color: alpha(@theme_bg_color, 0.70); }
+/* An open folder: a frosted card over the drawer (owner, 2026-12-12: "do the
+ * same for folder, make backdrop transparent"). start.py paints the drawer's
+ * apps behind it blurred (frosted_backdrop); this is the tint over them, with
+ * the drawer's glass edge. The layer over the drawer only catches the click
+ * that closes the folder: it is clear. */
+.kite-start .dim { background-color: transparent; }
 .kite-start .folder {
-    background-color: @theme_base_color;
-    border: 1px solid @borders;
-    border-radius: 8px;
-    box-shadow: 0 8px 24px @shell_shadow, 0 2px 6px @shell_shadow_near;
+    background-color: @start_folder_glass;
+    border: 1px solid @start_glass_edge;
+    border-radius: 24px;
+    box-shadow: inset 0 1px @start_glass_shine, 0 8px 24px @shell_shadow, 0 2px 6px @shell_shadow_near;
 }
 .kite-start entry.folder-title {
     min-height: 32px;

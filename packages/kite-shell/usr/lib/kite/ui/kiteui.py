@@ -170,6 +170,7 @@ class Window(Gtk.ApplicationWindow):
         self.set_title(title)
         self._caption_fix_queued = False
         self.header.connect("size-allocate", self._caption_buttons_allocated)
+        self._mica_setup()
         # a finger's touch that the compositor cancels (its edge swipe, its
         # held lift) leaves no GTK widget with its press still down
         # (kitetouch.watch_cancels: found on the Fujitsu, Files' side bar)
@@ -202,6 +203,89 @@ class Window(Gtk.ApplicationWindow):
             return False
         GLib.idle_add(fill)
 
+    # ---- Mica: the wallpaper, frosted, behind the title bar and side columns --
+    # (owner, 2026-12-12: KiteOS Phone's look, then "now apply the same to all
+    # kite apps"). kiteshell.mica makes the picture and follows where the
+    # window is; the title bar's own background is cleared (MICA_CLEAR) and
+    # _draw_header paints the picture with the bar's colour at MICA_TINT over
+    # it. A side column opts in with mica_side(widget) and a see-through
+    # colour of its own in CSS. Only while the window has the focus or is being
+    # dragged (the compositor's drag takes the focus), as Windows 11's Mica; in
+    # the background the old solid look, and no compositor events but drags.
+    def _mica_setup(self):
+        self._mica_follow = None
+        self._mica_sides = []
+        mica = _mica_lib()
+        if mica is None:
+            return
+        try:
+            self._mica_follow = mica.Follow(self, self.mica_moved)
+        except Exception as e:
+            print("kiteui: no Mica: %s" % e)
+            return
+        _mica_clear_headers(self.get_screen())
+        add_class(self.header, "kite-mica")
+        self.header.connect("draw", self._draw_header)
+        self.connect("notify::is-active", self._mica_active_changed)
+
+    def mica_now(self):
+        """The frosted wallpaper shows now: focused, or being dragged."""
+        f = self._mica_follow
+        return f is not None and (self.is_active() or f.dragging())
+
+    def mica_moved(self):
+        self.header.queue_draw()
+        for widget in self._mica_sides:
+            widget.queue_draw()
+
+    def _mica_active_changed(self, *_):
+        if self._mica_follow is not None:
+            if self.is_active():
+                self._mica_follow.start()       # where it is now, and follow it again
+            else:
+                self._mica_follow.pause()       # drag reports stay: a grab takes the focus
+        self.mica_moved()
+
+    def _draw_header(self, header, cr):
+        """The title bar: the frosted wallpaper, then its colour (the tab
+        row's when it holds tabs; dark in dark and mixed mode) at MICA_TINT,
+        within the window's round top corners; its colour alone otherwise."""
+        width, height = header.get_allocated_width(), header.get_allocated_height()
+        try:
+            import kitetheme
+            dark = kitetheme.chrome_dark()
+        except Exception:
+            dark = False
+        tabbed = self.get_style_context().has_class("kite-title-tabbed")
+        name = ("kite_dark_" if dark else "kite_") + ("tabbar" if tabbed else "page")
+        ctx = header.get_style_context()
+        found, colour = ctx.lookup_color(name)
+        if not found:
+            found, colour = ctx.lookup_color("theme_bg_color")
+        win = self.get_window()
+        square = self.is_maximized() or (win is not None and win.get_state() &
+                                         (Gdk.WindowState.TILED | Gdk.WindowState.FULLSCREEN))
+        r = 0 if square else MICA_RADIUS
+        cr.save()
+        cr.new_sub_path()
+        cr.arc(r, r, r, math.pi, 1.5 * math.pi)
+        cr.arc(width - r, r, r, 1.5 * math.pi, 2 * math.pi)
+        cr.line_to(width, height)
+        cr.line_to(0, height)
+        cr.close_path()
+        cr.clip()
+        frosted = False
+        if self.mica_now():
+            try:
+                frosted = _mica_lib().paint(cr, header, self._mica_follow)
+            except Exception as e:
+                print("kiteui: Mica title bar: %s" % e)
+        if found:
+            cr.set_source_rgba(colour.red, colour.green, colour.blue, MICA_TINT if frosted else 1.0)
+            cr.paint()
+        cr.restore()
+        return False
+
     def set_centre(self, widget):
         self.header.set_custom_title(widget)
         if widget is not None:
@@ -213,6 +297,66 @@ class Window(Gtk.ApplicationWindow):
         row's slightly darker colour (the chosen tab runs into the window)."""
         self.set_centre(tabs)
         add_class(self, "kite-title-tabbed")
+
+
+# ------------------------------------------------------------------- Mica --
+MICA_TINT = 0.90                # the title bar's colour over the frosted wallpaper
+MICA_RADIUS = 8                 # px, a window's top corners (the theme's)
+SHELL_LIB = "/usr/lib/kite/shell"
+_mica = None                    # kiteshell.mica, False when it is not there
+_mica_cleared = set()           # screens the title-bar rule is on
+
+
+def _mica_lib():
+    global _mica
+    if _mica is None:
+        try:
+            import sys
+            if SHELL_LIB not in sys.path:
+                sys.path.append(SHELL_LIB)
+            from kiteshell import mica
+            _mica = mica
+        except Exception as e:
+            print("kiteui: no Mica (kiteshell.mica): %s" % e)
+            _mica = False
+    return _mica or None
+
+
+def _mica_clear_headers(screen):
+    """The title bars that paint Mica have no background of their own: above
+    kitetheme's mixed-mode title bar (GTK's user priority + 1)."""
+    if screen is None or screen in _mica_cleared:
+        return
+    _mica_cleared.add(screen)
+    provider = Gtk.CssProvider()
+    provider.load_from_data(b"headerbar.kite-header.kite-mica, headerbar.kite-header.kite-mica:backdrop, "
+                            b".kite-window:backdrop headerbar.kite-header.kite-mica "
+                            b"{ background-color: transparent; }")
+    Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_USER + 5)
+
+
+def mica_side(widget):
+    """WIDGET (a window's side column) shows the frosted wallpaper under its
+    own CSS colour while its window has the focus. Give it a see-through
+    colour in CSS (its old one at 90 %); with the window in the background
+    that lies on the window's colour, the look from before."""
+    widget.connect("draw", _draw_mica_side)
+    return widget
+
+
+def _draw_mica_side(widget, cr):
+    win = widget.get_toplevel()
+    if not isinstance(win, Window) or getattr(win, "_mica_follow", None) is None:
+        return False
+    if widget not in win._mica_sides:
+        win._mica_sides.append(widget)
+        widget.connect("destroy", lambda w: w in win._mica_sides and win._mica_sides.remove(w))
+    if win.mica_now():
+        try:
+            _mica_lib().paint(cr, widget, win._mica_follow)
+        except Exception as e:
+            print("kiteui: Mica side: %s" % e)
+    return False
 
 
 # ---------------------------------------------------------------- buttons --

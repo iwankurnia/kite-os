@@ -3,7 +3,7 @@
  * modes follow by themselves. Corners by size: 36 px buttons 5 px, the
  * 40 px play button 5 px, cover tiles 6 px, tile hover 8 px. */
 
-.kite-music-side { background-color: @kite_page; }
+.kite-music-side { background-color: alpha(@kite_page, 0.90); }   /* over kiteui's Mica while focused */
 .kite-music-page { background-color: @kite_surface; }
 
 /* song lists: calm rows, no lines, the soft accent fill for the chosen one */

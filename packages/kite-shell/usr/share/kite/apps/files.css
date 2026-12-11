@@ -75,7 +75,9 @@ button.kite-files-crumb:hover { background-color: @kf_fill_hover; }
 button.kite-files-crumb.current { font-weight: 600; }
 
 /* ---- body ---- */
-.kite-files-side, .kite-files-content { background-color: @kf_surface; }
+.kite-files-content { background-color: @kf_surface; }
+/* the side bar: its colour at 90 % over kiteui's Mica (the frosted wallpaper, while focused) */
+.kite-files-side { background-color: alpha(@kf_surface, 0.90); }
 .kite-files-side { padding: 6px 4px 8px 8px; }
 .kite-files-side scrolledwindow, .kite-files-side viewport { background: transparent; border: none; }
 .kite-files-side list.kite-sidebar { padding-left: 2px; }   /* icons on the tab icon's column */

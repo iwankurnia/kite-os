@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.24',
+    version: '0.5.25',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -27,8 +27,18 @@ shared_module('kite-decor', 'src/kite-decor.cpp',
     install: true,
     install_dir: plugin_dir)
 
+# kite-place tells a watcher over IPC where a dragged window is drawn (KiteOS
+# Phone's frosted wallpaper) when nlohmann-json3-dev is there.
+json = dependency('nlohmann_json', required: false)
+place_deps = [wayfire, wlroots, wfconfig]
+place_args = []
+if json.found()
+    place_deps += [json]
+    place_args += ['-DKITE_HAVE_IPC']
+endif
 shared_module('kite-place', 'src/kite-place.cpp',
-    dependencies: [wayfire, wlroots, wfconfig],
+    dependencies: place_deps,
+    cpp_args: place_args,
     install: true,
     install_dir: plugin_dir)
 
@@ -53,7 +63,6 @@ endforeach
 # kite-scale-titles answers the shell's Task view over IPC (the keyboard's
 # selection ring, desktop switching and desktop pictures) when
 # nlohmann-json3-dev is there; without it, it draws the labels only.
-json = dependency('nlohmann_json', required: false)
 scale_titles_deps = [wayfire, wlroots, wfconfig, cairo, pango]
 scale_titles_args = []
 if json.found()

@@ -4,7 +4,7 @@
  */
 
 /* ---- side bar ---- */
-.kite-settings-side { background-color: transparent; }
+.kite-settings-side { background-color: alpha(@kite_page, 0.90); }   /* over kiteui's Mica while focused */
 .kite-settings list.kite-sidebar { padding: 4px 8px 8px 8px; }
 /* 36 px rows with 2 px between them (Windows 11's own): sixteen pages and the
  * search field fit the 716 px a 1366 x 768 screen leaves the window (A4-4). */

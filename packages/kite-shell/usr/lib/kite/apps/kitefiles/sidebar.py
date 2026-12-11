@@ -159,6 +159,7 @@ class Sidebar(Gtk.Box):
     def __init__(self):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         kiteui.add_class(self, "kite-files-side")
+        kiteui.mica_side(self)          # the frosted wallpaper under it while focused (kiteui)
         self.list = Gtk.ListBox()
         kiteui.add_class(self.list, "kite-sidebar")
         self.list.set_selection_mode(Gtk.SelectionMode.SINGLE)

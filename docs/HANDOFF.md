@@ -1428,6 +1428,111 @@ layout, is not started). Decisions there: only maximised or full-screen windows 
 Battery: nothing new runs while idle; the window events are the ones `overlap` already used plus a focus
 change (one IPC read 100 ms after it), and the touch hold is one timer only after a touch reveal.
 
+## Frosted taskbar and Start, Mica in KiteOS apps (2026-12-11/12, released in 2.1.31: kite-shell 2.1.24, kite-phone 1.3.2, plug-ins 0.5.25)
+
+Owner: "try frosted blur on the taskbar", then "the tint should be light or dark (depend on the light mode)",
+then "do the same for start menu".
+- **Blur:** Wayfire's stock `blur` plug-in (in the `wayfire` package, nothing new to install) in the base
+  plug-in list, `[blur] blur_by_default = app_id is "kite-panel" | app_id is "kite-start"`: a layer-shell
+  namespace is the surface's app-id in the compositor (window-rules/list-views: the taskbar is type `panel`,
+  role `desktop-environment`, 1536 x 40 on the Chromebook), so windows and the pop-ups are not blurred.
+  `toggle = none`.
+- **Start's full-screen surface is fine:** Start's window covers the screen (it catches a click outside the
+  drawer), but Wayfire 0.9's blur shows only where the surface itself shows; tried on the device, the screen
+  round the drawer stayed sharp and the drawer's soft shadow left no haze.
+- **Start** (start.css): the drawer is `@start_glass` (`alpha(@theme_bg_color, 0.85)`; 80 % was tried and put
+  back; the shell's dark theme_bg_color makes it dark by itself), with the same glass
+  edge as the bar all round: `border: 1px solid @start_glass_edge` and `inset 0 1px @start_glass_shine`
+  before its shadows (dark values in shell-dark.css). The menus stay solid.
+- **Start's open folder is frosted too, its backdrop clear** (owner: "do the same for folder, make backdrop
+  transparent"): `.dim` (the layer over the drawer that catches the closing click) is transparent; the card
+  is `@start_folder_glass` with the glass edge, over the drawer's apps blurred by `frosted_backdrop()`
+  (start.py `draw_folder_backdrop`). Then "the blur should more spread and give the tint not just plain
+  white, but from white + tint like taskbar, also make the folder more rounded": FOLDER_BLUR = (1/20,
+  three 3 x 3 passes, 40 px round it) against the pill's (1/12, two, 24 px); the tint is
+  `alpha(mix(@theme_base_color, @theme_bg_color, 0.5), 0.55)`, half white, half the taskbar's colour (which
+  follows the wallpaper's accent); corners 24 px (FOLDER_RADIUS; 8, then 16, then 24). About 0.6 ms a redraw off screen.
+- **Folders open and close with an animation; the drawer behind stays clear** (owner: "give some animation
+  when open/close folder"): the revealer has no transition now: `fold_animate()` takes `flevel` 0 -> 1 in
+  FOLDER_OPEN_MS 180 (ease out) and back in FOLDER_CLOSE_MS 140; the card's opacity follows it, and the
+  card is drawn from FOLDER_ZOOM 0.92 to full size round its middle (the scale is set on the cairo context in
+  its draw handler, before GTK draws it). Reduce motion: fade only. `close_folder()` runs the close animation
+  first, then closes; Start's own close, typing and search still close a folder at once. A frame tick only
+  while it moves. Tried and dropped the same day: blurring the drawer behind the folder (the folder's blur,
+  then a lighter one, then the folder's again with the sharp list faded out so the drawer's glass showed);
+  owner: "ok no backdrop blur". The `.dim` layer is clear and only catches the closing click.
+- **Quick settings, the calendar and notifications are frosted too** (owner: "apply frosted and tint to quick
+  setting, calendar and notification"): `kite-popup` and `kite-notify` joined the blur rule (kite-popup is
+  also the bar's overflow lists, which come along). shell.css: `.kite-popup-card` and `.kite-subcard` (the
+  calendar's two cards) are `@shell_glass` (`alpha(@shell_surface, 0.85)`) with `@shell_glass_edge` all round
+  and `inset 0 1px @shell_glass_shine` before their shadows; notify.css: the cards are `@notify_glass` (their
+  old mix of bg and base at 85 %) with the same edge. Edge colours as the bar's, dark ones in shell-dark.css;
+  notify.css names them again (it is a sheet of its own). Tiles and rows inside keep their own fills.
+- **KiteOS Phone's column shows the wallpaper, frosted (Mica)** (owner: "I need that kind of blur for kite-phone
+  sidebar", then "for kite-phone use the blur from wallpaper one"; asked first for Start and the pop-ups, then
+  "I'm good with current for taskbar + popup": they keep the compositor's live blur). New kite-shell module
+  `kiteshell/mica.py`: the picture the screen shows (kiteshell.wallpaper's per-screen picture and fit; a
+  slideshow's current picture is the shell's own, so Mica shows desktop.json's) drawn 120 rows high, blurred
+  with the lock screen's Gaussian (kitelock.wallpaper.blur, sigma 3 % of the height) and saturation 1.2, in a
+  thread (about 0.3 s on the Chromebook, once), kept in memory and ~/.cache/kite/mica-<key>-<W>x<H>.png.
+  `mica.Follow(window, changed)` asks Wayfire where the window is (window-rules/list-views: this pid and title;
+  its `geometry`, the window without its shadow, plus a widget's place from the window's title bar, from the
+  corner of the desktop under the window's middle (not modulo: a window dragged off the left edge, x -117, had
+  wrapped to the wallpaper's right side); never the view's `bbox`, which moved to (424, 74) and (23, 441) while a window at (173, 74) opened) and listens to window events only while the window is mapped. kite-phone:
+  `.kite-phone-side` paints `mica.paint()` in its draw handler, then its old colour at 90 % over it ("use 90% tint"). "there is a gap at the top of sidebar": the
+  notice area's two empty boxes kept their 6 px spacing above the pages; they now hide while empty.
+  Then "try to give title bar/top element the same": the header bar (class `kite-mica`) has its background
+  cleared by a provider at GTK's user priority + 5 (above kite-chrome-dark.css at + 1) and `draw_header` paints
+  the frosted wallpaper, then `kite_dark_page` (dark and mixed mode, kitetheme.chrome_dark) or `kite_page` at
+  90 % (100 % until the picture is there), inside 8 px top corners (square when maximised, tiled or full screen).
+  Then "when window is not focus use the old styling" (as Windows 11's Mica): both are frosted only while the
+  window is active (`frosted_now`); `notify::is-active` repaints them and starts or stops `Follow`, so a Phone
+  window in the background wakes for no window events. In the background the column's 90 % tint lies on the
+  window's own colour and the title bar is its solid colour: the look from before.
+  Then "why it not continious while dragging?": Wayfire 0.9's move plug-in never moves a dragged window
+  (the shared core_drag_t draws it at the pointer through a scale_around_grab_t transformer and moves it in
+  adjust_view_on_output at the drop), so no window event comes until then. kite-place (plug-ins 0.5.25,
+  built with nlohmann-json like kite-scale-titles) offers `kite-place/drag-watch`: per motion
+  {view-drag, view-id, output, x, y, width, height}, the window proper as drawn (transformer box plus the
+  window's shadow offset, output-local), and view-drag-done at the drop; nothing is sent without a watcher.
+  `mica.Follow` watches it while started and uses the reported corner during a drag. Tried on the Chromebook
+  (test build of plug-ins 0.5.25 from branch test/frosted-drag, run 48845334687, meson tests 11/11): 16 drags
+  of the Phone window sent 3,156 reports, about one per pointer motion.
+  Then "while drag the color is old color, not mica": the compositor's drag takes the window's focus, so
+  the not-focused rule turned the frost off and stopped Follow, drag reports included. Now an inactive window
+  only `pause()`s (the general events; the drag reports stay, they come only during drags) and
+  `frosted_now()` is true while its own window is dragged (`Follow.dragging()`).
+- **Every KiteOS app** (owner: "now apply the same to all kite apps"): the Mica code moved from kite-phone into
+  kiteui (`Window._mica_setup`, `_draw_header`, `mica_now`; `kiteui.mica_side(widget)` for a column), so every
+  kiteui.Window's title bar is frosted (the tab row's colour, `kite_tabbar`, in a tabbed window). Columns that opt
+  in, each with its colour at 90 % in its CSS: Files `.kite-files-side` (kf_surface), Settings
+  `.kite-settings-side`, Task Manager `.kite-tasks-rail`, Music `.kite-music-side`, Phone `.kite-phone-side`, and
+  Camera's shutter bar `.kite-camera-bar` ("in camera give this bar mica as well"). Follow picks, among a
+  process's windows with one title (kite-apphost holds Files and Settings), the one it was, else the focused one.
+  Each open app window keeps one IPC connection for drag reports; every drag's motions reach every such window
+  (a Python wake each), only while something is dragged. core_drag_t's
+  all_views is private in 0.9, hence the main view's transformer through get_transformer<>(). Checked
+  live with a test window (the right part of the wallpaper under it); tests/shell/test_mica.py. Release:
+  kite-phone's Depends must ask for the kite-shell that has mica.py; a hand-copied mica.py is not removed by
+  `apt-get install --reinstall kite-shell` (delete it when putting back).
+- **Glass edge** (owner: "a thin top border like glass edge"): `border-top: 1px solid @shell_bar_edge` (black 8 % light,
+  white 14 % dark) with `box-shadow: inset 0 1px @shell_bar_shine` (white 70 % light, 5 % dark) under it;
+  shell-dark.css only names the colours (its old `border-top-color` rule is gone).
+- **Tint:** `shell_bar` is `alpha(@theme_bg_color, 0.85)` in shell.css and `alpha(@kite_dark_page, 0.85)` in
+  shell-dark.css, so the mode decides light or dark with no code. The bar window itself stays transparent.
+- **Tuned by eye on the Chromebook** (owner, about a dozen rounds): kawase offset 4.0, 3 passes, degrade 3,
+  saturation 1.2; tint 85 % in both modes (tried 70-90 %, offsets 2-4, 1-4 passes). Blur values can be tried
+  live per account (`kite-shell-config set blur kawase_offset 3.0`, picked up at once); the tint needs the
+  stylesheet copied in and `kite-desktop-restart`.
+- **Checked on the device:** a window of sharp red/black stripes moved under the bar (configure-view over
+  IPC) came out as a smooth wash in light and dark mode; Start opened over a window came out frosted in both
+  modes. tests/shell/test_frosted_taskbar.py holds the rule, the strength, the tints and the edges.
+- **Battery: not measured.** With the bar's exclusive zone (Hide the taskbar: Never) only the still
+  wallpaper is behind it; the blur is worked out again only when the bar or what is under it is redrawn (the
+  clock once a minute, a hover, a window sliding under a hiding bar). Start costs blur work only while it is
+  open, mostly as it slides in. Nothing new runs while idle. Open:
+  whether Battery saver should switch it off (the shell would then need an opaque bar again).
+
 ## Open to-do list
 
 0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;

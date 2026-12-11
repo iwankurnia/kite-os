@@ -51,7 +51,7 @@ list.kite-tasks-tiles > row:selected .kite-row-subtitle { color: @kite_muted; }
 flowbox.kite-tasks-stats flowboxchild { padding: 0; }
 
 /* ---- the navigation rail (Windows 11's Task Manager) and page titles ---- */
-.kite-tasks-rail { padding: 0 0 8px 0; }
+.kite-tasks-rail { padding: 0 0 8px 0; background-color: alpha(@kite_page, 0.90); }   /* over kiteui's Mica while focused */
 .kite-tasks-rail list.kite-sidebar { padding: 4px 6px; }
 .kite-tasks-rail list.kite-sidebar > row { padding: 0 12px; min-height: 38px; }
 .kite-tasks-rail list.kite-sidebar > row:selected { background-image: none; box-shadow: none; border: none; }

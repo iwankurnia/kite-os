@@ -115,6 +115,7 @@ class SettingsWindow(kiteui.Window):
 
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         kiteui.add_class(side, "kite-settings-side")
+        kiteui.mica_side(side)          # the frosted wallpaper under it while focused (kiteui)
         side.set_size_request(self.side_width(), -1)
         self.side = side
         # a new text size (Appearance) widens or narrows the side bar with it

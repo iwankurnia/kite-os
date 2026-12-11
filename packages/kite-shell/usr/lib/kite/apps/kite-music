@@ -440,6 +440,7 @@ def make_app():
         def _build_side(self):
             side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             kiteui.add_class(side, "kite-music-side")
+            kiteui.mica_side(side)          # the frosted wallpaper under it while focused (kiteui)
             side.set_size_request(232, -1)
             self.search = kiteui.search_entry("Search music")
             for m in ("top", "start", "end"):

@@ -33,6 +33,23 @@
 // Wayfire's place plug-in still does the first centring; this corrects after
 // it, on the next idle. No per-frame work: only map, geometry, output, work
 // area and plug-in (de)activation signals.
+//
+// Where a dragged window is (owner, 2026-12-12: KiteOS Phone's frosted
+// wallpaper must slide with its window). Wayfire's move plug-in does not move
+// a window while it is dragged: the shared drag helper (core_drag_t) draws it
+// at the pointer through a transformer and moves it only at the drop, so the
+// window's geometry, and every window event, stays put until then. Over IPC
+// (built with nlohmann-json3-dev):
+//
+//   kite-place/drag-watch  {}: this connection then receives
+//     {"event": "view-drag", "view-id", "output", "x", "y", "width", "height"}
+//         at each motion: the window proper (no shadow) as it is drawn,
+//         output-local logical pixels
+//     {"event": "view-drag-done", "view-id"} at the drop (the window's own
+//         geometry event follows)
+//
+// Battery: nothing unless a client watches; then one small message per
+// pointer motion during a drag, and nothing between drags.
 #include <wayfire/core.hpp>
 #include <wayfire/option-wrapper.hpp>
 #include <wayfire/output-layout.hpp>
@@ -45,6 +62,13 @@
 #include <wayfire/util.hpp>
 #include <wayfire/workarea.hpp>
 #include <wayfire/workspace-set.hpp>
+
+#ifdef KITE_HAVE_IPC
+#include <wayfire/plugins/common/move-drag-interface.hpp>
+#include <wayfire/plugins/common/shared-core-data.hpp>
+#include <wayfire/plugins/ipc/ipc-method-repository.hpp>
+#include <set>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -100,12 +124,25 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
         after_busy.set_callback([this] () { recheck_outputs(); });
         init_output_tracking();
         wf::get_core().connect(&on_plugin_activation);
+#ifdef KITE_HAVE_IPC
+        ipc->register_method("kite-place/drag-watch", on_drag_watch);
+        ipc->connect(&on_client_gone);
+        drag_helper->connect(&on_drag_motion);
+        drag_helper->connect(&on_drag_done);
+#endif
     }
 
     void fini() override
     {
         fini_output_tracking();
         on_plugin_activation.disconnect();
+#ifdef KITE_HAVE_IPC
+        ipc->unregister_method("kite-place/drag-watch");
+        on_client_gone.disconnect();
+        on_drag_motion.disconnect();
+        on_drag_done.disconnect();
+        drag_watchers.clear();
+#endif
         after_place.disconnect();
         after_busy.disconnect();
         just_mapped.clear();
@@ -130,6 +167,89 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
     }
 
   private:
+#ifdef KITE_HAVE_IPC
+    // ---- where a dragged window is, for whoever watches ----
+    wf::shared_data::ref_ptr_t<wf::ipc::method_repository_t> ipc;
+    wf::shared_data::ref_ptr_t<wf::move_drag::core_drag_t> drag_helper;
+    std::set<wf::ipc::client_interface_t*> drag_watchers;
+
+    wf::ipc::method_callback_full on_drag_watch =
+        [this] (nlohmann::json, wf::ipc::client_interface_t *client)
+    {
+        if (client)
+        {
+            drag_watchers.insert(client);
+        }
+
+        return wf::ipc::json_ok();
+    };
+
+    wf::signal::connection_t<wf::ipc::client_disconnected_signal> on_client_gone =
+        [this] (wf::ipc::client_disconnected_signal *ev) { drag_watchers.erase(ev->client); };
+
+    void tell_watchers(const nlohmann::json& event)
+    {
+        for (auto c : drag_watchers)
+        {
+            c->send_json(event);
+        }
+    }
+
+    // The window proper as the drag draws it: the transformer's box (global
+    // coordinates) shifted by the window's own offset in its surface (the
+    // shadow), made local to the output the pointer is on.
+    wf::signal::connection_t<wf::move_drag::drag_motion_signal> on_drag_motion =
+        [this] (wf::move_drag::drag_motion_signal*)
+    {
+        auto view = drag_helper->view;
+        auto out  = drag_helper->current_output;
+        if (drag_watchers.empty() || !view || !out)
+        {
+            return;
+        }
+
+        auto tr = view->get_transformed_node()->get_transformer<wf::move_drag::scale_around_grab_t>();
+        if (!tr)
+        {
+            return;
+        }
+
+        const wf::geometry_t drawn = tr->get_bounding_box();
+        const wf::geometry_t inner = tr->get_children_bounding_box();
+        const wf::geometry_t geo   = view->get_geometry();
+        const wf::geometry_t layout = out->get_layout_geometry();
+        nlohmann::json event;
+        event["event"]   = "view-drag";
+        event["view-id"] = view->get_id();
+        event["output"]  = out->handle ? std::string(out->handle->name) : std::string();
+        event["x"]      = drawn.x + (geo.x - inner.x) - layout.x;
+        event["y"]      = drawn.y + (geo.y - inner.y) - layout.y;
+        event["width"]  = geo.width;
+        event["height"] = geo.height;
+        tell_watchers(event);
+    };
+
+    wf::signal::connection_t<wf::move_drag::drag_done_signal> on_drag_done =
+        [this] (wf::move_drag::drag_done_signal *ev)
+    {
+        if (drag_watchers.empty())
+        {
+            return;
+        }
+
+        for (auto& v : ev->all_views)
+        {
+            if (v.view)
+            {
+                nlohmann::json event;
+                event["event"]   = "view-drag-done";
+                event["view-id"] = v.view->get_id();
+                tell_watchers(event);
+            }
+        }
+    };
+#endif
+
     static bool floating(wayfire_toplevel_view view)
     {
         return view && view->is_mapped() && view->get_output() && !view->minimized &&
