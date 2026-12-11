@@ -37,13 +37,22 @@ def shadow_of(sheet, selector):
     return " ".join(found.group(1).split()) if found else None
 
 
+def outer_shadow(sheet, selector):
+    """The shadow outside the box: SHADOW, without the inset glass-edge shine
+    the frosted surfaces carry inside (2.1.31, owner: "a thin top border like
+    glass edge"); "none" when nothing is left."""
+    value = shadow_of(sheet, selector) or "none"
+    parts = [p.strip() for p in value.split(",") if not p.strip().startswith("inset")]
+    return ", ".join(parts) if parts else "none"
+
+
 def test_same_shadow_as_the_panels_popups():
     # shell.css is the panel's; ours must say the same.
     panel = os.path.join(SHARE, "shell.css")
     if os.path.exists(panel):
         assert SHADOW in " ".join(css("shell.css").split())
-    assert shadow_of(css("start.css"), ".kite-start") == SHADOW
-    assert shadow_of(css("start.css"), ".kite-start .folder") == SHADOW
+    assert outer_shadow(css("start.css"), ".kite-start") == SHADOW
+    assert outer_shadow(css("start.css"), ".kite-start .folder") == SHADOW
     assert shadow_of(css("notify.css"), ".kite-osd .pill") == SHADOW
     assert shadow_of(css("notify.css"), ".kite-notify .card-shadow") == SHADOW
     for name in ("shell.css", "start.css", "notify.css"):
@@ -54,8 +63,9 @@ def test_same_shadow_as_the_panels_popups():
 
 def test_the_card_leaves_its_shadow_to_the_painter():
     # A card slides in inside a clipping box: its shadow is painted on the
-    # window (notify.py, draw_shadows), not by the card.
-    assert shadow_of(css("notify.css"), ".kite-notify .card") == "none"
+    # window (notify.py, draw_shadows), not by the card. (The card's only
+    # shadow is the glass edge's shine, inside it.)
+    assert outer_shadow(css("notify.css"), ".kite-notify .card") == "none"
     assert "border-radius: 8px" in rule(css("notify.css"), ".kite-notify .card-shadow")
 
 
@@ -81,9 +91,10 @@ def test_room_for_the_shadow():
 
 
 def test_radius_steps():
-    # kite-ui.css names the steps: Start a surface (12 px), cards and the open
-    # folder panels (8 px), the volume pop-up a capsule.
+    # kite-ui.css names the steps: Start a surface (12 px), cards (8 px), the
+    # open folder rounder (24 px, owner 2026-12-12: "more rounded", then "make
+    # rounded to 24"), the volume pop-up a capsule.
     assert "border-radius: 12px" in rule(css("start.css"), ".kite-start")
-    assert "border-radius: 8px" in rule(css("start.css"), ".kite-start .folder")
+    assert "border-radius: 24px" in rule(css("start.css"), ".kite-start .folder")
     assert "border-radius: 8px" in rule(css("notify.css"), ".kite-notify .card")
     assert "border-radius: 999px" in rule(css("notify.css"), ".kite-osd .pill")
