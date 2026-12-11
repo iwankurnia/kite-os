@@ -771,6 +771,27 @@ def line_buffered(argv, which=None):
 
 FPS_RE = re.compile(r"^INFO: (\d+) fps\b")
 
+# While any window of a phone is open its screen timeout is at its longest
+# (owner, 2026-12-11: "Never while windows open"). Each app's display has
+# its own sleep timer on Android 14+, at the phone's screen timeout: a
+# HOT 60 Pro+ at 30 s switched X's display off while it sat idle, its
+# window went black, and nothing injected from the shell wakes it again
+# (only reopening did). The phone's own value is kept on disk
+# (held_timeout_file) and put back when the last window closes, or when the
+# phone next connects after a crash or a dropped link.
+HELD_SCREEN_TIMEOUT = 2147483647        # ms: Android's "never"
+
+
+def held_timeout_file(phone_id):
+    return os.path.join(registry.state_dir(), phone_id, "screen-timeout")
+
+
+def parse_timeout(text):
+    """`settings get system screen_off_timeout` -> ms, or None."""
+    text = (text or "").strip()
+    return int(text) if text.isdigit() and int(text) > 0 else None
+
+
 # KiteOS Phone's own window (kitephone/client, SMOOTHER-STREAMING.md §4):
 # the picture decoded on the graphics chip, with scrcpy's options. Used
 # wherever `kite-phone-window --check CODEC` says this computer can (a VA-API

@@ -169,6 +169,8 @@ class Agent(extras.PhoneExtras):
         self.status = {}          # phone id -> the last phone status read (GetPhoneStatus)
         self.quality = {}         # phone id -> the link as last measured (measure_link)
         self.own_window = {}      # codec -> whether KiteOS Phone's own window can show it here
+        self.timeout_held = set()  # phone ids whose screen timeout is held (hold_screen_timeout)
+        self.timeout_restoring = set()
         self.link_history = {}    # phone id -> [(time, ping's figures)] for the video buffer (pooled_quality)
         self.measuring = set()    # phone ids whose link is being measured now
         self.reading = set()      # phones whose status is being read
@@ -450,6 +452,7 @@ class Agent(extras.PhoneExtras):
         self.wake(serial)
         self.check_unlocked(phone_id, serial)
         self.keep_awake(phone_id)
+        self.hold_screen_timeout(phone_id)
         if phone_id in self.linked:
             self.renew_link(phone_id)   # streaming now: low-latency Wi-Fi on the phone (over Wi-Fi only)
         self.splash(s)
@@ -517,6 +520,7 @@ class Agent(extras.PhoneExtras):
         self.wake(serial)
         self.adb.run("shell", *companion.mirror_args(True), serial=serial, timeout=10)
         self.keep_awake(phone_id)
+        self.hold_screen_timeout(phone_id)
         self.sound_on(phone_id, serial)
         if phone_id in self.linked:
             self.renew_link(phone_id)
@@ -944,6 +948,63 @@ class Agent(extras.PhoneExtras):
         if serial:
             self.awake_command(serial, "stop")
 
+    # ------------------------------------------ the phone's screen timeout
+    def hold_screen_timeout(self, phone_id):
+        """The first window of the phone: its screen timeout at the longest
+        (sessions.HELD_SCREEN_TIMEOUT), its own value kept on disk first."""
+        serial = self.serial_of(phone_id)
+        if not serial or phone_id in self.timeout_held:
+            return
+        if phone_id in self.timeout_restoring:      # the last value still going back: then
+            GLib.timeout_add(500, lambda: (self.hold_screen_timeout(phone_id), False)[1])
+            return
+        self.timeout_held.add(phone_id)
+        threading.Thread(target=self.run_hold_timeout, args=(phone_id, serial), daemon=True).start()
+
+    def run_hold_timeout(self, phone_id, serial):
+        path = sessions.held_timeout_file(phone_id)
+        if not os.path.exists(path):            # (one left by a crash is the true one)
+            rc, out, _ = self.adb.run("shell", "settings", "get", "system", "screen_off_timeout",
+                                      serial=serial, timeout=15)
+            own = sessions.parse_timeout(out) if rc == 0 else None
+            if own is None or own == sessions.HELD_SCREEN_TIMEOUT:
+                return
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write("%d\n" % own)
+        self.adb.run("shell", "settings", "put", "system", "screen_off_timeout",
+                     str(sessions.HELD_SCREEN_TIMEOUT), serial=serial, timeout=15)
+
+    def release_screen_timeout(self, phone_id, wait=False):
+        """No window of the phone is open (or after a crash, it connects
+        again): its own screen timeout back."""
+        if any(pid == phone_id for pid, _ in self.sessions) or phone_id in self.timeout_restoring:
+            return
+        self.timeout_held.discard(phone_id)
+        serial = self.serial_of(phone_id)
+        if not serial or not os.path.exists(sessions.held_timeout_file(phone_id)):
+            return
+        if wait:
+            self.run_release_timeout(phone_id, serial, timeout=5)
+            return
+        self.timeout_restoring.add(phone_id)
+        threading.Thread(target=self.run_release_timeout, args=(phone_id, serial), daemon=True).start()
+
+    def run_release_timeout(self, phone_id, serial, timeout=15):
+        path = sessions.held_timeout_file(phone_id)
+        try:
+            with open(path) as f:
+                own = sessions.parse_timeout(f.read())
+            if own is not None:
+                rc, _, _ = self.adb.run("shell", "settings", "put", "system", "screen_off_timeout", str(own),
+                                        serial=serial, timeout=timeout)
+                if rc == 0:
+                    os.remove(path)
+        except OSError:
+            pass
+        finally:
+            GLib.idle_add(self.timeout_restoring.discard, phone_id)
+
     def awake_command(self, serial, what):
         """Runs off the main loop: adb may take seconds on a slow link."""
         threading.Thread(target=self.run_awake, args=(serial, what), daemon=True).start()
@@ -1035,6 +1096,11 @@ class Agent(extras.PhoneExtras):
             if s not in present:
                 self.unknown.pop(s)
         self.live = live
+        # a timeout held when the agent last ended badly goes back now
+        for pid, d in live.items():
+            if d["state"] == "device" and pid not in self.timeout_held and \
+                    os.path.exists(sessions.held_timeout_file(pid)):
+                self.release_screen_timeout(pid)
         self.check_auto_connect()
         self.watch_away()
         self.update_launchers()
@@ -1524,6 +1590,7 @@ class Agent(extras.PhoneExtras):
         if self.sessions.get(key) is s:
             del self.sessions[key]
             self.release_awake(s.phone_id)
+            self.release_screen_timeout(s.phone_id)
             # closed here: closed on the phone too, not left in its recent apps
             serial = self.serial_of(s.phone_id)
             if serial and s.package == sessions.SCREEN:
@@ -1875,6 +1942,11 @@ class Agent(extras.PhoneExtras):
             if serial:
                 self.run_awake(serial, "stop", timeout=5)
         self.keepers.clear()
+        for pid in list(self.timeout_held):
+            self.timeout_held.discard(pid)
+            serial = self.serial_of(pid)
+            if serial and os.path.exists(sessions.held_timeout_file(pid)):
+                self.run_release_timeout(pid, serial, timeout=5)
         # nobody watches the phone now: its apps leave Start
         for pid in list(self.reg.phones):
             self.hide_launchers(pid)

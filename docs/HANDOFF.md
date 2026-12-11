@@ -1652,6 +1652,14 @@ change (one IPC read 100 ms after it), and the touch hold is one timer only afte
    Settings > Mouse and touchpad > Scrolling speed (Wayfire's
    touchpad_scroll_speed; the owner uses 0.6), and phone windows divide that
    speed back out (kite-phone-keys), so their tuned pace stays.
+14c. **Black phone windows on idle (found 2026-12-11 on a HOT 60 Pro+):** on
+   Android 14+ each app display has its own sleep timer at the phone's screen
+   timeout (30 s there); X's display switched off and its window went black
+   for good (shell-injected input and KEYCODE_WAKEUP do not wake that display
+   group). The agent now holds the phone's screen timeout at its longest
+   while any window is open and puts the phone's own value back after the
+   last one (kept in ~/.local/state/kite/phone/<phone>/screen-timeout, so a
+   crash or a dropped link restores it when the phone next connects).
 14. **KiteOS Phone: mapped keys** (owner, 2026-12-11, written on the Mac;
    continue on the Fujitsu). Port the macOS edition's key mapper: keys play
    taps, swipes, holds, a W/A/S/D joystick and recorded macros, per app, with

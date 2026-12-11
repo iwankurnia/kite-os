@@ -316,6 +316,38 @@ def test_keys_button_reaches_the_own_window(tmp_path, monkeypatch):
     assert s.proc.sent == [sig.SIGUSR1] and "own window" in a.messages[-1][1]
 
 
+def test_screen_timeout_held_while_windows_are_open(tmp_path, monkeypatch):
+    # each app display sleeps at the phone's screen timeout (30 s on a
+    # HOT 60 Pro+) and its window goes black for good: the timeout is held at
+    # its longest while windows are open, the phone's own value kept on disk
+    a, fake = make(tmp_path, monkeypatch)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    fake.props["AQ1"] = ("AQ1SERIAL", "SH-M30", "17", "")
+    a.on_devices([dev("AQ1")])
+    put = []
+    own = {"value": "30000"}
+
+    def run(*args, serial=None, timeout=20, binary=False):
+        if args[1:4] == ("settings", "get", "system"):
+            return 0, own["value"] + "\n", ""
+        if args[1:4] == ("settings", "put", "system"):
+            put.append(args[5])
+            own["value"] = args[5]
+            return 0, "", ""
+        return FakeAdb.run(fake, *args, serial=serial, timeout=timeout, binary=binary)
+
+    fake.run = run
+    a.run_hold_timeout("aq1serial", "AQ1")
+    path = sessions.held_timeout_file("aq1serial")
+    assert open(path).read().strip() == "30000" and put == [str(sessions.HELD_SCREEN_TIMEOUT)]
+    a.run_hold_timeout("aq1serial", "AQ1")          # again (a crash left the file): the true value stays
+    assert open(path).read().strip() == "30000"
+    monkeypatch.setattr(ag.GLib, "idle_add", lambda f, *x: f(*x))
+    a.run_release_timeout("aq1serial", "AQ1")
+    assert put[-1] == "30000" and not os.path.exists(path)
+    assert sessions.parse_timeout("600000\n") == 600000 and sessions.parse_timeout("null") is None
+
+
 def test_pairing(tmp_path, monkeypatch):
     a, fake = make(tmp_path, monkeypatch)
     import threading
