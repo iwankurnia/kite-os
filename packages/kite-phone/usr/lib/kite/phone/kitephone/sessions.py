@@ -20,8 +20,9 @@ chip where it can). Frame rate and bit rate follow the power mode in
 30 at most (owner, 2026-12-08): over a busy 2.4 GHz link (an Infinix on
 channel 1: ping 8 to 420 ms) 60 fps at 8 Mbit/s stuttered; half the frames
 need half the air time. The bit rate follows the connection (bit_rate): a
-cable gets 8 Mbit/s, Wi-Fi a tenth of the phone's sending speed (2 to 6
-Mbit/s); the power mode's rate above is the most it may have.
+cable gets 16 Mbit/s, Wi-Fi a tenth of the slower leg's sending speed (the
+phone's or this computer's own Wi-Fi: 2 to 6 Mbit/s, 3 at most while this
+computer is on 2.4 GHz); the power mode's rate above is the most it may have.
 """
 import json
 import subprocess
@@ -231,25 +232,109 @@ def app_id(phone_id, package):
 CABLE_FPS, CABLE_RATE, CABLE_AUDIO = 60, "16M", "256K"
 
 
-def bit_rate(mode, how="wifi", link_mbps=None, quality=None):
+def bit_rate(mode, how="wifi", link_mbps=None, quality=None, host=None):
     """scrcpy's --video-bit-rate for the connection: a cable the cable's
     16 Mbit/s; Wi-Fi as before 2.1.9 (owner, 2026-12-09: "better for app
-    streaming via Wi-Fi capped as before"): a tenth of the phone's sending
-    speed, 2 to 6 Mbit/s (4 when it is not known), never more than the power
-    mode's, 2 less when the link jitters over 100 ms or loses packets;
-    Battery saver 2 at most either way."""
+    streaming via Wi-Fi capped as before"): a tenth of the slower Wi-Fi leg's
+    sending speed (the phone's, or the laptop's own, HOST: slower_link), 2 to
+    6 Mbit/s (4 when neither is known), HOST_24GHZ_MOST_MBPS at most while
+    the laptop is on 2.4 GHz, never more than the power mode's, 2 less when
+    the link jitters over 100 ms or loses packets; Battery saver 2 at most
+    either way."""
     if mode == "saving":
         return PROFILES["saving"][1]
     if how == "cable":
         return CABLE_RATE
+    link_mbps = slower_link(link_mbps, host)
     most = int(PROFILES.get(mode, PROFILES["balanced"])[1].rstrip("M"))
     rate = min(most, 4 if not link_mbps else min(WIFI_MOST_MBPS, max(2, int(link_mbps) // 10)))
+    if on_24ghz(host):
+        rate = min(rate, HOST_24GHZ_MOST_MBPS)
     if wifi_shaky(quality):
         rate = max(2, rate - 2)
     return "%dM" % rate
 
 
 WIFI_MOST_MBPS = 6      # Wi-Fi's most, whatever the link (the cable's is 16)
+
+# The laptop's own Wi-Fi leg (owner, 2026-12-12). The phone's sending speed
+# was the only link speed known, but the laptop's own Wi-Fi can be the slow
+# part: on the Fujitsu (an AX201 that cannot see the building's 5 GHz
+# network, channel 36) the phone sent at 259 Mbit/s on 5 GHz while the
+# laptop sat on a crowded 2.4 GHz channel, and a 6 Mbit/s stream queued
+# there (pings 8 to 437 ms while streaming). Read with `iw` (kite-shell
+# depends on it) whenever the link is measured, no timer; a laptop whose
+# route goes over a cable is not the slow part and is not asked.
+HOST_24GHZ_MOST_MBPS = 3    # owner, 2026-12-12: half of Wi-Fi's 6 while the laptop is on 2.4 GHz
+IW = "/usr/sbin/iw"
+ROUTE_FILE = "/proc/net/route"
+
+
+def parse_iw_link(text):
+    """`iw dev IFACE link` -> {"freq": MHz, "tx_mbps": Mbit/s or None}, or
+    None when it is not connected."""
+    freq = re.search(r"^\s*freq:\s*([\d.]+)", text or "", re.M)
+    if not freq:
+        return None
+    tx = re.search(r"^\s*tx bitrate:\s*([\d.]+)\s*MBit/s", text or "", re.M)
+    return {"freq": float(freq.group(1)), "tx_mbps": float(tx.group(1)) if tx else None}
+
+
+def default_route_iface(route_text):
+    """/proc/net/route -> the interface of the default route (the lowest
+    metric), or None."""
+    best = None
+    for line in (route_text or "").splitlines()[1:]:
+        f = line.split()
+        if len(f) >= 7 and f[1] == "00000000":
+            try:
+                metric = int(f[6])
+            except ValueError:
+                continue
+            if best is None or metric < best[0]:
+                best = (metric, f[0])
+    return best[1] if best else None
+
+
+def host_wifi(route_text=None, sys_net="/sys/class/net", run=None):
+    """The laptop's own Wi-Fi link when its default route goes over Wi-Fi:
+    {"freq", "tx_mbps", "iface"}; None over a cable, without a route, or
+    when iw says nothing."""
+    if route_text is None:
+        try:
+            with open(ROUTE_FILE, encoding="utf-8") as f:
+                route_text = f.read()
+        except OSError:
+            return None
+    iface = default_route_iface(route_text)
+    if not iface or not os.path.isdir(os.path.join(sys_net, iface, "wireless")):
+        return None
+    text = (run or _run_iw)([IW, "dev", iface, "link"])
+    link = parse_iw_link(text)
+    if link:
+        link["iface"] = iface
+    return link
+
+
+def _run_iw(argv):
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return p.stdout if p.returncode == 0 else None
+
+
+def slower_link(link_mbps=None, host=None):
+    """The slower of the phone's sending speed and the laptop's own (HOST),
+    in Mbit/s, of those known; None when neither is."""
+    known = [x for x in (link_mbps, (host or {}).get("tx_mbps")) if x]
+    return min(known) if known else None
+
+
+def on_24ghz(host=None):
+    """Whether the laptop's own Wi-Fi (HOST) is on the 2.4 GHz band."""
+    freq = (host or {}).get("freq")
+    return bool(freq) and freq < 3000
 
 
 def wifi_poor(link_mbps=None, quality=None):
@@ -348,17 +433,20 @@ def audio_settings(how="wifi", link_mbps=None, quality=None, video_buffer_ms=0, 
     return rate, max(AUDIO_BUFFER_MIN, int(video_buffer_ms or 0))
 
 
-def stream_profile(mode, how="wifi", link_mbps=None, quality=None):
+def stream_profile(mode, how="wifi", link_mbps=None, quality=None, host=None):
     """(fps, bit rate, video buffer ms) for the connection as measured:
       - a cable: 60 fps, 16 Mbit/s, no buffer (it is steady);
       - Wi-Fi as before 2.1.9 (owner, 2026-12-09): the power mode's 30 fps,
-        20 on a poor link (wifi_poor); the rate from bit_rate (2 to 6 Mbit/s);
+        20 on a poor link (wifi_poor, the slower leg: slower_link); the rate
+        from bit_rate (2 to 6 Mbit/s, 3 with the laptop on 2.4 GHz);
         a buffer as long as the slow round trips of the last minutes came
         late (pooled_quality's spread; ping's jitter without it): none on a
         clean link, at most WIFI_VIDEO_BUFFER_MOST, 50 when not measured yet;
       - Battery saver keeps its 30 fps and 2 Mbit/s either way.
-    QUALITY: parse_ping's numbers, or None when not measured."""
-    rate = bit_rate(mode, how, link_mbps, quality)
+    QUALITY: parse_ping's numbers, or None when not measured. HOST: the
+    laptop's own Wi-Fi (host_wifi), or None."""
+    rate = bit_rate(mode, how, link_mbps, quality, host)
+    link_mbps = slower_link(link_mbps, host)
     if mode == "saving":
         fps = PROFILES["saving"][0]
     elif how != "wifi":

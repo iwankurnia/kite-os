@@ -170,6 +170,7 @@ class Agent(extras.PhoneExtras):
         self.rechecks = set()     # phones whose companion state is asked again in a minute
         self.status = {}          # phone id -> the last phone status read (GetPhoneStatus)
         self.quality = {}         # phone id -> the link as last measured (measure_link)
+        self.host_link = None     # this computer's own Wi-Fi as last read (sessions.host_wifi), None over a cable
         self.own_window = {}      # codec -> whether KiteOS Phone's own window can show it here
         self.timeout_held = set()  # phone ids whose screen timeout is held (hold_screen_timeout)
         self.timeout_restoring = set()
@@ -1512,16 +1513,22 @@ class Agent(extras.PhoneExtras):
         if how == "wifi" and (not q or time.monotonic() - q["time"] > QUALITY_FRESH):
             threading.Thread(target=self.measure_link, args=(phone_id,), daemon=True).start()
         mode = sessions.power_mode()
-        fps, rate, buffer_ms = sessions.stream_profile(mode, how, phone.get("wifi_link"), q)
-        audio_rate, audio_buffer_ms = sessions.audio_settings(how, phone.get("wifi_link"), q, buffer_ms, mode)
+        # the slower Wi-Fi leg: the phone's or this computer's own (owner, 2026-12-12)
+        host = self.host_link if how == "wifi" else None
+        fps, rate, buffer_ms = sessions.stream_profile(mode, how, phone.get("wifi_link"), q, host)
+        audio_rate, audio_buffer_ms = sessions.audio_settings(
+            how, sessions.slower_link(phone.get("wifi_link"), host), q, buffer_ms, mode)
         return {"fps": fps, "rate": rate, "buffer_ms": buffer_ms,
                 "audio_rate": audio_rate, "audio_buffer_ms": audio_buffer_ms}
 
     def measure_link(self, phone_id):
         """Six pings to the phone over Wi-Fi (about a second): its delay,
         jitter and loss for stream_profile, and each round trip, kept with
-        the last few minutes' for the video buffer (pooled_quality)."""
+        the last few minutes' for the video buffer (pooled_quality). This
+        computer's own Wi-Fi link is read with it (sessions.host_wifi, one
+        `iw` call): the pings cross it, its speed and band are not in them."""
         import subprocess
+        idle(setattr, self, "host_link", sessions.host_wifi())
         address = (self.reg.phones.get(phone_id) or {}).get("address") or ""
         host = address.rsplit(":", 1)[0]
         if not host:

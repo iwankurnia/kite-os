@@ -1228,6 +1228,33 @@ def test_link_measures_pool_for_the_next_windows_buffer(tmp_path, monkeypatch):
     assert len(a.link_history["p1"]) == 1 and a.quality["p1"]["spread"] < 1
 
 
+def test_laptop_wifi_is_read_with_each_link_measure(tmp_path, monkeypatch):
+    # owner, 2026-12-12: the laptop's own Wi-Fi leg, read whenever the link
+    # is measured (before a window, once a minute while one streams): no timer
+    a, fake = make(tmp_path, monkeypatch)
+    laptop = {"freq": 2442.0, "tx_mbps": 216.0, "iface": "wlp0s20f3"}
+    monkeypatch.setattr(ag.sessions, "host_wifi", lambda: laptop)
+    a.reg.phones["p1"] = {"name": "P", "address": ""}     # no address: no ping, the laptop still read
+    ag.Agent.measure_link(a, "p1")
+    assert a.host_link == laptop
+
+
+def test_wifi_window_takes_the_slower_leg(tmp_path, monkeypatch):
+    a, fake = make(tmp_path, monkeypatch)
+    (tmp_path / "power").write_text("ac\n")
+    a.live["p1"] = {"serial": "192.168.0.5:5555", "state": "device", "wifi": True}
+    a.status["p1"] = {"phone": {"wifi_link": 259}}
+    a.quality["p1"] = {"time": time.monotonic(), "rtt": 4.0, "jitter": 2.0, "loss": 0.0, "spread": 5.0}
+    assert a.stream_settings("p1")["rate"] == "6M"         # the laptop's link not known: as before
+    a.host_link = {"freq": 2442.0, "tx_mbps": 216.0}
+    assert a.stream_settings("p1")["rate"] == "3M"         # the laptop on 2.4 GHz
+    a.host_link = {"freq": 2442.0, "tx_mbps": 11.0}
+    s = a.stream_settings("p1")
+    assert (s["fps"], s["rate"], s["audio_rate"]) == (20, "2M", "64K")    # a poor laptop link
+    a.live["p1"]["wifi"] = False
+    assert a.stream_settings("p1")["rate"] == "16M"        # the phone on a cable
+
+
 def test_streaming_window_measures_the_link_once_a_minute(tmp_path, monkeypatch):
     a, fake = make(tmp_path, monkeypatch)
     measured = []

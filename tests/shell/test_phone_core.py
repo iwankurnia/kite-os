@@ -218,6 +218,74 @@ def test_bit_rate_follows_the_connection():
     assert sessions.bit_rate("saving", "cable") == "2M"
 
 
+IW_24 = """Connected to 9c:53:22:aa:bb:cc (on wlp0s20f3)
+	SSID: Residence3
+	freq: 2442.0
+	RX: 1061713 bytes (2962 packets)
+	TX: 290227 bytes (1512 packets)
+	signal: -59 dBm
+	rx bitrate: 270.0 MBit/s MCS 15 40MHz short GI
+	tx bitrate: 216.0 MBit/s MCS 13 40MHz
+"""
+
+ROUTE = """Iface	Destination	Gateway 	Flags	RefCnt	Use	Metric	Mask		MTU	Window	IRTT
+enp1s0	00000000	0101A8C0	0003	0	0	700	00000000	0	0	0
+wlp0s20f3	00000000	0101A8C0	0003	0	0	600	00000000	0	0	0
+wlp0s20f3	0001A8C0	00000000	0001	0	0	600	00FFFFFF	0	0	0
+"""
+
+
+def test_laptop_wifi_is_read_from_iw():
+    # the laptop's own Wi-Fi leg (owner, 2026-12-12): its band and sending speed
+    assert sessions.parse_iw_link(IW_24) == {"freq": 2442.0, "tx_mbps": 216.0}
+    assert sessions.parse_iw_link("Not connected.\n") is None
+    assert sessions.parse_iw_link("freq: 5180\n") == {"freq": 5180.0, "tx_mbps": None}
+    assert sessions.default_route_iface(ROUTE) == "wlp0s20f3"           # the lowest metric
+    assert sessions.default_route_iface("Iface\tDestination\n") is None
+
+
+def test_laptop_wifi_only_when_the_route_is_wireless(tmp_path):
+    (tmp_path / "wlp0s20f3" / "wireless").mkdir(parents=True)
+    (tmp_path / "enp1s0").mkdir()
+    calls = []
+
+    def run(argv):
+        calls.append(argv)
+        return IW_24
+    host = sessions.host_wifi(route_text=ROUTE, sys_net=str(tmp_path), run=run)
+    assert host == {"freq": 2442.0, "tx_mbps": 216.0, "iface": "wlp0s20f3"}
+    assert calls == [[sessions.IW, "dev", "wlp0s20f3", "link"]]
+    # a cable to the router: the laptop's side is not the slow part, iw is not asked
+    wired = ROUTE.replace("\t600\t", "\t900\t")
+    assert sessions.host_wifi(route_text=wired, sys_net=str(tmp_path), run=run) is None and len(calls) == 1
+    assert sessions.host_wifi(route_text="", sys_net=str(tmp_path), run=run) is None
+    assert sessions.host_wifi(route_text=ROUTE, sys_net=str(tmp_path), run=lambda a: None) is None
+
+
+def test_bit_rate_follows_the_slower_wifi_leg():
+    clean = {"jitter": 5.0, "loss": 0.0}
+    laptop_24 = {"freq": 2442.0, "tx_mbps": 216.0}
+    laptop_5 = {"freq": 5180.0, "tx_mbps": 30.0}
+    # the phone on 5 GHz at 259 Mbit/s, the laptop on 2.4 GHz: 3 at most
+    assert sessions.bit_rate("ac", "wifi", 259, clean, host=laptop_24) == "3M"
+    assert sessions.bit_rate("ac", "wifi", 259, {"jitter": 120.0, "loss": 0.0}, host=laptop_24) == "2M"
+    # the laptop's own link is the slower one: a tenth of it
+    assert sessions.bit_rate("ac", "wifi", 259, clean, host=laptop_5) == "3M"
+    assert sessions.bit_rate("ac", "wifi", 259, clean, host={"freq": 5180.0, "tx_mbps": 866.0}) == "6M"
+    assert sessions.bit_rate("ac", "wifi", None, clean, host={"freq": 5180.0, "tx_mbps": None}) == "4M"
+    # not on Wi-Fi itself (None), or the phone on a cable: as before
+    assert sessions.bit_rate("ac", "wifi", 259, clean, host=None) == "6M"
+    assert sessions.bit_rate("ac", "cable", None, None, host=laptop_24) == "16M"
+    assert sessions.bit_rate("saving", "wifi", 259, clean, host=laptop_24) == "2M"
+    assert sessions.slower_link(259, laptop_5) == 30 and sessions.slower_link(None, laptop_5) == 30
+    assert sessions.slower_link(65, None) == 65 and sessions.slower_link(None, None) is None
+    # a laptop link under 20 Mbit/s is a poor link: 20 fps
+    fps, rate, _buf = sessions.stream_profile("ac", "wifi", 259, clean, host={"freq": 2412.0, "tx_mbps": 11.0})
+    assert (fps, rate) == (20, "2M")
+    fps, rate, _buf = sessions.stream_profile("ac", "wifi", 259, clean, host=laptop_24)
+    assert (fps, rate) == (30, "3M")
+
+
 def test_scrcpy_env():
     env = sessions.scrcpy_env({"WAYLAND_DISPLAY": "wayland-1", "HOME": "/h"}, "abc", "com.x", "/opt/adb", "/opt/srv",
                               drivers=set())
