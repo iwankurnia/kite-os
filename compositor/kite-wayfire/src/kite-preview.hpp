@@ -696,6 +696,20 @@ class view_preview_t
             }
         }, view->get_output());
 
+        // The whole window counts as visible to this picture. With
+        // workarounds/enable_opaque_region_damage_optimizations (KiteOS's
+        // wayfire.ini) a window covered by others gets no frame callbacks and
+        // its damage is clipped to what shows on screen; computing the
+        // picture's own visibility keeps the window drawing, and its damage
+        // reaching ON_DAMAGE, for as long as this preview lives (previews
+        // exist only while a pop-up, Alt+Tab or a snapshot shows them).
+        const auto whole = view->get_surface_root_node()->get_bounding_box();
+        for (auto& child : children)
+        {
+            wf::region_t visible{whole};
+            child->compute_visibility(view->get_output(), visible);
+        }
+
         wf::scene::render_pass_params_t params;
         params.instances = &children;
         params.target    = fb;

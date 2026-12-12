@@ -1751,6 +1751,37 @@ included** (`kiteui.SMALLEST`): a phone's width, two apps side by side on an 800
   400 tall; Music at 360 x 400 shows about four song rows (the three-line player bar takes 110 px).
 - **Battery:** none. Layout changes only, decided in size-allocate (idle callbacks, no timers).
 
+## Covered windows rest (2026-12-12, kite-shell 2.1.28, kite-wayfire-plugins 0.5.29, not released)
+
+Owner: "check the battery usage here, what can we optimize?", then "find deeper" and "build it". Found on
+the Fujitsu FARQ27011 (i5-1145G7): since power-on the package had **never reached PC9/PC10** and the display
+**never entered DC5/DC6** (`/sys/kernel/debug/pmc_core/package_cstate_show`, `i915_dmc_info`); battery
+history: 6-9 W most of the time, under 4 W only 3 % of it. Cause: the screen redrew ~60 times a second at
+idle (753 i915 interrupts/s, Wayfire 172 wakeups/s) because **Brave, fully covered by Claude, was still
+animating a page**. Minimising Brave: 0 and 0. Wayfire 0.9 sends a surface `wl_surface.frame` only where
+it is visible and clips its damage to that, but subtracts the windows above by their opaque regions only
+with `workarounds/enable_opaque_region_damage_optimizations` (default off), so every window on the
+desktop counted as visible (`src/view/wlr-surface-node.cpp`, `compute_visibility`, `on_surface_damage`).
+- **wayfire.ini** (kite-shell): the option on. `kite-session` rebuilds `~/.config/kite/wayfire.ini` at
+  every sign-in, so updated machines get it after the usual sign-out; no migration. Tried live on the
+  Fujitsu through `wayfire/set-config-options` (Brave covered by Claude, 30 s idle, nothing touched):
+  **753 → 91 i915 interrupts/s, Wayfire 172 → 22 wakeups/s, Brave's GPU time 2 % → under 0.05 %.**
+  The remainder is Claude's own drawing (or its corners, outside its opaque region).
+- **kite-preview.hpp** (plug-ins 0.5.29): a preview builds its own render instances, which never had
+  their visibility computed; with the option on, a fully covered window would have got no frame
+  callbacks while its taskbar peek, Alt+Tab card or Task view snapshot was shown, so the picture froze.
+  `refresh()` now computes the whole window as visible for its instances, which keeps the window drawing
+  for as long as the preview lives (all three users make previews only while they are on screen).
+  kite-shell Depends `kite-wayfire-plugins (>= 0.5.29)`.
+- **Tests:** tests/shell/test_covered_windows.py (3, passed with a plain runner; pytest is not on the
+  Fujitsu). The C++ is not compiled yet: needs build-compositor.yml on the pushed branch, then a
+  sign-out (a changed plug-in) to try a peek of a fully covered window.
+- **Caveat (Wayfire's own note):** an app that marks a region opaque but draws it translucent would hide
+  the window under it from updates there. GTK, Chromium and Electron set opaque regions correctly; frosted
+  KiteOS surfaces are layer-shell (blur), not opaque.
+- **Battery:** saves; nothing new runs. Covered windows stop drawing (and stop making the compositor
+  draw) until part of them shows again.
+
 ## Open to-do list
 
 0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;
