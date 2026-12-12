@@ -630,6 +630,7 @@ class Keyboard:
         self.watching = False
         self.tablet = self.layout_now()       # the shell's tablet layout (oskmodel.layout_path)
         self.layout_watch = None
+        self.told_button = None               # the line last written for the dock (oskmodel.split_button_path)
 
     # ---- called by the Wayland side ----
     # Owner, 2026-12-10: "since text area focus a bit problematic, dont automate
@@ -741,6 +742,32 @@ class Keyboard:
         except Exception as e:
             log("layout: %s" % e)
 
+    def tell_button(self):
+        """Tell the tablet layout's dock where the switch is (oskmodel.
+        split_button_path), so its keyboard button lines up with it: while the
+        board is up (or opening) in the tablet layout; removed as it starts to
+        close and in the desktop layout. Written only when it changes."""
+        line = None
+        if self.board is not None and self.shown and not self.leaving and self.tablet \
+                and self.board.on_split is not None:
+            key_h, gap, _w, _h = self.board.sizes
+            line = M.format_split_button(key_h, gap)
+        if line == self.told_button:
+            return
+        self.told_button = line
+        path = M.split_button_path(os.environ)
+        try:
+            if line is None:
+                if os.path.exists(path):
+                    os.remove(path)
+                return
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                f.write(line + "\n")
+            os.replace(path + ".tmp", path)
+        except OSError as e:
+            log("split button: %s" % e)
+
     def set_tablet(self, on):
         if on == self.tablet:
             return
@@ -752,6 +779,7 @@ class Keyboard:
             self.apply_sizes(self.plan())
             self.input_region()
         self.board.queue_draw()
+        self.tell_button()
 
     # ---- the floating keyboard (owner, 2026-12-13) ----
     @staticmethod
@@ -797,6 +825,7 @@ class Keyboard:
         self.apply_sizes(plan)
         self.prepare_mica()
         self.board.queue_draw()
+        self.tell_button()
         if self.shown and not self.leaving and plan[0][3] != old_h:
             self.publish(M.format_line(M.SHOWN, plan[0][3]))     # the taskbar's space follows
 
@@ -912,6 +941,7 @@ class Keyboard:
             if plan[0] != self.board.sizes or plan[2] != self.board.middle:
                 self.apply_sizes(plan)
                 self.publish(M.format_line(M.SHOWN, self.board.sizes[3]))     # the taskbar's space follows
+                self.tell_button()
         self.input_region(alloc.width)
 
     def input_region(self, width=None):
@@ -956,6 +986,7 @@ class Keyboard:
             self.shown = True
             self.board.click.prepare()           # wake the sound path for the key sound (oskclick)
             self.win.show_all()
+        self.tell_button()
         self.slide(0.0, then=self.settled, phase=M.OPENING)
 
     def warm(self):
@@ -984,6 +1015,7 @@ class Keyboard:
         self.board.cancel_presses()
         total = float(self.board.headroom + self.board.sizes[3])
         self.leaving = True
+        self.tell_button()                   # the dock's button goes back to its own line
         if self.reduce_motion():
             self.slide(total, then=self.unmap, phase=M.CLOSING)
             return
@@ -1010,6 +1042,7 @@ class Keyboard:
         self.win.hide()
         self.shown = False
         self.leaving = False
+        self.tell_button()
         self.board.offset = 0.0
 
     def announce_slide(self, phase, start, target, t0):
@@ -1135,6 +1168,8 @@ def run():
     log("ready")
     loop.run()
     keyboard.publish(M.HIDDEN)
+    keyboard.shown = False
+    keyboard.tell_button()                   # nothing left for the dock to line up with
     client.close()
     return 0
 

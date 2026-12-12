@@ -1961,6 +1961,15 @@ mode sticky, dont change to abc mode directly after a key").
   kiteshell/tabletlayout change (only when it differs); kite-osk reads it as the
   board opens and watches it (inotify). Missing file (an older shell): desktop,
   the placement that is always clear of the taskbar.
+- The tablet layout's dock lines its open/close keyboard button up with the
+  switch (owner: "for keyboard button, please align that with dock when
+  keyboard hide, and align with split keyboard button when show"; asked by the
+  tablet-dock session): while the board is up in the tablet layout kite-osk
+  writes `$XDG_RUNTIME_DIR/kite/osk-split-button`, one line "ABOVE RADIUS
+  SIDE" (logical px: the switch's centre above the strip's top, its radius,
+  its edge gap from the right edge; oskmodel.format_split_button), written as
+  it opens and on any change, removed as it starts to close, in the desktop
+  layout and when kite-osk ends. The dock reads it (wip/tablet-dock).
 - The lock and login screens' board (kitelock/keyboard.py) sets no on_split:
   no button, never splits.
 - Sticky page: a text field reports its kind (content_type) again after every
@@ -1975,7 +1984,8 @@ the row as before, sizes on seven screens, geometry at the edges, the
 button's place and hit area, a tap on it types nothing and calls the
 keyboard, no button without a switch, drawing, wiring, Settings, the page
 staying after a key, the switch clear of the keys and the taskbar in both
-layouts, the layout file); 168 keyboard/Mica/tablet tests pass. Live from the
+layouts, the layout file, the place published for the dock); 170
+keyboard/Mica/tablet tests pass. Live from the
 branch's code on the Fujitsu: the key version in portrait (and, by his own
 hand, under the tablet-dock session's shell with KITE_OSK_BIN), the button
 version in landscape (preview). Not tried: the button and the sticky page

@@ -203,6 +203,33 @@ def split_button_hit(width, headroom, key_h, gap, x, y, tablet=True, board_w=Non
 TABLET, DESKTOP = "tablet", "desktop"
 
 
+def split_button_path(env):
+    """Where kite-osk says where its switch is, for the tablet layout's dock
+    (owner, 2026-12-13: "for keyboard button, please align that with dock when
+    keyboard hide, and align with split keyboard button when show"): one line
+    "ABOVE RADIUS SIDE" in logical px while the board is up in the tablet
+    layout (format_split_button); no file otherwise."""
+    base = env.get("XDG_RUNTIME_DIR") or "/tmp"
+    return base.rstrip("/") + "/kite/osk-split-button"
+
+
+def format_split_button(key_h, gap):
+    """"ABOVE RADIUS SIDE": how far the switch's centre lies above the top of
+    the board's strip, its radius, and its edge's gap from the screen's right
+    edge (split_button in the tablet layout)."""
+    r = max(17.0, key_h * 0.42)
+    return "%d %d %d" % (int(round(gap + r)), int(round(r)), side_margin(gap))
+
+
+def parse_split_button(text):
+    """(above, radius, side) from format_split_button's line, or None."""
+    try:
+        above, radius, side = (int(v) for v in (text or "").split())
+        return above, radius, side
+    except ValueError:
+        return None
+
+
 def layout_path(env):
     base = env.get("XDG_RUNTIME_DIR") or "/tmp"
     return base.rstrip("/") + "/kite/osk-layout"

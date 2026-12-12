@@ -287,3 +287,47 @@ def test_the_shell_tells_the_keyboard_its_layout(monkeypatch, tmp_path):
     assert "tabletlayout.listeners.append(tell_layout)" in source
     view = read("kiteshell", "oskview.py")
     assert "self.follow_layout()" in view and "self.tablet = self.layout_now()" in view
+
+
+# -------------------------------------------------- the dock lines up --
+def test_the_published_place_is_where_the_switch_is_drawn():
+    """The tablet layout's dock puts its keyboard button level with the switch
+    (owner: "align with split keyboard button when show")."""
+    for screen in ((1536, 864, 294, 165), (864, 1536, 165, 294), (360, 640, 0, 0)):
+        key_h, gap, board_w, _h = M.board_size(*screen)
+        headroom = int(key_h * 1.5)
+        cx, cy, r = M.split_button(screen[0], headroom, key_h, gap, True, board_w, 0)
+        above, radius, side = M.parse_split_button(M.format_split_button(key_h, gap))
+        assert abs((headroom - cy) - above) <= 1 and abs(r - radius) <= 1
+        assert abs((screen[0] - (cx + r)) - side) <= 1
+    assert M.parse_split_button("") is None and M.parse_split_button("none") is None
+    assert M.split_button_path({"XDG_RUNTIME_DIR": "/run/user/7"}) == "/run/user/7/kite/osk-split-button"
+
+
+def test_the_place_is_there_only_while_up_in_the_tablet_layout(monkeypatch, tmp_path):
+    from kiteshell import oskview
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    path = tmp_path / "kite" / "osk-split-button"
+    kb = oskview.Keyboard(send=None)
+
+    class FakeBoard:
+        sizes = M.board_size(1536, 864, 294, 165)
+        on_split = staticmethod(lambda: None)
+    kb.board = FakeBoard()
+    kb.shown, kb.leaving, kb.tablet = True, False, True
+    kb.tell_button()
+    assert M.parse_split_button(path.read_text()) is not None
+    kb.leaving = True                               # closing: the dock's button goes home
+    kb.tell_button()
+    assert not path.exists()
+    kb.leaving, kb.tablet = False, False            # desktop layout: no dock to line up
+    kb.tell_button()
+    assert not path.exists()
+    kb.tablet = True
+    kb.tell_button()
+    assert path.exists()
+    kb.shown = False
+    kb.tell_button()
+    assert not path.exists()
+    view = read("kiteshell", "oskview.py")
+    assert view.count("self.tell_button()") >= 6 and "keyboard.tell_button()" in view
