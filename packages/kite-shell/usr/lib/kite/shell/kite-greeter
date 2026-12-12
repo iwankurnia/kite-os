@@ -449,8 +449,12 @@ def run(windowed):
 
     greeter = Greeter()
     greeter.build()
+    # PRIORITY_DEFAULT, never HIGH: with PyGObject 3.50's Gtk.main(), a
+    # Gtk.main_quit() from a source of higher priority leaves Gtk.main()
+    # waiting for ever, so systemd's SIGTERM at Shut down or Restart did not
+    # end the login screen and the shutdown waited 90 s to kill it.
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        GLib.unix_signal_add(GLib.PRIORITY_HIGH, signum, greeter.quit)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, greeter.quit)
     Gtk.main()
     return 0
 

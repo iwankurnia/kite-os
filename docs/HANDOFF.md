@@ -1668,6 +1668,35 @@ screen came up; "do the same for sleep".
 - **Battery:** nothing while idle; while a lock starts, a GTK tick callback per lock window runs until its
   first frame is presented (half a second here, never more than 2 s), and one GLib timer.
 
+## Shut down and Restart from the login screen: 90 s faster (2026-12-12, kite-shell 2.1.27, not released)
+
+Owner: on the Fujitsu, Shut down or Restart chosen on the login screen took a very long time.
+- **Cause, from the journal** (`journalctl -b -2`, a Restart from the login screen at 04:40:52): greetd
+  and every service stopped within a second, then `session-5.scope` (the `_greetd` session) waited until
+  `04:42:23 session-5.scope: Stopping timed out. Killing. ... Killing process 3687 (kite-greeter) with
+  signal SIGKILL`: the full 90 s of `DefaultTimeoutStopSec`. Shutdowns from the desktop (boots -1, -3,
+  -4) took 6 s or less; the phone, NetworkManager, Bluetooth and the swap file played no part.
+- **Why kite-greeter outlived SIGTERM:** it quit from `GLib.unix_signal_add(GLib.PRIORITY_HIGH, ...)`.
+  With PyGObject 3.50 (Debian 13), `Gtk.main_quit()` from any source of higher than default priority
+  leaves the overridden `Gtk.main()` waiting on a futex for ever (a 10-line script does it every time; a
+  high-priority timeout too, so it is the priority, not the signal; default priority, an idle, a plain
+  `GLib.MainLoop` or the raw `gtk_main` all return). The handler ran (greetd got `cancel_session`) but
+  the program never ended. Reproduced with the repo's greeter in a nested `cage` against the mock greetd.
+- **Fix:** kite-greeter registers SIGTERM, SIGINT and SIGHUP at `GLib.PRIORITY_DEFAULT`, as every other
+  KiteOS GTK program already does. With it the greeter ends within a second and still cancels the attempt.
+- **Tests:** tests/shell/test_greeter_signals.py: the program's signal sources read from its source (no
+  GTK); Gtk.main() returning after SIGTERM; `kite-greeter --window` against the mock greetd, asked for a
+  password, then SIGTERM: ends with 0 within 10 s and greetd got `cancel_session`. The last two need a
+  display and skip without one (tests/test-shell.sh runs with none). With the stand-in runner: 4 passed
+  with a display; against HEAD's greeter the source check and the end-to-end test fail.
+- **Ships in** kite-shell 2.1.27 (already above the released 2.1.26; nothing on disk to migrate: the
+  greeter is started afresh by greetd). **Not yet seen** across a real shutdown from the login screen
+  (needs the package installed); then `journalctl -b -1 | grep session-` should show no "timed out".
+- **Same trap elsewhere:** `kite-lock` (`on_signal` → `leave` → `Gtk.main_quit`, also `PRIORITY_HIGH`)
+  will hang on SIGTERM the same way; left for the lock-screen work. `kiteshell/app.py` (Gtk.Application,
+  checked with the same kind of script: it quits) and `kiteshell/oskview.py` (a plain MainLoop) are fine.
+- **Battery:** no change.
+
 ## Open to-do list
 
 0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;
