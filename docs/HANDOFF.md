@@ -1924,6 +1924,103 @@ first orientation (the screen turned only at the next PropertiesChanged, if the 
 - **Version:** 2.1.33 because wip/osk-mica has 2.1.31 and the tablet-dock work 2.1.32; take the next free
   number at merge time.
 
+## On-screen keyboard Mica (2026-12-13, merged to v2.x, not released: kite-shell 2.1.34)
+
+Owner: "put mica effect on on screen keyboard". The strip under the keys
+(kiteshell/oskview.py, Board.paint_mica) is now Mica, as the status bar and
+the taskbar: the screen's wallpaper, frosted (kiteshell/mica.py), under
+`osk_glass` (osk.css: `alpha(@shell_surface, 0.85)`). The picture stays still
+on the screen while the board slides over it (drawn at `top - offset`, so
+every frame is a whole-pixel copy). The keyboard window works the strip's copy
+out once per wallpaper and screen size (`mica.screen_surface`, at start-up in
+warm() and on each show), so a frame only copies it. The lock and login
+screens' board (kitelock/keyboard.py) sets no Mica and keeps its plain strip,
+as does a keyboard whose frosted picture is still being made (it is redrawn
+when it is there). Keys stay opaque.
+
+Checked: tests/shell/test_osk_mica.py (6, draws the board off-screen: tint,
+picture through it, still while sliding, plain strip without Mica); the other
+keyboard and Mica tests pass. Run on the Fujitsu from the branch's code (not
+installed, state file in a scratch folder): the frosted wallpaper shows under
+the keys. Not tried: the real kite-osk after an install, dark mode, a rotated
+screen, a second screen. Owner looked at it on screen and kept the 85 % tint.
+Branch wip/osk-mica carried 2.1.31; v2.x had 2.1.33 (auto-rotate) by the
+merge, so the merge is 2.1.34.
+
+## Floating keyboard (2026-12-13, merged to v2.x, not released: kite-shell 2.1.34)
+
+Owner: "add a toggle for floating keyboard, where the key is divided into 2 for
+thumb reachability". His picks: one full-width Mica strip whose keys part into
+two halves at the screen edges, with a gap between (not two floating panels;
+the windows still make room above the strip as before); a switch on the board
+plus Settings > Keyboard > Floating keyboard; split in portrait too. After
+trying it he moved the switch ("put the toggle somewhere else"; his pick: a
+small round button above the board's top-right corner, in the clear space the
+board keeps for key pop-ups) and asked for the page to stay ("make 123/symbol
+mode sticky, dont change to abc mode directly after a key").
+
+- Model (oskmodel.py): `split_at(row)` parts a row at its first key whose
+  middle lies right of five units (`qwert | yuiop`, `asdfg | hjkl`,
+  Shift `zxcv | bnm` Backspace); `layout(page, split)` gives, split, two
+  space bars parting at 5.5 units (the bottom row is otherwise as before, the
+  space bar centred); `row_rects(..., middle)` moves the right half;
+  `split_button()` places the round switch (radius 0.42 key heights, at least
+  34 px across, right edge, a gap above the board) and `split_button_hit()`
+  takes a gap round it; `split_sizes()` keeps
+  the keys no bigger than one piece, each half within SPLIT_HALF_MM (95 mm)
+  when the screen's size is known (else 34 % of a landscape screen), the gap at
+  least 16 % of the width, and spans the screen. `board_height()` is shared.
+- View (oskview.py): the button (Board.draw_split_button: Mica under the glass
+  tint, a soft shadow, the keyboard picture: two halves = tap to split, whole =
+  tap to join) acts on press, before any key, and is added to the window's
+  input region (the rest of the clear space still lets taps through); no timer
+  (its picture changing is the feedback). `Keyboard.set_split`
+  re-plans, re-makes the Mica strip, redraws and, when the height changes
+  (portrait), tells the taskbar (state file). Saved as `kite-shell osk_split`
+  through kite-shell-config (not waited for); Settings' switch is followed
+  while the board is up through shellconf's shared watch (inotify, no timer).
+- Where the button goes depends on the layout (owner: "please mind the right
+  taskbar content when we're not in tablet mode"): in the tablet layout it
+  floats above the board's top-right corner; in the desktop layout the
+  full-width taskbar sits just above the board (tray and clock at its right
+  end), so it goes inside the strip, level with the top row: right of the keys
+  in one piece (Keyboard.plan narrows the board on a screen without that
+  margin, `button_room()`), in the middle of the gap when floating. The shell
+  tells kite-osk the layout: osk.py `tell_layout()` writes "tablet" or
+  "desktop" to `$XDG_RUNTIME_DIR/kite/osk-layout` at start and on every
+  kiteshell/tabletlayout change (only when it differs); kite-osk reads it as the
+  board opens and watches it (inotify). Missing file (an older shell): desktop,
+  the placement that is always clear of the taskbar.
+- The tablet layout's dock lines its open/close keyboard button up with the
+  switch (owner: "for keyboard button, please align that with dock when
+  keyboard hide, and align with split keyboard button when show"; asked by the
+  tablet-dock session): while the board is up in the tablet layout kite-osk
+  writes `$XDG_RUNTIME_DIR/kite/osk-split-button`, one line "ABOVE RADIUS
+  SIDE" (logical px: the switch's centre above the strip's top, its radius,
+  its edge gap from the right edge; oskmodel.format_split_button), written as
+  it opens and on any change, removed as it starts to close, in the desktop
+  layout and when kite-osk ends. The dock reads it (wip/tablet-dock).
+- The lock and login screens' board (kitelock/keyboard.py) sets no on_split:
+  no button, never splits.
+- Sticky page: a text field reports its kind (content_type) again after every
+  change it commits, and `Keyboard.content` used to put the board back on the
+  field's first page each time, so letters came back after every number or
+  symbol. Now only `activate` (a field takes the focus; it always says kind 0,
+  the real kind follows as content) or a content report with a different kind
+  picks the page (`Keyboard.field_page`).
+
+Checked: tests/shell/test_osk_split.py (14: halves, units on every page,
+the row as before, sizes on seven screens, geometry at the edges, the
+button's place and hit area, a tap on it types nothing and calls the
+keyboard, no button without a switch, drawing, wiring, Settings, the page
+staying after a key, the switch clear of the keys and the taskbar in both
+layouts, the layout file, the place published for the dock); 170
+keyboard/Mica/tablet tests pass. Live from the
+branch's code on the Fujitsu: the key version in portrait (and, by his own
+hand, under the tablet-dock session's shell with KITE_OSK_BIN), the button
+version in landscape (preview). Not tried: the button and the sticky page
+under a real finger, the Settings switch while the board is up.
+
 ## Open to-do list
 
 0. **Now (2026-12-12):** the 2.x line (branch `v2.x`) is where work goes on.

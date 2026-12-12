@@ -59,7 +59,8 @@ def gather():
             "choices": xkb.layout_choices(), "shortcuts": xkb.shortcuts(text),
             "own": read_own_shortcuts(), "busy": text,
             "osk_auto": util.wf_bool("kite-shell", "osk_auto", True),
-            "osk_sound": util.wf_bool("kite-shell", "osk_sound", True)}
+            "osk_sound": util.wf_bool("kite-shell", "osk_sound", True),
+            "osk_split": util.wf_bool("kite-shell", "osk_split", False)}
 
 
 class Page(BasePage):
@@ -74,6 +75,7 @@ class Page(BasePage):
             ("window-keys", "Window keys", "chromebook standard super search"),
             ("osk-auto", "On-screen keyboard", "touch screen tablet automatic show hide virtual typing"),
             ("osk-sound", "Key sounds", "on-screen keyboard click tap sound touch typing"),
+            ("osk-split", "Floating keyboard", "on-screen keyboard split thumb halves two hands tablet"),
             ("own-shortcuts", "Your own shortcuts", "custom shortcut command app key add"),
             ("shortcuts", "Keyboard shortcuts", "keys hotkeys list"))
 
@@ -128,6 +130,12 @@ class Page(BasePage):
         self.osk_sound = widgets.switch(True, self.on_osk_sound)
         osk_card.add_row(self.row("osk-sound", "A soft tap at each key of the on-screen keyboard. Muting the "
                                   "computer silences it", self.osk_sound, title="Key sounds"))
+        # owner, 2026-12-13: the floating keyboard, its keys in two halves for the thumbs
+        # (kiteshell/oskmodel.py split_sizes); the key beside 123 on the board switches it too
+        self.osk_split = widgets.switch(False, self.on_osk_split)
+        osk_card.add_row(self.row("osk-split", "The keys part in two halves, one at each side of the screen, "
+                                  "within reach of your thumbs. The key beside 123 switches it too",
+                                  self.osk_split, title="Floating keyboard"))
 
         self.own_card = kiteui.Card()
         add_own = kiteui.pill_button("Add a shortcut", icon="list-add-symbolic")
@@ -166,6 +174,7 @@ class Page(BasePage):
         self.rate_value.set_text("%d / s" % info["rate"])
         self.osk_auto.set_quietly(info["osk_auto"])
         self.osk_sound.set_quietly(info["osk_sound"])
+        self.osk_split.set_quietly(info["osk_split"])
         self.keys_pill.set_active_id(info["chosen"])
         self.show_keys_note(info["chosen"], info["in_use"])
         self.fill_own(info["own"])
@@ -310,6 +319,9 @@ class Page(BasePage):
 
     def on_osk_sound(self, on):
         kiteui.run_async(lambda: util.wf_set("kite-shell", "osk_sound", "true" if on else "false"))
+
+    def on_osk_split(self, on):
+        kiteui.run_async(lambda: util.wf_set("kite-shell", "osk_split", "true" if on else "false"))
 
     def on_keys(self, style):
         def done(in_use):

@@ -320,7 +320,41 @@ def start(app):
     app.add_action(plain)
     _runner.apply()
     watch_order(app)
+    tell_layout()
+    try:
+        from . import tabletlayout
+        tabletlayout.listeners.append(tell_layout)
+    except Exception as e:
+        print("kiteshell.osk: %s" % e, flush=True)
     return _runner
+
+
+def tell_layout():
+    """Tell kite-osk which layout is in force ("tablet" or "desktop",
+    oskmodel.layout_path), so that its floating-keyboard switch sits above the
+    board only where no taskbar is (owner, 2026-12-13: "please mind the right
+    taskbar content when we're not in tablet mode"). Written at start and on
+    each change of kiteshell/tabletlayout; kite-osk watches the file."""
+    from . import oskmodel
+    try:
+        from . import tabletlayout
+        word = oskmodel.TABLET if tabletlayout.active() else oskmodel.DESKTOP
+    except Exception:
+        word = oskmodel.DESKTOP
+    path = oskmodel.layout_path(os.environ)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            with open(path, encoding="utf-8") as f:
+                if f.read().strip() == word:
+                    return                   # unchanged: no write, no wake in kite-osk
+        except OSError:
+            pass
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            f.write(word + "\n")
+        os.replace(path + ".tmp", path)
+    except OSError as e:
+        print("kiteshell.osk: layout: %s" % e, flush=True)
 
 
 def watch_order(app):

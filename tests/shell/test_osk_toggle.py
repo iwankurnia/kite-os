@@ -179,6 +179,7 @@ def test_several_fingers_at_once_leave_no_key_down():
                                   queue_draw=lambda: None, stop_timers=lambda p: None,
                                   act_on_press=lambda p, k: None, click=types.SimpleNamespace(play=lambda: None),
                                   cell_at=lambda x, y: (0, int(x // 10)),
+                                  on_split_button=lambda x, y: False,       # the floating keyboard's switch
                                   act_on_release=lambda key: typed.append(key.ch))
     for name in ("begin", "move", "end", "on_touch", "seq_id", "forget_seq", "drop_touches"):
         setattr(board, name, types.MethodType(getattr(oskview.Board, name), board))
