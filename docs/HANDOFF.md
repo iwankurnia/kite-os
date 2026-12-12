@@ -1874,7 +1874,8 @@ then "learn from android tablet, dont want half bake layout", "utilize mika for 
   date and time, newest nearest the bar, 16 px corners; swipe up = put away (stays in the list), sideways =
   dismissed (`swipe_outcome`). While a shade is open they are put away and new ones go straight to its list
   (`shade()`), so nothing shows twice.
-- **Full-screen apps** (kite-edge 0.5.30, written by a sub-agent, **not compiled yet**): new IPC
+- **Full-screen apps** (kite-edge 0.5.30, written by a sub-agent; built and its tests, the top-edge ones
+  included, green in build-compositor.yml run 49013596900 on v2.x, 2026-12-13; not tried on the device): new IPC
   `kite-edge/top {"on": bool}`; the top edge is recognised only while it is on (the shell asks for it while
   the layout is in force and the bar is not already showing) and the topmost window is full screen. The
   shell (gestures.py) then brings the bar in over the app for 3 s (`statusbar.reveal`); a pull on it opens
@@ -1923,8 +1924,7 @@ then "learn from android tablet, dont want half bake layout", "utilize mika for 
      interrupts a second, PC10 in `pmc_core/package_cstate_show`, DC5/DC6 in
      `i915_dmc_info`).
    - **Tablet layout** (2026-12-13, merged to v2.x, not released; section above): the next release carries
-     kite-shell 2.1.30 and plug-ins 0.5.30 (run `build-compositor.yml` on v2.x first; the top-edge C++ was
-     never compiled before that). Still to try by hand: finger pulls and swipes, the keyboard coming off,
+     kite-shell 2.1.30 and plug-ins 0.5.30 (built on v2.x: build-compositor.yml run 49013596900, green). Still to try by hand: finger pulls and swipes, the keyboard coming off,
      Reduce motion, dark mode, the top-edge swipe over a full-screen app.
    - **Still open from before:** the Fujitsu's light sensor (`acpi-als`) reads
      0 lux; the **Lenovo Yoga Slim 7** has never run KiteOS (start with Secure
