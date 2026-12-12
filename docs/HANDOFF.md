@@ -1609,20 +1609,30 @@ screen locked and off, a press of the power button turns the screen on".
   computer, and a hold only where the button reports one (a patched intel-hid via DKMS was offered and not
   taken).
 - **Settings > Battery > Power button and lid:** "When I press the power button", "When I press it twice"
-  (within 400 ms; a single press waits that long only when two presses do something) and "When I hold it"
-  (1.5 s, before 4 s firmware cut-offs; shown once the shell has seen a press of 25 ms or more:
-  `POWER_HOLD_SEEN=yes` in buttons.conf). One list for all three: Ask me, Sleep, Hibernate, Shut down,
+  (within 400 ms) and "When I hold it" (1.5 s, before 4 s firmware cut-offs). The last two are shown, and
+  acted on, only once the shell has seen the button can: two presses arriving within 400 ms
+  (`POWER_TWICE_SEEN=yes` in buttons.conf), a press of 25 ms or more (`POWER_HOLD_SEEN=yes`). A single press
+  waits 400 ms for a second one only where two presses have been seen and "twice" does something. One list for all three: Ask me, Sleep, Hibernate, Shut down,
   **Lock and switch the screen off**, Do nothing. Two presses and a hold default to Do nothing, so nothing
   changes for anyone who does not choose.
 - **Lock screen (owner's answers):** locked and off: a press only switches the screen on; locked and on:
   "Ask me" and "Lock" switch it off (a phone's button); explicit Sleep/Hibernate/Shut down still do that.
-  Any key, the pointer or a touch also wakes it. Unlocked with the screen off (idle timer) a press does
-  its normal action.
+  Any key or the pointer also wakes it. After touch-off came in, he chose that a press on a dark screen
+  only wakes it when unlocked too (the button may be the only way to wake a tablet).
+- **Touchscreen and pen off while the screen is dark** (owner, after the live round; plug-ins 0.5.28): every
+  screen-off, the idle timer's too, and the pen with the finger (both his picks). kite-power-key switches
+  touch, tablet and tablet-pad devices off at libinput (`set_enabled(false)`), so a touch neither acts nor
+  wakes the screen; keys, the touchpad and the power button still wake it.
 - **New plug-in kite-power-key** (README section): press/release with `screen_was_off` and `held_ms`, and
   `screen-off` until the next input. The shell (`KeyWatch`) uses it when it is loaded and falls back to
   Wayfire's key binding (press only, no screen off: "Ask me" sleeps on the lock screen as before, "Lock"
   only locks). Logic in `Presses`, `press_action`, `key_event`, `reports_holds` (tests/shell/
   test_power_choices.py), the plug-in's rules in `kite-power-key-state.hpp` (tests/power-key-state.cpp).
+- **Live on the Fujitsu (owner, 2026-12-12):** one press (lock, then screen off), any input waking it,
+  and the lock-screen press all worked; **two presses did not**: a kernel-level evdev watch showed the
+  firmware passes on at most one press every ~1.8 s (six presses, 1.8 to 3 s apart, while he
+  double-pressed fast and slowly). His choice: keep "twice" only where it works, learned like the hold
+  So this Fujitsu offers one press only.
 - **Checked:** tests/shell with a pytest stand-in (pytest is not on the Fujitsu): test_power_choices,
   test_settings_gaps, test_rotate_turn 71 passed; the rest of tests/shell has the same failures with and
   without the change. The C++ (plug-in and its test) has not been compiled yet: no compiler here, it

@@ -30,7 +30,7 @@ def test_press_follows_the_choice_without_the_plugin(locked, open_, choice, want
     (True, False, "ask", "screen-off"), (True, False, "lock", "screen-off"),   # a phone's button
     (True, False, "sleep", "sleep"), (True, False, "nothing", "nothing"),
     (False, False, "lock", "lock"), (False, False, "ask", "menu"),
-    (False, True, "ask", "menu")])                                     # unlocked: off does not matter
+    (False, True, "ask", "wake"), (False, True, "lock", "wake")])     # dark: only on again, locked or not
 def test_press_with_the_plugin(locked, screen_off, choice, want):
     assert power.press_action(locked, False, choice, screen_off, True) == want
 
@@ -100,6 +100,14 @@ def test_the_key_binding_gives_press_and_release_at_once():
     assert power.key_event("junk") == [] and power.key_event({"event": "other"}) == []
 
 
+def test_which_presses_show_the_button_passes_on_two_in_a_row():
+    assert power.quick_second(0) and power.quick_second(power.TWICE_MS - 1)
+    assert not power.quick_second(power.TWICE_MS)
+    assert not power.quick_second(1820)                 # the Fujitsu: one press every 1.8 s or so
+    assert not power.quick_second(None)                 # no press before
+    assert not power.quick_second(-5)                   # a clock that went back
+
+
 def test_which_presses_show_the_button_reports_holds():
     assert not power.reports_holds(0)                   # down and up together (intel-hid, ACPI)
     assert not power.reports_holds(-1) and not power.reports_holds(None)
@@ -134,12 +142,12 @@ def test_screen_off_for_the_source():
 def test_choices_read_from_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     assert power.choices_now() == {"POWER_BUTTON": "ask", "POWER_TWICE": "nothing", "POWER_HOLD": "nothing",
-                                   "LID_CLOSE": "sleep", "POWER_HOLD_SEEN": False}
+                                   "LID_CLOSE": "sleep", "POWER_TWICE_SEEN": False, "POWER_HOLD_SEEN": False}
     (tmp_path / "kite").mkdir()
     (tmp_path / "kite" / "buttons.conf").write_text("POWER_BUTTON=poweroff\nLID_CLOSE=hibernate\n"
                                                     "POWER_TWICE=lock\nPOWER_HOLD_SEEN=yes\n")
     assert power.choices_now() == {"POWER_BUTTON": "poweroff", "POWER_TWICE": "lock", "POWER_HOLD": "nothing",
-                                   "LID_CLOSE": "hibernate", "POWER_HOLD_SEEN": True}
+                                   "LID_CLOSE": "hibernate", "POWER_TWICE_SEEN": False, "POWER_HOLD_SEEN": True}
 
 
 def test_one_default_picture(tmp_path, monkeypatch):

@@ -102,6 +102,20 @@ int main()
         expect(!s.wakes(9000), "no wake when already on");
     }
 
+    // The screens are dark: asleep, and nothing shows a picture.
+    {
+        using kite::source_t;
+        using kite::screens_dark;
+        expect(screens_dark({source_t::dpms}), "the one screen asleep: dark");
+        expect(screens_dark({source_t::dpms, source_t::dpms}), "every screen asleep: dark");
+        expect(screens_dark({source_t::dpms, source_t::none}), "asleep beside one off for good: dark");
+        expect(!screens_dark({source_t::dpms, source_t::self}), "another screen still shows: not dark");
+        expect(!screens_dark({source_t::dpms, source_t::mirror}), "a mirror still shows: not dark");
+        expect(!screens_dark({source_t::self}), "on: not dark");
+        expect(!screens_dark({source_t::none}), "off for good, none asleep: not dark");
+        expect(!screens_dark({}), "no screen: not dark");
+    }
+
     if (failures)
     {
         std::fprintf(stderr, "%d failure(s)\n", failures);

@@ -17,20 +17,23 @@ the button and asked (power-button-action 3); this does the same:
 * A press shows a card in the middle of the screen: Sleep, Hibernate (where
   it is set up), Shut down, Restart, and Sign out. Escape or a click beside
   it cancels.
-* With the screen locked (owner, 2026-12-12): a press while the screen is
-  off only switches it on; while it is on, "Ask me" and "Lock" switch it off
-  (a phone's power button). Without kite-power-key, "Ask me" sleeps there,
+* A press while the screen is dark only switches it on, locked or not
+  (owner, 2026-12-12: with the touchscreen off on a dark screen the button
+  may be the only way to wake it). With the screen locked and on, "Ask me"
+  and "Lock" switch it off (a phone's power button). Without kite-power-key, "Ask me" sleeps there,
   as Windows does, since nobody can choose on the lock screen.
 * "Lock and switch the screen off" locks (kite-lock) and then asks
-  kite-power-key to switch every screen off; any key, the pointer or a touch
-  brings it back.
+  kite-power-key to switch every screen off; any key or the pointer brings
+  it back (the touchscreen and pen are off while the screen is dark).
 * Two presses within TWICE_MS and a hold of HOLD_MS can do something else
-  (Settings: "When I press it twice", "When I hold it"). A single press then
-  waits TWICE_MS to see whether a second comes, only when "twice" does
-  something. A hold is only offered once this computer has shown that its
-  button reports one (a press held HOLD_SEEN_MS or longer, POWER_HOLD_SEEN in
-  buttons.conf): ACPI's Power Button and intel-hid send down and up together
-  (0 ms), so on those computers no hold is ever seen.
+  (Settings: "When I press it twice", "When I hold it"), each only once this
+  computer's button has shown it can: two presses that arrive within
+  TWICE_MS of each other (POWER_TWICE_SEEN in buttons.conf), a press held
+  HOLD_SEEN_MS or longer (POWER_HOLD_SEEN). Not every button can: ACPI's
+  Power Button and intel-hid send down and up together (0 ms), and the
+  owner's Fujitsu passes on at most one press every 1.8 s or so (2026-12-12,
+  seen at the kernel). A single press waits TWICE_MS for a second one only
+  where two presses have been seen and "twice" does something.
 * Holding the button down for several seconds still switches the computer
   off: that is the firmware's, nothing here can stop it.
 
@@ -119,14 +122,15 @@ def press_action(locked, dialog_open, choice="ask", screen_off=False, can_screen
     """What the button does now: "menu", "sleep", "hibernate", "poweroff",
     "lock", "screen-off", "wake" or "nothing". CHOICE is Settings' answer
     for a press, two presses or a hold ("ask" shows the card, "lock" locks
-    and switches the screen off). With the screen locked nobody can choose
-    on the card: the screen off is only switched on ("wake"); on, "ask" and
-    "lock" switch it off, as a phone's button does. CAN_SCREEN_OFF: the
+    and switches the screen off). A dark screen (SCREEN_OFF) is only
+    switched on ("wake"), locked or not. With the screen locked nobody can
+    choose on the card: "ask" and "lock" switch it off, as a phone's button
+    does. CAN_SCREEN_OFF: the
     compositor can do that (kite-power-key); without it, "ask" sleeps on the
     lock screen, as Windows does."""
     if dialog_open:
         return "nothing"
-    if locked and screen_off:
+    if screen_off:
         return "wake"
     if choice in ACTIONS:
         return choice
@@ -150,7 +154,7 @@ class Presses:
         release(twice_on)          -> "single", "start-wait" or "none"
         wait_ran_out()             -> "single" or "none"   (after TWICE_MS)
 
-    "wake": the press only switches the screen on (locked and off); its
+    "wake": the press only switches the screen on (it was dark); its
     release does nothing and it is not the first of two."""
 
     def __init__(self):
@@ -191,6 +195,13 @@ class Presses:
             self.waiting = False
             return "single"
         return "none"
+
+
+def quick_second(gap_ms):
+    """Did a press come soon enough after the one before to show that the
+    button passes on two presses in a row? GAP_MS: between the two presses,
+    None when there was no press before."""
+    return gap_ms is not None and 0 <= gap_ms < TWICE_MS
 
 
 def reports_holds(held_ms):
@@ -242,20 +253,21 @@ def screen_off_for(on_battery, times):
 
 def choices_now():
     """Settings' choices: {"POWER_BUTTON", "POWER_TWICE", "POWER_HOLD",
-    "LID_CLOSE", "POWER_HOLD_SEEN"} (defaults when unset)."""
+    "LID_CLOSE", "POWER_TWICE_SEEN", "POWER_HOLD_SEEN"} (defaults when unset)."""
     try:
         from kitesettings import power as settings
         return settings.buttons()
     except Exception as e:
         log("buttons.conf: %s" % e)
         return {"POWER_BUTTON": "ask", "POWER_TWICE": "nothing", "POWER_HOLD": "nothing",
-                "LID_CLOSE": "sleep", "POWER_HOLD_SEEN": False}
+                "LID_CLOSE": "sleep", "POWER_TWICE_SEEN": False, "POWER_HOLD_SEEN": False}
 
 
-def note_hold_seen():
+def note_seen(what):
+    """The button can do WHAT ("twice", "hold"): Settings shows its row."""
     try:
         from kitesettings import power as settings
-        settings.set_hold_seen()
+        settings.set_seen(what)
     except Exception as e:
         log("buttons.conf: %s" % e)
 
@@ -394,6 +406,7 @@ class PowerButton:
         self.presses = Presses()
         self.hold_timer = 0
         self.wait_timer = 0
+        self.last_press = None         # GLib monotonic time of the last press (µs)
 
     def start(self):
         action = Gio.SimpleAction.new("power-menu", None)
@@ -603,8 +616,15 @@ class PowerButton:
     def key(self, kind, value):
         """The compositor's ("press", screen_was_off) or ("release", held_ms)."""
         chosen = choices_now()
+        twice_on = chosen["POWER_TWICE"] != "nothing" and chosen["POWER_TWICE_SEEN"]
         if kind == "press":
-            wake_only = bool(value) and self.locked()
+            now = GLib.get_monotonic_time()
+            gap = (now - self.last_press) // 1000 if self.last_press is not None else None
+            self.last_press = now
+            if quick_second(gap) and not chosen["POWER_TWICE_SEEN"]:
+                log("power button: it passes on two presses in a row (%d ms apart)" % gap)
+                note_seen("twice")
+            wake_only = bool(value)
             hold_on = chosen["POWER_HOLD"] != "nothing" and chosen["POWER_HOLD_SEEN"]
             step = self.presses.press(wake_only, hold_on)
             if step in ("wake", "twice"):
@@ -618,11 +638,11 @@ class PowerButton:
             return
         if reports_holds(value) and not chosen["POWER_HOLD_SEEN"]:
             log("power button: it reports holds (%d ms)" % value)
-            note_hold_seen()
+            note_seen("hold")
         if self.hold_timer:
             GLib.source_remove(self.hold_timer)
             self.hold_timer = 0
-        step = self.presses.release(chosen["POWER_TWICE"] != "nothing")
+        step = self.presses.release(twice_on)
         if step == "start-wait":
             self.wait_timer = GLib.timeout_add(TWICE_MS, self.wait_ran_out)
         elif step == "single":

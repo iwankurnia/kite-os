@@ -740,9 +740,18 @@ off on request.
   connected the key is IGNOREd for Wayfire's bindings and the apps; without
   one it is left alone (the shell's older key binding, logind).
 - `kite-power-key/screen-off`: every output SELF → DPMS, as Wayfire's idle
-  plug-in does, until the next seat activity (a key, the pointer, a touch),
-  except the power key's own release and anything within 300 ms
+  plug-in does, until the next seat activity (a key, the pointer), except
+  the power key's own release and anything within 300 ms
   (`kite-power-key-state.hpp`, `tests/power-key-state.cpp`).
+- Touchscreen and pen off while the screens are dark (0.5.28, owner
+  2026-12-12): at least one output in DPMS and none SELF or MIRROR
+  (`screens_dark`), whoever darkened them (this plug-in or the idle timer;
+  `output_layout_configuration_changed_signal` comes with every source
+  change). Touch, tablet and tablet-pad devices are switched off with
+  `wf::input_device_t::set_enabled(false)` (libinput's send-events off, so
+  they cause no seat activity and cannot wake the screen) and only those
+  are switched on again when a screen shows. A device plugged in while dark
+  is switched off too.
 - `kite-power-key/state`: `screen_off`, `down`.
 - Why a plug-in: Wayfire's key binding fires after the press's activity has
   already switched an idle screen back on, so the shell could not tell

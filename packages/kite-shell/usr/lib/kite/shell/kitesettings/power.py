@@ -184,9 +184,11 @@ def set_screen_off_times(on_battery_time, plugged_in_time, on_battery_now):
 # ~/.config/kite/buttons.conf, read by the shell (kiteshell/power.py) when
 # the button is pressed or the lid closes. A press, two presses and a hold
 # offer the same choices; two presses and a hold do nothing until chosen.
-# POWER_HOLD_SEEN=yes is written by the shell once the button has shown that
-# it reports how long it is held (many do not: ACPI's Power Button and
-# intel-hid send down and up together); only then is "When I hold it" shown.
+# POWER_TWICE_SEEN=yes and POWER_HOLD_SEEN=yes are written by the shell once
+# the button has shown it passes on two presses in a row and reports how long
+# it is held; only then are "When I press it twice" and "When I hold it"
+# shown. Many buttons cannot: ACPI's Power Button and intel-hid send down and
+# up together, and the owner's Fujitsu passes on one press every 1.8 s or so.
 POWER_BUTTON_CHOICES = (("ask", "Ask me"), ("sleep", "Sleep"), ("hibernate", "Hibernate"),
                         ("poweroff", "Shut down"), ("lock", "Lock and switch the screen off"),
                         ("nothing", "Do nothing"))
@@ -204,12 +206,13 @@ def buttons_path():
 
 def buttons():
     """{"POWER_BUTTON", "POWER_TWICE", "POWER_HOLD", "LID_CLOSE": the choice,
-    unknown values as the default; "POWER_HOLD_SEEN": bool}."""
+    unknown values as the default; "POWER_TWICE_SEEN", "POWER_HOLD_SEEN": bool}."""
     conf = util.read_conf(buttons_path())
     out = {}
     for key, default in BUTTON_DEFAULTS.items():
         allowed = [c for c, _ in BUTTON_CHOICES[key]]
         out[key] = conf.get(key) if conf.get(key) in allowed else default
+    out["POWER_TWICE_SEEN"] = conf.get("POWER_TWICE_SEEN") == "yes"
     out["POWER_HOLD_SEEN"] = conf.get("POWER_HOLD_SEEN") == "yes"
     return out
 
@@ -218,9 +221,13 @@ def set_button(key, value):
     util.write_conf(buttons_path(), **{key: value})
 
 
-def set_hold_seen():
-    """The button reports holds (the shell saw one press last long enough)."""
-    util.write_conf(buttons_path(), POWER_HOLD_SEEN="yes")
+SEEN_KEYS = {"twice": "POWER_TWICE_SEEN", "hold": "POWER_HOLD_SEEN"}
+
+
+def set_seen(what):
+    """The button can do WHAT: "twice" (the shell saw two presses close
+    together) or "hold" (one press lasted long enough)."""
+    util.write_conf(buttons_path(), **{SEEN_KEYS[what]: "yes"})
 
 
 def choices_offered(choices, can_hibernate):

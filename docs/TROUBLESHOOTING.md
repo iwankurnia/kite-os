@@ -20,9 +20,9 @@ the desktop** does the same from Settings.
 
 **The power button.**
 - A press shows the power menu (Sleep, Hibernate, Shut down, Restart, Sign out;
-  Settings > Battery chooses what a press, two presses and, where the button
-  reports it, a hold do). On the lock screen a press switches the screen off,
-  and on again.
+  Settings > Battery chooses what a press does, and two presses and a hold
+  where the button can pass them on). On a dark screen a press only switches it on;
+  on the lock screen a press switches the screen off.
 - When the desktop is not running (the login screen, a text console, or after
   it stopped) a press puts the computer to **sleep**, so nothing is lost; once
   hibernation is set up it sleeps and then hibernates, as closing the lid does.

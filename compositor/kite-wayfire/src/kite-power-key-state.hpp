@@ -5,18 +5,49 @@
 //   key events' own times (the kernel's), so a button whose driver sends
 //   both at once (ACPI's Power Button, intel-hid) reads 0 ms;
 // - the screen this plug-in switched off comes back on with the next input
-//   (a key, the pointer, a touch), except the power key's own release
-//   (the press that asked for it, let go afterwards) and anything within
-//   GRACE_MS of switching off (a finger coming off the touchpad).
+//   (a key or the pointer: touch and pen are off meanwhile), except the
+//   power key's own release (the press that asked for it, let go afterwards)
+//   and anything within GRACE_MS of switching off (a finger coming off the
+//   touchpad);
+// - the screens are dark when at least one is switched off (DPMS) and none
+//   shows a picture (its own or a mirror): then the touchscreen and pen are
+//   switched off too (owner, 2026-12-12), whoever darkened them.
 //
 // Times are milliseconds on one clock (CLOCK_MONOTONIC, as wlroots' key
 // events and wf::get_current_time()).
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 namespace kite
 {
+// Where an output's picture comes from (Wayfire's output_image_source_t).
+enum class source_t
+{
+    self,   // it draws itself
+    none,   // switched off for good (lid closed with another screen in use)
+    dpms,   // asleep: the idle timer or kite-power-key
+    mirror, // shows another output
+    other,
+};
+
+inline bool screens_dark(const std::vector<source_t>& sources)
+{
+    bool asleep = false;
+    for (auto s : sources)
+    {
+        if ((s == source_t::self) || (s == source_t::mirror))
+        {
+            return false;
+        }
+
+        asleep = asleep || (s == source_t::dpms);
+    }
+
+    return asleep;
+}
+
 class power_key_state_t
 {
   public:

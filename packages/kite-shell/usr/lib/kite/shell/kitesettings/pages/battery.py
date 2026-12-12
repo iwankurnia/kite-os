@@ -12,9 +12,10 @@ Where the choices go:
                                (the shell gives the compositor the one for
                                the power source in force: [idle] dpms_timeout)
   ~/.config/kite/buttons.conf  POWER_BUTTON, POWER_TWICE, POWER_HOLD, LID_CLOSE (the
-                               shell, kiteshell/power.py); "When I hold it" is
-                               shown once the shell has seen that the button
-                               reports holds (POWER_HOLD_SEEN)
+                               shell, kiteshell/power.py); "When I press it
+                               twice" and "When I hold it" are shown once the
+                               shell has seen the button can do them
+                               (POWER_TWICE_SEEN, POWER_HOLD_SEEN)
 
 Everything about power goes through kite-power (kite-system); see power.py.
 While the page is on screen it watches /run/kite/power (a file monitor) and
@@ -232,9 +233,10 @@ class Page(BasePage):
         self.buttons_card = kiteui.Card()
         self.buttons_card.add_row(self.row("power-button", "“Ask me” shows Sleep, Shut down and Restart",
                                            self.button_drop, icon="system-shutdown-symbolic"))
-        self.buttons_card.add_row(self.row(
+        self.twice_row = self.buttons_card.add_row(self.row(
             "power-twice", "Two presses within half a second; one press then waits that long",
             self.twice_drop, icon="system-shutdown-symbolic"))
+        widgets.show(self.twice_row, False)
         self.hold_row = self.buttons_card.add_row(self.row(
             "power-hold", "Held for 1.5 seconds", self.hold_drop, icon="system-shutdown-symbolic"))
         widgets.show(self.hold_row, False)
@@ -491,6 +493,7 @@ class Page(BasePage):
         if self.lid_drop.get_active_id() is None:
             self.lid_drop.set_quietly("sleep")
         widgets.show(self.lid_row, info["lid"])
+        widgets.show(self.twice_row, chosen["POWER_TWICE_SEEN"])
         widgets.show(self.hold_row, chosen["POWER_HOLD_SEEN"])
 
     def toggle_what(self):

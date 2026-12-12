@@ -189,7 +189,7 @@ def test_idle_conf_is_read_by_the_shell_side(home):
 
 def test_button_choices(home):
     assert power.buttons() == {"POWER_BUTTON": "ask", "POWER_TWICE": "nothing", "POWER_HOLD": "nothing",
-                               "LID_CLOSE": "sleep", "POWER_HOLD_SEEN": False}
+                               "LID_CLOSE": "sleep", "POWER_TWICE_SEEN": False, "POWER_HOLD_SEEN": False}
     power.set_button("POWER_BUTTON", "hibernate")
     power.set_button("LID_CLOSE", "nothing")
     power.set_button("POWER_TWICE", "lock")
@@ -202,12 +202,16 @@ def test_button_choices(home):
     assert "lock" not in [c for c, _ in power.LID_CHOICES]             # the lid has no lock choice
 
 
-def test_hold_seen_is_remembered(home):
-    assert power.buttons()["POWER_HOLD_SEEN"] is False
+def test_what_the_button_can_do_is_remembered(home):
+    got = power.buttons()
+    assert got["POWER_HOLD_SEEN"] is False and got["POWER_TWICE_SEEN"] is False
     power.set_button("POWER_BUTTON", "lock")
-    power.set_hold_seen()
-    assert power.buttons()["POWER_HOLD_SEEN"] is True
-    assert power.buttons()["POWER_BUTTON"] == "lock"                    # the other lines stay
+    power.set_seen("hold")
+    got = power.buttons()
+    assert got["POWER_HOLD_SEEN"] is True and got["POWER_TWICE_SEEN"] is False
+    power.set_seen("twice")
+    got = power.buttons()
+    assert got["POWER_TWICE_SEEN"] is True and got["POWER_BUTTON"] == "lock"     # the other lines stay
     assert "hibernate" in [c for c, _ in power.choices_offered(power.LID_CHOICES, "yes")]
 
 
