@@ -47,8 +47,13 @@ The tablet layout (kiteshell/tabletlayout.py, owner 2026-12-13): while it is
 in force the right end (tray, quick settings, clock and bell) and the Show
 desktop sliver leave the bar for a status bar along the top
 (kiteshell/statusbar.py), which this bar makes, hands the tray to and keeps
-up to date (time, status icons, notifications); the bar keeps Start, Task
-view and the apps. It comes back as it was when the layout ends.
+up to date (time, status icons, notifications); the bar becomes a dock, as
+on a Mac (owner: "make the taskbar into dock like mac os"): a rounded glass
+box only as wide as Start, Task view and the apps, DOCK_GAP above the
+bottom edge, with larger icons and the taskbar's own glass (the compositor's
+blur under the 85 % tint; owner: "why dont use one like the taskbar"); the
+keyboard button floats on its own at the bottom left. It all comes back as
+it was when the layout ends.
 
 Costs while idle: the clock's wake once a minute; everything else waits for
 signals (windows, tray items, network, battery, volume, desktop.json,
@@ -249,6 +254,16 @@ from . import autohide, oskmodel, popup, shellconf  # noqa: E402
 
 NAMESPACE = "kite-panel"
 HEIGHT = 40
+DOCK_HEIGHT = 60                # the tablet layout's dock (owner, 2026-12-13: "make the taskbar into dock like mac os")
+# Settings > Appearance > Dock size (kite-shell dock_size): (dock height, icon)
+# a size; the tiles are the height less 4 px all round (shell.css .dock-SIZE)
+DOCK_SIZES = {"small": (52, 30), "medium": (60, 36), "large": (72, 44)}
+DOCK_SIZE_KEY = "dock_size"
+DOCK_GAP = 8                    # ... floating this far above the screen's bottom edge
+DOCK_ICON = 36                  # ... with larger app icons
+DOCK_SIDE = 96                  # px kept free at each side when working out how many apps fit (room for the keyboard button)
+DOCK_INSIDE = 22                # px of the dock's padding, border and divider
+KEY_BUTTON = 52                 # the floating keyboard button's size (tablet layout)
 # The compositor's events after which a window may cover the bar ("overlap").
 COVER_EVENTS = ["view-focused", "view-mapped", "view-unmapped", "view-geometry-changed",
                 "view-minimized", "view-fullscreen", "view-tiled", "view-set-output",
@@ -261,6 +276,44 @@ STATUS_ICON = 18                # the quick-settings button's icons (16 looked s
 # icons from the KiteOS theme, the first of these names the theme has.
 START_ICONS = ("kite-start", "kiteos", "kite-start-symbolic")
 TASKVIEW_ICONS = ("kite-taskview", "kite-taskview-symbolic", "view-grid-symbolic")
+
+
+def dock_size_name(value):
+    """Settings' Dock size, read from shell.ini: small, medium (also for
+    anything unknown or unset) or large."""
+    value = str(value or "").strip().lower()
+    return value if value in DOCK_SIZES else "medium"
+
+
+def split_button_place(path=None):
+    """Where the on-screen keyboard's split button is while the keyboard is
+    up in the tablet layout, as the keyboard writes it to
+    $XDG_RUNTIME_DIR/kite/osk-split-button: (ABOVE, RADIUS, SIDE) in px, its
+    centre ABOVE px over the top of the keyboard's strip, its radius, its gap
+    from the screen's right edge; None when there is no such file or line."""
+    if path is None:
+        runtime = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+        path = os.path.join(runtime, "kite", "osk-split-button")
+    try:
+        with open(path, encoding="utf-8") as f:
+            parts = f.read().split()
+        above, radius, side = (float(v) for v in parts[:3])
+    except (OSError, ValueError):
+        return None
+    if radius <= 0 or above <= 0 or side < 0:
+        return None
+    return above, radius, side
+
+
+def clear_window(_widget, cr):
+    """Start a redraw of a see-through shell window from clear (the part to
+    redraw only: CR is clipped to it), before its widgets draw."""
+    import cairo
+    cr.save()
+    cr.set_operator(cairo.OPERATOR_CLEAR)
+    cr.paint()
+    cr.restore()
+    return False
 
 
 def symbolic(name, size=ICON):
@@ -298,6 +351,9 @@ class Panel:
         self.seen = 0.0                  # when the notifications were last on screen
         self.flight = shellconf.get_bool("flight_mode")
         self.statusbar = None            # kiteshell.statusbar, while the tablet layout is in force
+        self.height = HEIGHT             # the window's height: HEIGHT, or the dock's with its gap
+        self.dock = False
+        self.key_button = None           # the floating keyboard button (tablet layout)
 
         self.window = Gtk.Window()
         self.window.set_decorated(False)
@@ -305,7 +361,12 @@ class Panel:
         self.window.get_style_context().add_class("kite-panel")
         self.window.set_size_request(-1, HEIGHT)
         # See-through, so that the hidden bar (auto-hide) is an invisible
-        # strip; the bar's own box carries the colour.
+        # strip; the bar's own box carries the colour. Every redraw starts
+        # from clear (clear_window): GTK keeps the window's last picture and
+        # draws a redrawn part over it, so a see-through part piled up (the
+        # dock's ring, a hover left as a patch: owner, 2026-12-13).
+        self.window.set_app_paintable(True)
+        self.window.connect("draw", clear_window)
         visual = self.window.get_screen().get_rgba_visual()
         if visual is not None:
             self.window.set_visual(visual)
@@ -345,7 +406,7 @@ class Panel:
         self.lift = 0
         self.lift_tick = 0
         self.lift_line = None
-        self.window.connect("size-allocate", lambda *_a: self.update_input())
+        self.window.connect("size-allocate", lambda *_a: self.on_window_size())
         self.hide_mode = "off"
         self.osk_line = oskmodel.Line()        # what the on-screen keyboard is doing (osk.py)
         self.pointer_in = False
@@ -668,6 +729,7 @@ class Panel:
                 self.statusbar.take_tray(self.tray.widget)
             self.right.hide()
             self.desktop_button.hide()
+            self.set_dock(True)
             if self.clock is not None:
                 self.statusbar.set_clock(twenty_four=self.clock.twenty_four())
             self.on_status()
@@ -683,7 +745,163 @@ class Panel:
             bar.destroy()
             self.right.show()
             self.desktop_button.show()
+            self.set_dock(False)
         self.room_soon()
+
+    def set_dock(self, on):
+        """The bar as the tablet layout's dock (ON) or the taskbar again."""
+        on = bool(on)
+        if on == self.dock:
+            return
+        self.dock = on
+        self.size_dock()
+        self.bar.set_halign(Gtk.Align.CENTER if on else Gtk.Align.FILL)
+        self.bar.set_margin_bottom(DOCK_GAP if on else 0)
+        ctx = self.bar.get_style_context()
+        (ctx.add_class if on else ctx.remove_class)("dock")
+        if on:
+            self.align_before_dock = self.align
+            self.set_align("center")
+        elif getattr(self, "align_before_dock", None):
+            self.set_align(taskbar_align())
+        if self.taskbar is not None:
+            self.taskbar.set_docked(on)
+        self.show_key_button()
+        self.apply_zone()
+        self.update_input()
+        self.bar.queue_draw()
+
+    def dock_size(self):
+        """(dock height, icon size) from Settings' Dock size."""
+        return DOCK_SIZES.get(dock_size_name(shellconf.get(DOCK_SIZE_KEY, "")), DOCK_SIZES["medium"])
+
+    def size_dock(self):
+        """The window, the bar, the tiles' class and the icons for the dock
+        at its size, or for the taskbar (owner: "resize the dock in the
+        setting"); read again when Dock size changes."""
+        on = self.dock
+        dock_h, dock_icon = self.dock_size()
+        self.height = dock_h + DOCK_GAP if on else HEIGHT
+        autohide.HEIGHT = self.height               # its zone, room and cover tests follow
+        self.window.set_size_request(-1, self.height)
+        self.bar.set_size_request(-1, dock_h if on else HEIGHT)
+        ctx = self.bar.get_style_context()
+        for name in DOCK_SIZES:
+            (ctx.add_class if on and DOCK_SIZES[name] == (dock_h, dock_icon) else ctx.remove_class)("dock-" + name)
+        icon = dock_icon if on else APP_ICON
+        if self.taskbar is not None:
+            self.taskbar.set_icon_size(icon)
+        for image, _names in self.group_icons:
+            image.set_pixel_size(icon)
+        if getattr(self, "key_button", None) is not None:
+            self.place_key_button()
+        self.apply_zone()
+        self.update_input()
+        self.room_soon()
+
+    # ---- the floating keyboard button (tablet layout) ----
+    def show_key_button(self):
+        """In the dock's layout the keyboard button floats at the bottom
+        left (owner: first "on the right side", then "on the left"), shown while the
+        on-screen keyboard is switched on; on the bar otherwise."""
+        want = self.dock and (self.kb_available or oskmodel.hide_button_visible(self.osk_line.state))
+        if self.dock:
+            self.hide_kb.hide()
+        else:
+            self.hide_kb.set_visible(self.kb_available or oskmodel.hide_button_visible(self.osk_line.state))
+        if not want:
+            if self.key_button is not None:
+                self.key_button.hide()
+            return
+        if self.key_button is None:
+            self.key_button = self.make_key_button()
+        self.place_key_button()
+        self.key_button.show_all()
+
+    def make_key_button(self):
+        win = Gtk.Window()
+        win.set_decorated(False)
+        win.set_title("KiteOS keyboard button")
+        win.get_style_context().add_class("kite-key-float")
+        visual = win.get_screen().get_rgba_visual()
+        if visual is not None:
+            win.set_visual(visual)
+        GtkLayerShell.init_for_window(win)
+        GtkLayerShell.set_namespace(win, "kite-panel")
+        GtkLayerShell.set_layer(win, GtkLayerShell.Layer.TOP)
+        GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.BOTTOM, True)
+        GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.LEFT, True)
+        GtkLayerShell.set_exclusive_zone(win, -1)            # its margins from the screen's edges
+        GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
+        win.connect("delete-event", lambda *_a: True)
+        button = Gtk.Button()
+        button.set_can_focus(False)
+        button.get_style_context().add_class("key-float")
+        # the keyboard's outline; filled while the keyboard is up (owner,
+        # 2026-12-13: "use fills icon when keyboard is open")
+        self.key_image = Gtk.Image.new_from_icon_name("input-keyboard-symbolic", Gtk.IconSize.BUTTON)
+        self.key_image.set_pixel_size(22)
+        button.add(self.key_image)
+        button.set_size_request(KEY_BUTTON, KEY_BUTTON)
+        button.connect("clicked", self.on_hide_keyboard)
+        win.add(button)
+        self.key_float = button
+        # the keyboard rewrites where its split button is as it opens, splits
+        # or turns: one inotify watch on that file, read when it changes
+        try:
+            runtime = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+            self.split_watch = Gio.File.new_for_path(os.path.join(runtime, "kite", "osk-split-button")) \
+                .monitor_file(Gio.FileMonitorFlags.NONE, None)
+            self.split_watch.connect("changed", lambda *_a: self.place_key_button())
+        except GLib.Error as e:
+            print("kiteshell.panel: split button place: %s" % e.message)
+        self.show_keyboard_words(self.hide_kb.get_style_context().has_class("keyboard-up"))
+        return win
+
+    def set_key_icon(self, up):
+        """The floating button's glyph: the keyboard filled while it is up,
+        its outline otherwise. The filled one is the shell's own
+        (icons/keyboard-filled-symbolic.svg, drawn in the text colour as a
+        symbolic icon)."""
+        image = getattr(self, "key_image", None)
+        if image is None:
+            return
+        if up:
+            from . import app
+            path = os.path.join(app.SHARE, "icons", "keyboard-filled-symbolic.svg")
+            if os.path.isfile(path):
+                image.set_from_gicon(Gio.FileIcon.new(Gio.File.new_for_path(path)), Gtk.IconSize.BUTTON)
+            else:
+                image.set_from_icon_name("input-keyboard-symbolic", Gtk.IconSize.BUTTON)
+        else:
+            image.set_from_icon_name("input-keyboard-symbolic", Gtk.IconSize.BUTTON)
+        image.set_pixel_size(22)
+
+    def place_key_button(self):
+        """At the bottom left (owner: "keyboard button should be on the
+        left"): on the dock's middle line while the keyboard is hidden; while
+        it is up, level with the keyboard's split button and as big, mirrored
+        at the left edge (owner: "align with split keyboard button when
+        show"), from the place the keyboard publishes (split_button_place);
+        on the dock's line, lifted above the keyboard, when it publishes none."""
+        if self.key_button is None:
+            return
+        if self.monitor is not None:
+            GtkLayerShell.set_monitor(self.key_button, self.monitor)
+        up = oskmodel.hide_button_visible(self.osk_line.state)
+        place = split_button_place() if up else None
+        if place is not None:
+            above, radius, side = place
+            size = max(28, int(round(2 * radius)))
+            left, bottom = side, int(round(self.lift + above - radius))
+        else:
+            size = KEY_BUTTON
+            left, bottom = 16, DOCK_GAP + (self.dock_size()[0] - KEY_BUTTON) // 2 + self.lift
+        float_button = getattr(self, "key_float", None)
+        if float_button is not None:
+            float_button.set_size_request(size, size)
+        GtkLayerShell.set_margin(self.key_button, GtkLayerShell.Edge.LEFT, left)
+        GtkLayerShell.set_margin(self.key_button, GtkLayerShell.Edge.BOTTOM, max(0, bottom))
 
     # ---- the keyboard ----
     def take_keys(self):
@@ -788,6 +1006,10 @@ class Panel:
             return False
         right = 0 if self.statusbar is not None else \
             self.right.get_preferred_width()[1] + self.desktop_button.get_preferred_width()[1]
+        if self.dock and self.monitor is not None:
+            # the dock grows with its apps: the room is the screen less a margin each side
+            # (less the dock's own padding and its divider)
+            width = max(1, self.monitor.get_geometry().width - 2 * DOCK_SIDE - DOCK_INSIDE)
         button = self.start_button.get_preferred_width()[1]
         fixed = (self.start_button.get_preferred_width()[1] + self.taskview_button.get_preferred_width()[1]
                  + 2 * self.group.get_spacing())
@@ -798,6 +1020,12 @@ class Panel:
 
     # ---- centre or left ----
     def set_align(self, align):
+        if getattr(self, "dock", False) and align != "center":
+            # the dock is always centred (a Mac's, an iPad's); Settings' choice
+            # waits for the taskbar (owner: "taskbar alignment toggling give
+            # extra space on the left side" of the dock)
+            self.align_before_dock = align
+            align = "center"
         if align == self.align:
             return
         self.align = align
@@ -1009,6 +1237,8 @@ class Panel:
             self.on_status()
         if autohide.KEY in keys:
             self.apply_autohide()
+        if DOCK_SIZE_KEY in keys and self.dock:
+            self.size_dock()
 
     # ---- order against the on-screen keyboard (osk.py, oskmodel) ----
     def follow_keyboard(self, line):
@@ -1018,7 +1248,7 @@ class Panel:
         and the bar never jumps."""
         self.osk_line = line
         up = oskmodel.hide_button_visible(line.state)
-        self.hide_kb.set_visible(self.kb_available or up)
+        self.show_key_button()
         self.show_keyboard_words(up)
         self.apply_zone()
         self.move_lift(line)
@@ -1057,13 +1287,18 @@ class Panel:
 
     def settle_window(self, extra):
         """The surface is the bar's height plus EXTRA (the room to lift into)."""
-        want = HEIGHT + extra
-        if getattr(self, "tall", HEIGHT) == want:
+        want = self.height + extra
+        if getattr(self, "tall", self.height) == want:
             return
         self.tall = want
         self.window.set_size_request(-1, want)
         self.window.resize(1, want)
         self.update_input()
+
+    def on_window_size(self):
+        self.update_input()
+        if self.dock:
+            self.room_soon()        # the screen turned: how many apps fit is counted again
 
     def set_lift(self, v):
         if v == self.lift:
@@ -1072,6 +1307,7 @@ class Panel:
         self.spacer.set_size_request(-1, v)
         self.spacer.set_visible(v > 0)
         self.update_input()
+        self.place_key_button()
 
     def update_input(self):
         """Only the bar takes the pointer: the see-through room above it, which the lift
@@ -1081,20 +1317,27 @@ class Panel:
         if gdk is None:
             return
         height = self.window.get_allocated_height()
-        if height <= HEIGHT + 0 and self.lift == 0:
+        if height <= self.height + 0 and self.lift == 0 and not self.dock:
             # The whole bar takes the pointer: clear the shape. Gdk.Window's binding
             # refuses None (TypeError on every size-allocate since 2.0.3); the
             # widget's own call takes None and clears the window's shape.
             self.window.input_shape_combine_region(None)
             return
         width = self.window.get_allocated_width()
-        top = max(0, height - (HEIGHT + self.lift))
+        top = max(0, height - (self.height + self.lift))
+        if self.dock:
+            # the dock alone takes the pointer: the clear room round it is the desktop's
+            alloc = self.bar.get_allocation()
+            spot = self.bar.translate_coordinates(self.window, 0, 0) or (alloc.x, alloc.y)
+            gdk.input_shape_combine_region(cairo.Region(cairo.RectangleInt(
+                spot[0], spot[1], max(1, alloc.width), max(1, alloc.height))), 0, 0)
+            return
         gdk.input_shape_combine_region(cairo.Region(cairo.RectangleInt(0, top, width, height - top)), 0, 0)
 
     def keyboard_available(self, on):
         """The on-screen keyboard is switched on (kite-osk runs) or off (osk.available)."""
         self.kb_available = bool(on)
-        self.hide_kb.set_visible(self.kb_available or oskmodel.hide_button_visible(self.osk_line.state))
+        self.show_key_button()
 
     def show_keyboard_words(self, up):
         words = "Hide keyboard" if up else "Show keyboard"
@@ -1102,6 +1345,12 @@ class Panel:
         self.hide_kb.get_accessible().set_name(words)
         ctx = self.hide_kb.get_style_context()
         (ctx.add_class if up else ctx.remove_class)("keyboard-up")
+        float_button = getattr(self, "key_float", None)
+        if float_button is not None:
+            float_button.set_tooltip_text(words)
+            fctx = float_button.get_style_context()
+            (fctx.add_class if up else fctx.remove_class)("keyboard-up")
+            self.set_key_icon(up)
 
     def on_hide_keyboard(self, _button):
         from . import osk
@@ -1161,7 +1410,7 @@ class Panel:
         if self.reveal.get_reveal_child():
             return
         from . import motion
-        self.window.set_size_request(-1, HEIGHT)
+        self.window.set_size_request(-1, self.height)
         self.reveal.set_transition_type(motion.revealer(Gtk.RevealerTransitionType.SLIDE_UP))
         self.reveal.set_reveal_child(True)
 

@@ -436,7 +436,7 @@ class Desktop:
         if panel is not None and getattr(panel, "monitor", None) == self.host:
             try:
                 from . import panel as panel_module
-                bottom = panel_module.HEIGHT
+                bottom = getattr(panel, "height", panel_module.HEIGHT)   # the dock's in the tablet layout
             except Exception:
                 bottom = 40
             if getattr(panel, "statusbar", None) is not None:

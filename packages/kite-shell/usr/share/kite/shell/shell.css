@@ -806,3 +806,66 @@ eventbox.quick-pages-events { background: none; border: none; box-shadow: none; 
     color: alpha(white, 0.92);
     text-shadow: 0 1px 2px alpha(black, 0.35);
 }
+
+/* The tablet layout's dock (panel.py, owner 2026-12-13: "make the taskbar into
+ * dock like mac os"): a rounded glass box over the status bar's Mica, only as
+ * wide as its buttons, floating 8 px above the bottom edge; larger buttons
+ * for a finger. */
+window.kite-panel .panel-bar.dock {
+    background-color: @shell_statusbar;
+    border: 1px solid @shell_glass_edge;
+    /* concentric with the buttons' hover pills (owner: "make dock rounded align
+     * with content"): the same 4 px all round as above and below a 52 px button
+     * in the 60 px dock, and the pill's 12 px radius plus that 4 px */
+    border-radius: 16px;
+    padding: 0 3px;     /* + the 1 px border = 4, as above and below (60 - 2 - 52) / 2 + 1 */
+    /* no outer shadow: the bar's see-through window is not cleared round the
+     * dock on a partial redraw (a hover), so it stacked into a dark ring */
+    box-shadow: inset 0 1px @shell_glass_shine;
+}
+window.kite-panel .panel-bar.dock .panel-group { margin: 0; }
+/* square tiles, as a Mac's Dock: 4 px round every pill, 12 px round every icon
+ * (owner: "make dock padding more symmetrical") */
+window.kite-panel .panel-bar.dock .panel-group button,
+window.kite-panel .panel-bar.dock .panel-group button.task {
+    min-width: 52px;
+    min-height: 52px;
+    border-radius: 12px;
+}
+
+/* The keyboard button floating at the bottom right in the tablet layout. */
+window.kite-key-float { background-color: transparent; }
+window.kite-key-float button.key-float {
+    padding: 0;
+    border-radius: 999px;
+    border: 1px solid @shell_glass_edge;
+    background-image: none;
+    background-color: @shell_statusbar;
+    box-shadow: inset 0 1px @shell_glass_shine;
+    color: @theme_fg_color;
+}
+window.kite-key-float button.key-float:hover { background-color: shade(@shell_statusbar, 0.96); }
+/* up: the same glass, the icon with a down arrow (panel.py); no accent fill */
+window.kite-key-float button.key-float.keyboard-up { background-color: @shell_statusbar; }   /* the icon fills instead (panel.py) */
+/* In the dock an open app shows a small dot under its icon, as the macOS Dock
+ * ("Show indicators for open applications"): the focused one in the accent,
+ * one only on another desktop fainter. Pinned apps and the other open ones are
+ * kept apart by a thin divider, as the macOS and iPadOS Docks keep recent apps. */
+window.kite-panel .panel-bar.dock button.task .mark { min-height: 5px; border-radius: 999px; margin-bottom: 3px; }
+window.kite-panel .panel-bar.dock button.task.running .mark { min-width: 5px; }
+window.kite-panel .panel-bar.dock button.task.elsewhere .mark { min-width: 5px; }
+window.kite-panel .panel-bar.dock button.task.focused .mark { min-width: 5px; }
+window.kite-panel .panel-bar.dock separator.dock-split {
+    min-width: 1px;
+    margin: 12px 6px;
+    background-color: alpha(@theme_fg_color, 0.18);
+}
+/* Settings > Appearance > Dock size (panel.py DOCK_SIZES): the medium dock
+ * above; small and large keep 4 px round every tile and the corners concentric
+ * (tile radius + 4). */
+window.kite-panel .panel-bar.dock.dock-small { border-radius: 14px; }
+window.kite-panel .panel-bar.dock.dock-small .panel-group button,
+window.kite-panel .panel-bar.dock.dock-small .panel-group button.task { min-width: 44px; min-height: 44px; border-radius: 10px; }
+window.kite-panel .panel-bar.dock.dock-large { border-radius: 18px; }
+window.kite-panel .panel-bar.dock.dock-large .panel-group button,
+window.kite-panel .panel-bar.dock.dock-large .panel-group button.task { min-width: 64px; min-height: 64px; border-radius: 14px; }

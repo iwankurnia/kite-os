@@ -243,7 +243,20 @@ def layer_window(monitor=None, keyboard=False, namespace=NAMESPACE):
     mode = GtkLayerShell.KeyboardMode.EXCLUSIVE if keyboard else GtkLayerShell.KeyboardMode.NONE
     GtkLayerShell.set_keyboard_mode(win, mode)
     win.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+    # every redraw starts from clear: GTK keeps the last picture of a
+    # see-through window, so a card sliding over it would leave a trail
+    win.set_app_paintable(True)
+    win.connect("draw", _clear)
     return win
+
+
+def _clear(_widget, cr):
+    import cairo
+    cr.save()
+    cr.set_operator(cairo.OPERATOR_CLEAR)
+    cr.paint()
+    cr.restore()
+    return False
 
 
 def toasts(show):

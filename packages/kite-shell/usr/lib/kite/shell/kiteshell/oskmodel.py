@@ -487,3 +487,14 @@ def taskbar_zone(state, zone, h=0):
     ZONE being its own (its height, or 0 when it auto-hides): the keyboard's
     space is added only while it is fully up."""
     return zone + (int(h) if state == SHOWN else 0)
+
+
+# Bridge (wip/tablet-dock, 2026-12-13): osk.py's tell_layout() comes from
+# wip/osk-mica unchanged, and needs these from that branch's oskmodel. The same
+# values; drop this block when both branches are merged (theirs stays).
+TABLET, DESKTOP = "tablet", "desktop"
+
+
+def layout_path(env):
+    base = env.get("XDG_RUNTIME_DIR") or "/tmp"
+    return base.rstrip("/") + "/kite/osk-layout"
