@@ -1646,6 +1646,28 @@ screen locked and off, a press of the power button turns the screen on".
   plug-in compares one key code per key event and listens to seat activity only while it holds the
   screen off.
 
+## Lock screen drawn before sleep and hibernate (2026-12-12, kite-shell, not released)
+
+Owner: after a hibernate on the Fujitsu, the last desktop picture stood frozen on the screen before the lock
+screen came up; "do the same for sleep".
+- **Cause:** `swayidle before-sleep` waits for `kite-lock`, which returned on the compositor's
+  ext-session-lock "locked" event. Wayfire 0.9 sends that once the lock windows are handed over, before a
+  frame showing them has reached the screen: measured live on the Fujitsu, the first lock frame was
+  presented **482 ms after "locked"**. Sleep and hibernate went ahead in that gap, so the display (and the
+  hibernate image) still held the desktop, shown again on waking until Wayfire drew its next frame.
+- **Fix:** `kitelock/covered.py` (no GTK): "covered" = "locked" AND a presented frame of every lock
+  window (GTK frame timings: complete with a presentation time from wp_presentation), or `LIMIT` = 2 s after
+  "locked" for a display that is off. `kite-lock` sets its D-Bus `locked` state and tells the caller only
+  then, and logs `kite-lock: covered, drawn, N ms after locked` to `~/.local/state/kite/lock.log`. Covers
+  Sleep, Hibernate, the lid and the power button alike (all go through `before-sleep`).
+- **Checked:** tests/shell/test_lock_covered.py, 17 tests; the other lock tests unchanged (stand-in runner,
+  no pytest on the Fujitsu: 3 failures in test_lock_logic/test_lock_media, the same on HEAD). Live on the
+  Fujitsu: the repo's `kite-lock` returned 776 ms after it was started, "drawn, 482 ms after locked".
+  **Not yet seen across a real sleep or hibernate** (needs the package installed, or the repo's
+  `kite-lock && systemctl suspend`).
+- **Battery:** nothing while idle; while a lock starts, a GTK tick callback per lock window runs until its
+  first frame is presented (half a second here, never more than 2 s), and one GLib timer.
+
 ## Open to-do list
 
 0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;

@@ -11,6 +11,10 @@
                            priority, after the wallpaper changes
   kite-lock --help
 
+"Covered" means the compositor has locked and a frame of the lock screen has
+reached every display (at most 2 s after "locked" for a display that is off;
+kitelock/covered.py), so that sleep and hibernate never keep the desktop's
+last picture on the screen to show it again on waking.
 It returns at once when the screen is locked already, and 1 when the screen
 could not be locked (no Wayland session, or a compositor without the
 ext-session-lock-v1 protocol).
@@ -377,7 +381,7 @@ def screen(notify_fd, ping_fd=None):
     except (ValueError, ImportError) as e:
         print("kite-lock: gtk-session-lock is missing: %s" % e, file=sys.stderr)
         return CANNOT
-    from kitelock import auth, clock, keyboard, pamconv, people, signin, system, ui, wallpaper
+    from kitelock import auth, clock, covered, keyboard, pamconv, people, signin, system, ui, wallpaper
     from kiteshell import mpris
 
     if not Gtk.init_check(sys.argv)[0]:
@@ -447,6 +451,11 @@ def screen(notify_fd, ping_fd=None):
         def __init__(self):
             self.result = CANNOT
             self.locked = False
+            self.locked_at = None
+            # "covered" waits for the compositor's "locked" AND a frame of
+            # every lock window on the screen (kitelock/covered.py), so the
+            # computer never sleeps with the desktop still on the display.
+            self.covered = covered.Covered(self.on_covered)
             self.checking = False
             self.views = {}             # monitor -> (window, ui.Screen)
             self.me = people.me()
@@ -526,8 +535,41 @@ def screen(notify_fd, ping_fd=None):
 
         def on_locked(self, _lock):
             self.locked = True
+            self.locked_at = time.monotonic()
+            GLib.timeout_add(int(covered.LIMIT * 1000), self.on_limit)
+            self.covered.locked()
+
+        def on_limit(self):
+            self.covered.expire()
+            return GLib.SOURCE_REMOVE
+
+        def on_covered(self, how):
+            # Only now may the caller (swayidle before-sleep) let the
+            # computer sleep: the lock screen is what the display shows.
+            waited = (time.monotonic() - self.locked_at) * 1000 if self.locked_at else 0
+            print("kite-lock: covered, %s, %d ms after locked" % (
+                "drawn" if how == "drawn" else "no frame drawn within %.1f s" % covered.LIMIT, waited),
+                file=sys.stderr, flush=True)
             locked_action.set_state(GLib.Variant.new_boolean(True))
             tell(b"locked")
+
+        def on_tick(self, _window, clock, monitor):
+            """Each frame of a lock window until one has reached the screen
+            (GTK's frame timings carry the compositor's presentation time).
+            Runs only while the lock is starting: at most LIMIT seconds."""
+            if self.covered.done or monitor not in self.views:
+                return GLib.SOURCE_REMOVE
+
+            def timings_of(counter):
+                timings = clock.get_timings(counter)
+                if timings is None:
+                    return None
+                return timings.get_complete(), timings.get_presentation_time()
+
+            if covered.presented_since(timings_of, clock.get_history_start(), clock.get_frame_counter()):
+                self.covered.presented(monitor)
+                return GLib.SOURCE_REMOVE
+            return GLib.SOURCE_CONTINUE
 
         def on_finished(self, _lock):
             # The compositor refused the lock (another lock screen has the
@@ -600,14 +642,18 @@ def screen(notify_fd, ping_fd=None):
             window.connect("button-press-event", self.on_press, view)
             window.connect("touch-event", self.on_press, view)
             self.views[monitor] = (window, view)
+            self.covered.add(monitor)
             self.lock.new_surface(window, monitor)
             window.show_all()
+            if not self.covered.done:
+                window.add_tick_callback(self.on_tick, monitor)
             self.show_caps()
 
         def remove_monitor(self, monitor):
             window, _view = self.views.pop(monitor, (None, None))
             if window is not None:
                 window.destroy()
+            self.covered.forget(monitor)
 
         def each(self):
             return [view for _window, view in self.views.values()]
