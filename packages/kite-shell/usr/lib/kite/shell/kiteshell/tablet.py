@@ -16,8 +16,8 @@ Tablet mode
       is looked for 600 ms later (the pogo-pin keyboard is removed and added
       again by the kernel when it is detached).
     * Entering tablet mode: osk.set_condition("tablet", True), so the on-screen
-      keyboard works without the Keyboard tile (see osk.py), and rotation is on.
-      Leaving it: both go back.
+      keyboard works without the Keyboard tile (see osk.py), rotation is on and
+      the tablet layout comes (tabletlayout.set_auto). Leaving it: all go back.
 
 On-screen keyboard without tablet mode (2026-12-04)
     * On any computer with a touch screen (a direct input that reports
@@ -749,8 +749,9 @@ class System:
         self.screen.restore()
 
     def osk(self, on):
-        from . import osk
+        from . import osk, tabletlayout
         osk.set_condition("tablet", on)
+        tabletlayout.set_auto(on)               # the status bar and the full-screen shades
 
     def save_unlocked(self, on):
         from . import osk

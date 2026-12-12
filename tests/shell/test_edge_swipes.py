@@ -294,7 +294,12 @@ def test_sliding_card_geometry():
 def test_calendar_slides_in_and_fills_the_height():
     code = read(SHELL, "kiteshell", "clock.py")
     assert 'slide_from = "right"' in code and "fill_height = True" in code
-    assert "set_max_content_height" not in code and "set_propagate_natural_height" not in code
+    # The desktop pop-up's list fills the height (Windows 11); only the tablet
+    # layout's shade makes the card as tall as what it holds, and the desktop
+    # arrangement undoes that (clock.py, arrange).
+    desktop = code[code.index("def arrange(self, shade, portrait)"):]
+    desktop = desktop[:desktop.index('part = getattr(self, "shade_part", None)')]   # the branch without a shade
+    assert "set_propagate_natural_height(False)" in desktop and "set_max_content_height(-1)" in desktop
     assert "def default_anchor(self)" in code
 
 

@@ -231,6 +231,9 @@ class Desktop:
         wallpaper.hooks.append(self.on_monitor)
         from . import screens
         screens.watch(lambda: GLib.idle_add(self.place))
+        # The tablet layout's status bar along the top: no icon under it either.
+        from . import tabletlayout
+        tabletlayout.listeners.append(self.reserve_bar)
         wallpaper.listeners.append(self.on_config_changed)
         Gtk.IconTheme.get_default().connect("changed", lambda *_a: self.forget_icons())
 
@@ -425,9 +428,10 @@ class Desktop:
         self.host_window = None
 
     def reserve_bar(self):
-        """No icon under the taskbar: its height is kept free when the bar is
-        on our monitor (GTK on Wayland gives no work area)."""
-        bottom = 0
+        """No icon under the taskbar, nor under the tablet layout's status bar
+        along the top: their heights are kept free when they are on our
+        monitor (GTK on Wayland gives no work area)."""
+        bottom = top = 0
         panel = self.app.parts.get("panel")
         if panel is not None and getattr(panel, "monitor", None) == self.host:
             try:
@@ -435,8 +439,13 @@ class Desktop:
                 bottom = panel_module.HEIGHT
             except Exception:
                 bottom = 40
+            if getattr(panel, "statusbar", None) is not None:
+                from . import statusbar
+                top = statusbar.HEIGHT
         if self.area.get_margin_bottom() != bottom:
             self.area.set_margin_bottom(bottom)
+        if self.area.get_margin_top() != top:
+            self.area.set_margin_top(top)
 
     def set_keyboard(self, on):
         if DEBUG:
@@ -539,7 +548,8 @@ class Desktop:
             monitor = self.host or screens.main_monitor()
             if monitor is not None:
                 geo = monitor.get_geometry()
-                width, height = geo.width, geo.height - self.area.get_margin_bottom()
+                width = geo.width
+                height = geo.height - self.area.get_margin_bottom() - self.area.get_margin_top()
         return data.grid_size(width, height, self.cell)
 
     def settled(self):
@@ -549,7 +559,8 @@ class Desktop:
             return False
         geo = self.host.get_geometry()
         return (self.area.get_allocated_width() == geo.width and
-                self.area.get_allocated_height() == geo.height - self.area.get_margin_bottom())
+                self.area.get_allocated_height() == geo.height - self.area.get_margin_bottom()
+                - self.area.get_margin_top())
 
     def relayout(self, save=False):
         cols, rows = self.grid()
@@ -1671,7 +1682,7 @@ class Desktop:
         left = max(2, min(left, self.area.get_allocated_width() - width - 2))
         self.entry.set_size_request(width, -1)
         self.entry.set_margin_start(left)
-        self.entry.set_margin_top(int(y + 4 + self.px + 1))
+        self.entry.set_margin_top(int(self.area.get_margin_top() + y + 4 + self.px + 1))
 
     def on_entry_focus_out(self, *_a):
         """Focus went elsewhere: the name is kept, as in Windows. Not at once:

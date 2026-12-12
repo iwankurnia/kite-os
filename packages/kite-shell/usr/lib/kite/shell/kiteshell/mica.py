@@ -12,6 +12,11 @@ surface instead; this one never shows other windows.
                                             into CR at WIDGET's origin; False
                                             when it cannot (paint nothing)
     follow.close()
+    mica.paint_at(cr, widget, monitor, x, y, alpha)
+                                            the same for a shell surface whose
+                                            place on its screen is known (the
+                                            tablet layout's status bar and
+                                            shades): WIDGET's corner at X, Y
 
 Where a window is: under Wayland an app does not know where its window is;
 the compositor does. Follow asks it once (window-rules/list-views: this
@@ -401,3 +406,96 @@ def paint(cr, widget, follow):
     cr.paint()
     cr.restore()
     return True
+
+
+def monitor_output(monitor):
+    """(output name, width, height) of a Gdk.Monitor, or None."""
+    if monitor is None:
+        return None
+    from . import screens
+    geo = monitor.get_geometry()
+    name = screens.output_name(monitor)
+    if not name or geo.width <= 0 or geo.height <= 0:
+        return None
+    return name, geo.width, geo.height
+
+
+def paint_at(cr, widget, monitor, x, y, alpha=1.0):
+    """The frosted wallpaper of MONITOR under WIDGET, whose corner lies at
+    X, Y on that screen (a layer-shell surface knows its place: no Follow),
+    into CR over WIDGET's allocation, at ALPHA. False when it cannot (the
+    picture is being made: WIDGET is redrawn when it is there)."""
+    import cairo
+    output = monitor_output(monitor)
+    if output is None or alpha <= 0:
+        return False
+    name, width, height = output
+    found = frosted(name, width, height, ready=widget.queue_draw)
+    if found is None:
+        return False
+    surface, sw_logical, _sh = found
+    scale = sw_logical / float(surface.get_width())
+    cr.save()
+    cr.rectangle(0, 0, widget.get_allocated_width(), widget.get_allocated_height())
+    cr.clip()
+    cr.translate(-x, -y)
+    cr.scale(scale, scale)
+    pattern = cairo.SurfacePattern(surface)
+    pattern.set_filter(cairo.FILTER_GOOD)
+    pattern.set_extend(cairo.EXTEND_PAD)
+    cr.set_source(pattern)
+    if alpha >= 1:
+        cr.paint()
+    else:
+        cr.paint_with_alpha(alpha)
+    cr.restore()
+    return True
+
+
+_screens = {}               # (picture key, output name, width, height, y, dim) -> a full-size surface
+
+
+def screen_surface(monitor, width, height, y=0, dim=0.0, ready=None, scale=1):
+    """The frosted wallpaper of MONITOR for an area WIDTH x HEIGHT px whose
+    top is Y px down the screen, darkened by DIM (0..1), as a surface of that
+    size: worked out once and kept (one per screen), so a full-screen
+    backdrop that fades in only blends it each frame instead of scaling the
+    small picture up again (about 55 ms a frame on the Fujitsu). It is made
+    at SCALE device pixels a point (the window's scale factor: 2 on a 1.25x
+    screen, where GTK draws at 2x), so blending it is a straight copy, not a
+    stretch (43 ms a frame at 1x on the Fujitsu). None while the picture is
+    being made (READY() is called when it is there)."""
+    import cairo
+    output = monitor_output(monitor)
+    if output is None or width <= 0 or height <= 0:
+        return None
+    name, sw, sh = output
+    path, mode = picture_for(name)
+    scale_factor = max(1, int(scale))
+    key = (picture_key(path, mode), name, int(width), int(height), int(y), round(dim, 3), scale_factor)
+    found = _screens.get(key)
+    if found is not None:
+        return found
+    small = frosted(name, sw, sh, ready=ready)
+    if small is None:
+        return None
+    surface, sw_logical, _sh = small
+    target = cairo.ImageSurface(cairo.FORMAT_RGB24, int(width) * scale_factor, int(height) * scale_factor)
+    target.set_device_scale(scale_factor, scale_factor)
+    cr = cairo.Context(target)
+    scale = sw_logical / float(surface.get_width())
+    cr.translate(0, -y)
+    cr.scale(scale, scale)
+    pattern = cairo.SurfacePattern(surface)
+    pattern.set_filter(cairo.FILTER_GOOD)
+    pattern.set_extend(cairo.EXTEND_PAD)
+    cr.set_source(pattern)
+    cr.paint()
+    if dim > 0:
+        cr.identity_matrix()
+        cr.set_source_rgba(0, 0, 0, dim)
+        cr.paint()
+    for old in [k for k in _screens if k[1] == name]:
+        del _screens[old]                     # one per screen in memory
+    _screens[key] = target
+    return target

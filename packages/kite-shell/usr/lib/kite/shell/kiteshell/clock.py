@@ -95,6 +95,11 @@ def weekday_name(weekday):
     return _locale_name("%A", _REFERENCE_MONDAY + datetime.timedelta(days=weekday), DAY_NAMES[weekday])
 
 
+def weekday_abbr(weekday):
+    """The language's short name of a weekday ("Sun"), as on a status bar."""
+    return _locale_name("%a", _REFERENCE_MONDAY + datetime.timedelta(days=weekday), DAY_NAMES[weekday][:3])
+
+
 def weekday_short(weekday):
     """The calendar's column head: two letters where the language writes
     in Latin letters ("Mo"), the language's own short name otherwise."""
@@ -275,6 +280,48 @@ def slide_duration(start, target, height):
         return 0
     part = abs(target - start) / float(height)
     return int(max(SLIDE_MIN_MS, min(1.0, part) * SLIDE_MS))
+
+
+SHADE_CALENDAR = 380          # px: the calendar's column in the landscape shade
+CAL_PADDING = 32              # px: the calendar card's padding, both sides
+PORTRAIT_DAY_MAX = 72         # px: the largest day cell in the portrait shade
+SHADE_NOTES = 560             # px: the notifications' column in the landscape shade
+DROP_CALENDAR = 470           # px: the calendar card, gap and list head under a dropped list
+NOTES_HEAD = 72               # px: the notifications card's head and padding
+PORTRAIT_CALENDAR = 150       # px: the date and one week, over the list in the portrait shade
+
+
+SWIPE_DISMISS = 0.35          # a notification swiped this share of its width away goes
+SWIPE_FLICK = 0.8             # ... or flicked this fast (px/ms)
+
+
+def swipe_dismisses(dx, width, speed=0.0):
+    """Does a notification let go DX px sideways (WIDTH px wide, the finger
+    at SPEED px/ms in the swipe's direction) go away?"""
+    if dx and speed * (1 if dx > 0 else -1) >= SWIPE_FLICK:
+        return True
+    return abs(dx) >= SWIPE_DISMISS * max(1, width)
+
+
+def portrait_day_side(screen_width):
+    """The side of a day cell in the portrait shade on a screen SCREEN_WIDTH
+    px wide: a seventh of the calendar's column (popup.PORTRAIT_SHARE of the
+    screen, less the card's padding and the grid's gaps), a little smaller so
+    the cells breathe, never past PORTRAIT_DAY_MAX; -1 when it cannot tell."""
+    from . import popup
+    if screen_width <= 0:
+        return -1
+    inner = popup.portrait_width(screen_width) - 2 * popup.GAP - CAL_PADDING - 6 * 2
+    return max(32, min(PORTRAIT_DAY_MAX, int(inner / 7.0 * 0.82)))
+
+
+def week_row(days, day):
+    """The row (0..) of a month grid's DAYS, flattened (date, inside) pairs
+    seven to a row, that holds DAY; 0 when it is not on the page."""
+    for i, (d, _inside) in enumerate(days):
+        if d == day:
+            return i // 7
+    return 0
 
 
 def swipe_months(dx, dy):
@@ -521,10 +568,12 @@ def _make_calendar(app):
             self.pager = MonthPager()
             self.month_slide, self.month_anim, self.month_tick = None, None, 0     # the month's slide (build_month)
             self.swiping, self.swiped = None, False
+            self.compact = False                # the portrait shade: only the week, until expanded
 
         def build(self):
             self.card.get_style_context().add_class("kite-stack")
             stack = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=popup.GAP)
+            self.stack_box = stack
 
             # -- notifications --
             self.notes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -562,7 +611,26 @@ def _make_calendar(app):
             self.empty.set_vexpand(True)
             self.empty.set_valign(Gtk.Align.CENTER)
             self.notes.pack_start(self.empty, True, True, 0)
-            stack.pack_start(self.notes, True, True, 0)
+            # The shade's clock (owner, 2026-12-13: "put time on top of
+            # notification in notification shade, like iOS"): the time large
+            # and the date over the notifications, on the shade's backdrop;
+            # only in a shade showing the notifications.
+            self.notes_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=popup.GAP)
+            self.shade_clock = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self.shade_clock.get_style_context().add_class("shade-clock")
+            self.shade_time = Gtk.Label(xalign=0)
+            self.shade_time.get_style_context().add_class("shade-time")
+            self.shade_date = Gtk.Label(xalign=0)
+            self.shade_date.get_style_context().add_class("shade-date")
+            self.shade_clock.pack_start(self.shade_time, False, False, 0)
+            self.shade_clock.pack_start(self.shade_date, False, False, 0)
+            self.shade_clock.set_no_show_all(True)
+            self.shade_time.show()
+            self.shade_date.show()
+            self.shade_tick = 0
+            self.notes_col.pack_start(self.shade_clock, False, False, 0)
+            self.notes_col.pack_start(self.notes, True, True, 0)
+            stack.pack_start(self.notes_col, True, True, 0)
 
             # -- the calendar --
             self.cal_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -588,6 +656,16 @@ def _make_calendar(app):
             self.month_label = Gtk.Label(xalign=0)
             self.month_label.get_style_context().add_class("month-title")
             head.pack_start(self.month_label, True, True, 0)
+            # The portrait shade shows one week; this shows the month (and back).
+            self.expand = Gtk.Button()
+            self.expand.get_style_context().add_class("month-step")
+            self.expand_icon = image("pan-down-symbolic")
+            self.expand.add(self.expand_icon)
+            self.expand.set_tooltip_text("Show the month")
+            self.expand.connect("clicked", lambda _b: self.set_compact(not self.compact))
+            self.expand.set_no_show_all(True)
+            self.expand_icon.show()
+            head.pack_start(self.expand, False, False, 0)
             for icon, tip, delta in (("go-up-symbolic", "Previous month", -1),
                                      ("go-down-symbolic", "Next month", 1)):
                 button = Gtk.Button()
@@ -879,6 +957,166 @@ def _make_calendar(app):
                     else:
                         ctx.remove_class(name)
                 cell.set_tooltip_text(None)
+            row = week_row(days, self.picked or self.today) if self.compact else None
+            for i, cell in enumerate(self.cells):
+                cell.set_visible(row is None or i // 7 == row)
+
+        # ---- the shade (the tablet layout, popup.py) ----
+        def arrange(self, shade, portrait):
+            """Desktop: notifications over the calendar (Windows 11). The
+            shade, landscape: the notifications on the left, the calendar on
+            the right (owner, 2026-12-13, after trying it the other way round);
+            portrait: the date and this week on top (the month on request),
+            the notifications under them."""
+            stack = self.stack_box
+            self.shade_clock.hide()
+            self.notes_col.show()
+            if not shade:
+                self.size_days(False)
+                stack.set_orientation(Gtk.Orientation.VERTICAL)
+                stack.child_set_property(self.notes_col, "pack-type", Gtk.PackType.START)
+                stack.child_set_property(self.cal_card, "pack-type", Gtk.PackType.END)
+                self.cal_card.set_size_request(-1, -1)
+                self.cal_card.set_valign(Gtk.Align.FILL)
+                self.notes_col.set_valign(Gtk.Align.FILL)
+                self.notes_col.set_halign(Gtk.Align.FILL)
+                self.notes_col.set_size_request(-1, -1)
+                self.expand.hide()
+                self.compact = False
+                part = getattr(self, "drop_part", None) if getattr(self, "from_top", False) else None
+                self.cal_card.set_no_show_all(part == "notes")
+                self.notes_alone = part
+                if part == "notes":
+                    self.cal_card.hide()
+                elif self.cal_card.get_no_show_all() is False:
+                    self.cal_card.show()
+                if getattr(self, "from_top", False):
+                    # dropped from the status bar: only as tall as what it
+                    # holds, the list scrolling past the room
+                    self.scroller.set_vexpand(False)
+                    self.empty.set_vexpand(False)
+                    self.scroller.set_propagate_natural_height(True)
+                    self.scroller.set_max_content_height(max(120, (getattr(self, "room", 0) or 600)
+                                                             - (NOTES_HEAD if part == "notes" else DROP_CALENDAR)))
+                    return
+                self.scroller.set_propagate_natural_height(False)
+                self.scroller.set_max_content_height(-1)
+                self.scroller.set_vexpand(True)
+                self.empty.set_vexpand(True)
+                return
+            # the left of the status bar pulls down the notifications alone,
+            # its middle the calendar alone (owner, landscape and portrait)
+            part = getattr(self, "shade_part", None)
+            self.notes_alone = part
+            if part != "calendar":
+                self.shade_clock.show()
+            self.size_days(portrait and part != "notes")
+            self.cal_card.set_no_show_all(part == "notes")
+            if part == "notes":
+                self.cal_card.hide()
+            else:
+                self.cal_card.show()
+            # The notifications card is only as tall as what it holds (and
+            # scrolls past the room), as Android's shade.
+            self.notes_col.set_valign(Gtk.Align.START)
+            self.scroller.set_vexpand(False)
+            self.empty.set_vexpand(False)
+            self.scroller.set_propagate_natural_height(True)
+            room = getattr(self, "shade_room", 0) or 600
+            list_room = room - NOTES_HEAD
+            if portrait and part is None:
+                list_room -= PORTRAIT_CALENDAR
+            self.scroller.set_max_content_height(max(120, list_room))
+            stack.child_set_property(self.notes_col, "pack-type", Gtk.PackType.START)
+            stack.child_set_property(self.cal_card, "pack-type", Gtk.PackType.START)
+            first, second = (self.cal_card, self.notes_col) if portrait else (self.notes_col, self.cal_card)
+            stack.reorder_child(first, 0)
+            stack.reorder_child(second, 1)
+            if portrait:
+                # one centred column (shade_geometry); both parts: the date and
+                # this week over the list, the month on request
+                stack.set_orientation(Gtk.Orientation.VERTICAL)
+                self.notes_col.set_halign(Gtk.Align.FILL)
+                self.notes_col.set_size_request(-1, -1)
+                self.cal_card.set_size_request(-1, -1)
+                self.cal_card.set_valign(Gtk.Align.START)
+                if part is None:
+                    self.expand.show()
+                    self.set_compact(True, refill=False)
+                else:
+                    self.expand.hide()
+                    self.compact = False
+            else:
+                # Two columns: the notifications a readable column at the
+                # left, the calendar at the right, the frosted wallpaper
+                # between them (a list across the whole screen reads badly).
+                stack.set_orientation(Gtk.Orientation.HORIZONTAL)
+                self.notes_col.set_halign(Gtk.Align.START)
+                self.notes_col.set_size_request(SHADE_NOTES, -1)
+                self.cal_card.set_size_request(SHADE_CALENDAR, -1)
+                self.cal_card.set_valign(Gtk.Align.START)
+                self.expand.hide()
+                self.compact = False
+            stack.child_set_property(self.cal_card, "expand", False)
+            stack.child_set_property(self.cal_card, "fill", True)
+            stack.child_set_property(self.notes_col, "expand", True)
+            stack.child_set_property(self.notes_col, "fill", True)
+
+        def size_days(self, grow):
+            """In the portrait shade the calendar is as wide as the column:
+            its day cells grow with it and stay square (owner: "make the
+            calendar higher in potrait, maintain aspect ratio"); else they
+            keep the style sheet's size."""
+            side = -1
+            if grow:
+                try:
+                    from . import screens
+                    monitor = screens.main_monitor()
+                    width = monitor.get_geometry().width if monitor is not None else 0
+                except Exception:
+                    width = 0
+                side = portrait_day_side(width)
+            for cell in self.cells:
+                cell.set_size_request(side, side)
+
+        def set_compact(self, on, refill=True):
+            self.compact = bool(on)
+            self.expand_icon.set_from_icon_name("pan-down-symbolic" if self.compact else "pan-up-symbolic",
+                                                Gtk.IconSize.MENU)
+            self.expand.set_tooltip_text("Show the month" if self.compact else "Show this week")
+            if refill and self.page is not None:
+                self.finish_slide()
+                self.show_month()
+
+        def shade_geometry(self, width, height):
+            """Landscape: across the whole screen (both parts), or one part
+            alone: the notifications at the left, the calendar under the
+            clock. Portrait: one column in the middle, 90 % of the width
+            (owner: not the whole width, then "more wider")."""
+            gap = popup.GAP
+            h = max(1, height - 2 * gap)
+            room = max(1, width - 2 * gap)
+            part = getattr(self, "notes_alone", None)
+            portrait = height > width
+            if portrait:
+                # one column in the middle, PORTRAIT_SHARE of the width (owner:
+                # "make the content more wider"), whatever the part
+                w = min(max(SHADE_NOTES if part != "calendar" else SHADE_CALENDAR,
+                            popup.portrait_width(width)), room)
+                return max(gap, (width - w) // 2), w, h
+            if part == "calendar":
+                w = min(SHADE_CALENDAR, room)
+                return max(gap, (width - w) // 2), w, h
+            if part == "notes":
+                return gap, min(SHADE_NOTES, room), h
+            return gap, room, h
+
+        def shade_solid(self):
+            return [self.notes, self.cal_card]
+
+        def shade_own_swipes(self):
+            """A swipe up over the month pages it; it does not lift the shade."""
+            return [getattr(self, "month_box", None)]
 
         def turn(self, delta, animate=True):
             """DELTA months on (the arrows, the wheel, a touchpad, a swipe):
@@ -887,6 +1125,9 @@ def _make_calendar(app):
             self.finish_slide()
             if not delta:
                 return
+            if self.compact:
+                self.set_compact(False, refill=False)     # paging shows the month
+                animate = False
             if not animate or self.reduced() or not self.slider.get_mapped():
                 self.page = step_month(self.page[0], self.page[1], delta)
                 self.show_month()
@@ -948,9 +1189,12 @@ def _make_calendar(app):
             if self.midnight:
                 GLib.source_remove(self.midnight)
             self.midnight = GLib.timeout_add(ms_to_midnight(datetime.datetime.now()), self.on_midnight)
+            self.show_shade_clock()
+            if getattr(self, "notes_alone", None) == "calendar":
+                self.notes_col.hide()                   # the calendar alone
             self.server = notifications()
-            if self.server is None:
-                self.notes.hide()
+            if self.server is None or getattr(self, "notes_alone", None) == "calendar":
+                self.notes.hide()                       # no server, or the clock's card: the calendar alone
                 return
             self.notes.show()
             for child in self.notes.get_children():
@@ -970,7 +1214,26 @@ def _make_calendar(app):
             panel = getattr(self.app, "parts", {}).get("panel")
             return getattr(panel, "clock_button", None)
 
+        def show_shade_clock(self):
+            """The shade's large time and date, and a wake on the next minute
+            while it shows (only while a shade with the clock is open)."""
+            if self.shade_tick:
+                GLib.source_remove(self.shade_tick)
+                self.shade_tick = 0
+            if not self.shade_clock.get_visible():
+                return False
+            now = datetime.datetime.now()
+            settings = getattr(getattr(self.app, "parts", {}).get("panel"), "clock", None)
+            twenty_four = settings.twenty_four() if settings is not None else True
+            self.shade_time.set_text(time_text(now, twenty_four))
+            self.shade_date.set_text("%s, %s" % (day_text(now), long_date_text(now)))
+            self.shade_tick = GLib.timeout_add(ms_to_next_minute(time.time()), self.show_shade_clock)
+            return False
+
         def hidden(self):
+            if self.shade_tick:
+                GLib.source_remove(self.shade_tick)
+                self.shade_tick = 0
             try:
                 from . import shellconf
                 shellconf.unwatch(self.on_choices)
@@ -1123,9 +1386,61 @@ def _make_calendar(app):
                 events.add(box)
                 events.get_style_context().add_class("note-click")
                 events.connect("button-release-event",
-                               lambda _w, e, i=note.get("id"): e.button == 1 and self.act(i, "default"))
-                return events
-            return box
+                               lambda _w, e, i=note.get("id"): e.button == 1 and
+                               not getattr(events, "kite_swiped", False) and self.act(i, "default"))
+                return self.swipeable(events, note.get("id"))
+            return self.swipeable(box, note.get("id"))
+
+        def swipeable(self, widget, note_id):
+            """A finger (or the mouse) swipes a notification sideways to
+            dismiss it, as on Android: it follows and fades; let go past
+            SWIPE_DISMISS of its width (or flicked) it goes, else it comes back."""
+            holder = Gtk.EventBox()
+            holder.set_visible_window(False)
+            holder.add(widget)
+            drag = Gtk.GestureDrag.new(holder)
+            drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            state = {"on": False, "t": 0, "dx": 0.0, "speed": 0.0}
+
+            def begin(_g, _x, _y):
+                state.update(on=False, t=GLib.get_monotonic_time() // 1000, dx=0.0, speed=0.0)
+                widget.kite_swiped = False
+
+            def update(g, dx, dy):
+                if not state["on"]:
+                    if abs(dx) < 16 or abs(dx) < abs(dy) * 1.5:
+                        return
+                    state["on"] = True
+                    widget.kite_swiped = True
+                    g.set_state(Gtk.EventSequenceState.CLAIMED)
+                    widget.set_size_request(widget.get_allocated_width(), -1)
+                now = GLib.get_monotonic_time() // 1000
+                if now > state["t"]:
+                    state["speed"] = (dx - state["dx"]) / float(now - state["t"])
+                state["t"], state["dx"] = now, dx
+                width = max(1, widget.get_allocated_width())
+                widget.set_margin_start(int(max(0, dx)))
+                widget.set_margin_end(int(max(0, -dx)))
+                widget.set_opacity(max(0.15, 1.0 - abs(dx) / float(width)))
+
+            def end(_g, dx, _dy):
+                if not state["on"]:
+                    return
+                state["on"] = False
+                width = max(1, widget.get_allocated_width() or 1)
+                if swipe_dismisses(dx, width, state["speed"]):
+                    self.dismiss(note_id)
+                    return
+                widget.set_margin_start(0)
+                widget.set_margin_end(0)
+                widget.set_opacity(1.0)
+                widget.set_size_request(-1, -1)
+
+            drag.connect("drag-begin", begin)
+            drag.connect("drag-update", update)
+            drag.connect("drag-end", end)
+            holder.kite_drag = drag                 # kept with the row
+            return holder
 
         def on_expand(self, button, label, arrow):
             open_ = label.get_lines() != -1

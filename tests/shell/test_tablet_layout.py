@@ -1,0 +1,444 @@
+"""The tablet layout (owner, 2026-12-13: "learn from android tablet, dont want
+half bake layout"): a status bar along the top with notification icons, the
+date and time and the tray; full-screen shades pulled down from it; new
+notifications dropping in at the top centre; a swipe down from the top edge
+over a full-screen app. Automatic in tablet mode, the Quick settings tile by
+hand, as the on-screen keyboard. No screen: the rules, and the wiring read
+from the sources."""
+import datetime
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SHELL = os.path.abspath(os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr", "lib", "kite", "shell"))
+sys.path.insert(0, SHELL)
+
+from kiteshell import clock, notify, popup, statusbar, tabletlayout  # noqa: E402
+
+
+def read(name):
+    with open(os.path.join(SHELL, "kiteshell", name), encoding="utf-8") as f:
+        return f.read()
+
+
+# ------------------------------------------------- when it is in force --
+def test_tablet_mode_switches_it_and_the_tile_overrides_until_the_next_change():
+    tabletlayout.reset()
+    seen = []
+    tabletlayout.listeners.append(lambda: seen.append(tabletlayout.active()))
+    assert not tabletlayout.active()
+    tabletlayout.set_auto(True)                 # keyboard off
+    assert tabletlayout.active() and seen == [True]
+    tabletlayout.toggle()                       # the tile: desktop layout by hand
+    assert not tabletlayout.active() and seen == [True, False]
+    tabletlayout.set_auto(True)                 # nothing changed: the tile's choice holds
+    assert not tabletlayout.active()
+    tabletlayout.set_auto(False)                # keyboard on: Automatic again
+    assert not tabletlayout.active()
+    tabletlayout.set_auto(True)
+    assert tabletlayout.active()
+    tabletlayout.reset()
+
+
+def test_the_tile_works_on_a_laptop_too():
+    tabletlayout.reset()
+    tabletlayout.toggle()                       # no tablet mode: on by hand
+    assert tabletlayout.active()
+    tabletlayout.toggle()                       # back: follows tablet mode again
+    assert not tabletlayout.active() and tabletlayout._override is None
+    tabletlayout.reset()
+
+
+def test_wanted():
+    assert tabletlayout.wanted(True, None) and not tabletlayout.wanted(False, None)
+    assert tabletlayout.wanted(False, True) and not tabletlayout.wanted(True, False)
+
+
+# ------------------------------------------------------- the status bar --
+def test_zones_landscape_three_parts():
+    """Owner: "on landscape mode, make it 3 section of swipe ... quick setting,
+    calendar only, notification", then "make left and right is 35%"."""
+    assert statusbar.zone_for(0, 1000) == "notes" and statusbar.zone_for(349, 1000) == "notes"
+    assert statusbar.zone_for(350, 1000) == "calendar" and statusbar.zone_for(649, 1000) == "calendar"
+    assert statusbar.zone_for(650, 1000) == "quick" and statusbar.zone_for(999, 1000) == "quick"
+    assert statusbar.shade_part("notes", False) == "notes" and statusbar.shade_part("calendar", False) == "calendar"
+    # "on potrait should also like that": the same three zones
+    assert statusbar.zone_for(349, 1000, portrait=True) == "notes"
+    assert statusbar.zone_for(500, 1000, portrait=True) == "calendar"
+    assert statusbar.zone_for(700, 1000, portrait=True) == "quick"
+    assert statusbar.shade_part("notes", True) == "notes" and statusbar.shade_part("quick") is None
+    cal = read("clock.py")
+    geo = cal[cal.index("def shade_geometry"):cal.index("def shade_solid")]
+    assert 'part == "notes"' in geo and 'part == "calendar"' in geo
+    assert 'self.shade_part = getattr(self, "next_part", None) if self.shade else None' in read("popup.py")
+
+
+def test_bell_count_and_hover_groups():
+    source = read("statusbar.py")
+    assert "panel.badge_text(count)" in source and "status-badge" in source
+    assert "notifications-disabled-symbolic" in source                # Do not disturb crosses the bell
+    for name in ("status-notes-group", "status-clock-group", "status-icons-group"):
+        assert 'group_button("%s")' % name in source
+    assert "popup.opened_hooks.append" in source and '"open"' in source
+    assert "self.statusbar.set_notes(history, dnd, count)" in read("panel.py")
+
+
+def test_clock_text_one_line():
+    now = datetime.datetime(2026, 12, 13, 9, 41)                # a Sunday
+    gap = chr(0x2002)                                           # an en space between date and time
+    day, month = clock.weekday_abbr(6), clock.month_abbr(12)    # the language in use ("Sun", "Dec")
+    assert statusbar.clock_text(now, True, "dmy") == "%s 13 %s%s09:41" % (day, month, gap)
+    assert statusbar.clock_text(now, True, "ymd") == "%s 13 %s%s09:41" % (day, month, gap)
+    text = statusbar.clock_text(now, False, "mdy")
+    assert text.startswith("%s %s 13%s" % (day, month, gap)) and "9:41" in text
+
+
+def test_note_icons_three_apps_newest_first_and_a_dot_for_more():
+    history = [{"app_name": a, "desktop_entry": ""} for a in ("Mail", "Chat", "Mail", "News", "Files")]
+    picked, more = statusbar.note_apps(history)
+    assert [n["app_name"] for n in picked] == ["Mail", "Chat", "News"] and more
+    picked, more = statusbar.note_apps(history[:3])
+    assert [n["app_name"] for n in picked] == ["Mail", "Chat"] and not more
+    assert statusbar.note_apps([]) == ([], False)
+
+
+def test_status_bar_is_a_top_layer_surface_with_its_exclusive_zone():
+    source = read("statusbar.py")
+    assert "GtkLayerShell.Edge.TOP" in source and "set_exclusive_zone(self.window, HEIGHT)" in source
+    assert "Layer.TOP" in source and "Layer.OVERLAY" in source      # under a full-screen app; over it when revealed
+    assert statusbar.HEIGHT == 30 and statusbar.NOTE_ICONS == 3
+    # a pull claims only once it is one: a tap on a tray icon stays the icon's
+    assert "PropagationPhase.CAPTURE" in source and "EventSequenceState.CLAIMED" in source
+    # each app's own icon in its colours (owner chose these over monochrome after trying both)
+    icon = source[source.index("def note_icon"):source.index("class StatusBar")]
+    assert "Gtk.Image.new_from_gicon(gicon" in icon and "saturate" not in icon
+    assert "application-x-executable" in icon                       # no icon: the generic app icon, not a second bell
+
+
+def test_taskbar_hands_its_right_end_over():
+    source = read("panel.py")
+    layout = source[source.index("def apply_layout"):source.index("# ---- the keyboard ----")]
+    for needle in ("take_tray(self.tray.widget)", "self.right.hide()", "self.desktop_button.hide()",
+                   "give_tray()", "self.right.show()", "popup.close_all()"):
+        assert needle in layout, needle
+    assert "tabletlayout.listeners.append(self.apply_layout)" in source
+    assert "self.statusbar.set_status(names, tip)" in source
+    assert "self.statusbar.set_notes(history, dnd, count)" in source
+
+
+def test_tablet_mode_and_the_tile_are_wired():
+    assert "tabletlayout.set_auto(on)" in read("tablet.py")
+    quick = read("quick.py")
+    assert "Tile(tabletlayout.TITLE, self.toggle_layout)" in quick
+    assert "wanted.append(self.layout_tile)" in quick
+
+
+# ------------------------------------------------------------ the shades --
+def test_shade_comes_down_from_the_top():
+    assert popup.shade_y(400, 1.0) == popup.GAP
+    assert popup.shade_y(400, 0.0) == popup.GAP - 400 - popup.GAP
+    assert popup.shade_y(400, 0.5) == popup.GAP - 204
+    assert popup.shade_y(400, 0.0, slide=False) == popup.GAP          # Reduce motion: it fades
+
+
+def test_quick_settings_top_right_in_landscape_centred_in_portrait():
+    x, w, h = popup.shade_box(1920, 1048, 420, 600)
+    assert (x, w, h) == (1920 - 420 - popup.GAP, 420, 600)
+    x, w, h = popup.shade_box(1048, 1888, 420, 600)
+    assert w == popup.portrait_width(1048) and x == (1048 - w) // 2    # portrait: centred, 90 % wide
+    assert popup.shade_box(1920, 500, 420, 900)[2] == 500 - 2 * popup.GAP    # never taller than the room
+
+
+def test_shade_wiring():
+    source = read("popup.py")
+    assert 'SHADE_NAMESPACE = "kite-shade"' in source
+    assert "set_exclusive_zone(win, -1)" in source                    # over the taskbar too
+    assert "GtkLayerShell.Edge.TOP, statusbar.HEIGHT" in source       # under the status bar
+    assert "fullscreen_in_front()" in source
+    assert 'edge == "top"' in source
+
+
+def test_notification_shade_columns():
+    source = read("clock.py")
+    arrange = source[source.index("def arrange(self, shade, portrait)"):source.index("def set_compact")]
+    assert "Orientation.HORIZONTAL" in arrange and "SHADE_CALENDAR" in arrange
+    assert "set_compact(True" in arrange                               # portrait: the week
+    # landscape: the notifications left, the calendar right (owner, after trying it)
+    assert "(self.cal_card, self.notes_col) if portrait else (self.notes_col, self.cal_card)" in arrange
+    assert "self.notes_col.set_halign(Gtk.Align.START)" in arrange
+    days = [(datetime.date(2026, 11, 30) + datetime.timedelta(days=i), True) for i in range(42)]
+    assert clock.week_row(days, datetime.date(2026, 12, 13)) == 1
+    assert clock.week_row(days, datetime.date(2026, 11, 30)) == 0
+    assert clock.week_row(days, datetime.date(2027, 3, 1)) == 0
+
+
+def test_swipe_a_notification_away_in_the_list():
+    assert clock.swipe_dismisses(140, 400)
+    assert not clock.swipe_dismisses(100, 400)
+    assert clock.swipe_dismisses(-40, 400, speed=-1.0)                 # a flick
+    assert not clock.swipe_dismisses(40, 400, speed=-1.0)              # flicked back
+
+
+# --------------------------------------------------- notifications at the top --
+def test_heads_up_swipes():
+    assert notify.swipe_outcome(0, -60, True) == "away"
+    assert notify.swipe_outcome(0, -60, False) is None                # bottom right: up does nothing
+    assert notify.swipe_outcome(150, 10, True) == "dismiss"
+    assert notify.swipe_outcome(150, 10, False) == "dismiss"
+    assert notify.swipe_outcome(20, -10, True) is None
+
+
+def test_heads_up_drops_from_the_top_centre():
+    source = read("notify.py")
+    place = source[source.index("def place_window"):source.index("def show_window")]
+    assert "Edge.TOP, top" in place and "Edge.RIGHT, not top" in place
+    assert "SLIDE_DOWN" in source and "reorder_child(card.revealer, 0)" in source
+    assert "self.owner.close(self.note.id, EXPIRED)" in source         # away: still in the list
+
+
+# ----------------------------------------------------------- the top edge --
+def test_top_edge_over_full_screen_apps():
+    source = read("gestures.py")
+    assert 'TOP_METHOD = "kite-edge/top"' in source
+    assert 'edge == "top" and phase == "begin"' in source and "bar.reveal()" in source
+    assert "tabletlayout.listeners.append(self.follow_layout)" in source
+    bar = read("statusbar.py")
+    assert bar.count("top_edge_changed()") >= 3
+
+
+def test_mica_under_the_status_bar_and_the_shades():
+    bar, pop, mica = read("statusbar.py"), read("popup.py"), read("mica.py")
+    assert "def paint_at(cr, widget, monitor, x, y, alpha=1.0)" in mica
+    assert "mica.paint_at(cr, widget, monitor, 0, 0)" in bar
+    assert "cr.paint_with_alpha(level)" in pop                         # the backdrop fades in with the shade
+    clock_src = read("clock.py")
+    assert "self.notes_col.set_size_request(SHADE_NOTES, -1)" in clock_src  # a readable column, not the whole width
+
+
+def test_desktop_icons_stay_below_the_status_bar():
+    source = read("desktop.py")
+    reserve = source[source.index("def reserve_bar(self)"):source.index("def set_keyboard")]
+    assert "top = statusbar.HEIGHT" in reserve and "set_margin_top(top)" in reserve
+    assert "tabletlayout.listeners.append(self.reserve_bar)" in source
+
+
+def test_shade_slides_smoothly():
+    """Measured on the Fujitsu (owner: "why animation when open shade not
+    smooth?"): 13 frames a second, the backdrop 55 ms a frame. Now the
+    frosted backdrop is made once at device pixels and only blended, ahead of
+    the card, and the cards drop their soft shadows while they move: 60."""
+    assert popup.backdrop_level(0.5) == 0.8 and popup.backdrop_level(0.7) == 1.0
+    assert popup.backdrop_level(0.0) == 0.0
+    source, mica = read("popup.py"), read("mica.py")
+    assert "mica.screen_surface(" in source and "scale=widget.get_scale_factor()" in source
+    assert "def screen_surface(" in mica and "set_device_scale(scale_factor, scale_factor)" in mica
+    assert '"sliding"' in source
+
+
+def test_shade_closes_as_smoothly_as_it_opens():
+    """Owner: "close animatiion?" (it took 90 ms, five frames). A shade goes
+    back up over SHADE_CLOSE_MS, speeding up as it leaves; part way, its share."""
+    assert popup.SHADE_CLOSE_MS >= 200 and popup.SHADE_OPEN_MS >= 240
+    assert popup.shade_ms(220, 1.0) == 220 and popup.shade_ms(220, 0.5) == 110
+    assert popup.shade_ms(220, 0.05) == 73                              # never under a third
+    assert popup.ease_in(0.5) == 0.25 and popup.ease_out(0.5) == 0.75
+    assert "shade_ms(SHADE_CLOSE_MS, self.level), ease_in)" in read("popup.py")
+
+
+def test_a_click_opens_the_card_a_finger_the_shade():
+    """Owner: "only swipe down or touch that bring full screen shade, click
+    will simply bring popup like in the taskbar before"."""
+    bar, pop = read("statusbar.py"), read("popup.py")
+    end = bar[bar.index("def on_end"):bar.index("def group_at")]
+    assert "elif self.touch:" in end and "shade.open(None, shade=True)" in end
+    assert "shade=False)" in end                                       # the mouse: the card
+    assert "get_current_sequence() is not None" in bar                 # a touch has a sequence
+    assert "self.window.kite_statusbar = True" in bar
+    assert "def open(self, anchor=None, dragging=False, shade=None):" in pop
+    assert 'getattr(anchor.get_toplevel(), "kite_statusbar", False)' in pop
+
+
+def test_cards_dropped_from_the_status_bar():
+    """Owner: "I mean popup from the topbar" (the calendar slid in from the
+    right) and "make quick setting popup from top bar have same layout as in
+    notification shade"."""
+    pop = read("popup.py")
+    place = pop[pop.index("def place_drop"):]
+    assert 'place(getattr(self, "centre", None), w, width)' in place and "drop_y(h, self.level" in place
+    # "make the animation from top, like the animation for calendar": its whole height, from behind the bar
+    assert popup.drop_y(300, 0.0) == popup.GAP - 300 - popup.GAP and popup.drop_y(300, 1.0) == popup.GAP
+    assert popup.DROP_OPEN_MS >= 200 and "self.animate(0.0, DROP_CLOSE_MS, ease_in)" in pop
+    assert 'if shade or getattr(self, "from_top", False):' in read("quick.py")
+    assert "DROP_CALENDAR" in read("clock.py")
+
+
+def test_bell_and_clock_drop_their_own_cards():
+    """Owner: "separate notification and calendar on popup from top bar"."""
+    bar, cal, pop = read("statusbar.py"), read("clock.py"), read("popup.py")
+    assert 'self.notes_group.kite_part = "notes"' in bar and 'self.clock_group.kite_part = "calendar"' in bar
+    assert 'getattr(anchor, "kite_part", None) if self.from_top else None' in pop
+    assert 'part == "notes"' in cal and 'getattr(self, "notes_alone", None) == "calendar"' in cal
+    assert "shade.close(animate=False)" in bar                          # the other part clicked: switch
+
+
+def test_swipe_up_follows_the_finger():
+    """Owner: "swipe up on notification shade should follow finger while swipe"."""
+    pop = read("popup.py")
+    assert "lift.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)" in pop
+    press = pop[pop.index("    def on_press"):pop.index("    # ---- the fade and slide")]
+    assert "the lift gesture decides" in press                         # no close at the press
+    update = pop[pop.index("    def on_lift_update"):pop.index("    def on_lift_end")]
+    assert "self.apply_level()" in update and "self.stop_animation()" in update
+    end = pop[pop.index("    def on_lift_end"):pop.index("    # ---- dropped from the status bar")]
+    assert "lift_tap" in end and "self.close()" in end
+    assert "def shade_own_swipes(self):" in read("clock.py")            # the month keeps its swipe
+
+
+def test_quick_settings_tiles_in_pages_of_nine():
+    """Owner: "paginated quick setting into 3*3 (do the same for the one from taskbar)"."""
+    from kiteshell import quick
+    tiles = list(range(13))
+    pages = quick.tile_pages(tiles)
+    assert [len(p) for p in pages] == [9, 4] and quick.TILE_PAGE == 9
+    assert quick.tile_pages(list(range(9))) == [list(range(9))] and quick.tile_pages([]) == []
+    assert quick.page_step(-60) == 1 and quick.page_step(60) == -1 and quick.page_step(10) == 0   # up: next
+    # "make the pagination on the quick setting vertical"
+    assert "StackTransitionType.SLIDE_UP_DOWN" in read("quick.py")
+    assert "def shade_own_swipes(self):" in read("quick.py")             # a swipe up over the tiles pages them
+    source = read("quick.py")
+    assert "vhomogeneous=True" in source[source.index("self.tile_pages = Gtk.Stack"):][:200]   # no jump between pages
+    assert "self.show_tile_page(0, animate=False)" in source             # opens on the first page
+
+
+def test_soft_shadow_under_the_status_bar():
+    """Owner: "give some shadow from top bar": a see-through strip under the
+    bar with a fading shadow; only the bar takes clicks and keeps windows away."""
+    source = read("statusbar.py")
+    assert statusbar.SHADOW > 0 and 0 < statusbar.SHADOW_ALPHA < 0.3
+    stops = statusbar.shadow_stops()                                    # "more smooth": an eased fade
+    assert stops[0] == (0.0, statusbar.SHADOW_ALPHA) and stops[-1] == (1.0, 0.0) and len(stops) >= 10
+    assert all(a >= b for (_o, a), (_p, b) in zip(stops, stops[1:]))
+    assert "set_size_request(-1, HEIGHT + SHADOW)" in source
+    assert "set_exclusive_zone(self.window, HEIGHT)" in source
+    assert "input_shape_combine_region(cairo.Region(cairo.RectangleInt(0, 0, width, HEIGHT))" in source
+
+
+def test_wheel_and_finger_turn_the_tile_pages():
+    """Owner: "scroll with mousewheel show turn the page, also it bit hard to
+    swipe with finger". As the calendar's month: the event box has its own
+    window (the wheel reaches it over a tile), the swipe is never claimed and
+    turns the page on the lift, and that touch is no tap on a tile."""
+    from kiteshell import quick
+    source = read("quick.py")
+    assert "pages_events.set_visible_window(True)" in source
+    swipe = source[source.index("def on_tiles_swipe_update"):source.index("def on_tiles_scroll")]
+    assert "CLAIMED" not in swipe and "set_tiles_swiped(True)" in swipe
+    assert "None if tiles_swiped() else on_toggle()" in source
+    assert quick.swipe_started(3, 14) and not quick.swipe_started(14, 13) and not quick.swipe_started(0, 8)
+    assert quick.page_step(-30) == 1
+
+
+def test_the_bar_shadow_shows_over_the_shade():
+    """Owner: "I dont see the shadow in notification shade"."""
+    pop = read("popup.py")
+    back = pop[pop.index("def draw_backdrop"):pop.index("def inside")]
+    assert "statusbar.shadow_stops(alpha=statusbar.SHADOW_ALPHA * level)" in back
+
+
+def test_no_shadow_over_a_full_screen_app():
+    """Owner: "disable the shadow when focus app in fullscreen". A full-screen
+    window covers the bar and its shadow (checked on the Fujitsu); when the
+    bar comes in over it (the top edge) it comes without its shadow."""
+    source = read("statusbar.py")
+    reveal = source[source.index("    def reveal(self):"):source.index("    def revealed(self):")]
+    assert "self.shadow.hide()" in reveal
+    assert source.count("self.show_shadow()") >= 2
+
+
+def test_no_shadow_under_a_maximised_window():
+    """Owner: "app full screen I mean maximized"."""
+    source = read("statusbar.py")
+    check = source[source.index("    def check_fill"):source.index("    def show_shadow")]
+    assert "autohide.focused(" in check and "autohide.fills(view, output)" in check
+    assert "self.shadow.set_visible(not self.filled and not self.revealed())" in source
+    assert "wf.Watch(lambda _e: self.fill_soon(), panel_module.COVER_EVENTS)" in source
+    assert "self.fill_watch.close()" in source                         # stops with the bar
+
+
+def test_wheel_turns_the_tile_pages_and_cards_sit_under_the_bar():
+    """Owner: "mouse whell still not work in quick action" (the handler
+    called a method GTK has not: is_stop_event) and "popup notification too
+    far from top bar" (the bar's height counted twice)."""
+    source = read("quick.py")
+    assert "is_scroll_stop_event()" in source and "is_stop_event()" not in source.replace("is_scroll_stop_event()", "")
+    place = read("notify.py")
+    place = place[place.index("def place_window"):place.index("def show_window")]
+    assert "GtkLayerShell.Edge.TOP, 0)" in place
+
+
+def test_status_bar_28_px_and_the_taskbar_tint():
+    """Owner: "make the top bar 28 px, and the tint to 70%", then "put back 85% tint"."""
+    here = os.path.join(SHELL, "..", "..", "..", "share", "kite", "shell")
+    with open(os.path.join(here, "shell.css"), encoding="utf-8") as f:
+        light = f.read()
+    with open(os.path.join(here, "shell-dark.css"), encoding="utf-8") as f:
+        dark = f.read()
+    assert "@define-color shell_statusbar alpha(@theme_bg_color, 0.85);" in light
+    assert "@define-color shell_statusbar alpha(@kite_dark_page, 0.85);" in dark
+    assert "background-color: @shell_statusbar;" in light
+    assert "@define-color shell_bar alpha(@theme_bg_color, 0.85);" in light     # the taskbar keeps 85 %
+
+
+def test_portrait_shades_centred_at_their_own_width():
+    """Owner: "in potrait make every notification shade content in the
+    middle, it dont need use full width"."""
+    cal = read("clock.py")
+    geo = cal[cal.index("def shade_geometry"):cal.index("def shade_solid")]
+    assert "portrait = height > width" in geo and "(width - w) // 2" in geo
+
+
+def test_quick_settings_pages_in_landscape_only():
+    """Owner: "disable pagination" meant portrait ("the one I ask is in potrait
+    not landscape"): every tile at once in portrait, pages of nine in landscape."""
+    from kiteshell import quick
+    assert quick.tile_pages(list(range(13)), 0) == [list(range(13))]   # portrait: one page
+    assert [len(p) for p in quick.tile_pages(list(range(13)), quick.TILE_PAGE)] == [9, 4]
+    source = read("quick.py")
+    assert "size = 0 if (portrait or screen_is_portrait()) else TILE_PAGE" in source
+    assert "tile_pages(wanted, self.page_size)" in source
+
+
+def test_portrait_shades_are_wider():
+    """Owner: "in potrait, make the content more wider"."""
+    assert popup.PORTRAIT_SHARE >= 0.85 and popup.portrait_width(700) == 630
+    assert "popup.portrait_width(width)" in read("clock.py")
+
+
+def test_shade_cards_lie_flat():
+    """Owner: the notification content's shadow "looks weird" (it was off
+    while sliding and popped back on landing): no drop shadow in a shade."""
+    here = os.path.join(SHELL, "..", "..", "..", "share", "kite", "shell")
+    with open(os.path.join(here, "shell.css"), encoding="utf-8") as f:
+        css = f.read()
+    assert ".kite-popup-card.shade .kite-subcard," in css
+    rule = css[css.index(".kite-popup-card.shade .kite-subcard,"):]
+    rule = rule[:rule.index("}")]
+    assert "inset 0 1px @shell_glass_shine" in rule and "24px" not in rule
+
+
+def test_shade_clock_over_the_notifications():
+    """Owner: "put time in on top of notification in notification shade (like ios)"."""
+    cal = read("clock.py")
+    assert "self.notes_col.pack_start(self.shade_clock, False, False, 0)" in cal
+    assert "def show_shade_clock(self):" in cal and "ms_to_next_minute(time.time())" in cal
+    arrange = cal[cal.index("def arrange(self, shade, portrait)"):cal.index("def size_days")]
+    assert "self.shade_clock.hide()" in arrange and 'if part != "calendar":' in arrange
+
+
+def test_portrait_calendar_keeps_its_shape():
+    """Owner: "make the calendar heigher in potrait (mantain aspect ratio)"."""
+    side = clock.portrait_day_side(691)                                # the Fujitsu turned: 691 px wide
+    assert 56 <= side <= clock.PORTRAIT_DAY_MAX
+    assert clock.portrait_day_side(0) == -1 and clock.portrait_day_side(4000) == clock.PORTRAIT_DAY_MAX
+    assert "cell.set_size_request(side, side)" in read("clock.py")      # square cells

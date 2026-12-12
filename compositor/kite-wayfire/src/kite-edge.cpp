@@ -7,6 +7,9 @@
 //   right from the LEFT edge    Back in the app in front: one XF86Back key
 //                               press when the finger lifts far enough in
 //                               (see "Back" below)
+//   down from the TOP edge      the tablet layout's status bar over a
+//                               full-screen app (owner, 2026-12-13, as an
+//                               Android tablet; see "Top edge" below)
 //
 // The rules (strip, travel, angle, time) are in kite-edge-swipe.hpp, checked
 // by tests/edge-swipe.cpp. Until a swipe is recognised the touch is the app's
@@ -19,19 +22,37 @@
 //
 // The shell is told over IPC: a client that calls kite-edge/watch (the
 // shell's kiteshell/gestures.py) receives
-//   {"event": "edge-swipe", "edge": "bottom"|"right"|"left",
+//   {"event": "edge-swipe", "edge": "bottom"|"right"|"left"|"top",
 //    "phase": "begin"|"move"|"end"|"cancel", "distance": px, "speed": px/ms,
 //    "x": px, "y": px}
 // "begin" when it is recognised, "move" for each movement after that (the
-// right and left edges: the shell slides the card, or the Back indicator,
-// with the finger), "end" when the finger lifts (the shell then opens or
-// closes the card by how far and how fast it went), "cancel" when a second
-// finger came. X and Y are the finger's layout position. Left-edge events
+// right, left and top edges: the shell slides the card, the Back indicator
+// or the status bar with the finger), "end" when the finger lifts (the shell
+// then opens or closes the card by how far and how fast it went), "cancel"
+// when a second finger came. X and Y are the finger's layout position. Left-edge events
 // add "armed": the finger is past the commit line, "threshold": that line
 // (px in from where it went down), and on "end" "commit": Back was sent.
 // With nobody watching, the bottom and right edges run
 // `kite-shell-action task-view` and `kite-shell-action calendar` once
-// recognised; the left edge needs no shell.
+// recognised; the left edge needs no shell; the top edge is off.
+//
+// Top edge (owner, 2026-12-13): in the tablet layout a status bar runs along
+// the top of the screen and a full-screen app covers it; a swipe down from
+// the top edge brings it over the app, as on an Android tablet. The top edge
+// was left alone because of title bars, so a touch in the top strip is
+// watched only when BOTH hold at its touch-down:
+//   1. a client switched the top edge on with the IPC method kite-edge/top,
+//      {"on": true} (reply {"result": "ok", "top": true}; {"on": false}
+//      switches it off), and somebody watches kite-edge/watch. It goes off
+//      by itself when the last watcher disconnects, so a shell that restarts
+//      or stops never leaves it on;
+//   2. the topmost window on that output's current workspace (mapped, not
+//      minimised) is full screen: it has no title bar to keep safe.
+// Otherwise the touch is the app's, as before. Its rules are the bottom
+// edge's, downwards; its events are the right edge's ("move" while it
+// follows the finger, speed positive downwards), and with nobody watching it
+// does nothing (no fallback command). Focus holding and the app's touch
+// cancel are as for the other edges.
 //
 // Back (owner, 2026-12-07, as Android's back gesture): while the finger
 // swipes in from the left edge the shell shows a floating Back indicator
@@ -89,9 +110,11 @@
 // Battery: no timer, no polling, nothing drawn. Per touch-down a few
 // comparisons (and, in a strip, one scene lookup for the lock screen; in the
 // left strip one look at the active view, and only when no window has the
-// keyboard one list of the workspace's windows); per
+// keyboard one list of the workspace's windows; in the top strip, and only
+// while the top edge is on, one list of the workspace's windows for the
+// full-screen check); per
 // motion of a watched finger a few more; one small IPC message per motion
-// only while a right- or left-edge swipe follows the finger. Nothing at all on a
+// only while a right-, left- or top-edge swipe follows the finger. Nothing at all on a
 // computer without a touch screen.
 #include <memory>
 #include <set>
@@ -136,6 +159,9 @@ class edge_plugin_t : public wf::plugin_interface_t
     std::weak_ptr<wf::toplevel_view_interface_t> back_target;
     bool back_target_was_active = false;
     std::set<wf::ipc::client_interface_t*> watchers;
+    // The top edge is wanted (kite-edge/top): switched off again when the
+    // last watcher goes. A touch there also needs a full-screen window.
+    bool top_wanted = false;
     // Wayfire's tap-to-focus held back at a touch-down in a strip (see
     // "Focus" above): active on HOLD_OUTPUT only while Wayfire handles that
     // down; what the finger landed on waits in HELD_VIEW until the touch is
@@ -158,6 +184,7 @@ class edge_plugin_t : public wf::plugin_interface_t
         core.connect(&on_motion);
         core.connect(&on_up);
         ipc->register_method("kite-edge/watch", on_watch);
+        ipc->register_method("kite-edge/top", on_top);
         ipc->connect(&on_client_gone);
     }
 
@@ -174,7 +201,9 @@ class edge_plugin_t : public wf::plugin_interface_t
         }
 
         ipc->unregister_method("kite-edge/watch");
+        ipc->unregister_method("kite-edge/top");
         watchers.clear();
+        top_wanted = false;
         swipe.reset();
         watching = false;
         back_target.reset();
@@ -199,8 +228,30 @@ class edge_plugin_t : public wf::plugin_interface_t
         return wf::ipc::json_ok();
     };
 
+    /** kite-edge/top {"on": bool}: the top edge wanted or not. */
+    wf::ipc::method_callback on_top = [this] (nlohmann::json data)
+    {
+        if (!data.contains("on") || !data["on"].is_boolean())
+        {
+            return wf::ipc::json_error("kite-edge/top needs \"on\": true or false");
+        }
+
+        top_wanted = data["on"].get<bool>();
+        auto reply = wf::ipc::json_ok();
+        reply["top"] = top_wanted;
+        return reply;
+    };
+
+    // Only a watcher's going counts (a short-lived client that called
+    // kite-edge/top is not one): the last one switches the top edge off.
     wf::signal::connection_t<wf::ipc::client_disconnected_signal> on_client_gone =
-        [this] (wf::ipc::client_disconnected_signal *ev) { watchers.erase(ev->client); };
+        [this] (wf::ipc::client_disconnected_signal *ev)
+    {
+        if (watchers.erase(ev->client) && watchers.empty())
+        {
+            top_wanted = false;
+        }
+    };
 
     static bool touchpad_mode()
     {
@@ -317,6 +368,21 @@ class edge_plugin_t : public wf::plugin_interface_t
         }
     }
 
+    /** The topmost window on OUT's current workspace (mapped, not
+     *  minimised) is full screen. Asked only at a touch-down in the top
+     *  strip while the top edge is wanted. */
+    static bool fullscreen_in_front(wf::output_t *out)
+    {
+        if (!out || !out->wset())
+        {
+            return false;
+        }
+
+        auto views = out->wset()->get_views(wf::WSET_MAPPED_ONLY | wf::WSET_EXCLUDE_MINIMIZED |
+            wf::WSET_CURRENT_WORKSPACE | wf::WSET_SORT_STACKING);
+        return !views.empty() && views.front() && views.front()->pending_fullscreen();
+    }
+
     static bool scale_on_at(wf::pointf_t p)
     {
         auto out = wf::get_core().output_layout->get_output_at(p.x, p.y);
@@ -355,7 +421,12 @@ class edge_plugin_t : public wf::plugin_interface_t
             settle(held_focus_after_second_finger(recognised_before));
         }
 
-        watching = swipe.down(ev->event->touch_id, ev->event->time_msec, p.x, p.y);
+        // The top strip only while it is wanted, watched, and the window in
+        // front is full screen (no title bar there); the window list is read
+        // only for a finger in that strip.
+        const bool top_allowed = top_wanted && !watchers.empty() && swipe.in_top_strip(p.x, p.y) &&
+            fullscreen_in_front(out);
+        watching = swipe.down(ev->event->touch_id, ev->event->time_msec, p.x, p.y, top_allowed);
         if (recognised_before && swipe.cancelled())
         {
             tell("cancel"); // a second finger on a recognised swipe
@@ -532,7 +603,7 @@ class edge_plugin_t : public wf::plugin_interface_t
                 back_to_app(swipe.commits());
                 back_target.reset();
                 tell("end");
-            } else if (swipe.edge() == edge_t::RIGHT)
+            } else if ((swipe.edge() == edge_t::RIGHT) || (swipe.edge() == edge_t::TOP))
             {
                 tell("end");
             }
@@ -558,6 +629,12 @@ class edge_plugin_t : public wf::plugin_interface_t
             // selects nothing). Back itself waits for the lift (on_up).
             refocus_app();
             tell("begin");
+            return;
+        }
+
+        if (e == edge_t::TOP)
+        {
+            tell("begin"); // nobody watching: nothing (no fallback command)
             return;
         }
 

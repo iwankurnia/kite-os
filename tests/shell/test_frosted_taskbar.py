@@ -46,8 +46,14 @@ def test_blur_is_for_the_shell_surfaces_alone():
                               ("popup.py", "kite-popup"), ("notify.py", "kite-notify")):
         source = read(os.path.join(SHELL, "kiteshell", module))
         assert re.search(r'^NAMESPACE = "%s"$' % namespace, source, re.M), module
+    source = read(os.path.join(SHELL, "kiteshell", "statusbar.py"))
+    assert re.search(r'^NAMESPACE = "kite-statusbar"$', source, re.M)
+    source = read(os.path.join(SHELL, "kiteshell", "popup.py"))
+    assert re.search(r'^SHADE_NAMESPACE = "kite-shade"$', source, re.M)
     assert blur["blur_by_default"] == ('app_id is "kite-panel" | app_id is "kite-start" | '
                                        'app_id is "kite-popup" | app_id is "kite-notify"')
+    # the tablet layout's surfaces paint Mica instead (no live blur)
+    assert "kite-statusbar" not in blur["blur_by_default"] and "kite-shade" not in blur["blur_by_default"]
     assert blur["toggle"] == "none"           # no hidden binding that blurs a window
 
 

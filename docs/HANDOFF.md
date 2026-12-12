@@ -1804,6 +1804,96 @@ Owner: "on screenshot app when take long screenshot, just fit that in the window
   screen recording (56) and tooltip tests pass.
 - **Battery:** none.
 
+## Tablet layout (2026-12-13, merged to v2.x, not released: kite-shell 2.1.30 (with the screenshot fix above), kite-wayfire-plugins 0.5.30)
+
+Owner: a tablet layout with the tray, clock and notifications in a status bar along the top "like android";
+then "learn from android tablet, dont want half bake layout", "utilize mika for top bar and shade" and
+"please be an ui/ux expert, i dont want weird ui". Modelled on Android 16's dual shade.
+- **When** (`kiteshell/tabletlayout.py`): on by itself in tablet mode (tablet.py's IO.osk calls
+  `tabletlayout.set_auto`), and the **Tablet layout** tile in Quick settings switches it by hand until tablet
+  mode next changes (as the Keyboard tile). `kite-shell-action tablet-layout` does what the tile does.
+  Nothing is saved.
+- **Status bar** (`kiteshell/statusbar.py`, namespace `kite-statusbar`, 30 px (32 and 28 tried) with an 85 % tint over its Mica (70 % tried and dropped), TOP layer, exclusive zone):
+  left the bell (unread count as the taskbar's, crossed out with Do not disturb), then up to three icons
+  of the apps with notifications in the list, each its own icon in its colours (the
+  generic app icon when it has none; monochrome Android-style icons were tried first and dropped by the owner) and a dot
+  for more; the date and time in the middle; the taskbar's own Tray
+  (moved over) and the status icons on the right, Do not disturb's bell first. The bell with the app icons,
+  the clock and the status icons are groups with the taskbar's hover pill, kept while their shade is open.
+  Landscape and portrait alike (owner): a finger's tap or pull on the left 35 % pulls down the
+  notifications alone, on the middle 30 % the calendar alone, on the right 35 % Quick settings. In
+  landscape the notifications are a column at the left; in portrait every shade is a centred column 90 % of
+  the screen's width (`popup.PORTRAIT_SHARE`; owner: not the whole width, then "more wider"). The keyboard shortcut still opens both
+  parts (portrait: the date and this week over the list). A mouse click opens the taskbar's pop-ups instead, sliding down
+  from behind the bar their whole height (owner: "like the animation for calendar"; popup.py's drop
+  surface, 220 ms in, 160 ms out) under the group clicked, as tall as they are (`from_top` in popup.py; owner: "click will
+  simply bring popup", "popup from the topbar"); Quick settings' card then has the shade's order; the bell's click drops the
+  notifications alone, the clock's the calendar alone (owner: "separate notification and calendar").
+  A tap on a tray icon stays that icon's. The taskbar (panel.py `apply_layout`) hides its right end and Show
+  desktop and keeps Start, Task view and the apps; all back as before when the layout ends.
+  A soft 16 px shadow (eased fade, `shadow_stops`) lies under the bar (a see-through strip in its surface that lets clicks through;
+  owner: "give some shadow from top bar").
+- **Quick settings in pages** (owner: "paginated quick setting into 3*3", the taskbar's card too): tiles
+  on pages of nine (`quick.tile_pages`) in landscape only, every tile at once in portrait (owner; the first
+  try had it the other way round), turning up and down (owner: "make the pagination vertical"),
+  every page as tall as a full one, a swipe up or down, the wheel or a dot (a column at the tiles' right
+  edge) turns the page, back to the first at every opening; in the shade a swipe up over the tiles pages
+  them instead of lifting it. As the calendar's month: the pages' event box has its own window (else the
+  wheel over a tile never reached it) and the swipe is never claimed (a claim halfway lost to the tile's
+  own touch: "bit hard to swipe"); the page turns on the lift and that touch taps no tile.
+  The bar's shadow is drawn again along the top of a shade's backdrop (the shade's surface covers it).
+  A full-screen window covers the bar and its shadow (checked with `wm-actions/set-fullscreen` on Brave);
+  brought in over one by the top edge, the bar comes without its shadow (owner).
+- **Shades** (popup.py, shade mode, namespace `kite-shade`): the same pop-ups, their card moved into a
+  surface over the whole screen under the status bar (exclusive zone -1: over the taskbar too), coming down
+  from the top with the finger (open past a third or flicked), closed by a swipe up that follows the finger
+  from anywhere on it (owner; not over the month, which pages), a tap on the backdrop (on the lift),
+  Escape or Back; OVERLAY over a full-screen app. Notification shade (clock.py `arrange`): landscape, the
+  notifications a 560 px column at the left, only as tall as they are, and the calendar column (380 px) at
+  the right (owner swapped them after trying the other way round); portrait, the date and this week on top (chevron for the month), the list under it. Quick
+  settings: top right (full width in portrait), sliders above the tiles and Now playing under the card.
+  A notification in the list swipes away sideways (`clock.swipe_dismisses`). Over the notifications a
+  large time and the date, as on iOS, with room round it (`shade_clock`, a wake on the minute only while
+  it shows; owner). In
+  portrait the calendar's day cells grow square with the column (`portrait_day_side`; owner: "higher,
+  maintain aspect ratio").
+- **Mica** (owner's ask): the status bar and the shade backdrop paint the frosted wallpaper
+  (`mica.paint_at`, new; their place on the screen is known, no Follow), the backdrop fading in with the
+  shade, 16 % darker; the live blur is **not** used for them (wayfire.ini [blur] unchanged).
+- **Smooth slide** (owner: "why animation when open shade not smooth?"; measured with frame times):
+  3–6 frames 50–85 ms apart, the backdrop alone 55 ms a frame (Mica's small picture scaled to the whole
+  2x buffer every frame; GTK draws at 2x on the 1.25x screen). Now `mica.screen_surface` makes the
+  darkened backdrop once per wallpaper, screen and scale at device pixels (10 ms to blend, 1:1), it fades
+  in ahead of the card (`backdrop_level`, all there by 60 % of the slide, then not redrawn), and the cards
+  drop their soft shadows while they move (`.sliding`): 60 frames a second after the first. Later (owner:
+  the shadow "looks weird", it popped back on landing) a shade's cards have no drop shadow at all, only
+  the glass edge's shine, as Android's flat cards on the scrim.
+  Closing (owner: "close animatiion?") took 90 ms, five frames; now 220 ms the whole way, speeding up as
+  it leaves (`ease_in`), its share when part way (`shade_ms`); opening 260 ms, slowing as it lands.
+- **Pop-ups** (notify.py `place_window`): in the tablet layout they drop in at the top centre under the
+  date and time, newest nearest the bar, 16 px corners; swipe up = put away (stays in the list), sideways =
+  dismissed (`swipe_outcome`). While a shade is open they are put away and new ones go straight to its list
+  (`shade()`), so nothing shows twice.
+- **Full-screen apps** (kite-edge 0.5.30, written by a sub-agent, **not compiled yet**): new IPC
+  `kite-edge/top {"on": bool}`; the top edge is recognised only while it is on (the shell asks for it while
+  the layout is in force and the bar is not already showing) and the topmost window is full screen. The
+  shell (gestures.py) then brings the bar in over the app for 3 s (`statusbar.reveal`); a pull on it opens
+  a shade over the app. The shell works without 0.5.30 (no top edge; Depends stays >= 0.5.29).
+- **Checked live on the Fujitsu** (the repo's shell run in place of the installed one, then put back;
+  screenshots): status bar, pop-ups at the top, both shades in landscape and portrait (screen turned with
+  `output:eDP-1/transform` through IPC `wayfire/set-config-options` and back: **don't do that** on a
+  machine in use, IPC-set options are locked against wayfire.ini until Wayfire restarts, which stopped
+  auto-rotate (kite-shell-config writes the file) until a sign-out; turn it with `kite-shell-config set`), Mica, the new notification while a shade is open, the way back to the
+  desktop layout. **Not tried:** pulls, swipes and taps with a finger (only the shell actions and the
+  pointer), the keyboard coming off, Reduce motion, dark mode, the top edge (needs the plug-in build).
+- **Tests:** tests/shell/test_tablet_layout.py (38) with a pytest stand-in (no pytest on the Fujitsu);
+  test_frosted_taskbar and test_edge_swipes adjusted; tests/edge-swipe.cpp has top-edge cases (CI only).
+  The rest of tests/shell: the same failures as a HEAD snapshot (the stand-in's missing fixtures).
+- **Battery:** nothing new while idle: the clock is the taskbar's (one wake a minute), the icons follow
+  signals already listened to. Mica's picture is made once per wallpaper and screen size (a thread) and
+  drawn as one small scaled picture per redraw, cheaper than the live blur the plan first used. A shade
+  draws only while it moves. The top edge costs one full-screen check per touch-down in the top strip.
+
 ## Open to-do list
 
 0. **Now (2026-12-12):** the 2.x line (branch `v2.x`) is where work goes on.
@@ -1832,6 +1922,10 @@ Owner: "on screenshot app when take long screenshot, just fit that in the window
      a real phone; idle power with a covered window after the update (i915
      interrupts a second, PC10 in `pmc_core/package_cstate_show`, DC5/DC6 in
      `i915_dmc_info`).
+   - **Tablet layout** (2026-12-13, merged to v2.x, not released; section above): the next release carries
+     kite-shell 2.1.30 and plug-ins 0.5.30 (run `build-compositor.yml` on v2.x first; the top-edge C++ was
+     never compiled before that). Still to try by hand: finger pulls and swipes, the keyboard coming off,
+     Reduce motion, dark mode, the top-edge swipe over a full-screen app.
    - **Still open from before:** the Fujitsu's light sensor (`acpi-als`) reads
      0 lux; the **Lenovo Yoga Slim 7** has never run KiteOS (start with Secure
      Boot on, then face sign-in, 120 Hz in Battery saver, the woofers); the

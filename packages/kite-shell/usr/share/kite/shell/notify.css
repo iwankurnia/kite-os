@@ -189,3 +189,8 @@ window.kite-back {
 .kite-back .bubble .arrow {
     color: inherit;                  /* the module draws it in this colour */
 }
+
+/* The tablet layout's cards drop in at the top centre (notify.py,
+   place_window): as round as its shades' cards (shell.css). */
+.kite-notify.top .card,
+.kite-notify.top .card-shadow { border-radius: 16px; }
