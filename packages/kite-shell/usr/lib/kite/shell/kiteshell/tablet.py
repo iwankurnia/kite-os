@@ -52,6 +52,13 @@ Auto-rotate
       and the mapping is taken away again when rotation stops.
     * The Rotation lock tile (quick settings) exists only where the sysfs says
       there is an accelerometer.
+    * A claim can be slow (2026-12-13, Fujitsu FARQ27011): iio-sensor-proxy
+      answers ClaimAccelerometer on its one thread only after a synchronous
+      polkit check and, for the first client, after switching the sensor on
+      (on the Intel sensor hub 0.2-0.7 s, sometimes more than the 5 s the
+      shell used to wait). A claim that times out, gets no reply or finds the
+      proxy gone is sent again after 1, 3, 10 and 30 s while rotation is still
+      on; a second claim from the same client is a no-op for the proxy.
 
 Costs: while idle nothing runs but the shell's main loop (and, on a touch
 screen with Automatic on, one inotify watch on /dev/input that wakes the shell
@@ -59,7 +66,8 @@ only when an input device comes or goes). Rotation off: the
 accelerometer is not claimed, so iio-sensor-proxy keeps it off. Rotation on:
 the sensor samples at the proxy's own rate (only the device can tell the
 cost, it is the same as any phone's) and the shell wakes only when the
-orientation changes.
+orientation changes. A failed claim adds at most four one-shot timers (1, 3,
+10 and 30 s), none once a claim is answered or rotation stops.
 """
 import json
 import os
@@ -470,6 +478,31 @@ class Screen:
         log("screen %s back to its own turn%s" % (name, "" if code == 0 else " FAILED"))
 
 
+CLAIM_TIMEOUT_MS = 10000          # the proxy checks polkit and switches the sensor on first
+CLAIM_RETRY_S = (1, 3, 10, 30)    # after a claim that timed out or found no proxy
+
+
+def claim_retryable(error):
+    """True for a claim that failed for want of an answer (timed out, no
+    reply, the proxy not on the bus yet), not because it was refused."""
+    from gi.repository import Gio
+    if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT):
+        return True
+    return any(error.matches(Gio.dbus_error_quark(), code) for code in (
+        Gio.DBusError.NO_REPLY, Gio.DBusError.TIMEOUT, Gio.DBusError.TIMED_OUT,
+        Gio.DBusError.SERVICE_UNKNOWN, Gio.DBusError.NAME_HAS_NO_OWNER))
+
+
+def _later(seconds, fn):
+    from gi.repository import GLib
+    return GLib.timeout_add_seconds(seconds, fn)
+
+
+def _cancel(source):
+    from gi.repository import GLib
+    GLib.source_remove(source)
+
+
 class Sensor:
     """net.hadess.SensorProxy, claimed only between claim() and release()."""
 
@@ -478,14 +511,30 @@ class Sensor:
         self.bus = None
         self.sub = 0
         self.claimed = False
+        self.serial = 0                 # the claim whose answer counts
+        self.tries = 0                  # retries sent for this claim()
+        self.retry = 0                  # the retry timer
 
     def claim(self):
         from gi.repository import Gio
         self.claimed = True
+        self.tries = 0
+        self.stop_retry()
         if self.bus is None:
             Gio.bus_get(Gio.BusType.SYSTEM, None, self.on_bus)
         else:
             self.send_claim()
+
+    def stop_retry(self):
+        if self.retry:
+            _cancel(self.retry)
+            self.retry = 0
+
+    def on_retry(self):
+        self.retry = 0
+        if self.claimed:
+            self.send_claim()
+        return False
 
     def on_bus(self, _source, result):
         from gi.repository import Gio, GLib
@@ -502,22 +551,34 @@ class Sensor:
         if not self.sub:
             self.sub = self.bus.signal_subscribe(SENSOR, "org.freedesktop.DBus.Properties", "PropertiesChanged",
                                                  SENSOR_PATH, SENSOR, Gio.DBusSignalFlags.NONE, self.on_signal)
+        self.serial += 1
         self.bus.call(SENSOR, SENSOR_PATH, SENSOR, "ClaimAccelerometer", None, None,
-                      Gio.DBusCallFlags.NONE, 5000, None, self.on_claimed)
+                      Gio.DBusCallFlags.NONE, CLAIM_TIMEOUT_MS, None, self.on_claimed, self.serial)
 
-    def on_claimed(self, bus, result):
+    def on_claimed(self, bus, result, serial=None):
         from gi.repository import Gio, GLib
         try:
             bus.call_finish(result)
         except GLib.Error as e:
-            log("accelerometer: %s" % e.message)
+            if serial != self.serial or not self.claimed:
+                return                          # a later claim, or a release, has taken over
+            if claim_retryable(e) and self.tries < len(CLAIM_RETRY_S):
+                delay = CLAIM_RETRY_S[self.tries]
+                self.tries += 1
+                log("accelerometer: %s; claiming again in %d s" % (e.message, delay))
+                self.stop_retry()
+                self.retry = _later(delay, self.on_retry)
+            else:
+                log("accelerometer: %s" % e.message)
             return
         if not self.claimed:                    # switched off while the claim was on its way
             self.release()
             return
+        if self.tries:
+            log("accelerometer claimed at try %d" % (self.tries + 1))
         bus.call(SENSOR, SENSOR_PATH, "org.freedesktop.DBus.Properties", "Get",
                  GLib.Variant("(ss)", (SENSOR, "AccelerometerOrientation")), GLib.VariantType.new("(v)"),
-                 Gio.DBusCallFlags.NO_AUTO_START, 2000, None, self.on_got)
+                 Gio.DBusCallFlags.NO_AUTO_START, CLAIM_TIMEOUT_MS, None, self.on_got)
 
     def on_got(self, bus, result):
         from gi.repository import GLib
@@ -536,6 +597,7 @@ class Sensor:
     def release(self):
         from gi.repository import Gio
         self.claimed = False
+        self.stop_retry()
         if self.bus is None:
             return
         if self.sub:
