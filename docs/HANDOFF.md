@@ -1667,6 +1667,12 @@ screen came up; "do the same for sleep".
   `kite-lock && systemctl suspend`).
 - **Battery:** nothing while idle; while a lock starts, a GTK tick callback per lock window runs until its
   first frame is presented (half a second here, never more than 2 s), and one GLib timer.
+- **Stop signal (same day, after the greeter's slow-shutdown fix):** the lock screen's SIGTERM/SIGINT/SIGHUP
+  handler ran at `GLib.PRIORITY_HIGH`, like kite-greeter's; with PyGObject 3.50 a `Gtk.main_quit()` from
+  there never returns, so a lock screen told to stop stayed, frozen. Now `PRIORITY_DEFAULT`
+  (tests/shell/test_lock_signals.py, reusing test_greeter_signals' checker; fails on the old line). Live on
+  the Fujitsu: SIGTERM ended the repo's lock screen in 108 ms, the watcher started a new one ("ended while
+  locked ... starting it again in 0.5 s", drawn 446 ms after locked), the screen stayed locked throughout.
 
 ## Shut down and Restart from the login screen: 90 s faster (2026-12-12, kite-shell 2.1.27, not released)
 

@@ -506,8 +506,12 @@ def screen(notify_fd, ping_fd=None):
             self.players.start()
             if self.face is None:
                 threading.Thread(target=self.find_face, daemon=True).start()
+            # PRIORITY_DEFAULT, never HIGH: with PyGObject 3.50's Gtk.main(),
+            # a Gtk.main_quit() from a source of higher priority leaves
+            # Gtk.main() waiting for ever, so a lock screen told to stop
+            # stayed, frozen (as kite-greeter did, test_greeter_signals.py).
             for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-                GLib.unix_signal_add(GLib.PRIORITY_HIGH, signum, self.on_signal)
+                GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, self.on_signal)
             if ping_fd is not None:
                 GLib.io_add_watch(ping_fd, GLib.PRIORITY_HIGH, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR,
                                   self.on_ping)
