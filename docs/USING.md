@@ -113,8 +113,14 @@ in `/etc/keyd/`.
 - At 10 % a notification offers Battery saver; at 5 % a second one says what
   happens next. At critical battery (UPower's level) → hibernate.
 - **Power button:** a short press asks: Sleep, Hibernate (when set up), Shut
-  down, Restart or Sign out (Esc cancels). On the lock screen it puts the
-  laptop to sleep. Holding it down for several seconds still forces it off.
+  down, Restart or Sign out (Esc cancels). Settings > Battery changes that,
+  and can give **two presses** (within half a second) a second action; "Lock
+  and switch the screen off" is one of the choices. On computers whose button
+  reports how long it is held, **When I hold it** (1.5 s) appears there after
+  the first press; many do not (their button sends down and up at once).
+  On the lock screen a press switches the screen off, and when it is off a
+  press only switches it on again (any key, the touchpad or a touch does
+  too). Holding it down for several seconds still forces it off.
 - **Lid closed with a monitor attached:** the laptop stays on and its own
   screen switches off; opening the lid brings it back.
 - Change the delay: `sudo KITE_HIBERNATE_DELAY=30min kite-hibernate-setup`

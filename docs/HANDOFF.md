@@ -1598,6 +1598,39 @@ Owner, with a screenshot: "cannot open kite-phone from this button". The Phone p
   clicked by the owner. No unit test (pytest is not on the Fujitsu).
 - **Battery:** no change.
 
+## Power button: two presses, a hold, lock and screen off (2026-12-12, branch wip/power-button-press: kite-shell 2.1.27, plug-ins 0.5.27)
+
+Owner: "configure long press in kite-settings, also add lock screen (screen lock + screen off)", and "when
+screen locked and off, a press of the power button turns the screen on".
+- **The Fujitsu cannot report a hold.** A read-only evdev watch (sudo) saw the button only on "Intel HID 5
+  button array" with down and up at the same instant, 0 ms on a ~2 s hold: intel-hid reports the press with
+  autorelease and drops the firmware's release; ACPI's Power Button does the same. The ACPI interrupt
+  counters (`/sys/firmware/acpi/interrupts`) showed nothing either. Owner's choice: two presses on every
+  computer, and a hold only where the button reports one (a patched intel-hid via DKMS was offered and not
+  taken).
+- **Settings > Battery > Power button and lid:** "When I press the power button", "When I press it twice"
+  (within 400 ms; a single press waits that long only when two presses do something) and "When I hold it"
+  (1.5 s, before 4 s firmware cut-offs; shown once the shell has seen a press of 25 ms or more:
+  `POWER_HOLD_SEEN=yes` in buttons.conf). One list for all three: Ask me, Sleep, Hibernate, Shut down,
+  **Lock and switch the screen off**, Do nothing. Two presses and a hold default to Do nothing, so nothing
+  changes for anyone who does not choose.
+- **Lock screen (owner's answers):** locked and off: a press only switches the screen on; locked and on:
+  "Ask me" and "Lock" switch it off (a phone's button); explicit Sleep/Hibernate/Shut down still do that.
+  Any key, the pointer or a touch also wakes it. Unlocked with the screen off (idle timer) a press does
+  its normal action.
+- **New plug-in kite-power-key** (README section): press/release with `screen_was_off` and `held_ms`, and
+  `screen-off` until the next input. The shell (`KeyWatch`) uses it when it is loaded and falls back to
+  Wayfire's key binding (press only, no screen off: "Ask me" sleeps on the lock screen as before, "Lock"
+  only locks). Logic in `Presses`, `press_action`, `key_event`, `reports_holds` (tests/shell/
+  test_power_choices.py), the plug-in's rules in `kite-power-key-state.hpp` (tests/power-key-state.cpp).
+- **Checked:** tests/shell with a pytest stand-in (pytest is not on the Fujitsu): test_power_choices,
+  test_settings_gaps, test_rotate_turn 71 passed; the rest of tests/shell has the same failures with and
+  without the change. The C++ (plug-in and its test) has not been compiled yet: no compiler here, it
+  needs build-compositor.yml on the pushed branch. **Not yet tried live.**
+- **Battery:** nothing new runs while idle; a press starts at most one GLib timer (gone within 1.5 s); the
+  plug-in compares one key code per key event and listens to seat activity only while it holds the
+  screen off.
+
 ## Open to-do list
 
 0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;

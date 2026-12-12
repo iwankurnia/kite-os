@@ -142,7 +142,7 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
   | `accent`, `accent.lock` | kite-accent | kite-accent | the accent, mode and picture last applied (`#rrggbb MODE PICTURE`): nothing is written again while they are the same; the lock keeps two runs (wallpaper watch, Settings, a mode change) from writing at once |
   | `shortcuts.json` | `kite-shell-config shortcut` (Settings > Keyboard) | `kite-shell-config build` | your own shortcuts |
   | `idle.conf` | Settings > Power | `kite-idle`, `kite-idle-sleep`, kiteshell/power.py | `KEY=SECONDS` (0 never): `LOCK_AFTER`, `DIM_ON_BATTERY`, `SLEEP_ON_BATTERY`, `SLEEP_PLUGGED_IN`, `SCREEN_OFF_ON_BATTERY`, `SCREEN_OFF_PLUGGED_IN` (the shell gives the compositor's `dpms_timeout` the one for the power source in force) |
-  | `buttons.conf` | Settings > Power | kiteshell/power.py | `POWER_BUTTON` (ask, sleep, hibernate, poweroff, nothing), `LID_CLOSE` |
+  | `buttons.conf` | Settings > Power | kiteshell/power.py | `POWER_BUTTON`, `POWER_TWICE`, `POWER_HOLD` (ask, sleep, hibernate, poweroff, lock, nothing), `LID_CLOSE`; `POWER_HOLD_SEEN=yes` written by the shell once the button reported a hold |
   | `notifications.conf` | the shell (an app's first notification), Settings > Notifications | kiteshell/notify.py | one app per line, tab-separated: on or off, name, icon (kiteshell/notifyprefs.py); off = not shown at all, not kept in the list |
   | `notifications.json` | the shell | the shell | Do not disturb |
   | `desktop.json`, `taskbar.json`, `start.json` | Settings, the shell | the shell | wallpaper and taskbar alignment, pins, Start's layout |

@@ -11,7 +11,10 @@ Where the choices go:
                                SCREEN_OFF_ON_BATTERY, SCREEN_OFF_PLUGGED_IN
                                (the shell gives the compositor the one for
                                the power source in force: [idle] dpms_timeout)
-  ~/.config/kite/buttons.conf  POWER_BUTTON, LID_CLOSE (the shell, kiteshell/power.py)
+  ~/.config/kite/buttons.conf  POWER_BUTTON, POWER_TWICE, POWER_HOLD, LID_CLOSE (the
+                               shell, kiteshell/power.py); "When I hold it" is
+                               shown once the shell has seen that the button
+                               reports holds (POWER_HOLD_SEEN)
 
 Everything about power goes through kite-power (kite-system); see power.py.
 While the page is on screen it watches /run/kite/power (a file monitor) and
@@ -118,7 +121,9 @@ class Page(BasePage):
             ("sleep-after", "Put the computer to sleep after", "idle suspend hibernate sleep when idle"),
             ("dim", "Dim the screen on battery", "idle dim brightness darker"),
             ("lock-after", "Lock the screen after", "idle lock password"),
-            ("power-button", "When I press the power button", "power key button shut down sleep ask"),
+            ("power-button", "When I press the power button", "power key button shut down sleep ask lock"),
+            ("power-twice", "When I press it twice", "power key button double press twice lock"),
+            ("power-hold", "When I hold it", "power key button long press hold lock"),
             ("lid", "When I close the lid", "lid close laptop sleep hibernate"),
             ("what", "What the power modes do", "explain battery saver balanced"))
 
@@ -220,9 +225,19 @@ class Page(BasePage):
                                             lambda v: self.on_button("POWER_BUTTON", v))
         self.lid_drop = widgets.dropdown(list(power.LID_CHOICES), "sleep",
                                          lambda v: self.on_button("LID_CLOSE", v))
+        self.twice_drop = widgets.dropdown(list(power.POWER_BUTTON_CHOICES), "nothing",
+                                           lambda v: self.on_button("POWER_TWICE", v))
+        self.hold_drop = widgets.dropdown(list(power.POWER_BUTTON_CHOICES), "nothing",
+                                          lambda v: self.on_button("POWER_HOLD", v))
         self.buttons_card = kiteui.Card()
         self.buttons_card.add_row(self.row("power-button", "“Ask me” shows Sleep, Shut down and Restart",
                                            self.button_drop, icon="system-shutdown-symbolic"))
+        self.buttons_card.add_row(self.row(
+            "power-twice", "Two presses within half a second; one press then waits that long",
+            self.twice_drop, icon="system-shutdown-symbolic"))
+        self.hold_row = self.buttons_card.add_row(self.row(
+            "power-hold", "Held for 1.5 seconds", self.hold_drop, icon="system-shutdown-symbolic"))
+        widgets.show(self.hold_row, False)
         self.lid_row = self.buttons_card.add_row(self.row(
             "lid", "With a second screen in use, only the built-in screen turns off",
             self.lid_drop, icon="computer-symbolic"))
@@ -467,14 +482,16 @@ class Page(BasePage):
     def fill_buttons(self, info):
         chosen = info["buttons"]
         can = info["can_hibernate"]
-        self.button_drop.set_items(power.choices_offered(power.POWER_BUTTON_CHOICES, can),
-                                   chosen["POWER_BUTTON"])
+        for drop, key in ((self.button_drop, "POWER_BUTTON"), (self.twice_drop, "POWER_TWICE"),
+                          (self.hold_drop, "POWER_HOLD")):
+            drop.set_items(power.choices_offered(power.POWER_BUTTON_CHOICES, can), chosen[key])
+            if drop.get_active_id() is None:                    # hibernate chosen, no longer offered
+                drop.set_quietly(power.BUTTON_DEFAULTS[key])
         self.lid_drop.set_items(power.choices_offered(power.LID_CHOICES, can), chosen["LID_CLOSE"])
-        if self.button_drop.get_active_id() is None:            # hibernate chosen, no longer offered
-            self.button_drop.set_quietly("ask")
         if self.lid_drop.get_active_id() is None:
             self.lid_drop.set_quietly("sleep")
         widgets.show(self.lid_row, info["lid"])
+        widgets.show(self.hold_row, chosen["POWER_HOLD_SEEN"])
 
     def toggle_what(self):
         opening = not self.what.get_reveal_child()

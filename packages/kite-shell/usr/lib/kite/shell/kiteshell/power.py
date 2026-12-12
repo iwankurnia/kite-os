@@ -4,27 +4,45 @@ Left to itself, logind switches the computer off the moment the power button
 is pressed, and unsaved work is lost. In KiteOS 1.x xfce4-power-manager took
 the button and asked (power-button-action 3); this does the same:
 
-* the shell asks the compositor for the KEY_POWER key (Wayfire's IPC,
-  `command/register-binding`, also while the screen is locked or an app holds
-  the shortcuts), and only once that worked
+* the shell listens to the power key through the compositor: KiteOS's
+  plug-in kite-power-key (`kite-power-key/watch`: the press with whether the
+  screen was off, the release with how long it was held, also while the
+  screen is locked or an app holds the shortcuts), or, without that plug-in,
+  Wayfire's `command/register-binding` (the press only); and only once that
+  worked
 * takes logind's `handle-power-key` inhibitor, so logind leaves the button
   alone for as long as the shell runs. When the shell stops (or crashes) the
   inhibitor goes with it and logind's own behaviour is back: the login
   screen and a text console are as before.
 * A press shows a card in the middle of the screen: Sleep, Hibernate (where
   it is set up), Shut down, Restart, and Sign out. Escape or a click beside
-  it cancels. With the screen locked a press puts the computer to sleep, as
-  Windows does, since nobody can choose on the lock screen.
+  it cancels.
+* With the screen locked (owner, 2026-12-12): a press while the screen is
+  off only switches it on; while it is on, "Ask me" and "Lock" switch it off
+  (a phone's power button). Without kite-power-key, "Ask me" sleeps there,
+  as Windows does, since nobody can choose on the lock screen.
+* "Lock and switch the screen off" locks (kite-lock) and then asks
+  kite-power-key to switch every screen off; any key, the pointer or a touch
+  brings it back.
+* Two presses within TWICE_MS and a hold of HOLD_MS can do something else
+  (Settings: "When I press it twice", "When I hold it"). A single press then
+  waits TWICE_MS to see whether a second comes, only when "twice" does
+  something. A hold is only offered once this computer has shown that its
+  button reports one (a press held HOLD_SEEN_MS or longer, POWER_HOLD_SEEN in
+  buttons.conf): ACPI's Power Button and intel-hid send down and up together
+  (0 ms), so on those computers no hold is ever seen.
 * Holding the button down for several seconds still switches the computer
   off: that is the firmware's, nothing here can stop it.
 
     kite-shell-action power-menu      the same card from anywhere
 
-Settings > Battery chooses what a press does ("When I press the power
-button": Ask me, Sleep, Hibernate, Shut down, Do nothing) and what closing
-the lid does ("When I close the lid": Sleep, Hibernate, Shut down, Do
-nothing), in ~/.config/kite/buttons.conf (POWER_BUTTON, LID_CLOSE), read when
-the button is pressed or the lid closes. Sleep, the default for the lid, is
+Settings > Battery chooses what a press, two presses and a hold do ("When I
+press the power button": Ask me, Sleep, Hibernate, Shut down, Lock and switch
+the screen off, Do nothing; the same for "When I press it twice" and "When I
+hold it") and what closing the lid does ("When I close the lid": Sleep,
+Hibernate, Shut down, Do nothing), in ~/.config/kite/buttons.conf
+(POWER_BUTTON, POWER_TWICE, POWER_HOLD, LID_CLOSE), read when the button is
+pressed or the lid closes. Sleep, the default for the lid, is
 logind's own (HandleLidSwitch, as kite-system sets it up); for any other
 choice the shell takes logind's `handle-lid-switch` inhibitor and does it
 itself, except when another screen is in use (then the lid only switches
@@ -39,7 +57,9 @@ force ([idle] dpms_timeout) when the charger is plugged in or out, from
 Costs nothing while idle: one open socket to the compositor, one file
 descriptor for the inhibitor, UPower's property signals (OnBattery,
 LidIsClosed) and an inotify watch on buttons.conf; nothing runs until the
-button is pressed, the lid moves or the charger is plugged in or out.
+button is pressed, the lid moves or the charger is plugged in or out. A
+press starts at most one timer (the hold, or the wait for a second press),
+gone within HOLD_MS.
 """
 import os
 import socket
@@ -90,20 +110,94 @@ def choices(can):
 
 
 ACTIONS = ("sleep", "hibernate", "poweroff", "nothing")
+TWICE_MS = 400              # a second press within this counts as two
+HOLD_MS = 1500              # held this long it is a hold (before firmware cut-offs at 4 s)
+HOLD_SEEN_MS = 25           # a press this long shows the button reports holds
 
 
-def press_action(locked, dialog_open, choice="ask"):
-    """What one press of the button does: "menu", "sleep", "hibernate",
-    "poweroff" or "nothing". CHOICE is Settings' "When I press the power
-    button" ("ask" shows the card; with the screen locked, where nobody can
-    choose, "ask" sleeps, as Windows does)."""
+def press_action(locked, dialog_open, choice="ask", screen_off=False, can_screen_off=False):
+    """What the button does now: "menu", "sleep", "hibernate", "poweroff",
+    "lock", "screen-off", "wake" or "nothing". CHOICE is Settings' answer
+    for a press, two presses or a hold ("ask" shows the card, "lock" locks
+    and switches the screen off). With the screen locked nobody can choose
+    on the card: the screen off is only switched on ("wake"); on, "ask" and
+    "lock" switch it off, as a phone's button does. CAN_SCREEN_OFF: the
+    compositor can do that (kite-power-key); without it, "ask" sleeps on the
+    lock screen, as Windows does."""
     if dialog_open:
         return "nothing"
+    if locked and screen_off:
+        return "wake"
     if choice in ACTIONS:
         return choice
     if locked:
-        return "sleep"
+        if can_screen_off:
+            return "screen-off"
+        return "sleep" if choice != "lock" else "nothing"
+    if choice == "lock":
+        return "lock"
     return "menu"
+
+
+class Presses:
+    """One press, two presses or a hold, from the button's press and release
+    (kite-power-key) or its press alone (the key binding: release() comes
+    straight after with held_ms -1). Logic only; PowerButton keeps the
+    timers this asks for:
+
+        press(wake_only, hold_on)  -> "wake", "twice", "start-hold" or "none"
+        hold_ran_out()             -> "hold" or "none"     (after HOLD_MS)
+        release(twice_on)          -> "single", "start-wait" or "none"
+        wait_ran_out()             -> "single" or "none"   (after TWICE_MS)
+
+    "wake": the press only switches the screen on (locked and off); its
+    release does nothing and it is not the first of two."""
+
+    def __init__(self):
+        self.down = False
+        self.done = False           # this press has done its part (twice, hold, wake)
+        self.waiting = False        # a single press waits for a second
+
+    def press(self, wake_only=False, hold_on=False):
+        self.down = True
+        self.done = False
+        if wake_only:
+            self.waiting = False
+            self.done = True
+            return "wake"
+        if self.waiting:
+            self.waiting = False
+            self.done = True
+            return "twice"
+        return "start-hold" if hold_on else "none"
+
+    def hold_ran_out(self):
+        if self.down and not self.done:
+            self.done = True
+            return "hold"
+        return "none"
+
+    def release(self, twice_on=False):
+        was_down, self.down = self.down, False
+        if not was_down or self.done:
+            return "none"
+        if twice_on:
+            self.waiting = True
+            return "start-wait"
+        return "single"
+
+    def wait_ran_out(self):
+        if self.waiting:
+            self.waiting = False
+            return "single"
+        return "none"
+
+
+def reports_holds(held_ms):
+    """Does a press this long show that the button reports how long it is
+    held? Drivers that send down and up together give 0 ms; -1 is no time
+    at all (the key binding)."""
+    return held_ms is not None and held_ms >= HOLD_SEEN_MS
 
 
 def lid_action(choice, closed, docked):
@@ -147,13 +241,23 @@ def screen_off_for(on_battery, times):
 
 
 def choices_now():
-    """Settings' choices: {"POWER_BUTTON", "LID_CLOSE"} (defaults when unset)."""
+    """Settings' choices: {"POWER_BUTTON", "POWER_TWICE", "POWER_HOLD",
+    "LID_CLOSE", "POWER_HOLD_SEEN"} (defaults when unset)."""
     try:
         from kitesettings import power as settings
         return settings.buttons()
     except Exception as e:
         log("buttons.conf: %s" % e)
-        return {"POWER_BUTTON": "ask", "LID_CLOSE": "sleep"}
+        return {"POWER_BUTTON": "ask", "POWER_TWICE": "nothing", "POWER_HOLD": "nothing",
+                "LID_CLOSE": "sleep", "POWER_HOLD_SEEN": False}
+
+
+def note_hold_seen():
+    try:
+        from kitesettings import power as settings
+        settings.set_hold_seen()
+    except Exception as e:
+        log("buttons.conf: %s" % e)
 
 
 def idle_times():
@@ -174,20 +278,41 @@ def is_our_event(event, binding_id):
             and event.get("binding-id") == binding_id)
 
 
+def key_event(event, binding_id=None):
+    """The compositor's event as ("press", screen_was_off) or ("release",
+    held_ms), a list: a key binding's event is a press and its release at
+    once (no time); anything else []."""
+    if not isinstance(event, dict):
+        return []
+    name = event.get("event")
+    if name == "kite-power-key/press":
+        return [("press", bool(event.get("screen_was_off")))]
+    if name == "kite-power-key/release":
+        held = event.get("held_ms")
+        return [("release", held if isinstance(held, int) else -1)]
+    if binding_id is not None and is_our_event(event, binding_id):
+        return [("press", False), ("release", -1)]
+    return []
+
+
 # ---------------------------------------------------------------- the compositor
 
 class KeyWatch:
-    """The power key, through the compositor's IPC. `callback()` on a press.
-    The binding lives as long as this connection: closing it (or the shell
-    ending) gives the key back."""
+    """The power key, through the compositor's IPC: `callback(kind, value)`
+    with ("press", screen_was_off) and ("release", held_ms). kite-power-key
+    when it is loaded (`self.plugin`), else Wayfire's key binding (press
+    only; release follows at once with -1). The watch or the binding lives
+    as long as this connection: closing it (or the shell ending) gives the
+    key back."""
 
     def __init__(self, callback):
         self.callback = callback
         self.sock = None
         self.source = None
         self.binding = None
+        self.plugin = False
 
-    def start(self):
+    def connect(self):
         from . import wf
         path = wf.socket_path()
         if not path:
@@ -195,12 +320,23 @@ class KeyWatch:
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(2.0)
         self.sock.connect(path)
-        wf._send(self.sock, "command/register-binding", binding_request())
+        return wf
+
+    def start(self):
+        wf = self.connect()
+        wf._send(self.sock, "kite-power-key/watch", {})
         answer = wf._receive(self.sock)
-        if not isinstance(answer, dict) or answer.get("result") != "ok" or "binding-id" not in answer:
-            self.close()
-            raise OSError("the compositor did not take %s: %s" % (KEY, answer))
-        self.binding = answer["binding-id"]
+        if isinstance(answer, dict) and answer.get("result") == "ok":
+            self.plugin = True
+        else:                                    # no kite-power-key: the key binding
+            self.sock.close()
+            wf = self.connect()
+            wf._send(self.sock, "command/register-binding", binding_request())
+            answer = wf._receive(self.sock)
+            if not isinstance(answer, dict) or answer.get("result") != "ok" or "binding-id" not in answer:
+                self.close()
+                raise OSError("the compositor did not take %s: %s" % (KEY, answer))
+            self.binding = answer["binding-id"]
         self.sock.settimeout(None)
         self.source = GLib.io_add_watch(self.sock.fileno(), GLib.PRIORITY_DEFAULT,
                                         GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self._ready)
@@ -218,11 +354,11 @@ class KeyWatch:
             self.source = None
             self.close()
             return False
-        if is_our_event(event, self.binding):
+        for kind, value in key_event(event, self.binding):
             try:
-                self.callback()
+                self.callback(kind, value)
             except Exception as e:
-                log("press: %s: %s" % (type(e).__name__, e))
+                log("%s: %s: %s" % (kind, type(e).__name__, e))
         return True
 
     def close(self):
@@ -255,6 +391,9 @@ class PowerButton:
         self.lid_closed = None
         self.on_battery = None
         self.conf_monitor = None
+        self.presses = Presses()
+        self.hold_timer = 0
+        self.wait_timer = 0
 
     def start(self):
         action = Gio.SimpleAction.new("power-menu", None)
@@ -265,7 +404,7 @@ class PowerButton:
         except GLib.Error as e:
             log("no system bus (%s)" % e.message)
         self.watch_power()
-        self.keys = KeyWatch(self.pressed)
+        self.keys = KeyWatch(self.key)
         self.keys.on_closed = self.release
         try:
             self.keys.start()
@@ -278,6 +417,7 @@ class PowerButton:
         return self
 
     def stop(self):
+        self.stop_timers()
         if self.keys is not None:
             keys, self.keys = self.keys, None
             keys.close()
@@ -457,15 +597,103 @@ class PowerButton:
         except (GLib.Error, AttributeError):
             return False
 
+    def can_screen_off(self):
+        return self.keys is not None and self.keys.plugin
+
+    def key(self, kind, value):
+        """The compositor's ("press", screen_was_off) or ("release", held_ms)."""
+        chosen = choices_now()
+        if kind == "press":
+            wake_only = bool(value) and self.locked()
+            hold_on = chosen["POWER_HOLD"] != "nothing" and chosen["POWER_HOLD_SEEN"]
+            step = self.presses.press(wake_only, hold_on)
+            if step in ("wake", "twice"):
+                self.stop_timers()
+            if step == "wake":
+                log("power button: the screen comes on")
+            elif step == "twice":
+                self.act(chosen["POWER_TWICE"], "pressed twice")
+            elif step == "start-hold":
+                self.hold_timer = GLib.timeout_add(HOLD_MS, self.hold_ran_out)
+            return
+        if reports_holds(value) and not chosen["POWER_HOLD_SEEN"]:
+            log("power button: it reports holds (%d ms)" % value)
+            note_hold_seen()
+        if self.hold_timer:
+            GLib.source_remove(self.hold_timer)
+            self.hold_timer = 0
+        step = self.presses.release(chosen["POWER_TWICE"] != "nothing")
+        if step == "start-wait":
+            self.wait_timer = GLib.timeout_add(TWICE_MS, self.wait_ran_out)
+        elif step == "single":
+            self.act(chosen["POWER_BUTTON"], "pressed")
+
+    def hold_ran_out(self):
+        self.hold_timer = 0
+        if self.presses.hold_ran_out() == "hold":
+            self.act(choices_now()["POWER_HOLD"], "held")
+        return False
+
+    def wait_ran_out(self):
+        self.wait_timer = 0
+        if self.presses.wait_ran_out() == "single":
+            self.act(choices_now()["POWER_BUTTON"], "pressed")
+        return False
+
+    def stop_timers(self):
+        for name in ("hold_timer", "wait_timer"):
+            if getattr(self, name):
+                GLib.source_remove(getattr(self, name))
+                setattr(self, name, 0)
+
     def pressed(self):
+        """One press as before (tests, and kite-shell-action callers)."""
+        self.act(choices_now()["POWER_BUTTON"], "pressed")
+
+    def act(self, choice, how):
         what = press_action(self.locked(), self.dialog is not None and self.dialog.is_open(),
-                            choices_now()["POWER_BUTTON"])
+                            choice, False, self.can_screen_off())
         if what == "menu":
             self.show_menu()
-        elif what != "nothing":
+        elif what == "lock":
+            log("power button %s: lock, then the screen off" % how)
+            self.lock_then_screen_off()
+        elif what == "screen-off":
+            log("power button %s: the screen off" % how)
+            self.screen_off_now()
+        elif what not in ("nothing", "wake"):
             cmd = command(what, self.can().get("CanHibernate") if what == "hibernate" else None)
-            log("power button: %s" % " ".join(cmd))
+            log("power button %s: %s" % (how, " ".join(cmd)))
             self.run(cmd)
+
+    def screen_off_now(self):
+        from . import wf
+        try:
+            wf.call("kite-power-key/screen-off")
+        except wf.Error as e:
+            log("screen off: %s" % e)
+
+    def lock_then_screen_off(self):
+        """kite-lock returns once the lock screen covers everything (0), or
+        1 when it could not lock: the screen goes off only after a 0."""
+        try:
+            pid, *_ = GLib.spawn_async(["kite-lock"], flags=GLib.SpawnFlags.SEARCH_PATH
+                                       | GLib.SpawnFlags.DO_NOT_REAP_CHILD
+                                       | GLib.SpawnFlags.STDOUT_TO_DEV_NULL
+                                       | GLib.SpawnFlags.STDERR_TO_DEV_NULL)
+        except GLib.Error as e:
+            log("kite-lock: %s" % e.message)
+            return
+
+        def done(child, status):
+            GLib.spawn_close_pid(child)
+            if os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0:
+                if self.can_screen_off():
+                    self.screen_off_now()
+            else:
+                log("kite-lock did not lock (%s)" % status)
+
+        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, pid, done)
 
     @staticmethod
     def run(cmd):

@@ -727,3 +727,29 @@ two; with Sticky Keys on, a look at the few keys held for "two keys"); a
 click and a focus handler only while a modifier is latched; one timer only
 while a key is held under Slow Keys. Nothing runs while no key is pressed. A
 sound is one IPC message and one short `pw-play` in the shell.
+
+## kite-power-key (0.5.27, owner 2026-12-12)
+
+The power button for the shell (kiteshell/power.py), and the screen switched
+off on request.
+
+- `kite-power-key/watch`: the connection receives `kite-power-key/press`
+  (`screen_was_off`: any output in DPMS when the key went down, read before
+  the seat's activity wakes it) and `kite-power-key/release` (`held_ms`, from
+  the key events' own times; -1 when no press was seen). While a watcher is
+  connected the key is IGNOREd for Wayfire's bindings and the apps; without
+  one it is left alone (the shell's older key binding, logind).
+- `kite-power-key/screen-off`: every output SELF → DPMS, as Wayfire's idle
+  plug-in does, until the next seat activity (a key, the pointer, a touch),
+  except the power key's own release and anything within 300 ms
+  (`kite-power-key-state.hpp`, `tests/power-key-state.cpp`).
+- `kite-power-key/state`: `screen_off`, `down`.
+- Why a plug-in: Wayfire's key binding fires after the press's activity has
+  already switched an idle screen back on, so the shell could not tell
+  "locked and off" from "locked and on"; and nothing else switches the
+  screen off on demand (no wlopm on the ISO).
+- Many buttons cannot report a hold: ACPI's Power Button and intel-hid send
+  down and up together (the owner's Fujitsu: 0 ms on a 2 s hold, 2026-12-12),
+  so `held_ms` is 0 there; the shell only offers a hold once it has seen one.
+- Cost: one comparison per key event; a seat-activity handler only while a
+  screen it switched off is off. No timer.

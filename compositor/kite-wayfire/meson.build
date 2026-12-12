@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.26',
+    version: '0.5.27',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -123,6 +123,11 @@ drop_zones = executable('drop-zones', 'tests/drop-zones.cpp',
     cpp_args: json.found() ? ['-DKITE_HAVE_IPC'] : [])
 test('drop-zones', drop_zones)
 
+# kite-power-key's held time and screen-off rules (meson test).
+power_key_state = executable('power-key-state', 'tests/power-key-state.cpp',
+    include_directories: include_directories('src'))
+test('power-key-state', power_key_state)
+
 # kite-switcher (Alt+Tab) and kite-peek (the taskbar's hover pop-up) share
 # src/kite-preview.hpp; kite-keyboard tells the taskbar the keyboard layout;
 # kite-a11y-keys is Sticky Keys and Slow Keys (its state over IPC).
@@ -140,7 +145,10 @@ if json.found()
     # kite-edge: one-finger swipes in from the touch screen's edges (tells the
     # shell over IPC; nothing else needed).
     # kite-rotate: the screen turns with an animation (the shell asks over IPC).
-    foreach name : ['kite-switcher', 'kite-peek', 'kite-keyboard', 'kite-a11y-keys', 'kite-edge', 'kite-rotate']
+    # kite-power-key: the power button's press, release and hold for the
+    # shell, and the screen off on request (the shell asks over IPC).
+    foreach name : ['kite-switcher', 'kite-peek', 'kite-keyboard', 'kite-a11y-keys', 'kite-edge', 'kite-rotate',
+                    'kite-power-key']
         shared_module(name, 'src/' + name + '.cpp',
             dependencies: preview_deps,
             cpp_args: preview_args,
