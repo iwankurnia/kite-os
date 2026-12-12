@@ -1895,6 +1895,35 @@ then "learn from android tablet, dont want half bake layout", "utilize mika for 
   drawn as one small scaled picture per redraw, cheaper than the live blur the plan first used. A shade
   draws only while it moves. The top edge costs one full-screen check per touch-down in the top strip.
 
+## Auto-rotate: the accelerometer claim is sent again when it times out (2026-12-13, kite-shell 2.1.33, not released)
+
+Seen on the Fujitsu FARQ27011 in freshly started test shells: `kiteshell.tablet: accelerometer: Timeout was
+reached` at start and again after `rotation_unlocked` went false -> true. The shell then never read the
+first orientation (the screen turned only at the next PropertiesChanged, if the proxy took the claim late).
+- **Cause (outside the shell):** iio-sensor-proxy 3.7 answers `ClaimAccelerometer` on its one thread, and
+  only after a synchronous polkit check (`polkit_authority_check_authorization_sync`, action
+  `net.hadess.SensorProxy.claim-sensor`, added in 3.4) and, for the first client, after switching the sensor
+  on. On the Intel sensor hub that takes 0.2 s for the accelerometer and 0.7 s for the compass here, every
+  time it was measured (cold claims, release-then-claim with 0-3 s gaps, a fresh shell start, a probe on
+  the proxy for ~10 min); the shell waited only 5 s, so whatever slows polkit or the hub at that moment
+  (session start, other shells coming and going) is enough. Not the call flags, not the bus connection:
+  a Claude-started process has no logind session, yet polkit falls back to the display session and
+  allows it in 4 ms. `gdbus call` "returning at once" was a claim made while another client already held
+  the sensor (no power-up then). The proxy's and polkit's own logs need root (journal), not read.
+- **Fix** (`kiteshell/tablet.py`, `Sensor`): the claim waits 10 s (it is asynchronous, nothing waits on
+  it); a claim that times out, gets no reply or finds the proxy not on the bus is sent again after 1, 3,
+  10 and 30 s while rotation is still on (`claim_retryable`, `CLAIM_RETRY_S`); a second claim from the same
+  client is a no-op for the proxy. A refused claim is not repeated. Release cancels a waiting retry; the
+  late answer of an older claim is ignored (serial). The orientation is read after the claim that worked.
+- **Checked:** tests/shell/test_tablet_claim_retry.py (8, on a fake bus; 6 of them fail on the old code),
+  test_tablet*, 81 in all, with a pytest stand-in that sandboxes HOME and XDG_*; the rest of tests/shell:
+  the same 33 stand-in failures as HEAD's tablet.py. Live on the Fujitsu with the patched module against
+  the real proxy (claimed, orientation read at once) and against a missing proxy name (retried, then gave
+  up). The timeout itself could not be made to happen again, so the retry has not run against a slow proxy.
+- **Battery:** nothing while idle; only after a failed claim, at most four one-shot timers.
+- **Version:** 2.1.33 because wip/osk-mica has 2.1.31 and the tablet-dock work 2.1.32; take the next free
+  number at merge time.
+
 ## Open to-do list
 
 0. **Now (2026-12-12):** the 2.x line (branch `v2.x`) is where work goes on.
