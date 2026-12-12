@@ -7,6 +7,18 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## Previews of covered windows stay live (0.5.29, 2026-12-12)
+
+KiteOS's wayfire.ini (kite-shell 2.1.28) turns on
+`workarounds/enable_opaque_region_damage_optimizations`, so a window hidden
+behind others gets no frame callbacks and does not make the screen repaint
+(a browser animating behind another window had kept the screen at 60 frames
+a second). A preview (`kite-preview.hpp`: kite-peek, kite-switcher,
+kite-scale-titles) makes its own render instances, so `refresh()` now
+computes the whole window as visible for them: the window keeps drawing,
+and its damage reaches the preview, for as long as the preview lives. No
+cost while no preview is shown.
+
 ## Touch gestures (0.5.13, owner 2026-12-07)
 
 - `kite-edge` (new, built with the IPC plug-ins; `kite-shell-config` lists it
