@@ -1774,8 +1774,12 @@ desktop counted as visible (`src/view/wlr-surface-node.cpp`, `compute_visibility
   for as long as the preview lives (all three users make previews only while they are on screen).
   kite-shell Depends `kite-wayfire-plugins (>= 0.5.29)`.
 - **Tests:** tests/shell/test_covered_windows.py (3, passed with a plain runner; pytest is not on the
-  Fujitsu). The C++ is not compiled yet: needs build-compositor.yml on the pushed branch, then a
-  sign-out (a changed plug-in) to try a peek of a fully covered window.
+  Fujitsu). build-compositor.yml run 48994829844 on wip/covered-windows-rest: green.
+- **Checked live on the Fujitsu after a sign-out** (plug-ins 0.5.29 from that run, the option through
+  `kite-shell-config set` while kite-shell was still 2.1.26; a local page animating every frame in
+  Brave, exactly behind Claude; `kite-peek/show` over IPC): Brave covered, idle: **4** i915
+  interrupts/s, Brave's GPU ~0; its taskbar preview shown: Brave drawing (4.3 % GPU), so the preview
+  is live; preview hidden: **0** interrupts/s.
 - **Caveat (Wayfire's own note):** an app that marks a region opaque but draws it translucent would hide
   the window under it from updates there. GTK, Chromium and Electron set opaque regions correctly; frosted
   KiteOS surfaces are layer-shell (blur), not opaque.
