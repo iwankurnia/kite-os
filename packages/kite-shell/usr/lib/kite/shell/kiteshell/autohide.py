@@ -46,7 +46,9 @@ KEY = "taskbar_autohide"
 HEIGHT = 40                 # the bar's height (panel.HEIGHT)
 TRIGGER = 2                 # px of the bottom edge that bring the bar back
 HIDE_DELAY_MS = 500         # the pointer gone this long: the bar slides away
-SLIDE_MS = 150
+SLIDE_MS = 150             # (pop-ups' slides; the bar: SHOW_MS, HIDE_MS)
+SHOW_MS = 220               # the bar comes up, decelerating
+HIDE_MS = 180               # the bar goes, accelerating away
 TOUCH_MS = 3000            # a bar brought up by a finger stays this long after the last touch
 ALL_EDGES = 15              # tiled-edges of a maximised window (top, bottom, left, right)
 
@@ -196,3 +198,15 @@ def focused(views):
                 and not view.get("minimized"):
             return view
     return None
+
+
+def ease_out(t):
+    """Decelerating (cubic): for what comes into view."""
+    t = min(1.0, max(0.0, t))
+    return 1.0 - (1.0 - t) ** 3
+
+
+def ease_in(t):
+    """Accelerating (cubic): for what leaves."""
+    t = min(1.0, max(0.0, t))
+    return t * t * t

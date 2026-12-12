@@ -13,6 +13,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHELL = os.path.abspath(os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr", "lib", "kite", "shell"))
 sys.path.insert(0, SHELL)
+sys.path.insert(0, os.path.join(os.path.dirname(SHELL), "ui"))      # kiteui, for the Settings page
 
 from kiteshell import clock, notify, popup, statusbar, tabletlayout  # noqa: E402
 
@@ -549,29 +550,54 @@ def test_keyboard_button_lines_up_with_the_split_button(tmp_path):
     assert panel.split_button_place(str(f)) is None
     source = read("panel.py")
     place = source[source.index("    def place_key_button(self):"):source.index("    def split_button", source.index("    def place_key_button(self):")) if "    def split_button" in source[source.index("    def place_key_button(self):"):] else None]
-    assert "int(round(self.lift + above - radius))" in place and "left, bottom = side," in place
-    assert "DOCK_GAP + (self.dock_size()[0] - KEY_BUTTON) // 2 + self.lift" in place      # hidden: the dock's middle line, at its size
+    assert "int(round(lift + above - radius))" in place and "left, bottom = side," in place
+    assert "lift = self.lift or self.key_lift" in place
+    assert 'size = dock_metrics(dock_h)["tile"]' in place                 # hidden: as big as the dock's tiles
+    assert "DOCK_GAP + (dock_h - size) // 2 + lift" in place          # on the dock's middle line
 
 
 def test_dock_size_setting_and_auto_hide_wording():
     """Owner: "I want to resize the dock in the setting, also change wording
-    auto hide ... to accomodate dock as well, since it will share auto hide"."""
+    auto hide ... to accomodate dock as well", then "change the size using
+    slider, change dock size also change keyboard toggle size"."""
     from kiteshell import panel
-    assert panel.dock_size_name("large") == "large" and panel.dock_size_name("") == "medium"
-    assert panel.dock_size_name("huge") == "medium"
-    assert panel.DOCK_SIZES["medium"] == (panel.DOCK_HEIGHT, panel.DOCK_ICON)
-    for h, icon in panel.DOCK_SIZES.values():
-        assert h - 8 >= icon + 8                                        # 4 px round a tile, room round the icon
+    from kitesettings.pages import appearance
+    assert panel.dock_height("") == panel.DOCK_HEIGHT == 60
+    assert panel.dock_height("large") == 72 and panel.dock_height("small") == 52   # the old words still read
+    assert panel.dock_height("70") == 70 and panel.dock_height("500") == panel.DOCK_MAX
+    assert panel.dock_height("1") == panel.DOCK_MIN and panel.dock_height("huge") == 60
+    for h in range(panel.DOCK_MIN, panel.DOCK_MAX + 1, 2):
+        m = panel.dock_metrics(h)
+        assert m["tile"] == h - 8 and m["radius"] == m["pill"] + 4            # 4 px round a tile, concentric
+        assert m["tile"] >= m["icon"] + 4
+        assert "border-radius: %dpx" % m["radius"] in panel.dock_css(m)
+    m = panel.dock_metrics(60)
+    assert (m["tile"], m["pill"], m["radius"], m["icon"]) == (52, 12, 16, panel.DOCK_ICON)   # shell.css's medium dock
+    # Settings keeps the same limits and reading without loading the shell
+    assert (appearance.DOCK_MIN, appearance.DOCK_MAX, appearance.DOCK_WORDS) == \
+        (panel.DOCK_MIN, panel.DOCK_MAX, panel.DOCK_WORDS)
+    for v in ("", "small", "large", "70", "500", "x"):
+        assert appearance.dock_height(v) == panel.dock_height(v)
     source = read("panel.py")
     assert 'if DOCK_SIZE_KEY in keys and self.dock:' in source and "self.size_dock()" in source
-    here = os.path.join(SHELL, "..", "..", "..", "share", "kite", "shell")
-    with open(os.path.join(here, "shell.css"), encoding="utf-8") as f:
-        css = f.read()
-    assert ".panel-bar.dock.dock-small" in css and ".panel-bar.dock.dock-large" in css
+    assert "self.style_dock(dock_h)" in source
     with open(os.path.join(SHELL, "kitesettings", "pages", "appearance.py"), encoding="utf-8") as f:
         page = f.read()
     assert '"Hide the taskbar and dock"' in page and '("dock-size", "Dock size"' in page
-    assert 'self.set_shell("dock_size", value)' in page
+    assert "self.dock_size = widgets.slider(DOCK_MIN, DOCK_MAX, DOCK_STEP" in page
+    assert 'self.set_shell("dock_size", str(int(round(value))))' in page
+
+
+def test_start_opens_over_the_dock_in_the_middle():
+    """Owner: "when taskbar alignment is left start menu from dock also shows
+    from left, please fix that"."""
+    from kiteshell import start
+    source = read("start.py")
+    assert "drawer_x(start_align(), geometry.width)" in source
+    assert "drawer_x(taskbar_align(), geometry.width)" not in source
+    body = source[source.index("def start_align():"):source.index("def drawer_x(")]
+    assert "tabletlayout.active()" in body and 'return "center"' in body
+    assert start.drawer_x("center", 1536) == (1536 - start.WIDTH) // 2
 
 
 def test_dock_stays_centred_whatever_the_taskbar_alignment():
@@ -581,3 +607,68 @@ def test_dock_stays_centred_whatever_the_taskbar_alignment():
     align = source[source.index("    def set_align(self, align):"):source.index("    def watch_config")]
     assert 'if getattr(self, "dock", False) and align != "center":' in align
     assert "self.align_before_dock = align" in align
+
+
+def test_hidden_dock_comes_back_for_the_pointer():
+    """Owner: "when autohide on, I cant bring dock back with mouse". Hidden, the
+    surface is the 2 px strip but the shape was the dock's own, out of sight."""
+    source = read("panel.py")
+    inp = source[source.index("    def update_input(self):"):source.index("    def keyboard_available")]
+    dock = inp[inp.index("        if self.dock:"):]
+    assert "if not self.bar_up and self.slide_pos >= 1.0:" in dock
+    assert "self.window.input_shape_combine_region(None)" in dock          # the whole strip
+    assert "max(1, height - spot[1] - self.lift)" in dock                   # the gap below it, to the edge
+    assert "shape.union(cairo.RectangleInt(0, max(0, height - self.lift - autohide.TRIGGER)" in dock
+    done = source[source.index("    def slide_done"):source.index("    def cover_soon")]
+    assert "self.update_input()" in done
+
+
+def test_keyboard_button_rides_above_the_keyboard_while_the_dock_hides():
+    """Owner: "when dock hide and I open keyboard, the keyboard toggle button is
+    missing": an auto-hiding bar is not lifted, and the button rode its lift."""
+    source = read("panel.py")
+    move = source[source.index("    def move_lift(self, line):"):source.index("    def lift_step")]
+    hiding = move[move.index("        if self.zone() == 0:"):move.index("            return", move.index("self.move_key_lift(line)"))]
+    assert "self.move_key_lift(line)" in hiding
+    assert "self.move_key_lift(None)" in move                  # with the bar lifted, the bar's lift
+    key = source[source.index("    def move_key_lift(self, line):"):source.index("    def settle_window")]
+    assert "self.set_key_lift(int(line.h))" in key and "oskmodel.lift_at(" in key
+    assert "self.place_key_button()" in key
+
+
+def test_keyboard_button_floats_over_a_hidden_taskbar_too():
+    """Owner: "please also inspect with taskbar, i think the behaviour is the
+    same": the taskbar's keyboard button hid with the bar, under the keyboard."""
+    from kiteshell import panel
+    source = read("panel.py")
+    show = source[source.index("    def show_key_button(self):"):source.index("    def make_key_button")]
+    assert "want = (self.kb_available or up) and self.zone() == 0 and (up or self.bar_hidden())" in show
+    # owner: "on taskbar mode, when taskbar is hidden, make keyboard button
+    # floating like in tablet mode": shown as the bar goes, gone as it comes back
+    shown = source[source.index("    def show_bar(self):"):source.index("    def hide_bar(self):")]
+    assert "self.show_key_button()" in shown
+    done = source[source.index("    def slide_done"):source.index("    def cover_soon")]
+    assert "self.show_key_button()" in done
+    place = source[source.index("    def place_key_button(self):"):source.index("    # ---- the keyboard ----")]
+    assert "size = KEY_BUTTON_BAR" in place and "left, bottom = 16, DOCK_GAP + lift" in place
+    zone = source[source.index("    def apply_zone(self):"):source.index("    # ---- auto-hide ----")]
+    assert "self.show_key_button()" in zone
+    assert panel.KEY_BUTTON_BAR >= 40
+
+
+def test_bar_slides_whole_and_eased():
+    """Owner: "make taskbar and dock animation show hide smoothher". The surface
+    keeps its size and slides past the edge on layer-shell's margin; it comes up
+    decelerating and goes accelerating, with TRIGGER px left on screen."""
+    from kiteshell import autohide
+    source = read("panel.py")
+    assert "Gtk.RevealerTransitionType.NONE" in source and "on_revealed" not in source
+    assert "set_size_request(-1, autohide.TRIGGER)" not in source        # never shrunk to the strip
+    slide = source[source.index("    def slide_to(self, end, ms):"):source.index("    def slide_done")]
+    assert "motion.reduced()" in slide and "add_tick_callback(step)" in slide
+    assert "autohide.ease_out(t) if end < start else autohide.ease_in(t)" in slide
+    assert "self.window.get_allocated_height() - autohide.TRIGGER" in slide
+    assert "GtkLayerShell.Edge.BOTTOM, -int(round(pos * travel))" in slide
+    assert autohide.SHOW_MS > autohide.HIDE_MS >= 150
+    assert autohide.ease_out(0) == 0 and autohide.ease_out(1) == 1 and autohide.ease_out(0.5) > 0.5
+    assert autohide.ease_in(0) == 0 and autohide.ease_in(1) == 1 and autohide.ease_in(0.5) < 0.5

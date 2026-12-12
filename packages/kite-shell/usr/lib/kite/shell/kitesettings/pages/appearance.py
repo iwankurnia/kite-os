@@ -44,8 +44,22 @@ SCHEMA = "org.gnome.desktop.interface"
 THUMB = (136, 77)
 ACCENT_TOOL = "/usr/lib/kite/desktop/kite-accent"
 EVERY_SCREEN = "*"
-# Dock size (the tablet layout's dock, kiteshell/panel.py DOCK_SIZES): kite-shell dock_size
-DOCK_SIZES = (("small", "Small"), ("medium", "Medium"), ("large", "Large"))
+# Dock size, a slider (owner, 2026-12-13): kite-shell dock_size is the tablet
+# layout's dock height in px; the same limits and words as kiteshell/panel.py
+# (DOCK_MIN, DOCK_MAX, DOCK_WORDS), kept apart so Settings needn't load the shell
+DOCK_MIN, DOCK_MAX, DOCK_STEP = 44, 88, 2
+DOCK_WORDS = {"small": 52, "medium": 60, "large": 72}
+
+
+def dock_height(value):
+    """shell.ini's dock_size as a height in px (kiteshell.panel.dock_height)."""
+    text = str(value or "").strip().lower()
+    if text in DOCK_WORDS:
+        return DOCK_WORDS[text]
+    try:
+        return max(DOCK_MIN, min(DOCK_MAX, int(round(float(text)))))
+    except ValueError:
+        return DOCK_WORDS["medium"]
 # Show taskbar apps on (Windows 11): kite-shell taskbar_all_desktops true / false
 TASKBAR_DESKTOPS = (("all", "All desktops"), ("current", "Only the desktop I'm using"))
 
@@ -191,8 +205,10 @@ class Page(BasePage):
                                        active=util.read_desktop().get("taskbar_align", "center"))
         self.autohide = widgets.dropdown(looks.AUTOHIDE, "false",
                                          lambda value: self.set_shell("taskbar_autohide", value))
-        self.dock_size = widgets.dropdown(DOCK_SIZES, "medium",
-                                          lambda value: self.set_shell("dock_size", value))
+        # the dock follows as the knob moves (it only restyles itself)
+        self.dock_size = widgets.slider(DOCK_MIN, DOCK_MAX, DOCK_STEP, DOCK_WORDS["medium"],
+                                        lambda value: self.set_shell("dock_size", str(int(round(value)))),
+                                        settle_ms=120, width=200, marks=(DOCK_WORDS["medium"],))
         self.taskbar_desktops = widgets.dropdown(TASKBAR_DESKTOPS, "all",
                                                  lambda value: self.set_shell("taskbar_all_desktops",
                                                                               value == "all"))
@@ -201,7 +217,8 @@ class Page(BasePage):
         taskbar.add_row(self.row("autohide", "The tablet layout's dock hides the same way. It comes back when "
                                              "the pointer reaches the bottom edge or a finger swipes up from it",
                                  self.autohide))
-        taskbar.add_row(self.row("dock-size", "The taskbar in the tablet layout", self.dock_size))
+        taskbar.add_row(self.row("dock-size", "The taskbar in the tablet layout, and its keyboard button",
+                                 self.dock_size))
         taskbar.add_row(self.row("taskbar-desktops", "Apps with windows on another desktop have a shorter, "
                                                      "fainter line", self.taskbar_desktops))
 
@@ -332,8 +349,7 @@ class Page(BasePage):
         self.show_folder(folder)
         self.show_slideshow_rows(minutes > 0 and bool(folder))
         self.autohide.set_quietly(looks.autohide_choice(self.shell.get("taskbar_autohide", "false")))
-        size = str(self.shell.get("dock_size") or "").strip().lower()
-        self.dock_size.set_quietly(size if size in dict(DOCK_SIZES) else "medium")
+        self.dock_size.set_quietly(dock_height(self.shell.get("dock_size")))
         self.taskbar_desktops.set_quietly("all" if looks.truthy(self.shell.get("taskbar_all_desktops") or "true")
                                           else "current")
         if self.settings is None:

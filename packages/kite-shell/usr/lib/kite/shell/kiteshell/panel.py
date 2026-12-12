@@ -255,15 +255,19 @@ from . import autohide, oskmodel, popup, shellconf  # noqa: E402
 NAMESPACE = "kite-panel"
 HEIGHT = 40
 DOCK_HEIGHT = 60                # the tablet layout's dock (owner, 2026-12-13: "make the taskbar into dock like mac os")
-# Settings > Appearance > Dock size (kite-shell dock_size): (dock height, icon)
-# a size; the tiles are the height less 4 px all round (shell.css .dock-SIZE)
-DOCK_SIZES = {"small": (52, 30), "medium": (60, 36), "large": (72, 44)}
+# Settings > Appearance > Dock size, a slider (owner, 2026-12-13): kite-shell
+# dock_size is the dock's height in px, DOCK_MIN..DOCK_MAX (the earlier words
+# small/medium/large still read); the tiles are the height less 4 px all round
+# and everything else follows the height (dock_metrics)
+DOCK_MIN, DOCK_MAX = 44, 88
+DOCK_WORDS = {"small": 52, "medium": 60, "large": 72}
 DOCK_SIZE_KEY = "dock_size"
 DOCK_GAP = 8                    # ... floating this far above the screen's bottom edge
 DOCK_ICON = 36                  # ... with larger app icons
 DOCK_SIDE = 96                  # px kept free at each side when working out how many apps fit (room for the keyboard button)
 DOCK_INSIDE = 22                # px of the dock's padding, border and divider
 KEY_BUTTON = 52                 # the floating keyboard button's size (tablet layout)
+KEY_BUTTON_BAR = 44             # its size over a hidden taskbar (desktop layout)
 # The compositor's events after which a window may cover the bar ("overlap").
 COVER_EVENTS = ["view-focused", "view-mapped", "view-unmapped", "view-geometry-changed",
                 "view-minimized", "view-fullscreen", "view-tiled", "view-set-output",
@@ -278,11 +282,36 @@ START_ICONS = ("kite-start", "kiteos", "kite-start-symbolic")
 TASKVIEW_ICONS = ("kite-taskview", "kite-taskview-symbolic", "view-grid-symbolic")
 
 
-def dock_size_name(value):
-    """Settings' Dock size, read from shell.ini: small, medium (also for
-    anything unknown or unset) or large."""
-    value = str(value or "").strip().lower()
-    return value if value in DOCK_SIZES else "medium"
+def dock_height(value):
+    """Settings' Dock size from shell.ini: the dock's height in px, kept
+    within DOCK_MIN..DOCK_MAX; the words small/medium/large read as before;
+    anything else, or nothing, is the medium dock."""
+    text = str(value or "").strip().lower()
+    if text in DOCK_WORDS:
+        return DOCK_WORDS[text]
+    try:
+        return max(DOCK_MIN, min(DOCK_MAX, int(round(float(text)))))
+    except ValueError:
+        return DOCK_WORDS["medium"]
+
+
+def dock_metrics(height):
+    """Everything about the dock that follows its HEIGHT: its tiles (4 px in
+    all round), icons, the hover pill's radius and its own (concentric: the
+    pill's + 4)."""
+    height = int(height)
+    tile = height - 8
+    pill = max(8, int(round(tile * 0.23)))
+    return {"height": height, "tile": tile, "icon": max(20, int(round(height * 0.6))),
+            "pill": pill, "radius": pill + 4}
+
+
+def dock_css(m):
+    """The style sheet for the dock at metrics M (dock_metrics)."""
+    return ("window.kite-panel .panel-bar.dock { border-radius: %(radius)dpx; }\n"
+            "window.kite-panel .panel-bar.dock .panel-group button,\n"
+            "window.kite-panel .panel-bar.dock .panel-group button.task "
+            "{ min-width: %(tile)dpx; min-height: %(tile)dpx; border-radius: %(pill)dpx; }\n" % m)
 
 
 def split_button_place(path=None):
@@ -354,6 +383,8 @@ class Panel:
         self.height = HEIGHT             # the window's height: HEIGHT, or the dock's with its gap
         self.dock = False
         self.key_button = None           # the floating keyboard button (tablet layout)
+        self.key_lift = 0                # its own lift above the keyboard while the bar hides
+        self.key_tick = 0
 
         self.window = Gtk.Window()
         self.window.set_decorated(False)
@@ -384,12 +415,18 @@ class Panel:
         self.bar = Gtk.Box()
         self.bar.get_style_context().add_class("panel-bar")
         self.bar.set_size_request(-1, HEIGHT)
-        # The bar slides down out of sight with auto-hide (always shown without).
-        self.reveal = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_UP,
-                                   transition_duration=autohide.SLIDE_MS, reveal_child=True,
-                                   valign=Gtk.Align.END)
+        # With auto-hide the whole surface slides down past the screen's edge,
+        # AUTOHIDE.TRIGGER px of it left on screen to bring it back (slide_to): it
+        # keeps its size, so nothing is laid out again or resized while it moves
+        # (owner: "make taskbar and dock animation show hide smoothher"; a revealer
+        # had re-laid the bar out every frame, and the surface had to grow back
+        # from the strip as the slide began, losing its first frames).
+        self.reveal = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.NONE,
+                                   reveal_child=True, valign=Gtk.Align.END)
         self.reveal.add(self.bar)
-        self.reveal.connect("notify::child-revealed", self.on_revealed)
+        self.bar_up = True               # shown, or on its way up
+        self.slide_pos = 0.0             # 0 in place .. 1 out of sight
+        self.slide_tick = 0
         # The bar sits at the foot of a stack whose spacer lifts it above the on-screen
         # keyboard (follow_keyboard); the window is made as tall as the lift needs.
         self.stack = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.END)
@@ -773,7 +810,8 @@ class Panel:
 
     def dock_size(self):
         """(dock height, icon size) from Settings' Dock size."""
-        return DOCK_SIZES.get(dock_size_name(shellconf.get(DOCK_SIZE_KEY, "")), DOCK_SIZES["medium"])
+        metrics = dock_metrics(dock_height(shellconf.get(DOCK_SIZE_KEY, "")))
+        return metrics["height"], metrics["icon"]
 
     def size_dock(self):
         """The window, the bar, the tiles' class and the icons for the dock
@@ -785,9 +823,8 @@ class Panel:
         autohide.HEIGHT = self.height               # its zone, room and cover tests follow
         self.window.set_size_request(-1, self.height)
         self.bar.set_size_request(-1, dock_h if on else HEIGHT)
-        ctx = self.bar.get_style_context()
-        for name in DOCK_SIZES:
-            (ctx.add_class if on and DOCK_SIZES[name] == (dock_h, dock_icon) else ctx.remove_class)("dock-" + name)
+        if on:
+            self.style_dock(dock_h)
         icon = dock_icon if on else APP_ICON
         if self.taskbar is not None:
             self.taskbar.set_icon_size(icon)
@@ -799,12 +836,34 @@ class Panel:
         self.update_input()
         self.room_soon()
 
+    def style_dock(self, height):
+        """The dock's tiles and corners for its height, as a style sheet of
+        its own (a slider gives any size)."""
+        css = dock_css(dock_metrics(height))
+        if getattr(self, "dock_provider", None) is None:
+            self.dock_provider = Gtk.CssProvider()
+            Gtk.StyleContext.add_provider_for_screen(self.window.get_screen(), self.dock_provider,
+                                                     Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        try:
+            self.dock_provider.load_from_data(css.encode("utf-8"))
+        except GLib.Error as e:
+            print("kiteshell.panel: dock style: %s" % e.message)
+
     # ---- the floating keyboard button (tablet layout) ----
     def show_key_button(self):
         """In the dock's layout the keyboard button floats at the bottom
         left (owner: first "on the right side", then "on the left"), shown while the
-        on-screen keyboard is switched on; on the bar otherwise."""
-        want = self.dock and (self.kb_available or oskmodel.hide_button_visible(self.osk_line.state))
+        on-screen keyboard is switched on; on the bar otherwise, and floating
+        above the keyboard too while an auto-hiding taskbar is out of sight
+        under it (owner: "please also inspect with taskbar, i think the
+        behaviour is the same"), and at the bottom left whenever the auto-hiding
+        taskbar is hidden (owner: "make keyboard button floating like in tablet
+        mode"); it goes as the taskbar comes back with its own."""
+        up = oskmodel.hide_button_visible(self.osk_line.state)
+        if self.dock:
+            want = self.kb_available or up
+        else:
+            want = (self.kb_available or up) and self.zone() == 0 and (up or self.bar_hidden())
         if self.dock:
             self.hide_kb.hide()
         else:
@@ -817,6 +876,10 @@ class Panel:
             self.key_button = self.make_key_button()
         self.place_key_button()
         self.key_button.show_all()
+
+    def bar_hidden(self):
+        """The auto-hiding bar is out of sight, or on its way out."""
+        return not getattr(self, "bar_up", True)
 
     def make_key_button(self):
         win = Gtk.Window()
@@ -890,16 +953,26 @@ class Panel:
             GtkLayerShell.set_monitor(self.key_button, self.monitor)
         up = oskmodel.hide_button_visible(self.osk_line.state)
         place = split_button_place() if up else None
+        lift = self.lift or self.key_lift       # the bar's, or its own while the bar hides
         if place is not None:
             above, radius, side = place
             size = max(28, int(round(2 * radius)))
-            left, bottom = side, int(round(self.lift + above - radius))
+            left, bottom = side, int(round(lift + above - radius))
+        elif not self.dock:
+            # over a hidden taskbar: just above the keyboard, at the left
+            size = KEY_BUTTON_BAR
+            left, bottom = 16, DOCK_GAP + lift
         else:
-            size = KEY_BUTTON
-            left, bottom = 16, DOCK_GAP + (self.dock_size()[0] - KEY_BUTTON) // 2 + self.lift
+            # as big as the dock's tiles (owner: "change dock size also change
+            # keyboard toggle size"), on its middle line
+            dock_h = self.dock_size()[0]
+            size = dock_metrics(dock_h)["tile"]
+            left, bottom = 16, DOCK_GAP + (dock_h - size) // 2 + lift
         float_button = getattr(self, "key_float", None)
         if float_button is not None:
             float_button.set_size_request(size, size)
+            if getattr(self, "key_image", None) is not None:
+                self.key_image.set_pixel_size(max(16, int(round(size * 0.42))))
         GtkLayerShell.set_margin(self.key_button, GtkLayerShell.Edge.LEFT, left)
         GtkLayerShell.set_margin(self.key_button, GtkLayerShell.Edge.BOTTOM, max(0, bottom))
 
@@ -1261,7 +1334,12 @@ class Panel:
             if self.lift:                # "maximized": a window took the place of a lifted bar
                 self.set_lift(0)
                 self.settle_window(0)
-            return                       # an auto-hiding bar is not lifted: it is out of the way
+            # an auto-hiding bar is not lifted: it is out of the way; the floating
+            # keyboard button still rides above the keyboard (owner: "when dock
+            # hide and I open keyboard, the keyboard toggle button is missing")
+            self.move_key_lift(line)
+            return
+        self.move_key_lift(None)
         if line.state == oskmodel.HIDDEN:
             self.set_lift(0)
             self.settle_window(0)
@@ -1285,6 +1363,37 @@ class Panel:
             return GLib.SOURCE_REMOVE
         return GLib.SOURCE_CONTINUE
 
+    def move_key_lift(self, line):
+        """The floating keyboard button's own lift, on the keyboard's curve and
+        clock (LINE), for when the bar is not lifted; None: back to the bar's."""
+        if self.key_tick:
+            self.window.remove_tick_callback(self.key_tick)
+            self.key_tick = 0
+        if line is None or line.state == oskmodel.HIDDEN:
+            self.set_key_lift(0)
+        elif line.state == oskmodel.SHOWN:
+            self.set_key_lift(int(line.h))
+        else:
+            self.key_line = line
+            self.key_tick = self.window.add_tick_callback(self.key_lift_step)
+
+    def key_lift_step(self, _window, clock):
+        k = self.key_line
+        now = clock.get_frame_time()
+        self.set_key_lift(round(oskmodel.lift_at(k.h, k.start, k.end, k.ms, k.t0, now)))
+        if k.ms <= 0 or now >= k.t0 + k.ms * 1000.0:
+            self.key_tick = 0
+            if k.state == oskmodel.CLOSING:
+                self.set_key_lift(0)
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
+
+    def set_key_lift(self, v):
+        if v == self.key_lift:
+            return
+        self.key_lift = v
+        self.place_key_button()
+
     def settle_window(self, extra):
         """The surface is the bar's height plus EXTRA (the room to lift into)."""
         want = self.height + extra
@@ -1296,6 +1405,8 @@ class Panel:
         self.update_input()
 
     def on_window_size(self):
+        if self.slide_pos > 0 and not self.slide_tick:
+            self.set_slide(self.slide_pos)      # a new height: still just the strip on screen
         self.update_input()
         if self.dock:
             self.room_soon()        # the screen turned: how many apps fit is counted again
@@ -1326,11 +1437,22 @@ class Panel:
         width = self.window.get_allocated_width()
         top = max(0, height - (self.height + self.lift))
         if self.dock:
-            # the dock alone takes the pointer: the clear room round it is the desktop's
+            if not self.bar_up and self.slide_pos >= 1.0:
+                # hidden: the whole strip along the edge feels the pointer and
+                # brings the dock back (owner: "when autohide on, I cant bring
+                # dock back with mouse": the dock's own shape was out of sight)
+                self.window.input_shape_combine_region(None)
+                return
+            # the dock takes the pointer, with the gap below it down to the edge
+            # (a pointer resting on the edge keeps it up) and the edge's strip;
+            # the clear room either side of it is the desktop's
             alloc = self.bar.get_allocation()
             spot = self.bar.translate_coordinates(self.window, 0, 0) or (alloc.x, alloc.y)
-            gdk.input_shape_combine_region(cairo.Region(cairo.RectangleInt(
-                spot[0], spot[1], max(1, alloc.width), max(1, alloc.height))), 0, 0)
+            shape = cairo.Region(cairo.RectangleInt(spot[0], spot[1], max(1, alloc.width),
+                                                    max(1, height - spot[1] - self.lift)))
+            shape.union(cairo.RectangleInt(0, max(0, height - self.lift - autohide.TRIGGER),
+                                           width, autohide.TRIGGER))
+            gdk.input_shape_combine_region(shape, 0, 0)
             return
         gdk.input_shape_combine_region(cairo.Region(cairo.RectangleInt(0, top, width, height - top)), 0, 0)
 
@@ -1366,6 +1488,8 @@ class Panel:
         zone = self.zone()
         autohide.note_zone(zone)
         GtkLayerShell.set_exclusive_zone(self.window, oskmodel.taskbar_zone(self.osk_line.state, zone, self.osk_line.h))
+        if not self.dock and getattr(self, "hide_kb", None) is not None:
+            self.show_key_button()      # the floating button goes with an auto-hiding taskbar's place
 
     # ---- auto-hide ----
     def apply_autohide(self):
@@ -1403,32 +1527,73 @@ class Panel:
                 GLib.source_remove(self.hide_due)
                 self.hide_due = 0
             self.show_bar()
-        elif not self.hide_due and self.reveal.get_reveal_child():
+        elif not self.hide_due and self.bar_up:
             self.hide_due = GLib.timeout_add(autohide.HIDE_DELAY_MS, self.hide_bar)
 
     def show_bar(self):
-        if self.reveal.get_reveal_child():
+        if self.bar_up:
             return
-        from . import motion
-        self.window.set_size_request(-1, self.height)
-        self.reveal.set_transition_type(motion.revealer(Gtk.RevealerTransitionType.SLIDE_UP))
-        self.reveal.set_reveal_child(True)
+        self.bar_up = True
+        self.stack.set_opacity(1.0)
+        self.update_input()                     # the dock's own shape again
+        self.slide_to(0.0, autohide.SHOW_MS)
+        if not self.dock:
+            self.show_key_button()              # the bar's own button is back
 
     def hide_bar(self):
         self.hide_due = 0
         if autohide.should_show(self.hide_mode, self.pointer_in, autohide.held(), self.covered):
             return False
-        from . import motion
-        self.reveal.set_transition_type(motion.revealer(Gtk.RevealerTransitionType.SLIDE_DOWN))
-        self.reveal.set_reveal_child(False)
+        self.bar_up = False
+        self.slide_to(1.0, autohide.HIDE_MS)
         return False
 
-    def on_revealed(self, revealer, _pspec):
-        """Once the bar is out of sight, the surface shrinks to the strip
-        along the edge that brings it back."""
-        if not revealer.get_reveal_child() and not revealer.get_child_revealed():
-            self.window.set_size_request(-1, autohide.TRIGGER)
-            self.window.resize(1, autohide.TRIGGER)
+    def slide_to(self, end, ms):
+        """Slide the surface to END (0 in place, 1 out of sight) over MS ms:
+        decelerating as it comes up, accelerating as it goes (ease out, ease
+        in), on the frame clock; at once with Reduce motion."""
+        from . import motion
+        if self.slide_tick:
+            self.window.remove_tick_callback(self.slide_tick)
+            self.slide_tick = 0
+        start = self.slide_pos
+        if motion.reduced() or ms <= 0 or start == end or not self.window.get_mapped():
+            self.set_slide(end)
+            self.slide_done()
+            return
+        span = ms * 1000.0 * abs(end - start)   # turning back midway takes the part left
+        t0 = None
+
+        def step(_widget, clock):
+            nonlocal t0
+            now = clock.get_frame_time()
+            if t0 is None:
+                t0 = now
+            t = min(1.0, (now - t0) / span)
+            eased = autohide.ease_out(t) if end < start else autohide.ease_in(t)
+            self.set_slide(start + (end - start) * eased)
+            if t >= 1.0:
+                self.slide_tick = 0
+                self.slide_done()
+                return GLib.SOURCE_REMOVE
+            return GLib.SOURCE_CONTINUE
+        self.slide_tick = self.window.add_tick_callback(step)
+
+    def set_slide(self, pos):
+        """The surface POS of the way out of sight (layer-shell's bottom margin,
+        negative: TRIGGER px stay on screen)."""
+        self.slide_pos = pos
+        travel = max(0, self.window.get_allocated_height() - autohide.TRIGGER)
+        GtkLayerShell.set_margin(self.window, GtkLayerShell.Edge.BOTTOM, -int(round(pos * travel)))
+
+    def slide_done(self):
+        if self.slide_pos >= 1.0:
+            # out of sight: the strip left on screen shows nothing, takes the
+            # pointer, and the taskbar's keyboard button floats
+            self.stack.set_opacity(0.0)
+            self.update_input()
+            if not self.dock:
+                self.show_key_button()
 
     def cover_soon(self):
         if not self.cover_due:
@@ -1468,7 +1633,7 @@ class Panel:
         """A swipe up from the bottom edge (kiteshell/gestures.py): a hidden
         bar comes up and stays TOUCH_MS after the last touch on it. False
         when it was already up, so the swipe opens Task view."""
-        if self.hide_mode == "off" or (self.reveal.get_reveal_child() and not self.hide_due):
+        if self.hide_mode == "off" or (self.bar_up and not self.hide_due):
             return False
         autohide.hold("touch", True)
         self.touch_soon()

@@ -2044,6 +2044,26 @@ layout's taskbar only, asked for by the owner.)
   once through shell.ini's watch, put back by `kite-shell-config reset-desktop`). "Hide the taskbar" is now
   "Hide the taskbar and dock": the dock shares the taskbar's auto-hide. When the dock is full the extra
   apps go into the "…" button, as on the taskbar (owner: fine, no shrinking like a Mac's).
+  Dock size is a slider (owner, 2026-12-13): kite-shell dock_size is the dock height in px, 44-88 (the
+  old words small/medium/large still read, medium = 60); panel.dock_metrics derives tiles (height - 8),
+  icons, pill and concentric corner radii, applied as a style sheet of the dock's own (dock_css). The
+  keyboard button is as big as the dock's tiles while the keyboard is closed. Start opens over the dock's
+  middle in the tablet layout whatever the alignment (start.start_align).
+  Auto-hide with the dock: hidden, the 2 px strip along the edge takes the pointer (the dock's own input
+  shape had stayed, out of sight: owner could not bring it back with the mouse); up, the dock, the gap
+  below it and the edge strip take it, so a pointer resting on the edge keeps it up.
+  With auto-hide the bar is not lifted above the keyboard, so the floating keyboard button follows the
+  keyboard up on its own lift (key_lift, the keyboard's curve and clock); over a hidden taskbar in the
+  desktop layout the same floating button (44 px, bottom left) shows whenever the taskbar is hidden and
+  the keyboard is switched on (owner: "make keyboard button floating like in tablet mode"), and while the
+  keyboard is up, since the taskbar's own button is out of sight (owner: "when dock hide and I open keyboard, the keyboard toggle
+  button is missing"; "the behaviour is the same" on the taskbar).
+  Auto-hide slide (owner: "make taskbar and dock animation show hide smoothher"): the surface keeps its
+  size and slides past the bottom edge on layer-shell's bottom margin (negative), autohide.TRIGGER px left
+  on screen as the strip that brings it back (contents at opacity 0 while out of sight); up 220 ms ease-out,
+  down 180 ms ease-in, on the frame clock, at once with Reduce motion. Before, a Gtk.Revealer re-laid the
+  bar out every frame and the surface grew back from a 2 px strip as the slide began, losing frames.
+  Battery: a frame-clock tick only during the slide (about 0.2 s), nothing while still.
   The dock is always centred: Settings' Taskbar alignment waits for the taskbar (Left had packed the
   dock's apps at its start with the taskbar's 8 px margin: owner saw extra space on the left).
 - **Keyboard button** (`show_key_button`): a 52 px round glass button floating at the bottom left (owner
