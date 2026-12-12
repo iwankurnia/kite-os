@@ -7,6 +7,21 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## Top-edge swipe over full-screen apps (0.5.30, 2026-12-13)
+
+`kite-edge` recognises a one-finger swipe DOWN from the top edge of the
+touch screen, for the tablet layout's status bar over a full-screen app (as
+on an Android tablet; owner, 2026-12-13). The top strip is watched only when
+a client switched it on with `kite-edge/top` `{"on": true}` (reply
+`{"result": "ok", "top": true}`), somebody watches `kite-edge/watch`, and the
+topmost window on that output's current workspace is full screen (no title
+bar to keep safe); otherwise the touch is the app's, as before. It goes off
+by itself when the last watcher disconnects. The rules are the bottom
+edge's, downwards (`edge_t::TOP`, `tests/edge-swipe.cpp`); events are the
+right edge's (`"edge": "top"`, begin/move/end/cancel, speed positive
+downwards); with nobody watching it does nothing. Cost: one list of the
+workspace's windows per touch-down in the top strip, only while it is on.
+
 ## Previews of covered windows stay live (0.5.29, 2026-12-12)
 
 KiteOS's wayfire.ini (kite-shell 2.1.28) turns on

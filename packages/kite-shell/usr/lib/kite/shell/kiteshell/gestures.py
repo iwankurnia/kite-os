@@ -44,6 +44,13 @@ watches kite-edge/watch and gets {"event": "edge-swipe", "edge", "phase",
                         Calendar, popup.Popup's drag_* methods)
     right, end          it opens all the way or goes back, by how far and
                         how fast the finger went; cancel: it goes back
+    top, begin          the tablet layout's status bar comes in over a
+                        full-screen app (statusbar.reveal), as on Android; a
+                        second swipe down, on the bar, opens a shade. kite-edge
+                        reports the top edge only while the shell asks for it
+                        (kite-edge/top, on while the tablet layout is in force
+                        and the bar is not already showing) and only over a
+                        full-screen window, so title bars keep their touch
     left                Back, Android style: the floating Back indicator
                         (kiteshell/backbubble.py) follows the finger on
                         begin/move and leaves on end/cancel; the
@@ -119,6 +126,7 @@ def desktop_step(kind):
 
 
 EDGE_METHOD = "kite-edge/watch"
+TOP_METHOD = "kite-edge/top"
 
 
 class Edges:
@@ -128,8 +136,35 @@ class Edges:
         self.app = app
         self.gestures = gestures
         self.watch = None
-        if EDGE_METHOD in wf.methods():
+        self.top_sent = None
+        methods = wf.methods()
+        if EDGE_METHOD in methods:
             self.watch = wf.Watch(self.on_event, method=EDGE_METHOD)
+        self.has_top = TOP_METHOD in methods
+        from . import tabletlayout
+        tabletlayout.listeners.append(self.follow_layout)
+        self.follow_layout()
+
+    def statusbar(self):
+        panel = getattr(self.app, "parts", {}).get("panel")
+        return getattr(panel, "statusbar", None)
+
+    def follow_layout(self):
+        """The top edge is wanted while the tablet layout is in force and its
+        status bar is not already showing over a full-screen app."""
+        from . import tabletlayout
+        bar = self.statusbar()
+        self.set_top(tabletlayout.active() and not (bar is not None and bar.revealed()))
+
+    def set_top(self, on):
+        on = bool(on)
+        if not self.has_top or self.watch is None or on == self.top_sent:
+            return
+        try:
+            wf.call(TOP_METHOD, {"on": on})
+            self.top_sent = on
+        except wf.Error as e:
+            print("kiteshell.gestures: top edge: %s" % e)
 
     def calendar(self):
         try:
@@ -171,6 +206,10 @@ class Edges:
                 cal.drag_end(distance, speed)
             elif phase == "cancel":
                 cal.drag_end(0, -1.0)
+        elif edge == "top" and phase == "begin":
+            bar = self.statusbar()
+            if bar is not None:
+                bar.reveal()
         elif edge == "left":
             bubble = self.back_bubble()     # only draws: Back is the compositor's
             if bubble is not None:
@@ -299,3 +338,11 @@ if __name__ == "__main__":
     test = Gtk.Application(application_id="org.kiteos.Shell.GesturesTest")
     test.connect("activate", lambda a: (a.hold(), start(a)))
     sys.exit(test.run(sys.argv))
+
+
+def top_edge_changed():
+    """kiteshell.statusbar: it came in over a full-screen app or went back;
+    the top edge is asked for again (or not) to match."""
+    edges = getattr(_state, "edges", None) if _state is not None else None
+    if edges is not None:
+        edges.follow_layout()

@@ -43,6 +43,13 @@ swipe up from a touch screen's bottom edge brings a hidden bar up
 
 Flight mode (kiteshell/flight.py) puts a plane in the quick-settings pill.
 
+The tablet layout (kiteshell/tabletlayout.py, owner 2026-12-13): while it is
+in force the right end (tray, quick settings, clock and bell) and the Show
+desktop sliver leave the bar for a status bar along the top
+(kiteshell/statusbar.py), which this bar makes, hands the tray to and keeps
+up to date (time, status icons, notifications); the bar keeps Start, Task
+view and the apps. It comes back as it was when the layout ends.
+
 Costs while idle: the clock's wake once a minute; everything else waits for
 signals (windows, tray items, network, battery, volume, desktop.json,
 shell.ini, the notification history, Do not disturb). Auto-hide adds one
@@ -290,6 +297,7 @@ class Panel:
         self.notes_handler = 0
         self.seen = 0.0                  # when the notifications were last on screen
         self.flight = shellconf.get_bool("flight_mode")
+        self.statusbar = None            # kiteshell.statusbar, while the tablet layout is in force
 
         self.window = Gtk.Window()
         self.window.set_decorated(False)
@@ -553,6 +561,9 @@ class Panel:
         self.reveal.show_all()
         self.place()
         self.apply_autohide()
+        from . import tabletlayout
+        tabletlayout.listeners.append(self.apply_layout)
+        self.apply_layout()
 
     @staticmethod
     def part_failed(name, error):
@@ -632,7 +643,47 @@ class Panel:
             self.monitor = first
             self.window.hide()
             GtkLayerShell.set_monitor(self.window, first)
+            if self.statusbar is not None:
+                self.statusbar.set_monitor(first)
         self.window.show()
+
+    # ---- the tablet layout ----
+    def apply_layout(self):
+        """The status bar along the top (tablet layout) or the right end of
+        this bar (desktop layout), whichever tabletlayout says is in force."""
+        from . import tabletlayout
+        on = tabletlayout.active()
+        if on == (self.statusbar is not None):
+            return
+        popup.close_all()                       # a card opens again in the new layout's way
+        if on:
+            try:
+                from . import statusbar
+                self.statusbar = statusbar.StatusBar(self.app, self.monitor)
+            except Exception as e:
+                self.part_failed("status bar", e)
+                self.statusbar = None
+                return
+            if self.tray is not None:
+                self.statusbar.take_tray(self.tray.widget)
+            self.right.hide()
+            self.desktop_button.hide()
+            if self.clock is not None:
+                self.statusbar.set_clock(twenty_four=self.clock.twenty_four())
+            self.on_status()
+            self.show_bell()
+            if self.monitor is not None:
+                self.statusbar.show()
+        else:
+            bar, self.statusbar = self.statusbar, None
+            widget = bar.give_tray()
+            if widget is not None:
+                self.right.pack_start(widget, False, False, 0)
+                self.right.reorder_child(widget, 0)
+            bar.destroy()
+            self.right.show()
+            self.desktop_button.show()
+        self.room_soon()
 
     # ---- the keyboard ----
     def take_keys(self):
@@ -735,7 +786,8 @@ class Panel:
                 self.monitor.get_geometry().width
         if width <= 1:
             return False
-        right = self.right.get_preferred_width()[1] + self.desktop_button.get_preferred_width()[1]
+        right = 0 if self.statusbar is not None else \
+            self.right.get_preferred_width()[1] + self.desktop_button.get_preferred_width()[1]
         button = self.start_button.get_preferred_width()[1]
         fixed = (self.start_button.get_preferred_width()[1] + self.taskview_button.get_preferred_width()[1]
                  + 2 * self.group.get_spacing())
@@ -849,6 +901,8 @@ class Panel:
         self.bell.set_pixel_size(ICON)
         self.badge.set_text(badge_text(count))
         self.badge.set_visible(count > 0)
+        if self.statusbar is not None:
+            self.statusbar.set_notes(history, dnd, count)
         tips = []
         if count:
             tips.append("%d new notification%s" % (count, "" if count == 1 else "s"))
@@ -902,6 +956,8 @@ class Panel:
     def on_time(self, time_text, date_text):
         self.time_label.set_text(time_text)
         self.date_label.set_text(date_text)
+        if self.statusbar is not None:
+            self.statusbar.set_clock(twenty_four=self.clock.twenty_four() if self.clock else True)
 
     def on_status(self):
         status = self.status
@@ -927,6 +983,8 @@ class Panel:
         if self.flight:
             tip = "Flight mode is on\n" + tip
         popup.set_tip(self.quick_button, tip)
+        if self.statusbar is not None:
+            self.statusbar.set_status(names, tip)
 
     def show_phone_speed(self, names, phone):
         """The phone link's response time beside its icon (kiteshell.phonelink)."""

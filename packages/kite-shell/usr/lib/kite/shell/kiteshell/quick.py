@@ -17,6 +17,9 @@
                       click connects the last one used (or disconnects), its
                       ">" opens a chooser of the VPNs, as Wi-Fi's does
     Do not disturb    only when the shell has a `do-not-disturb` action
+    Tablet layout     always: the status bar along the top and the full-screen
+                      shades (kiteshell/tabletlayout.py); on by itself in tablet
+                      mode, a tap switches it until tablet mode next changes
     Keyboard          always: the on-screen keyboard (kiteshell/osk.py); on,
                       it slides up when a text field gets the focus; in tablet
                       mode, or with no keyboard on a touch screen, it is on
@@ -422,6 +425,58 @@ def ap_secured(flags=0, wpa_flags=0, rsn_flags=0):
     """An access point asks for a key when it has the privacy flag or any
     WPA/RSN flags (NetworkManager's NM80211ApFlags / ApSecurityFlags)."""
     return bool((flags or 0) & 0x1 or wpa_flags or rsn_flags)
+
+
+def tile_pages(tiles, size=None):
+    """TILES split into pages of SIZE (None: TILE_PAGE, 3 x 3; 0: all on one
+    page, as in landscape)."""
+    if size == 0:
+        return [list(tiles)] if tiles else []
+    size = size or TILE_PAGE
+    return [tiles[i:i + size] for i in range(0, len(tiles), size)] or []
+
+
+def screen_is_portrait():
+    """Is the main screen taller than it is wide (the tablet turned)?"""
+    try:
+        from . import screens
+        monitor = screens.main_monitor()
+        if monitor is None:
+            return False
+        geo = monitor.get_geometry()
+        return geo.height > geo.width
+    except Exception:
+        return False
+
+
+_tiles_swiped = False
+
+
+def tiles_swiped():
+    """Was the touch that just ended a swipe over the tiles' pages (no tap)?"""
+    return _tiles_swiped
+
+
+def set_tiles_swiped(on):
+    global _tiles_swiped
+    _tiles_swiped = bool(on)
+    return False
+
+
+def swipe_started(dx, dy, least=12, ratio=1.2):
+    """Has a finger moved far enough up or down over the tiles to be a page
+    swipe (rather than a tap or a sideways move)?"""
+    return abs(dy) >= least and abs(dy) >= ratio * abs(dx)
+
+
+def page_step(dy, least=28):
+    """A swipe of DY px up or down over the tiles: the next page (1, up),
+    the previous one (-1, down) or none."""
+    if dy <= -least:
+        return 1
+    if dy >= least:
+        return -1
+    return 0
 
 
 def merge_networks(aps, active_ssid=None):
@@ -1134,6 +1189,7 @@ def sign_out():
 
 _card = None
 TILE_COLUMNS = 3
+TILE_PAGE = 9                   # tiles a page: 3 x 3, more on the next (owner, 2026-12-13: "paginated")
 SLIDE_MS = 150
 GLYPH = 20                      # tile, slider and chooser-row icons
 FOOT_ICON = 18                  # the bottom strip's icons
@@ -1189,14 +1245,14 @@ def _make_card(app):
             self.main = css(Gtk.Button(), "tile-main")
             self.icon = image("image-missing", GLYPH)
             self.main.add(self.icon)
-            self.main.connect("clicked", lambda _b: on_toggle())
+            self.main.connect("clicked", lambda _b: None if tiles_swiped() else on_toggle())
             self.face.pack_start(self.main, True, True, 0)
             if on_more is not None:
                 css(self.face, "split")
                 more = css(Gtk.Button(), "tile-more")
                 more.add(image("pan-end-symbolic", GLYPH))
                 more.set_tooltip_text(more_tip or "Choose a %s" % ("network" if title == "Wi-Fi" else "device"))
-                more.connect("clicked", lambda _b: on_more())
+                more.connect("clicked", lambda _b: None if tiles_swiped() else on_more())
                 self.face.pack_start(more, False, False, 0)    # the › at the right, no line before it
                 # As Windows 11: a long press (finger) or a right click on
                 # the tile opens what its › opens, and does not switch it.
@@ -2776,6 +2832,7 @@ def _make_card(app):
             cards.pack_start(self.media, False, False, 0)
             card = css(Body(orientation=Gtk.Orientation.VERTICAL), "kite-subcard", "quick-main")
             cards.pack_start(card, False, False, 0)
+            self.cards_box, self.main_card = cards, card
             self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
                                    transition_duration=SLIDE_MS, hhomogeneous=True, vhomogeneous=False,
                                    interpolate_size=True)
@@ -2783,7 +2840,46 @@ def _make_card(app):
 
             # Main page: tiles | line | sliders (the lines run the card's width).
             body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            self.tiles = css(Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True), "quick-tiles")
+            # Pages of 3 x 3 tiles (owner, 2026-12-13: "paginated quick setting
+            # into 3*3", the taskbar's card too), turning up and down ("make the
+            # pagination vertical", as Windows 11's): a swipe up or down, the
+            # wheel or a dot turns the page; the dots stand in a column at the
+            # tiles' right edge; every page as tall as a full one.
+            self.tiles = css(Gtk.Overlay(), "quick-tiles-holder")
+            tiles_box = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "quick-tiles")
+            self.tiles.add(tiles_box)
+            self.tile_pages = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_UP_DOWN,
+                                        transition_duration=SLIDE_MS * 2, hhomogeneous=True, vhomogeneous=True)
+            # Its own window (visible_window, see-through by shell.css): GTK 3
+            # puts an input-only event box's window BELOW its children, so the
+            # wheel over a tile never reached it (the calendar's month had the
+            # same, 2026-12-07).
+            pages_events = Gtk.EventBox()
+            pages_events.set_visible_window(True)
+            pages_events.get_style_context().add_class("quick-pages-events")
+            pages_events.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
+            pages_events.connect("scroll-event", self.on_tiles_scroll)
+            pages_events.add(self.tile_pages)
+            self.tile_pages_events = pages_events
+            tiles_box.pack_start(pages_events, False, False, 0)
+            self.tile_dots = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                                         halign=Gtk.Align.END, valign=Gtk.Align.CENTER), "quick-dots")
+            self.tile_dots.set_no_show_all(True)
+            self.tiles.add_overlay(self.tile_dots)
+            self.tile_page = 0
+            self.tile_scroll = 0.0
+            self.page_size = TILE_PAGE              # landscape; every tile on one page in portrait (arrange)
+            # A finger's swipe, as the calendar's month: watched in the capture
+            # phase and never claimed, so a tile under the finger keeps its own
+            # touch (a claim halfway lost to the tile's own); the page turns
+            # when the finger lifts, and that touch is no tap on a tile.
+            self.tile_swipe = Gtk.GestureDrag.new(pages_events)
+            self.tile_swipe.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            self.tile_swipe.connect("drag-begin", self.on_tiles_swipe_begin)
+            self.tile_swipe.connect("drag-update", self.on_tiles_swipe_update)
+            self.tile_swipe.connect("drag-end", self.on_tiles_swipe_end)
+            self.tile_swipe.connect("cancel", lambda *_a: setattr(self, "tile_swiping", False))
+            self.tile_swiping = False
             self.wifi = Tile("Wi-Fi", self.toggle_wifi, lambda: self.show_page("wifi"))
             self.bt = Tile("Bluetooth", self.toggle_bluetooth, lambda: self.show_page("bluetooth"))
             self.flight = Tile("Flight mode", self.toggle_flight)
@@ -2799,6 +2895,10 @@ def _make_card(app):
             self.osk = Tile(osk.TITLE, self.toggle_osk)       # On-screen keyboard
             self.osk.set_tooltip_text(osk.TOOLTIP)
             osk.listeners.append(self.on_tablet_change)       # Automatic (a keyboard attached or not, tablet mode) switches it by itself
+            from . import tabletlayout
+            self.layout_tile = Tile(tabletlayout.TITLE, self.toggle_layout)    # always: Automatic in tablet mode, as Keyboard
+            self.layout_tile.set_tooltip_text(tabletlayout.TOOLTIP)
+            tabletlayout.listeners.append(self.on_tablet_change)
             from . import tablet
             self.rotation = Tile(tablet.TITLE, self.toggle_rotation)    # only with an accelerometer
             self.autobright = Tile("Auto brightness", self.toggle_autobright)    # only with a light sensor
@@ -2845,6 +2945,7 @@ def _make_card(app):
             self.output.connect("clicked", lambda _b: self.show_page("output"))
             self.volume_row = SliderRow(self.sliders, 1, self.mute, self.volume, self.output)
             body.pack_start(self.sliders, False, False, 0)
+            self.body = body
             self.stack.add_named(body, "main")
 
             self.wifi_page = WifiPage(self)
@@ -2974,6 +3075,7 @@ def _make_card(app):
         # ---- opening and closing ----
         def shown(self):
             self.show_page("main", animate=False)
+            self.show_tile_page(0, animate=False)      # opens on the first page of tiles
             self.status.listen(self.refresh)
             self.bluetooth.start()
             self.watch_vpns()
@@ -3109,6 +3211,9 @@ def _make_card(app):
             from . import osk
             self.osk.set(osk.ICON, osk.TITLE, osk.is_on())
             wanted.append(self.osk)
+            from . import tabletlayout
+            self.layout_tile.set(tabletlayout.ICON, tabletlayout.TITLE, tabletlayout.active())
+            wanted.append(self.layout_tile)
             from . import tablet
             if tablet.available():
                 if not self.rotation_listening:
@@ -3137,18 +3242,97 @@ def _make_card(app):
                 wanted.append(self.mode)
             if wanted != self.laid_out:
                 self.laid_out = wanted
-                for child in self.tiles.get_children():
-                    self.tiles.remove(child)
-                for i, tile in enumerate(wanted):
-                    self.tiles.attach(tile, i % TILE_COLUMNS, i // TILE_COLUMNS, 1, 1)
-                    tile.show_all()
-                # The grid keeps three columns: a lone tile sits in the first.
-                for i in range(len(wanted), TILE_COLUMNS):
-                    filler = Gtk.Box()
-                    self.tiles.attach(filler, i, 0, 1, 1)
-                    filler.show()
+                self.lay_out_pages(wanted)
             self.tiles.set_visible(bool(wanted))
             self.tiles_line.set_visible(bool(wanted))
+
+        # ---- the tiles' pages ----
+        def lay_out_pages(self, wanted):
+            """WANTED tiles on pages of TILE_PAGE (tile_pages), with a dot
+            a page when there is more than one."""
+            for page in self.tile_pages.get_children():
+                for child in page.get_children():
+                    page.remove(child)                  # the tiles live on; only the pages go
+                self.tile_pages.remove(page)
+                page.destroy()
+            for dot in self.tile_dots.get_children():
+                dot.destroy()
+            chunks = tile_pages(wanted, self.page_size)
+            for n, chunk in enumerate(chunks):
+                grid = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
+                grid.set_valign(Gtk.Align.START)
+                for i, tile in enumerate(chunk):
+                    grid.attach(tile, i % TILE_COLUMNS, i // TILE_COLUMNS, 1, 1)
+                    tile.show_all()
+                # three columns always: a lone tile sits in the first
+                for i in range(len(chunk), TILE_COLUMNS):
+                    filler = Gtk.Box()
+                    grid.attach(filler, i, 0, 1, 1)
+                    filler.show()
+                grid.show()
+                self.tile_pages.add_named(grid, "page%d" % n)
+                dot = css(Gtk.Button(), "quick-dot")
+                dot.set_can_focus(False)
+                dot.set_tooltip_text("Page %d" % (n + 1))
+                dot.connect("clicked", lambda _b, k=n: self.show_tile_page(k))
+                self.tile_dots.pack_start(dot, False, False, 0)
+                dot.show()
+            self.tile_dots.set_visible(len(chunks) > 1)
+            self.show_tile_page(min(self.tile_page, max(0, len(chunks) - 1)), animate=False)
+
+        def show_tile_page(self, n, animate=True):
+            pages = self.tile_pages.get_children()
+            if not pages:
+                return
+            n = max(0, min(int(n), len(pages) - 1))
+            self.tile_page = n
+            if not animate:
+                kind = self.tile_pages.get_transition_type()
+                self.tile_pages.set_transition_type(Gtk.StackTransitionType.NONE)
+            self.tile_pages.set_visible_child(pages[n])
+            if not animate:
+                self.tile_pages.set_transition_type(kind)
+            for i, dot in enumerate(self.tile_dots.get_children()):
+                ctx = dot.get_style_context()
+                (ctx.add_class if i == n else ctx.remove_class)("current")
+
+        def on_tiles_swipe_begin(self, _gesture, _x, _y):
+            self.tile_swiping = False
+            set_tiles_swiped(False)
+
+        def on_tiles_swipe_update(self, gesture, dx, dy):
+            if not self.tile_swiping and swipe_started(dx, dy) and len(self.tile_pages.get_children()) > 1:
+                self.tile_swiping = True
+                set_tiles_swiped(True)                  # no tile tap from this touch
+
+        def on_tiles_swipe_end(self, _gesture, _dx, dy):
+            if self.tile_swiping:
+                self.tile_swiping = False
+                step = page_step(dy)
+                if step:
+                    self.show_tile_page(self.tile_page + step)
+                GLib.idle_add(lambda: set_tiles_swiped(False))    # after the tile's own release
+
+        def on_tiles_scroll(self, _widget, event):
+            """The wheel or two fingers on a touchpad: a page a notch or a gesture."""
+            if len(self.tile_pages.get_children()) < 2:
+                return False
+            step = 0
+            if event.direction == Gdk.ScrollDirection.DOWN:
+                step = 1
+            elif event.direction == Gdk.ScrollDirection.UP:
+                step = -1
+            elif event.direction == Gdk.ScrollDirection.SMOOTH:
+                ok, sx, sy = event.get_scroll_deltas()
+                self.tile_scroll += sy if ok else 0.0
+                if abs(self.tile_scroll) >= 1.0:
+                    step = 1 if self.tile_scroll > 0 else -1
+                    self.tile_scroll = 0.0
+                if event.is_scroll_stop_event():
+                    self.tile_scroll = 0.0
+            if step:
+                self.show_tile_page(self.tile_page + step)
+            return True
 
         def refresh_sliders(self):
             self.busy = True
@@ -3343,6 +3527,37 @@ def _make_card(app):
         def toggle_osk(self):
             from . import osk
             osk.switch("toggle")
+
+        def arrange(self, shade, portrait):
+            """The shade (the tablet layout), and the card a click on the
+            status bar drops down, put the sliders above the tiles and Now
+            playing under the card, as on Android; the taskbar's card keeps
+            Windows 11's order (Now playing above, tiles first)."""
+            # Every tile at once in portrait, where the card is wide (owner,
+            # 2026-12-13: "disable pagination ... in potrait"); pages of 3 x 3
+            # in landscape, the taskbar's card too.
+            size = 0 if (portrait or screen_is_portrait()) else TILE_PAGE
+            if size != self.page_size:
+                self.page_size = size
+                self.laid_out = None                    # laid out again by the next refresh
+            body = self.body
+            if shade or getattr(self, "from_top", False):     # the shade, or dropped from the status bar
+                order = [self.phone, self.phone.line, self.sliders, self.tiles_line, self.tiles]
+                self.cards_box.reorder_child(self.media, 1)
+            else:
+                order = [self.phone, self.phone.line, self.tiles, self.tiles_line, self.sliders]
+                self.cards_box.reorder_child(self.media, 0)
+            for i, child in enumerate(order):
+                body.reorder_child(child, i)
+
+        def shade_own_swipes(self):
+            """In the shade a swipe up over the tiles turns their page (when
+            there is more than one) instead of lifting the shade away."""
+            return [self.tile_pages_events] if len(self.tile_pages.get_children()) > 1 else []
+
+        def toggle_layout(self):
+            from . import tabletlayout
+            tabletlayout.toggle()
 
         def toggle_touchmode(self):
             from . import touchmode

@@ -25,6 +25,7 @@
 /* The bar is frosted: this tint over the compositor's blur of what is behind
  * it ([blur] in wayfire.ini), light here, dark in shell-dark.css. */
 @define-color shell_bar alpha(@theme_bg_color, 0.85);
+@define-color shell_statusbar alpha(@theme_bg_color, 0.85);   /* the tablet layout's status bar: as the taskbar (owner tried 70 %) */
 /* Its glass edge: a faint line along the top that parts it from what is
  * above, and a bright hair line just under it where light catches the
  * glass (shell-dark.css: a lighter line, a fainter shine). */
@@ -698,3 +699,110 @@ menu.kite-menu menuitem:focus {
 window.kite-panel button.show-desktop:focus { outline-offset: 0; }
 /* On an accent fill (a tile that is on) the ring is the text colour on it. */
 .kite-quick .tile-face.on button:focus { outline-color: @shell_on_accent; outline-offset: -3px; }
+
+/* ------------------------------------------- the tablet layout (2026-12-13) */
+
+/* The status bar along the top (kiteshell/statusbar.py), the taskbar's glass
+ * with its edge along the bottom: notification icons | date and time | tray
+ * and status icons. 30 px, its tint 85 % over the Mica as the taskbar's (owner, 2026-12-13). */
+window.kite-statusbar {
+    background-color: transparent;
+    color: @theme_fg_color;
+    font-family: Inter, sans-serif;
+    font-size: 9.5pt;
+}
+window.kite-statusbar .status-bar {
+    background-color: @shell_statusbar;
+    border-bottom: 1px solid @shell_bar_edge;
+    background-clip: border-box;
+    padding: 0 6px;     /* the groups bring their own 8 px */
+}
+window.kite-statusbar .status-clock { font-weight: 600; }
+window.kite-statusbar .status-notes image { color: @theme_fg_color; }
+window.kite-statusbar .status-more { color: @shell_muted; margin-left: -2px; }
+window.kite-statusbar .status-icons { margin-left: 4px; }
+window.kite-statusbar button {
+    min-height: 24px;
+    min-width: 24px;
+    margin: 0;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    box-shadow: none;
+    background-image: none;
+    background-color: transparent;
+    color: @theme_fg_color;
+}
+window.kite-statusbar button:hover { background-color: alpha(@theme_fg_color, 0.06); }
+window.kite-statusbar button:active { background-color: alpha(@theme_fg_color, 0.12); }
+window.kite-statusbar button.tray-item { min-width: 26px; }
+
+/* The shades (popup.py, shade mode): Android's rounder cards over the
+ * darkened, frosted screen. */
+.kite-popup-card.shade { border-radius: 16px; }
+.kite-popup-card.shade.kite-stack { border-radius: 0; }
+.kite-popup-card.shade .kite-subcard { border-radius: 16px; }
+.kite-popup-card.shade .notes-list .note { min-height: 48px; }
+.kite-popup-card.shade .month-day { min-width: 40px; min-height: 40px; }
+/* A shade's cards lie flat on its darkened Mica, as Android's: no soft drop
+ * shadow, only the glass edge's shine (owner: the shadow "looks weird"; it
+ * was taken off while sliding, for the frame rate, and popped back on
+ * landing). */
+.kite-popup-card.shade,
+.kite-popup-card.shade .kite-subcard,
+.kite-popup-card.sliding,
+.kite-popup-card.sliding .kite-subcard { box-shadow: inset 0 1px @shell_glass_shine; }
+.kite-popup-card.shade.kite-stack { box-shadow: none; }
+
+/* The status bar's groups (bell and app icons, the clock, the status icons):
+ * the taskbar's hover pill, kept while their shade is open. */
+window.kite-statusbar button.status-group { min-height: 24px; padding: 0 8px; border-radius: 4px; }
+window.kite-statusbar button.status-group.open { background-color: alpha(@theme_fg_color, 0.09); }
+window.kite-statusbar .status-bell { min-width: 22px; min-height: 24px; }
+window.kite-statusbar .status-badge {
+    min-width: 12px;
+    min-height: 12px;
+    padding: 0 2px;
+    border-radius: 999px;
+    background-color: @shell_accent;
+    color: @shell_on_accent;
+    font-size: 6.5pt;
+    font-weight: 700;
+}
+
+/* Quick settings' tiles in pages of 3 x 3 turning up and down (owner,
+ * 2026-12-13): a column of dots in the tiles' 20 px right margin, the page
+ * shown a longer accent dot, as Windows 11's. */
+.kite-quick .quick-dots { margin-right: 7px; }
+.kite-quick button.quick-dot {
+    min-width: 6px;
+    min-height: 6px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 999px;
+    box-shadow: none;
+    background-image: none;
+    background-color: alpha(@theme_fg_color, 0.25);
+}
+.kite-quick button.quick-dot:hover { background-color: alpha(@theme_fg_color, 0.4); }
+.kite-quick button.quick-dot.current { min-height: 16px; background-color: @shell_accent; }
+eventbox.quick-pages-events { background: none; border: none; box-shadow: none; }
+
+/* The notification shade's clock (owner: "put time on top of notification
+ * like iOS"): the time large and light, the date under it, white on the
+ * shade's darkened Mica. */
+.kite-popup-card.shade .shade-clock { margin: 24px 14px 20px; }   /* room round it (owner: "give some space to time") */
+.kite-popup-card.shade .shade-date { margin-top: 4px; }
+.kite-popup-card.shade .shade-time {
+    font-size: 40pt;
+    font-weight: 300;
+    color: white;
+    text-shadow: 0 1px 3px alpha(black, 0.35);
+}
+.kite-popup-card.shade .shade-date {
+    font-size: 12pt;
+    font-weight: 500;
+    color: alpha(white, 0.92);
+    text-shadow: 0 1px 2px alpha(black, 0.35);
+}

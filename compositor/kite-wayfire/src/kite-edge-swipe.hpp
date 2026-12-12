@@ -12,7 +12,8 @@
 // outwards, or a finger that waits too long ends the watch for that touch.
 //
 // Edges: LEFT (swipe right: Back), RIGHT (swipe left: notifications and the
-// calendar) and BOTTOM (swipe up: Task view).
+// calendar), BOTTOM (swipe up: Task view) and TOP (swipe down: the tablet
+// layout's status bar over a full-screen app, owner 2026-12-13).
 //
 // Back is decided here, on the lift (owner, 2026-12-07, as Android's back
 // gesture): a recognised swipe that is not cancelled is "armed" while the
@@ -20,8 +21,11 @@
 // it lifts armed. Moved back towards the edge below that and lifted, it does
 // nothing. The shell's floating Back indicator shows the same state (it is
 // told armed or not with each move) but never decides. The top edge is left alone
-// (title bars). In a corner both strips are candidates and the direction of
-// the movement decides.
+// (title bars) unless the caller allows it for the touch in down(): kite-edge
+// does so only while a client asked for it and the window in front is full
+// screen (it has no title bar). Its rules are the bottom edge's, downwards.
+// In a corner both strips are candidates and the direction of the movement
+// decides.
 //
 // All positions are in layout pixels; the area is the output the touch screen
 // is mapped to. Times are the touch events' own milliseconds.
@@ -41,6 +45,7 @@ enum class edge_t
     LEFT   = 1,
     RIGHT  = 2,
     BOTTOM = 4,
+    TOP    = 8,
 };
 
 inline const char *edge_name(edge_t e)
@@ -55,6 +60,9 @@ inline const char *edge_name(edge_t e)
 
       case edge_t::BOTTOM:
         return "bottom";
+
+      case edge_t::TOP:
+        return "top";
 
       default:
         return "none";
@@ -125,8 +133,18 @@ class edge_swipe_t
         return config.commit_mm * ppm_;
     }
 
-    /** A finger went down at (X, Y). True when it is being watched. */
-    bool down(int id, uint32_t t, double x, double y)
+    /** (X, Y) lies in the top strip of the area: the caller then decides
+     *  whether the top edge is allowed for this touch (read before down()). */
+    bool in_top_strip(double x, double y) const
+    {
+        return (aw > 0) && (ah > 0) && (x >= ax) && (x < ax + aw) && (y >= ay) && (y < ay + ah) &&
+               (y - ay < strip_px());
+    }
+
+    /** A finger went down at (X, Y). True when it is being watched. The top
+     *  strip is a candidate only when TOP_ALLOWED (else the touch there is
+     *  the app's: title bars). */
+    bool down(int id, uint32_t t, double x, double y, bool top_allowed = false)
     {
         fingers++;
         if (fingers > 1)
@@ -153,6 +171,11 @@ class edge_swipe_t
             if (ay + ah - y <= s)
             {
                 mask |= (int)edge_t::BOTTOM;
+            }
+
+            if (top_allowed && (y - ay < s))
+            {
+                mask |= (int)edge_t::TOP;
             }
         }
 
@@ -209,7 +232,7 @@ class edge_swipe_t
         }
 
         const double need = travel_px();
-        for (edge_t e : {edge_t::BOTTOM, edge_t::LEFT, edge_t::RIGHT})
+        for (edge_t e : {edge_t::BOTTOM, edge_t::LEFT, edge_t::RIGHT, edge_t::TOP})
         {
             if (!(candidates & (int)e))
             {
@@ -330,7 +353,8 @@ class edge_swipe_t
         return dist;
     }
 
-    /** Inward speed at the last movement (px per ms; negative: outwards). */
+    /** Inward speed at the last movement (px per ms; negative: outwards;
+     *  the top edge: positive downwards). */
     double speed_px_ms() const
     {
         return speed;
@@ -383,6 +407,9 @@ class edge_swipe_t
           case edge_t::BOTTOM:
             return y0 - y;
 
+          case edge_t::TOP:
+            return y - y0;
+
           default:
             return 0;
         }
@@ -390,7 +417,7 @@ class edge_swipe_t
 
     double sideways(edge_t e, double x, double y) const
     {
-        return (e == edge_t::BOTTOM) ? std::fabs(x - x0) : std::fabs(y - y0);
+        return ((e == edge_t::BOTTOM) || (e == edge_t::TOP)) ? std::fabs(x - x0) : std::fabs(y - y0);
     }
 };
 

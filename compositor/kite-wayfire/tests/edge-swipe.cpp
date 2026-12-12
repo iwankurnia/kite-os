@@ -1,6 +1,7 @@
 // Checks kite-edge-swipe.hpp, the rules behind kite-edge (touch screen edge
 // swipes). Exit status 0 when every case holds; each failure is printed.
 #include <cstdio>
+#include <string>
 
 #include "kite-edge-swipe.hpp"
 
@@ -215,6 +216,73 @@ int main()
         s.down(0, 0, 4, 764);
         expect(s.motion(0, 50, 70, 762) == R::RECOGNISED, "right from the same corner");
         expect(s.edge() == edge_t::LEFT, "is the left edge");
+        s.up(0);
+    }
+
+    // Swipe down from the top edge (owner, 2026-12-13): only when kite-edge
+    // allows it for the touch (wanted, and a full-screen window in front).
+    {
+        auto s = chromebook();
+        expect(s.in_top_strip(683, 3), "the top strip");
+        expect(!s.in_top_strip(683, 40), "40 px down is outside it");
+        expect(!s.in_top_strip(683, -1), "above the output is not in it");
+        expect(s.down(0, 1000, 683, 3, true), "allowed: a finger in the top strip is watched");
+        expect(s.may_be(edge_t::TOP), "it may be a top-edge swipe");
+        expect(s.motion(0, 1020, 685, 28) == R::WATCHING, "25 px down: not yet");
+        expect(s.motion(0, 1040, 688, 60) == R::RECOGNISED, "57 px down: recognised");
+        expect(s.edge() == edge_t::TOP, "the top edge");
+        expect(std::string(kite::edge_name(s.edge())) == "top", "named \"top\"");
+        expect(s.owns(0), "the touch is the swipe's now");
+        expect(s.motion(0, 1060, 690, 120) == R::SWIPING, "it moves on");
+        expect(s.distance() > 116 && s.distance() < 118, "117 px from where it went down");
+        expect(s.speed_px_ms() > 0, "moving downwards: positive speed");
+        expect(s.motion(0, 1080, 690, 20) == R::SWIPING, "back up most of the way");
+        expect(s.speed_px_ms() < 0, "moving upwards: negative speed");
+        expect(s.up(0), "the lift ends the swipe");
+
+        // Not allowed (switched off, or no full-screen window): the app's.
+        expect(!s.down(0, 2000, 683, 3), "not allowed: the top strip is not watched");
+        expect(!s.may_be(edge_t::TOP), "and it is no top-edge swipe");
+        expect(s.motion(0, 2040, 685, 80) == R::IDLE, "a swipe down stays the app's");
+        expect(!s.up(0), "no swipe on the lift");
+        expect(!s.down(0, 2100, 683, 3, false), "nor with the flag false");
+        s.up(0);
+
+        // Allowed, but upwards (outwards), along the edge or too slow: nothing.
+        s.down(0, 3000, 683, 10, true);
+        expect(s.motion(0, 3040, 800, 12) == R::IDLE, "along the top edge: not a swipe");
+        s.up(0);
+        s.down(0, 4000, 683, 3, true);
+        expect(s.motion(0, 4900, 683, 100) == R::IDLE, "after 900 ms: not a swipe");
+        s.up(0);
+        s.down(0, 5000, 683, 3, true);
+        expect(s.motion(0, 5040, 740, 60) != R::RECOGNISED, "57 down and 57 sideways: too steep");
+        s.up(0);
+
+        // A second finger cancels a recognised top-edge swipe.
+        s.down(0, 6000, 683, 3, true);
+        expect(s.motion(0, 6040, 683, 70) == R::RECOGNISED, "recognised");
+        s.down(1, 6050, 300, 400);
+        expect(s.cancelled() && !s.active(), "a second finger cancels it");
+        s.up(1);
+        expect(!s.up(0), "its lift is no swipe");
+    }
+
+    // The top-right corner: the direction decides (top allowed).
+    {
+        auto s = chromebook();
+        s.down(0, 0, 1362, 4, true);
+        expect(s.may_be(edge_t::TOP) && s.may_be(edge_t::RIGHT), "the corner may be either");
+        expect(s.motion(0, 50, 1360, 70) == R::RECOGNISED, "down from the top-right corner");
+        expect(s.edge() == edge_t::TOP, "is the top edge");
+        s.up(0);
+        s.down(0, 0, 1362, 4, true);
+        expect(s.motion(0, 50, 1295, 6) == R::RECOGNISED, "left from the same corner");
+        expect(s.edge() == edge_t::RIGHT, "is the right edge");
+        s.up(0);
+        s.down(0, 0, 1362, 4);
+        expect(!s.may_be(edge_t::TOP) && s.may_be(edge_t::RIGHT), "top not allowed: only the right edge");
+        expect(s.motion(0, 50, 1360, 70) == R::IDLE, "and a swipe down there is the app's");
         s.up(0);
     }
 

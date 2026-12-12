@@ -1,7 +1,7 @@
 """The shell's application: org.kiteos.Shell, single instance.
 
 It loads the style sheets, registers the actions other programs call
-(`quick-settings`, `calendar`, `close-popups`) and starts the modules one by
+(`quick-settings`, `calendar`, `close-popups`, `tablet-layout`) and starts the modules one by
 one. A module that is missing or fails is named in one log line and left
 out; the rest of the shell runs on.
 
@@ -137,6 +137,7 @@ class Shell(Gtk.Application):
         for name, handler in (("quick-settings", self.on_quick_settings),
                               ("calendar", self.on_calendar),
                               ("close-popups", self.on_close_popups),
+                              ("tablet-layout", self.on_tablet_layout),
                               ("restart", self.on_restart)):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", handler)
@@ -205,6 +206,14 @@ class Shell(Gtk.Application):
             log("calendar: %s: %s" % (type(e).__name__, e))
             if DEBUG:
                 traceback.print_exc()
+
+    def on_tablet_layout(self, _action, _param):
+        """`kite-shell-action tablet-layout`: as the Quick settings tile."""
+        try:
+            from . import tabletlayout
+            tabletlayout.toggle()
+        except Exception as e:
+            log("tablet-layout: %s: %s" % (type(e).__name__, e))
 
     def on_close_popups(self, _action, _param):
         try:

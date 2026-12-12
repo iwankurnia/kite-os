@@ -53,6 +53,14 @@ it) gets its actions "default"/"open" (open the file) and "folder" (show it
 in Files) carried out by the shell itself, so they also work from the list
 after the sender has gone (A1-25).
 
+In the tablet layout (kiteshell/tabletlayout.py, owner 2026-12-13: "drop
+from the top at the center, below date and time") the cards come down from
+under the status bar at the top centre instead, the newest nearest it, as an
+Android tablet's heads-up notifications: a swipe up puts a card away (it
+stays in the list), a swipe sideways dismisses it (out of the list), a tap
+opens it as before (TOP_SWIPE, swipe_outcome). While a shade is open the
+cards are put away and new notifications go straight to the list (shade()),
+as on Android: the list is on screen, a card would show them twice.
 With Reduce motion (kiteshell/motion.py) cards fade in instead of sliding;
 with taskbar auto-hide (kiteshell/autohide.py) they keep the bar's place
 free below them and keep the bar up while they are on screen.
@@ -99,6 +107,7 @@ ROOM = 48                # px of clear window above and left of the stack: the r
 IMAGE = 48
 ANIMATE_MS = 150
 BURST = 2                # this many of one app waiting become one summary card
+TOP_SWIPE = 40           # px a card is swiped up or sideways before it goes when let go
 FILE_HINT = "x-kite-file"
 MAX_IMAGE_BYTES = 16 * 1024 * 1024
 LINK_TAG = re.compile(r"</?a(\s[^>]*)?>")
@@ -550,6 +559,26 @@ _server = None
 _css_loaded = False
 
 
+def swipe_outcome(dx, dy, at_top, width=CARD_WIDTH):
+    """What a card swiped by (DX, DY) px does when let go: "away" (closed,
+    kept in the list: up, the tablet layout's cards only), "dismiss" (out of
+    the list: sideways, a third of its width), or None (it comes back)."""
+    if abs(dx) >= max(TOP_SWIPE, width / 3.0) and abs(dx) > abs(dy):
+        return "dismiss"
+    if at_top and dy <= -TOP_SWIPE and abs(dy) >= abs(dx):
+        return "away"
+    return None
+
+
+def at_top():
+    """Do the cards come down from the top (the tablet layout)?"""
+    try:
+        from . import tabletlayout
+        return tabletlayout.active()
+    except Exception:
+        return False
+
+
 def fullscreen_in_front():
     """Is the window in front full screen? (False when the compositor
     cannot say.)"""
@@ -708,6 +737,12 @@ def _make_server(app):
             self.event.connect("leave-notify-event", self.on_leave)
             self.event.connect("button-release-event", self.on_click)
             self.revealer.add(self.event)
+            self.swiped = False
+            self.swipe = Gtk.GestureDrag.new(self.event)
+            self.swipe.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            self.swipe.connect("drag-begin", self.on_swipe_begin)
+            self.swipe.connect("drag-update", self.on_swipe_update)
+            self.swipe.connect("drag-end", self.on_swipe_end)
             self.fill()
 
         # ---- what it shows ----
@@ -897,7 +932,50 @@ def _make_server(app):
                 self.owner.pause(False)
             return False
 
+        # ---- a finger swipes it away (the tablet layout's cards up, any sideways) ----
+        def on_swipe_begin(self, _g, _x, _y):
+            self.swiped = False
+
+        def on_swipe_update(self, gesture, dx, dy):
+            if not self.swiped:
+                if max(abs(dx), abs(dy)) < 12:
+                    return
+                if abs(dy) > abs(dx) and (dy > 0 or not at_top()):
+                    return                          # down (or up at the bottom): not a swipe
+                self.swiped = True
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                self.owner.pause(True)
+            child = self.event.get_child()
+            if child is None:
+                return
+            width = max(1, child.get_allocated_width())
+            if abs(dx) >= abs(dy):
+                child.set_margin_start(int(max(0, dx)))
+                child.set_margin_end(int(max(0, -dx)))
+                child.set_opacity(max(0.15, 1.0 - abs(dx) / float(width)))
+            else:
+                child.set_opacity(max(0.15, 1.0 + dy / float(TOP_SWIPE * 3)))
+
+        def on_swipe_end(self, _g, dx, dy):
+            if not self.swiped:
+                return
+            self.owner.pause(False)
+            child = self.event.get_child()
+            outcome = swipe_outcome(dx, dy, at_top(),
+                                    child.get_allocated_width() if child is not None else CARD_WIDTH)
+            if outcome == "dismiss":
+                self.owner.dismiss(self.note.id)
+            elif outcome == "away":
+                self.owner.close(self.note.id, EXPIRED)     # off the screen, still in the list
+            elif child is not None:
+                child.set_margin_start(0)
+                child.set_margin_end(0)
+                child.set_opacity(1.0)
+
         def on_click(self, _w, event):
+            if self.swiped:
+                self.swiped = False
+                return True                         # the end of a swipe, not a click
             if event.button == 1:
                 self.owner.invoke(self.note.id, "default")
             elif event.button in (2, 3):
@@ -918,6 +996,8 @@ def _make_server(app):
             self.watch_apps()
             self.cards = {}                   # id -> Card
             self.win = None
+            self.top = False                  # the cards come down from the top (the tablet layout)
+            self.shading = False              # a full-screen shade is open: no cards (shade())
             self.box = None
             self.paused = False               # no card's time runs (hovered or suppressed)
             self.hovered = False              # the pointer is on a card
@@ -1164,17 +1244,60 @@ def _make_server(app):
             in front of everything, also over an open quick settings or
             calendar (owner, 2026-12-08: it used to wait unseen until the
             pop-up closed). While the pop-up is open its time waits (start_timer)."""
+            if self.shading:
+                self.close(note.id, EXPIRED)        # in the open shade's list already
+                return
             win = self.window()
             from . import autohide
-            self.box.set_margin_bottom(GAP + autohide.room())
+            self.place_window()
+            if not self.top:
+                self.box.set_margin_bottom(GAP + autohide.room())
             self.cancel_hide()
             card = Card(self, note)
             self.cards[note.id] = card
             self.box.pack_start(card.revealer, False, False, 0)
+            if self.top:
+                # the newest nearest the status bar, coming down from it
+                self.box.reorder_child(card.revealer, 0)
+                if card.revealer.get_transition_type() != Gtk.RevealerTransitionType.CROSSFADE:
+                    card.revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
             card.revealer.show_all()
             self.show_window()
             card.revealer.set_reveal_child(True)
             card.start_timer()
+
+        def place_window(self):
+            """Bottom right above the taskbar, or the top centre under the
+            status bar (the tablet layout); changed only while no card shows."""
+            top = at_top()
+            if self.win is None or top == self.top:
+                return
+            if self.win.get_visible() and self.cards:
+                return                              # not under cards on screen; the next ones
+            self.top = top
+            if GtkLayerShell.is_supported():
+                GtkLayerShell.set_anchor(self.win, GtkLayerShell.Edge.BOTTOM, not top)
+                GtkLayerShell.set_anchor(self.win, GtkLayerShell.Edge.RIGHT, not top)
+                GtkLayerShell.set_anchor(self.win, GtkLayerShell.Edge.TOP, top)
+                # no margin: the surface already starts under the status bar
+                # (it keeps out of the bar's exclusive zone); the bar's height
+                # on top of that put the cards 32 px too low (owner: "too far")
+                GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.TOP, 0)
+            for ctx in (self.win.get_style_context(),):
+                (ctx.add_class if top else ctx.remove_class)("top")     # rounder, as the shades' cards
+            path = self.shadow.get_path().copy()
+            (path.iter_add_class if top else path.iter_remove_class)(0, "top")
+            self.shadow.set_path(path)
+            if top:
+                self.box.set_margin_top(GAP)
+                self.box.set_margin_start(ROOM)
+                self.box.set_margin_end(ROOM)
+                self.box.set_margin_bottom(ROOM)
+            else:
+                self.box.set_margin_top(ROOM)
+                self.box.set_margin_start(ROOM)
+                self.box.set_margin_end(GAP)
+                self.box.set_margin_bottom(GAP)
 
         def show_window(self):
             win = self.win
@@ -1202,6 +1325,15 @@ def _make_server(app):
                               self.win is not None and self.win.get_visible())
             except Exception as e:
                 print("kiteshell.notify: %s" % e, file=sys.stderr)
+
+        def shade(self, on):
+            """kiteshell.popup: a full-screen shade opened (ON) or closed. The
+            cards on screen are put away (they stay in the list it shows) and
+            new ones go straight to the list until it closes."""
+            self.shading = bool(on)
+            if self.shading:
+                for note_id in list(self.cards):
+                    self.close(note_id, EXPIRED)
 
         def suppress(self, on):
             """kiteshell.popup: a panel pop-up opened (ON) or closed. The

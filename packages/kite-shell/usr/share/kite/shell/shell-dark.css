@@ -19,6 +19,7 @@
 
 /* shell.css */
 @define-color shell_bar alpha(@kite_dark_page, 0.85);   /* frosted, as in shell.css */
+@define-color shell_statusbar alpha(@kite_dark_page, 0.85);   /* the status bar's, as in shell.css */
 @define-color shell_bar_edge alpha(white, 0.14);        /* the glass edge, as in shell.css */
 @define-color shell_bar_shine alpha(white, 0.05);
 /* start.css: the drawer's glass edge (its tint follows @theme_bg_color by itself) */
