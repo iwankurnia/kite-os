@@ -89,20 +89,158 @@ def test_next_exposure_aims_and_stays_in_range():
     assert cl.next_exposure(5, 250, 3, 2047) == 3
 
 
-def test_measure_puts_exposure_back_before_auto(monkeypatch):
+class FakeCamera:
+    """The controls of one camera: v4l2-ctl --list-ctrls reads them back and
+    set_ctrl changes them, as a UVC driver does."""
+
+    def __init__(self, auto=3, exposure=166, refuse=()):
+        self.auto, self.exposure, self.refuse, self.calls = auto, exposure, set(refuse), []
+
+    def run(self, args, binary=False):
+        camera = self
+
+        class Done:
+            returncode = 0
+            stdout = CTRLS.replace("value=3 (Aperture", "value=%d (Aperture" % camera.auto) \
+                          .replace("default=250 value=166", "default=250 value=%d" % camera.exposure)
+        return Done()
+
+    def set_ctrl(self, dev, name, value):
+        self.calls.append((name, value))
+        if name in self.refuse:
+            return False
+        if name == "auto_exposure":
+            self.auto = value
+        elif name == "exposure_time_absolute":
+            self.exposure = value
+        return True
+
+
+def fake_camera(monkeypatch, tmp_path, grab=None, **kw):
+    """A FakeCamera wired into camlight, notes in TMP_PATH/run, and the
+    camera's sysfs name under TMP_PATH/sys."""
+    cam = FakeCamera(**kw)
+    (tmp_path / "run").mkdir()
+    fake_v4l(tmp_path / "sys", FUJITSU)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    monkeypatch.setenv("KITE_SYS", str(tmp_path / "sys"))
+    monkeypatch.setattr(cl, "run", cam.run)
+    monkeypatch.setattr(cl, "set_ctrl", cam.set_ctrl)
+    monkeypatch.setattr(cl, "grab", grab or (lambda dev, skip: bytes([110, 128]) * 8))
+    return cam
+
+
+def note_file(tmp_path, node="video2"):
+    return tmp_path / "run" / ("kite-camlight-%s.json" % node)
+
+
+def test_measure_puts_exposure_back_before_auto(monkeypatch, tmp_path):
     # A UVC driver ignores an exposure written while auto exposure is on
     # (flags=inactive), so the saved exposure must go back first (seen on
     # the Fujitsu's two cameras, 2026-12-07).
-    calls = []
+    cam = fake_camera(monkeypatch, tmp_path)
+    cl.measure("/dev/video2")
+    assert cam.calls[-2:] == [("exposure_time_absolute", 166), ("auto_exposure", 3)]
+    assert (cam.auto, cam.exposure) == (3, 166)
+    assert not note_file(tmp_path).exists()          # put back: nothing left to heal
 
-    class Done:
-        returncode, stdout = 0, CTRLS
 
-    monkeypatch.setattr(cl, "run", lambda args, binary=False: Done())
+def test_settings_are_noted_before_the_camera_is_changed(monkeypatch, tmp_path):
+    seen = []
+
+    def grab(dev, skip):
+        seen.append(note_file(tmp_path).exists())
+        return bytes([110, 128]) * 8
+
+    fake_camera(monkeypatch, tmp_path, grab=grab)
+    cl.measure("/dev/video2")
+    assert seen == [False, True]                      # not for the busy check; yes once manual
+
+
+def test_a_killed_reading_is_healed_by_the_next(monkeypatch, tmp_path):
+    # The Fujitsu's front camera, 2026-12-12: a reading stopped half-way
+    # left it on manual exposure (dark in every app), and each later reading
+    # took manual for the camera's own setting and kept it so.
+    def killed(dev, skip):
+        if skip > 1:                                  # the first frame after going manual
+            raise KeyboardInterrupt                   # stands in for SIGKILL: no clean-up
+        return bytes([110, 128]) * 8
+
+    cam = fake_camera(monkeypatch, tmp_path, grab=killed)
+    put_back = cl._put_back
+    monkeypatch.setattr(cl, "_put_back", lambda dev, saved: None)     # killed: never runs
+    try:
+        cl.measure("/dev/video2")
+    except KeyboardInterrupt:
+        pass
+    assert cam.auto == 1 and note_file(tmp_path).exists()
+
+    cam = FakeCamera(auto=1, exposure=626)            # as the stuck camera was found
+    monkeypatch.setattr(cl, "_put_back", put_back)
+    monkeypatch.setattr(cl, "run", cam.run)
+    monkeypatch.setattr(cl, "set_ctrl", cam.set_ctrl)
     monkeypatch.setattr(cl, "grab", lambda dev, skip: bytes([110, 128]) * 8)
-    monkeypatch.setattr(cl, "set_ctrl", lambda dev, name, value: calls.append((name, value)))
-    cl.measure("/dev/video0")
-    assert calls[-2:] == [("exposure_time_absolute", 166), ("auto_exposure", 3)]
+    cl.measure("/dev/video2")
+    assert cam.calls[:2] == [("exposure_time_absolute", 166), ("auto_exposure", 3)]   # healed first
+    assert cam.calls[-2:] == [("exposure_time_absolute", 166), ("auto_exposure", 3)]  # and kept so
+    assert not note_file(tmp_path).exists()
+
+
+def test_sigterm_mid_reading_puts_the_settings_back(monkeypatch, tmp_path):
+    import signal
+
+    def stopped(dev, skip):
+        if skip > 1:
+            os.kill(os.getpid(), signal.SIGTERM)      # kite-shell's session ending
+        return bytes([110, 128]) * 8
+
+    cam = fake_camera(monkeypatch, tmp_path, grab=stopped)
+    old = signal.signal(signal.SIGTERM, cl._stop)
+    try:
+        cl.measure("/dev/video2")
+        raise AssertionError("SIGTERM did not stop the reading")
+    except SystemExit as e:
+        assert e.code == 128 + signal.SIGTERM
+    finally:
+        signal.signal(signal.SIGTERM, old)
+    assert (cam.auto, cam.exposure) == (3, 166)
+    assert not note_file(tmp_path).exists()
+
+
+def test_a_refused_write_keeps_the_note_for_next_time(monkeypatch, tmp_path):
+    cam = fake_camera(monkeypatch, tmp_path, refuse={"auto_exposure"})
+    cl.measure("/dev/video2")
+    assert note_file(tmp_path).exists()
+    cam.refuse.clear()
+    assert cl.heal("/dev/video2") is True
+    assert cam.auto == 3 and not note_file(tmp_path).exists()
+
+
+def test_a_note_about_another_camera_is_dropped_untouched(monkeypatch, tmp_path):
+    cam = fake_camera(monkeypatch, tmp_path, auto=1)
+    note_file(tmp_path).write_text('{"camera": "USB Webcam", "controls": [["auto_exposure", 3]]}')
+    assert cl.heal("/dev/video2") is False
+    assert cam.calls == [] and cam.auto == 1 and not note_file(tmp_path).exists()
+
+
+def test_an_unreadable_note_is_dropped(monkeypatch, tmp_path):
+    cam = fake_camera(monkeypatch, tmp_path)
+    note_file(tmp_path).write_text("{half a note")
+    assert cl.heal("/dev/video2") is False
+    assert cam.calls == [] and not note_file(tmp_path).exists()
+
+
+def test_no_note_no_writes(monkeypatch, tmp_path):
+    cam = fake_camera(monkeypatch, tmp_path)
+    assert cl.heal("/dev/video2") is False
+    assert cam.calls == []
+
+
+def test_importing_leaves_the_signals_alone():
+    # autobright imports this module inside kite-shell: only main() may
+    # change how the process takes SIGTERM.
+    import signal
+    assert signal.getsignal(signal.SIGTERM) is not cl._stop
 
 
 FUJITSU = {"video0": ("FJ 5M Camera: FJ 5M Camera", 0), "video1": ("FJ 5M Camera: FJ 5M Camera", 1),

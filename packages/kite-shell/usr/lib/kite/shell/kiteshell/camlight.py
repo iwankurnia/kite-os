@@ -6,7 +6,10 @@ Run as a program it opens the colour camera for a moment, fixes the exposure,
 aims the picture at mid grey and prints the light as a log2 value:
 light = log2(mean / exposure seconds), mean of the luma 0..1. A lit room reads
 about 4 to 6; a dark one below 0. Cameras differ, which is what Settings >
-Display > Calibrate is for. The camera's own settings are put back afterwards.
+Display > Calibrate is for. The camera's own settings are put back afterwards,
+also when the reading is stopped: they are noted in $XDG_RUNTIME_DIR first, and
+the next reading puts back what a killed one left (a camera left on manual
+exposure looks dark in every other app).
 
 Usage: camlight.py [NAME], NAME a camera as named_cameras() gives it.
 Exit status: 0 printed a value, 1 no usable camera, 3 the camera is busy
@@ -16,9 +19,11 @@ Uses v4l2-ctl (v4l-utils, on the ISO). Nothing runs in between measurements:
 autobright starts this only at sign-in, unlock, wake and "Measure now".
 """
 
+import json
 import math
 import os
 import re
+import signal
 import subprocess
 import sys
 
@@ -192,7 +197,79 @@ def run(args, binary=False):
 
 
 def set_ctrl(dev, name, value):
-    run(["-d", dev, "--set-ctrl=%s=%d" % (name, value)])
+    """True when v4l2-ctl took the value."""
+    return run(["-d", dev, "--set-ctrl=%s=%d" % (name, value)]).returncode == 0
+
+
+# ------------------------------------------- the settings a reading found --
+def state_dir():
+    """Where a reading notes the camera's own settings: the user's runtime
+    folder, emptied at sign-out and shutdown."""
+    return os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+
+
+def _state_path(dev):
+    return os.path.join(state_dir(), "kite-camlight-%s.json" % os.path.basename(dev))
+
+
+def _camera_label(dev):
+    return _read(os.path.join(os.environ.get("KITE_SYS", "/sys"), "class", "video4linux",
+                              os.path.basename(dev), "name"))
+
+
+def _note(dev, saved):
+    """Note SAVED ({exposure name: value, auto name: value}, exposure first)
+    before the camera is changed. A note that cannot be written is logged:
+    the reading still puts the settings back unless it is killed."""
+    path = _state_path(dev)
+    try:
+        with open(path + ".new", "w", encoding="utf-8") as f:
+            json.dump({"camera": _camera_label(dev), "controls": list(saved.items())}, f)
+        os.replace(path + ".new", path)
+    except OSError as e:
+        log("cannot note the camera's settings: %s" % e)
+
+
+def _put_back(dev, saved):
+    """Write SAVED back in its order; forget the note only when every value
+    was taken, so a failed write is tried again by the next reading."""
+    ok = all([set_ctrl(dev, name, value) for name, value in saved.items()])
+    if ok:
+        try:
+            os.unlink(_state_path(dev))
+        except OSError:
+            pass
+    return ok
+
+
+def heal(dev):
+    """Put back what a reading that was stopped (killed, signed out mid-way)
+    left on DEV. True when there was a note and it was put back."""
+    path = _state_path(dev)
+    try:
+        with open(path, encoding="utf-8") as f:
+            note = json.load(f)
+        saved = {str(name): int(value) for name, value in note["controls"]}
+        camera = note.get("camera", "")
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, TypeError, KeyError):
+        log("dropping an unreadable note %s" % path)
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return False
+    if camera != _camera_label(dev):
+        # Another camera has this node now: the note is not about it.
+        log("dropping the note for %r: %s is %r now" % (camera, dev, _camera_label(dev)))
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return False
+    log("%s: putting back the settings a stopped reading left" % dev)
+    return _put_back(dev, saved)
 
 
 def grab(dev, skip):
@@ -212,6 +289,7 @@ def grab(dev, skip):
 
 def measure(dev):
     """The light value, or raises LookupError (busy or unusable)."""
+    heal(dev)                       # before reading the controls it would save
     ctrls = parse_ctrls(run(["-d", dev, "--list-ctrls"]).stdout)
     exp = ctrls.get("exposure_time_absolute") or ctrls.get("exposure_absolute")
     auto = ctrls.get("auto_exposure") or ctrls.get("exposure_auto")
@@ -224,8 +302,11 @@ def measure(dev):
         raise LookupError("this camera's exposure cannot be set")
     exp_name = "exposure_time_absolute" if "exposure_time_absolute" in ctrls else "exposure_absolute"
     auto_name = "auto_exposure" if "auto_exposure" in ctrls else "exposure_auto"
-    saved = (auto["value"], exp["value"])
+    # Exposure first, while it is still manual: once auto exposure is back
+    # on, the driver marks the exposure inactive and ignores the write.
+    saved = {exp_name: exp["value"], auto_name: auto["value"]}
     exposure = max(exp["min"], min(exp["max"], exp["value"] or 100))
+    _note(dev, saved)
     try:
         set_ctrl(dev, auto_name, 1)                 # manual
         mean = 0.0
@@ -243,15 +324,20 @@ def measure(dev):
             exposure = better
         return light_value(mean, exposure)
     finally:
-        # Exposure first, while it is still manual: once auto exposure is back
-        # on, the driver marks the exposure inactive and ignores the write.
-        set_ctrl(dev, exp_name, saved[1])
-        set_ctrl(dev, auto_name, saved[0])
+        _put_back(dev, saved)
+
+
+def _stop(signum, _frame):
+    # SIGTERM and SIGHUP end Python without running `finally`; leave through
+    # SystemExit instead, so measure() puts the camera's settings back.
+    raise SystemExit(128 + signum)
 
 
 def main(argv):
     """camlight.py [NAME]: measure with the camera of that name (as
     named_cameras gives it), or the one that faces the user."""
+    for signum in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, _stop)
     dev = find_camera(name=argv[1] if len(argv) > 1 else None)
     if dev is None:
         log("no colour camera")
