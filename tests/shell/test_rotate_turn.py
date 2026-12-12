@@ -59,7 +59,7 @@ def test_rotate_waits_for_the_copy_only_when_the_plugin_took_it(monkeypatch, tmp
 
 def test_the_plugin_is_built_described_and_loaded_beside_ipc():
     meson = read(SRC, "meson.build")
-    assert "'kite-edge', 'kite-rotate']" in meson                          # the IPC group (nlohmann)
+    assert "'kite-edge', 'kite-rotate'," in meson                          # the IPC group (nlohmann)
     assert "test('turn', turn)" in meson
     plugin = ET.parse(os.path.join(SRC, "metadata", "kite-rotate.xml")).getroot().find("plugin")
     assert plugin.get("name") == "kite-rotate"

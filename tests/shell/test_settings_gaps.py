@@ -188,14 +188,30 @@ def test_idle_conf_is_read_by_the_shell_side(home):
 
 
 def test_button_choices(home):
-    assert power.buttons() == {"POWER_BUTTON": "ask", "LID_CLOSE": "sleep"}
+    assert power.buttons() == {"POWER_BUTTON": "ask", "POWER_TWICE": "nothing", "POWER_HOLD": "nothing",
+                               "LID_CLOSE": "sleep", "POWER_TWICE_SEEN": False, "POWER_HOLD_SEEN": False}
     power.set_button("POWER_BUTTON", "hibernate")
     power.set_button("LID_CLOSE", "nothing")
-    assert power.buttons() == {"POWER_BUTTON": "hibernate", "LID_CLOSE": "nothing"}
-    util.write_conf(power.buttons_path(), POWER_BUTTON="explode")
-    assert power.buttons()["POWER_BUTTON"] == "ask"
+    power.set_button("POWER_TWICE", "lock")
+    got = power.buttons()
+    assert (got["POWER_BUTTON"], got["LID_CLOSE"], got["POWER_TWICE"]) == ("hibernate", "nothing", "lock")
+    util.write_conf(power.buttons_path(), POWER_BUTTON="explode", POWER_HOLD="explode")
+    assert power.buttons()["POWER_BUTTON"] == "ask" and power.buttons()["POWER_HOLD"] == "nothing"
     offered = [c for c, _ in power.choices_offered(power.POWER_BUTTON_CHOICES, "no")]
-    assert "hibernate" not in offered and offered[0] == "ask"
+    assert "hibernate" not in offered and offered[0] == "ask" and "lock" in offered
+    assert "lock" not in [c for c, _ in power.LID_CHOICES]             # the lid has no lock choice
+
+
+def test_what_the_button_can_do_is_remembered(home):
+    got = power.buttons()
+    assert got["POWER_HOLD_SEEN"] is False and got["POWER_TWICE_SEEN"] is False
+    power.set_button("POWER_BUTTON", "lock")
+    power.set_seen("hold")
+    got = power.buttons()
+    assert got["POWER_HOLD_SEEN"] is True and got["POWER_TWICE_SEEN"] is False
+    power.set_seen("twice")
+    got = power.buttons()
+    assert got["POWER_TWICE_SEEN"] is True and got["POWER_BUTTON"] == "lock"     # the other lines stay
     assert "hibernate" in [c for c, _ in power.choices_offered(power.LID_CHOICES, "yes")]
 
 
