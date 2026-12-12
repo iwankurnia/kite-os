@@ -183,10 +183,11 @@ def make_app():
             low, high = Gtk.Box.do_get_preferred_width(self)
             return low, max(high, self.width)
 
-    def page(box, width, margin):
+    def page(box, width, margin, scroll=True):
         """BOX in a centred column WIDTH px wide (as kiteui.page), which
         scrolls when the window is shorter than it (a narrow window stacks
-        each row's choices under its words, so the page grows taller)."""
+        each row's choices under its words, so the page grows taller).
+        SCROLL=False: never scrolls; BOX must shrink to the window itself."""
         column = Column(width)
         for side in ("top", "bottom", "start", "end"):
             getattr(column, "set_margin_" + side)(margin)
@@ -194,6 +195,8 @@ def make_app():
         column.set_halign(Gtk.Align.CENTER)
         column.set_hexpand(True)
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                      vscrollbar_policy=(Gtk.PolicyType.AUTOMATIC if scroll
+                                                         else Gtk.PolicyType.NEVER),
                                       propagate_natural_width=True, propagate_natural_height=True)
         scroller.add(column)
         scroller.get_child().set_shadow_type(Gtk.ShadowType.NONE)
@@ -209,50 +212,59 @@ def make_app():
         return row
 
     class Picture(Gtk.DrawingArea):
-        """The picture just taken, fitted into at most WIDTH x HEIGHT and
-        never wider than the window lets it be (it shrinks with it)."""
+        """The picture just taken, fitted whole into the room it is given:
+        WIDTH x HEIGHT at the most to start with, more in a bigger window,
+        down to MIN_HEIGHT in a short one. A long (tall) screenshot shrinks to
+        the window's height instead of making the page scroll (owner,
+        2026-12-13: "just fit that in the window instead of scrolling").
+        Never drawn larger than the screenshot itself."""
+        MIN_HEIGHT = 64
 
         def __init__(self, width, height):
             super().__init__()
             self.box = (width, height)
             self.pixbuf = None
+            self.full = (0, 0)          # the screenshot's own size
             self.connect("draw", self._draw)
 
-        def set_from_pixbuf(self, pixbuf):
+        def set_from_pixbuf(self, pixbuf, full=None):
             self.pixbuf = pixbuf
+            self.full = full or ((pixbuf.get_width(), pixbuf.get_height()) if pixbuf else (0, 0))
             self.queue_resize()
 
-        def _size(self):
-            if self.pixbuf is None:
+        def _fit(self, room_w, room_h):
+            """The screenshot's size fitted into ROOM_W x ROOM_H (never enlarged)."""
+            fw, fh = self.full
+            if not fw or not fh:
                 return 0, 0
-            pw, ph = self.pixbuf.get_width(), self.pixbuf.get_height()
-            k = min(1.0, self.box[0] / max(1, pw), self.box[1] / max(1, ph))
-            return int(pw * k), int(ph * k)
+            k = min(1.0, room_w / fw, room_h / fh)
+            return max(1, int(fw * k)), max(1, int(fh * k))
 
         def do_get_request_mode(self):
             return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
 
         def do_get_preferred_width(self):
-            w = self._size()[0]
+            w = self._fit(*self.box)[0]
             return min(w, 120), w
 
         def do_get_preferred_height_for_width(self, width):
-            w, h = self._size()
-            h = int(h * min(1.0, width / max(1, w))) if w else 0
-            return h, h
+            if self.pixbuf is None:
+                return 0, 0
+            h = self._fit(min(width, self.box[0]), self.box[1])[1]
+            return min(h, self.MIN_HEIGHT), h
 
         def do_get_preferred_height(self):
-            h = self._size()[1]
-            return h, h
+            h = self._fit(*self.box)[1]
+            return min(h, self.MIN_HEIGHT), h
 
         def _draw(self, _widget, cr):
             if self.pixbuf is None:
                 return False
             aw, ah = self.get_allocated_width(), self.get_allocated_height()
+            w, h = self._fit(aw, ah)
             pw, ph = self.pixbuf.get_width(), self.pixbuf.get_height()
-            k = min(aw / max(1, pw), ah / max(1, ph))
-            cr.translate((aw - pw * k) / 2.0, (ah - ph * k) / 2.0)
-            cr.scale(k, k)
+            cr.translate((aw - w) / 2.0, (ah - h) / 2.0)
+            cr.scale(w / max(1, pw), h / max(1, ph))
             Gdk.cairo_set_source_pixbuf(cr, self.pixbuf, 0, 0)
             cr.paint()
             return False
@@ -372,7 +384,10 @@ def make_app():
         def _build_result(self):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
             self.preview = Picture(480, 270)
-            self.preview.set_halign(Gtk.Align.CENTER)
+            # all the room the page has: a tall screenshot fills the height,
+            # a short window makes it smaller, never a scroll bar
+            self.preview.set_halign(Gtk.Align.FILL)
+            self.preview.set_valign(Gtk.Align.FILL)
             frame = kiteui.card_box(self.preview, padding=8)
             kiteui.add_class(frame, "kite-shot-frame")
             box.pack_start(frame, True, True, 0)
@@ -390,7 +405,7 @@ def make_app():
             self.save_as_button.connect("clicked", lambda *_: self.save_as())
             box.pack_start(button_row((self.save_button, self.copy_button, self.open_button,
                                        self.save_as_button)), False, False, 0)
-            return page(box, width=520, margin=20)
+            return page(box, width=520, margin=20, scroll=False)
 
         def _build_recording(self):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -570,9 +585,10 @@ def make_app():
                 return
             self.drop_temp()
             self.temp, self.saved_path = path, None
-            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 480, 270, True)
+            # sharp enough for a big window, small enough to keep in memory
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 1600, 1600, True)
             full = GdkPixbuf.Pixbuf.get_file_info(path)
-            self.preview.set_from_pixbuf(pb)
+            self.preview.set_from_pixbuf(pb, (full[1], full[2]))
             self.caption.set_text("%d × %d  ·  not saved yet" % (full[1], full[2]))
             self.set_centre(None)
             self.header.set_title("Screenshot taken")
