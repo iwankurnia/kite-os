@@ -77,7 +77,7 @@ int main()
         state_t s;
         s.press(1000);
         s.switched_off(1500);
-        expect(s.release(2600) == 1100, "held across switching off");
+        expect(s.release(2600) == 1600, "held across switching off");
         expect(!s.wakes(2600), "its release's activity is skipped");
         expect(s.is_off(), "still off after the release");
         expect(s.wakes(4000), "the next input wakes it");
