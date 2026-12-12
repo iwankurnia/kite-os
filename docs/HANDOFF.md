@@ -1786,6 +1786,24 @@ desktop counted as visible (`src/view/wlr-surface-node.cpp`, `compute_visibility
 - **Battery:** saves; nothing new runs. Covered windows stop drawing (and stop making the compositor
   draw) until part of them shows again.
 
+## Screenshot: a long screenshot fits the window (2026-12-13, kite-shell 2.1.29, branch wip/screenshot-fit, not released)
+
+Owner: "on screenshot app when take long screenshot, just fit that in the window instead of scrolling".
+- **Cause:** the result page's picture always asked for its full fitted size (up to 480 x 270) and the
+  page scrolled whenever the window was shorter than picture + caption + buttons. After a capture the
+  window keeps the capture page's height (about 351 at 640 wide), so a tall capture was cut off at the top
+  with a scroll bar; and it was loaded at 480 x 270, so it stayed tiny in a big window.
+- **Fix:** the result page never scrolls (`page(..., scroll=False)`); `Picture` fills the room left
+  (down to `MIN_HEIGHT` 64) and draws the whole screenshot fitted inside it, never larger than the
+  screenshot itself; loaded at up to 1600 x 1600 so it stays sharp when the window is bigger.
+- **Checked on screen** with a 1080 x 4200 test picture fed to the result page (no capture taken): at
+  640 x 351 the old page scrolled and cut the top, the new one shows it whole; 360 x 400 and 700 x 760
+  fit too (it grows with the window). The result page's minimum height is now 239 (it was 68 with the
+  scroll), still within 360 x 400.
+- **Tests:** test_apps_screenshot.py adds a source test for the no-scroll result page; screenshot (9),
+  screen recording (56) and tooltip tests pass.
+- **Battery:** none.
+
 ## Open to-do list
 
 0. **Now (2026-12-12):** the 2.x line (branch `v2.x`) is where work goes on.

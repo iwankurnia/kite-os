@@ -74,3 +74,20 @@ def test_user_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(shots.subprocess, "run", no_xdg_user_dir)
     assert shots.user_dir("VIDEOS", "Videos", {"XDG_VIDEOS_DIR": "/v"}, str(tmp_path)) == "/v"
     assert shots.user_dir("NOSUCHKIND", "Fallback", {}, str(tmp_path)) == os.path.join(str(tmp_path), "Fallback")
+
+
+def test_result_page_fits_a_long_screenshot_instead_of_scrolling():
+    """Owner, 2026-12-13: "when take long screenshot, just fit that in the
+    window instead of scrolling". The result page never scrolls; the picture
+    takes the room left beside the caption and buttons (down to MIN_HEIGHT)
+    and is drawn whole inside it, from a copy big enough to stay sharp."""
+    app = os.path.join(os.path.dirname(__file__), "..", "..", "packages", "kite-shell", "usr", "lib",
+                       "kite", "apps", "kite-screenshot-app")
+    with open(app, encoding="utf-8") as f:
+        text = f.read()
+    result = text[text.index("def _build_result(self):"):text.index("def _build_recording(self):")]
+    assert "page(box, width=520, margin=20, scroll=False)" in result
+    assert "self.preview.set_valign(Gtk.Align.FILL)" in result
+    picture = text[text.index("class Picture(Gtk.DrawingArea):"):text.index("class Shooter(kiteui.Window):")]
+    assert "MIN_HEIGHT" in picture and "return min(h, self.MIN_HEIGHT), h" in picture
+    assert "new_from_file_at_scale(path, 1600, 1600, True)" in text
