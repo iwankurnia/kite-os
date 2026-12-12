@@ -498,6 +498,18 @@ def taskbar_align(path=None):
     return "left" if value == "left" else "center"
 
 
+def start_align():
+    """Where Start opens: as the taskbar is aligned, but always in the middle
+    over the tablet layout's dock (kiteshell/tabletlayout)."""
+    try:
+        from . import tabletlayout
+        if tabletlayout.active():
+            return "center"
+    except Exception:
+        pass
+    return taskbar_align()
+
+
 def drawer_x(align, monitor_width, width=WIDTH, gap=GAP):
     """The drawer's left edge: centred on the monitor, or GAP from the left
     edge with a left-aligned taskbar; never off the monitor."""
@@ -790,7 +802,9 @@ def _make_start(app):
                 GtkLayerShell.set_monitor(self.window, monitor)
                 geometry = monitor.get_geometry()
                 height = drawer_height(geometry.height)
-                self.card.set_margin_start(drawer_x(taskbar_align(), geometry.width))
+                # the tablet layout's dock is always centred: Start opens over
+                # its middle, whatever the taskbar's alignment (owner, 2026-12-13)
+                self.card.set_margin_start(drawer_x(start_align(), geometry.width))
             else:
                 height = HEIGHT
             from . import autohide, motion
