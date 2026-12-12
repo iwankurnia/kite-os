@@ -1623,6 +1623,11 @@ screen locked and off, a press of the power button turns the screen on".
   screen-off, the idle timer's too, and the pen with the finger (both his picks). kite-power-key switches
   touch, tablet and tablet-pad devices off at libinput (`set_enabled(false)`), so a touch neither acts nor
   wakes the screen; keys, the touchpad and the power button still wake it.
+  **Checked live on the Fujitsu (2026-12-12, after a sign-out: Wayfire keeps an unloaded plug-in's old code
+  mapped, so a reload is not enough):** locked and unlocked, touch and pen did nothing on a dark screen; the
+  compositor had the Wacom pen and finger devices (event3, event4) open while lit and closed while dark
+  (`/proc/<wayfire>/fd`); the power button on a dark unlocked screen only lit it (no lock, no menu); a key or
+  the touchpad woke it as meant. The idle timer's screen-off was not waited out (same signal path).
 - **New plug-in kite-power-key** (README section): press/release with `screen_was_off` and `held_ms`, and
   `screen-off` until the next input. The shell (`KeyWatch`) uses it when it is loaded and falls back to
   Wayfire's key binding (press only, no screen off: "Ask me" sleeps on the lock screen as before, "Lock"
