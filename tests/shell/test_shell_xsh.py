@@ -622,10 +622,41 @@ def test_session_takes_language_from_locale_conf(tmp_path):
     kite.mkdir()
     (kite / "locale.conf").write_text('LANG="de_DE.UTF-8"\nLC_TIME=en_GB.UTF-8  # formats\n'
                                       "PATH=/evil\nLC_MESSAGES=$(touch /tmp/x)\nFOO=bar\n# LC_ALL=C\n")
-    env = {"XDG_CONFIG_HOME": str(tmp_path), "HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
-    out = subprocess.run(["sh", "-c", block + "\nenv"], env=env, capture_output=True, text=True, timeout=30)
-    lines = dict(line.split("=", 1) for line in out.stdout.splitlines() if "=" in line)
+    lines, _err = run_locale_block(block, tmp_path, "C\nC.utf8\nPOSIX\nde_DE.utf8\nen_GB.utf8\n")
     assert lines.get("LANG") == "de_DE.UTF-8"
     assert lines.get("LC_TIME") == "en_GB.UTF-8"
-    assert lines.get("PATH") == "/usr/bin:/bin"
+    assert lines.get("PATH", "").endswith(":/usr/bin:/bin")
     assert "LC_MESSAGES" not in lines and "FOO" not in lines and "LC_ALL" not in lines
+
+
+def run_locale_block(block, tmp_path, compiled):
+    """Run kite-session's locale.conf block with a `locale -a` that lists COMPILED."""
+    fake = tmp_path / "bin"
+    fake.mkdir(exist_ok=True)
+    tool = fake / "locale"
+    tool.write_text("#!/bin/sh\nprintf '%s'\n" % compiled.replace("\n", "\\n"))
+    tool.chmod(0o755)
+    env = {"XDG_CONFIG_HOME": str(tmp_path), "HOME": str(tmp_path), "PATH": "%s:/usr/bin:/bin" % fake}
+    out = subprocess.run(["sh", "-c", block + "\nenv"], env=env, capture_output=True, text=True, timeout=30)
+    return dict(line.split("=", 1) for line in out.stdout.splitlines() if "=" in line), out.stderr
+
+
+def test_session_leaves_out_languages_not_installed(tmp_path):
+    # a locale.conf naming locales this computer has not compiled made every
+    # shell warn "setlocale: LC_COLLATE: cannot change locale (id_ID.UTF-8)"
+    script = read(os.path.join(SHELL, "kite-session"))
+    start = script.index('locale_conf="')
+    block = script[start:script.index("\nfi\n", start) + 4]
+    kite = tmp_path / "kite"
+    kite.mkdir()
+    (kite / "locale.conf").write_text("LANG=id_ID.UTF-8\nLANGUAGE=id:en\nLC_TIME=en_GB.UTF-8\n"
+                                      "LC_NUMERIC=en_US.UTF-8\nLC_PAPER=C.UTF-8\n")
+    lines, err = run_locale_block(block, tmp_path, "C\nC.utf8\nPOSIX\nen_US.utf8\n")
+    assert "LANG" not in lines and "LC_TIME" not in lines
+    assert lines.get("LC_NUMERIC") == "en_US.UTF-8" and lines.get("LC_PAPER") == "C.UTF-8"
+    assert lines.get("LANGUAGE") == "id:en"
+    assert "LANG=id_ID.UTF-8 is not installed" in err
+    assert "locales_compiled" not in lines and "wanted" not in lines
+    # when `locale -a` cannot say, nothing is left out
+    lines, _err = run_locale_block(block, tmp_path, "")
+    assert lines.get("LANG") == "id_ID.UTF-8" and lines.get("LC_TIME") == "en_GB.UTF-8"

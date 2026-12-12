@@ -16,9 +16,17 @@ fi
 # Your language and formats (Settings > Region writes ~/.config/kite/locale.conf),
 # so every app starts with them. The file is read, never run: only lines
 # LANG=, LANGUAGE= and LC_*= with a plain value (letters, digits, . _ @ - :)
-# are taken.
+# are taken. A language or format this computer has not compiled (not in
+# `locale -a`: a locale.conf brought from another computer, or a language
+# taken off since) is left out, so the system's own is used instead: passing
+# it on makes every shell warn "setlocale: cannot change locale" and apps
+# fall back to untranslated C anyway. Add it with
+# `sudo dpkg-reconfigure locales` and it is used from the next sign-in.
 locale_conf="${XDG_CONFIG_HOME:-$HOME/.config}/kite/locale.conf"
 if [ -r "$locale_conf" ]; then
+    # "id_ID.UTF-8" and "id_ID.utf8" are the same locale: compare in lower
+    # case without hyphens. Empty when `locale` cannot say: then all are taken.
+    locales_compiled=$(locale -a 2>/dev/null | tr 'A-Z' 'a-z' | tr -d '-')
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line%%#*}
         case $line in
@@ -33,8 +41,17 @@ if [ -r "$locale_conf" ]; then
         esac
         case $key in *[!A-Z_]*) continue ;; esac
         case $value in ""|*[!A-Za-z0-9._@:-]*) continue ;; esac
+        # LANGUAGE is a list of languages for translations ("id:en"), not a locale
+        if [ "$key" != LANGUAGE ] && [ -n "$locales_compiled" ]; then
+            wanted=$(printf '%s' "$value" | tr 'A-Z' 'a-z' | tr -d '-')
+            if ! printf '%s\n' "$locales_compiled" | grep -qxF -- "$wanted"; then
+                echo "kite-session: $key=$value is not installed on this computer, left out" >&2
+                continue
+            fi
+        fi
         export "$key=$value"
     done <"$locale_conf"
+    unset locales_compiled wanted
 fi
 
 export XDG_SESSION_TYPE=wayland
