@@ -1895,6 +1895,28 @@ then "learn from android tablet, dont want half bake layout", "utilize mika for 
   drawn as one small scaled picture per redraw, cheaper than the live blur the plan first used. A shade
   draws only while it moves. The top edge costs one full-screen check per touch-down in the top strip.
 
+## On-screen keyboard Mica (2026-12-13, committed on branch wip/osk-mica, not merged: kite-shell 2.1.31)
+
+Owner: "put mica effect on on screen keyboard". The strip under the keys
+(kiteshell/oskview.py, Board.paint_mica) is now Mica, as the status bar and
+the taskbar: the screen's wallpaper, frosted (kiteshell/mica.py), under
+`osk_glass` (osk.css: `alpha(@shell_surface, 0.85)`). The picture stays still
+on the screen while the board slides over it (drawn at `top - offset`, so
+every frame is a whole-pixel copy). The keyboard window works the strip's copy
+out once per wallpaper and screen size (`mica.screen_surface`, at start-up in
+warm() and on each show), so a frame only copies it. The lock and login
+screens' board (kitelock/keyboard.py) sets no Mica and keeps its plain strip,
+as does a keyboard whose frosted picture is still being made (it is redrawn
+when it is there). Keys stay opaque.
+
+Checked: tests/shell/test_osk_mica.py (6, draws the board off-screen: tint,
+picture through it, still while sliding, plain strip without Mica); the other
+keyboard and Mica tests pass. Run on the Fujitsu from the branch's code (not
+installed, state file in a scratch folder): the frosted wallpaper shows under
+the keys. Not tried: the real kite-osk after an install, dark mode, a rotated
+screen, a second screen. Owner looked at it on screen and kept the 85 % tint
+(2.1.32 is taken by wip/tablet-dock).
+
 ## Open to-do list
 
 0. **Now (2026-12-12):** the 2.x line (branch `v2.x`) is where work goes on.

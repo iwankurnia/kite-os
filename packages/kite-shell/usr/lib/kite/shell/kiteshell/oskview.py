@@ -26,10 +26,17 @@ themselves (kitelock/keyboard.py).
 
 Colours come from the shell's style names (shell.css, shell-dark.css), so
 light, dark and mixed mode and the accent colour apply as everywhere else.
+The strip under the keys is Mica (owner, 2026-12-13): the screen's wallpaper,
+frosted (kiteshell/mica.py), under the shell's surface colour at 85 %
+(osk_glass), as the status bar and the taskbar; the picture stays still while
+the board slides over it. The lock screen's board keeps its plain strip.
 
 Costs: nothing runs while it is hidden, no timer, no animation. Showing and
 hiding slide for 180 ms with the frame clock (a single jump with Reduce
-motion); a Backspace repeat timer exists only while the key is held.
+motion); a Backspace repeat timer exists only while the key is held. Mica:
+the frosted picture is made once per wallpaper and screen size (in a thread,
+or read from the shell's cache) and the strip's copy of it once per screen
+size; a frame only copies it.
 
     kite-osk          run it (osk.py does this)
 """
@@ -114,6 +121,8 @@ class Board(Gtk.DrawingArea):
         self.headroom = 70
         self.presses = []
         self.colours = {}
+        self.mica = None                    # () -> (Gdk.Monitor, the strip's top on it) or None: see paint_mica
+        self.mica_failed = False
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
                         | Gdk.EventMask.BUTTON1_MOTION_MASK | Gdk.EventMask.TOUCH_MASK)
         self.connect("draw", self.on_draw)
@@ -241,6 +250,45 @@ class Board(Gtk.DrawingArea):
             cr.line_to(cx - s * 0.1, cy + s * 1.0)
             cr.stroke()
 
+    def paint_mica(self, cr, width, top, board_h):
+        """The strip's glass (owner, 2026-12-13: "put mica effect on on screen
+        keyboard"): the screen's wallpaper, frosted (kiteshell/mica.py), under
+        the shell's surface colour at 85 % (osk_glass), as the status bar's and
+        the taskbar's. The picture stays where it is on the screen while the
+        board slides up and down over it, as Windows 11's Mica. Made once per
+        wallpaper and screen, then only copied (mica.screen_surface). False
+        when there is none (the lock screen's board sets no MICA, the picture
+        is still being made): the plain shell_surface strip is drawn instead."""
+        where = self.mica() if self.mica is not None else None
+        if where is None or self.mica_failed:
+            return False
+        monitor, screen_top = where
+        try:
+            import cairo
+            from . import mica
+            surface = mica.screen_surface(monitor, width, board_h, screen_top,
+                                          ready=self.queue_draw, scale=self.get_scale_factor())
+        except Exception as e:
+            self.mica_failed = True          # once: the plain strip from now on
+            log("Mica: %s" % e)
+            return False
+        if surface is None:
+            return False
+        cr.save()
+        cr.rectangle(0, top, width, board_h)
+        cr.clip()
+        # The surface's top row is the screen's row SCREEN_TOP; the board is
+        # drawn OFFSET lower while it slides, the wallpaper is not: undoing the
+        # offset puts it back on whole pixels, so it is a copy, never a resample.
+        cr.set_source_surface(surface, 0, top - self.offset)
+        cr.get_source().set_filter(cairo.FILTER_FAST)
+        cr.paint()
+        cr.restore()
+        self.paint(cr, self.colour("osk_glass", (0.95, 0.95, 0.96, 0.85)))
+        cr.rectangle(0, top, width, board_h)
+        cr.fill()
+        return True
+
     def on_draw(self, _w, cr):
         width = self.get_allocated_width()
         key_h, gap, board_w, board_h = self.sizes
@@ -256,9 +304,10 @@ class Board(Gtk.DrawingArea):
 
         cr.translate(0, self.offset)
         top = self.headroom
-        self.paint(cr, bar)
-        cr.rectangle(0, top, width, board_h)
-        cr.fill()
+        if not self.paint_mica(cr, width, top, board_h):
+            self.paint(cr, bar)
+            cr.rectangle(0, top, width, board_h)
+            cr.fill()
         self.paint(cr, edge)
         cr.rectangle(0, top, width, 1)
         cr.fill()
@@ -567,12 +616,47 @@ class Keyboard:
             win.set_visual(visual)
         win.connect("delete-event", lambda *_: True)
         self.board = Board(self.send)
+        self.board.mica = self.mica_where
         win.add(self.board)
         self.win = win
         self.L = L if L.is_supported() else None
         if self.L is not None:
             self.L.set_exclusive_zone(win, -1)     # never reserves space: the taskbar carries it (oskmodel)
         win.connect("size-allocate", self.on_size)
+
+    def mica_where(self):
+        """(Gdk.Monitor, the strip's top on it) for the board's Mica: the
+        screen the window is on (else the main one) and the strip's place
+        when the board is all the way up, against the screen's bottom edge."""
+        monitor = None
+        gdk = self.win.get_window() if self.win is not None else None
+        display = Gdk.Display.get_default()
+        if gdk is not None and display is not None:
+            monitor = display.get_monitor_at_window(gdk)
+        if monitor is None:
+            try:
+                from . import screens
+                monitor = screens.main_monitor()
+            except Exception:
+                monitor = None
+        if monitor is None:
+            return None
+        return monitor, monitor.get_geometry().height - self.board.sizes[3]
+
+    def prepare_mica(self):
+        """Work the strip's Mica out before the slide, so its first frame is
+        only a copy (the frosted picture itself is made in a thread, once per
+        wallpaper and screen size, and shared with the shell's cache)."""
+        where = self.mica_where()
+        if where is None:
+            return
+        try:
+            from . import mica
+            monitor, top = where
+            mica.screen_surface(monitor, monitor.get_geometry().width, self.board.sizes[3], top,
+                                ready=self.board.queue_draw, scale=self.win.get_scale_factor())
+        except Exception as e:
+            log("Mica: %s" % e)
 
     def apply_sizes(self, plan):
         sizes, ppmm_x = plan
@@ -628,6 +712,7 @@ class Keyboard:
         plan = self.plan()
         sizes = plan[0]
         self.apply_sizes(plan)
+        self.prepare_mica()
         self.board.set_page(M.page_for(purpose))
         total = self.board.headroom + sizes[3]
         self.leaving = False
@@ -650,6 +735,7 @@ class Keyboard:
         self.apply_sizes(plan)
         self.board.offset = float(self.board.headroom + plan[0][3])
         self.win.show_all()
+        self.prepare_mica()
         GLib.timeout_add(WARM_MS, self.unwarm)
 
     def unwarm(self):
