@@ -1788,15 +1788,38 @@ desktop counted as visible (`src/view/wlr-surface-node.cpp`, `compute_visibility
 
 ## Open to-do list
 
-0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;
-   **v2.1.4** is the newest release (automatic brightness: Light from the
-   sensor or any camera, Calibrate for every source, the front camera on
-   tablets). Desktop 2.x details are in [DESKTOP2.md](DESKTOP2.md). Open: the
-   Fujitsu's light sensor reads 0 lux; **kite-phone** (opt-in package, in the
-   release but offered to nobody) still needs a real phone and the companion
-   APK in git ([phone/PLAN.md](phone/PLAN.md) §3b). The 1.x notes below are
-   history.
-   Earlier: nothing was waiting to be released. **v1.6.0**
+0. **Now (2026-12-12):** the 2.x line (branch `v2.x`) is where work goes on.
+   Desktop 2.x details are in [DESKTOP2.md](DESKTOP2.md); the newest work is in
+   the dated sections above, from "Quick settings Bluetooth list" on. The 1.x
+   notes further down are history.
+   - **Releases:** **v2.1.35** and **v2.1.36**, both 2026-12-12, are full
+     releases with their .debs published, so `kite-update` offers them; their ISO
+     builds were still running when this was written, and v2.1.34 stays Latest
+     until v2.1.36's VM test is green (see "Releasing"; check `gh release list`).
+     **v2.1.35** (small windows, the power button's two presses and hold, "Lock
+     and switch the screen off", the lock screen drawn before sleep, faster Shut
+     down and Restart from the login screen; kite-shell 2.1.27, plug-ins 0.5.28,
+     kite-system 1.5.8, kite-storage 1.3.4, kite-phone 1.3.5; its first tag build
+     failed on shellcheck, the tag now points at f9f2ecd) and **v2.1.36** (covered
+     windows rest; kite-shell 2.1.28, plug-ins 0.5.29).
+   - **The Fujitsu** (FARQ27011, i5-1145G7) is where 2.x changes are tried
+     first; the repo is in `~/Project/kite-os` and Claude Code runs there. It is
+     updated to **2.1.36** through `kite-update` (kite-shell 2.1.28, plug-ins
+     0.5.29 from the release, kite-system 1.5.8, kite-storage 1.3.4, kite-phone
+     1.3.5).
+   - **Then on real hardware, what has only been tried in parts:** the lock
+     screen across a real sleep and a real hibernate (no frozen desktop before
+     the lock shows); Shut down and Restart from the login screen with a real
+     shutdown; small windows at text sizes 1.25 and 1.5, and the Phone pages with
+     a real phone; idle power with a covered window after the update (i915
+     interrupts a second, PC10 in `pmc_core/package_cstate_show`, DC5/DC6 in
+     `i915_dmc_info`).
+   - **Still open from before:** the Fujitsu's light sensor (`acpi-als`) reads
+     0 lux; the **Lenovo Yoga Slim 7** has never run KiteOS (start with Secure
+     Boot on, then face sign-in, 120 Hz in Battery saver, the woofers); the
+     device checks in to-do 3 and 4.
+
+   Earlier (1.x, kept as history): nothing was waiting to be released. **v1.6.0**
    (2026-12-02, tag on ee21a10) is the newest release: many computers
    (firmware for every maker and kite-drivers, Secure Boot, legacy BIOS),
    Balanced mode, the charge limit, screen scale, finger and face sign-in with
@@ -2199,13 +2222,11 @@ git config user.email "6760806+iwankurnia@users.noreply.github.com"   # repo onl
 claude                             # reads CLAUDE.md, which points here
 ```
 
-Where things stand (2026-12-01): v1.5.16 is the newest release (see above),
-built and VM-tested on GitHub. KiteOS is installed on the device's eMMC and
-kept current with `kite-update`; Claude Code runs there too
-(`~/Project/kite-os`). The Windows laptop has a clone in
-`Code\Personal\kite-os`, the Mac in `~/Project/Personal/kite-os`. Next: to-do 0
-(the device on 1.5.16), the remaining device checks (to-do 3), then the Brave
-video check (to-do 4).
+Where things stand (2026-12-12): work goes on in branch `v2.x`; the newest
+releases and what to check next are in to-do 0. 2.x changes are tried first on
+the Fujitsu FARQ27011, where Claude Code runs (`~/Project/kite-os`), and kept
+current with `kite-update`. The Windows laptop has a clone in
+`Code\Personal\kite-os`, the Mac in `~/Project/Personal/kite-os`. Next: to-do 0.
 
 To pick up in Claude Code on the other laptop, start a **fresh** session in the
 cloned folder (not a moved one) and say: "Read CLAUDE.md and docs/HANDOFF.md,
