@@ -31,6 +31,14 @@ frosted (kiteshell/mica.py), under the shell's surface colour at 85 %
 (osk_glass), as the status bar and the taskbar; the picture stays still while
 the board slides over it. The lock screen's board keeps its plain strip.
 
+The floating keyboard (owner, 2026-12-13): its keys part in two halves, one at
+each side of the screen, for the thumbs; the strip still spans the screen, with
+Mica in the gap between (oskmodel.split_sizes, split_at). The key beside the
+page key switches it and remembers it (`kite-shell osk_split` in shell.ini,
+also Settings > Keyboard > Floating keyboard, followed while the board is up
+through the shell's shared watch on shell.ini). The lock screen's board has
+no such key and never splits.
+
 Costs: nothing runs while it is hidden, no timer, no animation. Showing and
 hiding slide for 180 ms with the frame clock (a single jump with Reduce
 motion); a Backspace repeat timer exists only while the key is held. Mica:
@@ -53,6 +61,8 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 from . import oskmodel as M  # noqa: E402
+
+SPLIT_GLYPH = "split"             # the round split/join button's picture (Board.glyph)
 
 NAMESPACE = "kite-osk"
 SLIDE_MS = 180
@@ -113,6 +123,9 @@ class Board(Gtk.DrawingArea):
         self.get_style_context().add_class("kite-osk-board")
         self.page = M.LETTERS
         self.shift = M.Shift()
+        self.middle = 0                     # px between the two halves (the floating keyboard), 0 = one piece
+        self.on_split = None                # () called by the round split/join button; None: no button
+        self.tablet = False                 # the shell's tablet layout (where the button goes: oskmodel.split_button)
         self.rows = M.layout(self.page)
         self.sizes = M.board_size(1366, 768)
         self.ppmm_x = None                  # px per mm across, when the output reports its size
@@ -135,7 +148,7 @@ class Board(Gtk.DrawingArea):
     # ---- state ----
     def set_page(self, page):
         self.page = page
-        self.rows = M.layout(page)
+        self.rows = M.layout(page, self.middle > 0)
         self.presses.clear()
         self.queue_draw()
 
@@ -144,9 +157,15 @@ class Board(Gtk.DrawingArea):
         self.shift.reset()
         self.set_page(page)
 
-    def set_sizes(self, sizes, ppmm_x=None):
+    def set_sizes(self, sizes, ppmm_x=None, middle=0):
+        """SIZES as oskmodel.board_size(); MIDDLE the gap between the halves
+        of the floating keyboard (oskmodel.split_sizes()), 0 for one piece."""
         self.sizes = sizes
         self.ppmm_x = ppmm_x
+        if middle != self.middle:
+            self.middle = middle
+            self.cancel_presses()
+            self.rows = M.layout(self.page, middle > 0)
         key_h, _gap, _w, board_h = sizes
         self.stroke = M.stroke_width(key_h)
         self.headroom = int(key_h * 1.5)
@@ -159,11 +178,11 @@ class Board(Gtk.DrawingArea):
         the clear space) and [(y, h, [(x, w)])] relative to them."""
         key_h, gap, board_w, _h = self.sizes
         side = M.side_margin(gap)
-        x0 = max(0, (width - board_w) // 2) + side
+        x0 = max(0, (width - board_w - self.middle) // 2) + side
         y0 = self.headroom + gap
         out = []
         for i, row in enumerate(self.rows):
-            out.append((i * (key_h + gap), key_h, M.row_rects(row, board_w - 2 * side, gap)))
+            out.append((i * (key_h + gap), key_h, M.row_rects(row, board_w - 2 * side, gap, self.middle)))
         return x0, y0, out
 
     def cell_at(self, x, y):
@@ -208,7 +227,10 @@ class Board(Gtk.DrawingArea):
         PangoCairo.show_layout(cr, layout)
 
     def glyph(self, cr, kind, x, y, w, h, rgba, filled=False):
-        """The pictures on Shift, Backspace, Enter and Hide, drawn as paths."""
+        """The pictures on Shift, Backspace, Enter, Hide and the round
+        split/join button, drawn as paths. FILLED: Caps Lock on Shift; on the
+        button, the keyboard is split now (the picture is then one piece: tap
+        to join)."""
         cx, cy, s = x + w / 2, y + h / 2, min(w, h) * 0.26
         self.paint(cr, rgba)
         cr.set_line_width(self.stroke)
@@ -239,6 +261,26 @@ class Board(Gtk.DrawingArea):
             cr.line_to(cx + s * 0.7, cy + s * 0.35)
             cr.move_to(cx + s * 0.7, cy - s * 0.35)
             cr.line_to(cx - s * 0.1, cy + s * 0.35)
+            cr.stroke()
+        elif kind == SPLIT_GLYPH:
+            # a keyboard outline: in two halves with a gap (tap to split), or
+            # whole (split now: tap to join)
+            bw, bh = s * 2.6, s * 1.5
+            left, top = cx - bw / 2, cy - bh / 2
+            if filled:
+                self.rounded(cr, left, top, bw, bh, s * 0.25)
+                cr.stroke()
+            else:
+                half = bw * 0.38
+                self.rounded(cr, left, top, half, bh, s * 0.25)
+                cr.stroke()
+                self.rounded(cr, left + bw - half, top, half, bh, s * 0.25)
+                cr.stroke()
+            cr.move_to(left + bw * 0.22, top + bh * 0.68)    # the space bar
+            cr.line_to(left + bw * (0.34 if not filled else 0.78), top + bh * 0.68)
+            if not filled:
+                cr.move_to(left + bw * 0.66, top + bh * 0.68)
+                cr.line_to(left + bw * 0.78, top + bh * 0.68)
             cr.stroke()
         elif kind == M.ENTER:
             cr.move_to(cx + s * 1.0, cy - s * 0.8)
@@ -361,13 +403,69 @@ class Board(Gtk.DrawingArea):
             self.rounded(cr, px, py, pw, ph, 12)
             cr.fill()
             self.text(cr, label, px, py, pw, ph, rh * 0.62, ink)
+        if self.on_split is not None:
+            self.draw_split_button(cr, width, ink, edge)
         return False
+
+    # ---- the floating keyboard's switch (owner, 2026-12-13) ----
+    def split_button(self, width):
+        key_h, gap, board_w, _h = self.sizes
+        return M.split_button(width, self.headroom, key_h, gap, self.tablet, board_w, self.middle)
+
+    def draw_split_button(self, cr, width, ink, edge):
+        """A small round glass button above the board's top-right corner (tablet
+        layout) or in the strip beside the top row (desktop layout, clear of
+        the taskbar's right end): the screen's frosted wallpaper under the
+        keyboard's glass tint, as the strip,
+        with a soft shadow and a keyboard picture (two halves: tap to split;
+        whole: tap to join)."""
+        import math
+        cx, cy, r = self.split_button(width)
+        self.paint(cr, Gdk.RGBA(0, 0, 0, 0.14))
+        cr.arc(cx, cy + 1.5, r + 0.5, 0, 2 * math.pi)
+        cr.fill()
+        cr.save()
+        cr.arc(cx, cy, r, 0, 2 * math.pi)
+        cr.clip()
+        where = self.mica() if self.mica is not None else None
+        drawn = False
+        if where is not None and not self.mica_failed:
+            try:
+                from . import mica
+                monitor, screen_top = where
+                # this widget's corner on the screen: the strip's top less the clear space, moved by the slide
+                drawn = mica.paint_at(cr, self, monitor, 0, screen_top - self.headroom + self.offset)
+            except Exception as e:
+                log("Mica: %s" % e)
+        glass = self.colour("osk_glass", (0.95, 0.95, 0.96, 0.85)) if drawn else \
+            self.colour("shell_surface", (0.95, 0.95, 0.96, 1))
+        self.paint(cr, glass)
+        cr.paint()
+        cr.restore()
+        self.paint(cr, edge)
+        cr.set_line_width(1)
+        cr.arc(cx, cy, r - 0.5, 0, 2 * math.pi)
+        cr.stroke()
+        size = r * 1.5
+        self.glyph(cr, SPLIT_GLYPH, cx - size / 2, cy - size / 2, size, size, ink, filled=self.middle > 0)
+
+    def on_split_button(self, x, y):
+        """A finger or click at X, Y (widget coordinates) is on the switch."""
+        if self.on_split is None:
+            return False
+        key_h, gap, board_w, _h = self.sizes
+        return M.split_button_hit(self.get_allocated_width(), self.headroom, key_h, gap, x, y - self.offset,
+                                  self.tablet, board_w, self.middle)
 
     # ---- fingers ----
     def now(self):
         return time.monotonic()
 
     def begin(self, ident, x, y):
+        if self.on_split_button(x, y):
+            self.click.play()
+            self.on_split()                  # its picture changes at once: the feedback (no timer)
+            return
         cell = self.cell_at(x, y)
         if cell is None:
             return
@@ -528,6 +626,10 @@ class Keyboard:
         self.tick = 0
         self.leaving = False
         self.close_wait = 0          # the pause before the closing slide (CLOSE_WAIT_MS)
+        self.split = self.split_wanted()      # the floating keyboard (oskmodel SPLIT_KEY)
+        self.watching = False
+        self.tablet = self.layout_now()       # the shell's tablet layout (oskmodel.layout_path)
+        self.layout_watch = None
 
     # ---- called by the Wayland side ----
     # Owner, 2026-12-10: "since text area focus a bit problematic, dont automate
@@ -539,10 +641,19 @@ class Keyboard:
         if FRAMELOG:
             log("activate shown=%s leaving=%s win=%s" % (self.shown, self.leaving, self.win is not None))
         self.vis.activate()
-        self.purpose = purpose
-        self.content(purpose)
+        self.field_page(purpose)
 
+    # The page stays as you left it (owner, 2026-12-13: "make 123/symbol mode
+    # sticky, dont change to abc mode directly after a key"). A text field
+    # tells the input method its kind again after every change it commits;
+    # that used to put the board back on the field's first page (letters)
+    # after each number or symbol. Now only a field taking the focus
+    # (activate) or a field whose kind really changes picks the page.
     def content(self, purpose):
+        if purpose != self.purpose:
+            self.field_page(purpose)
+
+    def field_page(self, purpose):
         self.purpose = purpose
         if self.board is not None and self.shown and not self.board.presses:
             self.board.set_page(M.page_for(purpose))
@@ -591,10 +702,118 @@ class Keyboard:
         return g.width, g.height, mm_w, mm_h
 
     def plan(self):
-        """(sizes, px per mm across or None) for the main screen as it is now."""
+        """(sizes, px per mm across or None, middle) for the main screen as it
+        is now: one piece, or the floating keyboard's halves with MIDDLE px
+        between (oskmodel.split_sizes)."""
         sw, sh, mm_w, mm_h = self.monitor_size()
         ppmm = M.physical(sw, sh, mm_w, mm_h)
-        return M.board_size(sw, sh, mm_w, mm_h), (ppmm[0] if ppmm else None)
+        ppmm_x = ppmm[0] if ppmm else None
+        if self.split:
+            key_h, gap, board_w, board_h, middle = M.split_sizes(sw, sh, mm_w, mm_h)
+            return (key_h, gap, board_w, board_h), ppmm_x, middle
+        key_h, gap, board_w, board_h = M.board_size(sw, sh, mm_w, mm_h)
+        if not self.tablet:
+            # the switch sits right of the keys (the taskbar covers the space above):
+            # a screen too narrow for that margin gets a slightly narrower board
+            room = M.button_room(key_h, gap) - M.side_margin(gap)
+            board_w = min(board_w, max(320, sw - 2 * room))
+        return (key_h, gap, board_w, board_h), ppmm_x, 0
+
+    # ---- the shell's layout: where the switch goes ----
+    @staticmethod
+    def layout_now():
+        try:
+            with open(M.layout_path(os.environ), encoding="utf-8") as f:
+                return M.parse_layout(f.read()) == M.TABLET
+        except OSError:
+            return False
+
+    def follow_layout(self):
+        """Watch the file the shell writes (inotify, no timer)."""
+        if self.layout_watch is not None:
+            return
+        try:
+            from gi.repository import Gio
+            path = M.layout_path(os.environ)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            self.layout_watch = Gio.File.new_for_path(path).monitor_file(Gio.FileMonitorFlags.NONE, None)
+            self.layout_watch.connect("changed", lambda *_a: self.set_tablet(self.layout_now()))
+        except Exception as e:
+            log("layout: %s" % e)
+
+    def set_tablet(self, on):
+        if on == self.tablet:
+            return
+        self.tablet = on
+        if self.board is None:
+            return
+        self.board.tablet = on
+        if self.shown:
+            self.apply_sizes(self.plan())
+            self.input_region()
+        self.board.queue_draw()
+
+    # ---- the floating keyboard (owner, 2026-12-13) ----
+    @staticmethod
+    def split_wanted():
+        try:
+            from . import shellconf
+            return shellconf.get_bool(M.SPLIT_KEY, False)
+        except Exception:
+            return False
+
+    def follow_settings(self):
+        """Settings > Keyboard > Floating keyboard switches it while the board
+        is up too: the shell's shared watch on shell.ini (an inotify watch, no
+        timer)."""
+        if self.watching:
+            return
+        try:
+            from . import shellconf
+            shellconf.watch(self.settings_changed)
+            self.watching = True
+        except Exception as e:
+            log("shell.ini: %s" % e)
+
+    def settings_changed(self, keys):
+        if M.SPLIT_KEY in keys:
+            self.set_split(self.split_wanted(), save=False)
+
+    def toggle_split(self):
+        """The round split/join button above the board: switch, and remember
+        it in shell.ini (kite-shell-config, without waiting for it)."""
+        self.set_split(not self.split, save=True)
+
+    def set_split(self, on, save=False):
+        if on == self.split:
+            return
+        self.split = on
+        if save:
+            self.save_split(on)
+        if self.board is None:
+            return
+        plan = self.plan()
+        old_h = self.board.sizes[3]
+        self.apply_sizes(plan)
+        self.prepare_mica()
+        self.board.queue_draw()
+        if self.shown and not self.leaving and plan[0][3] != old_h:
+            self.publish(M.format_line(M.SHOWN, plan[0][3]))     # the taskbar's space follows
+
+    @staticmethod
+    def save_split(on):
+        from gi.repository import Gio
+        try:
+            from . import osk
+            program = osk.SHELL_CONFIG
+        except Exception:
+            program = "kite-shell-config"
+        try:
+            proc = Gio.Subprocess.new([program, "set", "kite-shell", M.SPLIT_KEY, "true" if on else "false"],
+                                      Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
+            proc.wait_async(None, None)
+        except GLib.Error as e:
+            log("%s: %s" % (M.SPLIT_KEY, e.message))
 
     def build(self):
         gi.require_version("GtkLayerShell", "0.1")
@@ -617,6 +836,10 @@ class Keyboard:
         win.connect("delete-event", lambda *_: True)
         self.board = Board(self.send)
         self.board.mica = self.mica_where
+        self.board.on_split = self.toggle_split
+        self.board.tablet = self.tablet
+        self.follow_settings()
+        self.follow_layout()
         win.add(self.board)
         self.win = win
         self.L = L if L.is_supported() else None
@@ -659,8 +882,8 @@ class Keyboard:
             log("Mica: %s" % e)
 
     def apply_sizes(self, plan):
-        sizes, ppmm_x = plan
-        self.board.set_sizes(sizes, ppmm_x)
+        sizes, ppmm_x, middle = plan
+        self.board.set_sizes(sizes, ppmm_x, middle)
         self.win.set_size_request(-1, self.board.headroom + sizes[3])
 
     def settled(self):
@@ -682,16 +905,26 @@ class Keyboard:
             log("state file: %s" % e)
 
     def on_size(self, _w, alloc):
-        import cairo
         if self.shown and not self.leaving:
             # the screen turned (portrait, landscape) or changed size while shown:
             # the window's width is the output's width now
             plan = self.plan()
-            if plan[0] != self.board.sizes:
+            if plan[0] != self.board.sizes or plan[2] != self.board.middle:
                 self.apply_sizes(plan)
                 self.publish(M.format_line(M.SHOWN, self.board.sizes[3]))     # the taskbar's space follows
+        self.input_region(alloc.width)
+
+    def input_region(self, width=None):
+        """Only the board takes touches, and the floating keyboard's round
+        switch when it is above it (tablet layout); the rest of the clear space
+        lets them through."""
+        import cairo
+        width = width or self.win.get_allocated_width()
         _k, _g, _bw, board_h = self.board.sizes
-        region = cairo.Region(cairo.RectangleInt(0, self.board.headroom, alloc.width, board_h))
+        region = cairo.Region(cairo.RectangleInt(0, self.board.headroom, width, board_h))
+        bx, by, br = self.board.split_button(width)
+        reach = int(br + self.board.sizes[1]) + 1
+        region.union(cairo.RectangleInt(int(bx) - reach, max(0, int(by) - reach), 2 * reach, 2 * reach))
         gdk = self.win.get_window()
         if gdk is not None:
             gdk.input_shape_combine_region(region, 0, 0)
@@ -709,6 +942,8 @@ class Keyboard:
         if self.shown and not self.leaving:
             return
         self.cancel_close_wait()             # opened again before the closing slide began
+        self.tablet = self.layout_now()
+        self.board.tablet = self.tablet
         plan = self.plan()
         sizes = plan[0]
         self.apply_sizes(plan)

@@ -30,7 +30,9 @@ def test_the_glass_is_the_status_bars_tint():
 def test_only_the_keyboard_window_gives_the_board_its_mica():
     view = read(SHELL, "kiteshell", "oskview.py")
     assert "self.board.mica = self.mica_where" in view
-    assert view.count("self.prepare_mica()") == 2           # at start-up (warm) and on each show
+    assert view.count("self.prepare_mica()") >= 2           # at start-up (warm), on each show, on a split
+    assert "self.prepare_mica()\n        GLib.timeout_add(WARM_MS, self.unwarm)" in view
+    assert "self.apply_sizes(plan)\n        self.prepare_mica()\n        self.board.set_page" in view
     assert "mica" not in read(SHELL, "kitelock", "keyboard.py").lower()
 
 

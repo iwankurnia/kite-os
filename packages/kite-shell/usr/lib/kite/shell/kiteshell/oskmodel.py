@@ -11,6 +11,9 @@ Four small pieces, each tested on its own (tests/shell/test_osk_model.py):
                          input method's activate/deactivate and the Hide key
     page_for(purpose)    the page a field starts on (a number field opens the
                          numbers)
+    split_at(row)        where a row parts in the floating keyboard (split_sizes
+                         says how wide its halves and the gap between are;
+                         split_button where its round switch sits)
 
 Nothing here reads a clock, a file or the display: times are passed in.
 """
@@ -62,43 +65,50 @@ def _chars(text, width=1.0):
     return [Key(CHAR, c, width=width) for c in text]
 
 
-def _bottom(first_label, first_page):
+def _bottom(first_label, first_page, split=False):
     """The bottom row every page shares: the page key, comma, space, full
     stop, Enter. Ten units wide and symmetric: the keys left of the space
     bar (page key + comma) are as wide as those right of it (full stop +
     Enter), so the space bar is exactly in the middle. Enter is as wide as
     Backspace. Hide keyboard is not a key: its button is at the
-    left end of the taskbar (hide_button_visible())."""
-    return [Key(PAGE, label=first_label, width=1.5, page=first_page),
-            Key(CHAR, ",", width=1.0),
-            Key(SPACE, label="", width=5.0),
-            Key(CHAR, ".", width=1.0),
-            Key(ENTER, width=1.5)]
+    left end of the taskbar (hide_button_visible()); nor is the floating
+    keyboard's switch (a round button above the board, oskview).
+
+    SPLIT (the floating keyboard) cuts the space bar in two, one for each
+    thumb, where the rows above part (SPLIT_POINT)."""
+    head = [Key(PAGE, label=first_label, width=1.5, page=first_page), Key(CHAR, ",", width=1.0)]
+    tail = [Key(CHAR, ".", width=1.0), Key(ENTER, width=1.5)]
+    space = 10.0 - sum(k.width for k in head + tail)
+    if not split:
+        return head + [Key(SPACE, label="", width=space)] + tail
+    left = SPLIT_POINT - sum(k.width for k in head)   # the halves part where rows 2 and 3 do
+    return head + [Key(SPACE, label="", width=left), Key(SPACE, label="", width=space - left)] + tail
 
 
-def layout(page):
+def layout(page, split=False):
     """The rows of PAGE: a list of rows, each a list of Key. Every row is
     ten units wide (the second letter row has half a unit of padding each
-    side, which the view adds: row_padding())."""
+    side, which the view adds: row_padding()). SPLIT: the floating keyboard's
+    two space bars (_bottom)."""
     if page == NUMBERS:
         return [
             _chars("1234567890"),
             _chars("-/:;()$&@\""),
             [Key(PAGE, label="#+=", width=1.5, page=SYMBOLS)] + _chars(".,?!'", 1.4) + [Key(BACKSPACE, width=1.5)],
-            _bottom("ABC", LETTERS),
+            _bottom("ABC", LETTERS, split),
         ]
     if page == SYMBOLS:
         return [
             _chars("[]{}#%^*+="),
             _chars("_\\|~<>€£¥•"),
             [Key(PAGE, label="123", width=1.5, page=NUMBERS)] + _chars(".,?!'", 1.4) + [Key(BACKSPACE, width=1.5)],
-            _bottom("ABC", LETTERS),
+            _bottom("ABC", LETTERS, split),
         ]
     return [
         _chars("qwertyuiop"),
         _chars("asdfghjkl"),
         [Key(SHIFT, width=1.5)] + _chars("zxcvbnm", 1.0) + [Key(BACKSPACE, width=1.5)],
-        _bottom("123", NUMBERS),
+        _bottom("123", NUMBERS, split),
     ]
 
 
@@ -112,18 +122,138 @@ def row_padding(row):
     return max(0.0, (10.0 - row_units(row)) / 2.0)
 
 
-def row_rects(row, width, gap):
+def row_rects(row, width, gap, middle=0):
     """[(x, w)] for each key of ROW in a keyboard WIDTH px wide with GAP px
     between keys: the ten units share the width left after the gaps of a
-    full row, so rows line up."""
+    full row, so rows line up. MIDDLE (the floating keyboard): the right half
+    of the row (split_at) moves MIDDLE px right, leaving that gap between
+    the halves; WIDTH is then the keys' width without it."""
     unit = (width - 9 * gap) / 10.0           # a ten-key row has nine gaps
     x = row_padding(row) * (unit + gap)
+    cut = split_at(row) if middle > 0 else len(row)
     out = []
-    for key in row:
+    for i, key in enumerate(row):
+        if i == cut:
+            x += middle
         w = key.width * unit + (key.width - 1) * gap
         out.append((x, w))
         x += w + gap
     return out
+
+
+# ------------------------------------------------ the floating keyboard --
+# Owner, 2026-12-13: "a toggle for floating keyboard, where the key is divided
+# into 2 for thumb reachability". One strip across the screen, as always (the
+# windows still make room above it); its keys part in two halves, one at each
+# edge, with an empty gap of Mica between (his pick over two floating
+# panels). It splits in portrait too (his pick), with smaller keys there.
+SPLIT_POINT = 5.5            # units: a row parts at its first key whose middle lies right of 5 (rows 2-4 at 5.5)
+SPLIT_HALF_MM = 95.0         # a half's widest row when the screen's size is known: within a thumb's reach
+SPLIT_HALF_SHARE = 0.34      # size unknown, landscape: a half is at most this share of the screen's width
+SPLIT_GAP_SHARE = 0.16       # the gap between the halves is at least this share of the screen's width
+SPLIT_KEY = "osk_split"      # shell.ini [kite-shell]: true while the keyboard is split (missing: off)
+
+
+def button_room(key_h, gap):
+    """px a strip needs beside the keys for the switch (desktop layout): its
+    width and a gap each side."""
+    return int(2 * max(17.0, key_h * 0.42) + 2 * gap + 0.999)
+
+
+def split_button(width, headroom, key_h, gap, tablet=True, board_w=None, middle=0):
+    """(centre x, centre y, radius) of the floating keyboard's round switch
+    (owner, 2026-12-13: "put the toggle somewhere else"; his pick: a small
+    button above the board's top-right corner) on a board WIDTH px wide with
+    HEADROOM px of clear space above it.
+
+    TABLET layout: in the clear space above the board (kept for the key
+    pop-ups), against the right edge, its bottom GAP px above the board; the
+    tablet layout's dock sits in the middle, nothing else is there.
+    Desktop layout (owner: "please mind the right taskbar content when we're
+    not in tablet mode"): the taskbar runs the whole width just above the
+    board, its tray and clock at the right end, so the switch goes inside the
+    strip, beside the top row: in the margin right of the keys (BOARD_W, the
+    keys' width with their margins; Keyboard.plan keeps button_room() free
+    there), or, floating (MIDDLE px between the halves), in the middle of the
+    gap."""
+    r = max(17.0, key_h * 0.42)                    # 34 px across at least
+    side = side_margin(gap)
+    if tablet:
+        return width - side - r, headroom - gap - r, r
+    cy = headroom + gap + key_h / 2.0              # level with the top row
+    if middle > 0:
+        return width / 2.0, cy, r
+    keys_right = (width + (board_w or width)) / 2.0 - side
+    return keys_right + (width - keys_right) / 2.0, cy, r
+
+
+def split_button_hit(width, headroom, key_h, gap, x, y, tablet=True, board_w=None, middle=0):
+    """Whether a finger at X, Y (board coordinates) is on the switch: its
+    circle and a margin of a gap round it (a touch target)."""
+    cx, cy, r = split_button(width, headroom, key_h, gap, tablet, board_w, middle)
+    reach = r + gap
+    return (x - cx) ** 2 + (y - cy) ** 2 <= reach * reach
+
+
+# Which layout the shell shows (owner, 2026-12-13): the shell (osk.py) writes
+# "tablet" or "desktop" here whenever kiteshell/tabletlayout changes; kite-osk
+# reads it when the board opens and follows it through an inotify watch.
+# Missing (an older shell): the desktop layout, where the switch keeps clear
+# of the taskbar.
+TABLET, DESKTOP = "tablet", "desktop"
+
+
+def layout_path(env):
+    base = env.get("XDG_RUNTIME_DIR") or "/tmp"
+    return base.rstrip("/") + "/kite/osk-layout"
+
+
+def parse_layout(text):
+    return TABLET if (text or "").strip() == TABLET else DESKTOP
+
+
+def split_at(row):
+    """Index of the first key of ROW's right half: the first whose middle
+    lies right of five units (the row's padding counted), so "qwert" |
+    "yuiop", "asdfg" | "hjkl", Shift "zxcv" | "bnm" Backspace, and on the
+    number pages "#+=" ". , ?" | "! '" Backspace."""
+    x = row_padding(row)
+    for i, key in enumerate(row):
+        if x + key.width / 2.0 > 5.0:
+            return i
+        x += key.width
+    return len(row)
+
+
+def split_sizes(screen_w, screen_h, mm_w=0, mm_h=0):
+    """(key height, gap, board width, board height, middle) for the floating
+    keyboard on a SCREEN_W x SCREEN_H px screen: the keys as board_size()
+    makes them, narrowed so each half (SPLIT_POINT units, the widest) stays
+    within a thumb's reach (SPLIT_HALF_MM, else SPLIT_HALF_SHARE of a
+    landscape screen's width) and the gap between is at least SPLIT_GAP_SHARE of the width;
+    the board then spans the whole screen (board width, the keys and both
+    side margins, + MIDDLE). A key never gets taller than KEY_ASPECT times its width (so
+    portrait gets shorter keys and a lower board), nor shorter than MIN_KEY."""
+    key_h, gap, board_w, _h = board_size(screen_w, screen_h, mm_w, mm_h)
+    width = max(screen_w, 320)
+    side = side_margin(gap)
+    unit = (board_w - 2 * side - 9 * gap) / 10.0            # the one-piece board's key
+    ppmm = physical(screen_w, screen_h, mm_w, mm_h)
+    if ppmm:
+        half = SPLIT_HALF_MM * ppmm[0]
+    elif screen_w > screen_h:
+        half = SPLIT_HALF_SHARE * width
+    else:
+        half = width                      # portrait, size unknown: only the gap limits the halves
+    half = min(half, (width - 2 * side - SPLIT_GAP_SHARE * width) / 2.0)
+    # widest half: SPLIT_POINT units with a gap after each whole one
+    unit = max(1.0, min(unit, (half + gap) / SPLIT_POINT - gap))
+    key_h = max(MIN_KEY, min(key_h, int(unit * KEY_ASPECT)))
+    gap = max(5, key_h // 8)
+    side = side_margin(gap)
+    keys_w = int(round(10 * unit + 9 * gap))
+    middle = max(0, width - 2 * side - keys_w)
+    return key_h, gap, keys_w + 2 * side, board_height(key_h, gap), middle
 
 
 def key_at(rows_rects, x, y):
@@ -354,6 +484,12 @@ def popup_wanted(key_w, key_h, px_per_mm_x=None):
     return key_w < POPUP_FONT_RATIO * FONT_SHARE * key_h
 
 
+def board_height(key_h, gap):
+    """The board's height: a gap, four rows with three gaps, then the bottom
+    pad (no strip: Hide is in the taskbar)."""
+    return gap + 4 * key_h + 3 * gap + (gap + 3)
+
+
 def board_size(screen_w, screen_h, mm_w=0, mm_h=0):
     """(key height, gap, board width, board height) in px for a screen of
     SCREEN_W x SCREEN_H px, landscape or portrait, MM_W x MM_H mm when the
@@ -375,9 +511,7 @@ def board_size(screen_w, screen_h, mm_w=0, mm_h=0):
     else:
         key_h = min(screen_h // FALLBACK_DIV, MAX_KEY)
 
-    def height_for(k, g):
-        # A gap, four rows with three gaps, then the bottom pad (no strip: Hide is in the taskbar)
-        return g + 4 * k + 3 * g + (g + 3)
+    height_for = board_height
 
     while key_h > MIN_KEY and height_for(key_h, max(5, key_h // 8)) > MAX_SHARE * screen_h:
         key_h -= 1
