@@ -26,6 +26,15 @@ that built this.
   slow down or stop in Battery saver (`/run/kite/power` says `saving`, `balanced`, `ac` or `full`); new
   hardware features go through `kite-power` so the three power modes cover them. Say in the hand-off what
   the feature costs on battery and how that was measured (or that only the device can tell).
+- **Every fix reaches installed machines through `kite-update`** (owner, 2026-12-12). `kite-update` installs
+  only kite-* packages that are newer in the newest full release of the machine's line, so a fix that lives
+  only in `live/` (package lists, hooks, Calamares, boot theme) reaches nobody until a reinstall. Put the fix
+  in a kite-* package (`packages/kite-*`, `patches/` kite-* builds, compositor plug-ins) and bump its version;
+  if it changes config or state already on disk (/etc, user settings, a Debian package to add or remove),
+  migrate it in the package's maintainer scripts so an updated machine ends up like a fresh install. It ships
+  in a full release (not draft or pre-release) on the right line, with the .debs and `kite-packages.sha256`
+  attached; plug-ins need `build-compositor.yml` first. In the hand-off, name the package and version that
+  carries the fix, and check it with `kite-update --check` once released.
 - Never commit build output (`out/`, `live/chroot`, `live/binary`, `live/cache`, generated `live/config/*`; see `.gitignore`).
 - Vendor signing keys are checked by key ID in `scripts/fetch-vendor-keys.sh`. If a vendor rotates a key, verify it against the vendor's website before updating the ID.
 
