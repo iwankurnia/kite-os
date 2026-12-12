@@ -468,6 +468,21 @@ MORE_COLUMNS = 6                # the overflow card's grid
 class Taskbar:
     ICON = 24
 
+    def set_icon_size(self, px):
+        """The apps' icon size (the tablet layout's dock draws them larger)."""
+        self.ICON = int(px)
+        for item in list(self.buttons.values()):
+            image = getattr(item, "image", None)
+            if image is not None:
+                image.set_pixel_size(self.ICON)
+
+    def set_docked(self, on):
+        """The tablet layout's dock: a divider between the pinned apps and
+        the other open ones, as the macOS and iPadOS Docks keep recent apps
+        apart (owner: "learn ios, macos and android doc")."""
+        self.docked = bool(on)
+        self.sync()
+
     def __init__(self, app):
         import gi
         gi.require_version("Gtk", "3.0")
@@ -482,6 +497,10 @@ class Taskbar:
         # says how many fit (set_slots); the right end never moves.
         self.inline = Gtk.Box(spacing=2)
         self.widget.pack_start(self.inline, False, False, 0)
+        self.docked = False
+        self.split = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+        self.split.get_style_context().add_class("dock-split")
+        self.split.set_no_show_all(True)
         self.slots = None
         self.tucked = []                        # group keys in the overflow card
         self.card = None
@@ -602,6 +621,15 @@ class Taskbar:
                     parent.remove(button)
                 self.inline.pack_start(button, False, False, 0)
             self.inline.reorder_child(button, position)
+        # the dock's divider after the pins, when there are pins and others
+        pinned = len([k for k in shown if k in self.pins])
+        if self.docked and 0 < pinned < len(shown):
+            if self.split.get_parent() is not self.inline:
+                self.inline.pack_start(self.split, False, False, 0)
+            self.inline.reorder_child(self.split, pinned)
+            self.split.show()
+        else:
+            self.split.hide()
         if card is not None:
             for child in card.grid.get_children():
                 card.grid.remove(child)

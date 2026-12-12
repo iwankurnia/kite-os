@@ -618,7 +618,8 @@ ACCENT = os.environ.get("KITE_ACCENT", "/usr/lib/kite/desktop/kite-accent")
 # The shell's choices that belong to the desktop's look and are put back;
 # main_output (the main screen), flight mode and reduce motion stay.
 RESET_SHELL_KEYS = ("taskbar_autohide", "taskbar_all_desktops", "slideshow_folder", "slideshow_minutes",
-                    "theme_mode", "theme_shell")           # back to light mode
+                    "theme_mode", "theme_shell",           # back to light mode
+                    "dock_size")                           # the tablet layout's dock
 RESET_SHELL_PREFIXES = ("wallpaper_",)
 # desktop.json keys put back (the others, removable drives for one, stay).
 RESET_DESKTOP_KEYS = ("taskbar_align", "desktops", "accent")   # accent: a colour chosen in Appearance

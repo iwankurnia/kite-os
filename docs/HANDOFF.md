@@ -2021,6 +2021,58 @@ hand, under the tablet-dock session's shell with KITE_OSK_BIN), the button
 version in landscape (preview). Not tried: the button and the sticky page
 under a real finger, the Settings switch while the board is up.
 
+## Tablet layout: dock and floating keyboard button (2026-12-13, merged to v2.x, not released: kite-shell 2.1.35)
+
+Owner: "on tablet mode, make the taskbar into dock like mac os, as for the keyboard toggle button, make it
+floating on the right side". (A Mac layout for the desktop was dropped on 2026-12-10; this is the tablet
+layout's taskbar only, asked for by the owner.)
+- **Dock** (panel.py `set_dock`): in the tablet layout the bar is a rounded glass box (radius 16) only as
+  wide as Start, Task view and the apps, 8 px above the bottom edge, 60 px tall with 36 px icons on square
+  52 x 52 buttons, its corners concentric with the hover pills (4 px round every pill with the border,
+  12 px round every icon, radius 12 + 4 = 16; owner: "make dock rounded align with content", "padding
+  more symmetrical") (`Taskbar.set_icon_size`), the taskbar's own glass (the compositor's blur under the 85 % tint;
+  owner: "why dont use one like the taskbar ... instead of mica.py"), always centred. The
+  window and its exclusive zone grow to the dock's 68 px (`self.height`, `autohide.HEIGHT`, the desktop
+  icons' reserve); only the dock takes the pointer. No outer shadow on the dock or the floating button:
+  the bar's see-through window is not cleared round the dock on a partial redraw, so a shadow stacked
+  into a dark ring with every hover (owner: "getting weirder as I hover"). The real cause, found next
+  ("the hover sometimes stuck"): GTK keeps a see-through window's last picture and draws a redrawn part
+  over it, so anything see-through piled up (a hovered button left as a patch); the taskbar
+  (`panel.clear_window`), the status bar and every pop-up window now clear the part they redraw first. How many apps fit: the screen less 80 px a side.
+- **Dock size** (owner): Settings > Appearance > Dock size, Small / Medium / Large (kite-shell `dock_size`,
+  panel.py `DOCK_SIZES`: 52/30, 60/36, 72/44 px dock/icon, tiles 4 px in, radius tile + 4; followed at
+  once through shell.ini's watch, put back by `kite-shell-config reset-desktop`). "Hide the taskbar" is now
+  "Hide the taskbar and dock": the dock shares the taskbar's auto-hide. When the dock is full the extra
+  apps go into the "…" button, as on the taskbar (owner: fine, no shrinking like a Mac's).
+  The dock is always centred: Settings' Taskbar alignment waits for the taskbar (Left had packed the
+  dock's apps at its start with the taskbar's 8 px margin: owner saw extra space on the left).
+- **Keyboard button** (`show_key_button`): a 52 px round glass button floating at the bottom left (owner
+  moved it from the right) on the
+  dock's middle line (its own layer surface, namespace kite-panel), shown while the on-screen keyboard is
+  switched on, its keyboard glyph filled while the keyboard is up (`set_key_icon`, the shell's own
+  icons/keyboard-filled-symbolic.svg; owner); on the dock's middle line while the keyboard is hidden, and
+  while it is up level with the keyboard's split button and as big, mirrored at the left edge (owner), from
+  `$XDG_RUNTIME_DIR/kite/osk-split-button` ("ABOVE RADIUS SIDE" px, written by the keyboard: a contract
+  asked of the wip/osk-mica session; without the file it stays on the dock's line, lifted above the
+  keyboard; one inotify watch on the file). Not on the dock.
+- **After the platforms' guidance** (owner: "please learn ios, macos and android doc"; a research pass over
+  Apple's HIG, Apple Support and Android/AOSP pages, many of which give no numbers): open apps show a small
+  dot under the icon (macOS "Show indicators for open applications"; the focused one in the accent), and a
+  thin divider keeps the pinned apps apart from the other open ones (the macOS and iPadOS Docks keep
+  recent apps after a divider; `Taskbar.set_docked`). The keyboard button stays on the left, the owner's
+  choice, although both platforms put that key on the right.
+- **Checked on screen:** the dock in landscape, the floating button (Keyboard switched on for a moment and
+  put back). Not tried: portrait, auto-hide, the keyboard actually up (the lift), a finger.
+- **Shared with wip/osk-mica:** osk.py's `tell_layout()` (writes "tablet"/"desktop" to
+  `$XDG_RUNTIME_DIR/kite/osk-layout` at start and on each layout change) taken from that branch unchanged,
+  so the keyboard puts its split button above the board in the tablet layout; it needs `TABLET`, `DESKTOP`
+  and `layout_path` from that branch's oskmodel (a temporary "Bridge" block on wip/tablet-dock, dropped in
+  the merge: v2.x has them).
+- **Branch:** a worktree (.claude/worktrees/tablet-dock) because another session had switched the shared
+  checkout to wip/osk-mica with its own changes; v2.x has since taken 2.1.33 (claim retry) and 2.1.34
+  (keyboard Mica, floating keyboard), hence 2.1.35 here.
+- **Battery:** none new: a redraw of the dock paints one small scaled picture (Mica); the button is idle.
+
 ## Open to-do list
 
 0. **Now (2026-12-12):** the 2.x line (branch `v2.x`) is where work goes on.

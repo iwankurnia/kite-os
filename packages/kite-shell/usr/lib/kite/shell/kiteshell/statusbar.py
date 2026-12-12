@@ -237,6 +237,10 @@ class StatusBar:
         if monitor is not None:
             GtkLayerShell.set_monitor(self.window, monitor)
         self.window.connect("delete-event", lambda *_a: True)
+        # each redraw starts from clear, or the see-through shadow strip piles up
+        from . import panel as panel_module
+        self.window.set_app_paintable(True)
+        self.window.connect("draw", panel_module.clear_window)
 
         self.bar = Gtk.Box()
         self.bar.get_style_context().add_class("status-bar")

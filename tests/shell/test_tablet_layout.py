@@ -442,3 +442,142 @@ def test_portrait_calendar_keeps_its_shape():
     assert 56 <= side <= clock.PORTRAIT_DAY_MAX
     assert clock.portrait_day_side(0) == -1 and clock.portrait_day_side(4000) == clock.PORTRAIT_DAY_MAX
     assert "cell.set_size_request(side, side)" in read("clock.py")      # square cells
+
+
+def test_dock_in_the_tablet_layout():
+    """Owner: "on tablet mode, make the taskbar into dock like mac os"."""
+    from kiteshell import panel
+    source = read("panel.py")
+    dock = source[source.index("    def set_dock(self, on):"):source.index("    # ---- the floating keyboard button")]
+    for needle in ("autohide.HEIGHT = self.height", "Gtk.Align.CENTER if on else Gtk.Align.FILL",
+                   "set_margin_bottom(DOCK_GAP if on else 0)", "set_icon_size(icon)", '"dock"'):
+        assert needle in dock, needle
+    assert "self.set_dock(True)" in source and "self.set_dock(False)" in source
+    assert panel.DOCK_HEIGHT > panel.HEIGHT and panel.DOCK_ICON > panel.APP_ICON
+    # the taskbar's own glass, not Mica (owner: "why dont use one like the taskbar ... instead of mica.py")
+    assert "on_dock_draw" not in source and "mica." not in source
+    assert 'getattr(panel, "height", panel_module.HEIGHT)' in read("desktop.py")
+    assert "def set_icon_size(self, px):" in read("taskbar.py")
+
+
+def test_keyboard_button_floats_on_the_left():
+    """Owner: "as for the keyboard toggle button, make it floating on the right side"."""
+    source = read("panel.py")
+    assert "GtkLayerShell.Edge.LEFT, True" in source and "kite-key-float" in source     # "should be on the left"
+    show = source[source.index("    def show_key_button(self):"):source.index("    def make_key_button")]
+    assert "self.hide_kb.hide()" in show                               # not on the dock too
+    assert "self.place_key_button()" in source[source.index("    def set_lift(self, v):"):]   # lifted with the keyboard
+
+
+def test_dock_follows_the_platforms():
+    """Owner: "please learn ios, macos and android doc": open apps get a small
+    dot under the icon (macOS "Show indicators for open applications"), and a
+    divider keeps the pinned apps apart from the other open ones (the macOS and
+    iPadOS Docks keep recent apps after a divider)."""
+    bar = read("taskbar.py")
+    place = bar[bar.index("    def place_buttons"):bar.index("    def ", bar.index("    def place_buttons") + 10)]
+    assert "self.docked and 0 < pinned < len(shown)" in place and "self.inline.reorder_child(self.split, pinned)" in place
+    assert "self.taskbar.set_docked(on)" in read("panel.py")
+    here = os.path.join(SHELL, "..", "..", "..", "share", "kite", "shell")
+    with open(os.path.join(here, "shell.css"), encoding="utf-8") as f:
+        css = f.read()
+    assert "separator.dock-split" in css and ".panel-bar.dock button.task.running .mark { min-width: 5px; }" in css
+
+
+def test_dock_has_no_outer_shadow():
+    """Owner: "why the dock getting weirder as i hover?": an outer box-shadow in
+    the bar's see-through window stacked up on every partial redraw."""
+    here = os.path.join(SHELL, "..", "..", "..", "share", "kite", "shell")
+    with open(os.path.join(here, "shell.css"), encoding="utf-8") as f:
+        css = f.read()
+    for sel in ("window.kite-panel .panel-bar.dock {", "window.kite-key-float button.key-float {"):
+        rule = css[css.index(sel):]
+        rule = rule[:rule.index("}")]
+        assert "box-shadow: inset 0 1px @shell_glass_shine;" in rule, sel
+
+
+def test_see_through_windows_redraw_from_clear():
+    """Owner: the dock got "weirder" with every hover and a hover "sometimes
+    stuck": GTK keeps a see-through window's last picture and draws a redrawn
+    part over it; the taskbar, the status bar and the pop-ups now clear it first."""
+    from kiteshell import panel
+    assert 'self.window.connect("draw", clear_window)' in read("panel.py")
+    assert "panel_module.clear_window" in read("statusbar.py")
+    assert 'win.connect("draw", _clear)' in read("popup.py")
+    assert callable(panel.clear_window)
+
+
+def test_dock_fits_a_turned_screen_and_a_calm_keyboard_button():
+    """Owner: the keyboard button "looks weird" in portrait: the dock had kept
+    its landscape count of apps and ran off the screen, crowding the button,
+    and the button turned an accent colour while the keyboard was up."""
+    from kiteshell import panel
+    source = read("panel.py")
+    assert "self.room_soon()        # the screen turned" in source
+    assert panel.DOCK_SIDE >= panel.KEY_BUTTON + 32                     # room for the button beside the dock
+    assert "self.set_key_icon(up)" in source                           # the keyboard fills while it is up
+    here = os.path.join(SHELL, "..", "..", "..", "share", "kite", "shell")
+    with open(os.path.join(here, "shell.css"), encoding="utf-8") as f:
+        css = f.read()
+    assert "button.key-float.keyboard-up { background-color: @shell_statusbar; }" in css
+
+
+def test_filled_keyboard_and_concentric_dock():
+    """Owner: "for keyboard use fills icon when keyboard is open. for dock,
+    please make dock rounded align with content (the hover rounded)"."""
+    here = os.path.join(SHELL, "..", "..", "..", "share", "kite", "shell")
+    assert os.path.isfile(os.path.join(here, "icons", "keyboard-filled-symbolic.svg"))
+    with open(os.path.join(here, "shell.css"), encoding="utf-8") as f:
+        css = f.read()
+    dock = css[css.index("window.kite-panel .panel-bar.dock {"):]
+    dock = dock[:dock.index("}")]
+    assert "border-radius: 16px;" in dock and "padding: 0 3px;" in dock     # + 1 px border = 4 px gap, 12 + 4 radius
+    tiles = css[css.index(".panel-bar.dock .panel-group button.task {"):][:200]
+    assert "min-width: 52px;" in tiles and "min-height: 52px;" in tiles      # square: the same 12 px round every icon
+    assert "border-radius: 12px;" in css[css.index(".panel-bar.dock .panel-group button.task {"):][:200]
+
+
+def test_keyboard_button_lines_up_with_the_split_button(tmp_path):
+    """Owner: "on tablet mode for keyboard button, please align that with dock
+    when keyboard hide, and align with split keyboard button when show"."""
+    from kiteshell import panel
+    f = tmp_path / "osk-split-button"
+    assert panel.split_button_place(str(f)) is None                     # no keyboard: the dock's line
+    f.write_text("28.5 21.8 6\n")
+    assert panel.split_button_place(str(f)) == (28.5, 21.8, 6.0)
+    f.write_text("none\n")
+    assert panel.split_button_place(str(f)) is None
+    source = read("panel.py")
+    place = source[source.index("    def place_key_button(self):"):source.index("    def split_button", source.index("    def place_key_button(self):")) if "    def split_button" in source[source.index("    def place_key_button(self):"):] else None]
+    assert "int(round(self.lift + above - radius))" in place and "left, bottom = side," in place
+    assert "DOCK_GAP + (self.dock_size()[0] - KEY_BUTTON) // 2 + self.lift" in place      # hidden: the dock's middle line, at its size
+
+
+def test_dock_size_setting_and_auto_hide_wording():
+    """Owner: "I want to resize the dock in the setting, also change wording
+    auto hide ... to accomodate dock as well, since it will share auto hide"."""
+    from kiteshell import panel
+    assert panel.dock_size_name("large") == "large" and panel.dock_size_name("") == "medium"
+    assert panel.dock_size_name("huge") == "medium"
+    assert panel.DOCK_SIZES["medium"] == (panel.DOCK_HEIGHT, panel.DOCK_ICON)
+    for h, icon in panel.DOCK_SIZES.values():
+        assert h - 8 >= icon + 8                                        # 4 px round a tile, room round the icon
+    source = read("panel.py")
+    assert 'if DOCK_SIZE_KEY in keys and self.dock:' in source and "self.size_dock()" in source
+    here = os.path.join(SHELL, "..", "..", "..", "share", "kite", "shell")
+    with open(os.path.join(here, "shell.css"), encoding="utf-8") as f:
+        css = f.read()
+    assert ".panel-bar.dock.dock-small" in css and ".panel-bar.dock.dock-large" in css
+    with open(os.path.join(SHELL, "kitesettings", "pages", "appearance.py"), encoding="utf-8") as f:
+        page = f.read()
+    assert '"Hide the taskbar and dock"' in page and '("dock-size", "Dock size"' in page
+    assert 'self.set_shell("dock_size", value)' in page
+
+
+def test_dock_stays_centred_whatever_the_taskbar_alignment():
+    """Owner: "why taskbar allignment toggling give extra space on the left side?"
+    Left alignment packed the dock's apps at its start with the taskbar's 8 px."""
+    source = read("panel.py")
+    align = source[source.index("    def set_align(self, align):"):source.index("    def watch_config")]
+    assert 'if getattr(self, "dock", False) and align != "center":' in align
+    assert "self.align_before_dock = align" in align

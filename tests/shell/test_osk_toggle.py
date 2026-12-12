@@ -133,7 +133,10 @@ def test_taskbar_button_is_a_keyboard_that_toggles():
     panel = read("kiteshell", "panel.py")
     assert '"input-keyboard-symbolic"' in panel
     assert "osk.toggle_keyboard()" in panel and "def keyboard_available(self, on):" in panel
-    assert "self.hide_kb.set_visible(self.kb_available or up)" in panel
+    # shown while the keyboard is switched on or up: on the bar, or floating
+    # beside the dock in the tablet layout (panel.show_key_button)
+    assert "self.hide_kb.set_visible(self.kb_available or oskmodel.hide_button_visible(self.osk_line.state))" in panel
+    assert "self.show_key_button()" in panel[panel.index("def follow_keyboard"):]
     assert '"Hide keyboard" if up else "Show keyboard"' in panel
     css = open(os.path.join(ROOT, "usr", "share", "kite", "shell", "shell.css"), encoding="utf-8").read()
     assert "button.hide-keyboard.keyboard-up" in css
