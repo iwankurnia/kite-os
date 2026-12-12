@@ -1531,6 +1531,179 @@ def make_app():
         box.buttons = buttons
         return box
 
+    # ------------------------------------------------ small windows (360 px) --
+    class FoldRow(Gtk.Container):
+        """Title-bar buttons in a row at their natural widths. When the row
+        is short of room they give way one at a time, in the order FOLD
+        names them (the others always stay), and the More menu offers what
+        has gone: the window can be made as narrow as kiteui.SMALLEST and
+        the title keeps its room before the extras do."""
+        __gtype_name__ = "KitePreviewFoldRow"
+        kids = ()
+
+        def __init__(self, children, fold, spacing=6, end=True):
+            super().__init__()
+            self.set_has_window(False)
+            self.kids, self.fold_order = [], list(fold)
+            self.spacing, self.end = spacing, end
+            self.folded = set()
+            for child in children:
+                self.add(child)
+
+        def do_add(self, child):
+            self.kids.append(child)
+            child.set_parent(self)
+            self.queue_resize()
+
+        def do_remove(self, child):
+            if child in self.kids:
+                self.kids.remove(child)
+                child.unparent()
+                self.queue_resize()
+
+        def do_forall(self, _include_internals, callback, *data):
+            for child in list(self.kids):
+                callback(child, *data)
+
+        def do_child_type(self):
+            return Gtk.Widget.__gtype__
+
+        def _shown(self):
+            return [c for c in self.kids if c.get_visible()]
+
+        def _span(self, children, which):
+            return (sum(c.get_preferred_width()[which] for c in children)
+                    + self.spacing * max(0, len(children) - 1))
+
+        def do_get_preferred_width(self):
+            shown = self._shown()
+            return (self._span([c for c in shown if c not in self.fold_order], 0),
+                    self._span(shown, 1))
+
+        def do_get_preferred_height(self):
+            sizes = [c.get_preferred_height() for c in self._shown()] or [(0, 0)]
+            return max(s[0] for s in sizes), max(s[1] for s in sizes)
+
+        def is_folded(self, child):
+            return child.get_visible() and child in self.folded
+
+        def do_size_allocate(self, allocation):
+            self.set_allocation(allocation)
+            kept = self._shown()
+            folded = set()
+            for child in self.fold_order:
+                if self._span(kept, 1) <= allocation.width:
+                    break
+                if child in kept:
+                    kept.remove(child)
+                    folded.add(child)
+            self.folded = folded
+            for child in self.kids:
+                child.set_child_visible(child not in folded)
+            used = self._span(kept, 1)
+            x = allocation.x + (max(0, allocation.width - used) if self.end else 0)
+            for child in kept:
+                w = child.get_preferred_width()[1]
+                rect = Gdk.Rectangle()
+                rect.x, rect.y, rect.width, rect.height = x, allocation.y, w, allocation.height
+                child.size_allocate(rect)
+                x += w + self.spacing
+
+    class BarLayout(Gtk.Container):
+        """The markup bar's three parts (START at the start, CENTRE in the
+        middle, END at the end) on one line while they fit, as before; in a
+        narrow window CENTRE (the tools) takes a line of its own above START
+        and END, and at the narrowest each part has its own line."""
+        __gtype_name__ = "KitePreviewBarLayout"
+        GAP = 4
+        parts = ()
+
+        def __init__(self, start, centre, end):
+            super().__init__()
+            self.set_has_window(False)
+            self.parts = []
+            for child in (start, centre, end):
+                self.add(child)
+
+        def do_add(self, child):
+            self.parts.append(child)
+            child.set_parent(self)
+            self.queue_resize()
+
+        def do_remove(self, child):
+            if child in self.parts:
+                self.parts.remove(child)
+                child.unparent()
+                self.queue_resize()
+
+        def do_forall(self, _include_internals, callback, *data):
+            for child in list(self.parts):
+                callback(child, *data)
+
+        def do_child_type(self):
+            return Gtk.Widget.__gtype__
+
+        def do_get_request_mode(self):
+            return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+        def do_get_preferred_width(self):
+            shown = [c for c in self.parts if c.get_visible()]
+            if not shown:
+                return 0, 0
+            return (max(c.get_preferred_width()[0] for c in shown),
+                    sum(c.get_preferred_width()[1] for c in shown) + self.GAP * 2 * (len(shown) - 1))
+
+        def do_get_preferred_width_for_height(self, _height):
+            return self.do_get_preferred_width()
+
+        def _lines(self, width):
+            """The parts in lines: [[(child, x, w)], ...] at WIDTH."""
+            start, centre, end = self.parts
+            nat = {c: (c.get_preferred_width()[1] if c.get_visible() else 0) for c in self.parts}
+
+            def fit(c):
+                return min(nat[c], width)
+            if nat[start] + nat[centre] + nat[end] + 4 * self.GAP <= width:
+                # one line: the centre in the true middle while it clears both ends
+                cx = (width - nat[centre]) // 2
+                cx = max(nat[start] + 2 * self.GAP, min(cx, width - nat[end] - 2 * self.GAP - nat[centre]))
+                return [[(start, 0, nat[start]), (centre, cx, nat[centre]), (end, width - nat[end], nat[end])]]
+            lines = [[(centre, max(0, (width - fit(centre)) // 2), fit(centre))]]
+            if nat[start] + nat[end] + 2 * self.GAP <= width:
+                lines.append([(start, 0, nat[start]), (end, width - nat[end], nat[end])])
+            else:
+                lines.append([(start, 0, fit(start))])
+                lines.append([(end, max(0, width - fit(end)), fit(end))])
+            return [[p for p in line if p[0].get_visible()] for line in lines]
+
+        def _heights(self, width):
+            out = []
+            for line in self._lines(width):
+                if line:
+                    out.append(max(c.get_preferred_height_for_width(w)[1] for c, _x, w in line))
+            return out
+
+        def do_get_preferred_height_for_width(self, width):
+            heights = self._heights(width)
+            h = sum(heights) + self.GAP * max(0, len(heights) - 1)
+            return h, h
+
+        def do_get_preferred_height(self):
+            return self.do_get_preferred_height_for_width(self.do_get_preferred_width()[1])
+
+        def do_size_allocate(self, allocation):
+            self.set_allocation(allocation)
+            y = allocation.y
+            for line in self._lines(allocation.width):
+                if not line:
+                    continue
+                tall = max(c.get_preferred_height_for_width(w)[1] for c, _x, w in line)
+                for child, x, w in line:
+                    rect = Gdk.Rectangle()
+                    rect.x, rect.y, rect.width, rect.height = allocation.x + x, y, w, tall
+                    child.size_allocate(rect)
+                y += tall + self.GAP
+
     def swatch(colour, size=16, ring=False):
         area = Gtk.DrawingArea()
         area.set_size_request(size, size)
@@ -1633,8 +1806,11 @@ def make_app():
                                         else self.show_sidebar(b.get_active()))
             open_button = kiteui.round_button("document-open-symbolic", "Open (Ctrl+O)")
             open_button.connect("clicked", lambda *_: self.open_dialog())
-            h.pack_start(self.sidebar_button)
-            h.pack_start(open_button)
+            self.open_button = open_button
+            # in a narrow window Open gives way to the title (the More menu
+            # has it then); the sidebar button stays: it brings the thumbnails
+            self.start_row = FoldRow((self.sidebar_button, open_button), (open_button,), end=False)
+            h.pack_start(self.start_row)
 
             more = Gtk.MenuButton()
             more.add(kiteui.icon_image("view-more-symbolic"))
@@ -1678,9 +1854,14 @@ def make_app():
             self.zoom_label.connect("clicked", lambda *_: (self._fill_zoom(), self.zoom_pop.popup()))
             for w in (self.zoom_out_button, self.zoom_label, self.zoom_in_button):
                 zoom.pack_start(w, False, False, 0)
-            for w in (more, self.inspector_button, self.markup_button, self.search_button,
-                      self.rotate_button, zoom):
-                h.pack_end(w)
+            h.pack_end(more)
+            # the rest give way one by one as the window narrows, to the More
+            # menu (rotate and the zoom steps leave first, then the Inspector,
+            # the zoom, Find); Markup always stays (small windows, 2026-12-12)
+            self.end_row = FoldRow((zoom, self.rotate_button, self.search_button, self.markup_button,
+                                    self.inspector_button),
+                                   (self.rotate_button, zoom, self.inspector_button, self.search_button))
+            h.pack_end(self.end_row)
             self.header_extras = (open_button, more, self.inspector_button, self.markup_button,
                                   self.search_button, self.rotate_button, zoom, self.sidebar_button)
             # the title and the facts under it, each cut short with "…" rather
@@ -1715,7 +1896,13 @@ def make_app():
             # words; the arrows and the sidebar still go to the others (audit 7)
             self.broken = kiteui.empty_state("image-missing-symbolic", "Can’t open this picture", " ")
             self.broken_reason = [c for c in self.broken.get_children() if isinstance(c, Gtk.Label)][-1]
+            for title in [c for c in self.broken.get_children() if isinstance(c, Gtk.Label)][:1]:
+                title.set_line_wrap(True)          # two lines in a narrow window, never wider than it
+                title.set_justify(Gtk.Justification.CENTER)
             self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
+            # sized by the page shown: the empty and broken pages' words do not
+            # hold a picture's window taller or wider than it needs (small windows)
+            self.stack.set_homogeneous(False)
             self.stack.add_named(self.empty, "empty")
             self.stack.add_named(self.broken, "broken")
             self.stack.add_named(self.image_view, "image")
@@ -1756,10 +1943,11 @@ def make_app():
                                               transition_duration=120)
             self.inspector_rev.add(self.inspector)
 
-            middle = Gtk.Box()
+            middle = self.middle = Gtk.Box()
             middle.pack_start(self.sidebar_rev, False, False, 0)
             middle.pack_start(self.overlay, True, True, 0)
             middle.pack_start(self.inspector_rev, False, False, 0)
+            self.over = set()              # side columns over the page, not beside it
             body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             body.pack_start(self.toolbar_rev, False, False, 0)
             body.pack_start(self.findbar_rev, False, False, 0)
@@ -1792,7 +1980,6 @@ def make_app():
             self.colour_button.set_popover(self.colour_pop)
             self.colour_pop.connect("show", lambda *_: self._fill_colours())
             left.pack_start(self.colour_button, False, False, 0)
-            bar.pack_start(left, False, False, 0)
 
             self.tools_stack = Gtk.Stack(hhomogeneous=False, interpolate_size=False)
             self.image_tools = tool_group(IMAGE_TOOLS, self.set_tool)
@@ -1800,7 +1987,6 @@ def make_app():
             self.tools_stack.add_named(self.image_tools, "image")
             self.tools_stack.add_named(self.pdf_tools, "pdf")
             self.tools_stack.set_halign(Gtk.Align.CENTER)
-            bar.set_center_widget(self.tools_stack)
 
             self.actions_stack = Gtk.Stack(hhomogeneous=False)
             self.actions_stack.set_halign(Gtk.Align.END)
@@ -1842,7 +2028,9 @@ def make_app():
             kiteui.add_class(self.delete_page_button, "danger")
             self.actions_stack.add_named(img, "image")
             self.actions_stack.add_named(pdf, "pdf")
-            bar.pack_end(self.actions_stack, False, False, 0)
+            # one line while it fits; in a narrow window the tools get a line
+            # of their own above the rest (small windows, 2026-12-12)
+            bar.pack_start(BarLayout(left, self.tools_stack, self.actions_stack), True, True, 0)
             return bar
 
         def _build_findbar(self):
@@ -1852,7 +2040,8 @@ def make_app():
             inner.set_halign(Gtk.Align.CENTER)
             self.find_entry = Gtk.SearchEntry(placeholder_text="Find in the document")
             kiteui.add_class(self.find_entry, "kite-field")
-            self.find_entry.set_width_chars(28)
+            self.find_entry.set_width_chars(8)          # narrows with the window...
+            self.find_entry.set_max_width_chars(28)     # ... from 28 characters
             self.find_entry.connect("search-changed", lambda *_: self.search(self.find_entry.get_text()))
             self.find_entry.connect("activate", lambda *_: self.step_search(1))
             self.find_entry.connect("stop-search", lambda *_: self.search_button.set_active(False))
@@ -1862,7 +2051,8 @@ def make_app():
             prev.connect("clicked", lambda *_: self.step_search(-1))
             nxt = kiteui.round_button("go-down-symbolic", "Next (Enter)")
             nxt.connect("clicked", lambda *_: self.step_search(1))
-            for w in (self.find_entry, self.find_count, prev, nxt):
+            inner.pack_start(self.find_entry, True, True, 0)    # what room there is goes to the entry
+            for w in (self.find_count, prev, nxt):
                 inner.pack_start(w, False, False, 0)
             bar.set_center_widget(inner)
             close = kiteui.round_button("window-close-symbolic", "Close (Esc)")
@@ -1877,6 +2067,25 @@ def make_app():
                           ("Saturation", -100, "Greyer to the left, more colourful to the right"),
                           ("Warmth", -100, "Cooler, bluer light to the left; warmer, golden light to the right"),
                           ("Sharpen", 0, "Crisper edges and fine detail to the right"))
+
+        def _fit_popover(self, pop, box):
+            """BOX in POP, scrolling when the window has less room below the
+            button than it needs (GTK 3 keeps a popover inside its window,
+            and a tall one turns sideways and is cut off: small windows)."""
+            scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                          propagate_natural_width=True, propagate_natural_height=True)
+            scroller.add(box)
+            scroller.show_all()
+            pop.add(scroller)
+
+            def room(*_):
+                button, body = pop.get_relative_to(), self.get_child()
+                if button is None or body is None:
+                    return
+                spot = button.translate_coordinates(body, 0, button.get_allocated_height())
+                below = body.get_allocated_height() - (spot[1] if spot else 0)
+                scroller.set_max_content_height(max(140, below - 40))
+            pop.connect("show", room)
 
         def _build_adjust(self):
             pop = Gtk.Popover()
@@ -1904,7 +2113,7 @@ def make_app():
             row.pack_end(reset, False, False, 0)
             box.pack_start(row, False, False, 4)
             box.show_all()
-            pop.add(box)
+            self._fit_popover(pop, box)
             pop.connect("show", lambda *_: self._colour_opened())
             pop.connect("closed", lambda *_: self._colour_closed())
             return pop
@@ -1944,17 +2153,19 @@ def make_app():
             self.filters_scroller = scroller
             box.pack_start(scroller, False, False, 0)
             row = Gtk.Box(spacing=8)
-            row.pack_start(kiteui.label("Original takes the filter away; Adjust colour stays as it is.",
-                                        "kite-muted", xalign=0.0), True, True, 0)
+            note = kiteui.label("Original takes the filter away; Adjust colour stays as it is.",
+                                "kite-muted", xalign=0.0, wrap=True)
+            note.set_max_width_chars(24)        # wraps in a narrow window, one line beside a wide strip
+            row.pack_start(note, True, True, 0)
             done = kiteui.pill_button("Done", suggested=True, compact=True)
             done.connect("clicked", lambda *_: pop.popdown())
             row.pack_end(done, False, False, 0)
             box.pack_start(row, False, False, 0)
             box.show_all()
-            pop.add(box)
+            self._fit_popover(pop, box)
             pop.connect("show", lambda *_: (self._colour_opened(), self._fill_filters()))
             # as wide as the window allows (a popover stays inside it); the strip scrolls beyond that
-            pop.connect("show", lambda *_: scroller.set_max_content_width(max(240, self.get_allocated_width() - 96)))
+            pop.connect("show", lambda *_: scroller.set_max_content_width(max(200, self.content_width() - 72)))
             pop.connect("closed", lambda *_: self._colour_closed())
             return pop
 
@@ -1990,7 +2201,7 @@ def make_app():
             row.pack_end(reset, False, False, 0)
             box.pack_start(row, False, False, 4)
             box.show_all()
-            pop.add(box)
+            self._fit_popover(pop, box)
             pop.connect("show", lambda *_: self._straighten_opened())
             pop.connect("closed", lambda *_: self._straighten_closed())
             return pop
@@ -2024,7 +2235,15 @@ def make_app():
                 b.connect("clicked", lambda _b, h=handler: (pop.popdown(), h()))
                 box.pack_start(b, False, False, 0)
             box.show_all()
-            pop.add(box)
+            # a menu taller than a small window scrolls (GTK 3 keeps a
+            # popover inside its window)
+            scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                          propagate_natural_width=True, propagate_natural_height=True)
+            scroller.set_max_content_height(max(120, self.get_child().get_allocated_height()
+                                                + self.header.get_allocated_height() - 96))
+            scroller.add(box)
+            scroller.show_all()
+            pop.add(scroller)
 
         def _fill_more(self):
             have = self.kind is not None
@@ -2045,7 +2264,31 @@ def make_app():
                           ("Move to Trash", "user-trash-symbolic", self.trash_current, True, "Delete")]
             elif self.kind == "pdf":
                 items += [None, ("Open with…", "document-open-symbolic", self.open_with)]
-            self._menu_box(self.more_pop, items)
+            self._menu_box(self.more_pop, self._folded_items() + items)
+
+        def _folded_items(self):
+            """What a narrow title bar had no room for, at the top of More."""
+            items = []
+            if self.start_row.is_folded(self.open_button):
+                items.append(("Open…", "document-open-symbolic", self.open_dialog, True, "Ctrl+O"))
+            if self.end_row.is_folded(self.search_button):
+                items.append(("Find", "system-search-symbolic", lambda: self.show_find(True), True, "Ctrl+F"))
+            if self.end_row.is_folded(self.inspector_button):
+                on = self.inspector_rev.get_reveal_child()
+                items.append(("Hide the Inspector" if on else "Inspector", "dialog-information-symbolic",
+                              lambda: self.show_inspector(not on), True, "Ctrl+I"))
+            if self.kind == "image" and (self.end_row.is_folded(self.rotate_button)
+                                         or not self.rotate_button.get_visible()):
+                items.append(("Rotate left", "object-rotate-left-symbolic", lambda: self.rotate(-90),
+                              self.rotate_button.get_sensitive(), "Ctrl+L"))
+            zoom = self.zoom_label.get_parent()
+            if self.end_row.is_folded(zoom) and self.kind is not None:
+                fit = (("Fit the page", lambda: self.pdf_view.set_mode("page")) if self.kind == "pdf"
+                       else ("Fit the window", self.zoom_fit))
+                items += [(fit[0], "zoom-fit-best-symbolic", fit[1], True, "Ctrl+9"),
+                          ("Zoom in", "zoom-in-symbolic", lambda: self.zoom_step(1.25), True, "Ctrl+="),
+                          ("Zoom out", "zoom-out-symbolic", lambda: self.zoom_step(1 / 1.25), True, "Ctrl+−")]
+            return items + [None] if items else []
 
         def _fill_zoom(self):
             if self.kind == "pdf":
@@ -3596,6 +3839,8 @@ def make_app():
 
         # -- the bars --
         def show_sidebar(self, on, remember=True):
+            if on and self.sidebar_rev in self.over and self.inspector_rev.get_reveal_child():
+                self.show_inspector(False, remember=False)      # one column over the page at a time
             self._side_busy = True
             self.sidebar_rev.set_reveal_child(on and self.kind is not None)
             if remember and self.settings["sidebar"] != on:
@@ -3607,6 +3852,8 @@ def make_app():
                 GLib.idle_add(lambda: (self.sidebar.request(), False)[1])
 
         def show_inspector(self, on, remember=True):
+            if on and self.inspector_rev in self.over and self.sidebar_rev.get_reveal_child():
+                self.show_sidebar(False, remember=False)        # one column over the page at a time
             self._side_busy = True
             self.inspector_rev.set_reveal_child(on)
             if self.inspector_button.get_active() != on:
@@ -3748,7 +3995,9 @@ def make_app():
         def fit_subtitle(self):
             """The facts under the title, as many as fit beside the buttons."""
             bits = getattr(self, "subtitle_bits", [])
-            room = self.content_width() - (440 if self.narrow else 540)
+            width = self.content_width()
+            # a small window still shows a word or two ("3 of 39", "Edited")
+            room = max(width - (440 if self.narrow else 540), min(60, width - 300))
             budget = max(0, int(room / (7.0 * kiteui.text_scale())))
             text = pv.header_subtitle(bits, budget)
             self.subtitle_label.set_text(text)
@@ -3775,8 +4024,33 @@ def make_app():
                 GLib.idle_add(self._apply_narrow)
             GLib.idle_add(lambda: (self.fit_subtitle(), False)[1])
 
+        def _over_page(self, rev, on, start):
+            """Side column REV beside the page, or (ON) over it, at its START
+            or end edge: a narrow window keeps the whole width for the page
+            and the column slides over it when asked for, as a side bar
+            behind a menu button does (small windows, 2026-12-12)."""
+            if (rev in self.over) == on:
+                return
+            rev.get_parent().remove(rev)
+            ctx = rev.get_child().get_style_context()
+            if on:
+                self.over.add(rev)
+                rev.set_halign(Gtk.Align.START if start else Gtk.Align.END)
+                self.overlay.add_overlay(rev)
+                ctx.add_class("kite-preview-over")
+            else:
+                self.over.discard(rev)
+                rev.set_halign(Gtk.Align.FILL)
+                self.middle.pack_start(rev, False, False, 0)
+                self.middle.reorder_child(rev, 0 if start else len(self.middle.get_children()) - 1)
+                ctx.remove_class("kite-preview-over")
+            rev.show()
+
         def _apply_narrow(self):
             n = self.narrow or 0
+            # the Inspector slides over the page below 820 px, the sidebar below 640
+            self._over_page(self.inspector_rev, n >= 1, False)
+            self._over_page(self.sidebar_rev, n >= 2, True)
             for w in (self.rotate_button, self.zoom_out_button, self.zoom_in_button) + self.narrow_actions:
                 w.set_visible(n == 0)
             if self.slideshow_on:

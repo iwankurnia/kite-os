@@ -378,6 +378,8 @@ def window():
         import kiteui
     except Exception:                        # kite-shell not installed: the plain look
         kiteui = None
+    if kiteui is not None and not hasattr(kiteui, "Wrap"):
+        kiteui = None                        # a kite-shell older than 2.1.27: the plain look
 
     if kiteui:
         kiteui.init("kite-drivers")
@@ -444,13 +446,16 @@ def window():
     # Summary: what is wrong (or not), with the buttons beside it
     head = text("Looking at this computer…", "kite-drivers-head", wrap=True)
     line = text("", "kite-muted" if kiteui else "kite-drivers-muted", wrap=True)
-    spinner = Gtk.Spinner()
+    spinner = Gtk.Spinner(no_show_all=True)
     check = pill("Check again")
     install = pill("Install what is missing", suggested=True)
     words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     words.pack_start(head, False, False, 0)
     words.pack_start(line, False, False, 0)
-    buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+    # at the end of the card; in a narrow window (or a large text size) the
+    # buttons go onto a second line rather than hold the window wide
+    buttons = kiteui.Wrap(spacing=8) if kiteui else Gtk.Box(spacing=8)
+    buttons.set_halign(Gtk.Align.END)
     buttons.pack_start(spinner, False, False, 0)
     buttons.pack_start(check, False, False, 0)
     buttons.pack_start(install, False, False, 0)
@@ -482,6 +487,7 @@ def window():
 
     def fill(data, after=""):
         spinner.stop()
+        spinner.hide()                  # takes no room in the button line while idle
         check.set_sensitive(True)
         if isinstance(data, Exception):
             head.set_text("The hardware could not be read")
@@ -535,6 +541,7 @@ def window():
         head.set_text("Looking at this computer…")
         line.hide()
         check.set_sensitive(False)
+        spinner.show()
         spinner.start()
         later(window_data, fill)
 
@@ -547,6 +554,7 @@ def window():
         head.set_text("Installing…")
         line.set_text("This can take a few minutes. Your password is asked for first.")
         line.show()
+        spinner.show()
         spinner.start()
 
         def work():

@@ -298,6 +298,189 @@ class Window(Gtk.ApplicationWindow):
         self.set_centre(tabs)
         add_class(self, "kite-title-tabbed")
 
+    def do_show(self):
+        # A window never opens larger than the screen it opens on (a 1024 x
+        # 600 netbook, 1280 x 720 at 150 %): its default size, the app's own
+        # or a remembered one, is cut down to fit first.
+        width, height = self.get_default_size()
+        fitted = fit_to_screen(width, height, self)
+        if fitted != (width, height):
+            self.set_default_size(*fitted)
+        Gtk.ApplicationWindow.do_show(self)
+
+
+# ---------------------------------------------------------- small windows --
+# Every KiteOS app can be made as small as SMALLEST, title bar included, and
+# stays usable there (owner, 2026-12-12: "make all kite apps minimum width and
+# height as low as it can be so that this distro can running on many
+# resolution ... make it still usable"): 360 x 400, a phone's width, two apps
+# side by side on an 800 px screen, 1280 x 720 at 150 %. A side bar hides
+# behind a menu button in the title bar when the window gets narrow and slides
+# over the page from it (SideLayout); tall pages scroll; nothing is cut off.
+SMALLEST = (360, 400)
+PAGE_ROOM = 420                 # px a page keeps beside its side bar before the bar hides
+TASKBAR = 40                    # px, the taskbar at the screen's foot
+
+
+def fit_to_screen(width, height, widget=None):
+    """WIDTH x HEIGHT cut down to fit the screen (the monitor WIDGET is on, the
+    primary one before it is shown): the taskbar and a little air are left."""
+    try:
+        display = Gdk.Display.get_default()
+        monitor = None
+        gdk_window = widget.get_window() if widget is not None else None
+        if gdk_window is not None:
+            monitor = display.get_monitor_at_window(gdk_window)
+        monitor = monitor or display.get_primary_monitor() or display.get_monitor(0)
+        area = monitor.get_workarea()
+        room_w = area.width - 24
+        room_h = area.height - 28 - (TASKBAR if area.height == monitor.get_geometry().height else 0)
+    except (AttributeError, TypeError):
+        return width, height
+    # cut down to the room there is (never below SMALLEST); never enlarged
+    return (min(width, max(SMALLEST[0], room_w)) if width > 0 else width,
+            min(height, max(SMALLEST[1], room_h)) if height > 0 else height)
+
+
+def _listboxes(widget, found=None):
+    found = [] if found is None else found
+    if isinstance(widget, Gtk.ListBox):
+        found.append(widget)
+    if isinstance(widget, Gtk.Container):
+        widget.forall(lambda child: _listboxes(child, found))
+    return found
+
+
+class SideLayout(Gtk.Overlay):
+    """A side bar beside a page. While the window is wide enough for both
+    (the side bar's width and PAGE_ROOM), as before; narrower, the side bar
+    leaves the row, a menu button appears at the left of the title bar, and
+    pressing it slides the side bar over the page (Windows 11's Settings when
+    narrow). Picking a row in it, Escape, or a click on the page closes it.
+
+        layout = kiteui.SideLayout(win, side, page)
+        win.add(layout)                 # in place of Gtk.Box(side, page)
+        layout.connect_narrow(callback) # callback(narrow) after each switch
+
+    The page must be able to shrink to SMALLEST[0] on its own; the window's
+    "kite-narrow" class is on while the side bar is hidden, for CSS."""
+
+    def __init__(self, window, side, page, room=PAGE_ROOM, tooltip="Menu"):
+        super().__init__()
+        self.window, self.side, self.page, self.room = window, side, page, room
+        self.narrow = None              # not known until the first layout
+        self._callbacks = []
+        self._queued = False
+        self.row = Gtk.Box()
+        self.slot = Gtk.Box()
+        self.slot.pack_start(side, True, True, 0)
+        self.row.pack_start(self.slot, False, False, 0)
+        page.set_hexpand(True)
+        self.row.pack_start(page, True, True, 0)
+        self.add(self.row)
+
+        self.scrim = Gtk.EventBox()
+        add_class(self.scrim, "kite-side-scrim")
+        self.scrim.set_no_show_all(True)
+        self.scrim.connect("button-press-event", lambda *_: self.close() or True)
+        self.scrim.connect("touch-event", lambda *_: self.close() or True)
+        self.add_overlay(self.scrim)
+        self.drawer = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_RIGHT,
+                                   transition_duration=160, halign=Gtk.Align.START,
+                                   valign=Gtk.Align.FILL)
+        self.drawer_box = Gtk.Box()
+        add_class(self.drawer_box, "kite-side-drawer")
+        self.drawer.add(self.drawer_box)
+        self.add_overlay(self.drawer)
+        self.drawer.connect("notify::child-revealed", self._drawer_settled)
+
+        self.button = round_button("open-menu-symbolic", tooltip, toggle=True)
+        self.button.get_child().show()          # the button itself waits for a narrow window
+        self.button.set_no_show_all(True)
+        self.button.connect("toggled", lambda b: self.open() if b.get_active() else self.close())
+        header = getattr(window, "header", None)
+        if header is not None:
+            header.pack_start(self.button)
+            header.child_set_property(self.button, "position", 0)
+        for box in _listboxes(side):
+            box.connect("row-activated", lambda *_: self.close())
+        window.connect("key-press-event", self._key)
+        self.connect("size-allocate", self._allocated)
+
+    def connect_narrow(self, callback):
+        self._callbacks.append(callback)
+
+    def _allocated(self, _w, allocation):
+        want = allocation.width < self.side.get_preferred_width()[0] + self.room
+        if want != self.narrow and not self._queued:
+            self._queued = True
+            GLib.idle_add(self._switch)         # never inside a layout pass
+
+    def _switch(self):
+        self._queued = False
+        self.set_narrow(self.get_allocated_width() < self.side.get_preferred_width()[0] + self.room)
+        return False
+
+    def set_narrow(self, want):
+        """Hide the side bar behind the menu button (True) or put it back."""
+        if want == self.narrow:
+            return
+        first = self.narrow is None
+        self.narrow = want
+        if first and not want:
+            return                              # wide from the start: all is in place
+        if want:
+            self.slot.remove(self.side)
+            self.drawer_box.pack_start(self.side, True, True, 0)
+            self.button.show()
+            add_class(self.window, "kite-narrow")
+        else:
+            self.close(at_once=True)
+            self.drawer_box.remove(self.side)
+            self.slot.pack_start(self.side, True, True, 0)
+            self.button.hide()
+            self.window.get_style_context().remove_class("kite-narrow")
+        self.side.show()
+        for callback in self._callbacks:
+            callback(want)
+
+    def is_open(self):
+        return bool(self.narrow) and self.drawer.get_reveal_child()
+
+    def open(self):
+        if not self.narrow:
+            return
+        self.scrim.show()
+        self.drawer.set_reveal_child(True)
+        if not self.button.get_active():
+            self.button.set_active(True)
+        self.side.child_focus(Gtk.DirectionType.TAB_FORWARD)
+
+    def close(self, at_once=False):
+        if self.button.get_active():
+            self.button.set_active(False)
+        if not self.drawer.get_reveal_child():
+            return
+        if at_once:
+            duration = self.drawer.get_transition_duration()
+            self.drawer.set_transition_duration(0)
+            self.drawer.set_reveal_child(False)
+            self.drawer.set_transition_duration(duration)
+        else:
+            self.drawer.set_reveal_child(False)
+        self.scrim.hide()
+
+    def _drawer_settled(self, *_):
+        if not self.drawer.get_child_revealed() and self.drawer.get_reveal_child() is False:
+            self.scrim.hide()
+
+    def _key(self, _w, event):
+        if event.keyval == Gdk.KEY_Escape and self.is_open():
+            self.close()
+            self.button.grab_focus()
+            return True
+        return False
+
 
 # ------------------------------------------------------------------- Mica --
 MICA_TINT = 0.90                # the title bar's colour over the frosted wallpaper
@@ -445,6 +628,7 @@ def pill_group(items, on_change=None, active=None):
         else:
             button.set_label(label)
         button.connect("toggled", toggled, item_id)
+        button.kite_item = item_id
         buttons[item_id] = button
         box.pack_start(button, False, False, 0)
     choose(state["active"], notify=False)
@@ -508,10 +692,25 @@ def section_label(text):
     return label(text, "kite-section")
 
 
+class _PageColumn(Gtk.Box):
+    """A page's column: WIDTH px wide where there is room, as narrow as its
+    contents allow in a small window (it never holds the window wider)."""
+
+    def __init__(self, width, **kwargs):
+        super().__init__(**kwargs)
+        self.kite_width = width
+
+    def do_get_preferred_width(self):
+        minimum, natural = Gtk.Box.do_get_preferred_width(self)
+        if self.kite_width:
+            natural = max(minimum, self.kite_width)
+        return minimum, natural
+
+
 def page(*children, width=720, margin=24, spacing=16, scroll=True):
     """A page body: its children in a column of at most WIDTH pixels, centred,
     inside a scroller."""
-    column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
+    column = _PageColumn(width, orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
     column.set_margin_top(margin)
     column.set_margin_bottom(margin)
     column.set_margin_start(margin)
@@ -519,24 +718,359 @@ def page(*children, width=720, margin=24, spacing=16, scroll=True):
     for child in children:
         column.pack_start(child, False, False, 0)
     holder = Gtk.Box()
-    holder.set_halign(Gtk.Align.CENTER)
-    column.set_size_request(min(width, 320), -1)
     holder.pack_start(column, True, True, 0)
     column.set_hexpand(True)
     holder.set_hexpand(True)
     holder.set_halign(Gtk.Align.FILL)
     column.set_halign(Gtk.Align.CENTER)
-    column.set_property("width-request", width if width else -1)
     if not scroll:
         holder.column = column
         return holder
     scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+    scroller.set_propagate_natural_width(True)
     scroller.add(holder)
     scroller.column = column
     return scroller
 
 
 # ------------------------------------------------------------ cards, rows --
+class Reflow(Gtk.Container):
+    """LEAD (words) and TRAIL (a switch, drop-down, slider or button) side by
+    side, TRAIL at the end at its natural width, while LEAD keeps at least
+    LEAD_ROOM px (or its whole width, if less); narrower, TRAIL goes under
+    LEAD at its start (as Windows 11's Settings in a narrow window), so a row
+    never makes a window wider than the widest of the two."""
+    __gtype_name__ = "KiteReflow"
+    GAP = 8                     # px between LEAD and TRAIL when stacked
+    lead = trail = None         # GTK may walk the children before __init__ ends
+    stacked = False
+
+    def __init__(self, lead, trail, spacing=12, lead_room=180):
+        super().__init__()
+        self.set_has_window(False)
+        self.spacing, self.lead_room = spacing, lead_room
+        self.lead = self.trail = None
+        self.stacked = False
+        for child in (lead, trail):
+            if child is not None:
+                self.add(child)
+
+    def do_add(self, child):
+        if self.lead is None:
+            self.lead = child
+        elif self.trail is None:
+            self.trail = child
+        else:
+            raise ValueError("a Reflow holds two widgets")
+        child.set_parent(self)
+        self.queue_resize()
+
+    def do_remove(self, child):
+        if child is self.lead:
+            self.lead = None
+        elif child is self.trail:
+            self.trail = None
+        else:
+            return
+        child.unparent()
+        self.queue_resize()
+
+    def do_forall(self, _include_internals, callback, *data):
+        for child in (self.lead, self.trail):
+            if child is not None:
+                callback(child, *data)
+
+    def do_child_type(self):
+        return Gtk.Widget.__gtype__
+
+    def _shown(self):
+        return [c for c in (self.lead, self.trail) if c is not None and c.get_visible()]
+
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def _side_by_side(self, width):
+        if len(self._shown()) < 2:
+            return True
+        lmin, lnat = self.lead.get_preferred_width()
+        tnat = self.trail.get_preferred_width()[1]
+        return width >= max(lmin, min(lnat, self.lead_room)) + self.spacing + tnat
+
+    def do_get_preferred_width(self):
+        shown = self._shown()
+        if len(shown) < 2:
+            return shown[0].get_preferred_width() if shown else (0, 0)
+        lmin, lnat = self.lead.get_preferred_width()
+        tmin, tnat = self.trail.get_preferred_width()
+        return max(lmin, tmin), max(lmin, lnat) + self.spacing + tnat
+
+    def do_get_preferred_width_for_height(self, _height):
+        return self.do_get_preferred_width()
+
+    def _widths(self, width):
+        """(side by side, LEAD's width, TRAIL's width) at WIDTH."""
+        tmin, tnat = self.trail.get_preferred_width()
+        if self._side_by_side(width):
+            trail = max(tmin, min(tnat, width - self.spacing - self.lead.get_preferred_width()[0]))
+            return True, max(0, width - self.spacing - trail), trail
+        return False, width, max(tmin, min(tnat, width))
+
+    def do_get_preferred_height_for_width(self, width):
+        shown = self._shown()
+        if len(shown) < 2:
+            if not shown:
+                return 0, 0
+            child = shown[0]
+            return child.get_preferred_height_for_width(max(width, child.get_preferred_width()[0]))
+        side, lw, tw = self._widths(width)
+        lh = self.lead.get_preferred_height_for_width(max(lw, self.lead.get_preferred_width()[0]))
+        th = self.trail.get_preferred_height_for_width(tw)
+        if side:
+            return max(lh[0], th[0]), max(lh[1], th[1])
+        return lh[0] + self.GAP + th[0], lh[1] + self.GAP + th[1]
+
+    def do_get_preferred_height(self):
+        return self.do_get_preferred_height_for_width(self.do_get_preferred_width()[0])
+
+    def do_size_allocate(self, allocation):
+        self.set_allocation(allocation)
+        shown = self._shown()
+        if len(shown) < 2:
+            if shown:
+                shown[0].size_allocate(allocation)
+            return
+        side, lw, tw = self._widths(allocation.width)
+        if side != (not self.stacked):
+            self.stacked = not side
+            ctx = self.get_style_context()
+            (ctx.add_class if self.stacked else ctx.remove_class)("kite-stacked")
+        lead, trail = Gdk.Rectangle(), Gdk.Rectangle()
+        lead.x, lead.y = allocation.x, allocation.y
+        if side:
+            lead.width, lead.height = lw, allocation.height
+            trail.x, trail.y = allocation.x + allocation.width - tw, allocation.y
+            trail.width, trail.height = tw, allocation.height
+        else:
+            lh = self.lead.get_preferred_height_for_width(max(lw, self.lead.get_preferred_width()[0]))[0]
+            th = max(0, allocation.height - lh - self.GAP)
+            lead.width, lead.height = lw, lh
+            trail.x, trail.y = allocation.x, allocation.y + lh + self.GAP
+            trail.width, trail.height = tw, th
+        self.lead.size_allocate(lead)
+        self.trail.size_allocate(trail)
+
+
+class Wrap(Gtk.Container):
+    """Widgets in a line at their natural widths, from the start, going on to
+    a new line where the width runs out (a row of buttons in a narrow
+    window). `pack_start(child, ...)` and `add(child)` both append."""
+    __gtype_name__ = "KiteWrap"
+    kids = ()
+
+    def __init__(self, spacing=8, line_spacing=8):
+        super().__init__()
+        self.set_has_window(False)
+        self.kids = []
+        self.spacing, self.line_spacing = spacing, line_spacing
+
+    def pack_start(self, child, *_ignored):
+        self.add(child)
+
+    def do_add(self, child):
+        self.kids.append(child)
+        child.set_parent(self)
+        self.queue_resize()
+
+    def do_remove(self, child):
+        if child in self.kids:
+            self.kids.remove(child)
+            child.unparent()
+            self.queue_resize()
+
+    def do_forall(self, _include_internals, callback, *data):
+        for child in list(self.kids):
+            callback(child, *data)
+
+    def do_child_type(self):
+        return Gtk.Widget.__gtype__
+
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def _shown(self):
+        return [c for c in self.kids if c.get_visible()]
+
+    def do_get_preferred_width(self):
+        shown = self._shown()
+        if not shown:
+            return 0, 0
+        sizes = [c.get_preferred_width() for c in shown]
+        return (max(s[0] for s in sizes),
+                sum(s[1] for s in sizes) + self.spacing * (len(shown) - 1))
+
+    def do_get_preferred_width_for_height(self, _height):
+        return self.do_get_preferred_width()
+
+    def _lines(self, width):
+        """[(height, [(child, x, w)])] for WIDTH."""
+        lines, line, x, tall = [], [], 0, 0
+        for child in self._shown():
+            cmin, cnat = child.get_preferred_width()
+            w = max(cmin, min(cnat, width))
+            if line and x + self.spacing + w > width:
+                lines.append((tall, line))
+                line, x, tall = [], 0, 0
+            cx = x + (self.spacing if line else 0)
+            line.append((child, cx, w))
+            x = cx + w
+            tall = max(tall, child.get_preferred_height_for_width(w)[1])
+        if line:
+            lines.append((tall, line))
+        return lines
+
+    def do_get_preferred_height_for_width(self, width):
+        lines = self._lines(width)
+        h = sum(t for t, _ in lines) + self.line_spacing * max(0, len(lines) - 1)
+        return h, h
+
+    def do_get_preferred_height(self):
+        return self.do_get_preferred_height_for_width(self.do_get_preferred_width()[1])
+
+    def do_size_allocate(self, allocation):
+        self.set_allocation(allocation)
+        y = allocation.y
+        for tall, line in self._lines(allocation.width):
+            for child, x, w in line:
+                rect = Gdk.Rectangle()
+                rect.x, rect.y, rect.width, rect.height = allocation.x + x, y, w, tall
+                child.size_allocate(rect)
+            y += tall + self.line_spacing
+
+
+class Squeezer(Gtk.Container):
+    """Shows the first of its widgets that fits the width it is given, the
+    others hidden: a full control while there is room, a compact one in a
+    narrow window (a segmented choice that becomes a drop-down, a toolbar
+    whose labels go). Its minimum width is the smallest of theirs."""
+    __gtype_name__ = "KiteSqueezer"
+    kids = ()
+
+    def __init__(self, *widgets):
+        super().__init__()
+        self.set_has_window(False)
+        self.kids = []
+        self.shown_child = None
+        for widget in widgets:
+            self.add(widget)
+
+    def do_add(self, child):
+        self.kids.append(child)
+        child.set_parent(self)
+        self.queue_resize()
+
+    def do_remove(self, child):
+        if child in self.kids:
+            self.kids.remove(child)
+            child.unparent()
+            self.queue_resize()
+
+    def do_forall(self, _include_internals, callback, *data):
+        for child in list(self.kids):
+            callback(child, *data)
+
+    def do_child_type(self):
+        return Gtk.Widget.__gtype__
+
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def _shown(self):
+        return [c for c in self.kids if c.get_visible()]
+
+    def pick(self, width):
+        shown = self._shown()
+        for child in shown:
+            if child.get_preferred_width()[0] <= width:
+                return child
+        return shown[-1] if shown else None
+
+    def do_get_preferred_width(self):
+        shown = self._shown()
+        if not shown:
+            return 0, 0
+        return min(c.get_preferred_width()[0] for c in shown), shown[0].get_preferred_width()[1]
+
+    def do_get_preferred_width_for_height(self, _height):
+        return self.do_get_preferred_width()
+
+    def do_get_preferred_height_for_width(self, width):
+        child = self.pick(width)
+        if child is None:
+            return 0, 0
+        return child.get_preferred_height_for_width(max(width, child.get_preferred_width()[0]))
+
+    def do_get_preferred_height(self):
+        # asked without a width (a GtkHeaderBar does): room for the tallest
+        # of them, so whichever is shown is never squashed
+        shown = self._shown()
+        if not shown:
+            return 0, 0
+        heights = [c.get_preferred_height() for c in shown]
+        return max(h[0] for h in heights), max(h[1] for h in heights)
+
+    def do_size_allocate(self, allocation):
+        self.set_allocation(allocation)
+        chosen = self.pick(allocation.width)
+        for child in self.kids:
+            child.set_child_visible(child is chosen)
+        if chosen is not None:
+            chosen.size_allocate(allocation)
+        self.shown_child = chosen
+
+
+def choice_or_list(group, items):
+    """A pill_group (GROUP, made from ITEMS) that turns into a drop-down of the
+    same choices when its window is too narrow for it. Returns a Squeezer
+    that answers get_active_id / set_active_id as the group does."""
+    combo = Gtk.ComboBoxText()
+    add_class(combo, "kite-drop")
+    combo.set_valign(Gtk.Align.CENTER)
+    combo.set_halign(group.get_halign())
+    for item in items:
+        combo.append(str(item[0]), item[1])
+    ids = {str(item[0]): item[0] for item in items}
+    busy = {"on": False}
+    group_set = group.set_active_id
+
+    def to_combo(item_id):
+        busy["on"] = True
+        combo.set_active_id(str(item_id))
+        busy["on"] = False
+
+    def from_combo(_combo):
+        if busy["on"] or combo.get_active_id() is None:
+            return
+        item_id = ids[combo.get_active_id()]
+        # click the group's own button: its on_change runs as for a click there
+        group.foreach(lambda b: b.set_active(True) if getattr(b, "kite_item", None) == item_id else None)
+
+    def set_both(item_id):
+        group_set(item_id)
+        to_combo(item_id)
+
+    to_combo(group.get_active_id())
+    combo.connect("changed", from_combo)
+    group.foreach(lambda b: b.connect("toggled", lambda btn: to_combo(btn.kite_item) if btn.get_active() else None))
+    squeezer = Squeezer(group, combo)
+    squeezer.set_halign(group.get_halign())
+    squeezer.set_valign(group.get_valign())
+    squeezer.get_active_id = group.get_active_id
+    squeezer.set_active_id = set_both
+    group.set_active_id = set_both
+    squeezer.group, squeezer.combo = group, combo
+    return squeezer
+
+
 class Row(Gtk.ListBoxRow):
     """A card row: icon, title and subtitle on the left, a control on the
     right. With ON_ACTIVATE the whole row is clickable."""
@@ -564,11 +1098,13 @@ class Row(Gtk.ListBoxRow):
         self.subtitle = label(subtitle or "", "kite-row-subtitle", wrap=True)
         self.subtitle.set_no_show_all(not subtitle)
         text.pack_start(self.subtitle, False, False, 0)
-        box.pack_start(text, True, True, 0)
         if control is not None:
             control.set_valign(Gtk.Align.CENTER)
-            box.pack_end(control, False, False, 0)
-        elif on_activate is not None:
+            # in a narrow window the control goes under the words (Reflow)
+            box.pack_start(Reflow(text, control), True, True, 0)
+        else:
+            box.pack_start(text, True, True, 0)
+        if control is None and on_activate is not None:
             box.pack_end(icon_image("go-next-symbolic"), False, False, 0)
         self.control = control
         self.add(box)
@@ -621,9 +1157,16 @@ def empty_state(icon, title, text=None, button=None):
     box.set_margin_top(32)
     box.set_margin_bottom(32)
     box.pack_start(icon_image(icon, 48), False, False, 0)
-    box.pack_start(label(title, "kite-empty-title", xalign=0.5), False, False, 0)
+    box.set_margin_start(16)
+    box.set_margin_end(16)
+    # wrapped and centred, line by line: a narrow window never cuts them
+    heading = label(title, "kite-empty-title", wrap=True, xalign=0.5)
+    heading.set_justify(Gtk.Justification.CENTER)
+    box.pack_start(heading, False, False, 0)
     if text:
-        box.pack_start(label(text, "kite-muted", wrap=True, xalign=0.5), False, False, 0)
+        words = label(text, "kite-muted", wrap=True, xalign=0.5)
+        words.set_justify(Gtk.Justification.CENTER)
+        box.pack_start(words, False, False, 0)
     if button is not None:
         button.set_halign(Gtk.Align.CENTER)
         button.set_margin_top(8)
@@ -1004,11 +1547,23 @@ def format_size(n):
 # right-click asks the window for a menu. The order and the keys are
 # kitetabs' (GTK-free, tested).
 TAB_MIN, TAB_MAX = 96, 216
-TAB_ACTIVE_MIN = 150
+TAB_ACTIVE_MIN = 130            # (150 until 2026-12-12: a 360 px window's title bar)
 TAB_TARGET = "application/x-kite-tab"
 URI_TARGET = "text/uri-list"
 TAB_HOVER_OPEN_MS = 700
 TAB_DRAG_ROOM = 48
+TAB_DRAG_ROOM_NARROW = 8        # ... what is left of it in a narrow window
+
+
+class _Room(Gtk.Box):
+    """Empty room WIDTH px wide that a narrow window may take down to SMALLEST."""
+
+    def __init__(self, width, smallest):
+        super().__init__()
+        self.width, self.smallest = width, smallest
+
+    def do_get_preferred_width(self):
+        return self.smallest, self.width
 _layer_ids = iter(range(1, 1 << 30))
 
 
@@ -1451,7 +2006,8 @@ class TitleTabs(Gtk.Box):
                                            vscrollbar_policy=Gtk.PolicyType.NEVER)
         add_class(self.scroller, "kite-title-tab-scroller")
         self.scroller.set_overlay_scrolling(True)
-        self.scroller.set_min_content_width(TAB_ACTIVE_MIN + TAB_MIN)
+        # at the least the chosen tab shows; the others scroll (a narrow window)
+        self.scroller.set_min_content_width(TAB_ACTIVE_MIN)
         self.scroller.set_propagate_natural_width(True)
         self.scroller.set_shadow_type(Gtk.ShadowType.NONE)
         self.scroller.set_valign(Gtk.Align.FILL)
@@ -1481,8 +2037,7 @@ class TitleTabs(Gtk.Box):
         self.plus.connect("clicked", lambda *_: self.on_new())
         self.pack_start(self.plus, False, False, 0)
         # Room to grab the window by, as Windows keeps beside its tabs.
-        grip = Gtk.Box()
-        grip.set_size_request(TAB_DRAG_ROOM, -1)
+        grip = _Room(TAB_DRAG_ROOM, TAB_DRAG_ROOM_NARROW)
         self.pack_start(grip, False, False, 0)
         self._scroll_source = 0
 

@@ -390,6 +390,14 @@ list.kite-card > row:selected, list.kite-card > row:selected:focus {
     box-shadow: none;
 }
 list.kite-sidebar > row:selected image { color: @kite_accent; }
+/* a narrow window's side bar, slid over the page from the menu button
+ * (kiteui.SideLayout), and the dimmed page behind it (a click there closes it) */
+.kite-side-drawer {
+    background-color: @kite_page;
+    border-right: 1px solid @kite_line;
+}
+.kite-side-scrim { background-color: alpha(black, 0.18); }
+
 /* the row the keyboard is on (the arrows walk a side bar without opening) */
 list.kite-sidebar > row:focus, list.kite-sidebar > row.kite-keyfocus,
 list.kite-sidebar > row:selected.kite-keyfocus { box-shadow: inset 0 0 0 2px @kite_accent; outline: none; }

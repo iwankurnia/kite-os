@@ -135,6 +135,8 @@ def switch(active=False, on_change=None):
 
 DROP_WIDTH = 240           # every drop-down is this wide (more at a larger text size)
 DROP_CHARS = 26            # ... or as wide as this many characters, if that is more
+DROP_SMALLEST = 180        # ... but a narrow window may make it as small as this
+SLIDER_SMALLEST = 140      # px a slider may shrink to in a narrow window
 
 
 class _Drop(Gtk.ComboBoxText):
@@ -147,7 +149,8 @@ class _Drop(Gtk.ComboBoxText):
         layout = self.create_pango_layout("0" * DROP_CHARS)
         text_width = layout.get_pixel_size()[0]
         width = max(DROP_WIDTH, text_width + 48)     # 14 px before, the arrow and 8 px after
-        return width, width
+        # a narrow window may take it down to DROP_SMALLEST (kiteui.SMALLEST)
+        return min(width, DROP_SMALLEST), width
 
     def do_get_preferred_width_for_height(self, _height):
         return self.do_get_preferred_width()
@@ -192,13 +195,25 @@ def dropdown(items, active=None, on_change=None, width=None):
     return combo
 
 
+class _Slider(Gtk.Scale):
+    """A slider WIDTH px wide that a narrow window may shrink to
+    SLIDER_SMALLEST (its knob still easy to drag)."""
+    kite_width = 220
+
+    def do_get_preferred_width(self):
+        return min(self.kite_width, SLIDER_SMALLEST), self.kite_width
+
+
 def slider(low, high, step, value, on_change=None, settle_ms=0, width=220, marks=None):
     """A slider. With SETTLE_MS the callback waits until the knob has been
     still that long (for changes that are costly to apply); without it, it
     is called for every change. `set_quietly(value)` moves the knob only."""
-    scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)
+    scale = _Slider(orientation=Gtk.Orientation.HORIZONTAL,
+                    adjustment=Gtk.Adjustment(lower=low, upper=high, step_increment=step,
+                                              page_increment=step * 10))
+    scale.set_digits(max(0, -int(math.floor(math.log10(step)))) if 0 < step < 1 else 0)
     scale.set_draw_value(False)
-    scale.set_size_request(width, -1)
+    scale.kite_width = width
     scale.set_valign(Gtk.Align.CENTER)
     scale.kite_quiet = False
     scale.kite_timer = 0

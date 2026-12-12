@@ -184,8 +184,13 @@ class Page(BasePage):
         self.my_type = kiteui.label("", "kite-muted")
         self.my_type.set_no_show_all(True)
         text.pack_start(self.my_type, False, False, 0)
-        text.pack_start(kiteui.label("Shown on the login screen and the lock screen.", "kite-muted"), False, False, 0)
-        text.pack_start(widgets.buttons(self.choose, self.remove), False, False, 4)
+        text.pack_start(kiteui.label("Shown on the login screen and the lock screen.", "kite-muted", wrap=True),
+                        False, False, 0)
+        # the two buttons go one under the other in a narrow window
+        picture_buttons = kiteui.Wrap()
+        picture_buttons.pack_start(self.choose)
+        picture_buttons.pack_start(self.remove)
+        text.pack_start(picture_buttons, False, False, 4)
         head = Gtk.Box(spacing=20)
         head.pack_start(self.avatar, False, False, 0)
         head.pack_start(text, True, True, 0)

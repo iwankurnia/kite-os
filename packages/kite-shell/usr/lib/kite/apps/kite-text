@@ -114,6 +114,22 @@ def make_app():
                                     mix(accent.blue, base.blue))
         return GtkSource.Style(background=colour, background_set=True)
 
+    class ShrinkEntry(Gtk.SearchEntry):
+        """A search field NATURAL px wide where there is room that gives way
+        down to a few characters in a narrow window (kiteui.SMALLEST): the
+        find, replace and go-to bars then still fit beside their buttons."""
+
+        def __init__(self, placeholder, natural):
+            super().__init__(placeholder_text=placeholder)
+            self.natural = natural
+            kiteui.add_class(self, "kite-pill")
+            self.set_valign(Gtk.Align.CENTER)
+            self.set_width_chars(6)
+
+        def do_get_preferred_width(self):
+            smallest, natural = Gtk.SearchEntry.do_get_preferred_width(self)
+            return smallest, max(natural, self.natural)
+
     class Doc(Gtk.Box):
         """One open file: a view, its buffer, the bar for changes on disk."""
 
@@ -390,9 +406,10 @@ def make_app():
         def _build_find(self, body):
             bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             kiteui.add_class(bar, "kite-find-bar")
-            row1 = Gtk.Box(spacing=8)
-            self.find_entry = kiteui.search_entry("Find")
-            self.find_entry.set_size_request(260, -1)
+            # 4 px apart, as the command row: the flat buttons carry their own
+            # padding, and the field keeps more room in a narrow window
+            row1 = Gtk.Box(spacing=4)
+            self.find_entry = ShrinkEntry("Find", 260)
             self.find_count = kiteui.label("", "kite-muted", "kite-small")
             prev = kiteui.round_button("go-up-symbolic", "Previous (Shift+Enter)", compact=True)
             nxt = kiteui.round_button("go-down-symbolic", "Next (Enter)", compact=True)
@@ -407,8 +424,7 @@ def make_app():
             row1.pack_start(self.find_count, False, False, 4)
             row1.pack_end(close, False, False, 0)
             self.replace_row = Gtk.Box(spacing=8)
-            self.replace_entry = kiteui.search_entry("Replace with")
-            self.replace_entry.set_size_request(260, -1)
+            self.replace_entry = ShrinkEntry("Replace with", 260)
             self.replace_entry.set_icon_from_icon_name(Gtk.EntryIconPosition.PRIMARY, "edit-find-replace-symbolic")
             rep = kiteui.pill_button("Replace", compact=True)
             rep_all = kiteui.pill_button("Replace all", compact=True)
@@ -532,8 +548,7 @@ def make_app():
         def _build_goto(self, body):
             bar = Gtk.Box(spacing=8)
             kiteui.add_class(bar, "kite-find-bar")
-            self.goto_entry = kiteui.search_entry("Line number")
-            self.goto_entry.set_size_request(160, -1)
+            self.goto_entry = ShrinkEntry("Line number", 160)
             self.goto_entry.set_icon_from_icon_name(Gtk.EntryIconPosition.PRIMARY, "go-jump-symbolic")
             go = kiteui.pill_button("Go", compact=True, suggested=True)
             close = kiteui.round_button("window-close-symbolic", "Close (Escape)", compact=True)
@@ -585,7 +600,8 @@ def make_app():
             bar = Gtk.Box(spacing=12)
             kiteui.add_class(bar, "kite-statusbar")
             self.status_pos = kiteui.label("Ln 1, Col 1", "kite-small")
-            self.status_lang = kiteui.label("Plain text", "kite-small", "kite-muted")
+            # a long language name gives way first in a narrow window
+            self.status_lang = kiteui.label("Plain text", "kite-small", "kite-muted", ellipsize=True)
             self.status_enc = kiteui.label("UTF-8", "kite-small", "kite-muted")
             bar.pack_start(self.status_pos, False, False, 0)
             bar.pack_end(self.status_enc, False, False, 0)

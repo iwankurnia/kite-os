@@ -82,6 +82,53 @@ def make_app():
     GLib.set_application_name("Phone")
     Gtk.Window.set_default_icon_name("phone")
 
+    class TitleFit(Gtk.Box):
+        """The tabs (a kiteui.choice_or_list) in the title bar, as tall as
+        the one of the two it shows. GTK's title bar works out the height of
+        a height-for-width widget wrongly and squashed the tabs; asked
+        without a width, it gives them their height."""
+
+        def __init__(self, squeezer):
+            super().__init__()
+            self.squeezer = squeezer
+            self.shown = None
+            self.pack_start(squeezer, True, True, 0)
+            squeezer.connect_after("size-allocate", self._allocated)
+
+        def do_get_request_mode(self):
+            return Gtk.SizeRequestMode.CONSTANT_SIZE
+
+        def do_get_preferred_height(self):
+            child = self.squeezer.shown_child or self.squeezer.group
+            low, natural = child.get_preferred_height()
+            room = self.squeezer.get_margin_top() + self.squeezer.get_margin_bottom()
+            return low + room, natural + room
+
+        def _allocated(self, *_):
+            if self.squeezer.shown_child is not self.shown:
+                self.shown = self.squeezer.shown_child
+                GLib.idle_add(lambda: (self.queue_resize(), False)[1])   # never inside a layout pass
+
+    class Roomy(Gtk.Box):
+        """CHILD, as wide as WIDTH where there is room (a page's column keeps
+        its width), as narrow as CHILD can be in a narrow window."""
+
+        def __init__(self, child, width):
+            super().__init__()
+            self.room = width
+            self.pack_start(child, True, True, 0)
+
+        def do_get_preferred_width(self):
+            low, natural = Gtk.Box.do_get_preferred_width(self)
+            return low, max(natural, self.room)
+
+    def roomy_page(title, *children, width):
+        """kiteui.page with WIDTH as the column's width while there is room,
+        not its minimum: the column shrinks with a narrow window."""
+        scroller = kiteui.page(Roomy(title, width), *children, width=width)
+        scroller.column.set_size_request(-1, -1)
+        return scroller
+
     class QRCode(Gtk.DrawingArea):
         def __init__(self):
             super().__init__()
@@ -227,6 +274,9 @@ def make_app():
             self.stack = Gtk.Stack()
             self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
             self.stack.set_transition_duration(120)
+            # each page as narrow as it can be: the phone's page (wide, with
+            # its column beside it) never holds Phone settings wide
+            self.stack.set_hhomogeneous(False)
             self.stack.add_named(self.build_start(), "start")
             self.stack.add_named(self.build_tools(), "tools")
             self.stack.add_named(self.build_pair(), "pair")
@@ -243,15 +293,17 @@ def make_app():
 
             # Apps, Photos and Manage (owner, 2026-12-08) in the title bar's
             # true centre (the family's pill group)
-            self.tabs = kiteui.pill_group([("apps", "Apps"), ("photos", "Photos"), ("files", "Files"),
-                                           ("manage", "Manage")],
-                                          on_change=self.show_tab)
-            self.tabs.set_no_show_all(True)
+            # (a drop-down of the four in a narrow window)
+            tabs = [("apps", "Apps"), ("photos", "Photos"), ("files", "Files"), ("manage", "Manage")]
+            group = kiteui.pill_group(tabs, on_change=self.show_tab)
+            self.tabs = kiteui.choice_or_list(group, tabs)
             self.tabs.set_margin_top(6)         # room above and below in the title bar
             self.tabs.set_margin_bottom(6)
-            for b in self.tabs.get_children():
-                b.show_all()
-            self.set_centre(self.tabs)
+            self.tab_bar = TitleFit(self.tabs)
+            self.tab_bar.set_no_show_all(True)
+            for w in (self.tabs, group, self.tabs.combo):
+                w.show_all()
+            self.set_centre(self.tab_bar)
             # Phone settings sit at the foot of the phone's column (build_apps)
             self.settings_button = Gtk.Button()     # kept for show_page; never shown
             self.settings_button.set_no_show_all(True)
@@ -321,18 +373,18 @@ def make_app():
                               False, False, 0)
             manual.pack_start(self.addr_entry, False, False, 0)
             manual.pack_start(self.code_entry, False, False, 0)
-            row = Gtk.Box(spacing=8)
-            row.pack_start(pair_code, False, False, 0)
-            row.pack_start(connect, False, False, 0)
+            row = kiteui.Wrap()
+            row.pack_start(pair_code)
+            row.pack_start(connect)
             manual.pack_start(row, False, False, 0)
             expander = Gtk.Expander(label="Use a code or an address instead")
             expander.add(manual)
-            buttons = Gtk.Box(spacing=8)
+            buttons = kiteui.Wrap()             # under each other in a narrow window
+            buttons.pack_start(self.pair_start)
+            buttons.pack_start(self.pair_cancel)
             buttons.set_halign(Gtk.Align.CENTER)
-            buttons.pack_start(self.pair_start, False, False, 0)
-            buttons.pack_start(self.pair_cancel, False, False, 0)
-            return kiteui.page(kiteui.page_title("Pair a phone"), warning, self.qr, self.pair_status, buttons,
-                               steps, expander, width=560)
+            return roomy_page(kiteui.page_title("Pair a phone"), warning, self.qr, self.pair_status, buttons,
+                              steps, expander, width=560)
 
         def build_apps(self):
             """Laid out as Windows 11's Phone Link (owner, 2026-12-08): the
@@ -475,7 +527,7 @@ def make_app():
             self.reconnect_button.set_no_show_all(True)
             settings = kiteui.pill_button("Phone settings", icon="emblem-system-symbolic", flat=True)
             settings.set_halign(Gtk.Align.CENTER)
-            settings.connect("clicked", lambda *_: self.open_settings(True))
+            settings.connect("clicked", lambda *_: (self.side_layout.close(), self.open_settings(True)))
             self.sessions_label = kiteui.section_label("Open on this computer")
             self.sessions_label.set_no_show_all(True)
 
@@ -536,7 +588,7 @@ def make_app():
             # as Start's section titles): above the scroller, with Start's
             # line and soft shadow once the grid has moved under it
             self.apps_title = kiteui.label("Apps", "kite-title")
-            self.search = kiteui.search_entry("Search apps")
+            self.search = pages.small_search("Search apps")
             self.search.connect("search-changed", lambda *_: self.fill_apps())
             self.apps_head = Gtk.EventBox()
             self.apps_head.get_style_context().add_class("kite-phone-apps-head")
@@ -595,10 +647,10 @@ def make_app():
             self.content.add_named(self.files, "files")
             self.content.add_named(self.manage, "manage")
 
-            page = Gtk.Box()
-            page.pack_start(side, False, False, 0)
-            page.pack_start(self.content, True, True, 0)
-            return page
+            # the phone's column hides behind a menu button in the title bar
+            # when the window is narrow, and slides over the apps from it
+            self.side_layout = kiteui.SideLayout(self, side, self.content, tooltip="Phone")
+            return self.side_layout
 
         def show_tab(self, name):
             self.content.set_visible_child_name(name)
@@ -620,7 +672,8 @@ def make_app():
             self.conn_row = self.conn_card.add_row(kiteui.Row("Connection", "", icon="phone",
                                                               control=self.disconnect_button))
             self.addr_entry2 = Gtk.Entry(placeholder_text="192.168.1.20:37123")
-            self.addr_entry2.set_width_chars(20)
+            self.addr_entry2.set_width_chars(14)        # as wide as 20 where there is room
+            self.addr_entry2.set_max_width_chars(20)
             connect = kiteui.pill_button("Connect", compact=True)
             connect.connect("clicked", lambda *_: self.call("ConnectAddress", self.addr_entry2.get_text()))
             self.addr_entry2.connect("activate", lambda *_: connect.clicked())
@@ -693,12 +746,12 @@ def make_app():
                                           "app list and icons.", control=forget))
             # every paired phone, one in use at a time (owner, 2026-12-08)
             self.phones_card = kiteui.Card()
-            return kiteui.page(kiteui.page_title("Phone settings"),
-                               kiteui.section_label("Connection"), self.conn_card, help_text,
-                               kiteui.section_label("While its apps are open"), open_card,
-                               kiteui.section_label("Shared with this computer"), share_card,
-                               kiteui.section_label("This phone"), phone_card,
-                               kiteui.section_label("Phones"), self.phones_card, width=640)
+            return roomy_page(kiteui.page_title("Phone settings"),
+                              kiteui.section_label("Connection"), self.conn_card, help_text,
+                              kiteui.section_label("While its apps are open"), open_card,
+                              kiteui.section_label("Shared with this computer"), share_card,
+                              kiteui.section_label("This phone"), phone_card,
+                              kiteui.section_label("Phones"), self.phones_card, width=640)
 
         def on_switch_phone(self, button):
             """The paired phones (the one in use ticked) and Add a phone."""
@@ -850,9 +903,21 @@ def make_app():
                 self.show_settings()
 
         def show_page(self, name):
-            self.stack.set_visible_child_name(name)
             on_apps = name == "apps"
-            self.tabs.set_visible(on_apps)
+            if on_apps and self.stack.get_visible_child_name() != "apps" and self.stack.get_realized():
+                # the phone's column beside its apps, or behind the menu
+                # button, for the window's width now (the page is not laid
+                # out while another one shows)
+                layout = self.side_layout
+                narrow = self.stack.get_allocated_width() < layout.side.get_preferred_width()[0] + layout.room
+                if narrow or layout.narrow is not None:     # (not yet laid out: the column is in the row)
+                    layout.set_narrow(narrow)
+            self.stack.set_visible_child_name(name)
+            self.tab_bar.set_visible(on_apps)
+            # the phone column's menu button: only with the phone's column
+            if not on_apps:
+                self.side_layout.close(at_once=True)
+            self.side_layout.button.set_visible(on_apps and bool(self.side_layout.narrow))
             self.settings_button.set_visible(on_apps)
             self.back_button.set_visible(name == "settings" or (name == "pair" and bool(self.phone)))
 
@@ -988,6 +1053,7 @@ def make_app():
 
         def on_art_click(self, _w, event):
             if event.button == 1 and self.phone and self.phone.get("state") == "device":
+                self.side_layout.close()
                 self.call("MirrorScreen", self.phone["id"])
             return True
 

@@ -69,6 +69,21 @@ def main(argv):
         term.set_colors(rgba(p["fg"]), rgba(p["bg"]), [rgba(c) for c in p["colours"]])
         term.set_color_cursor(rgba(p["cursor"]))
 
+    class ShrinkEntry(Gtk.SearchEntry):
+        """A search field NATURAL px wide where there is room that gives way
+        down to a few characters in a narrow window (kiteui.SMALLEST)."""
+
+        def __init__(self, placeholder, natural):
+            super().__init__(placeholder_text=placeholder)
+            self.natural = natural
+            kiteui.add_class(self, "kite-pill")
+            self.set_valign(Gtk.Align.CENTER)
+            self.set_width_chars(6)
+
+        def do_get_preferred_width(self):
+            smallest, natural = Gtk.SearchEntry.do_get_preferred_width(self)
+            return smallest, max(natural, self.natural)
+
     class Tab(Gtk.Box):
         """One terminal with its own find bar."""
 
@@ -180,8 +195,7 @@ def main(argv):
             bar = Gtk.Box(spacing=8)
             kiteui.add_class(bar, "kite-find-bar")
             self.find_bar = bar
-            self.find_entry = kiteui.search_entry("Find in the terminal")
-            self.find_entry.set_size_request(260, -1)
+            self.find_entry = ShrinkEntry("Find in the terminal", 260)
             self.find_entry.connect("search-changed", lambda *_: self.find(True))
             self.find_entry.connect("activate", lambda *_: self.find(True))
             self.find_entry.connect("stop-search", lambda *_: self.hide_find())
@@ -248,16 +262,24 @@ def main(argv):
             self.strip.on_take = self._tab_taken
             self.strip.on_tear_out = self._tab_torn_out
             self.strip.on_menu = self._tab_menu
-            self.set_title_tabs(self.strip)
-            self.apply_layer()
-            self.connect("key-press-event", self._key)
-
             self.menu_button = Gtk.MenuButton()
             self.menu_button.add(kiteui.icon_image("open-menu-symbolic"))
             kiteui.add_class(self.menu_button, "kite-round", "flat")
             self.menu_button.set_tooltip_text("Preferences")
+            self.menu_button.set_margin_start(6)
             self.menu_button.set_popover(self._build_prefs())
-            self.header.pack_end(self.menu_button)
+            self.menu_button.get_popover().connect("closed", self._prefs_closed)
+            # The button follows the tabs in the title bar. In a narrow window
+            # (kiteui.SMALLEST) the tabs and the caption buttons fill the bar:
+            # it gives way (a Squeezer, in with the tabs so that no gap or
+            # separator is left for it) and the same settings open from the
+            # terminal's right-click menu.
+            tabs_and_menu = Gtk.Box()
+            tabs_and_menu.pack_start(self.strip, True, True, 0)
+            tabs_and_menu.pack_start(kiteui.Squeezer(self.menu_button, Gtk.Box()), False, False, 0)
+            self.set_title_tabs(tabs_and_menu)
+            self.apply_layer()
+            self.connect("key-press-event", self._key)
 
             for name, func in (("new-tab", lambda *_: self.new_tab()),
                                ("close-tab", lambda *_: self.close_tab(self.current())),
@@ -303,6 +325,32 @@ def main(argv):
             pop.add(box)
             pop.connect("show", lambda *_: self.size_label.set_text("%d pt" % state["prefs"]["font_size"]))
             return pop
+
+        def prefs_shown(self):
+            """The Preferences button is in the title bar (not squeezed out)."""
+            return self.menu_button.get_mapped() and self.menu_button.get_child_visible()
+
+        def show_prefs(self, widget=None, x=0, y=0):
+            """Text size and colours: from the title-bar button, or pointing
+            at X, Y in WIDGET (the right-click spot) when the button gave way."""
+            if widget is None or self.prefs_shown():
+                self.menu_button.set_active(True)
+                return
+            pop = self.menu_button.get_popover()
+            spot = Gdk.Rectangle()
+            spot.x, spot.y, spot.width, spot.height = int(x), int(y), 1, 1
+            pop.set_relative_to(widget)
+            pop.set_pointing_to(spot)
+            pop.popup()
+
+        def _prefs_closed(self, pop):
+            # back on the title-bar button, pointing at the whole of it
+            if pop.get_relative_to() is not self.menu_button:
+                pop.set_relative_to(self.menu_button)
+                whole = Gdk.Rectangle()
+                whole.width = self.menu_button.get_preferred_width()[1]
+                whole.height = self.menu_button.get_preferred_height()[1]
+                pop.set_pointing_to(whole)
 
         def set_font_size(self, n):
             state["prefs"]["font_size"] = termargs.clamp_size(n)
@@ -482,12 +530,15 @@ def main(argv):
             # name would also override "Copy" being greyed with no selection.
             menu = Gtk.Menu()
             menu.attach_to_widget(tab.term, None)
+            x, y = event.x, event.y
             for text, func, enabled in (("Copy", self.copy, tab.term.get_has_selection()),
                                         ("Paste", self.paste, True),
                                         ("Select all", tab.term.select_all, True),
                                         ("Find…", tab.show_find, True),
                                         (None, None, True),
-                                        ("New tab", self.new_tab, True)):
+                                        ("New tab", self.new_tab, True),
+                                        ("Text size and colours…",
+                                         lambda: self.show_prefs(tab.term, x, y), True)):
                 if text is None:
                     menu.append(Gtk.SeparatorMenuItem())
                     continue

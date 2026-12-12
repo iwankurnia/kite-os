@@ -7,6 +7,11 @@
     body        side bar | the tab's folder view | preview pane (optional)
                 job cards and the status line at the bottom
 
+The window can be made as small as kiteui.SMALLEST (360 x 400) and stays
+usable: the side bar hides behind a menu button in the title bar, the search
+field becomes a button, the command row goes to icons and then to "…",
+Details shows fewer columns and the preview pane steps aside.
+
 Each tab is a `Page`: its own folder view (so its own selection and scroll
 position), history, layout, search and banner. Every command is a window
 GAction ("win.NAME"), used by the buttons, the menus and the keys alike, and
@@ -25,7 +30,7 @@ import kiteui  # noqa: E402
 
 from . import archive, dialogs, drivetools, engine, jobs, names, openwith, places, selectmode, tabs, trash, udisks, undo  # noqa: E402,E501
 from .computer import ComputerView, home_and_folders  # noqa: E402
-from .preview import PreviewPane  # noqa: E402
+from .preview import PreviewPane, PreviewRow  # noqa: E402
 from .sidebar import DIR_ICONS, Sidebar, add_bookmark, user_dirs  # noqa: E402
 from .toolbar import Toolbar, menu_item, menus, show_submenu_icons, submenu_item  # noqa: E402
 from .view import Entry, FolderView, drop_operation, mode_from_setting, pointer_mods  # noqa: E402
@@ -172,7 +177,8 @@ class FilesWindow(kiteui.Window):
             area = mon.get_workarea()
             w = min(w, max(640, area.width - 80))
             h = min(h, max(420, area.height - 88))     # Wayland: no work area, so leave the 40 px bar
-        return max(640, w), max(420, h)
+        # a window made small reopens small (kiteui.Window cuts it to the screen)
+        return max(kiteui.SMALLEST[0], w), max(kiteui.SMALLEST[1], h)
 
     # ------------------------------------------------- the chosen tab --
     @property
@@ -223,31 +229,33 @@ class FilesWindow(kiteui.Window):
         tb.path.connect("typed", lambda _p, text: self._path_typed(text))
         tb.path.connect("cancelled", lambda *_: self.view.widget.grab_focus())
         tb.search.connect("search-changed", self._search_changed)
-        tb.search.connect("stop-search", lambda *_: self.end_search())
+        tb.search.connect("stop-search", lambda *_: self._search_stopped())
         outer.pack_start(tb, False, False, 0)
 
-        main = Gtk.Box()
-        outer.pack_start(main, True, True, 0)
         self.sidebar = Sidebar()
-        self.sidebar.connect("open", lambda _s, loc: self.go(loc))
-        self.sidebar.connect("open-tab", lambda _s, loc: self.open_in_new_tab(loc))
+        self.sidebar.connect("open", lambda _s, loc: self._side_close() or self.go(loc))
+        self.sidebar.connect("open-tab", lambda _s, loc: self._side_close() or self.open_in_new_tab(loc))
         self.sidebar.connect("failed", lambda _s, msg: kiteui.message(self, "Could not open", msg, error=True))
         self.sidebar.connect("dropped", self._sidebar_dropped)
         self.sidebar.connect("bookmarked", self._sidebar_bookmarked)
         self.sidebar.connect("eject", lambda _s, obj: drivetools.eject(self, obj))
         self.sidebar.connect("drive", lambda _s, action, where: drivetools.act(self, action, where))
-        main.pack_start(self.sidebar, False, False, 0)
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         kiteui.add_class(content, "kite-files-content")
-        main.pack_start(content, True, True, 0)
+        # The side bar beside the files while the window is wide enough for
+        # both; narrower, it hides behind a menu button at the left of the
+        # title bar and slides over the files from there (kiteui.SideLayout).
+        # Picking a place closes it again (a row through the list box itself,
+        # Open / Open in new tab from its menu through _side_close).
+        self.side_layout = kiteui.SideLayout(self, self.sidebar, content, tooltip="Places")
+        outer.pack_start(self.side_layout, True, True, 0)
         content.pack_start(self._build_select_bar(), False, False, 0)
-        middle = Gtk.Box()
-        content.pack_start(middle, True, True, 0)
         self.pages = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE)
-        middle.pack_start(self.pages, True, True, 0)
         self.preview = PreviewPane()
-        middle.pack_start(self.preview, False, False, 0)
+        # the preview pane steps aside while the files have no room for it
+        middle = PreviewRow(self.pages, self.preview)
+        content.pack_start(middle, True, True, 0)
 
         self.dock = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         kiteui.add_class(self.dock, "kite-files-dock")
@@ -273,6 +281,12 @@ class FilesWindow(kiteui.Window):
         status.pack_end(switch, False, False, 0)
         status.pack_end(self.free, False, False, 0)
         content.pack_start(status, False, False, 0)
+
+    def _side_close(self):
+        """A place was picked in the side bar: a drawer over the files closes."""
+        layout = getattr(self, "side_layout", None)
+        if layout is not None:
+            layout.close()
 
     def _build_select_bar(self):
         """Selection mode's bar over the files: how many are ticked, Select
@@ -680,7 +694,7 @@ class FilesWindow(kiteui.Window):
         writable = self.is_folder() and os.access(self.location, os.W_OK)
         for name in ("new-folder", "new-text-file", "paste"):
             self._enable(name, writable)
-        self.toolbar.new.set_sensitive(writable)       # its menu would offer nothing
+        self.toolbar.set_new_sensitive(writable)       # its menu would offer nothing
         for name in ("terminal-here", "bookmark", "properties-here"):
             self._enable(name, self.is_folder())
         self._enable("empty-trash", not trash.is_empty())
@@ -1319,8 +1333,16 @@ class FilesWindow(kiteui.Window):
     # ------------------------------------------------------------ search ---
     def start_search(self):
         self.toolbar.path.show_parts()
+        self.toolbar.open_search()          # a narrow window shows its search field first
         self.toolbar.search.grab_focus()
         self.toolbar.search.select_region(0, -1)
+
+    def _search_stopped(self):
+        """Escape in the search field: the search ends; a narrow window's
+        field then gives its place back to the path (the keys to the files)."""
+        self.end_search()
+        if self.toolbar.compact and self.page is not None:
+            self.view.widget.grab_focus()
 
     def _search_changed(self, entry):
         page = self.page

@@ -1222,7 +1222,28 @@ COLOURS = {"cpu": None, "memory": (0.55, 0.22, 0.65), "swap": (0.80, 0.30, 0.55)
 HEAT = (0.949, 0.663, 0.231)
 HISTORY = 60
 GPU_ENGINE_MIN_WIDTH = 760          # the process list's width from which the GPU engine column is shown
+GPU_ENGINE_WIDTH = 86               # px, the GPU engine column at least
+FIGURE_WIDTH = 76                   # px, a figure column (CPU, Memory …) at least
+NAME_ROOM = 150                     # px the names keep before a figure column gives way
+FIGURES_ALWAYS = 2                  # CPU and Memory stay in the narrowest window
+PERF_TILES_WIDTH = 540              # px of page from which Performance's tiles sit beside the card
 GPU_OWN_ONLY = "Your own apps only: Linux shows the system's and other people's graphics use to the administrator."
+
+
+def visible_columns(width, figures, engine):
+    """[shown] for the process list's FIGURES figure columns (CPU, Memory,
+    Disk, Network, GPU: the order they give way in) and, with ENGINE, the
+    GPU engine column, in a list WIDTH px wide."""
+    room = width - NAME_ROOM
+    shown = []
+    for i in range(figures):
+        fits = i < FIGURES_ALWAYS or room >= FIGURE_WIDTH
+        if fits:
+            room -= FIGURE_WIDTH
+        shown.append(fits and (i < FIGURES_ALWAYS or all(shown)))
+    if engine:
+        shown.append(width >= GPU_ENGINE_MIN_WIDTH and room >= GPU_ENGINE_WIDTH and all(shown))
+    return shown
 
 
 def gpu_cell(pct):
@@ -1372,6 +1393,12 @@ def main_ui(gtk_settings=None):
     import kiteui
 
     kiteui.init("kite-tasks", extra_css=TASKS_CSS)
+    # The rail lying over the page in a narrow window (build_rail): solid,
+    # with the drawer's edge, so the page does not show through it.
+    over = Gtk.CssProvider()
+    over.load_from_data(b".kite-tasks-rail.kite-side-drawer { background-color: @kite_page; }")
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), over,
+                                             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2)
     GLib.set_application_name("Task Manager")
     Gtk.Window.set_default_icon_name("kite-tasks")
     settings = Gtk.Settings.get_default()
@@ -1504,14 +1531,21 @@ def main_ui(gtk_settings=None):
             # left (icons; the menu button shows the names), and each page
             # with its title and its own commands at the top.
             self.search = kiteui.search_entry("Search processes")
-            self.search.set_width_chars(26)
+            self.search.set_width_chars(8)              # 26 while there is room; less in a small window
+            self.search.set_max_width_chars(26)
             self.search.connect("search-changed", self.on_search)
             self.search.connect("stop-search", lambda e: (e.set_text(""), self.tree.grab_focus()))
             self.set_centre(self.search)
 
             self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
+            # The rail in its slot beside the pages; with its names opened in
+            # a window too narrow for them beside the page, it lies over the
+            # page instead (build_rail).
+            self.body = Gtk.Overlay()
             body = Gtk.Box()
-            body.pack_start(self.build_rail(), False, False, 0)
+            self.rail_slot = Gtk.Box()
+            self.rail_slot.pack_start(self.build_rail(), True, True, 0)
+            body.pack_start(self.rail_slot, False, False, 0)
             # A note across the top of the pages ("Administrator rights
             # weren't given."), hidden until there is something to say.
             self.notice = Gtk.Box(margin_start=12, margin_end=12, margin_top=10, no_show_all=True)
@@ -1519,7 +1553,8 @@ def main_ui(gtk_settings=None):
             right.pack_start(self.notice, False, False, 0)
             right.pack_start(self.stack, True, True, 0)
             body.pack_start(right, True, True, 0)
-            self.add(body)
+            self.body.add(body)
+            self.add(self.body)
 
             self.end_btn = kiteui.pill_button("End task", icon="window-close-symbolic",
                                               tooltip="Quit the selected app or process (Delete)", compact=True)
@@ -1541,9 +1576,31 @@ def main_ui(gtk_settings=None):
                     tooltip="See and end system processes too (asks for your password)")
                 self.admin_btn.connect("clicked", self.on_run_as_admin)
 
+            # the same commands as icons, for a window too narrow for their words
+            if self.admin:
+                admin_mini = kiteui.icon_image("security-high-symbolic")
+                admin_mini.set_valign(Gtk.Align.CENTER)
+                admin_mini.set_tooltip_text("Administrator: this window can end any process, "
+                                            "also other people's and the system's")
+            else:
+                admin_mini = kiteui.round_button("security-high-symbolic",
+                                                 "Run as administrator: see and end system processes too "
+                                                 "(asks for your password)", compact=True)
+                admin_mini.connect("clicked", self.on_run_as_admin)
+            restart_mini = kiteui.round_button("view-refresh-symbolic", "Restart the desktop", compact=True)
+            restart_mini.set_no_show_all(True)
+            restart_mini.connect("clicked", self.on_restart_desktop)
+            end_mini = kiteui.round_button("window-close-symbolic", "End task: quit the selected app or "
+                                           "process (Delete)", flat=False, compact=True)
+            end_mini.connect("clicked", self.on_end_task)
+            sync = GObject.BindingFlags.SYNC_CREATE
+            self.restart_btn.bind_property("visible", restart_mini, "visible", sync)
+            self.end_btn.bind_property("sensitive", end_mini, "sensitive", sync)
+
             for name, label, widget in (
                     ("processes", "Processes", self.page("Processes", self.build_processes(), admin,
-                                                         self.restart_btn, self.end_btn)),
+                                                         self.restart_btn, self.end_btn,
+                                                         compact=(admin_mini, restart_mini, end_mini))),
                     ("performance", "Performance", self.page("Performance", self.build_performance())),
                     ("startup", "Start-up apps", self.page("Start-up apps", self.build_startup()))):
                 self.stack.add_titled(widget, name, label)
@@ -1587,38 +1644,60 @@ def main_ui(gtk_settings=None):
                 box.pack_start(name, False, False, 0)
                 row.add(box)
                 self.nav.add(row)
-            self.nav.connect("row-selected", lambda _l, r: r is not None and self.stack.set_visible_child_name(r.key))
             rail.pack_start(self.nav, True, True, 0)
+            self.rail, self.rail_menu, self.rail_over = rail, menu, False
+
+            def picked(_l, r):
+                if r is not None:
+                    self.stack.set_visible_child_name(r.key)
+                    if self.rail_over:          # lying over the page: picking a page closes it
+                        menu.set_active(False)
+            self.nav.connect("row-selected", picked)
 
             def toggled(button):
+                """Open or close the names. Opening them never widens the
+                window or moves the search (A4-33): beside the page while
+                it has the room, over it (a drawer) in a narrower window."""
+                closed = rail.get_preferred_width()[0]
                 for n in names:
                     n.set_visible(button.get_active())
+                if button.get_active():
+                    extra = rail.get_preferred_width()[0] - closed
+                    room = self.stack.get_allocated_width() - self.stack.get_preferred_width()[0]
+                    if room < extra:
+                        self.rail_slot.set_size_request(closed, -1)
+                        self.rail_slot.remove(rail)
+                        rail.set_halign(Gtk.Align.START)
+                        kiteui.add_class(rail, "kite-side-drawer")
+                        self.body.add_overlay(rail)
+                        self.rail_over = True
+                elif self.rail_over:
+                    self.body.remove(rail)
+                    rail.get_style_context().remove_class("kite-side-drawer")
+                    rail.set_halign(Gtk.Align.FILL)
+                    self.rail_slot.pack_start(rail, True, True, 0)
+                    self.rail_slot.set_size_request(-1, -1)
+                    self.rail_over = False
             menu.connect("toggled", toggled)
-
-            def reserve(*_):
-                """Keep room for the rail with its names open, so opening them
-                never widens the window or moves the search (A4-33)."""
-                shown = menu.get_active()
-                for n in names:
-                    n.show()
-                opened = rail.get_preferred_width()[0]
-                for n in names:
-                    n.set_visible(shown)
-                content = self.stack.get_preferred_width()[0]
-                self.set_size_request(opened + content, -1)
-                width, height = self.get_size()
-                if width < opened + content:            # a mapped window takes it only when asked
-                    self.resize(opened + content, height)
-                return False
-            self.connect("map", lambda *_: GLib.idle_add(reserve))
             return rail
 
-        def page(self, title, body, *commands):
-            """A page: its title and commands in a row, then its body."""
-            top = Gtk.Box(spacing=8, margin_start=12, margin_end=12, margin_top=10)
-            top.pack_start(kiteui.label(title, "kite-tasks-page-title"), False, False, 0)
-            for w in reversed(commands):
-                top.pack_end(w, False, False, 0)
+        def page(self, title, body, *commands, compact=None):
+            """A page: its title and commands in a row, then its body.
+            COMPACT: the same commands as icons, shown instead in a window
+            too narrow for the words."""
+            def row(widgets, cut=False):
+                line = Gtk.Box(spacing=8)
+                words = kiteui.label(title, "kite-tasks-page-title", ellipsize=cut)
+                line.pack_start(words, True, True, 0)
+                for w in reversed(widgets):
+                    line.pack_end(w, False, False, 0)
+                return line
+            top = row(commands)
+            if compact:
+                top = kiteui.Squeezer(top, row(compact, cut=True))
+            for side in ("start", "end"):
+                getattr(top, "set_margin_" + side)(12)
+            top.set_margin_top(10)
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             box.pack_start(top, False, False, 0)
             box.pack_start(body, True, True, 0)
@@ -1632,6 +1711,10 @@ def main_ui(gtk_settings=None):
 
         def on_key(self, _w, ev):
             ctrl = ev.state & Gdk.ModifierType.CONTROL_MASK
+            if ev.keyval == Gdk.KEY_Escape and self.rail_over:
+                self.rail_menu.set_active(False)
+                self.rail_menu.grab_focus()
+                return True
             if ctrl and ev.keyval in (Gdk.KEY_f, Gdk.KEY_F):
                 self.search.grab_focus()
                 return True
@@ -1719,6 +1802,8 @@ def main_ui(gtk_settings=None):
             tv = Gtk.TreeView(model=self.sorted, enable_search=False, activate_on_single_click=False)
             kiteui.add_class(tv, "kite-tasks-list")
             self.tree = tv
+            self.figure_cols = []           # CPU, Memory, Disk, Network, GPU: the order they give way in
+            self.engine_col = None
             name_col = Gtk.TreeViewColumn("Name")
             pix = Gtk.CellRendererPixbuf(stock_size=Gtk.IconSize.SMALL_TOOLBAR, xpad=4)
             name_col.pack_start(pix, False)
@@ -1743,11 +1828,12 @@ def main_ui(gtk_settings=None):
                      "counted per app on Linux: Performance > Wi-Fi shows all traffic")) + gpu:
                 r = Gtk.CellRendererText(xalign=1.0, xpad=8)
                 c = Gtk.TreeViewColumn(title, r, text=tcol, cell_background=bgcol, weight=C_WEIGHT)
-                c.set_min_width(76)
+                c.set_min_width(FIGURE_WIDTH)
                 c.set_alignment(1.0)
                 c.set_sort_column_id(scol)
                 tv.append_column(c)
                 c.get_button().set_tooltip_text(tip)
+                self.figure_cols.append(c)
             if self.gpu.devices:
                 r = Gtk.CellRendererText(xpad=8, ellipsize=Pango.EllipsizeMode.END)
                 c = Gtk.TreeViewColumn("GPU engine", r, text=C_GPU_ENG, weight=C_WEIGHT)
@@ -1757,10 +1843,12 @@ def main_ui(gtk_settings=None):
                 c.get_button().set_tooltip_text("The graphics engine the app uses most")
                 # Only where there is room: at the default width the names come first
                 self.engine_col = c
-                tv.connect("size-allocate", self.on_tree_width)
             tv.get_selection().connect("changed", self.on_select)
             tv.connect("button-press-event", self.on_tree_click)
-            sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+            # The list's width does not hold the window wide: the columns
+            # that do not fit go (on_list_width), the names are cut with "…"
+            sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
+            sw.connect("size-allocate", self.on_list_width)
             sw.add(tv)
             card = kiteui.card_box(sw, padding=1)
             kiteui.add_class(card, "kite-tasks-listcard")
@@ -1769,10 +1857,15 @@ def main_ui(gtk_settings=None):
             card.set_margin_top(10)
             return card
 
-        def on_tree_width(self, _tv, alloc):
-            wide = alloc.width >= GPU_ENGINE_MIN_WIDTH          # the list's width does not depend on it
-            if wide != self.engine_col.get_visible():
-                GLib.idle_add(lambda: (self.engine_col.set_visible(wide), False)[1])
+        def on_list_width(self, _sw, alloc):
+            """Show the figure columns that fit beside NAME_ROOM px of names,
+            CPU and Memory always, then Disk, Network and GPU; the GPU engine
+            only from GPU_ENGINE_MIN_WIDTH. The list's width does not depend
+            on which are shown."""
+            want = visible_columns(alloc.width, len(self.figure_cols), self.engine_col is not None)
+            cols = self.figure_cols + ([self.engine_col] if self.engine_col is not None else [])
+            if [c.get_visible() for c in cols] != want:
+                GLib.idle_add(lambda: ([c.set_visible(v) for c, v in zip(cols, want)], False)[1])
 
         def sort_func(self, model, a, b, col):
             # One list, no Apps / Background / System sections (owner's
@@ -2061,7 +2154,22 @@ def main_ui(gtk_settings=None):
             tiles.add(self.tiles)
             box.pack_start(tiles, False, False, 0)
             self.detail = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
-            box.pack_start(kiteui.card_box(self.detail, padding=14), True, True, 0)
+            # a short window: the chosen resource's graph and figures scroll
+            detail = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True)
+            detail.add(self.detail)
+            # a narrow window: the tiles give way to a drop-down of the same
+            # resources above the card (perf_width)
+            self.picker = Gtk.ComboBoxText(halign=Gtk.Align.START, no_show_all=True, visible=True)
+            kiteui.add_class(self.picker, "kite-drop")
+            self.picker.connect("changed", self.on_picker)
+            right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            right.pack_start(self.picker, False, False, 0)
+            right.pack_start(kiteui.card_box(detail, padding=14), True, True, 0)
+            box.pack_start(right, True, True, 0)
+            self.perf_tiles = tiles
+            tiles.set_no_show_all(True)         # until the page has a width (perf_width)
+            tiles.get_child().show_all()
+            self.stack.connect("size-allocate", self.perf_width)
 
             model, self.ncpu = cpu_info()
             self.iface = net_iface()
@@ -2081,9 +2189,42 @@ def main_ui(gtk_settings=None):
                 self.add_resource(g["key"], "GPU" if len(self.gpu.devices) == 1 else "GPU %d" % i, g["name"], gpu=g)
             if battery():
                 self.add_resource("battery", "Battery", "")
-            self.tiles.connect("row-selected", lambda _l, r: r and self.detail.set_visible_child_name(r.key))
+            self.tiles.connect("row-selected", self.on_tile)
             self.tiles.select_row(self.tiles.get_row_at_index(0))
             return box
+
+        def on_tile(self, _list, row):
+            if row is None:
+                return
+            self.detail.set_visible_child_name(row.key)
+            if self.picker.get_active_id() != row.key:
+                self.picker.set_active_id(row.key)
+
+        def on_picker(self, combo):
+            key = combo.get_active_id()
+            row = self.res.get(key, {}).get("row") if key else None
+            if row is not None and self.tiles.get_selected_row() is not row:
+                self.tiles.select_row(row)
+
+        def sync_picker(self):
+            """The drop-down lists the tiles, in their order (drives come and go)."""
+            items = [(row.key, row.title) for row in self.tiles.get_children()]
+            if items != getattr(self, "picker_items", None):
+                self.picker_items = items
+                self.picker.remove_all()
+                for key, title in items:
+                    self.picker.append(key, title)
+            selected = self.tiles.get_selected_row()
+            if selected is not None and self.picker.get_active_id() != selected.key:
+                self.picker.set_active_id(selected.key)
+
+        def perf_width(self, _stack, alloc):
+            """Tiles beside the card from PERF_TILES_WIDTH px of page (the
+            stack's width, whatever the page shows), the drop-down below it."""
+            wide = alloc.width >= PERF_TILES_WIDTH
+            if wide != self.perf_tiles.get_visible() or wide == self.picker.get_visible():
+                GLib.idle_add(lambda: (self.perf_tiles.set_visible(wide), self.picker.set_visible(not wide),
+                                       False)[-1])
 
         def sync_disks(self):
             """A tile for every drive (the system disk, USB sticks, SD cards):
@@ -2106,6 +2247,7 @@ def main_ui(gtk_settings=None):
                 self.tiles.select_row(self.tiles.get_row_at_index(0))
             self.tiles.remove(r["row"])
             self.detail.remove(r["page"])
+            self.sync_picker()
 
         def add_resource(self, key, label, subtitle, position=-1, gpu=None):
             """A tile on the left and its page (graph, figures) on the right.
@@ -2125,6 +2267,7 @@ def main_ui(gtk_settings=None):
             h.pack_start(v, True, True, 0)
             row.add(h)
             row.key = key
+            row.title = label
             self.tiles.insert(row, position)
             # detail page
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -2134,8 +2277,10 @@ def main_ui(gtk_settings=None):
             st.set_valign(Gtk.Align.BASELINE)
             head.pack_end(st, True, True, 0)
             page.pack_start(head, False, False, 0)
-            cap = Gtk.Box()
+            cap = Gtk.Box(spacing=8)
             left = small_label("", "kite-tasks-stat-label")
+            left.set_ellipsize(Pango.EllipsizeMode.END)
+            kiteui.tooltip_when_cut(left)
             right = small_label("", "kite-tasks-stat-label", xalign=1.0)
             cap.pack_start(left, True, True, 0)
             cap.pack_end(right, False, False, 0)
@@ -2145,8 +2290,10 @@ def main_ui(gtk_settings=None):
             page.pack_start(graph, True, True, 0)
             swap = None
             if key == "memory":
-                scap = Gtk.Box(margin_top=4)
+                scap = Gtk.Box(margin_top=4, spacing=8)
                 sl = small_label("Swap in use (also holds the hibernation image)", "kite-tasks-stat-label")
+                sl.set_ellipsize(Pango.EllipsizeMode.END)
+                kiteui.tooltip_when_cut(sl)
                 sr = small_label("", "kite-tasks-stat-label", xalign=1.0)
                 scap.pack_start(sl, True, True, 0)
                 scap.pack_end(sr, False, False, 0)
@@ -2164,7 +2311,7 @@ def main_ui(gtk_settings=None):
                 engines = Gtk.Box(spacing=10, homogeneous=True, margin_top=4)
                 page.pack_start(engines, False, False, 0)
             grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=4,
-                               min_children_per_line=2, column_spacing=16, row_spacing=6, margin_top=6)
+                               min_children_per_line=1, column_spacing=16, row_spacing=6, margin_top=6)
             kiteui.add_class(grid, "kite-tasks-stats")
             page.pack_start(grid, False, False, 0)
             if gpu:
@@ -2176,6 +2323,7 @@ def main_ui(gtk_settings=None):
             self.detail.add_named(page, key)
             row.show_all()
             page.show_all()
+            self.sync_picker()
             self.res[key] = {"spark": spark, "value": val, "graph": graph, "grid": grid, "stats": {},
                              "cap_left": left, "cap_right": right, "swap": swap,
                              "swap_cap": sr if swap else None, "row": row, "page": page, "mounts": [],

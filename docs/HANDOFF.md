@@ -1703,6 +1703,54 @@ Owner: on the Fujitsu, Shut down or Restart chosen on the login screen took a ve
   checked with the same kind of script: it quits) and `kiteshell/oskview.py` (a plain MainLoop) are fine.
 - **Battery:** no change.
 
+## Small windows: every KiteOS app down to 360 x 400 (2026-12-12, kite-shell 2.1.27, kite-storage 1.3.4, kite-system 1.5.8, kite-phone 1.3.5, not released)
+
+Owner: "make all kite apps minimum width and height as low as it can be so that this distro can running
+on many resolution ... make it still usable". Target agreed with him: **360 x 400 logical px, title bar
+included** (`kiteui.SMALLEST`): a phone's width, two apps side by side on an 800 px screen, 1280 x 720 at
+150 %, 1024 x 600 netbooks. Side bars: his pick, "hide behind a menu button" (Windows 11 Settings narrow).
+- **Measured, not guessed:** an off-screen probe (a `sitecustomize.py` that stubs `Gtk.Window.show` and
+  reads every window's preferred width and height-for-width, wide and with each `SideLayout` forced
+  narrow) and, on screen, the compositor's own `min-size` (`kite-wf call window-rules/view-info`).
+- **Minimum size before → after (w x h):** Phone 1191 x 232 → 302 x 270; Music 1044 x 460 → 308 x 340;
+  Files 880 x 312 → 360 x 312; App Centre 800 x 374 → 259 x 179; Preview 723 x 255 → 330 x 255;
+  Settings 720 x 480 → 356 at most (Keyboard page) x 68; Task Manager 642 x 497 → 272 x 220; Screenshot
+  560 x 351 → 301 x 68; Terminal 526 x 60 → 326 x 68; Text Editor 482 x 121 → 326 x 129; Camera
+  381 x 113 → 328 x 113; Drivers 322 x 60 → 225 x 68; Calculator 316 x 588 → 316 x 396; Video
+  259 x 255 → 330 x 255 (up on purpose: at 259 its control card stuck out of the window).
+- **kiteui (shared):** `SideLayout` (side bar beside the page while the page keeps `PAGE_ROOM` 420 px,
+  else behind a ☰ title-bar button, sliding over a dimmed page; a row, Escape or a click on the page
+  closes it; `kite-narrow` class on the window); `Reflow` (a row's control goes under its words;
+  `kiteui.Row` uses it); `Wrap` (buttons go on to new lines); `Squeezer` (first child that fits);
+  `choice_or_list` (pill group → drop-down); `fit_to_screen` + `Window.do_show` (never opens larger than
+  the screen); `page()` columns shrink below their width; the title-tab strip shrinks to the chosen tab
+  (`TAB_ACTIVE_MIN` 150 → 130); empty states wrap and centre.
+- **Per app:** Settings rows reflow, drop-downs 240 → 180 and sliders 220 → 140 at the least, Battery's
+  mode tabs become a drop-down; Files: places in a SideLayout, search collapses to a button below 560,
+  command row icon-only then overflow menu, Details hides Type, Size, Modified in turn, preview pane steps
+  aside; Music: player bar goes to three lines below 602 px, album header cover 168 → 96, columns hide;
+  Video: volume into a pop-over below 560; Preview: title-bar buttons fold into More one by one, markup
+  bar two lines, side columns slide over; Camera: title shortens; Screenshot: pages shrink and scroll,
+  choices become drop-downs, preview drawn to fit; Text/Terminal: fields shrink, Terminal's Preferences
+  move to the right-click menu when narrow; Calculator: keys down to 32 px tall, display 40; Task Manager:
+  the rail lies over the page when narrow, process columns give way by importance, Performance tiles
+  become a drop-down; App Centre: SideLayout, rows reflow, featured cards in a FlowBox, disk cards stack;
+  Drivers: buttons wrap; Phone: column in a SideLayout, title tabs → drop-down, page heads fold into menus.
+- **Older kite-shell:** App Centre and Drivers (which do not depend on kite-shell) fall back to their plain
+  GTK look when kiteui lacks `SideLayout`/`Wrap`; kite-phone now depends on kite-shell (>= 2.1.27).
+- **Tests:** tests/shell/test_kiteui_small_windows.py (9) and test_files_small_window.py (7); two tests
+  adjusted (title-tab touch test window given room for two tabs; video `controls_narrow`). Whole
+  tests/shell with the stand-in runner: 2,493 passed, 4 failed, the same 4 as a HEAD snapshot
+  (test_existing_apps driver data, test_media_parse, test_quick_refresh, test_theme_mode).
+- **Seen on screen** at 360 x 400 for all 14 apps (contact sheet in the session) and at normal sizes for
+  each, compared with HEAD. **Not seen:** Phone pages with a real phone (privacy), real-phone menus,
+  every Settings page by eye at 360 (measured only), larger text sizes (1.25/1.5 will raise some minimums;
+  Calculator has 4 px to spare at 400 tall).
+- **Known limits:** Task Manager's rail drawer and Preview's side columns have no dimmed page, so a click
+  on the page does not close them (their own buttons do); Screenshot's Take button is below the fold at
+  400 tall; Music at 360 x 400 shows about four song rows (the three-line player bar takes 110 px).
+- **Battery:** none. Layout changes only, decided in size-allocate (idle callbacks, no timers).
+
 ## Open to-do list
 
 0. **Now (2026-12-07):** the 2.x line (branch `v2.x`) is where work goes on;

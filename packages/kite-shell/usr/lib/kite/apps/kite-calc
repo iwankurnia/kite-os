@@ -15,6 +15,15 @@ from kiteapps import calcparse, common  # noqa: E402
 
 APP_ID = "org.kiteos.Calculator"
 HISTORY_MAX = 50
+# A small window (kiteui.SMALLEST, 360 x 400 with the title bar): the keys may
+# give way down to KEY_MIN px tall (apps.css asks for 52; their label stays
+# centred, so no padding is needed above and below it) and stay big enough for
+# a finger; the display line to DISPLAY_MIN. With room, both are as before.
+KEY_MIN = 32
+DISPLAY_MIN = 40
+DISPLAY_HEIGHT = 52             # apps.css: entry.kite-calc-entry
+SMALL_CSS = (b"button.kite-key { min-height: %dpx; padding-top: 0; padding-bottom: 0; }"   # + 1 px borders
+             b"entry.kite-calc-entry { min-height: %dpx; }" % (KEY_MIN - 2, DISPLAY_MIN))
 
 # (label, kind, text to insert or action name)
 KEYS = [
@@ -53,6 +62,25 @@ def make_app():
     GLib.set_application_name("Calculator")
     Gtk.Window.set_default_icon_name("kite-calc")
 
+    small = Gtk.CssProvider()
+    small.load_from_data(SMALL_CSS)
+
+    def smaller(widget):
+        widget.get_style_context().add_provider(small, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        return widget
+
+    class Display(Gtk.Entry):
+        """The display line: DISPLAY_HEIGHT tall where there is room, down to
+        DISPLAY_MIN in a small window."""
+
+        def do_get_preferred_height(self):
+            smallest, natural = Gtk.Entry.do_get_preferred_height(self)
+            return smallest, max(natural, DISPLAY_HEIGHT)
+
+        def do_get_preferred_height_for_width(self, width):
+            smallest, natural = Gtk.Entry.do_get_preferred_height_for_width(self, width)
+            return smallest, max(natural, DISPLAY_HEIGHT)
+
     class Calc(kiteui.Window):
         def __init__(self, app):
             super().__init__(application=app, title="Calculator", default_size=(340, 560))
@@ -68,7 +96,7 @@ def make_app():
 
             # display card: expression on top, live answer under it
             display = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            self.entry = Gtk.Entry()
+            self.entry = smaller(Display())
             kiteui.add_class(self.entry, "kite-calc-entry")
             self.entry.set_alignment(1.0)
             self.entry.set_has_frame(False)
@@ -90,6 +118,7 @@ def make_app():
                     b = Gtk.Button(label=text)
                     kiteui.add_class(b, "kite-key", "kite-key-" + kind)
                     b.set_can_focus(False)
+                    smaller(b)
                     b.connect("clicked", self.on_key_click, kind, value)
                     grid.attach(b, c, r, 1, 1)
             outer.pack_start(grid, True, True, 0)
@@ -268,7 +297,10 @@ def make_app():
                 self.hist_box.pack_start(empty, False, False, 0)
             else:
                 scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-                scroll.set_min_content_height(min(340, 60 * len(self.history) + 2))
+                # up to 340 px of answers, less in a small window (a popover
+                # stays inside its window): the rest scrolls
+                room = self.get_child().get_allocated_height() - 110
+                scroll.set_min_content_height(max(120, min(340, room, 60 * len(self.history) + 2)))
                 scroll.set_min_content_width(300)
                 card = kiteui.Card()
                 for expr, result in self.history:

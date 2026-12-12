@@ -41,9 +41,12 @@ class Page(BasePage):
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         text.pack_start(self.head, False, False, 0)
         text.pack_start(self.line, False, False, 0)
-        top = Gtk.Box(spacing=12)
-        top.pack_start(text, True, True, 0)
-        top.pack_end(widgets.buttons(self.spinner, self.check_button, self.install_button), False, False, 0)
+        # the buttons go under the words, and under each other, when narrow
+        actions = kiteui.Wrap()
+        for widget in (self.spinner, self.check_button, self.install_button):
+            actions.pack_start(widget)
+        actions.set_valign(Gtk.Align.CENTER)
+        top = kiteui.Reflow(text, actions)
         self.summary = self.anchor("check", kiteui.card_box(top, padding=16))
         self.updates = kiteui.Card()
         self.update_section = widgets.section("Updates", self.updates)

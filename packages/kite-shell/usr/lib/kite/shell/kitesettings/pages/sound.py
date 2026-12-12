@@ -119,6 +119,13 @@ def headphones_summary(state):
         state.get("name") or "this")
 
 
+
+class _Meter(Gtk.LevelBar):
+    """The input level meter: 220 px, down to 120 in a narrow window."""
+
+    def do_get_preferred_width(self):
+        return 120, 220
+
 class Side:
     """One half of the page: output (sinks) or input (sources)."""
 
@@ -178,9 +185,8 @@ class Side:
             for row in (self.enhance_row, self.mode_row, self.leveller_row):
                 widgets.show(row, False)
         if inputs:
-            self.meter = Gtk.LevelBar(min_value=0.0, max_value=1.0)
+            self.meter = _Meter(min_value=0.0, max_value=1.0)
             kiteui.add_class(self.meter, "kite-meter")
-            self.meter.set_size_request(220, -1)
             self.meter.set_valign(Gtk.Align.CENTER)
             for name in ("low", "high", "full"):
                 self.meter.remove_offset_value(name)

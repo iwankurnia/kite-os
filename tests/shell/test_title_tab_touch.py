@@ -111,6 +111,9 @@ def _strip(monkeypatch):
     strip.on_select = on_select
     strip.sync(model(), lambda t: "Tab %d" % t.id)
     win = Gtk.OffscreenWindow()
+    # room for both tabs: at its minimum the strip shows only the chosen tab
+    # (small windows, 2026-12-12) and the other is scrolled out of reach
+    win.set_size_request(400, -1)
     win.add(strip)
     win.show_all()
     ctx = GLib.MainContext.default()

@@ -221,6 +221,12 @@ def make_app():
             error_box.pack_start(self.error_page, True, True, 0)
             self.stack.add_named(error_box, "error")
             self.add(self.stack)
+            # The window is never narrower than the narrow control card, so
+            # every button stays on screen (the card floats over the picture
+            # and would not widen the window by itself).
+            self.set_controls_narrow(True)
+            self.overlay.set_size_request(self.revealer.get_child().get_preferred_width()[0], -1)
+            self.set_controls_narrow(False)
 
             op = kiteui.round_button("document-open-symbolic", "Open a video (Ctrl+O)")
             op.connect("clicked", lambda *_: self.open_dialog())
@@ -271,6 +277,18 @@ def make_app():
             self.vol.connect("value-changed", lambda s: self.set_volume(s.get_value(), from_slider=True))
             left.pack_start(self.mute_button, False, False, 0)
             left.pack_start(self.vol, False, False, 0)
+            # a narrow card: the mute button and the slider go into this one's pop-over
+            self.vol_button = self._menu_button("audio-volume-high-symbolic", "Volume", lambda _p: None)
+            self.vol_box = Gtk.Box(spacing=2)
+            for m in ("top", "bottom", "start", "end"):
+                getattr(self.vol_box, "set_margin_" + m)(4)
+            self.vol_box.show()
+            self.vol_button.get_popover().add(self.vol_box)
+            self.vol_button.get_child().show()
+            self.vol_button.set_no_show_all(True)
+            left.pack_start(self.vol_button, False, False, 0)
+            self.ctl_bar, self.ctl_left = bar, left
+            self.controls_narrow = False
 
             centre = Gtk.Box(spacing=8)
             centre.pack_start(button("media-seek-backward-symbolic", "Back 10 s", lambda: self.skip(-10)),
@@ -290,10 +308,37 @@ def make_app():
 
             bar.pack_start(left, False, False, 0)
             bar.set_center_widget(centre)
+            centre.set_halign(Gtk.Align.CENTER)     # in the middle of what is left, on a narrow card
+            self.ctl_centre = centre
             bar.pack_end(right, False, False, 0)
             card.pack_start(bar, False, False, 0)
             box.show_all()
             return box
+
+        def set_controls_narrow(self, narrow):
+            """Fold the volume slider into the volume button's pop-over and
+            let the buttons share the line (True), or put them back."""
+            if narrow == self.controls_narrow:
+                return
+            self.controls_narrow = narrow
+            mute, vol, left, bar, centre = self.mute_button, self.vol, self.ctl_left, self.ctl_bar, self.ctl_centre
+            for w in (mute, vol):
+                w.get_parent().remove(w)
+            home = self.vol_box if narrow else left
+            home.pack_start(mute, False, False, 0)
+            home.pack_start(vol, narrow, True, 0)
+            vol.set_size_request(140 if narrow else -1, -1)   # the card's CSS width does not reach the pop-over
+            if not narrow:
+                left.reorder_child(mute, 0)
+                left.reorder_child(vol, 1)
+                self.vol_button.get_popover().popdown()
+            self.vol_button.set_visible(narrow)
+            if narrow:
+                bar.set_center_widget(None)
+                bar.pack_start(centre, True, False, 0)
+            else:
+                bar.remove(centre)
+                bar.set_center_widget(centre)
 
         def _menu_button(self, icon, tooltip, fill):
             b = Gtk.MenuButton()
@@ -624,7 +669,9 @@ def make_app():
             width = videodata.controls_width(alloc.width)
             if width != self.controls_w:
                 self.controls_w = width
-                GLib.idle_add(lambda: (self.revealer.set_size_request(self.controls_w, -1), False)[1])
+                GLib.idle_add(lambda: (self.revealer.set_size_request(self.controls_w, -1),
+                                       self.set_controls_narrow(videodata.controls_narrow(self.controls_w)),
+                                       False)[2])
             self._place_texts()
 
         def _place_texts(self):
@@ -706,6 +753,7 @@ def make_app():
                     "audio-volume-low-symbolic" if v < 0.34 else
                     "audio-volume-medium-symbolic" if v < 0.67 else "audio-volume-high-symbolic")
             self.mute_button.get_child().set_from_icon_name(icon, Gtk.IconSize.BUTTON)
+            self.vol_button.get_child().set_from_icon_name(icon, Gtk.IconSize.BUTTON)
             self.mute_button.set_tooltip_text("Unmute (M)" if muted else "Mute (M)")
 
         def set_volume(self, v, from_slider=False):
@@ -874,7 +922,8 @@ def make_app():
 
         def _hide_controls(self):
             self.hide_id = 0
-            menus_open = any(b.get_popover().get_visible() for b in (self.sub_button, self.audio_button))
+            menus_open = any(b.get_popover().get_visible()
+                             for b in (self.sub_button, self.audio_button, self.vol_button))
             if not self.want_play or self.over_controls or menus_open:
                 return False
             self.revealer.set_reveal_child(False)

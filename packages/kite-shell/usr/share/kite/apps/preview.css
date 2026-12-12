@@ -113,3 +113,8 @@ label.kite-preview-toast {
     min-height: 28px;
 }
 label.kite-preview-fsbar-title { font-weight: 600; }
+
+/* A narrow window: the sidebar and the Inspector slide over the page rather
+ * than sit beside it, with a shadow at their inner edge (small windows). */
+.kite-preview-sidebar.kite-preview-over { box-shadow: 4px 0 12px alpha(black, 0.18); }
+.kite-preview-inspector.kite-preview-over { box-shadow: -4px 0 12px alpha(black, 0.18); }

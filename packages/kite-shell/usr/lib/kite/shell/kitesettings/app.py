@@ -91,7 +91,8 @@ class SettingsWindow(kiteui.Window):
     def __init__(self, app):
         super().__init__(application=app, title="Settings", default_size=fit_to_screen(1040, 680))
         self.set_icon_name("preferences-system")
-        self.set_size_request(720, 480)
+        # no minimum of its own: it shrinks to kiteui.SMALLEST, the side bar
+        # hiding behind the title bar's menu button (kiteui.SideLayout)
         kiteui.add_class(self, "kite-settings")
         self.pages = {}                 # id -> page
         self.order = []                 # ids of the pages the side bar lists
@@ -109,9 +110,6 @@ class SettingsWindow(kiteui.Window):
             if listed:
                 self.order.append(page.id)
         self.index = search.build_index([self.pages[i] for i in self.order])
-
-        body = Gtk.Box()
-        self.add(body)
 
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         kiteui.add_class(side, "kite-settings-side")
@@ -147,7 +145,6 @@ class SettingsWindow(kiteui.Window):
         # keyboard focus moving down the list scrolls it along
         self.sidebar.set_focus_vadjustment(self.side_scroller.get_vadjustment())
         side.pack_start(self.side_scroller, True, True, 0)
-        body.pack_start(side, False, False, 0)
         # No line between the side bar and the page, as in Windows 11's
         # Settings: space separates them (a line would also stop short of the
         # top now that the title bar has no line under it).
@@ -156,7 +153,10 @@ class SettingsWindow(kiteui.Window):
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.stack.set_transition_duration(120)
         self.stack.set_hexpand(True)
-        body.pack_start(self.stack, True, True, 0)
+        body = kiteui.SideLayout(self, side, self.stack, tooltip="Pages")
+        body.connect_narrow(self.on_narrow)
+        self.layout = body
+        self.add(body)
 
         self.fill_sidebar(search.search(self.index, ""))
         self.connect("key-press-event", self.on_key)
@@ -165,6 +165,18 @@ class SettingsWindow(kiteui.Window):
         self.header.show_all()
 
     # -------------------------------------------------------------- side bar --
+    PAGE_MARGIN = (24, 12)              # px either side of a page: wide, narrow
+
+    def on_narrow(self, narrow):
+        """A narrow window gives its page more of the width: smaller margins."""
+        for scroller in self.built.values():
+            self.page_margins(scroller.column, narrow)
+
+    def page_margins(self, column, narrow):
+        margin = self.PAGE_MARGIN[1 if narrow else 0]
+        column.set_margin_start(margin)
+        column.set_margin_end(margin)
+
     def side_width(self):
         """Wide enough for the longest page name at the text size in use
         ("Mouse and touchpad" at 1.25), never under 232 px."""
@@ -341,8 +353,7 @@ class SettingsWindow(kiteui.Window):
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         column.set_margin_top(22)
         column.set_margin_bottom(28)
-        column.set_margin_start(24)
-        column.set_margin_end(24)
+        self.page_margins(column, bool(self.layout.narrow))
         column.pack_start(kiteui.page_title(page.title), False, False, 0)
         column.pack_start(body, False, False, 0)
         clamp = widgets.Clamp(720)

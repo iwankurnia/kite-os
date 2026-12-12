@@ -123,6 +123,17 @@ def controls_width(window_width):
     return max(0, min(int(window_width), CONTROLS_MAX + 2 * CONTROLS_MARGIN))
 
 
+CONTROLS_NARROW = 560        # card width (margins in) below which the volume slider folds into a button
+
+
+def controls_narrow(card_width):
+    """True when a card this wide (controls_width) is too narrow for the
+    volume slider beside the buttons and for the buttons centred on the
+    card: the slider goes into a pop-over under a volume button and the
+    buttons simply share the line, so a phone-wide window still shows them all."""
+    return card_width < CONTROLS_NARROW
+
+
 # ---------------------------------------------------------------- drawing --
 GPU_DRIVERS = ("i915", "xe", "amdgpu", "radeon", "nouveau", "nvidia")
 

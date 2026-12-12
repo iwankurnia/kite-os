@@ -3,8 +3,11 @@
 The address row: Back, Forward, Up and Refresh as one group of compact
 buttons, the path bar (the place's icon, then its parts with "›" between
 them; click a part to go there, click the empty end or press Ctrl+L to type
-a path) taking the free width, and the search field (a fixed 280 px, about
-a quarter of the default window) at its right.
+a path) taking the free width, and the search field (280 px, about a
+quarter of the default window, while there is room) at its right. In a
+narrow window the search field is a button, the path loses its leading
+parts whole, and the command row loses its labels, then its edit buttons
+(into "…").
 
 The command row: New (a menu), Cut, Copy, Paste, Rename and Delete as icon
 buttons, Select (selection mode: tick boxes, for touch), then Sort, View and
@@ -21,7 +24,10 @@ import kiteui  # noqa: E402
 SORT_LABELS = (("name", "Name"), ("date", "Date modified"), ("type", "Type"), ("size", "Size"))
 VIEW_LABELS = (("large", "Large icons"), ("icons", "Icons"), ("list", "List"), ("details", "Details"))
 MAX_PARTS = 6
-SEARCH_WIDTH = 280
+PATH_END = 24                 # px of empty path bar kept after the last part
+SEARCH_WIDTH = 280             # px, the search field while there is room
+SEARCH_MIN = 96               # px, its least (in practice ~190 at COMPACT_WIDTH, below which it moves)
+COMPACT_WIDTH = 560           # px, a toolbar narrower than this has a search button for the field
 
 # The menus' icons and keys (A4-27): the common commands carry their icon
 # and every command with a key shows it at the right, as in Windows 11.
@@ -37,6 +43,7 @@ MENU_DECOR = {
     "win.duplicate": ("edit-copy-symbolic", None),
     "win.rename": ("document-edit-symbolic", "F2"),
     "win.trash": ("user-trash-symbolic", "Delete"),
+    "win.remove": ("edit-delete-symbolic", "Delete"),
     "win.delete": ("edit-delete-symbolic", "<Shift>Delete"),
     "win.restore": ("edit-undo-symbolic", None),
     "win.empty-trash": ("user-trash-symbolic", None),
@@ -149,16 +156,19 @@ def menu_button(label, icon, model, tooltip=None, chevron=True):
     return b
 
 
-def toggle_button(label, icon, action):
-    """A labelled command-row button that stays pressed while its window
-    action's boolean state is on (Select: selection mode). No tooltip: its
-    words are on screen."""
+def toggle_button(label, icon, action, tooltip=None):
+    """A command-row button that stays pressed while its window action's
+    boolean state is on (Select: selection mode). TOOLTIP only for one
+    without a LABEL (its words are on screen otherwise)."""
     b = Gtk.ToggleButton()
     b.set_focus_on_click(False)
-    kiteui.add_class(b, "kite-round", "flat", "compact", "kite-files-tool", "labelled")
+    kiteui.add_class(b, "kite-round", "flat", "compact", "kite-files-tool", "labelled" if label else None)
     box = Gtk.Box(spacing=6)
     box.pack_start(kiteui.icon_image(icon, 16), False, False, 0)
-    box.pack_start(Gtk.Label(label=label), False, False, 0)
+    if label:
+        box.pack_start(Gtk.Label(label=label), False, False, 0)
+    elif tooltip:
+        b.set_tooltip_text(tooltip)
     box.set_halign(Gtk.Align.CENTER)
     b.add(box)
     b.set_valign(Gtk.Align.CENTER)
@@ -171,6 +181,92 @@ def separator():
     kiteui.add_class(sep, "kite-files-tool-sep")
     sep.set_valign(Gtk.Align.CENTER)
     return sep
+
+
+class Crumbs(Gtk.Container):
+    """The path's parts, "›" then the part, left to right. Given less than
+    their width, the leading parts are left out whole (a separator and its
+    part together), the last one stays and is ellipsized if it must be."""
+    __gtype_name__ = "KiteFilesCrumbs"
+    kids = ()
+
+    def __init__(self):
+        super().__init__()
+        self.set_has_window(False)
+        self.kids = []
+
+    def do_add(self, child):
+        self.kids.append(child)
+        child.set_parent(self)
+        self.queue_resize()
+
+    def do_remove(self, child):
+        if child in self.kids:
+            self.kids.remove(child)
+            child.unparent()
+            self.queue_resize()
+
+    def do_forall(self, _include_internals, callback, *data):
+        for child in list(self.kids):
+            callback(child, *data)
+
+    def do_child_type(self):
+        return Gtk.Widget.__gtype__
+
+    def pack_start(self, child, *_):
+        self.add(child)
+
+    def get_children(self):
+        return list(self.kids)
+
+    def _shown(self):
+        return [c for c in self.kids if c.get_visible()]
+
+    def do_get_preferred_width(self):
+        shown = self._shown()
+        if not shown:
+            return 0, 0
+        last = shown[-2:]                    # the last "›" and part
+        return (sum(c.get_preferred_width()[0] for c in last),
+                sum(c.get_preferred_width()[1] for c in shown))
+
+    def do_get_preferred_height(self):
+        heights = [c.get_preferred_height() for c in self._shown()] or [(0, 0)]
+        return max(h[0] for h in heights), max(h[1] for h in heights)
+
+    def layout(self, width):
+        """[(child, width)] of the children shown in WIDTH, left to right."""
+        shown = self._shown()
+        pairs = [shown[max(0, i - 1):i + 1] for i in range(len(shown) - 1, -1, -2)]
+        placed, room = [], width
+        for n, pair in enumerate(pairs):            # from the end
+            natural = sum(c.get_preferred_width()[1] for c in pair)
+            if natural <= room:
+                placed = [(c, c.get_preferred_width()[1]) for c in pair] + placed
+                room -= natural
+            elif n == 0:                            # the last part: what there is
+                sep = pair[:-1]
+                sep_w = sum(c.get_preferred_width()[1] for c in sep)
+                placed = [(c, sep_w) for c in sep] + [(pair[-1], max(pair[-1].get_preferred_width()[0],
+                                                                       room - sep_w))]
+                room = 0
+            else:
+                break
+        return placed
+
+    def do_size_allocate(self, allocation):
+        self.set_allocation(allocation)
+        placed = self.layout(allocation.width)
+        chosen = {c for c, _w in placed}
+        for child in self.kids:
+            child.set_child_visible(child in chosen)
+        x = allocation.x
+        for child, w in placed:
+            rect = Gdk.Rectangle()
+            h = min(allocation.height, child.get_preferred_height()[1])
+            rect.x, rect.y, rect.width, rect.height = x, allocation.y + (allocation.height - h) // 2, w, h
+            child.size_allocate(rect)
+            x += w
 
 
 class PathBar(Gtk.Stack):
@@ -189,18 +285,27 @@ class PathBar(Gtk.Stack):
         super().__init__(transition_type=Gtk.StackTransitionType.NONE)
         self.set_hexpand(True)
         self.location = None
+        # the field: the place's icon, then the parts
         self.parts = Gtk.Box(spacing=0)
         kiteui.add_class(self.parts, "kite-files-address")
         self.place_image = kiteui.icon_image("folder-symbolic", 16)
         kiteui.add_class(self.place_image, "kite-files-address-place")
         self.parts.pack_start(self.place_image, False, False, 0)
-        self.crumbs = Gtk.Box(spacing=0)
-        self.parts.pack_start(self.crumbs, False, False, 0)
+        # Parts wider than the field (a deep folder, a narrow window) lose
+        # whole parts from the left: the folder shown and its nearest
+        # parents stay in view (Crumbs)
+        self.crumbs = Crumbs()
+        self.parts.pack_start(self.crumbs, True, True, 0)
+        # a little empty end to click (to type a path) even when the parts fill the field
+        end = Gtk.Box()
+        end.set_size_request(PATH_END, -1)
+        self.parts.pack_end(end, False, False, 0)
         event = Gtk.EventBox()
         event.add(self.parts)
         event.connect("button-press-event", self._pressed)
         self.add_named(event, "parts")
         self.entry = Gtk.Entry()
+        self.entry.set_width_chars(6)          # as narrow as the bar gets; it fills the bar's width
         kiteui.add_class(self.entry, "kite-files-address-entry")
         self.entry.connect("focus-out-event", lambda *_: (self.show_parts(), False)[1])
         self.entry.connect("key-press-event", self._entry_key)
@@ -263,13 +368,32 @@ class PathBar(Gtk.Stack):
         return False
 
 
+class SearchField(Gtk.SearchEntry):
+    """The search field: SEARCH_WIDTH wide while there is room, down to
+    SEARCH_MIN in a narrower window. Fixed numbers, so its width never
+    follows the row's and feeds back into it."""
+    __gtype_name__ = "KiteFilesSearchField"
+
+    def do_get_preferred_width(self):
+        return SEARCH_MIN, SEARCH_WIDTH
+
+
 class Toolbar(Gtk.Box):
     """Both rows. `path`, `search`, and the menu models to fill come from the
-    window."""
+    window.
+
+    In a narrow window (less than COMPACT_WIDTH) the search field leaves the
+    address row for a search button; pressing it (or Ctrl+F) puts the field
+    in the path bar's place until the search is ended or left empty. The
+    command row drops its labels first, then moves Cut, Copy, Paste, Rename,
+    Delete and Select into its "…" menu (a kiteui.Squeezer of the three)."""
 
     def __init__(self, new_menu, sort_menu, view_menu, more_menu):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         kiteui.add_class(self, "kite-files-toolbar")
+        self.compact = False
+        self.searching = False
+        self._compact_source = 0
 
         # Address row.
         row = Gtk.Box(spacing=4)
@@ -284,53 +408,154 @@ class Toolbar(Gtk.Box):
         row.pack_start(nav, False, False, 0)
         self.path = PathBar()
         row.pack_start(self.path, True, True, 0)
-        self.search = Gtk.SearchEntry(placeholder_text="Search")
+        self.search = SearchField(placeholder_text="Search")
         kiteui.add_class(self.search, "kite-files-search")
         self.search.set_valign(Gtk.Align.CENTER)
-        # A fixed width, as Explorer's (about a quarter of the default window):
-        # a width that followed the row's allocation could feed back into it.
-        self.search.set_size_request(SEARCH_WIDTH, -1)
         row.pack_start(self.search, False, False, 0)
+        # a narrow window's search button: it shows the field in the path's place
+        self.search_button = _icon_button("system-search-symbolic", "Search (Ctrl+F)")
+        self.search_button.get_child().show()         # the button itself waits for a narrow window
+        self.search_button.set_no_show_all(True)
+        self.search_button.connect("clicked", lambda *_: self.open_search(focus=True))
+        row.pack_start(self.search_button, False, False, 0)
+        self.search.connect("changed", lambda *_: self._search_moved())
+        self.search.connect("focus-out-event", lambda *_: self._search_moved() or False)
+        self.search.connect("stop-search", lambda *_: GLib.idle_add(self._search_moved))
+        self.address_row = row
         self.pack_start(row, False, False, 0)
 
-        # Command row.
+        # Command row, three ways: as wide as there is room for.
+        self.new_buttons, self.sort_buttons, self.view_buttons = [], [], []
+        compact_more = Gio.Menu()
+        edit = Gio.Menu()
+        for label, action in (("Cut", "win.cut"), ("Copy", "win.copy"), ("Paste", "win.paste"),
+                              ("Rename", "win.rename"), ("Delete", "win.remove")):
+            add(edit, label, action)
+        compact_more.append_section(None, edit)
+        pick = Gio.Menu()
+        add(pick, "Select", "win.select-mode")
+        compact_more.append_section(None, pick)
+        compact_more.append_section(None, more_menu)
+        self.commands = kiteui.Squeezer(
+            self._command_row(new_menu, sort_menu, view_menu, more_menu, labels=True),
+            self._command_row(new_menu, sort_menu, view_menu, more_menu, labels=False),
+            self._command_row(new_menu, sort_menu, view_menu, compact_more, labels=False, edit=False))
+        self.new, self.sort, self.view = self.new_buttons[0], self.sort_buttons[0], self.view_buttons[0]
+        self.pack_start(self.commands, False, False, 0)
+        self.connect("size-allocate", self._allocated)
+        self.connect("destroy", lambda *_: self._compact_source and GLib.source_remove(self._compact_source))
+
+    def _command_row(self, new_menu, sort_menu, view_menu, more_menu, labels, edit=True):
+        """One command row: with LABELS on New, Select, Sort and View (icons
+        only, with tooltips, without); with EDIT the five edit buttons and
+        Select (else they are in MORE_MENU)."""
         cmd = Gtk.Box(spacing=2)
         kiteui.add_class(cmd, "kite-files-command-row")
-        self.new = menu_button("New", "list-add-symbolic", new_menu)
-        cmd.pack_start(self.new, False, False, 0)
+        if labels:
+            new = menu_button("New", "list-add-symbolic", new_menu)
+        else:
+            new = menu_button(None, "list-add-symbolic", new_menu, "New", chevron=False)
+        self.new_buttons.append(new)
+        cmd.pack_start(new, False, False, 0)
+        if edit:
+            cmd.pack_start(separator(), False, False, 0)
+            for icon, tip, action in (("edit-cut-symbolic", "Cut (Ctrl+X)", "win.cut"),
+                                      ("edit-copy-symbolic", "Copy (Ctrl+C)", "win.copy"),
+                                      ("edit-paste-symbolic", "Paste (Ctrl+V)", "win.paste"),
+                                      ("edit-rename-symbolic", "Rename (F2)", "win.rename"),
+                                      ("edit-delete-symbolic", "Delete (Delete)", "win.remove")):
+                cmd.pack_start(_icon_button(icon, tip, action), False, False, 0)
+            cmd.pack_start(separator(), False, False, 0)
+            # Selection mode, for a touch screen: each item shows a tick box and a
+            # tap ticks it (no Ctrl or Shift on a finger)
+            if labels:
+                select = toggle_button("Select", "object-select-symbolic", "win.select-mode")
+                self.select = select
+            else:
+                select = toggle_button(None, "object-select-symbolic", "win.select-mode", "Select")
+            cmd.pack_start(select, False, False, 0)
         cmd.pack_start(separator(), False, False, 0)
-        for icon, tip, action in (("edit-cut-symbolic", "Cut (Ctrl+X)", "win.cut"),
-                                  ("edit-copy-symbolic", "Copy (Ctrl+C)", "win.copy"),
-                                  ("edit-paste-symbolic", "Paste (Ctrl+V)", "win.paste"),
-                                  ("edit-rename-symbolic", "Rename (F2)", "win.rename"),
-                                  ("edit-delete-symbolic", "Delete (Delete)", "win.remove")):
-            cmd.pack_start(_icon_button(icon, tip, action), False, False, 0)
+        if labels:
+            sort = menu_button("Sort", "view-sort-ascending-symbolic", sort_menu)
+            view = menu_button("View", "view-grid-symbolic", view_menu)
+        else:
+            sort = menu_button(None, "view-sort-ascending-symbolic", sort_menu, "Sort", chevron=False)
+            view = menu_button(None, "view-grid-symbolic", view_menu, "View", chevron=False)
+        self.sort_buttons.append(sort)
+        self.view_buttons.append(view)
+        cmd.pack_start(sort, False, False, 0)
+        cmd.pack_start(view, False, False, 0)
         cmd.pack_start(separator(), False, False, 0)
-        # Selection mode, for a touch screen: each item shows a tick box and a
-        # tap ticks it (no Ctrl or Shift on a finger)
-        self.select = toggle_button("Select", "object-select-symbolic", "win.select-mode")
-        cmd.pack_start(self.select, False, False, 0)
-        cmd.pack_start(separator(), False, False, 0)
-        self.sort = menu_button("Sort", "view-sort-ascending-symbolic", sort_menu)
-        self.view = menu_button("View", "view-grid-symbolic", view_menu)
-        cmd.pack_start(self.sort, False, False, 0)
-        cmd.pack_start(self.view, False, False, 0)
-        cmd.pack_start(separator(), False, False, 0)
-        self.more = menu_button(None, "view-more-horizontal-symbolic", more_menu, "More", chevron=False)
-        cmd.pack_start(self.more, False, False, 0)
-        self.pack_start(cmd, False, False, 0)
+        cmd.pack_start(menu_button(None, "view-more-horizontal-symbolic", more_menu, "More", chevron=False),
+                       False, False, 0)
+        return cmd
+
+    # ------------------------------------------------ a narrow window --
+    def _allocated(self, _w, allocation):
+        if (allocation.width < COMPACT_WIDTH) != self.compact and not self._compact_source:
+            self._compact_source = GLib.idle_add(self._compact_now)     # never inside a layout pass
+
+    def _compact_now(self):
+        self._compact_source = 0
+        self.set_compact(self.get_allocated_width() < COMPACT_WIDTH)
+        return False
+
+    def set_compact(self, on):
+        """A narrow window's address row: a search button for the field."""
+        if on == self.compact:
+            return
+        self.compact = on
+        self._search_moved()
+
+    def open_search(self, focus=False):
+        """Make the search field shown (a narrow window: in the path's place)."""
+        if self.compact and not self.searching:
+            self._show_search(True)
+        if focus:
+            self.search.grab_focus()
+
+    def _search_moved(self):
+        """The narrow window's field stays while it has words or the keys."""
+        if not self.compact:
+            self._show_search(False)
+            return False
+        self._show_search(bool(self.search.get_text()) or self.search.has_focus())
+        return False
+
+    def _show_search(self, searching):
+        """Lay the address row out: wide, both; narrow, the path and the
+        search button, or (SEARCHING) the search field in the path's place."""
+        self.searching = bool(searching) and self.compact
+        row = self.address_row
+        if not self.compact:
+            self.path.show()
+            self.search.show()
+            self.search_button.hide()
+            row.child_set_property(self.search, "expand", False)
+            return
+        self.path.set_visible(not self.searching)
+        self.search.set_visible(self.searching)
+        self.search_button.set_visible(not self.searching)
+        row.child_set_property(self.search, "expand", self.searching)
+
+    # ------------------------------------------------------ the buttons --
+    def set_new_sensitive(self, on):
+        for b in self.new_buttons:
+            b.set_sensitive(on)
 
     def set_view_icon(self, mode):
         icon = {"details": "view-list-symbolic", "list": "view-list-symbolic"}.get(mode, "view-grid-symbolic")
-        box = self.view.get_child()
-        box.get_children()[0].set_from_icon_name(icon, Gtk.IconSize.BUTTON)
-        box.get_children()[0].set_pixel_size(16)
+        for button in self.view_buttons:
+            image = button.get_child().get_children()[0]
+            image.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
+            image.set_pixel_size(16)
 
     def set_sort_icon(self, descending):
-        box = self.sort.get_child()
         icon = "view-sort-descending-symbolic" if descending else "view-sort-ascending-symbolic"
-        box.get_children()[0].set_from_icon_name(icon, Gtk.IconSize.BUTTON)
-        box.get_children()[0].set_pixel_size(16)
+        for button in self.sort_buttons:
+            image = button.get_child().get_children()[0]
+            image.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
+            image.set_pixel_size(16)
 
 
 def menus():

@@ -58,9 +58,12 @@ class Page(BasePage):
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         text.pack_start(self.head, False, False, 0)
         text.pack_start(self.line, False, False, 0)
-        top = Gtk.Box(spacing=12)
-        top.pack_start(text, True, True, 0)
-        top.pack_end(widgets.buttons(self.spinner, self.refresh_button, self.button), False, False, 0)
+        # the buttons go under the words, and under each other, when narrow
+        actions = kiteui.Wrap()
+        for widget in (self.spinner, self.refresh_button, self.button):
+            actions.pack_start(widget)
+        actions.set_valign(Gtk.Align.CENTER)
+        top = kiteui.Reflow(text, actions)
         self.summary = self.anchor("status", kiteui.card_box(top, padding=16))
         self.card = kiteui.Card()
         self.card_section = widgets.section("Firmware", self.card)

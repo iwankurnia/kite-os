@@ -30,8 +30,11 @@ APP_ID = "org.kiteos.Music"
 PRGNAME = "kite-music"
 MUSIC_CSS = os.environ.get("KITE_MUSIC_CSS", "/usr/share/kite/apps/music.css")
 TILE = 148                      # album cover in the grid
+TILE_SMALL = 104                # ... in a narrow window (two to a line on a phone-wide one)
 DETAIL = 168                    # album cover on its page
 BAR_COVER = 52
+DETAIL_SMALL = 96               # album cover on its page in a narrow window
+ALBUM_COLUMN_ROOM = 560         # px a song list needs before it shows the album column
 PAUSED_HIDDEN_EXIT = 15 * 60    # with no window and paused this long, it ends
 RESCAN_DELAY = 3                # seconds after a change in a music folder
 
@@ -229,15 +232,21 @@ def make_app():
         """An album cover (rounded square), or a calm placeholder with a note;
         for an artist (round=True), a circle with the name's first letter."""
 
-        def __init__(self, size, radius=6, round_=False):
+        def __init__(self, size, radius=6, round_=False, smallest=None):
             super().__init__()
             self.size, self.radius, self.round = size, radius, round_
+            self.smallest = smallest or size    # a narrow window may draw it down to this
             self.path, self.letter = "", ""
-            self.set_size_request(size, size)
             self.set_halign(Gtk.Align.START)
             self.set_valign(Gtk.Align.CENTER)
             kiteui.add_class(self, "kite-music-cover")
             self.connect("draw", self._draw)
+
+        def do_get_preferred_width(self):
+            return self.smallest, self.size
+
+        def do_get_preferred_height(self):
+            return self.smallest, self.size
 
         def set_art(self, path, letter=""):
             if path != self.path or letter != self.letter:
@@ -245,7 +254,8 @@ def make_app():
                 self.queue_draw()
 
         def _draw(self, widget, cr):
-            s = self.size
+            # loaded at full size (one cache entry), drawn at the size given
+            s = max(1, min(self.size, widget.get_allocated_width(), widget.get_allocated_height()))
             ctx = widget.get_style_context()
             fg = ctx.get_color(widget.get_state_flags())
             if self.round:
@@ -254,10 +264,10 @@ def make_app():
                 rounded(cr, 0, 0, s, s, self.radius)
             cr.clip()
             covers.scale = widget.get_scale_factor()
-            pb = covers.get(self.path, s, self.queue_draw) if self.path else None
+            pb = covers.get(self.path, self.size, self.queue_draw) if self.path else None
             if pb is not None:
                 cr.save()
-                cr.scale(1 / covers.scale, 1 / covers.scale)
+                cr.scale(s / self.size / covers.scale, s / self.size / covers.scale)
                 Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0)
                 cr.paint()
                 cr.restore()
@@ -288,8 +298,9 @@ def make_app():
     # columns: path, playing mark (icon name), no., title, artist, album, time
     COLS = (str, str, str, str, str, str, str)
 
-    def song_list(columns, on_activate, on_menu):
-        """A list of songs (a Gtk.TreeView, quick with thousands of rows)."""
+    def song_list(columns, on_activate, on_menu, narrow_hide="album"):
+        """A list of songs (a Gtk.TreeView, quick with thousands of rows).
+        The NARROW_HIDE column goes while the list is narrow."""
         store = Gtk.ListStore(*COLS)
         view = Gtk.TreeView(model=store, headers_visible=False, enable_search=False)
         view.set_activate_on_single_click(False)
@@ -299,6 +310,7 @@ def make_app():
         col.set_fixed_width(36)
         col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
         view.append_column(col)
+        narrow_hides = []
         for key, title, expand, xalign in columns:
             index = {"no": 2, "title": 3, "artist": 4, "album": 5, "time": 6}[key]
             cell = Gtk.CellRendererText(xalign=xalign, ypad=9, xpad=8)
@@ -316,8 +328,18 @@ def make_app():
                 col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
             else:
                 col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
-                col.set_min_width(80)
+                col.set_min_width(56)          # the words ellipsize; a phone-wide window still fits
+            if key == narrow_hide:
+                narrow_hides.append(col)
             view.append_column(col)
+
+        # In a narrow list one column goes (the album; on an album's page the
+        # artist) so the title keeps its room; it comes back with the room.
+        def allocated(_view, allocation):
+            want = allocation.width >= ALBUM_COLUMN_ROOM
+            if any(c.get_visible() != want for c in narrow_hides):
+                GLib.idle_add(lambda: [c.set_visible(want) for c in narrow_hides] and False)
+        view.connect("size-allocate", allocated)
         view.connect("row-activated", kitetouch.unless_touch(lambda v, p, _c: on_activate(v, p.get_indices()[0])))
 
         # touch (kitetouch): a tap selects a song, a tap on the selected song
@@ -402,12 +424,176 @@ def make_app():
         def set_mute(self, on):
             self.bin.set_property("mute", bool(on))
 
+    # ------------------------------------------------- narrow layouts --
+    class PlayerBar(Gtk.Container):
+        """The now-playing bar's four parts: INFO (cover, title, artist),
+        CONTROLS (shuffle .. repeat), SEEK (times and slider) and VOLUME.
+        Wide: INFO on the left, CONTROLS over SEEK in the middle, VOLUME on
+        the right, as before. Narrow (a phone-wide window): INFO and VOLUME
+        on the first line, CONTROLS under them, SEEK across the foot."""
+        __gtype_name__ = "KiteMusicPlayerBar"
+        SIDE, SIDE_MIN = 260, 160   # px for INFO and for VOLUME's side when wide
+        CENTRE, CENTRE_MIN = 460, 250
+        GAP, ROW_GAP, SEEK_GAP = 16, 6, 2
+        kids = ()
+
+        def __init__(self, info, controls, seek, volume):
+            super().__init__()
+            self.set_has_window(False)
+            self.kids = []
+            self.info, self.controls, self.seek, self.volume = info, controls, seek, volume
+            for child in (info, controls, seek, volume):
+                self.kids.append(child)
+                child.set_parent(self)
+
+        def do_forall(self, _include_internals, callback, *data):
+            for child in list(self.kids):
+                callback(child, *data)
+
+        def do_remove(self, child):
+            if child in self.kids:
+                self.kids.remove(child)
+                child.unparent()
+
+        def do_child_type(self):
+            return Gtk.Widget.__gtype__
+
+        def do_get_request_mode(self):
+            return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+        def wide(self, width):
+            return width >= 2 * self.SIDE_MIN + 2 * self.GAP + self.CENTRE_MIN
+
+        def do_get_preferred_width(self):
+            row = self.info.get_preferred_width()[0] + 8 + self.volume.get_preferred_width()[1]
+            least = max(row, self.controls.get_preferred_width()[1], self.seek.get_preferred_width()[0])
+            return least, max(least, 2 * self.SIDE + 2 * self.GAP + self.CENTRE)
+
+        def do_get_preferred_width_for_height(self, _height):
+            return self.do_get_preferred_width()
+
+        def _heights(self, width):
+            ch = self.controls.get_preferred_height()[0]
+            sh = self.seek.get_preferred_height()[0]
+            top = max(self.info.get_preferred_height()[0], self.volume.get_preferred_height()[0])
+            if self.wide(width):
+                return max(top, ch + self.SEEK_GAP + sh), top, ch, sh
+            return top + self.ROW_GAP + ch + self.SEEK_GAP + sh, top, ch, sh
+
+        def do_get_preferred_height_for_width(self, width):
+            h = self._heights(width)[0]
+            return h, h
+
+        def do_get_preferred_height(self):
+            return self.do_get_preferred_height_for_width(self.do_get_preferred_width()[1])
+
+        @staticmethod
+        def _rect(x, y, w, h):
+            r = Gdk.Rectangle()
+            r.x, r.y, r.width, r.height = x, y, max(1, w), max(1, h)
+            return r
+
+        def do_size_allocate(self, a):
+            self.set_allocation(a)
+            total, top, ch, sh = self._heights(a.width)
+            vw = self.volume.get_preferred_width()[1]
+            if self.wide(a.width):
+                side = max(self.SIDE_MIN, min(self.SIDE, (a.width - self.CENTRE - 2 * self.GAP) // 2))
+                cw = min(self.CENTRE, a.width - 2 * side - 2 * self.GAP)
+                cx = a.x + (a.width - cw) // 2
+                cy = a.y + (a.height - ch - self.SEEK_GAP - sh) // 2
+                self.info.size_allocate(self._rect(a.x, a.y, side, a.height))
+                self.volume.size_allocate(self._rect(a.x + a.width - max(vw, side), a.y, max(vw, side), a.height))
+                self.controls.size_allocate(self._rect(cx, cy, cw, ch))
+                self.seek.size_allocate(self._rect(cx, cy + ch + self.SEEK_GAP, cw, sh))
+            else:
+                self.info.size_allocate(self._rect(a.x, a.y, a.width - vw - 8, top))
+                self.volume.size_allocate(self._rect(a.x + a.width - vw, a.y, vw, top))
+                y = a.y + top + self.ROW_GAP
+                self.controls.size_allocate(self._rect(a.x, y, a.width, ch))
+                self.seek.size_allocate(self._rect(a.x, y + ch + self.SEEK_GAP, a.width, sh))
+
+    class DetailHead(Gtk.Container):
+        """An album's (or artist's) cover beside its name and buttons: the
+        full 168 px cover while the buttons have their words, a smaller one
+        in a narrow window (where the buttons are icons), so the songs under
+        it keep their room."""
+        __gtype_name__ = "KiteMusicDetailHead"
+        GAP, GAP_SMALL = 24, 16
+        kids = ()
+
+        def __init__(self, cover, info, full_buttons):
+            super().__init__()
+            self.set_has_window(False)
+            self.cover, self.info, self.full_buttons = cover, info, full_buttons
+            self.kids = [cover, info]
+            for child in self.kids:
+                child.set_parent(self)
+
+        def do_forall(self, _include_internals, callback, *data):
+            for child in list(self.kids):
+                callback(child, *data)
+
+        def do_remove(self, child):
+            if child in self.kids:
+                self.kids.remove(child)
+                child.unparent()
+
+        def do_child_type(self):
+            return Gtk.Widget.__gtype__
+
+        def do_get_request_mode(self):
+            return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+        def _cover(self, width):
+            """(cover size, gap) at WIDTH."""
+            if width >= DETAIL + self.GAP + self.full_buttons.get_preferred_width()[1]:
+                return DETAIL, self.GAP
+            return DETAIL_SMALL, self.GAP_SMALL
+
+        def do_get_preferred_width(self):
+            imin, inat = self.info.get_preferred_width()
+            return (DETAIL_SMALL + self.GAP_SMALL + imin,
+                    DETAIL + self.GAP + max(inat, self.full_buttons.get_preferred_width()[1]))
+
+        def do_get_preferred_width_for_height(self, _height):
+            return self.do_get_preferred_width()
+
+        def do_get_preferred_height_for_width(self, width):
+            size, gap = self._cover(width)
+            iw = max(self.info.get_preferred_width()[0], width - size - gap)
+            h = max(size, self.info.get_preferred_height_for_width(iw)[0])
+            return h, h
+
+        def do_get_preferred_height(self):
+            return self.do_get_preferred_height_for_width(self.do_get_preferred_width()[1])
+
+        def do_size_allocate(self, a):
+            self.set_allocation(a)
+            size, gap = self._cover(a.width)
+            rect = Gdk.Rectangle()
+            rect.x, rect.y, rect.width, rect.height = a.x, a.y + max(0, (a.height - size) // 2), size, size
+            self.cover.size_allocate(rect)
+            rect = Gdk.Rectangle()
+            rect.x, rect.y = a.x + size + gap, a.y
+            rect.width, rect.height = max(1, a.width - size - gap), a.height
+            self.info.size_allocate(rect)
+
+    def scrolling(widget):
+        """WIDGET in a plain scroller, so that a short window can still show
+        all of it (an empty state in a window 400 px tall)."""
+        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroller.add(widget)
+        scroller.get_child().set_shadow_type(Gtk.ShadowType.NONE)
+        widget.foreach(lambda kid: kid.set_justify(Gtk.Justification.CENTER)
+                       if isinstance(kid, Gtk.Label) else None)   # wrapped lines centred too
+        return scroller
+
     # -------------------------------------------------------- the window --
     class MusicWindow(kiteui.Window):
         def __init__(self, app):
             super().__init__(application=app, title="Music", default_size=(1040, 640))
             self.app = app
-            self.set_size_request(640, 460)
             kiteui.add_class(self, "kite-music")
             self.query = ""
             self.detail = None                    # ("album", album dict) / ("artist", artist dict)
@@ -415,18 +601,20 @@ def make_app():
 
             self.back = kiteui.round_button("go-previous-symbolic", "Back (Alt+Left)")
             self.back.connect("clicked", lambda *_: self.go_back())
+            self.back.get_child().show()           # the button waits for an album's page; its icon must not
             self.back.set_no_show_all(True)
             self.header.pack_start(self.back)
             self.header.pack_end(self._build_menu())
 
             outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             self.add(outer)
-            body = Gtk.Box()
-            outer.pack_start(body, True, True, 0)
-            body.pack_start(self._build_side(), False, False, 0)
             self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
             self.stack.set_hexpand(True)
-            body.pack_start(self.stack, True, True, 0)
+            # a narrow window: the side bar hides behind a menu button (kiteui)
+            self.layout = kiteui.SideLayout(self, self._build_side(), self.stack)
+            outer.pack_start(self.layout, True, True, 0)
+            self.tile = TILE
+            self.layout.connect_narrow(self._narrow)
             self._build_pages()
             outer.pack_start(self._build_bar(), False, False, 0)
 
@@ -447,6 +635,7 @@ def make_app():
                 getattr(self.search, "set_margin_" + m)(12)
             self.search.connect("search-changed", self.on_search)
             self.search.connect("stop-search", lambda *_: self.search.set_text(""))
+            self.search.connect("activate", lambda *_: self.layout.close())     # Enter: see what it found
             side.pack_start(self.search, False, False, 0)
             self.nav = Gtk.ListBox()
             kiteui.add_class(self.nav, "kite-sidebar")
@@ -470,6 +659,15 @@ def make_app():
             self.nav.connect("row-selected", self._nav_selected)
             side.pack_start(self.nav, False, False, 0)
             return side
+
+        def _narrow(self, narrow):
+            """The side bar went behind its button (or came back): smaller
+            album and artist tiles while narrow."""
+            tile = TILE_SMALL if narrow else TILE
+            if tile != self.tile:
+                self.tile = tile
+                if hasattr(self, "albums"):         # the grids are filled
+                    self.refresh()
 
         def _nav_selected(self, _list, row):
             if row is not None and not getattr(self, "_nav_busy", False):
@@ -529,9 +727,7 @@ def make_app():
             self.artists_grid = self._grid(self.on_artist_activated)
             self.stack.add_named(self._grid_page(self.artists_title, self.artists_grid), "artists")
             # One album or artist
-            head = Gtk.Box(spacing=24)
-            self.detail_cover = Cover(DETAIL, radius=8)
-            head.pack_start(self.detail_cover, False, False, 0)
+            self.detail_cover = Cover(DETAIL, radius=8, smallest=DETAIL_SMALL)
             info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             info.set_valign(Gtk.Align.END)
             self.detail_title = kiteui.label("", "kite-title", ellipsize=True)
@@ -541,10 +737,10 @@ def make_app():
             buttons = self._play_buttons("detail")
             buttons.set_margin_top(12)
             info.pack_start(buttons, False, False, 0)
-            head.pack_start(info, True, True, 0)
+            head = DetailHead(self.detail_cover, info, buttons.full)
             self.detail_view, self.detail_store = song_list(
                 [("no", "", False, 1.0), ("title", "Title", True, 0.0), ("artist", "Artist", True, 0.0),
-                 ("time", "", False, 1.0)], self.on_song_activated, self.on_song_menu)
+                 ("time", "", False, 1.0)], self.on_song_activated, self.on_song_menu, narrow_hide="artist")
             self.stack.add_named(self._list_page(head, None, self.detail_view), "detail")
             # The queue
             self.queue_title = kiteui.page_title("Play queue")
@@ -563,33 +759,41 @@ def make_app():
             self.empty = kiteui.empty_state("folder-music-symbolic", "No music yet",
                                             "Put songs in your Music folder, add a folder, or drop songs here.",
                                             add)
-            self.stack.add_named(self.empty, "empty")
+            self.stack.add_named(scrolling(self.empty), "empty")
             self.nothing = kiteui.empty_state("system-search-symbolic", "Nothing found",
                                               "No song, album or artist has those words.")
-            self.stack.add_named(self.nothing, "nothing")
+            self.stack.add_named(scrolling(self.nothing), "nothing")
 
         def _play_buttons(self, where):
-            box = Gtk.Box(spacing=8)
-            play = kiteui.pill_button("Play all" if where == "songs" else "Play", icon="media-playback-start-symbolic",
-                                      suggested=True)
-            play.connect("clicked", lambda *_: self.play_shown(where, shuffle=False))
-            shuffle = kiteui.pill_button("Shuffle", icon="media-playlist-shuffle-symbolic")
-            shuffle.connect("clicked", lambda *_: self.play_shown(where, shuffle=True))
-            box.pack_start(play, False, False, 0)
-            box.pack_start(shuffle, False, False, 0)
+            """Play, Shuffle (and Add to queue): with their words while there
+            is room, icons only (with tooltips) in a narrow window."""
+            full, compact = Gtk.Box(spacing=8), Gtk.Box(spacing=8)
+            items = [("Play all" if where == "songs" else "Play", "media-playback-start-symbolic", True,
+                      lambda *_: self.play_shown(where, shuffle=False)),
+                     ("Shuffle", "media-playlist-shuffle-symbolic", False,
+                      lambda *_: self.play_shown(where, shuffle=True))]
             if where == "detail":
-                queue = kiteui.pill_button("Add to queue", icon="list-add-symbolic")
-                queue.connect("clicked", lambda *_: self.app.add_to_queue(self.shown_tracks("detail")))
-                box.pack_start(queue, False, False, 0)
+                items.append(("Add to queue", "list-add-symbolic", False,
+                              lambda *_: self.app.add_to_queue(self.shown_tracks("detail"))))
+            for text, icon, suggested, handler in items:
+                pill = kiteui.pill_button(text, icon=icon, suggested=suggested)
+                pill.connect("clicked", handler)
+                full.pack_start(pill, False, False, 0)
+                small = kiteui.round_button(icon, text, suggested=suggested, flat=not suggested)
+                small.connect("clicked", handler)
+                compact.pack_start(small, False, False, 0)
+            box = kiteui.Squeezer(full, compact)
+            box.full = full
             return box
 
         def _list_page(self, title, buttons, view):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
             kiteui.add_class(page, "kite-music-page")
-            top = Gtk.Box(spacing=16)
+            top = Gtk.Box(spacing=12)
             top.pack_start(title, True, True, 0)
             if buttons is not None:
                 buttons.set_valign(Gtk.Align.END)
+                buttons.forall(lambda kid: kid.set_halign(Gtk.Align.END))   # a Squeezer's two rows
                 top.pack_end(buttons, False, False, 0)
             top.set_margin_top(20)
             top.set_margin_start(28)
@@ -632,17 +836,17 @@ def make_app():
             kiteui.add_class(button, "kite-music-tile")
             button.connect("clicked", lambda *_: grid.on_activate(item))
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            cover = Cover(TILE, radius=6, round_=letter is not None)
+            cover = Cover(self.tile, radius=6, round_=letter is not None)
             cover.set_art(art, letter or "")
             cover.set_margin_bottom(6)
             box.pack_start(cover, False, False, 0)
             t = kiteui.label(title, "kite-music-tile-title", ellipsize=True)
             t.set_max_width_chars(1)
-            t.set_size_request(TILE, -1)
+            t.set_size_request(self.tile, -1)
             box.pack_start(t, False, False, 0)
             s = kiteui.label(subtitle, "kite-muted", "kite-small", ellipsize=True)
             s.set_max_width_chars(1)
-            s.set_size_request(TILE, -1)
+            s.set_size_request(self.tile, -1)
             box.pack_start(s, False, False, 0)
             button.add(box)
             child.add(button)
@@ -650,10 +854,9 @@ def make_app():
 
         # ---- the now-playing bar ----
         def _build_bar(self):
-            bar = Gtk.Box(spacing=16)
+            bar = Gtk.Box()
             kiteui.add_class(bar, "kite-music-bar")
             left = Gtk.Box(spacing=12)
-            left.set_size_request(260, -1)
             self.bar_cover = Cover(BAR_COVER, radius=6)
             left.pack_start(self.bar_cover, False, False, 0)
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
@@ -667,8 +870,6 @@ def make_app():
             text.pack_start(self.now_artist, False, False, 0)
             left.pack_start(text, True, True, 0)
 
-            centre = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            centre.set_valign(Gtk.Align.CENTER)
             controls = Gtk.Box(spacing=6)
             controls.set_halign(Gtk.Align.CENTER)
             self.shuffle_button = kiteui.round_button("media-playlist-shuffle-symbolic", "Shuffle", toggle=True)
@@ -686,7 +887,6 @@ def make_app():
             for b in (self.shuffle_button, self.prev_button, self.play_button, self.next_button,
                       self.repeat_button):
                 controls.pack_start(b, False, False, 0)
-            centre.pack_start(controls, False, False, 0)
             seek = Gtk.Box(spacing=10)
             self.elapsed = kiteui.label("0:00", "kite-muted", "kite-small", "kite-music-time", xalign=1.0)
             self.total = kiteui.label("0:00", "kite-muted", "kite-small", "kite-music-time")
@@ -695,7 +895,7 @@ def make_app():
             self.seek_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 1)
             self.seek_scale.set_draw_value(False)
             self.seek_scale.set_hexpand(True)
-            self.seek_scale.set_size_request(360, -1)
+            self.seek_scale.set_size_request(80, -1)
             self.seek_scale.connect("change-value", self._seek_changed)
             self.seek_scale.connect("button-press-event", lambda *_: setattr(self, "dragging", True))
             self.seek_scale.connect("button-release-event", self._seek_released)
@@ -703,10 +903,8 @@ def make_app():
             seek.pack_start(self.elapsed, False, False, 0)
             seek.pack_start(self.seek_scale, True, True, 0)
             seek.pack_start(self.total, False, False, 0)
-            centre.pack_start(seek, False, False, 0)
 
             right = Gtk.Box(spacing=4)
-            right.set_size_request(260, -1)
             right.set_halign(Gtk.Align.END)
             right.set_valign(Gtk.Align.CENTER)
             self.mute_button = kiteui.round_button("audio-volume-high-symbolic", "Mute")
@@ -719,9 +917,7 @@ def make_app():
             right.pack_end(self.volume, False, False, 0)
             right.pack_end(self.mute_button, False, False, 0)
 
-            bar.pack_start(left, False, False, 0)
-            bar.set_center_widget(centre)
-            bar.pack_end(right, False, False, 0)
+            bar.pack_start(PlayerBar(left, controls, seek, right), True, True, 0)
             return bar
 
         def _repeat_clicked(self, button):
@@ -826,7 +1022,7 @@ def make_app():
         def _set_sub(title_box, text):
             children = title_box.get_children()
             if len(children) < 2:
-                sub = kiteui.label("", "kite-subtitle")
+                sub = kiteui.label("", "kite-subtitle", wrap=True)
                 title_box.pack_start(sub, False, False, 0)
                 children.append(sub)
             children[1].set_text(text)
@@ -1049,6 +1245,7 @@ def make_app():
             alt = state & Gdk.ModifierType.MOD1_MASK
             typing = self.search.has_focus()
             if ctrl and key in (Gdk.KEY_f, Gdk.KEY_F):
+                self.layout.open()                  # narrow: the search is in the side bar's drawer
                 self.search.grab_focus()
             elif ctrl and key in (Gdk.KEY_o, Gdk.KEY_O):
                 self.open_files()

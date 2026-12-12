@@ -27,6 +27,24 @@ LEGACY_MODES = {"grid": "icons"}          # round one saved "grid" and "list" (=
 GRID_SIZES = {"large": (96, 128, 136), "icons": (64, 88, 100)}
 GRID_ICON, GRID_THUMB = GRID_SIZES["icons"][:2]
 LIST_ICON = 24
+# Details in a narrow window: the name keeps at least NAME_WIDTH and the other
+# columns show while they fit beside it, in this order (the date first, the
+# type last); NAME_MIN is as narrow as a name can be dragged.
+NAME_WIDTH = 200
+NAME_MIN = 120
+FIT_ORDER = ("date", "size", "type")
+
+
+def fit_columns(width, name_width, columns):
+    """The keys of COLUMNS ([(key, width)], the most needed first) that fit
+    in WIDTH beside a name of NAME_WIDTH."""
+    room = width - name_width
+    shown = set()
+    for key, w in columns:
+        if w <= room:
+            shown.add(key)
+            room -= w
+    return shown
 
 
 def mode_from_setting(value, legacy_list="details"):
@@ -439,6 +457,7 @@ class FolderView(Gtk.Box):
         spinner_box.pack_start(self.spinner, False, False, 0)
         self.stack.add_named(spinner_box, "loading")
         self.connect("destroy", lambda *_: self.stop())
+        self.connect("destroy", lambda *_: self._fit_source and GLib.source_remove(self._fit_source))
         self.connect("destroy", lambda *_: self.tap.cancel())    # no hold timer outlives the view
 
     @staticmethod
@@ -604,8 +623,8 @@ class FolderView(Gtk.Box):
         col.set_expand(True)
         col.set_resizable(True)
         col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
-        col.set_fixed_width(260)
-        col.set_min_width(220)
+        col.set_fixed_width(NAME_WIDTH)        # it takes every pixel the others leave
+        col.set_min_width(NAME_MIN)
         self._add_column(tree, col, "name")
         for title, column, key, width, xalign in (("Size", COL_SIZE, "size", 90, 1.0),
                                                   ("Type", COL_TYPE, "type", 170, 0.0),
@@ -630,9 +649,36 @@ class FolderView(Gtk.Box):
         self._dnd(tree)
         self._flashes[tree] = kitetouch.ItemFlash(tree)
         self.tree = tree
-        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        # The columns never hold the window wide: in a narrow window the
+        # less needed ones step aside (fit_columns), and a column widened by
+        # hand past the window's width scrolls sideways.
+        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
         scroller.add(tree)
+        scroller.connect("size-allocate", self._details_allocated)
+        self._fit_width = 0
+        self._fit_source = 0
         self.stack.add_named(scroller, "details")
+
+    def _details_allocated(self, _scroller, allocation):
+        if allocation.width != self._fit_width:
+            self._fit_width = allocation.width
+            if not self._fit_source:            # never inside a layout pass
+                self._fit_source = GLib.idle_add(self._fit_columns_now)
+
+    def _fit_columns_now(self):
+        self._fit_source = 0
+        self.fit_columns(self._fit_width)
+        return False
+
+    def fit_columns(self, width):
+        """Show the columns that fit WIDTH beside a name of NAME_WIDTH, the
+        most needed first (FIT_ORDER); the name takes what is left."""
+        shown = fit_columns(width, min(self.columns["name"].get_fixed_width(), NAME_WIDTH),
+                            [(key, self.columns[key].get_fixed_width()) for key in FIT_ORDER])
+        for key in FIT_ORDER:
+            col = self.columns[key]
+            if col.get_visible() != (key in shown):
+                col.set_visible(key in shown)
 
     def _add_column(self, tree, col, key):
         col.set_clickable(True)

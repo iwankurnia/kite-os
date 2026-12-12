@@ -46,6 +46,8 @@ if Gtk is not None:
         import kiteui  # noqa: F811
     except Exception:              # not installed or broken: the plain look
         kiteui = None
+    if kiteui is not None and not hasattr(kiteui, "SideLayout"):
+        kiteui = None              # a kite-shell older than 2.1.27 (no small windows): the plain look
 
 TITLE = "App Centre"
 APP_ID = "org.kiteos.AppCentre"
@@ -1124,11 +1126,26 @@ def button(text, callback, *args, cls=None):
     return b
 
 
-def clickable(widget, callback, *args):
+if Gtk is not None:
+    class CappedEventBox(Gtk.EventBox):
+        """An event box that asks for at most CAP px of natural width, so a
+        row of featured cards flows by the cards' size, not by their longest
+        line of text (a FlowBox fits as many to a line as their natural
+        widths allow)."""
+        cap = None
+
+        def do_get_preferred_width(self):
+            least, natural = Gtk.EventBox.do_get_preferred_width(self)
+            return least, (natural if self.cap is None else max(least, min(natural, self.cap)))
+
+
+def clickable(widget, callback, *args, cap=None):
     """`widget` in an event box: a click on it that a button inside does not
     take (the Install button keeps its own) calls callback(*args). A plain box
-    has no window of its own, so it never gets the click; the event box does."""
-    eb = Gtk.EventBox()
+    has no window of its own, so it never gets the click; the event box does.
+    CAP: at most this natural width."""
+    eb = CappedEventBox()
+    eb.cap = cap
     eb.set_visible_window(False)
     eb.add(widget)
     gesture = Gtk.GestureMultiPress(widget=eb)
@@ -1234,12 +1251,68 @@ def app_icon():
     return ICON if theme is not None and theme.has_icon(ICON) else ICON_FALLBACK
 
 
+# Room at the sides of a page: 32 px beside the side bar, 16 px once the
+# window is narrow and the side bar hides behind the menu button (a 360 px
+# window keeps 328 px for the page, not 296).
+SIDE_MARGIN, NARROW_MARGIN = 32, 16
+STORAGE_SIDE_BY_SIDE = 480      # px of page from which Storage's two disk cards sit side by side
+_side_margined = []             # the widgets whose side margins follow the window's width
+
+
+def side_margins(widget):
+    for side in ("start", "end"):
+        getattr(widget, "set_margin_" + side)(SIDE_MARGIN)
+    _side_margined.append(widget)
+    return widget
+
+
+def narrow_margins(narrow):
+    for widget in _side_margined:
+        for side in ("start", "end"):
+            getattr(widget, "set_margin_" + side)(NARROW_MARGIN if narrow else SIDE_MARGIN)
+
+
+def reflow(lead, trail, lead_room=140):
+    """LEAD (words) and TRAIL (a field or buttons) side by side; TRAIL goes
+    under LEAD when there is no room (kite-shell's Reflow), so a row never
+    holds a narrow window wide. Plain GTK: side by side, as before."""
+    if kiteui:
+        return kiteui.Reflow(lead, trail, lead_room=lead_room)
+    row = Gtk.Box(spacing=12)
+    row.pack_start(lead, True, True, 0)
+    row.pack_end(trail, False, False, 0)
+    return row
+
+
+def actions(*widgets, spacing=8):
+    """Buttons and tags in a line that wraps onto a new line where the width
+    runs out (kite-shell's Wrap); a plain box without the toolkit."""
+    box = kiteui.Wrap(spacing=spacing) if kiteui else Gtk.Box(spacing=spacing)
+    for w in widgets:
+        w.set_valign(Gtk.Align.CENTER)
+        box.pack_start(w, False, False, 0)
+    return box
+
+
+def row_body(c, icon, text, *trail, end=None):
+    """A list row's insides: the icon, then the words with the row's
+    buttons beside them, or under them when the row is narrow; END (a "…"
+    menu button) stays at the row's end either way."""
+    c.pack_start(icon, False, False, 0)
+    icon.set_valign(Gtk.Align.CENTER)
+    text.set_valign(Gtk.Align.CENTER)
+    c.pack_start(reflow(text, actions(*trail)) if trail else text, True, True, 0)
+    if end is not None:
+        end.set_valign(Gtk.Align.CENTER)
+        c.pack_start(end, False, False, 0)
+    return c
+
+
 def page_box():
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     for side in ("top", "bottom"):
         getattr(box, "set_margin_" + side)(24)
-    for side in ("start", "end"):
-        getattr(box, "set_margin_" + side)(32)
+    side_margins(box)
     scroller = Gtk.ScrolledWindow()
     scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
     scroller.add(box)
@@ -1247,17 +1320,28 @@ def page_box():
     return scroller, box
 
 
-def header(title, search_placeholder=None):
-    row = Gtk.Box(spacing=12)
-    row.pack_start(title_label(title), False, False, 0)
-    entry = None
-    if search_placeholder:
-        entry = Gtk.SearchEntry(placeholder_text=search_placeholder)
-        entry.get_style_context().add_class("kite-pill" if kiteui else "kite-ac-search")
-        entry.set_width_chars(28)
-        entry.set_valign(Gtk.Align.CENTER)
-        row.pack_end(entry, False, False, 0)
-    return row, entry
+def search_field(placeholder, chars=28):
+    """A search field CHARS wide while there is room, narrower (down to 10)
+    in a small window."""
+    entry = Gtk.SearchEntry(placeholder_text=placeholder)
+    entry.get_style_context().add_class("kite-pill" if kiteui else "kite-ac-search")
+    entry.set_width_chars(10 if kiteui else chars)
+    entry.set_max_width_chars(chars)
+    entry.set_valign(Gtk.Align.CENTER)
+    return entry
+
+
+def header(title, search_placeholder=None, buttons=()):
+    """A page's title with its search field or buttons at the end; in a
+    narrow window they go under the title."""
+    lead = title_label(title)
+    entry = search_field(search_placeholder) if search_placeholder else None
+    trail = entry or (actions(*buttons) if buttons else None)
+    if trail is None:
+        row = Gtk.Box(spacing=12)
+        row.pack_start(lead, False, False, 0)
+        return row, entry
+    return reflow(lead, trail), entry
 
 
 class AppCentre:
@@ -1293,13 +1377,20 @@ class AppCentre:
         self.stack.add_titled(self.build_updates(), "updates", "Updates")
         self.stack.connect("notify::visible-child-name", self.on_page)
 
-        outer = Gtk.Box()
-        outer.pack_start(self.build_sidebar(), False, False, 0)
         right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         right.pack_start(self.stack, True, True, 0)
         right.pack_end(self.build_progress(), False, False, 0)
-        outer.pack_start(right, True, True, 0)
-        self.win.add(outer)
+        if kiteui:
+            # a narrow window: the side bar hides behind a menu button in the
+            # title bar and slides over the page (picking a page closes it)
+            self.layout = kiteui.SideLayout(self.win, self.build_sidebar(), right, tooltip="Pages")
+            self.layout.connect_narrow(narrow_margins)
+            self.win.add(self.layout)
+        else:
+            outer = Gtk.Box()
+            outer.pack_start(self.build_sidebar(), False, False, 0)
+            outer.pack_start(right, True, True, 0)
+            self.win.add(outer)
         self.win.show_all()
 
         self.stack.set_visible_child_name(page)
@@ -1366,24 +1457,22 @@ class AppCentre:
     def build_categories(self):
         """Categories: tiles for the subjects; a tile opens the apps in it."""
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        row = Gtk.Box(spacing=12)
-        for side, px in (("top", 24), ("start", 32), ("end", 32), ("bottom", 8)):
-            getattr(row, "set_margin_" + side)(px)
+        lead = Gtk.Box(spacing=12)
         self.cat_back = button("", self.show_category_grid)
         self.cat_back.set_image(Gtk.Image.new_from_icon_name("go-previous-symbolic", Gtk.IconSize.BUTTON))
         self.cat_back.set_always_show_image(True)
         self.cat_back.set_tooltip_text("All categories")
         self.cat_back.set_no_show_all(True)
-        row.pack_start(self.cat_back, False, False, 0)
+        lead.pack_start(self.cat_back, False, False, 0)
         self.cat_title = title_label("Categories")
-        row.pack_start(self.cat_title, False, False, 0)
-        self.cat_search = Gtk.SearchEntry(placeholder_text="Search in this category")
-        self.cat_search.get_style_context().add_class("kite-pill" if kiteui else "kite-ac-search")
-        self.cat_search.set_width_chars(26)
-        self.cat_search.set_valign(Gtk.Align.CENTER)
+        self.cat_title.set_line_wrap(True)          # a long subject's name in a narrow window
+        lead.pack_start(self.cat_title, False, False, 0)
+        self.cat_search = search_field("Search in this category", 26)
         self.cat_search.set_no_show_all(True)
         self.cat_search.connect("search-changed", lambda _e: self.render_category())
-        row.pack_end(self.cat_search, False, False, 0)
+        row = side_margins(reflow(lead, self.cat_search))
+        row.set_margin_top(24)
+        row.set_margin_bottom(8)
         outer.pack_start(row, False, False, 0)
         self.cat_view = Gtk.Stack()
         outer.pack_start(self.cat_view, True, True, 0)
@@ -1532,7 +1621,7 @@ class AppCentre:
         row, self.inst_search = header("Installed", "Search installed apps")
         self.inst_search.connect("search-changed", lambda _e: self.filter_installed())
         box.pack_start(row, False, False, 0)
-        self.inst_summary = label("Looking for installed apps…", dim=True)
+        self.inst_summary = label("Looking for installed apps…", dim=True, wrap=True)
         box.pack_start(self.inst_summary, False, False, 0)
         # one card, a row per app (as Settings lists things)
         self.inst_list = list_card()
@@ -1549,9 +1638,10 @@ class AppCentre:
         The title and search stay put; Home and the results each scroll."""
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         row, self.disc_search = header("Home", "Search for apps, for example “video editor”")
-        for side, px in (("top", 24), ("start", 32), ("end", 32), ("bottom", 8)):
-            getattr(row, "set_margin_" + side)(px)
-        self.disc_search.set_width_chars(30)
+        side_margins(row)
+        row.set_margin_top(24)
+        row.set_margin_bottom(8)
+        self.disc_search.set_max_width_chars(30)
         self.disc_search.connect("activate", lambda _e: self.search())
         self.disc_search.connect("search-changed", self.on_search_changed)
         self.search_timer = None
@@ -1563,7 +1653,11 @@ class AppCentre:
         self.home.set_margin_top(4)
         self.home_note = label("Looking at what can be installed…", dim=True, wrap=True)
         self.home.pack_start(self.home_note, False, False, 0)
-        self.featured = Gtk.Box(spacing=12, homogeneous=True)
+        # side by side while there is room, one under the other when narrow
+        self.featured = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                                    min_children_per_line=1, max_children_per_line=len(FEATURED),
+                                    column_spacing=12, row_spacing=12)
+        self.featured.get_style_context().add_class("kite-ac-grid")
         self.home.pack_start(self.featured, False, False, 0)
         # KiteOS's own optional parts, before Debian's apps
         self.home.pack_start(label("KiteOS extras", cls="kite-ac-shelf"), False, False, 4)
@@ -1627,7 +1721,7 @@ class AppCentre:
         self.home_installed = inst
         feat = [shop_row(e, cat, inst) for e in FEATURED if cand.get(e[1])]
         for row in feat:
-            self.featured.pack_start(self.shop_card(row, big=True), True, True, 0)
+            self.featured.add(self.shop_card(row, big=True))
         self.featured.set_visible(bool(feat))
         shown = len(feat)
         for title, apps in CATEGORIES:
@@ -1658,25 +1752,16 @@ class AppCentre:
         clear(self.extras_list)
         for pkg, name, summary, icon, opener in KITE_EXTRAS:
             have = extra_installed(pkg)
-            c = list_row()
-            c.pack_start(app_image(icon, 32), False, False, 0)
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            text.set_valign(Gtk.Align.CENTER)
             text.pack_start(label(name, ellipsize=True, cls="kite-ac-row-title"), False, False, 0)
             text.pack_start(label(summary, wrap=True, cls="kite-ac-row-sub"), False, False, 0)
-            c.pack_start(text, True, True, 0)
             if have:
-                remove = button("Remove", self.remove_extra, pkg, name)
-                remove.set_valign(Gtk.Align.CENTER)
-                c.pack_start(remove, False, False, 0)
-                opened = button("Open", lambda argv=opener: subprocess.Popen(argv, start_new_session=True),
-                                cls="suggested-action")
-                opened.set_valign(Gtk.Align.CENTER)
-                c.pack_start(opened, False, False, 0)
+                buttons = (button("Remove", self.remove_extra, pkg, name),
+                           button("Open", lambda argv=opener: subprocess.Popen(argv, start_new_session=True),
+                                  cls="suggested-action"))
             else:
-                add = button("Install", self.add_extra, pkg, name, cls="suggested-action")
-                add.set_valign(Gtk.Align.CENTER)
-                c.pack_start(add, False, False, 0)
+                buttons = (button("Install", self.add_extra, pkg, name, cls="suggested-action"),)
+            c = row_body(list_row(), app_image(icon, 32), text, *buttons)
             self.extras_list.pack_start(c, False, False, 0)
             c.show_all()
         mark_last(self.extras_list)          # (shows the list: it hides itself while empty)
@@ -1726,14 +1811,14 @@ class AppCentre:
         b.set_halign(Gtk.Align.START)
         b.set_margin_top(8)
         c.pack_end(b, False, False, 0)
-        return clickable(c, self.open_page, row)
+        return clickable(c, self.open_page, row, cap=200 if big else None)
 
     def open_page(self, row):
         """The app page (a click on an app's card or row): description, screenshots, licence and size. The
         catalogue's text comes from the local cache; the screenshots are
         fetched from its web addresses only now, as the page opens."""
         d = Gtk.Dialog(title=row.get("title") or row["pkg"], transient_for=self.win, modal=True)
-        d.set_default_size(680, 600)
+        d.set_default_size(*(kiteui.fit_to_screen(680, 600, self.win) if kiteui else (680, 600)))
         box = d.get_content_area()
         box.set_spacing(10)
         for side in ("top", "start", "end", "bottom"):
@@ -1743,6 +1828,7 @@ class AppCentre:
         names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         names.pack_start(label(row.get("title") or row["pkg"], cls="kite-ac-heading", wrap=True), False, False, 0)
         names.pack_start(label(row.get("summary") or "", dim=True, wrap=True), False, False, 0)
+        names.get_children()[0].set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
         head.pack_start(names, True, True, 0)
         box.pack_start(head, False, False, 0)
         facts = label("Looking up details…", dim=True, wrap=True)
@@ -1840,8 +1926,19 @@ class AppCentre:
         scroller, box = page_box()
         row, _ = header("Storage")
         box.pack_start(row, False, False, 0)
-        cards = Gtk.Box(spacing=12, homogeneous=True)
+        # the two disks side by side, as wide and tall as each other; one
+        # under the other in a narrow window (the box always fills the
+        # page's width, so its width alone decides, and side by side fits)
+        cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)     # until it has a width
         box.pack_start(cards, False, False, 4)
+
+        def flip(_box, alloc):
+            side = alloc.width >= STORAGE_SIDE_BY_SIDE
+            if side != (cards.get_orientation() == Gtk.Orientation.HORIZONTAL):
+                GLib.idle_add(lambda: (cards.set_orientation(Gtk.Orientation.HORIZONTAL if side else
+                                                             Gtk.Orientation.VERTICAL),
+                                       cards.set_homogeneous(side), False)[-1])
+        cards.connect("size-allocate", flip)
 
         c = card(vertical=True, spacing=6)
         top = Gtk.Box(spacing=10)
@@ -1850,7 +1947,7 @@ class AppCentre:
         c.pack_start(top, False, False, 0)
         self.st_int_bar = usage_bar("internal")
         c.pack_start(self.st_int_bar, False, False, 4)
-        self.st_int_text = label("", dim=True)
+        self.st_int_text = label("", dim=True, wrap=True)
         c.pack_start(self.st_int_text, False, False, 0)
         cards.pack_start(c, True, True, 0)
 
@@ -1870,10 +1967,12 @@ class AppCentre:
         cards.pack_start(c, True, True, 0)
 
         c = card(vertical=True, spacing=8)
-        top = Gtk.Box(spacing=12)
-        top.pack_start(heading("Folders on the external disk"), False, False, 0)
-        top.pack_end(button("Move a folder to the external disk", self.move_folder), False, False, 0)
-        c.pack_start(top, False, False, 0)
+        title = heading("Folders on the external disk")
+        title.set_line_wrap(True)
+        move = button("Move a folder to the external disk", self.move_folder)
+        move.get_child().set_ellipsize(Pango.EllipsizeMode.END)     # 360 px: “Move a folder to the ext…”
+        move.set_tooltip_text("Move a folder to the external disk")
+        c.pack_start(reflow(title, move), False, False, 0)
         c.pack_start(label("Keep big folders such as Videos or Downloads on the external disk. "
                            "They stay where they are in Files; only the space they use moves.",
                            dim=True, wrap=True), False, False, 0)
@@ -1893,33 +1992,28 @@ class AppCentre:
         """Updates as the Store's: the state and Update all at the top, then
         KiteOS, then a row per update with its own button."""
         scroller, box = page_box()
-        row, _ = header("Updates")
         self.up_kite_check = button("Check for updates", self.refresh_updates)
         self.up_all = button("Update all", self.update_system, cls="suggested-action")
         self.up_all.set_tooltip_text("Download fresh lists, then install everything that is newer "
                                      "(Debian, Brave, ONLYOFFICE and other apps)")
-        row.pack_end(self.up_all, False, False, 0)
-        row.pack_end(self.up_kite_check, False, False, 0)
+        row, _ = header("Updates", buttons=(self.up_kite_check, self.up_all))
         box.pack_start(row, False, False, 0)
-        self.up_sys_text = label("", dim=True)
+        self.up_sys_text = label("", dim=True, wrap=True)
         box.pack_start(self.up_sys_text, False, False, 0)
 
         # KiteOS: its own card and button (kite-update, a release at a time)
         kite = card(spacing=12)
         kite.get_style_context().add_class("kite-ac-kiteos")
-        kite.pack_start(app_image("kite-logo", 32, "start-here"), False, False, 0)
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        text.set_valign(Gtk.Align.CENTER)
         text.pack_start(label("KiteOS", cls="kite-ac-row-title"), False, False, 0)
         self.up_kite_text = label("", cls="kite-ac-row-sub", wrap=True)
         text.pack_start(self.up_kite_text, False, False, 0)
         self.up_kite_list = label("", cls="kite-ac-row-sub", ellipsize=True)
         self.up_kite_list.set_no_show_all(True)
         text.pack_start(self.up_kite_list, False, False, 0)
-        kite.pack_start(text, True, True, 0)
         self.up_kite_btn = button("Update", self.update_kiteos, cls="suggested-action")
         self.up_kite_btn.set_no_show_all(True)
-        kite.pack_start(self.up_kite_btn, False, False, 0)
+        row_body(kite, app_image("kite-logo", 32, "start-here"), text, self.up_kite_btn)
         box.pack_start(kite, False, False, 4)
 
         box.pack_start(label("Apps and system", cls="kite-ac-shelf"), False, False, 6)
@@ -2131,17 +2225,11 @@ class AppCentre:
         for app in ov["apps"]:
             kinds = moved.get(app["pkg"])
             n_ext += bool(kinds)
-            c = list_row()
-            c.pack_start(app_image(app["icon"], 32), False, False, 0)
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            text.set_valign(Gtk.Align.CENTER)
             text.pack_start(label(app["name"], ellipsize=True, cls="kite-ac-row-title"), False, False, 0)
             text.pack_start(label(app["summary"] or app["pkg"], ellipsize=True, cls="kite-ac-row-sub"), False, False, 0)
-            c.pack_start(text, True, True, 0)
             size = label(size_text(sizes.get(app["pkg"])), cls="kite-ac-row-sub", xalign=1.0)
             size.set_width_chars(7)
-            size.set_valign(Gtk.Align.CENTER)
-            c.pack_start(size, False, False, 0)
             if kinds:
                 where = "External disk" if set(kinds) == {"app", "data"} else "Partly external"
                 tag = badge(where, "external")
@@ -2151,9 +2239,8 @@ class AppCentre:
             else:
                 tag = badge("This computer", "internal")
                 tag.set_tooltip_text("Kept on the internal disk")
-            c.pack_start(tag, False, False, 0)
-            c.pack_start(button("Open", self.open_app, app), False, False, 0)
-            c.pack_start(self.more_button(app, kinds, sizes.get(app["pkg"])), False, False, 0)
+            c = row_body(list_row(), app_image(app["icon"], 32), text, size, tag,
+                         button("Open", self.open_app, app), end=self.more_button(app, kinds, sizes.get(app["pkg"])))
             c.show_all()
             self.inst_list.pack_start(c, False, False, 0)
             self.inst_cards.append((("%s %s %s" % (app["name"], app["summary"], app["pkg"])).lower(), c))
@@ -2225,15 +2312,15 @@ class AppCentre:
         clear(self.st_folders)
         folders = moved_folders(ov["moved"], self.user)
         if not folders:
-            self.st_folders.pack_start(label("No folders are kept on the external disk yet.", dim=True),
+            self.st_folders.pack_start(label("No folders are kept on the external disk yet.", dim=True, wrap=True),
                                        False, False, 0)
         for f in folders:
             row = Gtk.Box(spacing=10)
-            row.pack_start(app_image("folder", 24), False, False, 0)
-            row.pack_start(label(f["path"], ellipsize=True), True, True, 0)
-            if f["state"] != "ok":
-                row.pack_start(label(f["state"], dim=True), False, False, 0)
-            row.pack_end(button("Bring back", self.restore_folder, f["path"]), False, False, 0)
+            path = label(f["path"], ellipsize=True)
+            if kiteui:
+                kiteui.tooltip_when_cut(path)
+            trail = [label(f["state"], dim=True)] if f["state"] != "ok" else []
+            row_body(row, app_image("folder", 24), path, *(trail + [button("Bring back", self.restore_folder, f["path"])]))
             self.st_folders.pack_start(row, False, False, 0)
         self.st_folders.show_all()
 
@@ -2277,16 +2364,13 @@ class AppCentre:
         rows = sorted(rows, key=lambda r: (r["name"] not in apps, r["name"]))
         for r in rows:
             app = apps.get(r["name"])
-            c = list_row()
-            c.pack_start(app_image(app["icon"] if app else "", 32, "package-x-generic"), False, False, 0)
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            text.set_valign(Gtk.Align.CENTER)
             text.pack_start(label(app["name"] if app else r["name"], ellipsize=True, cls="kite-ac-row-title"),
                             False, False, 0)
             text.pack_start(label("%s → %s" % (r["old"] or "?", r["version"]), ellipsize=True,
                                   cls="kite-ac-row-sub"), False, False, 0)
-            c.pack_start(text, True, True, 0)
-            c.pack_start(button("Update", self.update_package, r["name"]), False, False, 0)
+            c = row_body(list_row(), app_image(app["icon"] if app else "", 32, "package-x-generic"), text,
+                         button("Update", self.update_package, r["name"]))
             self.up_sys_list.pack_start(c, False, False, 0)
         for child in self.up_sys_list.get_children():      # the card itself is no_show_all
             child.show_all()
@@ -2325,9 +2409,9 @@ class AppCentre:
             self.disc_status.set_text("Nothing found for “%s”." % term)
             if _pool is not None and not self.search_all:       # the catalogue lists apps only
                 c = list_row()
-                c.pack_start(label("The app catalogue has nothing for this. Tools without a "
-                                   "window are not in it.", dim=True, wrap=True), True, True, 0)
-                c.pack_start(button("Search all packages", self.search, True), False, False, 0)
+                c.pack_start(reflow(label("The app catalogue has nothing for this. Tools without a "
+                                          "window are not in it.", dim=True, wrap=True),
+                                    button("Search all packages", self.search, True)), True, True, 0)
                 self.disc_list.pack_end(c, False, False, 0)
                 c.show_all()
                 mark_last(self.disc_list)
@@ -2337,11 +2421,9 @@ class AppCentre:
         self.disc_status.set_text("%s for “%s”%s." % (plural(len(results), "result"), term, more))
         if tech and not show_all:
             c = list_row()
-            c.pack_start(label("%s hidden: translations, help, libraries and other parts "
-                               "apps use." % plural(len(tech), "more package"), dim=True, wrap=True),
-                         True, True, 0)
-            c.pack_start(button("Show them", self.show_results, found, True),
-                         False, False, 0)
+            c.pack_start(reflow(label("%s hidden: translations, help, libraries and other parts "
+                                      "apps use." % plural(len(tech), "more package"), dim=True, wrap=True),
+                                button("Show them", self.show_results, found, True)), True, True, 0)
             self.disc_list.pack_end(c, False, False, 0)
         for r in results:
             self.disc_list.pack_start(self.app_row(r), False, False, 0)
@@ -2353,17 +2435,13 @@ class AppCentre:
 
     def app_row(self, r):
         """A row for a search result or a category list: icon, name, one line, Install or Installed."""
-        c = list_row()
-        c.pack_start(app_image(r.get("icon") or r["name"], 32, "applications-other"), False, False, 0)
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         text.pack_start(label(r.get("title") or r["name"], ellipsize=True, cls="kite-ac-row-title"),
                         False, False, 0)
         text.pack_start(label(r["summary"], ellipsize=True, cls="kite-ac-row-sub"), False, False, 0)
-        c.pack_start(text, True, True, 0)
-        if r["installed"]:
-            c.pack_start(badge("Installed", "installed"), False, False, 0)          # read, not clicked
-        else:
-            c.pack_start(button("Install", self.install, r["name"]), False, False, 0)
+        c = row_body(list_row(), app_image(r.get("icon") or r["name"], 32, "applications-other"), text,
+                     badge("Installed", "installed") if r["installed"]          # read, not clicked
+                     else button("Install", self.install, r["name"]))
         return clickable(c, self.open_page, dict(r, pkg=r.get("pkg", r["name"])))
 
     def install(self, pkg):

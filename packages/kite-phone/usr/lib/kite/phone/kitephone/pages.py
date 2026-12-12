@@ -63,27 +63,130 @@ def dropped_paths(data):
     return out
 
 
+class Lean(Gtk.Box):
+    """A row of widgets in which FIRST gets its natural width before the
+    others grow past their minimum, and FILL takes what is left: a head's
+    buttons keep their words while the title's count or a search field
+    gives way (a plain row shares the room out, and the buttons went to
+    their narrow version first)."""
+    __gtype_name__ = "KitePhoneLean"
+
+    def __init__(self, spacing=8):
+        super().__init__(spacing=spacing)
+        self.first = self.fill = None
+
+    def do_size_allocate(self, allocation):
+        self.set_allocation(allocation)
+        kids = [c for c in self.get_children() if c.get_visible()]
+        if not kids:
+            return
+        sizes = [c.get_preferred_width() for c in kids]
+        widths = [low for low, _nat in sizes]
+        spare = allocation.width - sum(widths) - self.get_spacing() * (len(kids) - 1)
+        order = sorted(range(len(kids)), key=lambda i: kids[i] is not self.first)
+        for i in order:                         # FIRST, then the others in turn
+            more = max(0, min(spare, sizes[i][1] - widths[i]))
+            widths[i] += more
+            spare -= more
+        if spare > 0 and self.fill in kids:
+            widths[kids.index(self.fill)] += spare
+        x = allocation.x
+        for child, width in zip(kids, widths):
+            rect = Gdk.Rectangle()
+            rect.x, rect.y, rect.width, rect.height = x, allocation.y, width, allocation.height
+            child.size_allocate(rect)
+            x += width + self.get_spacing()
+
+
 def head_row(title, on_rescan=None):
-    """A page's head: its title at the left, room for buttons at the right
-    (the last of them, with ON_RESCAN, reads the phone again)."""
-    row = Gtk.Box(spacing=8)
+    """A page's head: its title and a count at the left (head.lead), its
+    buttons at the right (head.tools; the last of them, with ON_RESCAN,
+    reads the phone again). The count gives way with "..." in a narrow
+    window."""
+    row = Lean()
     row.set_margin_start(24)
     row.set_margin_end(24)
     row.set_margin_top(20)
     row.set_margin_bottom(12)
+    lead = Gtk.Box(spacing=8)
     name = kiteui.label(title, "kite-title")
-    row.pack_start(name, False, False, 0)
-    count = kiteui.label("", "kite-muted")
+    lead.pack_start(name, False, False, 0)
+    count = kiteui.label("", "kite-muted", ellipsize=True)
     count.set_valign(Gtk.Align.END)
     count.set_margin_bottom(3)
-    row.pack_start(count, False, False, 0)
+    lead.pack_start(count, False, False, 0)
+    tools = Lean()
+    row.pack_start(lead, True, True, 0)
+    row.pack_start(tools, False, False, 0)
+    row.lead, row.tools = lead, tools
+    row.first, row.fill = tools, lead
     row.again = None
     if on_rescan is not None:
         again = kiteui.round_button("view-refresh-symbolic", "Read the phone again", compact=True)
         again.connect("clicked", lambda *_: on_rescan())
-        row.pack_end(again, False, False, 0)
+        tools.pack_start(again, False, False, 0)
         row.again = again
     return row, count
+
+
+def head_tools(head, full, compact):
+    """FULL (buttons with words) in HEAD's tools while there is room for them,
+    COMPACT (icons, a menu) in a narrow window: both at the right end."""
+    for box in (full, compact):
+        box.set_halign(Gtk.Align.END)
+    squeezer = kiteui.Squeezer(full, compact)
+    head.tools.pack_start(squeezer, False, False, 0)
+    head.tools.reorder_child(squeezer, 0)       # before "read again"
+    head.tools.first = squeezer
+    return squeezer
+
+
+def head_under(head):
+    """HEAD's tools go under its title when there is no room beside it (the
+    tools are wider than half a narrow window)."""
+    head.remove(head.lead)
+    head.remove(head.tools)
+    reflow = kiteui.Reflow(head.lead, head.tools)
+    head.pack_start(reflow, True, True, 0)
+    head.first = head.fill = reflow
+
+
+def small_search(placeholder):
+    """A search field as wide as before, that can shrink to about twelve
+    characters in a narrow window."""
+    entry = kiteui.search_entry(placeholder)
+    entry.set_width_chars(12)
+    entry.set_max_width_chars(19)
+    return entry
+
+
+def menu_button(icon, tooltip, items):
+    """An icon button whose menu opens under it. ITEMS() gives its entries:
+    (label, callback), (label, callback, ticked) for a tick, (label,
+    callback, ticked, True) for one of a choice, None for a line."""
+    button = kiteui.round_button(icon, tooltip, compact=True)
+
+    def pop(_b):
+        menu = Gtk.Menu()
+        menu.get_style_context().add_class("kite-menu")
+        for item in items():
+            if item is None:
+                menu.append(Gtk.SeparatorMenuItem())
+                continue
+            if len(item) > 2:
+                entry = Gtk.CheckMenuItem(label=item[0])
+                entry.set_draw_as_radio(len(item) > 3 and bool(item[3]))
+                entry.set_active(bool(item[2]))
+            else:
+                entry = Gtk.MenuItem(label=item[0])
+            entry.connect("activate", lambda *_a, cb=item[1]: cb())
+            menu.append(entry)
+        menu.attach_to_widget(button, None)
+        menu.connect("deactivate", lambda m: GLib.idle_add(m.destroy))
+        menu.show_all()
+        menu.popup_at_widget(button, Gdk.Gravity.SOUTH_EAST, Gdk.Gravity.NORTH_EAST, None)
+    button.connect("clicked", pop)
+    return button
 
 
 def scanning(button, on):
@@ -222,12 +325,22 @@ class PhotosPage(Page):
         head, self.count = head_row("Photos", self.rescan)
         self.again = head.again
         self.save_button = kiteui.pill_button("Save to Pictures", icon="document-save-symbolic", compact=True)
-        self.save_button.set_sensitive(False)
-        self.save_button.connect("clicked", lambda *_: self.save_selected())
         send = kiteui.pill_button("Send to phone...", icon="document-send-symbolic", compact=True, flat=True)
-        send.connect("clicked", lambda *_: self.choose_and_send())
-        head.pack_end(self.save_button, False, False, 0)
-        head.pack_end(send, False, False, 0)
+        # narrow: the same two as icons
+        save_icon = kiteui.round_button("document-save-symbolic", "Save to Pictures", compact=True)
+        send_icon = kiteui.round_button("document-send-symbolic", "Send to phone...", compact=True)
+        self.save_buttons = (self.save_button, save_icon)
+        for b in self.save_buttons:
+            b.set_sensitive(False)
+            b.connect("clicked", lambda *_: self.save_selected())
+        for b in (send, send_icon):
+            b.connect("clicked", lambda *_: self.choose_and_send())
+        full, compact = Gtk.Box(spacing=8), Gtk.Box(spacing=8)
+        full.pack_start(send, False, False, 0)
+        full.pack_start(self.save_button, False, False, 0)
+        compact.pack_start(send_icon, False, False, 0)
+        compact.pack_start(save_icon, False, False, 0)
+        head_tools(head, full, compact)
         self.pack_start(head, False, False, 0)
 
         self.flow = Gtk.FlowBox(homogeneous=True, selection_mode=Gtk.SelectionMode.MULTIPLE,
@@ -235,7 +348,7 @@ class PhotosPage(Page):
                                 min_children_per_line=2, row_spacing=4, column_spacing=4,
                                 valign=Gtk.Align.START)
         self.flow.connect("child-activated", kitetouch.unless_touch(lambda _f, child: self.open_item(child.item)))
-        self.flow.connect("selected-children-changed", lambda *_: self.save_button.set_sensitive(
+        self.flow.connect("selected-children-changed", lambda *_: self.can_save(
             bool(self.flow.get_selected_children())))
         # A finger, as in KiteOS Files (owner, 2026-12-10): a tap selects a
         # photo, a tap on a selected photo opens it; a selected photo held
@@ -271,6 +384,10 @@ class PhotosPage(Page):
         self.flow.connect("drag-end", lambda *_: setattr(self, "drag", None))
         self.drag_dest_set(Gtk.DestDefaults.ALL, URI_TARGETS, Gdk.DragAction.COPY)
         self.connect("drag-data-received", self.on_drop)
+
+    def can_save(self, on):
+        for b in self.save_buttons:
+            b.set_sensitive(on)
 
     def reset(self):
         self.items, self.total, self.tiles = [], 0, {}
@@ -467,13 +584,13 @@ class PhotosPage(Page):
         if lib is None or not items:
             return
         folder = os.path.join(pictures_dir(), "Phone")
-        self.save_button.set_sensitive(False)
+        self.can_save(False)
 
         def work():
             return sum(1 for it in items if lib.pull(it["path"], folder, it["name"]))
 
         def done(n):
-            self.save_button.set_sensitive(True)
+            self.can_save(True)
             if n == len(items):
                 self.note("Saved %d to Pictures > Phone." % n if n > 1 else "Saved to Pictures > Phone.")
             else:
@@ -566,12 +683,24 @@ class FilesPage(Page):
         new.connect("clicked", lambda *_: self.new_folder())
         send = kiteui.pill_button("Send here...", icon="document-send-symbolic", compact=True)
         send.connect("clicked", lambda *_: self.choose_and_send())
-        head.remove(self.count)
-        head.pack_start(self.where, True, True, 0)
-        for w in (send, new, hidden_row):
-            head.pack_end(w, False, False, 0)
-        head.pack_start(self.up, False, False, 0)
-        head.reorder_child(self.up, 0)              # before the title
+        # narrow: Send as an icon, the hidden files and New folder in a menu
+        send_icon = kiteui.round_button("document-send-symbolic", "Send here...", compact=True)
+        send_icon.connect("clicked", lambda *_: self.choose_and_send())
+        more = menu_button("view-more-symbolic", "More", lambda: [
+            ("Hidden files", lambda: self.hidden.set_active(not self.hidden.get_active()),
+             self.hidden.get_active()),
+            None,
+            ("New folder...", self.new_folder)])
+        head.lead.remove(self.count)
+        head.lead.pack_start(self.where, True, True, 0)
+        head.lead.pack_start(self.up, False, False, 0)
+        head.lead.reorder_child(self.up, 0)         # before the title
+        full, compact = Gtk.Box(spacing=8), Gtk.Box(spacing=8)
+        for w in (hidden_row, new, send):
+            full.pack_start(w, False, False, 0)
+        compact.pack_start(more, False, False, 0)
+        compact.pack_start(send_icon, False, False, 0)
+        head_tools(head, full, compact)
         self.pack_start(head, False, False, 0)
         # as Files here (owner, 2026-12-08): a click chooses (Ctrl or Shift
         # for more, to drag several), a double-click opens, a right-click
@@ -839,7 +968,7 @@ class ManagePage(Page):
         self.drag = None
         head, self.count = head_row("Manage apps", self.rescan)
         self.again = head.again
-        self.search = kiteui.search_entry("Search apps")
+        self.search = small_search("Search apps")
         self.search.connect("search-changed", lambda *_: self.fill())
         self.sort = kiteui.pill_group([("name", "Name"), ("size", "Size")], on_change=lambda _i: self.fill())
         # which apps (owner, 2026-12-08): all of them, the phone's own
@@ -848,8 +977,28 @@ class ManagePage(Page):
                                       on_change=lambda _i: self.fill(), active="user")
         install = kiteui.pill_button("Install...", icon="list-add-symbolic", compact=True)
         install.connect("clicked", lambda *_: self.choose_and_install())
-        for w in (install, self.kind, self.sort, self.search):
-            head.pack_end(w, False, False, 0)
+        # narrow: the two choices in a menu, Install as an icon
+        install_icon = kiteui.round_button("list-add-symbolic", "Install...", compact=True)
+        install_icon.connect("clicked", lambda *_: self.choose_and_install())
+        view = menu_button("view-sort-descending-symbolic", "Sort and show", lambda: [
+            ("Sort by name", lambda: self.choose(self.sort, "name"), self.sort.get_active_id() == "name", True),
+            ("Sort by size", lambda: self.choose(self.sort, "size"), self.sort.get_active_id() == "size", True),
+            None,
+            ("All apps", lambda: self.choose(self.kind, "all"), self.kind.get_active_id() == "all", True),
+            ("System apps", lambda: self.choose(self.kind, "system"), self.kind.get_active_id() == "system",
+             True),
+            ("User apps", lambda: self.choose(self.kind, "user"), self.kind.get_active_id() == "user", True)])
+        full, compact = Gtk.Box(spacing=8), Gtk.Box(spacing=8)
+        for w in (self.sort, self.kind, install):
+            full.pack_start(w, False, False, 0)
+        compact.pack_start(view, False, False, 0)
+        compact.pack_start(install_icon, False, False, 0)
+        head_tools(head, full, compact)
+        head.tools.pack_start(self.search, True, True, 0)
+        head.tools.reorder_child(self.search, 0)
+        head.tools.fill = self.search
+        # its tools under the title when they do not fit beside it
+        head_under(head)
         self.pack_start(head, False, False, 0)
         self.card = kiteui.Card()
         self.card.set_valign(Gtk.Align.START)
@@ -873,6 +1022,12 @@ class ManagePage(Page):
         self.pack_start(scroller, True, True, 0)
         self.drag_dest_set(Gtk.DestDefaults.ALL, URI_TARGETS, Gdk.DragAction.COPY)
         self.connect("drag-data-received", self.on_drop)
+
+    def choose(self, group, item_id):
+        """A choice from the narrow window's menu: as a click in GROUP."""
+        if group.get_active_id() != item_id:
+            group.set_active_id(item_id)
+            self.fill()
 
     def on_card_press(self, card, event):
         self.pressed = card.get_row_at_y(int(event.y)) if event.window == card.get_window() else None

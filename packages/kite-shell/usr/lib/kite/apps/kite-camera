@@ -62,7 +62,7 @@ def make_app():
     gi.require_version("GdkPixbuf", "2.0")
     gi.require_version("Gst", "1.0")
     gi.require_version("GstVideo", "1.0")
-    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gst, GstVideo, Gtk
+    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gst, GstVideo, Gtk, Pango
 
     from kiteapps import awake
 
@@ -278,6 +278,15 @@ def make_app():
         return has("mp4mux") and (has("x264enc") or has("openh264enc") or has("vah264enc") or has("vah264lpenc"))
 
     # ------------------------------------------------------------ window --
+    class ShortLevel(Gtk.LevelBar):
+        """The sound level: 64 px while there is room, down to 20 px in a
+        narrow window (the bar under the picture then still fits 360 px with
+        the last capture, the shutter's group and the microphone)."""
+
+        def do_get_preferred_width(self):
+            low, high = Gtk.LevelBar.do_get_preferred_width(self)
+            return min(low, 20), max(high, 64)
+
     class CameraWindow(kiteui.Window):
         def __init__(self, app):
             super().__init__(application=app, title="Camera", default_size=(880, 600))
@@ -333,9 +342,17 @@ def make_app():
             kiteui.add_class(dot, "kite-camera-dot")
             dot.set_valign(Gtk.Align.CENTER)
             self.status_label = Gtk.Label(label="Camera off")
+            # in a narrow window the words are cut short with "…" (the time
+            # of a recording is on the picture as well: small windows)
+            self.status_label.set_ellipsize(Pango.EllipsizeMode.END)
+            self.status_label.set_width_chars(10)          # "Camera off" in full
+            self.status_label.set_max_width_chars(24)
             self.status.pack_start(dot, False, False, 0)
             self.status.pack_start(self.status_label, False, False, 0)
             self.header.pack_start(self.status)
+            # in a narrow window the name gives way (whole, not cut short) and
+            # the status keeps its words (small windows, 2026-12-12)
+            self.set_centre(kiteui.Squeezer(kiteui.label("Camera", "title", xalign=0.5), Gtk.Box()))
 
             self.settings_button = Gtk.MenuButton()
             self.settings_button.add(kiteui.icon_image("emblem-system-symbolic"))
@@ -471,10 +488,9 @@ def make_app():
 
             self.mic_box = Gtk.Box(spacing=8)
             self.mic_box.set_valign(Gtk.Align.CENTER)
-            self.level = Gtk.LevelBar()
+            self.level = ShortLevel()
             kiteui.add_class(self.level, "kite-camera-level")
             self.level.set_valign(Gtk.Align.CENTER)
-            self.level.set_size_request(64, -1)
             self.level.set_min_value(0)
             self.level.set_max_value(1)
             for name in ("low", "high", "full"):
@@ -1476,7 +1492,14 @@ def make_app():
                 pop.remove(old)
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
             box.set_border_width(6)
-            pop.add(box)
+            # the menu scrolls when it is taller than the window has room for
+            # (GTK 3 keeps a popover inside its window: small windows)
+            scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                          propagate_natural_width=True, propagate_natural_height=True)
+            body = self.get_child()
+            scroller.set_max_content_height(max(160, (body.get_allocated_height() if body else 400) - 48))
+            scroller.add(box)
+            pop.add(scroller)
             busy = bool(self.recording) or bool(self.count_id)
 
             def heading(text):
@@ -1529,7 +1552,7 @@ def make_app():
             video = self.modes.get_active_id() == cd.VIDEO
             item("Open the Videos folder" if video else "Open the Photos folder", Gtk.ButtonRole.NORMAL, False,
                  self.open_folder)
-            box.show_all()
+            scroller.show_all()
 
         def _use_automatic(self):
             if self.cam is not None:

@@ -19,6 +19,7 @@ WIDTH = 280
 PICTURE = 240
 TEXT_BYTES = 8192
 TEXT_LINES = 24
+FILES_ROOM = 360        # px the files keep beside the pane before it steps aside
 
 
 def _is_text(e):
@@ -132,3 +133,60 @@ def _head(path):
 def folder_entry(path):
     from .view import Entry
     return Entry(path) if path and os.path.isdir(path) else None
+
+
+class PreviewRow(Gtk.Box):
+    """The files (MAIN) with the preview pane (PANE) at their right, while
+    there is room for both. In a window too narrow for the pane beside the
+    files' room (FILES_ROOM, or their minimum when wider), the pane steps
+    aside (not drawn, the files take the whole width) and comes back when
+    the window is widened: the pane never holds the window wider than the
+    files need. The pane scrolls when the window is shorter than it."""
+
+    def __init__(self, main, pane):
+        super().__init__()
+        self.main = main
+        self.pane = pane
+        self.scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                           vscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
+        self.scroller.set_propagate_natural_height(True)
+        self.scroller.add(pane)
+        # the pane's own visibility (View > Preview pane) shows or hides its scroller
+        pane.bind_property("visible", self.scroller, "visible", 0)
+        self.scroller.set_visible(pane.get_visible())
+        self.pack_start(main, True, True, 0)
+        self.pack_start(self.scroller, False, False, 0)
+
+    def has_room(self, width):
+        if not self.scroller.get_visible():
+            return False
+        return width >= max(self.main.get_preferred_width()[0], FILES_ROOM) + self.scroller.get_preferred_width()[0]
+
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def do_get_preferred_width(self):
+        main_min, main_nat = self.main.get_preferred_width()
+        if not self.scroller.get_visible():
+            return main_min, main_nat
+        return main_min, main_nat + self.scroller.get_preferred_width()[1]
+
+    def do_get_preferred_height(self):
+        return self.do_get_preferred_height_for_width(self.do_get_preferred_width()[1])
+
+    def do_get_preferred_height_for_width(self, width):
+        if not self.has_room(width):
+            return self.main.get_preferred_height_for_width(width)
+        pane_w = self.scroller.get_preferred_width()[0]
+        a = self.main.get_preferred_height_for_width(width - pane_w)
+        b = self.scroller.get_preferred_height_for_width(pane_w)
+        return max(a[0], b[0]), max(a[1], b[1])
+
+    def do_size_allocate(self, allocation):
+        if self.has_room(allocation.width):
+            self.scroller.set_child_visible(True)
+            Gtk.Box.do_size_allocate(self, allocation)
+            return
+        self.set_allocation(allocation)
+        self.scroller.set_child_visible(False)
+        self.main.size_allocate(allocation)

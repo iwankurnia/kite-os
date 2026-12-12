@@ -170,9 +170,99 @@ def make_app():
                 self.bus.signal_unsubscribe(self.sub)
             self.sub = 0
 
+    # ---- small windows (owner, 2026-12-12: every app down to 360 x 400) ----
+    class Column(Gtk.Box):
+        """A page's column: WIDTH px while there is room (kiteui.page's
+        width), down to what its contents need in a narrow window."""
+
+        def __init__(self, width, **kwargs):
+            super().__init__(orientation=Gtk.Orientation.VERTICAL, **kwargs)
+            self.width = width
+
+        def do_get_preferred_width(self):
+            low, high = Gtk.Box.do_get_preferred_width(self)
+            return low, max(high, self.width)
+
+    def page(box, width, margin):
+        """BOX in a centred column WIDTH px wide (as kiteui.page), which
+        scrolls when the window is shorter than it (a narrow window stacks
+        each row's choices under its words, so the page grows taller)."""
+        column = Column(width)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(column, "set_margin_" + side)(margin)
+        column.pack_start(box, True, True, 0)
+        column.set_halign(Gtk.Align.CENTER)
+        column.set_hexpand(True)
+        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                      propagate_natural_width=True, propagate_natural_height=True)
+        scroller.add(column)
+        scroller.get_child().set_shadow_type(Gtk.ShadowType.NONE)
+        return scroller
+
+    def button_row(buttons):
+        """Pill buttons side by side, centred; in a narrow window they go on
+        to a second line rather than make the window wider."""
+        row = kiteui.Wrap(spacing=8, line_spacing=8)
+        row.set_halign(Gtk.Align.CENTER)
+        for b in buttons:
+            row.pack_start(b)
+        return row
+
+    class Picture(Gtk.DrawingArea):
+        """The picture just taken, fitted into at most WIDTH x HEIGHT and
+        never wider than the window lets it be (it shrinks with it)."""
+
+        def __init__(self, width, height):
+            super().__init__()
+            self.box = (width, height)
+            self.pixbuf = None
+            self.connect("draw", self._draw)
+
+        def set_from_pixbuf(self, pixbuf):
+            self.pixbuf = pixbuf
+            self.queue_resize()
+
+        def _size(self):
+            if self.pixbuf is None:
+                return 0, 0
+            pw, ph = self.pixbuf.get_width(), self.pixbuf.get_height()
+            k = min(1.0, self.box[0] / max(1, pw), self.box[1] / max(1, ph))
+            return int(pw * k), int(ph * k)
+
+        def do_get_request_mode(self):
+            return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+        def do_get_preferred_width(self):
+            w = self._size()[0]
+            return min(w, 120), w
+
+        def do_get_preferred_height_for_width(self, width):
+            w, h = self._size()
+            h = int(h * min(1.0, width / max(1, w))) if w else 0
+            return h, h
+
+        def do_get_preferred_height(self):
+            h = self._size()[1]
+            return h, h
+
+        def _draw(self, _widget, cr):
+            if self.pixbuf is None:
+                return False
+            aw, ah = self.get_allocated_width(), self.get_allocated_height()
+            pw, ph = self.pixbuf.get_width(), self.pixbuf.get_height()
+            k = min(aw / max(1, pw), ah / max(1, ph))
+            cr.translate((aw - pw * k) / 2.0, (ah - ph * k) / 2.0)
+            cr.scale(k, k)
+            Gdk.cairo_set_source_pixbuf(cr, self.pixbuf, 0, 0)
+            cr.paint()
+            return False
+
     class Shooter(kiteui.Window):
         def __init__(self, app):
-            super().__init__(application=app, title="Screenshot", default_size=(640, 290))     # wide enough for the three tabs to sit in the true centre
+            # wide enough for the three tabs to sit in the true centre; as tall
+            # as the page wants (-1: its natural height, the page scrolls only
+            # in a window made shorter than that)
+            super().__init__(application=app, title="Screenshot", default_size=(640, -1))
             self.set_icon_name("kite-screenshot")
             self.mode = DEFAULT_MODE
             self.kind = DEFAULT_KIND
@@ -207,8 +297,10 @@ def make_app():
             self.back_button.show_all()
             self.back_button.set_no_show_all(True)
             self.header.pack_start(self.back_button)
-            self.mode_group = kiteui.pill_group([(k, v[0], v[1]) for k, v in MODES.items()], self.set_mode,
-                                                active=DEFAULT_MODE)
+            items = [(k, v[0], v[1]) for k, v in MODES.items()]
+            # the three tabs, or a drop-down of them in a narrow window
+            self.mode_group = kiteui.choice_or_list(kiteui.pill_group(items, self.set_mode, active=DEFAULT_MODE),
+                                                    [(k, v[0]) for k, v in MODES.items()])
             self.set_centre(self.mode_group)
             self.connect("destroy", self.on_destroy)
             self.connect("delete-event", self.on_delete)
@@ -240,8 +332,11 @@ def make_app():
             self.delay_row = card.add_row(kiteui.Row("Wait before taking it", "Time to open a menu or arrange windows",
                                                      icon="preferences-system-time-symbolic",
                                                      control=self.delay_group))
-            self.sound_group = kiteui.pill_group(list(screenrec.SOUNDS), lambda i: setattr(self, "sound", i),
-                                                 active=screenrec.DEFAULT_SOUND)
+            # a drop-down when the row is too narrow for the three choices
+            self.sound_group = kiteui.choice_or_list(
+                kiteui.pill_group(list(screenrec.SOUNDS), lambda i: setattr(self, "sound", i),
+                                  active=screenrec.DEFAULT_SOUND),
+                list(screenrec.SOUNDS))
             self.sound_row = card.add_row(kiteui.Row("Sound", "Recorded with the video",
                                                      icon="audio-volume-high-symbolic", control=self.sound_group))
             self.sound_row.show_all()
@@ -272,11 +367,11 @@ def make_app():
                 button.show_all()
                 button.set_no_show_all(True)
                 box.pack_start(button, False, False, 8)
-            return kiteui.page(box, width=480, margin=24, scroll=False)
+            return page(box, width=480, margin=24)
 
         def _build_result(self):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-            self.preview = Gtk.Image()
+            self.preview = Picture(480, 270)
             self.preview.set_halign(Gtk.Align.CENTER)
             frame = kiteui.card_box(self.preview, padding=8)
             kiteui.add_class(frame, "kite-shot-frame")
@@ -285,8 +380,6 @@ def make_app():
             self.caption.set_ellipsize(1)
             kiteui.tooltip_when_cut(self.caption)      # the whole line only while it is cut short
             box.pack_start(self.caption, False, False, 0)
-            row = Gtk.Box(spacing=8)
-            row.set_halign(Gtk.Align.CENTER)
             self.save_button = kiteui.pill_button("Save", icon="document-save-symbolic", suggested=True)
             self.copy_button = kiteui.pill_button("Copy", icon="edit-copy-symbolic")
             self.open_button = kiteui.pill_button("Open in Preview", icon="image-x-generic-symbolic")
@@ -295,10 +388,9 @@ def make_app():
             self.copy_button.connect("clicked", lambda *_: self.copy())
             self.open_button.connect("clicked", lambda *_: self.open_in_images())
             self.save_as_button.connect("clicked", lambda *_: self.save_as())
-            for b in (self.save_button, self.copy_button, self.open_button, self.save_as_button):
-                row.pack_start(b, False, False, 0)
-            box.pack_start(row, False, False, 0)
-            return kiteui.page(box, width=520, margin=20, scroll=False)
+            box.pack_start(button_row((self.save_button, self.copy_button, self.open_button,
+                                       self.save_as_button)), False, False, 0)
+            return page(box, width=520, margin=20)
 
         def _build_recording(self):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -328,7 +420,7 @@ def make_app():
             row.pack_start(self.pause_button, False, False, 0)
             row.pack_start(self.stop_button, False, False, 0)
             box.pack_start(row, False, False, 8)
-            return kiteui.page(box, width=480, margin=24, scroll=False)
+            return page(box, width=480, margin=24)
 
         def _build_video(self):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
@@ -341,18 +433,14 @@ def make_app():
             self.video_caption.set_ellipsize(1)
             kiteui.tooltip_when_cut(self.video_caption)
             box.pack_start(self.video_caption, False, False, 0)
-            row = Gtk.Box(spacing=8)
-            row.set_halign(Gtk.Align.CENTER)
             play = kiteui.pill_button("Open", icon="media-playback-start-symbolic", suggested=True)
             folder = kiteui.pill_button("Show in Files", icon="folder-symbolic")
             delete = kiteui.pill_button("Delete", icon="user-trash-symbolic", destructive=True)
             play.connect("clicked", lambda *_: self.open_video())
             folder.connect("clicked", lambda *_: self.show_video_in_files())
             delete.connect("clicked", lambda *_: self.delete_video())
-            for b in (play, folder, delete):
-                row.pack_start(b, False, False, 0)
-            box.pack_start(row, False, False, 0)
-            return kiteui.page(box, width=520, margin=20, scroll=False)
+            box.pack_start(button_row((play, folder, delete)), False, False, 0)
+            return page(box, width=520, margin=20)
 
         # ---- state ----
         def set_kind(self, kind):

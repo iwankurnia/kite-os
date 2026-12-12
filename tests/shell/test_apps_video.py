@@ -193,5 +193,8 @@ def test_control_card_width():
     assert videodata.controls_width(600) == 600            # a small window: its width (margins inside)
     assert videodata.controls_width(-5) == 0
     assert 640 <= videodata.CONTROLS_MAX <= 720
+    # a narrow card (a phone-wide window) folds the volume slider into a button
+    assert videodata.controls_narrow(videodata.controls_width(360))
+    assert not videodata.controls_narrow(videodata.controls_width(960))
     css = read(SHELL, "usr", "share", "kite", "apps", "video.css")
     assert "margin: 0 %dpx %dpx %dpx" % ((videodata.CONTROLS_MARGIN,) * 3) in css

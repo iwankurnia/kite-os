@@ -150,6 +150,8 @@ class Page(BasePage):
         self.mode_line = kiteui.label("", "kite-muted", wrap=True)
         self.mode_pill = kiteui.pill_group(power.STOPS, self.on_mode, active=power.stop(power.mode()))
         self.mode_pill.set_halign(Gtk.Align.START)
+        # a drop-down of the same modes in a narrow window
+        self.mode_pill = kiteui.choice_or_list(self.mode_pill, power.STOPS)
         self.mode_pill.set_margin_top(8)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         box.pack_start(self.mode_title, False, False, 0)
