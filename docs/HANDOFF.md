@@ -2064,6 +2064,11 @@ layout's taskbar only, asked for by the owner.)
   down 180 ms ease-in, on the frame clock, at once with Reduce motion. Before, a Gtk.Revealer re-laid the
   bar out every frame and the surface grew back from a 2 px strip as the slide began, losing frames.
   Battery: a frame-clock tick only during the slide (about 0.2 s), nothing while still.
+  Task view close buttons (kite-wayfire-plugins 0.5.31, kite-scale-titles; owner: "when using touchscreen,
+  in task viewer makes the close button always visible, when using mouse again make it only visible when
+  hover"): while kite-touch's shield is up every window gets a close-only label (a tap closes it, before
+  scale sees the tap); the mouse moving drops the shield and the buttons, back to hover only. Not compiled
+  on the laptop (no toolchain): build-compositor.yml builds it; trying it needs that .deb and a sign-out.
   The dock is always centred: Settings' Taskbar alignment waits for the taskbar (Left had packed the
   dock's apps at its start with the taskbar's 8 px margin: owner saw extra space on the left).
 - **Keyboard button** (`show_key_button`): a 52 px round glass button floating at the bottom left (owner

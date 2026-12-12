@@ -352,3 +352,25 @@ if __name__ == "__main__":
                 failed += 1
                 print("FAIL %s: %r" % (name, e))
     sys.exit(1 if failed else 0)
+
+
+def test_taskview_close_buttons_follow_the_input():
+    """Owner, 2026-12-13: "when using touchscreen, in task viewer makes the close
+    button always visible, when using mouse again make it only visible when
+    hover". kite-scale-titles: a close-only label on every window while the
+    shield is up, a tap on one closes it, gone as the mouse moves."""
+    src = read(os.path.join(SRC, "src", "kite-scale-titles.cpp"))
+    assert "bool close_only = false" in src and "full(full || close_only), close_only(close_only)" in src
+    assert "close_only ? cb : join(join(g, rb), cb)" in src            # just the button's box
+    assert "if (!self->close_only)" in src                              # no title drawn
+    sync = src[src.index("    void sync_touch_closes()"):src.index("    static void drop_close")]
+    assert "if (!kite::touch::shield_up() || scaling.empty())" in sync and "clear_touch_closes();" in sync
+    assert "std::make_shared<label_node_t>(view, style, true, true)" in sync
+    hover = src[src.index("    void update_hover(bool moved)"):src.index("    void sync_touch_closes()")]
+    assert "sync_touch_closes();" in hover                              # shield up/down, mouse moves
+    tap = src[src.index("    void tv_tap(wf::pointf_t p)"):]
+    tap = tap[:tap.index("find_node_under")]
+    assert "if (auto view = touch_close_at(p))" in tap and "close_window(view);" in tap
+    assert "touch_closes.find(ev->view.get())" in src                   # a closed window's button goes
+    stop = src[src.index("    void stop_hover()"):src.index("    void update_hover(bool moved)")]
+    assert "clear_touch_closes();" in stop

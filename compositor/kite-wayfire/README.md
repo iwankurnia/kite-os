@@ -7,6 +7,18 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## Task view close buttons for a finger (0.5.31, 2026-12-13)
+
+`kite-scale-titles` gives every window in Task view its close button while a
+finger is in use (kite-touch's shield is up, the cursor hidden), as a
+tablet's task switcher does; a tap on one closes that window (`tv_tap`, before
+scale sees the tap). As soon as the mouse moves the shield goes down, the
+buttons go, and only the window under the pointer shows one, on hover, as
+before (owner, 2026-12-13). The buttons are close-only label nodes
+(`label_node_t` with `close_only`), kept by `sync_touch_closes` and placed by
+the same frame hook as the labels. Battery: nothing new while Task view is
+closed; while it is open one node per window, drawn once.
+
 ## Top-edge swipe over full-screen apps (0.5.30, 2026-12-13)
 
 `kite-edge` recognises a one-finger swipe DOWN from the top edge of the
