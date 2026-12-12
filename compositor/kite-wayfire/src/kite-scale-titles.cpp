@@ -268,8 +268,11 @@ class label_node_t : public wf::scene::node_t
 {
   public:
     // FULL: the whole-title label of the window under the pointer.
-    label_node_t(wayfire_toplevel_view view, std::shared_ptr<label_style_t> style, bool full = false) :
-        node_t(false), view(view), full(full), style(std::move(style))
+    // CLOSE_ONLY: just the close button, on every window while a finger is in
+    // use (touch_closes).
+    label_node_t(wayfire_toplevel_view view, std::shared_ptr<label_style_t> style, bool full = false,
+        bool close_only = false) :
+        node_t(false), view(view), full(full || close_only), close_only(close_only), style(std::move(style))
     {
         if (!full)
         {
@@ -293,6 +296,7 @@ class label_node_t : public wf::scene::node_t
 
     wayfire_toplevel_view view;
     const bool full;
+    const bool close_only;
     wf::geometry_t last_pic{0, 0, 0, 0}; // the picture, as last seen
     bool is_shown() const
     {
@@ -754,7 +758,7 @@ class label_node_t : public wf::scene::node_t
                 CLOSE_D + 2 * CLOSE_SHADOW};
         }
 
-        const wf::geometry_t b = join(join(g, rb), cb);
+        const wf::geometry_t b = close_only ? cb : join(join(g, rb), cb);
         if (!shown || (g != geometry) || (b != bbox) || dirty || ring_dirty)
         {
             if (shown)
@@ -832,15 +836,19 @@ class label_node_t : public wf::scene::node_t
                 preview::draw_texture(self->ring_tex, target, self->ring_box, region, alpha);
             }
 
-            OpenGL::render_begin(target);
-            for (const auto& box : region)
+            if (!self->close_only)
             {
-                target.logic_scissor(wlr_box_from_pixman_box(box));
-                OpenGL::render_texture(wf::texture_t{self->texture.tex}, target, self->geometry,
-                    glm::vec4(alpha), OpenGL::TEXTURE_TRANSFORM_INVERT_Y);
+                OpenGL::render_begin(target);
+                for (const auto& box : region)
+                {
+                    target.logic_scissor(wlr_box_from_pixman_box(box));
+                    OpenGL::render_texture(wf::texture_t{self->texture.tex}, target, self->geometry,
+                        glm::vec4(alpha), OpenGL::TEXTURE_TRANSFORM_INVERT_Y);
+                }
+
+                OpenGL::render_end();
             }
 
-            OpenGL::render_end();
             if (self->full && !empty_box(self->close_box))
             {
                 if (self->close_dirty || (self->close_scale != target.scale))
@@ -1390,6 +1398,12 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
             close_pressed = nullptr;
         }
 
+        if (auto it = touch_closes.find(ev->view.get()); it != touch_closes.end())
+        {
+            drop_close(it->second);
+            touch_closes.erase(it);
+        }
+
         // The tiles flow again: what lies under the pointer may change.
         if (!scaling.empty())
         {
@@ -1423,6 +1437,11 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
 
     std::set<wf::output_t*> scaling;
     std::shared_ptr<label_node_t> hover_node;
+    // Every window's close button while a finger is in use (kite-touch's
+    // shield is up), as a phone's or a tablet's task switcher shows them; gone
+    // as the mouse moves again, when only the window under the pointer has
+    // one (owner, 2026-12-13). sync_touch_closes keeps the set.
+    std::map<const wf::toplevel_view_interface_t*, std::shared_ptr<label_node_t>> touch_closes;
 
     std::shared_ptr<wf::config::option_base_t> accent_option;
     wf::config::option_base_t::updated_callback_t restyle = [this] ()
@@ -1435,6 +1454,11 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         if (hover_node)
         {
             hover_node->restyle();
+        }
+
+        for (auto& [key, node] : touch_closes)
+        {
+            node->restyle();
         }
     };
     wayfire_toplevel_view hover_view = nullptr;
@@ -1586,18 +1610,35 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         tv_flash_frame();
 #endif
         bool labels = false;
+        bool missing = false; // a shown window without its finger's close button
+        const bool finger = kite::touch::shield_up() && scaling.count(out);
         for (auto l : style->labels)
         {
             if (l->view->get_output() == out)
             {
                 l->sync();
                 labels = true;
+                missing = missing || (finger && l->is_shown() && !touch_closes.count(l->view.get()));
             }
+        }
+
+        if (missing)
+        {
+            // made outside the frame: the scene is not changed while it is drawn
+            idle_hover.run_once([this] () { update_hover(false); });
         }
 
         if (hover_node && (hover_output == out))
         {
             hover_node->sync();
+        }
+
+        for (auto& [key, node] : touch_closes)
+        {
+            if (node->view->get_output() == out)
+            {
+                node->sync();
+            }
         }
 
         // Task view has closed and its pictures are back in place.
@@ -1841,6 +1882,7 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         unfilter = 0;
         idle_hover.disconnect();
         set_hover(nullptr, nullptr);
+        clear_touch_closes();
     }
 
     // MOVED: after a real pointer motion (the pointer then wins over the
@@ -1884,6 +1926,88 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
         }
 
         update_close_state();
+        sync_touch_closes();
+    }
+
+    // Every shown window of Task view gets its close button while the shield
+    // is up (a finger), none once it is down (the mouse moved).
+    void sync_touch_closes()
+    {
+        if (!kite::touch::shield_up() || scaling.empty())
+        {
+            clear_touch_closes();
+            return;
+        }
+
+        std::map<const wf::toplevel_view_interface_t*, wayfire_toplevel_view> want;
+        for (auto label : style->labels)
+        {
+            auto out = label->view->get_output();
+            if (out && scaling.count(out) && label->is_shown())
+            {
+                want[label->view.get()] = label->view;
+            }
+        }
+
+        for (auto it = touch_closes.begin(); it != touch_closes.end();)
+        {
+            if (want.count(it->first))
+            {
+                ++it;
+            } else
+            {
+                drop_close(it->second);
+                it = touch_closes.erase(it);
+            }
+        }
+
+        for (auto& [key, view] : want)
+        {
+            if (!touch_closes.count(key))
+            {
+                auto node = std::make_shared<label_node_t>(view, style, true, true);
+                wf::scene::add_front(view->get_output()->node_for_layer(wf::scene::layer::OVERLAY), node);
+                node->sync();
+                touch_closes[key] = node;
+            }
+        }
+    }
+
+    static void drop_close(std::shared_ptr<label_node_t> node)
+    {
+        wf::scene::damage_node(node, node->get_bounding_box());
+        wf::scene::remove_child(node);
+    }
+
+    void clear_touch_closes()
+    {
+        for (auto& [key, node] : touch_closes)
+        {
+            drop_close(node);
+        }
+
+        touch_closes.clear();
+    }
+
+    // The window whose touch close button is at P (layout coordinates).
+    wayfire_toplevel_view touch_close_at(wf::pointf_t p)
+    {
+        for (auto& [key, node] : touch_closes)
+        {
+            auto out = node->view->get_output();
+            if (!out)
+            {
+                continue;
+            }
+
+            const auto og = out->get_layout_geometry();
+            if (node->on_close(wf::pointf_t{p.x - og.x, p.y - og.y}))
+            {
+                return node->view;
+            }
+        }
+
+        return nullptr;
     }
 
     // ---------------------------------------------- the tile's close button --
@@ -2797,6 +2921,13 @@ class kite_scale_titles_t : public wf::plugin_interface_t, private wf::per_outpu
     // would have handed them on, so scale picks the window as for a click.
     void tv_tap(wf::pointf_t p)
     {
+        // a finger's close button: that window closes, scale never sees it
+        if (auto view = touch_close_at(p))
+        {
+            close_window(view);
+            return;
+        }
+
         auto hit = kite::touch::find_node_under(p);
         if (!hit || !hit->node || !is_scale_grab(hit->node.get()))
         {
