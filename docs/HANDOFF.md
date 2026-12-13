@@ -2627,6 +2627,14 @@ cores). On the device, use `sudo kite-resource-report`.
 | xfwm4 + picom for animations (2026-11-25, owner's call), not Compiz | Keeps xfwm4's Fluent theme, window keys and settings as they are; picom only composites. Calm animations (short, small zoom, none on resize). xfwm4's compositor is the fallback. Compiz was built and tried first, then dropped by the owner |
 | Brave policy: Rewards/Wallet/VPN/Tor/P3A off | Lighter; owner can change `/etc/brave/policies/managed/kite.json` |
 
+## Tray arrow with no tray icons (2026-12-14, released in 2.3.2: kite-shell 2.1.38)
+
+Owner's screenshot: the tray's "Show hidden icons" chevron showed with no tray icon registered and opened
+an empty card. `Tray.__init__` called `self.more.show_all()` and only `relayout()` (run when an item comes
+or goes) hid it, so with no items ever it stayed. Now only the chevron image is shown at start; `relayout`
+alone decides the button. Checked on a private session bus (old code: chevron at 0 icons; new: only at 4+)
+and live on the Chromebook after installing 2.1.38 and restarting the shell. Battery: no change.
+
 ## Releasing
 
 Push a `v*` tag and the Build ISO workflow (`.github/workflows/build-iso.yml`)
