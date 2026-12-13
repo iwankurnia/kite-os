@@ -709,8 +709,16 @@ check "Settings > Graphics is a page of KiteOS Settings, shown only where there 
 check "the two programs are Python that compiles, and start with the interpreter line; so does the page's data" bash -c \
     'for f in "$1" "$2"; do head -1 "$f" | grep -qx "#!/usr/bin/python3" || exit 1; python3 -m py_compile "$f" || exit 1; done; python3 -m py_compile "$3" || exit 1; find "$(dirname "$1")" "$(dirname "$2")" "$(dirname "$3")" -name __pycache__ -prune -exec rm -rf {} +' _ "$KG" "$KN" "$KS"
 check "the two programs are executable (git carries the mode)" bash -c '[ -x "$1" ] && [ -x "$2" ]' _ "$KG" "$KN"
-check "NVIDIA's own driver is not on the ISO and no package depends on it (the open driver's firmware is)" bash -c \
-    '! grep -v "^#" "$1"/*.chroot | grep -qE "nvidia-(driver|kernel|detect)|dkms|linux-headers" && ! grep -qiE "nvidia-driver|dkms" "$2"/packages/*/DEBIAN/control && grep -qx firmware-nvidia-graphics "$1/kite-firmware.list.chroot"' _ "$LISTS" "$REPO"
+# (An opt-in extra that build.sh keeps off the ISO may bring DKMS: Wi-Fi
+# channels builds its Intel driver with it, only where someone adds it.)
+check "NVIDIA's own driver is not on the ISO and no package on it depends on it (the open driver's firmware is)" bash -c \
+    'if grep -v "^#" "$1"/*.chroot | grep -qE "nvidia-(driver|kernel|detect)|dkms|linux-headers"; then exit 1; fi
+     for c in "$2"/packages/*/DEBIAN/control; do
+         p=${c%/DEBIAN/control}; p=${p##*/}
+         grep -q "^rm -f live/config/packages.chroot/${p}_" "$2/build.sh" && continue
+         if grep -qiE "nvidia-driver|dkms" "$c"; then echo "  $p depends on it" >&2; exit 1; fi
+     done
+     grep -qx firmware-nvidia-graphics "$1/kite-firmware.list.chroot"' _ "$LISTS" "$REPO"
 check "no background service, timer or autostart entry came with it" bash -c \
     '! grep -rlE "kite-gpu|kite-nvidia|kite-graphics" "$1"/packages/*/usr/lib/systemd "$1"/packages/*/etc/xdg/autostart 2>/dev/null | grep -q .' _ "$REPO"
 check "kite-gpu runs nothing in a loop: no sleep, no timer" bash -c '! grep -qE "time\.sleep|timeout_add|while True" "$1" "$2"' _ "$KG" "$KN"
