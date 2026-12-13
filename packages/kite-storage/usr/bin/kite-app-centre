@@ -849,6 +849,11 @@ KITE_EXTRAS = (
     ("kite-phone", "KiteOS Phone",
      "Your Android phone's apps in windows on this computer, its status on the taskbar",
      "phone", ["/usr/lib/kite/phone/kite-phone"]),
+    # (owner, 2026-12-13) Windows-style incoming firewall: opt-in, not on
+    # the ISO and not on by default (owner's choice in the plan).
+    ("kite-firewall", "Firewall",
+     "Blocks connections coming in to this computer unless you allow them, network by network",
+     "security-high", ["/usr/lib/kite/firewall/kite-firewall"]),
 )
 # (The Android Subsystem was here until 2026-12-10, when the
 # owner dropped Waydroid from KiteOS; kite-update removes it where it is.)
