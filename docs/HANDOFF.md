@@ -2119,7 +2119,7 @@ reading and puts the camera's own settings back afterwards; two ways round that 
   `v4l2-ctl -d /dev/videoN --set-ctrl=auto_exposure=3` (in the 2.2.1 notes).
 - **Battery:** no change (no new process; a waiting reading sleeps in 0.1 s steps for at most a few seconds).
 
-## Firewall (2026-12-13, branch wip/firewall, not committed: new opt-in package kite-firewall 1.0.0, kite-system 1.5.9, kite-storage 1.3.5)
+## Firewall (2026-12-13, branch wip/firewall: new opt-in package kite-firewall 1.0.0, kite-shell 2.1.37 (its icon), kite-system 1.5.9, kite-storage 1.3.5)
 
 A Windows-style incoming firewall as its own app, **opt-in** (owner's choice): added from App Centre's
 KiteOS extras or `kite-update --add kite-firewall`, never on the ISO (`build.sh` drops the .deb from
@@ -2155,6 +2155,16 @@ KiteOS extras or `kite-update --add kite-firewall`, never on the ISO (`build.sh`
 - **App** (`org.kiteos.Firewall`): Overview, Networks, Allowed apps, Blocked, Settings; kiteui.Window with
   the Mica title bar and a Mica side column; works down to 380 px wide (side column becomes a menu).
   Checked headless in light, dark and narrow; Mica itself needs the real desktop (no wallpaper headless).
+- **Icon** `kite-firewall`: KiteOS's shield, blue, with a white brick wall (owner chose blue over orange;
+  the green shield with a tick stays the "secure" status icon). Drawn in `artwork/icons/kite-icons.py` and
+  shipped in kite-shell's KiteOS theme (2.1.37), not in kite-firewall, so App Centre shows it before the
+  Firewall is installed; kite-firewall depends on kite-shell (>= 2.1.37).
+- **Mica:** the side column has `alpha(@kite_page, 0.90)` over the Mica, as in Settings, Music and Task
+  Manager; without it the bare frosted wallpaper did not match the title bar (owner saw the seam).
+  Owner checked it on his screen: matches.
+- **Looking at it headless:** GTK on Wayland takes its theme, font and icons from dconf, so a run with
+  XDG_CONFIG_HOME in a scratch folder falls back to GNOME's Adwaita look. Link `~/.config/dconf` into the
+  scratch folder and set GTK_THEME, or screenshots mislead (they did here at first).
 
 **Battery cost.** No timers and no polling. With nothing blocked, nothing wakes. The watcher sleeps in
 `read()` on `/dev/kmsg`; it wakes at most 6 times a minute, and only while something is actually being

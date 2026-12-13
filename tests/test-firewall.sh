@@ -285,7 +285,7 @@ check "removing it takes the rules away; purging takes the settings" bash -c \
 check "rules load before any network is up, from sysinit" bash -c \
     "grep -q '^Before=network-pre.target' '$PKG/usr/lib/systemd/system/kite-firewall.service' && grep -q '^WantedBy=sysinit.target' '$PKG/usr/lib/systemd/system/kite-firewall.service'"
 check "opt-in: an extra in kite-update and App Centre, never on the ISO" bash -c \
-    "grep -q 'EXTRAS = (\"kite-phone\", \"kite-firewall\")' '$REPO/packages/kite-system/usr/bin/kite-update' && \
+    "grep -qE '^EXTRAS = \(.*\"kite-firewall\"' '$REPO/packages/kite-system/usr/bin/kite-update' && \
      grep -q '(\"kite-firewall\", \"Firewall\",' '$REPO/packages/kite-storage/usr/bin/kite-app-centre' && \
      grep -q 'rm -f live/config/packages.chroot/kite-firewall_\*.deb' '$REPO/build.sh'"
 check "the launcher and the notifier's autostart point at real files" bash -c \

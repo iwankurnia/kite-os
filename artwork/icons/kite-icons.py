@@ -2208,6 +2208,14 @@ for _name, _colour, _mark in (("security-high", GREEN, pline([(44, 54), (51.5, 6
                               ("security-medium", "#E0A030", line(44, 54, 64, 54, MK)),
                               ("security-low", RED, line(54, 42, 54, 58, MK) + circle(54, 67, 3.6))):
     coloured("scalable/status", _name, [shp(_shield, hue(_colour, 27, 81)), shp(_mark, W_, cast=False)])
+# KiteOS Firewall (kite-firewall): the same shield, blue, with a brick wall
+# (owner's pick of blue over orange, 2026-12-13). Here, not in kite-firewall,
+# so App Centre shows it before the Firewall is installed.
+_wall = "".join(rrect(x, y, w, 6, 1.3) for x, y, w in (
+    (38.5, 40, 13.5), (54, 40, 15.5),
+    (38.5, 48, 6.5), (47, 48, 14), (63, 48, 6.5),
+    (41, 56, 11), (54, 56, 13)))
+app("kite-firewall", [shp(_shield, hue(BLUE, 27, 81)), shp(_wall, W_, cast=False)])
 _up = line(54, 67, 54, 42, MK) + pline([(44, 52), (54, 42), (64, 52)], MK)
 badge("status", "software-update-available", BLUE, [_up])
 badge("status", "software-update-urgent", RED, [_up])

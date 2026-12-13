@@ -147,7 +147,7 @@ def make_app():
         def __init__(self, app):
             super().__init__(application=app, title="Firewall",
                              default_size=kiteui.fit_to_screen(980, 680))
-            self.set_icon_name("security-high")
+            self.set_icon_name("kite-firewall")
             kiteui.add_class(self, "kite-firewall")
             self.current = None
             self.refresh_source = 0
