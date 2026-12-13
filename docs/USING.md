@@ -260,6 +260,18 @@ just works).
 - **Firmware updates from the maker** (BIOS, SSD, dock): **Settings →
   Firmware Updates** lists the devices, checks when you press the button and
   installs what the maker offers. KiteOS does not check in the background.
+- **Intel Wi-Fi and 5 GHz networks it cannot see:** Intel cards choose their
+  channels from their firmware's table for the country they work out from
+  nearby access points, and some countries' tables leave most 5 GHz channels
+  off (in Indonesia only 149–161). **App Centre → KiteOS extras → Wi-Fi
+  channels** (or `sudo kite-update --add kite-wifi-channels`) builds a copy
+  of Intel's driver that follows a country you choose instead (US to start
+  with); it is built again by itself after every kernel update.
+  `kite-wifi-channels` says what the card uses now;
+  `sudo kite-wifi-channels set XX` picks another country, `set off` gives the
+  choice back to the card. Using another country's channels may not be
+  allowed where you are. With Secure Boot on, enrol DKMS's key first
+  (`kite-wifi-channels` says how); until then the card keeps Intel's rules.
 
 ## Two graphics chips, and NVIDIA's own driver
 

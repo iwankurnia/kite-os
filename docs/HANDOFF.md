@@ -2119,6 +2119,42 @@ reading and puts the camera's own settings back afterwards; two ways round that 
   `v4l2-ctl -d /dev/videoN --set-ctrl=auto_exposure=3` (in the 2.2.1 notes).
 - **Battery:** no change (no new process; a waiting reading sleeps in 0.1 s steps for at most a few seconds).
 
+## Wi-Fi channels: Intel cards on other countries' channel rules (2026-12-13, branch wifi-channels, not released: kite-wifi-channels 1.0.0, kite-system 1.5.9, kite-storage 1.3.5)
+
+Owner: "is it possible to connect to 5ghz wifi?", then "patch the wifi driver so it connects to any 5 GHz
+channel, since Windows can", "make it persist kernel/driver updates", as an opt-in KiteOS extra. The Chromebook's
+Intel 9560 (CNVi, iwlmvm) is self-managed (LAR): the firmware picks a country from nearby beacons (ID here) and
+its ID table allows only 5 GHz 149–161 at 20 MHz, stricter than Linux's own regdb for ID (36–64 indoor + 149–161).
+Residence4_5G (ch 44) and Residence3_5G (ch 40) were invisible; `iw reg set` does nothing on a self-managed phy
+and iwlmvm's `lar_disable` parameter is gone.
+- **Patch** (`usr/src/kite-iwlwifi-<ver>/kite-country.patch`, mvm/nvm.c): module parameter
+  `iwlmvm.kite_country=XX`; `iwl_mvm_update_mcc` (every country change goes through it: init, the firmware's
+  chub notifications, GET_CURRENT queries, resume) sends XX instead of the code it was given. Empty = stock.
+- **Result on this card:** any non-ID code tried (US, AU, SG, JP) gets the firmware's world table "00": 2.4 GHz
+  1–13 and every 5 GHz channel 36–165, all passive (no-IR/radar). Keeping or forcing the MCC source (BIOS) made no
+  difference. Passive is enough to join an access point (heard, then joined): connected to Residence3_5G on ch 40,
+  80 MHz, VHT 2x2, 650/867 Mbit/s rx/tx (Residence4 on 2.4 GHz was 65/144). Hidden 5 GHz networks cannot be found
+  (no active probes), and a hotspot cannot use these channels.
+- **Package** kite-wifi-channels (EXTRAS in kite-update, a "Wi-Fi channels" row in App Centre with no Open button,
+  left off the ISO in build.sh): DKMS module `kite-iwlwifi` builds iwlwifi + iwlmvm + iwldvm together into
+  `updates/dkms` (found before the kernel's own). `kite-prepare` (PRE_BUILD) takes the iwlwifi folder from
+  `/usr/src/linux-source-<series>.tar.xz` and applies the patch; it refuses (stock driver kept, Wi-Fi still works)
+  when linux-source's Debian version differs from the kernel's, when the patch no longer fits, or with Secure
+  Boot on and DKMS's key (`/var/lib/dkms/mok.pub`) not enrolled (an unenrolled module would be refused and leave no
+  Wi-Fi: matters for the Yoga). **Kept across updates:** AUTOINSTALL + Debian dkms's kernel/header hooks for a
+  new kernel (Depends linux-headers-amd64 brings its headers), and a dpkg trigger on `/usr/src` rebuilds when
+  linux-source arrives after the kernel. The country lives in `/etc/modprobe.d/kite-wifi-channels.conf`, written
+  by postinst (not a conffile), removed on remove/purge. `kite-wifi-channels` status / set XX|off / apply
+  (apply unloads and loads the driver: Wi-Fi drops a few seconds).
+- **Costs:** about 400 MB of disk for DKMS, gcc, headers and linux-source-6.12 (154 MB download); a build is
+  ~3 min on the N4020 at each kernel update. Battery: nothing runs; the card's power behaviour is unchanged.
+- **Checked** on the Chromebook: built by DKMS from the package, loaded with US, 5 GHz connected as above;
+  `modinfo -n iwlmvm` resolves to updates/dkms and initramfs-tools leaves wireless out, so a restart loads it.
+  **Not checked:** a real restart, a real kernel update (the hooks are Debian's own), Secure Boot on the Yoga,
+  install through `kite-update --add` (needs a release), App Centre row on screen.
+  tests/test-system.sh: 8 new checks (417 passed; the 6 title-bar theme failures are the same on v2.x here).
+- Legal note given to the owner: in Indonesia 5 GHz 100–144 is not allowed for Wi-Fi; he chose to go ahead.
+
 ## Open to-do list
 
 0. **Now (2026-12-12):** the 2.x line (branch `v2.x`) is where work goes on.

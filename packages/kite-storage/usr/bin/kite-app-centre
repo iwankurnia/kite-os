@@ -849,6 +849,12 @@ KITE_EXTRAS = (
     ("kite-phone", "KiteOS Phone",
      "Your Android phone's apps in windows on this computer, its status on the taskbar",
      "phone", ["/usr/lib/kite/phone/kite-phone"]),
+    # (owner, 2026-12-13) Intel Wi-Fi cards that follow their firmware's
+    # country table: a driver built by DKMS that follows the country set
+    # with kite-wifi-channels instead. No window of its own (None).
+    ("kite-wifi-channels", "Wi-Fi channels",
+     "Lets an Intel Wi-Fi card use another country's channel rules, for 5 GHz networks it cannot see",
+     "network-wireless", None),
 )
 # (The Android Subsystem was here until 2026-12-10, when the
 # owner dropped Waydroid from KiteOS; kite-update removes it where it is.)
@@ -1755,10 +1761,12 @@ class AppCentre:
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             text.pack_start(label(name, ellipsize=True, cls="kite-ac-row-title"), False, False, 0)
             text.pack_start(label(summary, wrap=True, cls="kite-ac-row-sub"), False, False, 0)
-            if have:
+            if have and opener:
                 buttons = (button("Remove", self.remove_extra, pkg, name),
                            button("Open", lambda argv=opener: subprocess.Popen(argv, start_new_session=True),
                                   cls="suggested-action"))
+            elif have:
+                buttons = (button("Remove", self.remove_extra, pkg, name),)
             else:
                 buttons = (button("Install", self.add_extra, pkg, name, cls="suggested-action"),)
             c = row_body(list_row(), app_image(icon, 32), text, *buttons)

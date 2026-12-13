@@ -186,6 +186,32 @@ check "kite-phone stops each user's phone agent when it is removed" bash -c \
 check "kite-phone restarts a running phone agent after an update" bash -c \
     "sh -n '$REPO/packages/kite-phone/DEBIAN/postinst' && grep -q 'try-restart kite-phoned.service' '$REPO/packages/kite-phone/DEBIAN/postinst'"
 
+# Wi-Fi channels (owner, 2026-12-13): Intel's driver built by DKMS with the
+# owner's country in place of the card's own, again for every kernel.
+W=$REPO/packages/kite-wifi-channels
+WV=$(sed -n 's/^Version: //p' "$W/DEBIAN/control")
+WS=$W/usr/src/kite-iwlwifi-$WV
+check "kite-wifi-channels: the DKMS source folder and dkms.conf carry the package's version" bash -c \
+    "[ -d '$WS' ] && grep -qx 'PACKAGE_VERSION=\"$WV\"' '$WS/dkms.conf' && grep -qx 'VER=$WV' '$W/DEBIAN/postinst' && [ \$(ls -d '$W'/usr/src/kite-iwlwifi-* | wc -l) = 1 ]"
+check "kite-wifi-channels: rebuilt on every kernel (AUTOINSTALL) and when /usr/src changes (trigger)" bash -c \
+    "grep -qx 'AUTOINSTALL=\"yes\"' '$WS/dkms.conf' && grep -qx 'interest-noawait /usr/src' '$W/DEBIAN/triggers' && grep -q 'triggered)' '$W/DEBIAN/postinst'"
+check "kite-wifi-channels: the three driver parts are built together into updates/dkms" bash -c \
+    "for m in iwlwifi iwlmvm iwldvm; do grep -q \"BUILT_MODULE_NAME\\[[0-9]\\]=\\\"\$m\\\"\" '$WS/dkms.conf' || exit 1; done; [ \$(grep -c 'DEST_MODULE_LOCATION.*=\"/updates/dkms\"' '$WS/dkms.conf') = 3 ]"
+check "kite-wifi-channels: maintainer scripts parse and never fail the installation on a build" bash -c \
+    "for f in postinst prerm postrm; do sh -n '$W/DEBIAN/'\$f || exit 1; done; bash -n '$WS/kite-prepare' && bash -n '$W/usr/sbin/kite-wifi-channels' && grep -q 'not built for kernel' '$W/DEBIAN/postinst'"
+check "kite-wifi-channels: the build stops (kernel's own driver kept) on mismatched source or Secure Boot without DKMS's key" bash -c \
+    "grep -q 'source_deb\" = \"\$kernel_deb\"' '$WS/kite-prepare' && grep -q 'mokutil --test-key' '$WS/kite-prepare'"
+check "kite-wifi-channels: opt-in (kite-update extra, App Centre row, not on the ISO)" bash -c \
+    "grep -q '\"kite-wifi-channels\"' '$REPO/packages/kite-system/usr/bin/kite-update' && grep -q '(\"kite-wifi-channels\", \"Wi-Fi channels\"' '$REPO/packages/kite-storage/usr/bin/kite-app-centre' && grep -q 'kite-wifi-channels_\\*.deb' '$REPO/build.sh'"
+check "kite-wifi-channels refuses a country code that is not two letters" bash -c \
+    "out=\$(KITE_WIFI_CONF=/nonexistent '$W/usr/sbin/kite-wifi-channels' set 1X 2>&1); [ \$(id -u) = 0 ] && echo \"\$out\" | grep -q 'two-letter' || echo \"\$out\" | grep -q 'sudo'"
+if [ -f /usr/src/linux-source-6.12.tar.xz ] && command -v patch >/dev/null; then
+    check "kite-wifi-channels: kite-country.patch fits the driver in linux-source-6.12" bash -c \
+        "t=\$(mktemp -d); trap 'rm -rf \$t' EXIT; tar -xJf /usr/src/linux-source-6.12.tar.xz -C \$t --strip-components=5 linux-source-6.12/drivers/net/wireless/intel/iwlwifi/mvm/nvm.c && patch -p1 -d \$t/iwlwifi --dry-run -s < '$WS/kite-country.patch'"
+else
+    echo "  (skipped: kite-country.patch against linux-source-6.12, not installed here)"
+fi
+
 echo "== boot splash builder"
 if [ -f /usr/share/plymouth/themes/spinner/spinner.plymouth ]; then
     "$REPO/packages/kite-system/usr/lib/kite/kite-plymouth-theme" /usr/share/plymouth/themes/spinner "$T/kite" \
