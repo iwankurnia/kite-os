@@ -27,7 +27,8 @@ with a 1 px line along its top. It is on the main screen (kiteshell.screens:
 the one chosen in Settings > Display, else the first) and moves when that
 changes or its screen goes away.
 
-Auto-hide (kiteshell/autohide.py, `kite-shell taskbar_autohide`): the bar
+Auto-hide (kiteshell/autohide.py, `kite-shell taskbar_autohide`; the dock's
+own `dock_autohide`): the bar
 gives up its exclusive zone and slides down out of sight, leaving a 2 px
 see-through strip along the bottom edge; the pointer on that strip brings it
 back. It stays up while something holds it (its pop-ups, Start, a menu, the
@@ -791,6 +792,7 @@ class Panel:
         if on == self.dock:
             return
         self.dock = on
+        autohide.set_docked(on)         # the dock has its own Hide choice (dock_autohide)
         self.size_dock()
         self.bar.set_halign(Gtk.Align.CENTER if on else Gtk.Align.FILL)
         self.bar.set_margin_bottom(DOCK_GAP if on else 0)
@@ -804,6 +806,7 @@ class Panel:
         if self.taskbar is not None:
             self.taskbar.set_docked(on)
         self.show_key_button()
+        self.apply_autohide()           # the dock's Hide choice may differ from the taskbar's
         self.apply_zone()
         self.update_input()
         self.bar.queue_draw()
@@ -1308,7 +1311,7 @@ class Panel:
         if "flight_mode" in keys:
             self.flight = shellconf.get_bool("flight_mode")
             self.on_status()
-        if autohide.KEY in keys:
+        if keys & set(autohide.KEYS):
             self.apply_autohide()
         if DOCK_SIZE_KEY in keys and self.dock:
             self.size_dock()

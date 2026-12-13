@@ -237,7 +237,7 @@ def truthy(value):
     return str(value).strip().lower() in ("true", "1", "yes", "on")
 
 
-# Hide the taskbar (kite-shell taskbar_autohide, read by kiteshell/autohide.py)
+# Hide the taskbar / the dock (kite-shell taskbar_autohide / dock_autohide, read by kiteshell/autohide.py)
 AUTOHIDE = (("false", "Never"), ("true", "Always"), ("overlap", "When a window covers it"),
             ("maximized", "When a window is maximised"))
 

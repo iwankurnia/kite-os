@@ -583,9 +583,41 @@ def test_dock_size_setting_and_auto_hide_wording():
     assert "self.style_dock(dock_h)" in source
     with open(os.path.join(SHELL, "kitesettings", "pages", "appearance.py"), encoding="utf-8") as f:
         page = f.read()
-    assert '"Hide the taskbar and dock"' in page and '("dock-size", "Dock size"' in page
+    assert '"Hide the taskbar"' in page and '("dock-size", "Dock size"' in page
     assert "self.dock_size = widgets.slider(DOCK_MIN, DOCK_MAX, DOCK_STEP" in page
     assert 'self.set_shell("dock_size", str(int(round(value))))' in page
+
+
+def test_dock_has_its_own_hide_choice():
+    """Owner, 2026-12-14: "separate taskbar and dock hide setting"."""
+    from kiteshell import autohide
+    assert autohide.DOCK_KEY == "dock_autohide" and autohide.KEY in autohide.KEYS
+    # the taskbar reads only its own key
+    assert autohide.mode_for({"taskbar_autohide": "maximized", "dock_autohide": "true"}, False) == "maximized"
+    # the dock reads its own, and the taskbar's while it has none (as before the split)
+    assert autohide.mode_for({"taskbar_autohide": "maximized", "dock_autohide": "true"}, True) == "always"
+    assert autohide.mode_for({"taskbar_autohide": "false", "dock_autohide": "overlap"}, True) == "overlap"
+    assert autohide.mode_for({"taskbar_autohide": "true", "dock_autohide": "false"}, True) == "off"
+    assert autohide.mode_for({"taskbar_autohide": "maximized"}, True) == "maximized"
+    assert autohide.mode_for({"taskbar_autohide": "true", "dock_autohide": " "}, True) == "always"
+    assert autohide.mode_for({}, True) == "off" and autohide.mode_for({}, False) == "off"
+    was = autohide.docked()
+    try:
+        autohide.set_docked(True)
+        assert autohide.docked()
+    finally:
+        autohide.set_docked(was)
+    source = read("panel.py")
+    body = source[source.index("    def set_dock(self, on):"):source.index("    def dock_size(self):")]
+    assert "autohide.set_docked(on)" in body and "self.apply_autohide()" in body
+    assert "if keys & set(autohide.KEYS):" in source
+    with open(os.path.join(SHELL, "kitesettings", "pages", "appearance.py"), encoding="utf-8") as f:
+        page = f.read()
+    assert '("dock-autohide", "Hide the dock"' in page
+    assert 'self.set_shell("dock_autohide", value)' in page
+    assert 'self.shell.get("dock_autohide")' in page
+    with open(os.path.join(os.path.dirname(SHELL), "..", "..", "bin", "kite-shell-config"), encoding="utf-8") as f:
+        assert '"dock_autohide"' in f.read()
 
 
 def test_start_opens_over_the_dock_in_the_middle():

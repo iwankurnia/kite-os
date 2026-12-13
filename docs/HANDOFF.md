@@ -2635,6 +2635,18 @@ or goes) hid it, so with no items ever it stayed. Now only the chevron image is 
 alone decides the button. Checked on a private session bus (old code: chevron at 0 icons; new: only at 4+)
 and live on the Chromebook after installing 2.1.38 and restarting the shell. Battery: no change.
 
+## Separate taskbar and dock hide (2026-12-14, released in 2.3.3: kite-shell 2.1.39)
+
+Owner: "separate taskbar and dock hide setting". New shell.ini key `kite-shell dock_autohide` (same values as
+`taskbar_autohide`); `autohide.mode()` reads it while the bar is the dock (`autohide.set_docked`, called by
+`panel.set_dock`, which then re-applies auto-hide), and falls back to `taskbar_autohide` while it is unset or
+empty, so updated machines behave as before. Settings > Appearance: "Hide the taskbar" and "Hide the dock"
+drop-downs; Reset the desktop clears `dock_autohide`. Checked: tablet-layout and auto-hide tests by hand
+(sandboxed HOME), the Settings rows on screen, and live on the Fujitsu after installing 2.1.39 and restarting
+the shell (dock_autohide=true left the taskbar on its own choice, no traceback). **Not exercised live:** the
+dock hiding with a different choice from the taskbar in the tablet layout. Battery: no change (same shell.ini
+watch).
+
 ## Releasing
 
 Push a `v*` tag and the Build ISO workflow (`.github/workflows/build-iso.yml`)

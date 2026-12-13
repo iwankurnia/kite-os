@@ -1,6 +1,10 @@
-"""Taskbar auto-hide: what the rest of the shell needs to know.
+"""Taskbar and dock auto-hide: what the rest of the shell needs to know.
 
-`kite-shell-config set kite-shell taskbar_autohide VALUE` (Settings):
+`kite-shell-config set kite-shell taskbar_autohide VALUE` (Settings) for the
+taskbar, and `dock_autohide VALUE` for the tablet layout's dock (owner,
+2026-12-14: "separate taskbar and dock hide setting"). The bar reads the one
+for what it is now (set_docked()); a dock with no dock_autohide of its own
+hides as the taskbar does, as before the split. The values:
 
     false     the bar is always there and windows end above it (the default)
     true      as Windows' "Automatically hide the taskbar": the bar slides
@@ -28,7 +32,9 @@ opens Task view. It stays up while one of its
 pop-ups, Start, a menu, the keyboard (Super+T) or notification cards are
 on screen: those call hold(reason, True) and hold(reason, False).
 
-    autohide.mode()          "off", "always", "overlap" or "maximized"
+    autohide.mode()          "off", "always", "overlap" or "maximized", for
+                             the bar as it is now (taskbar or dock)
+    autohide.set_docked(on)  the bar says whether it is the dock
     autohide.room()          px that things floating over the bar's place
                              (pop-ups, Start, notification cards, the volume
                              pop-up) leave free at the bottom: the bar's
@@ -43,6 +49,8 @@ set_revealer(), and tells note_zone() what place it keeps.
 from . import shellconf
 
 KEY = "taskbar_autohide"
+DOCK_KEY = "dock_autohide"
+KEYS = (KEY, DOCK_KEY)
 HEIGHT = 40                 # the bar's height (panel.HEIGHT)
 TRIGGER = 2                 # px of the bottom edge that bring the bar back
 HIDE_DELAY_MS = 500         # the pointer gone this long: the bar slides away
@@ -56,6 +64,7 @@ _handler = None
 _revealer = None
 _zone = None                # the bar's exclusive zone as it last set it (None: no bar)
 _holds = set()
+_docked = False             # the bar is the tablet layout's dock (panel.set_dock)
 
 
 def parse_mode(value):
@@ -69,8 +78,27 @@ def parse_mode(value):
     return "off"
 
 
+def mode_for(values, docked):
+    """The mode from shell.ini's VALUES for the taskbar, or for the dock
+    (DOCKED): its own dock_autohide, or the taskbar's while it has none."""
+    if docked:
+        own = values.get(DOCK_KEY)
+        if own is not None and str(own).strip():
+            return parse_mode(own)
+    return parse_mode(values.get(KEY))
+
+
 def mode():
-    return parse_mode(shellconf.values().get(KEY))
+    return mode_for(shellconf.values(), _docked)
+
+
+def set_docked(on):
+    global _docked
+    _docked = bool(on)
+
+
+def docked():
+    return _docked
 
 
 def room():

@@ -15,8 +15,8 @@ Where each choice goes:
                          then kite-accent, which writes the theme every app follows;
                          the shell passes the new colour on to the compositor
                          (kite-shell-config look)
-  taskbar                desktop.json "taskbar_align"; kite-shell taskbar_autohide
-                         (the tablet layout's dock too); dock_size (small, medium, large)
+  taskbar                desktop.json "taskbar_align"; kite-shell taskbar_autohide,
+                         dock_autohide (the tablet layout's dock); dock_size (small, medium, large)
                          (false, true, overlap, maximized: looks.AUTOHIDE),
                          taskbar_all_desktops (true: apps of every desktop, the default)
   text, fonts, pointer,  GSettings org.gnome.desktop.interface (GTK reads it at once);
@@ -112,8 +112,10 @@ class Page(BasePage):
             ("slideshow", "Slideshow", "wallpaper change every pictures folder"),
             ("accent", "Accent colour", "color theme highlight wallpaper preset"),
             ("taskbar-align", "Taskbar alignment", "taskbar start centre center left panel"),
-            ("autohide", "Hide the taskbar and dock",
-             "taskbar dock autohide auto hide panel maximised maximized full screen tablet"),
+            ("autohide", "Hide the taskbar",
+             "taskbar autohide auto hide panel maximised maximized full screen"),
+            ("dock-autohide", "Hide the dock",
+             "dock autohide auto hide tablet layout maximised maximized full screen"),
             ("dock-size", "Dock size", "dock size bigger smaller icons tablet layout"),
             ("taskbar-desktops", "Show taskbar apps on", "taskbar desktops all virtual workspaces apps windows"),
             ("text-size", "Text size", "font bigger larger smaller"),
@@ -205,6 +207,8 @@ class Page(BasePage):
                                        active=util.read_desktop().get("taskbar_align", "center"))
         self.autohide = widgets.dropdown(looks.AUTOHIDE, "false",
                                          lambda value: self.set_shell("taskbar_autohide", value))
+        self.dock_autohide = widgets.dropdown(looks.AUTOHIDE, "false",
+                                              lambda value: self.set_shell("dock_autohide", value))
         # the dock follows as the knob moves (it only restyles itself)
         self.dock_size = widgets.slider(DOCK_MIN, DOCK_MAX, DOCK_STEP, DOCK_WORDS["medium"],
                                         lambda value: self.set_shell("dock_size", str(int(round(value)))),
@@ -214,9 +218,11 @@ class Page(BasePage):
                                                                               value == "all"))
         taskbar = kiteui.Card()
         taskbar.add_row(self.row("taskbar-align", "Where Start and the apps sit on the taskbar", self.align))
-        taskbar.add_row(self.row("autohide", "The tablet layout's dock hides the same way. It comes back when "
-                                             "the pointer reaches the bottom edge or a finger swipes up from it",
+        taskbar.add_row(self.row("autohide", "It comes back when the pointer reaches the bottom edge or a "
+                                             "finger swipes up from it",
                                  self.autohide))
+        taskbar.add_row(self.row("dock-autohide", "The taskbar in the tablet layout. It comes back the same way",
+                                 self.dock_autohide))
         taskbar.add_row(self.row("dock-size", "The taskbar in the tablet layout, and its keyboard button",
                                  self.dock_size))
         taskbar.add_row(self.row("taskbar-desktops", "Apps with windows on another desktop have a shorter, "
@@ -349,6 +355,9 @@ class Page(BasePage):
         self.show_folder(folder)
         self.show_slideshow_rows(minutes > 0 and bool(folder))
         self.autohide.set_quietly(looks.autohide_choice(self.shell.get("taskbar_autohide", "false")))
+        # the dock hides as the taskbar does until it has a choice of its own
+        self.dock_autohide.set_quietly(looks.autohide_choice(self.shell.get("dock_autohide")
+                                                             or self.shell.get("taskbar_autohide", "false")))
         self.dock_size.set_quietly(dock_height(self.shell.get("dock_size")))
         self.taskbar_desktops.set_quietly("all" if looks.truthy(self.shell.get("taskbar_all_desktops") or "true")
                                           else "current")
