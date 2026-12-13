@@ -299,3 +299,68 @@ def test_named_cameras_and_a_chosen_one(tmp_path):
     # gone: the one that faces the user
     assert cl.find_camera(root, pixels=FUJITSU_PIXELS.get, name="Gone") == "/dev/video2"
     assert cl.camera_name("", "video7") == "video7"
+
+
+def test_overlapping_readings_take_turns(monkeypatch, tmp_path):
+    # The Fujitsu's front camera, 2026-12-13: a calibration read the camera
+    # while another reading had it on manual (exposure 447). The second took
+    # that for the camera's own setting, the two notes overwrote each other,
+    # and the camera was left on manual with nothing to heal it.
+    import threading
+    first_in, go_on = threading.Event(), threading.Event()
+
+    def grab(dev, skip):
+        if threading.current_thread().name == "first" and skip > 1:
+            first_in.set()                            # the first reading is on manual now
+            assert go_on.wait(5)
+        return bytes([110, 128]) * 8
+
+    cam = fake_camera(monkeypatch, tmp_path, grab=grab)
+    first = threading.Thread(target=cl.measure, args=("/dev/video2",), name="first")
+    first.start()
+    assert first_in.wait(5) and cam.auto == 1
+    calls_then = len(cam.calls)
+    second = threading.Thread(target=cl.measure, args=("/dev/video2",), name="second")
+    second.start()
+    second.join(0.4)
+    assert second.is_alive() and len(cam.calls) == calls_then      # it waits, touching nothing
+    go_on.set()
+    first.join(5)
+    second.join(5)
+    assert not first.is_alive() and not second.is_alive()
+    assert (cam.auto, cam.exposure) == (3, 166)
+    assert not note_file(tmp_path).exists()
+
+
+def test_a_reading_that_never_finishes_makes_the_next_give_up(monkeypatch, tmp_path):
+    cam = fake_camera(monkeypatch, tmp_path)
+    monkeypatch.setattr(cl, "LOCK_WAIT", 0.3)
+    held = cl._lock("/dev/video2")
+    try:
+        try:
+            cl.measure("/dev/video2")
+            raise AssertionError("measured while another reading held the camera")
+        except LookupError as e:
+            assert "did not finish" in str(e)
+        assert cam.calls == []
+    finally:
+        held.close()
+    cl.measure("/dev/video2")                         # free again
+    assert (cam.auto, cam.exposure) == (3, 166)
+
+
+def test_other_cameras_are_not_held_up(monkeypatch, tmp_path):
+    fake_camera(monkeypatch, tmp_path)
+    monkeypatch.setattr(cl, "LOCK_WAIT", 0.3)
+    held = cl._lock("/dev/video0")
+    try:
+        cl.measure("/dev/video2")
+    finally:
+        held.close()
+
+
+def test_no_lock_file_still_measures(monkeypatch, tmp_path):
+    cam = fake_camera(monkeypatch, tmp_path)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "gone"))
+    cl.measure("/dev/video2")
+    assert (cam.auto, cam.exposure) == (3, 166)

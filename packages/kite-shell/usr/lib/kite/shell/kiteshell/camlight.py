@@ -9,7 +9,9 @@ about 4 to 6; a dark one below 0. Cameras differ, which is what Settings >
 Display > Calibrate is for. The camera's own settings are put back afterwards,
 also when the reading is stopped: they are noted in $XDG_RUNTIME_DIR first, and
 the next reading puts back what a killed one left (a camera left on manual
-exposure looks dark in every other app).
+exposure looks dark in every other app). One reading of a camera at a time: a
+second one (autobright's calibration reads every camera) waits for the first,
+or it would note the first one's manual exposure as the camera's own.
 
 Usage: camlight.py [NAME], NAME a camera as named_cameras() gives it.
 Exit status: 0 printed a value, 1 no usable camera, 3 the camera is busy
@@ -19,6 +21,7 @@ Uses v4l2-ctl (v4l-utils, on the ISO). Nothing runs in between measurements:
 autobright starts this only at sign-in, unlock, wake and "Measure now".
 """
 
+import fcntl
 import json
 import math
 import os
@@ -26,12 +29,14 @@ import re
 import signal
 import subprocess
 import sys
+import time
 
 WIDTH, HEIGHT = 320, 240
 AIM = 110               # luma 0..255 the exposure aims at
 GOOD = (40, 200)        # a frame in this range is measured as it is
 TRIES = 4
 SKIP = 3                # frames dropped after a change, so it has settled
+LOCK_WAIT = 15.0        # s a reading waits for another reading of its camera
 IR_WORDS = re.compile(r"(^|[^a-z])(ir|infrared)([^a-z]|$)", re.I)
 FRONT_WORDS = re.compile(r"(^|[^a-z])(front|user)([^a-z]|$)", re.I)
 REAR_WORDS = re.compile(r"(^|[^a-z])(rear|back|world)([^a-z]|$)", re.I)
@@ -242,6 +247,29 @@ def _put_back(dev, saved):
     return ok
 
 
+def _lock(dev):
+    """Hold DEV's reading lock until the returned file is closed (or the
+    process ends, killed too). Waits up to LOCK_WAIT s for another reading of
+    the camera, then raises LookupError. None when the lock file cannot be
+    opened: the reading goes on unguarded, as before."""
+    path = os.path.join(state_dir(), "kite-camlight-%s.lock" % os.path.basename(dev))
+    try:
+        f = open(path, "a")
+    except OSError as e:
+        log("cannot open %s: %s" % (path, e))
+        return None
+    deadline = time.monotonic() + LOCK_WAIT
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                f.close()
+                raise LookupError("another reading of this camera did not finish")
+            time.sleep(0.1)
+
+
 def heal(dev):
     """Put back what a reading that was stopped (killed, signed out mid-way)
     left on DEV. True when there was a note and it was put back."""
@@ -289,6 +317,16 @@ def grab(dev, skip):
 
 def measure(dev):
     """The light value, or raises LookupError (busy or unusable)."""
+    lock = _lock(dev)
+    try:
+        return _measure(dev)
+    finally:
+        if lock is not None:
+            lock.close()
+
+
+def _measure(dev):
+    """measure(), with DEV's reading lock held."""
     heal(dev)                       # before reading the controls it would save
     ctrls = parse_ctrls(run(["-d", dev, "--list-ctrls"]).stdout)
     exp = ctrls.get("exposure_time_absolute") or ctrls.get("exposure_absolute")
