@@ -176,7 +176,8 @@ class Tray:
         self.more.set_tooltip_text("Show hidden icons")
         self.more.connect("clicked", lambda b: overflow(self).toggle(b))
         self.widget.pack_start(self.more, False, False, 0)
-        self.more.show_all()
+        chevron.show()                          # the chevron itself waits for relayout: with
+                                                # no icons yet it stood alone and opened an empty card
         self.inline.show()
         self.items = {}                         # item id -> Item
         self.order = []                         # item ids, as they came
