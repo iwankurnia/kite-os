@@ -812,6 +812,13 @@ salias("actions/document-send", "mail-send", "send-to")
 salias("actions/document-save", "document-save-as")
 salias("actions/document-new", "kite-preview-page-insert")
 salias("actions/pin", "view-pin")
+# a map marker (Settings > Network > Wi-Fi channels: the country): a circle
+# line that runs into a point, lines tangent to it, and a dot in its middle
+_mc, _mr, _tip = (8, 6.4), 4.6, (8, 14.6)
+_mt = math.degrees(math.acos(_mr / math.hypot(_tip[0] - _mc[0], _tip[1] - _mc[1])))
+sym("actions", "mark-location", arc(*_mc, _mr, 180 + _mt, 180 - _mt)
+    + line(*polar(*_mc, _mr, 180 - _mt), *_tip) + line(*polar(*_mc, _mr, 180 + _mt), *_tip)
+    + circle(*_mc, 1.7))
 salias("actions/starred", "places/user-bookmarks")
 salias("apps/applets-screenshooter", "screenshooter", "kite-screenshot")
 
