@@ -2098,6 +2098,27 @@ layout's taskbar only, asked for by the owner.)
   (keyboard Mica, floating keyboard), hence 2.1.35 here.
 - **Battery:** none new: a redraw of the dock paints one small scaled picture (Mica); the button is idle.
 
+## Front camera left dark by auto brightness (2026-12-12/13, released in 2.1.35 and 2.2.1; the second fix is kite-shell 2.1.36)
+
+Owner: "why is my front camera so dark?" twice. The front camera (Fujitsu `/dev/video2`, "FJ Camera") was on
+manual exposure, so every app saw a dark picture. `kiteshell/camlight.py` switches the camera to manual for a
+reading and puts the camera's own settings back afterwards; two ways round that left it on manual:
+- **A reading stopped half-way** (ddf8e48, released in 2.1.35): kite-shell stopping or a sign-out killed it before
+  its `finally`, and every later reading took manual for the camera's own setting. Fix: the settings are noted in
+  `$XDG_RUNTIME_DIR/kite-camlight-videoN.json` before the change and the next reading puts back what a killed one
+  left (`heal`, the note names its camera); SIGTERM/SIGHUP leave through SystemExit so `finally` runs.
+- **Two readings at once** (d505038, 2.2.1, kite-shell 2.1.36): `calibrate_others` reads every camera but
+  `self.camera`, which is "" when autobright uses the camera facing the user, so a calibration read the same camera
+  as a normal reading; the second noted the first's manual exposure (447) as the camera's own and the notes
+  overwrote each other. Fix: a per-camera `flock` (`kite-camlight-videoN.lock`), a second reading waits up to
+  `LOCK_WAIT` 15 s, then gives up as busy. calibrate_others still reads that camera (now harmless, one extra reading).
+- **Checked** on the Fujitsu: readings stopped with SIGTERM and SIGKILL, then healed; two readings 0.3/0.6/0.9 s
+  apart (the old code interfered every time, the new one took turns, camera left on automatic).
+  tests/shell/test_camlight.py (29) with a sandboxed stand-in runner (pytest is not on the Fujitsu).
+- A camera already stuck before the update has no note and stays dark until
+  `v4l2-ctl -d /dev/videoN --set-ctrl=auto_exposure=3` (in the 2.2.1 notes).
+- **Battery:** no change (no new process; a waiting reading sleeps in 0.1 s steps for at most a few seconds).
+
 ## Open to-do list
 
 0. **Now (2026-12-12):** the 2.x line (branch `v2.x`) is where work goes on.
