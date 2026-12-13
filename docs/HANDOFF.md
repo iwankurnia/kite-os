@@ -2119,7 +2119,7 @@ reading and puts the camera's own settings back afterwards; two ways round that 
   `v4l2-ctl -d /dev/videoN --set-ctrl=auto_exposure=3` (in the 2.2.1 notes).
 - **Battery:** no change (no new process; a waiting reading sleeps in 0.1 s steps for at most a few seconds).
 
-## Wi-Fi channels: Intel cards on other countries' channel rules (2026-12-13, branch wifi-channels, not released: kite-wifi-channels 1.0.0, kite-system 1.5.9, kite-storage 1.3.5)
+## Wi-Fi channels: Intel cards on other countries' channel rules (2026-12-13, released in 2.3.0: kite-wifi-channels 1.0.1, kite-system 1.5.9, kite-storage 1.3.5)
 
 Owner: "is it possible to connect to 5ghz wifi?", then "patch the wifi driver so it connects to any 5 GHz
 channel, since Windows can", "make it persist kernel/driver updates", as an opt-in KiteOS extra. The Chromebook's
@@ -2171,7 +2171,7 @@ and iwlmvm's `lar_disable` parameter is gone.
   `fill()` (test_settings_pages.py). **Not on screen:** the Change… dialog, the pkexec prompt, a real switch from
   the card.
 
-## Firewall (2026-12-13, merged to v2.x: new opt-in package kite-firewall 1.0.0, kite-shell 2.1.37 (its icon), kite-system 1.5.9, kite-storage 1.3.5)
+## Firewall (2026-12-13, released in 2.3.0: new opt-in package kite-firewall 1.0.0, kite-shell 2.1.37 (its icon), kite-system 1.5.9, kite-storage 1.3.5)
 
 A Windows-style incoming firewall as its own app, **opt-in** (owner's choice): added from App Centre's
 KiteOS extras or `kite-update --add kite-firewall`, never on the ISO (`build.sh` drops the .deb from
@@ -2645,6 +2645,11 @@ cmd /c copy /b kiteos-1.6.0-amd64.iso.part00 + kiteos-1.6.0-amd64.iso.part01 kit
 
 The VM test joins them itself before it boots the ISO. A smaller ISO goes up
 whole, as before.
+
+**Prove the tests before tagging** (2026-12-13, after the 2.3.0 tag had to move twice): CI runs the tests
+as root, with shellcheck, python3-yaml and pytest, none of which the Chromebook has, so a local run is not
+enough. Push to the branch, run `gh workflow run build-iso.yml --ref v2.x`, wait for its `test` job, cancel
+the rest of that run, then tag. Tests that use a program's test mode must run it as `nobody` under root.
 
 Every release also carries the `kite-*.deb` files and
 `kite-packages.sha256`, which `kite-update` on installed systems uses. So a
