@@ -236,7 +236,7 @@ mkdir -p "$T/proc/net" "$T/proc/4242/fd" "$T/proc/77/fd"
 head -1 "$T/proc/net/tcp" > "$T/proc/net/tcp6"; cp "$T/proc/net/tcp6" "$T/proc/net/udp"; cp "$T/proc/net/tcp6" "$T/proc/net/udp6"
 echo python3 > "$T/proc/4242/comm"; ln -s 'socket:[12345]' "$T/proc/4242/fd/3"
 echo smbd > "$T/proc/77/comm"; ln -s 'socket:[55555]' "$T/proc/77/fd/9"
-check "kernel log lines, the program listening, the list kept short" env -i PATH=/usr/bin:/bin KITE_FIREWALL_TEST=1 \
+check "kernel log lines, the program listening, the list kept short" as_user env -i PATH=/usr/bin:/bin KITE_FIREWALL_TEST=1 \
     KITE_PROC="$T/proc" HOME="$T/home" python3 -I -c '
 import sys; sys.path.insert(0, "'"$T/lib"'")
 from kitefirewall import blocked
@@ -259,7 +259,7 @@ assert len(d["entries"]) == blocked.KEEP and d["entries"][0]["port"] == 79 and d
 '
 
 echo "== the notification"
-check "words and the Allow button follow the network" env -i PATH=/usr/bin:/bin KITE_FIREWALL_TEST=1 \
+check "words and the Allow button follow the network" as_user env -i PATH=/usr/bin:/bin KITE_FIREWALL_TEST=1 \
     KITE_FIREWALL_RUN="$T/h/run" HOME="$T/home" python3 -I -c '
 import importlib.machinery, importlib.util, json, sys
 sys.path.insert(0, "'"$T/lib"'")
