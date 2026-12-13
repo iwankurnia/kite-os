@@ -28,6 +28,7 @@ def quiet_home(tmp_path, monkeypatch):
     monkeypatch.setenv("KITE_SHELL_CONFIG", "/nonexistent/kite-shell-config")
     monkeypatch.setenv("KITE_POWER", "/nonexistent/kite-power")
     monkeypatch.setenv("KITE_DRIVERS", "/nonexistent/kite-drivers")
+    monkeypatch.setenv("KITE_WIFI_CHANNELS", "/nonexistent/kite-wifi-channels")
     monkeypatch.setenv("KITE_LOGIN_THEME", "/nonexistent/kite-login-theme")
 
 
@@ -62,3 +63,36 @@ def test_search_reaches_every_page_by_title():
     index = search.build_index(pages)
     for page in pages:
         assert page.id in search.pages_of(search.search(index, page.title)), page.id
+
+
+def test_network_wifi_channels_card_states():
+    """Network > Wi-Fi channels (owner, 2026-12-13): hidden without the
+    kite-wifi-channels extra or an Intel card; a state row only when
+    something needs saying; Restart Wi-Fi only for a saved, unused setting."""
+    sys.path.insert(0, os.path.dirname(__file__))
+    from kitesettings import wifichannels as wc
+    from test_settings_wifichannels import KEYS, NAMES
+
+    net = [p for p in load_pages(None) if p.id == "network"][0]
+    net.build()
+    net.on_screen = True
+    panel = net.channels
+    assert "wifi-channels" in net.anchors
+    panel.refresh()                                   # KITE_WIFI_CHANNELS is /nonexistent here
+    assert not panel.widget.get_visible()
+    for change in ({}, {"setting": "SG"}, {"secureboot": "on", "key": "no"},
+                   {"kernel": "6.12.117+deb13-amd64"}, {"setting": "", "param": ""}):
+        data = wc.parse_keys(KEYS)
+        data.update(change)
+        panel.fill(data, NAMES)
+        assert panel.widget.get_visible()
+        assert panel.state_row.get_visible() == bool(change.get("setting") or change.get("key")
+                                                     or change.get("kernel")), change
+        assert panel.apply_button.get_visible() == (change.get("setting") == "SG"), change
+        assert panel.secure.get_visible() == (change.get("key") == "no"), change
+    data = wc.parse_keys(KEYS)
+    data["driver"] = "none"
+    panel.fill(data, NAMES)
+    assert not panel.widget.get_visible()
+    panel.fill(None, NAMES)                           # an older kite-wifi-channels: says so
+    assert panel.widget.get_visible() and not panel.rules_row.get_visible()

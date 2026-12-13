@@ -851,10 +851,11 @@ KITE_EXTRAS = (
      "phone", ["/usr/lib/kite/phone/kite-phone"]),
     # (owner, 2026-12-13) Intel Wi-Fi cards that follow their firmware's
     # country table: a driver built by DKMS that follows the country set
-    # with kite-wifi-channels instead. No window of its own (None).
+    # in Settings > Network > Wi-Fi channels instead. (An extra without a
+    # window of its own would give None: Remove only.)
     ("kite-wifi-channels", "Wi-Fi channels",
      "Lets an Intel Wi-Fi card use another country's channel rules, for 5 GHz networks it cannot see",
-     "network-wireless", None),
+     "network-wireless", ["/usr/bin/kite-settings", "network"]),
 )
 # (The Android Subsystem was here until 2026-12-10, when the
 # owner dropped Waydroid from KiteOS; kite-update removes it where it is.)

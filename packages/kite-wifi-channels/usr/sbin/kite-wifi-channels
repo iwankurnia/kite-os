@@ -2,6 +2,7 @@
 # kite-wifi-channels: which country's channel rules the Intel Wi-Fi card uses.
 #
 #   kite-wifi-channels [status]     what the card uses now, and why
+#   kite-wifi-channels status --keys  the same as key=value lines (for Settings)
 #   kite-wifi-channels set XX       use country XX's rules (two letters, e.g. US)
 #   kite-wifi-channels set off      let the card choose again (Intel's own way)
 #   kite-wifi-channels apply        load the driver again to use the setting now
@@ -105,8 +106,32 @@ status() {
     return 0
 }
 
+keys() {   # status for Settings > Wi-Fi channels: one key=value a line
+    local driver=none param="" key=n/a sb=off built="" k st
+    if [ -e "$PARAM" ]; then driver=kite; param=$(tr -d '\n' < "$PARAM")
+    elif [ -d /sys/module/iwlmvm ]; then driver=stock; fi
+    if mokutil --sb-state 2>/dev/null | grep -q 'SecureBoot enabled'; then
+        sb=on
+        if mokutil --test-key /var/lib/dkms/mok.pub 2>/dev/null | grep -q 'already enrolled'; then key=yes; else key=no; fi
+    fi
+    while IFS= read -r line; do
+        k=$(echo "$line" | sed -n 's/^[^,]*, \([^,]*\), [^:]*: \(.*\)$/\1/p')
+        st=$(echo "$line" | sed -n 's/^[^,]*, \([^,]*\), [^:]*: \([a-z]*\).*$/\2/p')
+        [ -n "$k" ] && built="$built $k:$st"
+    done < <(dkms status "$MODULE" 2>/dev/null)
+    echo "setting=$(chosen)"
+    echo "driver=$driver"
+    echo "param=$param"
+    echo "rules=$(iw reg get 2>/dev/null | awk '/^phy#/ { p = 1 } p && /^country/ { print $2; exit }' | tr -d ':')"
+    echo "channels5=$(five_ghz | sed 's/ $//')"
+    echo "kernel=$(uname -r)"
+    echo "built=${built# }"
+    echo "secureboot=$sb"
+    echo "key=$key"
+}
+
 case "${1:-status}" in
-    status) status ;;
+    status) if [ "${2:-}" = "--keys" ]; then keys; else status; fi ;;
     set)
         need_root
         cc=$(echo "${2:-}" | tr '[:lower:]' '[:upper:]')
@@ -118,6 +143,6 @@ case "${1:-status}" in
         apply
         ;;
     apply) apply ;;
-    -h|--help|help) sed -n '2,13s/^# \{0,1\}//p' "$0" ;;
+    -h|--help|help) sed -n '2,14s/^# \{0,1\}//p' "$0" ;;
     *) warn "unknown command '$1' (status, set, apply)."; exit 2 ;;
 esac

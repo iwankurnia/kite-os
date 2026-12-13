@@ -2154,6 +2154,22 @@ and iwlmvm's `lar_disable` parameter is gone.
   install through `kite-update --add` (needs a release), App Centre row on screen.
   tests/test-system.sh: 8 new checks (417 passed; the 6 title-bar theme failures are the same on v2.x here).
 - Legal note given to the owner: in Indonesia 5 GHz 100–144 is not allowed for Wi-Fi; he chose to go ahead.
+- **In Settings → Network** (branch wifi-channels-settings; kite-shell 2.1.37, kite-wifi-channels 1.0.1): owner
+  asked "is this have gui", then (after seeing it as a page of its own) "can we merge it into network page?". A
+  "Wi-Fi channels" card between Connection details and Mobile hotspot: `kitesettings/wifipanel.py` (GTK, the
+  nightpanel.py pattern) over `kitesettings/wifichannels.py` (no GTK; tests/shell/test_settings_wifichannels.py).
+  Hidden without the extra or an Intel iwlmvm card. Rows: the country (subtitle: 5 GHz channels as ranges and
+  "worldwide rules" for 00) with Change… (searchable list from tzdata's iso3166.tab, "The card's own choice"
+  first) → `pkexec kite-wifi-channels set XX|off`; "Intel Wi-Fi driver": KiteOS build / the kernel's own and
+  whether it is built for this kernel; a state row only when something needs saying (setting not in use yet +
+  Restart Wi-Fi, Secure Boot without DKMS's key + the steps, not built for this kernel, switching…). Reads
+  `kite-wifi-channels status --keys` (new in 1.0.1; an older one shows "Update KiteOS") when Network is shown,
+  nothing while hidden. App Centre's row opens Network. The DKMS module keeps its own version (1.0.0): a package
+  update with the same patch does not rebuild the driver.
+  **Checked:** the card from the repo copy on the Chromebook against the live driver (screenshot, reached with a
+  throwaway launcher that jumps to the row: `kite-settings` opens pages at the top); every state through
+  `fill()` (test_settings_pages.py). **Not on screen:** the Change… dialog, the pkexec prompt, a real switch from
+  the card.
 
 ## Open to-do list
 

@@ -27,7 +27,7 @@ from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import hotspot, net, netconf, netdialogs, widgets  # noqa: E402
+from .. import hotspot, net, netconf, netdialogs, widgets, wifipanel  # noqa: E402
 from ..formdialog import FormDialog  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
@@ -98,7 +98,7 @@ class Page(BasePage):
             ("hotspot", "Mobile hotspot", "share internet tethering access point phone"),
             ("hotspot-edit", "Hotspot name and password", "ssid password band 5 ghz"),
             ("hotspot-password", "Hotspot password", "show copy key"),
-            ("hotspot-devices", "Devices on the hotspot", "connected phones clients"))
+            ("hotspot-devices", "Devices on the hotspot", "connected phones clients")) + wifipanel.ROWS
 
     def build(self):
         self.client = None
@@ -190,16 +190,21 @@ class Page(BasePage):
         self.anchor("hotspot-edit", self.hotspot_section)
         widgets.show(self.hotspot_section, False)
 
+        # Wi-Fi channels (wifipanel.py): only with the kite-wifi-channels extra
+        # and an Intel card
+        self.channels = wifipanel.WifiPanel(self)
+
         self.empty = Gtk.Box()
         widgets.show(self.empty, False)
         return widgets.column(self.message, self.flight_card, self.empty, self.wifi_section,
                               self.networks_section, self.wired_section, self.details_section,
-                              self.hotspot_section, self.proxy_section)
+                              self.channels.widget, self.hotspot_section, self.proxy_section)
 
     # ------------------------------------------------------------ life cycle --
     def shown(self):
         self.show_proxy()
         self.watch_flight()
+        self.channels.refresh()
         if NM is None:
             self.show_empty("network-offline-symbolic", "Network settings are not available",
                             "The NetworkManager library for Python (gir1.2-nm-1.0) is not installed.")

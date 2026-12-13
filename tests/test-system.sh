@@ -189,10 +189,14 @@ check "kite-phone restarts a running phone agent after an update" bash -c \
 # Wi-Fi channels (owner, 2026-12-13): Intel's driver built by DKMS with the
 # owner's country in place of the card's own, again for every kernel.
 W=$REPO/packages/kite-wifi-channels
-WV=$(sed -n 's/^Version: //p' "$W/DEBIAN/control")
-WS=$W/usr/src/kite-iwlwifi-$WV
-check "kite-wifi-channels: the DKMS source folder and dkms.conf carry the package's version" bash -c \
-    "[ -d '$WS' ] && grep -qx 'PACKAGE_VERSION=\"$WV\"' '$WS/dkms.conf' && grep -qx 'VER=$WV' '$W/DEBIAN/postinst' && [ \$(ls -d '$W'/usr/src/kite-iwlwifi-* | wc -l) = 1 ]"
+# The DKMS module has its own version (it changes only with the patch, so a
+# new package version does not rebuild the driver for nothing).
+WS=$(ls -d "$W"/usr/src/kite-iwlwifi-* | head -n1)
+WV=${WS##*/kite-iwlwifi-}
+check "kite-wifi-channels: one DKMS source folder; dkms.conf and postinst carry its version" bash -c \
+    "[ \$(ls -d '$W'/usr/src/kite-iwlwifi-* | wc -l) = 1 ] && grep -qx 'PACKAGE_VERSION=\"$WV\"' '$WS/dkms.conf' && grep -qx 'VER=$WV' '$W/DEBIAN/postinst'"
+check "kite-wifi-channels: status --keys gives Settings its key=value lines" bash -c \
+    "grep -q 'status) if \\[ \"\\\${2:-}\" = \"--keys\" \\]' '$W/usr/sbin/kite-wifi-channels' && for k in setting driver param rules channels5 kernel built secureboot key; do grep -q \"echo \\\"\$k=\" '$W/usr/sbin/kite-wifi-channels' || exit 1; done"
 check "kite-wifi-channels: rebuilt on every kernel (AUTOINSTALL) and when /usr/src changes (trigger)" bash -c \
     "grep -qx 'AUTOINSTALL=\"yes\"' '$WS/dkms.conf' && grep -qx 'interest-noawait /usr/src' '$W/DEBIAN/triggers' && grep -q 'triggered)' '$W/DEBIAN/postinst'"
 check "kite-wifi-channels: the three driver parts are built together into updates/dkms" bash -c \

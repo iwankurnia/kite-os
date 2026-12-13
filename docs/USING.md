@@ -267,9 +267,12 @@ just works).
   channels** (or `sudo kite-update --add kite-wifi-channels`) builds a copy
   of Intel's driver that follows a country you choose instead (US to start
   with); it is built again by itself after every kernel update.
-  `kite-wifi-channels` says what the card uses now;
-  `sudo kite-wifi-channels set XX` picks another country, `set off` gives the
-  choice back to the card. Using another country's channels may not be
+  **Settings → Network → Wi-Fi channels** shows what the card uses now (the
+  country, the 5 GHz channels it may use, whether the driver is built for
+  this kernel) and **Change…** picks another country or gives the choice
+  back to the card.
+  The same from a terminal: `kite-wifi-channels`,
+  `sudo kite-wifi-channels set XX`, `sudo kite-wifi-channels set off`. Using another country's channels may not be
   allowed where you are. With Secure Boot on, enrol DKMS's key first
   (`kite-wifi-channels` says how); until then the card keeps Intel's rules.
 
