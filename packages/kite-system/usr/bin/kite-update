@@ -9,7 +9,7 @@ KiteOS release of this computer's line on GitHub.
   kite-update --previous  go back to the KiteOS packages installed before
                           the last update (or the release before this one)
   kite-update --add PACKAGE     install an optional part of KiteOS (EXTRAS,
-                                e.g. kite-phone) from the installed release
+                                e.g. kite-phone, kite-firewall) from the installed release
   kite-update --remove PACKAGE  remove an optional part again
 
 KiteOS 2.x follows the newest full release of KiteOS 2 or later (a later
@@ -74,7 +74,7 @@ RELEASE_FILE = os.environ.get("KITE_RELEASE_FILE", "/var/lib/kite/release")
 # Optional parts of KiteOS: on the releases, not on the ISO, installed by
 # choice (App Centre's KiteOS extras, --add) and then kept up to date like
 # every kite-* package.
-EXTRAS = ("kite-phone", "kite-wifi-channels")
+EXTRAS = ("kite-phone", "kite-wifi-channels", "kite-firewall")
 # Parts KiteOS no longer has (owner, 2026-12-10: "drop waydroid support
 # altogether": the Android Subsystem, kite-android, with Waydroid from
 # Debian's backports). An update takes them off a computer that still has

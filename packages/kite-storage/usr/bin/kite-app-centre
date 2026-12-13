@@ -856,6 +856,11 @@ KITE_EXTRAS = (
     ("kite-wifi-channels", "Wi-Fi channels",
      "Lets an Intel Wi-Fi card use another country's channel rules, for 5 GHz networks it cannot see",
      "network-wireless", ["/usr/bin/kite-settings", "network"]),
+    # (owner, 2026-12-13) Windows-style incoming firewall: opt-in, not on
+    # the ISO and not on by default (owner's choice in the plan).
+    ("kite-firewall", "Firewall",
+     "Blocks connections coming in to this computer unless you allow them, network by network",
+     "kite-firewall", ["/usr/lib/kite/firewall/kite-firewall"]),
 )
 # (The Android Subsystem was here until 2026-12-10, when the
 # owner dropped Waydroid from KiteOS; kite-update removes it where it is.)

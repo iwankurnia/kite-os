@@ -87,6 +87,9 @@ rm -f live/config/packages.chroot/kite-phone_*.deb
 # Wi-Fi channels is opt-in too: it brings DKMS, a compiler and the kernel's
 # source (about 400 MB) and changes which channels the Wi-Fi card may use.
 rm -f live/config/packages.chroot/kite-wifi-channels_*.deb
+# The Firewall is opt-in too (owner, 2026-12-13): added from App Centre's
+# KiteOS extras, never on a fresh install by itself.
+rm -f live/config/packages.chroot/kite-firewall_*.deb
 
 # The installer shows the release version: the tag's (tag builds set
 # KITE_VERSION=1.2.3), else the version of the desktop on the ISO

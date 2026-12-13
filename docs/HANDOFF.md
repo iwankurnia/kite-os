@@ -2171,6 +2171,70 @@ and iwlmvm's `lar_disable` parameter is gone.
   `fill()` (test_settings_pages.py). **Not on screen:** the Change… dialog, the pkexec prompt, a real switch from
   the card.
 
+## Firewall (2026-12-13, merged to v2.x: new opt-in package kite-firewall 1.0.0, kite-shell 2.1.37 (its icon), kite-system 1.5.9, kite-storage 1.3.5)
+
+A Windows-style incoming firewall as its own app, **opt-in** (owner's choice): added from App Centre's
+KiteOS extras or `kite-update --add kite-firewall`, never on the ISO (`build.sh` drops the .deb from
+`packages.chroot`) and never on by itself. Removing it takes its rules away; purging takes its settings.
+
+- **Engine: one nftables table of its own, no daemon.** `table inet kite_firewall`, an `input` hook only
+  (priority filter + 10, policy drop): nothing going out and nothing forwarded is ever touched, so Docker,
+  VMs and the hotspot's own forwarding work as before. Always accepted: loopback, established/related,
+  DHCP and DHCPv6 replies, IPv6 neighbour discovery, and virtual interfaces (docker*, br-*, virbr*, veth*,
+  vmnet*, vboxnet*, podman*, …). The hotspot (`kiteap0`, or any NetworkManager "shared" connection) gets
+  DNS and DHCP. Broadcast/multicast is dropped before logging, so a busy network doesn't fill the log.
+  The table is replaced in one `nft -f` transaction (`table …; delete table …; table … {…}`): no moment
+  without rules. Rules load from `kite-firewall.service` (sysinit, Before=network-pre.target) and again from
+  the NetworkManager dispatcher on up/down/vpn-up/vpn-down (`90-kite-firewall`).
+- **Public / Private per network**, keyed by the NetworkManager connection UUID. New networks are public;
+  the Overview asks "Do you trust X?" once for a connected Wi-Fi or cable network it hasn't asked about.
+  Private adds mDNS (Let devices find this computer), ping, and apps allowed on private networks.
+- **Allowed apps**: entries are proto + port or range + where (private / all) + a name for people. Names
+  never reach the rules; ports are checked (`config.parse_ports`) before anything is written.
+- **Root helper** `/usr/lib/kite/firewall/kite-firewall-helper` through pkexec (polkit
+  `org.kiteos.firewall`, auth_admin_keep): apply, enable, disable, network, allow, remove, option, reset.
+  It validates everything, holds a lock, writes `/etc/kite/firewall.json` atomically and
+  `/run/kite/firewall/state.json` (what is loaded, per interface, and any nft error). Test overrides
+  (`KITE_FIREWALL_TEST`, `KITE_NFT`, `KITE_NMCLI`, …) are honoured only when not root.
+- **What was blocked**: the table logs dropped new connections at most 6 a minute (burst 4).
+  `kite-firewall-watch.service` (root, hardened, started by the helper only while the firewall is on; the Blocked list needs it even with notifications off)
+  reads `/dev/kmsg` from its end, finds which program listens on that port via `/proc/net/*` and the
+  socket inodes, and keeps the newest 50 in `/run/kite/firewall/blocked.json` (gone at reboot).
+- **Notification** (`kite-firewall-notify`, user session, autostart OnlyShowIn=KiteOS): watches
+  `blocked.json` with inotify. Only when a real program was listening: "python3 was blocked", buttons
+  "Allow on private networks" (or "on all networks" on a public one) and "Keep blocked"; the same app and
+  port again only after 10 minutes. Nothing for scans of closed ports (they appear under "Other attempts").
+- **App** (`org.kiteos.Firewall`): Overview, Networks, Allowed apps, Blocked, Settings; kiteui.Window with
+  the Mica title bar and a Mica side column; works down to 380 px wide (side column becomes a menu).
+  Checked headless in light, dark and narrow; Mica itself needs the real desktop (no wallpaper headless).
+- **Icon** `kite-firewall`: KiteOS's shield, blue, with a white brick wall (owner chose blue over orange;
+  the green shield with a tick stays the "secure" status icon). Drawn in `artwork/icons/kite-icons.py` and
+  shipped in kite-shell's KiteOS theme (2.1.37), not in kite-firewall, so App Centre shows it before the
+  Firewall is installed; kite-firewall depends on kite-shell (>= 2.1.37).
+- **Mica:** the side column has `alpha(@kite_page, 0.90)` over the Mica, as in Settings, Music and Task
+  Manager; without it the bare frosted wallpaper did not match the title bar (owner saw the seam).
+  Owner checked it on his screen: matches.
+- **Looking at it headless:** GTK on Wayland takes its theme, font and icons from dconf, so a run with
+  XDG_CONFIG_HOME in a scratch folder falls back to GNOME's Adwaita look. Link `~/.config/dconf` into the
+  scratch folder and set GTK_THEME, or screenshots mislead (they did here at first).
+
+**Battery cost.** No timers and no polling. With nothing blocked, nothing wakes. The watcher sleeps in
+`read()` on `/dev/kmsg`; it wakes at most 6 times a minute, and only while something is actually being
+blocked; the notifier wakes only on an inotify event. Memory measured on this laptop: notifier 30 MB RSS
+(14 MB its own, the rest shared GTK/GLib libraries), watcher about 11 MB. Rules are evaluated in the kernel
+per new incoming connection only. Measured on this laptop only, not on the Chromebook.
+
+**Tests.** `tests/test-firewall.sh` (in `run-all.sh`): settings validation, the rules text, then the
+real rules in an unprivileged network namespace (`unshare -rn`) with two namespaces and a virtual cable:
+public/private/allowed ports open or dropped, going out still works, reload over itself, off removes the
+table; the helper's commands in test mode; kernel-log parsing, listener lookup and the 50-entry list; the
+notification's words; the package's scripts. Interfaces in the namespace test are named `kt0`/`kt1`,
+because `veth*` is always accepted.
+
+**Not done / to check on the device:** installing the .deb on a real machine (pkexec prompt, the service
+at boot, the dispatcher on a real Wi-Fi switch, the watcher reading /dev/kmsg as a hardened unit), Mica on
+the real desktop, and the notification's buttons on KiteOS's notification server.
+
 ## Open to-do list
 
 0. **Now (2026-12-12):** the 2.x line (branch `v2.x`) is where work goes on.
