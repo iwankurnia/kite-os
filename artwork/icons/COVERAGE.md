@@ -13,7 +13,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 |---|---|
 | alias | 171 |
 | left to the app | 8 |
-| present | 371 |
+| present | 376 |
 
 | name | status | wanted by |
 |---|---|---|
@@ -99,6 +99,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `battery-level-100-charged-symbolic` | alias | (a) kite-shell |
 | `battery-level-100-symbolic` | present | (a) kite-shell |
 | `battery-low-symbolic` | alias | (d) spec status |
+| `battery-missing-symbolic` | present | (a) kite-shell |
 | `battery-symbolic` | alias | (a) kite-shell, (d) spec devices |
 | `blueman` | present | (b) ISO list: blueman |
 | `blueman-device` | alias | (b) ISO list: blueman |
@@ -126,7 +127,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `contact-new-symbolic` | present | (d) spec actions |
 | `cpu-symbolic` | alias | (a) kite-shell |
 | `dialog-error` | present | (c) GTK 3, (d) spec status |
-| `dialog-error-symbolic` | present | (a) kite-storage, (c) GTK 3, (d) spec status |
+| `dialog-error-symbolic` | present | (a) kite-shell, (a) kite-storage, (c) GTK 3, (d) spec status |
 | `dialog-information` | present | (c) GTK 3, (d) spec status |
 | `dialog-information-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec status |
 | `dialog-password` | present | (a) kite-storage, (c) GTK 3, (d) spec status |
@@ -245,19 +246,19 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `go-jump-symbolic` | alias | (a) kite-shell, (d) spec actions |
 | `go-last-symbolic` | present | (d) spec actions |
 | `go-next-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
-| `go-previous-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
+| `go-previous-symbolic` | present | (a) kite-shell, (a) kite-storage, (c) GTK 3, (d) spec actions |
 | `go-top-symbolic` | present | (d) spec actions |
 | `go-up-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
 | `help-about-symbolic` | alias | (a) kite-shell, (d) spec actions |
 | `help-browser` | alias | (d) spec apps |
 | `help-contents-symbolic` | alias | (d) spec actions |
-| `help-faq-symbolic` | alias | (d) spec actions |
+| `help-faq-symbolic` | alias | (a) kite-shell, (d) spec actions |
 | `image-gif` | alias | (e) .gif |
 | `image-heif` | alias | (e) .heic |
 | `image-jpeg` | alias | (e) .jpg |
 | `image-loading` | present | (d) spec status |
 | `image-loading-symbolic` | alias | (d) spec status |
-| `image-missing` | present | (c) GTK 3, (d) spec status |
+| `image-missing` | present | (a) kite-shell, (c) GTK 3, (d) spec status |
 | `image-missing-symbolic` | present | (a) kite-shell, (d) spec status |
 | `image-png` | alias | (e) .png |
 | `image-svg+xml` | alias | (e) .svg |
@@ -286,6 +287,9 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `kite-camera-timer-symbolic` | present | (a) kite-shell |
 | `kite-drivers` | present | (a) kite-system |
 | `kite-files` | present | (a) kite-shell |
+| `kite-layout-auto-symbolic` | present | (a) kite-shell |
+| `kite-layout-desktop-symbolic` | present | (a) kite-shell |
+| `kite-layout-tablet-symbolic` | present | (a) kite-shell |
 | `kite-music` | present | (a) kite-shell |
 | `kite-preview` | present | (a) kite-shell |
 | `kite-preview-adjust-symbolic` | present | (a) kite-shell |
@@ -335,6 +339,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `mail-signed-symbolic` | alias | (d) spec status |
 | `mail-signed-verified-symbolic` | alias | (d) spec status |
 | `mail-unread-symbolic` | present | (d) spec status |
+| `mark-location-symbolic` | present | (a) kite-shell |
 | `media-eject-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
 | `media-flash` | present | (d) spec devices |
 | `media-flash-symbolic` | present | (a) kite-shell, (d) spec devices |
@@ -524,14 +529,14 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `video-display-symbolic` | present | (a) kite-shell, (d) spec devices |
 | `video-mp4` | alias | (e) .mp4 |
 | `video-webm` | alias | (e) .webm |
-| `video-x-generic` | present | (d) spec mimetypes |
+| `video-x-generic` | present | (a) kite-shell, (d) spec mimetypes |
 | `video-x-generic-symbolic` | alias | (a) kite-shell |
 | `video-x-matroska` | alias | (e) .mkv |
 | `view-app-grid-symbolic` | alias | (a) kite-shell, (a) kite-storage |
 | `view-conceal-symbolic` | present | (a) kite-shell, (c) GTK 3 |
 | `view-fullscreen-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `view-grid-symbolic` | present | (a) kite-shell, (c) GTK 3 |
-| `view-list-symbolic` | present | (a) kite-shell, (c) GTK 3 |
+| `view-list-symbolic` | present | (a) kite-shell, (a) kite-storage, (c) GTK 3 |
 | `view-more-horizontal-symbolic` | present | (a) kite-shell |
 | `view-more-symbolic` | present | (a) kite-shell, (a) kite-storage, (c) GTK 3 |
 | `view-pin-symbolic` | alias | (a) kite-shell |

@@ -2647,6 +2647,21 @@ the shell (dock_autohide=true left the taskbar on its own choice, no traceback).
 dock hiding with a different choice from the taskbar in the tablet layout. Battery: no change (same shell.ini
 watch).
 
+## Layout tile: Desktop, Tablet or Auto (2026-12-14, released in 2.3.4: kite-shell 2.1.40)
+
+Owner: "3 switch toggle to layout in quick setting: Desktop, Tablet and auto ... desktop and tablet: stay on the
+layout whatever ... auto: auto detect, like now", then "like light/dark mode". The Tablet layout tile is now
+**Layout**, built as the Dark mode tile: named after the choice (Desktop / Tablet / Auto layout, new symbolic
+icons `kite-layout-desktop|tablet|auto` from artwork/icons/kite-icons.py), on while the tablet layout is in force;
+a click switches to the other layout (kept as a fixed choice), its › opens `LayoutPage` with the three. The
+choice is the new shell.ini key `kite-shell layout` (`auto` when missing or unknown), read on the first
+`tabletlayout.active()` and followed through the shell's one shell.ini watch; Reset the desktop clears it. The
+old "the tile holds until tablet mode next changes" override is gone: Auto is that behaviour, Desktop and Tablet
+ignore tablet mode. Updated machines start on Auto, as before, so no migration. Picking a layout that changes
+what is in force closes Quick settings (panel.apply_layout closes pop-ups, as the old tile did). Checked: layout
+tests with a sandboxed HOME (no pytest here); icons rendered; owner installed 2.1.40 on the Chromebook: "works".
+Battery: no change (no timer, same watch).
+
 ## Releasing
 
 Push a `v*` tag and the Build ISO workflow (`.github/workflows/build-iso.yml`)

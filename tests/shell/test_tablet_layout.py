@@ -24,36 +24,84 @@ def read(name):
 
 
 # ------------------------------------------------- when it is in force --
-def test_tablet_mode_switches_it_and_the_tile_overrides_until_the_next_change():
+def test_auto_follows_tablet_mode():
     tabletlayout.reset()
     seen = []
     tabletlayout.listeners.append(lambda: seen.append(tabletlayout.active()))
-    assert not tabletlayout.active()
+    assert tabletlayout.choice() == "auto" and not tabletlayout.active()
     tabletlayout.set_auto(True)                 # keyboard off
     assert tabletlayout.active() and seen == [True]
-    tabletlayout.toggle()                       # the tile: desktop layout by hand
+    tabletlayout.set_auto(True)                 # nothing changed: nobody told
+    assert seen == [True]
+    tabletlayout.set_auto(False)
     assert not tabletlayout.active() and seen == [True, False]
-    tabletlayout.set_auto(True)                 # nothing changed: the tile's choice holds
-    assert not tabletlayout.active()
-    tabletlayout.set_auto(False)                # keyboard on: Automatic again
-    assert not tabletlayout.active()
+    tabletlayout.reset()
+
+
+def test_desktop_and_tablet_stay_whatever_tablet_mode_says():
+    """Owner, 2026-12-14: "desktop and tablet: stay on the layout whatever in
+    desktop mode or in tablet mode; auto: auto detect, like now"."""
+    tabletlayout.reset()
+    seen = []
+    tabletlayout.listeners.append(lambda: seen.append(tabletlayout.active()))
+    tabletlayout.choose("tablet", save=False)
+    assert tabletlayout.active() and seen == [True]
     tabletlayout.set_auto(True)
-    assert tabletlayout.active()
+    tabletlayout.set_auto(False)                # a keyboard back: still tablet
+    assert tabletlayout.active() and seen == [True]
+    tabletlayout.choose("desktop", save=False)
+    tabletlayout.set_auto(True)                 # tablet mode: still desktop
+    assert not tabletlayout.active() and seen == [True, False]
+    tabletlayout.choose("auto", save=False)     # Auto again: tablet mode is on
+    assert tabletlayout.active() and seen == [True, False, True]
     tabletlayout.reset()
 
 
-def test_the_tile_works_on_a_laptop_too():
+def test_toggle_keeps_the_other_layout():
     tabletlayout.reset()
-    tabletlayout.toggle()                       # no tablet mode: on by hand
-    assert tabletlayout.active()
-    tabletlayout.toggle()                       # back: follows tablet mode again
-    assert not tabletlayout.active() and tabletlayout._override is None
+    tabletlayout.toggle()                       # `kite-shell-action tablet-layout`
+    assert tabletlayout.choice() == "tablet" and tabletlayout.active()
+    tabletlayout.set_auto(True)
+    tabletlayout.toggle()
+    assert tabletlayout.choice() == "desktop" and not tabletlayout.active()
     tabletlayout.reset()
 
 
-def test_wanted():
-    assert tabletlayout.wanted(True, None) and not tabletlayout.wanted(False, None)
-    assert tabletlayout.wanted(False, True) and not tabletlayout.wanted(True, False)
+def test_wanted_and_parse():
+    assert tabletlayout.wanted(True, "auto") and not tabletlayout.wanted(False, "auto")
+    assert tabletlayout.wanted(False, "tablet") and not tabletlayout.wanted(True, "desktop")
+    assert tabletlayout.parse(" Tablet ") == "tablet" and tabletlayout.parse(None) == "auto"
+    assert tabletlayout.parse("sideways") == "auto"
+    assert tabletlayout.label("desktop") == "Desktop layout" and tabletlayout.label("auto") == "Auto layout"
+
+
+def test_the_choice_is_read_from_shell_ini_and_followed(tmp_path, monkeypatch):
+    from kiteshell import shellconf
+    monkeypatch.setattr(shellconf, "values", lambda: {"layout": "tablet"})
+    monkeypatch.setattr(shellconf, "watch", lambda cb: None)
+    tabletlayout.reset()
+    tabletlayout._choice = None                 # not read yet
+    assert tabletlayout.choice() == "tablet" and tabletlayout.active()
+    monkeypatch.setattr(shellconf, "values", lambda: {"layout": "desktop"})
+    tabletlayout._on_keys({"layout"})           # changed elsewhere (kite-shell-config)
+    assert tabletlayout.choice() == "desktop" and not tabletlayout.active()
+    tabletlayout.reset()
+
+
+def test_quick_settings_tile_works_as_dark_mode():
+    """Owner, 2026-12-14: "like light/dark mode": the tile named after the
+    choice, a click switches, its › opens a chooser of the three."""
+    source = read("quick.py")
+    assert 'Tile(tabletlayout.TITLE, self.toggle_layout, lambda: self.show_page("layout")' in source
+    assert "class LayoutPage(Page):" in source and "tabletlayout.choose(row.key)" in source
+    assert 'self.stack.add_named(self.layout_page, "layout")' in source
+    assert "self.layout_page.entered()" in source and "self.layout_page.left()" in source
+    assert tabletlayout.CHOICES == ("desktop", "tablet", "auto")
+    for word in tabletlayout.CHOICES:
+        assert tabletlayout.EXPLAIN[word] and tabletlayout.NAMES[word]
+        icon = os.path.join(SHELL, "..", "..", "..", "share", "icons", "KiteOS", "symbolic", "status",
+                            tabletlayout.ICONS[word] + ".svg")
+        assert os.path.exists(icon), icon
 
 
 # ------------------------------------------------------- the status bar --
@@ -131,7 +179,7 @@ def test_taskbar_hands_its_right_end_over():
 def test_tablet_mode_and_the_tile_are_wired():
     assert "tabletlayout.set_auto(on)" in read("tablet.py")
     quick = read("quick.py")
-    assert "Tile(tabletlayout.TITLE, self.toggle_layout)" in quick
+    assert "Tile(tabletlayout.TITLE, self.toggle_layout" in quick
     assert "wanted.append(self.layout_tile)" in quick
 
 

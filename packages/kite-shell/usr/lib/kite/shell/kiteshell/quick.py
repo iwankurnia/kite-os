@@ -17,9 +17,13 @@
                       click connects the last one used (or disconnects), its
                       ">" opens a chooser of the VPNs, as Wi-Fi's does
     Do not disturb    only when the shell has a `do-not-disturb` action
-    Tablet layout     always: the status bar along the top and the full-screen
-                      shades (kiteshell/tabletlayout.py); on by itself in tablet
-                      mode, a tap switches it until tablet mode next changes
+    Layout            always: named after the choice (Desktop, Tablet or
+                      Auto layout; kiteshell/tabletlayout.py), on while the
+                      tablet layout is in force; as the colour-mode tile, a
+                      click switches to the other layout, its ">" opens a
+                      chooser of the three (LayoutPage). Desktop and Tablet
+                      stay whatever tablet mode says, Auto follows it; kept in
+                      shell.ini (`layout`)
     Keyboard          always: the on-screen keyboard (kiteshell/osk.py); on,
                       it slides up when a text field gets the focus; in tablet
                       mode, or with no keyboard on a touch screen, it is on
@@ -2053,6 +2057,37 @@ def _make_card(app):
             if row.key != thememode.current():
                 thememode.switch(row.key)
 
+    class LayoutPage(Page):
+        """Desktop, Tablet or Auto layout (kiteshell/tabletlayout.py), as the
+        colour-mode page: a click picks one at once; the choice is marked."""
+
+        def __init__(self, card):
+            super().__init__(card, "Layout", "appearance", "More appearance settings", switch=False)
+
+        def entered(self):
+            self.refresh()
+
+        def left(self):
+            self.clear()
+
+        def refresh(self):
+            from . import tabletlayout
+            now = tabletlayout.choice()
+            for row, word in zip(self.show_rows(list(tabletlayout.CHOICES)), tabletlayout.CHOICES):
+                row.icon.set_from_icon_name(tabletlayout.ICONS[word], Gtk.IconSize.MENU)
+                row.icon.set_pixel_size(GLYPH)
+                row.name.set_text(tabletlayout.NAMES[word])
+                row.sub.set_text(tabletlayout.EXPLAIN[word])
+                ctx = row.get_style_context()
+                if word == now:
+                    ctx.add_class("current")
+                else:
+                    ctx.remove_class("current")
+
+        def toggle_row(self, row):
+            from . import tabletlayout
+            tabletlayout.choose(row.key)
+
     class PhonesPage(Page):
         """KiteOS Phone's phones (owner, 2026-12-08: several phones, one
         connected at a time): the switch is the phone link, a click on a
@@ -2896,7 +2931,9 @@ def _make_card(app):
             self.osk.set_tooltip_text(osk.TOOLTIP)
             osk.listeners.append(self.on_tablet_change)       # Automatic (a keyboard attached or not, tablet mode) switches it by itself
             from . import tabletlayout
-            self.layout_tile = Tile(tabletlayout.TITLE, self.toggle_layout)    # always: Automatic in tablet mode, as Keyboard
+            # Desktop <-> Tablet; its › picks Desktop, Tablet or Auto (as Dark mode).
+            self.layout_tile = Tile(tabletlayout.TITLE, self.toggle_layout, lambda: self.show_page("layout"),
+                                    "Choose a layout")
             self.layout_tile.set_tooltip_text(tabletlayout.TOOLTIP)
             tabletlayout.listeners.append(self.on_tablet_change)
             from . import tablet
@@ -2954,6 +2991,8 @@ def _make_card(app):
             self.vpn_page = VpnPage(self)
             self.theme_page = ThemePage(self)
             self.stack.add_named(self.theme_page, "theme")
+            self.layout_page = LayoutPage(self)
+            self.stack.add_named(self.layout_page, "layout")
             self.power_page = PowerPage(self)
             self.stack.add_named(self.power_page, "power")
             self.stack.add_named(self.wifi_page, "wifi")
@@ -3037,6 +3076,8 @@ def _make_card(app):
                 self.vpn_page.left()
             elif old == "theme":
                 self.theme_page.left()
+            elif old == "layout":
+                self.layout_page.left()
             elif old == "power":
                 self.power_page.left()
             elif old == "hotspot":
@@ -3057,6 +3098,8 @@ def _make_card(app):
                 self.vpn_page.entered()
             elif name == "theme":
                 self.theme_page.entered()
+            elif name == "layout":
+                self.layout_page.entered()
             elif name == "power":
                 self.power_page.entered()
             elif name == "hotspot":
@@ -3212,7 +3255,8 @@ def _make_card(app):
             self.osk.set(osk.ICON, osk.TITLE, osk.is_on())
             wanted.append(self.osk)
             from . import tabletlayout
-            self.layout_tile.set(tabletlayout.ICON, tabletlayout.TITLE, tabletlayout.active())
+            layout = tabletlayout.choice()
+            self.layout_tile.set(tabletlayout.ICONS[layout], tabletlayout.label(layout), tabletlayout.active())
             wanted.append(self.layout_tile)
             from . import tablet
             if tablet.available():
@@ -3515,10 +3559,12 @@ def _make_card(app):
 
         def on_choices(self, keys):
             if ("flight_mode" in keys or "theme_mode" in keys or "osk" in keys or "osk_auto" in keys
-                    or "auto_brightness" in keys or "touch_mode" in keys) and self.is_open:
+                    or "auto_brightness" in keys or "touch_mode" in keys or "layout" in keys) and self.is_open:
                 self.refresh_tiles()
             if "theme_mode" in keys and self.is_open and self.page == "theme":
                 self.theme_page.refresh()
+            if "layout" in keys and self.is_open and self.page == "layout":
+                self.layout_page.refresh()
 
         def toggle_theme(self):
             from . import thememode

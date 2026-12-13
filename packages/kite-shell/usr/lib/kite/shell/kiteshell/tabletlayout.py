@@ -13,43 +13,105 @@
                      (kiteshell/notify.py); the taskbar keeps Start, Task view
                      and the apps
 
-When: as the on-screen keyboard's Automatic (owner: "tablet mode and quick
-setting like keyboard"). Tablet mode (kiteshell/tablet.py: the kernel's
-tablet-mode switch, or a tablet-like chassis with no keyboard) switches it on
-and off by itself; the Tablet layout tile in Quick settings switches it by
-hand, and that choice holds until tablet mode next changes, when Automatic
-takes over again. Nothing is saved: a new session starts on Automatic.
+Which (owner, 2026-12-14: "3 switch toggle ... Desktop, Tablet and auto"):
+the Layout tile in Quick settings works as Dark mode's: named after the
+choice, a click switches to the other layout, its ">" opens a chooser of three.
+
+    Desktop   the desktop layout, in tablet mode too
+    Tablet    the tablet layout, out of tablet mode too
+    Auto      tablet mode decides (kiteshell/tablet.py: the kernel's
+              tablet-mode switch, or a tablet-like chassis with no keyboard)
+
+The choice is kept as `[kite-shell] layout = desktop | tablet | auto` in
+~/.config/kite/shell.ini (missing or anything else: auto), so it holds after
+a sign-out; a change made there (kite-shell-config) is followed.
 
     from kiteshell import tabletlayout
     tabletlayout.active()            the tablet layout is in force
-    tabletlayout.listeners           callables run (no arguments) when it changes
+    tabletlayout.choice()            "desktop", "tablet" or "auto"
+    tabletlayout.choose(word)        the chooser: in force at once, then saved
+    tabletlayout.listeners           callables run (no arguments) when what is
+                                     in force or the choice changes
     tabletlayout.set_auto(on)        tablet.py: tablet mode came or went
-    tabletlayout.toggle()            the tile
+    tabletlayout.toggle()            the tile's click and `kite-shell-action
+                                     tablet-layout`: the other layout than the
+                                     one in force, kept
 
-Costs nothing: no timer, no watch of its own; it is told.
+Costs nothing: no timer; the shell's one shell.ini watch (kiteshell/shellconf)
+tells it about a change made elsewhere.
 """
+import os
 
-TITLE = "Tablet layout"
-TOOLTIP = "Status bar along the top, notifications and quick settings full screen"
+TITLE = "Layout"
+TOOLTIP = "Desktop, tablet or automatic layout"
 ICON = "input-tablet-symbolic"
+KEY = "layout"
+DESKTOP, TABLET, AUTO = "desktop", "tablet", "auto"
+CHOICES = (DESKTOP, TABLET, AUTO)              # the switch's order
+NAMES = {DESKTOP: "Desktop", TABLET: "Tablet", AUTO: "Auto"}
+ICONS = {DESKTOP: "kite-layout-desktop-symbolic", TABLET: "kite-layout-tablet-symbolic",
+         AUTO: "kite-layout-auto-symbolic"}
+EXPLAIN = {DESKTOP: "Taskbar at the bottom, also in tablet mode",
+           TABLET: "Status bar along the top, also with a keyboard",
+           AUTO: "The tablet layout in tablet mode"}
+SHELL_CONFIG = os.environ.get("KITE_SHELL_CONFIG_BIN", "kite-shell-config")
 
 _auto = False           # tablet mode
-_override = None        # the tile, tapped: True, False or None (follow tablet mode)
+_choice = None          # DESKTOP, TABLET or AUTO; None: not read from shell.ini yet
 listeners = []
 
 
-def wanted(auto, override):
-    """In force or not: the tile's choice while there is one, else tablet mode."""
-    return bool(auto) if override is None else bool(override)
+def parse(value):
+    """shell.ini's word as a choice: anything unknown is Auto."""
+    value = str(value or "").strip().lower()
+    return value if value in CHOICES else AUTO
+
+
+def wanted(auto, choice):
+    """In force or not: the fixed choice, else tablet mode."""
+    if choice == DESKTOP:
+        return False
+    if choice == TABLET:
+        return True
+    return bool(auto)
+
+
+def label(choice):
+    """The words under the switch."""
+    return "%s layout" % NAMES[choice] if choice in (DESKTOP, TABLET) else "Auto layout"
+
+
+def _load():
+    global _choice
+    if _choice is not None:
+        return
+    _choice = AUTO
+    try:
+        from . import shellconf
+        _choice = parse(shellconf.values().get(KEY))
+        shellconf.watch(_on_keys)
+    except Exception as e:                      # no file, no Gio: Auto
+        print("kiteshell.tabletlayout: %s: %s" % (type(e).__name__, e), flush=True)
+
+
+def _on_keys(keys):
+    """shell.ini changed: follow a choice made elsewhere."""
+    if KEY not in keys:
+        return
+    from . import shellconf
+    _set(parse(shellconf.values().get(KEY)))
+
+
+def choice():
+    _load()
+    return _choice
 
 
 def active():
-    return wanted(_auto, _override)
+    return wanted(_auto, choice())
 
 
-def _changed(before):
-    if active() == before:
-        return
+def _notify():
     for fn in list(listeners):
         try:
             fn()
@@ -57,35 +119,57 @@ def _changed(before):
             print("kiteshell.tabletlayout: %s: %s" % (type(e).__name__, e), flush=True)
 
 
+def _set(word):
+    """Put WORD in force; True when the choice changed."""
+    global _choice
+    _load()
+    word = parse(word)
+    if word == _choice:
+        return False
+    _choice = word
+    _notify()
+    return True
+
+
+def _save(word):
+    try:
+        from gi.repository import Gio, GLib
+        try:
+            Gio.Subprocess.new([SHELL_CONFIG, "set", "kite-shell", KEY, word],
+                               Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
+        except GLib.Error as e:
+            print("kiteshell.tabletlayout: %s" % e.message, flush=True)
+    except ImportError:
+        pass
+
+
+def choose(word, save=True):
+    """The chooser: WORD (desktop, tablet or auto) in force at once, then kept."""
+    word = parse(word)
+    if _set(word) and save:
+        _save(word)
+
+
 def set_auto(on):
-    """Tablet mode came (ON) or went: Automatic takes over again."""
-    global _auto, _override
+    """Tablet mode came (ON) or went: it matters only on Auto."""
+    global _auto
     on = bool(on)
+    if on == _auto:
+        return
     before = active()
-    if on != _auto:
-        _override = None
     _auto = on
-    _changed(before)
-
-
-def set_override(value):
-    """The tile's choice: True, False, or None to follow tablet mode."""
-    global _override
-    before = active()
-    _override = None if value is None else bool(value)
-    _changed(before)
+    if active() != before:
+        _notify()
 
 
 def toggle():
-    """The tile: the other layout than the one in force, until tablet mode
-    next changes. Tapped back to what tablet mode says, it follows it again."""
-    want = not active()
-    set_override(None if want == bool(_auto) else want)
+    """The other layout than the one in force, kept as a fixed choice."""
+    choose(DESKTOP if active() else TABLET)
 
 
-def reset():
-    """Back to the start (tests)."""
-    global _auto, _override
+def reset(choice_word=AUTO):
+    """Back to the start (tests): nothing read from or written to shell.ini."""
+    global _auto, _choice
     _auto = False
-    _override = None
+    _choice = parse(choice_word)
     del listeners[:]

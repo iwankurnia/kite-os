@@ -907,6 +907,14 @@ sym("status", "night-light", arcp((7.2, 9), _p, _q) + arcp((10.2, 6), _p, _q)
 # the sun (an alias below), a crescent, and a ring half filled.
 sym("status", "kite-theme-dark", s_moon())
 sym("status", "kite-theme-mixed", ring(8, 8, 5.75), cut([circle(8, 8, 4.25)], poly([(2, 2), (8, 2), (8, 14), (2, 14)])))
+# The Layout switch in quick settings (kiteshell/tabletlayout.py): a screen
+# with the taskbar along its bottom, a tablet with the status bar along its
+# top, and Auto as the ring with an A of Auto brightness.
+sym("status", "kite-layout-desktop", s_screen() + line(4.5, 8.5, 11.5, 8.5) + line(8, 11.2, 8, 13.4)
+    + line(5.2, 13.6, 10.8, 13.6))
+sym("status", "kite-layout-tablet", box(1, 3, 14, 10, 2) + line(4, 5.5, 12, 5.5) + circle(8, 10.3, 0.75))
+sym("status", "kite-layout-auto", ring(8, 8, 6.25)
+    + pline([(6.1, 10.7), (8, 5.3), (9.9, 10.7)]) + line(6.9, 9.0, 9.1, 9.0))
 sym("status", "notifications", s_bell())
 sym("status", "notifications-disabled", slashed(s_bell()))
 sym("status", "power-profile-power-saver",
