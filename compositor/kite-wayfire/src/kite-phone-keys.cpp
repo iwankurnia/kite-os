@@ -37,6 +37,9 @@
 // movement or a click stops a glide. A mouse wheel is left as it is, and so
 // is scrolling with a modifier held.
 //
+// A phone window's frame callbacks are kept coming under its own opaque
+// picture (kite-phone-frames.hpp has why).
+//
 // Battery: a few comparisons per key press and per scroll event; the repeat
 // timer runs only while Ctrl+Up / Ctrl+Down is held in a phone window, the
 // glide's 16 ms timer only while a glide is on (1.5 s at most).
@@ -62,6 +65,7 @@ extern "C" {
 }
 
 #include "kite-phone-back.hpp"
+#include "kite-phone-frames.hpp"
 #include "kite-phone-glide.hpp"
 #include "kite-phone-keymap.hpp"
 
@@ -77,6 +81,7 @@ class phone_keys_t : public wf::plugin_interface_t
     wf::wl_timer<false> delay;
     wf::wl_timer<true> repeat;
     wf::wl_idle_call back_later;
+    kite::phone_frames::frames_t frames;   // frame callbacks under the phone's picture
     std::weak_ptr<wf::toplevel_view_interface_t> back_view;
 
     static constexpr double STEP = 15.0;       // one wheel notch, as libinput reports it
@@ -116,6 +121,7 @@ class phone_keys_t : public wf::plugin_interface_t
         wf::get_core().connect(&on_motion);
         wf::get_core().connect(&on_motion_absolute);
         wf::get_core().connect(&on_button);
+        frames.init();
     }
 
     void fini() override
@@ -126,6 +132,7 @@ class phone_keys_t : public wf::plugin_interface_t
         on_motion.disconnect();
         on_motion_absolute.disconnect();
         on_button.disconnect();
+        frames.fini();
         back_later.disconnect();
         stop_glide();
         stop();

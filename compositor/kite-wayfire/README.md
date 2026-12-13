@@ -7,6 +7,17 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## Phone windows keep drawing under their own picture (0.5.32, 2026-12-13)
+
+`kite-phone-keys` sends a KiteOS Phone window (`kite-phone-window`) its frame
+callbacks 16 ms after each commit of its own surface (`kite-phone-frames.hpp`).
+The phone's picture is an opaque waylandsink subsurface covering the whole
+GTK window, so with `enable_opaque_region_damage_optimizations` (2.1.36)
+Wayfire counted the window as covered and stopped its frame callbacks; GTK 3
+then never applied a new size (the phone's display did not follow a resize)
+and Edit keys... never appeared. Battery: nothing while the window's GTK side
+is still; one timer per GTK commit while it resizes or the editor is open.
+
 ## Task view close buttons for a finger (0.5.31, 2026-12-13)
 
 `kite-scale-titles` gives every window in Task view its close button while a

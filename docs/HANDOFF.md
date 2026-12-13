@@ -1783,6 +1783,33 @@ desktop counted as visible (`src/view/wlr-surface-node.cpp`, `compute_visibility
 - **Caveat (Wayfire's own note):** an app that marks a region opaque but draws it translucent would hide
   the window under it from updates there. GTK, Chromium and Electron set opaque regions correctly; frosted
   KiteOS surfaces are layer-shell (blur), not opaque.
+
+## Phone windows keep drawing under their own picture (2026-12-13, kite-wayfire-plugins 0.5.32, not released)
+
+Owner, on the Fujitsu: a phone app's window could not be resized (the picture stayed at its first size)
+and Edit keys... from the title bar's keyboard button never showed. Both since covered windows rest
+(2.1.36). Cause: `kite-phone-window` draws the phone's picture with GStreamer's waylandsink on an
+**opaque subsurface covering the whole GTK window**, so with
+`enable_opaque_region_damage_optimizations` Wayfire subtracts it from the window under it, finds
+nothing visible and sends that window no `wl_surface.frame`. GTK 3 lays out and draws only when a
+frame callback comes: the configure for the new size was never applied (no size-allocate, no
+RESIZE_DISPLAY to the phone; the phone's virtual display stayed 392 x 776 under a 588-wide window) and
+the key editor, a subsurface of the window, never appeared because the window never committed again.
+The picture kept playing because it is the subsurface's own. Mapped keys themselves worked.
+- **Proof, live on the Fujitsu** (instrumented copy of the window from a scratch folder): with the
+  picture rectangle 2 px short of the window's bottom, the resize reached the phone at once
+  (598 x 667) and the editor showed with its markers; a plain GTK window resized fine.
+- **Fix** (`src/kite-phone-frames.hpp`, part of kite-phone-keys, so no wayfire.ini change): after every
+  commit of a phone window's own surface (`is_phone_view`), its frame callbacks are sent 16 ms later
+  (`wlr_surface_send_frame_done`; a callback Wayfire already sent is gone, so a visible window sees no
+  change). Battery: nothing while the window's GTK side is still (almost always: the picture is the
+  subsurface's); one timer per GTK commit while it resizes or the editor is open.
+- **Tests:** tests/shell/test_covered_windows.py 4/4 with a plain run; build-compositor.yml run
+  49099668342 on wip/phone-frame-callbacks green (meson 12/12). That build is installed on the Fujitsu;
+  after a sign-out the owner checked resizing and Edit keys: "all works".
+- **Ships** in the next full release as kite-wayfire-plugins 0.5.32 (build-compositor.yml first).
+- QR pairing, reported in the same breath, worked in a live try (an Infinix X6886 paired from its
+  `_adb-tls-pairing._tcp` announcement and connected); the earlier failure was not seen.
 - **Battery:** saves; nothing new runs. Covered windows stop drawing (and stop making the compositor
   draw) until part of them shows again.
 

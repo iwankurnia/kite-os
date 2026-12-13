@@ -52,3 +52,18 @@ def test_shell_needs_the_plugins_with_live_previews():
     as_tuple = lambda v: tuple(int(p) for p in v.split("."))
     assert as_tuple(need) >= (0, 5, 29)
     assert as_tuple(have) >= as_tuple(need)
+
+
+def test_phone_windows_keep_frame_callbacks():
+    """A KiteOS Phone window's picture is an opaque subsurface over its whole
+    GTK window, so the window counted as covered and froze: no resize, no key
+    editor (Fujitsu, 2026-12-13). kite-phone-keys sends its frame callbacks
+    after each commit of its own surface."""
+    frames = read(SRC, "src", "kite-phone-frames.hpp")
+    assert "surface->events.commit" in frames
+    assert "wlr_surface_send_frame_done" in frames
+    assert "is_phone_view(view)" in frames          # phone windows only
+    assert "view_unmapped_signal" in frames         # forgotten when they close
+    keys = read(SRC, "src", "kite-phone-keys.cpp")
+    assert '#include "kite-phone-frames.hpp"' in keys
+    assert "frames.init();" in keys and "frames.fini();" in keys
