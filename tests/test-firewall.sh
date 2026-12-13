@@ -227,10 +227,12 @@ check "not root and not in test mode: refused (4)" test "$rc" = 4
 
 echo "== what was blocked"
 mkdir -p "$T/proc/net" "$T/proc/4242/fd" "$T/proc/77/fd"
-printf '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n' > "$T/proc/net/tcp"
-printf '   0: 00000000:1F40 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12345 1\n' >> "$T/proc/net/tcp"
-printf '   1: 0100007F:1F41 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12346 1\n' >> "$T/proc/net/tcp"
-printf '   2: 00000000:01BD 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 55555 1\n' >> "$T/proc/net/tcp"
+{   # 8000 on every address, 8001 on 127.0.0.1 only, 445 (Samba)
+    printf '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n'
+    printf '   0: 00000000:1F40 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12345 1\n'
+    printf '   1: 0100007F:1F41 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12346 1\n'
+    printf '   2: 00000000:01BD 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 55555 1\n'
+} > "$T/proc/net/tcp"
 head -1 "$T/proc/net/tcp" > "$T/proc/net/tcp6"; cp "$T/proc/net/tcp6" "$T/proc/net/udp"; cp "$T/proc/net/tcp6" "$T/proc/net/udp6"
 echo python3 > "$T/proc/4242/comm"; ln -s 'socket:[12345]' "$T/proc/4242/fd/3"
 echo smbd > "$T/proc/77/comm"; ln -s 'socket:[55555]' "$T/proc/77/fd/9"

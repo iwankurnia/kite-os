@@ -191,7 +191,7 @@ check "kite-phone restarts a running phone agent after an update" bash -c \
 W=$REPO/packages/kite-wifi-channels
 # The DKMS module has its own version (it changes only with the patch, so a
 # new package version does not rebuild the driver for nothing).
-WS=$(ls -d "$W"/usr/src/kite-iwlwifi-* | head -n1)
+WS=$(find "$W/usr/src" -maxdepth 1 -name 'kite-iwlwifi-*' | sort | head -n1)
 WV=${WS##*/kite-iwlwifi-}
 check "kite-wifi-channels: one DKMS source folder; dkms.conf and postinst carry its version" bash -c \
     "[ \$(ls -d '$W'/usr/src/kite-iwlwifi-* | wc -l) = 1 ] && grep -qx 'PACKAGE_VERSION=\"$WV\"' '$WS/dkms.conf' && grep -qx 'VER=$WV' '$W/DEBIAN/postinst'"

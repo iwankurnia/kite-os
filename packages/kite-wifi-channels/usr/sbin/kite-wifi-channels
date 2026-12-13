@@ -81,7 +81,7 @@ status() {
     if [ ! -d /sys/module/iwlmvm ]; then
         say "Driver:         no Intel Wi-Fi card that uses iwlmvm is in use"
     elif [ -e "$PARAM" ]; then
-        say "Driver:         KiteOS's (kite-iwlwifi), country $(cat "$PARAM" 2>/dev/null | tr -d '\n' | sed 's/^$/not set/')"
+        say "Driver:         KiteOS's (kite-iwlwifi), country $(tr -d '\n' 2>/dev/null < "$PARAM" | sed 's/^$/not set/')"
     else
         say "Driver:         the kernel's own (Intel's channel rules); see Built below"
     fi
