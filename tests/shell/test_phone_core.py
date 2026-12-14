@@ -780,16 +780,19 @@ def test_scrcpy_lines_come_as_they_are_written():
     assert sessions.line_buffered(["scrcpy"], lambda n: None) == ["scrcpy"]
 
 
-def test_phone_settings_can_restart_the_phone_link():
-    """Phone settings > Restart the phone link (owner, 2026-12-10): the agent's
-    user service, run off the main loop, the button busy until it is back."""
+def test_front_page_can_restart_the_phone_link():
+    """Restart the phone link (owner, 2026-12-10; moved from Phone settings to
+    the front page above Phone settings, 2026-12-15): the agent's user
+    service, run off the main loop, the button busy until it is back."""
     with open(os.path.join(PHONE, "kite-phone"), encoding="utf-8") as f:
         app = f.read()
     assert 'RESTART_COMMAND = ["systemctl", "--user", "restart", "kite-phoned.service"]' in app
-    assert '"Restart the phone link"' in app and "control=self.restart_button" in app
+    front = app[app.index("def build_main") if "def build_main" in app else 0:app.index("def build_settings")]
+    assert 'pill_button("Restart the phone link"' in front and "foot.pack_start(self.restart_button" in front
+    assert "control=self.restart_button" not in app      # no longer a Phone settings row
     body = app[app.index("def on_restart_link"):app.index("def show_state_line")]
     assert "Gio.Subprocess.new(RESTART_COMMAND" in body and "wait_check_async" in body
-    assert 'set_label("Restarting...")' in body and "set_sensitive(False)" in body
+    assert 'restart_label.set_text("Restarting the phone link...")' in body and "set_sensitive(False)" in body
     assert "subprocess.run" not in body          # never blocks the window
     # the unit it restarts is the one the package ships
     unit = os.path.join(ROOT, "packages", "kite-phone", "usr", "lib", "systemd", "user", "kite-phoned.service")
