@@ -21,6 +21,10 @@ PHONE_DOWNLOADS = "/sdcard/Download"
 PHONE_HOME = "/sdcard"
 # where Files may go on the phone: its shared storage and memory cards
 PHONE_ROOTS = ("/sdcard", "/storage")
+# memory cards and USB drives (owner, 2026-12-15: the Files tab shows the
+# microSD card too): Android's public volumes, mounted at /storage/<id>;
+# block major 179 is an SD/MMC card, anything else a USB drive
+CARD_MAJOR = "179"
 PULL_TIMEOUT = 30 * 60          # a long video over Wi-Fi
 INSTALL_TIMEOUT = 10 * 60
 
@@ -73,6 +77,35 @@ def parse_listing(text, folder):
                     "size": int(size), "mtime": int(mtime)})
     out.sort(key=lambda e: (not e["dir"], e["name"].lower()))
     return out
+
+
+def parse_volumes(text):
+    """`sm list-volumes public` lines ("public:179,2 mounted 6AB8-DE0D") ->
+    [{path, name, icon}] for each mounted memory card or USB drive, in order;
+    a second of a kind is numbered ("SD card 2")."""
+    out, seen = [], {}
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if len(parts) < 3 or not parts[0].startswith("public:") or parts[1] != "mounted":
+            continue
+        uuid = parts[2]
+        if uuid == "null" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", uuid):
+            continue
+        kind = "SD card" if parts[0][len("public:"):].split(",")[0] == CARD_MAJOR else "USB drive"
+        seen[kind] = seen.get(kind, 0) + 1
+        out.append({"path": "/storage/" + uuid, "name": kind if seen[kind] == 1 else "%s %d" % (kind, seen[kind]),
+                    "icon": "media-flash-symbolic" if kind == "SD card" else "drive-removable-media-symbolic"})
+    return out
+
+
+def kept_path(path):
+    """A folder Files never deletes: a storage root (the phone's, a card's)
+    or its Android folder."""
+    norm = os.path.normpath(path)
+    if norm in PHONE_ROOTS + ("/sdcard/Android", "/storage/emulated", "/storage/emulated/0",
+                              "/storage/emulated/0/Android"):
+        return True
+    return re.fullmatch(r"/storage/[^/]+(/Android)?", norm) is not None
 
 
 def human_size(n):
@@ -195,6 +228,12 @@ class Library:
                                   "cd %s" % (q, q), serial=self.serial, timeout=30)
         return parse_listing(out, folder) if rc == 0 else None
 
+    def volumes(self):
+        """The phone's memory cards and USB drives ([{path, name}]); none
+        when it cannot say."""
+        rc, out, _ = self.adb.run("shell", "sm", "list-volumes", "public", serial=self.serial, timeout=15)
+        return parse_volumes(out) if rc == 0 else []
+
     def pull_any(self, remote, folder, name=None):
         """A file or a whole folder from the phone into FOLDER (a new name if
         one is taken): its path here, or None."""
@@ -243,7 +282,7 @@ class Library:
 
     def delete(self, path):
         """Delete a file or a folder with all in it, on the phone (no bin there)."""
-        if not phone_path_ok(path) or os.path.normpath(path) in PHONE_ROOTS + ("/sdcard/Android",):
+        if not phone_path_ok(path) or kept_path(path):
             return False
         rc, _out, _err = self.adb.run("shell", "rm", "-rf", "--", shlex.quote(path),
                                       serial=self.serial, timeout=120)

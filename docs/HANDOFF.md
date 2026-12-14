@@ -2805,3 +2805,18 @@ pill with view-refresh-symbolic at the foot of the phone column, above Phone set
 words are its tooltip; while busy its label (`restart_label`) reads "Restarting the phone link...". Same
 `RESTART_COMMAND`, no battery cost. Installed and tried by the owner on the Chromebook (1.3.8 from a local build).
 Applied the same day to KiteOS Phone for Windows and for macOS (see their repos' release notes).
+
+## Phone Files tab: microSD card, copy progress, menu hover (2026-12-15, KiteOS 2.3.7: kite-phone 1.3.9)
+
+Owner, three asks in one sitting. (1) The Files tab reads the phone's public volumes once on opening and on rescan
+(`sm list-volumes public`; block major 179 = SD card, else USB drive; `library.parse_volumes`, `Library.volumes`); a
+line under the title (`crumbs`) holds a flat pill naming the storage (phone-symbolic / media-flash-symbolic) whose
+menu switches storage, and the path as "› DCIM › 100IMAGE" (he asked for it under the title: beside it the path was
+squeezed to "..."). `library.kept_path` keeps every storage root and its Android folder from Delete. (2)
+`Page.copy_progress(verb, n)` shows a bar at the page's foot for copies of two or more files (Photos save/send/drag,
+Files send/drag), counting files as each ends; `each_with` steps sequential loops, `DragOut(step=)` the parallel
+drag copies. (3) `menu_button` clears PRELIGHT|ACTIVE on the menu's hide (the open menu held the pointer, so the
+button never saw it leave), as the tray's `on_menu_hidden`. Checked on the Chromebook against his SH-M33 with a
+card (/storage/6AB8-DE0D): a scripted copy of the app (APP_ID swapped, grim shots) browsed the card, sent 15 x 3 MB
+with the bar counting, deleted the test folder. Battery: one adb call per tab open/rescan, nothing while idle. The
+"negative dimensions" GTK warnings (KitePhoneLean) predate this. Windows 1.1.6 and macOS 1.0.4 carry the same.

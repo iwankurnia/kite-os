@@ -160,11 +160,11 @@ def small_search(placeholder):
     return entry
 
 
-def menu_button(icon, tooltip, items):
-    """An icon button whose menu opens under it. ITEMS() gives its entries:
-    (label, callback), (label, callback, ticked) for a tick, (label,
+def menu_button(icon, tooltip, items, button=None):
+    """An icon button (or BUTTON) whose menu opens under it. ITEMS() gives its
+    entries: (label, callback), (label, callback, ticked) for a tick, (label,
     callback, ticked, True) for one of a choice, None for a line."""
-    button = kiteui.round_button(icon, tooltip, compact=True)
+    button = button or kiteui.round_button(icon, tooltip, compact=True)
 
     def pop(_b):
         menu = Gtk.Menu()
@@ -183,6 +183,11 @@ def menu_button(icon, tooltip, items):
             menu.append(entry)
         menu.attach_to_widget(button, None)
         menu.connect("deactivate", lambda m: GLib.idle_add(m.destroy))
+        # the open menu holds the pointer, so the button never hears it (or a
+        # finger) leave and kept its hover look after (owner, 2026-12-15, as
+        # the tray's on_menu_hidden): drop it when the menu goes
+        menu.connect("hide", lambda _m: button.unset_state_flags(
+            Gtk.StateFlags.PRELIGHT | Gtk.StateFlags.ACTIVE))
         menu.show_all()
         menu.popup_at_widget(button, Gdk.Gravity.SOUTH_EAST, Gdk.Gravity.NORTH_EAST, None)
     button.connect("clicked", pop)
@@ -202,14 +207,16 @@ class DragOut:
     handed over as files when they are dropped (the window keeps drawing
     while the drop waits for the copy)."""
 
-    def __init__(self, jobs):
+    def __init__(self, jobs, step=None):
         self.paths, self.pending, self.failed = [], len(jobs), 0
+        self.step = step or (lambda: None)      # Page.copy_progress's, as each copy ends
         for job in jobs:
             kiteui.run_async(job, done=self.done, failed=self.fail)
 
     def done(self, path):
         debug("drag copy done", path)
         self.pending -= 1
+        self.step()
         if path:
             self.paths.append(path)
         else:
@@ -218,6 +225,7 @@ class DragOut:
     def fail(self, _e):
         debug("drag copy failed", _e)
         self.pending -= 1
+        self.step()
         self.failed += 1
         return False
 
@@ -238,6 +246,18 @@ class Page(Gtk.Box):
         self.lib = None
         self.key = None
         self.shown = False
+        # copies of several files (owner, 2026-12-15: "when copy many files,
+        # please show progress bar"): a bar at the page's foot, counting
+        # files as each ends; copies at once add up in one bar
+        self.copy_total = self.copy_done = 0
+        self.copy_verb = ""
+        self.copy_bar = Gtk.ProgressBar(show_text=True)
+        self.copy_bar.set_margin_start(24)
+        self.copy_bar.set_margin_end(24)
+        self.copy_bar.set_margin_top(8)
+        self.copy_bar.set_margin_bottom(14)
+        self.copy_bar.set_no_show_all(True)
+        self.pack_end(self.copy_bar, False, False, 0)
 
     def set_phone(self, phone):
         """The phone (GetState's) or None. The same phone reached under
@@ -273,6 +293,42 @@ class Page(Gtk.Box):
 
     def note(self, text, kind=None):
         self.win.show_banner(text, kind)
+
+    def copy_progress(self, verb, n):
+        """For a copy of N files (two or more) the bar shows; the step()
+        returned is called on the main loop as each file ends (one copy:
+        no bar, the banner says it)."""
+        if n < 2:
+            return lambda: None
+        self.copy_total += n
+        self.copy_verb = verb
+        self.show_copy()
+
+        def step():
+            self.copy_done += 1
+            if self.copy_done >= self.copy_total:
+                self.copy_total = self.copy_done = 0
+            self.show_copy()
+        return step
+
+    def show_copy(self):
+        if not self.copy_total:
+            self.copy_bar.hide()
+            return
+        self.copy_bar.set_fraction(self.copy_done / self.copy_total)
+        self.copy_bar.set_text("%s: %d of %d" % (self.copy_verb, self.copy_done, self.copy_total))
+        self.copy_bar.show()
+
+
+def each_with(step, jobs):
+    """Run JOBS (off the main loop) one after another, STEP() on the main loop
+    after each: how many gave something."""
+    n = 0
+    for job in jobs:
+        if job():
+            n += 1
+        GLib.idle_add(lambda: (step(), False)[1])
+    return n
 
     def reset(self):
         pass
@@ -585,9 +641,10 @@ class PhotosPage(Page):
             return
         folder = os.path.join(pictures_dir(), "Phone")
         self.can_save(False)
+        step = self.copy_progress("Copying from the phone", len(items))
 
         def work():
-            return sum(1 for it in items if lib.pull(it["path"], folder, it["name"]))
+            return each_with(step, [(lambda it=it: lib.pull(it["path"], folder, it["name"])) for it in items])
 
         def done(n):
             self.can_save(True)
@@ -604,7 +661,8 @@ class PhotosPage(Page):
         if not items or lib is None:
             self.drag = None
             return
-        self.drag = DragOut([(lambda it=it: lib.cached(it)) for it in items])
+        self.drag = DragOut([(lambda it=it: lib.cached(it)) for it in items],
+                            self.copy_progress("Copying from the phone", len(items)))
         image = self.tiles.get(companion.thumb_name(items[0]))
         pb = image.get_pixbuf() if image is not None else None
         if pb is not None:
@@ -651,7 +709,8 @@ class PhotosPage(Page):
                     self.rescan()
             else:
                 self.note("%d of %d could not be sent." % (len(files) - n, len(files)), "error")
-        kiteui.run_async(lambda: sum(1 for p in files if lib.push(p)), done=done)
+        step = self.copy_progress("Sending to the phone", len(files))
+        kiteui.run_async(lambda: each_with(step, [(lambda p=p: lib.push(p)) for p in files]), done=done)
 
 
 # ----------------------------------------------------------------- Files
@@ -662,6 +721,7 @@ class FilesPage(Page):
         super().__init__(win)
         self.folder = library.PHONE_HOME
         self.entries = []
+        self.places = []                # the phone's memory cards and USB drives (library.volumes)
         self.loading = False
         self.drag = None
         head, self.count = head_row("Files", self.rescan)
@@ -670,8 +730,7 @@ class FilesPage(Page):
         self.up.connect("clicked", lambda *_: self.go(os.path.dirname(self.folder)))
         self.where = kiteui.label("", "kite-muted")
         self.where.set_ellipsize(1)                 # the start of a long path goes first
-        self.where.set_valign(Gtk.Align.END)
-        self.where.set_margin_bottom(3)
+        self.where.set_xalign(0)
         # hidden files: a switch with its name (owner, 2026-12-08)
         self.hidden = Gtk.Switch(valign=Gtk.Align.CENTER)
         self.hidden.connect("notify::active", lambda *_: self.fill())
@@ -692,9 +751,25 @@ class FilesPage(Page):
             None,
             ("New folder...", self.new_folder)])
         head.lead.remove(self.count)
-        head.lead.pack_start(self.where, True, True, 0)
         head.lead.pack_start(self.up, False, False, 0)
         head.lead.reorder_child(self.up, 0)         # before the title
+        # the phone's storage or a memory card (owner, 2026-12-15), and the
+        # folder in it, on a line of their own under the title ("make the
+        # phone/sdcard > .... path below the Files"): the button names the
+        # storage and chooses another when the phone has a card or a drive in
+        self.place = menu_button(None, None, self.place_items, button=kiteui.pill_button(
+            "Phone", icon="phone-symbolic", compact=True, flat=True))
+        self.place.set_valign(Gtk.Align.CENTER)
+        self.place.set_tooltip_text("Phone storage or memory card")
+        self.place_label = [w for w in self.place.get_child().get_children() if isinstance(w, Gtk.Label)][0]
+        self.place_icon = [w for w in self.place.get_child().get_children() if isinstance(w, Gtk.Image)][0]
+        crumbs = Gtk.Box(spacing=6)
+        crumbs.set_margin_start(16)                 # the flat button's own padding lines its icon up with the title
+        crumbs.set_margin_end(24)
+        crumbs.set_margin_bottom(8)
+        crumbs.pack_start(self.place, False, False, 0)
+        crumbs.pack_start(self.where, True, True, 0)
+        head.set_margin_bottom(2)
         full, compact = Gtk.Box(spacing=8), Gtk.Box(spacing=8)
         for w in (hidden_row, new, send):
             full.pack_start(w, False, False, 0)
@@ -702,6 +777,7 @@ class FilesPage(Page):
         compact.pack_start(send_icon, False, False, 0)
         head_tools(head, full, compact)
         self.pack_start(head, False, False, 0)
+        self.pack_start(crumbs, False, False, 0)
         # as Files here (owner, 2026-12-08): a click chooses (Ctrl or Shift
         # for more, to drag several), a double-click opens, a right-click
         # gives the menu
@@ -735,6 +811,7 @@ class FilesPage(Page):
 
     def reset(self):
         self.folder, self.entries = library.PHONE_HOME, []
+        self.places = []
         self.busy(False)
         self.card.clear()
         self.card.hide()
@@ -747,10 +824,47 @@ class FilesPage(Page):
 
     def load(self):
         if not self.entries:
+            self.read_places()
             self.go(self.folder)
 
     def rescan(self):
+        self.read_places()
         self.go(self.folder, again=True)
+
+    def read_places(self):
+        """Which memory cards and USB drives the phone has, asked when the
+        tab opens and on its rescan (one adb call, nothing while idle)."""
+        lib = self.lib
+        if lib is None:
+            return
+
+        def done(places):
+            if lib is not self.lib:
+                return
+            self.places = places or []
+            if self.place_of(self.folder)[0] is None:   # the card it showed was taken out
+                self.go(library.PHONE_HOME)
+            elif self.entries:
+                self.fill()
+        kiteui.run_async(lib.volumes, done=done, failed=lambda e: done([]))
+
+    def place_of(self, folder):
+        """(root, name) of the storage FOLDER is on, or (None, None)."""
+        v = self.place_info(folder)
+        return (v["path"], v["name"]) if v else (None, None)
+
+    def place_info(self, folder):
+        """The storage FOLDER is on ({path, name, icon}), or None."""
+        norm = os.path.normpath(folder)
+        for v in [{"path": library.PHONE_HOME, "name": "Phone", "icon": "phone-symbolic"}] + self.places:
+            if norm == v["path"] or norm.startswith(v["path"] + "/"):
+                return v
+        return None
+
+    def place_items(self):
+        root, _name = self.place_of(self.folder)
+        return [("Phone storage", lambda: self.go(library.PHONE_HOME), root == library.PHONE_HOME, True)] + [
+            (v["name"], lambda p=v["path"]: self.go(p), root == v["path"], True) for v in self.places]
 
     def go(self, folder, again=False):
         """Show FOLDER; AGAIN: the same folder read again, the list changed
@@ -779,11 +893,15 @@ class FilesPage(Page):
     def fill(self):
         self.card.clear()
         shown = [e for e in self.entries if self.hidden.get_active() or not e["name"].startswith(".")]
-        home = os.path.normpath(self.folder) == library.PHONE_HOME
-        self.where.set_text("Phone" + ("" if home else self.folder[len(library.PHONE_HOME):]
-                                       if self.folder.startswith(library.PHONE_HOME + "/") else
-                                       " · " + self.folder))
-        self.up.set_sensitive(os.path.normpath(self.folder) not in ("/storage",))
+        root, name = self.place_of(self.folder)
+        norm = os.path.normpath(self.folder)
+        info = self.place_info(self.folder) or {"name": "Phone", "icon": "phone-symbolic"}
+        self.place_label.set_text(info["name"])
+        self.place_icon.set_from_icon_name(info["icon"], Gtk.IconSize.MENU)
+        inside = norm[len(root):].strip("/") if root else norm.strip("/")
+        self.where.set_text("".join("›  %s   " % part for part in inside.split("/") if part).rstrip())
+        # Up stops at the top of the phone's storage or of a card
+        self.up.set_sensitive(root is not None and norm != root)
         self.show_empty("" if shown else "This folder is empty.")
         for e in shown:
             self.card.add_row(self.row(e))
@@ -914,7 +1032,8 @@ class FilesPage(Page):
         if self.lib is None:
             self.drag = None
             return
-        self.drag = DragOut([(lambda x=x: self.local_copy(x)) for x in entries])
+        self.drag = DragOut([(lambda x=x: self.local_copy(x)) for x in entries],
+                            self.copy_progress("Copying from the phone", len(entries)))
         Gtk.drag_set_icon_name(ctx, "folder" if entries[0]["dir"] else "text-x-generic", 0, 0)
 
     def on_drag_get(self, _row, _ctx, data, _info, _time):
@@ -953,7 +1072,9 @@ class FilesPage(Page):
                 self.note("%d of %d could not be sent." % (len(paths) - n, len(paths)), "error")
             if self.folder == folder:
                 self.go(folder, again=True)
-        kiteui.run_async(lambda: sum(1 for p in paths if lib.push_into(p, folder)), done=done)
+        step = self.copy_progress("Sending to the phone", len(paths))
+        kiteui.run_async(lambda: each_with(step, [(lambda p=p: lib.push_into(p, folder)) for p in paths]),
+                         done=done)
 
 
 # ---------------------------------------------------------------- Manage

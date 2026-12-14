@@ -419,6 +419,60 @@ def test_files_stay_in_the_phones_storage():
     assert library.safe_name("../b") == "b"
 
 
+def test_memory_cards_from_the_phones_volumes():
+    """The Files tab shows the microSD card too (owner, 2026-12-15): Android's
+    mounted public volumes, an SD/MMC card by block major 179."""
+    from kitephone import library
+    out = ("private mounted null\npublic:179,2 mounted 6AB8-DE0D\nemulated;0 mounted null\n"
+           "public:8,1 mounted 1234-ABCD\npublic:179,9 unmounted 9999-0000\npublic:8,3 mounted ../x\n"
+           "public:8,5 mounted 5555-EEEE\n")
+    assert library.parse_volumes(out) == [
+        {"path": "/storage/6AB8-DE0D", "name": "SD card", "icon": "media-flash-symbolic"},
+        {"path": "/storage/1234-ABCD", "name": "USB drive", "icon": "drive-removable-media-symbolic"},
+        {"path": "/storage/5555-EEEE", "name": "USB drive 2", "icon": "drive-removable-media-symbolic"}]
+    assert library.parse_volumes("") == [] and library.parse_volumes(None) == []
+    adb = LibAdb(runs={("shell", "sm", "list-volumes"): (0, out, "")})
+    assert library.Library(adb, "s", "p").volumes()[0]["name"] == "SD card"
+    assert library.Library(LibAdb(runs={("shell", "sm", "list-volumes"): (1, "", "no")}), "s", "p").volumes() == []
+    # a card's root and its Android folder are never deleted; what is in it may be
+    for kept in ("/storage/6AB8-DE0D", "/storage/6AB8-DE0D/Android", "/storage/emulated/0", "/storage/emulated/0/Android",
+                 "/storage/6AB8-DE0D/"):
+        assert library.kept_path(kept), kept
+    assert not library.kept_path("/storage/6AB8-DE0D/DCIM") and not library.kept_path("/sdcard/DCIM")
+    lib = library.Library(LibAdb(), "s", "p")
+    assert lib.delete("/storage/6AB8-DE0D") is False and lib.delete("/storage/6AB8-DE0D/Android") is False
+
+
+def test_files_tab_offers_the_memory_card():
+    """The storage button and the folder in it on a line under the Files
+    title (owner, 2026-12-15); the cards asked on opening and rescans (no
+    polling), Up stopping at each storage's top."""
+    with open(os.path.join(ROOT, "packages", "kite-phone", "usr", "lib", "kite", "phone", "kitephone", "pages.py"),
+              encoding="utf-8") as f:
+        pages = f.read()
+    files = pages[pages.index("class FilesPage"):]
+    assert files.index("self.pack_start(head, False, False, 0)") < files.index("self.pack_start(crumbs, False, False, 0)")
+    assert "crumbs.pack_start(self.place" in files and "crumbs.pack_start(self.where" in files
+    assert "head.lead.pack_start(self.where" not in files
+    assert "kiteui.run_async(lib.volumes" in files and "timeout_add" not in files[:files.index("def place_items")]
+    assert "self.up.set_sensitive(root is not None and norm != root)" in files
+
+
+def test_copies_of_several_files_show_a_progress_bar():
+    """Owner, 2026-12-15: "when copy many files, please show progress bar":
+    every copy of several files (Photos save, send and drag; Files send and
+    drag) counts on the page's bar."""
+    with open(os.path.join(ROOT, "packages", "kite-phone", "usr", "lib", "kite", "phone", "kitephone", "pages.py"),
+              encoding="utf-8") as f:
+        pages = f.read()
+    assert pages.count('self.copy_progress("Copying from the phone"') == 3
+    assert pages.count('self.copy_progress("Sending to the phone"') == 2
+    assert pages.count("each_with(step, [") == 3               # the loops step after each file
+    drag = pages[pages.index("class DragOut"):pages.index("class Page")]
+    assert drag.count("self.step()") == 2                      # a copy that fails counts as ended too
+    assert "if n < 2:" in pages[pages.index("def copy_progress"):pages.index("def show_copy")]
+
+
 def test_listing_folders_first():
     from kitephone import library
     out = "regular file/12/2/b.txt\ndirectory/4096/1/DCIM\nsymbolic link/9/1/x\nnonsense\ndirectory/0/0/.\n"
