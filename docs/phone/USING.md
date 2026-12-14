@@ -143,6 +143,8 @@ never really sleeps: KiteOS switches its screen off and keeps it awake underneat
 switches every display off and its apps' windows here would go black. This needs the companion 1.0.42 or newer
 (KiteOS installs it on the phone by itself) and its accessibility service on.
 
+- **Double tap** the dark screen to show the lock screen, as the power button does (companion 1.0.43 or newer).
+  A single tap, a long press or a swipe does nothing.
 - **When the computer connects** the phone locks and goes dark at once.
 - **The power button** on the dark phone shows the lock screen, as always; pressed again, or left alone until
   the screen timeout, it goes dark and locked again. Each time it goes dark the windows here pause for about half

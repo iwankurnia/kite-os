@@ -2790,3 +2790,10 @@ the same pointers.
   USB stick first; it is erased.
 - Local test runs need Linux as root (`sudo tests/run-all.sh`); on macOS or
   Windows, rely on the workflow's test job.
+
+## Double tap to wake (2026-12-14, KiteOS 2.3.6: kite-phone 1.3.7, companion 1.0.43)
+
+Companion 1.0.43's ScreenBridge watches the touchscreen with `getevent -lt` only while the panel is held dark
+(managed sleep) and lights it on two short taps (<= 300 ms each, 40-350 ms apart, within a fifth of the width), as
+the power button does. kite-phone only pins the APK (`scripts/phone-tools.conf`) and needs it (`companion.MIN_VERSION`
+43); no agent change. Tried on the emulator (console `event send`); battery: a blocked read while dark, nothing while lit.
