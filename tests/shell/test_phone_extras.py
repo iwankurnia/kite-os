@@ -576,6 +576,25 @@ def test_managed_sleep_bridge(tmp_path, monkeypatch):
     assert len(timers) == told and not a.managed(pid)
 
 
+def test_managed_phone_keeps_its_own_screen_timeout(tmp_path, monkeypatch):
+    # owner, 2026-12-14 ("let ScreenBridge time out"): a managed phone's
+    # screen timeout is not held at "never" (companion 1.0.42 keeps the app
+    # displays awake); one held before the bridge was ready goes back on READY
+    a, fake, spawned, timers = managed(tmp_path, monkeypatch)
+    pid = "aq1serial"
+    a.hold_screen_timeout(pid)                                   # not managed yet: held as before
+    assert pid in a.timeout_held
+    released = []
+    monkeypatch.setattr(a, "release_screen_timeout", lambda p, wait=False, managed=False: released.append((p, managed)))
+    a.link(pid)
+    entry = a.screens[pid]
+    a.on_screen_line(pid, entry, "READY")
+    assert released == [(pid, True)]                             # put back although windows may be open
+    a.timeout_held.discard(pid)
+    a.hold_screen_timeout(pid)                                   # managed: the phone keeps its own
+    assert pid not in a.timeout_held
+
+
 def test_managed_sleep_moves_with_the_connection_and_comes_back(tmp_path, monkeypatch):
     a, fake, spawned, timers = managed(tmp_path, monkeypatch)
     pid = "aq1serial"

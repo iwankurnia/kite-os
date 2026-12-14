@@ -532,6 +532,10 @@ class PhoneExtras:
         kind, value = what
         if kind == "ready":
             entry["ready"] = True
+            # a timeout held for windows opened before the bridge came: the
+            # phone's own back (ScreenBridge keeps the app displays awake now)
+            if phone_id in self.timeout_held:
+                self.release_screen_timeout(phone_id, managed=True)
             # dark at once when the computer connects (owner, 2026-12-14),
             # unless its own screen is shown here
             if (phone_id, sessions.SCREEN) not in self.sessions:

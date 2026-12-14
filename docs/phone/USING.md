@@ -126,7 +126,7 @@ Open **Phone** and click the gear button.
   Wireless debugging.
 - **Turn off the phone's screen:** the phone's own screen goes dark while its apps are open here. The apps keep
   running and the windows keep working. This saves the phone's battery. From a terminal:
-  `phonectl set screen-off on`. With the companion 1.0.41 or newer the phone is dark anyway (see
+  `phonectl set screen-off on`. With the companion 1.0.42 or newer the phone is dark anyway (see
   [When the phone is locked](#when-the-phone-is-locked)), and this matters only before its setup is finished.
 - **Play the phone's sound here:** the first window carries the phone's sound. Turn it off to keep the sound
   on the phone; it applies to apps opened after the change. From a terminal: `phonectl set sound off`.
@@ -140,16 +140,17 @@ Open **Phone** and click the gear button.
 While the computer is connected, the phone looks and behaves as usual: it goes dark after its own screen
 timeout, the power button switches it off and on, and it is locked with your PIN, pattern or fingerprint. But it
 never really sleeps: KiteOS switches its screen off and keeps it awake underneath, because a sleeping phone
-switches every display off and its apps' windows here would go black. This needs the companion 1.0.41 or newer
+switches every display off and its apps' windows here would go black. This needs the companion 1.0.42 or newer
 (KiteOS installs it on the phone by itself) and its accessibility service on.
 
 - **When the computer connects** the phone locks and goes dark at once.
 - **The power button** on the dark phone shows the lock screen, as always; pressed again, or left alone until
   the screen timeout, it goes dark and locked again. Each time it goes dark the windows here pause for about half
   a second.
-- **While any of its apps is open here** the phone's screen timeout is held at its longest (each app's window
-  would otherwise go black after it), and put back when the last window closes. Meanwhile a phone you have
-  unlocked stays lit until you press the power button.
+- **Its apps' windows here never time out**, even left idle: on some phones each app shown here has a sleep
+  timer of its own, and the companion keeps those awake. The phone itself keeps its own screen timeout. (Before
+  the companion's setup on the phone is finished, KiteOS holds the phone's screen timeout at its longest while
+  a window is open instead, and puts it back when the last one closes.)
 - **The phone's own screen** in a window here shows the lock screen and works while the phone stays dark.
 - **A protected video** moved to the phone lights its screen; it goes dark again when the video comes back here.
 - **When the computer goes away** (you disconnect, switch Phone off or sign out) the phone goes to sleep for
@@ -175,5 +176,5 @@ would stay empty. KiteOS tells you when that is the case.
 
 - One phone connected at a time (several can be paired).
 - Android Studio's own adb takes a USB phone away from KiteOS while it runs.
-- Without the companion 1.0.41 or its accessibility service, the phone's power button puts it to sleep, and the
+- Without the companion 1.0.42 or its accessibility service, the phone's power button puts it to sleep, and the
   windows go black until you wake it.

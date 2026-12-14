@@ -981,9 +981,13 @@ class Agent(extras.PhoneExtras):
     # ------------------------------------------ the phone's screen timeout
     def hold_screen_timeout(self, phone_id):
         """The first window of the phone: its screen timeout at the longest
-        (sessions.HELD_SCREEN_TIMEOUT), its own value kept on disk first."""
+        (sessions.HELD_SCREEN_TIMEOUT), its own value kept on disk first.
+        Not under managed sleep (owner, 2026-12-14: the phone keeps its own
+        timeout): there the companion's ScreenBridge keeps the app displays
+        from timing out (companion 1.0.42), so this is only for a phone whose
+        companion setup is not finished."""
         serial = self.serial_of(phone_id)
-        if not serial or phone_id in self.timeout_held:
+        if not serial or phone_id in self.timeout_held or self.managed(phone_id):
             return
         if phone_id in self.timeout_restoring:      # the last value still going back: then
             GLib.timeout_add(500, lambda: (self.hold_screen_timeout(phone_id), False)[1])
@@ -1005,10 +1009,13 @@ class Agent(extras.PhoneExtras):
         self.adb.run("shell", "settings", "put", "system", "screen_off_timeout",
                      str(sessions.HELD_SCREEN_TIMEOUT), serial=serial, timeout=15)
 
-    def release_screen_timeout(self, phone_id, wait=False):
+    def release_screen_timeout(self, phone_id, wait=False, managed=False):
         """No window of the phone is open (or after a crash, it connects
-        again): its own screen timeout back."""
-        if any(pid == phone_id for pid, _ in self.sessions) or phone_id in self.timeout_restoring:
+        again, or MANAGED: ScreenBridge took over with windows open): its own
+        screen timeout back."""
+        if phone_id in self.timeout_restoring:
+            return
+        if not managed and any(pid == phone_id for pid, _ in self.sessions):
             return
         self.timeout_held.discard(phone_id)
         serial = self.serial_of(phone_id)
