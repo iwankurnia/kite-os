@@ -496,7 +496,7 @@ class Agent(extras.PhoneExtras):
         plays (owner, 2026-12-08: the music went on on the phone after its
         window closed), then taken off the phone's recent apps. HANDED_OVER
         (on the phone's screen for a protected video): closed there too, and
-        the KiteOS lock back."""
+        the phone locked again (on_session_end says DARK)."""
         rc, out, _ = self.adb.run("shell", status.COMMAND, serial=serial, timeout=15)
         media = status.parse(out).get("media") if rc == 0 else None
         if media and media.get("playing") and media.get("package") == package:
@@ -509,7 +509,10 @@ class Agent(extras.PhoneExtras):
     def m_MirrorScreen(self, phone_id):
         """The phone's own screen in a window (a click on the phone in the
         Phone app, or Start's "Phone screen"); the companion closes its
-        lock meanwhile (MIRROR) and shows it again when the window closes."""
+        lock meanwhile (MIRROR) and shows it again when the window closes.
+        With managed sleep a locked phone shows its lock screen there and
+        can be unlocked in the window while the phone itself stays dark;
+        closing the window locks it and puts it dark again."""
         self.need_phone(phone_id)
         self.need_tools()
         key = (phone_id, sessions.SCREEN)
@@ -902,12 +905,19 @@ class Agent(extras.PhoneExtras):
             return
         self.linked[phone_id] = GLib.timeout_add_seconds(LINK_RENEW, self.renew_link, phone_id)
         self.renew_link(phone_id)
+        # managed sleep needs the companion's service (it holds the screen
+        # while the phone is dark) and a companion new enough (extras_on)
+        serial = self.serial_of(phone_id)
+        if phone_id in self.companion_ok and serial:
+            self.screen_on(phone_id, serial)
 
     def unlink(self, phone_id, serial):
-        """Tell the companion this computer is going (its lock closes)."""
+        """Tell the companion this computer is going (its lock closes; a
+        dark phone goes to sleep for real)."""
         source = self.linked.pop(phone_id, None)
         if source is not None:
             GLib.source_remove(source)
+            self.screen_off(phone_id)
             if serial:
                 self.adb.run("shell", *companion.disconnected_args(), serial=serial, timeout=5)
 
@@ -920,7 +930,7 @@ class Agent(extras.PhoneExtras):
             streaming = any(pid == phone_id for pid, _ in self.sessions)
             args = companion.connected_args(LINK_FOR, socket.gethostname(), streaming,
                                             vibrate=self.settings.get("vibrate", True),
-                                            wifi_link=adbmod.is_wifi(serial))
+                                            wifi_link=adbmod.is_wifi(serial), dark=phone_id in self.dark)
             threading.Thread(target=self.adb.run, args=("shell", *args),
                              kwargs={"serial": serial, "timeout": 15}, daemon=True).start()
         return True
@@ -1367,6 +1377,9 @@ class Agent(extras.PhoneExtras):
         env = sessions.scrcpy_env(os.environ, s.phone_id, s.package, self.adb.path,
                                   server_path=adbmod.tool("scrcpy-server"))
         scale, room = sessions.screen()
+        # managed sleep runs the phone's panel; a window's own "screen off"
+        # would switch it on again when the window closes
+        screen_off = self.settings["screen_off"] and not self.managed(s.phone_id)
         if s.own:
             # the phone draws fewer pixels (the window's quality); the window
             # keeps its size in points
@@ -1378,7 +1391,7 @@ class Agent(extras.PhoneExtras):
         if s.package == sessions.SCREEN:
             window = sessions.new_display(self.phone_screen(s.phone_id), scale, room, follow=False)[1]
             argv = [program] + sessions.mirror_args(
-                s.serial, s.label, sessions.power_mode(), window=window, screen_off=self.settings["screen_off"],
+                s.serial, s.label, sessions.power_mode(), window=window, screen_off=screen_off,
                 codec=s.codec, encoder_options=s.encoder_options, **self.stream_settings(s.phone_id))
         else:
             argv = [program] + sessions.scrcpy_args(
@@ -1386,7 +1399,7 @@ class Agent(extras.PhoneExtras):
                 **dict(zip(("size", "window"),
                            sessions.new_display(self.phone_screen(s.phone_id), scale, room,
                                                 follow=follow))),
-                screen_off=self.settings["screen_off"],
+                screen_off=screen_off,
                 codec=s.codec, encoder_options=s.encoder_options, **self.stream_settings(s.phone_id))
         # into a pipe scrcpy keeps its lines until 4 KB are full: the frame
         # rate (once a second) came minutes late; line by line instead
@@ -1639,9 +1652,12 @@ class Agent(extras.PhoneExtras):
                 # the mirror closed: the companion's lock comes back
                 threading.Thread(target=self.adb.run, args=("shell", *companion.mirror_args(False)),
                                  kwargs={"serial": serial, "timeout": 15}, daemon=True).start()
+                self.screen_say(s.phone_id, companion.SCREEN_DARK)     # locked and dark again
             elif serial and not s.reopen:
                 threading.Thread(target=self.close_on_phone, args=(serial, s.package, s.on_phone is not None),
                                  daemon=True).start()
+                if s.on_phone is not None:
+                    self.screen_say(s.phone_id, companion.SCREEN_DARK)     # it was lit for the protected video
             if not any(p == s.phone_id and pkg != sessions.SCREEN for p, pkg in self.sessions):
                 self.unwatch_drops(s.phone_id)
             if s.on_phone is not None:
@@ -1703,7 +1719,7 @@ class Agent(extras.PhoneExtras):
 
     def to_phone(self, phone_id, package):
         """The app shows a protected video and Android drops our input: it
-        goes to the phone's own screen (the KiteOS lock out of the way) so the
+        goes to the phone's own screen (lit, to be unlocked there) so the
         owner scrolls on there; back here when it is no longer protected
         (owner, 2026-12-08)."""
         s = self.sessions.get((phone_id, package))
@@ -1722,14 +1738,16 @@ class Agent(extras.PhoneExtras):
             self.adb.run("shell", *companion.mirror_args(True), serial=serial, timeout=10)
             self.adb.run("shell", "input keyevent KEYCODE_WAKEUP; am display move-stack %d 0" % task,
                          serial=serial, timeout=15)
+            idle(self.screen_say, phone_id, companion.SCREEN_LIGHT)     # the owner must see it there
             idle(self.on_phone_now, s, task, display)
         threading.Thread(target=work, daemon=True).start()
 
     def on_phone_now(self, s, task, display):
         s.handing = False
         s.on_phone = {"task": task, "display": display, "since": time.monotonic()}
-        self.message("info", "%s is showing a protected video, which cannot be shown here: carry on on your "
-                     "phone. It comes back here when the next video can be." % s.label, notify=True)
+        self.message("info", "%s is showing a protected video, which cannot be shown here: unlock your "
+                     "phone and carry on there. It comes back here when the next video can be." % s.label,
+                     notify=True)
         GLib.timeout_add_seconds(ON_PHONE_CHECK, self.check_on_phone, s)
 
     def check_on_phone(self, s):
@@ -1757,6 +1775,7 @@ class Agent(extras.PhoneExtras):
             self.adb.run("shell", "am display move-stack %d %d" % (s.on_phone["task"], s.on_phone["display"]),
                          serial=serial, timeout=15)
             self.adb.run("shell", *companion.mirror_args(False), serial=serial, timeout=10)
+            idle(self.screen_say, s.phone_id, companion.SCREEN_DARK)     # locked and dark again
             idle(self.back_here, s)
         threading.Thread(target=work, daemon=True).start()
         return True

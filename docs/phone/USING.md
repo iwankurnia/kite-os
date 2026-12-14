@@ -48,10 +48,10 @@ phonectl connect ADDR            # an already-paired phone at ip:port
 - The phone's apps are in Start (search finds them) and in the Phone app only **while the phone is connected**.
   They leave the moment it goes away, and come back when it reconnects.
 - **On the phone** (companion setup, opened after pairing): the KiteOS accessibility service, no battery
-  restrictions, auto-start and the **KiteOS** Quick Settings tile. Then, while the computer is connected, the
-  phone does not sleep or lock by itself: after a quiet spell the **KiteOS lock** appears (touch and hold to
-  unlock; Back does nothing), and with the tile on the phone switches Wireless debugging on whenever it joins
-  Wi-Fi, so the computer finds it again by itself.
+  restrictions, auto-start and the **KiteOS** Quick Settings tile. Then the phone **locks and goes dark** as
+  soon as the computer connects, and from then on sleeps as usual, but its apps keep working here (see
+  [When the phone is locked](#when-the-phone-is-locked)). With the tile on, the phone switches Wireless
+  debugging on whenever it joins Wi-Fi, so the computer finds it again by itself.
 - Open an app from Start or from the Phone app. Opening it again brings its window forward.
   A window with the app's icon opens at once and gives way to the app when the phone has started it.
   Closing the window closes the app on the phone too (it leaves the phone's recent apps), unless the phone's
@@ -73,11 +73,12 @@ phonectl connect ADDR            # an already-paired phone at ip:port
   where 80 % would be under one pixel a point). `phonectl quality APP-ID` opens the same menu. Only in KiteOS
   Phone's own window, not where the phone's apps show through scrcpy.
 - **The phone's own screen:** click the phone in the Phone app (it shows your wallpaper) or choose **Phone screen**
-  in Start: its whole screen in a window, the KiteOS lock out of the way until you close it.
+  in Start: its whole screen in a window. A locked phone shows its lock screen there, and you can unlock it
+  in the window while the phone itself stays dark; closing the window locks it again.
 - **What the phone plays** shows under the phone in the Phone app and in Quick settings, with previous, play/pause
   and next. The phone's sound plays here for the whole connection (**Play the phone's sound here**).
 - **Protected videos** (DRM) are black here and Android refuses input to them; the app then moves to the phone's
-  own screen so you can scroll there, and comes back here when the next video can be shown.
+  own screen so you can unlock the phone and scroll there, and comes back here when the next video can be shown.
 - **The taskbar** shows the phone beside Wi-Fi while it is connected, with how quickly it answers ("19 ms";
   "USB" on a cable).
 - **The phone's status** is beside its name in the Phone app and at the top of Quick settings (only while it is
@@ -125,7 +126,8 @@ Open **Phone** and click the gear button.
   Wireless debugging.
 - **Turn off the phone's screen:** the phone's own screen goes dark while its apps are open here. The apps keep
   running and the windows keep working. This saves the phone's battery. From a terminal:
-  `phonectl set screen-off on`.
+  `phonectl set screen-off on`. With the companion 1.0.41 or newer the phone is dark anyway (see
+  [When the phone is locked](#when-the-phone-is-locked)), and this matters only before its setup is finished.
 - **Play the phone's sound here:** the first window carries the phone's sound. Turn it off to keep the sound
   on the phone; it applies to apps opened after the change. From a terminal: `phonectl set sound off`.
 - **Shared with this computer:** **Phone notifications**, **Share the clipboard** and **Vibrate while
@@ -135,16 +137,23 @@ Open **Phone** and click the gear button.
 
 ## When the phone is locked
 
-You can leave the phone locked while you use its apps here. While windows are open, the KiteOS companion app on
-the phone shows a black screen over the lock screen that says the apps are open on your computer. It keeps the
-phone from falling asleep: a sleeping phone switches every display off, and the windows here would go black.
+While the computer is connected, the phone looks and behaves as usual: it goes dark after its own screen
+timeout, the power button switches it off and on, and it is locked with your PIN, pattern or fingerprint. But it
+never really sleeps: KiteOS switches its screen off and keeps it awake underneath, because a sleeping phone
+switches every display off and its apps' windows here would go black. This needs the companion 1.0.41 or newer
+(KiteOS installs it on the phone by itself) and its accessibility service on.
 
-- It unlocks nothing. Press **Back** on the phone and the lock screen is there as before.
-- After you press Back, KiteOS leaves the phone alone. If it then falls asleep, the windows go black until you
-  wake it or open another app from KiteOS.
-- It goes away when you close the last window. If the computer goes away (lid closed, cable pulled), it goes
-  away by itself within 5 minutes.
-- With **Turn off the phone's screen** on, the phone's screen stays dark the whole time.
+- **When the computer connects** the phone locks and goes dark at once.
+- **The power button** on the dark phone shows the lock screen, as always; pressed again, or left alone until
+  the screen timeout, it goes dark and locked again. Each time it goes dark the windows here pause for about half
+  a second.
+- **While any of its apps is open here** the phone's screen timeout is held at its longest (each app's window
+  would otherwise go black after it), and put back when the last window closes. Meanwhile a phone you have
+  unlocked stays lit until you press the power button.
+- **The phone's own screen** in a window here shows the lock screen and works while the phone stays dark.
+- **A protected video** moved to the phone lights its screen; it goes dark again when the video comes back here.
+- **When the computer goes away** (you disconnect, switch Phone off or sign out) the phone goes to sleep for
+  real, locked. If the connection just drops (lid closed, Wi-Fi lost), it goes to sleep by itself soon after.
 
 **After the phone restarts, unlock it once.** Until the first unlock Android runs no ordinary app, so a window
 would stay empty. KiteOS tells you when that is the case.
@@ -153,16 +162,18 @@ would stay empty. KiteOS tells you when that is the case.
 
 - **Computer:** while a phone is paired, a small agent and adb wait for it (no polling: adb reports changes).
   With **Phone** off in Quick settings nothing waits: the agent ends after a few idle minutes. While the phone
-  is connected three idle processes wait for its notifications and the two clipboards (no polling: each is
-  told when something changes).
+  is connected four idle processes wait for its notifications, the two clipboards and its sleep (no polling:
+  each is told when something changes).
   Each open window costs about as much as a video playing. In Battery saver the windows run at a lower frame
   rate and quality.
-- **Phone:** each open window encodes video, and the screen stays awake while windows are open. The
-  notification listener and the clipboard bridge only wait. Turn on **Turn
-  off the phone's screen** to save the phone's battery.
+- **Phone:** each open window encodes video. While the computer is connected the phone stays awake with its
+  screen off when it would otherwise sleep (see [When the phone is locked](#when-the-phone-is-locked)), so it
+  uses more battery than a sleeping phone; it sleeps for real when the computer lets it go. The notification
+  listener, the clipboard bridge and the sleep bridge only wait.
 
 ## Known limits
 
 - One phone connected at a time (several can be paired).
 - Android Studio's own adb takes a USB phone away from KiteOS while it runs.
-- The phone's power button puts it to sleep, and the windows go black until you wake it.
+- Without the companion 1.0.41 or its accessibility service, the phone's power button puts it to sleep, and the
+  windows go black until you wake it.

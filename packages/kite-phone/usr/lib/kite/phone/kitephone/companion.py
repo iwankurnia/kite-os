@@ -30,7 +30,7 @@ CATALOG_URI = "content://%s/catalog" % AUTHORITY
 # companion 5+: {"auto_connect": true|false}, whether the KiteOS tile is on
 STATE_URI = "content://%s/state" % AUTHORITY
 APK = os.environ.get("KITE_PHONE_COMPANION", "/usr/lib/kite/phone/tools/kite-phone-companion.apk")
-MIN_VERSION = 40      # 40 (1.0.40): low-latency Wi-Fi only over Wi-Fi (wifi_link), one lock; 39 (1.0.39): the real media volume, full while streaming; 38 (1.0.38): the full-volume hold always released; 37 (1.0.37): MEDIA, the media volume in hello and media events; 36 (1.0.36): media volume full while windows are open; 35 (1.0.35): no app-window detection, keys untouched; 31 (1.0.31): also looks every 2 s while streaming (X); 30 (1.0.30): looks again for videos (Shorts); 29 (1.0.29): what the apps shown here are doing (window keys); 28 (1.0.28): a computer's USB-C cable that charges fast is a computer's; 27 (1.0.27):
+MIN_VERSION = 41      # 41 (1.0.41): managed sleep (ScreenBridge, managed_sleep, dark); 40 (1.0.40): low-latency Wi-Fi only over Wi-Fi (wifi_link), one lock; 39 (1.0.39): the real media volume, full while streaming; 38 (1.0.38): the full-volume hold always released; 37 (1.0.37): MEDIA, the media volume in hello and media events; 36 (1.0.36): media volume full while windows are open; 35 (1.0.35): no app-window detection, keys untouched; 31 (1.0.31): also looks every 2 s while streaming (X); 30 (1.0.30): looks again for videos (Shorts); 29 (1.0.29): what the apps shown here are doing (window keys); 28 (1.0.28): a computer's USB-C cable that charges fast is a computer's; 27 (1.0.27):
                       # notifications, clipboard, ringer, photos, packages; 26: the wallpaper,
                       # MIRROR; 25: the KiteOS lock, icon bundles, debugging on demand
 # Auto-connect (companion 4+, the "KiteOS" Quick Settings tile): the companion
@@ -60,26 +60,34 @@ def parse_state(data):
     return read_state(data)["auto_connect"]
 
 
-# Companion 9+: its accessibility service (KiteService) keeps a connected
-# phone from sleeping or locking by itself and shows the KiteOS lock after a
-# quiet spell. The computer only says it is connected, renewed every
-# LINK_RENEW s and lapsing LINK_FOR s after the last word.
+# Companion 9+: its accessibility service (KiteService) knows a computer is
+# connected. The computer says so, renewed every LINK_RENEW s and lapsing
+# LINK_FOR s after the last word. Before 1.0.41 it kept the phone from
+# sleeping and showed the KiteOS lock after a quiet spell; with managed_sleep
+# (1.0.41+, this agent always says it) there is no KiteOS lock: ScreenBridge
+# runs the phone's sleep instead, and the companion holds the screen on only
+# while the bridge has the phone dark.
 SETUP_ACTIVITY = PACKAGE + "/.SetupActivity"
 
 
-def connected_args(seconds, name, streaming=False, vibrate=False, wifi_link=False):
+def connected_args(seconds, name, streaming=False, vibrate=False, wifi_link=False, dark=False):
     """`adb shell` words: this computer (NAME) is connected for SECONDS;
     STREAMING: it shows the phone's apps now (companion 1.0.36+: media volume
     full meanwhile); WIFI_LINK: over Wi-Fi, not a cable (companion 1.0.40+:
     Wi-Fi power saving off only while streaming over Wi-Fi; over a cable the
     low-latency lock broke the phone's own Wi-Fi, 2026-12-10); VIBRATE: a
     ringing phone vibrates instead while connected and rings again when the
-    computer goes (companion 1.0.27+)."""
+    computer goes (companion 1.0.27+). managed_sleep: no KiteOS lock,
+    ScreenBridge runs the phone's sleep instead (companion 1.0.41+; owner,
+    2026-12-14); DARK: ScreenBridge has the phone dark now, so the companion
+    holds the screen on (Android's timeout would really put it to sleep)."""
     return ["am", "broadcast", "-a", PACKAGE + ".CONNECTED", "-p", PACKAGE,
             "--ei", "for", str(int(seconds)), "--es", "name", shlex.quote(name or "KiteOS"),
             "--ez", "streaming", "true" if streaming else "false",
             "--ez", "wifi_link", "true" if wifi_link else "false",
-            "--ez", "vibrate", "true" if vibrate else "false"]
+            "--ez", "vibrate", "true" if vibrate else "false",
+            "--ez", "managed_sleep", "true",
+            "--ez", "dark", "true" if dark else "false"]
 
 
 def disconnected_args():
@@ -112,7 +120,9 @@ def good_jpeg(data):
 
 def mirror_args(on):
     """Companion 1.0.26+: the computer mirrors the phone's own screen (ON):
-    the KiteOS lock closes and stays away; off: it shows again at once."""
+    the KiteOS lock closes and stays away; off: it shows again at once. (With
+    managed sleep there is no KiteOS lock; ScreenBridge's LIGHT and DARK
+    light the phone or put it dark around such moments.)"""
     return ["am", "broadcast", "-a", PACKAGE + ".MIRROR", "-p", PACKAGE,
             "--ez", "on", "true" if on else "false"]
 AWAKE_ACTIVITY = PACKAGE + "/.AwakeActivity"
@@ -281,6 +291,34 @@ def thumbs_uri(names):
 CLIP_COMMAND = ("CLASSPATH=$(pm path %s | sed -n 's/^package://p' | head -n 1) "
                 "exec app_process / %s.ClipBridge" % (PACKAGE, PACKAGE))
 MAX_CLIP = 256 * 1024
+
+
+# Managed sleep (companion 1.0.41+; owner, 2026-12-14): ScreenBridge, run as
+# adb's shell from the companion's APK for as long as the phone is linked. It
+# turns every sleep Android would take (its screen timeout, the power button)
+# into a locked phone that stays awake with its panel off, so the windows here
+# keep working (a sleeping phone switches every display off). One line each
+# way: the computer says DARK (lock it and switch the panel off now), LIGHT
+# (the panel on again) or END (the computer lets go: a dark phone sleeps for
+# real, then the bridge ends); the bridge says READY, DARK, LIGHT or
+# ERROR <what>.
+SCREEN_COMMAND = ("CLASSPATH=$(pm path %s | sed -n 's/^package://p' | head -n 1) "
+                  "exec app_process / %s.ScreenBridge" % (PACKAGE, PACKAGE))
+SCREEN_DARK = "DARK\n"
+SCREEN_LIGHT = "LIGHT\n"
+SCREEN_END = "END\n"
+
+
+def parse_screen_line(line):
+    """A line from ScreenBridge -> ("ready", None), ("dark", None),
+    ("light", None), ("error", what) or None for anything else (its DEBUG
+    lines, say)."""
+    line = (line or "").strip()
+    if line in ("READY", "DARK", "LIGHT"):
+        return (line.lower(), None)
+    if line.startswith("ERROR"):
+        return ("error", line[5:].strip())
+    return None
 
 
 def clip_line(text):

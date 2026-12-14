@@ -15,18 +15,25 @@
   password manager's copy ("sensitive") stays here.
 - Ring, vibrate or silent (a plain mute, not Do Not Disturb), set from the
   Phone app through the phone's shell (`cmd audio set-ringer-mode`).
+- Managed sleep (owner, 2026-12-14; companion 1.0.41+): while the phone is
+  linked it never really sleeps. The companion's ScreenBridge runs as adb's
+  shell and turns every sleep Android would take (its screen timeout, the
+  power button) into a locked phone with its panel off that stays awake, so
+  the windows here keep working. To the owner it is the phone's usual sleep.
 
 Battery: all of it waits for events. While the phone is connected there is
 one idle `adb exec-out` for the companion's events (notifications, with the
 "notifications" setting on, and each change of the ringer), one idle `adb
 shell` with the bridge on the phone, and one idle `wl-paste --watch` here
-(those two only with "clipboard" on); nothing runs while no phone is
-connected.
+(those two only with "clipboard" on), and one idle `adb shell` with
+ScreenBridge (while the companion's service is on); nothing runs while no
+phone is connected.
 """
 import base64
 import binascii
 import hashlib
 import os
+import sys
 import threading
 from html import escape
 
@@ -43,6 +50,11 @@ CLIP_SETTLE_MS = 150
 # one line each time: "C <base64>" for text, "N" for nothing or a password
 # manager's copy (CLIPBOARD_STATE sensitive), which stays here
 WATCH_COMMAND = ('if [ "$CLIPBOARD_STATE" = data ]; then printf "C "; base64 -w 0; echo; else echo N; fi')
+# ScreenBridge, when it ended by itself, is started again after this many seconds
+STREAM_RESTART = 30
+# END reaches ScreenBridge, which puts a dark phone to sleep for real; its adb
+# is stopped this many seconds after
+SCREEN_END_GRACE = 1.5
 
 
 def picture_dir():
@@ -79,6 +91,8 @@ class PhoneExtras:
         self.clip_pending = None      # (text, GLib source) waiting to go to the phone
         self.ringer_known = {}        # phone id -> its ringer as the events stream last said
         self.volume_known = {}        # phone id -> (media volume, its max) as the events stream last said
+        self.screens = {}             # phone id -> its ScreenBridge (managed sleep)
+        self.dark = set()             # phones ScreenBridge has dark now
 
     # ------------------------------------------------------------ helpers
     @staticmethod
@@ -128,6 +142,8 @@ class PhoneExtras:
         self.events_on(phone_id, serial)
         if self.settings.get("clipboard", True):
             self.clip_on(phone_id, serial)
+        if phone_id in self.linked:
+            self.screen_on(phone_id, serial)    # linked already (the connection moved); else link starts it
 
     def extras_moved(self, phone_id, serial):
         """The phone's connection moved to SERIAL: its streams that ran on
@@ -136,6 +152,8 @@ class PhoneExtras:
             self.events_off(phone_id)
         if (self.clips.get(phone_id) or {}).get("serial") not in (None, serial):
             self.clip_off(phone_id)
+        if (self.screens.get(phone_id) or {}).get("serial") not in (None, serial):
+            self.screen_off(phone_id, let_go=False)     # the new connection's bridge takes over (extras_on)
 
     def extras_off(self, phone_id):
         """The phone went: its streams end (their adb ends with it anyway)."""
@@ -144,6 +162,7 @@ class PhoneExtras:
         self.volume_known.pop(phone_id, None)
         self.events_off(phone_id)
         self.clip_off(phone_id)
+        self.screen_off(phone_id)
 
     def extras_setting(self, name, on):
         """A setting changed: at once, for the phones connected now."""
@@ -444,6 +463,104 @@ class PhoneExtras:
                     pass
             return False
         self.clip_pending = (what[1], GLib.timeout_add(CLIP_SETTLE_MS, send))
+
+    # -------------------------------------------------------- managed sleep
+    def screen_on(self, phone_id, serial):
+        """Managed sleep (owner, 2026-12-14): while the phone is linked it
+        never really sleeps; ScreenBridge, one idle `adb shell` per phone,
+        makes every sleep Android would take a locked phone with its panel
+        off that stays awake. The phone goes dark as soon as the bridge is
+        up (on_screen_line)."""
+        if phone_id in self.screens:
+            return
+        argv = [self.adb.path, "-s", serial, "shell", "-T", companion.SCREEN_COMMAND]
+        try:
+            proc, stream = self.spawn_lines(argv, self.adb.env, stdin=True)
+        except GLib.Error:
+            return
+        entry = {"proc": proc, "serial": serial, "stdin": proc.get_stdin_pipe(), "ready": False}
+        self.screens[phone_id] = entry
+        self.read_lines(stream, lambda line: self.on_screen_line(phone_id, entry, line),
+                        lambda: self.on_screen_end(phone_id, entry))
+
+    def screen_off(self, phone_id, let_go=True):
+        """The phone is let go: END at once (a dark phone sleeps for real;
+        on the way out adb is stopped soon after, so it is written now),
+        then the bridge goes. LET_GO False: only the bridge goes (the
+        connection moved; the next one's bridge carries on)."""
+        if let_go:
+            self.dark.discard(phone_id)
+        entry = self.screens.pop(phone_id, None)
+        if not entry:
+            return
+        entry["stopping"] = True
+        if not let_go:
+            self.stop_proc(entry)
+            return
+        self.screen_write(entry, companion.SCREEN_END)
+
+        def stop():
+            self.stop_proc(entry)
+            return False
+        GLib.timeout_add(int(SCREEN_END_GRACE * 1000), stop)
+
+    @staticmethod
+    def screen_write(entry, word):
+        try:
+            entry["stdin"].write_bytes(GLib.Bytes.new(word.encode("ascii")), None)
+            entry["stdin"].flush(None)
+        except (GLib.Error, AttributeError):
+            pass
+
+    def screen_say(self, phone_id, word):
+        """DARK or LIGHT to the phone's ScreenBridge (none, or not ready
+        yet: nothing)."""
+        entry = self.screens.get(phone_id)
+        if entry and entry["ready"]:
+            self.screen_write(entry, word)
+
+    def managed(self, phone_id):
+        """ScreenBridge runs this phone's sleep now."""
+        return phone_id in self.screens
+
+    def on_screen_line(self, phone_id, entry, line):
+        if self.screens.get(phone_id) is not entry:
+            return
+        what = companion.parse_screen_line(line)
+        if not what:
+            return
+        kind, value = what
+        if kind == "ready":
+            entry["ready"] = True
+            # dark at once when the computer connects (owner, 2026-12-14),
+            # unless its own screen is shown here
+            if (phone_id, sessions.SCREEN) not in self.sessions:
+                self.screen_say(phone_id, companion.SCREEN_DARK)
+        elif kind == "dark" and phone_id not in self.dark:
+            self.dark.add(phone_id)
+            self.renew_link(phone_id)       # the companion holds the screen on only while it is dark
+        elif kind == "light" and phone_id in self.dark:
+            self.dark.discard(phone_id)
+            self.renew_link(phone_id)
+        elif kind == "error":
+            print("kite-phoned: screen:", value, file=sys.stderr, flush=True)
+
+    def on_screen_end(self, phone_id, entry):
+        if self.screens.get(phone_id) is not entry or entry.get("stopping"):
+            return
+        # it ended by itself with the phone still there (the companion was
+        # updated, a hiccup): not dark any more; again in a while, not in a loop
+        del self.screens[phone_id]
+        if phone_id in self.dark:
+            self.dark.discard(phone_id)
+            self.renew_link(phone_id)
+
+        def again():
+            serial = self.serial_of(phone_id)
+            if serial and phone_id in self.companion_ok and phone_id in self.linked:
+                self.screen_on(phone_id, serial)
+            return False
+        GLib.timeout_add_seconds(STREAM_RESTART, again)
 
     # --------------------------------------------------------------- ringer
     def ringer_now(self, phone_id, mode):

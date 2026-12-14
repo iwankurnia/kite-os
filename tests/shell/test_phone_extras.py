@@ -14,7 +14,8 @@ sys.path.insert(0, os.path.join(ROOT, "packages", "kite-phone", "usr", "lib", "k
 
 from gi.repository import GLib  # noqa: E402
 
-from kitephone import companion, extras, status  # noqa: E402
+from kitephone import agent as ag  # noqa: E402
+from kitephone import companion, extras, sessions, status  # noqa: E402
 from test_phone_agent import FakeProc, Inline, dev, make  # noqa: E402
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 20
@@ -302,10 +303,10 @@ def test_vibrate_setting_goes_with_the_link(tmp_path, monkeypatch):
     a.linked["aq1serial"] = 1
     a.renew_link("aq1serial")
     last = [c for c in fake.calls if "CONNECTED" in " ".join(map(str, c))][-1]
-    assert last[-3:] == ("--ez", "vibrate", "true")
+    assert last[-9:-6] == ("--ez", "vibrate", "true")
     a.m_SetSetting("vibrate", "false")
     last = [c for c in fake.calls if "CONNECTED" in " ".join(map(str, c))][-1]
-    assert last[-3:] == ("--ez", "vibrate", "false")
+    assert last[-9:-6] == ("--ez", "vibrate", "false")
 
 
 def test_low_latency_wifi_only_over_wifi(tmp_path, monkeypatch):
@@ -496,3 +497,187 @@ def test_media_volume_said_and_set():
     assert companion.volume_args(9) == ["am", "broadcast", "-n", companion.COMMANDS, "-a",
                                         "org.kiteos.phone.companion.MEDIA", "--ei", "level", "9"]
     assert companion.volume_args(-3)[-1] == "0"
+
+
+# ------------------------------------------------------------ managed sleep
+class Ended:
+    """A window's process that ended well."""
+
+    def wait_finish(self, res):
+        pass
+
+    def get_if_exited(self):
+        return True
+
+    def get_exit_status(self):
+        return 0
+
+
+def managed(tmp_path, monkeypatch):
+    """A connected phone whose companion is new enough; timers kept as
+    (seconds, function, data), not run."""
+    a, fake, spawned = connected(tmp_path, monkeypatch)
+    timers = []
+    monkeypatch.setattr(extras.GLib, "timeout_add", lambda ms, f, *d: timers.append((ms / 1000, f, d)) or 7)
+    monkeypatch.setattr(extras.GLib, "timeout_add_seconds", lambda secs, f, *d: timers.append((secs, f, d)) or 8)
+    monkeypatch.setattr(extras.GLib, "source_remove", lambda source: True)
+    a.extras_on("aq1serial", "192.168.1.5:4000")
+    return a, fake, spawned, timers
+
+
+def bridges(spawned):
+    return [p for p in spawned if p.argv[-1] == companion.SCREEN_COMMAND]
+
+
+def connected_words(fake):
+    """(managed_sleep, dark) of the last CONNECTED said to the phone."""
+    call = [c for c in fake.calls if len(c) > 5 and c[5] == companion.PACKAGE + ".CONNECTED"][-1]
+    return call[call.index("managed_sleep") + 1], call[call.index("dark") + 1]
+
+
+def test_managed_sleep_bridge(tmp_path, monkeypatch):
+    # owner, 2026-12-14: while connected the phone never really sleeps;
+    # ScreenBridge darkens it on connect, the companion holds the screen on
+    # only while it is dark, and a dark phone sleeps for real when let go
+    a, fake, spawned, timers = managed(tmp_path, monkeypatch)
+    pid = "aq1serial"
+    assert not bridges(spawned) and not a.managed(pid)          # not before the companion's service is on
+    a.companion_ok.discard(pid)
+    a.link(pid)
+    assert not bridges(spawned)                                  # nor with a companion too old for it
+    a.unlink(pid, "192.168.1.5:4000")
+    a.companion_ok.add(pid)
+    a.link(pid)                                                  # linked: its accessibility service is on
+    [bridge] = bridges(spawned)
+    assert bridge.argv[:5] == ["/fake/adb", "-s", "192.168.1.5:4000", "shell", "-T"]
+    assert a.managed(pid) and bridge.stdin.written == []         # nothing said before READY
+    assert connected_words(fake) == ("true", "false")
+    entry = a.screens[pid]
+    a.on_screen_line(pid, entry, "READY")
+    assert bridge.stdin.written == [companion.SCREEN_DARK]       # dark at once on connect
+    a.on_screen_line(pid, entry, "DARK")
+    assert pid in a.dark and connected_words(fake) == ("true", "true")    # the companion holds the screen
+    told = len(fake.calls)
+    a.on_screen_line(pid, entry, "DARK")
+    assert len(fake.calls) == told                               # no change, nothing said
+    a.on_screen_line(pid, entry, "LIGHT")                        # the power button on the dark phone
+    assert pid not in a.dark and connected_words(fake) == ("true", "false")
+    for line in ("ERROR panel nope", "DEBUG display on=true", ""):
+        a.on_screen_line(pid, entry, line)                       # logged, or not for us
+    assert bridge.stdin.written == [companion.SCREEN_DARK] and not bridge.signals
+    a.m_Disconnect(pid)                                          # the phone is let go
+    assert bridge.stdin.written[-1] == companion.SCREEN_END and not a.managed(pid)
+    assert not bridge.signals                                    # END has its moment first
+    [(_secs, stop, data)] = [t for t in timers if t[0] == extras.SCREEN_END_GRACE]
+    stop(*data)
+    assert bridge.signals == [15]
+    told = len(timers)
+    a.on_screen_end(pid, entry)                                  # stopped by us: not started again
+    assert len(timers) == told and not a.managed(pid)
+
+
+def test_managed_sleep_moves_with_the_connection_and_comes_back(tmp_path, monkeypatch):
+    a, fake, spawned, timers = managed(tmp_path, monkeypatch)
+    pid = "aq1serial"
+    a.link(pid)
+    [old] = bridges(spawned)
+    old_entry = a.screens[pid]
+    a.on_screen_line(pid, old_entry, "READY")
+    a.on_screen_line(pid, old_entry, "DARK")
+    a.extras_moved(pid, "AQ1")                                   # Wi-Fi to the cable: the old bridge just goes
+    assert old.signals == [15] and old.stdin.written == [companion.SCREEN_DARK] and not a.managed(pid)
+    assert pid in a.dark                                         # no END: the phone stays dark
+    monkeypatch.setattr(a, "serial_of", lambda p: "AQ1")
+    a.extras_on(pid, "AQ1")
+    new = bridges(spawned)[-1]
+    assert new is not old and new.argv[2] == "AQ1" and a.managed(pid)
+    told = len(timers)
+    a.on_screen_end(pid, old_entry)                              # the old one's end changes nothing
+    assert len(timers) == told and a.managed(pid)
+    # the new one ends by itself (the companion updated, a hiccup): not dark
+    # any more, and started again after a while
+    a.on_screen_end(pid, a.screens[pid])
+    assert not a.managed(pid) and pid not in a.dark and connected_words(fake)[1] == "false"
+    secs, again, data = timers[-1]
+    assert secs == extras.STREAM_RESTART
+    again(*data)
+    assert len(bridges(spawned)) == 3 and a.managed(pid)
+
+
+def test_managed_sleep_around_the_phone_screen_and_protected_videos(tmp_path, monkeypatch):
+    a, fake, spawned, timers = managed(tmp_path, monkeypatch)
+    pid, serial = "aq1serial", "192.168.1.5:4000"
+    a.link(pid)
+    [bridge] = bridges(spawned)
+    entry = a.screens[pid]
+    # the phone's own screen in a window: left lit on READY, dark when it closes
+    m = ag.Session(pid, sessions.SCREEN, "Phone", serial)
+    m.started = ag.time.monotonic() - 60
+    a.sessions[(pid, sessions.SCREEN)] = m
+    a.on_screen_line(pid, entry, "READY")
+    assert bridge.stdin.written == []
+    a.on_session_end(Ended(), None, m)
+    assert bridge.stdin.written == [companion.SCREEN_DARK]       # locked and dark again
+    # a protected video goes to the phone's screen (lit) and comes back (dark)
+    state = {"input": "      2: name=a27a87b com.tt/com.tt.Main, id=1, displayId=65, inputConfig=DROP_INPUT | "
+                      "SENSITIVE_FOR_PRIVACY, alpha=1, applicationInfo.name=ActivityRecord{1 u0 com.tt/.Main t751}, x"}
+
+    def run(*args, serial=None, timeout=20, binary=False):
+        fake.calls.append((serial,) + args)
+        if args[:2] == ("shell", "dumpsys input"):
+            return 0, state["input"], ""
+        return 0, "", ""
+    fake.run = run
+    a.focus = lambda p, pkg: True
+    t = ag.Session(pid, "com.tt", "TikTok", serial)
+    a.sessions[(pid, "com.tt")] = t
+    a.to_phone(pid, "com.tt")
+    assert t.on_phone is not None and bridge.stdin.written[-1] == companion.SCREEN_LIGHT
+    _secs, check, data = timers[-1]
+    state["input"] = state["input"].replace("inputConfig=DROP_INPUT | SENSITIVE_FOR_PRIVACY", "inputConfig=0x0")
+    check(*data)
+    assert t.on_phone is None and bridge.stdin.written[-1] == companion.SCREEN_DARK
+    # a window closed while its app is on the phone's screen: dark again too
+    said = len(bridge.stdin.written)
+    t.on_phone = {"task": 751, "display": 65, "since": ag.time.monotonic()}
+    t.started = ag.time.monotonic() - 60
+    a.on_session_end(Ended(), None, t)
+    assert bridge.stdin.written[said:] == [companion.SCREEN_DARK]
+
+
+def test_no_screen_off_from_windows_while_managed(tmp_path, monkeypatch):
+    # scrcpy switches the panel on again when it ends: while ScreenBridge runs
+    # the phone's sleep, windows do not ask for "turn the screen off"
+    a, fake, spawned = connected(tmp_path, monkeypatch)
+    asked = []
+    monkeypatch.setattr(ag.sessions, "scrcpy_args", lambda *args, **kw: asked.append(kw["screen_off"]) or ["x"])
+    monkeypatch.setattr(ag.sessions, "mirror_args", lambda *args, **kw: asked.append(kw["screen_off"]) or ["x"])
+    monkeypatch.setattr(ag.sessions, "screen", lambda: (1.0, None))
+    monkeypatch.setattr(ag.sessions, "new_display", lambda *args, **kw: (None, None))
+    monkeypatch.setattr(ag.sessions, "scrcpy_env", lambda *args, **kw: {})
+    monkeypatch.setattr(ag.adbmod, "tool", lambda name: "/fake/" + name)
+    monkeypatch.setattr(a, "own_window_for", lambda codec: False)
+    monkeypatch.setattr(a, "stream_settings", lambda pid: {})
+
+    class Launcher:
+        @staticmethod
+        def new(flags):
+            return Launcher()
+
+        def set_environ(self, env):
+            pass
+
+        def spawnv(self, argv):
+            raise ag.GLib.Error("not in the tests")
+    monkeypatch.setattr(ag.Gio, "SubprocessLauncher", Launcher)
+    pid, serial = "aq1serial", "192.168.1.5:4000"
+    a.settings["screen_off"] = True
+    app = ag.Session(pid, "com.x", "X", serial)
+    mirror = ag.Session(pid, sessions.SCREEN, "Phone", serial)
+    a.spawn(app)
+    a.spawn(mirror)
+    assert asked == [True, True]                                 # not managed: as the setting says
+    a.screens[pid] = {"proc": FakeProc(), "serial": serial, "stdin": None, "ready": True}
+    a.spawn(app)
+    a.spawn(mirror)
+    assert asked[2:] == [False, False]

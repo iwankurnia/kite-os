@@ -658,14 +658,32 @@ def test_stream_adjusts_to_the_connection():
 
 
 def test_connected_says_whether_the_computer_shows_apps():
-    assert companion.connected_args(75, "k")[-9:-6] == ["--ez", "streaming", "false"]
-    assert companion.connected_args(75, "k", True)[-9:-6] == ["--ez", "streaming", "true"]
+    assert companion.connected_args(75, "k")[-15:-12] == ["--ez", "streaming", "false"]
+    assert companion.connected_args(75, "k", True)[-15:-12] == ["--ez", "streaming", "true"]
     # low-latency Wi-Fi on the phone only over Wi-Fi (companion 1.0.40)
-    assert companion.connected_args(75, "k", True)[-6:-3] == ["--ez", "wifi_link", "false"]
-    assert companion.connected_args(75, "k", True, wifi_link=True)[-6:-3] == ["--ez", "wifi_link", "true"]
+    assert companion.connected_args(75, "k", True)[-12:-9] == ["--ez", "wifi_link", "false"]
+    assert companion.connected_args(75, "k", True, wifi_link=True)[-12:-9] == ["--ez", "wifi_link", "true"]
     # vibrate while connected (owner, 2026-12-08), sent with every renewal
-    assert companion.connected_args(75, "k")[-3:] == ["--ez", "vibrate", "false"]
-    assert companion.connected_args(75, "k", vibrate=True)[-3:] == ["--ez", "vibrate", "true"]
+    assert companion.connected_args(75, "k")[-9:-6] == ["--ez", "vibrate", "false"]
+    assert companion.connected_args(75, "k", vibrate=True)[-9:-6] == ["--ez", "vibrate", "true"]
+
+
+def test_managed_sleep_words():
+    # owner, 2026-12-14: managed sleep instead of the KiteOS lock (companion
+    # 1.0.41); the companion holds the screen on only while the phone is dark
+    assert companion.MIN_VERSION == 41
+    assert companion.connected_args(75, "k")[-6:] == ["--ez", "managed_sleep", "true", "--ez", "dark", "false"]
+    assert companion.connected_args(75, "k", dark=True)[-3:] == ["--ez", "dark", "true"]
+    assert "app_process / org.kiteos.phone.companion.ScreenBridge" in companion.SCREEN_COMMAND
+    assert companion.SCREEN_COMMAND.startswith("CLASSPATH=$(pm path org.kiteos.phone.companion ")
+    assert (companion.SCREEN_DARK, companion.SCREEN_LIGHT, companion.SCREEN_END) == ("DARK\n", "LIGHT\n", "END\n")
+    assert companion.parse_screen_line("READY") == ("ready", None)
+    assert companion.parse_screen_line("DARK\r") == ("dark", None)
+    assert companion.parse_screen_line(" LIGHT") == ("light", None)
+    assert companion.parse_screen_line("ERROR lock nope") == ("error", "lock nope")
+    assert companion.parse_screen_line("ERROR") == ("error", "")
+    for junk in ("", None, "DEBUG display on=true", "dark", "LIGHTS", "END"):
+        assert companion.parse_screen_line(junk) is None, junk
 
 
 def test_audio_follows_the_connection_and_the_picture():

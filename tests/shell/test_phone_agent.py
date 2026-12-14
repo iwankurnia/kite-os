@@ -1305,7 +1305,7 @@ def test_protected_video_goes_to_the_phone_and_back(tmp_path, monkeypatch):
     sent = [" ".join(str(x) for x in c[1:]) for c in fake.calls]
     assert any("MIRROR" in c and "on true" in c for c in sent)
     assert any("am display move-stack 751 0" in c for c in sent)
-    assert s.on_phone["task"] == 751 and s.on_phone["display"] == 65 and "carry on on your phone" in a.messages[-1][1]
+    assert s.on_phone["task"] == 751 and s.on_phone["display"] == 65 and "carry on there" in a.messages[-1][1]
     check, data = timers[-1]
     fake.calls.clear()
     state["input"] = state["input"].replace("displayId=65, inputConfig=DROP_INPUT | SENSITIVE_FOR_PRIVACY",

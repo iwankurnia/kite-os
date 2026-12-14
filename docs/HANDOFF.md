@@ -2662,6 +2662,30 @@ what is in force closes Quick settings (panel.apply_layout closes pop-ups, as th
 tests with a sandboxed HOME (no pytest here); icons rendered; owner installed 2.1.40 on the Chromebook: "works".
 Battery: no change (no timer, same watch).
 
+## Managed sleep for the phone (2026-12-14, not released: kite-phone 1.3.6, companion 1.0.41)
+
+Owner's decision, Windows first (KiteOS Phone for Windows a7f7a58, 1.1.2), then ported here: while the computer is
+connected the phone looks and behaves as usual (its own screen timeout, the power button, locked) but never really
+sleeps, because a sleeping phone blacks out the scrcpy displays behind the app windows. The companion 1.0.41's
+`ScreenBridge` (run as adb's shell from its APK, like ClipBridge) turns every sleep Android takes into "locked,
+awake, panel off". Here (`kitephone/extras.py`, managed sleep section): one idle `adb shell -T` per phone with
+`companion.SCREEN_COMMAND`, started by `link()` (the companion's service is on) and only with `companion_ok`
+(MIN_VERSION 41); READY → `DARK` (unless the phone-screen window is open); the bridge's DARK/LIGHT renew CONNECTED
+at once with the new extras `managed_sleep true` (always) and `dark` (the companion holds the screen only while
+dark; no KiteOS lock in managed mode). Let go (Disconnect, Forget, Phone off, agent stop, phone gone): `END`
+written at once, the process stopped 1.5 s later; a connection that moves (Wi-Fi ↔ cable) only swaps the bridge.
+A bridge that ends by itself forgets "dark" and starts again after 30 s. The phone-screen window closing says
+DARK; a protected video handed to the phone says LIGHT, DARK when it comes back or its window closes. While a
+bridge runs, windows no longer ask scrcpy for `--turn-screen-off` (scrcpy turns the panel on when it ends).
+`scripts/phone-tools.conf` pins companion 1.0.41. Tests: `test_phone_core.test_managed_sleep_words`,
+`test_phone_extras.test_managed_sleep_*` and `test_no_screen_off_from_windows_while_managed`, written on the
+Windows laptop without pytest, **not run yet**: run `tests/run-all.sh` before committing. Not tried on a phone
+from KiteOS. Open: KiteOS still holds the phone's screen timeout at "never" while windows are open (2026-12-11,
+per-display sleep timers on Android 14+); the Windows agent has no such hold, so here an unlocked phone stays lit
+until its power button while windows are open. Battery: one more idle `adb shell` per connected phone (no
+polling here; ScreenBridge waits on Android's display listener); on the phone, an awake phone with its panel off
+instead of real sleep while connected.
+
 ## Releasing
 
 Push a `v*` tag and the Build ISO workflow (`.github/workflows/build-iso.yml`)
