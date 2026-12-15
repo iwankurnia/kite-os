@@ -2706,12 +2706,29 @@ Two causes, both reproduced on the Fujitsu with a GTK 3 test menu and grim (scal
   arrow. `tray.py` now opens it when a 50 ms look finds no new entry (at most the old second), and when the program
   changes the entries of an open menu (its about-to-show) and the height no longer fits, closes it and opens it
   again 80 ms later (opening again in the same tick fails), at most twice per opening.
-Not changed: menus opened with `popup_at_pointer` near the bottom of the screen (Files, kiteui.popup_menu) are slid
-up by Wayfire until they sit on the screen edge over the taskbar instead of opening upwards; still round, so left
-(the desktop already turns its menus upwards itself, desktop.py popup). GTK 3 pop-overs were not looked at on the
-screen. Checked: tests/shell/test_menu_corners.py (7) with a sandboxed HOME (no pytest here); the CSS by
+Not changed then: menus opened low in a window ran over the taskbar (fixed next, below). GTK 3 pop-overs were not
+looked at on the screen. Checked: tests/shell/test_menu_corners.py (7) with a sandboxed HOME (no pytest here); the CSS by
 screenshots before/after; the tray change only by the unit tests and the test menu (no sudo to install it live).
 Battery: none (the 50 ms look already ran while a menu was asked for; nothing new runs while idle).
+
+## Menus stay out of the taskbar (2026-12-15, kite-wayfire-plugins 0.5.33, not released)
+
+Owner: "fix the menus that slide over the taskbar too". Wayfire 0.9 keeps an xdg pop-up inside
+`output->get_relative_geometry()` (the whole screen; src/view/xdg-shell.cpp `unconstrain()`), so a menu opened low
+in a window, which fits the screen but not the room above the taskbar, opened down over the taskbar. With the pointer
+inside the window Wayfire does flip a menu that would leave the screen (measured with a GTK test menu; an earlier
+test that seemed to show sliding had its anchor below the window). Apps cannot fix it: a GTK 3 window on Wayland does
+not know where it is on screen (the desktop can, and turns its menus itself, desktop.py popup).
+`kite-place` now fits every new pop-up of a window again into the **work area** (`wlr_xdg_popup_unconstrain_from_box`,
+the app's own flip/slide/resize rules), measured as Wayfire does (box minus the window surface's `to_global`), maths
+in `src/kite-popup-box.hpp` with `tests/popup-box.cpp`. Timing: Debian's Wayfire (patch 0013, wlroots 0.18 port)
+sends `new_xdg_surface_signal` only for windows, just before it makes the window's view, so kite-place's listener on
+the surface's `new_popup` runs before Wayfire's; a pop-up's own surface is watched from its parent's `new_popup` (for
+submenus). That listener only queues the pop-up and adds an idle, which runs after Wayfire's unconstrain and before
+the configure idle it scheduled, so the first configure already carries the fitted place. Left alone: full-screen
+windows, pop-ups of layer-shell surfaces (the shell's own), pop-ups already mapped (windows opened before the plug-in
+loaded). Needs a sign-out after installing (Wayfire keeps the old .so). Checked: header test logic by reading (no
+compiler here); compile and meson tests by build-compositor.yml. Battery: one idle per new pop-up, nothing while idle.
 
 ## Releasing
 

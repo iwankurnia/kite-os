@@ -30,6 +30,17 @@
 // once. A window found on a desktop that does not exist (any more) is moved,
 // whole, onto the nearest one that does, never squeezed against its edge.
 //
+// Pop-ups too (owner, 2026-12-15: "fix the menus that slide over the
+// taskbar"). Wayfire keeps a window's pop-ups (right-click menus, combo box
+// lists, submenus) inside the whole screen, so a menu opened low in a window
+// ran down over the taskbar. Each new pop-up is fitted again into the work
+// area, with the app's own flip/slide/resize rules (xdg_positioner): a menu
+// with no room under the pointer opens upwards, as on Windows. It is done
+// on the idle after the pop-up is made, before its first configure is sent,
+// so it opens in the right place at once. Left alone: a full-screen window's
+// pop-ups (it covers the taskbar), and the shell's own (layer-shell) ones,
+// which the shell places itself.
+//
 // Wayfire's place plug-in still does the first centring; this corrects after
 // it, on the next idle. No per-frame work: only map, geometry, output, work
 // area and plug-in (de)activation signals.
@@ -59,6 +70,8 @@
 #include <wayfire/signal-definitions.hpp>
 #include <wayfire/toplevel-view.hpp>
 #include <wayfire/toplevel.hpp>
+#include <wayfire/nonstd/wlroots-full.hpp>
+#include <wayfire/unstable/wlr-view-events.hpp>
 #include <wayfire/util.hpp>
 #include <wayfire/workarea.hpp>
 #include <wayfire/workspace-set.hpp>
@@ -70,8 +83,11 @@
 #include <set>
 #endif
 
+#include "kite-popup-box.hpp"
+
 #include <algorithm>
 #include <chrono>
+#include <map>
 #include <cmath>
 #include <string>
 #include <memory>
@@ -117,13 +133,30 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
     std::vector<wf::output_t*> recheck; // outputs whose busy plug-in just ended
     bool correcting = false;
 
+    // Every xdg surface's new pop-ups are watched (they may be a window, a
+    // pop-up or not yet either); new pop-ups wait for the idle in fresh_popups.
+    struct xdg_watch_t
+    {
+        wf::wl_listener_wrapper on_new_popup, on_destroy;
+    };
+    struct fresh_popup_t
+    {
+        wlr_xdg_popup *popup;
+        wf::wl_listener_wrapper on_destroy;
+    };
+    std::map<wlr_xdg_surface*, std::unique_ptr<xdg_watch_t>> xdg_watches;
+    std::vector<std::unique_ptr<fresh_popup_t>> fresh_popups;
+    wf::wl_idle_call after_popup;
+
   public:
     void init() override
     {
         after_place.set_callback([this] () { fit_new_windows(); });
         after_busy.set_callback([this] () { recheck_outputs(); });
+        after_popup.set_callback([this] () { fit_new_popups(); });
         init_output_tracking();
         wf::get_core().connect(&on_plugin_activation);
+        wf::get_core().connect(&on_new_xdg_surface);
 #ifdef KITE_HAVE_IPC
         ipc->register_method("kite-place/drag-watch", on_drag_watch);
         ipc->connect(&on_client_gone);
@@ -136,6 +169,10 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
     {
         fini_output_tracking();
         on_plugin_activation.disconnect();
+        on_new_xdg_surface.disconnect();
+        after_popup.disconnect();
+        fresh_popups.clear();
+        xdg_watches.clear();
 #ifdef KITE_HAVE_IPC
         ipc->unregister_method("kite-place/drag-watch");
         on_client_gone.disconnect();
@@ -556,6 +593,108 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
             view->move(x, y);
             correcting = false;
         }
+    }
+
+    // ---- pop-ups: inside the work area, not only the screen ----
+    // Debian's Wayfire (wlroots 0.18 port) sends this for each new window,
+    // just before it makes the window's view, so the new-popup listener here
+    // comes before Wayfire's own; a pop-up's own surface (for its submenus) is
+    // watched from its parent's new-popup, again before Wayfire's view for it
+    // listens. So the idle added here runs after Wayfire's unconstrain and
+    // before the configure idle that unconstrain asked for.
+    wf::signal::connection_t<wf::new_xdg_surface_signal> on_new_xdg_surface =
+        [this] (wf::new_xdg_surface_signal *ev)
+    {
+        watch_xdg(ev->surface);
+    };
+
+    void watch_xdg(wlr_xdg_surface *surface)
+    {
+        if (!surface || xdg_watches.count(surface))
+        {
+            return;
+        }
+
+        auto watch = std::make_unique<xdg_watch_t>();
+        watch->on_new_popup.set_callback([this] (void *data)
+        {
+            auto popup = static_cast<wlr_xdg_popup*>(data);
+            watch_xdg(popup->base);
+            auto fresh = std::make_unique<fresh_popup_t>();
+            fresh->popup = popup;
+            fresh_popup_t *raw = fresh.get();
+            fresh->on_destroy.set_callback([this, raw] (void*)
+            {
+                fresh_popups.erase(std::remove_if(fresh_popups.begin(), fresh_popups.end(),
+                    [raw] (const auto& f) { return f.get() == raw; }), fresh_popups.end());
+            });
+            fresh->on_destroy.connect(&popup->events.destroy);
+            fresh_popups.push_back(std::move(fresh));
+            after_popup.run_once();
+        });
+        watch->on_new_popup.connect(&surface->events.new_popup);
+        watch->on_destroy.set_callback([this, surface] (void*)
+        {
+            xdg_watches.erase(surface);
+        });
+        watch->on_destroy.connect(&surface->events.destroy);
+        xdg_watches[surface] = std::move(watch);
+    }
+
+    void fit_new_popups()
+    {
+        auto list = std::move(fresh_popups);
+        fresh_popups.clear();
+        for (auto& fresh : list)
+        {
+            fit_popup(fresh->popup);
+        }
+    }
+
+    void fit_popup(wlr_xdg_popup *popup)
+    {
+        if (!popup || !popup->base || !popup->base->surface || popup->base->surface->mapped)
+        {
+            return;     // already on screen (made before this plug-in): leave it
+        }
+
+        // The window it belongs to: up through the pop-ups to an xdg toplevel
+        // (a layer-shell parent, the shell's own menus, stops here).
+        wlr_surface *parent = popup->parent;
+        wlr_xdg_surface *xdg;
+        while (parent && (xdg = wlr_xdg_surface_try_from_wlr_surface(parent)) &&
+               (xdg->role == WLR_XDG_SURFACE_ROLE_POPUP) && xdg->popup)
+        {
+            parent = xdg->popup->parent;
+        }
+
+        if (!parent || !(xdg = wlr_xdg_surface_try_from_wlr_surface(parent)) ||
+            (xdg->role != WLR_XDG_SURFACE_ROLE_TOPLEVEL))
+        {
+            return;
+        }
+
+        auto window = wf::toplevel_cast(wf::wl_surface_to_wayfire_view(parent->resource));
+        auto output = window ? window->get_output() : nullptr;
+        if (!output)
+        {
+            return;
+        }
+
+        // Where the window's surface starts, output-local: as Wayfire's own
+        // unconstrain (xdg-shell.cpp) measures it.
+        const auto origin = window->get_surface_root_node()->to_global({0, 0});
+        const auto wa     = output->workarea->get_workarea();
+        const auto screen = output->get_relative_geometry();
+        kite::popup_rect_t box;
+        if (!kite::popup_box({wa.x, wa.y, wa.width, wa.height}, {screen.x, screen.y, screen.width, screen.height},
+            (int)std::floor(origin.x), (int)std::floor(origin.y), window->pending_fullscreen(), &box))
+        {
+            return;
+        }
+
+        wlr_box constraint{box.x, box.y, box.width, box.height};
+        wlr_xdg_popup_unconstrain_from_box(popup, &constraint);
     }
 
     // Resizes VIEW (geometry G) to fit the work area WA again.

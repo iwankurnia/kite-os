@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.32',
+    version: '0.5.33',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -122,6 +122,11 @@ drop_zones = executable('drop-zones', 'tests/drop-zones.cpp',
     dependencies: json.found() ? [json] : [],
     cpp_args: json.found() ? ['-DKITE_HAVE_IPC'] : [])
 test('drop-zones', drop_zones)
+
+# kite-place's box for a window's pop-ups (the work area, meson test).
+popup_box = executable('popup-box', 'tests/popup-box.cpp',
+    include_directories: include_directories('src'))
+test('popup-box', popup_box)
 
 # kite-power-key's held time and screen-off rules (meson test).
 power_key_state = executable('power-key-state', 'tests/power-key-state.cpp',
