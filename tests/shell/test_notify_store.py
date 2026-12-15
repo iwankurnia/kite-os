@@ -219,3 +219,60 @@ def test_stale_id_from_another_app_keeps_that_apps_notification():
     again = note("from the phone, again", app="WhatsApp")
     s.add(again, replaces_id=phone.id)
     assert again.id == phone.id
+
+
+# ------------------------------------- the list outlives the shell (2026-12-15) --
+def test_list_saved_and_read_back(tmp_path):
+    path = str(tmp_path / "kite" / "notification-list.json")
+    s = Store()
+    s.add(note("hello", app="Chat", body="<b>hi</b> there", desktop_entry="chat",
+               actions=["default", "", "reply", "Reply"], urgency=CRITICAL))
+    s.add(note("second", app="Mail"))
+    records = s.history()
+    records[0]["pixbuf"] = object()                     # never written
+    assert notify.save_list(records, path)
+    assert os.stat(path).st_mode & 0o777 == 0o600
+    back = notify.load_list(path)
+    assert [r["summary"] for r in back] == ["second", "hello"]
+    hello = back[1]
+    assert hello["app_name"] == hello["app"] == "Chat"
+    assert hello["body"] == "hi there" and hello["markup"] == "<b>hi</b> there"
+    assert hello["actions"] == [("default", ""), ("reply", "Reply")]
+    assert hello["urgency"] == CRITICAL and hello["desktop_entry"] == "chat"
+    assert hello["pixbuf"] is None and hello["image"] is None
+
+
+def test_restored_list_keeps_ids_apart(tmp_path):
+    path = str(tmp_path / "list.json")
+    s = Store()
+    for i in range(3):
+        s.add(note("n%d" % i))
+    notify.save_list(s.history(), path)
+    fresh = Store()                                     # the shell started again
+    fresh.restore(notify.load_list(path))
+    new = note("after the restart")
+    fresh.add(new)
+    assert new.id == 4
+    assert [r["summary"] for r in fresh.history()] == ["after the restart", "n2", "n1", "n0"]
+
+
+def test_bad_list_file_is_ignored(tmp_path):
+    path = tmp_path / "list.json"
+    assert notify.load_list(str(path)) == []            # none yet
+    path.write_text("{not json")
+    assert notify.load_list(str(path)) == []
+    path.write_text('{"notes": [{"id": "x"}, {"id": 0}, {"id": true}, 5, '
+                    '{"id": 7, "summary": 3, "actions": [["a"], ["k", "Label"]]}, {"id": 7}]}')
+    back = notify.load_list(str(path))
+    assert [r["id"] for r in back] == [7]
+    assert back[0]["summary"] == "" and back[0]["actions"] == [("k", "Label")]
+
+
+def test_kept_pictures_tidied(tmp_path):
+    folder = tmp_path / "pictures"
+    folder.mkdir()
+    keep, old = folder / "1-1.png", folder / "2-2.png"
+    keep.write_bytes(b"x")
+    old.write_bytes(b"x")
+    notify.tidy_pictures([{"id": 1, "picture": str(keep)}], str(folder))
+    assert keep.exists() and not old.exists()

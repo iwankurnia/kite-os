@@ -483,12 +483,11 @@ def test_month_steps_and_midnight():
     assert 30000 <= ms <= 30100
 
 
-def test_notes_grouped_by_app():
-    notes = [{"id": 3, "app": "Chat"}, {"id": 2, "app": "Mail"}, {"id": 1, "app": "Chat"},
-             {"id": 0, "app": "", "desktop_entry": ""}]
-    groups = clock.group_notes(notes)
-    assert [(k, label, [n["id"] for n in g]) for k, label, g in groups] == [
-        ("chat", "Chat", [3, 1]), ("mail", "Mail", [2]), ("notification", "Notification", [0])]
+def test_notes_not_grouped():
+    # owner, 2026-12-15: one row per notification, each with its app's icon
+    assert not hasattr(clock, "group_notes")
+    assert clock.app_label({"app": "Chat"}) == "Chat"
+    assert clock.app_label({"app": "", "desktop_entry": ""}) == "Notification"
 
 
 # --------------------------------------------------------- Wi-Fi reasons --

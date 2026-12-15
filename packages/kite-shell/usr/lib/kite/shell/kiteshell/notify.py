@@ -21,6 +21,14 @@ For the rest of the shell:
                               or None), desktop_entry, urgency (0, 1, 2)
     notify.dismiss(id)      out of the history; its card closes if it shows
     notify.clear_history()
+
+The list outlives the shell (owner, 2026-12-15: "notification list should
+preserve even when shell restart"): it is kept in
+~/.local/state/kite/notification-list.json (only you can read it), written a
+second after it changes (one write for a burst) and when the shell stops,
+and read when the shell starts; numbering goes on from the highest id in it.
+A notification's own picture sent as image-data is kept beside it in
+~/.local/state/kite/notification-pictures/ while it is in the list.
     notify.invoke(id, key)  as if the action's button were pressed: the sender
                               hears ActionInvoked; it leaves the history (and
                               the screen). "default" with no such action
@@ -114,6 +122,12 @@ LINK_TAG = re.compile(r"</?a(\s[^>]*)?>")
 SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
 STATE_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                           "kite", "notifications.json")
+_STATE_HOME = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "kite")
+LIST_FILE = os.path.join(_STATE_HOME, "notification-list.json")
+PICTURE_DIR = os.path.join(_STATE_HOME, "notification-pictures")
+SAVE_MS = 1000           # the list is written this long after it last changed
+SAVED = ("id", "app_name", "app_icon", "summary", "body", "markup", "time", "actions", "image",
+         "desktop_entry", "urgency", "file", "picture")
 
 
 # ------------------------------------------------------------ pure logic --
@@ -493,6 +507,12 @@ class Store:
     def clear(self):
         self.past.clear()
 
+    def restore(self, records):
+        """The list as saved (newest first): taken in, and new ids go on
+        from the highest of them so that none is given twice."""
+        self.past = deque(records[:self.past.maxlen], maxlen=self.past.maxlen)
+        self.last_id = max([self.last_id] + [r["id"] for r in self.past])
+
     def history(self):
         return [dict(r) for r in self.past]
 
@@ -513,6 +533,93 @@ def save_dnd(on, path=STATE_FILE):
         os.replace(path + ".tmp", path)
     except OSError as e:
         print("kiteshell.notify: cannot save: %s" % e, file=sys.stderr)
+
+
+def saved_form(record):
+    """A history record as the list file keeps it (no pixbuf; its picture
+    is the file "picture" names)."""
+    out = {key: record.get(key) for key in SAVED if record.get(key) not in (None, "")}
+    out["actions"] = [list(pair) for pair in record.get("actions") or []]
+    return out
+
+
+def from_saved(item):
+    """A record of the list file as the history has it, or None for one
+    that is not one."""
+    if not isinstance(item, dict):
+        return None
+    note_id = item.get("id")
+    if not isinstance(note_id, int) or isinstance(note_id, bool) or not 0 < note_id <= 0xFFFFFFFF:
+        return None
+
+    def text(key):
+        value = item.get(key)
+        return value if isinstance(value, str) else ""
+    actions = []
+    for pair in item.get("actions") or []:
+        if isinstance(pair, (list, tuple)) and len(pair) == 2 and all(isinstance(v, str) for v in pair):
+            actions.append((pair[0], pair[1]))
+    when = item.get("time")
+    urgency = item.get("urgency")
+    rec = {"id": note_id, "app_name": text("app_name"), "app_icon": text("app_icon"),
+           "summary": text("summary"), "body": text("body"),
+           "markup": text("markup") or escape(text("body"), quote=False),
+           "time": float(when) if isinstance(when, (int, float)) and not isinstance(when, bool) else 0.0,
+           "actions": actions, "image": text("image") or None, "pixbuf": None,
+           "desktop_entry": text("desktop_entry"),
+           "urgency": urgency if urgency in (LOW, NORMAL, CRITICAL) else NORMAL,
+           "file": text("file"), "picture": text("picture")}
+    rec["app"], rec["icon"] = rec["app_name"], rec["image"] or rec["app_icon"]
+    return rec
+
+
+def load_list(path=LIST_FILE, keep=HISTORY_KEEP):
+    """The saved list, newest first ([] when there is none or it cannot
+    be read)."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    items = data.get("notes") if isinstance(data, dict) else None
+    out, seen = [], set()
+    for item in items if isinstance(items, list) else []:
+        rec = from_saved(item)
+        if rec is not None and rec["id"] not in seen:
+            seen.add(rec["id"])
+            out.append(rec)
+    return out[:keep]
+
+
+def save_list(records, path=LIST_FILE):
+    """Write RECORDS (the history, newest first), readable by the user alone."""
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        tmp = path + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"version": 1, "notes": [saved_form(r) for r in records]}, f)
+        os.replace(tmp, path)
+        return True
+    except OSError as e:
+        print("kiteshell.notify: cannot save the list: %s" % e, file=sys.stderr)
+        return False
+
+
+def tidy_pictures(records, folder=PICTURE_DIR):
+    """Remove the kept pictures no record in the list names any more."""
+    wanted = {r.get("picture") for r in records if r.get("picture")}
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(folder, name)
+        if path not in wanted and name.endswith(".png"):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
 
 # ---------------------------------------------------------------- server --
@@ -990,6 +1097,9 @@ def _make_server(app):
             self.app = application
             self.store = Store()
             self.store.dnd = load_dnd()
+            self.save_due = 0
+            self.restore_list()
+            self.connect("history-changed", lambda *_a: self.save_soon())
             self.apps = notifyprefs.read()          # per app on/off (notifications.conf)
             self.off = notifyprefs.switched_off(self.apps)
             self.apps_monitor = None
@@ -1054,7 +1164,44 @@ def _make_server(app):
                 lambda *_: print("kiteshell.notify: another program holds %s; notifications "
                                  "go to it until it leaves" % BUS_NAME, file=sys.stderr))
 
+        # ---- the list outlives the shell ----
+        def restore_list(self):
+            records = load_list()
+            for rec in records:
+                if rec.get("picture"):
+                    try:
+                        rec["pixbuf"] = GdkPixbuf.Pixbuf.new_from_file(rec["picture"])
+                    except GLib.Error:
+                        rec["picture"] = ""
+            self.store.restore(records)
+
+        def save_soon(self):
+            if not self.save_due:
+                self.save_due = GLib.timeout_add(SAVE_MS, self.save_now)
+
+        def save_now(self):
+            if self.save_due:
+                GLib.source_remove(self.save_due)
+                self.save_due = 0
+            records = list(self.store.past)
+            for rec in records:
+                # image-data kept as a picture file while the note is listed
+                if rec.get("pixbuf") is not None and not rec.get("picture"):
+                    path = os.path.join(PICTURE_DIR, "%d-%d.png" % (rec["id"], int(rec["time"] * 1000)))
+                    try:
+                        os.makedirs(PICTURE_DIR, mode=0o700, exist_ok=True)
+                        rec["pixbuf"].savev(path, "png", [], [])
+                        os.chmod(path, 0o600)
+                        rec["picture"] = path
+                    except (GLib.Error, OSError) as e:
+                        print("kiteshell.notify: cannot keep a picture: %s" % e, file=sys.stderr)
+            if save_list(records):
+                tidy_pictures(records)
+            return False
+
         def stop(self):
+            if self.save_due:
+                self.save_now()
             if self.apps_monitor is not None:
                 self.apps_monitor.cancel()
                 self.apps_monitor = None

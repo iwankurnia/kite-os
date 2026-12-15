@@ -2963,3 +2963,24 @@ Owner (screenshot of the command row): "make this two menu popup more nice and m
   41-character Hidden tooltip in properties.py, no polkit-agent phrase for org.kiteos.file-access, and the touch wiring test counting
   2 ItemFlash (Tiles makes 3); fixed before tagging. publish-debs green; `kite-update --check` on this laptop offers kite-shell
   2.1.40 -> 2.1.44, kite-storage 1.3.6, plug-ins 0.5.33 (not installed here yet).
+
+## Notification list: kept through restarts, not grouped, click keeps it open (2026-12-15, KiteOS 2.3.13: kite-shell 2.1.45, on v2.x, not released)
+
+Owner: "notification list should preserve even when shell restart, app icon should be per app. click on the notification
+popup card (the one above calendar) should not hide the notification card". Asked: "per app" = "notification should not
+grouped"; the click = "notification list window above calendar" (the calendar pop-up's notifications card).
+- **Kept** (kiteshell/notify.py): the history goes to `~/.local/state/kite/notification-list.json` (0600, dir 0700) one
+  second after it changes (SAVE_MS, one write per burst) and in stop(); read in the server's __init__ (`Store.restore`), new
+  ids go on from the highest saved one (else a new notification would have taken an old one's id and removed it from the
+  list). image-data pictures are written as PNGs to `~/.local/state/kite/notification-pictures/` while listed
+  (`tidy_pictures` removes the rest on each save). Same 50-entry cap; no age limit. A sender's stale replaces_id after a
+  restart works as before (same app: replaced; another app's: new id).
+- **Not grouped** (kiteshell/clock.py): `group_notes`, `group_head` and the per-app Clear button are gone; every row has a
+  head line with the app's own icon (`notify.app_gicon`), its name and the time; summary and body under it. CSS
+  `.note-head`, `.note-group*` removed from shell.css.
+- **Click keeps the pop-up open**: `Calendar.act` closes only in the tablet layout's shade. The note is still dealt with and
+  leaves the list, as before.
+- Checked: test_notify_store.py (four new tests) + test_shell_xsh.py with a sandboxed stand-in runner (no pytest here); a
+  live server on a private D-Bus with sandboxed XDG dirs (save, stop, start, ids 3/2/1, Clear all empties file and
+  pictures); rows drawn off-screen with shell.css. Not checked: the real shell on screen (this laptop runs kite-shell 2.1.40).
+- **Battery:** nothing new while idle; one small file write per change of the list (at most one a second).

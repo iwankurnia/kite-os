@@ -5,10 +5,12 @@ minute (one timer, set anew each time, so it never drifts and a long sleep
 cannot leave it a minute behind: logind's "woke up" signal sets it again).
 12 or 24 hours follows GSettings org.gnome.desktop.interface clock-format.
 
-The pop-up (as on Windows 11) has the notifications on top, grouped by the
-app that sent them (a header with its icon and name and a button that clears
-that app's; the app with the newest first), with Clear all and Do not
-disturb, and the calendar under them: the shell's own month grid, today
+The pop-up (as on Windows 11) has the notifications on top, one row each,
+newest first, not grouped (owner, 2026-12-15): each row says which app sent
+it, with that app's own icon and name over its text; with Clear all and Do
+not disturb. A click on a notification in the list does what it does (its
+action, or its app) and the pop-up stays open (owner, 2026-12-15); in the
+tablet layout's shade it closes, as on Android. The calendar is under them: the shell's own month grid, today
 filled with the accent as a circle (A2-27, A5-26), the day picked with a
 quiet ring, so today keeps its mark whatever is clicked. While the pop-up is
 open one timer waits for midnight, when today's mark moves on;
@@ -450,24 +452,6 @@ def ago_text(then, now, twenty_four=True, order=None):
 def app_label(note):
     """The sender's name for a history entry, or "Notification"."""
     return (note.get("app") or note.get("app_name") or "").strip() or "Notification"
-
-
-def group_key(note):
-    return ((note.get("desktop_entry") or "").strip() or app_label(note)).lower()
-
-
-def group_notes(notes):
-    """NOTES (newest first) grouped by app (A2-21): [(key, label, [notes])],
-    the app with the newest notification first, each group newest first."""
-    groups = {}
-    order = []
-    for note in notes:
-        key = group_key(note)
-        if key not in groups:
-            groups[key] = (app_label(note), [])
-            order.append(key)
-        groups[key][1].append(note)
-    return [(key, groups[key][0], groups[key][1]) for key in order]
 
 
 # ---------------------------------------------------------------- the pop-up
@@ -1264,79 +1248,60 @@ def _make_calendar(app):
             settings = getattr(getattr(self.app, "parts", {}).get("panel"), "clock", None)
             twenty_four = settings.twenty_four() if settings is not None else True
             now = time.time()
-            for key, label_text, group in group_notes(notes):
-                self.list.pack_start(self.group_head(key, label_text, group), False, False, 0)
-                for note in group:
-                    self.list.pack_start(self.row(note, now, twenty_four), False, False, 0)
+            for note in notes:                  # newest first, one row each
+                self.list.pack_start(self.row(note, now, twenty_four), False, False, 0)
             self.list.show_all()
             self.scroller.set_visible(bool(notes))
             self.empty.set_visible(not notes)
             self.clear.set_visible(bool(notes))
 
-        def group_head(self, key, label_text, group):
-            """An app's header in the list: its icon, its name, and a button
-            that clears that app's notifications (A2-21)."""
-            head = Gtk.Box(spacing=8)
-            head.get_style_context().add_class("note-group")
-            first = group[0]
+        def app_icon(self, note):
+            """The sending app's own icon (16 px), from its desktop entry,
+            its icon or its name (kiteshell.notify.app_gicon)."""
             gicon = None
             try:
                 from .notify import app_gicon
-                gicon = app_gicon(first.get("app_name") or first.get("app") or "", first.get("desktop_entry") or "",
-                                  first.get("app_icon") or "")
+                gicon = app_gicon(note.get("app_name") or note.get("app") or "", note.get("desktop_entry") or "",
+                                  note.get("app_icon") or "")
             except Exception as e:
                 print("kiteshell.clock: app icon: %s" % e)
             icon = Gtk.Image.new_from_gicon(gicon, Gtk.IconSize.MENU) if gicon is not None else \
                 image("preferences-system-notifications-symbolic")
             icon.set_pixel_size(16)
-            head.pack_start(icon, False, False, 0)
-            name = Gtk.Label(label=label_text, xalign=0, ellipsize=Pango.EllipsizeMode.END)
-            name.get_style_context().add_class("note-group-name")
-            tips.when_cut(name, name)
-            head.pack_start(name, True, True, 0)
-            clear = Gtk.Button()
-            clear.get_style_context().add_class("note-close")
-            clear.add(image("window-close-symbolic", 12))
-            clear.set_tooltip_text("Clear all")
-            ids = [n.get("id") for n in group]
-            clear.connect("clicked", lambda _b: self.dismiss_many(ids))
-            head.pack_end(clear, False, False, 0)
-            return head
-
-        def dismiss_many(self, ids):
-            server = self.server
-            if server is None:
-                return
-            method = getattr(server, "dismiss_many", None)
-            if callable(method):
-                method(ids)
-                return
-            for note_id in ids:
-                self.dismiss(note_id)
+            return icon
 
         def row(self, note, now, twenty_four):
             box = Gtk.Box(spacing=10)
             box.get_style_context().add_class("note")
-            # The app's icon is in the group's header; a row shows only a
-            # picture of its own (a photo, a contact's face).
+            # The app's icon is in the row's head line; the left shows only
+            # a picture of its own (a photo, a contact's face).
             picture = note_picture(note)
             if picture is not None:
                 picture.set_valign(Gtk.Align.START)
                 box.pack_start(picture, False, False, 0)
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            # Which app it is from: its own icon and name, and when.
             top = Gtk.Box(spacing=6)
-            summary = note.get("summary") or ""
-            summary_label = None
-            label = Gtk.Label(label=summary or app_label(note), xalign=notify_xalign(summary),
-                              ellipsize=Pango.EllipsizeMode.END)
-            label.set_max_width_chars(26)
-            label.get_style_context().add_class("note-summary")
-            summary_label = label
+            top.get_style_context().add_class("note-head")
+            top.pack_start(self.app_icon(note), False, False, 0)
+            who = Gtk.Label(label=app_label(note), xalign=0, ellipsize=Pango.EllipsizeMode.END,
+                            max_width_chars=1)
+            who.get_style_context().add_class("note-app")
+            tips.when_cut(who, who)
+            top.pack_start(who, True, True, 0)
             when = Gtk.Label(label=ago_text(note.get("time") or now, now, twenty_four), xalign=1)
             when.get_style_context().add_class("note-time")
-            top.pack_start(label, True, True, 0)
             top.pack_end(when, False, False, 0)
             text.pack_start(top, False, False, 0)
+            summary = note.get("summary") or ""
+            summary_label = None
+            if summary:
+                label = Gtk.Label(label=summary, xalign=notify_xalign(summary),
+                                  ellipsize=Pango.EllipsizeMode.END)
+                label.set_max_width_chars(26)
+                label.get_style_context().add_class("note-summary")
+                text.pack_start(label, False, False, 0)
+                summary_label = label
             body = " ".join((note.get("body") or "").split())
             body_label = None
             if body:
@@ -1452,7 +1417,9 @@ def _make_calendar(app):
 
         def act(self, note_id, key):
             """A note's action (or "default") from the list: its sender
-            hears it, or its app starts; the pop-up closes."""
+            hears it, or its app starts. The pop-up stays open (owner,
+            2026-12-15: a click on the list must not hide it); a shade
+            closes, as on Android."""
             server = self.server
             if server is None or note_id is None:
                 return False
@@ -1460,7 +1427,8 @@ def _make_calendar(app):
                 server.invoke(note_id, key)
             except Exception as e:
                 print("kiteshell.clock: notification: %s" % e)
-            self.close()
+            if self.shade:
+                self.close()
             return True
 
         def dismiss(self, note_id):

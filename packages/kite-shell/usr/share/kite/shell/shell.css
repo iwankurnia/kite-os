@@ -637,11 +637,10 @@ eventbox.kite-month-events { background: none; border: none; box-shadow: none; }
     border-radius: 8px;
     background-color: @shell_fill;
 }
+/* Each row's head line: the app's own icon and name, and when (not grouped,
+ * owner 2026-12-15). */
+.kite-notes .note-head { margin-bottom: 4px; }
 .kite-notes .note-app { font-size: 8.5pt; color: @shell_muted; }
-/* An app's group in the list (A2-21): its icon, name and a clear button. */
-.kite-notes .note-group { padding: 8px 0 2px 4px; }
-.kite-notes .note-group:first-child { padding-top: 0; }
-.kite-notes .note-group-name { font-size: 9pt; font-weight: 600; color: @shell_muted; }
 .kite-notes .note-time { font-size: 8.5pt; color: @shell_muted; }
 .kite-notes .note-summary { font-weight: 600; }
 .kite-notes .note-body { font-size: 9.5pt; }
