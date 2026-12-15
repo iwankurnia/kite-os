@@ -3134,6 +3134,5 @@ Owner, with a screenshot of Grab maximised: "why on full screen mode there is tr
 - **Fix** (kite-decor.cpp, `border_on`): no margin and no line on an edge the window is tiled to. A snapped window keeps
   the line only on its inner edges. Floating windows are unchanged, and a restored window gets its old size back (Wayfire
   keeps the outer size and works the margins out again).
-- **Not compiled and not seen on the screen yet:** there is no compiler on the Fujitsu. Needs `build-compositor.yml`, then
-  look at a phone window and foot: maximised, snapped left and right, full screen, and restored.
+- **Compiled by CI (run 49642360635), not seen on the screen yet.** Look at a phone window and foot: maximised, snapped left and right, full screen, and restored.
 - **Battery:** nothing new runs.
