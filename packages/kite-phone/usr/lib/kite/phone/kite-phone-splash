@@ -1,75 +1,149 @@
 #!/usr/bin/python3
-"""kite-phone-splash [--size=WxH] APP-ID LABEL [ICON]: the window a phone app opens in at
-once, while the phone starts it (a second or more): the app's icon in the
-middle, its name and a spinner, so a click is never met with nothing. It
-has the phone app's own app id, so the taskbar shows the app's icon from the
-start, and the app window's size: when the app's own window opens,
-kite-phoned puts it in this one's place and ends this one (SIGTERM), so the
-two look like one window; also when scrcpy ends, or after a while.
+"""kite-phone-splash APP-ID LABEL [ICON]: what a phone app shows at once,
+while the phone starts it (a second or more): only the app's icon on a round
+backdrop, with a ring turning round it, and no window around it
+(owner, 2026-12-15: "show loading only with app icon"), so a click is never
+met with nothing. It has the phone app's own app id, so the taskbar shows the
+app's icon from the start. When the app's own window opens, kite-phoned ends
+this one (SIGTERM); also when scrcpy ends, or after a while.
 
-Its title bar is drawn as kite-decor draws the app window's (owner,
-2026-12-08): Back at the left, the title left-aligned after it, the window
-buttons at the right, 32 px high; GTK's own bar would centre the title."""
+No window frame: an empty GTK title bar makes GTK draw the window itself
+(client-side), so kite-decor draws no bar, and the CSS takes GTK's own
+shadow and background away. --size=WxH is accepted and ignored (older
+agents passed the app window's size)."""
+import math
 import os
 import signal
 import sys
 
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
 
 LONGEST_S = 20          # never left behind, whatever happens to the agent
 UI_DIR = "/usr/lib/kite/ui"
+POWER = "/run/kite/power"
+
+ICON = 96               # the icon, in points
+RING = 62               # the ring's radius round it
+LINE = 3.5              # the ring's width
+DISC = RING + 9         # the round backdrop: the icon reads on any window or wallpaper
+SHADOW = 8              # its soft shadow
+SIDE = 2 * (DISC + SHADOW + 2)
+TURN_S = 1.1            # one turn of the ring
+ARC = math.pi * 0.6     # the turning part of the ring
 
 CSS = b"""
-window.kite-phone-splash { background-color: @theme_base_color; }
-.kite-phone-splash-name { font-size: 15pt; }
-/* kite-decor's bar: 32 px, the window colour, Back 46 px wide at the left,
- * the title 2 px after it */
-headerbar.kite-phone-splash-bar,
-headerbar.kite-phone-splash-bar:backdrop {
-    min-height: 32px; padding: 0 6px 0 0;
-    background-image: none; background-color: @theme_bg_color;
-    border: none; box-shadow: none;
+window.kite-phone-splash, window.kite-phone-splash decoration,
+window.kite-phone-splash decoration:backdrop {
+    background: transparent; box-shadow: none; border: none; margin: 0;
 }
-headerbar.kite-phone-splash-bar button.titlebutton,
-headerbar.kite-phone-splash-bar button.titlebutton:backdrop { min-height: 32px; min-width: 46px; }
-headerbar.kite-phone-splash-bar .kite-phone-splash-title { font-weight: normal; font-size: 10pt; margin-left: -4px; }
 """
 
 
-def title_bar(name):
-    """Back, then the title on the left; the window buttons on the right."""
-    bar = Gtk.HeaderBar(show_close_button=True)
-    for cls in ("kite-header", "kite-phone-splash-bar"):
-        bar.get_style_context().add_class(cls)
-    bar.set_custom_title(Gtk.Box())           # no title in the middle
-    back = Gtk.Button.new_from_icon_name("go-previous-symbolic", Gtk.IconSize.MENU)
-    back.get_style_context().add_class("titlebutton")
-    back.set_tooltip_text("Back")
-    back.set_can_focus(False)
-    bar.pack_start(back)
-    title = Gtk.Label(label=name, xalign=0.0)
-    title.set_ellipsize(3)                    # Pango.EllipsizeMode.END
-    title.get_style_context().add_class("kite-phone-splash-title")
-    bar.pack_start(title)
-    bar.show_all()
-    return bar
+def frame_ms():
+    """30 frames a second; 15 in Battery saver (it is up a second or two)."""
+    try:
+        with open(POWER) as f:
+            return 66 if f.read().strip() == "saving" else 33
+    except OSError:
+        return 33
+
+
+def load_icon(path, scale):
+    if path:
+        try:
+            return GdkPixbuf.Pixbuf.new_from_file_at_size(path, ICON * scale, ICON * scale)
+        except GLib.Error:
+            pass
+    try:
+        return Gtk.IconTheme.get_default().load_icon_for_scale(
+            "phone", ICON, scale, Gtk.IconLookupFlags.FORCE_SIZE)
+    except GLib.Error:
+        return None
+
+
+class Splash(Gtk.Window):
+    def __init__(self, name, icon):
+        super().__init__(title=name)
+        self.get_style_context().add_class("kite-phone-splash")
+        screen = self.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual is not None:
+            self.set_visual(visual)
+        self.set_app_paintable(True)
+        self.set_titlebar(Gtk.Box())          # client-side: no kite-decor bar
+        self.set_resizable(False)
+        self.set_default_size(SIDE, SIDE)
+        self.started = GLib.get_monotonic_time()
+        self.icon_path = icon
+        self.pixbuf = None
+        self.scale = 0
+        area = Gtk.DrawingArea()
+        area.set_size_request(SIDE, SIDE)
+        area.connect("draw", self.draw)
+        self.add(area)
+        self.area = area
+        GLib.timeout_add(frame_ms(), self.tick)
+
+    def tick(self):
+        self.area.queue_draw()
+        return True
+
+    def colours(self):
+        ctx = self.get_style_context()
+        ok, accent = ctx.lookup_color("theme_selected_bg_color")
+        if not ok:
+            accent = Gdk.RGBA(0.0, 0.37, 0.72, 1.0)
+        ok, fg = ctx.lookup_color("theme_fg_color")
+        if not ok:
+            fg = Gdk.RGBA(0.1, 0.1, 0.1, 1.0)
+        return accent, fg
+
+    def draw(self, area, cr):
+        scale = area.get_scale_factor()
+        if self.pixbuf is None or scale != self.scale:
+            self.scale = scale
+            self.pixbuf = load_icon(self.icon_path, scale)
+        w, h = area.get_allocated_width(), area.get_allocated_height()
+        cx, cy = w / 2, h / 2
+        accent, fg = self.colours()
+        ok, base = self.get_style_context().lookup_color("theme_base_color")
+        if not ok:
+            base = Gdk.RGBA(1.0, 1.0, 1.0, 1.0)
+        # a soft shadow, then the disc
+        for i in range(SHADOW, 0, -1):
+            cr.set_source_rgba(0, 0, 0, 0.044 * (SHADOW - i + 1) / SHADOW)
+            cr.arc(cx, cy + 1.5, DISC + i, 0, 2 * math.pi)
+            cr.fill()
+        cr.set_source_rgba(base.red, base.green, base.blue, 0.96)
+        cr.arc(cx, cy, DISC, 0, 2 * math.pi)
+        cr.fill()
+        # the ring: a faint track and a turning arc in the accent colour
+        cr.set_line_width(LINE)
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.14)
+        cr.arc(cx, cy, RING, 0, 2 * math.pi)
+        cr.stroke()
+        t = (GLib.get_monotonic_time() - self.started) / 1e6
+        start = (t / TURN_S) * 2 * math.pi - math.pi / 2
+        cr.set_line_cap(1)                    # cairo.LINE_CAP_ROUND
+        cr.set_source_rgba(accent.red, accent.green, accent.blue, 1.0)
+        cr.arc(cx, cy, RING, start, start + ARC)
+        cr.stroke()
+        if self.pixbuf is not None:
+            cr.save()
+            cr.translate(cx - ICON / 2, cy - ICON / 2)
+            cr.scale(1 / scale, 1 / scale)
+            Gdk.cairo_set_source_pixbuf(cr, self.pixbuf, 0, 0)
+            cr.paint()
+            cr.restore()
+        return False
 
 
 def main(argv):
-    size = (380, 720)
-    args = []
-    for a in argv[1:]:
-        if a.startswith("--size="):
-            try:
-                w, h = (int(x) for x in a[len("--size="):].split("x"))
-                size = (max(200, w), max(300, h))
-            except ValueError:
-                pass
-        else:
-            args.append(a)
+    args = [a for a in argv[1:] if not a.startswith("--size=")]
     if len(args) < 2:
         print(__doc__.strip())
         return 2
@@ -77,7 +151,7 @@ def main(argv):
     icon = args[2] if len(args) > 2 else ""
     GLib.set_prgname(app_id)                  # the Wayland app id: the taskbar's icon
     GLib.set_application_name(name)
-    if os.path.isdir(UI_DIR):                 # the KiteOS look of window buttons
+    if os.path.isdir(UI_DIR):                 # the KiteOS accent colour
         sys.path.insert(0, UI_DIR)
         try:
             import kiteui
@@ -86,35 +160,9 @@ def main(argv):
             pass
     provider = Gtk.CssProvider()
     provider.load_from_data(CSS)
-    win = Gtk.Window(title=name)
-    win.get_style_context().add_class("kite-phone-splash")
-    Gtk.StyleContext.add_provider_for_screen(win.get_screen(), provider,
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
                                              Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-    # the size the app's own window will have, so one takes the other's place
-    win.set_default_size(*size)
-    win.set_position(Gtk.WindowPosition.CENTER)
-    win.set_titlebar(title_bar(name))
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-    box.set_valign(Gtk.Align.CENTER)
-    box.set_halign(Gtk.Align.CENTER)
-    picture = None
-    if icon:
-        try:
-            picture = Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(icon, 96, 96))
-        except GLib.Error:
-            picture = None
-    if picture is None:
-        picture = Gtk.Image.new_from_icon_name("phone", Gtk.IconSize.DIALOG)
-        picture.set_pixel_size(96)
-    box.pack_start(picture, False, False, 0)
-    title = Gtk.Label(label=name)
-    title.get_style_context().add_class("kite-phone-splash-name")
-    box.pack_start(title, False, False, 0)
-    spinner = Gtk.Spinner()
-    spinner.set_size_request(24, 24)
-    spinner.start()
-    box.pack_start(spinner, False, False, 8)
-    win.add(box)
+    win = Splash(name, icon)
     win.connect("destroy", Gtk.main_quit)
     win.show_all()
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])

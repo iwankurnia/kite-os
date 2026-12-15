@@ -1450,15 +1450,12 @@ class Agent(extras.PhoneExtras):
 
     # ---- the launch window (kite-phone-splash) ----
     def splash(self, s):
-        """A window with the app's icon at once: the phone takes a second or
-        more to start the app, and a click should never be met with nothing.
-        Ended when the app's own window opens (look_for_window), by scrcpy
-        ending, or after SPLASH_MAX s."""
+        """The app's icon at once, with a turning ring and no window round it:
+        the phone takes a second or more to start the app, and a click should
+        never be met with nothing. Ended when the app's own window opens
+        (look_for_window), by scrcpy ending, or after SPLASH_MAX s."""
         icon = os.path.join(registry.icons_dir(s.phone_id), s.package + ".png")
-        argv = [SPLASH, "--size=%dx%d" % sessions.window_points(
-                    *sessions.screen(), phone_dp=self.phone_dp(s.phone_id),
-                    follow=s.package not in sessions.kept_phone_size()),
-                sessions.app_id(s.phone_id, s.package), s.label]
+        argv = [SPLASH, sessions.app_id(s.phone_id, s.package), s.label]
         if os.path.isfile(icon):
             argv.append(icon)
         try:
@@ -1488,11 +1485,11 @@ class Agent(extras.PhoneExtras):
             splash = next((v for v in views if str(v.get("pid")) == mine), None)
             app = next((v for v in views if str(v.get("pid")) != mine), None)
             if app:
-                # the app's window takes the launch window's place, so the two
-                # look like one window whose spinner becomes the app
+                # the app's window opens where the icon was, centred on it
                 if splash and splash.get("geometry") and app.get("geometry"):
-                    g = dict(app["geometry"])
-                    g["x"], g["y"] = splash["geometry"]["x"], splash["geometry"]["y"]
+                    g, sg = dict(app["geometry"]), splash["geometry"]
+                    g["x"] = sg["x"] + (sg["width"] - g["width"]) // 2
+                    g["y"] = sg["y"] + (sg["height"] - g["height"]) // 2
                     try:
                         wf.call("window-rules/configure-view", {"id": app["id"], "geometry": g})
                         wf.call("window-rules/focus-view", {"id": app["id"]})

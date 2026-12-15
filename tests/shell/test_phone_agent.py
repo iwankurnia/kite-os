@@ -754,7 +754,9 @@ def test_launch_window_ends_when_the_app_window_opens(tmp_path, monkeypatch):
     monkeypatch.setattr(ag.GLib, "timeout_add", lambda ms, f, *d: later.append((ms, f, d)) or 1)
     views = []
     monkeypatch.setitem(sys.modules, "kiteshell", types.ModuleType("kiteshell"))
-    monkeypatch.setitem(sys.modules, "kiteshell.wf", types.SimpleNamespace(views=lambda: views))
+    calls = []
+    monkeypatch.setitem(sys.modules, "kiteshell.wf", types.SimpleNamespace(
+        views=lambda: views, call=lambda m, d: calls.append((m, d))))
     sys.modules["kiteshell"].wf = sys.modules["kiteshell.wf"]
 
     class Proc:
@@ -768,10 +770,16 @@ def test_launch_window_ends_when_the_app_window_opens(tmp_path, monkeypatch):
     s = ag.Session("aq1serial", "com.a", "A", "AQ1")
     s.splash, s.splash_until = Proc(), ag.time.monotonic() + ag.SPLASH_MAX
     want = ag.sessions.app_id("aq1serial", "com.a")
-    views.append({"app-id": want, "pid": 4242})       # only the launch window itself
+    # only the launch window itself: the icon, 160 points square
+    views.append({"app-id": want, "pid": 4242, "id": 1,
+                  "geometry": {"x": 600, "y": 300, "width": 160, "height": 160}})
     assert a.look_for_window(s) is True and s.splash is not None
-    views.append({"app-id": want, "pid": 5000})       # the app's own window
+    views.append({"app-id": want, "pid": 5000, "id": 2,   # the app's own window
+                  "geometry": {"x": 0, "y": 0, "width": 400, "height": 800}})
     assert a.look_for_window(s) is False and s.splash is None
+    # the app's window opens centred on the icon (owner, 2026-12-15)
+    assert calls[0] == ("window-rules/configure-view",
+                        {"id": 2, "geometry": {"x": 480, "y": -20, "width": 400, "height": 800}})
     ms, end, _ = later[-1]
     assert ms == ag.SPLASH_AFTER_MS and not Proc.signals
     end()
