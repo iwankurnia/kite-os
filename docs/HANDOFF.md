@@ -3069,3 +3069,7 @@ the theme drew it as a 1 px strip across the window's top. Now `set_no_show_all(
 screen over his black background (no line). Test: test_phone_core.py test_launch_splash_has_no_title_bar_line.
 The Windows and Mac ports had no such splash (icon, name and spinner inside the frame); they get the icon-only splash
 look as a port (Windows 1.1.8, Mac after 1.0.5).
+- **Released 2026-12-15 as v2.3.16** (tag on 2f05d92; proving run 49583089376 test job green; release run 49583933002
+  publish-debs green). This laptop already had 2.3.15 installed: `kite-update --check` offers only kite-phone 1.3.12 -> 1.3.13.
+  Ports: Windows 1.1.8 released with the icon-only splash (CI draws it: artifact `splash-preview`); Mac 1.0.5 tagged directly
+  (owner: Mac CI too slow, release from the tag run), Mac splash to follow as 1.0.6.
