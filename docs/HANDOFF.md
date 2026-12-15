@@ -3021,3 +3021,41 @@ laptop?", then "build it quietly in the notification centre" (my recommendation,
   green. `kite-update --check` on this laptop offers kite-phone 1.3.11, kite-shell 2.1.46 (plus 2.3.13's kite-storage
   1.3.6 and plug-ins 0.5.33). A `gh release create` made before the companion's CI finished would have made its publish
   step fail (the workflow creates the release itself): for the companion, push the tag only.
+
+## Badges, picture quality default, Start icon, Back at an app's first screen (2026-12-15, KiteOS 2.3.15: kite-shell 2.1.47, kite-phone 1.3.12)
+
+Owner, one session: "add dot/counter/badge to app that have notification in start menu and kite-phone", "makes the badges
+red", "yes, bell red too"; "in kite-phone I want to set default picture quality for app streaming"; "change start menu icon
+in the taskbar like the one in the chromebook os" then "or use android 17 on dekstop mode start menu icon"; "on app stream
+dont let the app back to blank screen (back from app home screen that will close the app)".
+- **Badges** (kiteshell/start.py `note_counts`, `badged`; start.css `.tile-badge`): every app tile (All apps, Recent,
+  search, the phone's section) carries a count of its notifications in the list, "9+" over nine; a folder counts its apps.
+  Matched by desktop-entry (`note_key`: lower case, no ".desktop"; a phone app's is phone.<id>.<package>), else by app name.
+  Follows notify's "history-changed", no timer. The icon gets BADGE_ROOM = 8 px either side so the badge stands half out
+  past its corner. **Phone app** (kite-phone Apps tab): reads the shell's saved list (`sessions.note_list_path`,
+  ~/.local/state/kite/notification-list.json, kite-shell 2.1.45+) with a Gio file monitor; counts only the phone in use.
+  Red `#e0323b`, white text, for these and for the bell's `.clock-badge` / `.status-badge` (were the accent colour).
+- **Picture quality default** (sessions.DEFAULTS `quality`, 0 = Automatic, else a QUALITY_STEPS value; `default_quality(scale,
+  chosen)`; agent `m_SetSetting("quality", "60")`; Phone app Settings > While apps are open > Picture quality, a
+  ComboBoxText). Own windows only (scrcpy windows have no quality). A value that is not a step is ignored on save.
+- **Start icon** (artwork/icons/kite-icons.py `start_launcher`, coloured app icon `kite-launcher`; panel START_ICONS
+  picks it first): three dots and a magnifier, after Launcher3's ic_transient_taskbar_all_apps_search_button (shape only,
+  drawn anew), in the old app grid's blue-to-violet gradient. Tried first: ChromeOS's ring, then a plain symbolic version
+  ("too plan, make it kiteos style"). "Chromebook OS" (Googlebook OS) launcher art could not be found. COVERAGE.md
+  regenerated (it was stale from the Files menus).
+- **Task view icon** (kite-icons.py `kite-taskview`): the same two cards, now in Start's blue-to-violet gradient (the one
+  behind 45 % paler), rounder corners (6.5), both a little smaller so the pair sits inside the frame Start's dots use (28 to 80; the old cards were cut at the edges).
+- **Back at an app's first screen** (client/window.py `back_check_soon`, Session `check_after_back`; client/server.py
+  `display_id_of`, `app_shown`, `APP_SHOWN_COMMAND`): the server's "New display: ... (id=N)" line gives the display; 0.7 s
+  after the last Back (right click / kite-decor Back) one `dumpsys activity activities | grep` asks whether a task of the
+  package is `visible=true` on display N; if not, START_APP without "+" (its task comes forward, or it starts at its first
+  screen). Checked on the AQUOS (Android 17): the grep works, a closed app's display shows `visible=false`; the shown case
+  was not seen live (no window open). Not covered: an app that closes itself, scrcpy windows.
+- Checked: 450 tests with the sandboxed stand-in runner (now with a tiny pytest stub for parametrize/importorskip:
+  /tmp scratchpad, not in the repo); tiles, the settings row and the icon drawn off-screen with the real CSS. Not checked:
+  the real Start, taskbar and Phone app (this laptop ran kite-shell 2.1.40).
+- **Battery:** nothing new while idle: badges follow a signal and a file monitor; one adb query 0.7 s after Back.
+- **Released 2026-12-15 as v2.3.15** (tag on a335d0c). Proving runs 49572647530 (first icon) and 49574192399 (final)
+  test jobs green, then tagged; release run 49575021323 publish-debs green. `kite-update --check` on this laptop offers
+  kite-phone 1.3.12, kite-shell 2.1.47 (plus 2.3.13's kite-storage 1.3.6 and plug-ins 0.5.33). Latest moves to 2.3.15
+  when its VM test passes (2.3.14 is Latest until then).
