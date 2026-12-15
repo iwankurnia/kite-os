@@ -788,7 +788,7 @@ def phone_view(view_id, pid, app_id, w, h):
             "geometry": {"x": 10, "y": 20, "width": w, "height": h}}
 
 
-CARD = ("window-rules/configure-view", {"id": 2, "geometry": {"x": 1136, "y": 8, "width": 392, "height": 807}})
+CARD = ("window-rules/configure-view", {"id": 2, "geometry": {"x": 1136, "y": 9, "width": 392, "height": 807}})
 
 
 def test_app_window_opens_as_a_card_on_the_right(tmp_path, monkeypatch):
@@ -838,10 +838,14 @@ def test_launch_window_ends_when_the_app_window_opens(tmp_path, monkeypatch):
 def test_side_card_places():
     from kitephone import sidecard
     room = {"x": 0, "y": 40, "width": 1366, "height": 680}             # under a status bar
-    assert sidecard.spot(394, 600, room) == (1366 - 8 - 394, 80)
+    # at the bottom right (owner, 2026-12-16: "align to bottom, especially on landscape")
+    assert sidecard.spot(394, 600, room) == (1366 - 8 - 394, 720 - 8 - 600)
+    assert sidecard.spot(802, 433, room) == (1366 - 8 - 802, 720 - 8 - 433)
     # the launch icon: in the middle of the card that comes
-    x, y = sidecard.spot(162, 162, room, 394)
-    assert x + 81 == 1366 - 8 - 197 and y + 81 == 40 + 340
+    x, y = sidecard.spot(162, 162, room, (392, 567))
+    assert (x + 81, y + 81) == (1366 - 8 - 197, 720 - 8 - 300)
+    x, y = sidecard.spot(162, 162, room, (392, 900))                   # a tall phone: as high as fits
+    assert y + 81 == 40 + 336
     assert sidecard.spot(1500, 900, room) == (0, 40)                   # too large: its title bar shows
 
 

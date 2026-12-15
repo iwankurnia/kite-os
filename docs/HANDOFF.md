@@ -3193,3 +3193,9 @@ Owner: "I also want to set maximum fps in the kite phone".
 - No step over 60: Android draws a display made for another screen at 60.
 - **Battery:** Automatic changes nothing; 60 on Wi-Fi or in Battery saver decodes and sends twice the frames (not measured).
 - Checked: the real Phone app against a stand-in agent (choices saved and shown, widths 360 to 980). Not tried with a real phone.
+
+## The phone side card sits at the bottom (2026-12-16, for KiteOS 2.3.21: kite-phone 1.3.18)
+
+Owner, after 2.3.20 was tagged: "anyway the window should align to bottom ya, especially on landscape". `sidecard.spot`: 8 points
+above the taskbar (the work area's bottom) instead of the middle of the height; a window too tall still starts at the top. The
+launch icon is in the middle of the coming window (`--size`, its height too). Checked in a headless Wayfire as before.
