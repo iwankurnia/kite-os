@@ -29,7 +29,7 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
 from . import adb as adbmod  # noqa: E402
-from . import companion, extras, pairing, registry, sessions, status  # noqa: E402
+from . import companion, extras, pairing, registry, sessions, sidecard, status  # noqa: E402
 
 BUS_NAME = "org.kiteos.Phone1"
 PATH = "/org/kiteos/Phone1"
@@ -123,6 +123,7 @@ class Session:
         self.closing = False
         self.log = ""
         self.splash = None      # the launch window (kite-phone-splash) until the app shows
+        self.awaited = None     # the compositor's events until the app's window opens (await_window)
         self.codec = None       # the video codec this window streams in
         self.splash_until = 0.0
         self.audio = True
@@ -655,13 +656,15 @@ class Agent(extras.PhoneExtras):
     def m_SetSetting(self, name, value):
         if name not in sessions.DEFAULTS:
             raise Failure("BadSetting", "No setting called %s." % name)
-        if name == "quality":
+        choices = sessions.number_choices(name)
+        if choices:
             # the windows opened from now on (open ones keep theirs)
             chosen = int(value) if value.isdigit() else -1
-            if chosen not in sessions.QUALITY_CHOICES:
-                raise Failure("BadSetting", "Picture quality is 0 (automatic) or one of %s."
-                              % ", ".join(str(q) for q in sessions.QUALITY_STEPS))
-            self.settings = sessions.save_settings({"quality": chosen})
+            if chosen not in choices:
+                raise Failure("BadSetting", "%s is 0 (automatic) or one of %s."
+                              % ({"quality": "Picture quality", "max_fps": "Maximum frame rate"}[name],
+                                 ", ".join(str(q) for q in choices if q)))
+            self.settings = sessions.save_settings({name: chosen})
             self.changed()
             return
         if value not in ("true", "false"):
@@ -1422,9 +1425,11 @@ class Agent(extras.PhoneExtras):
         argv = sessions.line_buffered(argv)
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
         launcher.set_environ(["%s=%s" % kv for kv in env.items()])
+        self.await_window(s)
         try:
             s.proc = launcher.spawnv(argv)
         except GLib.Error as e:
+            self.await_no_more(s)
             self.sessions.pop((s.phone_id, s.package), None)
             self.message("error", "The app could not be opened: %s" % e.message)
             return
@@ -1462,9 +1467,11 @@ class Agent(extras.PhoneExtras):
         """The app's icon at once, with a turning ring and no window round it:
         the phone takes a second or more to start the app, and a click should
         never be met with nothing. Ended when the app's own window opens
-        (look_for_window), by scrcpy ending, or after SPLASH_MAX s."""
+        (window_opened), by scrcpy ending, or after SPLASH_MAX s."""
         icon = os.path.join(registry.icons_dir(s.phone_id), s.package + ".png")
-        argv = [SPLASH, sessions.app_id(s.phone_id, s.package), s.label]
+        # the size the app's window will have: the icon comes up in its middle
+        argv = [SPLASH, "--size=%dx%d" % tuple(self.phone_dp(s.phone_id) or sessions.PHONE_DP),
+                sessions.app_id(s.phone_id, s.package), s.label]
         if os.path.isfile(icon):
             argv.append(icon)
         try:
@@ -1475,9 +1482,45 @@ class Agent(extras.PhoneExtras):
         s.splash_until = time.monotonic() + SPLASH_MAX
         GLib.timeout_add(SPLASH_LOOK_MS, self.look_for_window, s)
 
+    def is_app_window(self, s, view):
+        """Is VIEW the app's own window? It has the launch window's app id,
+        from another process."""
+        mine = str(s.splash.get_identifier() or "") if s.splash else ""
+        return view.get("app-id") == sessions.app_id(s.phone_id, s.package) and str(view.get("pid")) != mine
+
+    def await_window(self, s):
+        """The app's window goes to the right side of the screen the moment
+        it opens (sidecard.py). Not the phone's own screen (SCREEN)."""
+        self.await_no_more(s)
+        if s.package == sessions.SCREEN:
+            return
+        try:
+            s.awaited = sidecard.first(sidecard.compositor(), lambda v: self.is_app_window(s, v),
+                                       lambda v: self.window_opened(s, v))
+        except Exception:               # no compositor IPC: it opens where Wayfire puts it
+            s.awaited = None
+
+    @staticmethod
+    def await_no_more(s):
+        watch, s.awaited = s.awaited, None
+        if watch is not None:
+            watch.close()
+
+    def window_opened(self, s, view):
+        """The app's own window is there: to its place, and the launch
+        window ends."""
+        self.await_no_more(s)
+        try:
+            wf = sidecard.compositor()
+            sidecard.put(wf, view)
+            wf.call("window-rules/focus-view", {"id": view["id"]})
+        except Exception:
+            pass
+        self.end_splash(s, delay_ms=SPLASH_AFTER_MS)
+
     def look_for_window(self, s):
         """While the launch window is up (only then): has the app's own
-        window opened? It has the same app id from another process."""
+        window opened without await_window hearing of it?"""
         proc = s.splash
         if proc is None:
             return False
@@ -1485,26 +1528,9 @@ class Agent(extras.PhoneExtras):
             self.end_splash(s)
             return False
         try:
-            if SHELL_LIB not in sys.path:
-                sys.path.insert(0, SHELL_LIB)
-            from kiteshell import wf
-            mine = str(proc.get_identifier() or "")
-            want = sessions.app_id(s.phone_id, s.package)
-            views = [v for v in wf.views() if v.get("app-id") == want]
-            splash = next((v for v in views if str(v.get("pid")) == mine), None)
-            app = next((v for v in views if str(v.get("pid")) != mine), None)
+            app = next((v for v in sidecard.compositor().views() if self.is_app_window(s, v)), None)
             if app:
-                # the app's window opens where the icon was, centred on it
-                if splash and splash.get("geometry") and app.get("geometry"):
-                    g, sg = dict(app["geometry"]), splash["geometry"]
-                    g["x"] = sg["x"] + (sg["width"] - g["width"]) // 2
-                    g["y"] = sg["y"] + (sg["height"] - g["height"]) // 2
-                    try:
-                        wf.call("window-rules/configure-view", {"id": app["id"], "geometry": g})
-                        wf.call("window-rules/focus-view", {"id": app["id"]})
-                    except Exception:
-                        pass
-                self.end_splash(s, delay_ms=SPLASH_AFTER_MS)
+                self.window_opened(s, app)
                 return False
         except Exception:               # no compositor IPC: the time limit ends it
             pass
@@ -1541,7 +1567,8 @@ class Agent(extras.PhoneExtras):
         mode = sessions.power_mode()
         # the slower Wi-Fi leg: the phone's or this computer's own (owner, 2026-12-12)
         host = self.host_link if how == "wifi" else None
-        fps, rate, buffer_ms = sessions.stream_profile(mode, how, phone.get("wifi_link"), q, host)
+        fps, rate, buffer_ms = sessions.stream_profile(mode, how, phone.get("wifi_link"), q, host,
+                                                       self.settings.get("max_fps", 0))
         audio_rate, audio_buffer_ms = sessions.audio_settings(
             how, sessions.slower_link(phone.get("wifi_link"), host), q, buffer_ms, mode)
         return {"fps": fps, "rate": rate, "buffer_ms": buffer_ms,
@@ -1636,6 +1663,7 @@ class Agent(extras.PhoneExtras):
             s.serial = self.serial_of(s.phone_id) or s.serial
             self.spawn(s)
             return
+        self.await_no_more(s)
         self.end_splash(s)
         quick = time.monotonic() - s.started < sessions.QUICK_FAIL
         key = (s.phone_id, s.package)

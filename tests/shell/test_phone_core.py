@@ -460,7 +460,7 @@ def test_launcher_for_every_app_and_none_for_gone(tmp_path, monkeypatch):
 
 def test_settings_file(tmp_path, monkeypatch):
     NEW = {"link": True, "notifications": True, "clipboard": True, "vibrate": True,     # owner, 2026-12-08
-           "active": "", "quality": 0}                                                    # owner, 2026-12-15
+           "active": "", "quality": 0, "max_fps": 0}                                                    # owner, 2026-12-15
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     assert sessions.load_settings() == {"screen_off": False, "sound": True, "prefer_cable": True, **NEW}
     saved = sessions.save_settings({"screen_off": True, "evil": 1, "sound": "no"})
@@ -654,7 +654,9 @@ def test_stream_adjusts_to_the_connection():
     assert sessions.stream_profile("ac", "wifi", None, None) == (30, "4M", 50)   # not measured yet
     a = sessions.scrcpy_args("s", "com.x", "X", "ac", fps=20, rate="2M", buffer_ms=40)
     assert "--max-fps=20" in a and "--video-bit-rate=2M" in a and "--video-buffer=40" in a
-    assert "--max-fps=30" in sessions.scrcpy_args("s", "com.x", "X", "saving", fps=60)   # never above the mode
+    assert "--max-fps=30" in sessions.scrcpy_args("s", "com.x", "X", "saving")
+    assert "--max-fps=60" in sessions.scrcpy_args("s", "com.x", "X", "saving", fps=60)   # one chosen in Settings
+    assert "--max-fps=60" in sessions.mirror_args("s", "P", "saving", fps=60)
 
 
 def test_connected_says_whether_the_computer_shows_apps():
@@ -848,6 +850,33 @@ def test_picture_quality_per_window():
     assert sessions.quality_of("QUALITY: 60") == 60
     assert sessions.quality_of("QUALITY: 65") is None          # not a step
     assert sessions.quality_of("INFO: 30 fps") is None and sessions.quality_of(None) is None
+
+
+def test_maximum_frame_rate_setting(tmp_path, monkeypatch):
+    # Settings' "Maximum frame rate" (owner, 2026-12-16)
+    clean = {"rtt": 3.0, "jitter": 1.0, "loss": 0.0}
+
+    def fps(mode, how, most, link=390):
+        return sessions.stream_profile(mode, how, link, clean, max_fps=most)[0]
+    for mode in ("ac", "full", "balanced"):
+        assert (fps(mode, "wifi", 0), fps(mode, "cable", 0)) == (30, 60)           # automatic: as before
+        assert [fps(mode, "wifi", m) for m in (60, 45, 15)] == [60, 45, 15]        # up as well as down
+        assert [fps(mode, "cable", m) for m in (60, 30, 15)] == [60, 30, 15]
+    # owner, the same day: "battery saver, poor link and wifi fps only apply when I choose automatic"
+    assert [fps("saving", how, 0) for how in ("wifi", "cable")] == [30, 30] and fps("ac", "wifi", 0, link=11) == 20
+    assert [fps("saving", how, 60) for how in ("wifi", "cable")] == [60, 60] and fps("ac", "wifi", 60, link=11) == 60
+    assert fps("saving", "wifi", 45, link=11) == 45 and fps("saving", "cable", 15) == 15
+    assert sessions.stream_profile("saving", "wifi", 390, clean, max_fps=60)[1] == "2M"    # its bit rate stays
+    # the rest of the profile is the connection's
+    assert sessions.stream_profile("ac", "wifi", 390, clean, max_fps=60)[1:] == \
+        sessions.stream_profile("ac", "wifi", 390, clean)[1:]
+    assert "--max-fps=45" in sessions.scrcpy_args("s", "com.x", "X", "ac", fps=45)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    assert sessions.save_settings({"max_fps": 45})["max_fps"] == 45
+    assert sessions.save_settings({"max_fps": 50})["max_fps"] == 45                 # not a step: kept as it was
+    assert sessions.save_settings({"quality": 70})["max_fps"] == 45
+    (tmp_path / "kite" / "phone.json").write_text('{"max_fps": 1000}')
+    assert sessions.load_settings()["max_fps"] == 0
 
 
 def test_default_picture_quality_setting(tmp_path, monkeypatch):

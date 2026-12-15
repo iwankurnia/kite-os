@@ -81,6 +81,15 @@ def test_phone_counts_from_the_saved_list(tmp_path, monkeypatch):
     assert sessions.read_note_list(str(tmp_path / "none.json")) == []
 
 
+def test_phone_picture_choices_beside_the_tabs():
+    # owner, 2026-12-16: "on the front page on the top right, align with tab"
+    source = read("packages", "kite-phone", "usr", "lib", "kite", "phone", "kite-phone")
+    assert "self.header.pack_end(self.build_picture())" in source
+    settings = source[source.index("        def build_settings"):source.index("        def open_settings")]
+    assert "Picture quality" not in settings and "frame rate" not in settings
+    assert "self.picture.set_visible(on_apps)" in source
+
+
 def test_phone_app_tiles_badged_and_the_list_watched():
     source = read("packages", "kite-phone", "usr", "lib", "kite", "phone", "kite-phone")
     assert "kite-phone-badge" in source and "child.badge = badge" in source

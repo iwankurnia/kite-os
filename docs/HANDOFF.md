@@ -3164,3 +3164,32 @@ notification by open it/marks as read".
   Clear all, saved and read back) and a picture of the list; the real Start in a headless Wayfire: its tiles' badges followed
   each step, open or closed. Not tried on the installed shell yet. Open: which app a Brave web app's notification names
   (WhatsApp Web), so on which tile its badge lands.
+
+## Phone apps open as a card on the right (2026-12-16, for KiteOS 2.3.20: kite-phone 1.3.17)
+
+Owner: "Kite Phone: always open new app stream window on the right side of the screen like a side card".
+- New `kitephone/sidecard.py`: the window keeps its size and goes 8 points from the work area's right edge, in the middle of
+  its height. Wayfire opens every window in the middle, so `kite-phoned` moves it on the compositor's "view-mapped" event
+  (`await_window`, from `spawn`, so a retry is placed too); the look every 250 ms stays as a fallback while the launch icon is up.
+- The launch icon places itself the same way (`--size` is the coming window's size) and draws nothing until it is there.
+- Several apps open on top of each other at the same place. The phone's own screen (Phone screen) opens in the middle as
+  before. A window opened again (quality, fit switch) goes to the right too, as it went to the middle before.
+- **Battery:** one connection to the compositor while a window is awaited, closed once it is there; no new timer.
+- Checked in a headless Wayfire with the installed plug-ins: at its place 4-5 ms after it opened (under a frame). Not tried with
+  a real phone. The Windows and Mac editions are not changed.
+
+## Phone apps: maximum frame rate (2026-12-16, for KiteOS 2.3.20: kite-phone 1.3.17)
+
+Owner: "I also want to set maximum fps in the kite phone".
+- Both choices sit at the right end of the tabs' row ("put this setting and also picture quality setting on the front page on
+  the top right, align with tab"; moved out of Phone settings): `build_picture`, a drop-down each, the gauge for quality as on
+  a phone window's own button. `Fold` makes them one button with both lists when they would push the tabs off the centre
+  (under about 900 px). Centred from 640 px up with all three window buttons; smallest window still 360 px.
+- The frame rate: Automatic, 60, 45, 30, 20, 15 fps (`max_fps` in ~/.config/kite/phone.json,
+  `sessions.FPS_CHOICES`; D-Bus `SetSetting max_fps N`). For windows opened after the change, the phone's own screen too.
+- A chosen rate is used as it is (owner: "battery saver, poor link and wifi fps only apply when I choose automatic"):
+  Automatic alone has 60 by cable, 30 on Wi-Fi and in Battery saver, 20 on a poor link. The bit rate is the connection's as before: 60 fps on Wi-Fi shares the same 2 to
+  6 Mbit/s, so fast scenes look softer, and a busy 2.4 GHz link may stutter (why Automatic is 30).
+- No step over 60: Android draws a display made for another screen at 60.
+- **Battery:** Automatic changes nothing; 60 on Wi-Fi or in Battery saver decodes and sends twice the frames (not measured).
+- Checked: the real Phone app against a stand-in agent (choices saved and shown, widths 360 to 980). Not tried with a real phone.

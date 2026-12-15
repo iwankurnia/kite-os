@@ -111,6 +111,27 @@ def make_app():
                 self.shown = self.squeezer.shown_child
                 GLib.idle_add(lambda: (self.queue_resize(), False)[1])   # never inside a layout pass
 
+    class Fold(kiteui.Squeezer):
+        """WIDE, or SMALL when there is no room for it or FOLDED says so (the
+        title bar would sooner fold the tabs than this)."""
+        __gtype_name__ = "KitePhoneFold"
+        folded = False
+
+        def fold(self, on):
+            if on != self.folded:
+                self.folded = on
+                GLib.idle_add(lambda: (self.queue_resize(), False)[1])   # never inside a layout pass
+
+        def pick(self, width):
+            return self.kids[-1] if self.folded else kiteui.Squeezer.pick(self, width)
+
+        def do_get_request_mode(self):
+            return Gtk.SizeRequestMode.CONSTANT_SIZE
+
+        def do_get_preferred_width(self):
+            return (self.kids[-1].get_preferred_width()[0],
+                    self.kids[-1 if self.folded else 0].get_preferred_width()[1])
+
     class Roomy(Gtk.Box):
         """CHILD, as wide as WIDTH where there is room (a page's column keeps
         its width), as narrow as CHILD can be in a narrow window."""
@@ -318,12 +339,80 @@ def make_app():
             # no_show_all keeps show_all() off the buttons' icons too: shown
             # here, so the buttons come up with them (shown by show_page)
             self.back_button.get_child().show()
+            self.header.pack_end(self.build_picture())
+            self.header.connect("size-allocate", self.fit_picture)
 
             self.connect_agent()
             # keep the agent from ending while this window is open (it ends
             # itself after five idle minutes): one tiny call every two minutes
             self.ping_id = GLib.timeout_add_seconds(120, self.ping)
             self.connect("destroy", lambda *_: GLib.source_remove(self.ping_id))
+
+        # ------------------------------ picture quality and maximum frame rate
+        def build_picture(self):
+            """What app windows open at, at the right end of the tabs' row
+            (owner, 2026-12-16; they were in Phone settings): a drop-down for
+            each, or in a narrow window one button with both. A window's own
+            quality button still changes that window only."""
+            self.picture_wide = Gtk.Box(spacing=2)
+            self.picture_words = {}
+            for name, tip in (("quality", "Picture quality of the app windows you open"),
+                              ("max_fps", "Maximum frame rate of the app windows you open")):
+                button = kiteui.pill_button("", flat=True, compact=True)
+                button.remove(button.get_child())
+                row = Gtk.Box(spacing=4)
+                if name == "quality":           # the gauge, as on a phone window's own quality button
+                    row.pack_start(kiteui.icon_image("power-profile-performance-symbolic", 16), False, False, 0)
+                words = Gtk.Label()
+                row.pack_start(words, False, False, 0)
+                row.pack_start(kiteui.icon_image("pan-down-symbolic", 12), False, False, 0)
+                button.add(row)
+                button.set_tooltip_text(tip)
+                pages.menu_button(None, None, lambda n=name: self.picture_items(n), button=button)
+                self.picture_words[name] = words
+                self.picture_wide.pack_start(button, False, False, 0)
+            self.picture_small = pages.menu_button(
+                "power-profile-performance-symbolic", "Picture quality and maximum frame rate",
+                lambda: self.picture_items("quality") + [None] + self.picture_items("max_fps"))
+            self.picture_small.get_style_context().add_class("kite-phone-picture")
+            self.picture = Fold(self.picture_wide, self.picture_small)
+            self.picture.set_valign(Gtk.Align.CENTER)
+            self.picture_wide.show_all()
+            self.picture_small.show_all()
+            self.picture.set_no_show_all(True)      # with the tabs (show_page)
+            self.show_picture()
+            return self.picture
+
+        def picture_choice(self, name):
+            return self.state.get("settings", {}).get(name, 0)
+
+        def picture_items(self, name):
+            steps, unit, auto = {
+                "quality": (sessions.QUALITY_STEPS, "%d %%", "Automatic quality"),
+                "max_fps": (sessions.FPS_STEPS, "%d fps", "Automatic frame rate")}[name]
+            now = self.picture_choice(name)
+
+            def choose(value):
+                return lambda: value != self.picture_choice(name) and self.call("SetSetting", name, str(value))
+            return [(auto, choose(0), now not in steps, True)] + \
+                [(unit % n, choose(n), now == n, True) for n in steps]
+
+        def show_picture(self):
+            quality, fps = self.picture_choice("quality"), self.picture_choice("max_fps")
+            self.picture_words["quality"].set_text("%d %%" % quality if quality else "Auto")
+            self.picture_words["max_fps"].set_text("%d fps" % fps if fps else "Auto fps")
+
+        def fit_picture(self, header, allocation):
+            """The two drop-downs while the tabs keep their place in the true
+            centre beside them, else the one button."""
+            if not self.picture.get_visible():
+                return
+            # the window's own buttons take what lies right of ours
+            spot = self.picture.translate_coordinates(header, self.picture.get_allocated_width(), 0)
+            right = allocation.width - spot[0] if spot else 0
+            tabs = self.tabs.group.get_preferred_width()[1]
+            room = (allocation.width - tabs) // 2 - right - 16
+            self.picture.fold(self.picture_wide.get_preferred_width()[1] > room)
 
         # ------------------------------------------------------------ pages
         def build_start(self):
@@ -517,6 +606,7 @@ def make_app():
                 flowboxchild { padding: 0; outline: none; background: none; border: none; box-shadow: none; }
                 flowboxchild:focus { outline-color: @theme_selected_bg_color; outline-style: solid;
                     outline-width: 2px; outline-offset: -2px; -gtk-outline-radius: 8px; }
+                button.kite-phone-picture { min-width: 22px; }
                 .kite-phone-now { background-color: alpha(@theme_fg_color, 0.06); border-radius: 10px;
                     padding: 8px 10px; }
                 .kite-phone-side { background-color: alpha(mix(@theme_bg_color, @theme_fg_color, 0.03), 0.90);
@@ -732,17 +822,6 @@ def make_app():
             open_card.add_row(kiteui.Row(
                 "Play the phone's sound here", "Takes effect for apps opened after the change.",
                 control=self.sound_switch))
-            # each app window opens at this (owner, 2026-12-15); the title
-            # bar's quality button still changes one window
-            self.quality_combo = Gtk.ComboBoxText(valign=Gtk.Align.CENTER)
-            self.quality_combo.append("0", "Automatic")
-            for q in sessions.QUALITY_STEPS:
-                self.quality_combo.append(str(q), "%d %%" % q)
-            self.quality_combo.connect("changed", self.on_quality_choice)
-            open_card.add_row(kiteui.Row(
-                "Picture quality", "What app windows open at. Lower is lighter on the battery. The "
-                "quality button in a window's title bar changes that window only.",
-                control=self.quality_combo))
             # Shared with this computer (owner, 2026-12-08)
             self.notes_switch = Gtk.Switch()
             self.notes_switch.connect("notify::active", self.on_switch, "notifications")
@@ -825,10 +904,6 @@ def make_app():
                 if on:
                     self.show_settings()
 
-        def on_quality_choice(self, combo):
-            if not self.updating and combo.get_active_id() is not None:
-                self.call("SetSetting", "quality", combo.get_active_id())
-
         def on_switch(self, switch, _pspec, name):
             if not self.updating:
                 self.call("SetSetting", name, "true" if switch.get_active() else "false")
@@ -845,8 +920,6 @@ def make_app():
             self.notes_switch.set_active(conf.get("notifications", True))
             self.clip_switch.set_active(conf.get("clipboard", True))
             self.vibrate_switch.set_active(conf.get("vibrate", True))
-            if not self.quality_combo.set_active_id(str(conf.get("quality", 0))):
-                self.quality_combo.set_active_id("0")
             self.updating = False
             if ph["state"] == "device" and ph["wifi"]:
                 text = "Connected by Wi-Fi" + (" (%s)" % ph["address"] if ph.get("address") else "")
@@ -929,6 +1002,7 @@ def make_app():
                 self.read_note_list()           # another phone in use: its counts
             self.note_phone = (self.phone or {}).get("id")
             self.show_other()
+            self.show_picture()
             if not self.state["installed"]:
                 self.show_page("tools")
             elif not self.phone or self.adding:
@@ -951,6 +1025,7 @@ def make_app():
                     layout.set_narrow(narrow)
             self.stack.set_visible_child_name(name)
             self.tab_bar.set_visible(on_apps)
+            self.picture.set_visible(on_apps)
             # the phone column's menu button: only with the phone's column
             if not on_apps:
                 self.side_layout.close(at_once=True)

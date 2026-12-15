@@ -577,13 +577,13 @@ def test_settings_and_disconnect(tmp_path, monkeypatch):
     a.on_devices([dev("192.168.1.5:4000")])
     assert a.state()["settings"] == {"screen_off": False, "sound": True, "prefer_cable": True, "link": True,
                                      "notifications": True, "clipboard": True, "vibrate": True, "active": "",
-                                     "quality": 0}
+                                     "quality": 0, "max_fps": 0}
     assert a.state()["phones"][0]["address"] == "192.168.1.5:4000"
     a.m_SetSetting("screen_off", "true")
     a.m_SetSetting("sound", "false")
     assert sessions.load_settings() == {"screen_off": True, "sound": False, "prefer_cable": True, "link": True,
                                         "notifications": True, "clipboard": True, "vibrate": True,
-                                        "active": "", "quality": 0}
+                                        "active": "", "quality": 0, "max_fps": 0}
     for name, value in (("evil", "true"), ("sound", "yes")):
         try:
             a.m_SetSetting(name, value)
@@ -748,45 +748,101 @@ def test_companion_state_asked_again_until_its_lock_runs(tmp_path, monkeypatch):
     assert pid in a.linked and pid not in a.rechecks
 
 
-def test_launch_window_ends_when_the_app_window_opens(tmp_path, monkeypatch):
+def fake_compositor(monkeypatch):
+    """kiteshell.wf with one screen (the Fujitsu's): its views, its calls and its watches."""
     import types
+    wf = types.SimpleNamespace(open=[], calls=[], watches=[])
+
+    def call(method, data=None):
+        wf.calls.append((method, data))
+        if method == "window-rules/list-outputs":
+            return [{"id": 1, "workarea": {"x": 0, "y": 0, "width": 1536, "height": 824}}]
+
+    class Watch:
+        def __init__(self, callback, events=None):
+            self.callback, self.events, self.closed = callback, events, False
+            wf.watches.append(self)
+
+        def close(self):
+            self.closed = True
+    wf.views, wf.call, wf.Watch = lambda: wf.open, call, Watch
+    monkeypatch.setitem(sys.modules, "kiteshell", types.ModuleType("kiteshell"))
+    monkeypatch.setitem(sys.modules, "kiteshell.wf", wf)
+    sys.modules["kiteshell"].wf = wf
+    return wf
+
+
+class SplashProc:
+    def __init__(self):
+        self.signals = []
+
+    def send_signal(self, n):
+        self.signals.append(n)
+
+    def get_identifier(self):
+        return "4242"
+
+
+def phone_view(view_id, pid, app_id, w, h):
+    return {"app-id": app_id, "pid": pid, "id": view_id, "output-id": 1,
+            "geometry": {"x": 10, "y": 20, "width": w, "height": h}}
+
+
+CARD = ("window-rules/configure-view", {"id": 2, "geometry": {"x": 1136, "y": 8, "width": 392, "height": 807}})
+
+
+def test_app_window_opens_as_a_card_on_the_right(tmp_path, monkeypatch):
+    # owner, 2026-12-16
     a, fake = make(tmp_path, monkeypatch)
     later = []
     monkeypatch.setattr(ag.GLib, "timeout_add", lambda ms, f, *d: later.append((ms, f, d)) or 1)
-    views = []
-    monkeypatch.setitem(sys.modules, "kiteshell", types.ModuleType("kiteshell"))
-    calls = []
-    monkeypatch.setitem(sys.modules, "kiteshell.wf", types.SimpleNamespace(
-        views=lambda: views, call=lambda m, d: calls.append((m, d))))
-    sys.modules["kiteshell"].wf = sys.modules["kiteshell.wf"]
-
-    class Proc:
-        signals = []
-
-        def send_signal(self, n):
-            self.signals.append(n)
-
-        def get_identifier(self):
-            return "4242"
+    wf = fake_compositor(monkeypatch)
     s = ag.Session("aq1serial", "com.a", "A", "AQ1")
-    s.splash, s.splash_until = Proc(), ag.time.monotonic() + ag.SPLASH_MAX
-    want = ag.sessions.app_id("aq1serial", "com.a")
-    # only the launch window itself: the icon, 160 points square
-    views.append({"app-id": want, "pid": 4242, "id": 1,
-                  "geometry": {"x": 600, "y": 300, "width": 160, "height": 160}})
-    assert a.look_for_window(s) is True and s.splash is not None
-    views.append({"app-id": want, "pid": 5000, "id": 2,   # the app's own window
-                  "geometry": {"x": 0, "y": 0, "width": 400, "height": 800}})
-    assert a.look_for_window(s) is False and s.splash is None
-    # the app's window opens centred on the icon (owner, 2026-12-15)
-    assert calls[0] == ("window-rules/configure-view",
-                        {"id": 2, "geometry": {"x": 480, "y": -20, "width": 400, "height": 800}})
+    s.splash, s.splash_until = SplashProc(), ag.time.monotonic() + ag.SPLASH_MAX
+    splash, want = s.splash, ag.sessions.app_id("aq1serial", "com.a")
+    a.await_window(s)
+    watch = wf.watches[0]
+    assert watch.events == ["view-mapped"] and s.awaited is watch
+    # not the launch window, nor another app's
+    watch.callback({"event": "view-mapped", "view": phone_view(1, 4242, want, 162, 162)})
+    watch.callback({"event": "view-mapped", "view": phone_view(3, 77, "org.kiteos.Files", 900, 600)})
+    assert not wf.calls and not watch.closed and s.splash is splash
+    watch.callback({"event": "view-mapped", "view": phone_view(2, 5000, want, 392, 807)})
+    assert CARD in wf.calls and wf.calls[-1] == ("window-rules/focus-view", {"id": 2})
+    assert watch.closed and s.awaited is None and s.splash is None      # nothing listens once it is there
     ms, end, _ = later[-1]
-    assert ms == ag.SPLASH_AFTER_MS and not Proc.signals
+    assert ms == ag.SPLASH_AFTER_MS and not splash.signals
     end()
-    assert Proc.signals == [ag.signal.SIGTERM]
-    s.splash, s.splash_until = Proc(), ag.time.monotonic() - 1   # too long: ended anyway
+    assert splash.signals == [ag.signal.SIGTERM]
+    # the phone's own screen is not an app's window
+    a.await_window(ag.Session("aq1serial", ag.sessions.SCREEN, "Phone", "AQ1"))
+    assert len(wf.watches) == 1
+
+
+def test_launch_window_ends_when_the_app_window_opens(tmp_path, monkeypatch):
+    # looked for too, should the event not come
+    a, fake = make(tmp_path, monkeypatch)
+    monkeypatch.setattr(ag.GLib, "timeout_add", lambda ms, f, *d: 1)
+    wf = fake_compositor(monkeypatch)
+    s = ag.Session("aq1serial", "com.a", "A", "AQ1")
+    s.splash, s.splash_until = SplashProc(), ag.time.monotonic() + ag.SPLASH_MAX
+    want = ag.sessions.app_id("aq1serial", "com.a")
+    wf.open.append(phone_view(1, 4242, want, 162, 162))
+    assert a.look_for_window(s) is True and s.splash is not None and not wf.calls
+    wf.open.append(phone_view(2, 5000, want, 392, 807))
+    assert a.look_for_window(s) is False and s.splash is None and CARD in wf.calls
+    s.splash, s.splash_until = SplashProc(), ag.time.monotonic() - 1   # too long: ended anyway
     assert a.look_for_window(s) is False and s.splash is None
+
+
+def test_side_card_places():
+    from kitephone import sidecard
+    room = {"x": 0, "y": 40, "width": 1366, "height": 680}             # under a status bar
+    assert sidecard.spot(394, 600, room) == (1366 - 8 - 394, 80)
+    # the launch icon: in the middle of the card that comes
+    x, y = sidecard.spot(162, 162, room, 394)
+    assert x + 81 == 1366 - 8 - 197 and y + 81 == 40 + 340
+    assert sidecard.spot(1500, 900, room) == (0, 40)                   # too large: its title bar shows
 
 
 def test_away_phone_reached_at_its_last_address(tmp_path, monkeypatch):
@@ -1262,6 +1318,19 @@ def test_wifi_window_takes_the_slower_leg(tmp_path, monkeypatch):
     assert (s["fps"], s["rate"], s["audio_rate"]) == (20, "2M", "64K")    # a poor laptop link
     a.live["p1"]["wifi"] = False
     assert a.stream_settings("p1")["rate"] == "16M"        # the phone on a cable
+    # Settings' "Maximum frame rate" (owner, 2026-12-16)
+    assert a.stream_settings("p1")["fps"] == 60
+    a.m_SetSetting("max_fps", "45")
+    assert a.stream_settings("p1")["fps"] == 45 and a.stream_settings("p1")["rate"] == "16M"
+    a.live["p1"]["wifi"], a.host_link = True, None
+    assert a.stream_settings("p1")["fps"] == 45            # over Wi-Fi's own 30 too
+    for bad in ("50", "-1", "fast", "true"):
+        try:
+            a.m_SetSetting("max_fps", bad)
+            assert False
+        except ag.Failure as e:
+            assert "Maximum frame rate" in str(e) and "45" in str(e)
+    assert sessions.load_settings()["max_fps"] == 45
 
 
 def test_streaming_window_measures_the_link_once_a_minute(tmp_path, monkeypatch):

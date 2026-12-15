@@ -23,6 +23,8 @@ need half the air time. The bit rate follows the connection (bit_rate): a
 cable gets 16 Mbit/s, Wi-Fi a tenth of the slower leg's sending speed (the
 phone's or this computer's own Wi-Fi: 2 to 6 Mbit/s, 3 at most while this
 computer is on 2.4 GHz); the power mode's rate above is the most it may have.
+All of this is the Automatic frame rate; one chosen in Settings ("Maximum
+frame rate", FPS_CHOICES) is used as it is, in every mode and on every link.
 """
 import json
 import subprocess
@@ -231,6 +233,11 @@ def app_id(phone_id, package):
 # 60 fps, 16 Mbit/s video, 256 kbit/s audio, outside Battery saver.
 CABLE_FPS, CABLE_RATE, CABLE_AUDIO = 60, "16M", "256K"
 
+# Settings' "Maximum frame rate" (owner, 2026-12-16); 0 is Automatic. 60 is
+# what Android draws a display made for another screen at.
+FPS_STEPS = (60, 45, 30, 20, 15)
+FPS_CHOICES = (0,) + FPS_STEPS
+
 
 def bit_rate(mode, how="wifi", link_mbps=None, quality=None, host=None):
     """scrcpy's --video-bit-rate for the connection: a cable the cable's
@@ -433,7 +440,7 @@ def audio_settings(how="wifi", link_mbps=None, quality=None, video_buffer_ms=0, 
     return rate, max(AUDIO_BUFFER_MIN, int(video_buffer_ms or 0))
 
 
-def stream_profile(mode, how="wifi", link_mbps=None, quality=None, host=None):
+def stream_profile(mode, how="wifi", link_mbps=None, quality=None, host=None, max_fps=0):
     """(fps, bit rate, video buffer ms) for the connection as measured:
       - a cable: 60 fps, 16 Mbit/s, no buffer (it is steady);
       - Wi-Fi as before 2.1.9 (owner, 2026-12-09): the power mode's 30 fps,
@@ -444,17 +451,21 @@ def stream_profile(mode, how="wifi", link_mbps=None, quality=None, host=None):
         clean link, at most WIFI_VIDEO_BUFFER_MOST, 50 when not measured yet;
       - Battery saver keeps its 30 fps and 2 Mbit/s either way.
     QUALITY: parse_ping's numbers, or None when not measured. HOST: the
-    laptop's own Wi-Fi (host_wifi), or None."""
+    laptop's own Wi-Fi (host_wifi), or None. MAX_FPS (one of FPS_STEPS) is the
+    frame rate whatever the mode and the link (owner, 2026-12-16: "battery
+    saver, poor link and wifi fps only apply when I choose automatic"); the
+    bit rate and the buffer stay the connection's."""
     rate = bit_rate(mode, how, link_mbps, quality, host)
     link_mbps = slower_link(link_mbps, host)
     if mode == "saving":
         fps = PROFILES["saving"][0]
     elif how != "wifi":
-        return CABLE_FPS, rate, 0
+        fps = CABLE_FPS
     else:
         fps = PROFILES.get(mode, PROFILES["balanced"])[0]
         if wifi_poor(link_mbps, quality):
             fps = min(fps, 20)
+    fps = max_fps or fps
     if how != "wifi":
         return fps, rate, 0
     q = quality or {}
@@ -480,9 +491,7 @@ def scrcpy_args(serial, package, label, mode="balanced", audio=True, restart=Fal
                 screen_off=False, rate=None, codec="h264", buffer_ms=0, fps=None,
                 audio_rate="128K", audio_buffer_ms=AUDIO_BUFFER_MIN, encoder_options=True):
     mode_fps, most = PROFILES.get(mode, PROFILES["balanced"])
-    fps = fps or mode_fps
-    if mode == "saving":
-        fps = min(fps, mode_fps)
+    fps = fps or mode_fps               # stream_profile's, Battery saver's 30 in it
     rate = rate or most
     size = size or display_size()
     start = ("+" if restart else "") + package
@@ -540,7 +549,15 @@ DEFAULTS = {"screen_off": False, "sound": True, "prefer_cable": True, "link": Tr
             # the picture quality an app window opens at, per cent (owner,
             # 2026-12-15: "set default picture quality for app streaming");
             # 0: automatic (default_quality)
-            "quality": 0}
+            "quality": 0,
+            # the most frames a second a window streams (owner, 2026-12-16: "I
+            # also want to set maximum fps"); 0: automatic (stream_profile)
+            "max_fps": 0}
+
+
+def number_choices(name):
+    """The values a setting that is a number may have, or None for another."""
+    return {"quality": QUALITY_CHOICES, "max_fps": FPS_CHOICES}.get(name)
 
 
 def parse_wlan_ip(text):
@@ -565,15 +582,16 @@ def load_settings(path=None):
         for k, v in DEFAULTS.items():
             if isinstance(data.get(k), type(v)) and isinstance(data.get(k), bool) == isinstance(v, bool):
                 out[k] = data[k]
-    if out["quality"] not in QUALITY_CHOICES:
-        out["quality"] = 0
+    for k in ("quality", "max_fps"):
+        if out[k] not in number_choices(k):
+            out[k] = 0
     return out
 
 
 def save_settings(values, path=None):
     out = load_settings(path)
     for k, v in values.items():
-        if k == "quality" and v not in QUALITY_CHOICES:
+        if number_choices(k) and v not in number_choices(k):
             continue                    # not a step: the one saved stays
         if k in DEFAULTS and isinstance(v, type(DEFAULTS[k])) and isinstance(v, bool) == isinstance(DEFAULTS[k], bool):
             out[k] = v
@@ -813,9 +831,7 @@ def mirror_args(serial, label, mode="balanced", window=None, screen_off=False, r
     the window (--max-size, the window's long side in pixels), keys and
     typing as in the app windows, no sound (sound_args carries it)."""
     mode_fps, most = PROFILES.get(mode, PROFILES["balanced"])
-    fps = fps or mode_fps
-    if mode == "saving":
-        fps = min(fps, mode_fps)
+    fps = fps or mode_fps               # stream_profile's, Battery saver's 30 in it
     args = ["--serial=" + serial]
     if window:
         args.append("--max-size=%d" % max(window))

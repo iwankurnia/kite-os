@@ -9,19 +9,25 @@ this one (SIGTERM); also when scrcpy ends, or after a while.
 
 No window frame: an empty GTK title bar makes GTK draw the window itself
 (client-side), so kite-decor draws no bar, and the CSS takes GTK's own
-shadow and background away. --size=WxH is accepted and ignored (older
-agents passed the app window's size)."""
+shadow and background away. It comes up where the app's window will open, at
+the right side of the screen (kitephone/sidecard.py; owner, 2026-12-16):
+--size=WxH is that window's size. Nothing is drawn until it is there, so it is
+never seen to jump."""
 import math
 import os
 import signal
 import sys
 
-import gi
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from kitephone import sidecard  # noqa: E402
+
+import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
 
+PLACE_MS = 400          # shown after this long at most, wherever it is
 LONGEST_S = 20          # never left behind, whatever happens to the agent
 UI_DIR = "/usr/lib/kite/ui"
 POWER = "/run/kite/power"
@@ -68,7 +74,7 @@ def load_icon(path, scale):
 
 
 class Splash(Gtk.Window):
-    def __init__(self, name, icon):
+    def __init__(self, name, icon, card=None):
         super().__init__(title=name)
         self.get_style_context().add_class("kite-phone-splash")
         screen = self.get_screen()
@@ -92,7 +98,34 @@ class Splash(Gtk.Window):
         area.connect("draw", self.draw)
         self.add(area)
         self.area = area
+        # unseen until it is at its place (no compositor IPC: shown at once)
+        self.placed = False
+        self.watch = None
+        try:
+            wf = sidecard.compositor()
+            self.watch = sidecard.first(wf, lambda v: v.get("pid") == os.getpid(),
+                                        lambda v: self.place(wf, v, card))
+        except Exception:
+            self.placed = True
+        GLib.timeout_add(PLACE_MS, self.show_icon)
         GLib.timeout_add(frame_ms(), self.tick)
+
+    def place(self, wf, view, card):
+        try:
+            sidecard.put(wf, view, card)
+        except Exception:
+            pass
+        self.show_icon()
+
+    def show_icon(self):
+        if self.watch is not None:
+            self.watch.close()
+            self.watch = None
+        if not self.placed:
+            self.placed = True
+            self.started = GLib.get_monotonic_time()
+            self.area.queue_draw()
+        return False
 
     def tick(self):
         self.area.queue_draw()
@@ -109,6 +142,8 @@ class Splash(Gtk.Window):
         return accent, fg
 
     def draw(self, area, cr):
+        if not self.placed:
+            return False
         scale = area.get_scale_factor()
         if self.pixbuf is None or scale != self.scale:
             self.scale = scale
@@ -150,6 +185,8 @@ class Splash(Gtk.Window):
 
 def main(argv):
     args = [a for a in argv[1:] if not a.startswith("--size=")]
+    size = next((a[len("--size="):] for a in argv[1:] if a.startswith("--size=")), "")
+    card = int(size.split("x")[0]) if size.split("x")[0].isdigit() else None
     if len(args) < 2:
         print(__doc__.strip())
         return 2
@@ -168,7 +205,7 @@ def main(argv):
     provider.load_from_data(CSS)
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
                                              Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-    win = Splash(name, icon)
+    win = Splash(name, icon, card)
     win.connect("destroy", Gtk.main_quit)
     win.show_all()
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
