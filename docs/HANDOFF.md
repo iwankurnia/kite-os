@@ -2929,7 +2929,7 @@ show red), on this laptop.
 - Checked on screen: plain dialog, dialog_look dialog, message dialog, the real Files Properties (repo code and
   sheets loaded over the installed ones). Not yet checked: the dark theme and a real install of the debs.
 
-## Files: Sort and View menus as Windows 11's (2026-12-15, KiteOS 2.3.12: kite-shell 2.1.44, on v2.x, not released)
+## Files: Sort and View menus as Windows 11's (2026-12-15, RELEASED in KiteOS 2.3.12: kite-shell 2.1.44)
 
 Owner (screenshot of the command row): "make this two menu popup more nice and more complete like windows".
 - **Look:** every row has its picture (new symbolic icons `kite-files-*` in artwork/icons/kite-icons.py, drawn in
@@ -2958,3 +2958,8 @@ Owner (screenshot of the command row): "make this two menu popup more nice and m
   Checked on screen from the worktree (grim, scale 1.25): both menus, Show submenu, Extra large, Tiles, Tiles
   compact without extensions or side bar, Details compact. Not checked: dark theme, a real install of the deb.
 - **Battery:** none while idle (menus and layouts only). Extra large decodes bigger thumbnails once per folder.
+- **Released 2026-12-15 as v2.3.12** (tag on the commit "Tests green for 2.3.12"), carrying the unreleased 2.3.9-2.3.11 work too
+  (dialog corners, menus above the taskbar with plug-ins 0.5.33, Files Properties). CI's first test run failed on three checks: a
+  41-character Hidden tooltip in properties.py, no polkit-agent phrase for org.kiteos.file-access, and the touch wiring test counting
+  2 ItemFlash (Tiles makes 3); fixed before tagging. publish-debs green; `kite-update --check` on this laptop offers kite-shell
+  2.1.40 -> 2.1.44, kite-storage 1.3.6, plug-ins 0.5.33 (not installed here yet).
