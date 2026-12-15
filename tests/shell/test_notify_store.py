@@ -233,6 +233,89 @@ def test_history_record_fields():
     assert s.history()[0]["summary"] == "Meeting"
 
 
+def test_opened_stays_in_the_history():
+    # owner, 2026-12-16: "keep notification until I clear or delete"
+    s = Store()
+    a, b = note("a", desktop_entry="org.kiteos.Files"), note("b")
+    s.add(a)
+    s.add(b)
+    assert all(notify.is_unread(r) for r in s.history())
+    s.close(a.id)                                                  # its card goes (opened, timed out, withdrawn)
+    assert s.mark_opened(a.id) and not s.mark_opened(a.id) and not s.mark_opened(999)
+    assert [(r["summary"], r["opened"]) for r in s.history()] == [("b", False), ("a", True)]
+    assert [r["summary"] for r in s.history() if notify.is_unread(r)] == ["b"]
+    assert s.forget(a.id) and [r["summary"] for r in s.history()] == ["b"]        # its x
+    s.clear()
+    assert s.history() == []
+
+
+def test_mark_as_read():
+    # owner, 2026-12-16: the badges count unread ones; read is opened or marked
+    from kiteshell import clock
+    s = Store()
+    a = note("a", actions=["default", "Open", "yes", "Yes"])
+    s.add(a)
+    s.add(note("b"))
+    assert s.mark_read([a.id, 999]) and not s.mark_read([a.id])
+    rec = s.past_record(a.id)
+    assert rec["read"] and not rec["opened"] and not notify.finished(rec)
+    assert clock.note_buttons(rec) == [("yes", "Yes")] and clock.note_clickable(rec)      # its sender still listens
+    assert s.mark_read([r["id"] for r in s.history()]) and len(s.history()) == 2
+    assert not any(notify.is_unread(r) for r in s.history())
+    s.add(note("c"))
+    assert [r["summary"] for r in s.history() if notify.is_unread(r)] == ["c"]
+
+
+def test_new_content_under_a_read_id_is_unread_again():
+    s = Store()
+    n = note("Ann", body="hi", app="Chat")
+    s.add(n)
+    s.close(n.id)
+    s.mark_opened(n.id)
+    s.add(note("Ann", body="hi", app="Chat", quiet=True), n.id)     # the phone connected again
+    assert [r["read"] for r in s.history()] == [True]
+    s.add(note("Ann", body="and bye", app="Chat", quiet=True), n.id)
+    assert [(r["body"], r["read"]) for r in s.history()] == [("and bye", False)]
+    s.mark_opened(n.id)
+    s.add(note("Ann", body="and bye", app="Chat"), n.id)           # sent as a new one
+    assert [r["read"] for r in s.history()] == [False]
+
+
+def test_finished_records_and_their_buttons():
+    from kiteshell import clock
+    acts = [("default", ""), ("yes", "Yes"), ("no", "No"), ("a", "A"), ("b", "B")]
+    rec = {"actions": acts, "opened": False}
+    assert not notify.finished(rec) and clock.note_clickable(rec)
+    assert clock.note_buttons(rec) == [("yes", "Yes"), ("no", "No"), ("a", "A")]
+    rec["opened"] = True
+    assert notify.finished(rec) and not clock.note_clickable(rec) and clock.note_buttons(rec) == []
+    assert clock.note_clickable(dict(rec, desktop_entry="org.kiteos.Files"))       # its app still opens
+    for lasting in ({"resident": True}, {"file": "/home/x/shot.png"}):
+        kept = dict(rec, **lasting)
+        assert not notify.finished(kept) and clock.note_clickable(kept) and len(clock.note_buttons(kept)) == 3
+
+
+def test_opened_and_resident_are_saved(tmp_path):
+    path = str(tmp_path / "list.json")
+    s = Store()
+    s.add(note("a", resident=True))
+    s.add(note("b"))
+    s.mark_opened(s.history()[0]["id"])
+    assert notify.save_list(list(s.past), path)
+    back = notify.load_list(path)
+    assert [(r["summary"], r["read"], r["opened"], r["resident"]) for r in back] == \
+        [("b", True, True, False), ("a", False, False, True)]
+    old = notify.from_saved({"id": 4, "summary": "from before 2.3.19", "opened": "yes"})
+    assert old["read"] is False and old["opened"] is False and old["resident"] is False
+
+
+def test_temporary_pictures(monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/1000")
+    assert notify.temporary("/run/user/1000/kite/phone-notes/a.png") and notify.temporary("/tmp/x.png")
+    assert not notify.temporary("/home/x/Pictures/a.png") and not notify.temporary("/tmp/../home/a.png")
+    assert not notify.temporary("") and not notify.temporary("/tmpfile.png")
+
+
 def test_dnd_file(tmp_path):
     path = str(tmp_path / "kite" / "notifications.json")
     assert notify.load_dnd(path) is False

@@ -645,6 +645,12 @@ eventbox.kite-month-events { background: none; border: none; box-shadow: none; }
 .kite-notes .note-summary { font-weight: 600; }
 .kite-notes .note-body { font-size: 9.5pt; }
 .kite-notes button.note-close { min-width: 24px; min-height: 24px; padding: 0; }
+/* The x in the row's corner, level with its head line. */
+.kite-notes button.note-delete { margin-top: -5px; }
+/* An unread row: a bold title and a tick (mark as read) by its x; the tick
+ * takes no height of its own, so a row stays as high when it is read. */
+.kite-notes button.note-tick { margin: -5px 0; color: @shell_accent; }
+.kite-notes .note.read .note-summary { font-weight: normal; }
 .kite-notes .notes-empty { padding: 18px 0 14px; color: @shell_muted; }
 
 /* A Wi-Fi row says what went wrong (A2-18). */

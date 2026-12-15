@@ -10,7 +10,11 @@ newest first, not grouped (owner, 2026-12-15): each row says which app sent
 it, with that app's own icon and name over its text; with Clear all and Do
 not disturb. A click on a notification in the list does what it does (its
 action, or its app) and the pop-up stays open (owner, 2026-12-15); in the
-tablet layout's shade it closes, as on Android. The calendar is under them: the shell's own month grid, today
+tablet layout's shade it closes, as on Android. The list is a history (owner,
+2026-12-16): a notification stays in it after it is opened, until its x (the
+row's top right corner), a swipe or Clear all takes it out. An unread one has
+a bold title and a tick beside its x that marks it as read ("Mark all as read"
+does all of them); opening it does too. The calendar is under them: the shell's own month grid, today
 filled with the accent as a circle (A2-27, A5-26), the day picked with a
 quiet ring, so today keeps its mark whatever is clicked. While the pop-up is
 open one timer waits for midnight, when today's mark moves on;
@@ -293,6 +297,7 @@ NOTES_HEAD = 72               # px: the notifications card's head and padding
 PORTRAIT_CALENDAR = 150       # px: the date and one week, over the list in the portrait shade
 
 
+ROWS = 30                     # the list's rows made at first, and more each time its end comes near
 SWIPE_DISMISS = 0.35          # a notification swiped this share of its width away goes
 SWIPE_FLICK = 0.8             # ... or flicked this fast (px/ms)
 
@@ -472,9 +477,19 @@ def notify_xalign(text):
 
 def note_clickable(note):
     """Whether a click on a note in the list can do anything: it has a
-    default action, or the app that sent it is known."""
+    default action its sender still hears, or the app that sent it is known."""
+    from .notify import finished
     keys = [k for k, _t in (note.get("actions") or [])]
-    return "default" in keys or bool(note.get("desktop_entry"))
+    return bool(note.get("desktop_entry")) or ("default" in keys and not finished(note))
+
+
+def note_buttons(note):
+    """The buttons a note in the list shows, [(key, label)], at most three:
+    none once its sender has finished with it (they would do nothing)."""
+    from .notify import finished
+    if finished(note):
+        return []
+    return [(k, t) for k, t in (note.get("actions") or []) if k != "default" and t][:3]
 
 
 def _make_calendar(app):
@@ -558,6 +573,7 @@ def _make_calendar(app):
             self.pager = MonthPager()
             self.month_slide, self.month_anim, self.month_tick = None, None, 0     # the month's slide (build_month)
             self.swiping, self.swiped = None, False
+            self.rows = ROWS                    # how many of the list's rows are made
             self.compact = False                # the portrait shade: only the week, until expanded
 
         def build(self):
@@ -586,6 +602,10 @@ def _make_calendar(app):
             self.clear.get_style_context().add_class("pill")
             self.clear.connect("clicked", self.on_clear)
             head.pack_end(self.clear, False, False, 0)
+            self.read_all = Gtk.Button(label="Mark all as read")
+            self.read_all.get_style_context().add_class("pill")
+            self.read_all.connect("clicked", lambda _b: self.mark_read())
+            head.pack_end(self.read_all, False, False, 0)
             self.notes.pack_start(head, False, False, 0)
             self.scroller = Gtk.ScrolledWindow()
             self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -595,6 +615,7 @@ def _make_calendar(app):
             self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             self.list.get_style_context().add_class("notes-list")
             self.scroller.add(self.list)
+            self.scroller.get_vadjustment().connect("value-changed", self.on_list_scrolled)
             self.notes.pack_start(self.scroller, True, True, 0)
             self.empty = Gtk.Label(label="No new notifications")
             self.empty.get_style_context().add_class("notes-empty")
@@ -1230,6 +1251,7 @@ def _make_calendar(app):
             except Exception:
                 pass
             self.swiping = None
+            self.rows = ROWS
             self.finish_slide()                    # no frame callback outlives the open calendar
             if self.midnight:
                 GLib.source_remove(self.midnight)
@@ -1246,20 +1268,41 @@ def _make_calendar(app):
         def fill(self):
             for child in self.list.get_children():
                 child.destroy()
-            try:
-                notes = list(self.server.history()) if self.server is not None else []
-            except Exception as e:
-                print("kiteshell.clock: notifications: %s" % e)
-                notes = []
-            settings = getattr(getattr(self.app, "parts", {}).get("panel"), "clock", None)
-            twenty_four = settings.twenty_four() if settings is not None else True
-            now = time.time()
-            for note in notes:                  # newest first, one row each
-                self.list.pack_start(self.row(note, now, twenty_four), False, False, 0)
-            self.list.show_all()
+            from .notify import is_unread
+            notes = self.history()
+            self.add_rows(notes[:self.rows])
             self.scroller.set_visible(bool(notes))
             self.empty.set_visible(not notes)
             self.clear.set_visible(bool(notes))
+            self.read_all.set_visible(any(is_unread(n) for n in notes))
+
+        def history(self):
+            try:
+                return list(self.server.history()) if self.server is not None else []
+            except Exception as e:
+                print("kiteshell.clock: notifications: %s" % e)
+                return []
+
+        def add_rows(self, notes):
+            """A row each for NOTES (newest first) at the list's end."""
+            settings = getattr(getattr(self.app, "parts", {}).get("panel"), "clock", None)
+            twenty_four = settings.twenty_four() if settings is not None else True
+            now = time.time()
+            for note in notes:
+                row = self.row(note, now, twenty_four)
+                self.list.pack_start(row, False, False, 0)
+                row.show_all()
+
+        def on_list_scrolled(self, adjustment):
+            """Near the end of the rows made so far: the next ROWS of them (a
+            long history opens as fast as a short one)."""
+            page = adjustment.get_page_size()
+            if adjustment.get_value() + 2 * page < adjustment.get_upper():
+                return
+            more = self.history()[self.rows:self.rows + ROWS]
+            if more:
+                self.rows += ROWS
+                self.add_rows(more)
 
         def app_icon(self, note):
             """The sending app's own icon (16 px), from its desktop entry,
@@ -1279,6 +1322,10 @@ def _make_calendar(app):
         def row(self, note, now, twenty_four):
             box = Gtk.Box(spacing=10)
             box.get_style_context().add_class("note")
+            from .notify import is_unread
+            unread = is_unread(note)
+            if not unread:
+                box.get_style_context().add_class("read")
             # The app's icon is in the row's head line; the left shows only
             # a picture of its own (a photo, a contact's face).
             picture = note_picture(note)
@@ -1319,10 +1366,10 @@ def _make_calendar(app):
                 text.pack_start(label, False, False, 0)
                 body_label = label
             # The note's own buttons, as on its pop-up (A2-7).
-            actions = [(k, t) for k, t in (note.get("actions") or []) if k != "default" and t]
+            actions = note_buttons(note)
             if actions:
                 row = Gtk.Box(spacing=6, margin_top=6)
-                for key, title in actions[:3]:
+                for key, title in actions:
                     button = Gtk.Button()
                     button.add(Gtk.Label(label=title, ellipsize=Pango.EllipsizeMode.END, max_width_chars=14))
                     button.get_style_context().add_class("pill")
@@ -1334,12 +1381,23 @@ def _make_calendar(app):
             box.pack_start(text, True, True, 0)
             close = Gtk.Button()
             close.get_style_context().add_class("note-close")
-            close.add(image("window-close-symbolic", 12))
-            close.set_tooltip_text("Dismiss")
+            close.get_style_context().add_class("note-delete")
+            close.add(image("window-close-symbolic", 16))
+            close.set_tooltip_text("Delete")
             close.set_valign(Gtk.Align.START)
             close.connect("clicked", lambda _b, i=note.get("id"): self.dismiss(i))
             side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             side.pack_start(close, False, False, 0)
+            if unread:
+                tick = Gtk.Button()
+                tick.get_style_context().add_class("note-close")
+                tick.get_style_context().add_class("note-tick")
+                tick.add(image("object-select-symbolic", 16))
+                tick.set_tooltip_text("Mark as read")
+                tick.set_valign(Gtk.Align.START)
+                tick.connect("clicked", lambda _b, i=note.get("id"): self.mark_read([i]))
+                top.pack_end(tick, False, False, 0)
+                top.reorder_child(tick, 0)
             if body_label is not None and len(body) > 90:
                 # A long text: a chevron shows all of it (A2-7).
                 more = Gtk.Button()
@@ -1351,14 +1409,17 @@ def _make_calendar(app):
                 side.pack_start(more, False, False, 0)
             box.pack_end(side, False, False, 0)
             # A click on the note does what a click on its pop-up does: its
-            # default action, or its app (A2-7). It is then dealt with.
-            if note_clickable(note):
+            # default action, or its app (A2-7). It stays in the list. One
+            # with nothing to open is marked as read.
+            opens = note_clickable(note)
+            if opens or unread:
                 events = Gtk.EventBox()
                 events.add(box)
                 events.get_style_context().add_class("note-click")
                 events.connect("button-release-event",
                                lambda _w, e, i=note.get("id"): e.button == 1 and
-                               not getattr(events, "kite_swiped", False) and self.act(i, "default"))
+                               not getattr(events, "kite_swiped", False) and
+                               (self.act(i, "default") if opens else self.mark_read([i])))
                 return self.swipeable(events, note.get("id"))
             return self.swipeable(box, note.get("id"))
 
@@ -1435,6 +1496,12 @@ def _make_calendar(app):
                 print("kiteshell.clock: notification: %s" % e)
             if self.shade:
                 self.close()
+            return True
+
+        def mark_read(self, ids=None):
+            """These notifications (None: all) are read; they stay."""
+            if self.server is not None:
+                self.server.mark_read([n.get("id") for n in self.history()] if ids is None else ids)
             return True
 
         def dismiss(self, note_id):

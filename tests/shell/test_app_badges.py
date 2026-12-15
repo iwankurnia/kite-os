@@ -41,6 +41,8 @@ def test_start_counts_by_desktop_entry_then_name():
                                                 "org.kiteos.Screenshot.desktop": 1,
                                                 "org.kiteos.Files.desktop": 1}
     assert start.note_counts([], APPS) == {}
+    # one that was read stays in the list but is not counted
+    assert start.note_counts([dict(note("Brave"), read=True), note("Brave")], APPS) == {"brave-browser.desktop": 1}
     assert start.note_key(" Org.KiteOS.Files.desktop ") == "org.kiteos.files"
 
 
@@ -66,11 +68,12 @@ def test_phone_counts_from_the_saved_list(tmp_path, monkeypatch):
     path.write_text(json.dumps({"version": 1, "notes": [
         note("WhatsApp", "phone.aq1.com.whatsapp"), note("WhatsApp", "phone.aq1.com.whatsapp.desktop"),
         note("Gmail", "phone.aq1.com.google.android.gm"), note("Telegram", "phone.other.org.telegram"),
-        note("Files", "org.kiteos.Files"), "junk"]}))
+        note("Files", "org.kiteos.Files"), dict(note("Gmail", "phone.aq1.com.google.android.gm"), read=True),
+        "junk"]}))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     assert sessions.note_list_path() == str(path)
     records = sessions.read_note_list()
-    assert len(records) == 5
+    assert len(records) == 6
     assert sessions.note_counts(records, "aq1") == {"com.whatsapp": 2, "com.google.android.gm": 1}
     assert sessions.note_counts(records, "other") == {"org.telegram": 1}
     path.write_text("not json")

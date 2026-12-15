@@ -678,10 +678,13 @@ def read_note_list(path=None):
 def note_counts(records, phone_id):
     """{package: how many of the phone's notifications from it are in the
     list}. A phone notification names its app by its launcher's id
-    (desktop-entry phone.<phone id>.<package>)."""
+    (desktop-entry phone.<phone id>.<package>). One that was read (opened, or
+    marked as read) stays in the list but is not counted."""
     prefix = ("phone.%s." % phone_id).lower()
     counts = {}
     for rec in records:
+        if rec.get("read") is True:
+            continue
         entry = str(rec.get("desktop_entry") or "").strip()
         if entry.lower().endswith(".desktop"):
             entry = entry[:-len(".desktop")]

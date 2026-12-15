@@ -3136,3 +3136,31 @@ Owner, with a screenshot of Grab maximised: "why on full screen mode there is tr
   keeps the outer size and works the margins out again).
 - **Compiled by CI (run 49642360635), not seen on the screen yet.** Look at a phone window and foot: maximised, snapped left and right, full screen, and restored.
 - **Battery:** nothing new runs.
+
+## The notification list is a history (2026-12-16, for KiteOS 2.3.19: kite-shell 2.1.50, kite-phone 1.3.16)
+
+Owner: "when notification open dont remove the notification in notification list, once notification in, keep notification
+until I clear or delete notification (show x icon on the top right of notification list)"; "notification list will behave
+like notification history"; "the badges in app menu should count as unread notification, not all notification. I can read
+notification by open it/marks as read".
+
+- Opening one (its card, its row, a button) used to `forget()` it; now `Store.mark_opened` marks the record `read` and
+  `opened` and it stays. Out of the list only by its x, a swipe sideways, or Clear all. A sender that withdraws its notification only takes
+  the card away (as before). A newer version of the same notification (same id) still replaces its row.
+- Marking as read without opening: a tick beside the x of an unread row, and "Mark all as read" by Clear all while anything
+  is unread (`Store.mark_read`: `read` only; the sender is told nothing, so the row's buttons still work). An unread row's
+  title is bold, a read one's is not. A click on a row with nothing to open marks it as read.
+- The badges count the unread (`notify.is_unread`): the bell, Start's tiles, the status bar's app icons, the Phone
+  app's tiles (`sessions.note_counts`, from the saved list; hence kite-phone).
+- Once opened, a sender has been told it is closed and hears nothing more (`notify.finished`): its buttons are no longer
+  shown, and a click starts its app. Resident notifications and files (x-kite-file: screenshots) keep theirs.
+- `HISTORY_KEEP` 50 -> 200, the oldest making room. The list makes `ROWS` (30) rows and 30 more near the end of a scroll,
+  so opening it costs less than 50 rows did (Fujitsu: 18-23 ms to make them at any length; 200 at once took 174 ms with layout).
+- A picture in a folder that does not last (the phone's contact photos in XDG_RUNTIME_DIR, deleted when the notification
+  closes) is kept small with the record, as image-data is.
+- The x: 16 px (was 12), level with the row's head line, tooltip "Delete".
+- Battery: nothing new runs; the list file is written as before, up to 4 times as long.
+- Checked: the real server on a private bus in headless cage (card opened, withdrawn, button pressed, row clicked again, x,
+  Clear all, saved and read back) and a picture of the list; the real Start in a headless Wayfire: its tiles' badges followed
+  each step, open or closed. Not tried on the installed shell yet. Open: which app a Brave web app's notification names
+  (WhatsApp Web), so on which tile its badge lands.

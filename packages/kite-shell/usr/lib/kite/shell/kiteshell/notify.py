@@ -11,16 +11,26 @@ its other actions are buttons. `replaces_id` changes a card in place.
 For the rest of the shell:
 
     from kiteshell import notify
-    notify.history()        newest first, at most 50: dicts with
+    notify.history()        newest first, at most 200: dicts with
                               id, app_name, app_icon (name, path or file://),
                               summary, body (plain text), markup (the body as
                               safe Pango markup), time (Unix time), actions
                               ([(key, label)], "default" first when there is
                               one, its label ""), image (a file path or None),
                               pixbuf (image-data as a GdkPixbuf at most 96 px,
-                              or None), desktop_entry, urgency (0, 1, 2)
+                              or None), desktop_entry, urgency (0, 1, 2),
+                              read (opened, or marked as read), opened (its
+                              action was used)
+    notify.mark_read(ids)   no longer unread; they stay in the history
     notify.dismiss(id)      out of the history; its card closes if it shows
     notify.clear_history()
+
+The list is a history (owner, 2026-12-16: "keep notification until I clear or
+delete"): a notification stays in it when it is opened, when its card goes and
+when its sender withdraws it. Only the person takes one out: its x in the
+list, a swipe sideways, or Clear all (and, past HISTORY_KEEP, the oldest one
+makes room). The badges count the unread ones only (owner, the same day;
+is_unread()): one is read once it was opened, or marked as read in the list.
 
 The list outlives the shell (owner, 2026-12-15: "notification list should
 preserve even when shell restart"): it is kept in
@@ -30,9 +40,11 @@ and read when the shell starts; numbering goes on from the highest id in it.
 A notification's own picture sent as image-data is kept beside it in
 ~/.local/state/kite/notification-pictures/ while it is in the list.
     notify.invoke(id, key)  as if the action's button were pressed: the sender
-                              hears ActionInvoked; it leaves the history (and
-                              the screen). "default" with no such action
-                              starts the sender's app when it named one.
+                              hears ActionInvoked; its card closes and it stays
+                              in the history, marked opened. "default" with no
+                              such action, or on one opened before (its sender
+                              has finished with it), starts the sender's app
+                              when it named one.
     notify.connect_history_changed(callback)   callback(server); returns a
                               handler id for notify.server().disconnect()
     notify.server()         the GObject start(app) returns (None before), with
@@ -107,7 +119,7 @@ CAPABILITIES = ("body", "body-markup", "actions", "icon-static", "persistence")
 SERVER_INFO = ("kite-shell", "KiteOS", "2.0", SPEC_VERSION)
 
 SHOW_MAX = 3
-HISTORY_KEEP = 50
+HISTORY_KEEP = 200       # a history the person clears: room for days of them
 DEFAULT_MS = 5000
 MIN_MS = 1000
 LOW, NORMAL, CRITICAL = 0, 1, 2
@@ -140,7 +152,7 @@ LIST_FILE = os.path.join(_STATE_HOME, "notification-list.json")
 PICTURE_DIR = os.path.join(_STATE_HOME, "notification-pictures")
 SAVE_MS = 1000           # the list is written this long after it last changed
 SAVED = ("id", "app_name", "app_icon", "summary", "body", "markup", "time", "actions", "image",
-         "desktop_entry", "urgency", "file", "picture")
+         "desktop_entry", "urgency", "file", "picture", "read", "opened", "resident")
 
 
 # ------------------------------------------------------------ pure logic --
@@ -270,6 +282,28 @@ def icon_path(text):
     return None
 
 
+def is_unread(record):
+    """Was this history record neither opened nor marked as read? (The badges
+    count these.)"""
+    return not record.get("read")
+
+
+def finished(record):
+    """Has its sender finished with this history record? It was opened and
+    its sender told it closed, so its buttons reach nobody any more (marking
+    it as read tells the sender nothing, so then they still do): not so for a
+    resident one, nor for a file's, which the shell opens itself."""
+    return bool(record.get("opened")) and not record.get("resident") and not record.get("file")
+
+
+def temporary(path):
+    """Is PATH in a folder whose files go away (the sender deletes its
+    picture once the notification is closed, or it goes with the session)?"""
+    roots = [os.environ.get("XDG_RUNTIME_DIR") or "/run/user", "/tmp", "/var/tmp"]
+    path = os.path.normpath(path or "")
+    return any(path.startswith(root.rstrip("/") + "/") for root in roots)
+
+
 _icon_cache = {}
 
 
@@ -362,7 +396,7 @@ class Note:
                 "actions": ([("default", "")] if has_default else []) + others,
                 "image": self.image_path or None, "pixbuf": None,
                 "desktop_entry": self.desktop_entry, "urgency": self.urgency,
-                "file": self.file,
+                "file": self.file, "resident": self.resident, "read": False, "opened": False,
                 # the names of the first version, kept for whoever reads them
                 "app": self.app, "icon": self.image_path or self.icon}
 
@@ -510,8 +544,13 @@ class Store:
         happened earlier (x-kite-time) goes below the newer ones."""
         if note.transient:
             return
-        self.forget(note.id)
         rec = note.record()
+        if note.quiet:
+            # the same one sent again (KiteOS Phone connecting again): read it stays
+            old = self.past_record(note.id)
+            rec["read"] = bool(old and old.get("read") and old.get("summary") == rec["summary"]
+                               and old.get("body") == rec["body"])
+        self.forget(note.id)
         at = next((i for i, r in enumerate(self.past) if r.get("time", 0) <= rec["time"]), len(self.past))
         if len(self.past) == self.past.maxlen:
             if at == len(self.past):
@@ -535,6 +574,23 @@ class Store:
     def past_record(self, note_id):
         """The history's record of NOTE_ID (the store's own dict) or None."""
         return next((r for r in self.past if r["id"] == note_id), None)
+
+    def mark_opened(self, note_id):
+        """NOTE_ID was opened: it stays in the history, read. Whether that
+        changed anything."""
+        rec = self.past_record(note_id)
+        if rec is None or rec.get("opened"):
+            return False
+        rec["opened"] = rec["read"] = True
+        return True
+
+    def mark_read(self, ids):
+        """IDS are read; whether that changed anything."""
+        ids = set(ids)
+        unread = [r for r in self.past if r["id"] in ids and is_unread(r)]
+        for rec in unread:
+            rec["read"] = True
+        return bool(unread)
 
     def clear(self):
         self.past.clear()
@@ -600,7 +656,9 @@ def from_saved(item):
            "actions": actions, "image": text("image") or None, "pixbuf": None,
            "desktop_entry": text("desktop_entry"),
            "urgency": urgency if urgency in (LOW, NORMAL, CRITICAL) else NORMAL,
-           "file": text("file"), "picture": text("picture")}
+           "file": text("file"), "picture": text("picture"),
+           "read": item.get("read") is True, "opened": item.get("opened") is True,
+           "resident": item.get("resident") is True}
     rec["app"], rec["icon"] = rec["app_name"], rec["image"] or rec["app_icon"]
     return rec
 
@@ -742,6 +800,11 @@ def dismiss(note_id):
         _server.dismiss(note_id)
 
 
+def mark_read(ids):
+    if _server is not None:
+        _server.mark_read(ids)
+
+
 def clear_history():
     if _server is not None:
         _server.clear_history()
@@ -867,6 +930,18 @@ def _make_server(app):
             return None
         small = fit(pixbuf, 2 * IMAGE)
         return small.copy() if small is pixbuf else small
+
+    def passing_pixbuf(image_path):
+        """The picture of a notification whose file will not stay (a phone
+        contact's photo goes when the notification closes), small, for the
+        history; None for a file that stays, or no picture."""
+        path = icon_path(image_path)
+        if path is None or not temporary(path) or not os.path.isfile(path):
+            return None
+        try:
+            return GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 2 * IMAGE, 2 * IMAGE, True)
+        except GLib.Error:
+            return None
 
     class Card:
         """One notification on screen."""
@@ -1315,10 +1390,10 @@ def _make_server(app):
                 GLib.idle_add(self.emit_closed, note_id, EXPIRED)
                 return note_id
             what = self.store.add(note, replaces_id.get_uint32())
-            if note.image is not None:
-                rec = self.store.past_record(note.id)
-                if rec is not None:
-                    rec["pixbuf"] = history_pixbuf(note.image)
+            rec = self.store.past_record(note.id)
+            if rec is not None:
+                rec["pixbuf"] = history_pixbuf(note.image) if note.image is not None else \
+                    passing_pixbuf(note.image_path)
             if what == "replaced":
                 card = self.cards.get(note.id)
                 if card is not None:
@@ -1625,7 +1700,7 @@ def _make_server(app):
             if note.file and self.open_file(note.file, key):
                 self.emit_dbus("ActionInvoked", GLib.Variant("(us)", (note_id, key)))
                 self.close(note_id, DISMISSED)
-                self.forget(note_id)
+                self.opened(note_id)
                 return
             has_default, others = parse_actions(note.actions)
             acted = key != "default" or has_default
@@ -1633,34 +1708,46 @@ def _make_server(app):
                 self.emit_dbus("ActionInvoked", GLib.Variant("(us)", (note_id, key)))
             if not note.resident or not acted:
                 self.close(note_id, DISMISSED)
-            if acted:
-                self.forget(note_id)            # dealt with: not left in the list either
+            self.opened(note_id)                # it stays in the list (a history), read
 
         def invoke_past(self, note_id, key):
             """An action of a notification that is only in the history now
             (the calendar's list): the sender hears it if it still listens
             (resident and persistent senders do); "default" without such an
-            action starts the sender's app. It leaves the history."""
+            action, or once its sender has finished with it, starts the
+            sender's app. It stays in the history, marked opened."""
             rec = self.store.past_record(note_id)
             if rec is None:
                 return
             keys = [k for k, _label in rec.get("actions", [])]
             if rec.get("file") and self.open_file(rec["file"], key):
-                self.forget(note_id)
+                self.opened(note_id)
                 return
-            if key in keys:
+            started = key == "default" and (key not in keys or finished(rec)) and self.start_app(rec)
+            if key in keys and not started:
                 self.emit_dbus("ActionInvoked", GLib.Variant("(us)", (note_id, key)))
-            elif key == "default" and rec.get("desktop_entry"):
-                try:
-                    info = Gio.DesktopAppInfo.new(rec["desktop_entry"] + ".desktop")
-                except TypeError:
-                    info = None
-                if info is not None:
-                    try:
-                        info.launch([], appscope.launch_context(info))
-                    except GLib.Error as e:
-                        print("kiteshell.notify: %s" % e.message, file=sys.stderr)
-            self.forget(note_id)
+            if key in keys or started:
+                self.opened(note_id)
+            else:
+                self.mark_read([note_id])       # nothing to open: looked at
+
+        @staticmethod
+        def start_app(rec):
+            """Start the app a history record names; False when it names none
+            that is installed, or it does not start."""
+            entry = (rec.get("desktop_entry") or "").strip()
+            if not entry:
+                return False
+            try:
+                info = Gio.DesktopAppInfo.new(entry if entry.endswith(".desktop") else entry + ".desktop")
+            except TypeError:
+                return False
+            try:
+                info.launch([], appscope.launch_context(info))
+            except GLib.Error as e:
+                print("kiteshell.notify: %s" % e.message, file=sys.stderr)
+                return False
+            return True
 
         @staticmethod
         def open_file(path, key):
@@ -1735,6 +1822,19 @@ def _make_server(app):
 
         def forget(self, note_id):
             if self.store.forget(note_id):
+                self.emit("history-changed")
+
+        def mark_read(self, ids):
+            """Marked as read in the list: they stay in it. A card still up
+            goes as when its time is over (its buttons in the list work on)."""
+            ids = list(ids)
+            for note_id in ids:
+                self.close(note_id, EXPIRED)
+            if self.store.mark_read(ids):
+                self.emit("history-changed")
+
+        def opened(self, note_id):
+            if self.store.mark_opened(note_id):
                 self.emit("history-changed")
 
     return Notifications(app)

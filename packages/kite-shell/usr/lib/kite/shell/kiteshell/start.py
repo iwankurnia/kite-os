@@ -400,11 +400,14 @@ def note_key(text):
 
 
 def note_counts(history, apps):
-    """{app id: how many notifications it has in the list} (owner,
+    """{app id: how many unread notifications it has in the list} (owner,
     2026-12-15: a badge on the apps that have notifications). HISTORY is
     notify.history(); APPS are dicts with "id" and "name". A notification
     names its app by desktop entry (a phone app's is its phone.<id>.<package>
-    launcher); one without, or with an unknown one, by the app's name."""
+    launcher); one without, or with an unknown one, by the app's name. One
+    that was read (opened, or marked as read) stays in the list but is not
+    counted."""
+    from .notify import is_unread
     by_entry = {note_key(a["id"]): a["id"] for a in apps}
     by_name = {}
     for a in apps:
@@ -412,7 +415,7 @@ def note_counts(history, apps):
         if name:
             by_name.setdefault(name, a["id"])
     counts = {}
-    for rec in history:
+    for rec in filter(is_unread, history):
         aid = by_entry.get(note_key(rec.get("desktop_entry"))) \
             or by_name.get((rec.get("app_name") or "").strip().casefold())
         if aid:

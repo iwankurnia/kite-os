@@ -99,12 +99,14 @@ def clock_text(now, twenty_four=True, order=None):
 
 
 def note_apps(history, limit=NOTE_ICONS):
-    """The apps with notifications in HISTORY (newest first): ([one note per
-    app, newest app first] at most LIMIT, more apps than that?)."""
+    """The apps with notifications in HISTORY (newest first) that are still
+    unread: ([one note per app, newest app first] at most LIMIT, more apps
+    than that?)."""
     from . import clock
+    from .notify import is_unread
     seen = []
     picked = []
-    for note in history or []:
+    for note in filter(is_unread, history or []):
         key = clock.app_key(note)
         if key in seen:
             continue

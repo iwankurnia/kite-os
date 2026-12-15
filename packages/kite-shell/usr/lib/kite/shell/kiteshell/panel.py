@@ -187,8 +187,10 @@ def wayfire_layouts(path=None):
 
 def unread_count(history, seen):
     """How many notifications in HISTORY (records with a "time") came after
-    SEEN (seconds since the epoch, when the list was last opened)."""
-    return sum(1 for record in history if record.get("time", 0) > seen)
+    SEEN (seconds since the epoch, when the list was last opened) and are
+    unread (those read stay in the list, a history)."""
+    from .notify import is_unread
+    return sum(1 for record in history if record.get("time", 0) > seen and is_unread(record))
 
 
 def badge_text(count):
