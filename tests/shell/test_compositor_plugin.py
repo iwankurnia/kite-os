@@ -88,6 +88,29 @@ def test_decor_defaults_match_the_gtk_title_bars():
     assert "shared_module('kite-decor'" in meson and "metadata/kite-decor.xml" in meson
 
 
+def test_decor_keeps_no_frame_on_the_edges_a_window_is_tiled_to():
+    # The frame's line is see-through: kept on a maximised window, the window
+    # behind showed through a 1 px gap all round (owner, 2026-12-16).
+    code = read(DECOR_CPP)
+    assert "return (tiled_edges & edge) ? 0 : BORDER;" in code
+    # the room the window leaves and the place the frame is drawn at agree
+    margins = code[code.index("wf::decoration_margins_t margins("):]
+    margins = margins[:margins.index("  private:")]
+    for side in ("left", "right", "bottom"):
+        edge = "WLR_EDGE_" + side.upper()
+        assert re.search(r"\.%s\s*= border_on\(state\.tiled_edges, %s\)" % (side, edge), margins), side
+        assert "return hidden ? 0 : border_on(tiled, %s);" % edge in code, side
+    # from the state on the screen, taken again when only the tiling changes
+    assert "v->toplevel()->current().tiled_edges" in code
+    tiled = code[code.index("view_tiled_signal> on_tiled"):]
+    assert "update_size_state();" in tiled[:tiled.index("};")]
+    # nothing but the resize zones of a floating window and border_on() itself
+    # takes the frame's width as given
+    for line in code.splitlines():
+        if re.search(r"\bBORDER\b", line):
+            assert ("constexpr int BORDER" in line or "? 0 : BORDER" in line or "const bool near_" in line), line
+
+
 @pytest.mark.parametrize("name", ["kite-place", "kite-scale-titles"])
 def test_other_plugins_declare_what_they_read(name):
     plugin = ET.parse(os.path.join(SRC, "metadata", name + ".xml")).getroot().find("plugin")

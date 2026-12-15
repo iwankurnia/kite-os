@@ -344,7 +344,10 @@ inline bool file_exists(const std::string& path)
     return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
 }
 
-inline std::string find_icon_file(const std::string& name)
+// The file of icon NAME for SIZE device pixels: a drawing (SVG) before
+// pictures; of the pictures the smallest that has SIZE pixels, else the
+// largest. (It used to be the smallest of all: a 16 px one was stretched.)
+inline std::string find_icon_file(const std::string& name, int size)
 {
     if (name.empty())
     {
@@ -364,16 +367,30 @@ inline std::string find_icon_file(const std::string& name)
 
     bases.push_back("/usr/share/icons");
     static const char *themes[] = {"KiteOS", "Adwaita", "hicolor"};
-    static const char *dirs[]   = {
-        "scalable/apps", "16x16/apps", "22x22/apps", "24x24/apps", "32x32/apps", "48x48/apps",
-        "64x64/apps", "128x128/apps", "256x256/apps",
-    };
+    std::vector<std::string> dirs = {"scalable/apps"};
+    static const int sizes[] = {16, 22, 24, 32, 48, 64, 128, 256, 512};
+    for (int s : sizes)
+    {
+        if (s >= size)
+        {
+            dirs.push_back(std::to_string(s) + "x" + std::to_string(s) + "/apps");
+        }
+    }
+
+    for (int i = (int)(sizeof(sizes) / sizeof(sizes[0])) - 1; i >= 0; i--)
+    {
+        if (sizes[i] < size)
+        {
+            dirs.push_back(std::to_string(sizes[i]) + "x" + std::to_string(sizes[i]) + "/apps");
+        }
+    }
+
     static const char *exts[] = {".svg", ".png"};
     for (auto theme : themes)
     {
         for (auto& base : bases)
         {
-            for (auto dir : dirs)
+            for (auto& dir : dirs)
             {
                 for (auto ext : exts)
                 {
@@ -490,6 +507,19 @@ inline cairo_surface_t *app_icon(const std::string& app_id, int size)
         {
             if (char *path = g_file_get_path(g_file_icon_get_file(G_FILE_ICON(icon))))
             {
+                // A web app's picture: KiteOS's own drawing of it comes first,
+                // as in the shell (kiteshell/appicon.py).
+                std::string file = path;
+                if (file.find("/icons/hicolor/") != std::string::npos)
+                {
+                    auto slash = file.rfind('/');
+                    auto dot   = file.rfind('.');
+                    if (dot != std::string::npos && dot > slash)
+                    {
+                        names.push_back(file.substr(slash + 1, dot - slash - 1));
+                    }
+                }
+
                 names.push_back(path);
                 g_free(path);
             }
@@ -510,7 +540,7 @@ inline cairo_surface_t *app_icon(const std::string& app_id, int size)
     cairo_surface_t *result = nullptr;
     for (auto& name : names)
     {
-        auto path = find_icon_file(name);
+        auto path = find_icon_file(name, size);
         if (path.empty())
         {
             continue;
@@ -553,7 +583,12 @@ inline bool draw_icon(cairo_t *cr, const std::string& app_id, double x, double y
         return false;
     }
 
-    const int iw = cairo_image_surface_get_width(icon);
+    // On whole device pixels: between two of them the icon would be blurred.
+    cairo_user_to_device(cr, &x, &y);
+    x = std::round(x);
+    y = std::round(y);
+    cairo_device_to_user(cr, &x, &y);
+    const int iw = std::max(cairo_image_surface_get_width(icon), cairo_image_surface_get_height(icon));
     cairo_save(cr);
     cairo_translate(cr, x, y);
     cairo_scale(cr, (double)size / iw, (double)size / iw);

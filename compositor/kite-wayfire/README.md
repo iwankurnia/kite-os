@@ -7,6 +7,19 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## Sharp app icons in the switcher and the peek (0.5.34, 2026-12-16)
+
+`find_icon_file` took the smallest PNG an app has (16 px, stretched on a scaled screen); it now takes the smallest
+with enough pixels, else the largest. Icons are drawn on whole device pixels, and a web app's own picture gives way
+to the KiteOS theme's drawing of the same name, as in the shell (kiteshell/appicon.py).
+
+## No frame on a maximised window's edges (0.5.34, 2026-12-16)
+
+`kite-decor` keeps its 1 px frame only on the edges a window is not tiled to (`border_on`): none when maximised, only
+towards the middle of the screen when snapped. The line is see-through (8 % white, 10 % black), and the margin left for
+it on a maximised window showed the window behind all round. The margins and the drawing both go by the toplevel's
+`tiled_edges`, as they did for full screen. A floating window is as it was.
+
 ## Phone windows keep drawing under their own picture (0.5.32, 2026-12-13)
 
 `kite-phone-keys` sends a KiteOS Phone window (`kite-phone-window`) its frame

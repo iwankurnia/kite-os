@@ -3102,3 +3102,16 @@ the one in windows"; "go ahead with this set, also make the icon more complete";
 - **Released 2026-12-16 as v2.3.17** (tag on 9a67df9; proving run 49600968780: test and debs green; release run 49603458867
   publish-debs green). build-debs.sh and build.sh now install python3 (build-packages.sh runs the icon generator). Latest moves
   to 2.3.17 when its VM test passes. Not seen on the real taskbar, Start and App Centre before the release.
+
+## No see-through line round a maximised window (2026-12-16, for KiteOS 2.3.18: plug-ins 0.5.34)
+
+Owner, with a screenshot of Grab maximised: "why on full screen mode there is transparent line around the window?"
+- **Cause:** `kite-decor` left its 1 px margin at the left, right and bottom of a maximised window and drew only its
+  see-through line there, so the window behind (VS Code) showed. Every window with KiteOS's own title bar had it (phone
+  windows, foot, some Qt and X11 apps). True full screen never did.
+- **Fix** (kite-decor.cpp, `border_on`): no margin and no line on an edge the window is tiled to. A snapped window keeps
+  the line only on its inner edges. Floating windows are unchanged, and a restored window gets its old size back (Wayfire
+  keeps the outer size and works the margins out again).
+- **Not compiled and not seen on the screen yet:** there is no compiler on the Fujitsu. Needs `build-compositor.yml`, then
+  look at a phone window and foot: maximised, snapped left and right, full screen, and restored.
+- **Battery:** nothing new runs.

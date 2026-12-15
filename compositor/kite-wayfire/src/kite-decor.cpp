@@ -10,6 +10,8 @@
 //   glyphs drawn here, a square hover fill, close red with a white glyph); a
 //   1 px frame of #000 at 10 %. Drag the bar to move, double click it to
 //   maximise; the frame and an invisible margin just outside it resize.
+//   No frame on an edge the window is maximised or snapped to (0.5.34): the
+//   line is see-through, so the window behind showed through it there.
 //
 // A floating window also gets a soft shadow, the same as GTK's own windows
 // with the Fluent theme (larger while focused, small behind), so every
@@ -96,6 +98,13 @@ constexpr int SHADOW_BLUR_REACH = 40;
 constexpr int SHADOW_Q   = SHADOW_ROOM + (int)RADIUS + SHADOW_BLUR_REACH;
 constexpr int SHADOW_K   = 2 * ((int)RADIUS + SHADOW_BLUR_REACH) + 2;
 constexpr int SHADOW_IMG = SHADOW_K + 2 * SHADOW_ROOM;
+
+// The frame's width on one edge (WLR_EDGE_*) of a window tiled to TILED_EDGES
+// (none, some or all of them): nothing where it meets the screen's edge.
+constexpr int border_on(uint32_t tiled_edges, uint32_t edge)
+{
+    return (tiled_edges & edge) ? 0 : BORDER;
+}
 
 struct shadow_layer_t
 {
@@ -300,11 +309,13 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         damage_all();
     }
 
-    // Full screen: no frame at all.
+    // Full screen: no frame at all. Maximised or snapped: none on those edges
+    // (the state the window is shown in, as its margins; not the pending one).
     void update_size_state()
     {
         auto v = view.lock();
         hidden = !v || v->toplevel()->current().fullscreen;
+        tiled  = v ? v->toplevel()->current().tiled_edges : 0;
     }
 
     int top() const
@@ -312,14 +323,24 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         return hidden ? 0 : theme->bar_height();
     }
 
-    int side() const
+    int left() const
     {
-        return hidden ? 0 : BORDER;
+        return hidden ? 0 : border_on(tiled, WLR_EDGE_LEFT);
+    }
+
+    int right() const
+    {
+        return hidden ? 0 : border_on(tiled, WLR_EDGE_RIGHT);
+    }
+
+    int bottom() const
+    {
+        return hidden ? 0 : border_on(tiled, WLR_EDGE_BOTTOM);
     }
 
     wf::point_t offset() const
     {
-        return {-side(), -top()};
+        return {-left(), -top()};
     }
 
     wf::geometry_t get_bounding_box() override
@@ -482,6 +503,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     std::shared_ptr<theme_t> theme;
     wf::dimensions_t size{0, 0};
     bool hidden = false;
+    uint32_t tiled = 0;         // the edges it is maximised or snapped to (update_size_state)
     bool with_minimize = true;
     bool with_back = false;     // a KiteOS Phone window: Back at the bar's left, the fit switch
     bool phone_size = false;    // ... and the app kept at the phone's size (else it follows the window)
@@ -644,8 +666,8 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             return {part_t::TITLE, button_t::NONE, 0};
         }
 
-        // The side and bottom frame of a tiled window: nothing to do there.
-        if ((p.x < BORDER) || (p.x >= w - BORDER) || (p.y >= h - BORDER))
+        // What is left of a tiled window's side and bottom frame: nothing to do there.
+        if ((p.x < left()) || (p.x >= w - right()) || (p.y >= h - bottom()))
         {
             return {part_t::TITLE, button_t::NONE, 0};
         }
@@ -953,10 +975,22 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
         cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
         cairo_clip(cr);
-        shape(0.5);
-        cairo_set_line_width(cr, 1.0);
         set_source(cr, line);
-        cairo_stroke(cr);
+        if (rounded)
+        {
+            shape(0.5);
+            cairo_set_line_width(cr, 1.0);
+            cairo_stroke(cr);
+        } else
+        {
+            // Square: only along the edges the frame still has.
+            const int up = border_on(tiled, WLR_EDGE_TOP);
+            cairo_new_path(cr);
+            cairo_rectangle(cr, 0, 0, w, up);
+            cairo_rectangle(cr, 0, up, left(), h - up);
+            cairo_rectangle(cr, w - right(), up, right(), h - up);
+            cairo_fill(cr);
+        }
 
         cairo_destroy(cr);
         cairo_surface_flush(surface);
@@ -1187,13 +1221,19 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         const wf::color_t premultiplied{line.r * line.a, line.g * line.a, line.b * line.a, line.a};
         const auto proj = target.get_orthographic_projection();
         const int below = size.height - top();
+        auto draw_line = [&] (wf::geometry_t box)
+        {
+            if ((box.width > 0) && (box.height > 0))
+            {
+                OpenGL::render_rectangle(box, premultiplied, proj);
+            }
+        };
+
+        draw_line({o.x, o.y + top(), left(), below});
+        draw_line({o.x + size.width - right(), o.y + top(), right(), below});
         if (below > 0)
         {
-            OpenGL::render_rectangle({o.x, o.y + top(), BORDER, below}, premultiplied, proj);
-            OpenGL::render_rectangle({o.x + size.width - BORDER, o.y + top(), BORDER, below}, premultiplied,
-                proj);
-            OpenGL::render_rectangle({o.x + BORDER, o.y + size.height - BORDER, size.width - 2 * BORDER,
-                BORDER}, premultiplied, proj);
+            draw_line({o.x + left(), o.y + size.height - bottom(), size.width - left() - right(), bottom()});
         }
 
         OpenGL::render_end();
@@ -1216,9 +1256,17 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         }
 
         r |= wf::geometry_t{o.x, o.y, size.width, top()};
-        r |= wf::geometry_t{o.x, o.y, BORDER, size.height};
-        r |= wf::geometry_t{o.x + size.width - BORDER, o.y, BORDER, size.height};
-        r |= wf::geometry_t{o.x, o.y + size.height - BORDER, size.width, BORDER};
+        auto add_line = [&] (wf::geometry_t box)
+        {
+            if ((box.width > 0) && (box.height > 0))
+            {
+                r |= box;
+            }
+        };
+
+        add_line({o.x, o.y, left(), size.height});
+        add_line({o.x + size.width - right(), o.y, right(), size.height});
+        add_line({o.x, o.y + size.height - bottom(), size.width, bottom()});
         return r;
     }
 
@@ -1295,6 +1343,8 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
     wf::signal::connection_t<wf::view_tiled_signal> on_tiled = [this] (auto)
     {
+        damage_all();
+        update_size_state(); // the frame's edges (its size may stay the same)
         mark_dirty();
         damage_all();
     };
@@ -1335,7 +1385,12 @@ class decorator_t : public wf::custom_data_t
             return {0, 0, 0, 0};
         }
 
-        return {.left = BORDER, .right = BORDER, .bottom = BORDER, .top = bar};
+        return {
+            .left   = border_on(state.tiled_edges, WLR_EDGE_LEFT),
+            .right  = border_on(state.tiled_edges, WLR_EDGE_RIGHT),
+            .bottom = border_on(state.tiled_edges, WLR_EDGE_BOTTOM),
+            .top    = bar,
+        };
     }
 
   private:
