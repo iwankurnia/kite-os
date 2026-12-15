@@ -3059,3 +3059,13 @@ dont let the app back to blank screen (back from app home screen that will close
   test jobs green, then tagged; release run 49575021323 publish-debs green. `kite-update --check` on this laptop offers
   kite-phone 1.3.12, kite-shell 2.1.47 (plus 2.3.13's kite-storage 1.3.6 and plug-ins 0.5.33). Latest moves to 2.3.15
   when its VM test passes (2.3.14 is Latest until then).
+
+## Phone launch splash: no white line (2026-12-15, KiteOS 2.3.16: kite-phone 1.3.13)
+
+Owner, with a screenshot of the splash on black: "please fix this white like above loading". The splash's empty
+`Gtk.Box()` title bar (set so GTK draws the window client-side and kite-decor adds no bar) was shown by `show_all` and
+the theme drew it as a 1 px strip across the window's top. Now `set_no_show_all(True)` keeps it hidden and the CSS clears
+`.titlebar` too. Checked in the process with GTK: before, title bar visible and 1 px tall; after, hidden, 0 px; and on
+screen over his black background (no line). Test: test_phone_core.py test_launch_splash_has_no_title_bar_line.
+The Windows and Mac ports had no such splash (icon, name and spinner inside the frame); they get the icon-only splash
+look as a port (Windows 1.1.8, Mac after 1.0.5).

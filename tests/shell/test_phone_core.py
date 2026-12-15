@@ -865,3 +865,14 @@ def test_default_picture_quality_setting(tmp_path, monkeypatch):
     assert sessions.load_settings()["quality"] == 0
     (tmp_path / "kite" / "phone.json").write_text('{"quality": true}')
     assert sessions.load_settings()["quality"] == 0
+
+
+def test_launch_splash_has_no_title_bar_line():
+    # owner, 2026-12-15: a 1 px white line above the splash's icon was its
+    # empty title bar, shown and drawn by the theme; it stays hidden now
+    with open(os.path.join(PHONE, "kite-phone-splash")) as f:
+        source = f.read()
+    init = source[source.index("class Splash"):source.index("    def tick")]
+    assert "bar.set_no_show_all(True)" in init and "self.set_titlebar(bar)" in init
+    css = source[source.index('CSS = b"""'):source.index('"""', source.index('CSS = b"""') + 10)]
+    assert "window.kite-phone-splash .titlebar" in css and "min-height: 0" in css

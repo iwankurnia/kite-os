@@ -37,8 +37,10 @@ ARC = math.pi * 0.6     # the turning part of the ring
 
 CSS = b"""
 window.kite-phone-splash, window.kite-phone-splash decoration,
-window.kite-phone-splash decoration:backdrop {
+window.kite-phone-splash decoration:backdrop,
+window.kite-phone-splash .titlebar, window.kite-phone-splash .titlebar:backdrop {
     background: transparent; box-shadow: none; border: none; margin: 0;
+    padding: 0; min-height: 0;
 }
 """
 
@@ -74,7 +76,11 @@ class Splash(Gtk.Window):
         if visual is not None:
             self.set_visual(visual)
         self.set_app_paintable(True)
-        self.set_titlebar(Gtk.Box())          # client-side: no kite-decor bar
+        # client-side: no kite-decor bar. The empty title bar stays hidden: shown,
+        # the theme drew it as a 1 px white line over the icon (owner, 2026-12-15)
+        bar = Gtk.Box()
+        bar.set_no_show_all(True)
+        self.set_titlebar(bar)
         self.set_resizable(False)
         self.set_default_size(SIDE, SIDE)
         self.started = GLib.get_monotonic_time()
