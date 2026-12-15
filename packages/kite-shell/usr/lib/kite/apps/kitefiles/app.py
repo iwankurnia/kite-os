@@ -60,7 +60,7 @@ class FilesApp(kiteui.Application):
             self.open_window(None)
 
     def show_properties(self, path):
-        from .dialogs import Properties
+        from .properties import Properties
         from .view import Entry
         if not path or not os.path.lexists(path):
             return

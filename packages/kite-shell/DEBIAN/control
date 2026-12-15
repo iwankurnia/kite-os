@@ -1,5 +1,5 @@
 Package: kite-shell
-Version: 2.1.42
+Version: 2.1.43
 Section: x11
 Priority: optional
 Architecture: all
@@ -19,7 +19,7 @@ Depends: kite-system (>= 1.5.1), kite-wayfire-plugins (>= 0.5.29), dmz-cursor-th
  librsvg2-common, adwaita-icon-theme, hicolor-icon-theme, fonts-inter, fonts-jetbrains-mono,
  gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad,
  gstreamer1.0-plugins-ugly, gstreamer1.0-libav, gstreamer1.0-gtk3, gstreamer1.0-gl,
- gir1.2-poppler-0.18, webp-pixbuf-loader, qpdf
+ gir1.2-poppler-0.18, python3-mutagen, webp-pixbuf-loader, qpdf
 Recommends: gvfs-fuse, gvfs-backends, fonts-roboto | fonts-dejavu-core, brave-browser, onlyoffice-desktopeditors
 Description: KiteOS desktop
  The KiteOS desktop on Wayland: the Wayfire compositor with KiteOS's

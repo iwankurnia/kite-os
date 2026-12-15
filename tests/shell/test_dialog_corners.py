@@ -18,6 +18,7 @@ SHELL = os.path.join(ROOT, "kite-shell")
 APPS_CSS = os.path.join(SHELL, "usr", "share", "kite", "shell", "gtk-apps.css")
 UI_CSS = os.path.join(SHELL, "usr", "share", "kite", "ui", "kite-ui.css")
 FILES_DIALOGS = os.path.join(SHELL, "usr", "lib", "kite", "apps", "kitefiles", "dialogs.py")
+FILES_PROPERTIES = FILES_DIALOGS.replace("dialogs.py", "properties.py")
 APP_CENTRE = os.path.join(ROOT, "kite-storage", "usr", "bin", "kite-app-centre")
 
 
@@ -60,10 +61,12 @@ def test_a_kiteos_dialog_without_a_bar_is_round_all_round():
 
 
 def test_files_properties_takes_the_kiteos_dialog_look():
-    with open(FILES_DIALOGS, encoding="utf-8") as f:
+    with open(FILES_PROPERTIES, encoding="utf-8") as f:
         src = f.read()
-    body = src[src.index("class Properties(Gtk.Dialog):"):src.index("def _perms")]
+    body = src[src.index("class Properties(Gtk.Dialog):"):src.index("def _entry")]
     assert "kiteui.dialog_look(self)" in body
+    picker = src[src.index("def pick_icon"):]
+    assert "kiteui.dialog_look(d)" in picker
 
 
 def test_app_centre_dialogs_take_the_kiteos_look():

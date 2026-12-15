@@ -148,6 +148,17 @@ def rounded(cr, x, y, w, h, r):
     cr.close_path()
 
 
+def _custom_icon(info):
+    """A folder's own icon from Files > Properties > Customise (as
+    kiteui.custom_folder_icon; the shell does not load kiteui)."""
+    uri = info.get_attribute_string("metadata::custom-icon") if info.has_attribute("metadata::custom-icon") else None
+    if uri:
+        return Gio.FileIcon.new(Gio.File.new_for_uri(uri))
+    name = info.get_attribute_string("metadata::custom-icon-name") \
+        if info.has_attribute("metadata::custom-icon-name") else None
+    return Gio.ThemedIcon.new_from_names([name, "folder"]) if name else None
+
+
 class Item:
     """An icon: a desktop entry, Home or Trash."""
 
@@ -507,9 +518,10 @@ class Desktop:
     def read_info(self, item):
         f = Gio.File.new_for_path(item.path)
         try:
-            info = f.query_info("standard::content-type,standard::icon", Gio.FileQueryInfoFlags.NONE, None)
+            info = f.query_info("standard::content-type,standard::icon,metadata::custom-icon,"
+                                "metadata::custom-icon-name", Gio.FileQueryInfoFlags.NONE, None)
             item.content_type = info.get_content_type() or ""
-            item.gicon = info.get_icon()
+            item.gicon = (item.is_dir and _custom_icon(info)) or info.get_icon()
         except GLib.Error:
             item.content_type = "inode/directory" if item.is_dir else "application/octet-stream"
             item.gicon = Gio.ThemedIcon.new("folder" if item.is_dir else "text-x-generic")

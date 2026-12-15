@@ -1,10 +1,7 @@
-"""Dialogs: Properties, Open with, Rename, Compress, the contents of an
-archive. Each fits a 1366 x 768 screen with room to spare."""
-import grp
+"""Dialogs: Open with, Rename, Compress, the contents of an
+archive (Properties: properties.py). Each fits a 1366 x 768 screen with room to
+spare."""
 import os
-import pwd
-import stat
-import threading
 
 import gi
 
@@ -195,139 +192,42 @@ def choose_folder_app(parent, folder_name, choices):
     return kind, app, keep
 
 
-# ---------------------------------------------------------- properties ---
-
-class Properties(Gtk.Dialog):
-    """Name, kind, size (counted off the main loop), where, dates,
-    permissions. For several items: how many and their total size."""
-
-    def __init__(self, parent, entries):
-        super().__init__(transient_for=parent, modal=False, title="Properties")
-        kiteui.add_class(self, "kite-files-dialog")
-        kiteui.dialog_look(self)        # no title strip: the name is its first line, as a drive's Properties
-        self.set_default_size(440, -1)
-        self.set_resizable(False)
-        self.entries = entries
-        self.cancel = threading.Event()
-        area = self.get_content_area()
-        area.set_spacing(14)
-        for m in ("top", "bottom", "start", "end"):
-            getattr(area, "set_margin_" + m)(18)
-
-        from . import view
-        head = Gtk.Box(spacing=14)
-        if len(entries) == 1:
-            e = entries[0]
-            pix = None
-            if e.is_picture:
-                from . import thumbs
-                pix = thumbs.load(e.path, 64)
-            image = Gtk.Image.new_from_pixbuf(pix or view.icons().get(e.gicon, 48))
-            title, sub = e.name, e.type_name
-        else:
-            image = kiteui.icon_image("edit-select-all-symbolic", 40)
-            folders = sum(1 for e in entries if e.is_dir)
-            title = "%d items" % len(entries)
-            sub = names.format_count(folders, len(entries) - folders)
-        head.pack_start(image, False, False, 0)
-        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        col.set_valign(Gtk.Align.CENTER)
-        t = kiteui.label(title, "kite-title", "small", wrap=True, selectable=True)
-        t.set_max_width_chars(32)
-        col.pack_start(t, False, False, 0)
-        col.pack_start(kiteui.label(sub, "kite-muted"), False, False, 0)
-        head.pack_start(col, True, True, 0)
-        area.pack_start(head, False, False, 0)
-
-        card = kiteui.Card()
-        self.size_row = card.add_row(kiteui.Row("Size", "Counting…"))
-        first = entries[0]
-        where = os.path.dirname(first.path)
-        if all(os.path.dirname(e.path) == where for e in entries):
-            card.add_row(kiteui.Row("Where", where))
-        if len(entries) == 1:
-            e = first
-            if e.is_link:
-                card.add_row(kiteui.Row("Link to", e.link_target or "?"))
-            if not e.is_dir:
-                card.add_row(kiteui.Row("Type", "%s (%s)" % (e.type_name, e.content_type)))
-            try:
-                st = os.lstat(e.path)
-                card.add_row(kiteui.Row("Modified", names.format_date_long(st.st_mtime)))
-                card.add_row(kiteui.Row("Opened", names.format_date_long(st.st_atime)))
-                card.add_row(kiteui.Row("Permissions", self._perms(st)))
-            except OSError:
-                pass
-            if not e.is_dir:
-                self._open_with_row(card, e)
-        area.pack_start(card, False, False, 0)
-        close = self.add_button("Close", Gtk.ResponseType.CLOSE)
-        kiteui.add_class(close, "suggested-action")
-        close.grab_focus()
-        self.connect("response", lambda *_: self.destroy())
-        self.connect("destroy", lambda *_: self.cancel.set())
-        self.connect("key-press-event", lambda _w, ev: (self.destroy(), True)[1]
-                     if ev.keyval == Gdk.KEY_Escape else False)
-        self.show_all()
-        self.present()
-        self._count()
-
-    def _perms(self, st):
-        try:
-            owner = pwd.getpwuid(st.st_uid).pw_name
-        except KeyError:
-            owner = str(st.st_uid)
-        try:
-            group = grp.getgrgid(st.st_gid).gr_name
-        except KeyError:
-            group = str(st.st_gid)
-        mode = stat.S_IMODE(st.st_mode)
-        path = self.entries[0].path
-        if os.access(path, os.W_OK):
-            you = "You can read and change it"
-        elif os.access(path, os.R_OK):
-            you = "You can only read it"
-        else:
-            you = "You cannot open it"
-        return "%s · %s, owner %s, group %s" % (you, names.format_mode(mode), owner, group)
-
-    def _open_with_row(self, card, e):
-        app = Gio.AppInfo.get_default_for_type(e.content_type, False) if e.content_type else None
-        card.add_row(kiteui.Row("Opens with", app.get_display_name() if app else "No app chosen yet"))
-
-    def _count(self):
-        paths = [e.path for e in self.entries]
-        cancel = self.cancel
-
-        def work():
-            total, items, folders = 0, 0, 0
-            for p in paths:
-                b, n = engine.count_tree(p, cancel)
-                total += b
-                items += n
-                if os.path.isdir(p) and not os.path.islink(p):
-                    folders += 1
-            return total, items, folders
-
-        def done(result):
-            if cancel.is_set():
-                return
-            total, items, folders = result
-            text = names.format_bytes_exact(total)
-            if any(e.is_dir for e in self.entries):
-                text += " · %d item%s inside" % (items - len(paths), "" if items - len(paths) == 1 else "s")
-            self.size_row.set_subtitle(text)
-
-        kiteui.run_async(work, done, lambda e: None)
-
-
 # ------------------------------------------------------------- open with ---
 
 def open_with(parent, entry, launch):
     """Choose an app for ENTRY; LAUNCH(app_info) opens it."""
+    chosen = _choose_app(parent, entry, "Open “%s” with" % entry.name, "Open", True)
+    if chosen is None:
+        return
+    app, keep = chosen
+    if keep and entry.content_type:
+        _make_default(parent, app, entry.content_type)
+    launch(app)
+
+
+def choose_default_app(parent, entry):
+    """Properties' Change...: the app that opens every file of ENTRY's kind,
+    made the default at once. Returns the app, or None."""
+    kind = Gio.content_type_get_description(entry.content_type) if entry.content_type else "this kind of file"
+    chosen = _choose_app(parent, entry, "Open every %s with" % kind, "OK", False)
+    if chosen is None or not entry.content_type:
+        return None
+    return chosen[0] if _make_default(parent, chosen[0], entry.content_type) else None
+
+
+def _make_default(parent, app, content_type):
+    try:
+        app.set_as_default_for_type(content_type)
+    except GLib.Error as e:
+        kiteui.message(parent, "Could not make it the default", e.message, error=True)
+        return False
+    return True
+
+
+def _choose_app(parent, entry, title, ok_label, offer_always):
+    """The app chooser of Open with: (app, always) or None."""
     d, area = _dialog(parent, "Open with", 440)
-    area.pack_start(kiteui.label("Open “%s” with" % entry.name, "kite-title", "small", wrap=True),
-                    False, False, 0)
+    area.pack_start(kiteui.label(title, "kite-title", "small", wrap=True), False, False, 0)
     chooser = Gtk.AppChooserWidget(content_type=entry.content_type or "application/octet-stream")
     chooser.set_show_default(True)
     chooser.set_show_recommended(True)
@@ -344,12 +244,13 @@ def open_with(parent, entry, launch):
     always = Gtk.CheckButton(label="Always use it for %s" % kind)
     row = Gtk.Box(spacing=8)
     row.pack_start(always, True, True, 0)
+    always.set_no_show_all(not offer_always)
     show_all = kiteui.pill_button("Show all apps", flat=True, compact=True)
     show_all.connect("clicked", lambda b: (chooser.set_show_other(True), b.hide()))
     row.pack_end(show_all, False, False, 0)
     area.pack_start(row, False, False, 0)
     d.add_button("Cancel", Gtk.ResponseType.CANCEL)
-    ok = d.add_button("Open", Gtk.ResponseType.OK)
+    ok = d.add_button(ok_label, Gtk.ResponseType.OK)
     kiteui.add_class(ok, "suggested-action")
     d.set_default_response(Gtk.ResponseType.OK)
     ok.set_sensitive(chooser.get_app_info() is not None)
@@ -362,13 +263,8 @@ def open_with(parent, entry, launch):
     keep = always.get_active()
     d.destroy()
     if r != Gtk.ResponseType.OK or app is None:
-        return
-    if keep and entry.content_type:
-        try:
-            app.set_as_default_for_type(entry.content_type)
-        except GLib.Error as e:
-            kiteui.message(parent, "Could not make it the default", e.message, error=True)
-    launch(app)
+        return None
+    return app, keep
 
 
 # -------------------------------------------------------------- compress ---

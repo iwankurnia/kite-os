@@ -543,6 +543,26 @@ def _draw_mica_side(widget, cr):
 
 
 # ---------------------------------------------------------------- buttons --
+CUSTOM_ICON_ATTRS = "metadata::custom-icon,metadata::custom-icon-name"
+
+
+def custom_folder_icon(info):
+    """The icon a folder was given in Files > Properties > Customise (GIO
+    metadata, as other Linux file managers keep it), or None. INFO is a
+    Gio.FileInfo queried with CUSTOM_ICON_ATTRS."""
+    if info is None:
+        return None
+    uri = info.get_attribute_string("metadata::custom-icon") \
+        if info.has_attribute("metadata::custom-icon") else None
+    if uri:
+        return Gio.FileIcon.new(Gio.File.new_for_uri(uri))
+    name = info.get_attribute_string("metadata::custom-icon-name") \
+        if info.has_attribute("metadata::custom-icon-name") else None
+    if name:
+        return Gio.ThemedIcon.new_from_names([name, "folder"])
+    return None
+
+
 def icon_image(name, size=16):
     image = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.BUTTON)
     image.set_pixel_size(size)

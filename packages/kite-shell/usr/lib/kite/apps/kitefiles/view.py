@@ -59,10 +59,10 @@ ATTRS = ",".join((
     "standard::name", "standard::display-name", "standard::type", "standard::size",
     "standard::content-type", "standard::fast-content-type", "standard::icon", "standard::is-hidden",
     "standard::is-backup", "standard::is-symlink", "standard::symlink-target", "time::modified",
-    "access::can-write", "standard::target-uri"))
+    "access::can-write", "standard::target-uri", kiteui.CUSTOM_ICON_ATTRS))
 # On pseudo file systems (/proc, /sys, /dev): names and types only, never a
 # look inside a "file" to guess its kind (it may never end or never answer).
-FAST_ATTRS = ATTRS.replace("standard::content-type,", "")
+FAST_ATTRS = ATTRS.replace("standard::content-type,", "").replace("," + kiteui.CUSTOM_ICON_ATTRS, "")
 
 
 class Entry:
@@ -94,7 +94,8 @@ class Entry:
             or info.get_attribute_string("standard::fast-content-type") or ""
         self.content_type = ct
         self.type_name = "Folder" if self.is_dir else (Gio.content_type_get_description(ct) if ct else "File")
-        self.gicon = info.get_icon() or Gio.ThemedIcon.new("text-x-generic")
+        self.gicon = (self.is_dir and kiteui.custom_folder_icon(info)) or info.get_icon() or \
+            Gio.ThemedIcon.new("text-x-generic")
         self.hidden = info.get_is_hidden() or info.get_is_backup() or names.is_hidden(self.name)
         self.is_link = info.get_is_symlink()
         self.link_target = info.get_symlink_target() if self.is_link else None

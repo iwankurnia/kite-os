@@ -28,7 +28,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from . import archive, dialogs, drivetools, engine, jobs, names, openwith, places, selectmode, tabs, trash, udisks, undo  # noqa: E402,E501
+from . import archive, dialogs, drivetools, engine, jobs, names, openwith, places, properties, selectmode, tabs, trash, udisks, undo  # noqa: E402,E501
 from .computer import ComputerView, home_and_folders  # noqa: E402
 from .preview import PreviewPane, PreviewRow  # noqa: E402
 from .sidebar import DIR_ICONS, Sidebar, add_bookmark, user_dirs  # noqa: E402
@@ -1582,6 +1582,10 @@ class FilesWindow(kiteui.Window):
         except OSError as e:
             kiteui.message(self, "Could not rename", engine._message(e), error=True)
             return
+        self.renamed(old, target)
+
+    def renamed(self, old, target):
+        """After OLD became TARGET (here or in Properties): undo, the view."""
         self.remember(undo.Record("rename", [(old, target)]), "Renamed “%s”" % os.path.basename(old),
                       banner=False)
         if self.view.folder == os.path.dirname(old):
@@ -1802,11 +1806,11 @@ class FilesWindow(kiteui.Window):
     def properties(self):
         entries = self.view.selected_entries()
         if entries:
-            dialogs.Properties(self, entries)
+            properties.Properties(self, entries, renamed=self.renamed)
 
     def properties_here(self):
         if self.is_folder():
-            dialogs.Properties(self, [Entry(self.location)])
+            properties.Properties(self, [Entry(self.location)])
 
     def copy_path(self):
         paths = self.selection() or ([self.location] if self.is_folder() else [])
@@ -2004,7 +2008,7 @@ class FilesWindow(kiteui.Window):
         for label, action in tools:
             item(label, lambda a=action: drivetools.act(self, a, where))
         if "properties" not in [a for _l, a in tools]:
-            item("Properties", lambda: dialogs.Properties(self, [Entry(path)]))
+            item("Properties", lambda: properties.Properties(self, [Entry(path)]))
         menu.attach_to_widget(self, None)
         menu.connect("deactivate", lambda m: GLib.idle_add(m.destroy))
         menu.show_all()

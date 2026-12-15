@@ -2730,6 +2730,54 @@ windows, pop-ups of layer-shell surfaces (the shell's own), pop-ups already mapp
 loaded). Needs a sign-out after installing (Wayfire keeps the old .so). Checked: header test logic by reading (no
 compiler here); compile and meson tests by build-compositor.yml. Battery: one idle per new pop-up, nothing while idle.
 
+## Files > Properties like Windows (2026-12-15, kite-shell 2.1.43, KiteOS 2.3.11 notes, not released)
+
+Owner: "make it more like windows with many can be change, learn windows files/explorer for that". Grill answers:
+tabs General + Security + Details, and both extras (Shortcut, Customise); owner change WITH the administrator's
+password; music tags editable (new dependency python3-mutagen). The old read-only card in dialogs.py is gone.
+- `kitefiles/properties.py`: tabbed dialog (kiteui.pill_group over a homogeneous Gtk.Stack, pages scroll past 500 px),
+  OK / Cancel / Apply in Windows' order; facts on one line each (`InfoCard`: label left, value right, one SizeGroup per
+  page). Tabs: one item = General, Security, then Details (file) or Customise (folder); a link or a .desktop launcher
+  also gets Shortcut and opens on it (Windows' order and first tab); several items = General only (as Windows).
+  Nothing changes until Apply/OK; Apply runs a `Plan` off the main loop (user steps, then one `pkexec` batch, then the
+  rename last), shows failures in one message, then rebuilds the dialog from the new state. Trash, network places and
+  /proc are shown without Apply.
+- General: name box renames (Files' window passes `renamed=`, so Ctrl+Z undoes it like F2; the `.hidden` entry follows
+  the new name), Opens with + Change… (`dialogs.choose_default_app`, the Open with chooser refactored into
+  `_choose_app`; takes effect at once, as on Windows), Size / Size on disk (st_blocks, hard links once) / Contains,
+  Created (GIO time::created = statx btime) / Modified / Accessed, Read-only and Hidden ticks (tri-state for several;
+  clicking a dash ticks all). Read-only = no write bits for anyone, untick = owner write back; for a folder a pill asks
+  "This folder only / And everything inside". Hidden = the folder's `.hidden` list (GIO and every GTK file manager read
+  it); dot names stay hidden (tick greyed).
+- Security: owner (people uid 1000-59999 + root) and group drop-downs, access per class (files None / Read only /
+  Read and write; folders None / List files only / Open files / Create and delete files; odd bits show as Special and
+  are kept), Allow running as a program, Apply to everything inside (folders same levels, files the matching read or
+  read-write, run bits kept; "None" clears a class's run bit too). Done as you when the item is yours and the group is
+  one of yours; otherwise one `pkexec /usr/lib/kite/kite-file-access` (JSON changes on stdin: owner, mode, inside,
+  readonly; lchown, links never followed; policy `org.kiteos.file-access`, auth_admin every time). A recursive walk
+  opens a folder (u+rx) before going in and closes it after, so taking access away never locks the walk out.
+- Details (`kitefiles/mediainfo.py`, worker thread): pictures GdkPixbuf.get_file_info + Preview's EXIF reader
+  (`kiteapps/preview.read_exif/describe_exif`); music/video GstPbutils.Discoverer (tags, length, streams); PDF Poppler;
+  a File section at the foot. Music tags (title, artists, album artist, album, year, #, genre) are editable when
+  mutagen reads the file (easy tags; "A; B" splits artists and genres); kite-shell now Depends on python3-mutagen.
+- Shortcut: a link's target (retargeted in one step: new link renamed over the old), Open file location (Files'
+  window goes there with it selected; standalone, `kite-files TARGET`); a launcher's Name / Comment (locale key kept
+  when there is one) / Exec / Path / Terminal / Icon written with GLib.KeyFile (comments and translations kept).
+- Customise: folder icon via GIO metadata `metadata::custom-icon` (a picture's URI) or `metadata::custom-icon-name`
+  (a theme icon), as Nautilus/Nemo keep it (gvfs-metadata, per user; a move outside GIO loses it). Picker = the
+  theme's Places icons, one of each picture (content hash: KiteOS ships copies), or Choose a picture…. Shown by the
+  Files view (`view.ATTRS` + `kiteui.custom_folder_icon`, not on /proc) and the desktop (`desktop._custom_icon`).
+- Tests: `tests/shell/test_files_properties.py` (24, run here with a sandboxed stand-in runner; the mutagen round trip
+  and the root helper run only where mutagen / root exist), `test_dialog_corners.py` now reads properties.py. A
+  scripted run drove every Apply path on scratch files (rename + Hidden + Read-only, access + running, folder icon
+  set and reset, link target, launcher fields, several items, everything inside, owner change batched for the helper,
+  a bad name keeping Apply grey): all passed. Screenshots of every tab checked (folder, picture, song, PDF, link,
+  launcher, several items, icon picker).
+- Not exercised: the pkexec password path on a real install (the helper ran only its refuse-without-root path here),
+  writing music tags (mutagen not installed on this laptop), the dark theme, kite-apphost's Files.
+- Battery: none while idle; the work runs only while Properties is open (one tree walk, one media probe). The Files
+  view asks GIO for two metadata attributes more per item (read from gvfs-metadata's memory-mapped store).
+
 ## Releasing
 
 Push a `v*` tag and the Build ISO workflow (`.github/workflows/build-iso.yml`)
