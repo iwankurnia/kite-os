@@ -805,6 +805,10 @@ sym("actions", "system-switch-user",
     + line(10.2, 6.3, 14.2, 6.3, 1.3) + pline([(12.5, 4.6), (14.2, 6.3), (12.5, 8)], 1.3))
 sym("actions", "system-run", s_gear_ring(), rpoly([(6.9, 6), (10.3, 8), (6.9, 10)], 0.4))
 sym("actions", "kite-start", "".join(circle(x, y, 1.6) for y in (3, 8, 13) for x in (3, 8, 13)))
+# the taskbar's Start (owner, 2026-12-15): four dots, the fourth a magnifier,
+# as Android 17's desktop taskbar shows its apps
+sym("actions", "kite-launcher", circle(4.5, 4.5, 2.5) + circle(11.5, 4.5, 2.5) + circle(4.5, 11.5, 2.5)
+    + ring(11, 11, 1.8, 1.2) + line(12.35, 12.35, 14.5, 14.5, 1.3))
 sym("actions", "kite-search", s_lens())
 sym("actions", "kite-taskview", box(1.5, 4.5, 9.5, 9.5, 2.1) + rline([(5.3, 2.4), (13.6, 2.4), (13.6, 10.7)], 1.9))
 sym("actions", "view-reveal",

@@ -11,9 +11,9 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 
 | status | names |
 |---|---|
-| alias | 171 |
+| alias | 172 |
 | left to the app | 8 |
-| present | 376 |
+| present | 388 |
 
 | name | status | wanted by |
 |---|---|---|
@@ -66,7 +66,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `applications-system` | present | (d) spec categories |
 | `applications-utilities` | present | (d) spec categories |
 | `appointment-missed-symbolic` | present | (d) spec status |
-| `appointment-new-symbolic` | present | (d) spec actions |
+| `appointment-new-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `appointment-soon-symbolic` | present | (d) spec status |
 | `audio-card` | alias | (d) spec devices |
 | `audio-card-symbolic` | alias | (a) kite-shell, (d) spec devices |
@@ -287,6 +287,19 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `kite-camera-timer-symbolic` | present | (a) kite-shell |
 | `kite-drivers` | present | (a) kite-system |
 | `kite-files` | present | (a) kite-shell |
+| `kite-files-check-boxes-symbolic` | present | (a) kite-shell |
+| `kite-files-compact-symbolic` | present | (a) kite-shell |
+| `kite-files-extensions-symbolic` | present | (a) kite-shell |
+| `kite-files-menu-dot-symbolic` | present | (a) kite-shell |
+| `kite-files-navigation-pane-symbolic` | alias | (a) kite-shell |
+| `kite-files-preview-pane-symbolic` | present | (a) kite-shell |
+| `kite-files-sort-name-symbolic` | present | (a) kite-shell |
+| `kite-files-sort-size-symbolic` | present | (a) kite-shell |
+| `kite-files-view-details-symbolic` | present | (a) kite-shell |
+| `kite-files-view-medium-symbolic` | present | (a) kite-shell |
+| `kite-files-view-tiles-symbolic` | present | (a) kite-shell |
+| `kite-files-view-xlarge-symbolic` | present | (a) kite-shell |
+| `kite-launcher-symbolic` | present | (a) kite-shell |
 | `kite-layout-auto-symbolic` | present | (a) kite-shell |
 | `kite-layout-desktop-symbolic` | present | (a) kite-shell |
 | `kite-layout-tablet-symbolic` | present | (a) kite-shell |
