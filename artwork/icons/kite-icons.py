@@ -1897,13 +1897,13 @@ def start_launcher():
 
 
 app("kite-launcher", start_launcher())
-_front = rrect(38, 42, 44, 36, 3.5)
+# Task view in Start's style (owner, 2026-12-15: "make task view icon kiteos
+# style like start"): two window cards in the same blue to violet, the one
+# behind paler, a gap between them.
 app("kite-taskview", [
-    shp(rrect(26, 30, 44, 36, 3.5), hue("#8A93A6", 30, 66)),
-    shp(rrect(26, 30, 44, 7, 0), "#9CA5B5", clip=rrect(26, 30, 44, 36, 3.5), cast=False),
-    shp(rrect(36.5, 40.5, 47, 39, 4.5), W_, cast=False),
-    shp(_front, hue(BLUE, 42, 78)),
-    shp(rrect(38, 42, 44, 8, 0), mix(BLUE, "#FFFFFF", 0.22), clip=_front, cast=False)])
+    shp(rrect(30, 31, 37, 30, 6.5), lg(30, 31, 67, 61, mix(BLUE, "#FFFFFF", 0.45), mix(VIOLET, "#FFFFFF", 0.45))),
+    shp(rrect(37, 38.5, 43.5, 38, 9), W_, cast=False),
+    shp(rrect(39.5, 41, 38.5, 33, 6.5), lg(39.5, 41, 78, 74, mix(BLUE, "#FFFFFF", 0.1), VIOLET))])
 
 alias("scalable/apps/kite-files", "system-file-manager", "org.xfce.thunar", "thunar", "kite-file-manager")
 alias("scalable/apps/kite-terminal", "utilities-terminal", "org.xfce.terminal")
