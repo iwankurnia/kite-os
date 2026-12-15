@@ -350,6 +350,9 @@ class Item:
         self.wait = 0
         self.tries = 0
         self.wanted = False
+        self.seen = -1                  # entries at the last look (popup_menu)
+        self.refit_source = 0
+        self.refits = 0
         self.alive = True
         self.button = Gtk.Button()
         self.button.set_valign(Gtk.Align.CENTER)
@@ -372,6 +375,9 @@ class Item:
         if self.menu_drop:
             GLib.source_remove(self.menu_drop)
             self.menu_drop = 0
+        if self.refit_source:
+            GLib.source_remove(self.refit_source)
+            self.refit_source = 0
         if self.menu is not None:
             self.menu.destroy()
             self.menu = None
@@ -549,9 +555,12 @@ class Item:
             self.menu.connect("hide", self.on_menu_hidden)
             # Its entries arrive a moment later, not always with a
             # "layout-updated" after them: look again every 50 ms for at most
-            # a second (only while a menu has been asked for).
-            self.menu.get_client().connect("layout-updated", lambda *_a: GLib.idle_add(lambda: self.popup_menu() and False))
+            # a second (only while a menu has been asked for). A program may
+            # also change the entries while the menu is open (on its
+            # about-to-show): see on_layout_updated.
+            self.menu.get_client().connect("layout-updated", lambda *_a: GLib.idle_add(self.on_layout_updated))
         self.tries = 0
+        self.seen = -1
         if not self.popup_menu() and not self.wait:
             self.wait = GLib.timeout_add(50, self.on_wait)
 
@@ -565,25 +574,69 @@ class Item:
         return True
 
     def popup_menu(self):
-        """Show the menu when it has entries; True when it was shown."""
-        from gi.repository import Gdk, GLib
+        """Show the menu once its entries have stopped arriving; True when it
+        was shown."""
+        from gi.repository import GLib
         menu = self.menu
         if menu is None or not self.alive or not self.wanted or not menu.get_children():
+            return False
+        # The entries come one reply at a time. A menu opened on the first
+        # ones cannot grow on Wayland: it stays at that height, cut off by a
+        # scroll arrow. So it opens when a 50 ms look finds no new entry (or
+        # after the second's tries, with what it has).
+        count = len(menu.get_children())
+        if count != self.seen and self.tries < 20:
+            self.seen = count
             return False
         if self.wait:
             GLib.source_remove(self.wait)
             self.wait = 0
         self.wanted = False
         event, self.pending = self.pending, None
+        self.refits = 0
+        self.place_menu(event)
+        return True
+
+    def place_menu(self, event=None):
+        from gi.repository import Gdk
+        menu = self.menu
         # No empty column for icons and ticks the menu does not have (A2-15):
         # dbusmenu turns it back on as it builds the items.
         menu.set_reserve_toggle_size(needs_toggle_room(menu))
         menu.set_property("rect-anchor-dy", -4)
         menu.popup_at_widget(self.button, Gdk.Gravity.NORTH, Gdk.Gravity.SOUTH, event)
-        return True
+
+    def on_layout_updated(self):
+        """The program changed the menu's entries: open it if it is waiting
+        to open, or fit it to them if it is open already."""
+        menu = self.menu
+        if menu is not None and self.alive and menu.get_mapped():
+            # At most twice per opening: a program that rebuilds its menu each
+            # time it is shown must not keep it blinking.
+            if needs_refit(menu) and not self.refit_source and self.refits < 2:
+                self.refits += 1
+                self.refit()
+        else:
+            self.popup_menu()
+        return False
+
+    def refit(self):
+        """Close the open menu and open it again at its new height: a
+        Wayland pop-up keeps the size it was opened at."""
+        from gi.repository import GLib
+        self.refit_source = GLib.timeout_add(80, self.on_refit)
+        self.menu.popdown()
+
+    def on_refit(self):
+        self.refit_source = 0
+        if self.menu is not None and self.alive and not self.menu.get_mapped() and self.menu.get_children():
+            self.place_menu()
+        return False
 
     def on_menu_hidden(self, _menu):
         from gi.repository import GLib, Gtk
+        if self.refit_source:           # closed only to open again at its new size
+            return
         self.button.unset_state_flags(Gtk.StateFlags.PRELIGHT | Gtk.StateFlags.ACTIVE)
         if not self.menu_drop:
             self.menu_drop = GLib.timeout_add_seconds(3, self.drop_menu)
@@ -605,6 +658,13 @@ def needs_toggle_room(menu):
         if isinstance(child, Gtk.ImageMenuItem) and child.get_image() is not None                 and child.get_image().get_visible():
             return True
     return False
+
+
+def needs_refit(menu):
+    """Whether open MENU's entries no longer fit the height it opened at (it
+    shows a scroll arrow) or leave room under them."""
+    want = menu.get_preferred_height()[1]
+    return abs(want - menu.get_allocated_height()) > 1
 
 
 def menu_window(menu):

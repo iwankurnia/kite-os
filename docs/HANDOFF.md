@@ -2690,6 +2690,29 @@ Infinix's own groups need the real phone. Battery: one more idle `adb shell` per
 polling here; ScreenBridge waits on Android's display listener); on the phone, an awake phone with its panel off
 instead of real sleep while connected.
 
+## Menus: round at the bottom too (2026-12-15, kite-shell 2.1.41, not released)
+
+Owner: "sometimes the bottom of popup menu not rounded like top one, it makes the menu look like cut in half".
+Two causes, both reproduced on the Fujitsu with a GTK 3 test menu and grim (scale 1.25):
+- `gtk-apps.css` sets `decoration { border-radius: 8px 8px 0 0; }` for windows. It is loaded from the account's
+  gtk.css at GTK's **user** priority, above the theme and above the shell's own sheets (application priority), so
+  it also squared the bottom of every menu's pop-up window: the outline and shadow under the round menu card were
+  square. The shell's `window.kite-menu-window decoration { border-radius: 8px }` never won. Fix: a later
+  `window.popup decoration { border-radius: 8px; }` in gtk-apps.css (all GTK 3 menus, combo lists, the shell's).
+  Menu scroll arrows also take the menu's background and 7 px corners (the theme drew them as square white
+  strips), so a menu taller than its room keeps round ends.
+- A tray icon's menu (dbusmenu) opened on its first entries; on Wayland GTK 3 cannot grow an open pop-up
+  (`reposition()` and a second `popup_at_*` do nothing), so the rest arrived into a short menu cut off by a scroll
+  arrow. `tray.py` now opens it when a 50 ms look finds no new entry (at most the old second), and when the program
+  changes the entries of an open menu (its about-to-show) and the height no longer fits, closes it and opens it
+  again 80 ms later (opening again in the same tick fails), at most twice per opening.
+Not changed: menus opened with `popup_at_pointer` near the bottom of the screen (Files, kiteui.popup_menu) are slid
+up by Wayfire until they sit on the screen edge over the taskbar instead of opening upwards; still round, so left
+(the desktop already turns its menus upwards itself, desktop.py popup). GTK 3 pop-overs were not looked at on the
+screen. Checked: tests/shell/test_menu_corners.py (7) with a sandboxed HOME (no pytest here); the CSS by
+screenshots before/after; the tray change only by the unit tests and the test menu (no sudo to install it live).
+Battery: none (the 50 ms look already ran while a menu was asked for; nothing new runs while idle).
+
 ## Releasing
 
 Push a `v*` tag and the Build ISO workflow (`.github/workflows/build-iso.yml`)

@@ -80,6 +80,18 @@ headerbar separator.titlebutton {
 decoration { border-radius: 8px 8px 0 0; }
 /* A dialog is rounded all round (A5-18): nothing in it runs to its edge. */
 messagedialog decoration, dialog decoration, messagedialog.csd, dialog.csd { border-radius: 8px; }
+/* So is a menu's own pop-up window (a right-click menu, a combo box's list,
+ * the taskbar's and the tray's menus): its outline and shadow follow the
+ * menu's 8 px corners. The rule above is for windows, and from this user
+ * style sheet it would square them at the bottom of every menu, the shell's
+ * own included (they looked cut off; owner, 2026-12-15). */
+window.popup decoration { border-radius: 8px; }
+/* A menu with more entries than room scrolls, with an arrow at each end. The
+ * arrows take the menu's own background and corners, so a scrolling menu
+ * keeps its round ends (the theme draws them as square white strips). */
+menu > arrow, .menu > arrow, .context-menu > arrow { background-color: transparent; }
+menu > arrow.top, .menu > arrow.top, .context-menu > arrow.top { border-radius: 7px 7px 0 0; }
+menu > arrow.bottom, .menu > arrow.bottom, .context-menu > arrow.bottom { border-radius: 0 0 7px 7px; }
 .titlebar { border-radius: 8px 8px 0 0; }
 .maximized decoration, .fullscreen decoration, .tiled decoration, .tiled-top decoration,
 .tiled-right decoration, .tiled-bottom decoration, .tiled-left decoration,
