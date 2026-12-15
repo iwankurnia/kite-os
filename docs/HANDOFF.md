@@ -2988,3 +2988,36 @@ grouped"; the click = "notification list window above calendar" (the calendar po
   failed: statusbar.py's `note_apps` still called the removed `clock.group_key` (test_tablet_layout.py); it is
   `clock.app_key` now. Proving run 49564806715 test job green, then tagged; release run 49565549167 publish-debs green.
   `kite-update --check` on this laptop offered kite-shell 2.1.40 -> 2.1.45, kite-storage 1.3.6, plug-ins 0.5.33.
+
+## Phone notifications already in the tray come across quietly (2026-12-15, KiteOS 2.3.14: kite-shell 2.1.46, kite-phone 1.3.11, companion 1.0.44)
+
+Owner: "is there anyway for us to sync already happen notification (still on the notification tray on phone) to this
+laptop?", then "build it quietly in the notification centre" (my recommendation, over a pop-up for each).
+- **Companion 1.0.44** (kite-phone-companion, PhoneNotifications.kt + Events.kt): when the computer opens the events stream,
+  `sendEarlier(out)` sends the tray's notifications to that stream only (Events.sendTo), newest MAX_EARLIER = 24, oldest first,
+  through the same `describe`/`wanted` filter as live ones, each with `"earlier": true`. Posted on the main looper (sentWords
+  is the listener's). onListenerConnected sends them to every stream when the listener is bound after the stream opened
+  (the agent allows the listener and opens the stream at about the same time). sentWords is filled, so a removal on the
+  phone still reaches the computer. Built only by CI (tag v1.0.44, run 49566002666); companion.MIN_VERSION 44 and
+  scripts/phone-tools.conf pin it.
+- **kite-phone 1.3.11** (extras.py `show_note`): an earlier one gets the hints `x-kite-quiet` (b) and `x-kite-time` (d,
+  the phone's postTime in seconds). Live ones are unchanged. `companion.parse_event` carries `earlier` (only a JSON true).
+- **kite-shell 2.1.46** (notify.py): `x-kite-quiet` = into the list only, the Do not disturb path ("silent", sender hears
+  EXPIRED, so kite-phone keeps its note to answer from the list); a critical one still shows. `x-kite-time` sets
+  Note.time (never later than now). `Store.record` keeps the list newest first BY TIME (an earlier one goes below newer
+  ones; a full list drops one older than all kept), so the bell does not count old ones as unread. A quiet note with no
+  replaces_id takes the row of a listed one with the same app, summary and body: the list survives a sign-out (2.1.45)
+  but kite-phone's key -> id map does not, so a reconnect would otherwise add duplicates.
+- Checked: test_notify_store.py (four new tests), test_phone_extras.py (one new), phone and notify modules (359 tests)
+  with the sandboxed stand-in runner; CI test job on the branch (run 49566619528) green before the tag. Not checked: a
+  real phone (no device run in this session).
+- **Open:** the Windows and Mac ports read the same stream and will pop up every earlier notification once a phone has
+  1.0.44 (they ignore "earlier"); give them the same quiet handling before using 1.0.44 with them. Also (older than this
+  change): a notification removed on the phone closes its card here but its row stays in the list (CloseNotification
+  only closes cards); the quiet ones now make that more visible.
+- **Battery:** one burst of at most 24 lines (pictures 96 px) when the phone connects; nothing new while idle.
+- **Released 2026-12-15 as v2.3.14** (tag on 58c362d; companion v1.0.44 released first from its own CI, run 49566002666,
+  APK sha256 0784c2e0...59d7). Proving run 49566619528 test job green, then tagged; release run 49567357476 publish-debs
+  green. `kite-update --check` on this laptop offers kite-phone 1.3.11, kite-shell 2.1.46 (plus 2.3.13's kite-storage
+  1.3.6 and plug-ins 0.5.33). A `gh release create` made before the companion's CI finished would have made its publish
+  step fail (the workflow creates the release itself): for the companion, push the tag only.
