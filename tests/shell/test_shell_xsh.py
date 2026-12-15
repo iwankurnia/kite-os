@@ -488,6 +488,8 @@ def test_notes_not_grouped():
     assert not hasattr(clock, "group_notes")
     assert clock.app_label({"app": "Chat"}) == "Chat"
     assert clock.app_label({"app": "", "desktop_entry": ""}) == "Notification"
+    assert clock.app_key({"app": "Chat"}) == clock.app_key({"app": "chat"}) == "chat"
+    assert clock.app_key({"app": "Chat", "desktop_entry": "org.chat"}) == "org.chat"
 
 
 # --------------------------------------------------------- Wi-Fi reasons --

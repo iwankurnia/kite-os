@@ -105,7 +105,7 @@ def note_apps(history, limit=NOTE_ICONS):
     seen = []
     picked = []
     for note in history or []:
-        key = clock.group_key(note)
+        key = clock.app_key(note)
         if key in seen:
             continue
         seen.append(key)

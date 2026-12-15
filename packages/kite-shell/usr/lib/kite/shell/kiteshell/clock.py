@@ -454,6 +454,12 @@ def app_label(note):
     return (note.get("app") or note.get("app_name") or "").strip() or "Notification"
 
 
+def app_key(note):
+    """Which app a history entry is from (the tablet status bar shows one
+    icon per app, kiteshell/statusbar.py)."""
+    return ((note.get("desktop_entry") or "").strip() or app_label(note)).lower()
+
+
 # ---------------------------------------------------------------- the pop-up
 
 _calendar = None
