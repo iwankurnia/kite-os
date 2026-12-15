@@ -12,7 +12,10 @@ falls through to the theme in use, unchanged.
 
 Each copy is one SVG that draws the original (SVG or PNG, any theme: a
 third-party icon pack works the same) through an SVG filter, so librsvg
-filters it at whatever size GTK asks for:
+filters it at whatever size GTK asks for. An SVG's drawing goes in as it is,
+not as an <image>: librsvg draws an embedded SVG at 48 px first and stretches
+that, which looked pixelated in Files' large views (owner, 2026-12-16). The
+filter:
   - colour icons: saturation x 1.22 and brightness x 1.10;
   - near-white icons (the white pages of file-type icons): saturation only,
     no brightness, so they do not glare;
@@ -32,10 +35,12 @@ import fcntl
 import hashlib
 import os
 import shutil
+import re
 import sys
+import xml.etree.ElementTree as ET
 
 VARIANT = "Kite-Dark-Icons"
-VERSION = "5"                     # bump when the filter changes: every copy is made again
+VERSION = "6"                     # bump when the filter changes: every copy is made again
 SATURATE = 1.22
 BRIGHTEN = 1.10
 DARK_BELOW = 0.36                 # average lightness of an icon's opaque pixels
@@ -188,12 +193,39 @@ def lightness(path):
     return total / weight if weight else None
 
 
+SVG_NS = "http://www.w3.org/2000/svg"
+ET.register_namespace("", SVG_NS)
+ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+
+
+def inline_svg(raw):
+    """The drawing of an SVG file as an <svg> element that fills the copy's 48
+    units, or None when it is not one that can be put inside another."""
+    try:
+        root = ET.fromstring(raw)
+    except (ET.ParseError, ValueError, LookupError):
+        return None
+    if root.tag != "{%s}svg" % SVG_NS:
+        return None
+    if not root.get("viewBox"):                       # its size is its drawing area then
+        sides = [re.fullmatch(r"\s*([0-9.]+)\s*(?:px)?\s*", root.get(k, "")) for k in ("width", "height")]
+        if not all(sides):
+            return None
+        root.set("viewBox", "0 0 %s %s" % tuple(m.group(1) for m in sides))
+    for key, value in (("x", "0"), ("y", "0"), ("width", "48"), ("height", "48")):
+        root.set(key, value)
+    return ET.tostring(root, encoding="unicode")
+
+
 def wrapper(path, light):
     """The filtered copy of PATH as SVG text."""
     with open(path, "rb") as f:
         raw = f.read()
-    mime = "image/svg+xml" if path.endswith(".svg") else "image/png"
-    href = "data:%s;base64,%s" % (mime, base64.b64encode(raw).decode())
+    svg = path.endswith(".svg")
+    body = inline_svg(raw) if svg else None
+    if body is None:
+        body = '<image width="48" height="48" xlink:href="data:%s;base64,%s"/>' % (
+            "image/svg+xml" if svg else "image/png", base64.b64encode(raw).decode())
     slope = 1.0 if light is not None and light > WHITE_ABOVE else BRIGHTEN
     halo = light is not None and light < DARK_BELOW
     steps = ['<feColorMatrix in="SourceGraphic" type="saturate" values="%s" result="s"/>' % SATURATE,
@@ -217,10 +249,10 @@ def wrapper(path, light):
                   '<feMerge><feMergeNode in="h"/><feMergeNode in="b"/><feMergeNode in="rim"/></feMerge>']
     return ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
             'width="48" height="48" viewBox="0 0 48 48">'
-            '<filter id="kitedark" x="-10%%" y="-10%%" width="120%%" height="120%%" '
+            '<filter id="kitedark" filterUnits="userSpaceOnUse" x="-4.8" y="-4.8" width="57.6" height="57.6" '
             'color-interpolation-filters="sRGB">%s</filter>'
-            '<image width="48" height="48" xlink:href="%s" filter="url(#kitedark)"/></svg>\n'
-            % ("".join(steps), href))
+            '<g filter="url(#kitedark)">%s</g></svg>\n'
+            % ("".join(steps), body))
 
 
 def build(base, out_root=None, force=False, dirs=None):

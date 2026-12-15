@@ -1249,16 +1249,20 @@ def themed_icon(path):
     return None
 
 
+def screen_scale():
+    """GTK's scale. Of the first screen: Wayland has no primary one (asked for
+    that, this was always 1 there, and the icons were stretched)."""
+    display = Gdk.Display.get_default()
+    monitor = display.get_monitor(0) if display is not None and display.get_n_monitors() else None
+    return max(1, monitor.get_scale_factor()) if monitor is not None else 1
+
+
 def app_image(icon, size, fallback="application-x-executable"):
     if icon and os.path.isabs(icon):
         icon = themed_icon(icon) or icon
     if icon and os.path.isabs(icon) and os.path.exists(icon):
         try:
-            scale = 1
-            try:                      # a 2x screen gets twice the pixels, not a stretched small icon
-                scale = max(1, Gdk.Display.get_default().get_primary_monitor().get_scale_factor())
-            except (AttributeError, TypeError):
-                pass
+            scale = screen_scale()    # a 2x screen gets twice the pixels, not a stretched small icon
             pb = GdkPixbuf.Pixbuf.new_from_file_at_size(icon, size * scale, size * scale)
             if scale > 1:
                 return Gtk.Image.new_from_surface(Gdk.cairo_surface_create_from_pixbuf(pb, scale, None))
@@ -1900,10 +1904,14 @@ class AppCentre:
                 loader.write(data)
                 loader.close()
                 pb = loader.get_pixbuf()
-                if pb.get_height() > 260:
-                    pb = pb.scale_simple(max(1, pb.get_width() * 260 // pb.get_height()), 260,
+                high = 260 * screen_scale()
+                if pb.get_height() > high:
+                    pb = pb.scale_simple(max(1, pb.get_width() * high // pb.get_height()), high,
                                          GdkPixbuf.InterpType.BILINEAR)
-                shots.pack_start(Gtk.Image.new_from_pixbuf(pb), False, False, 0)
+                picture = Gdk.cairo_surface_create_from_pixbuf(pb, 1, None)
+                k = max(1.0, pb.get_height() / 260.0)
+                picture.set_device_scale(k, k)
+                shots.pack_start(Gtk.Image.new_from_surface(picture), False, False, 0)
                 shots.show_all()
                 shots_scroll.show()
             except GLib.Error:

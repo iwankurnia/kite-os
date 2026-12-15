@@ -2804,10 +2804,14 @@ def make_app():
             if last is not None and last[0] is key[0] and last[1] == key[1]:
                 return
             self._filter_key = key
-            tw, th = pv.fit_into(base.get_width(), base.get_height(), *self.FILTER_THUMB)
+            import kitepic
+            scale = kitepic.scale_of(self)
+            box = self.FILTER_THUMB
+            tw, th = pv.fit_into(base.get_width(), base.get_height(), box[0] * scale, box[1] * scale)
+            size = max(1.0, max(tw, th) / scale)
             small = base.scale_simple(tw, th, GdkPixbuf.InterpType.BILINEAR)
             for name, b in self.filter_buttons.items():
-                b.image.set_from_pixbuf(apply_adjust(small, self._colour[:5] + (name,)))
+                b.image.set_from_surface(kitepic.surface(apply_adjust(small, self._colour[:5] + (name,)), size))
 
         def _adjust_reset(self):
             for sc in self.adjust_scales:

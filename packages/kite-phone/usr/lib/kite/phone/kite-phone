@@ -73,6 +73,7 @@ def make_app():
     from kiteapps import common
     from kitephone import status
     common.use_toolkit()
+    import kitepic
     import kiteui
 
     kiteui.init("kite-phone", extra_css=common.APPS_CSS)
@@ -1072,7 +1073,7 @@ def make_app():
             self.now_artist.set_text(" · ".join(x for x in (media.get("artist"), media.get("album")) if x))
             icon = next((a.get("icon") for a in self.apps if a.get("package") == media.get("package")), None)
             try:
-                self.now_icon.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(icon, 32, 32))
+                self.now_icon.set_from_surface(kitepic.file_surface(icon, 32))
             except (GLib.Error, TypeError):
                 self.now_icon.set_from_icon_name("audio-x-generic-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
             playing = bool(media.get("playing"))
@@ -1278,8 +1279,7 @@ def make_app():
                 image = None
                 if a.get("icon"):
                     try:
-                        pb = GdkPixbuf.Pixbuf.new_from_file_at_size(a["icon"], 48, 48)
-                        image = Gtk.Image.new_from_pixbuf(pb)
+                        image = kitepic.file_image(a["icon"], 48)
                     except GLib.Error:
                         image = None
                 # how many of its notifications are in the list (owner,

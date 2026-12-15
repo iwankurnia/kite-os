@@ -600,17 +600,20 @@ class Card:
         rounded(cr, 0.5, 0.5, w - 1, h - 1, radius)
         cr.save()
         cr.clip()
-        picture = view.wallpaper(w, h)
+        sf = area.get_scale_factor() or 1
+        picture = view.wallpaper(w * sf, h * sf)
         if picture is not None:
+            cr.save()
+            cr.scale(1.0 / sf, 1.0 / sf)
             Gdk.cairo_set_source_pixbuf(cr, picture, 0, 0)
             cr.paint()
+            cr.restore()
         else:
             cr.set_source_rgba(0.85, 0.87, 0.9, 1)
             cr.paint()
         mini = view.pictures_of.get(self.index)
         if mini is not None:
             # the compositor's miniature, in device pixels
-            sf = area.get_scale_factor() or 1
             cr.save()
             cr.scale(1.0 / sf, 1.0 / sf)
             Gdk.cairo_set_source_pixbuf(cr, mini, 0, 0)

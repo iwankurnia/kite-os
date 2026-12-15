@@ -1354,7 +1354,8 @@ def avatar(path, size):
     pixbuf = None
     if path:
         try:
-            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, size, size, False)
+            # twice as large as it is shown: sharp on a scaled screen
+            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, size * 2, size * 2, False)
         except GLib.Error:
             pixbuf = None
     if pixbuf is None:
@@ -1370,6 +1371,7 @@ def avatar(path, size):
         import math
         cr.arc(size / 2.0, size / 2.0, size / 2.0, 0, 2 * math.pi)
         cr.clip()
+        cr.scale(0.5, 0.5)
         Gdk.cairo_set_source_pixbuf(cr, pixbuf, 0, 0)
         cr.paint()
         return False

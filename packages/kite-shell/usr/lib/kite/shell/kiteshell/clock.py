@@ -483,7 +483,7 @@ def _make_calendar(app):
     gi.require_version("Gtk", "3.0")
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
-    from . import popup, tips
+    from . import appicon, popup, tips
 
     def image(name, size=16):
         img = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.MENU)
@@ -498,9 +498,7 @@ def _make_calendar(app):
             text = Gio.File.new_for_uri(text).get_path() or ""
         if text and os.path.isabs(text):
             try:
-                img = Gtk.Image.new_from_pixbuf(
-                    GdkPixbuf.Pixbuf.new_from_file_at_scale(text, size, size, True))
-                return img
+                return appicon.pictures().file_image(text, size)
             except GLib.Error:
                 text = ""
         return image(text or "preferences-system-notifications-symbolic", size)
@@ -511,12 +509,14 @@ def _make_calendar(app):
         pixbuf = note.get("pixbuf")
         if pixbuf is not None:
             try:
-                if max(pixbuf.get_width(), pixbuf.get_height()) > size:
-                    ratio = size / float(max(pixbuf.get_width(), pixbuf.get_height()))
+                kitepic = appicon.pictures()
+                px = size * kitepic.scale_of()
+                if max(pixbuf.get_width(), pixbuf.get_height()) > px:
+                    ratio = px / float(max(pixbuf.get_width(), pixbuf.get_height()))
                     pixbuf = pixbuf.scale_simple(max(1, int(pixbuf.get_width() * ratio)),
                                                  max(1, int(pixbuf.get_height() * ratio)),
                                                  GdkPixbuf.InterpType.BILINEAR)
-                return Gtk.Image.new_from_pixbuf(pixbuf)
+                return Gtk.Image.new_from_surface(kitepic.surface(pixbuf, size))
             except Exception:
                 return None
         path = (note.get("image") or "").strip()
@@ -524,7 +524,7 @@ def _make_calendar(app):
             path = Gio.File.new_for_uri(path).get_path() or ""
         if path and os.path.isabs(path) and os.path.isfile(path):
             try:
-                return Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_scale(path, size, size, True))
+                return appicon.pictures().file_image(path, size)
             except GLib.Error:
                 return None
         return None

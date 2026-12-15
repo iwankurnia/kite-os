@@ -423,7 +423,9 @@ def cover(pixbuf, w, h):
 
 def load_cover(path, w, h):
     """A picture file as a W x H cover thumbnail (read at a small size, so a
-    large photograph is not decoded in full). Safe to call off the main loop."""
+    large photograph is not decoded in full), twice as large as W x H, which
+    Picture shows sharp on a scaled screen. Safe to call off the main loop."""
+    w, h = w * 2, h * 2
     pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, w * 2, h * 2, True)
     if pixbuf.get_width() < w or pixbuf.get_height() < h:
         pixbuf = GdkPixbuf.Pixbuf.new_from_file(path)
@@ -445,8 +447,11 @@ class Picture(Gtk.DrawingArea):
         self.connect("draw", self.on_draw)
 
     def set_pixbuf(self, pixbuf):
-        if pixbuf is not None and (pixbuf.get_width(), pixbuf.get_height()) != (self.w, self.h):
-            pixbuf = cover(pixbuf, self.w, self.h)
+        if pixbuf is not None:
+            # as many pixels as the screen can show of those the picture has
+            k = max(1, min(self.get_scale_factor(), pixbuf.get_width() // self.w, pixbuf.get_height() // self.h))
+            if (pixbuf.get_width(), pixbuf.get_height()) != (self.w * k, self.h * k):
+                pixbuf = cover(pixbuf, self.w * k, self.h * k)
         self.pixbuf = pixbuf
         self.queue_draw()
 
@@ -464,6 +469,8 @@ class Picture(Gtk.DrawingArea):
             cr.close_path()
         cr.clip()
         if self.pixbuf is not None:
+            k = w / float(self.pixbuf.get_width())
+            cr.scale(k, k)
             Gdk.cairo_set_source_pixbuf(cr, self.pixbuf, 0, 0)
             cr.paint()
         elif self.initial:

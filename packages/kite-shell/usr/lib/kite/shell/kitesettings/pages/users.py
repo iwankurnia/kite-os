@@ -304,7 +304,7 @@ class Page(BasePage):
             self.loaded = True
             for path, _name, pixbuf in info["avatars"]:
                 picture = widgets.Picture(52)
-                picture.set_pixbuf(widgets.square(pixbuf, 52))
+                picture.set_pixbuf(widgets.square(pixbuf, 104))
                 child = kiteui.round_choice(picture, 52)
                 child.path = path
                 self.avatars.add(child)

@@ -653,12 +653,14 @@ class MediaCard(Gtk.EventBox):
             return False
         cr.set_source_rgba(1, 1, 1, 0.12)
         cr.paint()
-        info = Gtk.IconTheme.get_default().lookup_icon("audio-x-generic-symbolic", 24, 0)
+        scale = widget.get_scale_factor()
+        info = Gtk.IconTheme.get_default().lookup_icon_for_scale("audio-x-generic-symbolic", 24, scale, 0)
         if info is not None:
             try:
                 pixbuf, _was = info.load_symbolic(Gdk.RGBA(1, 1, 1, 1), None, None, None)
-                Gdk.cairo_set_source_pixbuf(cr, pixbuf, (size - pixbuf.get_width()) / 2.0,
-                                            (size - pixbuf.get_height()) / 2.0)
+                cr.scale(1.0 / scale, 1.0 / scale)
+                Gdk.cairo_set_source_pixbuf(cr, pixbuf, (size * scale - pixbuf.get_width()) / 2.0,
+                                            (size * scale - pixbuf.get_height()) / 2.0)
                 cr.paint_with_alpha(0.7)
             except GLib.Error:
                 pass

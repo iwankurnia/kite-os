@@ -67,6 +67,29 @@ def test_copy_of_a_third_party_theme(icons):
     assert 'values="%s"' % kdi.SATURATE in page
 
 
+def test_a_drawing_goes_in_as_it_is():
+    """An embedded <image> is drawn at 48 px and stretched: blurred at 144 px."""
+    out = kdi.inline_svg((SQUARE % "#e08020").encode())
+    assert 'viewBox="0 0 16 16"' in out and 'width="48"' in out and "#e08020" in out
+    boxed = kdi.inline_svg(b'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="9mm" viewBox="1 2 3 4"/>')
+    assert 'viewBox="1 2 3 4"' in boxed and "<?xml" not in boxed
+    assert kdi.inline_svg(b"<svg") is None and kdi.inline_svg(b"<html/>") is None
+    assert kdi.inline_svg(b'<svg xmlns="http://www.w3.org/2000/svg" width="100%"/>') is None      # no known size
+
+
+def test_copy_is_sharp_at_a_large_size(icons):
+    """The square's edge (2 of 16 units: 18 of 144 px) is one clean step."""
+    gi = pytest.importorskip("gi")
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import GdkPixbuf
+    root, cache = icons
+    out = kdi.build("Third", str(cache), dirs=[str(root)])
+    pb = GdkPixbuf.Pixbuf.new_from_file_at_size(os.path.join(out, "scalable/applications/bright.svg"), 144, 144)
+    row = pb.get_pixels()[72 * pb.get_rowstride():]
+    alpha = [row[x * 4 + 3] for x in range(144)]
+    assert alpha[17] == 0 and alpha[18] == 255
+
+
 def test_kept_until_the_theme_changes(icons):
     root, cache = icons
     out = kdi.build("Third", str(cache), dirs=[str(root)])

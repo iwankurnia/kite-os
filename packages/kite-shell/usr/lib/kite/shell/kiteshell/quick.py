@@ -2615,8 +2615,8 @@ def _make_card(app):
             icon = os.path.expanduser("~/.local/share/kite/phone/icons/%s/%s.png"
                                       % (self.phone_id, media.get("package", "")))
             try:
-                from gi.repository import GdkPixbuf as _Pixbuf
-                self.media_icon.set_from_pixbuf(_Pixbuf.Pixbuf.new_from_file_at_size(icon, 28, 28))
+                self.media_icon.set_from_surface(appicon.pictures().file_surface(
+                    icon, 28, self.media_icon.get_scale_factor()))
             except (GLib.Error, TypeError):
                 self.media_icon.set_from_icon_name("audio-x-generic-symbolic", Gtk.IconSize.MENU)
                 self.media_icon.set_pixel_size(20)
@@ -2818,12 +2818,14 @@ def _make_card(app):
             fg = widget.get_style_context().get_color(Gtk.StateFlags.NORMAL)
             cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.08)
             cr.paint()
-            info = Gtk.IconTheme.get_default().lookup_icon("audio-x-generic-symbolic", 24, 0)
+            scale = widget.get_scale_factor()
+            info = Gtk.IconTheme.get_default().lookup_icon_for_scale("audio-x-generic-symbolic", 24, scale, 0)
             if info is not None:
                 try:
                     pixbuf, _was = info.load_symbolic_for_context(widget.get_style_context())
-                    Gdk.cairo_set_source_pixbuf(cr, pixbuf, (size - pixbuf.get_width()) / 2.0,
-                                                (size - pixbuf.get_height()) / 2.0)
+                    cr.scale(1.0 / scale, 1.0 / scale)
+                    Gdk.cairo_set_source_pixbuf(cr, pixbuf, (size * scale - pixbuf.get_width()) / 2.0,
+                                                (size * scale - pixbuf.get_height()) / 2.0)
                     cr.paint_with_alpha(0.55)
                 except GLib.Error:
                     pass

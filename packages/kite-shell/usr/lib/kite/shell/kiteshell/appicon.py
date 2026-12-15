@@ -11,6 +11,16 @@ apps' pictures live elsewhere and are never touched.
 import os
 
 
+def pictures():
+    """The shared kitepic module (/usr/lib/kite/ui): sharp pictures."""
+    import sys
+    lib = os.environ.get("KITE_UI_LIB", "/usr/lib/kite/ui")
+    if os.path.isdir(lib) and lib not in sys.path:
+        sys.path.append(lib)
+    import kitepic
+    return kitepic
+
+
 def themed_name(path, lookup):
     """The icon name to use instead of the picture PATH, or None. LOOKUP(name)
     gives the file the theme in use has for a name, or None. hicolor does not

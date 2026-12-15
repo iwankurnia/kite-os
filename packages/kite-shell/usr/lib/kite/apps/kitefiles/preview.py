@@ -11,6 +11,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Pango  # noqa: E402
 
+import kitepic  # noqa: E402
 import kiteui  # noqa: E402
 
 from . import names, thumbs  # noqa: E402
@@ -65,7 +66,7 @@ class PreviewPane(Gtk.Box):
             self.name.set_text(e.name)
             from .view import icons
             self.stack.set_visible_child_name("picture")
-            self.picture.set_from_pixbuf(icons().get(e.gicon, 96))
+            self.picture.set_from_surface(icons().get(e.gicon, 96, kitepic.scale_of(self.picture)))
             rows.append(("Type", e.type_name))
             if entries and not e.is_dir:
                 rows.append(("Size", names.format_size(e.size)))
@@ -76,7 +77,8 @@ class PreviewPane(Gtk.Box):
             if e.is_link and e.link_target:
                 rows.append(("Link to", e.link_target))
             if entries and e.is_picture:
-                kiteui.run_async(lambda p=e.path: thumbs.load(p, PICTURE) if thumbs.wanted(
+                px = PICTURE * kitepic.scale_of(self.picture)
+                kiteui.run_async(lambda p=e.path: thumbs.load(p, px) if thumbs.wanted(
                     p, e.content_type, PICTURE) else None, lambda pix: self._picture(token, pix),
                     lambda _err: None)
             elif entries and _is_text(e):
@@ -108,7 +110,7 @@ class PreviewPane(Gtk.Box):
 
     def _picture(self, token, pix):
         if token == self._token and pix is not None:
-            self.picture.set_from_pixbuf(pix)
+            self.picture.set_from_surface(kitepic.surface(pix, PICTURE))
 
     def _text(self, token, text):
         if token == self._token and text is not None:

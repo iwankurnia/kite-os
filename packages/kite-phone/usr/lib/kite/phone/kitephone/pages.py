@@ -29,6 +29,7 @@ from datetime import datetime
 
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 
+import kitepic
 import kiteui
 import kitetouch  # noqa: E402  (beside kiteui)
 
@@ -566,7 +567,9 @@ class PhotosPage(Page):
                 continue
             try:
                 pb = GdkPixbuf.Pixbuf.new_from_file(path)
-                image.set_from_pixbuf(kiteui.square_pixbuf(pb, self.TILE))
+                side = min(pb.get_width(), pb.get_height(), self.TILE * kitepic.scale_of(image))
+                image.kite_pixbuf = kiteui.square_pixbuf(pb, max(side, self.TILE))
+                image.set_from_surface(kitepic.surface(image.kite_pixbuf, self.TILE))
             except GLib.Error:
                 pass
 
@@ -664,9 +667,12 @@ class PhotosPage(Page):
         self.drag = DragOut([(lambda it=it: lib.cached(it)) for it in items],
                             self.copy_progress("Copying from the phone", len(items)))
         image = self.tiles.get(companion.thumb_name(items[0]))
-        pb = image.get_pixbuf() if image is not None else None
+        pb = getattr(image, "kite_pixbuf", None)
         if pb is not None:
-            Gtk.drag_set_icon_pixbuf(ctx, pb.scale_simple(72, 72, GdkPixbuf.InterpType.BILINEAR), 36, 36)
+            picture = kitepic.surface(pb, 72)
+            middle = -pb.get_width() / 2.0
+            picture.set_device_offset(middle, middle)
+            Gtk.drag_set_icon_surface(ctx, picture)
 
     def on_drag_get(self, _flow, _ctx, data, _info, _time):
         if self.drag is None:
@@ -1223,8 +1229,7 @@ class ManagePage(Page):
         image = None
         if a["package"] in self.icons:
             try:
-                image = Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(
-                    self.icons[a["package"]], self.ICON, self.ICON))
+                image = kitepic.file_image(self.icons[a["package"]], self.ICON)
             except GLib.Error:
                 image = None
         image = image or kiteui.icon_image("application-x-executable", self.ICON)
@@ -1315,7 +1320,9 @@ class ManagePage(Page):
         path = self.icons.get(a["package"])
         if path:
             try:
-                Gtk.drag_set_icon_pixbuf(ctx, GdkPixbuf.Pixbuf.new_from_file_at_size(path, 48, 48), 24, 24)
+                picture = kitepic.file_surface(path, 48)
+                picture.set_device_offset(-picture.get_width() / 2.0, -picture.get_height() / 2.0)
+                Gtk.drag_set_icon_surface(ctx, picture)
             except GLib.Error:
                 pass
 

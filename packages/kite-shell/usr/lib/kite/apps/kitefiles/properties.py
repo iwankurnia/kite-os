@@ -29,6 +29,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
+import kitepic  # noqa: E402
 import kiteui  # noqa: E402
 
 from . import attrs, engine, mediainfo, names, places  # noqa: E402
@@ -442,12 +443,13 @@ def _head_icon(entry, size=48):
     from . import thumbs, view
     pix = None
     if entry.is_picture:
-        pix = thumbs.load(entry.path, size)
+        thumb = thumbs.load(entry.path, size * kitepic.scale_of())
+        pix = kitepic.surface(thumb, size) if thumb is not None else None
     if pix is None and entry.is_dir and os.path.isabs(entry.path):
         icon = custom_icon(entry.path)
         if icon is not None:
             pix = view.icons().get(icon, size)
-    return Gtk.Image.new_from_pixbuf(pix or view.icons().get(entry.gicon, size))
+    return Gtk.Image.new_from_surface(pix or view.icons().get(entry.gicon, size))
 
 
 # ---------------------------------------------------------------- General --
@@ -1084,7 +1086,7 @@ class CustomisePage(Page):
             icon = Gio.ThemedIcon.new_from_names([self.choice[1], "folder"])
         else:
             icon = Gio.FileIcon.new(Gio.File.new_for_uri(self.choice[1]))
-        self.image.set_from_pixbuf(view.icons().get(icon, 64))
+        self.image.set_from_surface(view.icons().get(icon, 64))
         self.reset.set_sensitive(self.can_edit and (self.choice not in (None, ("reset", None)) or
                                                     (self.choice is None and self.had_own)))
 

@@ -3103,6 +3103,28 @@ the one in windows"; "go ahead with this set, also make the icon more complete";
   publish-debs green). build-debs.sh and build.sh now install python3 (build-packages.sh runs the icon generator). Latest moves
   to 2.3.17 when its VM test passes. Not seen on the real taskbar, Start and App Centre before the release.
 
+## Icons sharp everywhere (2026-12-16, for KiteOS 2.3.18: kite-shell 2.1.49, kite-storage 1.3.8, kite-phone 1.3.15, plug-ins 0.5.34)
+
+Owner, with a screenshot of Files in dark mode: "please check why the icon looks pixelate?"; "the light icon too?"; "not just
+files, but in all place makesure the icon always looks sharp no metter the size". Two faults, one over the other:
+- **Dark mode** (kitedarkicons.py): the dark-surface copy held the original as an `<image>` inside the filter. librsvg 2.60 draws
+  an embedded SVG at the element's 48 px and stretches it (old and new copies are equal pixel for pixel at 48 px and differ at 16,
+  24, 96 and 144). `inline_svg` puts the drawing itself inside the filter; what cannot be parsed, or has no known size, still
+  goes in as an image, as PNG-only icons do. VERSION 6. Copies load in 0.38 s for 631 (were 0.43 s), 3.1 MB (were 3.9 MB).
+- **Scaled screens, light and dark:** pictures loaded by hand as a GdkPixbuf are shown one pixel per unit; on the Fujitsu
+  (125 %, GTK scale 2) they were stretched. New shared `kitepic` (/usr/lib/kite/ui): `surface`, `file_image`, `scale_of`. Used
+  by Files (all views, preview pane, Properties), the notification list, the phone's media line in Quick settings, the password
+  prompt, Task view's desktop cards, Settings' pictures, Preview's filter strip and the Phone app. App Centre asked
+  `get_primary_monitor()` for the scale; Wayland has none, so it was always 1 (screen_scale now).
+- **Window switcher and taskbar peek** (kite-preview.hpp): of an app's PNG icons the smallest was taken (16 px, stretched); now
+  the smallest that is large enough. Icons sit on whole device pixels. A web app's own picture gives way to KiteOS's drawing.
+- **Files' photos** get 4/3 of the pixels each way on a scaled screen (THUMB_DENSITY), which is what 125 % needs, not GTK's 2:
+  about 260 KB a picture at Extra large instead of 150 (2x would be 590). At 100 % nothing changes (the Chromebook).
+- tests/shell/test_sharp_pictures.py fails on any new plain pixbuf in a Gtk.Image, a cell or a drag, and on the primary monitor.
+- Looked at: Files' views, the copies and the small pictures drawn off-screen at scale 2. Not yet on the real desktop. The
+  plug-ins compiled in build-compositor run 49642360635 (the commit before this one, with the frame fix below).
+- **Battery:** nothing new runs; icons are made once per size and kept.
+
 ## No see-through line round a maximised window (2026-12-16, for KiteOS 2.3.18: plug-ins 0.5.34)
 
 Owner, with a screenshot of Grab maximised: "why on full screen mode there is transparent line around the window?"

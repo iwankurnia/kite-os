@@ -16,6 +16,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
+import kitepic  # noqa: E402
 import kitetouch  # noqa: E402
 import kiteui  # noqa: E402
 
@@ -26,7 +27,8 @@ from . import hug, names, places, search, thumbs  # noqa: E402
 MODES = ("xlarge", "large", "icons", "list", "details", "tiles")
 LEGACY_MODES = {"grid": "icons"}          # round one saved "grid" and "list" (= details)
 # Grid sizes per layout: (icon, thumbnail, item width). Extra large stops at
-# 192 px pictures (Windows: 256): a folder of photos keeps ~150 KB a picture.
+# 192 px pictures (Windows: 256): a folder of photos keeps ~150 KB a picture
+# (THUMB_DENSITY makes that ~260 KB on a scaled screen).
 GRID_SIZES = {"xlarge": (144, 192, 212), "large": (96, 128, 136), "icons": (64, 88, 100)}
 TILE_ICON = 48            # Tiles: the picture beside the name, type and size
 TILE_WIDTH = 256
@@ -35,6 +37,11 @@ TILE_WIDTH = 256
 PADDING = {"grid": (6, 2), "list": (3, 1), "tiles": (6, 2)}
 GRID_ICON, GRID_THUMB = GRID_SIZES["icons"][:2]
 LIST_ICON = 24
+# Photos on a scaled screen get a third more pixels each way, enough for a
+# 125 % screen to show them pixel for pixel, not the 2 that GTK's scale says:
+# that would be four times the memory for a folder of photos. Icons (one
+# picture for many files) get the whole scale.
+THUMB_DENSITY = 4 / 3.0
 # Details in a narrow window: the name keeps at least NAME_WIDTH and the other
 # columns show while they fit beside it, in this order (the date first, the
 # type last); NAME_MIN is as narrow as a name can be dragged.
@@ -129,29 +136,48 @@ def query(path, follow=True):
 
 # ------------------------------------------------------------- icon cache --
 
+def surface_type():
+    """The type of a list column that holds pictures (cairo surfaces: they
+    know the screen's scale, a pixbuf does not)."""
+    return Gtk.CellRendererPixbuf.find_property("surface").value_type
+
+
+def picture_size(surface):
+    """(width, height) of a picture in units."""
+    kx, ky = surface.get_device_scale()
+    return round(surface.get_width() / kx), round(surface.get_height() / ky)
+
+
+def thumb_pixels(size, scale):
+    """The pixels of a photo shown SIZE units long at GTK's SCALE."""
+    return size if scale <= 1 else int(round(size * THUMB_DENSITY))
+
+
 class Icons:
-    """Pixbufs for GIcons at the grid and list sizes, made once each."""
+    """Surfaces for GIcons at the grid and list sizes, made once each."""
 
     def __init__(self):
         self.cache = {}
         self.theme = Gtk.IconTheme.get_default()
         self.theme.connect("changed", lambda *_: self.cache.clear())
 
-    def get(self, gicon, size):
-        key = (gicon.to_string() if gicon else "", size)
+    def get(self, gicon, size, scale=None):
+        """GICON at SIZE units, sharp at GTK's SCALE (the first screen's)."""
+        scale = scale or kitepic.scale_of()
+        key = (gicon.to_string() if gicon else "", size, scale)
         pix = self.cache.get(key)
         if pix is None:
-            pix = self._load(gicon, size)
+            pix = kitepic.surface(self._load(gicon, size, scale), size)
             self.cache[key] = pix
         return pix
 
-    def _load(self, gicon, size):
+    def _load(self, gicon, size, scale):
         flags = Gtk.IconLookupFlags.FORCE_SIZE
         for icon in (gicon, Gio.ThemedIcon.new("text-x-generic")):
             if icon is None:
                 continue
             try:
-                info = self.theme.lookup_by_gicon(icon, size, flags)
+                info = self.theme.lookup_by_gicon_for_scale(icon, size, scale, flags)
                 if info is not None:
                     return info.load_icon()
             except GLib.Error:
@@ -271,13 +297,8 @@ class HugPixbuf(Gtk.CellRendererPixbuf):
         grab = self.grab_level(widget, background)
         box = None
         if selected or hover or focused or self.ticks or grab:
-            pixbuf = self.get_property("pixbuf")
-            # icons and thumbnails are made at the grid's own (logical) size
-            # and a pixbuf cell draws them one pixel per unit, so on a scaled
-            # screen (GTK scale 2 under a 1.25 or 1.5 screen scale) dividing by
-            # the scale made the box half the icon's height (Fujitsu, 2026-12-04)
-            icon_w = pixbuf.get_width() if pixbuf is not None else cell.width
-            icon_h = pixbuf.get_height() if pixbuf is not None else cell.height
+            picture = self.get_property("surface")
+            icon_w, icon_h = picture_size(picture) if picture is not None else (cell.width, cell.height)
             icon_top = hug.icon_top(cell.y, cell.height, self.get_property("ypad"), icon_h)
             text_w, text_h = self.text_size(widget, self.label or "")
             # the name's cell follows this one (the view's spacing, then its own 2 px pad)
@@ -411,6 +432,8 @@ class FolderView(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         kiteui.add_class(self, "kite-files-view")
         self.mode = mode_from_setting(mode, legacy_list=None)
+        self._scale = kitepic.scale_of(self)      # GTK's; the pictures are made for it
+        self.connect("notify::scale-factor", self._scale_changed)
         self.grid_icon, self.grid_thumb = picture_sizes(self.mode)
         self.sort_key, self.sort_desc, self.show_hidden = "name", False, False
         self.dense = False         # Compact view
@@ -492,7 +515,7 @@ class FolderView(Gtk.Box):
 
     @staticmethod
     def _new_store():
-        return Gtk.ListStore(str, str, str, GdkPixbuf.Pixbuf, GdkPixbuf.Pixbuf, str, str, str, bool, bool)
+        return Gtk.ListStore(str, str, str, surface_type(), surface_type(), str, str, str, bool, bool)
 
     # ---------------------------------------------------------- widgets --
     def _build_grid(self):
@@ -510,7 +533,7 @@ class FolderView(Gtk.Box):
         pix = HugPixbuf()
         pix.set_property("yalign", 1.0)
         grid.pack_start(pix, False)
-        grid.add_attribute(pix, "pixbuf", COL_PIX)
+        grid.add_attribute(pix, "surface", COL_PIX)
         grid.add_attribute(pix, "label", COL_SHORT)
         text = HugText(pix)
         text.set_property("wrap-mode", Pango.WrapMode.WORD_CHAR)
@@ -617,7 +640,7 @@ class FolderView(Gtk.Box):
         pix = Gtk.CellRendererPixbuf()
         pix.set_fixed_size(LIST_ICON, LIST_ICON)
         view.pack_start(pix, False)
-        view.add_attribute(pix, "pixbuf", COL_SMALL)
+        view.add_attribute(pix, "surface", COL_SMALL)
         view.add_attribute(pix, "sensitive", COL_BRIGHT)
         text = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, xalign=0.0)
         view.pack_start(text, True)
@@ -651,7 +674,7 @@ class FolderView(Gtk.Box):
         pix = Gtk.CellRendererPixbuf()
         pix.set_fixed_size(TILE_ICON, TILE_ICON)
         view.pack_start(pix, False)
-        view.add_attribute(pix, "pixbuf", COL_PIX)
+        view.add_attribute(pix, "surface", COL_PIX)
         view.add_attribute(pix, "sensitive", COL_BRIGHT)
         text = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, xalign=0.0, yalign=0.5)
         view.pack_start(text, True)
@@ -688,7 +711,7 @@ class FolderView(Gtk.Box):
         pix.set_fixed_size(LIST_ICON + 12, LIST_ICON + 6)     # one row height whatever the picture
         self._tree_pix = pix
         col.pack_start(pix, False)
-        col.add_attribute(pix, "pixbuf", COL_SMALL)
+        col.add_attribute(pix, "surface", COL_SMALL)
         col.add_attribute(pix, "sensitive", COL_BRIGHT)
         text = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.MIDDLE)
         col.pack_start(text, True)
@@ -791,6 +814,16 @@ class FolderView(Gtk.Box):
         self._show_page()
         self.select_paths(keep)
         self.widget.grab_focus()
+
+    def _scale_changed(self, *_a):
+        """The window is on a screen with another scale (or the scale was
+        changed in Settings): the pictures again, for that one."""
+        scale = kitepic.scale_of(self)
+        if scale == self._scale:
+            return
+        self._scale = scale
+        self._select_after = self.selected_paths()
+        self.set_entries([], keep_loading=self.loading)
 
     def _show_page(self):
         if self.loading and not len(self.store):
@@ -995,11 +1028,11 @@ class FolderView(Gtk.Box):
         return self.show_hidden or not e.hidden
 
     def _row_values(self, e):
-        ic = icons()
+        ic, scale = icons(), self._scale
         size = "" if e.is_dir else names.format_size(e.size)
         type_text = e.subtitle if e.subtitle is not None else e.type_name
         shown = e.name if self.show_extensions or e.is_dir else names.without_extension(e.name)
-        return [e.name, names.ltr_name(shown), e.path, ic.get(e.gicon, self.grid_icon), ic.get(e.gicon, LIST_ICON),
+        return [e.name, names.ltr_name(shown), e.path, ic.get(e.gicon, self.grid_icon, scale), ic.get(e.gicon, LIST_ICON, scale),
                 size, type_text, names.format_date(e.mtime), e.is_dir, e.path not in self.cut_paths]
 
     def _append(self, e, position=None):
@@ -1156,7 +1189,7 @@ class FolderView(Gtk.Box):
                 gen, path, ct, size = self._thumb_queue.pop(0)
             if gen != self.generation or size != self.grid_thumb or not thumbs.wanted(path, ct, size):
                 continue
-            pix = thumbs.load(path, size)
+            pix = thumbs.load(path, thumb_pixels(size, self._scale))
             if pix is not None:
                 GLib.idle_add(self._thumb_done, gen, path, pix, size)
 
@@ -1165,11 +1198,11 @@ class FolderView(Gtk.Box):
             return False
         it = self._iter_for(path)
         if it is not None:
-            self.store[it][COL_PIX] = pix
+            self.store[it][COL_PIX] = kitepic.surface(pix, size or self.grid_thumb)
             w, h = pix.get_width(), pix.get_height()
-            s = LIST_ICON / float(max(w, h))
-            self.store[it][COL_SMALL] = pix.scale_simple(max(1, int(w * s)), max(1, int(h * s)),
-                                                          GdkPixbuf.InterpType.BILINEAR)
+            s = LIST_ICON * self._scale / float(max(w, h))
+            small = pix.scale_simple(max(1, int(w * s)), max(1, int(h * s)), GdkPixbuf.InterpType.BILINEAR)
+            self.store[it][COL_SMALL] = kitepic.surface(small, LIST_ICON)
         return False
 
     # ------------------------------------------------------------- search --
