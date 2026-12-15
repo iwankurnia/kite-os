@@ -392,6 +392,39 @@ def record_use(cfg, app_id):
     return dict(cfg, recent=recent[:RECENT_KEEP])
 
 
+def note_key(text):
+    """A desktop id or a notification's desktop-entry as one key: lower
+    case, no ".desktop"."""
+    text = (text or "").strip().lower()
+    return text[:-len(".desktop")] if text.endswith(".desktop") else text
+
+
+def note_counts(history, apps):
+    """{app id: how many notifications it has in the list} (owner,
+    2026-12-15: a badge on the apps that have notifications). HISTORY is
+    notify.history(); APPS are dicts with "id" and "name". A notification
+    names its app by desktop entry (a phone app's is its phone.<id>.<package>
+    launcher); one without, or with an unknown one, by the app's name."""
+    by_entry = {note_key(a["id"]): a["id"] for a in apps}
+    by_name = {}
+    for a in apps:
+        name = (a.get("name") or "").strip().casefold()
+        if name:
+            by_name.setdefault(name, a["id"])
+    counts = {}
+    for rec in history:
+        aid = by_entry.get(note_key(rec.get("desktop_entry"))) \
+            or by_name.get((rec.get("app_name") or "").strip().casefold())
+        if aid:
+            counts[aid] = counts.get(aid, 0) + 1
+    return counts
+
+
+def badge_text(count):
+    """A tile's badge: "" for none, "1".."9", "9+" (as the bell's)."""
+    return "" if count <= 0 else ("9+" if count > 9 else str(count))
+
+
 def recent_row(cfg, installed, n=COLUMNS):
     """The recently used row: the last N apps opened that are still installed."""
     return [i for i in cfg.get("recent", []) if i in installed][:n]
@@ -543,6 +576,7 @@ FOLDER_ROOM = (28, 36, 44)
 FOLDER_ICON = 36        # app icons in an open folder (compact tiles)
 FOLDER_TILE_W = 100     # px, at least, of a tile in an open folder (wider with large text)
 APP_ICON = 42
+BADGE_ROOM = 8          # px either side of a tile's icon: a badge stands half out past its corner
 # The pinned section title's frosted pill (owner, 2026-12-12: "make the pills
 # like frosted glass", then "make the blur more and more spread"): the apps
 # under it are drawn at 1/PIN_BLUR of their size, smoothed PIN_BLUR_PASSES times
@@ -753,6 +787,9 @@ def _make_start(app):
             self.bars = {}               # the taskbar's window(s) -> our press listener on it
             self.bar_closed = False      # the press now held on the taskbar closed Start
             self.catchers = []           # see-through surfaces on the other monitors while open
+            self.badges = []             # each tile's badge (its .ids: the apps it counts)
+            self.note_counts = {}        # app id -> notifications in the list
+            self.notes_server = None
             for name, handler in (("start", lambda *_: self.toggle()),
                                   ("start-search", lambda *_: self.toggle(search=True))):
                 action = Gio.SimpleAction.new(name, None)
@@ -760,6 +797,7 @@ def _make_start(app):
                 application.add_action(action)
             load_css()
             self.load(first_run=True)
+            self.watch_notes()
             self.build()
             # An app installed or removed (a .desktop file added, changed or
             # deleted) shows in the drawer without a restart.
@@ -974,10 +1012,57 @@ def _make_start(app):
             self.by_id = {a["id"]: a for a in self.apps}
             self.shown = visible(self.apps)
             self.settings_ids = {a["id"] for a in self.shown if classify(a) == "settings"}
+            self.count_notes()
             old = load_config() if first_run else self.cfg
             self.cfg = sync_config(old, self.apps)
             if self.cfg != old:
                 self.save()
+
+        # ---- a badge on the apps with notifications in the list ----
+        def watch_notes(self):
+            """Follow the notification list (kiteshell.notify, started before
+            Start): each change counts again. Nothing runs in between."""
+            try:
+                from . import notify
+                server = notify.server()
+            except Exception:
+                server = None
+            if server is not None and self.notes_server is None:
+                self.notes_server = server
+                server.connect("history-changed", lambda *_a: self.on_notes_changed())
+            self.count_notes()
+
+        def count_notes(self):
+            history = self.notes_server.history() if self.notes_server is not None else []
+            self.note_counts = note_counts(history, getattr(self, "apps", []))
+
+        def on_notes_changed(self):
+            self.count_notes()
+            for badge in self.badges:
+                self.show_badge(badge)
+
+        def show_badge(self, badge):
+            count = sum(self.note_counts.get(i, 0) for i in badge.ids)
+            badge.set_text(badge_text(count))
+            badge.set_visible(count > 0)
+
+        def badged(self, widget, ids):
+            """WIDGET (an app's icon, or a folder's) with a badge at its top
+            right counting the notifications of IDS."""
+            over = Gtk.Overlay(halign=Gtk.Align.CENTER)
+            # room beside the icon so the badge stands half out past its corner
+            widget.set_margin_start(BADGE_ROOM)
+            widget.set_margin_end(BADGE_ROOM)
+            over.add(widget)
+            badge = style(Gtk.Label(halign=Gtk.Align.END, valign=Gtk.Align.START), "tile-badge")
+            badge.set_no_show_all(True)
+            badge.ids = list(ids)
+            over.add_overlay(badge)
+            over.set_overlay_pass_through(badge, True)
+            self.badges.append(badge)
+            badge.connect("destroy", lambda b: b in self.badges and self.badges.remove(b))
+            self.show_badge(badge)
+            return over
 
         def on_apps_changed(self, *_):
             self.apps_dirty = True
@@ -1408,13 +1493,14 @@ def _make_start(app):
                         cell = Gtk.Box()
                     cell.set_size_request(MINI, MINI)
                     grid_.attach(cell, n % 2, n // 2, 1, 1)
-                t.pack_start(grid_, False, False, 0)
+                t.pack_start(grid_ if ghost else self.badged(grid_, members), False, False, 0)
                 name = key
             else:
                 compact = where not in ("main", "recent", "search", "phone")    # in an open folder
                 if compact:
                     t.set_size_request(FOLDER_TILE_W, -1)   # as wide as ever, however few apps
-                t.pack_start(self.icon(self.by_id[key], FOLDER_ICON if compact else APP_ICON), False, False, 0)
+                image = self.icon(self.by_id[key], FOLDER_ICON if compact else APP_ICON)
+                t.pack_start(image if ghost else self.badged(image, [key]), False, False, 0)
                 name = self.by_id[key]["name"]
             lab = Gtk.Label(label=name, max_width_chars=11, justify=Gtk.Justification.CENTER)
             lab.set_line_wrap(True)                    # long names take two lines, then "…"

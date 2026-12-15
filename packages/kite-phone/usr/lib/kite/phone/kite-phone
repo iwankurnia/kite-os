@@ -79,7 +79,7 @@ def make_app():
     # its own few icons (vibrate), beside the theme's
     Gtk.IconTheme.get_default().append_search_path(
         os.path.join(os.path.dirname(os.path.realpath(__file__)), "icons"))
-    from kitephone import pages
+    from kitephone import pages, sessions
     GLib.set_application_name("Phone")
     Gtk.Window.set_default_icon_name("phone")
 
@@ -256,6 +256,8 @@ def make_app():
             self.phone = None
             self.apps = []
             self.apps_for = None
+            self.note_counts = {}         # package -> the phone's notifications from it in the list
+            self.note_monitor = None
             self.want_settings = False    # the settings page was opened
             self.adding = False           # pairing another phone (Add a phone)
             self.phones = []              # every paired phone, the one in use first
@@ -508,6 +510,9 @@ def make_app():
                     transition: background-color 100ms ease-out; }
                 .kite-phone-tile.hover { background-color: alpha(@theme_fg_color, 0.06); }
                 flowboxchild:selected .kite-phone-tile { background-color: alpha(@theme_selected_bg_color, 0.12); }
+                .kite-phone-badge { min-width: 16px; min-height: 16px; padding: 0 3px; border-radius: 999px;
+                    background-color: #e0323b; color: white;
+                    font-size: 7.5pt; font-weight: 700; }
                 flowboxchild { padding: 0; outline: none; background: none; border: none; box-shadow: none; }
                 flowboxchild:focus { outline-color: @theme_selected_bg_color; outline-style: solid;
                     outline-width: 2px; outline-offset: -2px; -gtk-outline-radius: 8px; }
@@ -726,6 +731,17 @@ def make_app():
             open_card.add_row(kiteui.Row(
                 "Play the phone's sound here", "Takes effect for apps opened after the change.",
                 control=self.sound_switch))
+            # each app window opens at this (owner, 2026-12-15); the title
+            # bar's quality button still changes one window
+            self.quality_combo = Gtk.ComboBoxText(valign=Gtk.Align.CENTER)
+            self.quality_combo.append("0", "Automatic")
+            for q in sessions.QUALITY_STEPS:
+                self.quality_combo.append(str(q), "%d %%" % q)
+            self.quality_combo.connect("changed", self.on_quality_choice)
+            open_card.add_row(kiteui.Row(
+                "Picture quality", "What app windows open at. Lower is lighter on the battery. The "
+                "quality button in a window's title bar changes that window only.",
+                control=self.quality_combo))
             # Shared with this computer (owner, 2026-12-08)
             self.notes_switch = Gtk.Switch()
             self.notes_switch.connect("notify::active", self.on_switch, "notifications")
@@ -808,6 +824,10 @@ def make_app():
                 if on:
                     self.show_settings()
 
+        def on_quality_choice(self, combo):
+            if not self.updating and combo.get_active_id() is not None:
+                self.call("SetSetting", "quality", combo.get_active_id())
+
         def on_switch(self, switch, _pspec, name):
             if not self.updating:
                 self.call("SetSetting", name, "true" if switch.get_active() else "false")
@@ -824,6 +844,8 @@ def make_app():
             self.notes_switch.set_active(conf.get("notifications", True))
             self.clip_switch.set_active(conf.get("clipboard", True))
             self.vibrate_switch.set_active(conf.get("vibrate", True))
+            if not self.quality_combo.set_active_id(str(conf.get("quality", 0))):
+                self.quality_combo.set_active_id("0")
             self.updating = False
             if ph["state"] == "device" and ph["wifi"]:
                 text = "Connected by Wi-Fi" + (" (%s)" % ph["address"] if ph.get("address") else "")
@@ -900,6 +922,11 @@ def make_app():
             self.phones = phones
             # the phone in use (the agent puts it first)
             self.phone = phones[0] if phones else None
+            if self.note_monitor is None:
+                self.watch_note_list()
+            elif (self.phone or {}).get("id") != getattr(self, "note_phone", None):
+                self.read_note_list()           # another phone in use: its counts
+            self.note_phone = (self.phone or {}).get("id")
             self.show_other()
             if not self.state["installed"]:
                 self.show_page("tools")
@@ -1255,7 +1282,19 @@ def make_app():
                         image = Gtk.Image.new_from_pixbuf(pb)
                     except GLib.Error:
                         image = None
-                box.pack_start(image or kiteui.icon_image("phone", 48), False, False, 0)
+                # how many of its notifications are in the list (owner,
+                # 2026-12-15), on the icon's top right as in Start
+                over = Gtk.Overlay(halign=Gtk.Align.CENTER)
+                icon = image or kiteui.icon_image("phone", 48)
+                icon.set_margin_start(8)        # the badge stands half out past its corner
+                icon.set_margin_end(8)
+                over.add(icon)
+                badge = Gtk.Label(halign=Gtk.Align.END, valign=Gtk.Align.START)
+                badge.get_style_context().add_class("kite-phone-badge")
+                badge.set_no_show_all(True)
+                over.add_overlay(badge)
+                over.set_overlay_pass_through(badge, True)
+                box.pack_start(over, False, False, 0)
                 name = kiteui.label(a["label"], xalign=0.5)
                 name.set_ellipsize(3)
                 name.set_max_width_chars(12)
@@ -1277,9 +1316,37 @@ def make_app():
                 child = Gtk.FlowBoxChild()
                 child.add(hover)
                 child.package = a["package"]
+                child.badge = badge
                 child.set_tooltip_text(a["label"])
                 self.flow.add(child)
             self.flow.show_all()
+            self.show_badges()
+
+        # ---- a badge on the apps with notifications in the list ----
+        def watch_note_list(self):
+            """The shell saves its notification list a second after it changes;
+            its file monitor (inotify) says when. Nothing runs in between."""
+            path = sessions.note_list_path()
+            try:
+                self.note_monitor = Gio.File.new_for_path(path).monitor_file(Gio.FileMonitorFlags.NONE, None)
+                self.note_monitor.connect("changed", lambda *_a: self.read_note_list())
+            except GLib.Error:
+                self.note_monitor = None
+            self.read_note_list()
+
+        def read_note_list(self):
+            counts = sessions.note_counts(sessions.read_note_list(), self.phone["id"]) if self.phone else {}
+            if counts != self.note_counts:
+                self.note_counts = counts
+                self.show_badges()
+
+        def show_badges(self):
+            for child in self.flow.get_children():
+                badge = getattr(child, "badge", None)
+                if badge is not None:
+                    count = self.note_counts.get(child.package, 0)
+                    badge.set_text(sessions.badge_text(count))
+                    badge.set_visible(count > 0)
 
         @staticmethod
         def from_touch(event):

@@ -536,7 +536,11 @@ DEFAULTS = {"screen_off": False, "sound": True, "prefer_cable": True, "link": Tr
             "notifications": True, "clipboard": True, "vibrate": True,
             # the paired phone in use (owner, 2026-12-08: several phones, one
             # connected at a time); "" or one no longer paired: the first
-            "active": ""}
+            "active": "",
+            # the picture quality an app window opens at, per cent (owner,
+            # 2026-12-15: "set default picture quality for app streaming");
+            # 0: automatic (default_quality)
+            "quality": 0}
 
 
 def parse_wlan_ip(text):
@@ -559,15 +563,19 @@ def load_settings(path=None):
         return out
     if isinstance(data, dict):
         for k, v in DEFAULTS.items():
-            if isinstance(data.get(k), type(v)):
+            if isinstance(data.get(k), type(v)) and isinstance(data.get(k), bool) == isinstance(v, bool):
                 out[k] = data[k]
+    if out["quality"] not in QUALITY_CHOICES:
+        out["quality"] = 0
     return out
 
 
 def save_settings(values, path=None):
     out = load_settings(path)
     for k, v in values.items():
-        if k in DEFAULTS and isinstance(v, type(DEFAULTS[k])):
+        if k == "quality" and v not in QUALITY_CHOICES:
+            continue                    # not a step: the one saved stays
+        if k in DEFAULTS and isinstance(v, type(DEFAULTS[k])) and isinstance(v, bool) == isinstance(DEFAULTS[k], bool):
             out[k] = v
     registry.save_json(path or settings_path(), out)
     return out
@@ -646,6 +654,47 @@ def desktop_entry(phone_id, package, label, phone_name, icon=None):
         "",
     ]
     return "\n".join(lines)
+
+
+# The shell's notification list as it saves it (kite-shell 2.1.45+,
+# kiteshell/notify.py save_list): {"version": 1, "notes": [records, newest
+# first]}. The Phone app reads it for its badges (owner, 2026-12-15).
+def note_list_path():
+    state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return os.path.join(state, "kite", "notification-list.json")
+
+
+def read_note_list(path=None):
+    """The list's records, or [] when there is none or it cannot be read."""
+    try:
+        with open(path or note_list_path()) as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return []
+    notes = doc.get("notes") if isinstance(doc, dict) else None
+    return [r for r in notes if isinstance(r, dict)] if isinstance(notes, list) else []
+
+
+def note_counts(records, phone_id):
+    """{package: how many of the phone's notifications from it are in the
+    list}. A phone notification names its app by its launcher's id
+    (desktop-entry phone.<phone id>.<package>)."""
+    prefix = ("phone.%s." % phone_id).lower()
+    counts = {}
+    for rec in records:
+        entry = str(rec.get("desktop_entry") or "").strip()
+        if entry.lower().endswith(".desktop"):
+            entry = entry[:-len(".desktop")]
+        if entry.lower().startswith(prefix):
+            package = entry[len(prefix):]
+            if package:
+                counts[package] = counts.get(package, 0) + 1
+    return counts
+
+
+def badge_text(count):
+    """A tile's badge: "" for none, "1".."9", "9+" (as the shell's bell)."""
+    return "" if count <= 0 else ("9+" if count > 9 else str(count))
 
 
 def desktop_path(phone_id, package):
@@ -903,13 +952,19 @@ OWN_WINDOW_NO_PICTURE = 75
 # screen's pixels and have no quality menu.
 QUALITY_STEPS = (100, 90, 80, 70, 60, 50)
 DEFAULT_QUALITY = 80
+# Settings' "Picture quality" (owner, 2026-12-15): each window opens at the
+# step chosen there instead; 0 is Automatic, as before
+QUALITY_CHOICES = (0,) + QUALITY_STEPS
 QUALITY_RE = re.compile(r"^QUALITY: (\d+)$")
 
 
-def default_quality(scale=1.0):
-    """A window's quality when it opens: DEFAULT_QUALITY, or the next step
-    up that still draws one pixel a point (a 1x screen, the Chromebook: 100,
-    as before 2026-12-12)."""
+def default_quality(scale=1.0, chosen=0):
+    """A window's quality when it opens: CHOSEN (Settings' step), or when
+    that is 0 (Automatic) DEFAULT_QUALITY, or the next step up that still
+    draws one pixel a point (a 1x screen, the Chromebook: 100, as before
+    2026-12-12)."""
+    if chosen in QUALITY_STEPS:
+        return chosen
     scale = min(max(float(scale or 1.0), 1.0), 4.0)
     for q in sorted(s for s in QUALITY_STEPS if s >= DEFAULT_QUALITY):
         if scale * q / 100.0 >= 1.0 - 1e-9:

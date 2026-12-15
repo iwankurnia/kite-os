@@ -115,6 +115,18 @@ window.kite-start-window {
 }
 .kite-start .tile.dragged { opacity: 0.25; }
 .kite-start .tile.ghost { opacity: 0.45; }
+/* The apps with notifications in the list (owner, 2026-12-15): how many, on
+ * the icon's top right, red ("makes the badges red"). A folder counts its apps. */
+.kite-start .tile-badge {
+    min-width: 16px;
+    min-height: 16px;
+    padding: 0 3px;
+    border-radius: 999px;
+    background-color: #e0323b;
+    color: white;
+    font-size: 7.5pt;
+    font-weight: 700;
+}
 .kite-start .tile.drop-into { background-color: alpha(@theme_selected_bg_color, 0.20); }
 /* A folder's 2 x 2 icons in a 47 px square: 6 px corners. */
 .kite-start .folder-icon {

@@ -177,8 +177,8 @@ window.kite-panel .clock-badge {
     min-height: 12px;
     padding: 0 2px;
     border-radius: 999px;
-    background-color: @shell_accent;
-    color: @shell_on_accent;
+    background-color: #e0323b;
+    color: white;
     font-size: 6.5pt;
     font-weight: 700;
 }
@@ -763,8 +763,8 @@ window.kite-statusbar .status-badge {
     min-height: 12px;
     padding: 0 2px;
     border-radius: 999px;
-    background-color: @shell_accent;
-    color: @shell_on_accent;
+    background-color: #e0323b;
+    color: white;
     font-size: 6.5pt;
     font-weight: 700;
 }
