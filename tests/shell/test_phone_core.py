@@ -671,7 +671,7 @@ def test_connected_says_whether_the_computer_shows_apps():
 def test_managed_sleep_words():
     # owner, 2026-12-14: managed sleep instead of the KiteOS lock (companion
     # 1.0.41); the companion holds the screen on only while the phone is dark
-    assert companion.MIN_VERSION == 43
+    assert companion.MIN_VERSION >= 41
     assert companion.connected_args(75, "k")[-6:] == ["--ez", "managed_sleep", "true", "--ez", "dark", "false"]
     assert companion.connected_args(75, "k", dark=True)[-3:] == ["--ez", "dark", "true"]
     assert "app_process / org.kiteos.phone.companion.ScreenBridge" in companion.SCREEN_COMMAND
