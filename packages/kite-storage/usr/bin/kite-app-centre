@@ -1094,6 +1094,16 @@ def esc(text):
     return GLib.markup_escape_text(text or "")
 
 
+def dialog_look(d):
+    """KiteOS's one dialog pattern (kiteui, A4-10) where kite-shell is there:
+    no title strip, the first line inside is the title. The plain look keeps
+    GTK's own title bar."""
+    look = getattr(kiteui, "dialog_look", None) if kiteui else None
+    if look:
+        look(d)
+    return d
+
+
 def label(text="", markup=None, dim=False, wrap=False, xalign=0.0, ellipsize=False, cls=None):
     w = Gtk.Label(xalign=xalign)
     if markup is not None:
@@ -1909,6 +1919,7 @@ class AppCentre:
             return False
 
         self.bg(lambda: collect_app_page(row), filled)
+        dialog_look(d)
         d.show_all()
         shots_scroll.hide()
         resp = d.run()
@@ -2073,6 +2084,7 @@ class AppCentre:
                               buttons=Gtk.ButtonsType.OK, text=text)
         if secondary:
             d.format_secondary_text(secondary)
+        dialog_look(d)
         d.run()
         d.destroy()
 
@@ -2086,6 +2098,7 @@ class AppCentre:
             if cls:
                 b.get_style_context().add_class(cls)
         d.set_default_response(default)
+        dialog_look(d)
         r = d.run()
         d.destroy()
         return r
@@ -2106,6 +2119,7 @@ class AppCentre:
         data = Gtk.CheckButton(label="Put its settings and data on the external disk", active=True)
         box.pack_start(app, False, False, 4)
         box.pack_start(data, False, False, 0)
+        dialog_look(d)
         d.show_all()
         r = d.run()
         choice = (app.get_active(), data.get_active())
@@ -2135,6 +2149,7 @@ class AppCentre:
         sw.set_vexpand(True)
         sw.add(view)
         box.pack_start(sw, True, True, 0)
+        dialog_look(d)
         d.show_all()
         r = d.run()
         model, it = view.get_selection().get_selected()

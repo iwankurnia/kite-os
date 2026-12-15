@@ -204,6 +204,7 @@ class Properties(Gtk.Dialog):
     def __init__(self, parent, entries):
         super().__init__(transient_for=parent, modal=False, title="Properties")
         kiteui.add_class(self, "kite-files-dialog")
+        kiteui.dialog_look(self)        # no title strip: the name is its first line, as a drive's Properties
         self.set_default_size(440, -1)
         self.set_resizable(False)
         self.entries = entries

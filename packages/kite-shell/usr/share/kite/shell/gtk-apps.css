@@ -78,8 +78,16 @@ headerbar separator.titlebutton {
  * square when maximised, full screen or tiled. The close button follows the
  * corner (see the caption buttons above). */
 decoration { border-radius: 8px 8px 0 0; }
-/* A dialog is rounded all round (A5-18): nothing in it runs to its edge. */
-messagedialog decoration, dialog decoration, messagedialog.csd, dialog.csd { border-radius: 8px; }
+/* A dialog is rounded all round (A5-18): nothing in it runs to its edge.
+ * GTK 3 paints a window's body below its title bar, with the window's
+ * corners, so a dialog that keeps a title bar (a file chooser, a colour or
+ * app picker, Properties) has its body rounded at the bottom only: rounded
+ * at the top too, it cut notches under the bar that showed black (owner,
+ * 2026-12-15). A message dialog always has a bar, an empty strip. A KiteOS
+ * dialog (kiteui.dialog_look) has none: all round. */
+messagedialog decoration, dialog decoration { border-radius: 8px; }
+messagedialog.csd, dialog.csd { border-radius: 0 0 8px 8px; }
+dialog.csd.kite-dialog { border-radius: 8px; }
 /* So is a menu's own pop-up window (a right-click menu, a combo box's list,
  * the taskbar's and the tray's menus): its outline and shadow follow the
  * menu's 8 px corners. The rule above is for windows, and from this user

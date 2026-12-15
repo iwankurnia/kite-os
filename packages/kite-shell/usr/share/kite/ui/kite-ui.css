@@ -566,9 +566,15 @@ popover.kite-menu modelbutton { border-radius: 4px; min-height: 32px; padding: 0
  * no edge-to-edge child that would need clipping). Its buttons are the same
  * slightly graded buttons as everywhere else (A5-17: no flat Cancel beside
  * a graded Save), with the same 2 px accent focus ring (A4-9). */
-.kite-window ~ dialog, messagedialog, dialog { border-radius: 8px; }
-messagedialog decoration, dialog decoration, messagedialog.csd, dialog.csd,
-dialog.kite-dialog, messagedialog.kite-dialog { border-radius: 8px; }
+/* A dialog that keeps a title bar (a file chooser, a colour or app picker,
+ * any dialog not given the KiteOS look, and every message dialog: GTK gives
+ * it an empty strip) has its top corners on the bar, so its body is rounded
+ * at the bottom only: rounded at the top too, the body cut notches under
+ * the bar that showed black. A KiteOS dialog has no bar: all round. As
+ * gtk-apps.css, which every app gets. */
+messagedialog decoration, dialog decoration { border-radius: 8px; }
+messagedialog, dialog, messagedialog.csd, dialog.csd { border-radius: 0 0 8px 8px; }
+dialog.kite-dialog { border-radius: 8px; }
 .kite-dialog .kite-dialog-strip { min-height: 0; padding: 0; background: none; border: none; box-shadow: none; }
 messagedialog.kite-dialog .message-area label.title { font-size: 13pt; font-weight: 600; }
 messagedialog .message-area { padding: 20px 24px 16px 24px; }

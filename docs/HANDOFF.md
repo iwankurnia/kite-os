@@ -2843,3 +2843,23 @@ button never saw it leave), as the tray's `on_menu_hidden`. Checked on the Chrom
 card (/storage/6AB8-DE0D): a scripted copy of the app (APP_ID swapped, grim shots) browsed the card, sent 15 x 3 MB
 with the bar counting, deleted the test folder. Battery: one adb call per tab open/rescan, nothing while idle. The
 "negative dimensions" GTK warnings (KitePhoneLean) predate this. Windows 1.1.6 and macOS 1.0.4 carry the same.
+
+## Dialogs: no notches under the title bar (2026-12-15, kite-shell 2.1.42 + kite-storage 1.3.6, not released)
+
+Owner (screenshot of Files > Properties): black corners where the dialog's title bar met its body; "check every
+pop-up like this and fix". Cause: GTK 3 paints a window's body **below** its title bar with the window's own
+border-radius. `gtk-apps.css` (every GTK 3 app, user priority) and `kite-ui.css` set `dialog.csd { border-radius:
+8px }`, so every dialog that keeps a title bar had its body rounded at the top as well; the corners under the bar
+showed what was behind, black where the opaque region claims them. Message dialogs too: GTK always gives them an
+empty title strip, which `kiteui.dialog_look` keeps. Reproduced with grim over a red parent window (the notches
+show red), on this laptop.
+- Fix (both sheets): `dialog.csd, messagedialog.csd { border-radius: 0 0 8px 8px }`, `dialog decoration` stays
+  8 px, and only `dialog.csd.kite-dialog` (dialog_look: an empty 0 px strip, no bar) is round all round. Covers
+  file choosers, colour/app pickers, Settings' header-bar dialogs, App Centre and any non-KiteOS GTK 3 app.
+- Files > Properties now calls `kiteui.dialog_look` (title = the name line), as DriveProperties already did.
+- App Centre (kite-storage) never used the dialog pattern: a `dialog_look(d)` helper applies kiteui's when
+  kite-shell is there (plain GTK otherwise) to its five app dialogs; the sudo askpass box is left as it was.
+- The desktop's own tell/ask message boxes (kiteshell/desktop.py) load neither sheet's dialog rule; left as they were.
+- Tests: `tests/shell/test_dialog_corners.py` (run here by hand: no pytest on this laptop). Battery: none (CSS only).
+- Checked on screen: plain dialog, dialog_look dialog, message dialog, the real Files Properties (repo code and
+  sheets loaded over the installed ones). Not yet checked: the dark theme and a real install of the debs.
