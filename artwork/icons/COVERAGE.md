@@ -13,7 +13,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 |---|---|
 | alias | 172 |
 | left to the app | 8 |
-| present | 388 |
+| present | 387 |
 
 | name | status | wanted by |
 |---|---|---|
@@ -299,7 +299,6 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `kite-files-view-medium-symbolic` | present | (a) kite-shell |
 | `kite-files-view-tiles-symbolic` | present | (a) kite-shell |
 | `kite-files-view-xlarge-symbolic` | present | (a) kite-shell |
-| `kite-launcher-symbolic` | present | (a) kite-shell |
 | `kite-layout-auto-symbolic` | present | (a) kite-shell |
 | `kite-layout-desktop-symbolic` | present | (a) kite-shell |
 | `kite-layout-tablet-symbolic` | present | (a) kite-shell |

@@ -278,11 +278,10 @@ APP_ICON = 24
 KEYS_MODE = getattr(GtkLayerShell.KeyboardMode, "ON_DEMAND", GtkLayerShell.KeyboardMode.EXCLUSIVE)
 STATUS_ICON = 18                # the quick-settings button's icons (16 looked small beside the clock)
 # The group's own buttons look like the apps beside them: 24 px icons from
-# the KiteOS theme, the first of these names the theme has. Start is four
-# dots with a magnifier for the fourth, as Android 17's desktop taskbar shows
-# its apps (owner, 2026-12-15), in the bar's text colour so it suits a light
-# and a dark bar.
-START_ICONS = ("kite-launcher-symbolic", "kite-start", "kiteos", "kite-start-symbolic")
+# the KiteOS theme, the first of these names the theme has. Start is three
+# dots and a magnifier for the fourth, as Android 17's desktop taskbar shows
+# its apps, in KiteOS's blue to violet (owner, 2026-12-15).
+START_ICONS = ("kite-launcher", "kite-start", "kiteos", "kite-start-symbolic")
 TASKVIEW_ICONS = ("kite-taskview", "kite-taskview-symbolic", "view-grid-symbolic")
 
 

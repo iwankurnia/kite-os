@@ -399,17 +399,15 @@ def test_pick_icon_falls_back_in_order():
         def has_icon(self, name):
             return name in self.names
 
-    # Start: four dots, the fourth a magnifier, as Android 17's desktop taskbar (owner, 2026-12-15)
-    assert panel.pick_icon(Theme({"kite-launcher-symbolic", "kite-start", "kiteos"}), panel.START_ICONS) \
-        == "kite-launcher-symbolic"
+    # Start: three dots and a magnifier, as Android 17's desktop taskbar, in KiteOS colours (owner, 2026-12-15)
+    assert panel.pick_icon(Theme({"kite-launcher", "kite-start", "kiteos"}), panel.START_ICONS) == "kite-launcher"
     assert panel.pick_icon(Theme({"kite-start", "kiteos"}), panel.START_ICONS) == "kite-start"
     assert panel.pick_icon(Theme({"kiteos"}), panel.START_ICONS) == "kiteos"
     assert panel.pick_icon(Theme(set()), panel.TASKVIEW_ICONS) == panel.TASKVIEW_ICONS[-1]
-    for theme in ("KiteOS/symbolic/actions", "hicolor/scalable/actions"):
-        with open(os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr", "share", "icons", theme,
-                               "kite-launcher-symbolic.svg")) as f:
-            ring = f.read()
-        assert ring.count("A2.5 2.5") == 6 and "stroke" not in ring   # three dots and a lens; GTK recolours fills only
+    with open(os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr", "share", "icons", "KiteOS",
+                           "scalable", "apps", "kite-launcher.svg")) as f:
+        icon = f.read()
+    assert "linearGradient" in icon and icon.count("A12 12") >= 6           # three dots in the blue to violet
 
 
 # ---------------------------------------------------------------- the choosers --

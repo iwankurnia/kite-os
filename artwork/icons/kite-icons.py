@@ -805,10 +805,6 @@ sym("actions", "system-switch-user",
     + line(10.2, 6.3, 14.2, 6.3, 1.3) + pline([(12.5, 4.6), (14.2, 6.3), (12.5, 8)], 1.3))
 sym("actions", "system-run", s_gear_ring(), rpoly([(6.9, 6), (10.3, 8), (6.9, 10)], 0.4))
 sym("actions", "kite-start", "".join(circle(x, y, 1.6) for y in (3, 8, 13) for x in (3, 8, 13)))
-# the taskbar's Start (owner, 2026-12-15): four dots, the fourth a magnifier,
-# as Android 17's desktop taskbar shows its apps
-sym("actions", "kite-launcher", circle(4.5, 4.5, 2.5) + circle(11.5, 4.5, 2.5) + circle(4.5, 11.5, 2.5)
-    + ring(11, 11, 1.8, 1.2) + line(12.35, 12.35, 14.5, 14.5, 1.3))
 sym("actions", "kite-search", s_lens())
 sym("actions", "kite-taskview", box(1.5, 4.5, 9.5, 9.5, 2.1) + rline([(5.3, 2.4), (13.6, 2.4), (13.6, 10.7)], 1.9))
 sym("actions", "view-reveal",
@@ -1887,6 +1883,20 @@ START_OPTIONS = {"A": ("Four panes", start_four_panes), "B": ("Kite tile", start
 # the app grid (candidate D, the owner's choice), and two window cards, a slate
 # one behind a calm blue one.
 app("kite-start", start_app_grid())
+
+
+def start_launcher():
+    """The taskbar's Start (owner, 2026-12-15: as Android 17's desktop taskbar
+    shows its apps, "make it kiteos style"): three dots and a magnifier for the
+    fourth, in the app grid's blue to violet."""
+    shape = (circle(41, 41, 12) + circle(67, 41, 12) + circle(41, 67, 12)
+             + ring(67, 67, 7.5, 5) + line(73.2, 73.2, 76.6, 76.6, 5))
+    if VIVIDNESS >= 3:
+        return [shp(shape, lg(28, 28, 80, 80, mix(BLUE, "#FFFFFF", 0.1), VIOLET))]
+    return [shp(shape, hue(BLUE if VIVIDNESS >= 2 else SLATE, 28, 80))]
+
+
+app("kite-launcher", start_launcher())
 _front = rrect(38, 42, 44, 36, 3.5)
 app("kite-taskview", [
     shp(rrect(26, 30, 44, 36, 3.5), hue("#8A93A6", 30, 66)),
