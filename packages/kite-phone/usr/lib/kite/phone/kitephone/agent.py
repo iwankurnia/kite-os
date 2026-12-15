@@ -655,6 +655,15 @@ class Agent(extras.PhoneExtras):
     def m_SetSetting(self, name, value):
         if name not in sessions.DEFAULTS:
             raise Failure("BadSetting", "No setting called %s." % name)
+        if name == "quality":
+            # the windows opened from now on (open ones keep theirs)
+            chosen = int(value) if value.isdigit() else -1
+            if chosen not in sessions.QUALITY_CHOICES:
+                raise Failure("BadSetting", "Picture quality is 0 (automatic) or one of %s."
+                              % ", ".join(str(q) for q in sessions.QUALITY_STEPS))
+            self.settings = sessions.save_settings({"quality": chosen})
+            self.changed()
+            return
         if value not in ("true", "false"):
             raise Failure("BadSetting", "A setting is true or false.")
         self.settings = sessions.save_settings({name: value == "true"})
@@ -1391,7 +1400,7 @@ class Agent(extras.PhoneExtras):
             # the phone draws fewer pixels (the window's quality); the window
             # keeps its size in points
             if s.quality is None:
-                s.quality = sessions.default_quality(scale)
+                s.quality = sessions.default_quality(scale, self.settings.get("quality", 0))
             scale = sessions.own_draw_scale(scale, s.quality)
             env["KITE_PHONE_DRAW"] = "%.4f" % scale
             env["KITE_PHONE_QUALITY"] = "%d" % s.quality

@@ -689,3 +689,58 @@ def test_display_id_shows_an_existing_display():
     assert r.display_id == 7
     r, c = server.request_from_scrcpy_args(["--serial=S"])
     assert not any(o.startswith("display_id") for o in server.server_options(r, 1))
+
+
+# Back at an app's first screen must not leave its window empty (owner,
+# 2026-12-15). The lines as Android 17 (AQUOS sense10) lists them.
+SHOWN = """Display #62 (activities from top to bottom):
+  * Task{2a5ca40 #546 type=standard A=10378:jp.naver.line.android U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+Display #0 (activities from top to bottom):
+  * Task{b296143 #1 type=home U=0 visible=true visibleRequested=false mode=fullscreen translucent=false sz=1}
+    * Task{3344528 #403 type=home I=jp.co.sharp.android.launcher3/.uioverrides.QuickstepLauncher U=0 rootTaskId=1 visible=true visibleRequested=false mode=fullscreen translucent=false sz=1}
+  * Task{aa4e14a #530 type=standard A=10361:com.microsoft.teams U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
+"""
+
+
+def test_app_shown_on_its_own_display():
+    assert server.display_id_of("[server] INFO: New display: 1080x2400/420 (id=62)") == 62
+    assert server.display_id_of("INFO: 30 fps") is None and server.display_id_of(None) is None
+    assert server.app_shown(SHOWN, 62, "jp.naver.line.android")
+    # put behind (Android 12+ at a launcher task's root): listed, not visible
+    behind = SHOWN.replace("visible=true visibleRequested=true", "visible=false visibleRequested=false")
+    assert not server.app_shown(behind, 62, "jp.naver.line.android")
+    # closed: the display lists no task
+    closed = SHOWN.replace(SHOWN.splitlines()[1] + "\n", "")
+    assert not server.app_shown(closed, 62, "jp.naver.line.android")
+    # another display's tasks, or another app's, do not count
+    assert not server.app_shown(SHOWN, 0, "jp.naver.line.android")
+    assert not server.app_shown(SHOWN, 62, "jp.naver.line")
+    assert not server.app_shown(SHOWN, 6, "jp.naver.line.android")         # "Display #62" is not #6
+    # an activity-named task (I=package/activity)
+    assert server.app_shown(SHOWN, 0, "jp.co.sharp.android.launcher3")
+    assert server.shown_command(server.StreamRequest(serial="s1", server_version="x"))[:3] == ["-s", "s1", "shell"]
+
+
+def test_started_again_as_it_is_never_stopped_first():
+    r = server.StreamRequest(serial="s1", server_version="x")
+    r.package, r.start_app = "jp.naver.line.android", "+jp.naver.line.android"
+    msg = server.start_again_message(r)
+    assert describe_start(msg) == "jp.naver.line.android"
+    r.package = None
+    assert server.start_again_message(r) is None
+
+
+def describe_start(msg):
+    assert msg[0] == control.TYPE_START_APP
+    return msg[2:2 + msg[1]].decode()
+
+
+def test_window_checks_once_after_back():
+    with open(os.path.join(PHONE, "kitephone", "client", "window.py")) as f:
+        source = f.read()
+    button = source[source.index("    def on_button(self"):source.index("        if ev.button == 2:")]
+    assert "self.back_check_soon()" in button and "if not down:" in button
+    soon = source[source.index("    def back_check_soon"):source.index("    def on_button(self")]
+    assert "GLib.source_remove" in soon and "server.BACK_CHECK_MS" in soon      # the last Back only
+    lines = source[source.index("    def _server_lines"):source.index("    def app_shown")]
+    assert "server.display_id_of(line)" in lines

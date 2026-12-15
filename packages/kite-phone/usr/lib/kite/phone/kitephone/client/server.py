@@ -213,6 +213,47 @@ def start_steps(r, scid, port, server_path):
             ("shell", shell_command(r, scid))]
 
 
+# Back at an app's first screen (owner, 2026-12-15: "dont let the app back
+# to blank screen"): Android closes the app, or puts its task behind, and
+# the app's own display is left empty. A moment after Back the window asks
+# the phone once whether the app still shows there (APP_SHOWN_COMMAND, its
+# displays and their tasks), and if not starts it again (start_again_message):
+# its task comes back, or the app opens at its first screen.
+NEW_DISPLAY_RE = re.compile(r"New display: .*\(id=(\d+)\)")
+APP_SHOWN_COMMAND = "dumpsys activity activities | grep -E '^Display #|\\* Task\\{'"
+BACK_CHECK_MS = 700
+
+
+def display_id_of(line):
+    """The server's "New display: 1080x2400/420 (id=62)" -> 62, else None."""
+    m = NEW_DISPLAY_RE.search(line or "")
+    return int(m.group(1)) if m else None
+
+
+def app_shown(text, display_id, package):
+    """In `dumpsys activity activities` (or APP_SHOWN_COMMAND's lines): does
+    PACKAGE have a visible task on DISPLAY_ID? False when that display lists
+    none (the app closed) or only hidden ones (its task put behind)."""
+    mine, tag = False, "Display #%d " % display_id
+    for line in (text or "").splitlines():
+        if line.startswith("Display #"):
+            mine = line.startswith(tag)
+        elif mine and "* Task{" in line and "visible=true" in line.split("visibleRequested")[0]:
+            if (":%s " % package) in line or ("=%s/" % package) in line or (":%s}" % package) in line:
+                return True
+    return False
+
+
+def shown_command(r):
+    """adb arguments for APP_SHOWN_COMMAND on R's phone."""
+    return ["-s", r.serial, "shell", APP_SHOWN_COMMAND]
+
+
+def start_again_message(r):
+    """START_APP for R's app as it is (never "+", which would stop it first)."""
+    return control.start_app(r.package) if r.package else None
+
+
 def start_app_message(r):
     """The control message that starts the app, or None (the phone's own
     screen). BuildError for a package name that is not one."""

@@ -576,13 +576,14 @@ def test_settings_and_disconnect(tmp_path, monkeypatch):
     fake.props["192.168.1.5:4000"] = ("AQ1SERIAL", "SH-M30", "17", "")
     a.on_devices([dev("192.168.1.5:4000")])
     assert a.state()["settings"] == {"screen_off": False, "sound": True, "prefer_cable": True, "link": True,
-                                     "notifications": True, "clipboard": True, "vibrate": True, "active": ""}
+                                     "notifications": True, "clipboard": True, "vibrate": True, "active": "",
+                                     "quality": 0}
     assert a.state()["phones"][0]["address"] == "192.168.1.5:4000"
     a.m_SetSetting("screen_off", "true")
     a.m_SetSetting("sound", "false")
     assert sessions.load_settings() == {"screen_off": True, "sound": False, "prefer_cable": True, "link": True,
                                         "notifications": True, "clipboard": True, "vibrate": True,
-                                        "active": ""}
+                                        "active": "", "quality": 0}
     for name, value in (("evil", "true"), ("sound", "yes")):
         try:
             a.m_SetSetting(name, value)

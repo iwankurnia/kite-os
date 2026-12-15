@@ -460,7 +460,7 @@ def test_launcher_for_every_app_and_none_for_gone(tmp_path, monkeypatch):
 
 def test_settings_file(tmp_path, monkeypatch):
     NEW = {"link": True, "notifications": True, "clipboard": True, "vibrate": True,     # owner, 2026-12-08
-           "active": ""}
+           "active": "", "quality": 0}                                                    # owner, 2026-12-15
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     assert sessions.load_settings() == {"screen_off": False, "sound": True, "prefer_cable": True, **NEW}
     saved = sessions.save_settings({"screen_off": True, "evil": 1, "sound": "no"})
@@ -848,3 +848,20 @@ def test_picture_quality_per_window():
     assert sessions.quality_of("QUALITY: 60") == 60
     assert sessions.quality_of("QUALITY: 65") is None          # not a step
     assert sessions.quality_of("INFO: 30 fps") is None and sessions.quality_of(None) is None
+
+
+def test_default_picture_quality_setting(tmp_path, monkeypatch):
+    # Settings' "Picture quality" (owner, 2026-12-15): every window opens at
+    # the step chosen; 0 is Automatic, as before
+    assert sessions.default_quality(1.25, 60) == 60 and sessions.default_quality(1.0, 50) == 50
+    assert sessions.default_quality(1.25, 0) == 80 and sessions.default_quality(1.0, 0) == 100
+    assert sessions.default_quality(1.25, 65) == 80                 # not a step: automatic
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    assert sessions.save_settings({"quality": 70})["quality"] == 70
+    assert sessions.load_settings()["quality"] == 70
+    assert sessions.save_settings({"quality": 65})["quality"] == 70     # not a step: kept as it was
+    assert sessions.save_settings({"quality": True})["quality"] == 70
+    (tmp_path / "kite" / "phone.json").write_text('{"quality": 55}')
+    assert sessions.load_settings()["quality"] == 0
+    (tmp_path / "kite" / "phone.json").write_text('{"quality": true}')
+    assert sessions.load_settings()["quality"] == 0

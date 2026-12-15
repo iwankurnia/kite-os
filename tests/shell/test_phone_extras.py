@@ -158,6 +158,22 @@ def test_companion_ready_starts_notifications_and_clipboard(tmp_path, monkeypatc
     assert not a.events and not a.clips and a.clip_watch is None
 
 
+def test_picture_quality_setting_from_the_phone_app(tmp_path, monkeypatch):
+    a, fake, spawned = connected(tmp_path, monkeypatch)
+    a.m_SetSetting("quality", "60")
+    assert a.settings["quality"] == 60 and sessions.load_settings()["quality"] == 60
+    a.m_SetSetting("quality", "0")
+    assert a.settings["quality"] == 0
+    for bad in ("65", "true", "-10", ""):
+        try:
+            a.m_SetSetting("quality", bad)
+        except Exception as e:
+            assert "BadSetting" in str(type(e).__name__) or "Picture quality" in str(e)
+        else:
+            raise AssertionError("accepted %r" % bad)
+    assert a.settings["quality"] == 0
+
+
 def test_settings_off_start_nothing(tmp_path, monkeypatch):
     a, fake, spawned = connected(tmp_path, monkeypatch)
     a.m_SetSetting("notifications", "false")

@@ -50,6 +50,8 @@ class Session:
         self.video_sock = None
         self.control_sock = None
         self.closing = False
+        self.display_id = None          # the app's display on the phone, from the server's words
+        self.back_checking = False
         self.out = queue.Queue(maxsize=server.CONTROL_QUEUE_LIMIT)
 
     def run_adb(self, args):
@@ -87,8 +89,39 @@ class Session:
     def _server_lines(self):
         for line in self.proc.stdout:
             line = line.rstrip()
+            if self.display_id is None and server.display_id_of(line) is not None:
+                self.display_id = server.display_id_of(line)
             if line and ("ERROR" in line or "WARN" in line or "Exception" in line):
                 log("WARN", "server: " + line)
+
+    def app_shown(self):
+        """Does the app still show on its display? (True when it cannot be
+        told: then nothing is done.) One adb call."""
+        if self.display_id is None or not self.r.package:
+            return True
+        try:
+            p = subprocess.run([self.adb] + server.shown_command(self.r), env=self.env, capture_output=True,
+                               text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return True
+        if p.returncode != 0 or "Display #" not in p.stdout:
+            return True
+        return server.app_shown(p.stdout, self.display_id, self.r.package)
+
+    def check_after_back(self):
+        """A moment after Back (a thread): the app gone from its display, it
+        is started again, so the window never stays empty."""
+        if self.back_checking or self.closing:
+            return
+        self.back_checking = True
+        try:
+            if not self.app_shown() and not self.closing:
+                msg = server.start_again_message(self.r)
+                if msg:
+                    log("INFO", "the app left its display after Back: started again")
+                    self.send(msg)
+        finally:
+            self.back_checking = False
 
     def send(self, msg):
         try:
@@ -325,6 +358,21 @@ class PhoneWindow:
         fw, fh = self.frame
         return geometry.position(x, y, a.width, a.height, fw, fh)
 
+    def back_check_soon(self):
+        """Back at the app's first screen must not leave the window empty
+        (owner, 2026-12-15): looked at once, a moment after the last Back
+        (Android's closing animation first); nothing runs otherwise."""
+        if not self.r.package:
+            return
+        if getattr(self, "back_check_id", 0):
+            GLib.source_remove(self.back_check_id)
+
+        def check():
+            self.back_check_id = 0
+            threading.Thread(target=self.session.check_after_back, daemon=True).start()
+            return False
+        self.back_check_id = GLib.timeout_add(server.BACK_CHECK_MS, check)
+
     def on_button(self, widget, ev):
         Gdk = self.Gdk
         widget.grab_focus()
@@ -335,6 +383,8 @@ class PhoneWindow:
             return True         # a finger comes as touch events too
         if ev.button == 3:      # Back (kite-decor's Back button is a right click)
             self.session.send(control.back_or_screen_on(android.KeyAction.DOWN if down else android.KeyAction.UP))
+            if not down:
+                self.back_check_soon()
             return True
         if ev.button == 2:
             self.session.send(control.inject_keycode(android.KeyAction.DOWN if down else android.KeyAction.UP,
