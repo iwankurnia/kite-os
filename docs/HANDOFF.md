@@ -2928,3 +2928,33 @@ show red), on this laptop.
 - Tests: `tests/shell/test_dialog_corners.py` (run here by hand: no pytest on this laptop). Battery: none (CSS only).
 - Checked on screen: plain dialog, dialog_look dialog, message dialog, the real Files Properties (repo code and
   sheets loaded over the installed ones). Not yet checked: the dark theme and a real install of the debs.
+
+## Files: Sort and View menus as Windows 11's (2026-12-15, KiteOS 2.3.12: kite-shell 2.1.44, on v2.x, not released)
+
+Owner (screenshot of the command row): "make this two menu popup more nice and more complete like windows".
+- **Look:** every row has its picture (new symbolic icons `kite-files-*` in artwork/icons/kite-icons.py, drawn in
+  the theme's 16 px style), a choice that is not chosen and a switch that is off show nothing in front (the grey
+  discs and boxes are gone), the chosen one a small accent dot (`kite-files-menu-dot`), a switch that is on an
+  accent tick; keys sit at the right in grey and read **Ctrl+Shift+1**, not GTK's "Shift+Ctrl+1"
+  (`toolbar.windows_keys` moves such a key from the GtkAccelLabel to a label of its own). The dots and ticks are
+  in `usr/share/kite/apps/files-menus.css`, loaded by app.py at **user priority + 5**: gtk-apps.css (user) and the
+  dark sheet (user + 1) draw every menu radio and check, and in GTK 3 a priority beats a more exact selector.
+  Every rule there starts with `menu.kite-files-menu`, so the other apps in kite-apphost keep their menus.
+- **Sort:** Name, Date modified, **Date created** (`time::created`, statx; 0 where the file system has none, so
+  those sort first ascending), Type, Size; Ascending, Descending. Group by is not done.
+- **View:** **Extra large icons** (Ctrl+Shift+1; 144 px icons, 192 px pictures, not Windows' 256, so a folder
+  of photos keeps ~150 KB a picture on the 4 GB Chromebook), Large, **Medium icons** (was "Icons", same layout),
+  List, Details, **Tiles** (Ctrl+Shift+7: a 48 px picture with name, type and size beside it, an IconView like
+  List), then **Compact view** (less room round each item in every layout; Details rows 36 → 30 px), then
+  **Show ▸** Navigation pane (hides the side bar's slot; a narrow window keeps its Places button), Preview pane,
+  Item check boxes (= selection mode), File name extensions (off: names shown without the last extension,
+  folders and dot-files whole; rename and every action still use the real name), Hidden items. Small icons (4)
+  and Content (8) are not here: List already is Windows' Small icons in shape.
+- Navigation pane, Compact view and extensions are saved in Files' settings (`navigation`, `compact`,
+  `extensions`) and apply to every tab; the right-click menu's Sort by and View are the same menus
+  (`toolbar.sort_menu`, `view_menu`, `menu_look`), the View button shows the chosen layout's picture.
+- **Tests:** tests/shell/test_files_menus.py (18; run here with a sandboxed stand-in runner, no pytest on this
+  laptop), with the Files, icon theme, menu corner, title tab, Mica, theme mode and touch tests (320) still passing.
+  Checked on screen from the worktree (grim, scale 1.25): both menus, Show submenu, Extra large, Tiles, Tiles
+  compact without extensions or side bar, Details compact. Not checked: dark theme, a real install of the deb.
+- **Battery:** none while idle (menus and layouts only). Extra large decodes bigger thumbnails once per folder.

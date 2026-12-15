@@ -11,7 +11,10 @@ parts whole, and the command row loses its labels, then its edit buttons
 
 The command row: New (a menu), Cut, Copy, Paste, Rename and Delete as icon
 buttons, Select (selection mode: tick boxes, for touch), then Sort, View and
-"…" menus. The buttons follow the window's
+"…" menus. Sort and View are Windows 11's: every choice with its picture and
+its key, the chosen one marked with a dot, and View's "Show" submenu for the
+panes, tick boxes, extensions and hidden items (sort_menu, view_menu; the
+right-click menu's "Sort by" and "View" are the same menus). The buttons follow the window's
 actions ("win.cut" ...), so they are greyed out exactly when the action is
 (nothing selected, a read-only folder)."""
 import gi
@@ -21,8 +24,19 @@ from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 import kiteui  # noqa: E402
 
-SORT_LABELS = (("name", "Name"), ("date", "Date modified"), ("type", "Type"), ("size", "Size"))
-VIEW_LABELS = (("large", "Large icons"), ("icons", "Icons"), ("list", "List"), ("details", "Details"))
+SORT_LABELS = (("name", "Name"), ("date", "Date modified"), ("created", "Date created"), ("type", "Type"),
+               ("size", "Size"))
+VIEW_LABELS = (("xlarge", "Extra large icons"), ("large", "Large icons"), ("icons", "Medium icons"),
+               ("list", "List"), ("details", "Details"), ("tiles", "Tiles"))
+SORT_ICONS = {"name": "kite-files-sort-name-symbolic", "date": "document-open-recent-symbolic",
+              "created": "appointment-new-symbolic", "type": "text-x-generic-symbolic",
+              "size": "kite-files-sort-size-symbolic"}
+# each layout's picture (also the View button's while it is chosen) and its key,
+# Windows' Ctrl+Shift+1 ... 7 (4, Small icons, and 8, Content, are not here)
+VIEW_ICONS = {"xlarge": "kite-files-view-xlarge-symbolic", "large": "view-grid-symbolic",
+              "icons": "kite-files-view-medium-symbolic", "list": "view-list-symbolic",
+              "details": "kite-files-view-details-symbolic", "tiles": "kite-files-view-tiles-symbolic"}
+VIEW_KEYS = {"xlarge": "1", "large": "2", "icons": "3", "list": "5", "details": "6", "tiles": "7"}
 MAX_PARTS = 6
 PATH_END = 24                 # px of empty path bar kept after the last part
 SEARCH_WIDTH = 280             # px, the search field while there is room
@@ -67,15 +81,27 @@ MENU_DECOR = {
     "win.terminal": ("utilities-terminal-symbolic", None),
     "win.compress": ("package-x-generic-symbolic", None),
     "win.show-contents": ("package-x-generic-symbolic", None),
-    "win.show-hidden": (None, "<Control>h"),
-    "win.preview": (None, "<Alt>p"),
+    "win.show-hidden": ("view-reveal-symbolic", "<Control>h"),
+    "win.preview": ("kite-files-preview-pane-symbolic", "<Alt>p"),
+    "win.navigation-pane": ("kite-files-navigation-pane-symbolic", None),
+    "win.select-mode": ("kite-files-check-boxes-symbolic", None),
+    "win.extensions": ("kite-files-extensions-symbolic", None),
+    "win.compact-view": ("kite-files-compact-symbolic", None),
+    "win.sort-order": (None, None),
 }
+for _key, _icon in SORT_ICONS.items():
+    MENU_DECOR["win.sort::" + _key] = (_icon, None)
+for _key, _icon in VIEW_ICONS.items():
+    MENU_DECOR["win.view::" + _key] = (_icon, "<Control><Shift>" + VIEW_KEYS[_key])
+MENU_DECOR["win.sort-order::ascending"] = ("view-sort-ascending-symbolic", None)
+MENU_DECOR["win.sort-order::descending"] = ("view-sort-descending-symbolic", None)
 
 
 def menu_item(label, action):
     """A Gio.MenuItem with its icon and key from MENU_DECOR."""
     item = Gio.MenuItem.new(label, action)
-    icon, accel = MENU_DECOR.get((action or "").split("::")[0], (None, None))
+    action = action or ""
+    icon, accel = MENU_DECOR.get(action, None) or MENU_DECOR.get(action.split("::")[0], (None, None))
     if icon:
         item.set_icon(Gio.ThemedIcon.new(icon))
     if accel:
@@ -88,7 +114,7 @@ def add(menu, label, action):
 
 
 SUBMENU_ICONS = {"Open with": "view-app-grid-symbolic", "Sort by": "view-sort-ascending-symbolic",
-                 "View": "view-grid-symbolic", "New": "document-new-symbolic"}
+                 "View": "view-grid-symbolic", "New": "document-new-symbolic", "Show": "view-reveal-symbolic"}
 
 
 def submenu_item(label, submenu):
@@ -115,6 +141,61 @@ def show_submenu_icons(menu):
         if text in SUBMENU_ICONS:
             child.set_property("icon", Gio.ThemedIcon.new(SUBMENU_ICONS[text]))
         show_submenu_icons(sub)
+    return menu
+
+
+def windows_keys(menu):
+    """Keys written as Windows writes them: GTK 3 puts Shift first
+    ("Shift+Ctrl+1"), Windows Ctrl ("Ctrl+Shift+1"). Each such key in MENU
+    and its submenus moves from the item's GtkAccelLabel to a plain label at
+    its right (class kite-files-key, files-menus.css)."""
+    both = Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.CONTROL_MASK
+    for child in menu.get_children():
+        if not isinstance(child, Gtk.MenuItem):
+            continue
+        sub = child.get_submenu()
+        if sub is not None:
+            windows_keys(sub)
+        box = child.get_child()
+        if not isinstance(box, Gtk.Box):
+            continue
+        for label in box.get_children():
+            if not isinstance(label, Gtk.AccelLabel):
+                continue
+            key, mods = label.get_accel()
+            if not key or (mods & both) != both:
+                continue
+            text = "Ctrl+Shift+" + Gtk.accelerator_get_label(key, mods & ~both)
+            label.set_accel(0, 0)
+            # GtkModelMenuItem packs its label at the box's end: the name
+            # keeps the room on the left, the key goes after it
+            for part in box.get_children():
+                box.child_set_property(part, "pack-type", Gtk.PackType.START)
+                if isinstance(part, Gtk.Image):
+                    box.reorder_child(part, 0)
+            box.child_set_property(label, "expand", True)
+            label.set_xalign(0.0)
+            shown = Gtk.Label(label=text, xalign=1.0)
+            kiteui.add_class(shown, "kite-files-key")
+            box.pack_end(shown, False, False, 0)
+            shown.show()
+    return menu
+
+
+def menu_look(menu):
+    """Files' look on a menu made from a model: the submenus' pictures
+    (show_submenu_icons), Windows' key order (windows_keys) and the class
+    kite-files-menu on it and on its submenus (files.css, files-menus.css)."""
+    show_submenu_icons(menu)
+    windows_keys(menu)
+
+    def mark(m):
+        kiteui.add_class(m, "kite-files-menu")
+        for child in m.get_children():
+            sub = child.get_submenu() if isinstance(child, Gtk.MenuItem) else None
+            if sub is not None:
+                mark(sub)
+    mark(menu)
     return menu
 
 
@@ -150,7 +231,7 @@ def menu_button(label, icon, model, tooltip=None, chevron=True):
     b.set_menu_model(model)
     menu = b.get_popup()
     if menu is not None:
-        kiteui.add_class(menu, "kite-files-menu")
+        menu_look(menu)
     if tooltip and not label:
         b.set_tooltip_text(tooltip)
     return b
@@ -544,7 +625,7 @@ class Toolbar(Gtk.Box):
             b.set_sensitive(on)
 
     def set_view_icon(self, mode):
-        icon = {"details": "view-list-symbolic", "list": "view-list-symbolic"}.get(mode, "view-grid-symbolic")
+        icon = VIEW_ICONS.get(mode, "view-grid-symbolic")
         for button in self.view_buttons:
             image = button.get_child().get_children()[0]
             image.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
@@ -558,31 +639,52 @@ class Toolbar(Gtk.Box):
             image.set_pixel_size(16)
 
 
+def sort_menu():
+    """Sort (the toolbar's, and "Sort by" in the right-click menu): the keys,
+    then the order, as in Windows 11. Group by is not here."""
+    sort = Gio.Menu()
+    keys = Gio.Menu()
+    for key, label in SORT_LABELS:
+        add(keys, label, "win.sort::" + key)
+    sort.append_section(None, keys)
+    order = Gio.Menu()
+    add(order, "Ascending", "win.sort-order::ascending")
+    add(order, "Descending", "win.sort-order::descending")
+    sort.append_section(None, order)
+    return sort
+
+
+def view_menu():
+    """View (the toolbar's, and the right-click menu's): the layouts with
+    their keys, Compact view, and Show ▸ the panes, item tick boxes, file
+    name extensions and hidden items, as in Windows 11."""
+    view = Gio.Menu()
+    layouts = Gio.Menu()
+    for key, label in VIEW_LABELS:
+        add(layouts, label, "win.view::" + key)
+    view.append_section(None, layouts)
+    dense = Gio.Menu()
+    add(dense, "Compact view", "win.compact-view")
+    view.append_section(None, dense)
+    show = Gio.Menu()
+    for label, action in (("Navigation pane", "win.navigation-pane"), ("Preview pane", "win.preview"),
+                          ("Item check boxes", "win.select-mode"), ("File name extensions", "win.extensions"),
+                          ("Hidden items", "win.show-hidden")):
+        add(show, label, action)
+    more = Gio.Menu()
+    more.append_item(submenu_item("Show", show))
+    view.append_section(None, more)
+    return view
+
+
 def menus():
     """The command row's menus (Gio.Menu models on the window's actions)."""
     new = Gio.Menu()
     add(new, "Folder", "win.new-folder")
     add(new, "Text file", "win.new-text-file")
 
-    sort = Gio.Menu()
-    keys = Gio.Menu()
-    for key, label in SORT_LABELS:
-        keys.append(label, "win.sort::" + key)
-    sort.append_section(None, keys)
-    order = Gio.Menu()
-    add(order, "Ascending", "win.sort-order::ascending")
-    add(order, "Descending", "win.sort-order::descending")
-    sort.append_section(None, order)
-
-    view = Gio.Menu()
-    layouts = Gio.Menu()
-    for key, label in VIEW_LABELS:
-        layouts.append(label, "win.view::" + key)
-    view.append_section(None, layouts)
-    show = Gio.Menu()
-    add(show, "Show hidden files", "win.show-hidden")
-    add(show, "Preview pane", "win.preview")
-    view.append_section(None, show)
+    sort = sort_menu()
+    view = view_menu()
 
     more = Gio.Menu()
     sel = Gio.Menu()

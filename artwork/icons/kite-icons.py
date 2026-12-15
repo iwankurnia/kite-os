@@ -731,6 +731,27 @@ sym("actions", "media-view-subtitles", box(1.5, 3, 13, 10, 2)                   
     + line(4.5, 8.5, 8, 8.5, 1) + line(9.8, 8.5, 11.5, 8.5, 1) + line(4.5, 10.5, 6, 10.5, 1) + line(7.8, 10.5, 11.5, 10.5, 1))
 # Preview (kite-preview): its sidebar, markup tools and page actions.
 sym("actions", "kite-preview-sidebar", box(1.5, 2.5, 13, 11, 2) + line(6, 3, 6, 13))
+# Files' Sort and View menus (2026-12-15): one picture per layout, sort key and pane.
+sym("actions", "kite-files-view-xlarge", box(2, 2, 12, 12, 2.6))
+sym("actions", "kite-files-view-medium",
+    "".join(box(x, y, 3.6, 3.6, 1.1, 1) for x in (1.6, 6.2, 10.8) for y in (1.6, 6.2, 10.8)))
+sym("actions", "kite-files-view-details",
+    "".join(line(2.75, y, 7.5, y) + line(10, y, 13.25, y) for y in (3.75, 8, 12.25)))
+sym("actions", "kite-files-view-tiles",
+    "".join(box(1.5, y, 5, 5, 1.4, 1) + line(8.75, y + 1.5, 13.25, y + 1.5, 1) + line(8.75, y + 3.5, 11.5, y + 3.5, 1)
+            for y in (2, 9)))
+sym("actions", "kite-files-compact",
+    pline([(5, 2.5), (8, 5), (11, 2.5)], 1) + pline([(5, 13.5), (8, 11), (11, 13.5)], 1) + line(2.75, 8, 13.25, 8))
+sym("actions", "kite-files-preview-pane", box(1.5, 2.5, 13, 11, 2) + line(10, 3, 10, 13))
+sym("actions", "kite-files-check-boxes", box(2, 2, 12, 12, 2.6) + pline([(5, 8.2), (7.2, 10.4), (11.2, 5.9)], 1.3))
+sym("actions", "kite-files-extensions",
+    rline([(3.25, 2.25), (9, 2.25), (12.75, 6), (12.75, 13.75), (3.25, 13.75)], 1.4, closed=True)
+    + circle(5.9, 10.9, 0.85) + line(7.9, 10.9, 10.1, 10.9, 1))
+sym("actions", "kite-files-sort-name",
+    pline([(3.5, 13.5), (8, 2.5), (12.5, 13.5)]) + line(5.4, 9.5, 10.6, 9.5))
+sym("actions", "kite-files-sort-size", rrect(2, 9, 3, 5, 0.8) + rrect(6.5, 5.5, 3, 8.5, 0.8) + rrect(11, 2, 3, 12, 0.8))
+salias("actions/kite-preview-sidebar", "kite-files-navigation-pane")
+sym("actions", "kite-files-menu-dot", circle(8, 8, 3))   # the chosen one of a menu's choices
 sym("actions", "kite-preview-crop",
     pline([(4.5, 1.5), (4.5, 11.5), (14.5, 11.5)]) + pline([(1.5, 4.5), (11.5, 4.5), (11.5, 14.5)]))
 # the pen and the highlighter are outlines like the other tools, with only the

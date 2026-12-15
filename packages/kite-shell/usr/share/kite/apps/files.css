@@ -171,6 +171,7 @@ menu.kite-files-menu, .kite-files-menu menu {
 }
 menu.kite-files-menu menuitem { border-radius: 4px; min-height: 30px; padding: 0 10px; }
 menu.kite-files-menu separator { margin: 4px 6px; }
+/* The choices' dots, ticks and keys: files-menus.css (loaded above the account's gtk.css). */
 
 /* Dialogs */
 .kite-files-compare { padding: 12px 14px; }

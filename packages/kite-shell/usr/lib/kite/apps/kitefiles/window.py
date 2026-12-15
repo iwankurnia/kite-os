@@ -32,7 +32,8 @@ from . import archive, dialogs, drivetools, engine, jobs, names, openwith, place
 from .computer import ComputerView, home_and_folders  # noqa: E402
 from .preview import PreviewPane, PreviewRow  # noqa: E402
 from .sidebar import DIR_ICONS, Sidebar, add_bookmark, user_dirs  # noqa: E402
-from .toolbar import Toolbar, menu_item, menus, show_submenu_icons, submenu_item  # noqa: E402
+from .toolbar import (Toolbar, menu_item, menu_look, menus, sort_menu, submenu_item,  # noqa: E402
+                      view_menu)
 from .view import Entry, FolderView, drop_operation, mode_from_setting, pointer_mods  # noqa: E402
 
 SETTINGS = os.path.expanduser("~/.config/kite/files.json")
@@ -165,6 +166,7 @@ class FilesWindow(kiteui.Window):
         self.show_all()
         self.dock.hide()
         self.preview.set_visible(self.lookup_action("preview").get_state().get_boolean())
+        self.side_layout.slot.set_visible(self._state("navigation-pane").get_boolean())
         self.new_tab(location or HOME, select=select)
 
     def _default_size(self):
@@ -359,6 +361,12 @@ class FilesWindow(kiteui.Window):
             ("preview", None, GLib.Variant.new_boolean(bool(self.settings.get("preview", False))),
              self._preview_changed),
             ("select-mode", None, GLib.Variant.new_boolean(False), self._select_mode_changed),
+            ("navigation-pane", None, GLib.Variant.new_boolean(bool(self.settings.get("navigation", True))),
+             self._navigation_changed),
+            ("compact-view", None, GLib.Variant.new_boolean(bool(self.settings.get("compact", False))),
+             self._compact_changed),
+            ("extensions", None, GLib.Variant.new_boolean(bool(self.settings.get("extensions", True))),
+             self._extensions_changed),
         )
         for name, ptype, state, handler in stateful:
             action = Gio.SimpleAction.new_stateful(name, GLib.VariantType.new(ptype) if ptype else None, state)
@@ -388,6 +396,8 @@ class FilesWindow(kiteui.Window):
         page = Page(tab, self._state("view").get_string(), self._state("sort").get_string(),
                     self._state("sort-order").get_string() == "descending",
                     self._state("show-hidden").get_boolean())
+        page.view.set_dense(self._state("compact-view").get_boolean())
+        page.view.set_show_extensions(self._state("extensions").get_boolean())
         self._hook_page(page)
         self.pages.add(page.box)
         page.box.show_all()
@@ -1162,29 +1172,13 @@ class FilesWindow(kiteui.Window):
         label, turn_on = selectmode.menu_entry(self._state("select-mode").get_boolean())
         return label, ("win.start-selecting" if turn_on else "win.done-selecting")
 
-    def _sort_submenu(self):
-        from .toolbar import SORT_LABELS
-        sub = Gio.Menu()
-        keys = Gio.Menu()
-        for key, label in SORT_LABELS:
-            keys.append(label, "win.sort::" + key)
-        sub.append_section(None, keys)
-        order = Gio.Menu()
-        order.append("Ascending", "win.sort-order::ascending")
-        order.append("Descending", "win.sort-order::descending")
-        sub.append_section(None, order)
-        return sub
+    @staticmethod
+    def _sort_submenu():
+        return sort_menu()
 
-    def _view_submenu(self):
-        from .toolbar import VIEW_LABELS
-        sub = Gio.Menu()
-        for key, label in VIEW_LABELS:
-            sub.append(label, "win.view::" + key)
-        more = Gio.Menu()
-        more.append("Show hidden files", "win.show-hidden")
-        more.append("Preview pane", "win.preview")
-        sub.append_section(None, more)
-        return sub
+    @staticmethod
+    def _view_submenu():
+        return view_menu()
 
     def _open_app(self, app_id):
         app = Gio.DesktopAppInfo.new(app_id) if app_id else None
@@ -1193,8 +1187,7 @@ class FilesWindow(kiteui.Window):
 
     def _popup(self, model, event):
         menu = Gtk.Menu.new_from_model(model)
-        show_submenu_icons(menu)
-        kiteui.add_class(menu, "kite-files-menu")
+        menu_look(menu)
         menu.attach_to_widget(self, None)
         menu.connect("deactivate", lambda m: GLib.idle_add(m.destroy))
         menu.show_all()
@@ -1249,8 +1242,10 @@ class FilesWindow(kiteui.Window):
             if tab is not None:
                 self._show_tab()
             return True
-        if mods == ctrl | shift and base in (K.KEY_2, K.KEY_3, K.KEY_5, K.KEY_6):
-            mode = {K.KEY_2: "large", K.KEY_3: "icons", K.KEY_5: "list", K.KEY_6: "details"}[base]
+        layouts = {K.KEY_1: "xlarge", K.KEY_2: "large", K.KEY_3: "icons", K.KEY_5: "list", K.KEY_6: "details",
+                   K.KEY_7: "tiles"}
+        if mods == ctrl | shift and base in layouts:
+            mode = layouts[base]
             self.activate_action("view", GLib.Variant.new_string(mode))
             return True
         # Keys that always work.
@@ -1450,6 +1445,28 @@ class FilesWindow(kiteui.Window):
         self.lookup_action("sort-order").set_state(GLib.Variant.new_string("descending" if desc else "ascending"))
         self.toolbar.set_sort_icon(desc)
         self.settings["sort"], self.settings["descending"] = key, desc
+        save_settings(self.settings)
+
+    def _navigation_changed(self, action, value):
+        """View > Show > Navigation pane: the side bar beside the files (a
+        narrow window keeps its Places button either way)."""
+        action.set_state(value)
+        self.side_layout.slot.set_visible(value.get_boolean())
+        self.settings["navigation"] = value.get_boolean()
+        save_settings(self.settings)
+
+    def _compact_changed(self, action, value):
+        action.set_state(value)
+        for t in self.model:                     # one choice for every tab, as in Explorer
+            t.page.view.set_dense(value.get_boolean())
+        self.settings["compact"] = value.get_boolean()
+        save_settings(self.settings)
+
+    def _extensions_changed(self, action, value):
+        action.set_state(value)
+        for t in self.model:
+            t.page.view.set_show_extensions(value.get_boolean())
+        self.settings["extensions"] = value.get_boolean()
         save_settings(self.settings)
 
     def _preview_changed(self, action, value):

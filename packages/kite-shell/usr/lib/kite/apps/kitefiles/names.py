@@ -111,7 +111,7 @@ def natural_key(name):
     return tuple(parts), name
 
 
-SORT_KEYS = ("name", "size", "type", "date")
+SORT_KEYS = ("name", "size", "type", "date", "created")
 
 
 def sort_entries(entries, key="name", descending=False, folders_first=True):
@@ -126,6 +126,8 @@ def sort_entries(entries, key="name", descending=False, folders_first=True):
             primary = (natural_key(getattr(e, "type_name", "") or getattr(e, "content_type", "") or ""),)
         elif key == "date":
             primary = (e.mtime or 0,)
+        elif key == "created":
+            primary = (getattr(e, "ctime", 0) or 0,)
         else:
             primary = ()
         return primary + (name,)
@@ -134,6 +136,16 @@ def sort_entries(entries, key="name", descending=False, folders_first=True):
     if folders_first:
         out = [e for e in out if e.is_dir] + [e for e in out if not e.is_dir]
     return out
+
+
+def without_extension(name):
+    """NAME without its file name extension, as Windows shows names while
+    "File name extensions" is off: only the last one goes ("a.tar"), and a
+    name that is nothing but an extension (".bashrc") stays whole."""
+    stem, dot, ext = name.rpartition(".")
+    if not dot or not ext or not stem.strip("."):
+        return name
+    return stem
 
 
 def is_hidden(name):

@@ -10,7 +10,7 @@ import sys
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
@@ -18,6 +18,7 @@ from . import places  # noqa: E402
 from .clipboard import Clipboard  # noqa: E402
 
 CSS = os.environ.get("KITE_FILES_CSS", "/usr/share/kite/apps/files.css")
+MENU_CSS = os.environ.get("KITE_FILES_MENU_CSS", "/usr/share/kite/apps/files-menus.css")
 USAGE = """Usage: kite-files [FOLDER|FILE|URI ...]
 
 KiteOS Files, the file manager. Opens a window on each FOLDER (your home
@@ -29,6 +30,26 @@ recent:/// the files you opened lately.
   --new-window          always open a new window (the default)
   --properties PATH     show only the Properties of PATH
 """
+
+
+_menu_look = False
+
+
+def load_menu_look():
+    """files-menus.css above the account's gtk.css (see that file), once per
+    process (kite-apphost may open Files more than once)."""
+    global _menu_look
+    screen = Gdk.Screen.get_default()
+    if _menu_look or screen is None or not os.path.isfile(MENU_CSS):
+        return
+    provider = Gtk.CssProvider()
+    try:
+        provider.load_from_path(MENU_CSS)
+    except GLib.Error as e:
+        print("kite-files: %s: %s" % (MENU_CSS, e.message))
+        return
+    Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_USER + 5)
+    _menu_look = True
 
 
 class FilesApp(kiteui.Application):
@@ -49,6 +70,7 @@ class FilesApp(kiteui.Application):
     def do_startup(self):
         Gtk.Application.do_startup(self)
         kiteui.init("kite-files", CSS)
+        load_menu_look()
         # the menus show their commands' icons (A4-27; GTK 3 hides them by default)
         settings = Gtk.Settings.get_default()
         if settings is not None:

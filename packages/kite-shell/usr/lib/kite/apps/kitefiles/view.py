@@ -1,8 +1,10 @@
 """The folder view: one list of entries shown in one of Windows Explorer's
-layouts: Large icons and Icons (an icon grid at two sizes), List (small icons
-with the name beside them, in rows) and Details (columns: name, size, type,
-modified). All read the same Gtk.ListStore through a filter for
-type-to-filter. Folders load asynchronously in batches through Gio, the store
+layouts: Extra large, Large and Medium icons (an icon grid at three sizes),
+List (small icons with the name beside them, in rows), Details (columns:
+name, size, type, modified) and Tiles (a middle-sized icon with the name,
+type and size beside it). Compact view draws every layout with less room
+round each item; file name extensions can be left out of the names shown.
+All read the same Gtk.ListStore through a filter for type-to-filter. Folders load asynchronously in batches through Gio, the store
 fills in chunks on idle, pictures get thumbnails from one short-lived worker
 thread, and a Gio.FileMonitor watches the view's folder only."""
 import os
@@ -21,10 +23,16 @@ from . import hug, names, places, search, thumbs  # noqa: E402
 
 (COL_NAME, COL_SHORT, COL_PATH, COL_PIX, COL_SMALL, COL_SIZE, COL_TYPE, COL_DATE, COL_IS_DIR,
  COL_BRIGHT) = range(10)    # COL_BRIGHT: False for an item that is cut (drawn faded until pasted)
-MODES = ("large", "icons", "list", "details")
+MODES = ("xlarge", "large", "icons", "list", "details", "tiles")
 LEGACY_MODES = {"grid": "icons"}          # round one saved "grid" and "list" (= details)
-# Grid sizes per layout: (icon, thumbnail, item width).
-GRID_SIZES = {"large": (96, 128, 136), "icons": (64, 88, 100)}
+# Grid sizes per layout: (icon, thumbnail, item width). Extra large stops at
+# 192 px pictures (Windows: 256): a folder of photos keeps ~150 KB a picture.
+GRID_SIZES = {"xlarge": (144, 192, 212), "large": (96, 128, 136), "icons": (64, 88, 100)}
+TILE_ICON = 48            # Tiles: the picture beside the name, type and size
+TILE_WIDTH = 256
+# Compact view (Windows' option of the same name): the room round an item,
+# (normal, compact), for the grid, List and Tiles.
+PADDING = {"grid": (6, 2), "list": (3, 1), "tiles": (6, 2)}
 GRID_ICON, GRID_THUMB = GRID_SIZES["icons"][:2]
 LIST_ICON = 24
 # Details in a narrow window: the name keeps at least NAME_WIDTH and the other
@@ -56,7 +64,7 @@ def mode_from_setting(value, legacy_list="details"):
 BATCH = 400
 FIRST = 200                # rows shown at once while the rest of a big folder fills out of sight
 ATTRS = ",".join((
-    "standard::name", "standard::display-name", "standard::type", "standard::size",
+    "standard::name", "standard::display-name", "standard::type", "standard::size", "time::created",
     "standard::content-type", "standard::fast-content-type", "standard::icon", "standard::is-hidden",
     "standard::is-backup", "standard::is-symlink", "standard::symlink-target", "time::modified",
     "access::can-write", "standard::target-uri", kiteui.CUSTOM_ICON_ATTRS))
@@ -67,7 +75,7 @@ FAST_ATTRS = ATTRS.replace("standard::content-type,", "").replace("," + kiteui.C
 
 class Entry:
     """One item in a folder (or in Trash, Recent, search results)."""
-    __slots__ = ("name", "path", "is_dir", "size", "mtime", "content_type", "type_name", "gicon",
+    __slots__ = ("name", "path", "is_dir", "size", "mtime", "ctime", "content_type", "type_name", "gicon",
                  "hidden", "is_link", "link_target", "subtitle", "trash_item", "uri")
 
     def __init__(self, path, info=None):
@@ -79,7 +87,7 @@ class Entry:
             info = query(path)
         if info is None:
             self.name = os.path.basename(path)
-            self.is_dir, self.size, self.mtime = False, 0, 0
+            self.is_dir, self.size, self.mtime, self.ctime = False, 0, 0, 0
             self.content_type, self.type_name = "application/octet-stream", "File"
             self.gicon = Gio.ThemedIcon.new("text-x-generic")
             self.hidden, self.is_link, self.link_target = names.is_hidden(self.name), False, None
@@ -90,6 +98,8 @@ class Entry:
         self.size = info.get_size()
         mt = info.get_modification_date_time()
         self.mtime = mt.to_unix() if mt is not None else 0
+        # when it was made (statx), where the file system keeps it; else 0
+        self.ctime = info.get_attribute_uint64("time::created") if info.has_attribute("time::created") else 0
         ct = (info.get_content_type() if info.has_attribute("standard::content-type") else None) \
             or info.get_attribute_string("standard::fast-content-type") or ""
         self.content_type = ct
@@ -205,7 +215,23 @@ def grid_layout(widget, text, width):
 
 
 def _name_text(_layout, cell, model, it, _data):
-    cell.set_property("text", names.ltr_name(model.get_value(it, COL_NAME) or ""))
+    cell.set_property("text", model.get_value(it, COL_SHORT) or "")
+
+
+def picture_sizes(mode):
+    """(icon, picture) of the pictures in COL_PIX for MODE: the grid's, or
+    Tiles' middle size."""
+    if mode == "tiles":
+        return TILE_ICON, TILE_ICON
+    return GRID_SIZES.get(mode, GRID_SIZES["icons"])[:2]
+
+
+def _tile_text(_layout, cell, model, it, _data):
+    """Tiles: the name, then the type and the size in grey under it."""
+    name = GLib.markup_escape_text(model.get_value(it, COL_SHORT) or "")
+    lines = [model.get_value(it, COL_TYPE) or "", model.get_value(it, COL_SIZE) or ""]
+    rest = "\n".join(GLib.markup_escape_text(t) for t in lines if t)
+    cell.set_property("markup", name + ('\n<span alpha="62%%" size="smaller">%s</span>' % rest if rest else ""))
 
 
 # ------------------------------------------------------------- the view ----
@@ -385,8 +411,10 @@ class FolderView(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         kiteui.add_class(self, "kite-files-view")
         self.mode = mode_from_setting(mode, legacy_list=None)
-        self.grid_icon, self.grid_thumb, _w = GRID_SIZES["large" if self.mode == "large" else "icons"]
+        self.grid_icon, self.grid_thumb = picture_sizes(self.mode)
         self.sort_key, self.sort_desc, self.show_hidden = "name", False, False
+        self.dense = False         # Compact view
+        self.show_extensions = True
         self.folder = None
         self.pseudo = False        # the folder is on /proc, /sys, /dev ...
         self.entries = {}          # path -> Entry
@@ -442,6 +470,7 @@ class FolderView(Gtk.Box):
         self.pack_start(self.stack, True, True, 0)
         self._build_grid()
         self._build_compact()
+        self._build_tiles()
         self._build_list()
         self.empty = kiteui.empty_state("folder-symbolic", "This folder is empty",
                                         "Drop files here, or paste with Ctrl+V.")
@@ -502,9 +531,14 @@ class FolderView(Gtk.Box):
         scroller.add(grid)
         self.stack.add_named(scroller, "grid")
 
+    def _grid_sizes(self):
+        """The grid's (icon, picture, width): its layout's, or Medium's while
+        another layout is shown."""
+        return GRID_SIZES.get(self.mode, GRID_SIZES["icons"])
+
     def _size_grid(self):
-        icon, thumb, width = GRID_SIZES["large" if self.mode == "large" else "icons"]
-        self.grid_icon, self.grid_thumb = icon, thumb
+        icon, thumb, width = self._grid_sizes()
+        self.grid_icon, self.grid_thumb = picture_sizes(self.mode)
         self.grid.set_item_width(width)
         self._grid_pix.set_fixed_size(-1, thumb)
         self._grid_text.set_property("wrap-width", width - 4)
@@ -518,10 +552,12 @@ class FolderView(Gtk.Box):
         Worked out again when the text size changes."""
         metrics = self.grid.get_pango_context().get_metrics(None, None)
         line = (metrics.get_ascent() + metrics.get_descent()) / Pango.SCALE + 1
-        width = GRID_SIZES["large" if self.mode == "large" else "icons"][2]
+        width = self._grid_sizes()[2]
         self._grid_text.set_fixed_size(width - 12, int(line * hug.MAX_LINES + 5))
         if getattr(self, "_compact_text", None) is not None:
             self._compact_text.set_fixed_size(-1, int(line + 3))
+        if getattr(self, "_tile_text", None) is not None:
+            self._tile_text.set_fixed_size(-1, int(line * 3 + 4))
 
     def _name_tooltip(self, view, x, y, keyboard, tooltip):
         """A file's whole name as a tooltip, only when the view shows it cut
@@ -539,7 +575,8 @@ class FolderView(Gtk.Box):
             if view is getattr(self, "tree", None):
                 room = self.columns["name"].get_width() - (LIST_ICON + 12) - 12
             else:
-                room = view.get_item_width() - LIST_ICON - view.get_spacing() - 2 * view.get_item_padding() - 8
+                icon = TILE_ICON if view is getattr(self, "tiles", None) else LIST_ICON
+                room = view.get_item_width() - icon - view.get_spacing() - 2 * view.get_item_padding() - 8
             cut = view.create_pango_layout(name).get_pixel_size()[0] > room
         if not cut:
             return False
@@ -594,6 +631,40 @@ class FolderView(Gtk.Box):
         scroller.add(view)
         self.stack.add_named(scroller, "compact")
 
+    def _build_tiles(self):
+        """Explorer's Tiles: a middle-sized picture with the name, the type
+        and the size beside it, the tiles side by side in rows."""
+        view = Gtk.IconView(model=None)
+        kiteui.add_class(view, "kite-files-grid", "kite-files-compact", "kite-files-tiles")
+        view.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
+        view.set_item_orientation(Gtk.Orientation.HORIZONTAL)
+        view.set_item_width(TILE_WIDTH)
+        view.set_item_padding(PADDING["tiles"][0])
+        view.set_row_spacing(2)
+        view.set_column_spacing(4)
+        view.set_spacing(10)
+        view.set_margin(10)
+        view.set_activate_on_single_click(False)
+        tick = TickCell()
+        view.pack_start(tick, False)
+        self._ticks.append(tick)
+        pix = Gtk.CellRendererPixbuf()
+        pix.set_fixed_size(TILE_ICON, TILE_ICON)
+        view.pack_start(pix, False)
+        view.add_attribute(pix, "pixbuf", COL_PIX)
+        view.add_attribute(pix, "sensitive", COL_BRIGHT)
+        text = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, xalign=0.0, yalign=0.5)
+        view.pack_start(text, True)
+        view.set_cell_data_func(text, _tile_text, None)
+        self._hook_iconview(view)
+        self._flashes[view] = kitetouch.ItemFlash(view)
+        self.tiles = view
+        self._tile_text = text
+        self._fix_text_heights()
+        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroller.add(view)
+        self.stack.add_named(scroller, "tiles")
+
     def _build_list(self):
         tree = Gtk.TreeView(model=self.filter)
         kiteui.add_class(tree, "kite-files-list")
@@ -615,6 +686,7 @@ class FolderView(Gtk.Box):
         pix = Gtk.CellRendererPixbuf()
         pix.set_padding(6, 0)
         pix.set_fixed_size(LIST_ICON + 12, LIST_ICON + 6)     # one row height whatever the picture
+        self._tree_pix = pix
         col.pack_start(pix, False)
         col.add_attribute(pix, "pixbuf", COL_SMALL)
         col.add_attribute(pix, "sensitive", COL_BRIGHT)
@@ -697,10 +769,10 @@ class FolderView(Gtk.Box):
 
     @property
     def widget(self):
-        return {"details": self.tree, "list": self.compact}.get(self.mode, self.grid)
+        return {"details": self.tree, "list": self.compact, "tiles": self.tiles}.get(self.mode, self.grid)
 
     def _page_name(self):
-        return {"details": "details", "list": "compact"}.get(self.mode, "grid")
+        return {"details": "details", "list": "compact", "tiles": "tiles"}.get(self.mode, "grid")
 
     def set_mode(self, mode):
         mode = mode_from_setting(mode, legacy_list=None)
@@ -709,7 +781,7 @@ class FolderView(Gtk.Box):
         keep = self.selected_paths()
         old_size = self.grid_thumb
         self.mode = mode
-        if mode in GRID_SIZES:
+        if mode in GRID_SIZES or mode == "tiles":
             self._size_grid()
         if self.grid_thumb != old_size:
             # The grid's pictures are made for one size: make them again.
@@ -846,7 +918,7 @@ class FolderView(Gtk.Box):
         would lay itself out for every row too (A3-3); set_mode() attaches
         the next one."""
         shown = self.widget
-        for view in (self.grid, self.compact, self.tree):
+        for view in (self.grid, self.compact, self.tiles, self.tree):
             want = self.filter if view is shown else None
             if view.get_model() is not want:
                 view.set_model(want)
@@ -926,7 +998,8 @@ class FolderView(Gtk.Box):
         ic = icons()
         size = "" if e.is_dir else names.format_size(e.size)
         type_text = e.subtitle if e.subtitle is not None else e.type_name
-        return [e.name, names.ltr_name(e.name), e.path, ic.get(e.gicon, self.grid_icon), ic.get(e.gicon, LIST_ICON),
+        shown = e.name if self.show_extensions or e.is_dir else names.without_extension(e.name)
+        return [e.name, names.ltr_name(shown), e.path, ic.get(e.gicon, self.grid_icon), ic.get(e.gicon, LIST_ICON),
                 size, type_text, names.format_date(e.mtime), e.is_dir, e.path not in self.cut_paths]
 
     def _append(self, e, position=None):
@@ -952,6 +1025,38 @@ class FolderView(Gtk.Box):
     def set_show_hidden(self, show):
         self.show_hidden = show
         self.resort()
+
+    def set_show_extensions(self, show):
+        """File name extensions in the names shown (Windows' View > Show)."""
+        show = bool(show)
+        if show == self.show_extensions:
+            return
+        self.show_extensions = show
+        if self.entries:
+            self.resort()
+
+    def set_dense(self, on):
+        """Compact view: less room round every item, in every layout."""
+        on = bool(on)
+        if on == self.dense:
+            return
+        self.dense = on
+        k = 1 if on else 0
+        self.grid.set_item_padding(PADDING["grid"][k])
+        self.grid.set_row_spacing(0 if on else 4)
+        self.compact.set_item_padding(PADDING["list"][k])
+        self.tiles.set_item_padding(PADDING["tiles"][k])
+        self.tiles.set_row_spacing(0 if on else 2)
+        self._tree_pix.set_fixed_size(LIST_ICON + 12, LIST_ICON + (0 if on else 6))
+        if self.tree.get_model() is not None:      # fixed-height rows: measured again only on a new model
+            model = self.tree.get_model()
+            keep = self.selected_paths()
+            self.tree.set_model(None)
+            self.tree.set_model(model)
+            self.select_paths(keep, scroll=False)
+            for key, col in self.columns.items():      # a new model clears the sort arrow
+                col.set_sort_indicator(key == self.sort_key)
+                col.set_sort_order(Gtk.SortType.DESCENDING if self.sort_desc else Gtk.SortType.ASCENDING)
 
     def set_cut(self, paths):
         self.cut_paths = set(paths)
@@ -1167,7 +1272,7 @@ class FolderView(Gtk.Box):
         tree_sel = self.tree.get_selection()
         self._quiet = True
         try:
-            for view in (self.grid, self.compact):
+            for view in (self.grid, self.compact, self.tiles):
                 view.unselect_all()
             tree_sel.unselect_all()
             first = None
@@ -1574,11 +1679,12 @@ class FolderView(Gtk.Box):
         for tick in self._ticks:
             tick.set_visible(on)
         # the List layout keeps each item's size: make it measure them again
-        pad = self.compact.get_item_padding()
-        self.compact.set_item_padding(pad + 1)
-        self.compact.set_item_padding(pad)
+        for view in (self.compact, self.tiles):
+            pad = view.get_item_padding()
+            view.set_item_padding(pad + 1)
+            view.set_item_padding(pad)
         self.columns["name"].queue_resize()
-        for w in (self.grid, self.compact, self.tree):
+        for w in (self.grid, self.compact, self.tiles, self.tree):
             w.queue_draw()
 
     def _empty_pressed(self, widget, event):
