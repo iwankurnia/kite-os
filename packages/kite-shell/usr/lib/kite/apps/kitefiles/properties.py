@@ -540,7 +540,7 @@ class GeneralPage(Page):
         dot = [attrs.hidden_by_name(os.path.basename(e.path)) for e in self.entries]
         if all(dot):
             self.hidden.set_sensitive(False)
-            self.hidden.set_tooltip_text("Hidden by its name, which starts with a dot")
+            self.hidden.set_tooltip_text("Hidden: its name starts with a dot")
         elif any(dot):
             self.hidden.set_tooltip_text("Names that start with a dot stay hidden")
         if not all(os.access(os.path.dirname(e.path), os.W_OK) for e in self.entries):

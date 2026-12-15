@@ -912,7 +912,8 @@ def test_every_hold_to_grab_place_shows_the_flash():
     view = _read("apps", "kitefiles", "view.py")
     assert "kitetouch.TapToOpen(on_hold=self._grabbed, on_unhold=self._ungrabbed," in view
     assert "on_select=self._hold_selects, on_cancel=self._touch_cancelled" in view
-    assert view.count("kitetouch.ItemFlash(") == 2 and "kitetouch.GrabFlash(" in view
+    # List, Tiles and Details flash over the row; the grid in its highlight cell
+    assert view.count("kitetouch.ItemFlash(") == 3 and "kitetouch.GrabFlash(" in view
     desktop = _read("shell", "kiteshell", "desktop.py")
     assert "kitetouch.TapToOpen(on_hold=self.flash.start" in desktop and "flash.level(ident)" in desktop
     kiteui = _read("ui", "kiteui.py")

@@ -148,6 +148,7 @@ ACTIONS = {
     "org.kiteos.login-theme": "change the sign-in screen background",
     "org.kiteos.tasks": "run as an administrator",
     "org.kiteos.journal": "read the system's messages",
+    "org.kiteos.file-access": "change who owns an item and who may use it",
 }
 
 # "Changing the graphics driver needs your password" -> "change the ..."
