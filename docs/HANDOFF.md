@@ -3103,7 +3103,7 @@ the one in windows"; "go ahead with this set, also make the icon more complete";
   publish-debs green). build-debs.sh and build.sh now install python3 (build-packages.sh runs the icon generator). Latest moves
   to 2.3.17 when its VM test passes. Not seen on the real taskbar, Start and App Centre before the release.
 
-## Icons sharp everywhere (2026-12-16, for KiteOS 2.3.18: kite-shell 2.1.49, kite-storage 1.3.8, kite-phone 1.3.15, plug-ins 0.5.34)
+## Icons sharp everywhere (2026-12-16, released in KiteOS 2.3.19: kite-shell 2.1.49, kite-storage 1.3.8, kite-phone 1.3.15, plug-ins 0.5.34)
 
 Owner, with a screenshot of Files in dark mode: "please check why the icon looks pixelate?"; "the light icon too?"; "not just
 files, but in all place makesure the icon always looks sharp no metter the size". Two faults, one over the other:
@@ -3125,7 +3125,7 @@ files, but in all place makesure the icon always looks sharp no metter the size"
   plug-ins compiled in build-compositor run 49642360635 (the commit before this one, with the frame fix below).
 - **Battery:** nothing new runs; icons are made once per size and kept.
 
-## No see-through line round a maximised window (2026-12-16, for KiteOS 2.3.18: plug-ins 0.5.34)
+## No see-through line round a maximised window (2026-12-16, released in KiteOS 2.3.19: plug-ins 0.5.34)
 
 Owner, with a screenshot of Grab maximised: "why on full screen mode there is transparent line around the window?"
 - **Cause:** `kite-decor` left its 1 px margin at the left, right and bottom of a maximised window and drew only its
