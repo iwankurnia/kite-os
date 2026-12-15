@@ -38,7 +38,7 @@ bash scripts/kite-flavour.sh clean live/config
 echo "==> installing build tools"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q --no-install-recommends live-build debootstrap xorriso squashfs-tools \
+apt-get install -y -q --no-install-recommends live-build python3 debootstrap xorriso squashfs-tools \
     dosfstools mtools grub-efi-amd64-bin grub-common dpkg-dev gnupg curl ca-certificates file mount
 
 # build_slow NAME SCRIPT SOURCE...: run a slow package build into out/debs.

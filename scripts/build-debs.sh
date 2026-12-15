@@ -18,7 +18,7 @@ cd "$REPO"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q --no-install-recommends dpkg-dev file curl ca-certificates gnupg
+apt-get install -y -q --no-install-recommends dpkg-dev file python3 curl ca-certificates gnupg
 
 echo "==> KiteOS packages"
 scripts/build-packages.sh "$OUT"
