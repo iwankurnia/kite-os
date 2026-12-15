@@ -2964,7 +2964,7 @@ Owner (screenshot of the command row): "make this two menu popup more nice and m
   2 ItemFlash (Tiles makes 3); fixed before tagging. publish-debs green; `kite-update --check` on this laptop offers kite-shell
   2.1.40 -> 2.1.44, kite-storage 1.3.6, plug-ins 0.5.33 (not installed here yet).
 
-## Notification list: kept through restarts, not grouped, click keeps it open (2026-12-15, KiteOS 2.3.13: kite-shell 2.1.45, on v2.x, not released)
+## Notification list: kept through restarts, not grouped, click keeps it open (2026-12-15, RELEASED in KiteOS 2.3.13: kite-shell 2.1.45)
 
 Owner: "notification list should preserve even when shell restart, app icon should be per app. click on the notification
 popup card (the one above calendar) should not hide the notification card". Asked: "per app" = "notification should not
@@ -2984,3 +2984,7 @@ grouped"; the click = "notification list window above calendar" (the calendar po
   live server on a private D-Bus with sandboxed XDG dirs (save, stop, start, ids 3/2/1, Clear all empties file and
   pictures); rows drawn off-screen with shell.css. Not checked: the real shell on screen (this laptop runs kite-shell 2.1.40).
 - **Battery:** nothing new while idle; one small file write per change of the list (at most one a second).
+- **Released 2026-12-15 as v2.3.13** (tag on 9f93cab, with the phone session's kite-phone 1.3.10 splash). The first proving run
+  failed: statusbar.py's `note_apps` still called the removed `clock.group_key` (test_tablet_layout.py); it is
+  `clock.app_key` now. Proving run 49564806715 test job green, then tagged; release run 49565549167 publish-debs green.
+  `kite-update --check` on this laptop offered kite-shell 2.1.40 -> 2.1.45, kite-storage 1.3.6, plug-ins 0.5.33.
