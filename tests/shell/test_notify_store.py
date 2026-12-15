@@ -153,6 +153,56 @@ def test_do_not_disturb_goes_to_history_only():
     assert [n.summary for n in s.shown] == ["loud"]
 
 
+def test_quiet_goes_to_history_only():
+    """x-kite-quiet (the phone's earlier notifications): the list, no card,
+    as under do not disturb; a critical one still comes up."""
+    s = Store()
+    assert s.add(note("earlier", quiet=True)) == "silent"
+    assert s.add(note("urgent", quiet=True, urgency=CRITICAL)) == "shown"
+    assert [n.summary for n in s.shown] == ["urgent"]
+    assert [r["summary"] for r in s.history()] == ["urgent", "earlier"]
+
+
+def test_history_kept_in_order_of_time():
+    """A notification that happened earlier (x-kite-time) goes below newer
+    ones, not on top of the list."""
+    s = Store(keep=3)
+    s.add(note("now", when=1000.0))
+    s.add(note("an hour ago", when=1000.0 - 3600, quiet=True))
+    s.add(note("a minute ago", when=1000.0 - 60, quiet=True))
+    assert [r["summary"] for r in s.history()] == ["now", "a minute ago", "an hour ago"]
+    # full: an older one than all kept is not kept; a newer one pushes the oldest out
+    s.add(note("a day ago", when=1000.0 - 86400, quiet=True))
+    assert [r["summary"] for r in s.history()] == ["now", "a minute ago", "an hour ago"]
+    s.add(note("ten minutes ago", when=1000.0 - 600, quiet=True))
+    assert [r["summary"] for r in s.history()] == ["now", "a minute ago", "ten minutes ago"]
+
+
+def test_quiet_replacement_keeps_one_row():
+    """The phone sends one again (it connected again): the same row, not two."""
+    s = Store()
+    first = note("chat", when=500.0, quiet=True)
+    s.add(first)
+    again = note("chat 2", when=600.0, quiet=True)
+    s.add(again, first.id)
+    assert again.id == first.id
+    assert [r["summary"] for r in s.history()] == ["chat 2"]
+
+
+def test_quiet_one_already_listed_is_not_listed_twice():
+    """The phone's sender lost our ids (a sign-out) but the list was kept:
+    the same words from the same app quietly again take the row they have."""
+    s = Store()
+    live = note("Ann", body="see you at 5", app="WhatsApp", when=100.0)
+    s.add(live)
+    again = note("Ann", body="see you at 5", app="WhatsApp", when=100.0, quiet=True)
+    assert s.add(again) == "silent" and again.id == live.id
+    other = note("Ann", body="and bring the cake", app="WhatsApp", when=110.0, quiet=True)
+    s.add(other)
+    assert other.id != live.id
+    assert [r["body"] for r in s.history()] == ["and bring the cake", "see you at 5"]
+
+
 def test_history_newest_first_capped_and_transient():
     s = Store(keep=3)
     for i in range(5):

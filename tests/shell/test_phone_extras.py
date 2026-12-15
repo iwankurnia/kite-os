@@ -194,6 +194,29 @@ def test_phone_notification_shown_updated_and_closed(tmp_path, monkeypatch):
     assert ("aq1serial", "k1") not in a.notes and not os.path.exists(picture)
 
 
+def test_earlier_notifications_go_quietly_into_the_list(tmp_path, monkeypatch):
+    """Already in the phone's tray when it connected (companion 1.0.44's
+    "earlier"): the shell's quiet and time hints, no card; new ones as before."""
+    a, fake, spawned = connected(tmp_path, monkeypatch)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    event = {"type": "posted", "key": "k1", "package": "com.whatsapp", "app": "WhatsApp", "title": "Ann",
+             "text": "Hi", "when": 1765790000123, "earlier": True}
+    assert companion.parse_event(json.dumps(event))["earlier"] is True
+    a.on_event("aq1serial", json.dumps(event))
+    hints = a.bus.calls[-1][1][6]
+    assert hints["x-kite-quiet"] is True and hints["x-kite-time"] == 1765790000.123
+    # a new one while connected: a card as before
+    a.on_event("aq1serial", json.dumps(dict(event, key="k2", earlier=False)))
+    hints = a.bus.calls[-1][1][6]
+    assert "x-kite-quiet" not in hints and "x-kite-time" not in hints
+    # an older companion says nothing of it: not earlier
+    assert companion.parse_event(json.dumps(dict(event, earlier="yes")))["earlier"] is False
+    # filed quietly, the shell says it expired: still answered from the list
+    nid = a.notes[("aq1serial", "k1")]
+    a.on_note_signal(None, None, None, None, "NotificationClosed", GLib.Variant("(uu)", (nid, 1)))
+    assert nid in a.note_info
+
+
 def test_what_is_done_here_goes_to_the_phone(tmp_path, monkeypatch):
     a, fake, spawned = connected(tmp_path, monkeypatch)
     a.reg.save_apps("aq1serial", [{"package": "com.whatsapp", "label": "WhatsApp"}], "companion")

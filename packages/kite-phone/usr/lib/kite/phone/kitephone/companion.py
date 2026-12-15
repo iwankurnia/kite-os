@@ -359,8 +359,9 @@ def parse_event(line):
     companion's "apps" too). hello and ringer carry "ringer" (normal, vibrate,
     silent or None); hello and media carry "volume" and "volume_max" (the
     media volume as chosen, 0..max, or None; companion 1.0.37). A posted notification has key,
-    package, app, title, text, when, actions [{index, title}] and maybe a
-    picture (PNG in base64)."""
+    package, app, title, text, when (the phone's time, ms), actions
+    [{index, title}], earlier (True: it was already in the phone's tray when
+    the stream opened; companion 1.0.44) and maybe a picture (PNG in base64)."""
     try:
         doc = json.loads(line)
     except (ValueError, TypeError):
@@ -389,7 +390,8 @@ def parse_event(line):
             "app": str(doc.get("app") or doc.get("package") or "Phone"),
             "title": str(doc.get("title") or ""), "text": str(doc.get("text") or ""),
             "when": doc.get("when") if isinstance(doc.get("when"), int) else 0,
-            "actions": actions[:3], "picture": doc.get("picture") if isinstance(doc.get("picture"), str) else None}
+            "actions": actions[:3], "picture": doc.get("picture") if isinstance(doc.get("picture"), str) else None,
+            "earlier": doc.get("earlier") is True}
 
 
 JPEG_MAGIC = b"\xff\xd8\xff"

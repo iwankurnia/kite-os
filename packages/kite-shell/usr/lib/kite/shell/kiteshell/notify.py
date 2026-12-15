@@ -61,6 +61,13 @@ it) gets its actions "default"/"open" (open the file) and "folder" (show it
 in Files) carried out by the shell itself, so they also work from the list
 after the sender has gone (A1-25).
 
+A notification with the hint "x-kite-quiet" (true) goes straight into the
+list, as under Do not disturb: no card, no sound, and the sender hears it
+closed as expired. "x-kite-time" (Unix seconds) says when it happened; the
+list is kept newest first by that time. KiteOS Phone sends both for the
+notifications already in the phone's tray when it connects (owner,
+2026-12-15).
+
 In the tablet layout (kiteshell/tabletlayout.py, owner 2026-12-13: "drop
 from the top at the center, below date and time") the cards come down from
 under the status bar at the top centre instead, the newest nearest it, as an
@@ -117,6 +124,11 @@ ANIMATE_MS = 150
 BURST = 2                # this many of one app waiting become one summary card
 TOP_SWIPE = 40           # px a card is swiped up or sideways before it goes when let go
 FILE_HINT = "x-kite-file"
+# Into the list without a card or a sound (owner, 2026-12-15: the phone's
+# notifications that were already in its tray when it connected), and when it
+# happened (Unix seconds; the sender's own time, so the list says "2 h ago")
+QUIET_HINT = "x-kite-quiet"
+TIME_HINT = "x-kite-time"
 MAX_IMAGE_BYTES = 16 * 1024 * 1024
 LINK_TAG = re.compile(r"</?a(\s[^>]*)?>")
 SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
@@ -314,7 +326,7 @@ class Note:
 
     def __init__(self, app="", summary="", body="", icon="", actions=(), urgency=NORMAL,
                  expire=-1, image=None, image_path="", desktop_entry="", resident=False,
-                 transient=False, tag="", value=None, when=None, file=""):
+                 transient=False, tag="", value=None, when=None, file="", quiet=False):
         self.id = 0
         self.app = app
         self.summary = summary
@@ -331,6 +343,7 @@ class Note:
         self.tag = tag                        # senders' "same subject" hint: the newer replaces the older
         self.value = value                    # 0-100: a bar under the text
         self.file = file                      # x-kite-file: the shell opens it itself
+        self.quiet = quiet                    # x-kite-quiet: the list only, no card
         self.count = 0                        # > 0: a summary card for this many (a burst)
         self.members = []                     # the ids a summary card stands for
         self.time = time.time() if when is None else when
@@ -393,7 +406,8 @@ class Store:
 
     def add(self, note, replaces_id=0):
         """Take NOTE in. Returns what became of it: 'replaced' (changed a card
-        in place), 'shown', 'queued' or 'silent' (do not disturb)."""
+        in place), 'shown', 'queued' or 'silent' (do not disturb, or a quiet
+        one: the history only)."""
         old = self.find(replaces_id) if replaces_id else None
         if old is None and note.tag:
             old = next((n for n in self.shown + self.waiting
@@ -405,6 +419,15 @@ class Store:
                     group[group.index(old)] = note
             self.record(note)
             return "replaced" if note in self.shown else "queued"
+        if not replaces_id and note.quiet:
+            # sent again quietly by a sender that lost our id (KiteOS Phone
+            # after a sign-out, while the list was kept): the row it already
+            # has, not a second one
+            body = plain_text(note.body)
+            same = next((r for r in self.past if r.get("app_name") == note.app
+                         and r.get("summary") == note.summary and r.get("body") == body), None)
+            if same is not None:
+                replaces_id = same["id"]
         past = self.past_record(replaces_id) if replaces_id else None
         if replaces_id and (past is None or past.get("app_name") == note.app):
             note.id = replaces_id             # the specification: answer with the same id
@@ -416,7 +439,7 @@ class Store:
             # notification stays in the list (found 2026-12-08)
             note.id = self.new_id()
         self.record(note)
-        if self.dnd and note.urgency < CRITICAL:
+        if (self.dnd or note.quiet) and note.urgency < CRITICAL:
             return "silent"
         if len(self.shown) < self.show_max:
             self.shown.append(note)
@@ -482,10 +505,18 @@ class Store:
         return note, promoted
 
     def record(self, note):
+        """Into the history, newest first by time: a notification that
+        happened earlier (x-kite-time) goes below the newer ones."""
         if note.transient:
             return
         self.forget(note.id)
-        self.past.appendleft(note.record())
+        rec = note.record()
+        at = next((i for i, r in enumerate(self.past) if r.get("time", 0) <= rec["time"]), len(self.past))
+        if len(self.past) == self.past.maxlen:
+            if at == len(self.past):
+                return                        # older than all that is kept
+            self.past.pop()
+        self.past.insert(at, rec)
 
     def forget_many(self, ids):
         ids = set(ids)
@@ -788,6 +819,18 @@ def _make_server(app):
             return int(value.unpack())
         except (TypeError, ValueError):
             return None
+
+    def hint_time(hints):
+        """x-kite-time as Unix seconds, or None (no hint, nonsense, or later
+        than now: then it is now)."""
+        value = hint(hints, TIME_HINT)
+        try:
+            when = float(value.unpack()) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+        if when is None or when != when or when <= 0:
+            return None
+        return min(when, time.time())
 
     def hint_image(hints):
         """image-data (iiibiiay): the fields with the pixels as GLib.Bytes, or
@@ -1260,7 +1303,8 @@ def _make_server(app):
                         desktop_entry=hint_text(hints, "desktop-entry"),
                         resident=hint_bool(hints, "resident"), transient=hint_bool(hints, "transient"),
                         tag=hint_text(hints, "x-canonical-private-synchronous", "x-dunst-stack-tag"),
-                        value=hint_number(hints, "value"), file=hint_text(hints, FILE_HINT))
+                        value=hint_number(hints, "value"), file=hint_text(hints, FILE_HINT),
+                        quiet=hint_bool(hints, QUIET_HINT), when=hint_time(hints))
             key = notifyprefs.app_key(note.app, note.desktop_entry)
             if key:
                 self.remember_app(key, note.icon or note.desktop_entry)
@@ -1292,7 +1336,7 @@ def _make_server(app):
                     card.fill()
                     card.start_timer()
             elif what == "silent":
-                # Do not disturb: kept in the history, and over for the sender.
+                # Do not disturb or a quiet one: kept in the history, and over for the sender.
                 GLib.idle_add(self.emit_closed, note.id, EXPIRED)
             if what in ("summarised", "queued"):
                 # Folded into a burst card: over for the sender (as with Do

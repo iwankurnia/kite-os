@@ -7,7 +7,10 @@
   JSON line per notification posted or gone) and shows each through the
   shell's notification server. A click opens the app here; its buttons
   (those needing no typing) press the phone's; closing it here closes it on
-  the phone; one gone on the phone goes here too.
+  the phone; one gone on the phone goes here too. Those already in the
+  phone's tray when it connects (companion 1.0.44+, marked "earlier"; owner,
+  2026-12-15) go quietly into the notification list with the phone's own
+  time (the shell's x-kite-quiet and x-kite-time hints): no cards.
 - The clipboard, both ways. The companion's ClipBridge runs as adb's shell
   (only the app in front, or the shell, may read Android's clipboard) and
   says when the phone's clipboard changes; `wl-paste --watch` says when this
@@ -239,6 +242,12 @@ class PhoneExtras:
         picture = self.note_picture(phone_id, event)
         if picture:
             hints["image-path"] = GLib.Variant("s", picture)
+        if event.get("earlier"):
+            # already in the phone's tray when it connected: into the list
+            # only, at the time it came to the phone
+            hints["x-kite-quiet"] = GLib.Variant("b", True)
+            if event.get("when", 0) > 0:
+                hints["x-kite-time"] = GLib.Variant("d", event["when"] / 1000.0)
         summary = event["title"] or event["app"]
         args = GLib.Variant("(susssasa{sv}i)", (event["app"], replaces,
                                                  icon if os.path.isfile(icon) else "phone",
