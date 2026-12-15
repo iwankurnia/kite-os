@@ -3099,3 +3099,6 @@ the one in windows"; "go ahead with this set, also make the icon more complete";
   in the dark-surface copy (kitedarkicons.py VERSION 5). On this laptop: theme 3.6 MB on disk (was 3.2), dark copy made once
   in 0.53 s (was 0.35 s) and 3.9 MB. The N4020's time is not measured.
 - Start's icon cache also looks at when a file was put there (ctime): a package's files carry their build time.
+- **Released 2026-12-16 as v2.3.17** (tag on 9a67df9; proving run 49600968780: test and debs green; release run 49603458867
+  publish-debs green). build-debs.sh and build.sh now install python3 (build-packages.sh runs the icon generator). Latest moves
+  to 2.3.17 when its VM test passes. Not seen on the real taskbar, Start and App Centre before the release.
