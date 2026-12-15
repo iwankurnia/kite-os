@@ -62,7 +62,7 @@ def load_icon(path, scale):
             pass
     try:
         return Gtk.IconTheme.get_default().load_icon_for_scale(
-            "phone", ICON, scale, Gtk.IconLookupFlags.FORCE_SIZE)
+            "kite-phone", ICON, scale, Gtk.IconLookupFlags.FORCE_SIZE)
     except GLib.Error:
         return None
 

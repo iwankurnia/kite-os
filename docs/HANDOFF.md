@@ -3073,3 +3073,29 @@ look as a port (Windows 1.1.8, Mac after 1.0.5).
   publish-debs green). This laptop already had 2.3.15 installed: `kite-update --check` offers only kite-phone 1.3.12 -> 1.3.13.
   Ports: Windows 1.1.8 released with the icon-only splash (CI draws it: artifact `splash-preview`); Mac 1.0.5 tagged directly
   (owner: Mac CI too slow, release from the tag run), Mac splash to follow as 1.0.6.
+
+## New icons for everything (2026-12-15, KiteOS 2.3.17: kite-shell 2.1.48, kite-storage 1.3.7, kite-phone 1.3.14)
+
+Owner, one session: "redefine all kite os app icon so it match kite os icon style like start menu and task viewer"; "not the
+same color, I mean the vibe is the same, but keep the icons professional and nice"; "do research for icon... as complete as
+the one in windows"; "go ahead with this set, also make the icon more complete"; "also generate the icon for 3rd party apps".
+- **Recipe** (artwork/icons/kite-icons.py, "The apps, in the style of Start and Task view"): `front()` a main shape between two
+  neighbouring hues (TONES), `behind()` one layer 45 % paler, `gap()` the white gap where they overlap, `white()` details. An
+  app's tone is in TONE_OF (a test fails if one is missing). `joined=True` on a path made of overlapping pieces: its light rim
+  is then drawn from the silhouette (a stroke showed the seams). Start, Task view and the kite mark are unchanged.
+- **Research:** Microsoft's app icon guidance (one metaphor, two hues lit from the top left, few layers, no letters unless
+  needed); coverage against the Windows Tools folder, the AppLocker inbox app list, freedesktop's naming specification,
+  Flathub's 300 most popular apps and Stack Overflow's survey.
+- **The set:** 857 drawings and 950 other names (was 455 and 332). Coloured: apps, Settings pages, folders (signs and eleven
+  colours; Files' icon picker lists them by itself), devices, file types, dialogs, emblems, battery, weather.
+- **Other makers' apps** (`brand()`, `also()`): KiteOS's own drawings under the names the .debs, Flathub and vendors use; this
+  replaces "third-party apps keep their own icons" (2026-12-02). Not listed = own icon. Trademarks: said in the release notes.
+- **Web apps:** Brave writes `Icon=` as a file path, which no theme can replace. kiteshell/appicon.py `of(info)` shows the
+  theme's drawing of the same name instead (only for pictures under icons/hicolor; phone apps are not touched). The ID in the
+  name is SHA-256 twice of the app's manifest address, 32 hex digits as a to p (tested). The window switcher (compositor,
+  kite-preview.hpp) still shows a web app's own picture.
+- **App Centre** (`themed_icon`): the theme's drawing before the catalogue's picture.
+- **Cost:** nothing while idle. Other names are links in the .deb (scripts/build-packages.sh; copies in git, for Windows) and
+  in the dark-surface copy (kitedarkicons.py VERSION 5). On this laptop: theme 3.6 MB on disk (was 3.2), dark copy made once
+  in 0.53 s (was 0.35 s) and 3.9 MB. The N4020's time is not measured.
+- Start's icon cache also looks at when a file was put there (ctime): a package's files carry their build time.

@@ -35,7 +35,7 @@ import shutil
 import sys
 
 VARIANT = "Kite-Dark-Icons"
-VERSION = "4"                     # bump when the filter changes: every copy is made again
+VERSION = "5"                     # bump when the filter changes: every copy is made again
 SATURATE = 1.22
 BRIGHTEN = 1.10
 DARK_BELOW = 0.36                 # average lightness of an icon's opaque pixels
@@ -246,7 +246,7 @@ def build(base, out_root=None, force=False, dirs=None):
         work = target + ".new"
         shutil.rmtree(work, ignore_errors=True)
         contexts = {}
-        classes = {}
+        classes, made = {}, {}                        # made: picture -> its copy, for its other names
         for stem, (path, context) in sorted(sources(themes).items()):
             real = os.path.realpath(path)
             if real not in classes:
@@ -254,12 +254,17 @@ def build(base, out_root=None, force=False, dirs=None):
             sub = "scalable/" + context.lower()
             contexts[sub] = context
             os.makedirs(os.path.join(work, sub), exist_ok=True)
+            copy = os.path.join(work, sub, stem + ".svg")
+            if real in made:                          # an alias: a link costs neither time nor room
+                os.symlink(os.path.relpath(made[real], os.path.dirname(copy)), copy)
+                continue
             try:
                 text = wrapper(real, classes[real])
             except OSError:
                 continue
-            with open(os.path.join(work, sub, stem + ".svg"), "w", encoding="utf-8") as f:
+            with open(copy, "w", encoding="utf-8") as f:
                 f.write(text)
+            made[real] = copy
         inherits = ",".join([base] + (["hicolor"] if base != "hicolor" else []))
         lines = ["[Icon Theme]", "Name=%s" % VARIANT,
                  "Comment=%s through KiteOS's dark-surface filter (made by kitedarkicons.py)" % base,

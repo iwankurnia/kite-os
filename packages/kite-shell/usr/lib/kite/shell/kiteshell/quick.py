@@ -1217,7 +1217,7 @@ def _make_card(app):
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
     from . import tips
-    from . import mpris, popup
+    from . import appicon, mpris, popup
 
     def image(name, size=16):
         img = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.MENU)
@@ -2749,7 +2749,7 @@ def _make_card(app):
                     info = Gio.DesktopAppInfo.new(player["desktop"] + ".desktop")
                 except TypeError:
                     info = None
-                gicon = info.get_icon() if info is not None else None
+                gicon = appicon.of(info)
             if gicon is not None:
                 self.app_icon.set_from_gicon(gicon, Gtk.IconSize.MENU)
             else:

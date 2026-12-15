@@ -416,7 +416,8 @@ desktop:
   get the new look.
 - **A KiteOS icon theme** of our own in the family style of the owner's
   Android apps, complete for what KiteOS shows, inheriting Adwaita and hicolor only
-  (Papirus removed 2026-12-02); third-party apps keep their own icons.
+  (Papirus removed 2026-12-02); third-party apps keep their own icons
+  (changed 2026-12-15: the well-known ones are drawn in the KiteOS style too, see HANDOFF).
 
 ### Design language (learnt from the owner's other designs)
 

@@ -682,7 +682,7 @@ def _make_start(app):
     gi.require_version("GdkPixbuf", "2.0")
     gi.require_version("GtkLayerShell", "0.1")
     from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, GtkLayerShell, Pango
-    from . import tips
+    from . import appicon, tips
 
     def load_css():
         """The shell loads start.css too; twice is harmless."""
@@ -704,7 +704,9 @@ def _make_start(app):
 
     def cached_icon(theme, gicon, size, scale):
         """GICON drawn at SIZE (x SCALE), from ICON_CACHE when the icon file
-        is no newer than the cached copy; None if the theme has no such icon."""
+        is no newer than the cached copy; None if the theme has no such icon.
+        A package's files carry the time they were built, so the time the file
+        was put there (ctime) counts too: an update's new drawing shows at once."""
         info = theme.lookup_by_gicon_for_scale(gicon, size, scale, Gtk.IconLookupFlags.FORCE_SIZE)
         if info is None:
             return None
@@ -714,7 +716,8 @@ def _make_start(app):
             key = hashlib.sha1(("%s|%d|%d" % (src, size, scale)).encode()).hexdigest()
             path = os.path.join(ICON_CACHE, key + ".png")
             try:
-                if os.path.getmtime(path) >= os.path.getmtime(src):
+                put = os.stat(src)
+                if os.path.getmtime(path) >= max(put.st_mtime, put.st_ctime):
                     return GdkPixbuf.Pixbuf.new_from_file(path)
             except (OSError, GLib.Error):
                 pass
@@ -1466,7 +1469,7 @@ def _make_start(app):
 
         # -------------------------------------------------------- tiles --
         def icon(self, app_, size):
-            gicon = app_["info"].get_icon() or Gio.ThemedIcon.new("application-x-executable")
+            gicon = appicon.of(app_["info"]) or Gio.ThemedIcon.new("application-x-executable")
             scale = self.window.get_scale_factor() if self.window is not None else 1
             pb = cached_icon(Gtk.IconTheme.get_default(), gicon, size, scale)
             if pb is None:
@@ -1526,7 +1529,7 @@ def _make_start(app):
             ev.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, [], Gdk.DragAction.MOVE)
             ev.drag_source_add_text_targets()
             if kind == "app" and self.by_id[key]["info"].get_icon():
-                ev.drag_source_set_icon_gicon(self.by_id[key]["info"].get_icon())
+                ev.drag_source_set_icon_gicon(appicon.of(self.by_id[key]["info"]))
             else:
                 ev.drag_source_set_icon_name("folder")
             ev.connect("drag-begin", self.on_drag_begin)

@@ -12,6 +12,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
+from kiteshell import appicon  # noqa: E402
 
 from .. import graphics, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
@@ -23,7 +24,7 @@ def app_icon(app_id):
     except TypeError:
         info = None
     if info is not None and info.get_icon() is not None:
-        image = Gtk.Image.new_from_gicon(info.get_icon(), Gtk.IconSize.LARGE_TOOLBAR)
+        image = Gtk.Image.new_from_gicon(appicon.of(info), Gtk.IconSize.LARGE_TOOLBAR)
         image.set_pixel_size(24)
         return image
     return kiteui.icon_image("application-x-executable", 24)

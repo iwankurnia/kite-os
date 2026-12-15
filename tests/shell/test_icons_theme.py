@@ -23,21 +23,25 @@ SVG = "{http://www.w3.org/2000/svg}"
 
 APPS = """kite-start kite-taskview kite-files kite-terminal kite-text kite-images kite-preview kite-calc kite-screenshot kite-settings kite-tasks
 kite-apps kite-drivers kiteos-install kiteos kite-lock kite-power kite-login-settings kite-music kite-video kite-camera
-kite-weather system-file-manager utilities-terminal accessories-text-editor accessories-calculator
+kite-weather kite-phone kite-firewall system-file-manager utilities-terminal accessories-text-editor accessories-calculator
 preferences-system preferences-desktop utilities-system-monitor system-software-install
 applets-screenshooter image-viewer multimedia-video-player multimedia-audio-player
 application-default-icon""".split()
 PLACES = """folder folder-open folder-documents folder-download folder-music folder-pictures folder-videos
 folder-templates folder-publicshare folder-remote user-home user-desktop user-trash user-trash-full
-network-workgroup network-server start-here""".split()
+network-workgroup network-server start-here folder-projects folder-code folder-games folder-locked folder-favourites
+folder-blue folder-teal folder-green folder-red folder-violet folder-grey""".split()
 DEVICES = """computer drive-harddisk drive-harddisk-solidstate drive-removable-media media-flash media-optical
 phone printer camera-photo audio-headphones input-keyboard input-mouse input-touchpad video-display
-network-wired network-wireless battery""".split()
+network-wired network-wireless battery computer-desktop tv watch audio-earbuds cpu video-card memory projector
+drive-network drive-harddisk-external network-nas security-key ac-adapter input-pen""".split()
 MIMETYPES = """text-x-generic text-plain text-html text-x-script x-office-document x-office-spreadsheet
 x-office-presentation application-pdf image-x-generic audio-x-generic video-x-generic package-x-generic
 application-x-archive application-zip application-x-tar application-x-7z-compressed application-x-executable
 application-vnd.debian.binary-package application-json application-x-cd-image font-x-generic
-application-x-desktop inode-directory unknown""".split()
+application-x-desktop inode-directory unknown text-markdown text-csv text-css text-x-python text-x-log text-x-config
+application-vnd.sqlite3 application-epub+zip application-x-bittorrent application-x-subrip image-svg+xml model-x-generic
+message-rfc822 application-x-ms-dos-executable application-vnd.android.package-archive""".split()
 SYMBOLIC = """go-previous go-next go-up go-down go-home list-add list-remove edit-copy edit-cut edit-paste
 edit-delete edit-find edit-select-all edit-undo edit-redo edit-clear document-new document-open document-save
 document-print document-send document-edit folder-new view-grid view-list view-refresh view-more
@@ -130,6 +134,41 @@ def test_svgs_parse_and_have_the_right_box(theme):
         text = open(path, encoding="utf-8").read()
         assert "<image" not in text and "<filter" not in text and "data:" not in text, rel
         assert len(text) < 16000, f"{rel} is {len(text)} bytes"
+
+
+def test_every_app_has_a_tone_and_every_tone_an_app():
+    """An app drawn without its own line in TONE_OF would silently be Start's
+    blue to violet; a name in the table that is not drawn is a typing mistake."""
+    gen = load_generator()
+    drawn = {n for d, n in gen.FILES if d == "scalable/apps"}
+    fixed = {"kite-start", "kite-launcher", "kite-taskview", "kiteos"}       # the buttons and the mark: their own colours
+    assert drawn - set(gen.TONE_OF) - gen.BRANDS == fixed
+    assert not gen.BRANDS & set(gen.TONE_OF)
+    assert set(gen.TONE_OF) <= drawn
+    assert set(gen.TONE_OF.values()) <= set(gen.TONES)
+
+
+def test_apps_people_install_have_a_drawing(theme):
+    """The apps on the ISO, App Centre's own picks and the owner's web apps."""
+    apps = {rel.rsplit("/", 1)[1][:-4] for rel in files_of(theme) if rel.startswith("scalable/apps/")}
+    wanted = """brave-browser vscode onlyoffice-desktopeditors org.gnome.SimpleScan gvim firefox google-chrome gimp
+org.inkscape.Inkscape inkscape libreoffice-writer libreoffice-calc libreoffice-impress thunderbird vlc audacity shotwell
+kdenlive keepassxc transmission org.gnome.DiskUtility geany discord steam spotify telegram slack teams zoom dbeaver postman
+docker-desktop brave-cinhimbnkkaeohfgghhklpknlkffjgod-Default brave-hnpfjngllnobngcgfapefoaidbinmjnm-Default""".split()
+    assert not [n for n in wanted if n not in apps]
+
+
+def test_web_app_ids_are_the_hash_of_their_address():
+    """Chromium's ID of an installed web app: SHA-256 twice, 32 hex digits as a to p."""
+    import hashlib
+    gen = load_generator()
+    for app, url in (("youtube-music", "https://music.youtube.com/?source=pwa"), ("whatsapp", "https://web.whatsapp.com/"),
+                     ("gmail", "https://mail.google.com/mail/?usp=installed_webapp"), ("outlook", "https://outlook.office.com/mail/"),
+                     ("claude", "https://claude.ai/"), ("chatgpt", "https://chatgpt.com/"), ("spotify", "https://open.spotify.com/?utm_source=pwa_install")):
+        digest = hashlib.sha256(hashlib.sha256(url.encode()).digest()).hexdigest()[:32]
+        app_id = "".join(chr(97 + int(c, 16)) for c in digest)
+        for browser in ("brave", "chrome"):
+            assert gen.ALIASES[("scalable/apps", f"{browser}-{app_id}-Default")] == ("scalable/apps", app)
 
 
 def test_symbolic_icons_are_one_colour_and_fills_only(theme):

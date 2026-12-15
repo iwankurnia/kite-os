@@ -42,6 +42,15 @@ def icons(tmp_path):
     return root, tmp_path / "cache"
 
 
+def test_another_name_of_a_picture_is_a_link(icons):
+    root, cache = icons
+    apps = root / "Third" / "scalable" / "apps"
+    (apps / "zbright.svg").symlink_to("bright.svg")
+    out = os.path.join(kdi.build("Third", str(cache), dirs=[str(root)]), "scalable", "applications")
+    assert os.path.islink(os.path.join(out, "zbright.svg")) and not os.path.islink(os.path.join(out, "bright.svg"))
+    assert open(os.path.join(out, "zbright.svg")).read() == open(os.path.join(out, "bright.svg")).read()
+
+
 def test_copy_of_a_third_party_theme(icons):
     root, cache = icons
     out = kdi.build("Third", str(cache), dirs=[str(root)])

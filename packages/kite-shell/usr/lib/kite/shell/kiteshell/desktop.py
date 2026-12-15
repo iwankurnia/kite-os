@@ -77,6 +77,7 @@ gi.require_version("GtkLayerShell", "0.1")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell, Pango, PangoCairo  # noqa: E402
 
+from . import appicon  # noqa: E402
 from . import desktopdata as data  # noqa: E402  (also puts KiteOS Files' modules on the path)
 from kitefiles import engine, names, selectmode, thumbs, trash  # noqa: E402
 
@@ -539,7 +540,7 @@ class Desktop:
                 item.app = app
                 item.name = app.get_name() or item.name
                 if app.get_icon() is not None:
-                    item.gicon = app.get_icon()
+                    item.gicon = appicon.of(app)
         item.is_picture = (not item.is_dir) and data.is_picture(item.content_type, item.name)
 
     # ------------------------------------------------------------- layout --
@@ -2152,7 +2153,7 @@ class Desktop:
                 apps.append(app)
         for app in apps[:8]:
             row = self.item(menu, app.get_display_name(), callback=lambda app=app: self.launch(app, item))
-            icon = app.get_icon()
+            icon = appicon.of(app)
             if icon is not None:
                 lead = row.get_child().get_children()[0]
                 lead.add(Gtk.Image.new_from_gicon(icon, Gtk.IconSize.MENU))

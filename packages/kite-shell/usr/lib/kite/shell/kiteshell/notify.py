@@ -98,6 +98,7 @@ from html import escape
 from html.parser import HTMLParser
 
 from . import appscope, notifyprefs
+from . import appicon
 
 BUS_NAME = "org.freedesktop.Notifications"
 OBJECT_PATH = "/org/freedesktop/Notifications"
@@ -287,7 +288,7 @@ def app_gicon(app_name="", desktop_entry="", app_icon=""):
             info = Gio.DesktopAppInfo.new(entry if entry.endswith(".desktop") else entry + ".desktop")
         except TypeError:
             info = None
-        found = info.get_icon() if info is not None else None
+        found = appicon.of(info)
     if found is None and app_icon:
         path = icon_path(app_icon)
         if path is not None:
@@ -313,7 +314,7 @@ def app_gicon(app_name="", desktop_entry="", app_icon=""):
                 names = {(info.get_display_name() or "").casefold(), (info.get_name() or "").casefold(),
                          desktop_id[:-8].casefold().rsplit(".", 1)[-1]}
                 if wanted in names and info.get_icon() is not None:
-                    found = info.get_icon()
+                    found = appicon.of(info)
                     break
             if found is not None:
                 break

@@ -46,6 +46,8 @@ only while something is being dragged over a button.
 import json
 import os
 
+from . import appicon
+
 # First-run pins: each entry is a list of desktop ids, the first installed
 # one is taken (ours, or the XFCE app it replaces while ours is not there).
 DEFAULT_PINS = (
@@ -1019,7 +1021,7 @@ class AppButton:
 
     def set_icon(self):
         Gtk = self.bar.Gtk
-        icon = self.info.get_icon() if self.info is not None else None
+        icon = appicon.of(self.info)
         if icon is None:
             for window in self.all_windows():
                 try:
@@ -1248,7 +1250,7 @@ class AppButton:
         self.bar.start_move(self.key)
         info = self.info
         if info is not None and info.get_icon() is not None:
-            button.drag_source_set_icon_gicon(info.get_icon())
+            button.drag_source_set_icon_gicon(appicon.of(info))
 
     def on_move_failed(self, _button, _context, _result):
         self.bar.cancel_move()                  # let go off the bar: nothing changes
@@ -1430,7 +1432,7 @@ class AppButton:
             for window in windows:
                 item = self.menu_row(window_label(window.get_name(), self.desktop_name(window), self.name()),
                                      "application-x-executable",
-                                     gicon=self.info.get_icon() if self.info is not None else None)
+                                     gicon=appicon.of(self.info))
                 if window.is_active():
                     item.get_style_context().add_class("current")
                 item.connect("activate", lambda _i, w=window: self.focus_from_list(w))
@@ -1439,7 +1441,7 @@ class AppButton:
         if self.info is not None:
             # First the app itself (its own icon): a new window, or open it.
             item = self.menu_row("New window" if windows else "Open %s" % self.name(),
-                                 gicon=self.info.get_icon())
+                                 gicon=appicon.of(self.info))
             item.connect("activate", lambda _i: self.launch(new_window=True))
             menu.append(item)
             pinned = self.key in self.bar.pins

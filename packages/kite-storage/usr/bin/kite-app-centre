@@ -848,7 +848,7 @@ def find_partitions():
 KITE_EXTRAS = (
     ("kite-phone", "KiteOS Phone",
      "Your Android phone's apps in windows on this computer, its status on the taskbar",
-     "phone", ["/usr/lib/kite/phone/kite-phone"]),
+     "kite-phone", ["/usr/lib/kite/phone/kite-phone"]),
     # (owner, 2026-12-13) Intel Wi-Fi cards that follow their firmware's
     # country table: a driver built by DKMS that follows the country set
     # in Settings > Network > Wi-Fi channels instead. (An extra without a
@@ -1236,7 +1236,22 @@ def clear(box):
         box.hide()
 
 
+def themed_icon(path):
+    """The name of the icon theme's own drawing of the app whose picture is PATH
+    (the catalogue's "gimp_gimp.png" is "package_icon-name"; a web app's is the
+    icon name), or None. hicolor does not count: that is the app's own again."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    theme = Gtk.IconTheme.get_default()
+    for name in (stem.partition("_")[2], stem):
+        found = theme.lookup_icon(name, 64, 0) if name and theme is not None else None
+        if found is not None and found.get_filename() and "/hicolor/" not in found.get_filename():
+            return name
+    return None
+
+
 def app_image(icon, size, fallback="application-x-executable"):
+    if icon and os.path.isabs(icon):
+        icon = themed_icon(icon) or icon
     if icon and os.path.isabs(icon) and os.path.exists(icon):
         try:
             scale = 1

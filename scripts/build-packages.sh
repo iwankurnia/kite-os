@@ -32,6 +32,12 @@ for src in "$REPO"/packages/*/; do
         esac
     done
 
+    # The icon theme is kept with its aliases as copies (a Windows checkout has
+    # no symlinks); in the package they are links to the one picture.
+    if [ -f "$root/usr/share/icons/KiteOS/index.theme" ]; then
+        python3 "$REPO/artwork/icons/kite-icons.py" "$root/usr/share/icons/KiteOS" >/dev/null
+    fi
+
     # Every file under /etc is a conffile (user edits survive upgrades).
     if [ -d "$root/etc" ]; then
         (cd "$root" && find etc -type f | sort | sed 's#^#/#') > "$root/DEBIAN/conffiles"

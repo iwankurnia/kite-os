@@ -12,16 +12,18 @@ Options:  --copies   aliases become small copies, not symlinks (a Windows
                      written this way)
           --list     print "directory/name" of every icon and alias, no files
 
-The look is a calm work-desktop set (owner, 2026-12-01: "more professional than
-playful"), keeping the hues and objects of his Android app family (files-android,
-docs/design/icon-2026-11/icons.py) but not its white-circle badges: every app
-icon is the object itself (folder, terminal window, page, calculator, gear ...)
-in two or three flat layers, each a gentle vertical gradient of one hue with the
-Files folder's pop (pop(): lighter and warmer at the top, richer at the bottom,
-never brown; a soft white band along the top of each main surface; owner,
-2026-12-02), small corner radii and a faint contact shadow about 1 px deep. Places are the
-Files folder with a sign in a darker amber; file types are a white page with a
-thin outline, a folded corner and ONE coloured sign; devices are slate objects.
+The look is the one of the taskbar's Start and Task view (owner, 2026-12-15),
+professional rather than playful: every coloured icon is the object itself in a
+few big rounded shapes, each a diagonal gradient between two neighbouring hues
+(TONES), at most one paler layer behind with a white gap round the front one,
+details in white, a light rim and a faint contact shadow about 1 px deep. Each
+app has its own tone (TONE_OF); folders are amber, devices slate and grey; file
+types are a white page with a thin outline, a folded corner and ONE coloured
+sign. The set goes as far as Windows' own (apps, Windows Tools, pages of
+Settings, devices, file types), also for apps KiteOS does not have: a program
+from App Centre that asks the theme for such a name gets it. The well-known apps
+of other makers are drawn in the same style (brand(), near the end); the names
+and trademarks are their owners', and an app not listed keeps its own icon.
 Bars and buttons use the symbolic set: 16 x 16, one colour, 1 px lines with
 round ends on the pixel grid, so it stays crisp at scale 1 (1366 x 768). GTK
 recolours only FILLS of a symbolic icon, so every line here is filled geometry
@@ -1390,11 +1392,14 @@ def lg(x1, y1, x2, y2, c1, c2):
 
 
 def shp(d, fill, opacity=1.0, transform=None, clip=None, stroke=None, sw=0.0, evenodd=False, cast=None,
-        band=None):
+        band=None, joined=False):
     """One shape. band: the soft white highlight along the top of a pop() surface;
-    None leaves it to coloured_svg() (main layers get it), False keeps it off."""
+    None leaves it to coloured_svg() (main layers get it), False keeps it off.
+    joined: the path is several pieces that overlap, so its light edge is drawn
+    from the whole silhouette (a stroke would show the seams)."""
     return {"d": d, "fill": fill, "opacity": opacity, "transform": transform, "clip": clip,
-            "stroke": stroke, "sw": sw, "evenodd": evenodd, "cast": cast, "band": band}
+            "stroke": stroke, "sw": sw, "evenodd": evenodd, "cast": cast, "band": band,
+            "joined": joined}
 
 
 # ── The folder's pop, for every colour (owner, 2026-12-02: "I want all icon in
@@ -1504,12 +1509,20 @@ def _paint(fill, defs):
                            f'<stop offset="0" stop-color="#FFFFFF" stop-opacity="{f(fill[1])}"/>'
                            '<stop offset=".6" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>')
         return f"url(#{gid})"
-    _, x1, y1, x2, y2, c1, c2 = fill
-    c1, c2 = vivid(c1), vivid(c2)
+    kind, x1, y1, x2, y2, c1, c2 = fill
+    if kind == "lg":                       # "final" (the apps' tones) is not boosted
+        c1, c2 = vivid(c1), vivid(c2)
     defs["out"].append(f'<linearGradient id="{gid}" gradientUnits="userSpaceOnUse" x1="{f(x1)}" y1="{f(y1)}" '
                        f'x2="{f(x2)}" y2="{f(y2)}"><stop offset="0" stop-color="{c1}"/>'
                        f'<stop offset="1" stop-color="{c2}"/></linearGradient>')
     return f"url(#{gid})"
+
+
+def _clip(d, defs):
+    cid = f"c{defs['clips']}"
+    defs["clips"] += 1
+    defs["out"].append(f'<clipPath id="{cid}"><path d="{d}"/></clipPath>')
+    return cid
 
 
 def _shape_el(s, defs, override=None):
@@ -1523,10 +1536,7 @@ def _shape_el(s, defs, override=None):
     if s["opacity"] != 1 and not override:
         attrs += f' opacity="{f(s["opacity"])}"'
     if s["clip"]:
-        cid = f"c{defs['clips']}"
-        defs["clips"] += 1
-        defs["out"].append(f'<clipPath id="{cid}"><path d="{s["clip"]}"/></clipPath>')
-        attrs += f' clip-path="url(#{cid})"'
+        attrs += f' clip-path="url(#{_clip(s["clip"], defs)})"'
     el = f"<path {attrs}/>"
     if s["transform"]:
         el = f'<g transform="{s["transform"]}">{el}</g>'
@@ -1577,6 +1587,11 @@ def coloured_svg(shapes, tint=SHADOW_TINT, frame=BIG_FRAME, offset=(0, 0), dy=SH
     for s in shapes:
         body += _shape_el(s, defs)
         if VIVIDNESS and s in shadow and not s["clip"] and s["fill"] != "none":
+            if s["joined"]:            # white over it, then the shape again a little lower: the rim stays light
+                body += _shape_el(dict(s, fill=("hl", (0, 0.45, 0.6, 0.75)[VIVIDNESS]), opacity=1), defs)
+                body += (f'<g clip-path="url(#{_clip(s["d"], defs)})"><g transform="translate(0.9 1.5)">'
+                         f'{_shape_el(s, defs)}</g></g>')
+                continue
             edge = dict(s, fill="none", stroke=("hl", (0, 0.45, 0.6, 0.75)[VIVIDNESS]), sw=3.4 if frame else 2.6,
                         clip=s["d"], opacity=1)
             body += _shape_el(edge, defs)
@@ -1590,7 +1605,7 @@ def coloured_svg(shapes, tint=SHADOW_TINT, frame=BIG_FRAME, offset=(0, 0), dy=SH
 
 
 def app(name, shapes, offset=(0, 0)):
-    coloured("scalable/apps", name, shapes, offset=offset)
+    coloured("scalable/apps", name, toned(shapes, TONE_OF.get(name, "kite")), offset=offset)
 
 
 def qpoly(points, r):
@@ -1643,9 +1658,6 @@ PAPER2 = "#F3F5F8"
 LINE = "#C3CAD5"
 LIGHT = "#E4E8EE"
 
-AMBER = "#E9A23B"
-AMBER_FRONT = "#F2B54E"
-AMBER_SIGN = "#B5700F"
 SLATE = "#3B4252"
 GREY = "#7C8799"
 BLUE = "#3D7BD9"
@@ -1655,129 +1667,557 @@ VIOLET = "#6B5BD6"
 TEAL = "#1E9C8B"
 CORAL = "#D9644F"
 ORANGE = "#D9762E"
-INDIGO = "#4F5BD5"
 
 # Apps -------------------------------------------------------------------
-# The folder, drawn the Fluent way (owner, 2026-12-02: the flat box with a brown
-# base read as weird): a back panel with a clear tab, a sheet of paper peeking out,
-# and a lighter front panel over it with a soft highlight along its top edge. Its
-# gradients are fixed and gentle (they do not follow VIVIDNESS), so the front never
-# turns brown at the bottom.
-FOLDER_BACK = rpoly([(29, 30), (47, 30), (52.5, 35.5), (79, 35.5), (79, 76), (29, 76)], [3, 2, 2, 3, 3.5, 3.5])
-FOLDER_FRONT = rrect(29, 44, 50, 32, 3.5)
-FOLDER_BACK_FILL = lg(0, 30, 0, 76, "#ECA83C", "#D98E22")
-FOLDER_FRONT_FILL = lg(0, 44, 0, 76, "#FFCD57", "#F3AC2C")
+# ── The apps, in the style of Start and Task view (owner, 2026-12-15: "redefine
+# all kite os app icon so it match kite os icon style like start menu and task
+# viewer", then "not the same color, I mean the vibe is the same", professional).
+# One recipe for every one of them:
+#   * the object itself, in a few big shapes with generous corners (R_APP), never
+#     a picture on a coloured tile;
+#   * each main shape runs from the top left to the bottom right between two
+#     neighbouring hues, as Start's blue to violet (front()); which pair is the
+#     app's own, from TONE_OF below;
+#   * at most one layer behind it, 45 % paler (behind()), with a white gap where
+#     the front covers it (gap()), as Task view's two cards;
+#   * details in white, at least 3 units thick, so they are there at 16 px; a
+#     second tone only where the thing has one (the sun behind the cloud);
+#   * everything inside 28 to 80, the frame Start's dots use.
+R_APP = 6.5
+WHOLE = (28, 28, 80, 80)
+TONES = {                                  # top left, bottom right: final colours, vivid() leaves them alone
+    "kite": ("#3D78D1", "#5340D2"),        # Start and Task view
+    "blue": ("#3F97E6", "#2C5CD0"),
+    "sky": ("#35B3E8", "#2470D2"),
+    "teal": ("#27B9A4", "#13759F"),
+    "green": ("#45BF74", "#128577"),
+    "amber": ("#FBC448", "#EE9127"),
+    "orange": ("#F79D43", "#DC5733"),
+    "coral": ("#F47E60", "#D0416A"),
+    "red": ("#F0655A", "#C22F50"),
+    "pink": ("#E36FA9", "#8C49CE"),
+    "violet": ("#9B72EA", "#5A3FCC"),
+    "slate": ("#5F6F8F", "#323B5A"),
+    "grey": ("#93A1B9", "#5B6888"),
+}
+TONE_OF = {name: tone for tone, names_ in {
+    "kite": "kite-automation kite-code kite-apps kite-todo preferences-desktop-font system-users",
+    "blue": "kite-scheduler kite-system-info kite-cloud kite-writer kite-cast kite-text kite-screenshot kite-weather kite-phone kite-firewall nm-device-wireless "
+            "web-browser help-browser utilities-log-viewer preferences-desktop-accessibility blueman "
+            "preferences-system-network preferences-desktop-remote-desktop",
+    "sky": "kite-screen-recorder kite-run internet-mail system-software-update preferences-desktop-display",
+    "teal": "kite-resources kite-3d-viewer kite-optimise kite-database kite-tasks kite-config kite-cleanup preferences-desktop-locale preferences-desktop-wallpaper "
+            "preferences-system-privacy",
+    "green": "kite-memory kite-recovery kite-performance kite-sheets kite-finance kite-calc kite-security kite-backup kite-games internet-group-chat preferences-system-power",
+    "amber": "kite-files kite-lock kite-notes kite-tips utilities-file-archiver preferences-desktop-notification",
+    "orange": "kite-slides kite-wallet kite-radio kite-clock kite-contacts kite-paint fwupd",
+    "coral": "kite-preview kite-calendar accessories-dictionary",
+    "red": "kite-tools kite-power kite-maps kite-recorder internet-news-reader",
+    "pink": "kite-photos kite-music preferences-desktop-theme preferences-desktop-multimedia",
+    "violet": "kite-notebook kite-podcasts kite-assistant kite-video kite-login-settings kite-feedback accessories-character-map multimedia-volume-control "
+              "preferences-desktop-screensaver preferences-system-network-vpn",
+    "slate": "kite-terminal kite-camera kite-drivers kiteos-install kite-magnifier preferences-desktop-keyboard "
+             "system-config-printer",
+    "grey": "kite-settings kite-generic kite-disks preferences-system-services preferences-desktop-mouse "
+            "preferences-desktop-touchpad",
+}.items() for name in names_.split()}
 
 
-def folder_shapes(front=FOLDER_FRONT, papers=True):
-    out = [shp(FOLDER_BACK, FOLDER_BACK_FILL, cast=True)]
-    if papers:
-        out += [shp(rrect(34, 37.5, 40, 16, 1.5), "#E6ECF3", cast=False),
-                shp(rrect(32.5, 40, 43, 14, 1.5), PAPER, cast=False)]
-    out += [shp(front, FOLDER_FRONT_FILL, cast=True),
-            shp(rrect(20, 40, 70, 6.2, 0), "#FFFFFF", 0.35, clip=front, cast=False)]
-    return out
+def front(d, box_=WHOLE, tone=None, **kw):
+    """A main shape in the app's tone (or another: a name of TONES, or two colours) across its box (x1, y1, x2, y2)."""
+    return shp(d, ("tone", box_, tone, 0.0), **kw)
 
 
-app("kite-files", folder_shapes())
-_win = rrect(27, 31, 54, 46, 4)
+def behind(d, box_=WHOLE, tone=None, pale=0.45, **kw):
+    """The layer behind: the same, 45 % paler."""
+    return shp(d, ("tone", box_, tone, pale), **kw)
+
+
+def toned(shapes, tone):
+    """The shapes with every "tone" fill worked out: an app's own is `tone`."""
+    def fill(v):
+        if not (isinstance(v, tuple) and v[0] == "tone"):
+            return v
+        pair = v[2] or tone
+        c1, c2 = pair if isinstance(pair, tuple) else TONES[pair]
+        return ("final", *v[1], mix(c1, "#FFFFFF", v[3]), mix(c2, "#FFFFFF", v[3]))
+    return [dict(s, fill=fill(s["fill"])) for s in shapes]
+
+
+def gap(d, back, w=2.5):
+    """The white gap round the front shape d, only where it covers the layer behind."""
+    return shp(d, W_, stroke=W_, sw=2 * w, clip=back, cast=False)
+
+
+def white(d, opacity=1.0, **kw):
+    """A detail on a main shape."""
+    return shp(d, W_, opacity, cast=False, **kw)
+
+
+def contacts(d):
+    """Gold contacts, of a card or a plug."""
+    return shp(d, "#FFC94F", cast=False)
+
+
+def layered(back, back_box, d, d_box, *details):
+    """The usual pair: a paler layer, the gap, the main shape, its white details."""
+    return [behind(back, back_box), gap(d, back), front(d, d_box), *details]
+
+
+_back = rpoly([(29, 31), (47, 31), (53, 37.5), (79, 37.5), (79, 70), (29, 70)], [6, 3.5, 3.5, 6, 6, 6])
+app("kite-files", layered(_back, (29, 31, 79, 70), rrect(28, 46, 52, 31.5, R_APP), (28, 46, 80, 77.5),
+                          white(line(47, 69, 61, 69, 3.4))))
 app("kite-terminal", [
-    shp(_win, hue(SLATE, 31, 77)),
-    shp(rrect(27, 31, 54, 8, 0), mix("#4D5568", "#FFFFFF", 0.06 * VIVIDNESS), clip=_win, cast=False),
-    shp(circle(32.5, 35, 1.4) + circle(37, 35, 1.4) + circle(41.5, 35, 1.4), "#8A93A6", cast=False),
-    shp(pline([(36, 50), (42.5, 56.5), (36, 63)], 3.6) + line(47, 63, 60, 63, 3.6), "#E6EAF0", cast=False)])
-_page = rpoly([(34, 27), (63, 27), (75, 39), (75, 81), (34, 81)], [3, 1, 1, 3, 3])
+    front(rrect(28, 32, 52, 44, 8), (28, 32, 80, 76)),
+    white(pline([(38, 45.5), (46.5, 54), (38, 62.5)], 5) + line(53, 62.5, 67, 62.5, 5))])
+# Text Editor: a page and the pencil that writes on it.
+_page = rrect(30, 28, 40, 52, R_APP)
+_pencil = rotp([(-5.2, -19), (5.2, -19), (5.2, 12), (0, 20.5), (-5.2, 12)], 45, (0, 0))
+_pencil = rpoly([(x + 65, y + 57) for x, y in _pencil], [3, 3, 1.5, 1.6, 1.5])
 app("kite-text", [
-    shp(_page, lg(0, 27, 0, 81, PAPER, PAPER2), stroke=LINE, sw=1.2, cast=True),
-    shp(rpoly([(63, 27), (75, 39), (65, 39), (63, 37)], [0.5, 0.5, 2, 2]), LIGHT, stroke=LINE, sw=1.2),
-    shp(line(41.5, 48, 67.5, 48, 3.2) + line(41.5, 56, 67.5, 56, 3.2) + line(41.5, 64, 67.5, 64, 3.2)
-        + line(41.5, 72, 58, 72, 3.2), BLUE)])
+    behind(_page, (30, 28, 70, 80)),
+    white(line(39, 40, 61, 40, 4) + line(39, 50, 55, 50, 4) + line(39, 60, 47, 60, 4)),
+    gap(_pencil, _page), front(_pencil, (50, 42, 79, 72), tone="orange")])
 app("kite-calc", [
-    shp(rrect(33, 27, 42, 54, 4), hue(GREEN, 27, 81)),
-    shp(rrect(38, 32, 32, 12, 2), "#E3F3EA", cast=False),
-    shp(line(57, 38, 65, 38, 2.4), GREEN, cast=False),
-    shp("".join(rrect(x, y, 8, 6.5, 1.5) for x in (38, 50, 62) for y in (50, 59.5, 69)), W_, 0.92, cast=False)])
+    front(rrect(32, 28, 44, 52, 8), (32, 28, 76, 80)),
+    white(rrect(39, 35, 30, 11, 3.2)),
+    white("".join(circle(x, y, 3.7) for x in (42.7, 54, 65.3) for y in (55.5, 67.5)))])
+_corners = "".join(rline(rotp([(31, 42.5), (31, 31), (42.5, 31)], a, (54, 54)), 5, 6) for a in (0, 90, 180, 270))
 app("kite-screenshot", [
-    shp("".join(rline(rotp([(30, 40), (30, 30), (40, 30)], a, (54, 54)), 2.5, 4.4) for a in (0, 90, 180, 270)),
-        hue(BLUE, 28, 80)),
-    shp(rrect(38, 41, 32, 26, 3), hue(mix(BLUE, "#FFFFFF", 0.55), 41, 67), cast=True),
-    shp(circle(54, 54, 7), W_, 0.9, cast=False),
-    shp(circle(54, 54, 4.2), BLUE, cast=False)])
-app("kite-settings", [
-    shp(gear(54, 54, 25, 19.5, 8, 8, top=0.32, root=0.6, r=1.2, turn=22.5), hue(GREY, 29, 79))])
+    behind(_corners, joined=True), front(rrect(39, 41, 30, 26, R_APP), (39, 41, 69, 67)), white(circle(54, 54, 6))])
+app("kite-settings", [front(gear(54, 54, 26, 20, 8, 8.5, top=0.42, root=0.68, r=2.4, turn=22.5))])
 app("kite-tasks", [
-    shp(rrect(49, 66, 10, 9, 0) + rrect(40, 74, 28, 4.5, 2), hue("#8A93A6", 66, 79)),
-    shp(rrect(26, 28, 56, 40, 3.5), hue(SLATE, 28, 68)),
-    shp(rrect(29.5, 31.5, 49, 33, 1.5), W_, cast=False),
-    shp(pline([(34, 50), (42, 50), (46.5, 40.5), (54, 59.5), (58.5, 47), (64, 50), (74, 50)], 3), RED, cast=False)])
+    behind(rrect(49.5, 64, 9, 12, 0) + line(43, 77, 65, 77, 6), (40, 64, 68, 80), tone="grey", pale=0.2, joined=True),
+    front(rrect(28, 29, 52, 39, 8), (28, 29, 80, 68)),
+    white(pline([(36, 49.5), (43, 49.5), (48.5, 39.5), (57, 58.5), (62, 49.5), (72, 49.5)], 4.2))])
 app("kite-apps", [
-    shp(arc(54, 44.5, 9.5, -90, 90, 4), hue(INDIGO, 33, 46, back=True)),
-    shp(rpoly([(31, 44), (77, 44), (74, 80), (34, 80)], [2.5, 2.5, 3.5, 3.5]), hue(INDIGO, 44, 80)),
-    shp(line(54, 53, 54, 70, 4) + pline([(47.5, 63.5), (54, 70), (60.5, 63.5)], 4), W_, cast=False)])
+    behind(arc(54, 43, 10.5, -90, 90, 5.5) + rrect(40.75, 43, 5.5, 8, 0) + rrect(61.75, 43, 5.5, 8, 0),
+           (40, 29, 68, 50), joined=True),
+    front(rpoly([(29.5, 44), (78.5, 44), (75.5, 80), (32.5, 80)], [5, 5, 8, 8]), (29.5, 44, 78.5, 80)),
+    white(line(54, 52.5, 54, 70.5, 5) + pline([(46, 63), (54, 71), (62, 63)], 5))])
 app("kite-drivers", [
-    shp("".join(line(*a, *b, 3.4) for v in (45, 54, 63)
-                for a, b in (((v, 28.5), (v, 36)), ((v, 72), (v, 79.5)), ((28.5, v), (36, v)), ((72, v), (79.5, v)))),
-        hue("#9AA3B2", 28, 80)),
-    shp(rrect(34, 34, 40, 40, 4), hue(SLATE, 34, 74)),
-    shp(rrect(44, 44, 20, 20, 2.5), hue(ORANGE, 44, 64), cast=False)])
+    behind("".join(line(*a, *b, 5) for v in (44, 54, 64)
+                   for a, b in (((v, 30.5), (v, 77.5)), ((30.5, v), (77.5, v)))), tone="grey", pale=0.2, joined=True),
+    front(rrect(35.5, 35.5, 37, 37, 7), (35.5, 35.5, 72.5, 72.5)),
+    front(rrect(45.5, 45.5, 17, 17, 4), (45, 45, 63, 63), tone="orange", cast=False)])
 app("kite-lock", [
-    shp(arc(54, 43.5, 11, -90, 90, 5) + line(43, 43.5, 43, 51, 5) + line(65, 43.5, 65, 51, 5),
-        hue("#9AA3B2", 30, 52)),
-    shp(rrect(32, 49, 44, 32, 4), hue(VIOLET, 49, 81)),
-    shp(circle(54, 62, 4) + rrect(52.2, 62.5, 3.6, 9, 1.8), W_, cast=False)], (0, -1.5))
-app("kite-power", [
-    shp(rrect(28, 28, 52, 52, 4), hue("#F4F5F7", 28, 80), stroke=LINE, sw=1.2, cast=True),
-    shp(arc(54, 56, 14, 40, 320, 5) + line(54, 37, 54, 54, 5), RED, cast=False)])
-app("kite-login-settings", [
-    shp(rrect(28, 28, 52, 52, 4), hue("#F4F5F7", 28, 80), stroke=LINE, sw=1.2, cast=True),
-    shp(circle(54, 46, 8.5), hue(VIOLET, 37, 55), cast=False),
-    shp("M38.5,74.5 H69.5 C70.8,74.5 71.7,73.3 71.3,72 C69.3,64.6 62.4,59 54,59 C45.6,59 38.7,64.6 36.7,72 "
-        "C36.3,73.3 37.2,74.5 38.5,74.5 Z", hue(VIOLET, 59, 75), cast=False)])
+    behind(arc(54, 42, 11.5, -90, 90, 6) + rrect(39.5, 42, 6, 12, 0) + rrect(62.5, 42, 6, 12, 0), (39, 28, 69, 52), tone="grey", pale=0.1, joined=True),
+    front(rrect(31, 48, 46, 32, 8), (31, 48, 77, 80)),
+    white(circle(54, 61, 4.4) + line(54, 62, 54, 69, 4))])
+app("kite-power", [front(arc(54, 55, 20.5, 38, 322, 8) + line(54, 32, 54, 52, 8), joined=True)])
+# The account behind the sign-in page: a person on a paler disc.
+_disc = circle(54, 54, 26)
+_bust = "M28,86 C28,70 40,62.5 54,62.5 C68,62.5 80,70 80,86 Z"
+PERSON = [behind(_disc), front(circle(54, 46, 10), (36, 36, 78, 80), cast=False),
+          front(_bust, (36, 36, 78, 80), clip=_disc, cast=False)]
+app("kite-login-settings", PERSON)
+# Any app without an icon of its own: Start's four, as app tiles, the last one paler.
 app("kite-generic", [
-    shp(rrect(30, 30, 48, 48, 4), hue(GREY, 30, 78)),
-    shp("".join(rrect(x, y, 13, 13, 2) for x in (38, 57) for y in (38, 57)), W_, 0.9, cast=False)])
-# Preview (kite-preview, 2026-12-03: pictures and PDFs in one app): the Text
-# Editor's white page, its corner folded, standing behind the old Images print
-# in coral, so it reads as "a picture and a document" down to 16 px. The old
-# name kite-images, and image-viewer, are now this picture.
-_pv_page = rpoly([(44, 26), (69, 26), (80, 37), (80, 72), (44, 72)], [3, 1, 1, 3, 3])
-_pv_photo = rrect(28, 46, 42, 34, 4)
+    front("".join(rrect(x, y, 23.5, 23.5, R_APP) for x, y in ((29, 29), (55.5, 29), (29, 55.5)))),
+    behind(rrect(55.5, 55.5, 23.5, 23.5, R_APP), (55.5, 55.5, 79, 79))])
+# Preview (kite-preview, 2026-12-03: pictures and PDFs in one app): a page with
+# a picture in front of it. The old name kite-images, and image-viewer, too.
+_pv_page = rrect(43, 28, 36, 44, R_APP)
+_pv_photo = rrect(28, 44, 43, 35, R_APP)
 app("kite-preview", [
-    shp(_pv_page, lg(0, 26, 0, 72, PAPER, PAPER2), stroke=LINE, sw=1.2, cast=True),
-    shp(rpoly([(69, 26), (80, 37), (71, 37), (69, 35)], [0.5, 0.5, 2, 2]), LIGHT, stroke=LINE, sw=1.2),
-    shp(line(50, 34, 63, 34, 3) + line(50, 41, 74, 41, 3), BLUE, cast=False),
-    shp(_pv_photo, hue(CORAL, 46, 80)),
-    shp("M26,82 L26,74 L39,63 L49,71 L54,67 L72,80 L72,82 Z", W_, 0.85, clip=_pv_photo, cast=False),
-    shp(circle(58, 55, 3.8), "#F6D9A8", cast=False)])
-app("kite-weather", [
-    shp(circle(44.5, 44, 11), hue("#E9A93B", 33, 55)),
-    shp(circle(46, 63, 9.5) + circle(59.5, 56, 12.5) + circle(71, 63, 9.5) + rrect(46, 59, 25, 13.5, 0),
-        hue("#6E9FE0", 43.5, 72.5))], (0, -1))
-_mv = hue(VIOLET, 31, 75)
+    behind(_pv_page, (43, 28, 79, 72), tone="blue"), white(line(51, 36.5, 70, 36.5, 3.6)),
+    gap(_pv_photo, _pv_page), front(_pv_photo, (28, 44, 71, 79)),
+    white("M26,82 L26,74.5 L38.5,62.5 Q40.5,60.8 42.5,62.6 L49,68.5 L52.6,65.3 Q54.6,63.8 56.6,65.4 L73,79 L73,82 Z",
+          clip=_pv_photo),
+    white(circle(58.5, 54.5, 4))])
+_sun = circle(45, 43, 13)
+_cloud = circle(43, 64, 11) + circle(57.5, 57, 14.5) + circle(70, 65.5, 9.5) + rrect(43, 60, 27, 15, 0)
+app("kite-weather", [front(_sun, (32, 30, 58, 56), tone="amber"), gap(_cloud, _sun), front(_cloud, (32, 43, 80, 75), joined=True)])
 app("kite-music", [
-    shp(ellipse(41, 67, 7.2, 5.6, -20) + ellipse(67, 62, 7.2, 5.6, -20)
-        + rrect(43.4, 40, 4, 25, 1) + rrect(69.4, 35, 4, 25, 1)
-        + rpoly([(43.4, 38.5), (73.4, 32.3), (73.4, 41), (43.4, 47.2)], 1.2), _mv)], (0, 0.5))
-FRAME = rrect(27, 32, 54, 44, 4)
+    front(ellipse(39, 70, 9.5, 8, -18) + ellipse(68, 64.5, 9.5, 8, -18)
+          + rrect(42.6, 38, 6, 32, 0) + rrect(71.6, 33, 6, 32, 0)
+          + rpoly([(42.6, 35.5), (77.6, 28.8), (77.6, 41.5), (42.6, 48.2)], [4, 4, 1, 1]), (29, 29, 78, 78), joined=True)])
+_reel = rrect(28, 31, 52, 46, 8)
 app("kite-video", [
-    shp(FRAME, hue(TEAL, 32, 76)),
-    shp("".join(rrect(x, y, 5, 4, 1) for x in (32.5, 42, 51.5, 61, 70.5) for y in (35.5, 68.5)), W_, 0.85,
-        cast=False),
-    shp(qpoly([(48.5, 46), (48.5, 62), (62, 54)], 2), W_, cast=False)])
+    front(_reel, (28, 31, 80, 77)),
+    white("".join(rrect(x, y, 5.5, 5.5, 1.7) for x in (32, 70.5) for y in (37, 51.25, 65.5)), 0.85),
+    white(rpoly([(46.5, 42.5), (46.5, 65.5), (65.5, 54)], 3))])
+# Phone (kite-phone, an extra): the phone in front of one of its apps as a
+# window. Here, not in kite-phone, so App Centre shows it before it is installed.
+_ph_win = rrect(28, 32, 42, 38, R_APP)
+_ph = rrect(51, 28, 28, 52, 7.5)
+app("kite-phone", layered(_ph_win, (28, 32, 70, 70), _ph, (51, 28, 79, 80), white(line(60.5, 72, 69.5, 72, 3.6)),
+                          white(line(35.5, 40.5, 42, 40.5, 3.6))))
+_paper_in = rrect(38, 28, 32, 24, 5)
+_prn = rrect(28, 42, 52, 29, 7.5)
+_paper_out = rrect(38, 58, 32, 22, 5)
+app("system-config-printer", [
+    behind(_paper_in, (38, 28, 70, 52), tone="blue"), gap(_prn, _paper_in), front(_prn, (28, 42, 80, 71)),
+    gap(_paper_out, _prn), behind(_paper_out, (38, 58, 70, 80), tone="blue", pale=0.3),
+    white(line(45.5, 66, 62.5, 66, 3.4) + line(45.5, 73, 56, 73, 3.4)), white(circle(71.5, 50, 2.6))])
+app("nm-device-wireless", [
+    behind(arc(54, 74, 33.5, -43, 43, 7.5), (30, 36, 78, 52), joined=True),
+    front(circle(54, 71.5, 6.5) + arc(54, 74, 19, -43, 43, 7.5), (40, 50, 68, 78), joined=True)])
 
-# Camera (kite-camera, 2026-12-03): a slate camera body (the Terminal's calm
-# slate, not the graphite of the device icon) with a light lens rim, blue
-# glass and a small red light, so it reads as "a camera that records" down
-# to 16 px. Its symbolic set: the shutter bar's timer and camera switch, and
+# The rest of a complete set, name for name what Windows ships (owner, 2026-12-15:
+# "make the icon as complete as windows"): its accessories, its tools, the pages
+# of its Settings. KiteOS has no app yet for some of them; the freedesktop names
+# mean that an app from App Centre which asks the theme for one gets it.
+def disc(r=25.5, **kw):
+    return front(circle(54, 54, r), **kw)
+
+
+def monitor(*details):
+    """A screen on its paler stand."""
+    return [behind(rrect(49.5, 64, 9, 12, 0) + line(43, 77, 65, 77, 6), (40, 64, 68, 80), tone="grey", pale=0.2, joined=True),
+            front(rrect(28, 29, 52, 39, 8), (28, 29, 80, 68)), *details]
+
+
+def bubble(x, y, w, h, r, tail):
+    """A speech bubble; tail is the x of its point, under the bottom edge."""
+    d = 1 if tail > x + w / 2 else -1
+    return rrect(x, y, w, h, r) + rpoly([(tail - 11 * d, y + h - 4), (tail, y + h - 4), (tail, y + h + 8)], [0, 1, 1.5])
+
+
+def spark(cx, cy, r, k=0.3):
+    """A four-pointed star with hollow sides."""
+    p = [polar(cx, cy, r, a) for a in (0, 90, 180, 270)]
+    q = [polar(cx, cy, r * k, a) for a in (45, 135, 225, 315)]
+    return "M" + pt(*p[0]) + "".join(f"Q{pt(*q[i])} {pt(*p[(i + 1) % 4])}" for i in range(4)) + "Z"
+
+
+SHIELD = rpoly([(54, 27.5), (78, 35), (78, 55), (71, 69), (54, 80.5), (37, 69), (30, 55), (30, 35)],
+               [6, 7, 9, 10, 8, 10, 9, 7])
+TICK = pline([(43, 54.5), (51, 62.5), (66, 46.5)], 6)
+
+
+def shield(*details):
+    return [front(SHIELD, (30, 28, 78, 80)), *details]
+
+
+# accessories
+_cal = rrect(28, 33, 52, 46, 8)
+app("kite-calendar", [
+    front(_cal, (28, 33, 80, 79)), behind("M28 46V41A8 8 0 0 1 36 33H72A8 8 0 0 1 80 41V46Z", (28, 33, 80, 46), cast=False),
+    front(line(41, 30.5, 41, 38, 5) + line(67, 30.5, 67, 38, 5), (38, 28, 70, 41)),
+    white("".join(circle(x, y, 3.5) for x, y in ((54, 56), (67, 56), (41, 68), (54, 68))))])
+app("kite-clock", [disc(), white(pline([(54, 39.5), (54, 55), (64.5, 61)], 5.5))])
+_env = rrect(28, 34, 52, 41, 8)
+app("internet-mail", [
+    front(_env, (28, 34, 80, 75)),
+    behind("M28 42A8 8 0 0 1 36 34H72A8 8 0 0 1 80 42L58.5 58.5Q54 62 49.5 58.5Z", (28, 34, 80, 61), cast=False),
+    white(pline([(28, 42), (49.8, 58.8)], 3) + pline([(58.2, 58.8), (80, 42)], 3) + arc(54, 53.4, 6.9, 142, 218, 3),
+          clip=_env)])
+_book = rrect(33, 28, 44, 52, 8)
+app("kite-contacts", [
+    behind("".join(line(31, y, 39, y, 5) for y in (40, 54, 68)), (28, 37, 40, 71)),
+    front(_book, (33, 28, 77, 80)),
+    white(circle(55, 46.5, 6.8) + "M41.5 69.5C42 61.5 47.5 57.5 55 57.5C62.5 57.5 68 61.5 68.5 69.5Q68.5 71 67 71H43Q41.5 71 41.5 69.5Z")])
+_map = rpoly([(28, 44), (45, 39), (63, 45), (80, 40), (80, 74), (63, 79), (45, 73), (28, 78)], [4, 1, 1, 4, 4, 1, 1, 4])
+_pin = "M54 70C46 60.5 39 53 39 43.5A15 15 0 0 1 69 43.5C69 53 62 60.5 54 70Z"
+app("kite-maps", [behind(_map, (28, 39, 80, 79), tone="green", pale=0.35), gap(_pin, _map), front(_pin, (39, 28.5, 69, 70)), white(circle(54, 43.5, 5.6))])
+app("web-browser", [
+    disc(), white(ring(54, 54, 19.5, 3.4) + line(35, 54, 73, 54, 3.4)
+                  + arc(40.5, 54, 23.6, 34.5, 145.5, 3.4) + arc(67.5, 54, 23.6, 214.5, 325.5, 3.4))])
+app("internet-group-chat", [
+    behind(bubble(28, 30, 38, 28, 8, 35), (28, 30, 66, 66), joined=True),
+    gap(bubble(40, 42, 40, 29, 8, 73), bubble(28, 30, 38, 28, 8, 35)),
+    front(bubble(40, 42, 40, 29, 8, 73), (40, 42, 80, 79), joined=True),
+    white("".join(circle(x, 56.5, 3.1) for x in (50.5, 60, 69.5)))])
+app("internet-news-reader", [
+    behind(rrect(60, 40, 20, 38, R_APP), (60, 40, 80, 78)), gap(rrect(28, 30, 44, 48, 8), rrect(60, 40, 20, 38, R_APP)),
+    front(rrect(28, 30, 44, 48, 8), (28, 30, 72, 78)),
+    white(rrect(36, 38, 28, 13, 3) + line(38, 59, 62, 59, 4) + line(38, 68.5, 54, 68.5, 4))])
+_note = "M36 29H72A8 8 0 0 1 80 37V60L61 79H36A8 8 0 0 1 28 71V37A8 8 0 0 1 36 29Z"
+app("kite-notes", [
+    front(_note, (28, 29, 80, 79)), behind("M80 60L61 79V67A7 7 0 0 1 68 60Z", (61, 60, 80, 79), cast=False),
+    white(line(39, 43, 69, 43, 4.4) + line(39, 54, 57, 54, 4.4))])
+app("kite-todo", [
+    front(rrect(29, 29, 50, 50, 9), (29, 29, 79, 79)),
+    white(pline([(37.5, 43), (42, 47.5), (49, 39)], 4.6) + line(56.5, 43.5, 70, 43.5, 4.6)
+          + pline([(37.5, 62), (42, 66.5), (49, 58)], 4.6) + line(56.5, 62.5, 70, 62.5, 4.6))])
+PALETTE = ("M54 28.5C38.5 28.5 28 39.5 28 54C28 68.5 39 79.5 53 79.5C58 79.5 60 76.6 59.5 73C58.8 68.5 61.5 65.5 66 65.5"
+           "H71C77 65.5 80 61 80 55C80 39.5 69 28.5 54 28.5Z")
+_wells = "".join(circle(x, y, 4.3) for x, y in ((40, 56), (44.5, 43), (57.5, 38.8), (69, 47.5)))
+app("kite-paint", [
+    behind(PALETTE, tone="violet"), white(circle(39.5, 56, 4) + circle(43.5, 43.5, 4) + circle(55.5, 38.8, 4)),
+    gap(line(75.5, 36, 60, 56, 7) + "M62 53.5C55.5 50.5 49.5 55 49.5 62C49.5 66 47.5 68.5 45 69.5C55 73.5 67 69 66.5 57Z", PALETTE),
+    front(line(75.5, 36, 60, 56, 7) + "M62 53.5C55.5 50.5 49.5 55 49.5 62C49.5 66 47.5 68.5 45 69.5C55 73.5 67 69 66.5 57Z",
+          (45, 32, 79, 72), joined=True)])
+app("kite-recorder", [
+    behind(arc(54, 50, 20, 90, 270, 6) + line(54, 70, 54, 77, 6) + line(45, 77, 63, 77, 6), (31, 47, 77, 80), tone="grey", pale=0.2, joined=True),
+    front(rrect(43, 28, 22, 35, 11), (43, 28, 65, 63))])
+app("accessories-dictionary", [
+    behind(rrect(32, 30, 45, 50, 8), (32, 30, 77, 80)), white(line(42, 74, 77, 74, 4)),
+    front("M40 28H70A7 7 0 0 1 77 35V68H40A8 8 0 0 0 32 76V36A8 8 0 0 1 40 28Z", (32, 28, 77, 76)),
+    white(pline([(46, 58.5), (54.5, 38), (63, 58.5)], 4.6) + line(49.5, 52, 59.5, 52, 4))])
+app("accessories-character-map", [
+    front(rrect(29, 29, 50, 50, 9), (29, 29, 79, 79)),
+    white(arc(54, 51, 12.5, 205, 515, 5.4) + pline([polar(54, 51, 12.5, 205), (48.5, 67.5), (40, 67.5)], 5.4)
+          + pline([polar(54, 51, 12.5, 155), (59.5, 67.5), (68, 67.5)], 5.4))])
+_zip = rrect(28, 46, 52, 31.5, R_APP)
+app("utilities-file-archiver", layered(
+    _back, (29, 31, 79, 70), _zip, (28, 46, 80, 77.5),
+    white("".join(rrect(x, y, 5, 4.2, 1) for x, y in ((49, 46), (54, 50.2), (49, 54.4), (54, 58.6))) + rrect(49, 64, 10, 9, 3))))
+_pad = ("M41 37H67C75 37 80 46 80 63C80 70 77.5 73 73.5 73C68 73 66 64 61.5 64H46.5C42 64 40 73 34.5 73"
+        "C30.5 73 28 70 28 63C28 46 33 37 41 37Z")
+app("kite-games", [
+    front(_pad, (28, 37, 80, 73)), white(line(37.5, 50.5, 47.5, 50.5, 4.4) + line(42.5, 45.5, 42.5, 55.5, 4.4)
+                                         + circle(64, 54, 3.2) + circle(70, 47, 3.2))])
+app("kite-tips", [
+    behind(rrect(45, 66, 18, 14, 5), (45, 66, 63, 80), tone="grey", pale=0.1),
+    gap("M54 28A19.5 19.5 0 0 0 42 62.8C43.8 64.3 44.5 66 44.5 68H63.5C63.5 66 64.2 64.3 66 62.8A19.5 19.5 0 0 0 54 28Z",
+        rrect(45, 66, 18, 14, 5)),
+    front("M54 28A19.5 19.5 0 0 0 42 62.8C43.8 64.3 44.5 66 44.5 68H63.5C63.5 66 64.2 64.3 66 62.8A19.5 19.5 0 0 0 54 28Z",
+          (34, 28, 74, 68)), white(arc(54, 47.5, 11, -80, -10, 4.4))])
+app("help-browser", [disc(), white(arc(54, 47.5, 8.2, -85, 140, 5.6) + pline([polar(54, 47.5, 8.2, 140), (54, 57.5)], 5.6)
+                                   + circle(54, 67, 3.6))])
+_fb = bubble(28, 31, 52, 38, 9, 41)
+app("kite-feedback", [front(_fb, (28, 31, 80, 77), joined=True), white(spark(54, 50, 14.5))])
+
+# tools
+_wall = "".join(rrect(x, y, w, 7, 1.8) for x, y, w in (
+    (39, 39.5, 13), (55, 39.5, 14), (39, 49.5, 6), (48, 49.5, 12), (63, 49.5, 6), (41.5, 59.5, 10.5), (55, 59.5, 11.5)))
+# KiteOS Firewall (kite-firewall, an extra): here, so App Centre shows it before it is installed.
+app("kite-firewall", shield(white(_wall)))
+app("kite-security", shield(white(TICK)))
+app("preferences-system-network-vpn", shield(white(circle(54, 49.5, 6) + rpoly([(51, 52), (57, 52), (59.5, 66), (48.5, 66)], 1.8))))
+app("kite-disks", [
+    behind(rpoly([(37, 33), (71, 33), (80, 56), (28, 56)], [6, 6, 3, 3]), (28, 33, 80, 56)),
+    gap(rrect(28, 51, 52, 25, 8), rpoly([(37, 33), (71, 33), (80, 56), (28, 56)], [6, 6, 3, 3])),
+    front(rrect(28, 51, 52, 25, 8), (28, 51, 80, 76)), white(line(37.5, 63.5, 54, 63.5, 4.4) + circle(70, 63.5, 3.4))])
+_head = rpoly(rotp([(45, 52), (63, 52), (70, 79), (38, 79)], 40, (54, 54)), [4, 4, 5, 5])
+app("kite-cleanup", [
+    behind(line(74, 31, 58, 50, 7), (55, 28, 78, 53), tone="orange", pale=0.1), gap(_head, line(74, 31, 58, 50, 7)), front(_head, (28, 46, 66, 80)),
+    white(pline(rotp([(50, 62), (47.5, 73)], 40, (54, 54)), 3.4) + pline(rotp([(58, 62), (60.5, 73)], 40, (54, 54)), 3.4)),
+    front(spark(38, 39, 10.5), (29, 30, 48, 48), tone="amber")])
+app("kite-backup", [
+    front(arc(55, 54, 21.5, -62, 225, 7) + rpoly([(28.5, 34.5), (46.5, 37.5), (33, 52.5)], 2), joined=True),
+    behind(pline([(55, 42.5), (55, 55), (63.5, 60)], 6), (50, 40, 67, 63), joined=True)])
+def _turning(a0, a1, r=20, w=7.5, tip=11, half=10):
+    """A turning arrow round the middle, clockwise from a0 to its head's foot at a1."""
+    e, t = polar(54, 54, r, a1), math.radians(a1)
+    d, n = (math.cos(t), math.sin(t)), (math.sin(t), -math.cos(t))
+    return arc(54, 54, r, a0, a1, w) + rpoly([(e[0] + tip * d[0], e[1] + tip * d[1]), (e[0] + half * n[0], e[1] + half * n[1]),
+                                              (e[0] - half * n[0], e[1] - half * n[1])], [2, 2, 2])
+
+
+app("system-software-update", [
+    front(_turning(-70, 62), (32, 28, 80, 70), joined=True), behind(_turning(110, 242), (28, 38, 76, 80), pale=0.35, joined=True)])
+app("fwupd", [
+    behind("".join(line(*a, *b, 5) for v in (44, 54, 64)
+                   for a, b in (((v, 30.5), (v, 77.5)), ((30.5, v), (77.5, v)))), tone="grey", pale=0.2, joined=True),
+    front(rrect(35.5, 35.5, 37, 37, 7), (35.5, 35.5, 72.5, 72.5)),
+    white(line(54, 46, 54, 63.5, 5) + pline([(46.5, 52.5), (54, 45), (61.5, 52.5)], 5))])
+app("utilities-log-viewer", [
+    behind(rrect(30, 28, 40, 50, R_APP), (30, 28, 70, 78)),
+    white(line(39, 39.5, 61, 39.5, 4) + line(39, 49.5, 48, 49.5, 4) + line(39, 59.5, 45, 59.5, 4)),
+    gap(circle(62, 60, 14) + line(71, 69, 77, 75, 7), rrect(30, 28, 40, 50, R_APP)),
+    front(circle(62, 60, 14) + circle(62, 60, 7.8, hole=True) + line(72, 70, 76.5, 74.5, 7), (48, 46, 80, 78), tone="slate", joined=True)])
+_sg = gear(66, 65, 13.5, 9.8, 7, 4.4, top=0.42, root=0.68, r=1.4)
+_bg = gear(47, 47, 19, 14, 8, 6.2, top=0.42, root=0.68, r=1.8, turn=22.5)
+app("preferences-system-services", [behind(_sg, (52, 51, 80, 79)), gap(_bg, _sg), front(_bg, (28, 28, 66, 66))])
+app("kite-config", [
+    front(rrect(29, 29, 50, 50, 9), (29, 29, 79, 79)),
+    white("".join(line(x, 39.5, x, 68.5, 4) for x in (41, 54, 67)) + circle(41, 60, 5.6) + circle(54, 47, 5.6) + circle(67, 57, 5.6))])
+app("preferences-desktop-remote-desktop", monitor(
+    white(pline([(40, 38.5), (47.5, 46), (40, 53.5)], 5) + pline([(67, 43.5), (59.5, 51), (67, 58.5)], 5))))
+app("kite-magnifier", [
+    behind(circle(48.5, 48.5, 14.5), (34, 34, 63, 63), tone="sky", cast=False),
+    front(ring(48.5, 48.5, 17, 7) + line(62.5, 62.5, 75, 75, 8.5), joined=True)])
+
+# the pages of Settings
+app("multimedia-volume-control", [
+    front(rpoly([(28, 45), (38, 45), (53, 32), (53, 76), (38, 63), (28, 63)], [5, 2, 4, 4, 2, 5]), (28, 32, 53, 76)),
+    behind(arc(52, 54, 13, 48, 132, 6) + arc(52, 54, 24.5, 46, 134, 6), (58, 34, 80, 74), joined=True)])
+app("preferences-desktop-accessibility", [
+    disc(), white(circle(54, 39.5, 4.6) + line(40, 48.5, 68, 48.5, 5) + line(54, 49, 54, 57, 7)
+                  + line(52.8, 57, 47, 69.5, 5) + line(55.2, 57, 61, 69.5, 5))])
+app("preferences-desktop-font", [
+    front(pline([(31.5, 74), (43.5, 34), (55.5, 74)], 7.5) + line(37, 61, 50, 61, 7), (28, 30, 60, 78), joined=True),
+    behind(ring(68.5, 68, 6, 5) + line(75.5, 60.5, 75.5, 75.5, 5), (59, 58, 79, 79), joined=True)])
+app("preferences-desktop-keyboard", [
+    front(rrect(26.5, 36, 55, 36, 8), (27, 36, 81, 72)),
+    white("".join(rrect(x, y, 5.6, 5.6, 1.7) for y in (43, 51.5) for x in (33.5, 42.3, 51.2, 60.1, 68.9))
+          + rrect(42.3, 60, 23.4, 5.4, 2))])
+_la, _lb = bubble(28, 29, 36, 30, 8, 35), bubble(43, 43, 37, 29, 8, 73)
+app("preferences-desktop-locale", [
+    behind(_la, (28, 29, 64, 67), joined=True), white(line(36, 38, 56, 38, 3.8)),
+    gap(_lb, _la), front(_lb, (43, 43, 80, 80), joined=True),
+    white(pline([(54, 65.5), (61.5, 49.5), (69, 65.5)], 4.4) + line(57, 60.5, 66, 60.5, 3.8))])
+app("preferences-desktop-multimedia", [disc(), white(rpoly([(46.5, 41), (46.5, 67), (68, 54)], 3.4))])
+_moon = "M57.5 38.5A11.5 11.5 0 1 0 64 53A9.5 9.5 0 0 1 57.5 38.5Z"
+app("preferences-desktop-screensaver", monitor(white(_moon, transform="translate(1.5 -1)")))
+app("preferences-desktop-display", monitor(
+    white(circle(54, 48.5, 5.6) + "".join(line(*polar(54, 48.5, 10.5, a), *polar(54, 48.5, 12.8, a), 3.4) for a in range(0, 360, 45)))))
+_scr = rrect(28, 29, 52, 39, 8)
+app("preferences-desktop-wallpaper", monitor(
+    white("M26,70 L26,62 L40.5,49.5 Q42.5,48 44.5,49.6 L52,56 L57,51.8 Q59,50.4 61,51.8 L82,66 L82,70 Z", clip=_scr),
+    white(circle(66, 40.5, 4.2))))
+app("preferences-desktop-theme", [front(PALETTE), white(_wells)])
+app("blueman", [
+    front(rrect(35, 28, 38, 52, 19), (35, 28, 73, 80)),
+    white(pline([(45, 45.5), (63, 62.5), (54, 70.5), (54, 37.5), (63, 45.5), (45, 62.5)], 4.4))])
+app("preferences-system-network", [
+    behind(line(54, 40, 39, 66, 5.5) + line(54, 40, 69, 66, 5.5) + line(39, 68, 69, 68, 5.5), joined=True),
+    front(circle(54, 38.5, 10.5) + circle(38.5, 68.5, 10.5) + circle(69.5, 68.5, 10.5))])
+_u2 = circle(66.5, 45, 8) + "M54 72C54 62.5 59 57.5 66.5 57.5C74.5 57.5 80 62.5 80 70Q80 73 77 73H54Z"
+_u1 = circle(46, 42, 11) + "M28 75C28 64 35 58 46 58C57 58 64 64 64 75Q64 79 60 79H32Q28 79 28 75Z"
+app("system-users", [behind(_u2, (54, 37, 80, 73)), gap(_u1, _u2), front(_u1, (28, 31, 64, 79))])
+app("preferences-desktop-notification", [
+    behind(circle(54, 73, 7), (47, 66, 61, 80), tone="orange", pale=0.1), gap("M32 69H76V72H32Z", circle(54, 73, 7), 1),
+    front("M54 28C43.5 28 37 35.5 37 45.5V55L31 64.5C29.2 67.5 30.8 70.5 34 70.5H74C77.2 70.5 78.8 67.5 77 64.5L71 55V45.5"
+          "C71 35.5 64.5 28 54 28Z", (30, 28, 78, 71))])
+app("preferences-system-power", [
+    behind(rrect(70, 46.5, 10.5, 15, 4), (70, 46, 81, 62)), gap(rrect(27.5, 37, 48, 34, 9), rrect(70, 46.5, 10.5, 15, 4), 1.4),
+    front(rrect(27.5, 37, 48, 34, 9), (27, 37, 76, 71)),
+    white(rpoly([(54.5, 41), (42, 56), (50, 56), (48.5, 67), (61, 52), (53, 52)], 1.4))])
+app("preferences-desktop-mouse", [
+    front(rrect(36, 28, 36, 52, 18), (36, 28, 72, 80)), white(line(54, 39, 54, 47.5, 5))])
+app("preferences-desktop-touchpad", [
+    front(rrect(28, 32, 52, 44, 8), (28, 32, 80, 76)), white(line(28, 62.5, 80, 62.5, 3.6) + line(54, 62.5, 54, 76, 3.6))])
+_eye = "M27.5 54C33 43.5 42.5 37 54 37C65.5 37 75 43.5 80.5 54C75 64.5 65.5 71 54 71C42.5 71 33 64.5 27.5 54Z"
+app("preferences-system-privacy", [front(_eye, (28, 37, 80, 71)), white(circle(54, 54, 11.5)), front(circle(54, 54, 6), (48, 48, 60, 60), cast=False)])
+
+# the remaining tools of the Windows Tools folder and its inbox apps
+_sheet = rrect(31, 28, 46, 52, 8)
+_small = circle(66.5, 66.5, 13.5)
+app("kite-scheduler", [
+    front(rrect(28, 31, 44, 42, 8), (28, 31, 72, 73)), white(line(37, 43, 63, 43, 4) + "".join(circle(x, 56, 3) for x in (39, 50))),
+    gap(_small, rrect(28, 31, 44, 42, 8)), front(_small, (53, 53, 80, 80), tone="orange"),
+    white(pline([(66.5, 59.5), (66.5, 67), (71.5, 69.5)], 3.6))])
+app("kite-performance", [
+    front(rrect(28, 30, 52, 48, 8), (28, 30, 80, 78)),
+    white(rpoly([(36, 70), (36, 60), (47, 50), (57, 57), (72, 41), (72, 70)], [2, 2, 2, 2, 2, 2]), 0.35),
+    white(pline([(37, 59), (47, 49.5), (57, 56.5), (71, 41)], 4.4))])
+app("kite-resources", [
+    behind(arc(54, 59, 21, -105, 105, 9), (28, 34, 80, 70)), front(arc(54, 59, 21, -105, 25, 9), (28, 34, 70, 70)),
+    front(line(54, 60, 64, 47, 5) + circle(54, 60, 6.5), (46, 44, 67, 67), tone="slate", joined=True)])
+app("kite-memory", [
+    front(rrect(28, 36, 52, 32, 6), (28, 36, 80, 68)), contacts("".join(rrect(x, 61, 5, 7, 0) for x in (34, 43, 60, 69))),
+    white("".join(rrect(x, 43, 10, 12, 2.4) for x in (34.5, 49, 63.5)))])
+app("kite-system-info", monitor(white(circle(54, 39.5, 3.4) + line(54, 48.5, 54, 58.5, 5.4))))
+_usb = rrect(34, 40, 30, 40, 8)
+app("kite-recovery", [
+    behind(rrect(39, 28, 20, 18, 4), (39, 28, 59, 46), tone="grey"), gap(_usb, rrect(39, 28, 20, 18, 4)),
+    front(_usb, (34, 40, 64, 80), tone="slate"), gap(circle(65, 65, 14), _usb), front(circle(65, 65, 14), (51, 51, 79, 79)),
+    white(arc(65, 65, 6.4, -50, 210, 3.6) + rpoly([(55.5, 59), (64, 56.5), (62.6, 65)], 0.8))])
+app("kite-run", [
+    front(rrect(28, 32, 52, 44, 8), (28, 32, 80, 76)),
+    behind("M28 43V40A8 8 0 0 1 36 32H72A8 8 0 0 1 80 40V43Z", (28, 32, 80, 43), cast=False),
+    white(rpoly([(47.5, 49), (47.5, 70), (65, 59.5)], 2.6))])
+app("kite-screen-recorder", monitor(front(circle(54, 48.5, 9.5), (44, 39, 64, 58), tone="red", cast=False),
+                                    white(ring(54, 48.5, 11.5, 3.4))))
+_grip = rline([(44, 42), (44, 33.5), (64, 33.5), (64, 42)], 4, 6)
+app("kite-tools", [
+    behind(_grip, (40, 30, 68, 44), tone="grey", pale=0.1, joined=True), front(rrect(28, 41, 52, 37, 8), (28, 41, 80, 78)),
+    white(line(28, 57.5, 80, 57.5, 3.4)), white(rrect(48.5, 52, 11, 12, 3.2))])
+app("kite-optimise", [
+    front(circle(54, 54, 26), tone="grey"), white(circle(54, 54, 18), 0.35),
+    front(arc(54, 54, 18, -90, 60, 9, cap=False), (36, 36, 72, 72), cast=False), front(arc(54, 54, 18, 95, 165, 9, cap=False), (36, 36, 72, 72), tone="amber", cast=False),
+    white(circle(54, 54, 6))])
+app("kite-automation", [
+    behind(rline([(38, 40), (38, 68), (68, 68)], 8, 5.5) + line(38, 40, 68, 40, 5.5), joined=True),
+    front(rrect(28, 30, 20, 20, 6), (28, 30, 48, 50)), front(circle(69, 40, 10), (59, 30, 79, 50)),
+    front(rpoly([(68, 55.5), (80, 67.5), (68, 79.5), (56, 67.5)], 3), (56, 55, 80, 80), tone="amber")])
+app("kite-code", [
+    front(rrect(28, 31, 52, 46, 8), (28, 31, 80, 77)),
+    white(pline([(43.5, 44.5), (35.5, 54), (43.5, 63.5)], 4.8) + pline([(64.5, 44.5), (72.5, 54), (64.5, 63.5)], 4.8) + line(57, 42, 51, 66, 4.4))])
+app("kite-database", [
+    front("M31 37C31 31 41 28 54 28S77 31 77 37V71C77 77 67 80 54 80S31 77 31 71Z", (31, 28, 77, 80)),
+    white(ellipse(54, 37.5, 17.5, 5), 0.9), white(arc(54, 25, 31, 138, 222, 3.4) + arc(54, 39, 31, 138, 222, 3.4))])
+_cl = circle(41, 62, 13) + circle(54, 50, 17) + circle(69, 63.5, 11.5) + rrect(41, 58, 28, 17, 0)
+app("kite-cloud", [front(_cl, (28, 33, 80, 75), joined=True)])
+app("kite-notebook", [
+    front(rrect(34, 28, 43, 52, 8), (34, 28, 77, 80)), behind("M34 28H42V80H42A8 8 0 0 1 34 72V36A8 8 0 0 1 42 28Z", (34, 28, 42, 80), cast=False),
+    front("".join(line(30.5, y, 38, y, 4.6) for y in (40, 54, 68)), (28, 37, 41, 71), tone="slate"),
+    white(line(51, 42, 68, 42, 4.4) + line(51, 53, 62, 53, 4.4))])
+_wal = "M36 37H70A8 8 0 0 1 78 45V70A8 8 0 0 1 70 78H36A8 8 0 0 1 28 70V45A8 8 0 0 1 36 37Z"
+_card = rrect(34, 29, 38, 22, 5)
+app("kite-wallet", [
+    behind(_card, (34, 29, 72, 51), tone="green"), gap(_wal, _card), front(_wal, (28, 37, 78, 78)),
+    white(rrect(62, 51.5, 18, 12.5, 5)), front(circle(69, 57.7, 2.8), tone="slate", cast=False)])
+_cube = [(54, 28), (77, 40.5), (77, 67), (54, 80), (31, 67), (31, 40.5)]
+app("kite-3d-viewer", [
+    front(rpoly(_cube, 5), (31, 28, 77, 80)), behind(rpoly([(54, 28), (77, 40.5), (54, 53.5), (31, 40.5)], [5, 5, 1, 5]), (31, 28, 77, 54), cast=False),
+    white(line(54, 54, 54, 80, 3) + line(54, 54, 31, 41, 3) + line(54, 54, 77, 41, 3), clip=rpoly(_cube, 5))])
+app("kite-cast", [
+    front(rrect(28, 31, 52, 46, 8), (28, 31, 80, 77)),
+    white(circle(38, 67.5, 3.4) + arc(36.5, 69, 11.5, 0, 90, 4.6) + arc(36.5, 69, 21, 0, 90, 4.6))])
+app("kite-podcasts", [
+    behind(arc(54, 52, 21, 215, 505, 6), (30, 28, 78, 72)), front(arc(54, 52, 11.5, 225, 495, 5.5), (40, 36, 68, 60)),
+    front(circle(54, 52, 5.2) + rpoly([(48, 61), (60, 60), (57.5, 80), (50.5, 80)], 3.4), (46, 44, 62, 80), joined=True)])
+app("kite-radio", [
+    behind(line(38, 43, 66, 30.5, 5), (36, 28, 68, 45), tone="grey", pale=0.1), front(rrect(28, 42, 52, 36, 8), (28, 42, 80, 78)),
+    white(circle(44, 60, 9.5)), front(circle(44, 60, 4.2), cast=False), white(line(60, 53.5, 71.5, 53.5, 4) + circle(61.5, 66, 3) + circle(70, 66, 3))])
+app("kite-assistant", [front(spark(50, 57, 25, 0.34), (28, 32, 75, 82)), behind(spark(71, 36, 10.5, 0.34), (60, 26, 80, 47))])
+app("kite-finance", [
+    behind(rrect(30, 54, 13, 26, 4.5), (30, 54, 43, 80)), front(rrect(47.5, 42, 13, 38, 4.5), (47, 42, 61, 80)),
+    front(rrect(65, 28, 13, 52, 4.5), (65, 28, 78, 80))])
+app("kite-photos", [
+    behind(rrect(39, 28, 41, 38, 8), (39, 28, 80, 66)), gap(rrect(28, 39, 43, 39, 8), rrect(39, 28, 41, 38, 8)),
+    front(rrect(28, 39, 43, 39, 8), (28, 39, 71, 78)), white(circle(41, 51, 4.2)),
+    white("M26,82 L26,74 L38,65 Q40,63.6 42,65 L46,68 L54.5,59.5 Q56.4,57.8 58.3,59.5 L73,73 L73,82 Z", clip=rrect(28, 39, 43, 39, 8))])
+for _name, _sign in (
+        ("kite-writer", white(line(41, 44, 67, 44, 4.2) + line(41, 54, 67, 54, 4.2) + line(41, 64, 57, 64, 4.2))),
+        ("kite-sheets", white(rrect(39.5, 41, 29, 27, 4) + rrect(43, 44.5, 9.2, 8.2, 1, hole=True) + rrect(55.8, 44.5, 9.2, 8.2, 1, hole=True)
+                              + rrect(43, 56.3, 9.2, 8.2, 1, hole=True) + rrect(55.8, 56.3, 9.2, 8.2, 1, hole=True))),
+        ("kite-slides", white(line(42, 66, 42, 56, 6) + line(54, 66, 54, 43, 6) + line(66, 66, 66, 50, 6)))):
+    app(_name, [front(_sheet, (31, 28, 77, 80)), _sign])
+
+
+# The weather, as the Weather app and forecasts show it: sun, moon, cloud and what falls.
+def _cloud_at(y=0.0, x=0.0):
+    return (circle(43 + x, 58 + y, 11) + circle(57 + x, 51 + y, 14.5) + circle(69.5 + x, 59.5 + y, 9.5) + rrect(43 + x, 54 + y, 26.5, 15, 0))
+
+
+def weather(name, *shapes):
+    coloured("scalable/status", "weather-" + name, toned(shapes, "blue"))
+
+
+_RAYS = "".join(line(*polar(54, 54, 20.5, a), *polar(54, 54, 23.5, a), 5) for a in range(0, 360, 45))
+_MOON = "M58 29C44 29 31 39.5 31 54.5C31 69 42.5 79.5 56 79.5C66 79.5 74 74 77.5 65.5C62 70 47.5 57 58 29Z"
+_c, _lo = _cloud_at(6), _cloud_at(-8)
+_small_moon = circle(44, 42, 13)
+weather("clear", front(circle(54, 54, 14), (40, 40, 68, 68), tone="amber"), front(_RAYS, tone="amber"))
+weather("clear-night", front(_MOON, (31, 29, 78, 80), tone="violet"))
+weather("few-clouds", front(_sun, (32, 30, 58, 56), tone="amber"), gap(_c, _sun), front(_c, (32, 43, 80, 75), joined=True))
+weather("few-clouds-night", front(_small_moon, (31, 29, 57, 55), tone="violet"), gap(_c, _small_moon),
+        front(_c, (32, 43, 80, 75), joined=True))
+_far = circle(60, 40, 11) + circle(70.5, 46, 8.5) + rrect(48, 42, 22, 12, 6)
+weather("overcast", behind(_far, (48, 28, 80, 56), tone="grey", joined=True), gap(_c, _far), front(_c, (32, 43, 80, 75), tone="grey", joined=True))
+weather("fog", front(_lo, (32, 29, 80, 61), tone="grey", joined=True),
+        behind(line(34, 69, 62, 69, 5) + line(70, 69, 74, 69, 5) + line(42, 78, 72, 78, 5), (32, 66, 76, 80), tone="grey"))
+_drop = [(43, 66), (55, 66), (67, 66)]
+weather("showers", front(_lo, (32, 29, 80, 61), joined=True),
+        front("".join(line(x, y, x - 4, y + 10, 5) for x, y in _drop), (36, 64, 70, 80), tone="sky"))
+weather("showers-scattered", front(circle(44, 39.5, 11), (33, 28, 55, 51), tone="amber"), gap(_cloud_at(-3), circle(44, 39.5, 11)),
+        front(_cloud_at(-3), (32, 34, 80, 66), joined=True), front("".join(line(x, y + 4, x - 3, y + 11, 5) for x, y in _drop[::2]), (36, 64, 70, 80), tone="sky"))
+weather("snow", front(_lo, (32, 29, 80, 61), joined=True),
+        front("".join(circle(x, y, 3.6) for x, y in ((42, 68), (55, 74), (68, 68))), (38, 64, 72, 78), tone="sky"))
+_bolt = rpoly([(57, 56), (45, 70), (53, 70), (50.5, 82), (64, 66.5), (56, 66.5)], 1.6)
+weather("storm", front(_lo, (32, 29, 80, 61), tone="slate", joined=True), gap(_bolt, _lo), front(_bolt, (45, 56, 64, 82), tone="amber"))
+weather("severe-alert", front(rpoly([(54, 28), (81, 78), (27, 78)], [8, 8, 8]), (28, 28, 80, 78), tone="red"),
+        white(line(54, 46, 54, 59, 5.6) + circle(54, 68.5, 3.5)))
+
+alias("scalable/apps/kite-calendar", "office-calendar", "calendar")
+alias("scalable/apps/kite-clock", "preferences-system-time", "clock", "alarm-clock")
+alias("scalable/apps/internet-mail", "mail-client")
+alias("scalable/apps/kite-contacts", "contacts", "address-book")
+alias("scalable/apps/kite-maps", "maps")
+alias("scalable/apps/web-browser", "internet-web-browser")
+alias("scalable/apps/kite-recorder", "audio-recorder", "sound-recorder")
+alias("scalable/apps/kite-security", "preferences-system-security")
+alias("scalable/apps/kite-config", "preferences-other-settings")
+alias("scalable/apps/kite-disks", "utilities-disk-utility")
+alias("scalable/apps/kite-backup", "system-backup")
+alias("scalable/apps/kite-magnifier", "accessories-magnifier")
+alias("scalable/apps/multimedia-volume-control", "preferences-desktop-sound")
+alias("scalable/apps/system-users", "preferences-system-users")
+
+
+# Camera (kite-camera, 2026-12-03): the body in front of its paler finder, a
+# white lens ring. Its symbolic set: the shutter bar's timer and camera switch, and
 # the no-camera page's crossed-out camera.
-_cam_body = rpoly([(41, 38), (45, 31), (63, 31), (67, 38)], 1.6) + rrect(24, 37, 60, 41, 5)
-app("kite-camera", [
-    shp(_cam_body, hue(SLATE, 31, 78)),
-    shp(circle(54, 58, 15.5), LIGHT, cast=False),
-    shp(circle(54, 58, 11.5), lg(0, 46.5, 0, 69.5, "#7FB0EE", "#3F63CC"), cast=False),
-    shp(circle(54, 58, 5), "#2A3A7A", 0.55, cast=False),
-    shp(circle(49.5, 53.5, 2.6), W_, 0.75, cast=False),
-    shp(circle(75, 44.5, 2.4), RED, cast=False)])
+_cam_top = rrect(41, 30, 26, 18, R_APP)
+_cam_body = rrect(28, 38, 52, 39, 8)
+app("kite-camera", layered(_cam_top, (41, 30, 67, 48), _cam_body, (28, 38, 80, 77),
+                           white(ring(54, 57.5, 10.5, 5)), front(circle(54, 57.5, 8.2), (46, 49, 62, 66), tone="sky", cast=False), white(circle(72.5, 45.5, 2.6))))
 # The symbolic set is drawn on the pixel grid like the rest of it (the
 # coloured set above turned GRID off): 1 px lines.
 GRID = True
@@ -1830,7 +2270,7 @@ def kite_mark(cx, cy, size, tail=True):
 
 app("kiteos", kite_mark(54, 54, 56))
 app("kiteos-install", kite_mark(54, 43, 38)
-    + [shp(rline([(33, 62), (33, 76), (75, 76), (75, 62)], 3, 5), hue(SLATE, 60, 79))])
+    + [front(rline([(32, 62), (32, 76.5), (76, 76.5), (76, 62)], 5, 6.5), (28, 58, 80, 80), joined=True)])
 
 # Candidates for the taskbar's Start button (owner, 2026-12-01: not the faceted
 # kite). Each returns shapes in the 108-unit frame. The owner chose D, "App
@@ -1912,7 +2352,7 @@ alias("scalable/apps/kite-calc", "accessories-calculator")
 alias("scalable/apps/kite-settings", "preferences-system", "preferences-desktop", "org.xfce.settings.manager")
 alias("scalable/apps/kite-tasks", "utilities-system-monitor", "kite-task-manager")
 alias("scalable/apps/kite-apps", "system-software-install", "kite-app-centre")
-alias("scalable/apps/kite-screenshot", "applets-screenshooter", "org.xfce.screenshooter")
+alias("scalable/apps/kite-screenshot", "accessories-screenshot-tool", "applets-screenshooter", "org.xfce.screenshooter")
 alias("scalable/apps/kite-preview", "kite-images", "image-viewer", "org.xfce.ristretto")
 alias("scalable/apps/kite-video", "multimedia-video-player")
 alias("scalable/apps/kite-music", "multimedia-audio-player")
@@ -1923,16 +2363,19 @@ alias("scalable/apps/kite-login-settings", "preferences-system-login")
 alias("scalable/apps/kiteos-install", "calamares", "system-installer")
 
 
-# places: the Files folder with a sign in a darker tone of the folder ---------
-def place(name, sign=None, shapes=None):
-    shapes = shapes or folder_shapes()
+# places: the Files app's folder with a sign in a deep amber ------------------
+FOLDER = layered(_back, (29, 31, 79, 70), rrect(28, 46, 52, 31.5, R_APP), (28, 46, 80, 77.5))
+
+
+def place(name, sign=None, shapes=None, tone="amber"):
+    shapes = shapes or FOLDER
     if sign:
-        shapes = shapes + [shp(sign, AMBER_SIGN, 0.78, cast=False)]
-    coloured("scalable/places", name, shapes)
+        shapes = shapes + [shp(sign, "#A8550F", 0.85, cast=False, stroke="#A8550F", sw=0.7)]
+    coloured("scalable/places", name, toned(shapes, tone))
 
 
 SW = 2.6                         # weight of the signs on a folder
-SY = 60.5                        # middle of the folder's front
+SY = 61.8                        # middle of the folder's front
 place("folder")
 place("folder-documents", line(46.5, SY - 5.5, 61.5, SY - 5.5, SW) + line(46.5, SY, 61.5, SY, SW)
       + line(46.5, SY + 5.5, 56, SY + 5.5, SW))
@@ -1953,21 +2396,20 @@ place("network-workgroup", rrect(51, SY - 7.5, 6, 5, 1.2) + rrect(44.5, SY + 3, 
 place("user-home", rpoly([(54, SY - 8.5), (62.8, SY - 1), (62.8, SY + 7.5), (45.2, SY + 7.5), (45.2, SY - 1)], 1.2)
       + rrect(52, SY + 1.8, 4, 5.7, 1, hole=True))
 place("user-desktop", box(44.5, SY - 8, 19, 12.5, 2.2, 2.2) + line(49.5, SY + 7.5, 58.5, SY + 7.5, 2.2))
-place("folder-open", shapes=folder_shapes(
-    front=rpoly([(35, 47), (80.5, 47), (76, 76), (29, 76)], [3, 3, 3.5, 3.5])))
+_open = rpoly([(38, 48), (82, 48), (75.5, 77.5), (28.5, 77.5)], [6, 5, 6.5, 6.5])
+place("folder-open", shapes=[behind(_back, (29, 31, 79, 70), pale=0.3), white(rrect(35, 41, 38, 20, 3.5), 0.9),
+                             gap(_open, _back), front(_open, (28, 46, 80, 77.5))], )
 
-_bin = hue("#8A93A6", 30, 81)
-_bin_body = rpoly([(35.5, 45), (72.5, 45), (69.5, 80.5), (38.5, 80.5)], [1.5, 1.5, 3, 3])
-_ribs = shp(line(46.5, 53, 47.2, 72.5, 2.6) + line(54, 53, 54, 72.5, 2.6) + line(61.5, 53, 60.8, 72.5, 2.6),
-            W_, 0.55, cast=False)
-place("user-trash", shapes=[
-    shp(_bin_body, _bin), _ribs,
-    shp(rrect(31, 37.5, 46, 6.5, 2) + rline([(47, 38), (47, 32.5), (61, 32.5), (61, 38)], 1.5, 3), _bin)])
-place("user-trash-full", shapes=[
-    shp(rrect(39, 31, 17, 21, 1.5), LIGHT, transform="rotate(-10 47 42)", cast=True),
-    shp(rrect(51, 28, 17, 23, 1.5), PAPER, stroke=LINE, sw=0.8, transform="rotate(8 60 40)", cast=True),
-    shp(_bin_body, _bin), _ribs,
-    shp(rrect(31, 40.5, 46, 6.5, 2), _bin)])
+_bin = rpoly([(33.5, 44), (74.5, 44), (71, 80), (37, 80)], [2, 2, 8, 8])
+_ribs = white(line(46, 54, 46.8, 69.5, 4) + line(54, 54, 54, 69.5, 4) + line(62, 54, 61.2, 69.5, 4))
+_lid_ = line(32, 39.5, 76, 39.5, 6)
+place("user-trash", tone="grey", shapes=[
+    behind(rline([(46, 38), (46, 31), (62, 31), (62, 38)], 3, 5), (43, 28, 65, 38), pale=0.2, joined=True), front(_lid_, (29, 36, 79, 43)),
+    front(_bin, (33, 45, 75, 80)), _ribs])
+place("user-trash-full", tone="grey", shapes=[
+    behind(rrect(37, 31, 18, 24, 4), (37, 31, 55, 55), tone="blue", transform="rotate(-10 46 43)"),
+    behind(rrect(51, 28.5, 18, 26, 4), (51, 28, 69, 54), tone="blue", pale=0.65, transform="rotate(9 60 41)"),
+    front(_bin, (33, 45, 75, 80)), _ribs])
 coloured("scalable/places", "start-here", kite_mark(54, 54, 76))
 alias("scalable/places/folder", "folder-drag-accept", "mimetypes/inode-directory")
 alias("scalable/places/folder-download", "folder-downloads")
@@ -1977,107 +2419,111 @@ alias("scalable/places/start-here", "distributor-logo", "debian-logo", "kiteos-l
 
 
 # devices: plain slate objects ----------------------------------------------
-SLATE_L = ("#9AA3B2", "#7C8799")
-GRAPHITE = ("#4D5568", "#3B4252")
-SCREEN = ("#6A9EE3", "#4A80D2")
-METAL = ("#F3F5F8", "#CDD3DC")
-GOLD = "#D3A445"
-LED = GREEN
+# Devices: the apps' recipe (front(), behind(), white()) in slate and grey, with
+# a lit screen in sky, contacts in amber and a green light where the thing has one.
+def device(name, shapes, directory="scalable/devices", tone="grey"):
+    coloured(directory, name, toned(shapes, tone))
 
 
-def g(cols, box_, back=False):
-    """A device surface: the pair's middle tone as a pop() surface over the box's height."""
-    _x1, y1, _x2, y2 = box_
-    return pop(mix(cols[0], cols[1], 0.5), y1, y2, back)
+def lit(d, box_):
+    """A screen that is on."""
+    return front(d, box_, tone="sky", cast=False)
 
 
-def device(name, shapes, directory="scalable/devices"):
-    coloured(directory, name, shapes)
+def light(*xy, r=2.8):
+    return shp("".join(circle(x, y, r) for x, y in xy), "#5FE08C", cast=False)
 
 
 device("computer", [
-    shp(rrect(31, 30, 46, 33, 3), g(GRAPHITE, (31, 30, 77, 63))),
-    shp(rrect(34, 33, 40, 27, 1.2), g(SCREEN, (34, 33, 74, 60)), cast=False),
-    shp(rpoly([(26, 64.5), (82, 64.5), (80, 72), (28, 72)], [0.8, 0.8, 2.5, 2.5]), g(SLATE_L, (26, 64, 82, 72))),
-    shp(rrect(48, 64.5, 12, 2, 1), "#1E2533", 0.3, cast=False)])
+    front(rrect(32, 31, 44, 34, 6), (32, 31, 76, 65), tone="slate"), lit(rrect(36, 35, 36, 25, 3), (36, 35, 72, 60)),
+    front("M28 66H80V68A7 7 0 0 1 73 75H35A7 7 0 0 1 28 68Z", (28, 66, 80, 75)), white(line(49, 68.2, 59, 68.2, 2.6), 0.7)])
 device("video-display", [
-    shp(rrect(50, 66, 8, 9, 0) + rrect(40, 74, 28, 4.5, 2), g(SLATE_L, (40, 66, 68, 79))),
-    shp(rrect(26, 29, 56, 38, 3), g(GRAPHITE, (26, 29, 82, 67))),
-    shp(rrect(29, 32, 50, 32, 1.2), g(SCREEN, (29, 32, 79, 64)), cast=False)])
+    behind(rrect(49.5, 64, 9, 12, 0) + line(43, 77, 65, 77, 6), (40, 64, 68, 80), pale=0.2, joined=True),
+    front(rrect(28, 29, 52, 39, 8), (28, 29, 80, 68), tone="slate"), lit(rrect(32.5, 33.5, 43, 30, 4), (32, 33, 76, 64))])
+_top = rpoly([(37, 35), (71, 35), (80, 56), (28, 56)], [6, 6, 3, 3])
 device("drive-harddisk", [
-    shp(rrect(27, 40, 54, 28, 3.5), g(SLATE_L, (27, 40, 81, 68))),
-    shp(rrect(27, 58, 54, 10, 0), "#1E2533", 0.16, clip=rrect(27, 40, 54, 28, 3.5), cast=False),
-    shp(line(34, 49, 54, 49, 2.6), W_, 0.6, cast=False),
-    shp(circle(72, 49.5, 2.4), LED, cast=False)])
+    behind(_top, (28, 35, 80, 56)), gap(rrect(28, 51, 52, 24, 8), _top), front(rrect(28, 51, 52, 24, 8), (28, 51, 80, 75)),
+    white(line(37.5, 63, 54, 63, 4)), light((70, 63), r=3.2)])
 device("drive-harddisk-solidstate", [
-    shp(rrect(29, 36, 50, 36, 3), g(GRAPHITE, (29, 36, 79, 72))),
-    shp(rrect(34, 41, 40, 15, 1.5), g(SCREEN, (34, 41, 74, 56)), cast=False),
-    shp("".join(rrect(x, 62, 4, 5, 0.8) for x in (36, 42, 48, 54, 60, 66)), GOLD, cast=False)])
+    front(rrect(28, 34, 52, 40, 8), (28, 34, 80, 74), tone="slate"), white(rrect(35.5, 41.5, 37, 13, 3.4), 0.95),
+    contacts("".join(rrect(x, 62, 5, 12, 0) for x in (37, 46.7, 56.3, 66)))])
 device("drive-removable-media", [
-    shp(rrect(44.5, 25, 19, 15, 1.5), g(METAL, (44.5, 25, 63.5, 40))),
-    shp(rrect(48.5, 29.5, 4, 4, 0.6) + rrect(55.5, 29.5, 4, 4, 0.6), "#5B6478", 0.7, cast=False),
-    shp(rrect(40, 39, 28, 44, 4), g(GRAPHITE, (40, 39, 68, 83))),
-    shp(rrect(46, 66, 16, 4, 2), g(SCREEN, (46, 66, 62, 70)), cast=False)])
+    behind(rrect(43.5, 28, 21, 20, 4), (43, 28, 65, 48)), white(rrect(48, 33, 4, 4.6, 1) + rrect(56, 33, 4, 4.6, 1)),
+    gap(rrect(38, 41, 32, 39, 8), rrect(43.5, 28, 21, 20, 4)), front(rrect(38, 41, 32, 39, 8), (38, 41, 70, 80), tone="slate"),
+    light((54, 68), r=3.4)])
 device("media-flash", [
-    shp(rpoly([(35, 27), (64, 27), (75, 38), (75, 81), (35, 81)], [3, 1.5, 1.5, 3, 3]), g(GRAPHITE, (35, 27, 75, 81))),
-    shp("".join(rrect(x, 30.5, 4, 10, 1) for x in (41, 47, 53, 59)), GOLD, cast=False),
-    shp(rrect(40, 56, 30, 19, 1.5), W_, 0.9, cast=False)])
+    front("M41 28H61.5Q64 28 65.8 29.8L73.2 37.2Q75 39 75 41.5V72A8 8 0 0 1 67 80H41A8 8 0 0 1 33 72V36A8 8 0 0 1 41 28Z",
+          (33, 28, 75, 80), tone="slate"),
+    contacts("".join(rrect(x, 33.5, 4.6, 11, 1.6) for x in (40.5, 48.3, 56.1))), white(rrect(40.5, 56, 27, 16.5, 3.6))])
 device("media-optical", [
-    shp(circle(54, 54, 26) + circle(54, 54, 4.2, hole=True), g(METAL, (28, 28, 80, 80)), stroke=LINE, sw=0.8),
-    shp(f"M54 54L{pt(*polar(54, 54, 26, 20))}A26 26 0 0 1 {pt(*polar(54, 54, 26, 70))}Z", "#B9D3F2", 0.5, cast=False),
-    shp(f"M54 54L{pt(*polar(54, 54, 26, 200))}A26 26 0 0 1 {pt(*polar(54, 54, 26, 250))}Z", "#D6CCF2", 0.5,
-        cast=False),
-    shp(ring(54, 54, 8, 4), "#AEB6C3", 0.8, cast=False)])
+    behind(circle(54, 54, 26) + circle(54, 54, 4.4, hole=True)),
+    shp(arc(54, 54, 17, 15, 75, 11, cap=False), "#8FD0F5", 0.75, cast=False),
+    shp(arc(54, 54, 17, 195, 255, 11, cap=False), "#C3A6F2", 0.75, cast=False), white(ring(54, 54, 7.6, 3.4))])
 device("phone", [
-    shp(rrect(38.5, 25, 31, 58, 4.5), g(GRAPHITE, (38.5, 25, 69.5, 83))),
-    shp(rrect(41.5, 29, 25, 50, 2.5), g(SCREEN, (41.5, 29, 66.5, 79)), cast=False),
-    shp(rrect(51, 30.5, 6, 2.2, 1.1), "#2A303D", cast=False)])
+    front(rrect(38, 28, 32, 52, 8), (38, 28, 70, 80), tone="slate"), lit(rrect(42, 32, 24, 44, 4.5), (42, 32, 66, 76)),
+    white(line(50, 71, 58, 71, 2.8))])
 device("printer", [
-    shp(rrect(37, 27, 34, 20, 1.2), lg(0, 27, 0, 47, PAPER, PAPER2), stroke=LINE, sw=0.8),
-    shp(rrect(26, 43, 56, 26, 3.5), g(SLATE_L, (26, 43, 82, 69))),
-    shp(rrect(34, 57, 40, 3, 1.5), "#1E2533", 0.35, cast=False),
-    shp(rrect(37, 59, 34, 22, 1.2), lg(0, 59, 0, 81, PAPER, PAPER2), stroke=LINE, sw=0.8),
-    shp(line(42, 66, 66, 66, 2) + line(42, 72, 58, 72, 2), "#9AA3B2", cast=False),
-    shp(circle(74, 50, 1.8), LED, cast=False)])
+    behind(_paper_in, (38, 28, 70, 52), tone="blue"), gap(_prn, _paper_in), front(_prn, (28, 42, 80, 71)),
+    gap(_paper_out, _prn), behind(_paper_out, (38, 58, 70, 80), tone="blue", pale=0.3),
+    white(line(45.5, 66, 62.5, 66, 3.4) + line(45.5, 73, 56, 73, 3.4)), light((71.5, 50))])
 device("camera-photo", [
-    shp(rpoly([(42, 39), (46, 32), (62, 32), (66, 39)], 1.5) + rrect(25, 37, 58, 40, 4), g(GRAPHITE, (25, 32, 83, 77))),
-    shp(circle(54, 57, 13), "#2A303D", cast=False),
-    shp(circle(54, 57, 9.5), g(SCREEN, (44.5, 47.5, 63.5, 66.5)), cast=False),
-    shp(circle(50.5, 53.5, 2.4), W_, 0.6, cast=False),
-    shp(rrect(70, 42, 7, 4, 1.5), "#E8ECF1", cast=False)])
+    behind(_cam_top, (41, 30, 67, 48)), gap(_cam_body, _cam_top), front(_cam_body, (28, 38, 80, 77), tone="slate"),
+    white(ring(54, 57.5, 10.5, 5)), lit(circle(54, 57.5, 8.2), (46, 49, 62, 66)), white(circle(72.5, 45.5, 2.6))])
 device("audio-headphones", [
-    shp(arc(54, 57, 23, -90, 90, 5), g(SLATE_L, (31, 34, 77, 57))),
-    shp(rrect(27, 52, 14, 27, 4) + rrect(67, 52, 14, 27, 4), g(GRAPHITE, (27, 52, 81, 79)))])
+    behind(arc(54, 55, 21.5, -100, 100, 6.5), (30, 30, 78, 60), pale=0.15, joined=True),
+    front(rrect(28, 52, 15, 26, 7) + rrect(65, 52, 15, 26, 7), (28, 52, 80, 78), tone="slate")])
 device("input-keyboard", [
-    shp(rrect(22, 37, 64, 34, 3.5), g(SLATE_L, (22, 37, 86, 71))),
-    shp("".join(rrect(28 + i * 8.5, 43 + j * 8, 6, 5.5, 1) for j in range(2) for i in range(6))
-        + rrect(36.5, 59, 35, 5.5, 1), W_, 0.88, cast=False)])
+    front(rrect(27, 36, 54, 36, 8), (27, 36, 81, 72)),
+    white("".join(rrect(x, y, 5.6, 5.6, 1.7) for y in (43, 51.5) for x in (33.5, 42.3, 51.2, 60.1, 68.9))
+          + rrect(42.3, 60, 23.4, 5.4, 2))])
 device("input-mouse", [
-    shp(rrect(38.5, 25, 31, 58, 15.5), g(SLATE_L, (38.5, 25, 69.5, 83))),
-    shp(line(54, 27, 54, 46, 1.4), "#1E2533", 0.3, cast=False),
-    shp(rrect(52, 33, 4, 10, 2), g(SCREEN, (52, 33, 56, 43)), cast=False)])
+    front(rrect(36, 28, 36, 52, 18), (36, 28, 72, 80)), lit(rrect(51.2, 36.5, 5.6, 13, 2.8), (51, 36, 57, 50))])
 device("input-touchpad", [
-    shp(rrect(25, 31, 58, 46, 3.5), g(SLATE_L, (25, 31, 83, 77))),
-    shp(rrect(29.5, 35.5, 49, 37, 2), lg(0, 35.5, 0, 72.5, "#D5DBE3", "#BCC4D0"), cast=False),
-    shp(line(29.5, 63, 78.5, 63, 1.4) + line(54, 63, 54, 72.5, 1.4), "#5B6478", 0.5, cast=False)])
+    front(rrect(28, 32, 52, 44, 8), (28, 32, 80, 76)), white(line(28, 62.5, 80, 62.5, 3.4) + line(54, 62.5, 54, 76, 3.4))])
 device("network-wired", [
-    shp(rrect(48, 66, 12, 18, 2.5), g(GRAPHITE, (48, 66, 60, 84))),
-    shp(rrect(36, 32, 36, 36, 3.5), g(SLATE_L, (36, 32, 72, 68))),
-    shp("".join(rrect(x, 37, 2.6, 9, 1) for x in (41.5, 46.5, 51.5, 56.5, 61.5, 66.5)), GOLD, cast=False),
-    shp(rrect(46, 54, 16, 7, 1.5), "#1E2533", 0.25, cast=False)])
+    front(rrect(47, 62, 14, 18, 4), (47, 62, 61, 80), tone="slate"), front(rrect(34, 29, 40, 38, 8), (34, 29, 74, 67)),
+    contacts("".join(rrect(x, 29, 4, 12, 0) for x in (42.5, 49, 55, 61.5))), white(rrect(45.5, 52.5, 17, 7.5, 3))])
 device("network-wireless", [
-    shp(rrect(25, 59, 58, 20, 3.5), g(SLATE_L, (25, 59, 83, 79))),
-    shp(circle(35, 69, 2) + circle(42, 69, 2), LED, cast=False),
-    shp(line(70, 59, 74, 47, 3.2), g(SLATE_L, (70, 47, 74, 59))),
-    shp(circle(54, 51, 3) + arc(54, 51.5, 10.5, -48, 48, 4) + arc(54, 51.5, 19, -46, 46, 4),
-        g(SCREEN, (35, 32, 73, 55)))])
+    behind(arc(54, 60, 25, -42, 42, 5.6), (36, 32, 72, 44), tone="sky", joined=True),
+    front(arc(54, 60, 14, -42, 42, 5.6), (44, 42, 64, 52), tone="sky"),
+    front(rrect(28, 55, 52, 22, 8), (28, 55, 80, 77)), light((39, 66), (48, 66)), white(line(59, 66, 70, 66, 4))])
 device("battery", [
-    shp(rrect(22, 38, 59, 32, 4) + rrect(80, 47, 6.5, 14, 2), g(GRAPHITE, (22, 38, 86, 70))),
-    shp(rrect(27, 43, 35, 22, 2), hue(GREEN, 43, 65), cast=False)])
+    behind(rrect(70, 46.5, 10.5, 15, 4), (70, 46, 81, 62)), gap(rrect(27.5, 37, 48, 34, 9), rrect(70, 46.5, 10.5, 15, 4), 1.4),
+    front(rrect(27.5, 37, 48, 34, 9), (27, 37, 76, 71), tone="slate"),
+    front(rrect(33, 42.5, 26, 23, 4.5), (33, 42, 59, 66), tone="green", cast=False)])
 device("network-server", [
-    shp(rrect(29, 28, 50, 24, 3) + rrect(29, 56, 50, 24, 3), g(SLATE_L, (29, 28, 79, 80))),
-    shp(circle(37, 40, 2.2) + circle(37, 68, 2.2), LED, cast=False),
-    shp(line(55, 40, 70, 40, 2.6) + line(55, 68, 70, 68, 2.6), W_, 0.6, cast=False)], directory="scalable/places")
+    front(rrect(29, 29, 50, 23.5, 7), (29, 29, 79, 52)), front(rrect(29, 55.5, 50, 23.5, 7), (29, 55, 79, 79)),
+    light((39, 40.7), (39, 67.2), r=3), white(line(53, 40.7, 69.5, 40.7, 4) + line(53, 67.2, 69.5, 67.2, 4))],
+       directory="scalable/places")
+device("audio-speakers", [
+    front(rrect(34, 28, 40, 52, 8), (34, 28, 74, 80), tone="slate"), white(circle(54, 39, 4.2)), white(ring(54, 61, 10, 4.4)),
+    lit(circle(54, 61, 4.6), (49, 56, 59, 66))])
+device("audio-input-microphone", [
+    behind(arc(54, 50, 20, 90, 270, 6) + line(54, 70, 54, 77, 6) + line(45, 77, 63, 77, 6), (31, 47, 77, 80), pale=0.2, joined=True),
+    front(rrect(43, 28, 22, 35, 11), (43, 28, 65, 63), tone="slate"), white(line(51, 38.5, 57, 38.5, 3) + line(51, 46, 57, 46, 3))])
+device("input-gaming", [
+    front(_pad, (28, 37, 80, 73)), white(line(37.5, 50.5, 47.5, 50.5, 4.4) + line(42.5, 45.5, 42.5, 55.5, 4.4)
+                                         + circle(64, 54, 3.2) + circle(70, 47, 3.2))])
+_pen = rotp([(-3.6, -20), (3.6, -20), (3.6, 13), (0, 20), (-3.6, 13)], 40, (0, 0))
+_pen = rpoly([(x + 66, y + 49) for x, y in _pen], [3, 3, 1.2, 1.2, 1.2])
+device("input-tablet", [
+    front(rrect(28, 34, 52, 42, 8), (28, 34, 80, 76), tone="slate"), white(rrect(34, 40, 40, 30, 4), 0.22),
+    front(_pen, (52, 30, 80, 66), tone="orange")])
+device("media-floppy", [
+    front("M37 29H67Q70 29 72 31L77 36Q79 38 79 41V71A8 8 0 0 1 71 79H37A8 8 0 0 1 29 71V37A8 8 0 0 1 37 29Z", (29, 29, 79, 79),
+          tone="slate"),
+    white("M41 29H64V41A3.5 3.5 0 0 1 60.5 44.5H44.5A3.5 3.5 0 0 1 41 41Z", 0.95), front(rrect(55, 32.5, 4.6, 8, 1.6), tone="slate", cast=False),
+    white("M37 79V60A4 4 0 0 1 41 56H67A4 4 0 0 1 71 60V79Z", 0.95)])
+device("media-tape", [
+    front(rrect(28, 35, 52, 39, 8), (28, 35, 80, 74), tone="slate"), white(rrect(35, 42, 38, 17, 5)),
+    front(circle(44, 50.5, 4.6) + circle(64, 50.5, 4.6), tone="slate", cast=False), white(line(45, 67.5, 63, 67.5, 4), 0.7)])
+device("modem", [
+    behind(line(70, 59, 70, 33, 5.5), (67, 30, 73, 60), tone="slate", pale=0.1), gap(rrect(28, 53, 52, 24, 8), line(70, 59, 70, 33, 5.5)),
+    front(rrect(28, 53, 52, 24, 8), (28, 53, 80, 77)), light((39, 65), (48, 65), (57, 65))])
+_lid = rpoly([(30, 47), (73, 30), (77, 37.5), (36, 55)], 3)
+device("scanner", [
+    behind(_lid, (30, 30, 77, 55), tone="slate", pale=0.1), gap(rrect(28, 51, 52, 25, 8), _lid),
+    front(rrect(28, 51, 52, 25, 8), (28, 51, 80, 76)), lit(line(37.5, 63.5, 61, 63.5, 4.4), (35, 61, 64, 66)), light((70.5, 63.5))])
 alias("scalable/devices/computer", "computer-laptop", "laptop")
 alias("scalable/devices/drive-harddisk", "drive-harddisk-system", "drive-multidisk", "drive-harddisk-ieee1394")
 alias("scalable/devices/drive-harddisk-solidstate", "drive-harddisk-nvme")
@@ -2094,8 +2540,8 @@ alias("scalable/devices/printer", "printer-network")
 
 # file types: a white page with a thin outline and a folded corner; the type
 # is ONE coloured sign in the middle ----------------------------------------
-MIME_PAGE = rpoly([(12, 4), (39, 4), (52, 17), (52, 60), (12, 60)], [3, 1, 1, 3, 3])
-MIME_FOLD = rpoly([(39, 4), (52, 17), (42, 17), (39, 14)], [0.4, 0.4, 2, 2])
+MIME_PAGE = rpoly([(12, 4), (39, 4), (52, 17), (52, 60), (12, 60)], [7, 2.5, 2.5, 7, 7])
+MIME_FOLD = rpoly([(39, 4), (52, 17), (44, 17), (39, 12)], [0.6, 0.6, 4.5, 4.5])
 
 
 def mime(name, colour, sign):
@@ -2150,16 +2596,14 @@ mime("font-x-generic", VIOLET, pline([(20.5, 50), (32, 25), (43.5, 50)], 3.2) + 
 mime("application-x-desktop", BLUE, "".join(rrect(x, y, 9.5, 9.5, 2) for x in (21.5, 33) for y in (27.5, 39)))
 mime("unknown", "#8A93A6",
      arc(32, 33, 5.5, -80, 150, 3) + line(*polar(32, 33, 5.5, 150), 32, 42, 3) + circle(32, 48, 1.9))
-alias("scalable/mimetypes/text-x-generic", "text-plain", "text-x-log", "text-markdown", "text-x-readme")
-alias("scalable/mimetypes/text-x-script", "application-x-shellscript", "text-x-python", "text-x-python3",
-      "text-x-csrc", "text-x-chdr", "text-x-c++src", "text-x-java", "text-x-makefile", "application-javascript",
-      "text-css", "application-x-perl", "text-x-rust", "text-x-go")
+alias("scalable/mimetypes/text-x-generic", "text-plain", "text-x-readme")
+alias("scalable/mimetypes/text-x-script", "application-x-shellscript", "text-x-makefile", "application-x-perl")
 alias("scalable/mimetypes/text-html", "application-xhtml+xml", "text-xml", "application-xml")
 alias("scalable/mimetypes/x-office-document", "application-vnd.oasis.opendocument.text",
       "application-vnd.openxmlformats-officedocument.wordprocessingml.document", "application-msword",
       "application-rtf")
 alias("scalable/mimetypes/x-office-spreadsheet", "application-vnd.oasis.opendocument.spreadsheet",
-      "application-vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application-vnd.ms-excel", "text-csv")
+      "application-vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application-vnd.ms-excel")
 alias("scalable/mimetypes/x-office-presentation", "application-vnd.oasis.opendocument.presentation",
       "application-vnd.openxmlformats-officedocument.presentationml.presentation", "application-vnd.ms-powerpoint")
 alias("scalable/mimetypes/application-x-archive", "application-zip", "application-x-zip", "application-x-tar",
@@ -2167,7 +2611,7 @@ alias("scalable/mimetypes/application-x-archive", "application-zip", "applicatio
       "application-x-xz", "application-x-xz-compressed-tar", "application-x-rar", "application-zstd",
       "application-x-zstd-compressed-tar")
 alias("scalable/mimetypes/application-vnd.debian.binary-package", "application-x-deb")
-alias("scalable/mimetypes/application-x-executable", "application-x-sharedlib", "application-x-object")
+alias("scalable/mimetypes/application-x-executable", "application-x-object")
 alias("scalable/mimetypes/application-x-cd-image", "application-x-iso9660-image", "application-x-raw-disk-image")
 alias("scalable/mimetypes/font-x-generic", "font-ttf", "font-otf", "application-x-font-ttf")
 alias("scalable/mimetypes/unknown", "application-octet-stream")
@@ -2188,148 +2632,82 @@ def glyph(name, k=2.1, cx=54.0, cy=54.0, colour=W_):
     return shp(sym_d(name), colour, transform=f"translate({f(cx - 8 * k)} {f(cy - 8 * k)}) scale({f(k)})", cast=False)
 
 
-def tile(directory, name, colour, glyph_name, k=2.1):
-    coloured("scalable/" + directory, name, [shp(rrect(29, 29, 50, 50, 5), hue(colour, 29, 79)), glyph(glyph_name, k)])
+def tile(directory, name, tone, glyph_name, k=2.3):
+    """A category: its sign, a little bolder, on a card in the apps' style."""
+    sign = glyph(glyph_name, k)
+    coloured("scalable/" + directory, name, toned([
+        front(rrect(29, 29, 50, 50, 11), (29, 29, 79, 79)), dict(sign, stroke=W_, sw=0.5)], tone))
 
 
-def badge(directory, name, colour, marks, r=25, dark=False):
-    """A round badge; marks are white (or dark slate) shapes in the 108-unit frame."""
-    ink = SLATE if dark else W_
-    coloured("scalable/" + directory, name, [shp(circle(54, 54, r), hue(colour, 54 - r, 54 + r))]
-             + [m if isinstance(m, dict) else shp(m, ink, cast=False) for m in marks])
+def badge(directory, name, tone, marks, r=25.5):
+    """A round badge in the apps' style; marks are white shapes in the 108-unit frame."""
+    coloured("scalable/" + directory, name, toned(
+        [front(circle(54, 54, r), (54 - r, 54 - r, 54 + r, 54 + r))]
+        + [m if isinstance(m, dict) else white(m) for m in marks], tone))
 
 
 MK = 6.0                                   # weight of a mark on a badge
-TILE_GREY = "#5B6478"
 
-for _name, _colour, _glyph in (
-        ("accessories-character-map", INDIGO, "insert-text"),
-        ("accessories-dictionary", CORAL, "accessories-dictionary"),
-        ("multimedia-volume-control", VIOLET, "audio-volume-high"),
-        ("preferences-desktop-accessibility", BLUE, "preferences-desktop-accessibility"),
-        ("preferences-desktop-font", INDIGO, "format-text-bold"),
-        ("preferences-desktop-keyboard", TILE_GREY, "input-keyboard"),
-        ("preferences-desktop-locale", TEAL, "folder-remote"),
-        ("preferences-desktop-multimedia", VIOLET, "media-playback-start"),
-        ("preferences-desktop-screensaver", INDIGO, "system-suspend"),
-        ("preferences-desktop-theme", CORAL, "preferences-desktop-appearance"),
-        ("preferences-desktop-wallpaper", TEAL, "folder-pictures"),
-        ("system-software-update", GREEN, "software-update-available"),
-        ("blueman", BLUE, "bluetooth-active"),
-        ("fwupd", ORANGE, "preferences-system-drivers")):
-    tile("apps", _name, _colour, _glyph)
-for _name, _colour, _glyph in (
-        ("applications-accessories", TEAL, "edit-cut"),
-        ("applications-development", SLATE, "utilities-terminal"),
-        ("applications-engineering", ORANGE, "applications-engineering"),
-        ("applications-games", GREEN, "input-gaming"),
-        ("applications-graphics", CORAL, "preferences-desktop-appearance"),
-        ("applications-internet", BLUE, "folder-remote"),
-        ("applications-multimedia", VIOLET, "media-playback-start"),
-        ("applications-office", INDIGO, "folder-documents"),
-        ("applications-other", GREY, "view-grid"),
-        ("applications-science", TEAL, "applications-science"),
-        ("applications-system", GREY, "applications-system"),
-        ("applications-utilities", GREEN, "accessories-calculator"),
-        ("preferences-desktop-peripherals", TILE_GREY, "input-mouse"),
-        ("preferences-desktop-personal", VIOLET, "avatar-default"),
-        ("preferences-other", GREY, "view-more-horizontal"),
-        ("preferences-system-network", BLUE, "network-wireless-signal-excellent"),
-        ("system-help", BLUE, "dialog-question")):
-    tile("categories", _name, _colour, _glyph)
+for _name, _tone, _glyph in (
+        ("applications-accessories", "teal", "edit-cut"),
+        ("applications-development", "slate", "utilities-terminal"),
+        ("applications-engineering", "orange", "applications-engineering"),
+        ("applications-games", "green", "input-gaming"),
+        ("applications-graphics", "coral", "preferences-desktop-appearance"),
+        ("applications-internet", "blue", "folder-remote"),
+        ("applications-multimedia", "violet", "media-playback-start"),
+        ("applications-office", "kite", "folder-documents"),
+        ("applications-other", "grey", "view-grid"),
+        ("applications-science", "teal", "applications-science"),
+        ("applications-system", "grey", "applications-system"),
+        ("applications-utilities", "green", "accessories-calculator"),
+        ("preferences-desktop-peripherals", "slate", "input-mouse"),
+        ("preferences-desktop-personal", "violet", "avatar-default"),
+        ("preferences-other", "grey", "view-more-horizontal"),
+        ("system-help", "blue", "dialog-question")):
+    tile("categories", _name, _tone, _glyph)
 alias("scalable/apps/blueman", "blueman-device", "preferences-system-bluetooth")
-alias("scalable/categories/system-help", "apps/help-browser")
 alias("scalable/apps/kiteos-install", "install-debian")
 alias("scalable/apps/kite-terminal", "org.xfce.terminal-settings")
-alias("scalable/devices/network-wireless", "apps/nm-device-wireless")
-alias("scalable/devices/printer", "apps/system-config-printer")
 
 # dialogs and status
 _q = polar(54, 45, 8.5, 150)
-badge("status", "dialog-information", BLUE, [circle(54, 40, 3.8) + line(54, 51, 54, 68, MK)])
-badge("status", "dialog-question", BLUE, [arc(54, 45, 8.5, -80, 150, MK) + line(*_q, 54, 59, MK) + circle(54, 68, 3.6)])
-badge("status", "dialog-error", RED, [line(45, 45, 63, 63, MK) + line(63, 45, 45, 63, MK)])
-coloured("scalable/status", "dialog-warning", [
-    shp(rpoly([(54, 27), (81, 77), (27, 77)], [5, 4, 4]), hue("#E9A93B", 27, 77)),
-    shp(line(54, 44, 54, 60, MK) + circle(54, 69, 3.6), SLATE, cast=False)])
-badge("status", "dialog-password", TILE_GREY, [ring(45, 63, 7.5, 5) + line(50.5, 57.5, 67, 41, 5) + line(61.5, 46.5, 67, 52, 5)])
-_shield = rpoly([(54, 27), (78, 35), (78, 55), (71, 68), (54, 81), (37, 68), (30, 55), (30, 35)], [3, 4, 4, 6, 4, 6, 4, 4])
-for _name, _colour, _mark in (("security-high", GREEN, pline([(44, 54), (51.5, 61.5), (65, 47)], MK)),
-                              ("security-medium", "#E0A030", line(44, 54, 64, 54, MK)),
-                              ("security-low", RED, line(54, 42, 54, 58, MK) + circle(54, 67, 3.6))):
-    coloured("scalable/status", _name, [shp(_shield, hue(_colour, 27, 81)), shp(_mark, W_, cast=False)])
-# KiteOS Firewall (kite-firewall): the same shield, blue, with a brick wall
-# (owner's pick of blue over orange, 2026-12-13). Here, not in kite-firewall,
-# so App Centre shows it before the Firewall is installed.
-_wall = "".join(rrect(x, y, w, 6, 1.3) for x, y, w in (
-    (38.5, 40, 13.5), (54, 40, 15.5),
-    (38.5, 48, 6.5), (47, 48, 14), (63, 48, 6.5),
-    (41, 56, 11), (54, 56, 13)))
-app("kite-firewall", [shp(_shield, hue(BLUE, 27, 81)), shp(_wall, W_, cast=False)])
+badge("status", "dialog-information", "blue", [circle(54, 40, 3.8) + line(54, 51, 54, 68, MK)])
+badge("status", "dialog-question", "blue", [arc(54, 45, 8.5, -80, 150, MK) + line(*_q, 54, 59, MK) + circle(54, 68, 3.6)])
+badge("status", "dialog-error", "red", [line(45, 45, 63, 63, MK) + line(63, 45, 45, 63, MK)])
+coloured("scalable/status", "dialog-warning", toned([
+    front(rpoly([(54, 28), (81, 78), (27, 78)], [8, 8, 8]), (28, 28, 80, 78)),
+    shp(line(54, 46, 54, 59, MK) + circle(54, 68.5, 3.6), SLATE, cast=False)], "amber"))
+badge("status", "dialog-password", "slate", [ring(45, 63, 7.5, 5) + line(50.5, 57.5, 67, 41, 5) + line(61.5, 46.5, 67, 52, 5)])
+for _name, _tone, _mark in (("security-high", "green", TICK), ("security-medium", "amber", line(44, 54, 64, 54, MK)),
+                            ("security-low", "red", line(54, 42, 54, 56, MK) + circle(54, 66, 3.6))):
+    coloured("scalable/status", _name, toned(shield(white(_mark)), _tone))
 _up = line(54, 67, 54, 42, MK) + pline([(44, 52), (54, 42), (64, 52)], MK)
-badge("status", "software-update-available", BLUE, [_up])
-badge("status", "software-update-urgent", RED, [_up])
-badge("status", "image-loading", GREY, ["".join(circle(x, 54, 3.8) for x in (42, 54, 66))])
-_pic2 = rrect(28, 32, 52, 44, 4)
-coloured("scalable/status", "image-missing", [
-    shp(_pic2, hue("#9AA3B2", 32, 76)),
-    shp("M26,80 L26,70 L42,56 L54,67 L60,62 L82,78 L82,80 Z", W_, 0.7, clip=_pic2, cast=False),
-    shp(line(36, 70, 72, 38, 5), RED, cast=False)])
-_av = circle(54, 54, 26)
-coloured("scalable/status", "avatar-default", [
-    shp(_av, hue(mix(VIOLET, "#FFFFFF", 0.72), 28, 80)),
-    shp(circle(54, 46, 9.5), hue(VIOLET, 36, 56), cast=False),
-    shp("M32,84 C34,68 43,60 54,60 C65,60 74,68 76,84 Z", hue(VIOLET, 60, 84), clip=_av, cast=False)])
+badge("status", "software-update-available", "blue", [_up])
+badge("status", "software-update-urgent", "red", [_up])
+badge("status", "image-loading", "grey", ["".join(circle(x, 54, 3.8) for x in (42, 54, 66))])
+_pic2 = rrect(28, 32, 52, 44, 8)
+coloured("scalable/status", "image-missing", toned([
+    front(_pic2, (28, 32, 80, 76)),
+    white("M26,80 L26,70 L40,58 Q42,56.6 44,58.2 L54,67 L59,63 Q61,61.6 63,63 L82,76 L82,80 Z", 0.8, clip=_pic2),
+    white(line(38, 68, 70, 40, 9), clip=_pic2), shp(line(38, 68, 70, 40, 5), "#D8434F", cast=False)], "grey"))
+coloured("scalable/status", "avatar-default", toned(PERSON, "violet"))
 alias("scalable/status/dialog-error", "printer-error")
 
 # emblems: small round badges
-for _name, _colour, _glyph in (("emblem-default", GREEN, "object-select"), ("emblem-documents", BLUE, "folder-documents"),
-                               ("emblem-downloads", BLUE, "folder-download"), ("emblem-favorite", RED, "emblem-favorite"),
-                               ("emblem-mail", BLUE, "mail-message-new"), ("emblem-photos", CORAL, "folder-pictures"),
-                               ("emblem-readonly", TILE_GREY, "changes-prevent"), ("emblem-shared", BLUE, "emblem-shared"),
-                               ("emblem-synchronized", GREEN, "view-refresh"), ("emblem-system", TILE_GREY, "emblem-system")):
-    badge("emblems", _name, _colour, [glyph(_glyph, 1.9)], r=26)
-badge("emblems", "emblem-important", RED, [line(54, 41, 54, 59, MK) + circle(54, 68, 3.6)], r=26)
-badge("emblems", "emblem-unreadable", RED, [line(41, 54, 67, 54, 7)], r=26)
-badge("emblems", "emblem-symbolic-link", TILE_GREY, [line(44, 64, 64, 44, MK) + pline([(49, 44), (64, 44), (64, 59)], MK)],
+for _name, _tone, _glyph in (("emblem-default", "green", "object-select"), ("emblem-documents", "blue", "folder-documents"),
+                               ("emblem-downloads", "blue", "folder-download"), ("emblem-favorite", "red", "emblem-favorite"),
+                               ("emblem-mail", "blue", "mail-message-new"), ("emblem-photos", "coral", "folder-pictures"),
+                               ("emblem-readonly", "slate", "changes-prevent"), ("emblem-shared", "blue", "emblem-shared"),
+                               ("emblem-synchronized", "green", "view-refresh"), ("emblem-system", "slate", "emblem-system")):
+    badge("emblems", _name, _tone, [dict(glyph(_glyph, 2.0), stroke=W_, sw=0.5)], r=26)
+badge("emblems", "emblem-important", "red", [line(54, 41, 54, 59, MK) + circle(54, 68, 3.6)], r=26)
+badge("emblems", "emblem-unreadable", "red", [line(41, 54, 67, 54, 7)], r=26)
+badge("emblems", "emblem-symbolic-link", "slate", [line(44, 64, 64, 44, MK) + pline([(49, 44), (64, 44), (64, 59)], MK)],
       r=26)
 alias("scalable/emblems/emblem-default", "emblem-ok", "emblem-checked")
 
 # devices
-device("audio-speakers", [
-    shp(rrect(36, 25, 36, 58, 4), g(GRAPHITE, (36, 25, 72, 83))),
-    shp(circle(54, 62, 11), "#2A303D", cast=False), shp(circle(54, 62, 6.5), g(SLATE_L, (47, 55, 61, 69)), cast=False),
-    shp(circle(54, 38, 5), "#2A303D", cast=False)])
-device("audio-input-microphone", [
-    shp(arc(54, 47, 15, 90, 270, 4) + line(54, 62, 54, 75, 4) + rrect(42, 74, 24, 5, 2.5), g(GRAPHITE, (39, 47, 69, 79))),
-    shp(rrect(44, 24, 20, 35, 10), g(SLATE_L, (44, 24, 64, 59))),
-    shp(line(48, 34, 60, 34, 1.6) + line(48, 40, 60, 40, 1.6) + line(48, 46, 60, 46, 1.6), W_, 0.45, cast=False)])
-device("input-gaming", [
-    shp(rrect(24, 40, 60, 30, 15), g(SLATE_L, (24, 40, 84, 70))),
-    shp(rrect(33, 53, 13, 4, 1) + rrect(37.5, 48.5, 4, 13, 1), W_, 0.9, cast=False),
-    shp("".join(circle(x, y, 3) for x, y in ((69, 49), (75, 55), (63, 55), (69, 61))), W_, 0.9, cast=False)])
-device("input-tablet", [
-    shp(rrect(24, 32, 60, 44, 4), g(GRAPHITE, (24, 32, 84, 76))),
-    shp(rrect(30, 38, 48, 32, 2), "#5B6478", cast=False),
-    shp(line(60, 64, 80, 30, 4.5), g(SLATE_L, (60, 30, 80, 64)))])
-device("media-floppy", [
-    shp(rpoly([(28, 28), (74, 28), (80, 34), (80, 80), (28, 80)], [3, 2, 2, 3, 3]), g(GRAPHITE, (28, 28, 80, 80))),
-    shp(rrect(40, 28, 28, 18, 1.5), g(METAL, (40, 28, 68, 46)), cast=False),
-    shp(rrect(58, 31, 5, 12, 1), "#5B6478", cast=False),
-    shp(rrect(36, 55, 36, 21, 2), W_, 0.92, cast=False)])
-device("media-tape", [
-    shp(rrect(24, 34, 60, 40, 4), g(GRAPHITE, (24, 34, 84, 74))),
-    shp(rrect(30, 40, 48, 20, 2), W_, 0.9, cast=False),
-    shp(circle(43, 50, 5.5) + circle(65, 50, 5.5), "#2A303D", cast=False),
-    shp(rpoly([(36, 74), (40, 66), (68, 66), (72, 74)], 1.5), "#2A303D", cast=False)])
-device("modem", [
-    shp(line(72, 56, 72, 30, 3.4), g(GRAPHITE, (70, 30, 74, 56))),
-    shp(rrect(26, 54, 56, 24, 4), g(SLATE_L, (26, 54, 82, 78))),
-    shp("".join(circle(x, 66, 2.2) for x in (36, 44, 52)), LED, cast=False)])
-device("scanner", [
-    shp(rpoly([(24, 46), (84, 36), (84, 45), (24, 53)], 2), g(GRAPHITE, (24, 36, 84, 53))),
-    shp(rrect(24, 52, 60, 26, 4), g(SLATE_L, (24, 52, 84, 78))),
-    shp(rrect(32, 66, 44, 3, 1.5), g(SCREEN, (32, 66, 76, 69)), cast=False)])
 alias("scalable/devices/audio-speakers", "audio-card")
 alias("scalable/devices/phone", "pda")
 
@@ -2343,15 +2721,795 @@ mime("x-office-address-book", VIOLET, circle(32, 31, 5.5)
 mime("x-office-calendar", RED, box(19, 24, 26, 25, 3, 2.2) + line(19.5, 31.5, 44.5, 31.5, 2.2)
      + line(25, 21, 25, 26, 2.2) + line(39, 21, 39, 26, 2.2) + "".join(circle(x, y, 1.6) for x in (25, 32, 39)
                                                                           for y in (37.5, 43)))
-alias("scalable/mimetypes/image-x-generic", "image-jpeg", "image-png", "image-gif", "image-webp", "image-heif",
-      "image-svg+xml", "image-bmp", "image-tiff")
+alias("scalable/mimetypes/image-x-generic", "image-jpeg", "image-png", "image-gif", "image-webp", "image-heif", "image-bmp", "image-tiff")
 alias("scalable/mimetypes/audio-x-generic", "audio-mpeg", "audio-flac", "audio-x-vorbis+ogg", "audio-ogg", "audio-x-wav",
       "audio-x-flac", "audio-aac", "audio-mp4")
 alias("scalable/mimetypes/video-x-generic", "video-mp4", "video-x-matroska", "video-webm", "video-quicktime",
       "video-x-msvideo")
-alias("scalable/mimetypes/text-x-script", "text-javascript")
 alias("scalable/mimetypes/application-x-archive", "application-vnd.rar")
 alias("scalable/mimetypes/application-x-cd-image", "application-vnd.efi.iso")
+
+
+# ── The wider set (owner, 2026-12-15: "also make the icon more complete") ────
+# More kinds of app, pages of Settings, folders (also for "Change folder icon" in
+# Files), devices and file types. Tones are given here, beside each drawing.
+def app2(name, tone, shapes):
+    TONE_OF[name] = tone
+    app(name, shapes)
+
+
+def signed(shape, sign, k=2.3, cy=54.0):
+    """A main shape with a sign of the symbolic set in white, a little bolder."""
+    return [shape, dict(glyph(sign, k, cy=cy), stroke=W_, sw=0.45)]
+
+
+CARD, CARD_BOX = rrect(28, 31, 52, 46, 8), (28, 31, 80, 77)
+
+
+def plane(k, cy=54.0, **kw):
+    """The airplane-mode sign, which sym_d() cannot give (it is a turned drawing)."""
+    return dict(white(rpoly(S_PLANE, 0.7)), transform=f"translate(54 {f(cy)}) rotate(45) scale({f(k)}) translate(-8 -8)", **kw)
+
+
+# kinds of app
+_t1, _t2 = bubble(28, 29, 34, 30, 8, 35), bubble(45, 43, 35, 29, 8, 73)
+app2("kite-translate", "blue", [
+    front(_t1, (28, 29, 62, 67), joined=True), white(pline([(34, 49), (39.7, 36), (45.4, 49)], 3.6) + line(36.5, 45, 43, 45, 3)),
+    gap(_t2, _t1), behind(_t2, (45, 43, 80, 80), pale=0.25, joined=True),
+    white(line(62.5, 48, 62.5, 51, 3.4) + line(53.5, 52.6, 71.5, 52.6, 3.4) + line(67.5, 53, 56, 66.5, 3.4) + line(57.5, 53, 69, 66.5, 3.4))])
+_bl = "M54 37C48 31.5 39 30.5 31.5 31.5Q28 32 28 35.5V68.5Q28 72 31.5 71.7C39 71 48 72 54 77Z"
+_br = "M54 37C60 31.5 69 30.5 76.5 31.5Q80 32 80 35.5V68.5Q80 72 76.5 71.7C69 71 60 72 54 77Z"
+app2("kite-books", "orange", [
+    front(_bl, (28, 31, 80, 77)), behind(_br, (28, 31, 80, 77), pale=0.3), white(line(54, 37, 54, 77, 3)),
+    white(line(35, 43, 46, 44.5, 3.6) + line(35, 53, 46, 54.5, 3.6))])
+_clap = rrect(28, 45, 52, 33, 7)
+_arm = rpoly(rotp([(29, 34.5), (79, 34.5), (79, 43.5), (29, 43.5)], -7, (30, 43)), 3)
+app2("kite-video-editor", "pink", [
+    behind(_arm, (28, 26, 80, 44), tone="slate", pale=0.0),
+    white("".join(poly(rotp([(x, 34), (x + 6, 34), (x + 1, 44), (x - 5, 44)], -7, (30, 43))) for x in (38, 52, 66)), clip=_arm),
+    front(_clap, (28, 45, 80, 78)), white(rpoly([(48, 52.5), (48, 70.5), (63.5, 61.5)], 2.6))])
+app2("kite-photo-editor", "teal", [
+    front(rrect(28, 30, 46, 46, 8), (28, 30, 74, 76)), white(circle(41.5, 42.5, 4)),
+    white("M26,80 L26,69 L38,59.5 Q40,58.2 42,59.5 L60,74 L62,80 Z", clip=rrect(28, 30, 46, 46, 8)),
+    gap(_pencil, rrect(28, 30, 46, 46, 8)), front(_pencil, (50, 42, 79, 72), tone="amber")])
+_drp = rpoly(rotp([(49.5, 46), (58.5, 46), (58.5, 70), (54, 78), (49.5, 70)], 45, (54, 54)), [1.5, 1.5, 4, 3, 4])
+_BIGGER = "translate(53.5 54.5) scale(1.22) translate(-55.5 -53)"
+app2("kite-colour-picker", "teal", [
+    behind(_drp, (34, 48, 62, 76), pale=0.2, transform=_BIGGER),
+    front(line(51, 41, 67, 57, 7) + line(58, 50, 69, 39, 13), (46, 30, 78, 62), tone="slate", joined=True, transform=_BIGGER)])
+app2("kite-whiteboard", "sky", [
+    behind(line(43, 68, 38, 78, 5) + line(65, 68, 70, 78, 5), (35, 66, 73, 80), tone="grey", pale=0.2),
+    front(rrect(28, 30, 52, 40, 8), (28, 30, 80, 70)),
+    white(pline(bezier((36, 56), (42, 36), (50, 66), (56, 48)), 4.2) + ring(66, 49, 5.5, 3.6))])
+app2("kite-timer", "coral", [
+    front(line(54, 33, 54, 40, 6) + line(48, 31, 60, 31, 5.5) + line(71, 40, 74, 37, 5.5), tone="slate", joined=True),
+    gap(circle(54, 57, 22.5), rrect(44, 28, 34, 16, 0), 1.6), front(circle(54, 57, 22.5), (31, 34, 77, 80)),
+    white(line(54, 46, 54, 57.5, 5.2) + circle(54, 57.5, 3.8))])
+_heart = "M54 78C40 68.5 28.5 59 28.5 45.5C28.5 36.5 35 31 42 31C47 31 51.5 33.8 54 38C56.5 33.8 61 31 66 31C73 31 79.5 36.5 79.5 45.5C79.5 59 68 68.5 54 78Z"
+app2("kite-health", "red", [front(_heart, (28, 31, 80, 78)), white(pline([(28, 53), (43, 53), (49, 43), (57, 62), (62, 53), (80, 53)], 4.2), clip=_heart)])
+app2("kite-food", "orange", [
+    front(circle(54, 54, 26)), white(line(44, 39, 44, 69, 4.2) + line(39, 39, 39, 46, 3.4) + line(49, 39, 49, 46, 3.4)
+                                     + arc(44, 46, 5, 90, 270, 3.6) + line(64, 54, 64, 69, 4.2)
+                                     + "M66 37C60 38 58 45 58.5 55H66.2Z")])
+app2("kite-travel", "sky", [front(circle(54, 54, 26)), plane(2.7)])
+_bsk = rpoly([(38, 42), (79, 42), (73.5, 64), (43, 64)], [2, 4, 6, 6])
+app2("kite-shopping", "green", [
+    behind(pline([(29, 32), (35.5, 32), (43, 64)], 5.4), (28, 29, 46, 67), tone="slate", pale=0.0, joined=True),
+    front(_bsk, (36, 42, 79, 64)), front(circle(47.5, 74, 5) + circle(69, 74, 5), tone="slate"),
+    white(line(51, 49, 52.5, 57, 3.6) + line(59, 49, 59, 57, 3.6) + line(67, 49, 65.5, 57, 3.6))])
+_mort = rpoly([(54, 34), (82, 47), (54, 60), (26, 47)], [4, 3, 4, 3])
+_mb = "M39 52V67C42.5 71.5 48 73.5 54 73.5S65.5 71.5 69 67V52Z"
+app2("kite-education", "kite", [
+    behind(_mb, (39, 50, 69, 74)), gap(_mort, _mb), front(_mort, (28, 34, 80, 60)),
+    front(line(76.5, 49, 76.5, 67, 3.8) + circle(76.5, 69, 4), (72, 48, 81, 73), tone="amber", joined=True)])
+_ky = ring(44, 45, 11.5, 8) + line(53.5, 54.5, 73, 74, 7.5) + line(64.5, 65.5, 70.5, 59.5, 6.5) + line(72.5, 73.5, 77, 69, 6.5)
+app2("kite-passwords", "amber", [front(_ky, (28, 30, 80, 78), joined=True)])
+app2("kite-virtual-machines", "violet", [
+    behind(rrect(40, 28, 40, 34, 8), (40, 28, 80, 62)), gap(rrect(28, 40, 44, 37, 8), rrect(40, 28, 40, 34, 8)),
+    front(rrect(28, 40, 44, 37, 8), (28, 40, 72, 77)), white(rpoly([(44.5, 49.5), (44.5, 67.5), (59.5, 58.5)], 2.6))])
+app2("kite-downloads", "green", [
+    front(line(54, 33, 54, 58, 7.5) + pline([(43, 48.5), (54, 59.5), (65, 48.5)], 7.5), (39, 29, 69, 64), joined=True),
+    behind(rline([(32, 62), (32, 75.5), (76, 75.5), (76, 62)], 5, 7), (28, 58, 80, 79), tone="slate", pale=0.0, joined=True)])
+app2("kite-equaliser", "pink", [
+    front("".join(line(x, a, x, b, 6.4) for x, a, b in ((33, 46, 62), (43.5, 36, 72), (54, 31.5, 76.5), (64.5, 41, 67), (75, 48, 60))))])
+app2("kite-tv", "slate", [
+    behind(line(44, 78, 64, 78, 5) + rrect(51, 70, 6, 8, 0), tone="grey", pale=0.2, joined=True),
+    front(rrect(27, 31, 54, 40, 8), (27, 31, 81, 71)), front(rrect(32, 36, 44, 30, 4), (32, 36, 76, 66), tone="coral", cast=False),
+    white(rpoly([(49, 44), (49, 58), (61, 51)], 2))])
+_vb, _vl = rrect(28, 36, 37, 36, 8), rpoly([(64, 50), (80, 40), (80, 68), (64, 58)], [2, 4, 4, 2])
+app2("kite-meeting", "blue", [behind(_vl, (62, 38, 80, 70), pale=0.3), gap(_vb, _vl), front(_vb, (28, 36, 65, 72)),
+                              white(circle(46.5, 49, 5) + "M37 64C37.5 58.5 41 56 46.5 56S55.5 58.5 56 64Z")])
+app2("kite-calls", "green", signed(front(circle(54, 54, 26)), "call-start", 2.4))
+app2("kite-find-device", "teal", [
+    behind(circle(54, 54, 26), pale=0.6), white(circle(54, 54, 18.5), 0.6), behind(circle(54, 54, 18.5), (35, 35, 73, 73), pale=0.35, cast=False),
+    front(circle(54, 54, 10.5), (43, 43, 65, 65), cast=False), white(circle(54, 54, 4))])
+app2("kite-family", "coral", [
+    behind(circle(38, 42, 8.5) + "M28 73V66C28 58.5 32 55 38 55S48 58.5 48 66V73Z", (28, 33, 48, 74), pale=0.3),
+    behind(circle(70, 42, 8.5) + "M60 73V66C60 58.5 64 55 70 55S80 58.5 80 66V73Z", (60, 33, 80, 74), pale=0.3),
+    white(circle(54, 56, 9) + "M41 82V75C41 68 46 64 54 64S67 68 67 75V82Z"),
+    front(circle(54, 56, 6.6) + "M43.5 79V75.5C43.5 69.5 47.5 66.5 54 66.5S64.5 69.5 64.5 75.5V79Z", (43, 49, 65, 80), tone="amber")])
+app2("kite-diagram", "orange", [
+    behind(line(54, 45, 54, 57, 5) + rline([(38, 66), (38, 57), (70, 57), (70, 66)], 3, 5), joined=True, tone="grey"),
+    front(rrect(41, 29, 26, 18, 5.5), (41, 29, 67, 47)), front(rrect(28, 62, 21, 17, 5.5) + rrect(59, 62, 21, 17, 5.5), (28, 62, 80, 79))])
+app2("kite-measure", "amber", [
+    front(rpoly(rotp([(25, 43), (83, 43), (83, 65), (25, 65)], -45, (54, 54)), 5), (30, 30, 78, 78)),
+    white("".join(line(*rotp([(x, 43)], -45, (54, 54))[0], *rotp([(x, 43 + (9 if i % 2 else 6))], -45, (54, 54))[0], 3.4)
+                  for i, x in enumerate((34, 42, 50, 58, 66, 74))))])
+app2("kite-music-maker", "violet", [
+    front(CARD, CARD_BOX), white("".join(rrect(x, 38, 9.6, 33, 2.4) for x in (35, 46.5, 58, 69.5 - 1.2))),
+    front("".join(rrect(x, 38, 6.4, 18, 1.8) for x in (42.6, 54.1, 65.2)), tone="slate", cast=False)])
+app2("kite-pdf", "red", [
+    front("M39 28H60L77 45V72A8 8 0 0 1 69 80H39A8 8 0 0 1 31 72V36A8 8 0 0 1 39 28Z", (31, 28, 77, 80)),
+    behind("M60 28L77 45H66A6 6 0 0 1 60 39Z", (60, 28, 77, 45), pale=0.6, cast=False),
+    white(line(41, 54.5, 66, 54.5, 4.2) + line(41, 65, 58, 65, 4.2))])
+app2("kite-journal", "coral", [
+    front(rrect(32, 28, 44, 52, 8), (32, 28, 76, 80)), white(line(41, 28, 41, 80, 3)),
+    front("M58 28H68V47L63 42.5L58 47Z", (58, 28, 68, 47), tone="amber", cast=False), white(line(49, 58, 67, 58, 4) + line(49, 67.5, 60, 67.5, 4))])
+app2("kite-emoji", "amber", [front(circle(54, 54, 26)), shp(circle(45, 47.5, 3.8) + circle(63, 47.5, 3.8) + arc(54, 54, 13, 105, 255, 4.6), "#7A3B0C", cast=False)])
+app2("kite-vault", "slate", [
+    front(rrect(28, 29, 52, 47, 8), (28, 29, 80, 76)), behind(rrect(34, 75, 9, 5, 2) + rrect(65, 75, 9, 5, 2), pale=0.0),
+    white(ring(54, 52.5, 12, 4.4) + "".join(line(*polar(54, 52.5, 4, a), *polar(54, 52.5, 11, a), 3.6) for a in (0, 120, 240)))])
+
+# pages of Settings
+app2("preferences-desktop-night-light", "orange", [front(_MOON, (31, 29, 78, 80)), front(circle(66, 43, 8.5), (57, 34, 75, 52), tone="amber")])
+app2("preferences-system-hotspot", "sky", [
+    behind(arc(54, 58, 23, -130, 130, 6), (30, 34, 78, 76), joined=True), front(arc(54, 58, 12, -130, 130, 6), (40, 44, 68, 70), joined=True),
+    front(circle(54, 58, 5))])
+app2("preferences-system-airplane-mode", "orange", [front(rrect(29, 29, 50, 50, 11)), plane(2.7)])
+app2("preferences-system-storage", "grey", [
+    front(circle(54, 54, 26), tone="grey"), front("M54 54V28A26 26 0 0 1 77 66.5Z", (54, 28, 80, 67), tone="blue", cast=False),
+    front("M54 54L77 66.5A26 26 0 0 1 46 78.8Z", (46, 54, 77, 80), tone="amber", cast=False),
+    white(line(54, 54, 54, 28, 3) + line(54, 54, 77, 66.5, 3) + line(54, 54, 46, 78.8, 3), clip=circle(54, 54, 26)), white(circle(54, 54, 9))])
+app2("preferences-desktop-startup", "violet", [
+    front("M54 27C64 33 68.5 43.5 68 55L63 66H45L40 55C39.5 43.5 44 33 54 27Z", (39, 27, 69, 66)), white(circle(54, 46.5, 5.4)),
+    behind("M39.5 52L31 60.5V73L43.5 66.5Z M68.5 52L77 60.5V73L64.5 66.5Z", (31, 52, 77, 73)),
+    front("M48 69H60L54 81Z", (48, 69, 60, 81), tone="amber")])
+app2("preferences-desktop-default-applications", "kite", [
+    front(rrect(29, 29, 22.5, 22.5, R_APP), (29, 29, 51, 51)), behind(rrect(56.5, 29, 22.5, 22.5, R_APP) + rrect(29, 56.5, 22.5, 22.5, R_APP)),
+    front(circle(67.7, 67.7, 12.3), (55, 55, 80, 80), tone="green"), white(pline([(62, 68), (66.2, 72.2), (73.6, 64)], 3.8))])
+app2("preferences-desktop-taskbar", "blue", [
+    front(rrect(28, 31, 52, 46, 8), CARD_BOX), white(rrect(35, 61.5, 38, 9.5, 4)),
+    front("".join(rrect(x, 63.7, 5, 5, 1.6) for x in (43, 51.5, 60)), cast=False)])
+_clb, _clt = rrect(32, 32, 44, 48, 8), rrect(43, 27.5, 22, 11, 4.5)
+app2("preferences-desktop-clipboard", "orange", [
+    front(_clb, (32, 32, 76, 80)), white(line(41, 51, 67, 51, 4.2) + line(41, 61, 67, 61, 4.2) + line(41, 71, 56, 71, 4.2)),
+    gap(_clt, _clb, 2), front(_clt, (43, 27, 65, 39), tone="slate")])
+app2("preferences-desktop-fingerprint", "teal", signed(front(rrect(29, 29, 50, 50, 11)), "fingerprint", 2.5))
+app2("preferences-desktop-face-sign-in", "violet", signed(front(rrect(29, 29, 50, 50, 11)), "auth-face", 2.4))
+app2("preferences-desktop-developer", "slate", [
+    front(CARD, CARD_BOX), shp(pline([(43, 45), (34.5, 54), (43, 63)], 4.8) + pline([(65, 45), (73.5, 54), (65, 63)], 4.8), "#8FD0F5", cast=False),
+    contacts(line(57, 42, 51, 66, 4.4))])
+app2("preferences-system-recovery", "coral", [
+    front(_turning(40, 342, r=19.5, w=7.5), joined=True), front(gear(54, 54, 10.5, 7.6, 7, 3.4, top=0.42, root=0.68, r=1.2), (43, 43, 65, 65), tone="slate")])
+app2("preferences-system-about", "blue", [front(rrect(29, 29, 50, 50, 11)), white(circle(54, 41.5, 3.8) + line(54, 52, 54, 66, 6))])
+app2("preferences-desktop-text-to-speech", "green", [
+    front(bubble(28, 31, 52, 38, 9, 41), (28, 31, 80, 77), joined=True),
+    white("".join(line(x, 50 - h, x, 50 + h, 4.4) for x, h in ((39, 3), (46.5, 8), (54, 11.5), (61.5, 6), (69, 3))))])
+app2("preferences-desktop-captions", "slate", [
+    front(CARD, CARD_BOX), white(line(37, 58, 52, 58, 4.4) + line(61, 58, 71, 58, 4.4) + line(37, 67, 45, 67, 4.4) + line(54, 67, 71, 67, 4.4))])
+app2("preferences-desktop-contrast", "slate", [front(circle(54, 54, 26)), white("M54 35A19 19 0 0 1 54 73Z"), white(ring(54, 54, 17.7, 2.8))])
+app2("preferences-desktop-gaming", "green", signed(front(rrect(29, 29, 50, 50, 11)), "input-gaming", 2.5))
+app2("preferences-desktop-touchscreen", "sky", [
+    front(rrect(28, 31, 52, 38, 8), (28, 31, 80, 69)), white(ring(54, 48, 9, 3.4)),
+    gap("M50.5 49.5A3.8 3.8 0 0 1 58.1 49.5V58L68 60.5Q72 61.6 71.4 65.6L69.6 75Q68.6 80 64 80H55.5Q52 80 50 77L42.5 66Q41.5 63 44.5 62T50.5 64Z", CARD, 2),
+    front("M50.5 49.5A3.8 3.8 0 0 1 58.1 49.5V58L68 60.5Q72 61.6 71.4 65.6L69.6 75Q68.6 80 64 80H55.5Q52 80 50 77L42.5 66Q41.5 63 44.5 62T50.5 64Z",
+          (42, 45, 72, 80), tone="amber")])
+app2("preferences-desktop-pen", "orange", [
+    front(_pencil, (50, 42, 79, 72), transform="translate(-9 -3) translate(54 54) scale(1.18) translate(-54 -54)"),
+    behind(pline(bezier((30, 70), (38, 60), (44, 84), (54, 76)), 5), (28, 62, 58, 82), tone="slate", pale=0.0, joined=True)])
+app2("preferences-desktop-multitasking", "kite", [
+    front(rrect(28, 31, 24, 46, 6.5), (28, 31, 52, 77)), behind(rrect(56, 31, 24, 21, 6.5) + rrect(56, 56, 24, 21, 6.5), (56, 31, 80, 77))])
+app2("preferences-system-date-time", "blue", [
+    front(_cal, (28, 33, 80, 79)), behind("M28 46V41A8 8 0 0 1 36 33H72A8 8 0 0 1 80 41V46Z", (28, 33, 80, 46), cast=False),
+    gap(circle(65, 66, 13), _cal), front(circle(65, 66, 13), (52, 53, 78, 79), tone="orange"),
+    white(pline([(65, 59.5), (65, 66.5), (70, 69)], 3.6) + circle(39, 57, 3.2) + circle(39, 68, 3.2))])
+
+# folders: more signs, and plain ones in colour
+for _name, _sign in (
+        ("folder-projects", "applications-engineering"), ("folder-code", "text-x-script"), ("folder-games", "input-gaming"),
+        ("folder-camera", "camera-photo"), ("folder-screenshots", "applets-screenshooter"), ("folder-recent", "document-open-recent"),
+        ("folder-favourites", "emblem-favorite"), ("folder-locked", "changes-prevent"), ("folder-mail", "mail-message-new"),
+        ("folder-books", "accessories-dictionary"), ("folder-fonts", "format-text-bold"), ("folder-system", "applications-system"),
+        ("folder-user", "avatar-default"), ("folder-phone", "phone"), ("folder-cloud", "weather-overcast"),
+        ("folder-backup", "view-refresh"), ("folder-apps", "view-grid"), ("folder-printer", "printer"),
+        ("folder-recordings", "microphone-sensitivity-high"), ("folder-calendar", "office-calendar"), ("folder-drive", "drive-harddisk"),
+        ("folder-archive", "package-x-generic")):
+    place(_name, shapes=FOLDER + [dict(glyph(_sign, 1.18, cy=SY, colour="#A8550F"), opacity=0.9, stroke="#A8550F", sw=0.35)])
+place("folder-important", line(54, SY - 7, 54, SY + 1.5, 3.6) + circle(54, SY + 7, 2.3))
+place("folder-travel", shapes=FOLDER + [plane(1.25, SY, fill="#A8550F", opacity=0.9)])
+for _tone in ("blue", "sky", "teal", "green", "orange", "coral", "red", "pink", "violet", "slate", "grey"):
+    place("folder-" + _tone, shapes=FOLDER, tone=_tone)
+alias("scalable/places/folder-favourites", "folder-favorites")
+alias("scalable/places/folder-phone", "folder-android")
+alias("scalable/places/folder-grey", "folder-gray")
+alias("scalable/places/folder-apps", "folder-applications")
+alias("scalable/places/folder-locked", "folder-private")
+
+# devices
+device("computer-desktop", [
+    behind(rrect(62, 29, 18, 49, 6), (62, 29, 80, 78), pale=0.15), light((71, 70)), white(line(67.5, 37.5, 74.5, 37.5, 3)),
+    front(rrect(39, 64, 7, 10, 0) + line(34, 76, 51, 76, 5), (30, 64, 55, 79), joined=True),
+    white(rrect(25.5, 32.5, 34.5, 35, 8)),
+    front(rrect(27.5, 35, 30, 30, 6.5), (27, 35, 58, 65), tone="slate"), lit(rrect(31.5, 39, 22, 22, 3), (31, 39, 54, 61))])
+device("tv", [
+    behind(line(38, 77, 43, 69, 5) + line(70, 77, 65, 69, 5), (36, 67, 72, 80), pale=0.1),
+    front(rrect(26.5, 31, 55, 39, 7), (26, 31, 82, 70), tone="slate"), lit(rrect(31, 35.5, 46, 30, 3.4), (31, 35, 77, 66))])
+device("watch", [
+    behind("M44 40L46 28H62L64 40V68L62 80H46L44 68Z", (44, 28, 64, 80), pale=0.1), gap(rrect(37, 37, 34, 34, 10), rrect(44, 28, 20, 52, 0)),
+    front(rrect(37, 37, 34, 34, 10), (37, 37, 71, 71), tone="slate"), lit(rrect(41, 41, 26, 26, 6.5), (41, 41, 67, 67)),
+    white(pline([(54, 47), (54, 54.5), (59.5, 57.5)], 3.4))])
+device("audio-earbuds", [
+    front(circle(41, 44, 11) + line(43.5, 48, 43.5, 70, 8) + circle(67, 44, 11) + line(64.5, 48, 64.5, 70, 8), (30, 33, 78, 75), joined=True),
+    lit(circle(38.5, 44, 4) + circle(69.5, 44, 4), (34, 40, 74, 48)), light((43.5, 69.5), (64.5, 69.5), r=2)])
+device("audio-speaker-bluetooth", [
+    front(rrect(28, 38, 52, 32, 14), (28, 38, 80, 70), tone="slate"), white("".join(circle(x, y, 1.9) for x in (40, 47, 54, 61, 68) for y in (48, 54, 60)), 0.85),
+    behind(line(38, 76, 70, 76, 4), pale=0.2)])
+device("video-webcam", [
+    behind(rrect(50.5, 64, 7, 9, 0) + line(40, 76, 68, 76, 6), (37, 62, 71, 79), pale=0.15, joined=True),
+    front(circle(54, 48, 20), (34, 28, 74, 68), tone="slate"), white(circle(54, 48, 12)), lit(circle(54, 48, 8.4), (45, 39, 63, 57)),
+    white(circle(51, 45, 2.4)), light((54, 32.2), r=2)])
+device("usb-hub", [
+    front(rrect(28, 42, 52, 26, 8), (28, 42, 80, 68), tone="slate"), white("".join(rrect(x, 51, 10, 6, 2) for x in (34.5, 48, 61.5)), 0.95),
+    light((72.8 + 2, 63), r=1.8), behind(line(54, 29, 54, 38, 6), (51, 27, 57, 42), pale=0.1)])
+_pins = "".join(line(*a, *b, 5) for v in (44, 54, 64) for a, b in (((v, 30.5), (v, 77.5)), ((30.5, v), (77.5, v))))
+device("cpu", [behind(_pins, joined=True, pale=0.15), front(rrect(35.5, 35.5, 37, 37, 7), (35, 35, 73, 73), tone="slate"),
+               contacts(rrect(45.5, 45.5, 17, 17, 4))])
+device("video-card", [
+    behind(rrect(26.5, 33, 6, 45, 2.5), (26, 33, 33, 78), pale=0.1), contacts(rrect(42, 68, 24, 7, 1.5)),
+    front(rrect(30.5, 37, 49.5, 31.5, 7), (30, 37, 80, 69), tone="slate"), white(ring(44, 52.7, 7.8, 3.6) + ring(65, 52.7, 7.8, 3.6)),
+    lit(circle(44, 52.7, 3) + circle(65, 52.7, 3), (41, 49, 68, 56))])
+device("memory", [
+    front(rrect(27, 38, 54, 28, 5.5), (27, 38, 81, 66), tone="green"), contacts("".join(rrect(x, 59.5, 5, 6.5, 0) for x in (33, 42, 61, 70))),
+    front("".join(rrect(x, 43.5, 10, 11, 2) for x in (33.5, 49, 64.5)), tone="slate", cast=False)])
+device("projector", [
+    behind(rpoly([(54, 52), (30, 28), (78, 28)], [2, 4, 4]), (30, 28, 78, 52), tone="sky", pale=0.5), gap(rrect(28, 47, 52, 25, 8), rrect(28, 28, 52, 26, 0)),
+    front(rrect(28, 47, 52, 25, 8), (28, 47, 80, 72), tone="slate"), white(circle(54, 59.5, 8.6)), lit(circle(54, 59.5, 5.4), (48, 54, 60, 65)),
+    light((71, 59.5), r=2.4), front(rrect(35, 72, 8, 5, 2) + rrect(65, 72, 8, 5, 2), tone="slate")])
+device("drive-network", [
+    behind(line(54, 62, 54, 76, 5) + line(32, 76, 76, 76, 5), (28, 60, 80, 80), tone="sky", pale=0.1, joined=True), front(circle(54, 76, 5), tone="sky"),
+    front(rrect(28, 35, 52, 27, 8), (28, 35, 80, 62)), white(line(37.5, 48.5, 55, 48.5, 4)), light((70, 48.5), r=3.2)])
+device("drive-harddisk-external", [
+    front(rrect(33, 28, 34, 44, 8), (33, 28, 67, 72), tone="slate"), white(line(42, 38, 58, 38, 3.6), 0.9), light((50, 62), r=3),
+    behind(rline([(60, 72), (60, 78), (76, 78), (76, 56)], 5, 4.6), (58, 54, 79, 80), pale=0.1, joined=True)])
+device("network-nas", [
+    front(rrect(31, 28, 46, 52, 8), (31, 28, 77, 80), tone="slate"), white(rrect(38, 36, 14, 29, 3) + rrect(56, 36, 14, 29, 3), 0.95),
+    lit(line(45, 57.5, 45, 59.5, 4) + line(63, 57.5, 63, 59.5, 4), (43, 55, 65, 62)), light((45, 72.5), (54, 72.5), (63, 72.5), r=2.2)])
+device("sim-card", [
+    front("M42 28H58L72 42V72A8 8 0 0 1 64 80H42A8 8 0 0 1 34 72V36A8 8 0 0 1 42 28Z", (34, 28, 72, 80), tone="slate"),
+    contacts(rrect(42, 50, 22, 20, 4)), front(line(53, 50, 53, 70, 2.6) + line(42, 60, 64, 60, 2.6), tone="slate", cast=False)])
+device("security-key", [
+    behind(rrect(45, 28, 18, 16, 3), (45, 28, 63, 44)), contacts(rrect(49, 32, 3.4, 8, 1) + rrect(55.6, 32, 3.4, 8, 1)),
+    gap(rrect(39, 40, 30, 40, 9), rrect(45, 28, 18, 16, 3)), front(rrect(39, 40, 30, 40, 9), (39, 40, 69, 80), tone="slate"),
+    white(ring(54, 55, 6.4, 3.2)), white(ring(54, 71.5, 2.8, 2))])
+device("ac-adapter", [
+    behind(line(46, 30, 46, 42, 5) + line(62, 30, 62, 42, 5), (43, 28, 65, 44), pale=0.1),
+    front("M36 41H72V52C72 61 65 67 57.5 67.8V76A3.5 3.5 0 0 1 50.5 76V67.8C43 67 36 61 36 52Z", (36, 41, 72, 80), tone="slate"),
+    contacts(rpoly([(56.5, 44), (48, 54.5), (53.5, 54.5), (51.5, 63), (60.5, 52), (55, 52)], 1))])
+device("input-pen", [front(_pencil, (50, 42, 79, 72), tone="slate", transform="translate(-11 -3) translate(54 54) scale(1.25) translate(-54 -54)")])
+device("input-remote", [
+    front(rrect(41, 27, 26, 54, 9), (41, 27, 67, 81), tone="slate"), white(ring(54, 43.5, 6.8, 3.4)),
+    white("".join(circle(x, y, 2.4) for x in (49, 59) for y in (58, 66))), shp(circle(54, 74, 2.4), "#F0655A", cast=False)])
+device("ebook-reader", [
+    front(rrect(35, 27, 38, 54, 7.5), (35, 27, 73, 81), tone="slate"), white(rrect(39.5, 32, 29, 39, 3), 0.95),
+    front(line(44.5, 40, 63.5, 40, 3) + line(44.5, 48, 63.5, 48, 3) + line(44.5, 56, 63.5, 56, 3) + line(44.5, 64, 56, 64, 3), cast=False),
+    white(line(51, 76, 57, 76, 2.6))])
+device("uninterruptible-power-supply", [
+    front(rrect(36, 27, 36, 53, 8), (36, 27, 72, 80), tone="slate"), white(rrect(42.5, 34, 23, 12, 3), 0.95), light((48, 40), (54, 40), r=2),
+    contacts(rpoly([(57, 50), (46.5, 63), (53, 63), (51, 74), (61.5, 60), (55, 60)], 1.2))])
+alias("scalable/devices/tv", "video-television")
+alias("scalable/devices/cpu", "processor")
+alias("scalable/devices/ac-adapter", "power-adapter")
+alias("scalable/devices/uninterruptible-power-supply", "ups")
+alias("scalable/devices/drive-harddisk-external", "drive-external")
+
+# the battery, by its charge
+for _name, _tone, _w in (("battery-full", "green", 37), ("battery-good", "green", 26), ("battery-low", "amber", 14),
+                         ("battery-caution", "red", 8), ("battery-empty", "red", 0)):
+    _lvl = [front(rrect(33, 42.5, _w, 23, min(4.5, _w / 2)), (33, 42, 70, 66), tone=_tone, cast=False)] if _w else []
+    _case = [behind(rrect(70, 46.5, 10.5, 15, 4), (70, 46, 81, 62)), gap(rrect(27.5, 37, 48, 34, 9), rrect(70, 46.5, 10.5, 15, 4), 1.4),
+             front(rrect(27.5, 37, 48, 34, 9), (27, 37, 76, 71), tone="slate"), white(rrect(33, 42.5, 37, 23, 4.5), 0.16)]
+    coloured("scalable/status", _name, toned(_case + _lvl, "grey"))
+    coloured("scalable/status", _name + "-charging", toned(_case + _lvl + [
+        white(rpoly([(54, 41), (43, 56), (50, 56), (48.5, 67), (60, 52), (52.5, 52)], 1.4))], "grey"))
+weather("windy", front(rline([(30, 46), (60, 46)], 1, 6) + arc(60, 38.5, 7.5, -90, 180, 6), (28, 28, 72, 50), joined=True),
+        behind(line(34, 58, 70, 58, 6) + arc(70, 65, 7, 0, 250, 6), (32, 54, 80, 76), pale=0.3, joined=True),
+        behind(line(40, 70, 54, 70, 6), (37, 66, 58, 74)))
+weather("tornado", front(line(33, 33, 75, 33, 6.4) + line(39, 44, 71, 44, 6.4), (30, 29, 78, 48), tone="slate"),
+        front(line(46, 55, 69, 55, 6.4) + line(51, 66, 63, 66, 6.4) + line(54, 76.5, 56, 76.5, 6), (43, 51, 72, 80), tone="grey"))
+weather("hail", front(_lo, (32, 29, 80, 61), tone="slate", joined=True),
+        behind("".join(circle(x, y, 4.2) for x, y in ((42, 68), (55, 75), (68, 68))), (38, 64, 72, 80), tone="sky", pale=0.3))
+
+# file types: what Windows and today's apps tell apart
+mime("text-markdown", "#3C5FA8", pline([(17.5, 45), (17.5, 31), (24, 39), (30.5, 31), (30.5, 45)], 3) + line(40.5, 31, 40.5, 44, 3)
+     + pline([(35.8, 39.8), (40.5, 44.6), (45.2, 39.8)], 3))
+mime("text-csv", GREEN, "".join(line(x, y, x + 6.4, y, MW) for y in (29, 37.5, 46) for x in (19.5, 29, 38.5)))
+mime("text-css", "#2F7FD6", line(26.5, 27, 23.5, 49, MW) + line(39, 27, 36, 49, MW) + line(20, 34, 43.5, 34, MW) + line(19, 42, 42.5, 42, MW))
+_code = pline([(26, 30), (19, 38), (26, 46)], 3) + pline([(38, 30), (45, 38), (38, 46)], 3)
+for _name, _c in (("text-x-python", "#3670A8"), ("text-x-csrc", "#4F5BD5"), ("text-x-java", "#D9762E"), ("text-x-rust", "#A8582F"),
+                  ("text-x-go", "#1C9CC4"), ("text-javascript", "#C79A12"), ("application-x-php", "#6B5BD6"), ("text-x-sql", "#1E9C8B")):
+    mime(_name, _c, _code)
+mime("text-x-log", "#5D7394", line(19, 27, 38, 27, MW) + line(19, 34, 31, 34, MW) + line(19, 41, 26, 41, MW) + ring(37.5, 44, 8, MW)
+     + pline([(37.5, 40), (37.5, 44.3), (40.5, 46)], 2.2))
+mime("text-x-config", TEAL, "".join(line(20, y, 44, y, MW) for y in (29.5, 38, 46.5)) + circle(37.5, 29.5, 3.6) + circle(26.5, 38, 3.6)
+     + circle(35, 46.5, 3.6))
+mime("application-vnd.sqlite3", TEAL, ellipse(32, 29.5, 11, 4.2) + "M21 33.5C23 36.4 27 37.5 32 37.5S41 36.4 43 33.5V39C43 41.3 38 43 32 43S21 41.3 21 39Z"
+     + "M21 43.2C23 46 27 47 32 47S41 46 43 43.2V48C43 50.4 38 52 32 52S21 50.4 21 48Z")
+mime("application-epub+zip", ORANGE, "M30.7 31C27 28.2 23 27.6 18.5 28V47C23 46.6 27 47.2 30.7 50Z" + "M33.3 31C37 28.2 41 27.6 45.5 28V47C41 46.6 37 47.2 33.3 50Z")
+mime("application-x-x509-ca-cert", "#B8811F", ring(32, 34, 8, 3) + circle(32, 34, 2.8)
+     + rpoly([(26.5, 42.5), (32, 44.5), (37.5, 42.5), (38.5, 54), (32, 50), (25.5, 54)], 0.8))
+mime("application-pgp-keys", "#B8811F", ring(25.5, 38, 5.6, 3.2) + line(31, 38, 45, 38, 3.2) + line(44, 38, 44, 43.5, 3.2) + line(37.5, 38, 37.5, 42.5, 3.2))
+mime("application-pgp-encrypted", "#5B6478", rrect(21, 36, 22, 16, 3.2) + arc(32, 34, 6.6, -90, 90, 3) + line(25.4, 34, 25.4, 37, 3) + line(38.6, 34, 38.6, 37, 3))
+mime("application-x-bittorrent", GREEN, line(32, 25, 32, 41, 3.4) + pline([(24.5, 34.5), (32, 42), (39.5, 34.5)], 3.4) + line(21.5, 50, 42.5, 50, 3.4))
+mime("application-x-subrip", SLATE, box(17.5, 27.5, 29, 21.5, 4, MW) + line(23, 37.5, 31, 37.5, MW) + line(36, 37.5, 41, 37.5, MW)
+     + line(23, 43, 27, 43, MW) + line(32, 43, 41, 43, MW))
+mime("image-svg+xml", "#D9762E", rrect(17.5, 43, 6.5, 6.5, 1.4) + rrect(40, 43, 6.5, 6.5, 1.4) + rrect(28.7, 24.5, 6.5, 6.5, 1.4)
+     + arc(32, 46, 17.5 - 5.5, -90, -22, MW) + arc(32, 46, 12, 22, 90, MW))
+mime("image-x-raw", "#3B4252", "M24.5 31.5L27 28H37L39.5 31.5H43A3.5 3.5 0 0 1 46.5 35V46A3.5 3.5 0 0 1 43 49.5H21A3.5 3.5 0 0 1 17.5 46V35A3.5 3.5 0 0 1 21 31.5Z"
+     + circle(32, 40, 5.8, hole=True) + circle(32, 40, 3))
+mime("image-x-psd", "#2F6FD6", rpoly([(32, 25), (46, 32), (32, 39), (18, 32)], 1.4) + pline([(19, 38.5), (32, 45), (45, 38.5)], 3) + pline([(19, 45), (32, 51.5), (45, 45)], 3))
+mime("model-x-generic", TEAL, _box)
+mime("audio-x-mpegurl", VIOLET, line(19, 28, 38, 28, MW) + line(19, 35.5, 33, 35.5, MW) + line(19, 43, 28, 43, MW) + ellipse(35.5, 47.5, 4.2, 3.4, -18)
+     + line(38.6, 47, 38.6, 35.5, 2.4) + line(38.6, 35.5, 44.5, 38, 2.8))
+mime("audio-midi", VIOLET, rrect(18, 29, 28, 19, 2.6) + "".join(rrect(x, 29, 3.2, 11, 0.6, hole=True) for x in (23.2, 30.4, 37.6)))
+mime("application-vnd.android.package-archive", "#2E9E63", "M20 46A12 12 0 0 1 44 46Z" + circle(27, 41, 1.6, hole=True) + circle(37, 41, 1.6, hole=True)
+     + line(25.2, 36, 22.2, 31, 2.2) + line(38.8, 36, 41.8, 31, 2.2))
+mime("application-x-ms-dos-executable", BLUE, box(17.5, 27, 29, 22, 3.5, MW) + rrect(17.5, 27, 29, 6.5, 2.4)
+     + rpoly([(28.8, 36), (28.8, 46), (37, 41)], 0.8))
+mime("application-x-appimage", "#4F5BD5", line(32, 24.5, 32, 38, 3.4) + pline([(25.5, 32.5), (32, 39), (38.5, 32.5)], 3.4)
+     + rline([(19.5, 38), (19.5, 49.5), (44.5, 49.5), (44.5, 38)], 2, 3.2))
+mime("application-x-sharedlib", GREY, gear(27, 33.5, 8.6, 6.4, 7, 2.6, top=0.36, root=0.64, r=0.6) + gear(38.5, 44, 7, 5, 7, 2.2, top=0.36, root=0.64, r=0.6))
+mime("message-rfc822", BLUE, box(17.5, 28.5, 29, 20.5, 3.4, MW) + pline([(19.5, 31), (32, 40.5), (44.5, 31)], MW))
+mime("text-calendar", RED, box(19, 24, 26, 25, 3, 2.2) + line(19.5, 31.5, 44.5, 31.5, 2.2) + line(25, 21, 25, 26, 2.2) + line(39, 21, 39, 26, 2.2)
+     + pline([(26.5, 40), (30.5, 44), (38, 36.5)], 2.8))
+mime("application-x-mswinurl", BLUE, ring(32, 38, 12, MW) + line(20, 38, 44, 38, 2.2) + arc(23.5, 38, 14.6, 35, 145, 2.2) + arc(40.5, 38, 14.6, 215, 325, 2.2))
+mime("application-x-virtual-disk", "#5D7394", rrect(18, 32, 28, 14, 3.2) + circle(40.5, 39, 2, hole=True) + line(22.5, 50.5, 41.5, 50.5, MW))
+mime("x-office-drawing", "#D9A02E", ring(26, 33, 6.2, 3) + box(30, 37, 14, 12, 2.4, 3))
+mime("x-office-diagram", ORANGE, rrect(26, 24.5, 12, 8, 2) + rrect(18, 43, 11, 8, 2) + rrect(35, 43, 11, 8, 2) + line(32, 32, 32, 38, 2.2)
+     + rline([(23.5, 43.5), (23.5, 38), (40.5, 38), (40.5, 43.5)], 1.4, 2.2))
+mime("x-office-formula", "#1E9C8B", pline([(42, 28.5), (42, 26), (22.5, 26), (33, 38), (22.5, 50), (42, 50), (42, 47.5)], 3))
+mime("x-office-notebook", VIOLET, box(21, 25, 23, 26, 3.4, MW) + "".join(line(18.5, y, 23.5, y, 2.2) for y in (31, 38, 45)) + line(29, 33, 38, 33, MW) + line(29, 40, 35, 40, MW))
+alias("scalable/mimetypes/text-x-python", "text-x-python3", "application-x-python-code")
+alias("scalable/mimetypes/text-x-csrc", "text-x-c++src", "text-x-chdr", "text-x-c++hdr", "text-x-csharp")
+alias("scalable/mimetypes/text-x-java", "text-x-kotlin")
+alias("scalable/mimetypes/text-javascript", "application-javascript", "text-x-typescript", "application-typescript")
+alias("scalable/mimetypes/application-x-php", "application-x-ruby", "text-x-lua")
+alias("scalable/mimetypes/text-x-sql", "application-sql")
+alias("scalable/mimetypes/text-x-config", "application-yaml", "application-x-yaml", "application-toml", "text-x-ini")
+alias("scalable/mimetypes/application-vnd.sqlite3", "application-x-sqlite3", "application-vnd.oasis.opendocument.database",
+      "application-vnd.ms-access")
+alias("scalable/mimetypes/application-epub+zip", "application-x-mobipocket-ebook", "application-x-fictionbook+xml")
+alias("scalable/mimetypes/application-x-x509-ca-cert", "application-pkix-cert", "application-x-pkcs12")
+alias("scalable/mimetypes/application-pgp-keys", "application-x-pem-key")
+alias("scalable/mimetypes/application-pgp-encrypted", "application-x-kdbx")
+alias("scalable/mimetypes/application-x-subrip", "text-vtt", "text-x-ssa")
+alias("scalable/mimetypes/image-x-raw", "image-x-adobe-dng", "image-x-dcraw")
+alias("scalable/mimetypes/image-x-psd", "image-vnd.adobe.photoshop", "image-x-xcf")
+alias("scalable/mimetypes/image-svg+xml", "application-postscript", "application-illustrator")
+alias("scalable/mimetypes/model-x-generic", "model-stl", "model-obj", "model-gltf+json", "model-gltf-binary", "model-3mf")
+alias("scalable/mimetypes/audio-x-mpegurl", "audio-x-scpls", "application-vnd.apple.mpegurl")
+alias("scalable/mimetypes/application-x-ms-dos-executable", "application-vnd.microsoft.portable-executable", "application-x-msi",
+      "application-x-msdownload")
+alias("scalable/mimetypes/application-x-appimage", "application-vnd.appimage", "application-vnd.flatpak", "application-x-rpm")
+alias("scalable/mimetypes/application-x-virtual-disk", "application-x-qemu-disk", "application-x-virtualbox-vdi")
+alias("scalable/mimetypes/x-office-address-book", "text-vcard", "text-x-vcard")
+alias("scalable/mimetypes/x-office-drawing", "application-vnd.oasis.opendocument.graphics", "application-vnd.ms-visio.drawing.main+xml")
+alias("scalable/mimetypes/x-office-formula", "application-vnd.oasis.opendocument.formula")
+alias("scalable/mimetypes/image-x-generic", "image-avif", "image-jxl", "image-x-icon", "image-vnd.microsoft.icon")
+alias("scalable/mimetypes/audio-x-generic", "audio-x-opus+ogg", "audio-webm", "audio-x-ms-wma", "audio-x-m4b")
+alias("scalable/mimetypes/video-x-generic", "video-mpeg", "video-x-ms-wmv", "video-x-flv", "video-ogg", "video-3gpp")
+
+# the common names other apps and desktops use for the same things
+alias("scalable/apps/kite-passwords", "password-manager")
+alias("scalable/apps/kite-calls", "internet-telephony")
+alias("scalable/apps/kite-meeting", "video-conference")
+alias("scalable/apps/kite-books", "ebook-viewer")
+alias("scalable/apps/kite-colour-picker", "color-picker")
+alias("scalable/apps/kite-pdf", "pdf-viewer", "document-viewer")
+alias("scalable/apps/kite-virtual-machines", "virtual-machine-manager")
+alias("scalable/apps/preferences-system-about", "system-info")
+
+
+# ── Other makers' apps (owner, 2026-12-15: "also generate the icon for 3rd party
+# apps") ─────────────────────────────────────────────────────────────────────
+# The apps people install most (Flathub's popular list, the Stack Overflow survey,
+# App Centre's own picks), so that the taskbar and Start look like one set. Each is
+# KiteOS's own drawing: the thing the app is known by, in its usual colours, with
+# the recipe above; never a copy of the maker's logo file. The names are the ones
+# their .deb, Flathub and vendor packages ask for. An app not listed here keeps its
+# own icon. Web apps installed from Brave or Chrome are at the end.
+BRANDS = set()
+
+
+def brand(names_, tone, shapes):
+    """One app: names_ is "name other-name ...", tone its two colours."""
+    first, *others = names_.split()
+    BRANDS.add(first)
+    coloured("scalable/apps", first, toned(shapes, tone))
+    if others:
+        alias("scalable/apps/" + first, *others)
+
+
+def also(target, names_):
+    """Names of other makers' apps that get one of KiteOS's own drawings."""
+    alias("scalable/apps/" + target, *names_.split())
+
+
+DISC, SQUARE = circle(54, 54, 26), rrect(29, 29, 50, 50, 11)
+
+
+def on_disc(*details):
+    return [front(DISC), *details]
+
+
+def on_square(*details):
+    return [front(SQUARE, (29, 29, 79, 79)), *details]
+
+
+STROKES = {                                # letters as strokes in a box 1 wide, 1 high
+    "A": [[(0, 1), (.5, 0), (1, 1)], [(.2, .66), (.8, .66)]], "C": [[(1, .12), (.7, 0), (.3, 0), (0, .3), (0, .7), (.3, 1), (.7, 1), (1, .88)]],
+    "D": [[(0, 0), (.55, 0), (1, .35), (1, .65), (.55, 1), (0, 1), (0, 0)]], "E": [[(1, 0), (0, 0), (0, 1), (1, 1)], [(0, .5), (.8, .5)]],
+    "F": [[(1, 0), (0, 0), (0, 1)], [(0, .5), (.8, .5)]], "G": [[(1, .12), (.7, 0), (.3, 0), (0, .3), (0, .7), (.3, 1), (1, 1), (1, .55), (.6, .55)]],
+    "H": [[(0, 0), (0, 1)], [(1, 0), (1, 1)], [(0, .5), (1, .5)]], "I": [[(.5, 0), (.5, 1)]], "J": [[(1, 0), (1, .75), (.7, 1), (.3, 1), (0, .75)]],
+    "K": [[(0, 0), (0, 1)], [(1, 0), (0, .55)], [(.3, .4), (1, 1)]], "M": [[(0, 1), (0, 0), (.5, .6), (1, 0), (1, 1)]], "N": [[(0, 1), (0, 0), (1, 1), (1, 0)]],
+    "P": [[(0, 1), (0, 0), (.7, 0), (1, .25), (.7, .52), (0, .52)]], "R": [[(0, 1), (0, 0), (.7, 0), (1, .25), (.7, .52), (0, .52)], [(.45, .52), (1, 1)]],
+    "S": [[(1, .1), (.7, 0), (.25, 0), (0, .25), (.2, .46), (.8, .54), (1, .75), (.75, 1), (.3, 1), (0, .9)]], "T": [[(0, 0), (1, 0)], [(.5, 0), (.5, 1)]],
+    "V": [[(0, 0), (.5, 1), (1, 0)]], "W": [[(0, 0), (.25, 1), (.5, .3), (.75, 1), (1, 0)]], "X": [[(0, 0), (1, 1)], [(1, 0), (0, 1)]],
+    "Y": [[(0, 0), (.5, .5), (1, 0)], [(.5, .5), (.5, 1)]], "Z": [[(0, 0), (1, 0), (0, 1), (1, 1)]]}
+
+
+def letters(text, cx=54.0, cy=54.0, w=20.0, h=24.0, sw=5.4, space=6.0):
+    """Letters as round strokes, the middle of the word on (cx, cy)."""
+    x0 = cx - (len(text) * w + (len(text) - 1) * space) / 2
+    return "".join(pline([(x0 + i * (w + space) + px * w, cy - h / 2 + py * h) for px, py in s], sw)
+                   for i, c in enumerate(text) for s in STROKES[c])
+
+
+def sector(cx, cy, r, a0, a1):
+    p, q = polar(cx, cy, r, a0), polar(cx, cy, r, a1)
+    return f"M{pt(cx, cy)}L{pt(*p)}A{f(r)} {f(r)} 0 {1 if a1 - a0 > 180 else 0} 1 {pt(*q)}Z"
+
+
+def rhomb(cx, cy, w, h, r=2.0):
+    return rpoly([(cx, cy - h / 2), (cx + w / 2, cy), (cx, cy + h / 2), (cx - w / 2, cy)], r)
+
+
+def plain(d, colour, opacity=1.0, **kw):
+    """A detail in a brand's own flat colour."""
+    return shp(d, ("final", 0, 0, 1, 0, colour, colour), opacity, cast=False, **kw)
+
+
+HANDSET = arc(64, 44, 19, 190, 260, 7) + line(58.5, 61.5, 64.5, 63.5, 8.6) + line(44.5, 43.5, 46, 50, 8.6)
+_round_bubble = circle(54.5, 53, 25.5) + rpoly([(29.5, 79.5), (33, 62), (46, 75)], [2, 2, 2])
+_paper_plane = rpoly([(37.5, 53.5), (70, 40), (64.5, 69), (54.5, 61.5), (49.5, 66.5), (48, 57.5)], [2, 2, 2, 1, 1.5, 1])
+
+# browsers
+brand("brave-browser brave com.brave.Browser brave-browser-beta brave-browser-nightly brave-origin", ("#FF7A3D", "#E0341F"), [
+    front(rpoly([(43, 28), (65, 28), (70, 34), (76, 33.5), (79, 42), (74, 62), (54, 80.5), (34, 62), (29, 42), (32, 33.5), (38, 34)],
+                [2, 2, 2, 2, 3, 6, 5, 6, 3, 2, 2]), (29, 28, 79, 80)),
+    white(rpoly([(41, 40), (54, 43), (67, 40), (70, 46), (63, 56), (64, 61), (54, 69), (44, 61), (45, 56), (38, 46)], [2, 1, 2, 2, 2, 2, 3, 2, 2, 2])),
+    front(rpoly([(45, 49), (51, 50.5), (50, 53.5)], 0.8) + rpoly([(63, 49), (57, 50.5), (58, 53.5)], 0.8) + rpoly([(51, 59.5), (57, 59.5), (54, 63)], 1), cast=False)])
+brand("firefox firefox-esr org.mozilla.firefox firefox-developer-edition firefox-nightly", ("#FFC53D", "#E4306E"), [
+    front(circle(55, 55, 18), (37, 37, 73, 73), tone=("#8A63F0", "#3C2FB0")),
+    front(arc(54, 55, 19.5, 28, 318, 12, cap=False) + rpoly([(34, 29), (47.5, 38.5), (31, 50)], [3, 2, 2])
+          + "M60 33C68 34 76.5 41 78.5 50L69 49C67.5 44 64 41.5 60 41Z", (28, 28, 80, 80), joined=True)])
+for _names, _r, _y, _g, _b in (
+        ("google-chrome com.google.Chrome google-chrome-beta google-chrome-unstable", ("#F0655A", "#D23B35"), ("#FFD34D", "#F5B31E"), ("#3FB869", "#1E8E4A"), "blue"),
+        ("chromium chromium-browser org.chromium.Chromium io.github.ungoogled_software.ungoogled_chromium",
+         ("#5FA0EC", "#3F7FDC"), ("#9CC6F7", "#78ABEF"), ("#3F7FDC", "#2557B8"), "kite")):
+    brand(_names, _b, [
+        front(sector(54, 54, 26, 300, 420), (30, 28, 78, 54), tone=_r), front(sector(54, 54, 26, 60, 180), (54, 40, 80, 80), tone=_y),
+        front(sector(54, 54, 26, 180, 300), (28, 40, 54, 80), tone=_g), white(circle(54, 54, 13.6)), front(circle(54, 54, 10.2), (44, 44, 64, 64), cast=False)])
+brand("microsoft-edge com.microsoft.Edge microsoft-edge-beta microsoft-edge-dev", ("#43D9A0", "#1561C9"), on_disc(
+    white("M36 65C33 50 42 41 54 41C64 41 71 47 71 54C71 59 67 62 62 62C58 62 56.5 60 57.5 57.5C58.5 55 57 51.5 52.5 51.5C46 51.5 43.5 58 46 65C48 70.5 53 74.5 60 75C48 78.5 38.5 74 36 65Z")))
+brand("opera com.opera.Opera opera-stable", ("#FA5560", "#C4122F"), [front(ellipse(54, 54, 25, 26) + "M54 37C48 37 44.5 44 44.5 54S48 71 54 71S63.5 64 63.5 54S60 37 54 37Z", (29, 28, 79, 80))])
+brand("opera-gx com.opera.opera-gx", ("#FF4D7D", "#8E1452"), [front(ellipse(54, 54, 25, 26) + "M54 37C48 37 44.5 44 44.5 54S48 71 54 71S63.5 64 63.5 54S60 37 54 37Z", (29, 28, 79, 80))])
+brand("vivaldi com.vivaldi.Vivaldi vivaldi-stable", ("#F8615D", "#CE2A36"), on_square(white(pline([(42, 45), (53, 66), (62, 48.5)], 6.4) + circle(64.5, 42.5, 5.2))))
+brand("torbrowser org.torproject.torbrowser-launcher torbrowser-launcher tor-browser", ("#A35BE6", "#5A2FA6"), on_disc(
+    white(ring(54, 54, 19.5, 3.6) + ring(54, 54, 12, 3.6) + circle(54, 54, 5.2), clip=rrect(54, 20, 40, 70))))
+brand("zen-browser app.zen_browser.zen", ("#F58A5B", "#CF4A3C"), on_disc(white(ring(54, 54, 17.5, 4) + ring(54, 54, 8.6, 4))))
+brand("librewolf io.gitlab.librewolf-community", ("#45B4F2", "#1B62C4"), on_disc(
+    white(rpoly([(38, 66), (41, 42), (48, 48), (60, 48), (67, 42), (70, 66), (54, 73)], [2, 2, 1, 1, 2, 3, 3])),
+    front(circle(47.5, 56, 2.6) + circle(60.5, 56, 2.6) + rpoly([(51, 63.5), (57, 63.5), (54, 67)], 1), cast=False)))
+brand("yandex-browser ru.yandex.Browser", ("#FF6A4D", "#D9251D"), on_disc(white(letters("Y", w=19, h=26, sw=6))))
+brand("mullvad-browser net.mullvad.MullvadBrowser", ("#5A78C9", "#24386F"), on_disc(white(circle(54, 54, 11)), contacts(circle(54, 54, 6))))
+
+# chat and meetings
+brand("discord com.discordapp.Discord discord-canary dev.vencord.Vesktop vesktop", ("#7B8AF8", "#4450D6"), [
+    front("M41 34C45 32.6 49 32 54 32S63 32.6 67 34C74 42 79 54 80 68C75 72.5 70 75 65 76L62 70.5C57 71.6 51 71.6 46 70.5L43 76C38 75 33 72.5 28 68C29 54 34 42 41 34Z",
+          (28, 32, 80, 76)), white(ellipse(45, 56, 4.8, 5.8) + ellipse(63, 56, 4.8, 5.8))])
+brand("telegram org.telegram.desktop telegram-desktop", ("#4CC3F5", "#1E86D4"), on_disc(white(_paper_plane), front(
+    line(48.5, 57.5, 62, 47.5, 1.8), cast=False)))
+brand("whatsapp com.ktechpit.whatsie com.rtosta.zapzap whatsapp-desktop com.github.eneshecan.WhatsAppForLinux io.github.tobagin.karere", ("#5BDB7B", "#17A05A"), [
+    front(_round_bubble, (29, 28, 80, 80), joined=True), white(HANDSET)])
+brand("viber com.viber.Viber", ("#9C83F2", "#5F44C4"), [front(_round_bubble, (29, 28, 80, 80), joined=True), white(HANDSET), white(arc(54.5, 50, 12, 10, 80, 3.6))])
+brand("signal-desktop org.signal.Signal signal", ("#6C9CFF", "#2C52D6"), [
+    behind("".join(arc(54, 53.5, 24, a, a + 24, 3.8) for a in range(0, 360, 40)), (28, 28, 80, 80), pale=0.1),
+    front(circle(54, 53.5, 18.5) + rpoly([(36, 73), (38, 59), (49, 69)], 2), (35, 35, 73, 73), joined=True)])
+_pill = [(rrect(44, 28, 9, 24, 4.5), ("#4CC9F2", "#2A9FD8")), (rrect(56, 44, 24, 9, 4.5), ("#4CC98A", "#2A9E68")),
+         (rrect(55, 56, 9, 24, 4.5), ("#F7C64A", "#E5A21F")), (rrect(28, 55, 24, 9, 4.5), ("#F0577F", "#CC2254")),
+         (circle(35, 46, 4.5) + rrect(35, 46, 4.5, 4.5), ("#4CC9F2", "#2A9FD8")), (circle(62, 35, 4.5) + rrect(57.5, 35, 4.5, 4.5), ("#4CC98A", "#2A9E68")),
+         (circle(73, 62, 4.5) + rrect(68.5, 57.5, 4.5, 4.5), ("#F7C64A", "#E5A21F")), (circle(46, 73, 4.5) + rrect(46, 68.5, 4.5, 4.5), ("#F0577F", "#CC2254"))]
+brand("slack com.slack.Slack slack-desktop", "pink", [front(d, tone=t, joined=True) for d, t in _pill])
+_tm_a, _tm_b = circle(70, 42, 7) + rrect(58, 51, 22, 21, 7), circle(52, 37, 9) + rrect(39, 48, 26, 28, 8)
+brand("teams com.microsoft.Teams teams-for-linux com.github.IsmaelMartinez.teams_for_linux", ("#8D8BEE", "#4A49B8"), [
+    behind(_tm_a, (58, 35, 80, 72), pale=0.3), gap(_tm_b, _tm_a), front(_tm_b, (39, 28, 65, 76)),
+    white(rrect(25.5, 44, 29, 29, 7)), front(rrect(28, 46.5, 24, 24, 5), (28, 46, 52, 70), tone=("#6765DC", "#37369C")), white(letters("T", 40, 58.5, 11, 12.5, 3.8))])
+brand("zoom Zoom us.zoom.Zoom", ("#5A9CFF", "#1F5BE0"), on_square(white(rrect(36, 45, 23, 18.5, 5) + rpoly([(61.5, 51.5), (71.5, 45), (71.5, 63.5), (61.5, 57)], 1.6))))
+brand("element im.riot.Riot element-desktop", ("#35D0A0", "#0E8F6E"), on_disc(white("".join(arc(*polar(54, 54, 8.5, a), 8.5, a - 95, a + 40, 4.6) for a in (0, 90, 180, 270)))))
+brand("skype skypeforlinux com.skype.Client", ("#4FC8F5", "#1583D0"), [front(circle(54, 54, 22) + circle(41, 41, 12.5) + circle(67, 67, 12.5), (28, 28, 80, 80), joined=True), white(letters("S", w=17, h=25, sw=5.6))])
+
+# media
+brand("vlc org.videolan.VLC org.videolan.vlc", ("#FFA23A", "#E5641A"), [
+    front(rpoly([(33, 67), (75, 67), (80, 80), (28, 80)], [4, 4, 4, 4]), (28, 66, 80, 80)), front(rpoly([(50, 28), (58, 28), (69, 72), (39, 72)], [3, 3, 4, 4]), (38, 28, 70, 72)),
+    white(rpoly([(48.3, 40), (59.7, 40), (62, 49), (46, 49)], 0.4) + rpoly([(43.5, 58), (64.5, 58), (66.8, 67), (41.2, 67)], 0.4))])
+brand("spotify com.spotify.Client spotify-client", ("#4AE083", "#149A4B"), on_disc(
+    white(arc(54, 87, 43, -24.5, 26, 5.6) + arc(54, 87, 33, -24, 25, 4.8) + arc(54, 87, 24, -23, 23, 4))))
+brand("com.obsproject.Studio obs obs-studio", ("#5F6577", "#23262F"), on_disc(
+    white(ring(54, 54, 20, 2.8) + "".join(arc(*polar(54, 54, 8.5, a), 8.8, a - 60, a + 100, 5.4) for a in (0, 120, 240)))))
+_wil = "M30 45C33 50 38 49 42 45C48 39 60 38 68 44L78 35C80 41 79.5 48 76 53C77 64 69 74 57 74C44 74 33 66 30 45Z"
+brand("gimp org.gimp.GIMP org.gimp.gimp", ("#8E8478", "#4A4239"), [
+    front(_wil, (29, 34, 80, 74)), white(circle(50, 52, 6) + circle(63.5, 51, 6)), plain(circle(51, 52.5, 2.6) + circle(62.5, 51.5, 2.6), "#2B2622"),
+    front(line(46, 69, 33, 76, 5.5), (30, 66, 49, 79), tone="orange"), plain(ellipse(57.5, 62.5, 5, 3.4), "#2B2622")])
+brand("org.inkscape.Inkscape inkscape", ("#5E6577", "#1F232D"), [
+    front(rpoly([(54, 27.5), (80, 54), (66, 62), (72, 68), (54, 80), (39, 70), (44, 63), (28, 54)], [6, 5, 3, 3, 4, 4, 3, 5]), (28, 28, 80, 80)),
+    white(rpoly([(54, 33.5), (65, 45), (60, 50), (55.5, 46), (51, 51.5), (44.5, 43.5)], [4, 2, 2, 2, 2, 2]))])
+brand("krita org.kde.krita calligrakrita", ("#F06CC0", "#3D7BE0"), on_square(
+    white(line(67.5, 39, 52.5, 57, 6.4) + "M55 55C49 52.5 43 56.5 43 62.5C43 66.5 41 69 38.5 70C48.5 73.5 60 69.5 59.5 58.5Z")))
+brand("blender org.blender.Blender", ("#FFAB4A", "#E2681D"), [
+    front(circle(58, 58, 20) + line(33, 60, 56, 44, 7) + line(37, 42.5, 60, 42.5, 7) + line(50, 32, 66, 45, 7), (30, 30, 78, 78), joined=True), white(circle(58, 58, 12)),
+    front(circle(58, 58, 7), (51, 51, 65, 65), tone="blue", cast=False)])
+brand("kdenlive org.kde.kdenlive", ("#4FA8F0", "#2358B8"), [
+    front(_reel, (28, 31, 80, 77)), white("".join(rrect(x, y, 5.5, 5.5, 1.7) for x in (33, 42.4, 51.8, 61.2, 70) for y in (35.5, 67)), 0.85), white(letters("K", 54, 54, 12, 16, 4.6))])
+brand("audacity org.audacityteam.Audacity", ("#4C6FE0", "#22358F"), [
+    front(arc(54, 55, 22, -95, 95, 6.5), (30, 30, 78, 60), joined=True), front(rrect(28, 52, 13, 26, 6) + rrect(67, 52, 13, 26, 6), (28, 52, 80, 78)),
+    front("".join(line(x, 60 - h, x, 60 + h, 3.8) for x, h in ((46, 6), (51.4, 12), (56.8, 9), (62, 5))), (44, 46, 64, 74), tone="amber")])
+brand("org.gnome.Shotwell shotwell", ("#F2A04A", "#C9452F"), on_disc(*[white(sector(54, 54, 18, a, a + 44), 0.95 if i % 2 else 0.6) for i, a in enumerate(range(0, 360, 60))]))
+brand("fr.handbrake.ghb handbrake hb-icon", ("#FFC24A", "#E5762A"), [
+    front(rpoly([(54, 47), (45, 29), (53, 34), (57, 27), (59, 35), (67, 31)], [2, 2, 1, 2, 1, 2]), (44, 27, 68, 48), tone="green"), front(ellipse(54, 61, 16.5, 19), (37, 42, 71, 80)),
+    white(line(44, 51, 63, 73, 2.6) + line(51, 44.5, 69, 65, 2.6) + line(64, 51, 45, 73, 2.6) + line(57, 44.5, 39, 65, 2.6), 0.75, clip=ellipse(54, 61, 16.5, 19))])
+brand("darktable org.darktable.Darktable", "slate", on_disc(*[front(sector(54, 54, 19, a, a + 56), tone=t, cast=False) for a, t in zip(range(0, 360, 60), ("red", "orange", "amber", "green", "blue", "violet"))], white(circle(54, 54, 6))))
+brand("digikam org.kde.digikam", "blue", [front(DISC, tone="slate"), white(ring(54, 54, 17.5, 4)), front(circle(54, 54, 13), (41, 41, 67, 67), cast=False), white(circle(49.5, 49.5, 3.4))])
+brand("freetube io.freetubeapp.FreeTube", ("#5A6072", "#2A2D38"), [front(rrect(27.5, 35, 53, 38, 11), (28, 35, 80, 73)), front(rpoly([(47, 43.5), (47, 64.5), (66, 54)], 3), (47, 43, 66, 65), tone="red", cast=False)])
+brand("stremio com.stremio.Stremio", ("#9B7BF5", "#5230C0"), [front(rhomb(54, 54, 56, 56, 8), (30, 30, 78, 78)), white(rpoly([(47.5, 43), (47.5, 65), (66, 54)], 3))])
+brand("plex tv.plex.PlexDesktop plexmediaplayer plex-desktop", ("#5C6172", "#23262F"), on_square(contacts(rpoly([(43, 37), (53, 37), (66, 54), (53, 71), (43, 71), (55.5, 54)], 1.8))))
+brand("kodi tv.kodi.Kodi", ("#4FC4F0", "#1E7FB8"), [front(rhomb(54, 38.5, 21, 21) + rhomb(69.5, 54, 21, 21) + rhomb(54, 69.5, 21, 21) + rhomb(38.5, 54, 21, 21))])
+brand("jellyfin org.jellyfin.JellyfinDesktop org.jellyfin.JellyfinServer com.github.iwalton3.jellyfin-media-player", ("#A96BE0", "#2F9BE0"), [
+    front(rpoly([(54, 26), (82, 79), (26, 79)], [8, 9, 9]), (34, 28, 80, 79)), white(rpoly([(54, 44), (68, 71), (40, 71)], [5, 5, 5])), front(rpoly([(54, 54.5), (61.5, 67), (46.5, 67)], 3), (46, 54, 62, 67), cast=False)])
+brand("mpv io.mpv.Mpv io.github.celluloid_player.Celluloid", ("#9A5BB8", "#4E2468"), on_disc(white(circle(56, 52, 15)), front(rpoly([(51.5, 43.5), (51.5, 60.5), (66, 52)], 2), cast=False)))
+brand("org.openshot.OpenShot openshot-qt openshot", ("#5CB4F2", "#1F66C2"), on_disc(white(ring(54, 54, 18, 3.6)), white(rpoly([(48.5, 44), (48.5, 64), (65, 54)], 2.6))))
+brand("org.shotcut.Shotcut shotcut", ("#3FC4D6", "#14708F"), on_square(white(pline([(42, 42), (50, 54), (42, 66)], 5.4) + rpoly([(54, 44), (54, 64), (69, 54)], 2.4))))
+brand("no.mifi.losslesscut losslesscut", "kite", on_disc(white(ring(44, 64, 5, 3.8) + ring(64, 64, 5, 3.8) + line(47, 60, 63, 38, 4.4) + line(61, 60, 45, 38, 4.4))))
+brand("org.strawberrymusicplayer.strawberry strawberry", "red", [
+    front("M54 41C66 35 79 42 77 55C75 68 63 80 54 80S33 68 31 55C29 42 42 35 54 41Z", (30, 38, 78, 80)), front(rpoly([(54, 44), (40, 33), (51, 34), (54, 27), (57, 34), (68, 33)], [3, 2, 1, 2, 1, 2]), (40, 27, 68, 45), tone="green"),
+    white("".join(ellipse(x, y, 1.7, 2.5) for x, y in ((44, 53), (54, 56), (64, 53), (48, 65), (60, 65), (54, 73))))])
+brand("org.ardour.Ardour ardour", ("#E8504F", "#8E1B2C"), on_square(white(pline([(34, 57), (43, 57), (49, 39), (56, 69), (62, 50), (66, 57), (74, 57)], 4.6))))
+brand("org.musescore.MuseScore musescore mscore", ("#5A8BFF", "#1F47C8"), on_disc(white(pline(bezier((37, 64), (43, 30), (50, 40), (52, 64)), 5.2) + pline(bezier((52, 64), (57, 30), (64, 40), (68, 66)), 5.2))))
+brand("lmms io.lmms.LMMS", ("#49C96A", "#146B3A"), on_square(white(rrect(37, 38, 34, 32, 4), 0.25), white(rrect(40, 42, 13, 6, 2) + rrect(49, 51, 11, 6, 2) + rrect(58, 60, 10, 6, 2))))
+brand("de.haeckerfelix.Shortwave shortwave", "blue", on_square(white(circle(43, 65, 4) + arc(42, 66, 12.5, 0, 90, 4.8) + arc(42, 66, 22, 0, 90, 4.8))))
+brand("net.pcsx2.PCSX2 org.ppsspp.PPSSPP ppsspp", "blue", on_square(
+    white(rpoly([(54, 35.5), (60, 45.5), (48, 45.5)], 1.6) + ring(66, 54, 4.6, 3.4) + line(50.5, 63, 57.5, 70, 3.4) + line(57.5, 63, 50.5, 70, 3.4) + box(37.5, 49.5, 9, 9, 1.6, 3.2))))
+
+# work
+_lo_page = "M39 28H60L77 45V72A8 8 0 0 1 69 80H39A8 8 0 0 1 31 72V36A8 8 0 0 1 39 28Z"
+for _names, _tone, _sign in (
+        ("libreoffice-startcenter libreoffice libreoffice-main org.libreoffice.LibreOffice", ("#5A6072", "#2A2D38"), rrect(40, 52, 28, 5, 2) + rrect(40, 62, 18, 5, 2)),
+        ("libreoffice-writer org.libreoffice.LibreOffice.writer", "blue", line(41, 52, 67, 52, 4) + line(41, 60.5, 67, 60.5, 4) + line(41, 69, 57, 69, 4)),
+        ("libreoffice-calc org.libreoffice.LibreOffice.calc", "green", "".join(rrect(x, y, 8, 6, 1.4) for x in (39.5, 50, 60.5) for y in (50, 58.5, 67))),
+        ("libreoffice-impress org.libreoffice.LibreOffice.impress", "orange", line(43.5, 70, 43.5, 61, 5.4) + line(54, 70, 54, 52, 5.4) + line(64.5, 70, 64.5, 57, 5.4)),
+        ("libreoffice-draw org.libreoffice.LibreOffice.draw", "amber", ring(48, 56, 7, 3.8) + box(52, 58, 15, 14, 2.6, 3.8)),
+        ("libreoffice-math org.libreoffice.LibreOffice.math", "slate", pline([(64, 52.5), (64, 50), (44, 50), (54, 61), (44, 72), (64, 72), (64, 69.5)], 4)),
+        ("libreoffice-base org.libreoffice.LibreOffice.base", "violet", ellipse(54, 52.5, 12.5, 4.4) + "M41.5 57C44 60 48.5 61 54 61S64 60 66.5 57V62.5C66.5 65 61 67 54 67S41.5 65 41.5 62.5Z"
+         + "M41.5 67C44 70 48.5 71 54 71S64 70 66.5 67V70C66.5 72.6 61 75 54 75S41.5 72.6 41.5 70Z")):
+    brand(_names, _tone, [front(_lo_page, (31, 28, 77, 80)), behind("M60 28L77 45H66A6 6 0 0 1 60 39Z", (60, 28, 77, 45), pale=0.6, cast=False), white(_sign)])
+_l1, _l2, _l3 = rhomb(54, 42.5, 54, 27, 4), rhomb(54, 54, 54, 27, 4), rhomb(54, 65.5, 54, 27, 4)
+brand("onlyoffice-desktopeditors org.onlyoffice.desktopeditors", "orange", [
+    front(_l3, (28, 52, 80, 79), tone="green"), gap(_l2, _l3, 2), front(_l2, (28, 40, 80, 68), tone="blue"), gap(_l1, _l2, 2), front(_l1, (28, 29, 80, 56))])
+brand("wps-office2019-kprometheus com.wps.Office wps-office wps-office-prometheus", ("#FA5C5C", "#C01E2E"), on_square(white(letters("W", w=32, h=21, sw=5.6))))
+brand("thunderbird net.thunderbird.Thunderbird org.mozilla.Thunderbird org.mozilla.thunderbird org.mozilla.thunderbird_esr thunderbird-esr", ("#4FB3F7", "#1B4FC4"), [
+    front(DISC), white(rrect(37, 43.5, 34, 24, 5)), front(pline([(39.5, 47), (54, 58), (68.5, 47)], 3.4), tone=("#2F74D6", "#1B4FC4"), cast=False),
+    behind("M30 43C33 34 43 28 54 28C65 28 74 34 78 43C70 36 62 34.5 54 34.5S38 36 30 43Z", (30, 28, 78, 43), pale=0.35, cast=False)])
+brand("obsidian md.obsidian.Obsidian", ("#A78BFA", "#5B32C4"), [
+    front(rpoly([(51, 27.5), (71, 38), (77, 60), (62, 80.5), (41, 76), (31, 55), (38, 36)], [4, 4, 5, 4, 5, 4, 4]), (31, 28, 77, 80)),
+    white(rpoly([(51, 28), (58, 49), (44, 57), (38, 37)], 1), 0.35), white(rpoly([(58, 50), (76.5, 60), (62, 80), (55, 64)], 1), 0.2)])
+brand("notion notion-app notion-desktop io.github.brunofin.Notion", ("#5A5F6B", "#24262C"), on_square(white(rrect(35.5, 35.5, 37, 37, 6)), front(letters("N", w=15.5, h=19, sw=5), tone=("#4A4E59", "#24262C"), cast=False)))
+brand("joplin net.cozic.joplin_desktop", ("#4A8BF0", "#1846A8"), on_square(white(letters("J", w=18, h=27, sw=6.6) + line(57, 40.5, 70, 40.5, 6.6))))
+brand("zotero org.zotero.Zotero", ("#F0625A", "#B81F35"), on_square(white(letters("Z", w=22, h=24, sw=6))))
+brand("drawio com.jgraph.drawio.desktop", ("#FAA23C", "#DE6A14"), on_square(
+    white(line(54, 45, 44, 63, 4) + line(54, 45, 64, 63, 4) + rrect(47, 37, 14, 11, 3) + rrect(37, 60, 14, 11, 3) + rrect(57, 60, 14, 11, 3))))
+brand("calibre-gui calibre com.calibre_ebook.calibre", "orange", [
+    front(rrect(30, 62, 48, 14, 4), (30, 62, 78, 76), tone="red"), front(rrect(34, 46, 44, 14, 4), (34, 46, 78, 60), tone="amber"), front(rrect(30, 30, 44, 14, 4), (30, 30, 74, 44), tone="blue"),
+    white(line(38, 33.5, 38, 40.5, 3) + line(42, 49.5, 42, 56.5, 3) + line(38, 65.5, 38, 72.5, 3))])
+brand("com.adobe.Reader acroread adobe-reader AdobeReader", ("#F2544C", "#A81220"), on_square(
+    white(pline(bezier((39, 69), (48, 63), (56, 48), (54, 40)), 4.4) + pline(bezier((54, 40), (51, 34), (48, 62), (70, 63)), 4.4) + pline(bezier((39, 69), (44, 58), (60, 57), (70, 63)), 4.4))))
+brand("anki net.ankiweb.Anki", ("#58B7F5", "#1E5FB8"), [behind(rrect(40, 28, 38, 46, 7), (40, 28, 78, 74)), gap(rrect(30, 34, 38, 46, 7), rrect(40, 28, 38, 46, 7)),
+      front(rrect(30, 34, 38, 46, 7), (30, 34, 68, 80)), white(rpoly([polar(49, 57, r, a) for a, r in zip(range(0, 360, 36), [12.5, 5.6] * 5)], 1.4))])
+brand("com.github.xournalpp.xournalpp xournalpp", "kite", [front(_sheet, (31, 28, 77, 80)), white(line(40, 41, 62, 41, 3.8) + line(40, 50, 54, 50, 3.8)), gap(_pencil, _sheet), front(_pencil, (50, 42, 79, 72), tone="amber")])
+brand("figma figma-linux io.github.Figma_Linux.figma_linux", "violet", [
+    front("M54 28H47A8.6 8.6 0 0 0 47 45.3H54Z", (38, 28, 54, 45), tone="red"), front("M54 28H61A8.6 8.6 0 0 1 61 45.3H54Z", (54, 28, 70, 45), tone="coral"),
+    front("M54 45.3H47A8.6 8.6 0 0 0 47 62.6H54Z", (38, 45, 54, 63)), front(circle(62.6, 54, 8.6), (54, 45, 71, 63), tone="sky"), front("M54 62.6H47A8.6 8.6 0 1 0 54 71.2Z", (38, 62, 54, 80), tone="green")])
+
+# developers
+_ribbon = rpoly([(66, 27.5), (80, 34), (80, 74), (66, 80.5), (43, 59), (34, 66), (28, 63), (28, 45), (34, 42), (43, 49)], [3, 4, 4, 3, 1, 2, 2, 2, 2, 1])
+for _names, _tone in (("vscode com.visualstudio.code com.visualstudio.code-oss code code-oss visual-studio-code vscode-insiders", ("#45B0F5", "#1466BE")),
+                      ("vscodium com.vscodium.codium codium", ("#3FCFC0", "#1B6F9E"))):
+    brand(_names, _tone, [front(_ribbon, (28, 28, 80, 80)), white(rpoly([(65, 44), (65, 64), (52, 54)], 2)), white("M66 27.5L80 34V74L66 80.5Z", 0.16, clip=_ribbon)])
+brand("cursor co.anysphere.cursor cursor-desktop", ("#5C6170", "#1E2027"), [
+    front(rpoly(_cube, 4), (31, 28, 77, 80)), white(rpoly([(34, 43), (74, 43), (54, 76)], 1.6)), front(rpoly([(54, 54), (74, 43), (54, 76)], 0.6), tone=("#A9AEBB", "#7D8392"), cast=False)])
+brand("windsurf com.codeium.windsurf", ("#3FD0B0", "#0F7C74"), on_square(white(pline(bezier((37, 46), (46, 32), (52, 64), (70, 44)), 5.2) + pline(bezier((37, 64), (46, 50), (52, 78), (70, 60)), 5.2))))
+for _names, _tone, _ab in (("intellij-idea idea com.jetbrains.IntelliJ-IDEA-Community com.jetbrains.IntelliJ-IDEA-Ultimate intellij-idea-ultimate jetbrains-idea", ("#FF5C7A", "#3B6CF0"), "IJ"),
+                           ("pycharm com.jetbrains.PyCharm-Community com.jetbrains.PyCharm-Professional jetbrains-pycharm", ("#4FE08A", "#E5C32A"), "PC"),
+                           ("webstorm com.jetbrains.WebStorm jetbrains-webstorm", ("#35C8F0", "#1F6FE0"), "WS"), ("rider com.jetbrains.Rider jetbrains-rider", ("#E0527F", "#7A3BE0"), "RD"),
+                           ("datagrip com.jetbrains.DataGrip jetbrains-datagrip", ("#35D0A0", "#8A4BE8"), "DG"), ("phpstorm com.jetbrains.PhpStorm jetbrains-phpstorm", ("#B86BF0", "#E0409A"), "PS"),
+                           ("clion com.jetbrains.CLion jetbrains-clion", ("#35D0B0", "#2F7BE8"), "CL"), ("goland com.jetbrains.GoLand jetbrains-goland", ("#3FC0F0", "#7A5BE8"), "GO")):
+    if not all(c in STROKES for c in _ab):
+        STROKES.update(L=[[(0, 0), (0, 1), (1, 1)]], O=[[(.3, 0), (.7, 0), (1, .3), (1, .7), (.7, 1), (.3, 1), (0, .7), (0, .3), (.3, 0)]])
+    brand(_names, _tone, on_square(plain(rrect(36, 36, 36, 36, 4), "#1B1D24"), white(letters(_ab, 52.5, 49, 8.6, 12, 3, 5) + line(43, 65, 54, 65, 3))))
+brand("android-studio com.google.AndroidStudio", ("#5FD38A", "#1E8E5A"), [
+    front("M30 64A24 24 0 0 1 78 64Q78 67 75 67H33Q30 67 30 64Z" + line(40, 43, 35, 34.5, 4.4) + line(68, 43, 73, 34.5, 4.4), (30, 32, 78, 67), joined=True), white(circle(44, 56, 3) + circle(64, 56, 3)),
+    behind(line(34, 75, 74, 75, 5), (30, 72, 78, 78), tone="blue", pale=0.1)])
+brand("docker-desktop docker com.docker.desktop", ("#4AA8F5", "#1A5FCB"), [
+    front("M27.5 56H71C73 52 76 50.5 80.5 51.5C80 56 77 58.5 73.5 59C70 71 60 77 48 77C36 77 28.5 69 27.5 56Z", (28, 50, 80, 77)),
+    front("".join(rrect(x, y, 7.4, 7.4, 1.6) for x, y in ((34, 46.2), (43, 46.2), (52, 46.2), (61, 46.2), (43, 37.4), (52, 37.4), (52, 28.6))), (34, 28, 70, 54)), white(circle(42, 65, 2.4))])
+brand("postman com.getpostman.Postman", ("#FF9158", "#E2502A"), on_disc(
+    white(circle(66, 42, 5.6) + rpoly([(59, 46), (63.5, 50.5), (48, 64), (39, 69), (44, 60)], 1.6))))
+brand("dbeaver-ce dbeaver io.dbeaver.DBeaverCommunity dbeaver-ee io.dbeaver.DBeaver", ("#A9795A", "#593829"), [
+    front(circle(38, 36, 7.5) + circle(70, 36, 7.5) + circle(54, 54, 25), (29, 28, 79, 79), joined=True), white(circle(45, 49, 5) + circle(63, 49, 5)), plain(circle(45.6, 49.6, 2.4) + circle(62.4, 49.6, 2.4), "#2E1C14"),
+    plain(ellipse(54, 57.5, 5.2, 3.6), "#2E1C14"), white(rrect(48.6, 63, 4.8, 9, 1.4) + rrect(54.6, 63, 4.8, 9, 1.4))])
+brand("github-desktop io.github.shiftey.Desktop github", ("#8F6BF0", "#4A2FA8"), on_disc(
+    white("M54 72C42 72 36.5 65.5 36.5 56.5C36.5 52.5 37.8 49.5 40 47C39.4 44 39.8 41 41 38.5C44.5 39 47 40.3 49.5 42.2C52.5 41.5 55.5 41.5 58.5 42.2C61 40.3 63.5 39 67 38.5C68.2 41 68.6 44 68 47C70.2 49.5 71.5 52.5 71.5 56.5C71.5 65.5 66 72 54 72Z"),
+    front(ellipse(47, 58.5, 2.8, 3.8) + ellipse(61, 58.5, 2.8, 3.8), cast=False)))
+brand("sublime-text sublime_text com.sublimetext.three com.sublimetext.Sublime-Text", ("#62666F", "#2B2D33"), on_square(
+    front(rpoly([(41, 45), (67, 36.5), (67, 45.5), (41, 54)], 1.4) + rpoly([(41, 48), (67, 56.5), (67, 63), (41, 54.5)], 1.4) + rpoly([(41, 64), (67, 55.5), (67, 64), (41, 72.5)], 1.4), (41, 36, 67, 72), tone="amber", cast=False)))
+brand("com.github.dail8859.NotepadNext notepad-next notepadqq com.notepadqq.Notepadqq notepad-plus-plus", "green", [
+    front(rrect(32, 31, 44, 49, 7), (32, 31, 76, 80)), white(line(41, 46, 60, 46, 3.8) + line(41, 55, 55, 55, 3.8)), front("".join(line(x, 28.5, x, 36, 4) for x in (41, 49.6, 58.3, 67)), tone="slate"),
+    gap(_pencil, rrect(32, 31, 44, 49, 7)), front(_pencil, (50, 42, 79, 72), tone="amber")])
+brand("geany org.geany.Geany", ("#F5C04A", "#C77A1C"), [
+    front("M30 56C38 56 42 50 54 50H66C70 50 72 46 78 44C78 54 72 60 68 63C64 69 58 71 50 71C40 71 36 62 30 60Q28 58 30 56Z" + rrect(44, 72, 20, 6, 3), (28, 44, 78, 78), joined=True),
+    front(circle(56, 45, 5) + line(56, 40, 56, 36, 4), (50, 33, 62, 50)), behind(arc(36, 38, 6, 180, 420, 4), (28, 30, 44, 46), tone="sky", pale=0.2)])
+brand("gvim vim org.vim.Vim nvim io.neovim.nvim neovim", ("#4FC46A", "#14763A"), [front(rhomb(54, 54, 58, 58, 5), (30, 30, 78, 78)), white(letters("V", w=24, h=22, sw=6.6))])
+brand("emacs org.gnu.emacs emacs-desktop", ("#A77BE8", "#4E2F9E"), on_disc(white(pline(bezier((66, 38), (30, 40), (40, 54), (58, 51)), 4.6) + pline(bezier((58, 51), (34, 54), (34, 72), (68, 67)), 4.6))))
+brand("org.wireshark.Wireshark wireshark", ("#4C9BF0", "#1A4C9E"), on_disc(white("M34 63C42 62 44 46 64 37C58 48 62 58 74 63Z"), white(line(36, 69, 72, 69, 3.6), 0.6)))
+brand("filezilla org.filezillaproject.Filezilla", ("#E8554C", "#99151F"), on_square(white(letters("F", 48, 54, 15, 24, 5.6) + line(66, 41, 66, 64, 4.4) + pline([(60.5, 59), (66, 65), (71.5, 59)], 4.4))))
+brand("virtualbox org.virtualbox.VirtualBox", ("#4F8FE8", "#1B3F8F"), [
+    front(rpoly(_cube, 5), (31, 28, 77, 80)), behind(rpoly([(54, 28), (77, 40.5), (54, 53.5), (31, 40.5)], [5, 5, 1, 5]), (31, 28, 77, 54), cast=False), white(letters("V", 43.5, 59.5, 10, 12, 4))])
+brand("wine org.winehq.Wine winecfg", "red", [
+    front("M40 29H68C71 45 66 56 57 57.5V74H51V57.5C42 56 37 45 40 29Z" + line(43, 77, 65, 77, 5.4), (38, 29, 70, 80), tone="grey", joined=True),
+    front("M41.3 41H66.7C66 48.5 61 54 54 54S42 48.5 41.3 41Z", (41, 41, 67, 54), cast=False)])
+brand("com.usebottles.bottles bottles", ("#4FB0F0", "#2358B8"), [
+    front(rrect(47, 27, 14, 10, 3.5), (47, 27, 61, 37), tone="orange"), front("M47.5 35H60.5V43C60.5 47 69 49 69 58V72A8 8 0 0 1 61 80H47A8 8 0 0 1 39 72V58C39 49 47.5 47 47.5 43Z", (39, 35, 69, 80)), white(rrect(45, 59, 18, 12, 3))])
+brand("godot org.godotengine.Godot", ("#5FA8E0", "#2C5F9E"), [
+    front(rrect(29, 38, 50, 39, 13) + rrect(36, 30, 9, 14, 3) + rrect(63, 30, 9, 14, 3), (29, 30, 79, 77), joined=True), white(circle(43, 55, 6.4) + circle(65, 55, 6.4) + rrect(51.8, 53, 4.4, 10, 2.2)), plain(circle(43.5, 55.5, 3) + circle(64.5, 55.5, 3), "#243448")])
+brand("arduino-ide cc.arduino.IDE2 cc.arduino.arduinoide arduino", ("#2FC0BE", "#0D7377"), on_disc(white(ring(44.5, 54, 8, 4.4) + ring(63.5, 54, 8, 4.4)), front(line(42, 54, 47, 54, 2.4) + line(61, 54, 66, 54, 2.4) + line(63.5, 51.5, 63.5, 56.5, 2.4), tone="slate", cast=False)))
+brand("org.raspberrypi.rpi-imager rpi-imager", "pink", [
+    front(circle(54, 61, 9.5) + circle(42, 56, 9) + circle(66, 56, 9) + circle(46, 69, 8.5) + circle(62, 69, 8.5) + circle(54, 50, 8.5), (33, 42, 75, 78), joined=True), front(rpoly([(54, 43), (36, 40), (38, 30), (49, 32)], [3, 4, 4, 3]) + rpoly([(54, 43), (72, 40), (70, 30), (59, 32)], [3, 4, 4, 3]), (36, 30, 72, 44), tone="green")])
+_fc = rpoly([(29, 28), (56, 28), (56, 37), (38.5, 37), (38.5, 43.5), (51, 43.5), (51, 52), (38.5, 52), (38.5, 66), (29, 66)],
+            [3, 3, 3, 1, 1, 3, 3, 1, 3, 3])
+brand("org.freecad.FreeCAD org.freecadweb.FreeCAD freecad", ("#EE5A4F", "#A81C2C"), [front(gear(62, 62, 18, 13.6, 8, 6, top=0.42, root=0.68, r=1.6), (44, 44, 80, 80), tone="blue"), gap(_fc, gear(62, 62, 18, 13.6, 8, 6, top=0.42, root=0.68, r=1.6)), front(_fc, (29, 28, 56, 66))])
+brand("org.kicad.KiCad kicad icon-kicad", ("#4C7BE0", "#1B2F8F"), on_square(white(letters("K", 47, 54, 15, 24, 5.6) + ring(67, 63, 3.8, 3.2) + line(67, 42, 67, 57, 3.2))))
+brand("org.geogebra.GeoGebra geogebra", ("#A9A4F0", "#5F58C8"), [front(ring(54, 54, 20, 5), (30, 30, 78, 78), tone="slate"), front("".join(circle(*polar(54, 54, 20, a), 6.4) for a in (20, 92, 164, 236, 308)))])
+brand("com.unity.UnityHub unityhub", ("#62666F", "#23252B"), [front(rpoly(_cube, 4), (31, 28, 77, 80)), white(line(54, 54, 54, 72, 4.4) + line(54, 54, 38.5, 45, 4.4) + line(54, 54, 69.5, 45, 4.4))])
+brand("insomnia rest.insomnia.Insomnia", ("#8F6BF5", "#4B22C0"), on_disc(white(circle(54, 54, 15.5)), front(circle(57, 51, 9.5), (47, 41, 67, 61), cast=False)))
+brand("org.virt_manager.virt-manager virt-manager", "slate", monitor(white(pline([(43, 48.5), (49, 48.5), (54, 39.5), (59, 57.5), (64, 48.5), (66, 48.5)], 4)), contacts(circle(70, 37, 2.6))))
+
+# tools
+brand("keepassxc org.keepassxc.KeePassXC keepass2 keepassx", ("#6FCB5A", "#23803A"), on_disc(white(circle(54, 46, 9.5) + rpoly([(50, 50), (58, 50), (58, 71), (50, 71)], 2) + rrect(56, 62, 8, 4.6, 1.6)), front(circle(54, 44.5, 3.4), cast=False)))
+brand("bitwarden com.bitwarden.desktop", ("#4B93F5", "#1746B0"), on_square(white(rpoly([(54, 36), (69, 40.5), (69, 55), (54, 72.5), (39, 55), (39, 40.5)], [2, 4, 8, 4, 8, 4])), front("M54 41.5L64 44.5V55C62.5 60 59 63.5 54 67Z", cast=False)))
+brand("1password com.onepassword.OnePassword", ("#4FA0F7", "#1746C4"), on_disc(white(circle(54, 54, 18.5)), front(rrect(50, 43, 8, 22, 3), (50, 43, 58, 65), cast=False)))
+brand("proton-pass me.proton.Pass", ("#B58BFA", "#6A35D8"), [behind(rhomb(54, 54, 56, 56, 8)), front(rpoly([(54, 26), (68, 40), (54, 54), (68, 68), (54, 82), (26, 54)], [6, 4, 4, 4, 6, 6]), (28, 28, 70, 80))])
+brand("proton-vpn com.protonvpn.www protonvpn-logo protonvpn proton-vpn-logo", ("#8A5BFA", "#2FC0A8"), [front(rpoly([(27, 34), (81, 38), (52, 81)], [7, 8, 6]), (28, 34, 80, 80)), white(rpoly([(41, 45), (64, 46.5), (51.5, 65)], 3))])
+brand("transmission com.transmissionbt.Transmission transmission-gtk transmission-qt", ("#F0655A", "#B2201F"), [
+    front(rrect(31, 62, 46, 17, 6), (31, 62, 77, 79), tone="grey"), front(line(54, 36, 54, 66, 8), (48, 36, 60, 70), tone="slate"), front(rrect(38, 28, 32, 14, 7), (38, 28, 70, 42)), white(line(40, 71, 68, 71, 3.4))])
+brand("qbittorrent org.qbittorrent.qBittorrent", ("#5AA6F5", "#2350B8"), on_disc(white(ring(46.5, 55, 7.2, 4) + line(53.7, 47, 53.7, 69, 4) + line(57.5, 39, 57.5, 61, 4) + ring(64.6, 55, 7, 4))))
+brand("anydesk com.anydesk.Anydesk", ("#F5605A", "#C71F2D"), [behind(rhomb(64, 54, 34, 34, 3), (47, 37, 81, 71)), gap(rhomb(46, 54, 38, 38, 3), rhomb(64, 54, 34, 34, 3)), front(rhomb(46, 54, 38, 38, 3), (27, 35, 65, 73))])
+brand("teamviewer com.teamviewer.TeamViewer", ("#4F9BF5", "#134CC0"), on_square(white(circle(54, 54, 18.5)), front(line(43, 54, 65, 54, 4.6) + pline([(48, 48), (42, 54), (48, 60)], 4.6) + pline([(60, 48), (66, 54), (60, 60)], 4.6), cast=False)))
+brand("rustdesk com.rustdesk.RustDesk", ("#4FA8F5", "#1559D0"), on_square(white(arc(54, 54, 16, 60, 210, 6.4) + arc(54, 54, 16, 240, 390, 6.4))))
+brand("dropbox com.dropbox.Client", ("#5AA0FF", "#1453E0"), [front(rhomb(41, 39.5, 26, 17, 1.4) + rhomb(67, 39.5, 26, 17, 1.4) + rhomb(41, 56.5, 26, 17, 1.4) + rhomb(67, 56.5, 26, 17, 1.4) + rhomb(54, 71.5, 25, 16, 1.4))])
+brand("Nextcloud nextcloud com.nextcloud.desktopclient.nextcloud", ("#3FA9F0", "#0F62B0"), [front(ring(54, 54, 11.5, 6.4), (39, 39, 69, 69)), front(ring(34.5, 54, 6, 5) + ring(73.5, 54, 6, 5), (26, 45, 82, 63))])
+brand("onedrive onedrivegui OneDriveGUI", ("#4FB6F5", "#1553B8"), [behind(circle(48, 48, 14), (34, 34, 62, 62), pale=0.25), gap(circle(43, 63, 11) + circle(58, 56, 13) + circle(70, 64, 10) + rrect(43, 60, 27, 14, 0), circle(48, 48, 14)),
+                                                         front(circle(43, 63, 11) + circle(58, 56, 13) + circle(70, 64, 10) + rrect(43, 60, 27, 14, 0), (32, 43, 80, 74), joined=True)])
+brand("mega nz.mega.MEGAsync megasync", ("#F5655F", "#C41C2C"), on_disc(white(letters("M", w=25, h=19, sw=5.6))))
+brand("syncthing com.github.zocker_160.SyncThingy me.kozec.syncthingtk syncthing-gtk", ("#3FC0E8", "#1272A8"), on_disc(
+    white(ring(54, 54, 17, 3.4) + line(58, 57, 54, 37, 3.4) + line(58, 57, 70, 62, 3.4) + line(58, 57, 41.5, 65, 3.4) + circle(58, 57, 5) + circle(54, 37, 4.4) + circle(70.5, 60, 4.4) + circle(41, 65, 4.4))))
+brand("org.localsend.localsend_app localsend", ("#35C2A8", "#0E7C70"), on_disc(white(circle(54, 54, 7.5) + "".join(arc(54, 54, 17, a, a + 34, 5) for a in range(0, 360, 60)))))
+brand("balena-etcher io.balena.etcher etcher", ("#6FD08A", "#1F8F60"), [front(rpoly(_cube, 5), (31, 28, 77, 80)), white(rpoly([(57, 37), (43, 56.5), (53, 56.5), (50.5, 71), (65, 51), (55, 51)], 1.4))])
+brand("com.github.tchx84.Flatseal flatseal", "teal", shield(white(line(42, 47, 66, 47, 4) + line(42, 60, 66, 60, 4) + circle(59, 47, 5) + circle(48, 60, 5))))
+brand("com.mattjakeman.ExtensionManager org.gnome.Extensions org.gnome.Shell.Extensions", "blue", [
+    front("M33 41H45.5C43 34 47 29 53 29S63 34 60.5 41H73V53C80 50.5 80 66 73 63.5V79H33V63.5C40 66 40 50.5 33 53Z", (33, 29, 79, 79))])
+brand("nordvpn com.nordvpn.NordVPN nordvpn-gui", ("#5A8BFF", "#2444D0"), [front("M32 74A26 26 0 1 1 76 74L63 52L57 61L59 64.5L53 55L41 74Z", (28, 28, 80, 76))])
+brand("surfshark com.surfshark.Surfshark", ("#3FC8C0", "#0F7A80"), on_square(white("M41 66V50C41 43 45 39 52 39H68V46C64 46 62 49 62 53V58C62 65 58 69 51 69H41Z")))
+brand("mullvad-vpn net.mullvad.MullvadVPN", ("#F5C94A", "#D9901C"), on_disc(plain(circle(54, 54, 14), "#24386F"), contacts(circle(58, 50, 4))))
+brand("wireguard com.wireguard.WireGuard", ("#C8434F", "#6E1322"), on_disc(white(pline(bezier((66, 42), (36, 34), (36, 56), (56, 55)), 5) + pline(bezier((56, 55), (74, 54), (68, 76), (43, 67)), 5))))
+brand("tailscale dev.deedles.Trayscale org.fkoehler.KTailctl", "slate", on_square(*[white(circle(x, y, 4.4), 1 if (y == 54 or (x, y) == (54, 67)) else 0.4) for x in (41, 54, 67) for y in (41, 54, 67)]))
+brand("io.github.linx_systems.ClamUI clamtk com.gitlab.davem.ClamTk clamav", "red", shield(white(circle(54, 54, 7) + "".join(line(*polar(54, 54, 8, a), *polar(54, 54, 14.5, a), 3.8) for a in range(0, 360, 60)))))
+
+# games
+brand("steam com.valvesoftware.Steam com.valvesoftware.SteamLink steam-launcher", ("#3F78B0", "#142540"), on_disc(
+    white(ring(63, 46, 8, 3.8) + line(29, 59, 47, 66, 9) + circle(47.5, 65.5, 7) + pline([(50, 62), (58, 54)], 6), clip=DISC), front(ring(47.5, 65.5, 3, 2.6), tone=("#23466E", "#1B3350"), cast=False), white(circle(63, 46, 3.6))))
+brand("lutris net.lutris.Lutris", ("#FFB54A", "#DE6A1C"), on_disc(dict(glyph("input-gaming", 2.6), stroke=W_, sw=0.5)))
+brand("heroic com.heroicgameslauncher.hgl heroic-games-launcher", ("#6F8BF0", "#3A2F9E"), shield(white(letters("H", w=19, h=23, sw=6.4))))
+brand("minecraft-launcher com.mojang.Minecraft io.mrarm.mcpelauncher minecraft", ("#A9764F", "#5E3A26"), [
+    front(rpoly(_cube, 3), (31, 28, 77, 80)), front(rpoly([(54, 28), (77, 40.5), (77, 47), (71, 50), (71, 45), (63, 54), (63, 49), (54, 60), (54, 53), (45, 56), (45, 49), (37, 50), (31, 47), (31, 40.5)], [3, 2] + [0.6] * 10 + [0.6, 2]), (31, 28, 77, 58), tone="green", cast=False),
+    white(rpoly([(54, 28), (77, 40.5), (54, 53), (31, 40.5)], [3, 2, 0.5, 2]), 0.22)])
+brand("org.prismlauncher.PrismLauncher prismlauncher", "violet", [
+    front(rpoly([(54, 28), (77, 40.5), (54, 53.5), (31, 40.5)], [4, 3, 1, 3]), (31, 28, 77, 54), tone="green"), front(rpoly([(31, 43), (52.6, 55.5), (52.6, 80), (31, 67.5)], [2, 1, 3, 3]), (31, 43, 53, 80), tone="blue"),
+    front(rpoly([(77, 43), (55.4, 55.5), (55.4, 80), (77, 67.5)], [2, 1, 3, 3]), (55, 43, 77, 80), tone="pink")])
+brand("retroarch org.libretro.RetroArch com.libretro.RetroArch", "slate", [
+    front(rrect(36, 37, 36, 28, 4) + line(41, 39, 37, 31, 4.6) + line(67, 39, 71, 31, 4.6) + rrect(28, 47, 12, 12, 3) + rrect(68, 47, 12, 12, 3) + rrect(38, 62, 9, 12, 3) + rrect(61, 62, 9, 12, 3), (28, 30, 80, 74), joined=True), white(rrect(43, 45, 7, 8, 2) + rrect(58, 45, 7, 8, 2))])
+brand("com.epicgames.launcher epic-games epicgameslauncher", ("#5C6170", "#1B1D23"), [front(rpoly([(33, 28), (75, 28), (75, 68), (54, 80), (33, 68)], [5, 5, 3, 3, 3]), (33, 28, 75, 80)), white(letters("E", 54, 51, 16, 23, 5.6))])
+brand("org.vinegarhq.Sober org.vinegarhq.Vinegar roblox", ("#5F83F5", "#2A3FC0"), [front(rpoly(rotp([(33, 33), (75, 33), (75, 75), (33, 75)], 14, (54, 54)), 5), (28, 28, 80, 80)), white(rpoly(rotp([(48, 48), (60, 48), (60, 60), (48, 60)], 14, (54, 54)), 1.5))])
+brand("osu sh.ppy.osu", ("#FF8AC0", "#D6317F"), on_disc(white(ring(54, 54, 20.5, 3.4)), white(circle(54, 54, 9))))
+brand("itch io.itch.itch", ("#FA6A6A", "#CC2A44"), [front("M33 31H75L80 43C80 48.5 72 49 71 44.5C70 49.5 63 49.5 62.5 44.5C62 49.5 46 49.5 45.5 44.5C45 49.5 38 49.5 37 44.5C36 49 28 48.5 28 43Z", (28, 31, 80, 49)),
+      front("M33 52H75V72A6 6 0 0 1 69 78H39A6 6 0 0 1 33 72Z", (33, 51, 75, 78)), white(rpoly([(54, 54.5), (63, 64), (57, 64), (57, 71), (51, 71), (51, 64), (45, 64)], 1.4))])
+brand("org.DolphinEmu.dolphin-emu dolphin-emu", "sky", [front("M28 62C33 45 48 37 62 40C64 36 69 34 73 34.5C71 37.5 70.5 40.5 71.5 43.5C77 47 80 52 80 57C72 53.5 64 54 58 58C60 63 59 69 55 73C53 68 49 64.5 44 63.5C38 64.5 33 64.5 28 62Z", (28, 34, 80, 73)), white(circle(68, 47.5, 2))])
+brand("com.moonlight_stream.Moonlight moonlight moonlight-qt", "slate", on_disc(white("M58 38C48 38 40 45 40 54.5S48 71 57.5 71C63.5 71 68 68 70.5 63.5C61 65 54 58 54 49.5C54 45 55.5 41 58 38Z")))
+brand("dev.lizardbyte.app.Sunshine sunshine", "amber", [front(circle(54, 54, 14), (40, 40, 68, 68)), front(_RAYS)])
+
+# the desktops' own apps, and others that are a kind of thing KiteOS has drawn
+for _t, _n in (
+        ("kite-files", "org.gnome.Nautilus org.kde.dolphin nemo pcmanfm caja"), ("kite-terminal", "org.gnome.Terminal org.gnome.Console org.gnome.Ptyxis org.kde.konsole com.raggesilver.BlackBox kitty Alacritty org.wezfurlong.wezterm com.mitchellh.ghostty tilix com.gexperts.Tilix terminator"),
+        ("kite-text", "org.gnome.TextEditor org.gnome.gedit org.kde.kate org.kde.kwrite kate kwrite gedit xed"), ("kite-calc", "org.gnome.Calculator org.kde.kcalc kcalc io.github.Qalculate qalculate gnome-calculator"),
+        ("kite-preview", "org.gnome.Loupe org.gnome.eog org.kde.gwenview gwenview eog org.nomacs.ImageLounge nomacs com.xnview.XnViewMP"), ("kite-pdf", "org.gnome.Papers org.gnome.Evince org.kde.okular okular evince com.github.jeromerobert.pdfarranger"),
+        ("kite-camera", "org.gnome.Snapshot org.gnome.Cheese cheese org.kde.kamoso hu.irl.cameractrls"), ("kite-video", "org.gnome.Showtime org.gnome.Totem totem org.kde.haruna io.github.diegopvlk.Cine smplayer"),
+        ("kite-music", "org.gnome.Music org.gnome.Rhythmbox3 rhythmbox org.kde.elisa org.gnome.Decibels io.bassi.Amberol com.github.taiko2k.tauonmb"),
+        ("kite-screenshot", "org.flameshot.Flameshot flameshot org.kde.spectacle spectacle"), ("kite-tasks", "org.gnome.SystemMonitor org.kde.plasma-systemmonitor htop btop"),
+        ("kite-resources", "io.missioncenter.MissionCenter net.nokyan.Resources com.leinardi.gwe"), ("kite-calendar", "org.gnome.Calendar org.kde.korganizer"), ("kite-clock", "org.gnome.clocks org.kde.kclock"),
+        ("kite-maps", "org.gnome.Maps org.kde.marble marble"), ("kite-weather", "org.gnome.Weather org.kde.kweather io.github.amit9838.mousam"), ("kite-contacts", "org.gnome.Contacts"),
+        ("accessories-character-map", "org.gnome.Characters org.kde.kcharselect gucharmap"), ("preferences-desktop-font", "org.gnome.font-viewer org.gnome.FontManager font-manager"),
+        ("utilities-log-viewer", "org.gnome.Logs org.kde.ksystemlog"), ("kite-recorder", "org.gnome.SoundRecorder org.kde.krecorder"), ("internet-mail", "org.gnome.Geary geary org.gnome.Evolution evolution org.kde.kmail2 me.proton.Mail proton-mail"),
+        ("web-browser", "org.gnome.Epiphany org.kde.falkon epiphany falkon one.ablaze.floorp floorp"), ("kite-virtual-machines", "org.gnome.Boxes gnome-boxes org.quickemu_project.quickemu"), ("preferences-desktop-remote-desktop", "org.remmina.Remmina remmina org.gnome.Connections org.kde.krdc com.parsecgaming.parsec"),
+        ("kite-disks", "org.gnome.DiskUtility gnome-disks gparted org.kde.partitionmanager"), ("preferences-system-storage", "org.gnome.baobab baobab org.kde.filelight filelight qdirstat"), ("kite-cleanup", "org.bleachbit.BleachBit bleachbit com.github.qarmin.czkawka stacer"),
+        ("kite-backup", "timeshift org.gnome.DejaDup deja-dup org.gnome.World.PikaBackup"), ("utilities-file-archiver", "org.gnome.FileRoller file-roller org.kde.ark ark io.github.peazip.PeaZip peazip engrampa 7zip"),
+        ("kite-apps", "org.gnome.Software org.kde.discover plasmadiscover io.github.kolunmi.Bazaar io.github.flattool.Warehouse synaptic"), ("kite-settings", "org.gnome.Settings org.kde.systemsettings systemsettings org.gnome.tweaks org.gnome.Tweaks"),
+        ("kite-recovery", "org.fedoraproject.MediaWriter com.system76.Popsicle io.gitlab.adhami3310.Impression usb-creator-gtk"), ("kite-notes", "com.vixalien.sticky org.kde.knotes org.gnome.Notes"), ("kite-todo", "org.gnome.Todo io.github.alainm23.planify com.todoist.Todoist"),
+        ("kite-translate", "app.drey.Dialect org.kde.ktranslate"), ("kite-equaliser", "com.github.wwmm.easyeffects easyeffects me.timschneeberger.jdsp4linux"), ("kite-photo-editor", "com.github.PintaProject.Pinta pinta com.rawtherapee.RawTherapee rawtherapee"),
+        ("kite-paint", "org.kde.kolourpaint com.github.maoschanz.drawing tuxpaint"), ("kite-3d-viewer", "com.bambulab.BambuStudio com.orcaslicer.OrcaSlicer com.prusa3d.PrusaSlicer com.ultimaker.cura"), ("kite-screen-recorder", "io.github.seadve.Kooha com.dec05eba.gpu_screen_recorder simplescreenrecorder"),
+        ("kite-downloads", "org.jdownloader.JDownloader jdownloader org.nickvision.tubeconverter com.github.unrud.VideoDownloader"), ("internet-news-reader", "io.gitlab.news_flash.NewsFlash org.kde.akregator"), ("kite-finance", "org.gnucash.GnuCash gnucash-icon gnucash fr.free.Homebank homebank"),
+        ("kite-books", "com.bilingify.readest com.github.johnfactotum.Foliate"), ("kite-colour-picker", "nl.hjdskes.gcolor3 org.kde.kcolorchooser"), ("kite-vault", "org.cryptomator.Cryptomator cryptomator org.kde.kwalletmanager org.gnome.seahorse.Application seahorse"),
+        ("preferences-system-network-vpn", "org.mozilla.vpn com.expressvpn.ExpressVPN com.keepsolid.VpnUnlimited"), ("fwupd", "org.gnome.Firmware org.gnome.Firmware.Updater"), ("preferences-desktop-keyboard", "org.fcitx.Fcitx5 fcitx"),
+        ("kite-diagram", "io.github.phase1geo.minder org.kde.umbrello dia"), ("kite-assistant", "ai.lmstudio.lm-studio com.jeffser.Alpaca"), ("kite-database", "com.mysql.Workbench mysql-workbench org.sqlitebrowser.sqlitebrowser sqlitebrowser pgadmin4")):
+    also(_t, _n)
+brand("org.gnome.SimpleScan simple-scan", "grey", [
+    behind(_lid, (30, 30, 77, 55), tone="slate", pale=0.1), gap(rrect(28, 51, 52, 25, 8), _lid), front(rrect(28, 51, 52, 25, 8), (28, 51, 80, 76)), lit(line(37.5, 63.5, 61, 63.5, 4.4), (35, 61, 64, 66)), light((70.5, 63.5))])
+brand("yad", "blue", [front(rrect(28, 31, 52, 46, 8), CARD_BOX), white(line(37, 44, 71, 44, 4.2) + line(37, 54, 58, 54, 4.2) + rrect(56, 61.5, 16, 8.5, 4))])
+
+# web apps: brands that are mostly used in the browser
+brand("youtube", ("#FF5A50", "#D01525"), [front(rrect(27, 34.5, 54, 39, 11), (27, 34, 81, 74)), white(rpoly([(47.5, 44), (47.5, 64), (65.5, 54)], 2.6))])
+brand("youtube-music", ("#FF5A50", "#D01525"), on_disc(white(ring(54, 54, 17.5, 3.4)), white(rpoly([(48.5, 44.5), (48.5, 63.5), (65, 54)], 2.4))))
+brand("gmail", "red", [white(rrect(28, 34, 52, 41, 6)), front(rrect(28, 38, 9.5, 37, 4), (28, 38, 38, 75), tone="blue"), front(rrect(70.5, 38, 9.5, 37, 4), (70, 38, 80, 75), tone="green"),
+      front(rpoly([(28, 37), (34, 33), (54, 49), (74, 33), (80, 37), (80, 45), (54, 65), (28, 45)], [3, 3, 1, 3, 3, 2, 2, 2]), (28, 33, 80, 65))])
+brand("google-calendar", "blue", [front(rrect(28, 28, 52, 52, 8)), white(rrect(37, 37, 34, 34, 3)), front(line(48, 47, 48, 62, 4.2) + line(44.5, 49, 48, 47, 4.2) + line(60, 47, 60, 62, 4.2) + line(56.5, 49, 60, 47, 4.2), cast=False), front(rrect(71, 37, 9, 34, 0), tone="amber", cast=False), front("M37 71H71V80H36A8 8 0 0 1 28 72V71Z", tone="green", cast=False)])
+brand("google-drive", "green", [front(rpoly([(46, 30), (62, 30), (38, 72), (30, 58)], [3, 3, 3, 4]), (30, 30, 62, 72)), front(rpoly([(47, 30), (62, 30), (80, 60), (64.5, 60)], [1, 4, 3, 1]), (47, 30, 80, 60), tone="amber"), front(rpoly([(46.5, 62), (80, 62), (71.5, 76), (38, 76)], [1, 3, 4, 3]), (38, 62, 80, 76), tone="blue")])
+for _name, _like in (("google-docs", "blue"), ("google-sheets", "green"), ("google-slides", "amber")):
+    brand(_name, _like, [front(_lo_page, (31, 28, 77, 80)), behind("M60 28L77 45H66A6 6 0 0 1 60 39Z", (60, 28, 77, 45), pale=0.6, cast=False),
+          white({"google-docs": line(41, 52, 67, 52, 4) + line(41, 60.5, 67, 60.5, 4) + line(41, 69, 57, 69, 4), "google-sheets": box(40, 50, 28, 22, 3, 3.6) + line(40, 61, 68, 61, 3.4) + line(54, 50, 54, 72, 3.4),
+                 "google-slides": box(40, 52, 28, 18, 3, 4)}[_name])])
+brand("google-keep", "amber", [front(SQUARE, (29, 29, 79, 79)), white("M54 36.5A12.5 12.5 0 0 0 47 59.4V63H61V59.4A12.5 12.5 0 0 0 54 36.5Z" + rrect(47.5, 66, 13, 5, 2.4))])
+brand("google-photos", "blue", [front(f"M{pt(54, 54)}V28A13 13 0 0 1 54 54Z", (54, 28, 67, 54), tone="red"), front("M54 54H80A13 13 0 0 1 54 54Z", (54, 54, 80, 67)), front("M54 54V80A13 13 0 0 1 54 54Z", (41, 54, 54, 80), tone="green"), front("M54 54H28A13 13 0 0 1 54 54Z", (28, 41, 54, 54), tone="amber")])
+brand("google-maps", "green", [front(_pin.replace("54 70", "54 80"), (39, 28, 69, 80)), white(circle(54, 43.5, 5.8)), front("M54 43.5L65 33A15 15 0 0 0 42 34.5Z", (42, 28, 66, 44), tone="blue", cast=False, opacity=0.9), white(circle(54, 43.5, 5.8))])
+brand("outlook ms-outlook", ("#4FA8F5", "#1450B0"), [behind(rrect(42, 32, 38, 42, 7), (42, 32, 80, 74), pale=0.35), white(pline([(42, 49), (61, 61), (80, 49)], 3.4), clip=rrect(42, 32, 38, 42, 7)), white(rrect(25.5, 40.5, 33, 33, 8)), front(rrect(28, 43, 28, 28, 6), (28, 43, 56, 71)), white(ring(42, 57, 6.4, 4))])
+brand("chatgpt com.openai.ChatGPT", ("#5C6170", "#1E2027"), on_disc(white("".join(arc(*polar(54, 54, 7.6, a), 8.6, a - 100, a + 60, 3.4) for a in range(0, 360, 60)))))
+brand("claude com.anthropic.Claude claude-desktop", ("#E89A78", "#C2573A"), on_square(white("".join(line(*polar(54, 54, 3, a), *polar(54, 54, 17 - (i % 2) * 2.4, a), 4) for i, a in enumerate(range(0, 360, 30))))))
+brand("gemini", ("#5AA0F7", "#8A5BE0"), [front(spark(54, 54, 28, 0.26))])
+brand("instagram", ("#FBA944", "#A531B8"), [front(SQUARE, (79, 79, 29, 29)), white(box(38.5, 38.5, 31, 31, 9, 4) + ring(54, 54, 7, 4) + circle(62.7, 45.3, 2.2))])
+brand("facebook", ("#5A95F7", "#1F55D0"), on_disc(white("M58.5 80V60H65.5L67 52H58.5V47.5C58.5 44.5 60 43 63 43H67.5V36C66 35.6 63.5 35.3 61 35.3C54.5 35.3 50.5 39.3 50.5 46.5V52H43V60H50.5V80Z", clip=DISC)))
+brand("messenger", ("#4FA5FF", "#A044E8"), [front(ellipse(54, 52, 26, 24) + rpoly([(38, 80.5), (37, 64), (52, 74)], 2), joined=True), white(pline([(40, 58.5), (49.5, 47.5), (57, 54.5), (68, 45)], 5.6))])
+brand("x-twitter twitter", ("#5C6170", "#1B1D23"), on_square(white(letters("X", w=21, h=23, sw=6))))
+brand("linkedin", ("#4F9AE5", "#1450A0"), on_square(white(circle(42.5, 42.5, 3.8) + line(42.5, 51, 42.5, 66, 6) + line(53, 51, 53, 66, 6) + arc(60.5, 57, 6, -60, 90, 6) + line(66.5, 57, 66.5, 66, 6))))
+brand("netflix", ("#3A3D47", "#14151A"), on_square(front(letters("N", w=17, h=30, sw=7), (45, 38, 63, 70), tone="red", cast=False)))
+brand("reddit", ("#FF8A50", "#E0401C"), on_disc(white(ellipse(54, 58, 17, 12) + circle(38, 51, 4.4) + circle(70, 51, 4.4) + line(54, 46, 57, 37, 2.8) + circle(64.5, 38, 3.6) + line(57, 37, 64, 38, 2.6)), front(circle(47.5, 56, 3) + circle(60.5, 56, 3) + arc(54, 57, 8, 135, 225, 2.6), cast=False)))
+brand("jira", ("#5A9BFF", "#1746C0"), [front(rhomb(54, 54, 56, 56, 5)), white(rhomb(54, 54, 18, 18, 1.5)), white(pline([(54, 30), (67, 43), (54, 54)], 2.6) + pline([(54, 78), (41, 65), (54, 54)], 2.6), 0.6)])
+brand("trello", ("#5AA3F7", "#1A58C0"), on_square(white(rrect(37, 37, 14.5, 33, 3.4) + rrect(56.5, 37, 14.5, 21, 3.4))))
+brand("bitbucket", ("#5A9BFF", "#1746C0"), [front(rpoly([(28, 32), (80, 32), (73, 77), (35, 77)], [4, 4, 5, 5]), (28, 32, 80, 77)), white(rpoly([(44, 45), (64, 45), (61, 64), (47, 64)], 2))])
+
+# installed web apps: Chromium names the icon after the app's ID, a hash of its address
+for _id, _app in (
+        ("cinhimbnkkaeohfgghhklpknlkffjgod", "youtube-music"), ("agimnkijcaahngcdmfeangaknmldooml", "youtube"), ("hnpfjngllnobngcgfapefoaidbinmjnm", "whatsapp"),
+        ("fmgjjmmmlfnkbppncabfkddbjimcfncm", "gmail"), ("kjbdgfilnfhdoflbpgamdcdgpehopbep", "google-calendar"), ("aghbiahbpaijignceidepookljebhfak", "google-drive"),
+        ("mpnpojknpmmopombnjdcgaaiekajbnjb", "google-docs"), ("fhihpiojkbmbpdjeoajapmgkhlnakfjf", "google-sheets"), ("kefjledonklijopmnomlcbpllchaibag", "google-slides"),
+        ("eilembjdkfgodjkcjnpgpaenohkicgjd", "google-keep"), ("ncmjhecbjeaamljdfahankockkkdmedg", "google-photos"), ("mnhkaebcjjhencmpkapnbdaogjamfbcj", "google-maps"),
+        ("faolnafnngnfdaknnbpnkhgohbobgegn", "outlook"), ("pkooggnaalmfkidjmlhoelhdllpphaga", "outlook"), ("pjibgclleladliembfgfagdaldikeohf", "spotify"),
+        ("cadlkienfkclaiaibeoongdcgmdikeeg", "chatgpt"), ("fmpnliohjhemenmnlpbfagaolkdacoja", "claude"), ("akpamiohjfcnimfljfndmaldlcfphjmp", "instagram")):
+    also(_app, f"brave-{_id}-Default chrome-{_id}-Default")
 
 
 # ───────────────────────────── writing the theme ─────────────────────────────

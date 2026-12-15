@@ -43,6 +43,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
+from kiteshell import appicon  # noqa: E402
 
 from .. import pactl, sound, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
@@ -348,7 +349,7 @@ def app_image(stream, size=24):
         for group in groups[:1]:
             for desktop_id in group:
                 info = Gio.DesktopAppInfo.new(desktop_id)
-                icon = info.get_icon() if info is not None else None
+                icon = appicon.of(info)
                 if icon is not None:
                     image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.LARGE_TOOLBAR)
                     image.set_pixel_size(size)

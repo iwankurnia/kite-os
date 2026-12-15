@@ -27,7 +27,8 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 SYSTEM_FILE = os.environ.get("KITE_ICONS_SYSTEM_FILE") or os.path.join(HERE, "system-icons.txt")
 OUT = os.environ.get("KITE_ICONS_COVERAGE_FILE") or os.path.join(HERE, "COVERAGE.md")
 
-# Third-party apps keep their own icons (no redrawn brands).
+# Third-party apps the theme has no drawing for keep their own icons (the
+# well-known ones are drawn since 2026-12-15: brand() in kite-icons.py).
 LEFT_TO_APP_PREFIXES = ("brave", "onlyoffice", "code", "vscode", "com.visualstudio", "vlc", "firefox", "chromium",
                         "google-", "org.mozilla", "libreoffice", "gimp", "inkscape", "thunderbird", "steam",
                         "org.gnome.", "org.kde.", "pavucontrol", "calamares-", "io.", "com.", "net.", "debian-",
