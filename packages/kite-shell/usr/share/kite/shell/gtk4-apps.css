@@ -149,7 +149,7 @@ tooltip, tooltip.background {
     border-radius: 5px;
     background-color: @theme_base_color;
     color: @theme_fg_color;
-    border: 1px solid alpha(@theme_fg_color, 0.14);
+    border: 1px solid mix(@theme_base_color, @theme_fg_color, 0.14);    /* solid: see gtk-apps.css */
     box-shadow: none;
     text-shadow: none;
 }
@@ -158,6 +158,20 @@ tooltip label { color: @theme_fg_color; font-size: 9pt; }
 /* Buttons the themes draw as pills are rounded rectangles (4 px), like
  * every KiteOS control; pills only where Windows 11 has them. */
 button.circular:not(.titlebutton), button.close:not(.titlebutton) { border-radius: 4px; }
+/* libadwaita's corners in KiteOS's steps (kite-ui.css, "radius by size"):
+ * its buttons and fields have 9 px, its cards and menus 12 to 15. Plain GTK 4
+ * apps have these from the theme copy already (gtk4-plain.css). */
+button:not(.titlebutton):not(.pill), menubutton > button, dropdown > button, splitbutton, entry, spinbutton,
+modelbutton, .navigation-sidebar > row { border-radius: 5px; }
+.linked:not(.vertical) > button:not(:last-child):not(:only-child), .linked:not(.vertical) > entry:not(.combo):not(:last-child):not(:only-child),
+splitbutton > button, splitbutton:dir(rtl) > menubutton > button { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.linked:not(.vertical) > button:not(.combo):not(:first-child):not(:only-child), .linked:not(.vertical) > entry:not(:first-child):not(:only-child),
+splitbutton > menubutton > button { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+headerbar windowcontrols > button { border-radius: 0; }
+columnview > header > button, treeview.view > header > button { border-radius: 0; }
+.card, list.boxed-list, list.boxed-list-separate > row, popover > contents { border-radius: 8px; }
+list.boxed-list > row:first-child { border-top-left-radius: 8px; border-top-right-radius: 8px; }
+list.boxed-list > row:last-child { border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }
 scrollbar slider { border-radius: 999px; }
 progressbar trough, progressbar progress { border-radius: 999px; }
 

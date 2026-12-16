@@ -223,3 +223,43 @@ checkbutton:disabled label, radiobutton:disabled label { color: alpha(@theme_fg_
 /* In a menu the highlighted row must not hide the box. */
 menuitem:hover check:not(:checked) { background-color: @theme_base_color; }
 menuitem:hover radio:not(:checked) { background-color: shade(@theme_base_color, 0.83); }
+
+/* ---- apps that are not KiteOS's own (kitetheme.mark_own) ----
+ * A menu's switches and choices as in KiteOS's Files: an accent tick or dot,
+ * nothing in front of what is off. Here and not with the rest in the theme
+ * copy (gtk-plain.css), since the boxes above are drawn at this priority. */
+window:not(.kite-own) menuitem check, window:not(.kite-own) menuitem radio,
+window:not(.kite-own) menuitem:hover check:not(:checked), window:not(.kite-own) menuitem:hover radio:not(:checked) {
+    min-width: 16px;
+    min-height: 16px;
+    margin: 0 6px 0 0;
+    border: none;
+    background-color: transparent;
+    color: @theme_selected_bg_color;
+    -gtk-icon-source: none;
+}
+window:not(.kite-own) menuitem check:checked { -gtk-icon-source: -gtk-icontheme("object-select-symbolic"); }
+window:not(.kite-own) menuitem radio:checked { -gtk-icon-source: -gtk-icontheme("kite-files-menu-dot-symbolic"); }
+/* In dark mode the shades of the base colour above go darker still: what is
+ * clear is told by the text's colour instead (KiteOS's apps have their own
+ * rules for it in kite-dark.css). On white the two are the same grey. */
+window:not(.kite-own) checkbutton radio:not(:checked):not(:disabled),
+dialog:not(.kite-own) checkbutton radio:not(:checked):not(:disabled),
+messagedialog:not(.kite-own) checkbutton radio:not(:checked):not(:disabled),
+window:not(.kite-own) radiobutton radio:not(:checked):not(:disabled),
+dialog:not(.kite-own) radiobutton radio:not(:checked):not(:disabled),
+messagedialog:not(.kite-own) radiobutton radio:not(:checked):not(:disabled),
+window:not(.kite-own) treeview.view radio:not(:checked):not(:disabled),
+dialog:not(.kite-own) treeview.view radio:not(:checked):not(:disabled),
+messagedialog:not(.kite-own) treeview.view radio:not(:checked):not(:disabled) {
+    border-color: alpha(@theme_fg_color, 0.195);
+    background-color: alpha(@theme_fg_color, 0.195);
+}
+/* The caption buttons in the title bar's own text colour: in mixed mode the
+ * bar is dark over a light window, and the theme's text colour (above) could
+ * not be seen on it. */
+window:not(.kite-own) headerbar button.titlebutton:not(.close),
+window:not(.kite-own) headerbar button.titlebutton.close:not(:hover):not(:active) { color: inherit; }
+window:not(.kite-own) headerbar button.titlebutton:backdrop:not(:hover) { color: alpha(currentColor, 0.45); }
+window:not(.kite-own) headerbar button.titlebutton:not(.close):hover { background-color: alpha(currentColor, 0.06); }
+window:not(.kite-own) headerbar button.titlebutton:not(.close):active { background-color: alpha(currentColor, 0.10); }

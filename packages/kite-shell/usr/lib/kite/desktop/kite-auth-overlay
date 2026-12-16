@@ -289,6 +289,12 @@ class Overlay(Gtk.Application):
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
+        try:                        # KiteOS's own window: not the theme's controls for other apps
+            sys.path.append("/usr/lib/kite/ui")
+            import kitetheme
+            kitetheme.mark_own()
+        except Exception as e:
+            print("kite-auth-overlay: kitetheme: %s" % e, flush=True)
         self.card = Card()
         self.card.connect("hide", lambda *_: self.release_later())
         self.held = False

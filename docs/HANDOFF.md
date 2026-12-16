@@ -3289,3 +3289,28 @@ apps have no such menu: the phone writes their launchers.
 - Checked in a headless Wayfire with the real Start: edit, wrong command, save, Start's new name, restore, broken text, the
   icon list, 360 x 400, dark. Tests: tests/shell/test_launcher_editor.py (stand-in runner). **Not tried:** the installed
   shell, the Browse… and Choose a picture… file dialogs, a computer with two graphics chips (kite-gpu's part is tested).
+
+## One look for every toolkit (2026-12-17, not released: kite-qt-style 1.0.0, kite-shell 2.1.58, plug-ins 0.5.35)
+
+Owner: "can we customize the ui of each engine to follow kite os language?", then "try harder to make every toolkit looks
+similar with kiteos". Other people's Qt 5, Qt 6, GTK 3 and GTK 4 apps now have the controls of KiteOS's own.
+- **Qt:** a style and an icon engine of our own (`qt/kite-qt-style`, its README has the details), his choice over a Kvantum
+  theme (Debian's pulls in Qt 5 and Qt 6). The package needs no Qt and is 0.6 MB, so every KiteOS has it. `kite-session` sets
+  `QT_STYLE_OVERRIDE=kite`; colours come from `~/.config/kite/qt-colours.conf` (kite-accent), live while apps run.
+- **Qt's title bars** are the compositor's (`kite-decor`, `undecided_t`): an app that leaves the choice open is told "server".
+  `QT_WAYLAND_DISABLED_INTERFACES` left kite-session; the squeezed dialogs it was there for are gone. kite-install keeps its own.
+- **Qt's missing parts:** KiteOS installs no Recommends, so Qt apps came without Wayland, GTK dialogs and SVG pictures.
+  `kite-storage install` (App Centre) now adds them with a Qt app (`qt_parts`), and says so. Plain `apt install` does not.
+- **GTK 3 and 4:** `gtk-plain.css` and `gtk4-plain.css`, added by kite-accent to the theme copy (a theme is below the style
+  sheets apps carry; gtk-apps.css is above them). `LOOK` in kite-accent is in its state: change it when the copies must be made
+  again. GTK 3 calls dialogs `dialog`/`messagedialog`, not `window`: `with_dialogs()` writes the rules for them too.
+- **KiteOS's own windows are left out** by the class `kite-own` (`kitetheme.mark_own`, wraps the constructors). **Never an
+  emission hook for this:** it runs for every widget, half-made ones too, and crashed the Text Editor.
+- **A new package and kite-update:** kite-shell only Recommends kite-qt-style. A Depends would stop the whole update on a
+  machine whose kite-update does not know the package yet; the new one, run again after updating itself, adds it (NEEDED_BY).
+- **Electron:** nothing new. A KiteOS colour theme for VS Code is open; what is inside other Electron apps is theirs.
+- **Battery:** nothing runs while idle: one inotify watch per Qt app; a busy progress bar draws only while it can be seen.
+- Checked in a headless Wayfire with Qt, the compiler and wayfire-dev unpacked into a folder: every control in both Qts, GTK 3
+  and GTK 4 (`tests/toolkits`), light, dark, mixed, live switches, 1.25; FeatherPad, VLC, DBeaver, yad, ONLYOFFICE (unchanged to
+  the pixel). KiteOS's own apps are the same to the pixel in light and dark. **Not tried:** the installed session, a real click
+  or touch on a Qt menu, hover and pressed states by hand, the ISO, `scripts/build-qt-style.sh` in CI, test-storage.sh (root).

@@ -78,13 +78,15 @@ export XDG_DATA_DIRS XDG_CONFIG_DIRS
 # Apps that can speak Wayland should (no XWayland copy of every frame).
 export MOZ_ENABLE_WAYLAND=1
 export QT_QPA_PLATFORM="wayland;xcb"
-# Qt apps (the installer, ...) take GTK's look: colours, fonts, dialogs
-# (qt6-gtk-platformtheme is on the live ISO).
+# Qt apps look like KiteOS's own (kite-qt-style, qt/kite-qt-style): its style
+# draws the controls; GTK's file dialogs come with qt6-gtk-platformtheme,
+# which App Centre adds with a Qt app. Where the style is not installed Qt
+# says so once and uses its own.
 export QT_QPA_PLATFORMTHEME=gtk3
-# Qt learns about client-side title bars late through xdg-decoration and then
-# squeezes its title bar into fixed-size dialogs (clipped buttons); telling it
-# from the start avoids that for every Qt app (kite-install does the same).
-export QT_WAYLAND_DISABLED_INTERFACES=zxdg_decoration_manager_v1
+export QT_STYLE_OVERRIDE=kite
+# (No QT_WAYLAND_DISABLED_INTERFACES any more: kite-decor, 0.5.35, tells Qt
+# from the start that KiteOS draws its title bars. Without that Qt learned it
+# late and squeezed its own bar into dialogs of a fixed size.)
 export ELECTRON_OZONE_PLATFORM_HINT=auto
 export SDL_VIDEODRIVER="wayland,x11"
 export _JAVA_AWT_WM_NONREPARENTING=1

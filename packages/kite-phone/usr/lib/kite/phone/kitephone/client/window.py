@@ -679,6 +679,12 @@ def main(argv=None):
     import gi
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk
+    try:                        # KiteOS's own window: not the theme's controls for other apps
+        sys.path.append("/usr/lib/kite/ui")
+        import kitetheme
+        kitetheme.mark_own()
+    except Exception as e:      # (an older kite-shell)
+        log("INFO", "kitetheme: %s" % e)
     try:
         window = PhoneWindow(request, options, session, scale)
     except Exception as e:      # no decoder or no Wayland sink after all: scrcpy instead

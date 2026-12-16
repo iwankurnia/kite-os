@@ -66,8 +66,11 @@ TAKES_PLACE_OF = {}
 # New KiteOS packages that an installed one now needs (only the release has
 # them, not apt): offered when the package that needs them is installed or
 # is being updated. KiteOS 2.0: kite-desktop became an empty package that
-# depends on kite-shell, which depends on kite-wayfire-plugins.
-NEEDED_BY = {"kite-shell": "kite-desktop", "kite-wayfire-plugins": "kite-shell"}
+# depends on kite-shell, which depends on kite-wayfire-plugins. kite-qt-style
+# (2.3.23) is only Recommended by kite-shell: a kite-update from before it
+# would not fetch it, and a Depends would then stop that whole update; this
+# one, run again after updating itself, adds it.
+NEEDED_BY = {"kite-shell": "kite-desktop", "kite-wayfire-plugins": "kite-shell", "kite-qt-style": "kite-shell"}
 SUMS = "kite-packages.sha256"
 # The installed release's tag (see the top).
 RELEASE_FILE = os.environ.get("KITE_RELEASE_FILE", "/var/lib/kite/release")

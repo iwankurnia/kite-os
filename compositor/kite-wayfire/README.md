@@ -7,6 +7,14 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## KiteOS's title bar for Qt apps (0.5.35, 2026-12-17)
+
+Qt asks for no decoration mode (xdg-decoration `unset_mode`), so Wayfire answered with `preferred_decoration_mode`, "client",
+and every Qt app drew its own small bar, learning it late enough to squeeze it into dialogs of a fixed size. `kite-decor`
+(`undecided_t`) answers "server" to a window that leaves the choice open; one that asks for a mode keeps it. A Qt pop-up no
+click opened becomes an ordinary window and would get a bar too: kite-qt-style makes those frameless. `kite-decor` now needs
+`xdg-shell-protocol.h`, made with wayland-scanner as for `kite-hang`.
+
 ## Sharp app icons in the switcher and the peek (0.5.34, 2026-12-16)
 
 `find_icon_file` took the smallest PNG an app has (16 px, stretched on a scaled screen); it now takes the smallest

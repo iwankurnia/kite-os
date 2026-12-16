@@ -461,6 +461,49 @@ def css_for(src, name, accent, dark, mixed=False):
     return text
 
 
+PLAIN = os.environ.get("KITE_ACCENT_PLAIN") or os.path.join(       # gtk-plain.css, gtk4-plain.css
+    os.path.dirname(SHELL_LIB), "..", "..", "share", "kite", "shell")
+LOOK = "look2"          # what the copies are made of: a new name has every account's made again at its next login
+
+
+def with_dialogs(css):
+    """CSS with every rule for other apps' windows written for their dialogs
+    too: GTK 3 calls those "dialog" and "messagedialog", not "window" (menus
+    are always in a window)."""
+    def more(m):
+        out = []
+        for s in (x.strip() for x in m.group(1).split(",")):
+            out.append(s)
+            if s.startswith("window") and ":not(.kite-own)" in s and " menu" not in s:
+                out += [s.replace("window", kind, 1) for kind in ("dialog", "messagedialog")]
+        return "%s {%s}" % (",\n".join(out), m.group(2))
+    return BLOCK.sub(more, re.sub(r"/\*.*?\*/", "", css, flags=re.S))
+
+
+def plain_css(gtk="gtk-3.0", dark=False, mixed=False):
+    """KiteOS's controls for the apps that are not its own (gtk-plain.css;
+    for GTK 4 gtk4-plain.css), with the colours they take from the mode. In
+    MIXED mode the title bars keep the dark sheet's colour."""
+    four = gtk == "gtk-4.0"
+    try:
+        with open(os.path.join(PLAIN, "gtk4-plain.css" if four else "gtk-plain.css"), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return ""
+    bar = "" if mixed else ("headerbar, .titlebar," if four else
+                            "window.background:not(.kite-own):not(.popup) > .titlebar,")
+    names = {"page": "#202020" if dark else "mix(@theme_bg_color, @theme_base_color, 0.35)",
+             "raised": "#2c2c2c" if dark else "#ffffff",
+             "edge": "#494949" if dark else "#dfdfdf",
+             "sheen_top": "rgba(255, 255, 255, %s)" % ("0.035" if dark else "0.40"),
+             "sheen_bottom": "rgba(255, 255, 255, %s)" % ("0.0" if dark else "0.05"),
+             "thumb": "#454545" if dark else "#ffffff"}
+    text = text.replace("/*TITLEBAR*/", bar).replace("@KITE_SOFT@", "0.24" if dark else "0.14")
+    return ("\n/* KiteOS (kite-accent): its controls for other apps, %s */\n" % ("gtk4-plain.css" if four else "gtk-plain.css")
+            + "".join("@define-color kite_plain_%s %s;\n" % kv for kv in names.items())
+            + (text if four else with_dialogs(text)).strip() + "\n")
+
+
 def write_theme(slot, accent, dark=False, mixed=False):
     import shutil
     path = os.path.join(THEMES, slot)
@@ -479,6 +522,8 @@ def write_theme(slot, accent, dark=False, mixed=False):
         for name in os.listdir(src):
             if name.endswith(".css"):
                 text = css_for(src, name, accent, dark, mixed)
+                if name in ("gtk.css", "gtk-dark.css"):
+                    text += plain_css(gtk, dark or name == "gtk-dark.css", mixed and name == "gtk.css")
                 with open(os.path.join(tmp, gtk, name), "w") as f:
                     f.write(text)
             else:
@@ -625,6 +670,48 @@ def write_gtk4_colours(accent, dark=False, mixed=False):
     os.replace(GTK4_COLOURS + ".new", GTK4_COLOURS)
 
 
+QT_COLOURS = os.path.join(CONFIG, "kite", "qt-colours.conf")
+FLUENT_PAGE = (0xF2, 0xF2, 0xF2)        # Fluent's window background, before the tint
+LIGHT_TEXT = (0x21, 0x21, 0x21)         # its text (black at 87 %) on white
+
+
+def qt_colours(accent, dark=False, font=None, fixed=None, icons=None):
+    """The text of qt-colours.conf, which KiteOS's style for Qt apps reads
+    (qt/kite-qt-style): the colours of KiteOS's own apps as kite-ui.css works
+    them out from the theme (light) or takes them from kite-palette.css
+    (dark), with the font and icon theme for a Qt that has no GTK platform
+    theme to ask. The style watches the file, so running apps follow."""
+    if dark:
+        page, surface, raised, text = (0x20,) * 3, (0x2B,) * 3, (0x2C,) * 3, WHITE
+        fill, on = thememode.dark_accent(accent), thememode.ON_DARK_ACCENT
+    else:
+        page = mix(mix(FLUENT_PAGE, accent, TINT), WHITE, 0.35)         # kite_page
+        surface, raised, text, fill, on = WHITE, WHITE, LIGHT_TEXT, accent, WHITE
+    lines = ["# Written by kite-accent: KiteOS's colours for Qt apps (kite-qt-style).",
+             "scheme = %s" % ("dark" if dark else "light")]
+    lines += ["%s = %s" % (k, hexc(v)) for k, v in (
+        ("page", page), ("surface", surface), ("raised", raised), ("text", text),
+        ("accent", fill), ("on_accent", on))]
+    lines += ["%s = %s" % (k, v) for k, v in (("font", font), ("font_fixed", fixed), ("icons", icons)) if v]
+    return "\n".join(lines) + "\n"
+
+
+def write_qt_colours(accent, dark=False):
+    """qt-colours.conf, written only when it changes."""
+    text = qt_colours(accent, dark, gsettings("font-name"), gsettings("monospace-font-name"),
+                      gsettings("icon-theme"))
+    try:
+        with open(QT_COLOURS) as f:
+            if f.read() == text:
+                return
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(QT_COLOURS), exist_ok=True)
+    with open(QT_COLOURS + ".new", "w") as f:
+        f.write(text)
+    os.replace(QT_COLOURS + ".new", QT_COLOURS)
+
+
 def colour_scheme(dark, accent, slot=None, mixed=False):
     """What apps that do not read the GTK theme follow: GSettings
     color-scheme (libadwaita, the settings portal, Chromium and Electron),
@@ -634,6 +721,7 @@ def colour_scheme(dark, accent, slot=None, mixed=False):
     if not WAYLAND:
         return
     write_gtk4_colours(accent, dark, mixed)
+    write_qt_colours(accent, dark)
     want = "prefer-dark" if dark else "default"
     if gsettings("color-scheme") != want:
         gsettings("color-scheme", want)
@@ -677,7 +765,7 @@ def apply(accent, picture, lock=None):
         colour_scheme(dark, accent, mixed=mixed)
         return "theme %s chosen in Settings: left alone (colour scheme %s)" % (
             current, "dark" if dark else "light")
-    state = "%s %s %s" % (hexc(accent), now, picture or "-")
+    state = "%s %s %s %s" % (hexc(accent), now, LOOK, picture or "-")
     try:
         with open(STATE) as f:
             if f.read().strip() == state and current in slots \

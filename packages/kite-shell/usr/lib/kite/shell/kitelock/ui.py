@@ -54,6 +54,11 @@ KEYBOARD_LIFT = 76                      # px: the corners' row, between the sign
 def load_css(*extra):
     """Load lock.css, then any further style sheets (the login screen's
     accent colour) over it."""
+    try:                            # KiteOS's own windows: not the theme's controls for other apps
+        import kitetheme
+        kitetheme.mark_own()
+    except Exception as e:          # never stop a lock screen over its looks
+        print("kitelock: kitetheme: %s" % e)
     screen = Gdk.Screen.get_default()
     for step, path in enumerate((CSS,) + extra):
         if not path:

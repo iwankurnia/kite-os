@@ -512,6 +512,32 @@ parse_user() {
     echo "$u"
 }
 
+# What Debian's Qt only recommends, and KiteOS (no Recommends) therefore does
+# not install, though a Qt app is poor without it: its Wayland part (else it
+# runs blurred through XWayland), GTK's file dialogs and SVG pictures. Prints
+# the ones still missing once the packages in "$@" are installed.
+qt_parts() {
+    local sim gui p cand
+    sim=$( { LC_ALL=C apt-get -s install "$@" 2>/dev/null || true; } |
+        awk '$1 == "Inst" { print $2 }')
+    for gui in libqt6gui6 libqt5gui5t64; do
+        grep -qx "$gui" <<<"$sim" || pkg_installed "$gui" || continue
+        case "$gui" in
+            libqt6gui6) set -- qt6-wayland qt6-gtk-platformtheme qt6-svg-plugins ;;
+            *) set -- qtwayland5 qt5-gtk-platformtheme libqt5svg5 ;;
+        esac
+        for p in "$@"; do
+            grep -qx "$p" <<<"$sim" && continue
+            pkg_installed "$p" && continue
+            # (read to the end: grep -q would stop apt-cache with a broken
+            # pipe, which counts as a failure here)
+            cand=$(LC_ALL=C apt-cache policy "$p" 2>/dev/null | sed -n 's/^  Candidate: //p')
+            if [ -n "$cand" ] && [ "$cand" != "(none)" ]; then echo "$p"; fi
+        done
+    done
+    return 0
+}
+
 cmd_install() {
     need_root
     # pkgs: what apt installs (package names or .deb files); names: the
@@ -555,6 +581,13 @@ cmd_install() {
         aptopts+=(-o "Dir::Cache::archives=$(ext_root)/apt-archives/")
     fi
 
+    local parts=()
+    mapfile -t parts < <(qt_parts "${pkgs[@]}")
+    if (( ${#parts[@]} > 0 )); then
+        log "a Qt app: also adding what lets it look and work like the rest of KiteOS (${parts[*]})"
+        pkgs+=("${parts[@]}")
+    fi
+
     # Check there is room on the internal disk for the unpacked app.
     local need free
     # (--assume-no always exits 1 after printing the size: ignore that.)
@@ -572,6 +605,9 @@ cmd_install() {
     after=$(dpkg-query -W -f='${Package}\n' | sort)
     new=$(comm -13 <(echo "$before") <(echo "$after") | tr '\n' ' ')
     if ext_ready; then apt-get "${aptopts[@]}" clean || true; fi
+    # They are there for Qt, which recommends them: apt may take them away
+    # with the last Qt app.
+    if (( ${#parts[@]} > 0 )); then apt-mark auto "${parts[@]}" >/dev/null || true; fi
 
     local p
     if (( app_ext )); then

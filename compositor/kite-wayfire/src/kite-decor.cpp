@@ -30,6 +30,14 @@
 // (kite-hang-mark.hpp). kite-hang sends a title-changed signal on the view
 // when the mark comes or goes, so the bar is drawn again once.
 //
+// Apps that leave the choice to the desktop (0.5.35): Qt asks for no mode of
+// its own (xdg-decoration unset_mode), and Wayfire then answers with
+// core/preferred_decoration_mode, "client" in KiteOS, so every Qt app drew
+// Qt's own small bar and squeezed it into dialogs of a fixed size. Such a
+// window is told "server" and gets this bar (undecided_t). An app that asks
+// for a mode keeps it, and GTK apps, which do not use that protocol, go on
+// drawing their own.
+//
 // Battery: the bar is drawn into a texture with cairo only when the title,
 // the focus, the size, the tiling or the hovered/pressed button change; then
 // only the bar is damaged. The shadow is two small textures (focused and
@@ -43,6 +51,7 @@
 
 #include <wayfire/core.hpp>
 #include <wayfire/matcher.hpp>
+#include <wayfire/nonstd/wlroots-full.hpp>
 #include <wayfire/opengl.hpp>
 #include <wayfire/option-wrapper.hpp>
 #include <wayfire/output.hpp>
@@ -73,6 +82,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 
 namespace kite
 {
@@ -1409,6 +1419,52 @@ class decorator_t : public wf::custom_data_t
     };
 };
 
+// Answers the windows that leave the title bar to the desktop (see above)
+class undecided_t
+{
+  public:
+    undecided_t()
+    {
+        auto *manager = wf::get_core().protocols.xdg_decorator;
+        if (!manager)
+        {
+            return;
+        }
+
+        on_new.set_callback([this] (void *data)
+        {
+            auto *deco = static_cast<wlr_xdg_toplevel_decoration_v1*>(data);
+            auto& one  = known[deco];
+            one = std::make_unique<listeners_t>();
+            // Wayfire's own listeners were connected first, so this answer
+            // is the later one and counts
+            one->on_request.set_callback([deco] (void*) { answer(deco); });
+            one->on_destroy.set_callback([this, deco] (void*) { known.erase(deco); });
+            one->on_request.connect(&deco->events.request_mode);
+            one->on_destroy.connect(&deco->events.destroy);
+            answer(deco);
+        });
+        on_new.connect(&manager->events.new_toplevel_decoration);
+    }
+
+  private:
+    struct listeners_t
+    {
+        wf::wl_listener_wrapper on_request, on_destroy;
+    };
+
+    static void answer(wlr_xdg_toplevel_decoration_v1 *deco)
+    {
+        if (deco->requested_mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_NONE)
+        {
+            wlr_xdg_toplevel_decoration_v1_set_mode(deco, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+        }
+    }
+
+    wf::wl_listener_wrapper on_new;
+    std::unordered_map<wlr_xdg_toplevel_decoration_v1*, std::unique_ptr<listeners_t>> known;
+};
+
 class kite_decor_t : public wf::plugin_interface_t
 {
     wf::view_matcher_t ignore_views{"kite-decor/ignore_views"};
@@ -1466,6 +1522,8 @@ class kite_decor_t : public wf::plugin_interface_t
     }
 
   private:
+    undecided_t undecided;
+
     bool wants_frame(wayfire_toplevel_view view)
     {
         return view->should_be_decorated() && !ignore_views.matches(view);

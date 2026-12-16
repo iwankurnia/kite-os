@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.34',
+    version: '0.5.35',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -22,7 +22,18 @@ shared_module('kite-animate', 'src/kite-animate.cpp',
 cairo = dependency('cairo')
 pango = dependency('pangocairo')
 
-shared_module('kite-decor', 'src/kite-decor.cpp',
+# kite-decor (xdg-decoration) and kite-hang read wlroots' xdg-shell structures,
+# whose header needs xdg-shell-protocol.h; wayfire-dev does not ship it, so it
+# is made here with wayland-scanner from wayland-protocols.
+wl_protocols = dependency('wayland-protocols')
+wl_scanner = find_program('wayland-scanner')
+xdg_shell_xml = wl_protocols.get_variable(pkgconfig: 'pkgdatadir') / 'stable' / 'xdg-shell' / 'xdg-shell.xml'
+xdg_shell_header = custom_target('xdg-shell-protocol.h',
+    input: xdg_shell_xml,
+    output: 'xdg-shell-protocol.h',
+    command: [wl_scanner, 'server-header', '@INPUT@', '@OUTPUT@'])
+
+shared_module('kite-decor', 'src/kite-decor.cpp', xdg_shell_header,
     dependencies: [wayfire, wlroots, wfconfig, cairo, pango],
     install: true,
     install_dir: plugin_dir)
@@ -166,24 +177,15 @@ else
 endif
 
 # kite-hang: windows whose program stops responding (dimmed, "Not responding",
-# the shell's dialog over IPC). It reads wlroots' xdg-shell structures, whose
-# header needs xdg-shell-protocol.h; wayfire-dev does not ship it, so it is
-# made here with wayland-scanner from wayland-protocols.
-wl_protocols = dependency('wayland-protocols', required: false)
-wl_scanner = find_program('wayland-scanner', required: false)
-if json.found() and wl_protocols.found() and wl_scanner.found()
-    xdg_shell_xml = wl_protocols.get_variable(pkgconfig: 'pkgdatadir') / 'stable' / 'xdg-shell' / 'xdg-shell.xml'
-    xdg_shell_header = custom_target('xdg-shell-protocol.h',
-        input: xdg_shell_xml,
-        output: 'xdg-shell-protocol.h',
-        command: [wl_scanner, 'server-header', '@INPUT@', '@OUTPUT@'])
+# the shell's dialog over IPC).
+if json.found()
     shared_module('kite-hang', 'src/kite-hang.cpp', xdg_shell_header,
         dependencies: [wayfire, wlroots, wfconfig, cairo, pango, json],
         install: true,
         install_dir: plugin_dir)
     install_data('metadata/kite-hang.xml', install_dir: metadata_dir)
 else
-    warning('nlohmann_json, wayland-protocols or wayland-scanner not found: kite-hang is not built')
+    warning('nlohmann_json not found: kite-hang is not built')
 endif
 
 # kite-rotate's turn maths (meson test).

@@ -297,6 +297,43 @@ def theme_accents(name, dirs=None):
 
 
 # ------------------------------------------------------------- GTK side --
+OWN_CLASS = "kite-own"
+_marked = False
+
+
+def mark_own():
+    """Give every window this process makes (menus' own too) the style class
+    "kite-own": the theme's controls for other people's apps
+    (gtk-plain.css) leave those windows alone. Once per process.
+
+    Done as each is made, by wrapping the constructors. (An emission hook on
+    "style-updated" or "realize" is not for windows only: it runs for every
+    widget of the process, some of them half made, and took the Text Editor
+    down with GtkSourceView; 2026-12-17.) A menu GTK makes by itself, such as
+    a text field's, is not marked: it gets the theme's, which looks the same."""
+    global _marked
+    if _marked:
+        return
+    _marked = True
+    from gi.repository import Gtk
+
+    def wrap(kind):
+        made = kind.__init__
+
+        def init(self, *args, **kwargs):
+            made(self, *args, **kwargs)
+            window = self if isinstance(self, Gtk.Window) else self.get_toplevel()
+            window.get_style_context().add_class(OWN_CLASS)
+        init.__doc__ = made.__doc__
+        kind.__init__ = init
+    for name in ("Window", "Dialog", "MessageDialog", "FileChooserDialog", "ColorChooserDialog", "AppChooserDialog", "Menu"):
+        kind = getattr(Gtk, name, None)
+        if kind is not None:
+            wrap(kind)
+    for window in Gtk.Window.list_toplevels():
+        window.get_style_context().add_class(OWN_CLASS)
+
+
 class Follower:
     """Keeps one process's style sheets in step with the mode. SCOPE "shell"
     or "app"; WATCH(callback(keys)) is the shell's shellconf.watch, else
@@ -304,6 +341,7 @@ class Follower:
 
     def __init__(self, scope, screen, watch=None, getter=None):
         from gi.repository import Gtk
+        mark_own()
         self.scope = scope
         self.screen = screen
         self.getter = getter

@@ -339,6 +339,21 @@ next start (GTK 4 reads the user style sheet once); apps that draw their own tit
 mixed mode; Qt 5 apps other than VLC stay light; the lock screen's picture
 circle takes the accent of the theme in use (the dark one in dark mode).
 
+## One look for every toolkit (2026-12-17)
+
+What each kind of app follows, and where it is set:
+
+| Toolkit | Controls | Colours, light and dark | Title bar |
+|---|---|---|---|
+| KiteOS's apps | kite-ui.css | theme copy, kite-palette.css | their own |
+| GTK 3 | gtk-plain.css, in the theme copy | theme copy, live | GTK's, gtk-apps.css |
+| GTK 4 | gtk4-plain.css, in the theme copy | theme copy, live | GTK's, gtk4-apps.css |
+| libadwaita | corners only, gtk4-apps.css | portal; accent at next start | GTK's, gtk4-apps.css |
+| Qt 5, Qt 6 | kite-qt-style | qt-colours.conf, live | kite-decor |
+| Electron, Chromium | the app's own | portal | the app's own, or GTK's |
+
+A measure that changes in kite-ui.css changes in four places: kite-ui.css, gtk-plain.css, gtk4-plain.css and kitestyle.cpp.
+
 ## The test rig
 
 `tests/rig/` is a Debian 13 container with a headless Wayfire, shown in a
