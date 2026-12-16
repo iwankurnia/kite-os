@@ -3200,7 +3200,7 @@ Owner, after 2.3.20 was tagged: "anyway the window should align to bottom ya, es
 above the taskbar (the work area's bottom) instead of the middle of the height; a window too tall still starts at the top. The
 launch icon is in the middle of the coming window (`--size`, its height too). Checked in a headless Wayfire as before.
 
-## Brightness and volume keys move by 2 % (2026-12-16, not released yet: kite-shell 2.1.51)
+## Brightness and volume keys move by 2 % (2026-12-16, for KiteOS 2.3.22: kite-shell 2.1.51)
 
 The owner asked for a smaller step. `STEP` in `kiteshell/osd.py` is 2 (it was
 5), and the Quick settings sliders use the same step for the wheel and the
@@ -3214,7 +3214,7 @@ steps to no change, so `Brightness.step` always moves at least one level
 Checked: `test_media_parse.py` and `test_autobright.py` through a stand-in
 for pytest. Not tried with the real keys.
 
-## Paired Bluetooth devices connect by themselves (2026-12-16, not released: kite-shell 2.1.52)
+## Paired Bluetooth devices connect by themselves (2026-12-16, for KiteOS 2.3.22: kite-shell 2.1.52)
 
 Owner: "automatically try connect to paired bluetooth on startup". His choices: the one used last first, one speaker or
 headphones only; after sign-in, after waking, and when Bluetooth is switched on.
@@ -3229,7 +3229,7 @@ headphones only; after sign-in, after waking, and when Bluetooth is switched on.
   a real wake:** have the OontZ on, then restart, and hibernate and open the lid. `~/.local/state/kite/session.log` says
   "kiteshell.btconnect: connected to ...".
 
-## Taskbar size in Settings (2026-12-16, not released: kite-shell 2.1.53)
+## Taskbar size in Settings (2026-12-16, for KiteOS 2.3.22: kite-shell 2.1.53)
 
 Owner: "adjust taskbar size on setting". Settings > Appearance > Taskbar > Taskbar size, a slider as the dock's: 32 to 72 px,
 the mark at the usual 40 (shell.ini `kite-shell taskbar_size`, live; Reset the desktop clears it). Desktop layout only; the
@@ -3246,7 +3246,7 @@ tablet layout's dock keeps its own Dock size.
   maximised window following, a tray icon, the real Settings slider. **Not tried on the installed shell,** nor with the
   on-screen keyboard up at another size.
 
-## Battery percentage beside the icon (2026-12-16, not released: kite-shell 2.1.54)
+## Battery percentage beside the icon (2026-12-16, for KiteOS 2.3.22: kite-shell 2.1.54)
 
 Owner: "add setting to show battery percentage". Settings > Battery > Show battery percentage, off by default (shell.ini
 `kite-shell battery_percentage`, live; Reset the desktop clears it); the row is there only on a computer with a battery.
