@@ -136,11 +136,12 @@ menu menuitem:disabled, menu menuitem:disabled label, popover modelbutton:disabl
 menu menuitem accelerator { color: @kite_dark_text_secondary; }
 menu separator, popover separator { background-color: @kite_dark_stroke; }
 
-/* Tooltips (gtk-apps.css): the raised grey with a light line, as Windows 11. */
+/* Tooltips (gtk-apps.css): the raised grey with a light line, as Windows 11.
+ * The line is kite_dark_stroke_strong made solid (gtk-apps.css says why). */
 tooltip, tooltip.background, tooltip.background.csd {
     background-color: @kite_dark_raised;
     color: @kite_dark_text;
-    border-color: @kite_dark_stroke_strong;
+    border-color: mix(@kite_dark_raised, @kite_dark_text, 0.14);
 }
 tooltip label { color: @kite_dark_text; }
 

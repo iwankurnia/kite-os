@@ -3255,3 +3255,18 @@ Owner: "add setting to show battery percentage". Settings > Battery > Show batte
 - **Battery:** nothing new runs: the number is the one the icon's UPower signal already brings.
 - Checked in a headless Wayfire with the Fujitsu's real battery reading: the real switch on and off, the bar at 32, 40 and
   72 px, the status bar, back to the taskbar. Not tried on the installed shell.
+
+## Black lines round tooltips (2026-12-17: kite-shell 2.1.56)
+
+Owner: DBeaver "dont display correctly, especially when hover something". A KiteOS fault, not DBeaver's: every GTK 3 app had it.
+- **Cause:** the tooltip's 1 px border was see-through (`alpha(@theme_fg_color, 0.14)`), but GTK 3 tells the compositor that the
+  whole tooltip is opaque, so nothing is repainted under the border. On each frame of kite-animate's fade-in the border was
+  drawn over itself and went dark, or kept stray pixels. Not the screen scale (1.0 and 1.25 alike), nor
+  `enable_opaque_region_damage_optimizations`.
+- **Fix:** the same shade as a solid colour (`mix()`), in gtk-apps.css and, for dark mode, kite-dark.css. The fade stays.
+  **Keep the outer border of any GTK 3 tooltip solid;** tests/shell/test_tooltip_border.py checks both files.
+- **Battery:** nothing new runs.
+- Checked in a headless Wayfire with the fade on, against the same tooltip without it: DBeaver 26.3.0 in light mode (up to 1,407
+  wrong pixels a hover before, none after) and a small GTK 3 app in light and dark (up to 953 before, none after). GTK 3 menus
+  were right before and after. **Not tried on the installed shell;** gtk4-apps.css has the same see-through border, not tested.
+- DBeaver's AI Chat panel is a separate matter: it needs libwebkit2gtk-4.1-0, which KiteOS does not install.
