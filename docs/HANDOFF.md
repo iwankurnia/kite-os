@@ -3270,3 +3270,22 @@ Owner: DBeaver "dont display correctly, especially when hover something". A Kite
   wrong pixels a hover before, none after) and a small GTK 3 app in light and dark (up to 953 before, none after). GTK 3 menus
   were right before and after. **Not tried on the installed shell;** gtk4-apps.css has the same see-through border, not tested.
 - DBeaver's AI Chat panel is a separate matter: it needs libwebkit2gtk-4.1-0, which KiteOS does not install.
+
+## Edit launcher (2026-12-17, not released: kite-shell 2.1.57)
+
+Owner: "when right click on apps in start menu, give me option to edit the launcher/.desktop, make gui to edit that".
+Start > right-click an app (All apps, a folder, search results) > **Edit launcher…** opens `kite-launcher-editor ID`, an app
+in the shared host: a form (name, icon, description, command, start in, search words, terminal) and the file as text. Phone
+apps have no such menu: the phone writes their launchers.
+- `kiteapps/launcher.py` does the work, without GTK. The package's file is never touched: a copy with the same id goes to
+  `~/.local/share/applications`, and Restore the original deletes it. A launcher that is only there is changed in place.
+- **A wrong command is refused**, because GLib drops a launcher whose program is missing: the app would vanish from Start.
+- A changed command also goes into the launcher's other commands that begin the same way (New window), and removes
+  `DBusActivatable`, which would start the app past the command. A changed name removes its translations.
+- The copy gets `TryExec` = the app's program, so it goes from Start when the app is removed.
+- **kite-gpu** keeps its copies in the same folder: the launcher inside its wrapping is edited, then wrapped again.
+- A picture chosen as the icon is copied to `~/.local/share/kite/launchers`.
+- **Battery:** nothing runs until it is opened, and nothing stays after.
+- Checked in a headless Wayfire with the real Start: edit, wrong command, save, Start's new name, restore, broken text, the
+  icon list, 360 x 400, dark. Tests: tests/shell/test_launcher_editor.py (stand-in runner). **Not tried:** the installed
+  shell, the Browse… and Choose a picture… file dialogs, a computer with two graphics chips (kite-gpu's part is tested).

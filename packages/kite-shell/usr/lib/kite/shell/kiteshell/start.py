@@ -3,7 +3,8 @@
 It opens above the Start button: a search box, your apps and folders in the
 order you arranged them, and your name with the power button at the bottom.
 Typing searches at once. Drag an app onto the middle of another tile to make
-(or fill) a folder, onto its left or right edge to move it there. Settings
+(or fill) a folder, onto its left or right edge to move it there. Right-click
+an app to change its launcher (kite-launcher-editor). Settings
 panels and system tools start in the Settings and System folders; new apps
 of those kinds join them, any other new app goes at the end. Nothing is ever
 re-sorted.
@@ -2018,6 +2019,19 @@ def _make_start(app):
                 print("kiteshell.start: %s" % e.message, file=sys.stderr)
             self.close()
 
+        def edit_launcher(self, app_id):
+            """The app's .desktop file in a window (kite-launcher-editor)."""
+            from . import appscope
+            ctx = appscope.hook(self.window.get_display().get_app_launch_context(), "kite-launcher-editor")
+            try:
+                info = Gio.AppInfo.create_from_commandline(
+                    "kite-launcher-editor " + GLib.shell_quote(app_id).replace("%", "%%"), "Edit launcher",
+                    Gio.AppInfoCreateFlags.SUPPORTS_STARTUP_NOTIFICATION)
+                info.launch([], ctx)
+            except GLib.Error as e:
+                print("kiteshell.start: %s" % e.message, file=sys.stderr)
+            self.close()
+
         def ask_logind(self):
             """Only what logind says can be done (Secure Boot refuses
             hibernation, a desktop may have no sleep), with the same rule as
@@ -2277,13 +2291,13 @@ def _make_start(app):
 
         # ---------------------------------------------------- right-click --
         def on_button(self, widget, event):
-            if event.button != 3 or widget.where in ("search", "phone"):
+            if event.button != 3 or widget.where == "phone":
                 return False
             kind, key = widget.kite
             if kind == "app" and classify(self.by_id[key]) == "phone":
-                return False                     # a phone app goes in no folder
+                return False                     # a phone app goes in no folder, and the phone names it
             menu = style(Gtk.Menu(), "kite-menu")
-            if kind == "app":
+            if kind == "app" and widget.where != "search":
                 if widget.where not in ("main", "recent"):      # in a folder
                     item = Gtk.MenuItem(label="Move out of folder")
                     item.connect("activate", lambda *_: self.do(
@@ -2302,6 +2316,11 @@ def _make_start(app):
                 sub.append(hint)
                 item = Gtk.MenuItem(label="Add to folder")
                 item.set_submenu(sub)
+                menu.append(item)
+                menu.append(Gtk.SeparatorMenuItem())
+            if kind == "app":
+                item = Gtk.MenuItem(label="Edit launcher…")
+                item.connect("activate", lambda *_: self.edit_launcher(key))
                 menu.append(item)
             else:
                 item = Gtk.MenuItem(label="Remove folder (apps stay)")

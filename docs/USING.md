@@ -12,6 +12,11 @@ volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
   search apps and settings (Enter opens the first), Esc closes it. Your name
   and the power button (lock, sleep, restart, shut down, sign out) are at the
   bottom.
+- **Change an app's launcher:** right-click the app in Start, **Edit
+  launcher…**: its name, icon, description, command, the folder it starts in,
+  search words, and whether it runs in a terminal. **Text** shows the whole
+  `.desktop` file. The app's own file is left alone: yours is a copy for your
+  account, and **Restore the original** takes it away again.
 - **Switching windows:** Alt+Tab shows your windows as live pictures; a quick
   three-finger swipe sideways does the same.
 - **Task view:** the button beside Start, Super+W or a three-finger swipe up

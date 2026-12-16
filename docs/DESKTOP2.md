@@ -711,8 +711,8 @@ before and after are in that file ("After the shared app host").
   after 1 s at the latest when the app is in a modal dialog (a nested main
   loop), so a client never waits for a dialog. The standalone programs are
   unchanged and still work alone.
-- **Which apps**: Files, Text Editor, Calculator, Screenshot and
-  Settings. **Not** Preview (it replaced Images on 2026-12-03 and runs as its
+- **Which apps**: Files, Text Editor, Calculator, Screenshot, Edit
+  launcher and Settings. **Not** Preview (it replaced Images on 2026-12-03 and runs as its
   own process: Poppler reads PDFs, and a damaged file that crashes it must not
   take the host's other windows with it; see `docs/PREVIEW.md`), Terminal (VTE and the shells in it: a crash of the host
   would end every running shell, and its shells would get the host's
