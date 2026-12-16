@@ -3228,3 +3228,20 @@ headphones only; after sign-in, after waking, and when Bluetooth is switched on.
   logind on a private bus; the order read from the Fujitsu's real BlueZ. **Not tried with a real speaker, a real sign-in or
   a real wake:** have the OontZ on, then restart, and hibernate and open the lid. `~/.local/state/kite/session.log` says
   "kiteshell.btconnect: connected to ...".
+
+## Taskbar size in Settings (2026-12-16, not released: kite-shell 2.1.53)
+
+Owner: "adjust taskbar size on setting". Settings > Appearance > Taskbar > Taskbar size, a slider as the dock's: 32 to 72 px,
+the mark at the usual 40 (shell.ini `kite-shell taskbar_size`, live; Reset the desktop clears it). Desktop layout only; the
+tablet layout's dock keeps its own Dock size.
+- `panel.bar_metrics`: app buttons, their icons and marks grow with the bar; clock, tray and quick-settings icons at half that
+  rate. `bar_css` is a style sheet over shell.css and is empty at 40, so the usual bar is drawn exactly as before.
+- `size_dock` sizes both the bar and the dock; what used a fixed 40 (Start, pop-ups, desktop icons, "when a window covers it",
+  Settings' dialogs) now reads `autohide.HEIGHT`, the height in force.
+- **Fixed on the way:** with Text size Largest the bar drew 46 px high but kept only 40 free, so it lay over the foot of
+  maximised windows. `bar_room` keeps what the clock's two lines need; also what stops a 32 px bar with large text.
+- A window that is not maximised stays where it is when the bar grows, so its foot may be under it until it is moved.
+- **Battery:** nothing new runs; the bar is laid out again only when the setting changes.
+- Checked in a headless Wayfire (1366 x 768): six sizes, text at 125 and 150 %, auto-hide, tablet layout and back, Start, a
+  maximised window following, a tray icon, the real Settings slider. **Not tried on the installed shell,** nor with the
+  on-screen keyboard up at another size.

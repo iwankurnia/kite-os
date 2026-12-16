@@ -87,7 +87,7 @@ SHADE_OPEN_MS = 260     # a shade's whole way down, slowing as it lands (Android
 SHADE_CLOSE_MS = 220    # ... and back up, speeding up as it leaves; less when it is part way
 DROP_OPEN_MS = 220      # a card from the status bar sliding down its whole height
 DROP_CLOSE_MS = 160     # ... and back up behind the bar
-BAR = 40                # the panel's height, when the work area cannot tell
+BAR = 40                # kept free under a card that drops from the status bar
 DRAG_OPEN = 1.0 / 3     # a dragged card opens when this much of it is out ...
 FLICK = 0.3             # ... or the finger was this fast inwards (px/ms)
 DRAG_SLOP = 12          # px a finger moves before a swipe up on a shade lifts it
@@ -432,17 +432,18 @@ class Popup:
             self.use_drop(True)
             self.open_drop(display, monitor, anchor)
             return
+        from . import autohide
         if monitor is not None:
             GtkLayerShell.set_monitor(self.window, monitor)
             width = monitor.get_geometry().width
             # above the bar (GTK on Wayland gives the whole monitor as the work area)
             self.room = monitor.get_workarea().height
             if self.room >= monitor.get_geometry().height:
-                self.room -= BAR
+                self.room -= autohide.HEIGHT
         else:
             width = self.window.get_screen().get_width()
-            self.room = self.window.get_screen().get_height() - BAR
-        from . import autohide, motion
+            self.room = self.window.get_screen().get_height() - autohide.HEIGHT
+        from . import motion
         self.slide = motion.slide(SLIDE)
         self.below = autohide.room()
         # what a card may fill: the room above the bar, less the gaps

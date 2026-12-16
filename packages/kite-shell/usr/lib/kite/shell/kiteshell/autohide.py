@@ -51,7 +51,7 @@ from . import shellconf
 KEY = "taskbar_autohide"
 DOCK_KEY = "dock_autohide"
 KEYS = (KEY, DOCK_KEY)
-HEIGHT = 40                 # the bar's height (panel.HEIGHT)
+HEIGHT = 40                 # the bar's height now (panel.size_dock: Taskbar size, or the dock's with its gap)
 TRIGGER = 2                 # px of the bottom edge that bring the bar back
 HIDE_DELAY_MS = 500         # the pointer gone this long: the bar slides away
 SLIDE_MS = 150             # (pop-ups' slides; the bar: SHOW_MS, HIDE_MS)
@@ -179,10 +179,13 @@ def should_show(mode_, pointer, holds, covered):
     return False
 
 
-def covers(view, output, height=HEIGHT):
+def covers(view, output, height=None):
     """Whether VIEW (window-rules/list-views) covers the bar's place on
     OUTPUT (list-outputs): a mapped app window, not minimised, on the
-    desktop OUTPUT shows, reaching into its bottom HEIGHT px."""
+    desktop OUTPUT shows, reaching into its bottom HEIGHT px (None: the
+    bar's height now)."""
+    if height is None:
+        height = HEIGHT
     if view.get("role") != "toplevel" or not view.get("mapped", True) or view.get("minimized"):
         return False
     if view.get("output-id") != output.get("id"):

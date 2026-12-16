@@ -1,4 +1,6 @@
-"""The taskbar: a 40 px bar along the bottom of the main screen.
+"""The taskbar: a bar along the bottom of the main screen, 40 px high unless
+Settings > Appearance > Taskbar size says otherwise (`kite-shell taskbar_size`,
+32 to 72 px: its buttons, icons, clock and tray follow, bar_metrics).
 
     .......... Start | Task view | pinned and running apps ..... tray | (net vol bat) | (clock bell) |
 
@@ -22,7 +24,8 @@ out while Do not disturb is on. At the very end a thin Show desktop sliver
 runs the compositor's wm-actions toggle_showdesktop (a second click brings
 the windows back).
 
-The bar is a layer-shell surface (namespace `kite-panel`, exclusive zone 40)
+The bar is a layer-shell surface (namespace `kite-panel`, exclusive zone
+its height)
 with a 1 px line along its top. It is on the main screen (kiteshell.screens:
 the one chosen in Settings > Display, else the first) and moves when that
 changes or its screen goes away.
@@ -257,6 +260,12 @@ from . import autohide, oskmodel, popup, shellconf  # noqa: E402
 
 NAMESPACE = "kite-panel"
 HEIGHT = 40
+# Settings > Appearance > Taskbar size, a slider (owner, 2026-12-16): kite-shell
+# taskbar_size is the desktop layout's bar height in px, BAR_MIN..BAR_MAX;
+# everything on the bar follows it (bar_metrics). HEIGHT is the default and is
+# what shell.css draws, so it needs no style sheet of its own.
+BAR_MIN, BAR_MAX = 32, 72
+BAR_SIZE_KEY = "taskbar_size"
 DOCK_HEIGHT = 60                # the tablet layout's dock (owner, 2026-12-13: "make the taskbar into dock like mac os")
 # Settings > Appearance > Dock size, a slider (owner, 2026-12-13): kite-shell
 # dock_size is the dock's height in px, DOCK_MIN..DOCK_MAX (the earlier words
@@ -285,6 +294,61 @@ STATUS_ICON = 18                # the quick-settings button's icons (16 looked s
 # its apps, in KiteOS's blue to violet (owner, 2026-12-15).
 START_ICONS = ("kite-launcher", "kite-start", "kiteos", "kite-start-symbolic")
 TASKVIEW_ICONS = ("kite-taskview", "kite-taskview-symbolic", "view-grid-symbolic")
+
+
+def bar_height(value):
+    """Settings' Taskbar size from shell.ini: the bar's height in px, kept
+    within BAR_MIN..BAR_MAX; anything else, or nothing, is HEIGHT."""
+    try:
+        return max(BAR_MIN, min(BAR_MAX, int(round(float(str(value or "").strip())))))
+    except (ValueError, OverflowError):
+        return HEIGHT
+
+
+def bar_metrics(height):
+    """Everything about the taskbar that follows its HEIGHT. The app buttons
+    and their icons grow with it; the right end (clock, tray, quick settings)
+    at half that rate, so a tall bar is not all clock. Icons are an even
+    number of px, to sit on whole pixels in the middle of their buttons."""
+    height = int(height)
+    grow = height / HEIGHT
+    soft = 1 + (grow - 1) / 2
+
+    def even(px):
+        return 2 * int(round(px / 2))
+    return {"height": height, "tile_w": height, "tile_h": height - 4, "icon": even(APP_ICON * grow),
+            "pill": int(round(5 * grow)), "mark": grow, "row": height - 8, "soft": soft,
+            "glyph": even(ICON * soft), "status": even(STATUS_ICON * soft)}
+
+
+def bar_css(m):
+    """The style sheet for the taskbar at metrics M (bar_metrics): shell.css's
+    own sizes, scaled; none at HEIGHT, which shell.css draws."""
+    if m["height"] == HEIGHT:
+        return ""
+    soft = m["soft"]
+    v = dict(m, time=9 * soft, date=8.5 * soft, count=6.5 * soft, dot=int(round(12 * soft)),
+             bell=m["glyph"] + 8, tray=int(round(32 * soft)), more=int(round(28 * soft)),
+             running=int(round(16 * m["mark"])), elsewhere=int(round(6 * m["mark"])),
+             focused=int(round(20 * m["mark"])))
+    return ("window.kite-panel button { min-height: %(row)dpx; }\n"
+            "window.kite-panel .panel-group button.task, window.kite-panel button.hide-keyboard,\n"
+            ".kite-taskbar-more button.task "
+            "{ min-width: %(tile_w)dpx; min-height: %(tile_h)dpx; border-radius: %(pill)dpx; }\n"
+            "window.kite-panel button.task.running .mark, window.kite-panel button.task.more.focused .mark,\n"
+            ".kite-taskbar-more button.task.running .mark { min-width: %(running)dpx; }\n"
+            "window.kite-panel button.task.elsewhere .mark,\n"
+            ".kite-taskbar-more button.task.elsewhere .mark { min-width: %(elsewhere)dpx; }\n"
+            "window.kite-panel button.task.focused .mark,\n"
+            ".kite-taskbar-more button.task.focused .mark { min-width: %(focused)dpx; }\n"
+            "window.kite-panel button.tray-item { min-width: %(tray)dpx; }\n"
+            "window.kite-panel button.tray-more { min-width: %(more)dpx; }\n"
+            "window.kite-panel button.layout, window.kite-panel .clock-time { font-size: %(time).2fpt; }\n"
+            "window.kite-panel .clock-date, window.kite-panel .phone-speed { font-size: %(date).2fpt; }\n"
+            "window.kite-panel .clock-bell { min-width: %(bell)dpx; min-height: %(row)dpx; }\n"
+            "window.kite-panel .clock-badge "
+            "{ min-width: %(dot)dpx; min-height: %(dot)dpx; font-size: %(count).2fpt; }\n"
+            "window.kite-panel button.show-desktop { min-height: 0; }\n" % v)
 
 
 def dock_height(value):
@@ -385,7 +449,8 @@ class Panel:
         self.seen = 0.0                  # when the notifications were last on screen
         self.flight = shellconf.get_bool("flight_mode")
         self.statusbar = None            # kiteshell.statusbar, while the tablet layout is in force
-        self.height = HEIGHT             # the window's height: HEIGHT, or the dock's with its gap
+        self.height = HEIGHT             # the window's height: the taskbar's, or the dock's with its gap
+        self.glyph, self.status_icon = ICON, STATUS_ICON     # the right end's icons (bar_metrics)
         self.dock = False
         self.key_button = None           # the floating keyboard button (tablet layout)
         self.key_lift = 0                # its own lift above the keyboard while the bar hides
@@ -480,6 +545,7 @@ class Panel:
         kb_icon = Gtk.Image.new_from_icon_name("input-keyboard-symbolic", Gtk.IconSize.BUTTON)
         kb_icon.set_pixel_size(ICON)
         self.hide_kb.add(kb_icon)
+        self.kb_icon = kb_icon
         self.hide_kb.connect("clicked", self.on_hide_keyboard)
         self.hide_kb.set_no_show_all(True)
         kb_icon.show()
@@ -662,6 +728,7 @@ class Panel:
         # (its width, the right end's), never on a timer.
         self.bar.connect("size-allocate", lambda *_a: self.room_soon())
         self.reveal.show_all()
+        self.size_dock()                        # Settings' Taskbar size
         self.place()
         self.apply_autohide()
         from . import tabletlayout
@@ -718,8 +785,9 @@ class Panel:
 
     @staticmethod
     def set_group_icon(image, names):
+        size = image.get_pixel_size()           # kept: the bar's or the dock's (size_dock)
         image.set_from_icon_name(pick_icon(Gtk.IconTheme.get_default(), names), Gtk.IconSize.LARGE_TOOLBAR)
-        image.set_pixel_size(APP_ICON)
+        image.set_pixel_size(size)
 
     def refresh_group_icons(self):
         for image, names in self.group_icons:
@@ -822,17 +890,32 @@ class Panel:
 
     def size_dock(self):
         """The window, the bar, the tiles' class and the icons for the dock
-        at its size, or for the taskbar (owner: "resize the dock in the
-        setting"); read again when Dock size changes."""
+        at its size, or for the taskbar at its own (owner: "resize the dock in
+        the setting", "adjust taskbar size on setting"); read again when Dock
+        size or Taskbar size changes."""
         on = self.dock
         dock_h, dock_icon = self.dock_size()
-        self.height = dock_h + DOCK_GAP if on else HEIGHT
-        autohide.HEIGHT = self.height               # its zone, room and cover tests follow
-        self.window.set_size_request(-1, self.height)
-        self.bar.set_size_request(-1, dock_h if on else HEIGHT)
+        bar = bar_metrics(bar_height(shellconf.get(BAR_SIZE_KEY, "")))
+        extra = getattr(self, "tall", self.height) - self.height     # room to lift into, kept (settle_window)
         if on:
             self.style_dock(dock_h)
-        icon = dock_icon if on else APP_ICON
+        # the status bar draws its own icons in the tablet layout; the tray's
+        # are the bar's, lent to it
+        self.style_bar(None if on else bar)
+        self.glyph, self.status_icon = (ICON, STATUS_ICON) if on else (bar["glyph"], bar["status"])
+        self.kb_icon.set_pixel_size(self.glyph)
+        self.bell.set_pixel_size(self.glyph)
+        for image in self.status_images:
+            image.set_pixel_size(self.status_icon)
+        if self.tray is not None:
+            self.tray.set_icon_size(self.glyph)
+        bar_h = self.bar_room()
+        self.height = dock_h + DOCK_GAP if on else bar_h
+        autohide.HEIGHT = self.height               # its zone, room and cover tests follow
+        self.bar.set_size_request(-1, dock_h if on else bar_h)
+        self.tall = None
+        self.settle_window(extra)                   # shrinks the surface too
+        icon = dock_icon if on else bar["icon"]
         if self.taskbar is not None:
             self.taskbar.set_icon_size(icon)
         for image, _names in self.group_icons:
@@ -842,6 +925,32 @@ class Panel:
         self.apply_zone()
         self.update_input()
         self.room_soon()
+        desktop = self.app.parts.get("desktop") if hasattr(self.app, "parts") else None
+        if desktop is not None:
+            desktop.reserve_bar()                   # its icons keep clear of the bar's new height
+
+    def bar_room(self):
+        """The taskbar's height: Settings' Taskbar size, or what the clock's
+        two lines need when large text makes them taller than that (the bar
+        grew over the foot of the windows: its place was still the old height)."""
+        line = 1                                    # the bar's own, along its top
+        return max(bar_height(shellconf.get(BAR_SIZE_KEY, "")), self.right.get_preferred_height()[1] + line)
+
+    def style_bar(self, metrics):
+        """The taskbar's sizes for METRICS (bar_metrics) as a style sheet of
+        its own, over shell.css; empty for the dock (None) and at HEIGHT."""
+        css = bar_css(metrics) if metrics else ""
+        if css == getattr(self, "bar_style", ""):
+            return
+        self.bar_style = css
+        if getattr(self, "bar_provider", None) is None:
+            self.bar_provider = Gtk.CssProvider()
+            Gtk.StyleContext.add_provider_for_screen(self.window.get_screen(), self.bar_provider,
+                                                     Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        try:
+            self.bar_provider.load_from_data(css.encode("utf-8"))
+        except GLib.Error as e:
+            print("kiteshell.panel: taskbar style: %s" % e.message)
 
     def style_dock(self, height):
         """The dock's tiles and corners for its height, as a style sheet of
@@ -1076,6 +1185,8 @@ class Panel:
         the bar's centre line) and the right end, so that the right end
         never leaves the screen (A2-1)."""
         self.room_due = 0
+        if not self.dock and self.bar_room() != self.height:
+            self.size_dock()                # the text size changed, or the new style has come into force
         if self.taskbar is None:
             return False
         width = self.bar.get_allocated_width()
@@ -1206,7 +1317,7 @@ class Panel:
             dnd = bool(state.get_boolean()) if state is not None else False
         self.bell.set_from_icon_name("notifications-disabled-symbolic" if dnd else "notifications-symbolic",
                                      Gtk.IconSize.MENU)
-        self.bell.set_pixel_size(ICON)
+        self.bell.set_pixel_size(self.glyph)
         self.badge.set_text(badge_text(count))
         self.badge.set_visible(count > 0)
         if self.statusbar is not None:
@@ -1273,13 +1384,13 @@ class Panel:
         names = status_icons(status.network if status else None, status.volume if status else None,
                              status.battery if status else None, self.flight, phone)
         while len(self.status_images) < len(names):
-            image = symbolic("image-missing", STATUS_ICON)
+            image = symbolic("image-missing", self.status_icon)
             self.icons_box.pack_start(image, False, False, 0)
             self.status_images.append(image)
         for i, image in enumerate(self.status_images):
             if i < len(names):
                 image.set_from_icon_name(names[i], Gtk.IconSize.MENU)
-                image.set_pixel_size(STATUS_ICON)
+                image.set_pixel_size(self.status_icon)
                 image.show()
             else:
                 image.hide()
@@ -1317,7 +1428,7 @@ class Panel:
             self.on_status()
         if keys & set(autohide.KEYS):
             self.apply_autohide()
-        if DOCK_SIZE_KEY in keys and self.dock:
+        if (DOCK_SIZE_KEY if self.dock else BAR_SIZE_KEY) in keys:
             self.size_dock()
 
     # ---- order against the on-screen keyboard (osk.py, oskmodel) ----
@@ -1486,7 +1597,7 @@ class Panel:
         osk.toggle_keyboard()
 
     def zone(self):
-        """The place the bar keeps (autohide.zone): HEIGHT or 0. In "maximized"
+        """The place the bar keeps (autohide.zone): its height or 0. In "maximized"
         mode it goes while ANY window fills the screen, not only the focused
         one, so maximised windows do not resize at every change of focus."""
         return autohide.zone(self.hide_mode, self.filled)

@@ -627,13 +627,61 @@ def test_dock_size_setting_and_auto_hide_wording():
     for v in ("", "small", "large", "70", "500", "x"):
         assert appearance.dock_height(v) == panel.dock_height(v)
     source = read("panel.py")
-    assert 'if DOCK_SIZE_KEY in keys and self.dock:' in source and "self.size_dock()" in source
+    assert '(DOCK_SIZE_KEY if self.dock else BAR_SIZE_KEY) in keys' in source and "self.size_dock()" in source
     assert "self.style_dock(dock_h)" in source
     with open(os.path.join(SHELL, "kitesettings", "pages", "appearance.py"), encoding="utf-8") as f:
         page = f.read()
     assert '"Hide the taskbar"' in page and '("dock-size", "Dock size"' in page
     assert "self.dock_size = widgets.slider(DOCK_MIN, DOCK_MAX, DOCK_STEP" in page
     assert 'self.set_shell("dock_size", str(int(round(value))))' in page
+
+
+def test_taskbar_size_setting():
+    """Owner, 2026-12-16: "adjust taskbar size on setting"."""
+    from kiteshell import autohide, panel
+    from kitesettings.pages import appearance
+    assert panel.bar_height("") == panel.bar_height(None) == panel.bar_height("large") == panel.HEIGHT == 40
+    assert panel.bar_height("56") == 56 and panel.bar_height("55.6") == 56
+    assert panel.bar_height("1") == panel.BAR_MIN and panel.bar_height("500") == panel.BAR_MAX
+    assert panel.bar_height("inf") == panel.bar_height("nan") == 40
+    # the usual size is shell.css's own: nothing is added, so nothing can change
+    assert panel.bar_css(panel.bar_metrics(40)) == ""
+    m = panel.bar_metrics(40)
+    assert (m["tile_w"], m["tile_h"], m["icon"], m["glyph"], m["status"], m["pill"]) == \
+        (40, 36, panel.APP_ICON, panel.ICON, panel.STATUS_ICON, 5)
+    last = None
+    for h in range(panel.BAR_MIN, panel.BAR_MAX + 1, 2):
+        m = panel.bar_metrics(h)
+        assert m["icon"] % 2 == m["glyph"] % 2 == m["status"] % 2 == 0         # on whole pixels
+        assert m["tile_h"] >= m["icon"] + 8 and m["tile_h"] < h and m["status"] < m["row"] < h
+        if last:
+            assert all(m[k] >= last[k] for k in m)
+        last = m
+        if h != 40:
+            css = panel.bar_css(m)
+            assert "min-width: %dpx; min-height: %dpx;" % (h, h - 4) in css and "%(" not in css
+    # Settings keeps the same limits and reading without loading the shell
+    assert (appearance.BAR_MIN, appearance.BAR_MAX, appearance.BAR_NORMAL) == (panel.BAR_MIN, panel.BAR_MAX, panel.HEIGHT)
+    for v in ("", None, "56", "500", "x", "nan"):
+        assert appearance.bar_height(v) == panel.bar_height(v)
+    # what asks whether a window covers the bar's place reads its height now
+    win = {"role": "toplevel", "output-id": 1, "geometry": {"x": 0, "y": 0, "width": 800, "height": 710}}
+    out = {"id": 1, "geometry": {"width": 1366, "height": 768}}
+    was = autohide.HEIGHT
+    try:
+        autohide.HEIGHT = 40
+        assert not autohide.covers(win, out)
+        autohide.HEIGHT = 72
+        assert autohide.covers(win, out) and autohide.zone("off", False) == 72
+    finally:
+        autohide.HEIGHT = was
+    assert "(DOCK_SIZE_KEY if self.dock else BAR_SIZE_KEY) in keys" in read("panel.py")
+    with open(os.path.join(SHELL, "kitesettings", "pages", "appearance.py"), encoding="utf-8") as f:
+        page = f.read()
+    assert '("taskbar-size", "Taskbar size"' in page
+    assert 'self.set_shell("taskbar_size", str(int(round(value))))' in page
+    with open(os.path.join(os.path.dirname(SHELL), "..", "..", "bin", "kite-shell-config"), encoding="utf-8") as f:
+        assert '"taskbar_size"' in f.read()
 
 
 def test_dock_has_its_own_hide_choice():

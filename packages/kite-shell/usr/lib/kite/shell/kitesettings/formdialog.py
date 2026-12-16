@@ -33,10 +33,12 @@ from gi.repository import Gdk, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
+from kiteshell import shellconf  # noqa: E402  (no GTK at import)
+
 from . import widgets  # noqa: E402
 
 
-PANEL = 40                      # the taskbar (kiteshell.panel.HEIGHT)
+PANEL = 40                      # the taskbar as KiteOS sets it (kiteshell.panel.HEIGHT)
 CHROME = 258                    # the title, intro, buttons and edges round the form, and a
                                 # line for the error message (it may come later)
 SPACING = 2                     # between the form's rows (self.box)
@@ -315,7 +317,8 @@ def screen_height(parent):
         window = parent.get_window() if parent is not None else None
         monitor = display.get_monitor_at_window(window) if window is not None else display.get_monitor(0)
         area, whole = monitor.get_workarea().height, monitor.get_geometry().height
-        return area - PANEL if area >= whole else area
+        bar = max(PANEL, min(72, shellconf.get_int("taskbar_size", PANEL)))     # a taller one leaves less
+        return area - bar if area >= whole else area
     except Exception:
         return 768 - PANEL
 

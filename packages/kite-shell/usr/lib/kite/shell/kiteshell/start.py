@@ -57,7 +57,7 @@ BAR_NAMESPACE = "kite-panel"   # the taskbar's layer-shell namespace (docs/DESKT
 COLUMNS = 5
 WIDTH, HEIGHT = 580, 600
 GAP = 8                  # px to the screen's left edge and to the taskbar
-BAR = 40                 # the taskbar's height (its exclusive zone keeps us above it anyway)
+BAR = 40                 # the taskbar's height as KiteOS sets it (autohide.HEIGHT says what it is now)
 SLIDE = GAP              # px the drawer travels up while it fades in (from the bar)
 OPEN_MS = 140
 CLOSE_MS = 100
@@ -842,16 +842,17 @@ def _make_start(app):
             from . import screens
             display = Gdk.Display.get_default()
             monitor = screens.main_monitor()               # the taskbar's screen
+            from . import autohide
             if monitor is not None:
                 GtkLayerShell.set_monitor(self.window, monitor)
                 geometry = monitor.get_geometry()
-                height = drawer_height(geometry.height)
+                height = drawer_height(geometry.height, autohide.HEIGHT)
                 # the tablet layout's dock is always centred: Start opens over
                 # its middle, whatever the taskbar's alignment (owner, 2026-12-13)
                 self.card.set_margin_start(drawer_x(start_align(), geometry.width))
             else:
                 height = HEIGHT
-            from . import autohide, motion
+            from . import motion
             self.slide = motion.slide(SLIDE)
             # With auto-hide the bar has no exclusive zone: the drawer keeps
             # its place free itself (the same height fits either way).

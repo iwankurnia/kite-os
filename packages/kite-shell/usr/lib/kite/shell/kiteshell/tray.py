@@ -160,6 +160,7 @@ class Tray:
         from gi.repository import Gio, Gtk
         self.app = app
         self.Gtk = Gtk
+        self.icon_size = ICON
         # On the bar: up to INLINE icons, or one chevron that opens a card
         # with all of them (see relayout).
         self.widget = Gtk.Box(spacing=0)
@@ -172,6 +173,7 @@ class Tray:
         self.more.get_style_context().add_class("tray-more")
         chevron = Gtk.Image.new_from_icon_name("pan-up-symbolic", Gtk.IconSize.MENU)
         chevron.set_pixel_size(ICON)
+        self.chevron = chevron
         self.more.add(chevron)
         self.more.set_tooltip_text("Show hidden icons")
         self.more.connect("clicked", lambda b: overflow(self).toggle(b))
@@ -190,6 +192,16 @@ class Tray:
                                                      self.on_call, self.on_get, None)
         self.owner = Gio.bus_own_name_on_connection(self.bus, WATCHER, Gio.BusNameOwnerFlags.NONE,
                                                     self.on_acquired, self.on_lost)
+
+    def set_icon_size(self, px):
+        """The icons' size in px: they follow Settings' Taskbar size (panel.size_dock)."""
+        if px == self.icon_size:
+            return
+        self.icon_size = px
+        self.chevron.set_pixel_size(px)
+        for item in self.items.values():
+            if item.props:                      # else it is drawn once it has answered
+                item.update()                   # a picture of its own is scaled again
 
     # ---- being the watcher ----
     def on_acquired(self, _bus, _name):
@@ -358,7 +370,7 @@ class Item:
         self.button.set_valign(Gtk.Align.CENTER)
         self.button.get_style_context().add_class("tray-item")
         self.image = Gtk.Image()
-        self.image.set_pixel_size(ICON)
+        self.image.set_pixel_size(self.tray.icon_size)
         self.button.add(self.image)
         self.button.add_events(Gdk.EventMask.SCROLL_MASK)
         self.button.connect("button-press-event", self.on_press)
@@ -446,7 +458,7 @@ class Item:
             shown = self.show_pixmap(value)
         if not shown:
             self.image.set_from_icon_name("application-x-executable-symbolic", Gtk.IconSize.MENU)
-        self.image.set_pixel_size(ICON)
+        self.image.set_pixel_size(self.tray.icon_size)
         from . import tips
         tips.set_text(self.button, tooltip_text(self.props) or None)
         self.button.show_all()
@@ -456,8 +468,8 @@ class Item:
         theme = Gtk.IconTheme.get_default()
         if os.path.isabs(name):
             try:
-                scale = self.image.get_scale_factor()
-                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(name, ICON * scale, ICON * scale, True)
+                side = self.tray.icon_size * self.image.get_scale_factor()
+                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(name, side, side, True)
             except GLib.Error:
                 return False
             self.show_pixbuf(pixbuf)
@@ -473,15 +485,15 @@ class Item:
 
     def show_pixmap(self, pixmaps):
         from gi.repository import GdkPixbuf, GLib
-        scale = self.image.get_scale_factor()
-        best = pick_pixmap(pixmaps, ICON * scale)
+        side = self.tray.icon_size * self.image.get_scale_factor()
+        best = pick_pixmap(pixmaps, side)
         if best is None:
             return False
         width, height, data = best
         pixbuf = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(argb_to_rgba(data[:width * height * 4])),
                                                  GdkPixbuf.Colorspace.RGB, True, 8, width, height, width * 4)
-        if width != ICON * scale or height != ICON * scale:
-            pixbuf = pixbuf.scale_simple(ICON * scale, ICON * scale, GdkPixbuf.InterpType.BILINEAR)
+        if width != side or height != side:
+            pixbuf = pixbuf.scale_simple(side, side, GdkPixbuf.InterpType.BILINEAR)
         self.show_pixbuf(pixbuf)
         return True
 
