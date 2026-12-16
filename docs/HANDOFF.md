@@ -3200,6 +3200,18 @@ Owner, after 2.3.20 was tagged: "anyway the window should align to bottom ya, es
 above the taskbar (the work area's bottom) instead of the middle of the height; a window too tall still starts at the top. The
 launch icon is in the middle of the coming window (`--size`, its height too). Checked in a headless Wayfire as before.
 
+## Brightness and volume keys move by 2 % (2026-12-16, not released yet: kite-shell 2.1.51)
+
+The owner asked for a smaller step. `STEP` in `kiteshell/osd.py` is 2 (it was
+5), and the Quick settings sliders use the same step for the wheel and the
+arrow keys. Brightness down now stops at 2 %, not 5 %. A held key repeats as
+fast as before, so 0 to 100 % takes about 1.3 s.
+
+A backlight with few levels (10 to 20 on some computers) would round most 2 %
+steps to no change, so `Brightness.step` always moves at least one level
+(`test_brightness_key_always_moves`). No cost while idle: nothing new runs.
+
+Checked: `test_media_parse.py` and `test_autobright.py` through a stand-in
 for pytest. Not tried with the real keys.
 
 ## Paired Bluetooth devices connect by themselves (2026-12-16, not released: kite-shell 2.1.52)
