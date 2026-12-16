@@ -118,6 +118,15 @@ def status_icons(network, volume, battery, flight=False, phone=None):
     return icons
 
 
+BATTERY_KEY = "battery_percentage"       # kite-shell key: Settings > Battery > Show battery percentage
+
+
+def battery_label(battery, on):
+    """The words beside the battery's icon, "87 %" (the taskbar's and the
+    status bar's), or "": switched off (ON False, the default), or no battery."""
+    return "%d %%" % battery["percent"] if on and battery else ""
+
+
 LANGUAGES = {"us": "ENG", "gb": "ENG", "au": "ENG", "ca": "ENG", "ie": "ENG", "nz": "ENG",
              "de": "DEU", "at": "DEU", "ch": "DEU", "fr": "FRA", "be": "FRA", "es": "ESP",
              "latam": "ESP", "it": "ITA", "pt": "POR", "br": "POR", "nl": "NLD", "id": "IND",
@@ -344,7 +353,8 @@ def bar_css(m):
             "window.kite-panel button.tray-item { min-width: %(tray)dpx; }\n"
             "window.kite-panel button.tray-more { min-width: %(more)dpx; }\n"
             "window.kite-panel button.layout, window.kite-panel .clock-time { font-size: %(time).2fpt; }\n"
-            "window.kite-panel .clock-date, window.kite-panel .phone-speed { font-size: %(date).2fpt; }\n"
+            "window.kite-panel .clock-date, window.kite-panel .phone-speed,\n"
+            "window.kite-panel .battery-percentage { font-size: %(date).2fpt; }\n"
             "window.kite-panel .clock-bell { min-width: %(bell)dpx; min-height: %(row)dpx; }\n"
             "window.kite-panel .clock-badge "
             "{ min-width: %(dot)dpx; min-height: %(dot)dpx; font-size: %(count).2fpt; }\n"
@@ -439,6 +449,7 @@ class Panel:
         self.clock = None
         self.status = None
         self.phone = None           # kiteshell.phonelink: the paired phone, when there is one
+        self.battery_words = None   # the charge beside the battery's icon (a label, made when first needed)
         self.phone_speed = None     # its link's response time beside its icon (a label, made when first needed)
         self.align = None
         self.config_monitor = None
@@ -1395,6 +1406,8 @@ class Panel:
             else:
                 image.hide()
         self.show_phone_speed(names, phone)
+        charge = battery_label(status.battery if status else None, shellconf.get_bool(BATTERY_KEY))
+        self.show_battery_words(charge)
         tip = status.tooltip() if status else "Quick settings"
         if phone and phone.get("connected"):
             from . import phonelink
@@ -1403,7 +1416,19 @@ class Panel:
             tip = "Flight mode is on\n" + tip
         popup.set_tip(self.quick_button, tip)
         if self.statusbar is not None:
-            self.statusbar.set_status(names, tip)
+            self.statusbar.set_status(names, tip, charge)
+
+    def show_battery_words(self, text):
+        """TEXT (battery_label) after the battery's icon, the last one."""
+        if self.battery_words is None:
+            if not text:
+                return
+            self.battery_words = Gtk.Label(label="")
+            self.battery_words.get_style_context().add_class("battery-percentage")
+            self.icons_box.pack_start(self.battery_words, False, False, 0)
+        self.battery_words.set_text(text)
+        self.battery_words.set_visible(bool(text))
+        self.icons_box.reorder_child(self.battery_words, -1)        # an icon made since went after it
 
     def show_phone_speed(self, names, phone):
         """The phone link's response time beside its icon (kiteshell.phonelink)."""
@@ -1425,6 +1450,8 @@ class Panel:
     def on_choices(self, keys):
         if "flight_mode" in keys:
             self.flight = shellconf.get_bool("flight_mode")
+            self.on_status()
+        if BATTERY_KEY in keys:
             self.on_status()
         if keys & set(autohide.KEYS):
             self.apply_autohide()

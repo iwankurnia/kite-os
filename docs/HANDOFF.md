@@ -3245,3 +3245,13 @@ tablet layout's dock keeps its own Dock size.
 - Checked in a headless Wayfire (1366 x 768): six sizes, text at 125 and 150 %, auto-hide, tablet layout and back, Start, a
   maximised window following, a tray icon, the real Settings slider. **Not tried on the installed shell,** nor with the
   on-screen keyboard up at another size.
+
+## Battery percentage beside the icon (2026-12-16, not released: kite-shell 2.1.54)
+
+Owner: "add setting to show battery percentage". Settings > Battery > Show battery percentage, off by default (shell.ini
+`kite-shell battery_percentage`, live; Reset the desktop clears it); the row is there only on a computer with a battery.
+- "87 %" after the battery's icon, the last one, on the taskbar (`show_battery_words`; its size follows Taskbar size) and on
+  the tablet layout's status bar (`set_status(..., charge)`). Quick settings showed it already, whatever the choice.
+- **Battery:** nothing new runs: the number is the one the icon's UPower signal already brings.
+- Checked in a headless Wayfire with the Fujitsu's real battery reading: the real switch on and off, the bar at 32, 40 and
+  72 px, the status bar, back to the taskbar. Not tried on the installed shell.

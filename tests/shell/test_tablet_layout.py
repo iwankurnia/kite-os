@@ -172,7 +172,7 @@ def test_taskbar_hands_its_right_end_over():
                    "give_tray()", "self.right.show()", "popup.close_all()"):
         assert needle in layout, needle
     assert "tabletlayout.listeners.append(self.apply_layout)" in source
-    assert "self.statusbar.set_status(names, tip)" in source
+    assert "self.statusbar.set_status(names, tip, charge)" in source
     assert "self.statusbar.set_notes(history, dnd, count)" in source
 
 

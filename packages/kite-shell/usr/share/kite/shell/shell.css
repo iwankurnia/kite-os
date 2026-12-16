@@ -166,6 +166,9 @@ window.kite-panel .clock-time { font-size: 9pt; font-weight: 600; }
 window.kite-panel .clock-date { font-size: 8.5pt; color: @shell_muted; }
 /* the phone link's response time beside its icon in the quick-settings pill (kiteshell/phonelink.py) */
 window.kite-panel .phone-speed { font-size: 8.5pt; font-weight: 600; margin-left: -4px; }
+/* the charge beside the battery's icon (Settings > Battery > Show battery percentage), here and on the status bar */
+window.kite-panel .battery-percentage { font-size: 8.5pt; font-weight: 600; margin-left: -4px; }
+window.kite-statusbar .battery-percentage { font-weight: 600; margin-left: -4px; }
 /* The bell beside the time and date, in the same button; the count of new
  * notifications on an accent badge at its top right. The bell's box is the
  * button's full 32 px, with the 16 px icon centred in it (kiteshell/panel.py):

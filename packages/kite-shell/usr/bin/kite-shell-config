@@ -617,7 +617,8 @@ SHELL_LIB = os.environ.get("KITE_SHELL_LIB", "/usr/lib/kite/shell")
 ACCENT = os.environ.get("KITE_ACCENT", "/usr/lib/kite/desktop/kite-accent")
 # The shell's choices that belong to the desktop's look and are put back;
 # main_output (the main screen), flight mode and reduce motion stay.
-RESET_SHELL_KEYS = ("taskbar_autohide", "taskbar_size", "taskbar_all_desktops", "slideshow_folder", "slideshow_minutes",
+RESET_SHELL_KEYS = ("taskbar_autohide", "taskbar_size", "taskbar_all_desktops", "battery_percentage",
+                    "slideshow_folder", "slideshow_minutes",
                     "theme_mode", "theme_shell",           # back to light mode
                     "dock_size", "dock_autohide",          # the tablet layout's dock
                     "layout")                              # Desktop / Tablet / Auto: back to Auto

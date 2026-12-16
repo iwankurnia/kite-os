@@ -16,6 +16,8 @@ Where the choices go:
                                twice" and "When I hold it" are shown once the
                                shell has seen the button can do them
                                (POWER_TWICE_SEEN, POWER_HOLD_SEEN)
+  ~/.config/kite/shell.ini     kite-shell battery_percentage (true: the charge beside
+                               the battery's icon; the shell follows it at once)
 
 Everything about power goes through kite-power (kite-system); see power.py.
 While the page is on screen it watches /run/kite/power (a file monitor) and
@@ -103,6 +105,7 @@ def gather():
             "sleep": power.sleep_cost() if offered and battery else "",
             "lock": util.lock_after(), "screen": power.screen_off(), "idle": power.idle_settings(),
             "buttons": power.buttons(), "on_battery": on_battery, "lid": lid,
+            "percentage": util.wf_bool("kite-shell", "battery_percentage") if battery else False,
             "can_hibernate": can_hibernate, "health": batteryhealth.read() if battery else []}
 
 
@@ -114,6 +117,7 @@ class Page(BasePage):
                 "screen off", "lock", "idle", "energy", "mode", "health", "battery health", "cycle", "capacity")
     rows = (("mode", "Power mode", "battery saver balanced best performance"),
             ("level", "Battery", "charge level percent time left"),
+            ("percentage", "Show battery percentage", "battery percent per cent number charge taskbar status bar icon"),
             ("charge-limit", "Stop charging at about 80 %", "battery health limit wear"),
             ("sleep-cost", "Asleep with the lid closed", "sleep suspend cost drain"),
             ("health", "Battery health", "condition wear worn capacity design full charge cycle cycles count "
@@ -162,12 +166,15 @@ class Page(BasePage):
 
         # battery
         self.level = self.row("level", "", icon="battery-symbolic")
+        self.percentage_switch = widgets.switch(False, self.on_percentage)
+        self.percentage_row = self.row("percentage", "Beside the battery icon at the end of the taskbar",
+                                       self.percentage_switch)
         self.limit_switch = widgets.switch(False, self.on_limit)
         self.limit_row = self.row("charge-limit", "The battery wears out more slowly. Switch it off before "
                                   "a day away from the charger.", self.limit_switch)
         self.sleep_row = self.row("sleep-cost", "")
         self.battery_card = kiteui.Card()
-        for row in (self.level, self.limit_row, self.sleep_row):
+        for row in (self.level, self.percentage_row, self.limit_row, self.sleep_row):
             self.battery_card.add_row(row)
         self.battery_section = widgets.section("Battery", self.battery_card)
         widgets.show(self.battery_section, False)
@@ -450,6 +457,7 @@ class Page(BasePage):
                 widgets.show(self.level, False)
             widgets.show(self.limit_row, offered)
             self.limit_switch.set_quietly(on)
+            self.percentage_switch.set_quietly(info["percentage"])
             widgets.show(self.sleep_row, bool(info["sleep"]))
             self.sleep_row.set_subtitle(info["sleep"])
             self.show_level()
@@ -542,6 +550,10 @@ class Page(BasePage):
     def on_idle_value(self, key, value):
         self.idle[key] = int(value)
         kiteui.run_async(lambda: power.set_idle(**{key: int(value)}), None, self.failed)
+
+    def on_percentage(self, on):
+        kiteui.run_async(lambda: util.wf_set("kite-shell", "battery_percentage", "true" if on else "false"),
+                         None, self.failed)
 
     def on_dim(self, on):
         seconds = power.DIM_AFTER if on else 0

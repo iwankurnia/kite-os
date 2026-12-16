@@ -298,6 +298,7 @@ class StatusBar:
         self.icons = Gtk.Box(spacing=8)
         self.icons.get_style_context().add_class("status-icons")
         self.status_images = []
+        self.battery_words = None       # the charge beside the battery's icon (a label, made when first needed)
         self.status_group.add(self.icons)
         self.right.pack_start(self.status_group, False, False, 0)
         self.bar.pack_end(self.right, False, False, 0)
@@ -444,7 +445,9 @@ class StatusBar:
     def set_clock(self, now=None, twenty_four=True):
         self.time.set_text(clock_text(now or datetime.datetime.now(), twenty_four))
 
-    def set_status(self, names, tip=None):
+    def set_status(self, names, tip=None, charge=""):
+        """The status icons NAMES, and CHARGE ("87 %", or "") after the
+        battery's, which is the last."""
         _Gdk, _GLib, Gtk, _ls = _gtk()
         while len(self.status_images) < len(names):
             img = Gtk.Image.new_from_icon_name("image-missing", Gtk.IconSize.MENU)
@@ -458,6 +461,14 @@ class StatusBar:
                 img.show()
             else:
                 img.hide()
+        if self.battery_words is None and charge:
+            self.battery_words = Gtk.Label()
+            self.battery_words.get_style_context().add_class("battery-percentage")
+            self.icons.pack_start(self.battery_words, False, False, 0)
+        if self.battery_words is not None:
+            self.battery_words.set_text(charge)
+            self.battery_words.set_visible(bool(charge))
+            self.icons.reorder_child(self.battery_words, -1)
         self.status_group.set_tooltip_text(tip)
 
     def set_notes(self, history, dnd=False, count=0):

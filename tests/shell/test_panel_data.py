@@ -381,6 +381,16 @@ def test_taskbar_align(tmp_path):
         assert panel.taskbar_align(str(path)) == want
 
 
+def test_battery_percentage_is_a_choice():
+    """Owner, 2026-12-16: "add setting to show battery percentage"."""
+    panel = pytest.importorskip("kiteshell.panel")
+    battery = {"icon": "battery-level-90-symbolic", "percent": 87, "text": "87 %, 3 h left"}
+    assert panel.battery_label(battery, True) == "87 %"
+    assert panel.battery_label(battery, False) == ""                # the default: the icon alone
+    assert panel.battery_label(None, True) == ""                    # a computer without a battery
+    assert panel.battery_label(dict(battery, percent=0), True) == "0 %"
+
+
 def test_status_icons_always_network_and_volume():
     panel = pytest.importorskip("kiteshell.panel")
     assert panel.status_icons(None, None, None) == ["network-offline-symbolic", "audio-volume-muted-symbolic"]
