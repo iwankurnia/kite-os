@@ -61,12 +61,15 @@ struct Look {
         onAccent = o->palette.color(QPalette::Active, QPalette::HighlightedText);
     }
     // the hair line round fields and cards
-    QColor line() const { return alpha(text, dark ? 0.09 : 0.12); }
+    QColor line() const { return alpha(text, strong() ? 1 : (dark ? 0.09 : 0.12)); }
+    QColor muted(qreal a) const { return alpha(text, strong() ? 1 : a); }
     // a button's fill at rest, under the pointer, pressed (or switched on)
     QColor fill() const
     {
         if (!enabled)
             return alpha(text, 0.06);
+        if (strong())
+            return alpha(text, down || on ? 0.28 : (hover ? 0.20 : 0.12));
         if (down || on)
             return alpha(text, dark ? (down ? 0.05 : 0.11) : 0.15);
         return alpha(text, hover ? 0.10 : 0.06);
@@ -112,6 +115,8 @@ void drawButton(QPainter *p, const QRectF &r, const Look &s, bool isDefault, boo
         fillRound(p, r, radius, s.fill());
         if (s.enabled)
             fillRound(p, r, radius, sheen(r, s.dark));
+        if (strong())
+            lineRound(p, r, radius, s.enabled ? s.text : alpha(s.text, 0.6));
     }
     if (s.keyFocus && s.enabled) {
         // inside the button (Qt clips at its edge): the ring, then a gap in
@@ -133,7 +138,7 @@ void drawField(QPainter *p, const QRectF &r, const Look &s, bool focus, qreal ra
         fillRound(p, r, radius, s.accent);
         p->restore();
     } else {
-        lineRound(p, r, radius, s.hover ? alpha(s.text, 0.26) : s.line());
+        lineRound(p, r, radius, s.hover && !strong() ? alpha(s.text, 0.26) : s.line());
     }
 }
 
@@ -153,7 +158,7 @@ void drawCheck(QPainter *p, const QRectF &rect, const Look &s, Qt::CheckState st
     else
         fillRound(p, r, radius, s.down ? shade(s.base, 0.91) : (s.hover ? shade(s.base, 0.96) : s.base));
     const QColor text = s.enabled ? s.text : mix(s.base, s.text, 0.5);
-    lineRound(p, r, radius, alpha(text, !s.enabled ? 0.5 : (s.dark ? 0.60 : (s.hover ? 0.55 : 0.45))));
+    lineRound(p, r, radius, alpha(text, !s.enabled ? 0.5 : (strong() ? 1 : (s.dark ? 0.60 : (s.hover ? 0.55 : 0.45)))));
 }
 
 void drawRadio(QPainter *p, const QRectF &rect, const Look &s)
@@ -169,6 +174,8 @@ void drawRadio(QPainter *p, const QRectF &rect, const Look &s)
     }
     const qreal t = !s.enabled ? 0.12 : (s.dark ? 0.235 : 0.19) + (s.down ? 0.12 : (s.hover ? 0.06 : 0));
     fillRound(p, r, side / 2, mix(s.base, s.text, t));
+    if (strong() && s.enabled)
+        lineRound(p, r, side / 2, s.text);
 }
 
 void drawChevron(QPainter *p, Glyph g, const QRect &r, const QColor &c, qreal size = CHEVRON)
@@ -182,7 +189,7 @@ void drawChevron(QPainter *p, Glyph g, const QRect &r, const QColor &c, qreal si
 QColor softAccent(const QPalette &p)
 {
     return mix(p.color(QPalette::Active, QPalette::Base), p.color(QPalette::Active, QPalette::Highlight),
-               isDark(p) ? 0.24 : 0.14);
+               strong() ? 0.25 : (isDark(p) ? 0.24 : 0.14));
 }
 
 bool isComboPopup(const QWidget *w)
@@ -372,8 +379,13 @@ void KiteStyle::polish(QApplication *app)
 #else
     const bool own = QApplication::font().resolve();
 #endif
-    if (!own && !colours.font.isEmpty())
-        QApplication::setFont(fontFrom(colours.font));
+    // (or the one this style set before a change of the text size)
+    static QFont ours;
+    if ((!own || QApplication::font() == ours) && !colours.font.isEmpty()) {
+        ours = fontFrom(colours.font);
+        QApplication::setFont(ours);
+        ours = QApplication::font();
+    }
     // KiteOS's icons, through the theme that has them under the names Qt apps
     // use (icons.py); another icon theme chosen in Settings is left as it is
     if (QIcon::themeName().isEmpty() || QIcon::themeName() == QLatin1String("hicolor") || QIcon::themeName() == colours.icons) {
@@ -414,7 +426,7 @@ void KiteStyle::coloursChanged()
 {
     watch();                                // the file was replaced: watch the new one
     const KiteColours now = KiteColours::read();
-    if (now.palette() == colours.palette())
+    if (now == colours)
         return;
     // a new style of the same kind: Qt then works out the palette again and
     // polishes every window (this one is deleted by it)
@@ -595,13 +607,13 @@ void KiteStyle::drawPrimitive(PrimitiveElement pe, const QStyleOption *o, QPaint
         const QColor raised = o->palette.color(QPalette::Active, QPalette::ToolTipBase);
         const QColor fill = isDark(o->palette) == colours.dark ? raised : s.base;
         fillRound(p, r, PANEL, fill);
-        lineRound(p, r, PANEL, mix(fill, s.text, 0.14));
+        lineRound(p, r, PANEL, mix(fill, s.text, strong() ? 1 : 0.14));
         return;
     }
     case PE_PanelTipLabel: {
         const QColor fill = o->palette.color(QPalette::Active, QPalette::ToolTipBase);
         fillRound(p, r, M, fill);
-        lineRound(p, r, M, mix(fill, o->palette.color(QPalette::Active, QPalette::ToolTipText), 0.14));
+        lineRound(p, r, M, mix(fill, o->palette.color(QPalette::Active, QPalette::ToolTipText), strong() ? 1 : 0.14));
         return;
     }
     case PE_IndicatorCheckBox:
@@ -643,6 +655,9 @@ void KiteStyle::drawPrimitive(PrimitiveElement pe, const QStyleOption *o, QPaint
         if (const auto *v = qstyleoption_cast<const QStyleOptionViewItem *>(o)) {
             if (v->features & QStyleOptionViewItem::Alternate)
                 p->fillRect(o->rect, o->palette.brush(QPalette::AlternateBase));
+            // a tree's chosen row from its edge, the branches' part too
+            if (o->state & State_Selected)
+                p->fillRect(o->rect, o->palette.color(s.enabled ? QPalette::Active : QPalette::Disabled, QPalette::Highlight));
         }
         return;
     case PE_PanelItemViewItem: {
@@ -774,7 +789,7 @@ bool KiteStyle::drawMenuItem(const QStyleOption *o, QPainter *p, const QWidget *
         | (proxy()->styleHint(SH_UnderlineShortcut, o, w) ? Qt::TextShowMnemonic : Qt::TextHideMnemonic);
     p->drawText(visual(area), flags | (rtl ? Qt::AlignRight : Qt::AlignLeft), label);
     if (tab >= 0) {
-        p->setPen(alpha(text, 0.62));
+        p->setPen(alpha(text, strong() ? 1 : 0.62));
         p->drawText(visual(area), flags | (rtl ? Qt::AlignLeft : Qt::AlignRight), m->text.mid(tab + 1));
     }
     p->restore();
@@ -967,7 +982,7 @@ void KiteStyle::drawControl(ControlElement ce, const QStyleOption *o, QPainter *
     case CE_HeaderLabel:
         if (const auto *h = qstyleoption_cast<const QStyleOptionHeader *>(o)) {
             QStyleOptionHeader c = *h;
-            c.palette.setColor(QPalette::ButtonText, alpha(s.text, s.hover || s.down ? 1 : 0.68));
+            c.palette.setColor(QPalette::ButtonText, s.hover || s.down ? s.text : s.muted(0.68));
             c.state &= ~State_On;           // not bold for the chosen cell's column
             QProxyStyle::drawControl(ce, &c, p, w);
             return;

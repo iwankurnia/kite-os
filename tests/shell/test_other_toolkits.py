@@ -166,3 +166,49 @@ def test_style_has_no_private_qt_and_watches_instead_of_polling():
     text = "".join(read(os.path.join(QT, "src", f)) for f in ("kitestyle.cpp", "kitelook.cpp", "kiteicon.cpp"))
     assert "_p.h" not in text and "QFileSystemWatcher" in read(os.path.join(QT, "src", "kitestyle.h"))
     assert "startTimer" not in text and ".start(" not in text.replace("clock.start(", "")
+
+
+def test_qt_text_size_fonts_and_high_contrast(accent, monkeypatch):       # noqa: F811
+    assert accent.scaled_font("Inter 10", 1.25) == "Inter 12.5"
+    assert accent.scaled_font("JetBrains Mono 10", 1.0) == "JetBrains Mono 10"
+    assert accent.scaled_font("Inter", 2) == "Inter" and accent.scaled_font(None, 2) is None
+    high = accent.qt_colours((0x18, 0x6E, 0x81), True, contrast=True)
+    assert "contrast = on" in high and "scheme = light" in high and "text = #000000" in high
+    assert "contrast" not in accent.qt_colours((0x18, 0x6E, 0x81))
+    # --qt writes them again with the accent in use, without reading a wallpaper
+    os.makedirs(os.path.dirname(accent.STATE), exist_ok=True)
+    with open(accent.STATE, "w") as f:
+        f.write("#ca5010 light look2 x\n")
+    monkeypatch.setattr(accent, "accent_for", lambda *_a: 1 / 0)
+    assert accent.main(["--qt"]) == 0
+    assert "accent = #ca5010" in read(accent.QT_COLOURS)
+
+
+def test_title_bar_is_the_window_colour(accent):             # noqa: F811
+    config = load(os.path.join(USR, "bin", "kite-shell-config"), "kite_shell_config_qt")
+    rgb = (0x18, 0x6E, 0x81)
+    page = re.search(r"(?m)^page = #(\w+)$", accent.qt_colours(rgb)).group(1).upper()
+    layer = config.look_layer("#186e81", "1", "light")["kite-decor"]
+    assert layer["active_color"] == layer["inactive_color"] == "\\#%sFF" % page
+    # dark and mixed: the dark page's, from the mode, and never the accent's
+    assert "active_color" not in config.look_layer("#186e81", "1", "dark").get("kite-decor", {})
+    dark = config.thememode().COMPOSITOR["dark"]["kite-decor"]
+    assert dark["active_color"] == dark["inactive_color"] == "#202020FF"
+    # the accent's layer comes after the mode's, or it would be lost
+    text = read(os.path.join(USR, "bin", "kite-shell-config"))
+    build = text[text.index("def build():"):]
+    assert build.index("theme_layer(choices)") < build.index("look_file(choices)")
+
+
+def test_update_adds_what_installed_qt_apps_lack(monkeypatch):
+    update = load(os.path.join(REPO, "packages", "kite-system", "usr", "bin", "kite-update"), "kite_update_parts")
+    ran = []
+    monkeypatch.setattr(update, "retire", lambda: 0)
+    monkeypatch.setattr(update, "KITE_STORAGE", "/bin/true")
+    monkeypatch.setattr(update, "run", lambda cmd, **_k: ran.append(cmd) or type("R", (), {"returncode": 1})())
+    monkeypatch.setattr(update, "installed_version", lambda p: None)
+    assert update.finish() == 0 and not ran                 # no Qt app: nothing asked for
+    monkeypatch.setattr(update, "installed_version", lambda p: "6.8" if p == "libqt6gui6" else None)
+    assert update.finish() == 0 and ran == [["/bin/true", "qt-parts"]]      # a failure does not fail the update
+    storage = read(os.path.join(REPO, "packages", "kite-storage", "usr", "sbin", "kite-storage"))
+    assert "qt-parts) cmd_qt_parts ;;" in storage

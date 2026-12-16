@@ -229,6 +229,11 @@ def look_layer(accent=None, scale=None, scheme="light"):
     whatever accent the shell's own theme gave."""
     layer = {}
     rgb = parse_colour(accent) if accent else None
+    if rgb and scheme != "dark":
+        # the title bars kite-decor draws: the window's own colour
+        tm = thememode()
+        page = "\\#%sFF" % tm.hexc(tm.page(tm.parse(rgb)))[1:].upper()
+        layer["kite-decor"] = {"active_color": page, "inactive_color": page}
     if rgb and scheme == "dark":
         tm = thememode()
         rgb = tm.hexc(tm.dark_accent(tm.parse(rgb)))[1:].upper()
@@ -583,10 +588,10 @@ def build():
     config = own_plugins(merge(read(os.path.join(DATA, "wayfire.ini")),
                                read(os.path.join(DATA, "wayfire-%s.ini" % key_style())),
                                keyboard_layer(),
-                               look_file(choices),
+                               theme_layer(choices),
+                               look_file(choices),          # after the mode's: a light title bar has the accent's tint
                                shortcuts_layer(),
                                motion_layer(choices),
-                               theme_layer(choices),
                                choices,
                                live_layer()))
     config = extra_plugins(config)

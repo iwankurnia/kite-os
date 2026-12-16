@@ -292,7 +292,7 @@ plug-ins read them live; `\#RRGGBBAA`):
 
 | Section | Key | Light | Dark and mixed |
 |---|---|---|---|
-| `kite-decor` | `active_color` / `inactive_color` | #F3F3F3 / #FAFAFA | #202020 / #2C2C2C |
+| `kite-decor` | `active_color` / `inactive_color` | `thememode.page(accent)`, both (2026-12-17) | #202020, both |
 | | `text_color` / `inactive_text_color` | #1B1B1B / #6E6E6E | #FFFFFF / #9A9A9A |
 | | `border_color` | #000000 at 10 % | #FFFFFF at 8 % |
 | `kite-switcher` | `card_color`, `text_color` | #F3F3F3, #1B1B1B | #2C2C2C, #FFFFFF |

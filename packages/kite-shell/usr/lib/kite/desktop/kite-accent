@@ -20,6 +20,7 @@ the slot not in use and the desktop is switched to it.
     kite-accent --css PICTURE   print CSS giving PICTURE's colour as the
                            accent (kite-login-theme: the login screen's)
     kite-accent --print-dark   print it and the accent for a dark base
+    kite-accent --qt       write Qt apps' colours and fonts again
 
 Light, dark and mixed mode (kite-shell theme_mode, kiteshell/thememode.py):
 in dark mode the copy is made from Fluent's dark style sheet instead
@@ -671,24 +672,41 @@ def write_gtk4_colours(accent, dark=False, mixed=False):
 
 
 QT_COLOURS = os.path.join(CONFIG, "kite", "qt-colours.conf")
-FLUENT_PAGE = (0xF2, 0xF2, 0xF2)        # Fluent's window background, before the tint
 LIGHT_TEXT = (0x21, 0x21, 0x21)         # its text (black at 87 %) on white
 
 
-def qt_colours(accent, dark=False, font=None, fixed=None, icons=None):
+HC_ACCENT = (0x1B, 0x6A, 0xCB)          # GTK's HighContrast theme
+
+
+def scaled_font(name, scale):
+    """"Inter 10" at the text size chosen in Settings > Accessibility: GTK
+    multiplies by it when it draws, Qt only knows the font's own size."""
+    head, _, size = (name or "").rpartition(" ")
+    try:
+        return "%s %g" % (head, round(float(size) * scale, 2)) if head else name
+    except ValueError:
+        return name
+
+
+def qt_colours(accent, dark=False, font=None, fixed=None, icons=None, contrast=False):
     """The text of qt-colours.conf, which KiteOS's style for Qt apps reads
     (qt/kite-qt-style): the colours of KiteOS's own apps as kite-ui.css works
     them out from the theme (light) or takes them from kite-palette.css
     (dark), with the font and icon theme for a Qt that has no GTK platform
     theme to ask. The style watches the file, so running apps follow."""
-    if dark:
+    if contrast:            # GTK's HighContrast theme is light, whatever the mode
+        dark = False
+        page, surface, raised, text, fill, on = WHITE, WHITE, WHITE, BLACK, HC_ACCENT, WHITE
+    elif dark:
         page, surface, raised, text = (0x20,) * 3, (0x2B,) * 3, (0x2C,) * 3, WHITE
         fill, on = thememode.dark_accent(accent), thememode.ON_DARK_ACCENT
     else:
-        page = mix(mix(FLUENT_PAGE, accent, TINT), WHITE, 0.35)         # kite_page
+        page = thememode.page(accent)
         surface, raised, text, fill, on = WHITE, WHITE, LIGHT_TEXT, accent, WHITE
     lines = ["# Written by kite-accent: KiteOS's colours for Qt apps (kite-qt-style).",
              "scheme = %s" % ("dark" if dark else "light")]
+    if contrast:
+        lines.append("contrast = on")
     lines += ["%s = %s" % (k, hexc(v)) for k, v in (
         ("page", page), ("surface", surface), ("raised", raised), ("text", text),
         ("accent", fill), ("on_accent", on))]
@@ -698,8 +716,13 @@ def qt_colours(accent, dark=False, font=None, fixed=None, icons=None):
 
 def write_qt_colours(accent, dark=False):
     """qt-colours.conf, written only when it changes."""
-    text = qt_colours(accent, dark, gsettings("font-name"), gsettings("monospace-font-name"),
-                      gsettings("icon-theme"))
+    try:
+        scale = min(3.0, max(0.5, float(gsettings("text-scaling-factor") or 1)))
+    except ValueError:
+        scale = 1.0
+    text = qt_colours(accent, dark, scaled_font(gsettings("font-name"), scale),
+                      scaled_font(gsettings("monospace-font-name"), scale), gsettings("icon-theme"),
+                      "highcontrast" in (theme_name() or "").lower())
     try:
         with open(QT_COLOURS) as f:
             if f.read() == text:
@@ -710,6 +733,19 @@ def write_qt_colours(accent, dark=False):
     with open(QT_COLOURS + ".new", "w") as f:
         f.write(text)
     os.replace(QT_COLOURS + ".new", QT_COLOURS)
+
+
+def qt_only():
+    """kite-accent --qt: the colours for Qt apps written again after the text
+    size, a font or high contrast changed (the shell asks, panel.send_look),
+    with the accent in use, so no wallpaper is read."""
+    try:
+        with open(STATE) as f:
+            text = f.read(7)
+        accent = tuple(int(text[i:i + 2], 16) for i in (1, 3, 5))
+    except (OSError, ValueError):
+        accent = chosen() or FLUENT_BLUE
+    write_qt_colours(accent, thememode.apps_scheme(mode()) == "dark")
 
 
 def colour_scheme(dark, accent, slot=None, mixed=False):
@@ -831,6 +867,9 @@ def main(args):
     if args == ["--wallpaper"]:
         picture = wallpaper()
         print(hexc(accent_for(picture) if picture else FLUENT_BLUE), picture or "")
+        return 0
+    if args == ["--qt"]:
+        qt_only()
         return 0
     if args not in ([], ["--print"], ["--print-dark"]):
         print(__doc__.split("\n\n")[2], file=sys.stderr)

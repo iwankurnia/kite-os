@@ -72,6 +72,7 @@ TAKES_PLACE_OF = {}
 # one, run again after updating itself, adds it.
 NEEDED_BY = {"kite-shell": "kite-desktop", "kite-wayfire-plugins": "kite-shell", "kite-qt-style": "kite-shell"}
 SUMS = "kite-packages.sha256"
+KITE_STORAGE = os.environ.get("KITE_STORAGE_BIN", "/usr/sbin/kite-storage")
 # The installed release's tag (see the top).
 RELEASE_FILE = os.environ.get("KITE_RELEASE_FILE", "/var/lib/kite/release")
 # Optional parts of KiteOS: on the releases, not on the ISO, installed by
@@ -1055,6 +1056,19 @@ def retire():
     return rc
 
 
+def finish():
+    """What is done once KiteOS is up to date: parts it no longer has taken
+    off, and for Qt apps the Debian packages Qt only recommends
+    (kite-storage qt-parts). A failure there is said, not counted: the next
+    update tries again."""
+    rc = retire()
+    if os.access(KITE_STORAGE, os.X_OK) and any(
+            installed_version(p) is not None for p in ("libqt6gui6", "libqt5gui5t64")):
+        if run([KITE_STORAGE, "qt-parts"]).returncode != 0:
+            warn("Some parts for Qt apps could not be added; the next update tries again.")
+    return rc
+
+
 def main(args):
     if args[:1] in (["--add"], ["--remove"]):
         if len(args) != 2:
@@ -1104,7 +1118,7 @@ def main(args):
         # as root (sudo, pkexec, App Centre), never by --check.
         if not check_only and os.geteuid() == 0:
             record_release(tag)
-            return retire()
+            return finish()
         return 0
     print("Updates in KiteOS %s:" % tag)
     for pkg, have, version, _ in todo:
@@ -1151,7 +1165,7 @@ def main(args):
     # taking the place of a Debian one): run it once more.
     if not again and any(pkg == "kite-system" for pkg, *_ in todo):
         os.execv(sys.executable, [sys.executable, os.path.realpath(__file__), "--again"])
-    return retire()
+    return finish()
 
 
 if __name__ == "__main__":

@@ -22,8 +22,9 @@ compositor's (`kite-decor` 0.5.35), file dialogs GTK's (the platform theme
 ## Colours
 
 `kite-accent` writes `~/.config/kite/qt-colours.conf` (page, surface, raised,
-text, accent, on_accent, fonts, icon theme) whenever the accent or the mode
-changes. The style makes the app's palette from it and watches the file, so
+text, accent, on_accent, contrast, fonts at the chosen text size, icon theme)
+whenever the accent or the mode changes, and the shell has it written again
+(`kite-accent --qt`) for the text size, a font or high contrast. The style makes the app's palette from it and watches the file, so
 running apps follow. Everything is drawn from the palette a widget has: an app
 with colours of its own stays readable.
 

@@ -244,6 +244,19 @@ def adwaita_accent(rgb):
 # The compositor's own surfaces (agent C's plug-ins read them live from
 # wayfire.ini): light = KiteOS's values since 2.0, dark = Windows 11's dark
 # greys. Colours as Wayfire wants them, "#RRGGBBAA".
+PAGE_GREY, PAGE_TINT, PAGE_LIFT = 0xF2, 0.05, 0.35      # kite-accent's TINT; kite_page in kite-ui.css
+
+
+def page(accent):
+    """The colour of a light window (kite_page) with ACCENT: Fluent's grey
+    with a little of the accent, lifted towards white."""
+    tinted = [PAGE_GREY + (c - PAGE_GREY) * PAGE_TINT for c in accent]
+    return tuple(c + (255 - c) * PAGE_LIFT for c in tinted)
+
+
+# A title bar is the colour of the window under it, in front and behind (as
+# KiteOS's and GTK's own): dark, the page's #202020; light, page() of the
+# accent (kite-shell-config look_layer), these greys until there is one.
 COMPOSITOR = {
     "light": {"kite-decor": {"active_color": "#F3F3F3FF", "inactive_color": "#FAFAFAFF",
                              "text_color": "#1B1B1BFF", "inactive_text_color": "#6E6E6EFF",
@@ -251,7 +264,7 @@ COMPOSITOR = {
               "kite-switcher": {"card_color": "#F3F3F3FF", "text_color": "#1B1B1BFF"},
               "kite-peek": {"card_color": "#ECECECFF", "text_color": "#1B1B1BFF"},
               "kite-scale-titles": {"bg_color": "#FFFFFFFF", "text_color": "#1B1B1BFF"}},
-    "dark": {"kite-decor": {"active_color": "#202020FF", "inactive_color": "#2C2C2CFF",
+    "dark": {"kite-decor": {"active_color": "#202020FF", "inactive_color": "#202020FF",
                             "text_color": "#FFFFFFFF", "inactive_text_color": "#9A9A9AFF",
                             "border_color": "#FFFFFF14"},
              "kite-switcher": {"card_color": "#2C2C2CFF", "text_color": "#FFFFFFFF"},

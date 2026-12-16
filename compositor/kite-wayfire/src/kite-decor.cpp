@@ -4,8 +4,8 @@
 // Windows 11:
 //
 //   a light bar (title_height, 32 px) in the theme's window colour, rounded
-//   8 px at the top while the window floats; the title in Inter 10 pt, left
-//   after a 12 px margin, ellipsised; Windows 11 caption buttons on the right
+//   8 px at the top while the window floats; the title in Inter 10 pt, semi-
+//   bold, in the middle (0.5.35; left until then), ellipsised; Windows 11 caption buttons on the right
 //   (minimise, maximise/restore, close; 46 px by the bar's height, 1 px
 //   glyphs drawn here, a square hover fill, close red with a white glyph); a
 //   1 px frame of #000 at 10 %. Drag the bar to move, double click it to
@@ -935,7 +935,9 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             draw_glyph(cr, button_t::BACK, box, fg);
         }
 
-        // Title, left-aligned after the margin, ellipsised before the buttons.
+        // Title, semi-bold in the middle of the bar as KiteOS's and GTK's own
+        // (owner, 2026-12-17); a long one moves left to stay clear of the
+        // buttons, then is ellipsised.
         if (auto v = view.lock())
         {
             const int text_left  = with_back ? (BUTTON_WIDTH + 2) : TITLE_MARGIN;
@@ -944,6 +946,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             {
                 auto layout = pango_cairo_create_layout(cr);
                 auto desc   = pango_font_description_from_string(((std::string)theme->font).c_str());
+                pango_font_description_set_weight(desc, PANGO_WEIGHT_SEMIBOLD);
                 pango_layout_set_font_description(layout, desc);
                 // " (Not responding)" while kite-hang marks the window, cut
                 // in the middle then, so the words stay in sight.
@@ -956,7 +959,8 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
                 int tw, th;
                 pango_layout_get_pixel_size(layout, &tw, &th);
                 set_source(cr, fg);
-                cairo_move_to(cr, text_left, std::round((h - th) / 2.0));
+                const int middle = std::clamp((w - tw) / 2, text_left, std::max(text_left, text_right - tw));
+                cairo_move_to(cr, middle, std::round((h - th) / 2.0));
                 pango_cairo_show_layout(cr, layout);
                 pango_font_description_free(desc);
                 g_object_unref(layout);

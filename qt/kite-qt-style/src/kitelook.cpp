@@ -5,6 +5,8 @@
 #include <QTextStream>
 #include <QtMath>
 
+static bool strongLook = false;
+
 QString KiteColours::path()
 {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
@@ -14,6 +16,7 @@ QString KiteColours::path()
 KiteColours KiteColours::read()
 {
     KiteColours c;
+    strongLook = false;
     QFile f(path());
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
         return c;
@@ -39,6 +42,8 @@ KiteColours KiteColours::read()
         colour("on_accent", c.onAccent);
         if (key == QLatin1String("scheme"))
             c.dark = value == QLatin1String("dark");
+        else if (key == QLatin1String("contrast"))
+            c.contrast = value == QLatin1String("on");
         else if (key == QLatin1String("font"))
             c.font = value;
         else if (key == QLatin1String("font_fixed"))
@@ -46,6 +51,7 @@ KiteColours KiteColours::read()
         else if (key == QLatin1String("icons"))
             c.icons = value;
     }
+    strongLook = c.contrast;
     return c;
 }
 
@@ -73,7 +79,7 @@ QPalette KiteColours::palette() const
     all(QPalette::LinkVisited, mix(accent, text, 0.35), off);
     all(QPalette::ToolTipBase, raised, raised);
     all(QPalette::ToolTipText, text, off);
-    all(QPalette::PlaceholderText, mix(surface, text, 0.55), offOn);
+    all(QPalette::PlaceholderText, mix(surface, text, contrast ? 0.75 : 0.55), offOn);
     // what Fusion shades its own bevels from, in the few things it still draws
     all(QPalette::Light, mix(page, surface, 0.6), mix(page, surface, 0.6));
     all(QPalette::Midlight, mix(page, text, 0.06), mix(page, text, 0.06));
@@ -110,6 +116,11 @@ QColor shade(const QColor &c, qreal k)
 bool isDark(const QPalette &p)
 {
     return p.color(QPalette::Window).lightnessF() < p.color(QPalette::WindowText).lightnessF();
+}
+
+bool strong()
+{
+    return strongLook;
 }
 
 bool saving()

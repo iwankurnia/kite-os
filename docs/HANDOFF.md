@@ -3271,7 +3271,7 @@ Owner: DBeaver "dont display correctly, especially when hover something". A Kite
   were right before and after. **Not tried on the installed shell;** gtk4-apps.css has the same see-through border, not tested.
 - DBeaver's AI Chat panel is a separate matter: it needs libwebkit2gtk-4.1-0, which KiteOS does not install.
 
-## Edit launcher (2026-12-17, not released: kite-shell 2.1.57)
+## Edit launcher (2026-12-17, for KiteOS 2.3.23: kite-shell 2.1.57)
 
 Owner: "when right click on apps in start menu, give me option to edit the launcher/.desktop, make gui to edit that".
 Start > right-click an app (All apps, a folder, search results) > **Edit launcher…** opens `kite-launcher-editor ID`, an app
@@ -3290,7 +3290,7 @@ apps have no such menu: the phone writes their launchers.
   icon list, 360 x 400, dark. Tests: tests/shell/test_launcher_editor.py (stand-in runner). **Not tried:** the installed
   shell, the Browse… and Choose a picture… file dialogs, a computer with two graphics chips (kite-gpu's part is tested).
 
-## One look for every toolkit (2026-12-17, not released: kite-qt-style 1.0.0, kite-shell 2.1.58, plug-ins 0.5.35)
+## One look for every toolkit (2026-12-17, for KiteOS 2.3.23: kite-qt-style 1.0.0, kite-shell 2.1.58, plug-ins 0.5.35)
 
 Owner: "can we customize the ui of each engine to follow kite os language?", then "try harder to make every toolkit looks
 similar with kiteos". Other people's Qt 5, Qt 6, GTK 3 and GTK 4 apps now have the controls of KiteOS's own.
@@ -3308,9 +3308,15 @@ similar with kiteos". Other people's Qt 5, Qt 6, GTK 3 and GTK 4 apps now have t
   emission hook for this:** it runs for every widget, half-made ones too, and crashed the Text Editor.
 - **A new package and kite-update:** kite-shell only Recommends kite-qt-style. A Depends would stop the whole update on a
   machine whose kite-update does not know the package yet; the new one, run again after updating itself, adds it (NEEDED_BY).
+- **Text size, fonts, high contrast:** Qt reads none of them from GTK's settings, so the shell runs `kite-accent --qt`
+  (`panel.send_look`) when one changes; under high contrast the style draws lines and muted words in the full text colour.
+- **Title bars** kite-decor draws have the window's own colour (`thememode.page`, sent with the accent in `look_layer`, which
+  now comes after `theme_layer`) and the title semi-bold in the middle (owner, 2026-12-17; on the left until then).
+- **Qt apps already there:** `kite-update` ends with `kite-storage qt-parts`, which adds what they lack. A failure is only said.
 - **Electron:** nothing new. A KiteOS colour theme for VS Code is open; what is inside other Electron apps is theirs.
 - **Battery:** nothing runs while idle: one inotify watch per Qt app; a busy progress bar draws only while it can be seen.
 - Checked in a headless Wayfire with Qt, the compiler and wayfire-dev unpacked into a folder: every control in both Qts, GTK 3
   and GTK 4 (`tests/toolkits`), light, dark, mixed, live switches, 1.25; FeatherPad, VLC, DBeaver, yad, ONLYOFFICE (unchanged to
-  the pixel). KiteOS's own apps are the same to the pixel in light and dark. **Not tried:** the installed session, a real click
+  the pixel). KiteOS's own apps are the same to the pixel in light and dark. The update from 2.3.22 simulated with apt: five
+  packages, then kite-qt-style on the second pass. **Not tried:** the installed session, a real click
   or touch on a Qt menu, hover and pressed states by hand, the ISO, `scripts/build-qt-style.sh` in CI, test-storage.sh (root).

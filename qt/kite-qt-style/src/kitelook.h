@@ -13,7 +13,7 @@
 #include <QString>
 
 struct KiteColours {
-    bool dark = false;
+    bool dark = false, contrast = false;    // contrast: Settings > Accessibility > High contrast
     QColor page{0xF0, 0xF2, 0xF3};      // windows
     QColor surface{0xFF, 0xFF, 0xFF};   // fields, lists, cards
     QColor raised{0xFF, 0xFF, 0xFF};    // menus, tool tips
@@ -25,6 +25,10 @@ struct KiteColours {
     static QString path();
     static KiteColours read();
     QPalette palette() const;
+    bool operator==(const KiteColours &o) const
+    {
+        return palette() == o.palette() && contrast == o.contrast && font == o.font && fontFixed == o.fontFixed && icons == o.icons;
+    }
 };
 
 namespace Kite {
@@ -32,6 +36,7 @@ QColor alpha(QColor c, qreal a);                    // C at A of its own opacity
 QColor mix(const QColor &a, const QColor &b, qreal t);  // A with T of B, opaque
 QColor shade(const QColor &c, qreal k);             // GTK's shade(): lightness and saturation times K
 bool isDark(const QPalette &p);
+bool strong();                                      // high contrast: lines and muted words in the text's full colour
 bool saving();                                      // Battery saver is on (/run/kite/power)
 
 void fillRound(QPainter *p, const QRectF &r, qreal radius, const QBrush &b);

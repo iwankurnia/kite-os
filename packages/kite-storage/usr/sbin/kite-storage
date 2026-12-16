@@ -17,6 +17,7 @@
 #   kite-storage verify [--repair] [--quiet]
 #   kite-storage update                     (apt full-upgrade with checks)
 #   kite-storage remove PKG...              (apt remove; settings are kept)
+#   kite-storage qt-parts                   (what the Qt apps here still lack)
 #   kite-storage apt-pre-install            (APT hook, reads stdin)
 
 set -euo pipefail
@@ -538,6 +539,19 @@ qt_parts() {
     return 0
 }
 
+# qt-parts: the same for the Qt apps already there (kite-update runs it after
+# an update), so they need not wait for the next app to be installed.
+cmd_qt_parts() {
+    need_root
+    local parts=()
+    mapfile -t parts < <(qt_parts)
+    (( ${#parts[@]} > 0 )) || return 0
+    log "Qt apps are installed: adding what lets them look and work like the rest of KiteOS (${parts[*]})"
+    local get=(env DEBIAN_FRONTEND=noninteractive apt-get "${DPKG_KEEP[@]}" -y -q install "${parts[@]}")
+    "${get[@]}" || { apt-get -q update && "${get[@]}"; } || die "could not add ${parts[*]}; the next update tries again"
+    apt-mark auto "${parts[@]}" >/dev/null || true
+}
+
 cmd_install() {
     need_root
     # pkgs: what apt installs (package names or .deb files); names: the
@@ -816,6 +830,7 @@ main() {
         status) cmd_status ;;
         setup) cmd_setup "$@" ;;
         install) cmd_install "$@" ;;
+        qt-parts) cmd_qt_parts ;;
         move-app) cmd_move_app "$@" ;;
         restore-app) cmd_restore_app "$@" ;;
         move-data) cmd_move_data "$@" ;;
@@ -828,7 +843,7 @@ main() {
         remove) cmd_remove "$@" ;;
         apt-pre-install) cmd_apt_pre_install ;;
         ping) need_root ;;   # used by the GUI to ask for the password up front
-        -h|--help|help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' ;;
+        -h|--help|help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' ;;
         *) die "unknown command: $cmd (see: $PROG --help)" ;;
     esac
 }

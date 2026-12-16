@@ -15,6 +15,9 @@ and every Qt app drew its own small bar, learning it late enough to squeeze it i
 click opened becomes an ordinary window and would get a bar too: kite-qt-style makes those frameless. `kite-decor` now needs
 `xdg-shell-protocol.h`, made with wayland-scanner as for `kite-hang`.
 
+The title is semi-bold in the middle of the bar (it was on the left), as KiteOS's and GTK's own. The bar's colour is the
+window's own, in front and behind: `kite-shell-config look` sends it with the accent.
+
 ## Sharp app icons in the switcher and the peek (0.5.34, 2026-12-16)
 
 `find_icon_file` took the smallest PNG an app has (16 px, stretched on a scaled screen); it now takes the smallest
@@ -295,7 +298,7 @@ app content light):
 
 | Option | Light (default) | Dark |
 |---|---|---|
-| `[kite-decor] active_color` / `inactive_color` | #F3F3F3 / #FAFAFA | #202020 / #2B2B2B |
+| `[kite-decor] active_color` / `inactive_color` | the accent's page colour, both | #202020, both |
 | `[kite-decor] text_color` / `inactive_text_color` | #1B1B1B / #6E6E6E | #FFFFFF / #9A9A9A |
 | `[kite-decor] border_color` | #000 at 10 % | #FFF at 8 % |
 | `[kite-switcher] card_color` / `text_color` (+ `accent_color`) | #F3F3F3 / #1B1B1B | #2C2C2C / #FFFFFF |

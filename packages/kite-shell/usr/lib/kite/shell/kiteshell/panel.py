@@ -238,6 +238,15 @@ def look_args(rgba, scale):
     return ("#%02x%02x%02x" % tuple(parts), "%g" % round(scale, 2))
 
 
+ACCENT_TOOL = os.environ.get("KITE_ACCENT", "/usr/lib/kite/desktop/kite-accent")
+
+
+def qt_look(interface):
+    """What Qt apps need told besides the accent and the mode."""
+    return ("highcontrast" in interface.get_string("gtk-theme").lower(), round(interface.get_double("text-scaling-factor"), 2),
+            interface.get_string("font-name"), interface.get_string("monospace-font-name"), interface.get_string("icon-theme"))
+
+
 def on_button(widget):
     """Whether WIDGET (the one a press on the bar went to) is a button or
     inside one; False on the bar's empty space."""
@@ -717,6 +726,7 @@ class Panel:
         self.set_align(taskbar_align())
         self.watch_config()
         self.look_sent = None
+        self.qt_sent = None
         self.look_due = 0
         self.interface = None
         self.watch_look()
@@ -1168,7 +1178,8 @@ class Panel:
         source = Gio.SettingsSchemaSource.get_default()
         if source is not None and source.lookup("org.gnome.desktop.interface", True) is not None:
             self.interface = Gio.Settings.new("org.gnome.desktop.interface")
-            self.interface.connect("changed::text-scaling-factor", lambda *_a: self.look_soon())
+            for key in ("text-scaling-factor", "font-name", "monospace-font-name", "icon-theme"):
+                self.interface.connect("changed::" + key, lambda *_a: self.look_soon())
         self.look_soon()
 
     def look_soon(self):
@@ -1184,6 +1195,13 @@ class Panel:
         if look is not None and look != self.look_sent:
             self.look_sent = look
             spawn(["kite-shell-config", "look"] + list(look))
+        # Qt apps read the text size, fonts and high contrast from a file
+        # (kite-accent writes it with every new accent by itself, and at login)
+        if self.interface is not None:
+            qt = qt_look(self.interface)
+            if self.qt_sent is not None and qt != self.qt_sent:
+                spawn([ACCENT_TOOL, "--qt"])
+            self.qt_sent = qt
         return False
 
     # ---- how many app buttons fit ----
