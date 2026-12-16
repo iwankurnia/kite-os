@@ -175,7 +175,9 @@ In Battery saver:
   the Bluetooth adapter excepted, so nothing you touch or hear drops out.
 - **Wi-Fi** sleeps between the access point's beacons. **Bluetooth** is
   switched off when you unplug if nothing is connected (switch it on in the
-  tray when you need it).
+  tray when you need it). After you sign in, wake the computer or switch
+  Bluetooth on, KiteOS connects to the speaker or headphones you used last;
+  if they do not answer it tries your other paired ones. Phones are left alone.
 - **Idle devices TLP does not reach** (I2C and SPI devices and their
   controllers: touchpad and sensor buses) may sleep when idle too. If one
   misbehaves, name it in `IDLE_DEVICES_SKIP` in `/etc/kite/power.conf`

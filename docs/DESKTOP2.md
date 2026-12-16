@@ -955,6 +955,20 @@ Music. Full notes in [CAMERA.md](CAMERA.md).
 - **Packages**: nothing new (Video's GStreamer set). `KITE_CAMERA_TEST=videotestsrc[,2]`
   shows a test picture in place of a camera.
 
+## Paired Bluetooth devices connect by themselves (2026-12-16)
+
+`kiteshell/btconnect.py`. A round 3 s after sign-in (once per sign-in, not when
+the shell starts again), after logind's `PrepareForSleep(false)`, and when an
+adapter comes on or offers Audio Source (PipeWire is ready).
+
+- **Called:** paired + trusted, A2DP sink / hands-free / headset or classic HID,
+  the one used last first, one at a time; no other sound device once one is
+  connected. Not called: phones and computers (icon, or Hands-Free gateway), LE
+  mice and keyboards (the adapter already waits for them).
+- Those that do not answer get one more call 15 s later; then nothing runs.
+- `~/.local/state/kite/bluetooth-used.json` ({address: time}) keeps when each
+  was used; before it exists, WirePlumber's `default-nodes` gives the order.
+
 ## Automatic brightness (2026-12-04)
 
 `kiteshell/autobright.py`. On by default only on a computer with an ambient

@@ -3200,16 +3200,19 @@ Owner, after 2.3.20 was tagged: "anyway the window should align to bottom ya, es
 above the taskbar (the work area's bottom) instead of the middle of the height; a window too tall still starts at the top. The
 launch icon is in the middle of the coming window (`--size`, its height too). Checked in a headless Wayfire as before.
 
-## Brightness and volume keys move by 2 % (2026-12-16, not released yet: kite-shell 2.1.51)
-
-The owner asked for a smaller step. `STEP` in `kiteshell/osd.py` is 2 (it was
-5), and the Quick settings sliders use the same step for the wheel and the
-arrow keys. Brightness down now stops at 2 %, not 5 %. A held key repeats as
-fast as before, so 0 to 100 % takes about 1.3 s.
-
-A backlight with few levels (10 to 20 on some computers) would round most 2 %
-steps to no change, so `Brightness.step` always moves at least one level
-(`test_brightness_key_always_moves`). No cost while idle: nothing new runs.
-
-Checked: `test_media_parse.py` and `test_autobright.py` through a stand-in
 for pytest. Not tried with the real keys.
+
+## Paired Bluetooth devices connect by themselves (2026-12-16, not released: kite-shell 2.1.52)
+
+Owner: "automatically try connect to paired bluetooth on startup". His choices: the one used last first, one speaker or
+headphones only; after sign-in, after waking, and when Bluetooth is switched on.
+- **Why nothing did before:** headphones and speakers call the computer when they are switched on; one that was on already
+  waited. BlueZ reconnects only after a lost link. LE mice and keyboards always came back by themselves.
+- New `kiteshell/btconnect.py` (rules in docs/DESKTOP2.md). No setting for it; phones are never called.
+- TLP is not in the way: it switches Bluetooth off only on unplugging or a change of power mode. Bluetooth that is off stays off.
+- **Battery:** idle, four D-Bus matches and no timer. A round calls each device that does not answer for about 5 s, twice at
+  most. The 5 s is Bluetooth's usual page timeout, not measured here.
+- Checked: tests/shell/test_btconnect.py (stand-in runner, no pytest on the Fujitsu); the module against a fake BlueZ and
+  logind on a private bus; the order read from the Fujitsu's real BlueZ. **Not tried with a real speaker, a real sign-in or
+  a real wake:** have the OontZ on, then restart, and hibernate and open the lid. `~/.local/state/kite/session.log` says
+  "kiteshell.btconnect: connected to ...".

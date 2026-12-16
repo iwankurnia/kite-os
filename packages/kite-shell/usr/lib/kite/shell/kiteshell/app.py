@@ -25,7 +25,7 @@ STYLES = ("shell.css", "notify.css", "start.css")
 # In this order: the wallpaper and the bar are on screen before the rest.
 MODULES = ("wallpaper", "panel", "desktop", "notify", "osd", "start", "gestures", "drives", "refresh", "taskview",
            "power", "battery", "lid", "secrets", "flight", "thememode", "polkitagent", "stickykeys", "hang", "osk",
-           "tablet", "autobright")
+           "tablet", "autobright", "btconnect")
 FIRST = ("wallpaper", "panel")
 DEBUG = bool(os.environ.get("KITE_SHELL_DEBUG"))
 # How the process ends, for kite-shell-guard: any end is followed by a new
