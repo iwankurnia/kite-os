@@ -554,6 +554,11 @@ class Brightness(_Level):
         if self._usable():
             # Down stops at one step, not at a dark screen.
             n = max(stepped(self.percent, delta), min(abs(int(delta)) or 1, 5))
+            # A backlight with few levels (10 or 15 on some computers): a step
+            # smaller than one level still moves it by one.
+            raw = to_raw(self.percent, self._top)
+            if n != self.percent and to_raw(n, self._top) == raw:
+                n = to_percent(max(1, raw + (1 if delta > 0 else -1)), self._top)
             self._set(n)
             self._told(n)
 

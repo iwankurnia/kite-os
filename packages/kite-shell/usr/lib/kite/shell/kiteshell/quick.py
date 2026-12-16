@@ -2964,7 +2964,7 @@ def _make_card(app):
             sun = css(Gtk.Box(), "slider-icon")
             sun.pack_start(image("display-brightness-symbolic", GLYPH), True, True, 0)
             sun.set_tooltip_text("Brightness")
-            self.bright = self.scale(1, 100, 5)
+            self.bright = self.scale(1, 100, 2)
             self.bright.connect("value-changed", self.on_brightness)
             self.bright_row = SliderRow(self.sliders, 0, sun, self.bright, Gtk.Box())
             self.mute = css(Gtk.Button(), "slider-icon", "slider-button")
@@ -2972,7 +2972,7 @@ def _make_card(app):
             self.mute.add(self.mute_icon)
             self.mute.set_tooltip_text("Mute")
             self.mute.connect("clicked", self.on_mute)
-            self.volume = self.scale(0, 100, 5)
+            self.volume = self.scale(0, 100, 2)
             self.volume.connect("value-changed", self.on_volume)
             # The sound output chooser, as Windows has it at the volume's end.
             self.output = css(Gtk.Button(), "slider-button", "output-button")

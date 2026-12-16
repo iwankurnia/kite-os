@@ -53,6 +53,7 @@ def test_events():
 @pytest.mark.parametrize("percent,delta,want", [
     (43, 5, 45), (45, 5, 50), (43, -5, 40), (40, -5, 35), (98, 5, 100), (100, 5, 100),
     (3, -5, 0), (0, -5, 0), (0, 5, 5),
+    (43, 2, 44), (44, 2, 46), (43, -2, 42), (99, 2, 100), (1, -2, 0),
 ])
 def test_stepped(percent, delta, want):
     assert media.stepped(percent, delta) == want
@@ -115,6 +116,27 @@ def test_brightness_object(tmp_path, monkeypatch):
     assert light._monitors == []                   # nobody listens: no file monitor
 
 
+@pytest.mark.parametrize("top", [7, 10, 15, 20, 93, 100, 255])
+def test_brightness_key_always_moves(tmp_path, monkeypatch, top):
+    """A step smaller than one level of the backlight still moves it by one."""
+    d = make_backlight(tmp_path, "intel_backlight", top, 1)
+    monkeypatch.setenv("KITE_BACKLIGHT_DIR", str(tmp_path))
+    light = media.Brightness()
+
+    def raw():
+        return int((d / "brightness").read_text())
+    for delta, end in ((2, top), (-2, max(1, media.to_raw(2, top)))):
+        for _ in range(top + 60):
+            before = raw()
+            if before == end:
+                break
+            light.step(delta)
+            assert (raw() - before) * delta > 0, (top, before, delta)
+        assert raw() == end
+        light.step(delta)                          # at the end: stays there
+        assert raw() == end
+
+
 def test_brightness_without_backlight(tmp_path, monkeypatch):
     monkeypatch.setenv("KITE_BACKLIGHT_DIR", str(tmp_path))
     light = media.Brightness()
@@ -151,6 +173,8 @@ def test_osd_view():
     assert osd.volume_icon(90, False) == "audio-volume-high-symbolic"
     assert set(osd.ACTIONS) == {"volume-up", "volume-down", "volume-mute", "mic-mute",
                                 "brightness-up", "brightness-down"}
+    assert osd.ACTIONS["volume-up"][1] == osd.ACTIONS["brightness-up"][1] == 2
+    assert osd.ACTIONS["volume-down"][1] == osd.ACTIONS["brightness-down"][1] == -2
 
 
 def test_brightness_logind_first_then_file(tmp_path, monkeypatch):

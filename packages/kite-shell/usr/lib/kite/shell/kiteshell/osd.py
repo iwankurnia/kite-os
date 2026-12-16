@@ -3,9 +3,9 @@
 `start(app)` gives the shell's application six actions, which the compositor's
 keys call through `/usr/bin/kite-shell-action NAME`:
 
-    volume-up, volume-down      5 % steps, never above 100 %
+    volume-up, volume-down      2 % steps, never above 100 %
     volume-mute, mic-mute
-    brightness-up, brightness-down    5 % steps, never to a dark screen
+    brightness-up, brightness-down    2 % steps, never to a dark screen
 
 Each changes the value through `kiteshell.media` and shows a pop-up for 1.5 s,
 centred above the taskbar: icon, bar and number in a capsule. It is a layer-shell
@@ -32,7 +32,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import media  # noqa: E402
 
-STEP = 5
+STEP = 2                 # per cent for each press (owner, 2026-12-16; it was 5)
 SHOW_MS = 1500
 GAP = 16                 # px between the pop-up and the taskbar
 NAMESPACE = "kite-osd"

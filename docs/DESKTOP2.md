@@ -842,7 +842,7 @@ menu. `popup.py`: shared pop-up (Escape, click outside, one at a time).
 **B. Notifications, OSD, Start.** `media.py` (contract above; `pactl`,
 `/sys/class/backlight` + `brightnessctl`, `KITE_BACKLIGHT_DIR` for tests).
 `osd.py`: actions `volume-up/-down/-mute`, `mic-mute`, `brightness-up/-down`
-(5 % steps) + a 1.5 s OVERLAY pop-up above the taskbar. `notify.py`: the
+(2 % steps) + a 1.5 s OVERLAY pop-up above the taskbar. `notify.py`: the
 `org.freedesktop.Notifications` server (spec 1.2), pop-ups bottom right, three
 at most, 5 s, critical stays, hover pauses, actions, images, replaces_id,
 do-not-disturb, history of 50. `kite-start`: a copy of kite-desktop's
