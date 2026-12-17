@@ -1708,7 +1708,7 @@ TONE_OF = {name: tone for tone, names_ in {
     "sky": "kite-screen-recorder kite-run internet-mail system-software-update preferences-desktop-display",
     "teal": "kite-resources kite-3d-viewer kite-optimise kite-database kite-tasks kite-config kite-cleanup preferences-desktop-locale preferences-desktop-wallpaper "
             "preferences-system-privacy",
-    "green": "kite-memory kite-recovery kite-performance kite-sheets kite-finance kite-calc kite-security kite-backup kite-games internet-group-chat preferences-system-power",
+    "green": "kite-android kite-memory kite-recovery kite-performance kite-sheets kite-finance kite-calc kite-security kite-backup kite-games internet-group-chat preferences-system-power",
     "amber": "kite-files kite-lock kite-notes kite-tips utilities-file-archiver preferences-desktop-notification",
     "orange": "kite-slides kite-wallet kite-radio kite-clock kite-contacts kite-paint fwupd",
     "coral": "kite-preview kite-calendar accessories-dictionary",
@@ -2218,6 +2218,15 @@ _cam_top = rrect(41, 30, 26, 18, R_APP)
 _cam_body = rrect(28, 38, 52, 39, 8)
 app("kite-camera", layered(_cam_top, (41, 30, 67, 48), _cam_body, (28, 38, 80, 77),
                            white(ring(54, 57.5, 10.5, 5)), front(circle(54, 57.5, 8.2), (46, 49, 62, 66), tone="sky", cast=False), white(circle(72.5, 45.5, 2.6))))
+# KiteOS Android Subsystem (kite-android, an extra; back 2026-12-18): a tablet
+# with a grid of app tiles, over the paler window it opens as. Never Android's
+# robot or logo. Waydroid's own entries show it too. Here, not in kite-android,
+# so App Centre shows it before it is installed.
+_an_win = rrect(40, 29, 40, 35, R_APP)
+_an_tab = rrect(28, 38, 42, 41, 7.5)
+app("kite-android", layered(_an_win, (40, 29, 80, 64), _an_tab, (28, 38, 70, 79),
+                            white("".join(rrect(x, y, 10, 10, 2.8) for x in (36.5, 51.5) for y in (46, 61)))))
+alias("scalable/apps/kite-android", "waydroid")
 # The symbolic set is drawn on the pixel grid like the rest of it (the
 # coloured set above turned GRID off): 1 px lines.
 GRID = True

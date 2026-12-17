@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Android Subsystem
+Comment=Set up Android, install Android apps and choose what they can see
+Keywords=android;waydroid;apk;google play;f-droid;
+Exec=/usr/lib/kite/android/kite-android %f
+Icon=waydroid
+StartupWMClass=org.kiteos.AndroidSubsystem
+Categories=Utility;Settings;
+Terminal=false

@@ -1,0 +1,14 @@
+#!/bin/sh
+# kite-android removed: each signed-in user's agent ends first, and with it
+# Android (it stops Android, unmounts the shared folders and stops Waydroid's
+# container service). An upgrade leaves it running; postinst restarts it.
+set -e
+case "$1" in
+    remove|deconfigure)
+        for user in $(loginctl list-users --no-legend 2>/dev/null | awk '{print $2}'); do
+            systemctl --user --machine="$user@.host" stop kite-androidd.service >/dev/null 2>&1 || true
+        done
+        systemctl stop waydroid-container.service >/dev/null 2>&1 || true
+        ;;
+esac
+exit 0

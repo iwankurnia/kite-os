@@ -1,0 +1,10 @@
+#!/usr/bin/python3
+"""kite-androidd: the KiteOS Android Subsystem's agent (org.kiteos.Android1).
+D-Bus starts it; see kiteandroid/agent.py."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from kiteandroid import agent  # noqa: E402
+
+sys.exit(agent.main())

@@ -1,0 +1,16 @@
+#!/usr/bin/python3
+"""kite-android-setup: set Android up, update or erase it (root, through
+pkexec: org.kiteos.android.setup). See kiteandroid/helper.py."""
+import os
+import sys
+
+# run as root: no __pycache__ in /usr/lib, which dpkg would not own and
+# a removal would leave behind
+sys.dont_write_bytecode = True
+sys.path.insert(0, "/usr/lib/kite/android")
+from kiteandroid import helper  # noqa: E402
+
+if os.geteuid() != 0:
+    print('{"error": "kite-android-setup: run as root (pkexec)"}')
+    sys.exit(1)
+sys.exit(helper.main_setup(sys.argv))
