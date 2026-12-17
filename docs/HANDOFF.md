@@ -3322,7 +3322,7 @@ similar with kiteos". Other people's Qt 5, Qt 6, GTK 3 and GTK 4 apps now have t
   packages, then kite-qt-style on the second pass. **Not tried:** the installed session, a real click
   or touch on a Qt menu, hover and pressed states by hand, the ISO, `scripts/build-qt-style.sh` in CI, test-storage.sh (root).
 
-## DBeaver's blank areas under the pointer (2026-12-17: plug-ins 0.5.36, kite-shell 2.1.59)
+## DBeaver's blank areas under the pointer (2026-12-17, for KiteOS 2.3.24: plug-ins 0.5.36, kite-shell 2.1.59)
 
 Owner, with a screenshot: in DBeaver rows, tabs, headings and buttons vanish when the pointer moves over the window; "can we do
 anything other than using x11?". Two faults that only show together:
@@ -3344,4 +3344,6 @@ anything other than using x11?". Two faults that only show together:
   a full redraw pixel for pixel; X11 and GTK 4 windows; 12 resizes, minimise, Task view, programs killed, the plug-in unloaded
   and loaded with windows open. **Not tried on the installed session, with Qt or phone windows, or on another graphics chip.**
   All plug-ins build from this tree with Meson, no warnings, 14 of 14 tests (locally, tools unpacked in a scratch folder); the last
-  check ran that kite-damage beside the installed 0.5.35 plug-ins. **build-compositor.yml has not built 0.5.36 yet.**
+  check ran that kite-damage beside the installed 0.5.35 plug-ins. build-compositor.yml then built 0.5.36 (14 of 14) and its
+  package loaded in a headless Wayfire without errors; the full test suite passed on GitHub. Released on the owner's word
+  without a try on the installed session: if parts of a window stop updating, suspect this plug-in first.
