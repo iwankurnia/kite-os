@@ -3380,3 +3380,23 @@ Cloud Tunnel Manager (Avalonia) ended. In the tray since it was written; not fro
   up the parent of an entry that is gone, gets NULL and returns.
 - To see a native crash of the shell without installing anything: unpack gdb and the -dbgsym packages (debian-debug) with
   `dpkg -x` in a scratch folder and run the part under it; faulthandler shows only the Python side.
+
+## Windows on whole screen pixels (2026-12-18, for KiteOS 2.3.26: plug-ins 0.5.37)
+
+Owner: "why cloud tunnel manager seems blurry?", at 125 % on the 1920 x 1080 laptop. Two causes; only the second is fixed.
+- **X11 apps are enlarged (not fixed).** Wayfire 0.9 has no scaling for XWayland: such an app draws at 100 % and is stretched.
+  `xwayland-satellite` 0.8.3, built in a scratch folder, cures it (Avalonia finds 1.25 by itself; about 41 MB while it runs), but
+  Cloud Tunnel Manager then opened taller than the screen, and menus, clipboard and drag and drop were not tried. Packaging it
+  is undecided. Wayfire 0.11 has `force_xwayland_scaling`.
+- **Every app was softened by where its window stood (fixed).** At 125 % one place in sixteen is on whole screen pixels. The
+  rule, its limits and the figures are in compositor/kite-wayfire/README.md, kite-place; `[kite-place] whole_pixels = false`
+  turns it off.
+- **Screens the scale does not divide evenly** (1366 x 768 at 125 %, 1920 x 1080 at 175 %) have no sharp place: Wayfire stretches
+  the whole picture. `grim` rescales its picture on those; read pixels with `wf-recorder -c rawvideo -x bgr0 -m rawvideo`.
+- **Battery:** nothing runs while idle. A window's commits are listened to until it has been measured, three seconds at most,
+  after it opens, is resized or the scale changes. Power use not measured.
+- Checked in a headless Wayfire with the owner's plug-in list: Brave (KiteOS's frame and its own) opened, moved, dragged,
+  resized and on another desktop at 1.25 and 1.5, at 1.25 on a turned screen, and unchanged at 1.0; Cloud Tunnel Manager through
+  satellite; GTK 3 windows still cascade and keep their size; 25 windows killed while opening. The package from
+  build-compositor.yml gave the same results. **Not tried:** the installed session, phone windows, two screens, Firefox, a
+  change of scale with Brave open (it did not redraw at the new scale there, with the old plug-in either).
