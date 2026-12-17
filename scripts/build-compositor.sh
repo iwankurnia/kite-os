@@ -73,7 +73,8 @@ Description: KiteOS's own Wayfire plug-ins
  the taskbar's hover pop-up of previews. kite-keyboard tells the taskbar
  which keyboard layout is in use. kite-hang shows windows whose program
  stops responding dimmed and "Not responding", and asks the shell for its
- dialog to wait, close or reopen the program. Each is loaded when listed in
+ dialog to wait, close or reopen the program. kite-damage copies only the part
+ of a window that changed to the graphics chip. Each is loaded when listed in
  [core] plugins.
 EOF
 deb="$OUT/${PKG}_${version}_${arch}.deb"

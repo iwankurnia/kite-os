@@ -3258,7 +3258,8 @@ Owner: "add setting to show battery percentage". Settings > Battery > Show batte
 
 ## Black lines round tooltips (2026-12-17: kite-shell 2.1.56)
 
-Owner: DBeaver "dont display correctly, especially when hover something". A KiteOS fault, not DBeaver's: every GTK 3 app had it.
+Found while looking for why DBeaver "dont display correctly, especially when hover something", but **not what the owner meant**:
+that was whole areas going blank, see "DBeaver's blank areas" below. This one is a KiteOS fault every GTK 3 app had.
 - **Cause:** the tooltip's 1 px border was see-through (`alpha(@theme_fg_color, 0.14)`), but GTK 3 tells the compositor that the
   whole tooltip is opaque, so nothing is repainted under the border. On each frame of kite-animate's fade-in the border was
   drawn over itself and went dark, or kept stray pixels. Not the screen scale (1.0 and 1.25 alike), nor
@@ -3320,3 +3321,27 @@ similar with kiteos". Other people's Qt 5, Qt 6, GTK 3 and GTK 4 apps now have t
   the pixel). KiteOS's own apps are the same to the pixel in light and dark. The update from 2.3.22 simulated with apt: five
   packages, then kite-qt-style on the second pass. **Not tried:** the installed session, a real click
   or touch on a Qt menu, hover and pressed states by hand, the ISO, `scripts/build-qt-style.sh` in CI, test-storage.sh (root).
+
+## DBeaver's blank areas under the pointer (2026-12-17: plug-ins 0.5.36, kite-shell 2.1.59)
+
+Owner, with a screenshot: in DBeaver rows, tabs, headings and buttons vanish when the pointer moves over the window; "can we do
+anything other than using x11?". Two faults that only show together:
+- **SWT's (DBeaver's, Eclipse's):** it paints outside the part of the window it reports as changed. When an overlay scroll bar
+  fades in it reports a few thin strips and clears the rectangle round them. Its own picture has the holes under any compositor
+  (read from its shared memory); on X11, and where only the reported part is copied (cage), they never reach the screen.
+- **Wayfire 0.9's:** it holds each window's texture without saying so to wlroots (`n_ignore_locks`), so every commit copied the
+  whole window, holes included.
+- **Fix:** new plug-in `kite-damage` (how: compositor/kite-wayfire/README.md), in `OWN_ADDONS` of kite-shell-config. No change to
+  DBeaver, native Wayland, sharp at 1.25.
+- **Not the cause** (each tried): the theme, gtk-apps.css, kite-animate, the other KiteOS plug-ins,
+  `enable_opaque_region_damage_optimizations`, the scale, GTK's pixel cache and GDK_RENDERING, refresh rate, focus, window size.
+- **Do not use `SWT_GTK4=1`:** Java's AWT loads GTK 3 beside it and DBeaver hangs at the start; with DISPLAY hidden it starts, but
+  Export data does nothing. `GDK_BACKEND=x11` works, a little soft at 1.25.
+- **Battery:** no timer; one comparison per commit and less copied for every app that draws in shared memory. Compositor
+  processor time over 20 s of moving the pointer over DBeaver: 2.57 s before, 1.42 s after; idle the same.
+- Checked in a headless Wayfire with all of KiteOS's plug-ins, the same pointer sweeps with and without: DBeaver's table
+  properties and data grid, floating and maximised, at 1.0 and 1.25; Files, Text, Calculator, App Centre and the GTK 3 gallery equal
+  a full redraw pixel for pixel; X11 and GTK 4 windows; 12 resizes, minimise, Task view, programs killed, the plug-in unloaded
+  and loaded with windows open. **Not tried on the installed session, with Qt or phone windows, or on another graphics chip.**
+  All plug-ins build from this tree with Meson, no warnings, 14 of 14 tests (locally, tools unpacked in a scratch folder); the last
+  check ran that kite-damage beside the installed 0.5.35 plug-ins. **build-compositor.yml has not built 0.5.36 yet.**

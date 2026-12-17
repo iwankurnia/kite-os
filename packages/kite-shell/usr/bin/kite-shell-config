@@ -272,6 +272,7 @@ OWN_ADDONS = (("kite-place", "place"),             # title bars never off screen
               ("kite-edge", "kite-touch"),         # one-finger swipes in from the screen's edges
               ("kite-hang", "ipc-rules"),          # apps that stop responding: dimmed, the dialog
               ("kite-phone-keys", "ipc"),          # a phone app's window: Up/Down swipe, Space/Left/Right media
+              ("kite-damage", "ipc"),              # only what changed in a window is copied (DBeaver whole)
               ("kite-rotate", "ipc"),              # the screen turns with an animation (tablet.py asks)
               ("kite-power-key", "ipc"))           # the power button's press, hold, screen off (power.py)
 

@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.35',
+    version: '0.5.36',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -61,9 +61,10 @@ install_data('metadata/kite-animate.xml', 'metadata/kite-decor.xml', 'metadata/k
 # the mouse) and kite-drag-raise (a drag held over a window in the back brings
 # it to the front) need nothing beyond Wayfire; kite-touchpad (the touch screen
 # as a touchpad, loaded only in Touch mode Touchpad) neither, nor kite-touch
-# (a finger leaves no hover behind).
+# (a finger leaves no hover behind), nor kite-damage (only the part of a window
+# that changed is copied to the graphics chip).
 foreach name : ['kite-magnifier', 'kite-follow-focus', 'kite-drag-raise', 'kite-touchpad', 'kite-touch',
-                'kite-phone-keys']
+                'kite-phone-keys', 'kite-damage']
     shared_module(name, 'src/' + name + '.cpp',
         dependencies: [wayfire, wlroots, wfconfig],
         install: true,
@@ -197,3 +198,8 @@ test('turn', turn)
 hang_state = executable('hang-state', 'tests/hang-state.cpp',
     include_directories: include_directories('src'))
 test('hang-state', hang_state)
+
+# kite-damage's rule (meson test).
+damage_rule = executable('damage-rule', 'tests/damage-rule.cpp',
+    include_directories: include_directories('src'))
+test('damage-rule', damage_rule)

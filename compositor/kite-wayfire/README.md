@@ -7,6 +7,20 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## Only what changed is copied (0.5.36, 2026-12-17)
+
+`kite-damage`: an app that draws into shared memory reports which part of its window changed, and wlroots copies just that
+part to the graphics chip while nobody else holds the window's texture. Wayfire 0.9 holds it (`surface_state_t::merge_state`)
+without counting itself in `n_ignore_locks`, as wlroots' own scene graph does, so every commit copied the whole window. The
+plug-in sets that count before each commit, when the only holders are the surface and one other, Wayfire's node
+(`kite-damage-rule.hpp`, checked by `tests/damage-rule.cpp`); with anyone more, or another size or format, wlroots makes a
+new texture as before.
+
+It was visible: SWT (DBeaver) paints outside the part it reports, so rows, tabs and buttons went blank under the pointer;
+a compositor that copies only the reported part never shows it. Battery: one comparison per commit, less copied; the
+compositor's processor time went from 2.57 to 1.42 s over 20 s of moving the pointer over DBeaver (1920 x 1080, scale 1.25).
+Can go once Wayfire marks its own lock.
+
 ## KiteOS's title bar for Qt apps (0.5.35, 2026-12-17)
 
 Qt asks for no decoration mode (xdg-decoration `unset_mode`), so Wayfire answered with `preferred_decoration_mode`, "client",
