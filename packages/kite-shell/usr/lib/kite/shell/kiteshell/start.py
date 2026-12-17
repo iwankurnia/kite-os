@@ -1,7 +1,8 @@
 """KiteOS Start: the Start menu, an app drawer, as a part of the shell.
 
 It opens above the Start button: a search box, your apps and folders in the
-order you arranged them, and your name with the power button at the bottom.
+order you arranged them, and your name with the Settings and power buttons at
+the bottom.
 Typing searches at once. Drag an app onto the middle of another tile to make
 (or fill) a folder, onto its left or right edge to move it there. Right-click
 an app to change its launcher (kite-launcher-editor). Settings
@@ -1449,6 +1450,11 @@ def _make_start(app):
             who = style(Gtk.Label(label=name, xalign=0, ellipsize=Pango.EllipsizeMode.END), "name")
             tips.when_cut(who, who)                  # a long name in full on hover (A5-20)
             bar.pack_start(who, True, True, 0)
+            # Settings, then Power, as at the foot of Quick settings
+            settings = style(Gtk.Button(valign=Gtk.Align.CENTER), "round")
+            settings.add(Gtk.Image.new_from_icon_name("kite-shell-settings-symbolic", Gtk.IconSize.MENU))
+            settings.set_tooltip_text("Settings")
+            settings.connect("clicked", lambda _b: self.run_tool("kite-settings", "Settings"))
             power = style(Gtk.MenuButton(valign=Gtk.Align.CENTER), "round")
             power.add(Gtk.Image.new_from_icon_name("system-shutdown-symbolic", Gtk.IconSize.MENU))
             power.set_tooltip_text("Power")
@@ -1469,7 +1475,10 @@ def _make_start(app):
             pop.connect("show", lambda *_: (self.busy_add(1), self.ask_logind()))
             pop.connect("closed", lambda *_: self.busy_add(-1))
             power.set_popover(pop)
-            bar.pack_end(power, False, False, 0)
+            buttons = Gtk.Box(spacing=4)
+            buttons.pack_start(settings, False, False, 0)
+            buttons.pack_start(power, False, False, 0)
+            bar.pack_end(buttons, False, False, 0)
             return bar
 
         # -------------------------------------------------------- tiles --
@@ -2021,12 +2030,16 @@ def _make_start(app):
 
         def edit_launcher(self, app_id):
             """The app's .desktop file in a window (kite-launcher-editor)."""
+            self.run_tool("kite-launcher-editor " + GLib.shell_quote(app_id).replace("%", "%%"), "Edit launcher")
+
+        def run_tool(self, command, name):
+            """Start one of KiteOS's own programs by its command, whether or
+            not its launcher is shown in Start."""
             from . import appscope
-            ctx = appscope.hook(self.window.get_display().get_app_launch_context(), "kite-launcher-editor")
+            ctx = appscope.hook(self.window.get_display().get_app_launch_context(), command.split()[0])
             try:
                 info = Gio.AppInfo.create_from_commandline(
-                    "kite-launcher-editor " + GLib.shell_quote(app_id).replace("%", "%%"), "Edit launcher",
-                    Gio.AppInfoCreateFlags.SUPPORTS_STARTUP_NOTIFICATION)
+                    command, name, Gio.AppInfoCreateFlags.SUPPORTS_STARTUP_NOTIFICATION)
                 info.launch([], ctx)
             except GLib.Error as e:
                 print("kiteshell.start: %s" % e.message, file=sys.stderr)

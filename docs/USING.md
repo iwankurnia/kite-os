@@ -9,9 +9,9 @@ view and your apps in the middle; the tray, the quick settings (network,
 volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
 
 - **Start:** tap the **Search** key (Super + Space) or click Start. Type to
-  search apps and settings (Enter opens the first), Esc closes it. Your name
-  and the power button (lock, sleep, restart, shut down, sign out) are at the
-  bottom.
+  search apps and settings (Enter opens the first), Esc closes it. Your name,
+  the Settings button and the power button (lock, sleep, restart, shut down,
+  sign out) are at the bottom.
 - **Change an app's launcher:** right-click the app in Start, **Edit
   launcher…**: its name, icon, description, command, the folder it starts in,
   search words, and whether it runs in a terminal. **Text** shows the whole

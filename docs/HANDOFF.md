@@ -3400,3 +3400,11 @@ Owner: "why cloud tunnel manager seems blurry?", at 125 % on the 1920 x 1080 lap
   satellite; GTK 3 windows still cascade and keep their size; 25 windows killed while opening. The package from
   build-compositor.yml gave the same results. **Not tried:** the installed session, phone windows, two screens, Firefox, a
   change of scale with Brave open (it did not redraw at the new scale there, with the old plug-in either).
+
+## Settings beside Power in Start (2026-12-17, for KiteOS 2.3.27: kite-shell 2.1.62)
+
+Owner: "I want setting beside power button on start menu". The same icon, name and order (Settings, then Power) as at the foot
+of Quick settings. It runs `kite-settings` itself (`Start.run_tool`, shared with Edit launcher), so it works with the Settings
+launcher hidden too. No test of its own: the button needs a screen.
+- **Battery:** nothing runs.
+- Checked in a headless Wayfire: light and dark, the click opens Settings and closes Start, Tab. **Not tried:** the installed shell.
