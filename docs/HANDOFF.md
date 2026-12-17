@@ -3362,3 +3362,21 @@ possibility it happen on other apps that use same toolkit". Not from the new loo
   no gap at the right or the top in GTK 3 (6 kinds of window), GTK 4, libadwaita, Qt 5 and 6, VLC, KiteOS's apps, Brave
   (window, maximised, web app, and all with `--gtk-version=4`) and VS Code with the native title bar. At 1.25 within 1 px.
   VS Code's own title bar has its own round buttons. **Not tried:** Firefox and Thunderbird, the installed session.
+
+## The shell crashed when an app was ended from its tray menu (2026-12-17, for KiteOS 2.3.26: kite-shell 2.1.61)
+
+Owner: "kite-shell crash when I exit app from tray in taskbar". Two segmentation faults in `shell-crash.log`, each in the second
+Cloud Tunnel Manager (Avalonia) ended. In the tray since it was written; not from a recent change.
+- **Cause, in libdbusmenu-gtk:** `build_client()` connects the menu to its client's "root-changed" with a bare pointer and
+  `dispose()` never disconnects it. The client holds a reference to itself while a click waits for its answer (1 s at most). A
+  program that ends on its own "Exit" never answers, so the client outlives the menu that `Item.destroy` has just freed,
+  hears that the program has gone, and calls `root_changed()` on the freed menu.
+- **Fix:** `tray.destroy_menu()` disconnects that handler, then destroys the menu. Both places that destroy one use it.
+- **Battery:** nothing runs; one disconnect when a menu is dropped.
+- Checked in a headless Wayfire with the shell's real `Tray`: the old code crashed at the first Exit, every time, with the real
+  Cloud Tunnel Manager and with a test item that calls `os._exit` in its own click; the new code came through 64 exits of the
+  two, 24 of them with `MALLOC_PERTURB_` set so that a read of freed memory shows. **Not tried:** the installed session.
+- A line "dbusmenu_menuitem_get_parent: assertion ... failed" in `shell.log` after such an exit is harmless: the library looks
+  up the parent of an entry that is gone, gets NULL and returns.
+- To see a native crash of the shell without installing anything: unpack gdb and the -dbgsym packages (debian-debug) with
+  `dpkg -x` in a scratch folder and run the part under it; faulthandler shows only the Python side.

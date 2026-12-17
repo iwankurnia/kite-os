@@ -339,6 +339,45 @@ def test_read_properties_from_a_variant():
     assert out["ToolTip"] == ("", [], "Title", "Body")
 
 
+def test_a_destroyed_menu_hears_nothing_more_from_its_client():
+    """A program that ends on its own "Exit" leaves the menu's client alive a
+    moment longer than the menu: its "root-changed" reached freed memory and
+    crashed the shell (2026-12-17)."""
+    from gi.repository import GObject
+
+    class Client(GObject.Object):
+        __gsignals__ = {"root-changed": (GObject.SignalFlags.RUN_LAST, None, ()),
+                        "layout-updated": (GObject.SignalFlags.RUN_LAST, None, ())}
+
+    class Menu:
+        def __init__(self, client):
+            self.client, self.heard, self.destroyed = client, [], False
+            if client is not None:
+                client.connect("root-changed", lambda *_a: self.heard.append("root"))
+                client.connect("layout-updated", lambda *_a: self.heard.append("layout"))
+
+        def get_client(self):
+            return self.client
+
+        def destroy(self):
+            self.destroyed = True
+            if self.client is not None:
+                self.client.emit("root-changed")        # the hold is cut before, not after
+
+    client = Client()
+    menu = Menu(client)
+    client.emit("root-changed")
+    assert menu.heard == ["root"]                       # connected, as libdbusmenu does
+    tray.destroy_menu(menu)
+    client.emit("root-changed")
+    assert menu.destroyed and menu.heard == ["root"]
+    client.emit("layout-updated")
+    assert menu.heard == ["root", "layout"]             # other listeners are left alone
+    bare = Menu(None)
+    tray.destroy_menu(bare)
+    assert bare.destroyed
+
+
 # ---------------------------------------------------------------- wallpaper --
 def test_cover():
     assert wallpaper.cover(1920, 1080, 1366, 768) == (1366, 768, 0, 0)

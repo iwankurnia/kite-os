@@ -391,7 +391,7 @@ class Item:
             GLib.source_remove(self.refit_source)
             self.refit_source = 0
         if self.menu is not None:
-            self.menu.destroy()
+            destroy_menu(self.menu)
             self.menu = None
         self.button.destroy()
 
@@ -656,9 +656,27 @@ class Item:
     def drop_menu(self):
         self.menu_drop = 0
         if self.menu is not None and not self.menu.get_mapped():
-            self.menu.destroy()
+            destroy_menu(self.menu)
             self.menu = None
         return False
+
+
+def destroy_menu(menu):
+    """Destroy a Dbusmenu MENU, with its client's hold on it cut first.
+
+    libdbusmenu connects the menu to its client's "root-changed" and never
+    disconnects it. The client outlives the menu while a click waits for its
+    answer (up to a second), and a program that ends on its own "Exit" never
+    answers: the client then told a freed menu that the program had gone, and
+    the whole shell crashed."""
+    from gi.repository import GObject
+    client = menu.get_client()
+    if client is not None:
+        signal = GObject.signal_lookup("root-changed", client)
+        handler = GObject.signal_handler_find(client, GObject.SignalMatchType.ID, signal, 0, None, None, None)
+        if handler:                     # the menu's own: nobody else connects to it
+            client.disconnect(handler)
+    menu.destroy()
 
 
 def needs_toggle_room(menu):
