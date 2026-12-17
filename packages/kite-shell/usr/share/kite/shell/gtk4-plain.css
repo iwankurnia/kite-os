@@ -40,6 +40,7 @@ button.flat:active, button.flat:checked, .toolbar button:active, .toolbar button
 headerbar button:not(.suggested-action):not(.destructive-action):hover { background-color: alpha(currentColor, 0.08); }
 headerbar button:not(.suggested-action):not(.destructive-action):active,
 headerbar button:not(.suggested-action):not(.destructive-action):checked { background-color: alpha(currentColor, 0.15); }
+headerbar button:not(.titlebutton) { padding-top: 1px; padding-bottom: 1px; }      /* 28 px: see gtk-plain.css */
 button.suggested-action, button.default:not(.flat):not(.destructive-action) {
     background-color: @theme_selected_bg_color;
     background-image: linear-gradient(to bottom, shade(@theme_selected_bg_color, 1.06), @theme_selected_bg_color);

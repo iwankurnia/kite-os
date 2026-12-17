@@ -263,3 +263,23 @@ window:not(.kite-own) headerbar button.titlebutton.close:not(:hover):not(:active
 window:not(.kite-own) headerbar button.titlebutton:backdrop:not(:hover) { color: alpha(currentColor, 0.45); }
 window:not(.kite-own) headerbar button.titlebutton:not(.close):hover { background-color: alpha(currentColor, 0.06); }
 window:not(.kite-own) headerbar button.titlebutton:not(.close):active { background-color: alpha(currentColor, 0.10); }
+
+/* What an app puts in its title bar (file choosers' Open and Cancel too) is
+ * 28 px high, 34 with the 3 px of air above: it fits in the bar's 36 px.
+ * With the theme's 4 px of padding it stretched the bar to 40, and the
+ * caption buttons, 36 px, stood 2 px clear of the window's top edge. */
+window:not(.kite-own) headerbar button:not(.titlebutton),
+dialog:not(.kite-own) headerbar button:not(.titlebutton) { padding-top: 1px; padding-bottom: 1px; }
+window:not(.kite-own) headerbar entry, dialog:not(.kite-own) headerbar entry { padding-top: 0; padding-bottom: 0; }
+
+/* ---- Brave, Chromium and Electron apps in the GTK theme ----
+ * They draw the caption buttons from a bare "headerbar.header-bar" (an old
+ * class today's GTK does not set, so this reaches nothing else) and read the
+ * sizes one by one: no box round the buttons, no neighbours ("+" above never
+ * matches) and nothing pulled over the bar's padding. So: no padding, the
+ * close button without its own pull, each other one 6 px nearer to the next
+ * (they add GTK's spacing), and as tall as their tab strip, 40 px, which
+ * they scale down where the bar is lower. */
+headerbar.header-bar { padding: 0; }
+headerbar.header-bar button.titlebutton { min-height: 40px; margin: 0 0 0 -6px; }
+headerbar.header-bar button.titlebutton.close { margin: 0; }

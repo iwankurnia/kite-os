@@ -212,3 +212,20 @@ def test_update_adds_what_installed_qt_apps_lack(monkeypatch):
     assert update.finish() == 0 and ran == [["/bin/true", "qt-parts"]]      # a failure does not fail the update
     storage = read(os.path.join(REPO, "packages", "kite-storage", "usr", "sbin", "kite-storage"))
     assert "qt-parts) cmd_qt_parts ;;" in storage
+
+
+def test_caption_buttons_reach_the_edge_in_every_gtk_app():
+    """The red of a close button ran 6 px short of Brave's edge, and 2 px
+    short of the top where a title bar holds buttons (owner, 2026-12-17)."""
+    three, four = (read(os.path.join(SHELL, n)) for n in ("gtk-apps.css", "gtk4-apps.css"))
+    # Chromium and Electron: no padding to pull over, buttons as tall as the tab strip
+    assert "padding: 0" in rule_for(three, "headerbar.header-bar")
+    assert "min-height: 40px" in rule_for(three, "headerbar.header-bar button.titlebutton")
+    assert "margin: 0 0 0 -6px" in rule_for(three, "headerbar.header-bar button.titlebutton")
+    assert "margin: 0;" in rule_for(three, "headerbar.header-bar button.titlebutton.close")
+    assert "min-height: 40px" in rule_for(four, "headerbar.header-bar windowcontrols > button")
+    # what an app puts in its bar fits in 36 px: height, padding and the 3 px of air
+    for root in ("window", "dialog"):
+        body = rule_for(three, root + ":not(.kite-own) headerbar button:not(.titlebutton)")
+        assert "padding-top: 1px" in body and "padding-bottom: 1px" in body
+    assert 26 + 2 * 1 + 2 * 3 <= 36

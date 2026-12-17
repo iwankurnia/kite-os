@@ -295,3 +295,9 @@ check:checked:disabled, check:indeterminate:disabled, radio:checked:disabled {
     border-color: alpha(@theme_selected_bg_color, 0.45);
     background-color: alpha(@theme_selected_bg_color, 0.45);
 }
+
+/* Brave, Chromium and Electron apps when they use GTK 4: as in gtk-apps.css,
+ * caption buttons as tall as their tab strip (scaled down in a lower bar). */
+headerbar.header-bar windowcontrols > button, headerbar.header-bar windowcontrols > button:hover,
+headerbar.header-bar windowcontrols > button:active, headerbar.header-bar windowcontrols > button:backdrop,
+headerbar.header-bar button.titlebutton { min-height: 40px; }

@@ -464,7 +464,7 @@ def css_for(src, name, accent, dark, mixed=False):
 
 PLAIN = os.environ.get("KITE_ACCENT_PLAIN") or os.path.join(       # gtk-plain.css, gtk4-plain.css
     os.path.dirname(SHELL_LIB), "..", "..", "share", "kite", "shell")
-LOOK = "look2"          # what the copies are made of: a new name has every account's made again at its next login
+LOOK = "look3"          # what the copies are made of: a new name has every account's made again at its next login
 
 
 def with_dialogs(css):

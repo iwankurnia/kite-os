@@ -3347,3 +3347,18 @@ anything other than using x11?". Two faults that only show together:
   check ran that kite-damage beside the installed 0.5.35 plug-ins. build-compositor.yml then built 0.5.36 (14 of 14) and its
   package loaded in a headless Wayfire without errors; the full test suite passed on GitHub. Released on the owner's word
   without a try on the installed session: if parts of a window stop updating, suspect this plug-in first.
+
+## Close buttons that stopped short of the window's edge (2026-12-17, for KiteOS 2.3.25: kite-shell 2.1.60)
+
+Owner, with a picture of Brave in the GTK theme: the close button's red ended 6 px before the window's edge; then "check
+possibility it happen on other apps that use same toolkit". Not from the new look: both faults were there before it.
+- **Brave, Chromium, Chrome and Electron apps with GTK's buttons** build a bare `headerbar.header-bar` (a class GTK itself no
+  longer sets, so it selects only them) and read each size alone. A negative margin does not pull a button over the bar's
+  padding there, and `button + button` never matches. They get no padding, even spacing, and buttons as tall as the tab strip.
+- **GTK 3 windows with buttons in the title bar**, file choosers and dialogs too: those buttons stretched the bar to 40 px round
+  36 px caption buttons, which left 2 px above and below. They are 28 px high now (`gtk-apps.css`), so the bar stays at 36.
+- **Battery:** style sheets only.
+- Checked in a headless Wayfire by pointing at the close button (stipc) and measuring the red against the window's geometry:
+  no gap at the right or the top in GTK 3 (6 kinds of window), GTK 4, libadwaita, Qt 5 and 6, VLC, KiteOS's apps, Brave
+  (window, maximised, web app, and all with `--gtk-version=4`) and VS Code with the native title bar. At 1.25 within 1 px.
+  VS Code's own title bar has its own round buttons. **Not tried:** Firefox and Thunderbird, the installed session.
