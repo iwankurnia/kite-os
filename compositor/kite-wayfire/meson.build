@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.36',
+    version: '0.5.37',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -47,7 +47,7 @@ if json.found()
     place_deps += [json]
     place_args += ['-DKITE_HAVE_IPC']
 endif
-shared_module('kite-place', 'src/kite-place.cpp',
+shared_module('kite-place', 'src/kite-place.cpp', xdg_shell_header,
     dependencies: place_deps,
     cpp_args: place_args,
     install: true,
@@ -139,6 +139,11 @@ test('drop-zones', drop_zones)
 popup_box = executable('popup-box', 'tests/popup-box.cpp',
     include_directories: include_directories('src'))
 test('popup-box', popup_box)
+
+# kite-place's whole screen pixels at a scale such as 125 % (meson test).
+pixel_grid = executable('pixel-grid', 'tests/pixel-grid.cpp',
+    include_directories: include_directories('src'))
+test('pixel-grid', pixel_grid)
 
 # kite-power-key's held time and screen-off rules (meson test).
 power_key_state = executable('power-key-state', 'tests/power-key-state.cpp',

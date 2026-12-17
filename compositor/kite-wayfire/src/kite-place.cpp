@@ -19,6 +19,30 @@
 //   5. A new window that would open exactly on top of another one (same
 //      top-left corner, as `[place] mode = center` does with windows of one
 //      size) is moved 24 px down and right, as many times as needed.
+//   6. At a scale such as 125 % a floating window is put where its picture
+//      starts on a whole screen pixel (kite-pixel-grid.hpp).
+//
+// Whole pixels (owner, 2026-12-17: "why Cloud Tunnel Manager seems blurry?").
+// Wayfire 0.9 draws a window exactly where its logical place says, so at
+// 125 % three places out of four in each direction fall between two screen
+// pixels and an app that drew its text sharply is shown softly. What must
+// fall on a whole pixel is the app's own surface, not the window's edge:
+// KiteOS's frame puts it 1 px right and 32 px down, an app with a frame of its
+// own has its shadow around it. So a window moves by at most half a step (2 px
+// at 125 %), when it opens, at the drop of a drag, after a resize and when it
+// moves itself; nothing moves during the drag. An app that insists on its own
+// place gets it.
+// Its size counts too (a picture that ends between two pixels is squeezed
+// onto them): after it opens, after the user resizes it and after the scale
+// changes, a window is made up to half a step larger or smaller, once, and
+// only when the app really draws at the screen's scale (an X11 app or a GTK 3
+// one is scaled by the compositor anyway, and gains nothing). That can only be
+// seen once the app has drawn at the new scale, so its surface is listened to
+// until then, three seconds at most. Maximised and tiled windows have no frame
+// at the screen's edges and are on whole pixels already. On a screen that the
+// scale does not divide evenly (1366 x 768 at 125 %, 1920 x 1080 at 175 %)
+// nothing is moved: Wayfire 0.9 stretches the whole picture there, and no place
+// is sharp.
 //
 // Desktops: a window belongs to the desktop under its centre, and is kept in
 // that desktop's work area. Nothing is corrected while a plug-in that moves
@@ -43,7 +67,8 @@
 //
 // Wayfire's place plug-in still does the first centring; this corrects after
 // it, on the next idle. No per-frame work: only map, geometry, output, work
-// area and plug-in (de)activation signals.
+// area and plug-in (de)activation signals, and a window's commits for the
+// moment after it opens or is resized (rule 6).
 //
 // Where a dragged window is (owner, 2026-12-12: KiteOS Phone's frosted
 // wallpaper must slide with its window). Wayfire's move plug-in does not move
@@ -83,6 +108,7 @@
 #include <set>
 #endif
 
+#include "kite-pixel-grid.hpp"
 #include "kite-popup-box.hpp"
 
 #include <algorithm>
@@ -122,15 +148,41 @@ struct fitting_t : public wf::custom_data_t
                (std::chrono::steady_clock::now() - asked < std::chrono::seconds(2));
     }
 };
+
+// Where a window wanted to be when rule 6 last moved it: an app that asks for
+// the same place again and again gets it.
+struct aligned_t : public wf::custom_data_t
+{
+    wf::point_t wanted{0, 0};
+    int times = 0;
+    std::chrono::steady_clock::time_point last{};
+};
+
+// Set on a window whose size is to be rounded (rule 6) once its app has drawn
+// at the screen's scale; gone when that is done or three seconds have passed.
+// Every surface of the window is listened to: an app may draw its content in a
+// subsurface, which changes without the window's own surface doing so.
+struct rounding_t : public wf::custom_data_t
+{
+    struct watch_t
+    {
+        wf::wl_listener_wrapper on_commit, on_destroy;
+    };
+    std::map<wlr_surface*, std::unique_ptr<watch_t>> surfaces;
+    std::chrono::steady_clock::time_point asked = std::chrono::steady_clock::now();
+};
 }
 
 class kite_place_t : public wf::plugin_interface_t, private wf::per_output_tracker_mixin_t<>
 {
     wf::option_wrapper_t<int> keep_visible{"kite-place/keep_visible"};
+    wf::option_wrapper_t<bool> whole_pixels{"kite-place/whole_pixels"};
 
     std::vector<std::weak_ptr<wf::view_interface_t>> just_mapped;
     wf::wl_idle_call after_place, after_busy;
     std::vector<wf::output_t*> recheck; // outputs whose busy plug-in just ended
+    std::vector<std::weak_ptr<wf::view_interface_t>> to_round; // drawn at the screen's scale now
+    wf::wl_idle_call after_draw;
     bool correcting = false;
 
     // Every xdg surface's new pop-ups are watched (they may be a window, a
@@ -154,6 +206,7 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
         after_place.set_callback([this] () { fit_new_windows(); });
         after_busy.set_callback([this] () { recheck_outputs(); });
         after_popup.set_callback([this] () { fit_new_popups(); });
+        after_draw.set_callback([this] () { round_sizes(); });
         init_output_tracking();
         wf::get_core().connect(&on_plugin_activation);
         wf::get_core().connect(&on_new_xdg_surface);
@@ -182,11 +235,15 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
 #endif
         after_place.disconnect();
         after_busy.disconnect();
+        after_draw.disconnect();
+        to_round.clear();
         just_mapped.clear();
         recheck.clear();
         for (auto& view : wf::get_core().get_all_views())
         {
             view->erase_data<fitting_t>();
+            view->erase_data<aligned_t>();
+            view->erase_data<rounding_t>();
         }
     }
 
@@ -196,6 +253,7 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
         output->connect(&on_geometry);
         output->connect(&on_workarea);
         output->connect(&on_set_output);
+        output->connect(&on_output_changed);
     }
 
     void handle_output_removed(wf::output_t *output) override
@@ -320,16 +378,235 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
     wf::signal::connection_t<wf::output_plugin_activated_changed_signal> on_plugin_activation =
         [this] (wf::output_plugin_activated_changed_signal *ev)
     {
-        if (!ev->activated && ev->output && is_busy_plugin(ev->plugin_name))
+        if (ev->activated || !ev->output)
         {
-            if (std::find(recheck.begin(), recheck.end(), ev->output) == recheck.end())
-            {
-                recheck.push_back(ev->output);
-            }
+            return;
+        }
 
-            after_busy.run_once();
+        // The end of a drag or a resize too: the window is put on whole pixels
+        // (rule 6) when the user has let go of it, not under the pointer.
+        if (ev->plugin_name == "resize")
+        {
+            want_round(wf::toplevel_cast(wf::get_core().seat->get_active_view()));
+        }
+
+        if (is_busy_plugin(ev->plugin_name) || (ev->plugin_name == "move") || (ev->plugin_name == "resize"))
+        {
+            check_soon(ev->output);
         }
     };
+
+    // Another scale: other places are whole pixels.
+    wf::signal::connection_t<wf::output_configuration_changed_signal> on_output_changed =
+        [this] (wf::output_configuration_changed_signal *ev)
+    {
+        if (!(ev->changed_fields & wf::OUTPUT_SCALE_CHANGE) || !ev->output || !ev->output->wset())
+        {
+            return;
+        }
+
+        for (auto& view : ev->output->wset()->get_views(wf::WSET_MAPPED_ONLY))
+        {
+            want_round(view);
+        }
+
+        check_soon(ev->output);
+    };
+
+    void check_soon(wf::output_t *output)
+    {
+        if (std::find(recheck.begin(), recheck.end(), output) == recheck.end())
+        {
+            recheck.push_back(output);
+        }
+
+        after_busy.run_once();
+    }
+
+    // ---- rule 6: whole screen pixels ----
+    int step_of(wf::output_t *output) const
+    {
+        if (!whole_pixels || !output || !output->handle)
+        {
+            return 1;
+        }
+
+        int width = 0, height = 0;
+        wlr_output_transformed_resolution(output->handle, &width, &height);
+        const auto screen  = output->get_screen_size();
+        const double scale = output->handle->scale;
+        // Both or neither: a picture that is soft in one direction is soft.
+        return (pixel_step(scale, width, screen.width) > 1) ? pixel_step(scale, height, screen.height) : 1;
+    }
+
+    // Where the app's surface starts in its window: the frame KiteOS draws
+    // around it, or minus the shadow the app draws around itself.
+    static wf::point_t picture_offset(wayfire_toplevel_view view)
+    {
+        const auto origin = view->get_surface_root_node()->to_global({0, 0});
+        const auto g = view->get_geometry();
+        return {(int)std::lround(origin.x) - g.x, (int)std::lround(origin.y) - g.y};
+    }
+
+    // The place nearest to AT on whole pixels. WA is the work area of the
+    // window's desktop, whose corner is DESKTOP.
+    wf::point_t on_whole_pixels(wayfire_toplevel_view view, wf::point_t at, wf::point_t desktop,
+        const wf::geometry_t& wa)
+    {
+        const int step = step_of(view->get_output());
+        if (step <= 1)
+        {
+            return at;
+        }
+
+        const auto offset = picture_offset(view);
+        const wf::point_t place{
+            desktop.x + pixel_place(at.x - desktop.x, offset.x, step),
+            desktop.y + pixel_place(at.y - desktop.y, offset.y, step, wa.y - desktop.y)};
+        if (place == at)
+        {
+            return at;
+        }
+
+        using namespace std::chrono;
+        auto last = view->get_data_safe<aligned_t>();
+        const auto now = steady_clock::now();
+        last->times  = ((last->wanted == at) && (now - last->last < seconds(1))) ? last->times + 1 : 1;
+        last->wanted = at;
+        last->last   = now;
+        return (last->times > 3) ? at : place;
+    }
+
+    // One of the window's surfaces is drawn at SCALE (not smaller or larger and
+    // then scaled by the compositor).
+    static bool drawn_at(wlr_surface *surface, double scale)
+    {
+        struct look_t
+        {
+            double scale;
+            bool found;
+        } look{scale, false};
+        wlr_surface_for_each_surface(surface, [] (wlr_surface *s, int, int, void *data)
+        {
+            auto look = static_cast<look_t*>(data);
+            // The part of its buffer that it shows: a browser's is larger.
+            const auto& now = s->current;
+            const double w  = now.viewport.has_src ? now.viewport.src.width : now.buffer_width;
+            const double h  = now.viewport.has_src ? now.viewport.src.height : now.buffer_height;
+            look->found |= (now.width >= 32) && (now.height >= 32) &&
+                (std::abs(w - now.width * look->scale) <= 1) && (std::abs(h - now.height * look->scale) <= 1);
+        }, &look);
+        return look.found;
+    }
+
+    void want_round(wayfire_toplevel_view view)
+    {
+        if (!floating(view) || !view->get_wlr_surface() || (step_of(view->get_output()) <= 1))
+        {
+            return;
+        }
+
+        view->store_data(std::make_unique<rounding_t>());
+        round_soon(view->weak_from_this());
+    }
+
+    // Listens to the surfaces of VIEW that are not listened to yet.
+    void watch_surfaces(wayfire_toplevel_view view, rounding_t *data)
+    {
+        std::vector<wlr_surface*> all;
+        wlr_surface_for_each_surface(view->get_wlr_surface(), [] (wlr_surface *s, int, int, void *list)
+        {
+            static_cast<std::vector<wlr_surface*>*>(list)->push_back(s);
+        }, &all);
+        auto weak = view->weak_from_this();
+        for (auto surface : all)
+        {
+            if (data->surfaces.count(surface))
+            {
+                continue;
+            }
+
+            auto watch = std::make_unique<rounding_t::watch_t>();
+            watch->on_commit.set_callback([this, weak] (void*) { round_soon(weak); });
+            watch->on_commit.connect(&surface->events.commit);
+            watch->on_destroy.set_callback([data, surface] (void*) { data->surfaces.erase(surface); });
+            watch->on_destroy.connect(&surface->events.destroy);
+            data->surfaces[surface] = std::move(watch);
+        }
+    }
+
+    void round_soon(std::weak_ptr<wf::view_interface_t> view)
+    {
+        to_round.push_back(view);
+        after_draw.run_once();
+    }
+
+    void round_sizes()
+    {
+        auto list = std::move(to_round);
+        to_round.clear();
+        for (auto& weak : list)
+        {
+            auto view = wf::toplevel_cast(weak.lock().get());
+            auto data = view ? view->get_data<rounding_t>() : nullptr;
+            if (!data)
+            {
+                continue;
+            }
+
+            if (!floating(view) || !view->get_wlr_surface() || round_size(view) ||
+                (std::chrono::steady_clock::now() - data->asked > std::chrono::seconds(3)))
+            {
+                view->erase_data<rounding_t>();
+            } else
+            {
+                watch_surfaces(view, data.get());
+            }
+        }
+    }
+
+    // False while it is too early to tell.
+    bool round_size(wayfire_toplevel_view view)
+    {
+        auto output = view->get_output();
+        auto surface = view->get_wlr_surface();
+        const auto g = view->get_geometry();
+        const int step = step_of(output);
+        if (step <= 1)
+        {
+            return true;
+        }
+
+        if (output->is_plugin_active("resize") || busy(output) || view->get_data<fitting_t>() ||
+            (wf::dimensions(view->get_pending_geometry()) != wf::dimensions(g)) ||
+            !drawn_at(surface, output->handle->scale))
+        {
+            return false;
+        }
+
+        const auto& margins = view->toplevel()->pending().margins;
+        const int frame_w = margins.left + margins.right, frame_h = margins.top + margins.bottom;
+        const auto min = view->toplevel()->get_min_size(), max = view->toplevel()->get_max_size();
+        const auto wa  = output->workarea->get_workarea();
+        auto most = [] (int max, int frame, int room, int now)
+        {
+            const int fits = std::max(room, now);
+            return (max > 0) ? std::min(max + frame, fits) : fits;
+        };
+        const int w = pixel_grow(surface->current.width, g.width, step, std::max(1, min.width) + frame_w,
+            most(max.width, frame_w, wa.width, g.width));
+        const int h = pixel_grow(surface->current.height, g.height, step, std::max(1, min.height) + frame_h,
+            most(max.height, frame_h, wa.height, g.height));
+        if (w || h)
+        {
+            auto to = view->get_pending_geometry();
+            to.width  += w;
+            to.height += h;
+            view->set_geometry(to);
+        }
+
+        return true;
+    }
 
     void recheck_outputs()
     {
@@ -417,6 +694,7 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
 
             const auto wa = view->get_output()->workarea->get_workarea();
             const auto g  = view->get_pending_geometry();
+            want_round(view);
             if ((g.width <= wa.width) && (g.height <= wa.height))
             {
                 cascade(view, wa);
@@ -452,12 +730,14 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
         auto g = view->get_pending_geometry();
         const auto ws = output->wset()->get_current_workspace();
         auto others = output->wset()->get_views(wf::WSET_MAPPED_ONLY | wf::WSET_EXCLUDE_MINIMIZED, ws);
-        auto taken  = [&] (int x, int y)
+        // The other one has been put on whole pixels (rule 6), this one not yet.
+        const int near = step_of(output) - 1;
+        auto taken = [&] (int x, int y)
         {
             for (auto& o : others)
             {
-                if ((o != view) && floating(o) && (o->get_pending_geometry().x == x) &&
-                    (o->get_pending_geometry().y == y))
+                if ((o != view) && floating(o) && (std::abs(o->get_pending_geometry().x - x) <= near) &&
+                    (std::abs(o->get_pending_geometry().y - y) <= near))
                 {
                     return true;
                 }
@@ -584,6 +864,11 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
             const int keep = std::min(std::max(1, (int)keep_visible), g.width);
             x = std::max(x, wa.x + keep - g.width);
             x = std::min(x, wa.x + wa.width - keep);
+
+            const wf::point_t desktop{(mine.x - here.x) * screen.width, (mine.y - here.y) * screen.height};
+            const auto place = on_whole_pixels(view, {x, y}, desktop, wa);
+            x = place.x;
+            y = place.y;
         }
 
         const auto now = view->get_pending_geometry();

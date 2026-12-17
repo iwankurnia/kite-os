@@ -514,6 +514,25 @@ because it must also guard windows that draw their own title bar.
   by someone else and not applied yet is never undone. A window found on a
   desktop that does not exist (any more) goes, whole, to the nearest one
   that does, at the same place, instead of being squeezed against the edge.
+- At a scale such as 125 % a floating window is put on whole screen pixels
+  (`whole_pixels`, on). Wayfire 0.9 draws a window exactly where its logical
+  place says: at 125 % only one place in sixteen is sharp, and anywhere else
+  an app's own sharp picture is mixed with its neighbouring pixels. What is
+  lined up is the app's surface, not the window's edge (KiteOS's frame is
+  1 px and 32 px, an app's own shadow whatever it is), by at most 2 px, when
+  the window opens, at the drop of a drag, after a resize and when it moves
+  itself. After opening, a resize by the user or a change of scale its size
+  is rounded too, by at most 2 px, only for an app that draws at the
+  screen's scale. Not on a screen the scale does not divide evenly
+  (1366 x 768 at 125 %, 1920 x 1080 at 175 %): Wayfire stretches the whole
+  picture there and no place is sharp. The arithmetic is in
+  `src/kite-pixel-grid.hpp`, checked by `tests/pixel-grid.cpp`.
+
+  Measured 2026-12-18 in a headless Wayfire, 1920 x 1080 at 125 %, Brave
+  showing a checkerboard of single pixels (share of them still pure black or
+  white): 0 to 1 % before, 100 % after opening, moving, dragging, resizing
+  and changing desktop; the same at 150 % and on a turned screen. An X11 app
+  under Wayfire's own XWayland stays soft: it is drawn at 100 % and enlarged.
 
 Found in the rig: Wayfire 0.9 with GTK already fits an app that only asks
 for a big default size; what kite-place adds is the case of a minimum size

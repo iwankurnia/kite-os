@@ -59,6 +59,16 @@ def test_code_and_meson_agree_on_names():
     assert "DECLARE_WAYFIRE_PLUGIN" in read(CPP)
 
 
+def test_place_metadata_declares_what_the_code_reads():
+    plugin = ET.parse(os.path.join(SRC, "metadata", "kite-place.xml")).getroot().find("plugin")
+    options = {o.get("name"): o.find("default").text for o in plugin.iter("option")}
+    read_by_code = set(re.findall(r'"kite-place/([a-z_]+)"\}', read(os.path.join(SRC, "src", "kite-place.cpp"))))
+    assert read_by_code == set(options), sorted(read_by_code ^ set(options))
+    assert options["whole_pixels"] == "true"
+    # its arithmetic is checked when the package is built
+    assert "test('pixel-grid', pixel_grid)" in read(os.path.join(SRC, "meson.build"))
+
+
 DECOR_XML = os.path.join(SRC, "metadata", "kite-decor.xml")
 DECOR_CPP = os.path.join(SRC, "src", "kite-decor.cpp")
 

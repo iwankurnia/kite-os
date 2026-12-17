@@ -11,5 +11,10 @@
 			<min>1</min>
 			<max>1000</max>
 		</option>
+		<option name="whole_pixels" type="bool">
+			<_short>Windows on whole screen pixels</_short>
+			<_long>At a scale such as 125 %, puts a window (by at most 2 pixels) where its picture starts and ends on whole screen pixels, so that its text is as sharp as the app drew it.</_long>
+			<default>true</default>
+		</option>
 	</plugin>
 </wayfire>
