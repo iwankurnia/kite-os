@@ -3858,7 +3858,9 @@ buttons, the ScrolledWindow's viewport transparent and room for the shadow (it w
 **2.5.2 (kite-notes 1.1.0), owner's next round:** four pens (`"pen": "ballpoint" | "fountain" | "pencil" | "marker"` on a
 pen stroke; render.width_factor per pen; pencil = the stroke as a group at 85 % masked by a fixed 64 px graphite grain
 pattern tied to the paper, PENCIL_GRAIN_MM; marker constant width; strokes without "pen" keep the 1.0 curve), each pen
-with its own three widths (prefs.STYLE_WIDTHS; switching keeps the fine/medium/bold place). Shapes tool (`shapes.make`:
+with a width slider (owner: "make the stroke width a slider", "the smallest is more small", "default is 0.1mm"):
+prefs.WIDTH_RANGES per pen, the highlighter, shapes and the eraser, logarithmic, a hairline at the fine end, the pen's
+default 0.1 mm; switching pens keeps the place along the slider; prefs written 600 ms after the slider stops. Shapes tool (`shapes.make`:
 line, arrow, rectangle, ellipse, triangle dragged corner to corner, stored as a marker stroke with `"shape": kind`).
 Pen only is one round icon toggle (owner: "pen active or not", "icon only is ok"), lit while on, greyed out and shown off
 (notes-chrome.css opacity, because KiteOS' pill style sets the text colour outright) unless the computer has both a touch
