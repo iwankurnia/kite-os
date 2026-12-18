@@ -24,11 +24,11 @@ strings:
     versionedName:       KiteOS 2.0.0
     shortVersionedName:  KiteOS 2.0.0
     bootloaderEntryName: KiteOS
-    productUrl:          https://github.com/iwankurnia/kite-os
-    supportUrl:          https://github.com/iwankurnia/kite-os/issues
-    knownIssuesUrl:      https://github.com/iwankurnia/kite-os/issues
-    releaseNotesUrl:     https://github.com/iwankurnia/kite-os/releases
-    donateUrl:           https://github.com/iwankurnia/kite-os
+    productUrl:          https://github.com/iwankurnia/kite-os-releases
+    supportUrl:          https://github.com/iwankurnia/kite-os-releases/issues
+    knownIssuesUrl:      https://github.com/iwankurnia/kite-os-releases/issues
+    releaseNotesUrl:     https://github.com/iwankurnia/kite-os-releases/releases
+    donateUrl:           https://github.com/iwankurnia/kite-os-releases
 # The side bar is calamares-sidebar.qml (KiteOS Settings' look); the
 # Back / Next / Cancel row stays Qt widgets (stylesheet.qss).
 sidebar: qml

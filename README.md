@@ -10,7 +10,7 @@ firmware for the common Wi-Fi, Bluetooth, graphics and sound chips;
 installing keeps what the computer uses, and **Drivers** adds more from the
 stick later.
 
-The newest release is **[KiteOS 2.2.1](https://github.com/iwankurnia/kite-os/releases/latest)**
+The newest release is **[KiteOS 2.2.1](https://github.com/iwankurnia/kite-os-releases/releases/latest)**
 (2.x line, branch `v2.x`). Computers on the 1.x line (XFCE, branch `main`) stay on
 1.x; moving to 2.x is a new installation.
 
@@ -38,7 +38,7 @@ The newest release is **[KiteOS 2.2.1](https://github.com/iwankurnia/kite-os/rel
    disconnected while you do it. Follow **[docs/FIRMWARE.md](docs/FIRMWARE.md)**
    carefully. Other computers skip this step.
 2. **Get the ISO** from the
-   [latest release](https://github.com/iwankurnia/kite-os/releases/latest).
+   [latest release](https://github.com/iwankurnia/kite-os-releases/releases/latest).
    It is about 2.4 GB, so it comes in parts; join them and check the result:
    ```bash
    cat kiteos-2.2.1-amd64.iso.part* > kiteos-2.2.1-amd64.iso
