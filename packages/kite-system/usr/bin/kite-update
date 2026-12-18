@@ -54,11 +54,7 @@ import urllib.error
 import urllib.request
 
 CONF = "/etc/kite/update.conf"
-DEFAULT_REPO = "iwankurnia/kite-os-releases"
-# Releases moved out of the source repository when it became private
-# (owner, 2026-12-18): GitHub answers 404 to its release list without a
-# sign-in. A setting that still names the old place reads the new one.
-MOVED = {"iwankurnia/kite-os": "iwankurnia/kite-os-releases"}
+DEFAULT_REPO = "iwankurnia/kite-os"
 DEB = re.compile(r"^(kite-[a-z0-9-]+)_([^_]+)_(all|amd64)\.deb$")
 # KiteOS packages that take the place of a Debian one (scripts/build-patched.sh
 # builds them patched under a kite-* name): offered when the Debian one is
@@ -178,7 +174,7 @@ def repo():
             for line in f:
                 m = re.match(r"\s*REPO\s*=\s*([\w.-]+/[\w.-]+)", line)
                 if m:
-                    return MOVED.get(m.group(1), m.group(1))
+                    return m.group(1)
     except OSError:
         pass
     return DEFAULT_REPO

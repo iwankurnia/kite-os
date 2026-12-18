@@ -50,7 +50,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           mkdir -p iso && cd iso
-          gh release download "$TAG" -R iwankurnia/kite-os-releases -p 'kiteos-*-amd64.iso*'
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p 'kiteos-*-amd64.iso*'
           # An ISO over 2 GiB is on the release in parts: join them.
           for p in kiteos-*-amd64.iso.part00; do
             [ -e "$p" ] || continue

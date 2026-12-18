@@ -845,9 +845,7 @@ check "release choice: tags compare as numbers, malformed tags ignored" ku_py \
     'assert ku.tag_key("v1.6.10") > ku.tag_key("v1.6.9") and ku.tag_key("v2.0.0-rc1") is None and ku.tag_key("2.0.0") is None and ku.tag_key(None) is None'
 check "reads the release checksum list" ku_py \
     'assert ku.checksums("a" * 64 + "  kite-system_1.1.0_all.deb" + chr(10) + "junk line") == {"kite-system_1.1.0_all.deb": "a" * 64}'
-check "update source is the public releases repository" grep -qx 'REPO=iwankurnia/kite-os-releases' "$REPO/packages/kite-system/etc/kite/update.conf"
-check "a setting naming the old source repository reads the releases repository" ku_py \
-    'import tempfile; f = tempfile.NamedTemporaryFile("w", delete=False); f.write("REPO=iwankurnia/kite-os" + chr(10)); f.close(); ku.CONF = f.name; assert ku.repo() == "iwankurnia/kite-os-releases"'
+check "update source is the KiteOS repository" grep -qx 'REPO=iwankurnia/kite-os' "$REPO/packages/kite-system/etc/kite/update.conf"
 check "rejects unknown options" bash -c "! python3 '$KU' --bogus 2>/dev/null"
 ku_drop='
 import contextlib, io, urllib.error
