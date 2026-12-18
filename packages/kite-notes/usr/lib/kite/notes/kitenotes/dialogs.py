@@ -48,28 +48,6 @@ def colour_dot(colour, chosen, callback, size=26):
     return button
 
 
-def width_dot(index, chosen, callback, tooltip):
-    """A round button showing a pen width (three sizes)."""
-    button = Gtk.ToggleButton()
-    kiteui.add_class(button, "kite-notes-dot", "flat")
-    button.set_tooltip_text(tooltip)
-    button.set_active(chosen)
-    area = Gtk.DrawingArea()
-    area.set_size_request(26, 26)
-
-    def draw(widget, cr):
-        w, h = widget.get_allocated_width(), widget.get_allocated_height()
-        fg = widget.get_style_context().get_color(widget.get_state_flags())
-        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.9)
-        cr.arc(w / 2, h / 2, (2, 3.5, 5.5)[index], 0, 2 * math.pi)
-        cr.fill()
-        return False
-    area.connect("draw", draw)
-    button.add(area)
-    button.connect("clicked", lambda *_: callback())
-    return button
-
-
 # ---------------------------------------------------------------- helpers --
 def _dialog(parent, title, width=460):
     dialog = Gtk.Dialog(transient_for=parent, modal=True, title=title)

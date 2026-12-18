@@ -318,7 +318,17 @@ def scenario(win):
         win._tool_chosen("pen")
         win._choose_kind("pen", "style", "fountain")
         from kitenotes import prefs as _prefs
-        check("choosing the fountain pen keeps the width's place", win.prefs["pen"]["width"] in _prefs.STYLE_WIDTHS["fountain"])
+        lo_f, hi_f = _prefs.WIDTH_RANGES["fountain"]
+        check("choosing the fountain pen keeps the width within its slider", lo_f <= win.prefs["pen"]["width"] <= hi_f)
+        # the width slider: the thinnest is a hairline, and moving it changes the next stroke at once
+        win._build_toolbar()
+        sliders = [w for w in win.toolbar.get_children() for w in ([w] + (w.get_children() if isinstance(w, Gtk.Box) else []))
+                   if isinstance(w, Gtk.Scale)]
+        check("the Pen has a width slider", len(sliders) == 1)
+        sliders[0].set_value(sliders[0].get_adjustment().get_lower())
+        check("its smallest is a hairline (0.08 mm for the fountain pen)", win.prefs["pen"]["width"] == lo_f)
+        sliders[0].set_value(sliders[0].get_adjustment().get_upper())
+        check("its largest is 2 mm", win.prefs["pen"]["width"] == hi_f)
         stroke([(x + 60 + i * 5, y + 600 + 5 * math.sin(i / 3)) for i in range(30)])
         check("a fountain pen stroke is marked as one", nb.page(pid)["items"][-1].get("pen") == "fountain")
         win._choose_kind("pen", "style", "ballpoint")

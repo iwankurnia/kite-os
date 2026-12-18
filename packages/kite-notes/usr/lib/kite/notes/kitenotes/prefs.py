@@ -28,12 +28,25 @@ STYLE_WIDTHS = {"ballpoint": (30, 50, 90), "fountain": (40, 70, 120), "pencil": 
                 "marker": (120, 200, 320)}
 HIGHLIGHTER_WIDTHS = (300, 500, 800)
 ERASER_SIZES = (150, 350, 800)          # radius, model units
+# The width sliders (owner, 2026-12-19: "make the stroke width a slider"):
+# (smallest, largest) in model units, per pen, the highlighter, shapes and
+# the eraser's radius.
+# The smallest go down to a hairline (owner: "the smallest is more small").
+WIDTH_RANGES = {"ballpoint": (5, 150), "fountain": (8, 200), "pencil": (8, 160), "marker": (30, 500),
+                "highlighter": (80, 1200), "shape": (5, 300), "eraser": (40, 1500)}
+
+
+def width_range(tool, conf):
+    """The slider's range for TOOL with its settings CONF."""
+    if tool == "pen":
+        return WIDTH_RANGES.get(conf.get("style", "ballpoint"), WIDTH_RANGES["ballpoint"])
+    return WIDTH_RANGES.get(tool, WIDTH_RANGES["ballpoint"])
 
 DEFAULTS = {
     "folder": None,                     # None: ~/Documents/Notes
     "mode": "touch",                    # "touch": a finger writes; "pen": a finger moves the page
     "tool": "pen",
-    "pen": {"colour": PEN_COLOURS[1], "width": PEN_WIDTHS[1], "style": "ballpoint"},
+    "pen": {"colour": PEN_COLOURS[1], "width": 10, "style": "ballpoint"},          # 0.1 mm (owner, 2026-12-19)
     "highlighter": {"colour": HIGHLIGHTER_COLOURS[0], "width": HIGHLIGHTER_WIDTHS[1]},
     "eraser": {"mode": "stroke", "size": ERASER_SIZES[1]},
     "text": {"colour": TEXT_COLOURS[0], "size": 140, "bold": False},
@@ -81,6 +94,12 @@ def load():
         prefs["shape"]["kind"] = "rectangle"
     if prefs["pen"].get("style") not in STYLE_WIDTHS:
         prefs["pen"]["style"] = "ballpoint"
+    for tool, key in (("pen", "width"), ("highlighter", "width"), ("shape", "width"), ("eraser", "size")):
+        lo, hi = width_range(tool, prefs[tool])
+        try:
+            prefs[tool][key] = int(min(hi, max(lo, int(prefs[tool].get(key, lo)))))
+        except (TypeError, ValueError):
+            prefs[tool][key] = lo
     if prefs["eraser"].get("mode") not in ("stroke", "partial"):
         prefs["eraser"]["mode"] = "stroke"
     return prefs

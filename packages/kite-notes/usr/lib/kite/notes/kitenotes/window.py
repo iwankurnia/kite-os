@@ -883,28 +883,18 @@ class NotesWindow(kiteui.Window):
             self.toolbar.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 2)
         if tool in ("pen", "highlighter", "shape"):
             colours = prefs_mod.HIGHLIGHTER_COLOURS if tool == "highlighter" else prefs_mod.PEN_COLOURS
-            if tool == "pen":
-                widths = prefs_mod.STYLE_WIDTHS.get(conf.get("style", "ballpoint"), prefs_mod.PEN_WIDTHS)
-            else:
-                widths = prefs_mod.HIGHLIGHTER_WIDTHS if tool == "highlighter" else prefs_mod.PEN_WIDTHS
             for colour in colours:
                 self.toolbar.pack_start(dialogs.colour_dot(colour, colour == conf["colour"],
                                                            lambda c=colour: self._set_conf(tool, colour=c)),
                                         False, False, 0)
             self.toolbar.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 2)
-            for i, width in enumerate(widths):
-                self.toolbar.pack_start(dialogs.width_dot(i, width == conf["width"],
-                                                          lambda w=width: self._set_conf(tool, width=w),
-                                                          ("Fine", "Medium", "Bold")[i]), False, False, 0)
+            self.toolbar.pack_start(self._width_slider(tool, "width"), False, False, 0)
         elif tool == "eraser":
             modes = kiteui.pill_group([("stroke", "Whole strokes"), ("partial", "Part of a stroke")],
                                       on_change=lambda m: self._set_conf("eraser", mode=m), active=conf["mode"])
             self.toolbar.pack_start(modes, False, False, 0)
             self.toolbar.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 2)
-            for i, size in enumerate(prefs_mod.ERASER_SIZES):
-                self.toolbar.pack_start(dialogs.width_dot(i, size == conf["size"],
-                                                          lambda s=size: self._set_conf("eraser", size=s),
-                                                          ("Small", "Medium", "Large")[i]), False, False, 0)
+            self.toolbar.pack_start(self._width_slider("eraser", "size"), False, False, 0)
         elif tool == "text":
             for colour in prefs_mod.TEXT_COLOURS:
                 self.toolbar.pack_start(dialogs.colour_dot(colour, colour == conf["colour"],
@@ -926,14 +916,79 @@ class NotesWindow(kiteui.Window):
                                                  "kite-muted"), False, False, 6)
         self.toolbar.show_all()
 
+    def _width_slider(self, tool, key):
+        """A slider for the width (the eraser's size), with a dot beside it
+        showing how wide that is on the page at the current zoom, in the
+        tool's colour. The setting changes at once; it is written to disk
+        when the slider has been still for a moment."""
+        conf = self.prefs[tool]
+        lo, hi = prefs_mod.width_range(tool, conf)
+        box = Gtk.Box(spacing=4)
+        # logarithmic: the fine end (a hairline to half a millimetre) gets as much
+        # of the slider as the broad end
+        import math as _math
+        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, _math.log(lo), _math.log(hi), 0.01)
+        scale.set_draw_value(False)
+        scale.set_size_request(130, -1)
+        scale.set_value(_math.log(max(lo, conf.get(key, lo))))
+        kiteui.add_class(scale, "kite-notes-width")
+        dot = Gtk.DrawingArea()
+        dot.set_size_request(30, 30)
+        name = "Size" if tool == "eraser" else "Width"
+
+        def tip():
+            mm = conf.get(key, lo) / model.UNIT * (2 if tool == "eraser" else 1)
+            scale.set_tooltip_text("%s: %s mm" % (name, ("%.2f" % mm).rstrip("0").rstrip(".")))
+
+        def draw(widget, cr):
+            w = widget.get_allocated_width()
+            h = widget.get_allocated_height()
+            px = conf.get(key, lo) / model.UNIT * self.canvas.scale * (2 if tool == "eraser" else 1)
+            r = max(1.5, min(13.0, px / 2))
+            if tool == "eraser":
+                fg = widget.get_style_context().get_color(widget.get_state_flags())
+                cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.8)
+                cr.set_line_width(1.2)
+                cr.arc(w / 2, h / 2, r, 0, 2 * 3.14159)
+                cr.stroke()
+            else:
+                rgb = render.hex_rgb(conf.get("colour", "#1b1b1f"))
+                cr.set_source_rgba(rgb[0], rgb[1], rgb[2], render.HIGHLIGHTER_ALPHA if tool == "highlighter" else 1)
+                cr.arc(w / 2, h / 2, r, 0, 2 * 3.14159)
+                cr.fill()
+            return False
+        dot.connect("draw", draw)
+
+        def changed(widget):
+            conf[key] = int(round(_math.exp(widget.get_value())))
+            tip()
+            dot.queue_draw()
+            self._save_prefs_soon()
+        scale.connect("value-changed", changed)
+        tip()
+        box.pack_start(scale, False, False, 0)
+        box.pack_start(dot, False, False, 0)
+        return box
+
+    def _save_prefs_soon(self):
+        if getattr(self, "_prefs_source", 0):
+            GLib.source_remove(self._prefs_source)
+        self._prefs_source = GLib.timeout_add(600, self._prefs_due)
+
+    def _prefs_due(self):
+        self._prefs_source = 0
+        self._save_prefs()
+        return False
+
     def _choose_kind(self, tool, key, kind):
         """A pen (ballpoint, fountain pen, pencil, marker) or a shape. A pen
-        keeps its place among the widths (fine, medium, bold) of the new pen."""
+        keeps its place along the width slider of the new pen."""
         conf = self.prefs[tool]
         if tool == "pen":
-            old = prefs_mod.STYLE_WIDTHS.get(conf.get("style", "ballpoint"), prefs_mod.PEN_WIDTHS)
-            index = old.index(conf["width"]) if conf.get("width") in old else 1
-            conf["width"] = prefs_mod.STYLE_WIDTHS[kind][index]
+            lo, hi = prefs_mod.width_range("pen", conf)
+            place = (conf.get("width", lo) - lo) / max(1, hi - lo)
+            nlo, nhi = prefs_mod.WIDTH_RANGES[kind]
+            conf["width"] = int(round(nlo + min(1.0, max(0.0, place)) * (nhi - nlo)))
         conf[key] = kind
         self._save_prefs()
         self._build_toolbar()
