@@ -84,6 +84,10 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           cd debs
+          # GitHub serves a file with "~" in its name (a Debian backport's
+          # version, 3~bpo13) as "." (3.bpo13): name the files that way
+          # first, so kite-packages.sha256 lists the names kite-update gets.
+          for f in kite-*~*.deb; do [ -e "$f" ] && mv -v "$f" "${f//\~/.}"; done
           sha256sum kite-*.deb | tee kite-packages.sha256
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --verify-tag --prerelease --latest=false \

@@ -284,7 +284,7 @@ def plan(release, installed=installed_version, is_newer=newer):
         if (have is None and pkg in TAKES_PLACE_OF and installed(TAKES_PLACE_OF[pkg]) is not None
                 and (pkg not in HELD_FOR or installed(HELD_FOR[pkg]) is not None)):
             out.append((pkg, "%s %s" % (TAKES_PLACE_OF[pkg], installed(TAKES_PLACE_OF[pkg])), version, asset))
-        elif have is not None and is_newer(version, have):
+        elif have is not None and is_newer(version, file_version(have)):
             out.append((pkg, have, version, asset))
         elif have is None and pkg in NEEDED_BY:
             new.append((pkg, version, asset))
@@ -303,20 +303,31 @@ def plan(release, installed=installed_version, is_newer=newer):
     return sorted(out, key=lambda x: x[0])
 
 
+def asset_name(name):
+    """A file's name as GitHub serves it: GitHub turns "~" into "." when a
+    file is attached to a release, so a held build of a Debian backport
+    (1.6.3+ds-3~bpo13+1+kite1) is served as ...-3.bpo13+1+kite1..."""
+    return name.replace("~", ".")
+
+
 def checksums(text):
+    """{file name as GitHub serves it: SHA-256}. kite-packages.sha256 lists the
+    names the build gave the files, which may still have "~" (KiteOS 2.4.0)."""
     sums = {}
     for line in text.splitlines():
         parts = line.split()
         if len(parts) == 2 and re.fullmatch(r"[0-9a-f]{64}", parts[0]):
-            sums[parts[1].lstrip("*")] = parts[0]
+            sums[asset_name(parts[1].lstrip("*"))] = parts[0]
     return sums
 
 
 # ---------------------------------------------------------------- packages --
 
 def file_version(version):
-    """The version as it appears in a .deb file name (no epoch)."""
-    return version.split(":", 1)[1] if re.match(r"^\d+:", version or "") else version
+    """The version as it appears in a release's .deb file name: no epoch, and
+    "~" as "." (see asset_name)."""
+    version = version.split(":", 1)[1] if re.match(r"^\d+:", version or "") else version
+    return asset_name(version) if version else version
 
 
 def installed_kite(query=None):

@@ -1324,6 +1324,13 @@ will break the one that we've work on"; then also lxc and bindfs.
   kite-* builds' settings files intact (now done by `purge_replaced`). Android on kite-waydroid: Aurora in its
   window; `am start` of Settings on display 0 got its own window in 0.1 s ("moved task 39 to display 3"); no
   Android sound stream in PipeWire. Shell suite 2761 passed on a clean copy.
+- **Fixed in 2.4.1 (kite-system 1.5.12, 2026-12-18):** the first real `--add` (App Centre, the Fujitsu, from
+  2.4.0) failed with "kite-waydroid_1.6.3+ds-3.bpo13+1+kite1_all.deb: checksum does not match". GitHub turns "~" into
+  "." in a release file's name, while kite-packages.sha256 kept the build's `3~bpo13` names; the bytes matched. Also
+  latent: `plan` compared the served `3.bpo13` with the installed `3~bpo13`, which dpkg sorts as newer, so every
+  update would have offered the held packages again. kite-update now keys the sums by the served name (`asset_name`),
+  `file_version` maps "~" to ".", and `plan` compares in that form; the workflow names the files that way before
+  hashing. All ten files of 2.4.0 verified with the fix (download and checksum, no install).
 - **Not tried:** `--add` of the held packages from a real release, CI's build of them (build-debs.sh in the
   workflow's container), the ISO build leaving them out, a real computer.
 

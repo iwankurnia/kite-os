@@ -845,6 +845,22 @@ check "release choice: tags compare as numbers, malformed tags ignored" ku_py \
     'assert ku.tag_key("v1.6.10") > ku.tag_key("v1.6.9") and ku.tag_key("v2.0.0-rc1") is None and ku.tag_key("2.0.0") is None and ku.tag_key(None) is None'
 check "reads the release checksum list" ku_py \
     'assert ku.checksums("a" * 64 + "  kite-system_1.1.0_all.deb" + chr(10) + "junk line") == {"kite-system_1.1.0_all.deb": "a" * 64}'
+check "a file GitHub renamed (~ served as .) still matches its checksum" ku_py '
+import hashlib
+data = b"waydroid"
+sums = hashlib.sha256(data).hexdigest() + "  kite-waydroid_1.6.3+ds-3~bpo13+1+kite1_all.deb\n"
+asset = {"name": "kite-waydroid_1.6.3+ds-3.bpo13+1+kite1_all.deb", "browser_download_url": "deb"}
+release = {"tag_name": "v2.4.0", "assets": [{"name": ku.SUMS, "browser_download_url": "sums"}, asset]}
+d = ku.Downloads(lambda url, binary=False: data if url == "deb" else sums)
+assert d.deb(release, asset)[0] == data
+assert ku.file_version("1.6.3+ds-3~bpo13+1+kite1") == "1.6.3+ds-3.bpo13+1+kite1"'
+check "an installed backport build is not offered again under the name GitHub serves" ku_py '
+import subprocess
+newer = lambda a, b: subprocess.run(["dpkg", "--compare-versions", a, "gt", b]).returncode == 0
+release = {"assets": [{"name": "kite-waydroid_1.6.3+ds-3.bpo13+1+kite1_all.deb"}]}
+assert ku.plan(release, {"kite-waydroid": "1.6.3+ds-3~bpo13+1+kite1"}.get, newer) == []
+release = {"assets": [{"name": "kite-waydroid_1.6.3+ds-3.bpo13+1+kite2_all.deb"}]}
+assert [p for p, *_ in ku.plan(release, {"kite-waydroid": "1.6.3+ds-3~bpo13+1+kite1"}.get, newer)] == ["kite-waydroid"]'
 check "update source is the KiteOS repository" grep -qx 'REPO=iwankurnia/kite-os' "$REPO/packages/kite-system/etc/kite/update.conf"
 check "rejects unknown options" bash -c "! python3 '$KU' --bogus 2>/dev/null"
 ku_drop='
