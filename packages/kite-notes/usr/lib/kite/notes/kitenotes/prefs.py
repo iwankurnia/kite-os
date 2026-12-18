@@ -2,11 +2,10 @@
 folder is, Touch draws or Pen only, each tool's colour and width, and the
 last notebook. ~/.config/kite/notes.json.
 
-Touch draws / Pen only is kept per computer. It starts as Touch draws; the
-first time a pen writes, Notes switches to Pen only by itself (owner,
-2026-12-18: "automatically detect for pen"; with a note and Undo). Once the
-person has pressed the button, only the button changes it (OneNote's "Draw
-with Touch" is often reported to switch back by itself; this one never does)."""
+Touch draws / Pen only is kept per computer. It starts as Touch draws;
+whenever a pen writes, Notes switches to Pen only by itself (owner,
+2026-12-19: "every time a pen writes"; the first time in a session with a
+note and Undo). Choosing Touch lasts until the pen writes again."""
 import copy
 import json
 import os
@@ -15,18 +14,30 @@ PEN_COLOURS = ("#1b1b1f", "#1d3a8a", "#c62828", "#2e7d32", "#ef6c00", "#7b1fa2")
 HIGHLIGHTER_COLOURS = ("#ffd600", "#7cf27c", "#ff80ab", "#80d8ff", "#ffab40")
 TEXT_COLOURS = PEN_COLOURS
 PEN_WIDTHS = (30, 50, 90)               # model units (0.30, 0.50, 0.90 mm)
+SHAPE_KINDS = (("line", "Line", "kite-notes-line-symbolic"),
+               ("arrow", "Arrow", "kite-notes-arrow-symbolic"),
+               ("rectangle", "Rectangle", "kite-notes-rectangle-symbolic"),
+               ("ellipse", "Ellipse", "kite-notes-ellipse-symbolic"),
+               ("triangle", "Triangle", "kite-notes-triangle-symbolic"))
+PEN_STYLES = (("ballpoint", "Ballpoint pen", "kite-notes-ballpoint-symbolic"),
+              ("fountain", "Fountain pen", "kite-notes-fountain-symbolic"),
+              ("pencil", "Pencil", "kite-notes-pencil-symbolic"),
+              ("marker", "Marker", "kite-notes-marker-symbolic"))
+# each pen's three widths (fine, medium, bold), model units
+STYLE_WIDTHS = {"ballpoint": (30, 50, 90), "fountain": (40, 70, 120), "pencil": (45, 65, 100),
+                "marker": (120, 200, 320)}
 HIGHLIGHTER_WIDTHS = (300, 500, 800)
 ERASER_SIZES = (150, 350, 800)          # radius, model units
 
 DEFAULTS = {
     "folder": None,                     # None: ~/Documents/Notes
     "mode": "touch",                    # "touch": a finger writes; "pen": a finger moves the page
-    "mode_chosen": False,               # True once the person pressed the toggle: never switched for them again
     "tool": "pen",
-    "pen": {"colour": PEN_COLOURS[1], "width": PEN_WIDTHS[1]},
+    "pen": {"colour": PEN_COLOURS[1], "width": PEN_WIDTHS[1], "style": "ballpoint"},
     "highlighter": {"colour": HIGHLIGHTER_COLOURS[0], "width": HIGHLIGHTER_WIDTHS[1]},
     "eraser": {"mode": "stroke", "size": ERASER_SIZES[1]},
     "text": {"colour": TEXT_COLOURS[0], "size": 140, "bold": False},
+    "shape": {"kind": "rectangle", "colour": PEN_COLOURS[1], "width": PEN_WIDTHS[1]},
     "sync": True,                       # commit and push when the folder is a git repository
     "last": None,                       # the notebook open when the app was closed
     "zoom": {},                         # notebook id -> zoom
@@ -64,8 +75,12 @@ def load():
                 prefs[key] = value
     if prefs["mode"] not in ("touch", "pen"):
         prefs["mode"] = "touch"
-    if prefs["tool"] not in ("pen", "highlighter", "eraser", "lasso", "text"):
+    if prefs["tool"] not in ("pen", "highlighter", "eraser", "lasso", "shape", "text"):
         prefs["tool"] = "pen"
+    if prefs["shape"].get("kind") not in [k for k, _n, _i in SHAPE_KINDS]:
+        prefs["shape"]["kind"] = "rectangle"
+    if prefs["pen"].get("style") not in STYLE_WIDTHS:
+        prefs["pen"]["style"] = "ballpoint"
     if prefs["eraser"].get("mode") not in ("stroke", "partial"):
         prefs["eraser"]["mode"] = "stroke"
     return prefs

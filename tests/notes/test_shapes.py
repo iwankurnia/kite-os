@@ -190,3 +190,21 @@ def test_tiny_strokes_and_empty_input():
     assert shapes.recognise(small) is None
     assert shapes.recognise([]) is None
     assert shapes.recognise([0, 0, 100, 5000, 0, 100]) is None
+
+
+def test_dragged_shapes_are_clean_strokes():
+    """The Shapes tool (kitenotes.shapes.make): each kind spans the box dragged."""
+    from kitenotes import shapes as sh
+    for kind in sh.KINDS:
+        pts = sh.make(kind, 1000, 2000, 6000, 5000, width=50)
+        assert pts and len(pts) % 3 == 0, kind
+        xs, ys = pts[0::3], pts[1::3]
+        if kind in ("line", "arrow"):
+            assert (xs[0], ys[0]) == (1000, 2000), kind           # from the press
+            assert (6000, 5000) in list(zip(xs, ys)), kind        # to the lift
+        else:
+            assert min(xs) >= 999 and max(xs) <= 6001 and min(ys) >= 1999 and max(ys) <= 5001, kind
+            assert (xs[0], ys[0]) == (xs[-1], ys[-1]), kind       # closed
+    assert sh.make("rectangle", 1000, 1000, 1050, 1050) is None      # under 1 mm: nothing
+    rect = sh.make("rectangle", 6000, 5000, 1000, 2000)               # dragged backwards: the same box
+    assert min(rect[0::3]) == 1000 and max(rect[1::3]) == 5000

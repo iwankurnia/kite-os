@@ -132,3 +132,15 @@ def test_list_ignores_other_folders(tmp):
         f.write("{not json")
     model.create(tmp, "Real")
     assert [n.title for n in model.list_notebooks(tmp)] == ["Real"]
+
+
+def test_prefs_pen_style_and_shape_defaults(tmp):
+    import json, os
+    from kitenotes import prefs
+    os.makedirs(os.path.dirname(prefs.path()), exist_ok=True)
+    with open(prefs.path(), "w") as f:
+        json.dump({"pen": {"style": "quill"}, "shape": {"kind": "hexagon"}, "tool": "shape"}, f)
+    loaded = prefs.load()
+    assert loaded["pen"]["style"] == "ballpoint" and loaded["shape"]["kind"] == "rectangle"
+    assert loaded["tool"] == "shape"
+    os.unlink(prefs.path())

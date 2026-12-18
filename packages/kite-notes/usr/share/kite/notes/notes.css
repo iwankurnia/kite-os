@@ -56,3 +56,15 @@ textview.kite-notes-editor { border: 1px dashed alpha(@kite_accent, 0.7); border
 .kite-notes-sync-where { font-size: 0.85em; }
 .kite-notes-field-label { font-weight: 600; }
 .kite-notes-error { color: @kite_danger_text; }
+
+/* the tools down the left of the page on a narrow window: a floating pill like the options bar */
+box.kite-pill-group.kite-notes-rail {
+    background-color: alpha(@kite_surface, 0.96);
+    border: 1px solid @kite_line;
+    border-radius: 999px;
+    padding: 4px;
+    box-shadow: 0 1px 4px alpha(black, 0.10);
+}
+box.kite-pill-group.kite-notes-rail > button { border-radius: 999px; min-width: 34px; min-height: 34px; padding: 0; }
+box.kite-pill-group.kite-notes-rail > button:checked { background-color: @kite_accent_soft; color: @kite_accent; box-shadow: none; }
+.kite-notes-toolbar button.kite-notes-kind:checked { background-color: @kite_accent_soft; color: @kite_accent; }

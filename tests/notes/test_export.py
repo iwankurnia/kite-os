@@ -172,3 +172,31 @@ def test_parse_pages():
             assert str(err)
         else:
             raise AssertionError("accepted %r" % bad)
+
+
+def test_pen_styles_draw_differently(tmp):
+    """Ballpoint, fountain pen, pencil and marker: the same stroke, four looks;
+    a stroke written before pen styles keeps the old look."""
+    import cairo as _cairo
+    from kitenotes import render as _render
+    pts = []
+    for i in range(60):
+        pts += [500 + i * 100, 1000, 20 + i * 4]               # pressure rising along the stroke
+    inked = {}
+    for style in (None, "ballpoint", "fountain", "pencil", "marker"):
+        surface = _cairo.ImageSurface(_cairo.FORMAT_RGB24, 300, 60)
+        cr = _cairo.Context(surface)
+        cr.set_source_rgb(1, 1, 1)
+        cr.paint()
+        item = {"type": "stroke", "tool": "pen", "colour": "#000000", "width": 80, "points": pts}
+        if style:
+            item["pen"] = style
+        _render.draw_stroke(cr, item, 4.0)
+        surface.flush()
+        data = bytes(surface.get_data())
+        inked[style] = sum(1 for i in range(0, len(data), 4) if data[i] < 128)
+    assert inked["fountain"] != inked["ballpoint"] != inked["marker"]
+    assert inked["pencil"] < inked["ballpoint"]             # graphite: grain lets paper through
+    assert all(v > 0 for v in inked.values())
+    assert _render.width_factor(0, "marker") == _render.width_factor(255, "marker")
+    assert _render.width_factor(255, "fountain") > 3 * _render.width_factor(0, "fountain")

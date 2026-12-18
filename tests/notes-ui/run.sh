@@ -26,6 +26,7 @@ for theme in "$HOME"/.local/share/themes/*; do [ -e "$theme" ] && ln -s "$theme"
 export HOME=$SANDBOX/home XDG_CONFIG_HOME=$SANDBOX/home/.config XDG_DATA_HOME=$SANDBOX/home/.local/share
 export XDG_CACHE_HOME=$SANDBOX/home/.cache XDG_RUNTIME_DIR=$SANDBOX/run GIT_CONFIG_GLOBAL=$SANDBOX/home/.gitconfig
 export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman
+export KITE_NOTES_INPUTS=touch,pen          # a headless compositor has neither; the drives say which they test
 unset WAYLAND_DISPLAY DISPLAY
 failed=0
 for drive in drive drive_paths drive_sync; do

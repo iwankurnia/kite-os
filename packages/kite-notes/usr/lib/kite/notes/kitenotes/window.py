@@ -25,6 +25,7 @@ TOOLS = (("pen", "Pen", "kite-notes-pen-symbolic"),
          ("highlighter", "Highlighter", "kite-notes-highlighter-symbolic"),
          ("eraser", "Eraser", "kite-notes-eraser-symbolic"),
          ("lasso", "Lasso", "kite-notes-lasso-symbolic"),
+         ("shape", "Shapes", "kite-notes-shapes-symbolic"),
          ("text", "Text", "kite-notes-text-symbolic"))
 TEXT_SIZE_NAMES = (("Normal", 110), ("Large", 140), ("Heading", 200), ("Title", 280))
 
@@ -51,6 +52,7 @@ class NotesWindow(kiteui.Window):
         self.saved_items = {}           # page id -> items as last written (the base of an in-memory merge)
         self.saved_nb = None
         self.thumbs = {}                # page id -> (version, surface)
+        self.thumb_stale = set()        # pages whose side-column picture waits for the next save
         self.clip = []                  # copied page items
         self.keys = {}                  # notebook id -> key of an encrypted notebook opened this session (memory only)
         self.filter = "all"
@@ -90,6 +92,17 @@ class NotesWindow(kiteui.Window):
         self.canvas.set_selbar(self._selection_bar())
         self.canvas.add_overlay(self._pen_note())
         self.main_stack.add_named(self.canvas, "notebook")
+        # the strip of tools down the left of the page on a narrow window
+        self.rail = self._icon_group(TOOLS, self._tool_chosen, self.prefs["tool"])
+        self.rail.set_orientation(Gtk.Orientation.VERTICAL)
+        kiteui.add_class(self.rail, "kite-notes-rail")
+        self.rail.set_halign(Gtk.Align.START)
+        self.rail.set_valign(Gtk.Align.CENTER)
+        self.rail.set_margin_start(8)
+        self.rail.show_all()
+        self.rail.set_no_show_all(True)
+        self.rail.hide()
+        self.canvas.add_overlay(self.rail)
         self.layout = kiteui.SideLayout(self, side, self.main_stack, tooltip="Notebooks and pages")
         self.add(self.layout)
 
@@ -98,43 +111,21 @@ class NotesWindow(kiteui.Window):
         self.redo_button = _icon_button("edit-redo-symbolic", "Redo (Ctrl+Shift+Z)", lambda: self.canvas.redo())
         self.header.pack_start(self.undo_button)
         self.header.pack_start(self.redo_button)
-        # the tools in the title bar, in three sizes: names and icons, icons only,
-        # one button with the chosen tool (a Squeezer shows the first that fits,
-        # and its smallest sets the window's minimum: the window can always narrow)
+        # the tools in the title bar: names and icons, icons only, or (a narrow
+        # window, owner 2026-12-19) nothing there and a vertical strip down the
+        # left of the page instead. A Squeezer shows the first that fits; its
+        # smallest (nothing) sets the window's minimum, so the window can narrow.
         self.tools = kiteui.pill_group(TOOLS, on_change=self._tool_chosen, active=self.prefs["tool"])
-        self.tools_icons = kiteui.pill_group([(k, "", i) for k, _n, i in TOOLS], on_change=self._tool_chosen,
-                                             active=self.prefs["tool"])
+        self.tools_icons = self._icon_group(TOOLS, self._tool_chosen, self.prefs["tool"])
         for group in (self.tools, self.tools_icons):
             kiteui.add_class(group, "kite-notes-tools")
-        for button in self.tools_icons.get_children():
-            inner = button.get_child()
-            if isinstance(inner, Gtk.Box):
-                inner.get_children()[1].destroy()          # the empty label
-            button.set_tooltip_text(next(t[1] for t in TOOLS if t[0] == button.kite_item))
+        self.tools_none = Gtk.Box()
+        tools_box = kiteui.Squeezer(self.tools, self.tools_icons, self.tools_none)
+        self.tools_squeezer = tools_box
         self.search = kiteui.search_entry("Search notes")
         self.search.set_size_request(160, -1)
         self.search.set_width_chars(28)
         self.search.connect("search-changed", lambda *_: self._search_changed())
-        # a narrow window: one button with the chosen tool, its menu lists all five
-        self.tool_menu = Gtk.MenuButton()
-        kiteui.add_class(self.tool_menu, "kite-round", "flat")
-        self.tool_menu.set_tooltip_text("Tools")
-        self.tool_menu_image = kiteui.icon_image(dict((t[0], t[2]) for t in TOOLS)[self.prefs["tool"]])
-        self.tool_menu.add(self.tool_menu_image)
-        menu = Gtk.Menu()
-        kiteui.add_class(menu, "kite-menu")
-        for key, name, icon in TOOLS:
-            entry = Gtk.MenuItem()
-            line = Gtk.Box(spacing=10)
-            line.pack_start(kiteui.icon_image(icon), False, False, 0)
-            line.pack_start(kiteui.label(name), True, True, 0)
-            entry.add(line)
-            entry.connect("activate", lambda _e, k=key: self._tool_chosen(k))
-            menu.append(entry)
-        menu.show_all()
-        self.tool_menu.set_popup(menu)
-        self.tool_menu.set_valign(Gtk.Align.CENTER)
-        tools_box = kiteui.Squeezer(self.tools, self.tools_icons, self.tool_menu)
         self.centre = Gtk.Stack()
         self.centre.set_hhomogeneous(False)
         self.centre.add_named(self.search, "library")
@@ -143,13 +134,18 @@ class NotesWindow(kiteui.Window):
 
         self.more_button = _icon_button("view-more-symbolic", "More", self._more_menu)
         self.header.pack_end(self.more_button)
-        # Touch draws / Pen only: with its words while there is room, its icon alone otherwise
-        self.mode_full = kiteui.pill_button("Touch draws", icon="kite-notes-touch-symbolic")
-        self.mode_icon = kiteui.round_button("kite-notes-touch-symbolic", flat=False)
-        for button in (self.mode_full, self.mode_icon):
-            kiteui.add_class(button, "kite-notes-mode")
-            button.connect("clicked", lambda *_: self._toggle_mode())
-        self.mode_button = kiteui.Squeezer(self.mode_full, self.mode_icon)
+        # Pen only: one round toggle with the pen icon, lit while only the pen
+        # writes (owner, 2026-12-19: "pen active or not", "icon only is ok");
+        # its tooltip says what it does; greyed out on a computer without a touch
+        # screen or without a pen
+        self.mode_icons = Gtk.ToggleButton()
+        self.mode_icons.add(kiteui.icon_image("kite-notes-pen-symbolic"))
+        kiteui.add_class(self.mode_icons, "kite-notes-mode", "kite-notes-mode-icon", "kite-pill")
+        self.mode_icons.set_valign(Gtk.Align.CENTER)
+        self.mode_icons.set_active(self.prefs["mode"] == "pen")
+        self.mode_icons.connect("toggled", self._pen_toggled)
+        self.mode_full = self.mode_icons            # (one button: the names the rest of the code uses)
+        self.mode_button = self.mode_icons
         self.mode_button.set_valign(Gtk.Align.CENTER)
         self.header.pack_end(self.mode_button)
         self.image_button = _icon_button("insert-image-symbolic", "Insert a picture", self.insert_picture)
@@ -164,9 +160,11 @@ class NotesWindow(kiteui.Window):
         self.connect("key-press-event", self._key)
         self.connect("delete-event", self._closing)
         self.connect("size-allocate", lambda *_: self._fit_header())
+        self.tools_squeezer.connect("size-allocate", lambda *_: GLib.idle_add(self._rail_check))
         self.layout.show_all()
         self.header.show_all()
         self._show_mode()
+        self._watch_devices()
         self._build_toolbar()
         self._start_sync()
         self.show_library()
@@ -609,11 +607,21 @@ class NotesWindow(kiteui.Window):
             surface = cr.get_target().create_similar_image(cairo.FORMAT_RGB24, int(w * factor), int(h * factor))
             surface.set_device_scale(factor, factor)
             scr = cairo.Context(surface)
-            try:
-                render.draw_page(scr, nb, pid, k)
-            except Exception:           # noqa: BLE001
-                scr.set_source_rgb(1, 1, 1)
+            big = self.canvas.cached_page(pid)
+            if big is not None:
+                # the page as the canvas shows it, made small: one paint, however
+                # much is written on it (drawing it again grew with every stroke)
+                picture, big_scale = big
+                scr.scale(k / big_scale, k / big_scale)
+                scr.set_source_surface(picture, 0, 0)
+                scr.get_source().set_filter(cairo.FILTER_GOOD)
                 scr.paint()
+            else:
+                try:
+                    render.draw_page(scr, nb, pid, k)
+                except Exception:           # noqa: BLE001
+                    scr.set_source_rgb(1, 1, 1)
+                    scr.paint()
             cached = (version, surface)
             self.thumbs[pid] = cached
         cr.set_source_rgba(0, 0, 0, 0.12)
@@ -704,8 +712,14 @@ class NotesWindow(kiteui.Window):
     def _page_edited(self, pid):
         self.dirty.add(pid)
         self._schedule_save()
+        # the page's picture in the side column follows at the save (1.5 s after
+        # the last change), not after every stroke: drawing it is the whole page
+        self.thumb_stale.add(pid)
+
+    def _refresh_thumbs(self):
+        stale, self.thumb_stale = self.thumb_stale, set()
         for row in self.thumb_list.get_children():
-            if getattr(row, "page_id", None) == pid:
+            if getattr(row, "page_id", None) in stale:
                 row.area.queue_draw()
 
     def _pages_changed(self, current=None):
@@ -775,6 +789,7 @@ class NotesWindow(kiteui.Window):
             GLib.source_remove(self.save_source)
             self.save_source = 0
         nb = self.nb
+        self._refresh_thumbs()
         if not nb or not (self.dirty or self.dirty_nb):
             return
         written = False
@@ -825,26 +840,53 @@ class NotesWindow(kiteui.Window):
             self.syncer.saved(paths, self._message_for(self.nb, None))
 
     # ================================================================ tools
+    @staticmethod
+    def _icon_group(items, on_change, active):
+        """A pill group of icons only, the names as tooltips."""
+        group = kiteui.pill_group([(k, "", i) for k, _n, i in items], on_change=on_change, active=active)
+        for button in group.get_children():
+            inner = button.get_child()
+            if isinstance(inner, Gtk.Box):
+                inner.get_children()[1].destroy()          # the empty label
+            button.set_tooltip_text(next(n for k, n, _i in items if k == button.kite_item))
+        return group
+
     def _tool_chosen(self, tool):
         self.canvas.finish_text()
         if tool != "lasso":
             self.canvas.clear_selection()
         self.prefs["tool"] = tool
         self._save_prefs()
-        for group in (self.tools, self.tools_icons):
+        for group in (self.tools, self.tools_icons, self.rail):
             if group.get_active_id() != tool:
                 group.set_active_id(tool)
-        self.tool_menu_image.set_from_icon_name(dict((t[0], t[2]) for t in TOOLS)[tool], Gtk.IconSize.BUTTON)
         self._build_toolbar()
 
     def _build_toolbar(self):
         for child in self.toolbar.get_children():
             self.toolbar.remove(child)
         tool = self.prefs["tool"]
-        conf = self.prefs.get(tool) if tool in ("pen", "highlighter", "eraser", "text") else None
-        if tool in ("pen", "highlighter"):
-            colours = prefs_mod.PEN_COLOURS if tool == "pen" else prefs_mod.HIGHLIGHTER_COLOURS
-            widths = prefs_mod.PEN_WIDTHS if tool == "pen" else prefs_mod.HIGHLIGHTER_WIDTHS
+        conf = self.prefs.get(tool) if tool in ("pen", "highlighter", "eraser", "text", "shape") else None
+        if tool in ("pen", "shape"):    # which pen, or which shape, first
+            if tool == "pen":
+                kinds, key, chosen = prefs_mod.PEN_STYLES, "style", conf.get("style", "ballpoint")
+            else:
+                kinds, key, chosen = prefs_mod.SHAPE_KINDS, "kind", conf.get("kind", "rectangle")
+            for kind, name, icon in kinds:
+                button = Gtk.ToggleButton()
+                button.add(kiteui.icon_image(icon))
+                kiteui.add_class(button, "kite-round", "flat", "kite-notes-kind")
+                button.set_tooltip_text(name)
+                button.set_active(kind == chosen)
+                button.connect("clicked", lambda _b, k=kind, t=tool, f=key: self._choose_kind(t, f, k))
+                self.toolbar.pack_start(button, False, False, 0)
+            self.toolbar.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 2)
+        if tool in ("pen", "highlighter", "shape"):
+            colours = prefs_mod.HIGHLIGHTER_COLOURS if tool == "highlighter" else prefs_mod.PEN_COLOURS
+            if tool == "pen":
+                widths = prefs_mod.STYLE_WIDTHS.get(conf.get("style", "ballpoint"), prefs_mod.PEN_WIDTHS)
+            else:
+                widths = prefs_mod.HIGHLIGHTER_WIDTHS if tool == "highlighter" else prefs_mod.PEN_WIDTHS
             for colour in colours:
                 self.toolbar.pack_start(dialogs.colour_dot(colour, colour == conf["colour"],
                                                            lambda c=colour: self._set_conf(tool, colour=c)),
@@ -884,6 +926,18 @@ class NotesWindow(kiteui.Window):
                                                  "kite-muted"), False, False, 6)
         self.toolbar.show_all()
 
+    def _choose_kind(self, tool, key, kind):
+        """A pen (ballpoint, fountain pen, pencil, marker) or a shape. A pen
+        keeps its place among the widths (fine, medium, bold) of the new pen."""
+        conf = self.prefs[tool]
+        if tool == "pen":
+            old = prefs_mod.STYLE_WIDTHS.get(conf.get("style", "ballpoint"), prefs_mod.PEN_WIDTHS)
+            index = old.index(conf["width"]) if conf.get("width") in old else 1
+            conf["width"] = prefs_mod.STYLE_WIDTHS[kind][index]
+        conf[key] = kind
+        self._save_prefs()
+        self._build_toolbar()
+
     def _set_conf(self, tool, **changes):
         self.prefs[tool].update(changes)
         self._save_prefs()
@@ -897,9 +951,17 @@ class NotesWindow(kiteui.Window):
             self.canvas.change_selection(lambda items: edit.recolour(items, changes["colour"]))
         self._build_toolbar()
 
+    def _mode_chosen(self, mode):
+        if mode != self.prefs["mode"]:
+            self._toggle_mode()
+
+    def _pen_toggled(self, button):
+        if getattr(self, "_syncing_mode", False):
+            return
+        self._mode_chosen("pen" if button.get_active() else "touch")
+
     def _toggle_mode(self):
         self.prefs["mode"] = "pen" if self.prefs["mode"] == "touch" else "touch"
-        self.prefs["mode_chosen"] = True        # from now on only the button changes it
         self._save_prefs()
         self._hide_pen_note()
         self._show_mode()
@@ -921,13 +983,29 @@ class NotesWindow(kiteui.Window):
         self.pen_revealer.add(box)
         self.pen_revealer.show_all()
         self.pen_revealer.set_reveal_child(False)
+        # hidden, it must not be there at all: a crossfading revealer keeps its
+        # size, and over the page it swallowed the pen's presses at the foot
+        # of the page (owner, 2026-12-19: "I cannot start stroke from there")
+        self.pen_revealer.hide()
+        self.pen_revealer.set_no_show_all(True)
+        self.pen_revealer.connect("notify::child-revealed", self._pen_note_settled)
         self.pen_note_source = 0
         return self.pen_revealer
 
+    def _pen_note_settled(self, revealer, _param):
+        if not revealer.get_reveal_child() and not revealer.get_child_revealed():
+            revealer.hide()
+
     def _pen_found(self):
+        """The pen wrote while Touch was chosen: Pen only, at once. The note says
+        so the first time in a session only (after that the switch shows it)."""
         self.prefs["mode"] = "pen"
         self._save_prefs()
         self._show_mode()
+        if getattr(self, "_pen_note_shown", False):
+            return
+        self._pen_note_shown = True
+        self.pen_revealer.show()
         self.pen_revealer.set_reveal_child(True)
         if self.pen_note_source:
             GLib.source_remove(self.pen_note_source)
@@ -944,21 +1022,71 @@ class NotesWindow(kiteui.Window):
     def _show_mode(self):
         in_nb = self.nb is not None
         pen = self.prefs["mode"] == "pen"
-        icon = "kite-notes-pen-symbolic" if pen else "kite-notes-touch-symbolic"
-        box = self.mode_full.get_child()
-        image, words = box.get_children() if isinstance(box, Gtk.Box) else (None, None)
-        if image is not None:
-            image.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
-            words.set_text("Pen only" if pen else "Touch draws")
-        self.mode_icon.get_child().set_from_icon_name(icon, Gtk.IconSize.BUTTON)
-        tip = ("Pen only: only the pen writes; a finger moves the page. Press for Touch draws."
-               if pen else "Touch draws: a finger writes too; two fingers move the page. Press for Pen only.")
-        self.mode_full.set_tooltip_text(tip)
-        self.mode_icon.set_tooltip_text(tip)
+        self._syncing_mode = True
+        if self.mode_icons.get_active() != pen:
+            self.mode_icons.set_active(pen)
+        self._syncing_mode = False
+        self._devices_changed()
         self.mode_button.set_visible(in_nb)
         self.new_button.set_visible(not in_nb)
         self._header_width = None
         self._apply_header(self.get_allocated_width())
+
+    # -- which computer is this: touch screen, pen --
+    def _watch_devices(self):
+        """Follow the touch screens and pens of this computer (plugged in, out):
+        GdkSeat's signals, no polling."""
+        seat = Gdk.Display.get_default().get_default_seat() if Gdk.Display.get_default() else None
+        if seat is not None:
+            seat.connect("device-added", lambda *_: self._devices_changed())
+            seat.connect("device-removed", lambda *_: self._devices_changed())
+        self._devices_changed()
+
+    @staticmethod
+    def input_kinds():
+        """(has a touch screen, has a pen). KITE_NOTES_INPUTS ("touch,pen",
+        "", ...) stands in for the hardware in tests."""
+        forced = os.environ.get("KITE_NOTES_INPUTS")
+        if forced is not None:
+            kinds = {k.strip() for k in forced.split(",")}
+            return "touch" in kinds, "pen" in kinds
+        display = Gdk.Display.get_default()
+        seat = display.get_default_seat() if display else None
+        if seat is None:
+            return False, False
+        touch = bool(seat.get_capabilities() & Gdk.SeatCapabilities.TOUCH)
+        pen = False
+        for device in seat.get_slaves(Gdk.SeatCapabilities.ALL_POINTING):
+            if device.get_source() in (Gdk.InputSource.PEN, Gdk.InputSource.ERASER, Gdk.InputSource.TOUCHSCREEN):
+                if device.get_source() == Gdk.InputSource.TOUCHSCREEN:
+                    touch = True
+                else:
+                    pen = True
+        if not pen:
+            pen = bool(seat.get_slaves(Gdk.SeatCapabilities.TABLET_STYLUS))
+        return touch, pen
+
+    def _devices_changed(self):
+        if not hasattr(self, "mode_full"):
+            return
+        touch, pen = self.input_kinds()
+        self.canvas.pen_available = pen
+        both = touch and pen
+        if both:
+            tip = ("Pen only: only the pen writes and a finger moves the page. Off: a finger writes too, "
+                   "two fingers move the page. The pen turns it on when it writes.")
+        elif not pen and not touch:
+            tip = "This computer has no touch screen or pen: the mouse writes."
+        elif not pen:
+            tip = "This computer has no pen: a finger writes."
+        else:
+            tip = "This computer has no touch screen: the pen writes."
+        self._syncing_mode = True
+        self.mode_icons.set_sensitive(both)
+        self.mode_icons.set_tooltip_text(tip)
+        # greyed out it shows what is in force (a finger writes), not the saved choice
+        self.mode_icons.set_active(both and self.prefs["mode"] == "pen")
+        self._syncing_mode = False
 
     def _fit_header(self):
         """Insert picture (it stays in More) and Redo leave the title bar on a
@@ -973,8 +1101,15 @@ class NotesWindow(kiteui.Window):
     def _apply_header(self, width):
         in_nb = self.nb is not None
         self.redo_button.set_visible(in_nb and width >= 480)
+        # the strip down the page while the title bar has no room for the tools
+        GLib.idle_add(self._rail_check)
         self.undo_button.set_visible(in_nb)
         self.image_button.set_visible(in_nb and width >= 700)
+        return False
+
+    def _rail_check(self):
+        squeezed = self.tools_squeezer.shown_child is self.tools_none
+        self.rail.set_visible(self.nb is not None and squeezed)
         return False
 
     def _update_state(self):

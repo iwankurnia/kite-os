@@ -319,3 +319,42 @@ def recognise(points):
         kind, pts = found
         return {"kind": kind, "points": _flat(pts, pressure)}
     return None
+
+
+# ------------------------------------------------------------- drawn shapes --
+KINDS = ("line", "arrow", "rectangle", "ellipse", "triangle")
+
+
+def make(kind, x0, y0, x1, y1, pressure=128, width=50):
+    """The Shapes tool (owner, 2026-12-19: "insert shape like preview apps"):
+    KIND dragged from (x0, y0) to (x1, y1), in model units, as the flat
+    [x, y, p, ...] points of an ordinary stroke (the lasso, the erasers and
+    undo treat it like any ink). Lines and arrows run from the press to the
+    lift; the others fill the box between them. None when it is too small."""
+    if max(abs(x1 - x0), abs(y1 - y0)) < model.UNIT:          # under 1 mm
+        return None
+    if kind == "line":
+        return _flat([(x0, y0), (x1, y1)], pressure)
+    if kind == "arrow":
+        length = math.hypot(x1 - x0, y1 - y0)
+        ux, uy = (x1 - x0) / length, (y1 - y0) / length
+        head = min(length * 0.4, max(3 * model.UNIT, width * 6))
+        angle = math.radians(28)
+        barbs = []
+        for s in (1, -1):
+            barbs.append((x1 - head * (math.cos(angle) * ux - s * math.sin(angle) * uy),
+                          y1 - head * (math.cos(angle) * uy + s * math.sin(angle) * ux)))
+        return _polygon_points([(x0, y0), (x1, y1), barbs[0], (x1, y1), barbs[1]], pressure, closed=False)
+    left, right, top, bottom = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
+    if kind == "rectangle":
+        return _polygon_points([(left, top), (right, top), (right, bottom), (left, bottom)], pressure)
+    if kind == "triangle":
+        return _polygon_points([((left + right) / 2, top), (right, bottom), (left, bottom)], pressure)
+    if kind == "ellipse":
+        cx, cy, a, b = (left + right) / 2, (top + bottom) / 2, (right - left) / 2, (bottom - top) / 2
+        count = max(48, min(360, int(math.ceil(math.pi * math.sqrt(max(a, b, 1) / 4)))))
+        pts = [(cx + a * math.cos(2 * math.pi * i / count), cy + b * math.sin(2 * math.pi * i / count))
+               for i in range(count)]
+        pts.append(pts[0])
+        return _flat(pts, pressure)
+    return None

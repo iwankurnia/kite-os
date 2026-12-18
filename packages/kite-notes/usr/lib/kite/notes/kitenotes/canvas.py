@@ -7,8 +7,9 @@ Input (owner's design, 2026-12-18):
   taken back when the second arrives). While a pen is near the screen, or
   was lifted under PALM_MS ago, a finger does not write: a palm resting on
   the screen leaves no marks.
-- The first pen stroke switches Touch draws to Pen only by itself, until the
-  person has pressed the toggle once (then only the toggle changes it).
+- Whenever the pen writes, Touch draws becomes Pen only by itself (owner,
+  2026-12-19: "every time a pen writes"); choosing Touch on the switch lasts
+  until the pen writes again.
   The palm guard lasts PALM_MS after the last pen event (hovering sends them).
 - Pen only: only a pen (or the mouse) writes; one finger moves the page,
   two fingers move and zoom; a quick tap still places or picks a text box
@@ -32,6 +33,8 @@ import time
 import cairo
 from gi.repository import Gdk, GLib, Gtk
 
+import kiteui
+
 from . import edit, model, render, shapes
 
 PPMM = 96 / 25.4                        # screen pixels per millimetre at 100 %
@@ -48,6 +51,7 @@ MIN_STEP_UNITS = 15                     # 0.15 mm between kept samples
 TAP_MS, TAP_SLOP = 300, 12
 UNDO_LIMIT = 200
 HANDLE = 14                             # px: the resize handle of a selection
+SETTLE_MS = 200                         # after the last move or zoom step, the page is drawn sharp again
 
 
 def _now():
@@ -81,6 +85,7 @@ class Canvas(Gtk.Overlay):
         self.next_seq = 0
         self.gesture = None             # two-finger move/zoom
         self.pen_seen_at = 0            # the last pen event (press, move, hover, lift): the palm guard
+        self.pen_available = True       # False on a computer without a pen: Touch draws whatever was chosen
         self.selection = None           # {"page": id, "ids": set}
         self.undo_stack, self.redo_stack = [], []
         self.editing = None             # {"page", "item", "new"} while a text box is typed in
@@ -268,7 +273,29 @@ class Canvas(Gtk.Overlay):
             self.sy = y
         self._after_scroll()
 
+    # -- moving (scrolling, panning, zooming): the pictures we have, stretched --
+    # (owner, 2026-12-19: "zoom is laggy when page full": every step of a pinch
+    # drew the whole page again at the new size; now the page's picture is
+    # stretched while it moves, and drawn sharp once, SETTLE_MS after it stops)
+    def _moving(self):
+        return _now() < getattr(self, "_moving_until", 0)
+
+    def _mark_moving(self):
+        self._moving_until = _now() + SETTLE_MS
+        if not getattr(self, "_settle_source", 0):
+            self._settle_source = GLib.timeout_add(SETTLE_MS, self._settled)
+
+    def _settled(self):
+        left = getattr(self, "_moving_until", 0) - _now()
+        if left > 5:                    # moved again meanwhile: wait for the rest
+            self._settle_source = GLib.timeout_add(int(left) + 1, self._settled)
+            return False
+        self._settle_source = 0
+        self.area.queue_draw()          # now sharp, at the size it stopped at
+        return False
+
     def scroll_by(self, dx, dy):
+        self._mark_moving()
         self.sx += dx
         self.sy += dy
         self._clamp()
@@ -350,6 +377,7 @@ class Canvas(Gtk.Overlay):
         vx = vw / 2 if vx is None else vx
         vy = vh / 2 if vy is None else vy
         pid, (ux, uy) = self.page_at(vx, vy, near=True)
+        self._mark_moving()
         self.zoom = zoom
         self._relayout()
         if pid:
@@ -366,27 +394,82 @@ class Canvas(Gtk.Overlay):
         self.set_zoom(self._fit_zoom(vw))
 
     # ------------------------------------------------------------- drawing --
-    def _page_surface(self, cr, pid, w, h):
+    def _page_surface(self, cr, pid, w, h, moving=False):
+        """(picture, its scale) of a page. At the current zoom when it fits in
+        CACHE_PIXELS; a page bigger than that (zoomed far in) is kept smaller.
+        While MOVING, a picture of the right contents at another zoom is used
+        as it is (stretched) rather than drawn again."""
         scale = self.scale
         version = (self.versions.get(pid, 0), frozenset(self._skip_ids(pid)))
         cached = self.cache.get(pid)
-        if cached and cached[0] == scale and cached[1] == version:
-            return cached[2]
         factor = self.area.get_scale_factor()
-        if w * h * factor * factor > CACHE_PIXELS:
-            return None
-        surface = cr.get_target().create_similar_image(cairo.FORMAT_RGB24, int(math.ceil(w * factor)),
-                                                       int(math.ceil(h * factor)))
+        fits = w * h * factor * factor <= CACHE_PIXELS
+        want = scale if fits else scale * math.sqrt(CACHE_PIXELS / (w * h * factor * factor))
+        if cached and cached[1] == version and (abs(cached[0] - want) < 1e-6 or moving):
+            return cached[2], cached[0], False
+        if cached and cached[1] == version:
+            # the right contents at another zoom (a zoom has just stopped): the
+            # sharp picture is drawn on a worker thread while this one is shown
+            # stretched, so the app keeps reading the pen's events (Wayfire
+            # drops an app that stops reading for about half a second)
+            self._render_later(pid, want, version, factor)
+            return cached[2], cached[0], True
+        w_mm, h_mm = self.nb.size_mm(pid)
+        surface = cr.get_target().create_similar_image(cairo.FORMAT_RGB24, int(math.ceil(w_mm * want * factor)),
+                                                       int(math.ceil(h_mm * want * factor)))
         surface.set_device_scale(factor, factor)
         scr = cairo.Context(surface)
-        render.draw_page(scr, self.nb, pid, scale, skip=self._skip_ids(pid))
-        self.cache[pid] = (scale, version, surface)
+        render.draw_page(scr, self.nb, pid, want, skip=self._skip_ids(pid))
+        self.cache[pid] = (want, version, surface)
         while len(self.cache) > CACHE_PAGES:
             far = max(self.cache, key=lambda p: abs(self._page_index(p) - self._page_index(self.current)))
             if far == pid:
                 break
             del self.cache[far]
-        return surface
+        return surface, want, False
+
+    def _render_later(self, pid, want, version, factor):
+        key = (pid, round(want, 6), version)
+        pending = getattr(self, "_rendering", None)
+        if pending is None:
+            pending = self._rendering = set()
+        if key in pending:
+            return
+        pending.add(key)
+        nb = self.nb
+        w_mm, h_mm = nb.size_mm(pid)
+        skip = self._skip_ids(pid)
+        items = list(nb.page(pid).get("items", []))     # a snapshot: edits replace the list, never change it
+
+        def work():
+            import threading
+            surface = cairo.ImageSurface(cairo.FORMAT_RGB24, int(math.ceil(w_mm * want * factor)),
+                                         int(math.ceil(h_mm * want * factor)))
+            surface.set_device_scale(factor, factor)
+            page = dict(nb.page(pid), items=items)
+            render.draw_page_items(cairo.Context(surface), nb, pid, page, want, skip=skip)
+            return surface
+
+        def done(surface):
+            pending.discard(key)
+            cached = self.cache.get(pid)
+            if self.nb is nb and cached and cached[1] == version and self.versions.get(pid, 0) == version[0]:
+                self.cache[pid] = (want, version, surface)
+                self._queue_page(pid)
+            return False
+
+        def failed(_error):
+            pending.discard(key)
+            return False
+        kiteui.run_async(work, done, failed)
+
+    def cached_page(self, pid):
+        """(picture, scale) of the page as the canvas has it now, nothing
+        lifted off it, or None: the side column makes its small picture from it."""
+        cached = self.cache.get(pid)
+        if cached and cached[1] == (self.versions.get(pid, 0), frozenset()):
+            return cached[2], cached[0]
+        return None
 
     def _page_index(self, pid):
         try:
@@ -422,15 +505,27 @@ class Canvas(Gtk.Overlay):
             skip = self._skip_ids(pid)
             # with items lifted (moved, typed in), the page under them is kept as a
             # picture too: a PDF page is not drawn again for every move
-            surface = self._page_surface(cr, pid, w, h)
+            moving = self._moving()
+            surface, pic_scale, sharp_coming = self._page_surface(cr, pid, w, h, moving)
             cr.translate(x, top)
-            if surface is not None:
+            if abs(pic_scale - self.scale) < 1e-6:
                 cr.set_source_surface(surface, 0, 0)
                 cr.paint()
-            else:                       # very large zoom, or items lifted off the page: draw it directly
+            elif moving or sharp_coming:    # zooming, moving, or the sharp one still being drawn: stretched
+                cr.save()
+                cr.rectangle(0, 0, w, h)
+                cr.clip()
+                cr.scale(self.scale / pic_scale, self.scale / pic_scale)
+                cr.set_source_surface(surface, 0, 0)
+                cr.get_source().set_filter(cairo.FILTER_BILINEAR)
+                cr.paint()
+                cr.restore()
+            else:                       # zoomed further than one picture can hold: drawn directly, sharp
+                cr.save()
                 cr.rectangle(0, 0, w, h)
                 cr.clip()
                 render.draw_page(cr, self.nb, pid, self.scale, skip=skip)
+                cr.restore()
             self._draw_overlays(cr, pid, w, h)
             cr.restore()
         return False
@@ -442,7 +537,23 @@ class Canvas(Gtk.Overlay):
         k = scale / model.UNIT
         a = self.active
         if a and a.get("page") == pid:
-            if a["kind"] == "stroke" and len(a["points"]) >= 3:
+            if a["kind"] == "stroke" and a.get("layer") is not None and a["layer"][0] == scale:
+                # the stroke being written: its own layer, grown a piece at a time
+                cr.set_source_surface(a["layer"][1], 0, 0)
+                if a["item"].get("pen") == "pencil":    # through the paper's grain, as it will stay
+                    bx0, by0, bx1, by1 = render.item_bounds(a["item"])
+                    kk = scale / model.UNIT             # only over the stroke: the grain costs by area
+                    cr.save()
+                    cr.rectangle(bx0 * kk - 2, by0 * kk - 2, (bx1 - bx0) * kk + 4, (by1 - by0) * kk + 4)
+                    cr.clip()
+                    cr.push_group()
+                    cr.mask(render.pencil_grain(scale))
+                    cr.pop_group_to_source()
+                    cr.mask(render.pencil_cloud(scale))
+                    cr.restore()
+                else:
+                    cr.paint_with_alpha(self._live_alpha(a["item"]))
+            elif a["kind"] == "stroke" and len(a["points"]) >= 3:
                 item = a["item"]
                 if item["tool"] == "highlighter":
                     cr.push_group()
@@ -466,6 +577,8 @@ class Canvas(Gtk.Overlay):
                 cr.restore()
             elif a["kind"] in ("move", "scale"):
                 render.draw_items(cr, self.nb, a["preview"], scale)
+            elif a["kind"] == "shape" and a.get("item"):
+                render.draw_stroke(cr, a["item"], scale)
         if self.selection and self.selection["page"] == pid:
             items = self._selected_items()
             if a and a.get("kind") in ("move", "scale") and a.get("page") == pid:
@@ -597,8 +710,8 @@ class Canvas(Gtk.Overlay):
         self.area.grab_focus()
         if source in (Gdk.InputSource.PEN, Gdk.InputSource.ERASER):
             self.pen_seen_at = _now()
-            if self.on_pen and self.prefs["mode"] == "touch" and not self.prefs.get("mode_chosen"):
-                self.on_pen()
+            if self.on_pen and self.prefs["mode"] == "touch" and self.pen_available:
+                self.on_pen()           # every time the pen writes: Pen only (owner, 2026-12-19)
         if event.button == 2 and source not in (Gdk.InputSource.PEN, Gdk.InputSource.ERASER):
             self.active = {"kind": "pan", "x": event.x, "y": event.y, "who": "pointer"}
             return True
@@ -667,7 +780,7 @@ class Canvas(Gtk.Overlay):
             self.touches[n] = (x, y)
             if len(self.touches) >= 2:
                 self._start_gesture()
-            elif self.prefs["mode"] == "touch" and not self._palm_guard():
+            elif self._finger_writes() and not self._palm_guard():
                 self._begin(n, x, y, None)
             else:
                 self.active = {"kind": "finger", "who": n, "x": x, "y": y, "x0": x, "y0": y, "t": _now(),
@@ -692,6 +805,11 @@ class Canvas(Gtk.Overlay):
                 else:
                     self._end(n, x, y)
         return True
+
+    def _finger_writes(self):
+        """Touch draws, or a computer without a pen (where Pen only would leave
+        nothing that writes)."""
+        return self.prefs["mode"] == "touch" or not self.pen_available
 
     def _palm_guard(self):
         # by time, not by proximity: GTK 3 on KiteOS's Wayfire never delivers the
@@ -765,6 +883,11 @@ class Canvas(Gtk.Overlay):
             self.active = {"kind": "none", "who": who}
             return
         self.clear_selection()
+        if tool == "shape":
+            conf = self.prefs["shape"]
+            self.active = {"kind": "shape", "who": who, "page": pid, "start": (ux, uy), "item": None,
+                           "conf": dict(conf)}
+            return
         if tool == "eraser":
             self.active = {"kind": "erase", "who": who, "page": pid, "last": (ux, uy),
                            "before": list(self.nb.page(pid)["items"]), "changed": False}
@@ -774,8 +897,12 @@ class Canvas(Gtk.Overlay):
         p = pressure if pressure is not None else model.PRESSURE_MAX // 2
         item = {"id": model.new_id(), "type": "stroke", "tool": tool, "colour": conf["colour"],
                 "width": int(conf["width"]), "points": [int(ux), int(uy), p], "t": model.now_ms()}
+        if tool == "pen":
+            item["pen"] = conf.get("style", "ballpoint")
         self.active = {"kind": "stroke", "who": who, "page": pid, "item": item, "points": item["points"],
-                       "anchor": (ux, uy), "snap": 0, "snapped": False, "pressure": pressure is not None}
+                       "anchor": (ux, uy), "snap": 0, "snapped": False, "pressure": pressure is not None,
+                       "layer": None}
+        self._live_layer(self.active)
         self._arm_snap()
         self._queue_page(pid, render.item_bounds(item))
 
@@ -803,11 +930,27 @@ class Canvas(Gtk.Overlay):
             p = pressure if pressure is not None else model.PRESSURE_MAX // 2
             before = (min(pts[-3], ux), min(pts[-2], uy), max(pts[-3], ux), max(pts[-2], uy))
             pts.extend((int(ux), int(uy), p))
+            if self._live_layer(a) is not None:
+                self._live_pieces(a, len(pts) // 3 - 1)
             pad = a["item"]["width"] * 1.6 + 30
             self._queue_page(a["page"], (before[0] - pad, before[1] - pad, before[2] + pad, before[3] + pad))
             if math.hypot(ux - a["anchor"][0], uy - a["anchor"][1]) > SNAP_SLOP_MM * model.UNIT:
                 a["anchor"] = (ux, uy)
                 self._arm_snap()
+        elif kind == "shape":
+            ux, uy = self.to_units(a["page"], vx, vy)
+            conf = a["conf"]
+            pts = shapes.make(conf.get("kind", "rectangle"), a["start"][0], a["start"][1], ux, uy,
+                              width=int(conf.get("width", 50)))
+            old = render.item_bounds(a["item"]) if a["item"] else None
+            a["item"] = None if pts is None else {
+                "id": a["item"]["id"] if a["item"] else model.new_id(), "type": "stroke", "tool": "pen",
+                "pen": "marker", "shape": conf.get("kind", "rectangle"), "colour": conf.get("colour", "#1d3a8a"),
+                "width": int(conf.get("width", 50)), "points": pts, "t": model.now_ms()}
+            new = render.item_bounds(a["item"]) if a["item"] else None
+            box = render.union(old, new)
+            if box:
+                self._queue_page(a["page"], box)
         elif kind == "erase":
             ux, uy = self.to_units(a["page"], vx, vy)
             # along the whole way from the last sample: a quick swipe moves
@@ -842,7 +985,14 @@ class Canvas(Gtk.Overlay):
         self._disarm_snap(a)
         kind = a["kind"]
         if kind == "stroke":
+            self._layer_done(a)
             self._commit_stroke(a)
+        elif kind == "shape":
+            if a.get("item"):
+                a["item"]["t"] = model.now_ms()
+                page = self.nb.page(a["page"])
+                before = list(page["items"])
+                self._apply(a["page"], before, before + [a["item"]])
         elif kind == "erase":
             self._set_hover(None)
             if a["changed"]:
@@ -919,6 +1069,9 @@ class Canvas(Gtk.Overlay):
             box = render.item_bounds(a["item"])
             a["item"]["points"] = a["points"] = list(result["points"])
             a["snapped"] = True
+            if a.get("layer") is not None:             # the clean shape replaces the hand-drawn one
+                a["layer"] = None
+                self._live_layer(a)
             self._queue_page(a["page"], render.union(box, render.item_bounds(a["item"])))
         return False
 
@@ -937,6 +1090,115 @@ class Canvas(Gtk.Overlay):
         return {"kind": "line", "points": [x0, y0, p, x1, y1, p]}
 
     # -- strokes and erasing --
+    # -- the stroke being written: a layer of its own, a piece at a time --
+    # (owner, 2026-12-19: "after drawing for a moment, it become very laggy":
+    # every move redrew the whole stroke so far, so the cost grew with its
+    # length; now each move draws only its new piece)
+    @staticmethod
+    def _live_alpha(item):
+        if item.get("tool") == "highlighter":
+            return render.HIGHLIGHTER_ALPHA
+        return 1.0
+
+    def _live_layer(self, a):
+        """The layer of the stroke being written, made at the current zoom
+        (made again, the whole stroke on it, if the zoom changed)."""
+        rect = self.page_rect(a["page"])
+        if rect is None:
+            return None
+        scale = self.scale
+        layer = a.get("layer")
+        if layer is not None and layer[0] == scale:
+            return layer[1]
+        factor = self.area.get_scale_factor()
+        _x, _y, w, h = rect
+        if w * h * factor * factor > CACHE_PIXELS:
+            a["layer"] = None
+            return None
+        size = (int(math.ceil(w * factor)), int(math.ceil(h * factor)), factor)
+        kept = getattr(self, "_layer_kept", None)
+        if kept is not None and kept[0] == size:
+            # one layer for every stroke on a page this size: a fresh page-sized
+            # surface per stroke cost more than the stroke; only the patch the
+            # last stroke used is cleared
+            surface = kept[1]
+            if kept[2] is not None:
+                cr = cairo.Context(surface)
+                cr.set_operator(cairo.OPERATOR_CLEAR)
+                cr.rectangle(*kept[2])
+                cr.fill()
+        else:
+            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size[0], size[1])
+            surface.set_device_scale(factor, factor)
+        self._layer_kept = [size, surface, (0, 0, w, h)]     # the patch: all of it, until the stroke ends
+        a["layer"] = (scale, surface)
+        self._live_pieces(a, 0, whole=True)
+        return surface
+
+    def _layer_done(self, a):
+        """The stroke ended: next time only the patch it covered is cleared."""
+        kept = getattr(self, "_layer_kept", None)
+        if kept is None or a.get("layer") is None or a["layer"][1] is not kept[1] or not a.get("item"):
+            return
+        k = self.scale / model.UNIT
+        x0, y0, x1, y1 = render.item_bounds(a["item"])
+        pad = 4
+        kept[2] = (x0 * k - pad, y0 * k - pad, (x1 - x0) * k + 2 * pad, (y1 - y0) * k + 2 * pad)
+
+    def _live_pieces(self, a, first, whole=False):
+        """Draw the stroke's pieces from sample FIRST on (all of it: WHOLE) on
+        its layer, opaque; the layer is shown with the tool's transparency."""
+        layer = a.get("layer")
+        if layer is None:
+            return
+        surface = layer[1]
+        item = a["item"]
+        pts = item["points"]
+        k = self.scale / model.UNIT
+        cr = cairo.Context(surface)
+        cr.set_source_rgb(*render.hex_rgb(item.get("colour", "#000000")))
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        base = item.get("width", 50) * k
+        style = item.get("pen")
+        highlighter = item.get("tool") == "highlighter"
+        n = len(pts) // 3
+        if style == "pencil":
+            render.pencil_pieces(cr, pts, base, k, render.hex_rgb(item.get("colour", "#000000")),
+                                 first=0 if whole else first)
+            return
+        start = 0 if whole else max(0, first - 1)
+        if n == 1 or (whole and n <= 1):
+            w = base if highlighter else base * render.width_factor(pts[2], style)
+            cr.arc(pts[0] * k, pts[1] * k, max(0.3, w / 2), 0, 2 * math.pi)
+            cr.fill()
+            return
+        for i in range(start, n - 1):
+            x0, y0, p0 = pts[3 * i], pts[3 * i + 1], pts[3 * i + 2]
+            x1, y1, p1 = pts[3 * i + 3], pts[3 * i + 4], pts[3 * i + 5]
+            w = base if highlighter else base * render.width_factor((p0 + p1) / 2, style)
+            if style == "fountain":
+                w *= render.nib_factor(x1 - x0, y1 - y0)
+            cr.set_line_width(max(w, 0.3))
+            cr.move_to(x0 * k, y0 * k)
+            cr.line_to(x1 * k, y1 * k)
+            cr.stroke()
+
+    def _grow_cache(self, pid, item):
+        """A finished pen stroke goes on top of everything (the ink layer):
+        paint it onto the page's picture instead of drawing the whole page
+        again (that cost grew with every stroke on the page)."""
+        old = self.versions.get(pid, 0)
+        self.versions[pid] = old + 1
+        cached = self.cache.get(pid)
+        if cached and cached[1] == (old, frozenset()):
+            render.draw_stroke(cairo.Context(cached[2]), item, cached[0])
+            self.cache[pid] = (cached[0], (old + 1, frozenset()), cached[2])
+        else:
+            self.cache.pop(pid, None)
+        box = render.item_bounds(item)
+        self._queue_page(pid, (box[0] - 100, box[1] - 100, box[2] + 100, box[3] + 100))
+
     def _commit_stroke(self, a):
         item = a["item"]
         if len(item["points"]) == 3:            # a dot: two samples on the same place
@@ -944,7 +1206,8 @@ class Canvas(Gtk.Overlay):
         item["t"] = model.now_ms()
         page = self.nb.page(a["page"])
         before = list(page["items"])
-        self._apply(a["page"], before, before + [item])
+        ink = item.get("tool") != "highlighter"         # pen ink is the top layer: painted on as it is
+        self._apply(a["page"], before, before + [item], grown=item if ink else None)
 
     def _erase_at(self, pid, ux, uy):
         a = self.active
@@ -981,11 +1244,14 @@ class Canvas(Gtk.Overlay):
                 self._queue_page(h[0], (h[1] - pad, h[2] - pad, h[1] + pad, h[2] + pad))
 
     # ------------------------------------------------------------- changes --
-    def _apply(self, pid, before, after, record=True):
+    def _apply(self, pid, before, after, record=True, grown=None):
         self.nb.page(pid)["items"] = after
         if record:
             self._record(pid, before, after)
-        self.page_changed(pid)
+        if grown is not None:
+            self._grow_cache(pid, grown)
+        else:
+            self.page_changed(pid)
         self.on_changed(pid)
         self.on_state()
 

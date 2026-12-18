@@ -168,7 +168,14 @@ def main():
     def activate(app):
         kiteui.init("org.kiteos.Notes", extra_css=W + "/kite-notes/usr/share/kite/notes/notes.css")
         Gtk.IconTheme.get_default().append_search_path(W + "/kite-notes/usr/share/kite/notes/icons")
-        win = NotesWindow(app)
+        try:
+            win = NotesWindow(app)
+        except Exception:               # the window did not open: say so and stop, never hang
+            import traceback
+            traceback.print_exc()
+            print("0 checks, 1 failed (the window did not open)", flush=True)
+            GLib.idle_add(Gtk.main_quit)        # the main loop has not started yet
+            return
         win.present()
         GLib.timeout_add(1500, scenario, win)
     app.connect("activate", activate)

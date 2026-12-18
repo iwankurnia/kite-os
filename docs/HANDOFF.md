@@ -3769,7 +3769,7 @@ launcher hidden too. No test of its own: the button needs a screen.
 - **Battery:** nothing runs.
 - Checked in a headless Wayfire: light and dark, the click opens Settings and closes Start, Tab. **Not tried:** the installed shell.
 
-## Notes (2026-12-18, released in KiteOS 2.5.0: new opt-in package kite-notes 1.0.0, kite-system 1.5.14, kite-storage 1.3.12; 2.5.1: kite-notes 1.0.1)
+## Notes (2026-12-18, released in KiteOS 2.5.0: new opt-in package kite-notes 1.0.0, kite-system 1.5.14, kite-storage 1.3.12; 2.5.1: kite-notes 1.0.1; 2.5.2: kite-notes 1.1.0)
 
 Owner: "note taking apps in kite os, that can create using typing/touch/pen (toggle between touch and pen, default touch, when
 pen active, touch become panning the sheet), choose the paper size in a notebook (whole notebook), sync through github, export
@@ -3854,6 +3854,35 @@ tools' track was the bar's full height: `/usr/share/kite/shell/gtk-apps.css` giv
 at GTK's user priority, above any app style sheet, so Notes loads `notes-chrome.css` at USER + 5 for its title-bar rules
 (other KiteOS apps with a pill group in the title bar are affected the same way; not changed). Floating bars: round
 buttons, the ScrolledWindow's viewport transparent and room for the shadow (it was clipped into a grey box).
+
+**2.5.2 (kite-notes 1.1.0), owner's next round:** four pens (`"pen": "ballpoint" | "fountain" | "pencil" | "marker"` on a
+pen stroke; render.width_factor per pen; pencil = the stroke as a group at 85 % masked by a fixed 64 px graphite grain
+pattern tied to the paper, PENCIL_GRAIN_MM; marker constant width; strokes without "pen" keep the 1.0 curve), each pen
+with its own three widths (prefs.STYLE_WIDTHS; switching keeps the fine/medium/bold place). Shapes tool (`shapes.make`:
+line, arrow, rectangle, ellipse, triangle dragged corner to corner, stored as a marker stroke with `"shape": kind`).
+Pen only is one round icon toggle (owner: "pen active or not", "icon only is ok"), lit while on, greyed out and shown off
+(notes-chrome.css opacity, because KiteOS' pill style sets the text colour outright) unless the computer has both a touch
+screen and a pen; the pen turns it on every time it writes (owner: "every time a pen writes"; the "Pen found" note the
+first time in a session; `mode_chosen` is gone): GdkSeat capabilities and
+slaves (TOUCHSCREEN, PEN/ERASER, TABLET_STYLUS), followed by the seat's device-added/removed signals;
+`KITE_NOTES_INPUTS=touch,pen` stands in for the hardware in tests; without a pen `Canvas.pen_available` is False and a
+finger writes whatever was chosen. On a narrow window the title bar's tool Squeezer falls to an empty box and a vertical
+icon pill (`kite-notes-rail`) floats at the left of the page (owner: "floating on the left side of window").
+Speed (owner: "very laggy" after writing a while, then "zoom is laggy when page full", then a "crash"): the stroke being
+written is drawn a piece at a time on one reused ARGB layer (only the last stroke's patch cleared); a finished pen stroke is
+painted onto the cached page picture (`Canvas._grow_cache`; the ink is the top layer) instead of a full redraw; the
+side-column picture is made from the canvas's cached picture at the save; while scrolling or zooming (and SETTLE_MS = 200 ms
+after) the cached picture is stretched, and the sharp one is drawn on a worker thread (`_render_later`, thread-local
+Poppler/pixbuf caches in render.py) while the app keeps reading input. The "crash" was Wayfire dropping the app: each pencil
+stroke's grain layer covered the whole page, so a sharp redraw of a page with 19 pencil strokes took 1.3 s at 120 % and 4.3 s
+zoomed in; the layers now cover the stroke's box (0.1-0.2 s), and the longest main-loop stop measured after a pinch on a full
+page is about 30 ms. Fountain pen: pressure from 0.08 (floor) over 0.6 of full scale to 0.15-2.75 x the width, times a nib
+factor by direction (NIB_ANGLE -40 degrees); pencil: alpha from pressure, a 0.18 mm grain stretched 2 x across and a 0.9 mm
+density cloud, a rough second pass. The invisible "Pen found" note (a crossfading Revealer keeps its size) took pen presses
+at the foot of the page: it is hidden whenever it is not shown.
+Checked: the UI drives, screenshots (pens, shapes, the toggle with and without a pen, 420 px with the strip), a benchmark of
+100-150 strokes (writing and pinch-zoom against 2.5.1), and the owner's real pen in a logged test copy on his screen. In cage a
+narrowed KiteOS window loses its close button off the screen edge (the Firewall too): a cage artefact, not the app.
 
 **Not done / to check on the device:** the pen's eraser end and side button, real fingers and
 the compositor's held-finger right click, a real push to GitHub, the installed .deb, Mica on the real desktop, the Chromebook's

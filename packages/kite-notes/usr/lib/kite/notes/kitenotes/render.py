@@ -61,10 +61,110 @@ def is_dark(colour):
     return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.45
 
 
-def width_factor(p):
-    """How pressure changes a pen's width: half the width at the lightest
-    touch, the nominal width at half pressure, 1.4 x at full."""
-    return 0.5 + 0.9 * (p / model.PRESSURE_MAX)
+PEN_STYLES = ("ballpoint", "fountain", "pencil", "marker")
+# How pressure (0-1) changes each pen's width: (at no pressure, added at full).
+# A ballpoint barely changes, a fountain pen goes from a hairline to broad, a
+# pencil a little, a felt-tip marker (spidol) not at all. Strokes written
+# before pen styles existed keep the old curve (None).
+# (width at no pressure, width added at full pressure, curve): the curve
+# below 1 makes light pressure count already, where the owner's pen
+# actually writes (0.13 to 0.47 of full scale on the Fujitsu, 2026-12-19:
+# "make the fountain pen more sensitive to pressure").
+_PRESSURE_CURVES = {"ballpoint": (0.75, 0.45, 1.0), "pencil": (0.85, 0.3, 1.0),
+                    "marker": (1.0, 0.0, 1.0), None: (0.5, 0.9, 1.0)}
+PENCIL_ALPHA = 0.85                     # the live layer of the other pens' look (unused by the pencil itself)
+PENCIL_GRAIN_MM = 0.18                  # one grain of graphite: about a screen pixel at 100 %
+PENCIL_TOOTH = 2.0                      # grains drawn longer across the page: the paper's tooth
+PENCIL_CLOUD_MM = 0.9                   # the coarser change of density along a pencil line
+# The fountain pen: from the owner's lightest writing pressure to his heaviest
+# (0.13 to 0.47 of full scale) the line goes from a hairline to about 4.5 x as
+# broad; a slanted nib adds thick-and-thin by direction (thin along NIB_ANGLE).
+FOUNTAIN_FLOOR = 0.08                   # pressure below this is the lightest line
+FOUNTAIN_RANGE = 0.6                    # pressure from the floor at which the line is broadest
+NIB_ANGLE = math.radians(-40)           # the nib's edge: strokes along it are thinnest
+NIB_SHARE = 0.45                        # how much of the width the direction decides
+
+
+def width_factor(p, style=None):
+    """How pressure changes a pen's width (nominal width at half pressure for
+    the ballpoint and the old curve)."""
+    if style == "fountain":
+        x = min(1.0, max(0.0, (p / model.PRESSURE_MAX - FOUNTAIN_FLOOR) / FOUNTAIN_RANGE))
+        return 0.15 + 2.6 * x ** 0.9
+    low, span, curve = _PRESSURE_CURVES.get(style, _PRESSURE_CURVES[None])
+    return low + span * (max(0.0, p) / model.PRESSURE_MAX) ** curve
+
+
+def nib_factor(dx, dy):
+    """A slanted nib: a stroke along its edge is thin, across it broad."""
+    if not dx and not dy:
+        return 1.0
+    across = abs(math.sin(math.atan2(dy, dx) - NIB_ANGLE))
+    return (1 - NIB_SHARE) + NIB_SHARE * across * 1.6
+
+
+def pencil_alpha(p):
+    """A pencil gets darker, not much wider, as it is pressed: graphite."""
+    return 0.28 + 0.67 * (max(0.0, p) / model.PRESSURE_MAX) ** 0.7
+
+
+_grain = {}
+
+
+def _noise(key, size, values):
+    surface = _grain.get(key)
+    if surface is None:
+        import random
+        rnd = random.Random(sum(map(ord, key)))          # the same texture every time (PDFs stay the same)
+        surface = cairo.ImageSurface(cairo.FORMAT_A8, size, size)
+        stride = surface.get_stride()
+        data = bytearray(stride * size)
+        for y in range(size):
+            for x in range(size):
+                data[y * stride + x] = values(rnd.random())
+        surface.get_data()[:] = bytes(data)
+        surface.mark_dirty()
+        _grain[key] = surface
+    return surface
+
+
+def pencil_cloud(scale):
+    """The coarser change of a pencil line's density (graphite is never even)."""
+    pattern = cairo.SurfacePattern(_noise("cloud", 64, lambda r: 110 + int(r * 145)))
+    pattern.set_extend(cairo.EXTEND_REPEAT)
+    pattern.set_filter(cairo.FILTER_BILINEAR)
+    per_px = 1.0 / max(1e-6, PENCIL_CLOUD_MM * scale)
+    pattern.set_matrix(cairo.Matrix(xx=per_px, yy=per_px))
+    return pattern
+
+
+def pencil_grain(scale):
+    """A repeating mask of graphite grain, fixed to the paper (the same grain
+    at every zoom, in the PNG and in the PDF)."""
+    surface = _grain.get("surface")
+    if surface is None:
+        import random
+        rnd = random.Random(7)
+        size = 128
+        surface = cairo.ImageSurface(cairo.FORMAT_A8, size, size)
+        stride = surface.get_stride()
+        data = bytearray(stride * size)
+        for y in range(size):
+            for x in range(size):
+                r = rnd.random()
+                # graphite catches the paper's tooth: most grains dark, many light, some bare
+                data[y * stride + x] = 255 if r < 0.42 else 40 + int(r * r * 170) if r < 0.93 else 0
+        buf = surface.get_data()
+        buf[:] = bytes(data)
+        surface.mark_dirty()
+        _grain["surface"] = surface
+    pattern = cairo.SurfacePattern(surface)
+    pattern.set_extend(cairo.EXTEND_REPEAT)
+    pattern.set_filter(cairo.FILTER_NEAREST)
+    per_px = 1.0 / max(1e-6, PENCIL_GRAIN_MM * scale)
+    pattern.set_matrix(cairo.Matrix(xx=per_px / PENCIL_TOOTH, yy=per_px))
+    pattern.set_filter(cairo.FILTER_NEAREST)        # crisp grains: smoothing turns them back into flat grey
+    return pattern
 
 
 # ------------------------------------------------------------- pieces --
@@ -236,14 +336,19 @@ def draw_text(cr, item, scale):
     cr.restore()
 
 
-def _runs(pts, base, k):
+def _runs(pts, base, k, style=None):
     """Split a stroke into runs of near-equal width (within 12 % of the run's
     first width), each drawn as one smooth path: fewer, smoother paths than
     a segment per sample, and a small PDF."""
     runs = []
     current, run_w = [], None
+    n = len(pts) // 3
     for i in range(0, len(pts) - 2, 3):
-        x, y, w = pts[i] * k, pts[i + 1] * k, base * width_factor(pts[i + 2])
+        x, y, w = pts[i] * k, pts[i + 1] * k, base * width_factor(pts[i + 2], style)
+        if style == "fountain" and n > 1:
+            j = i // 3
+            a, b = max(0, j - 2), min(n - 1, j + 2)
+            w *= nib_factor(pts[3 * b] - pts[3 * a], pts[3 * b + 1] - pts[3 * a + 1])
         if current and abs(w - run_w) > 0.12 * run_w:
             runs.append((run_w, current))
             current = [current[-1]]
@@ -304,13 +409,71 @@ def draw_stroke(cr, item, scale, colour=None):
         smooth_path(cr, [(pts[i] * k, pts[i + 1] * k) for i in range(0, len(pts) - 2, 3)], CORNER_MM * scale)
         cr.stroke()
     else:
+        style = item.get("pen")
         cr.set_line_cap(cairo.LINE_CAP_ROUND)
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
-        for w, points in _runs(pts, base, k):
+        if style == "pencil":
+            draw_pencil(cr, pts, base, k, scale, hex_rgb(colour or item.get("colour", "#000000")))
+            cr.restore()
+            return
+        for w, points in _runs(pts, base, k, style):
             cr.set_line_width(max(w, 0.3))
             smooth_path(cr, points, CORNER_MM * scale)
             cr.stroke()
     cr.restore()
+
+
+def pencil_pieces(cr, pts, base, k, rgb, first=0):
+    """The pieces of a pencil stroke from sample FIRST on: each piece as dark
+    as the pressure there, replacing (not adding to) what is under it inside
+    the stroke's own layer, so the joins do not show as darker dots."""
+    cr.set_operator(cairo.OPERATOR_SOURCE)
+    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+    n = len(pts) // 3
+    if n == 1:
+        cr.set_source_rgba(rgb[0], rgb[1], rgb[2], pencil_alpha(pts[2]))
+        cr.arc(pts[0] * k, pts[1] * k, max(0.3, base * width_factor(pts[2], "pencil") / 2), 0, 2 * math.pi)
+        cr.fill()
+        return
+    for i in range(max(0, first - 1), n - 1):
+        p = (pts[3 * i + 2] + pts[3 * i + 5]) / 2
+        cr.set_source_rgba(rgb[0], rgb[1], rgb[2], pencil_alpha(p))
+        cr.set_line_width(max(0.3, base * width_factor(p, "pencil")))
+        cr.move_to(pts[3 * i] * k, pts[3 * i + 1] * k)
+        cr.line_to(pts[3 * i + 3] * k, pts[3 * i + 4] * k)
+        cr.stroke()
+
+
+def draw_pencil(cr, pts, base, k, scale, rgb):
+    """Graphite: the stroke in a layer of its own (darker where pressed), shown
+    through the paper's grain; a second, thinner pass slightly off the line
+    roughens the edges as a real pencil's do. The layers cover the stroke's
+    own box only: page-sized ones took seconds for a page of pencil
+    (owner's crash, 2026-12-19: Wayfire drops an app that stops reading)."""
+    xs, ys = pts[0::3], pts[1::3]
+    pad = base * 1.5 + 8 * k + 2               # the width, and the rough pass's offset (8 units)
+    cr.save()
+    cr.rectangle(min(xs) * k - pad, min(ys) * k - pad, (max(xs) - min(xs)) * k + 2 * pad,
+                 (max(ys) - min(ys)) * k + 2 * pad)
+    cr.clip()
+    _draw_pencil_layers(cr, pts, base, k, scale, rgb)
+    cr.restore()
+
+
+def _draw_pencil_layers(cr, pts, base, k, scale, rgb):
+    cr.push_group()
+    pencil_pieces(cr, pts, base, k, rgb)
+    cr.set_operator(cairo.OPERATOR_OVER)
+    rough = [v + ((i // 3) % 5 - 2) * 4 if i % 3 == 1 else v for i, v in enumerate(pts)]
+    cr.push_group()
+    pencil_pieces(cr, rough, base * 0.55, k, rgb)
+    cr.pop_group_to_source()
+    cr.paint_with_alpha(0.35)
+    cr.pop_group_to_source()
+    cr.push_group()
+    cr.mask(pencil_grain(scale))
+    cr.pop_group_to_source()
+    cr.mask(pencil_cloud(scale))
 
 
 def draw_items(cr, nb, items, scale, skip=None):
@@ -339,7 +502,11 @@ def draw_items(cr, nb, items, scale, skip=None):
 def draw_page(cr, nb, page_id, scale, pattern=True, background=True, skip=None, paper=True):
     """One whole page at SCALE (device units per millimetre), its top-left
     corner at cairo's origin."""
-    page = nb.page(page_id)
+    draw_page_items(cr, nb, page_id, nb.page(page_id), scale, pattern, background, skip, paper)
+
+
+def draw_page_items(cr, nb, page_id, page, scale, pattern=True, background=True, skip=None, paper=True):
+    """draw_page with the page given (a snapshot, for a worker thread)."""
     w_mm, h_mm = nb.size_mm(page_id)
     colour = (nb.data.get("paper") or {}).get("colour", "#ffffff")
     cr.save()

@@ -239,7 +239,7 @@ def scenario(win):
             def get_state(self):
                 return (True, 0)
 
-        win.prefs["mode"], win.prefs["mode_chosen"] = "touch", False
+        win.prefs["mode"] = "touch"
         win._show_mode()
         n0 = len(nb.page(pid)["items"])
         c._press(c.area, FakeEvent(Gdk.EventType.BUTTON_PRESS, Gdk.InputSource.PEN, x + 70, y + 520))
@@ -251,11 +251,16 @@ def scenario(win):
         check("...with the note showing", win.pen_revealer.get_reveal_child())
         shot("07b-pen-found")
         win._toggle_mode()                       # Undo on the note
-        check("Undo goes back to Touch draws and remembers the choice",
-              win.prefs["mode"] == "touch" and win.prefs["mode_chosen"])
+        pump(400)
+        check("the hidden note leaves nothing over the page (it swallowed pen presses)",
+              not win.pen_revealer.get_visible())
+        check("Undo goes back to Touch draws", win.prefs["mode"] == "touch")
         c._press(c.area, FakeEvent(Gdk.EventType.BUTTON_PRESS, Gdk.InputSource.PEN, x + 70, y + 540))
         c._release(c.area, FakeEvent(Gdk.EventType.BUTTON_RELEASE, Gdk.InputSource.PEN, x + 70, y + 540))
-        check("after the person chose, a pen never switches it again", win.prefs["mode"] == "touch")
+        pump(200)
+        check("every time the pen writes it is Pen only again", win.prefs["mode"] == "pen")
+        check("...without the note a second time in the session", not win.pen_revealer.get_visible())
+        win._toggle_mode()                       # back to Touch for the finger checks
         check("the pen's stroke used its pressure (a bare float from get_axis)",
               set(nb.page(pid)["items"][-1]["points"][2::3]) == {int(0.6 * model.PRESSURE_MAX)})
         pump(700)                                # the pen is quiet longer than the palm guard; no proximity-out came
@@ -307,6 +312,48 @@ def scenario(win):
         win._toggle_mode()
         c.set_zoom(z0)
         win._toggle_mode()
+
+        # pen types: a fountain pen's stroke says so, and takes the fountain pen's widths
+        win.tools.set_active_id("pen")
+        win._tool_chosen("pen")
+        win._choose_kind("pen", "style", "fountain")
+        from kitenotes import prefs as _prefs
+        check("choosing the fountain pen keeps the width's place", win.prefs["pen"]["width"] in _prefs.STYLE_WIDTHS["fountain"])
+        stroke([(x + 60 + i * 5, y + 600 + 5 * math.sin(i / 3)) for i in range(30)])
+        check("a fountain pen stroke is marked as one", nb.page(pid)["items"][-1].get("pen") == "fountain")
+        win._choose_kind("pen", "style", "ballpoint")
+
+        # the Shapes tool: drag a rectangle and an arrow
+        win._tool_chosen("shape")
+        win._choose_kind("shape", "kind", "rectangle")
+        n_s = len(nb.page(pid)["items"])
+        stroke([(x + 250, y + 620), (x + 300, y + 650), (x + 360, y + 690)])
+        made = nb.page(pid)["items"][-1]
+        check("Shapes: a dragged rectangle is a closed stroke", len(nb.page(pid)["items"]) == n_s + 1
+              and made.get("shape") == "rectangle" and made["points"][:2] == made["points"][-3:-1])
+        win._choose_kind("shape", "kind", "arrow")
+        stroke([(x + 250, y + 720), (x + 380, y + 760)])
+        check("Shapes: an arrow", nb.page(pid)["items"][-1].get("shape") == "arrow")
+        shot("07c-shapes")
+        win._tool_chosen("pen")
+
+        # the Touch / Pen switch follows the computer: no pen, greyed out, and a finger writes
+        os.environ["KITE_NOTES_INPUTS"] = "touch"
+        win._devices_changed()
+        check("no pen: the switch is greyed out", not win.mode_full.get_sensitive())
+        win.prefs["mode"] = "pen"
+        f9 = object()
+        n_np = len(nb.page(pid)["items"])
+        c.pen_seen_at = 0
+        c._touch(c.area, FakeTouch(Gdk.EventType.TOUCH_BEGIN, f9, x + 60, y + 640))
+        for i in range(1, 15):
+            c._touch(c.area, FakeTouch(Gdk.EventType.TOUCH_UPDATE, f9, x + 60 + i * 8, y + 640))
+        c._touch(c.area, FakeTouch(Gdk.EventType.TOUCH_END, f9, x + 172, y + 640))
+        check("no pen: a finger writes even with Pen chosen", len(nb.page(pid)["items"]) == n_np + 1)
+        win.prefs["mode"] = "touch"
+        os.environ["KITE_NOTES_INPUTS"] = "touch,pen"
+        win._devices_changed()
+        check("touch screen and pen: the switch works", win.mode_full.get_sensitive())
 
         # pages: add, pattern of one page, move, duplicate
         win.add_page()
@@ -411,7 +458,14 @@ def main():
     def activate(app):
         kiteui.init("org.kiteos.Notes", extra_css=W + "/kite-notes/usr/share/kite/notes/notes.css")
         Gtk.IconTheme.get_default().append_search_path(W + "/kite-notes/usr/share/kite/notes/icons")
-        win = NotesWindow(app)
+        try:
+            win = NotesWindow(app)
+        except Exception:               # the window did not open: say so and stop, never hang
+            import traceback
+            traceback.print_exc()
+            print("0 checks, 1 failed (the window did not open)", flush=True)
+            GLib.idle_add(Gtk.main_quit)        # the main loop has not started yet
+            return
         win.present()
         GLib.timeout_add(1200, scenario, win)
     app.connect("activate", activate)
