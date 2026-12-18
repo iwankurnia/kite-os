@@ -24,11 +24,24 @@ flowboxchild.kite-notes-cover:hover { background-color: @kite_fill; }
     border: 1px solid @kite_line;
     border-radius: 999px;
     padding: 4px 10px;
-    box-shadow: 0 2px 8px alpha(black, 0.10);
+    box-shadow: 0 1px 4px alpha(black, 0.10);
 }
 .kite-notes-selbar { padding: 2px 6px; }
-scrolledwindow.kite-notes-toolbar-room { margin: 0 8px; background: none; }
+/* the options scroll sideways in a narrow window: the scroller and its viewport
+ * draw nothing, and the pill keeps room round it for its shadow */
+scrolledwindow.kite-notes-toolbar-room,
+scrolledwindow.kite-notes-toolbar-room > viewport { background: none; border: none; box-shadow: none; }
+scrolledwindow.kite-notes-toolbar-room { margin: 0 4px; }
 scrolledwindow.kite-notes-toolbar-room scrollbar { opacity: 0; }
+.kite-notes-toolbar { margin: 4px 6px 8px 6px; }
+/* every button inside the floating pills is round too */
+.kite-notes-toolbar .kite-pill-group,
+.kite-notes-toolbar .kite-pill-group > button,
+.kite-notes-toolbar button.kite-round,
+.kite-notes-selbar button.kite-round,
+.kite-notes-selbar button { border-radius: 999px; }
+.kite-notes-toolbar .kite-pill-group > button:focus { -gtk-outline-radius: 999px; }
+.kite-notes-toolbar button.kite-round { min-width: 30px; min-height: 30px; padding: 0; }
 .kite-notes-toolbar separator { margin: 6px 2px; }
 .kite-notes-toolbar .kite-pill-group { margin: 2px 0; }
 button.kite-notes-dot { padding: 0; min-width: 28px; min-height: 28px; border-radius: 999px; }

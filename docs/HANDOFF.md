@@ -3769,7 +3769,7 @@ launcher hidden too. No test of its own: the button needs a screen.
 - **Battery:** nothing runs.
 - Checked in a headless Wayfire: light and dark, the click opens Settings and closes Start, Tab. **Not tried:** the installed shell.
 
-## Notes (2026-12-18, for KiteOS 2.5.0: new opt-in package kite-notes 1.0.0, kite-system 1.5.14, kite-storage 1.3.12)
+## Notes (2026-12-18, released in KiteOS 2.5.0: new opt-in package kite-notes 1.0.0, kite-system 1.5.14, kite-storage 1.3.12; 2.5.1: kite-notes 1.0.1)
 
 Owner: "note taking apps in kite os, that can create using typing/touch/pen (toggle between touch and pen, default touch, when
 pen active, touch become panning the sheet), choose the paper size in a notebook (whole notebook), sync through github, export
@@ -3841,6 +3841,20 @@ path with the modal parts stubbed (30), and git sync with a second clone through
 changed on the other computer while the notebook is open (12). Dialogs show only as top-level windows in cage. Two independent
 code reviews ran (13 findings, then 9); everything they confirmed is fixed and has a test.
 
-**Not done / to check on the device:** the real pen (pressure curve, eraser end, side button, palm guard), real fingers and
+**2.5.1 (kite-notes 1.0.1), found with the owner's real pen on the Fujitsu** (a logged copy of the window on his screen,
+`event` signal hook, a scratch copy of his notebook): (1) PyGObject hands `get_axis()` as a bare float, and `get_state()` as a
+(found, state) pair, on the Gdk.EventButton/EventMotion a handler receives; the canvas unpacked a pair and every pen stroke died
+on its first point (fingers and mouse never read pressure). `Canvas._pressure`/`_state` take both shapes; the UI drive's stand-in
+pen events now return the real shapes. (2) GTK 3 on KiteOS's Wayfire never delivers proximity-out to the widget, so the palm
+guard's "pen is near" flag stayed set and no finger could write in Touch draws after the pen was used: the guard is now
+PALM_MS after the last pen event (hovering sends motion all the time the pen is near). (3) The title bar's minimum width
+followed what was showing (874 px with the tool names), and the names were hidden only once the window was narrower: the
+tools and the Touch/Pen button are now kiteui.Squeezers (names and icons, icons only, one tool button). (4) The title-bar
+tools' track was the bar's full height: `/usr/share/kite/shell/gtk-apps.css` gives title-bar buttons 26 px and 3 px margins
+at GTK's user priority, above any app style sheet, so Notes loads `notes-chrome.css` at USER + 5 for its title-bar rules
+(other KiteOS apps with a pill group in the title bar are affected the same way; not changed). Floating bars: round
+buttons, the ScrolledWindow's viewport transparent and room for the shadow (it was clipped into a grey box).
+
+**Not done / to check on the device:** the pen's eraser end and side button, real fingers and
 the compositor's held-finger right click, a real push to GitHub, the installed .deb, Mica on the real desktop, the Chromebook's
 speed with a long notebook, and the new-notebook dialog's height (705 px with the password fields) on a 768 px screen.

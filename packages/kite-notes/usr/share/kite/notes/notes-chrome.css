@@ -1,0 +1,21 @@
+/* KiteOS Notes: its title-bar tools. Loaded above GTK's user priority
+ * (kite-notes, do_startup), because /usr/share/kite/shell/gtk-apps.css gives
+ * every title-bar button 26 px and 3 px margins at that priority, which made
+ * the five tools' track the bar's full height. Here: a rounded pill, centred. */
+window.kite-notes headerbar.kite-header box.kite-pill-group.kite-notes-tools {
+    margin: 0;
+    padding: 2px;
+    border-radius: 999px;
+}
+window.kite-notes headerbar.kite-header box.kite-pill-group.kite-notes-tools > button.toggle {
+    min-height: 26px;
+    margin: 0;
+    padding: 0 12px;
+    border-radius: 999px;
+}
+window.kite-notes headerbar.kite-header box.kite-pill-group.kite-notes-tools > button.toggle:focus {
+    -gtk-outline-radius: 999px;
+}
+/* the Touch draws / Pen only button beside them: the same round shape */
+window.kite-notes headerbar.kite-header button.kite-pill.kite-notes-mode { border-radius: 999px; }
+window.kite-notes headerbar.kite-header button.kite-round.kite-notes-mode { border-radius: 999px; }

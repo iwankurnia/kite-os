@@ -9,6 +9,7 @@ Input (owner's design, 2026-12-18):
   the screen leaves no marks.
 - The first pen stroke switches Touch draws to Pen only by itself, until the
   person has pressed the toggle once (then only the toggle changes it).
+  The palm guard lasts PALM_MS after the last pen event (hovering sends them).
 - Pen only: only a pen (or the mouse) writes; one finger moves the page,
   two fingers move and zoom; a quick tap still places or picks a text box
   with the Text tool and clears the selection with the Lasso.
@@ -79,8 +80,7 @@ class Canvas(Gtk.Overlay):
         self.seqs = []
         self.next_seq = 0
         self.gesture = None             # two-finger move/zoom
-        self.pen_near = False
-        self.pen_up_at = 0
+        self.pen_seen_at = 0            # the last pen event (press, move, hover, lift): the palm guard
         self.selection = None           # {"page": id, "ids": set}
         self.undo_stack, self.redo_stack = [], []
         self.editing = None             # {"page", "item", "new"} while a text box is typed in
@@ -537,19 +537,46 @@ class Canvas(Gtk.Overlay):
 
     @staticmethod
     def _pressure(event):
-        ok, value = event.get_axis(Gdk.AxisUse.PRESSURE)
-        if ok and value > 0:
+        """The pen's pressure as 1-255 (half way when there is none). PyGObject
+        gives get_axis() as (found, value) on a Gdk.Event but as the bare value
+        on the Gdk.EventButton/EventMotion a handler receives (found on the
+        Fujitsu's Wacom pen, 2026-12-19: every pen stroke failed on it)."""
+        try:
+            result = event.get_axis(Gdk.AxisUse.PRESSURE)
+        except (TypeError, AttributeError):
+            return model.PRESSURE_MAX // 2
+        if isinstance(result, tuple):
+            found, value = (result + (None,))[:2] if len(result) < 2 else result[:2]
+        else:
+            found, value = result is not None, result
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return model.PRESSURE_MAX // 2
+        if found and value > 0:
             return int(max(1, min(model.PRESSURE_MAX, value * model.PRESSURE_MAX)))
         return model.PRESSURE_MAX // 2
 
+    @staticmethod
+    def _state(event):
+        """The modifier and button state of an event, whichever form PyGObject
+        hands it in (a flags value, or a (found, state) pair)."""
+        state = getattr(event, "state", None)
+        if state is None and hasattr(event, "get_state"):
+            state = event.get_state()
+        if isinstance(state, tuple):
+            state = state[-1]
+        try:
+            return Gdk.ModifierType(int(state))
+        except (TypeError, ValueError):
+            return Gdk.ModifierType(0)
+
     def _other_event(self, _area, event):
         kind = event.type
-        if kind == Gdk.EventType.PROXIMITY_IN:
-            self.pen_near = True
-        elif kind == Gdk.EventType.PROXIMITY_OUT:
-            self.pen_near = False
-            self.pen_up_at = _now()
-            self._set_hover(None)
+        if kind in (Gdk.EventType.PROXIMITY_IN, Gdk.EventType.PROXIMITY_OUT):
+            self.pen_seen_at = _now()
+            if kind == Gdk.EventType.PROXIMITY_OUT:
+                self._set_hover(None)
         elif kind == Gdk.EventType.TOUCHPAD_PINCH:
             phase = event.phase
             if phase == Gdk.TouchpadGesturePhase.BEGIN:
@@ -569,7 +596,7 @@ class Canvas(Gtk.Overlay):
             return True                 # fingers come through touch-event
         self.area.grab_focus()
         if source in (Gdk.InputSource.PEN, Gdk.InputSource.ERASER):
-            self.pen_near = True
+            self.pen_seen_at = _now()
             if self.on_pen and self.prefs["mode"] == "touch" and not self.prefs.get("mode_chosen"):
                 self.on_pen()
         if event.button == 2 and source not in (Gdk.InputSource.PEN, Gdk.InputSource.ERASER):
@@ -583,7 +610,7 @@ class Canvas(Gtk.Overlay):
         pen = source in (Gdk.InputSource.PEN, Gdk.InputSource.ERASER)
         if pen and event.button != 1:
             return True                 # a side button pressed while the pen hovers: only its state counts (below)
-        side = event.get_state() & (Gdk.ModifierType.BUTTON2_MASK | Gdk.ModifierType.BUTTON3_MASK) if pen else 0
+        side = self._state(event) & (Gdk.ModifierType.BUTTON2_MASK | Gdk.ModifierType.BUTTON3_MASK) if pen else 0
         erase = source == Gdk.InputSource.ERASER or bool(side)
         self._begin("pointer", event.x, event.y, self._pressure(event) if source in (
             Gdk.InputSource.PEN, Gdk.InputSource.ERASER) else None, erase=erase)
@@ -593,13 +620,11 @@ class Canvas(Gtk.Overlay):
         source = self._source(event)
         if source == Gdk.InputSource.TOUCHSCREEN:
             return True
+        if source in (Gdk.InputSource.PEN, Gdk.InputSource.ERASER):
+            self.pen_seen_at = _now()       # hovering sends these all the time the pen is near
         if self.active and self.active.get("who") == "pointer":
             pressure = self._pressure(event) if source in (Gdk.InputSource.PEN, Gdk.InputSource.ERASER) else None
-            history = []
-            if hasattr(event, "get_history"):
-                pass                        # GTK 3 has no motion history in Python; GDK sends every sample on Wayland
-            for hx, hy in history or [(event.x, event.y)]:
-                self._move("pointer", hx, hy, pressure)
+            self._move("pointer", event.x, event.y, pressure)
         else:
             tool = "eraser" if source == Gdk.InputSource.ERASER else self.prefs["tool"]
             if tool == "eraser" and self.nb:
@@ -614,7 +639,7 @@ class Canvas(Gtk.Overlay):
         if source == Gdk.InputSource.TOUCHSCREEN:
             return True
         if source in (Gdk.InputSource.PEN, Gdk.InputSource.ERASER):
-            self.pen_up_at = _now()
+            self.pen_seen_at = _now()
         if self.active and self.active.get("who") == "pointer":
             self._end("pointer", event.x, event.y)
         return True
@@ -669,7 +694,10 @@ class Canvas(Gtk.Overlay):
         return True
 
     def _palm_guard(self):
-        return self.pen_near or _now() - self.pen_up_at < PALM_MS
+        # by time, not by proximity: GTK 3 on KiteOS's Wayfire never delivers the
+        # pen's proximity-out to the widget (Fujitsu, 2026-12-19), so a "pen is
+        # near" flag stayed set and no finger could write again in Touch draws
+        return _now() - self.pen_seen_at < PALM_MS
 
     def _start_gesture(self):
         # a stroke the first finger began is taken back: two fingers move the page
@@ -1259,8 +1287,14 @@ class Canvas(Gtk.Overlay):
 
     # ------------------------------------------------------------- keys and wheel --
     def _scroll(self, _area, event):
-        state = event.get_state()
-        ok, dx, dy = event.get_scroll_deltas()
+        state = self._state(event)
+        deltas = event.get_scroll_deltas()         # (found, dx, dy), or (dx, dy) on some PyGObject forms
+        if isinstance(deltas, tuple) and len(deltas) == 3:
+            ok, dx, dy = deltas
+        elif isinstance(deltas, tuple) and len(deltas) == 2:
+            ok, (dx, dy) = True, deltas
+        else:
+            ok, dx, dy = False, 0, 0
         if not ok:
             d = event.direction
             dx = {Gdk.ScrollDirection.LEFT: -1, Gdk.ScrollDirection.RIGHT: 1}.get(d, 0)

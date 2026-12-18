@@ -42,11 +42,14 @@ check "every kite-notes icon the code names is in the package" bash -c '
     done; exit $missing'
 check "icons are fill-only (GTK recolours fills, not strokes, in dark mode)" bash -c \
     "! grep -l 'stroke=' '$PKG'/usr/share/kite/notes/icons/*.svg"
-check "the stylesheet loads in GTK" python3 -c '
+check "the style sheets load in GTK" python3 -c '
 import sys, gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk
-Gtk.CssProvider().load_from_path(sys.argv[1])' "$PKG/usr/share/kite/notes/notes.css"
+Gtk.CssProvider().load_from_path(sys.argv[1])
+Gtk.CssProvider().load_from_path(sys.argv[2])' "$PKG/usr/share/kite/notes/notes.css" "$PKG/usr/share/kite/notes/notes-chrome.css"
+check "the title-bar style sheet is loaded above gtk-apps.css (GTK's user priority)" bash -c \
+    "grep -q 'notes-chrome.css' '$LIB/kite-notes' && grep -q 'STYLE_PROVIDER_PRIORITY_USER + 5' '$LIB/kite-notes'"
 check "the merge driver is used for our files only" bash -c \
     "grep -qx 'notebook.json merge=kite-notes' '$PKG/usr/share/kite/notes/gitattributes' && \
      grep -qx '\*\*/pages/\*.json merge=kite-notes' '$PKG/usr/share/kite/notes/gitattributes'"

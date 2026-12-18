@@ -194,16 +194,16 @@ def scenario(win):
         win.tools.set_active_id("pen")
         win._tool_chosen("pen")
         n0 = len(nb.page(pid)["items"])
-        c.pen_near, c.pen_up_at = False, 0
+        c.pen_seen_at = 0
         stroke([(x + 60 + i * 4, y + 470) for i in range(30)], who=7, pressure=None)
         check("Touch draws: a finger writes", len(nb.page(pid)["items"]) == n0 + 1)
-        c.pen_near = True
+        c.pen_seen_at = time.monotonic() * 1000
         c.touches = {}
         c.touches[8] = (x + 60, y + 500)
         c._begin(8, x + 60, y + 500, None) if not c._palm_guard() else None
         check("a palm near the pen does not write", c.active is None or c.active.get("kind") != "stroke")
         c.touches = {}
-        c.pen_near = False
+        c.pen_seen_at = 0
         win._toggle_mode()
         check("toggle goes to Pen only and is remembered", win.prefs["mode"] == "pen" and
               json.load(open(os.path.join(os.environ["XDG_CONFIG_HOME"], "kite", "notes.json")))["mode"] == "pen")
@@ -231,11 +231,13 @@ def scenario(win):
             def get_device_tool(self):
                 return None
 
+            # the shapes a real handler gets from PyGObject on the Fujitsu (2026-12-19):
+            # get_axis() a bare float, get_state() a (found, state) pair
             def get_axis(self, _axis):
-                return (True, self.p)
+                return self.p
 
             def get_state(self):
-                return 0
+                return (True, 0)
 
         win.prefs["mode"], win.prefs["mode_chosen"] = "touch", False
         win._show_mode()
@@ -254,9 +256,23 @@ def scenario(win):
         c._press(c.area, FakeEvent(Gdk.EventType.BUTTON_PRESS, Gdk.InputSource.PEN, x + 70, y + 540))
         c._release(c.area, FakeEvent(Gdk.EventType.BUTTON_RELEASE, Gdk.InputSource.PEN, x + 70, y + 540))
         check("after the person chose, a pen never switches it again", win.prefs["mode"] == "touch")
+        check("the pen's stroke used its pressure (a bare float from get_axis)",
+              set(nb.page(pid)["items"][-1]["points"][2::3]) == {int(0.6 * model.PRESSURE_MAX)})
+        pump(700)                                # the pen is quiet longer than the palm guard; no proximity-out came
+
+        class FakeTouch0:
+            def __init__(self, kind, seq, x, y):
+                self.type, self.sequence, self.x, self.y = kind, seq, x, y
+        n_f, f0 = len(nb.page(pid)["items"]), object()
+        c._touch(c.area, FakeTouch0(Gdk.EventType.TOUCH_BEGIN, f0, x + 60, y + 560))
+        for i in range(1, 15):
+            c._touch(c.area, FakeTouch0(Gdk.EventType.TOUCH_UPDATE, f0, x + 60 + i * 8, y + 560))
+        c._touch(c.area, FakeTouch0(Gdk.EventType.TOUCH_END, f0, x + 172, y + 560))
+        check("Touch draws after using the pen: a finger writes again (no proximity-out needed)",
+              len(nb.page(pid)["items"]) == n_f + 1)
         # a finger with Pen only moves the page instead of writing
         win._toggle_mode()
-        c.pen_near, c.pen_up_at = False, 0
+        c.pen_seen_at = 0
         n1, sy = len(nb.page(pid)["items"]), c.sy
         c.set_zoom(2.0)
         sy = c.sy
