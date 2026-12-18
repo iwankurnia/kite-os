@@ -346,7 +346,7 @@ def test_download_pauses_when_the_window_closes(tmp_path, monkeypatch):
 
 
 def test_setup_says_it_paused(monkeypatch, capsys):
-    monkeypatch.setenv("PKEXEC_UID", str(os.getuid() or 1000))
+    monkeypatch.setattr(helper, "caller", lambda: (1000, 1000, "/home/someone"))   # CI runs as root, no uid 1000
     monkeypatch.setattr(helper, "install", lambda variant: (_ for _ in ()).throw(helper.Paused()))
     assert helper.main_setup(["kite-android-setup", "install", "MICROG"]) == helper.PAUSED == 75
     assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {"step": "paused"}
