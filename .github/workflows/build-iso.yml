@@ -16,11 +16,20 @@ name: Build ISO
 #                 stays the one before.
 # A manual run (no tag) builds both and the VM test checks that run's ISO;
 # nothing goes on a release.
+# Releases go on the PUBLIC repository RELEASES_REPO, not this one (owner,
+# 2026-12-18: the source repository is private, and kite-update and people
+# downloading the ISO read releases without signing in). The tag is made there
+# on its main branch. Writing to another repository needs the secret
+# RELEASES_TOKEN: a fine-grained token with Contents read and write on
+# RELEASES_REPO only.
 
 on:
   workflow_dispatch:
   push:
     tags: ['v*']
+
+env:
+  RELEASES_REPO: iwankurnia/kite-os-releases
 
 jobs:
   # In Debian 13 itself: the desktop's tests (tests/test-shell.sh) import the
@@ -79,15 +88,15 @@ jobs:
           path: debs
       - name: Put the packages on the release and make it a full release
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_REPO: ${{ env.RELEASES_REPO }}
           TAG: ${{ github.ref_name }}
         run: |
           cd debs
           sha256sum kite-*.deb | tee kite-packages.sha256
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --prerelease --latest=false \
-              --title "KiteOS ${TAG#v}" --generate-notes || true
+            gh release create "$TAG" --target main --prerelease --latest=false \
+              --title "KiteOS ${TAG#v}" --notes "KiteOS ${TAG#v}" || true
           fi
           # Every file first, while it is still a pre-release (kite-update
           # never looks at one), then the release goes full: kite-update on
@@ -125,8 +134,8 @@ jobs:
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_REPO: ${{ env.RELEASES_REPO }}
           TAG: ${{ github.ref_name }}
         run: |
           cd out
@@ -151,8 +160,8 @@ jobs:
             # No release made beforehand (gh release create vX.Y
             # --prerelease --notes-file ...), and publish-debs has not made
             # one yet: a pre-release, which publish-debs makes a full one.
-            gh release create "$TAG" --verify-tag --prerelease --latest=false \
-              --title "KiteOS ${TAG#v}" --generate-notes || true
+            gh release create "$TAG" --target main --prerelease --latest=false \
+              --title "KiteOS ${TAG#v}" --notes "KiteOS ${TAG#v}" || true
           fi
           gh release upload "$TAG" $files --clobber
 
@@ -179,7 +188,7 @@ jobs:
     steps:
       - name: Mark the release Latest
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_REPO: ${{ env.RELEASES_REPO }}
           TAG: ${{ github.ref_name }}
         run: gh release edit "$TAG" --latest

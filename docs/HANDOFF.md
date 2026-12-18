@@ -3103,8 +3103,20 @@ pre-release (publish-debs makes it full):
 
 ```bash
 git tag v2.1.2 && git push origin v2.1.2
-gh release create v2.1.2 --verify-tag --prerelease --latest=false --title "KiteOS 2.1.2" --notes-file docs/release-notes/2.1.2.md
+gh release create v2.1.2 -R iwankurnia/kite-os-releases --target main --prerelease --latest=false \
+    --title "KiteOS 2.1.2" --notes-file docs/release-notes/2.1.2.md
 ```
+
+**Since 2026-12-18 releases live in the PUBLIC repository `iwankurnia/kite-os-releases`** (README only, no
+source): this repository became private, and GitHub answers 404 to an unsigned request for a private
+repository's releases, which kite-update and anyone downloading the ISO make. The tag is pushed here (it starts
+the workflow) and made again on the releases repository's main branch (`--target main`, as above and in the
+workflow). The workflow writes there with the secret `RELEASES_TOKEN` (fine-grained token, Contents read and
+write on kite-os-releases only); without it, publish-debs, iso and latest fail. kite-update reads
+`REPO=iwankurnia/kite-os-releases` (kite-system 1.5.11; a setting still naming `iwankurnia/kite-os` is read as the
+new one). Computers on 1.5.10 or older cannot reach any release to learn this: once, on each, run
+`sudo sed -i 's#^REPO=iwankurnia/kite-os$#REPO=iwankurnia/kite-os-releases#' /etc/kite/update.conf`.
+v2.3.18 to v2.3.27 were copied there (packages and checksums; no ISOs were on them).
 
 Since 2.0 the notes are kept in the repository first, one file per release:
 `docs/release-notes/<version>.md` ("KiteOS <version>: summary", then New /
