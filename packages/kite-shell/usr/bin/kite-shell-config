@@ -269,6 +269,8 @@ OWN_ADDONS = (("kite-place", "place"),             # title bars never off screen
               ("kite-drag-raise", "move"),         # a drag held over a window brings it up
               ("kite-touch", "ipc"),               # a finger leaves no hover behind (after
                                                    # kite-decor, before kite-hang: signal order)
+              ("kite-pen-dot", "kite-touch"),      # a dot for the pointer while a pen is in use (before
+                                                   # kite-edge's entry: it ends up after kite-edge, before kite-hang)
               ("kite-edge", "kite-touch"),         # one-finger swipes in from the screen's edges
               ("kite-hang", "ipc-rules"),          # apps that stop responding: dimmed, the dialog
               ("kite-phone-keys", "ipc"),          # a phone app's window: Up/Down swipe, Space/Left/Right media

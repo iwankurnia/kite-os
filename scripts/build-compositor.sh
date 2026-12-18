@@ -74,7 +74,8 @@ Description: KiteOS's own Wayfire plug-ins
  which keyboard layout is in use. kite-hang shows windows whose program
  stops responding dimmed and "Not responding", and asks the shell for its
  dialog to wait, close or reopen the program. kite-damage copies only the part
- of a window that changed to the graphics chip. Each is loaded when listed in
+ of a window that changed to the graphics chip. kite-pen-dot shows a dot for
+ the pointer while a pen is in use. Each is loaded when listed in
  [core] plugins.
 EOF
 deb="$OUT/${PKG}_${version}_${arch}.deb"

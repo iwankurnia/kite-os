@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.37',
+    version: '0.5.38',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -62,9 +62,10 @@ install_data('metadata/kite-animate.xml', 'metadata/kite-decor.xml', 'metadata/k
 # it to the front) need nothing beyond Wayfire; kite-touchpad (the touch screen
 # as a touchpad, loaded only in Touch mode Touchpad) neither, nor kite-touch
 # (a finger leaves no hover behind), nor kite-damage (only the part of a window
-# that changed is copied to the graphics chip).
+# that changed is copied to the graphics chip), nor kite-pen-dot (a dot for
+# the pointer while a pen is in use).
 foreach name : ['kite-magnifier', 'kite-follow-focus', 'kite-drag-raise', 'kite-touchpad', 'kite-touch',
-                'kite-phone-keys', 'kite-damage']
+                'kite-phone-keys', 'kite-damage', 'kite-pen-dot']
     shared_module(name, 'src/' + name + '.cpp',
         dependencies: [wayfire, wlroots, wfconfig],
         install: true,
@@ -208,3 +209,8 @@ test('hang-state', hang_state)
 damage_rule = executable('damage-rule', 'tests/damage-rule.cpp',
     include_directories: include_directories('src'))
 test('damage-rule', damage_rule)
+
+# kite-pen-dot's rules and picture (meson test).
+pen_dot = executable('pen-dot', 'tests/pen-dot.cpp',
+    include_directories: include_directories('src'))
+test('pen-dot', pen_dot)

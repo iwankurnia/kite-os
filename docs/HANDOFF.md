@@ -3889,3 +3889,30 @@ narrowed KiteOS window loses its close button off the screen edge (the Firewall 
 **Not done / to check on the device:** the pen's eraser end and side button, real fingers and
 the compositor's held-finger right click, a real push to GitHub, the installed .deb, Mica on the real desktop, the Chromebook's
 speed with a long notebook, and the new-notebook dialog's height (705 px with the password fields) on a 768 px screen.
+
+## A dot for the pen, everywhere (2026-12-19: plug-ins 0.5.38, kite-shell 2.1.65; not released)
+
+Owner, on the Fujitsu (Wacom pen and touch screen): "make pen cursor become dot instead of mouse cursor ... I mean everywhere".
+- **What:** new plug-in `kite-pen-dot` (how and why: compositor/kite-wayfire/README.md, "A dot for the pen"). While the pen is
+  near the screen the pointer is a 6 px dark dot with a light ring (the eraser end: a 10 px ring), in every app and on the
+  desktop, and no app can change it (GTK, Brave and Wayfire's own "crosshair" are refused while the plug-in holds a
+  cursor-hiding reference). Pen away: nothing shown. The first mouse or touchpad event brings the normal pointer back, the
+  app's own shape included (a shield, as kite-touch's, gives the app a fresh enter). Fingers: unchanged.
+  `kite-shell-config set kite-pen-dot enabled false` turns it off at once (back: `unset`).
+- **Shipping:** in `kite-wayfire-plugins` 0.5.38 (needs `build-compositor.yml` first); `kite-shell-config` adds it to
+  `[core] plugins` (`OWN_ADDONS`, after kite-touch and kite-edge, before kite-hang) whenever the .so is installed, and
+  kite-session runs `kite-shell-config build` at every sign-in, so **no maintainer-script migration**: an updated machine
+  gets it at the next sign-out and sign-in (a new plug-in is not loaded into the running session). kite-shell 2.1.65 depends
+  on plug-ins >= 0.5.38.
+- **Battery:** no timer, no polling, nothing composited. The dot is the cursor's own picture (hardware cursor plane where
+  there is one); per pen event a few comparisons and a look-up of the screen under the pen, per mouse or touchpad event one
+  comparison; the picture goes to the graphics chip only when it changes. Nothing without a pen. Not measured on the device.
+- **Checked:** `meson test` 16 of 16 (new `pen-dot`: the rules, 200 random event sequences, the picture at ten scales), all
+  plug-ins build with no warnings (tools unpacked in a scratch folder); in a headless Wayfire 0.9 at 125 % with Wayfire's
+  `stipc` test pen and a GTK 3 text entry, photographed after each step (I-beam, dot near/moving/writing, nothing after
+  proximity out, I-beam back with the mouse, desktop, finger, unload and reload with the dot showing, off and on). The first
+  load found a real fault, fixed: `<wlr/interfaces/wlr_buffer.h>` needs `extern "C"` (the plug-in did not load).
+  tests/shell/test_compositor_pen_dot.py; test-system.sh 420 passed, the 7 known failures (kite-run-app, kite-accent).
+- **Not tried:** the real Wacom pen (hover, writing, side button), its eraser end (stipc has only a pen), Brave, XWayland
+  apps, the lock screen, a second screen at another scale, KiteOS Notes (its pen palm guard does not depend on the cursor),
+  build-compositor.yml.

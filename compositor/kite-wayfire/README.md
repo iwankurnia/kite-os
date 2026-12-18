@@ -7,6 +7,47 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## A dot for the pen (0.5.38, owner 2026-12-19)
+
+Owner: "make pen cursor become dot instead of mouse cursor ... I mean everywhere". `kite-pen-dot`: while a pen is in use
+the pointer is a dot 6 px across (dark, with a 1 px light ring, so it shows on white pages and dark windows; the eraser end
+a ring 10 px across, open in the middle), in every app and on the desktop. When the pen leaves the screen
+the dot goes and nothing is drawn; the first mouse or touchpad event brings the normal pointer back, the app's own included
+(an I-beam over text). Fingers change nothing (Wayfire hides the pointer for them as before).
+
+- **The dot is the cursor's own picture** (`wlr_cursor_set_buffer`), not something drawn in the scene: it moves with the
+  cursor the pen moves, on the hardware cursor plane where there is one, and the compositor draws and damages nothing for
+  it. The picture is made once per screen scale, sized so that the screen shows it pixel for pixel (wlroots turns a buffer
+  of N pixels at scale S into int(N / S) logical pixels): at 125 % a 10 x 10 buffer, the dot 8 pixels across, sharp.
+- **Nothing can put the arrow back:** the plug-in holds one of Wayfire's cursor-hiding references while the pen is in use.
+  Wayfire 0.9 then refuses every other picture (`cursor.cpp` checks `hide_ref_counter` in both `set_cursor`s): an app's
+  `wl_pointer.set_cursor`, the tablet protocol's `set_cursor` that GTK and Brave send for a pen (`tablet.cpp` passes it on as
+  a pointer request), Wayfire's own "crosshair" at proximity in, a plug-in's resize arrows. References are counted, so
+  Wayfire's own hiding for touch is undisturbed (it takes the dot off; the next pen event puts it back).
+- **The pointer comes back right:** Wayfire gives the pointer its focus back when the pen leaves, so the surface under the
+  resting cursor would get an enter (a hover where the pen was) and ask for a cursor picture that is refused; the mouse
+  would then come back as a plain arrow over a text field. A shield as kite-touch's (an input-only node that answers
+  `find_node_at` for the cursor's exact position only) goes up at proximity out, before Wayfire looks; the first mouse or
+  touchpad event takes it down with a look, and the app gets a fresh enter and sets its own cursor. The pen coming back
+  takes it down too (it stops answering before Wayfire looks for the pen's surface, and leaves the scene after the event).
+  It stands aside while a finger's touch-down is dispatched and during kite-touch's `find_node_under()`.
+- A tablet's puck or lens counts as a mouse. `[kite-pen-dot] enabled = false` turns it off at once (no UI).
+- Order: `kite-shell-config` lists it after kite-touch and kite-edge, before kite-hang (`OWN_ADDONS`).
+- Rules and picture in `src/kite-pen-dot-state.hpp`, checked by `tests/pen-dot.cpp` (`meson test`): the hiding reference
+  stays balanced over 200 random event sequences, the shield's timing, the picture never resampled at ten scales, round,
+  premultiplied, with a clear border.
+
+Battery: no timer, no polling, nothing composited: a pen event costs a few comparisons and a look-up of the screen under
+the pen, a mouse or touchpad event one comparison, and the picture is copied to the graphics chip only when it changes
+(pen and eraser, a new scale). Nothing at all without a pen.
+
+Checked in a headless Wayfire 0.9 at 125 % with Wayfire's `stipc` test pen (a real `WLR_TABLET_TOOL_TYPE_PEN` through the
+same `wlr_cursor` signals) and a GTK 3 text entry, photographed with grim after each step: I-beam with the mouse, the dot
+near, moving and writing (GTK's own tablet cursor refused), nothing after proximity out, GTK's I-beam back at the first
+mouse motion, the dot on the bare desktop, hidden by a finger and back with the pen, unloaded and loaded again with the
+dot showing (no crash, the arrow back), switched off and on in the config. **Not tried with a real pen, the eraser end
+(stipc has only a pen), Brave, XWayland apps, or a second screen at another scale.**
+
 ## Only what changed is copied (0.5.36, 2026-12-17)
 
 `kite-damage`: an app that draws into shared memory reports which part of its window changed, and wlroots copies just that
