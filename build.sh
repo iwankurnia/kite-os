@@ -92,6 +92,8 @@ rm -f live/config/packages.chroot/kite-wifi-channels_*.deb
 # The Firewall is opt-in too (owner, 2026-12-13): added from App Centre's
 # KiteOS extras, never on a fresh install by itself.
 rm -f live/config/packages.chroot/kite-firewall_*.deb
+# Notes is opt-in too (owner, 2026-12-18): a KiteOS extra in App Centre.
+rm -f live/config/packages.chroot/kite-notes_*.deb
 
 # The installer shows the release version: the tag's (tag builds set
 # KITE_VERSION=1.2.3), else the version of the desktop on the ISO

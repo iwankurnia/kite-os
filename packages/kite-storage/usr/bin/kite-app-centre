@@ -861,6 +861,11 @@ KITE_EXTRAS = (
     ("kite-firewall", "Firewall",
      "Blocks connections coming in to this computer unless you allow them, network by network",
      "kite-firewall", ["/usr/lib/kite/firewall/kite-firewall"]),
+    # (owner, 2026-12-18) notebooks written with a pen, a finger or the
+    # keyboard; synced by git when the notes folder is a repository.
+    ("kite-notes", "Notes",
+     "Notebooks you write in with a pen, a finger or the keyboard; export to PDF or pictures",
+     "kite-notes", ["/usr/lib/kite/notes/kite-notes"]),
 )
 # (The Android Subsystem was here until 2026-12-10, when the
 # owner dropped Waydroid from KiteOS; kite-update removes it where it is.)

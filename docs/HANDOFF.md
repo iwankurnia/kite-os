@@ -3768,3 +3768,79 @@ of Quick settings. It runs `kite-settings` itself (`Start.run_tool`, shared with
 launcher hidden too. No test of its own: the button needs a screen.
 - **Battery:** nothing runs.
 - Checked in a headless Wayfire: light and dark, the click opens Settings and closes Start, Tab. **Not tried:** the installed shell.
+
+## Notes (2026-12-18, for KiteOS 2.5.0: new opt-in package kite-notes 1.0.0, kite-system 1.5.14, kite-storage 1.3.12)
+
+Owner: "note taking apps in kite os, that can create using typing/touch/pen (toggle between touch and pen, default touch, when
+pen active, touch become panning the sheet), choose the paper size in a notebook (whole notebook), sync through github, export
+a page, selected pages or the whole notebook to PDF/PNG ... offer as additional feature in kite store"; then "automatically
+detect for pen" and "also add option to encrypt notebook". Research first (GoodNotes, Notability, OneNote, Samsung Notes,
+Xournal++, Rnote, Saber, Joplin, Obsidian Git); decisions from two question rounds: all four extras (pictures, PDF import, shape
+snap, search typed text); pattern per notebook with a per-page override; **sync = a folder the owner chooses, and when it is in
+a git repository Notes commits every save and pushes 30 s after the last one** (he dropped the GitHub sign-in and the Google
+Drive idea for this: git's own credentials, any git host); the first pen stroke switches to Pen only; encryption per item.
+
+- **Package** `kite-notes` (Python + GTK 3 + kiteui, app id `org.kiteos.Notes`, `/usr/lib/kite/notes`): opt-in like the
+  Firewall (kite-update `EXTRAS`, App Centre `KITE_EXTRAS`, dropped from the ISO in build.sh). Its app icon is kite-shell's
+  amber `kite-notes` (already in the KiteOS theme), tool icons are its own (`/usr/share/kite/notes/icons`, fill-only so GTK
+  recolours them in dark mode). Depends on git, gir1.2-poppler-0.18 and python3-cryptography. Preview stays the PDF viewer;
+  Notes is offered under Open with (a PDF opened with it is imported as a notebook).
+- **On disk** (kitenotes/model.py): `<folder>/<notebook id>/notebook.json`, `pages/<page id>.json`, `assets/`. Plain JSON
+  written the same way every time, one page item per line, lengths in 0.01 mm, pressure 0-255, format version 1. Default folder
+  `~/Documents/Notes`; settings of this computer (never synced) in `~/.config/kite/notes.json`.
+- **Merging** (model.merge_page/merge_notebook, driver `kite-notes-merge`, attributes `/usr/share/kite/notes/gitattributes`,
+  passed only on Notes' own git commands with `-c`): items by id; changed on one side takes that side; changed on both, the newer
+  ("t") wins and text keeps the older as a copy; deleted on one side and changed on the other is kept; additions from the other
+  computer go after this one's. The window also merges before each save when the file changed under it (a pull landed).
+- **Sync** (kitenotes/sync.py): one worker thread, git commands in order with timeouts, never a prompt (no askpass, ssh
+  BatchMode, hooks and gpg signing off for Notes' commits), commits only the notebook folders, never pushes a branch that holds
+  other commits, never touches a merge or rebase of the owner's in progress. The push after closing finishes in a detached
+  `python3 -m kitenotes.sync push`. Status line at the foot of the side column ("Synced at 14:32", no clock timer).
+- **Input** (kitenotes/canvas.py): Touch draws (default: a finger writes, two fingers move and pinch; a palm is ignored while the
+  pen is near or for 0.6 s after) or Pen only (a finger moves the page). The first pen stroke switches to Pen only with a note and
+  Undo, until the owner presses the toggle once (`mode_chosen`). The pen's eraser end and a side button held while writing
+  erase. Mouse writes; middle button pans; Ctrl+wheel and a touchpad pinch zoom. KiteOS' compositor turns a finger held still into
+  a right click: that opens the page menu.
+- **Tools:** pen with pressure, highlighter (one layer per page, overlaps do not darken), eraser (whole strokes or part of a
+  stroke, along the whole swipe), lasso (move, resize by the corner handle, recolour, duplicate, cut, delete), text boxes
+  (sizes Normal/Large/Heading/Title, bold, colours), pictures, PDF pages as backgrounds, shape snap (hold the pen still 0.55 s:
+  line, arrow, triangle, rectangle, circle, ellipse; the highlighter straightens), undo/redo (200 steps), search of titles and
+  typed text (accent-insensitive). Export (kitenotes/export.py): vector PDF or PNG at 150/300 dpi of this page, ticked pages or
+  the whole notebook, with or without the paper pattern.
+- **Encryption** (kitenotes/crypt.py): password per notebook (at least 8 characters, NFC), scrypt N=2^16 (64 MB) to a master
+  key kept in memory until Notes closes or Lock now, HMAC-derived AES and file keys; every item AES-256-GCM on its own with id,
+  time and kind readable (kind and time bound as associated data), so merges and the push after closing work without the
+  password; unchanged items keep their ciphertext (small git diffs); title encrypted; pictures and PDFs sealed under keyed names
+  with a nonce from the keyed hash (the same picture on two computers is the same file: no git conflict); commit messages name
+  such a notebook by id only. Crash-safe changes: Encrypt writes the settings before any page (plain items open in an encrypted
+  notebook); Change password first stores the new settings with the old key sealed under the new one ("previous"), so a crash
+  half-way leaves a notebook the new password opens completely; Remove writes plain pages before notebook.json loses the
+  settings. A locked notebook is never written (model.save_page refuses). A key that stops fitting (password changed on another
+  computer) is dropped; with the notebook open, Notes asks for the new password at once (cancelled: it closes, unsaved writing
+  is not kept because it could only be written readable). Encrypting an existing notebook warns that older versions stay in
+  the repository's history. A forgotten password cannot be recovered.
+- **Menus:** right click (or a finger held still) on a cover or a page picture is caught by the FlowBox/ListBox and finds the
+  item by position (handlers on the children never ran); the page's right-click menu on the canvas carries the page entries
+  itself (one menu per click); Rename and Delete are in the open notebook's More menu too.
+- **Small windows:** below 1100 px the tools lose their words, below 860 the toggle's word, below 700 Insert picture goes into
+  More, below 600 the five tools fold into one button, below 480 Redo goes into More; the options pill scrolls sideways.
+
+**Battery cost.** Nothing runs while Notes is closed. While it is open and idle nothing wakes: the only timers are the save
+(1.5 s after a change), the push (30 s after a save), the shape-snap hold while the pen is down and the 8 s pen note. Pages are
+kept as pictures at the current zoom (6 at most, none over 18 Mpx), so writing redraws only the area of the new stroke. Not
+measured on the Chromebook.
+
+**Tests.** `tests/test-notes.sh` (in run-all.sh): `tests/notes/run.py` (no pytest needed; HOME, XDG_* and git's global config
+point into a scratch folder before anything is imported) with the model, merge, sync against a bare repository and two clones,
+export, PDF import, shapes, editing, search and encryption; then package checks (launcher, desktop file, icons fill-only and all
+present, CSS loads, attributes, opt-in registration, timers). A scripted drive of the real window in a headless cage (every tool
+through the canvas's own handlers, touch events through the touch handler, pen detection, encryption, export, search) and
+screenshots in light, dark and at 420 px wide: `tests/notes-ui/run.sh [OUT]` (cage, grim; sandboxed HOME; not in run-all.sh,
+CI has no compositor) runs three drives of the real window: every tool and input path (50 checks), every menu entry and dialog
+path with the modal parts stubbed (30), and git sync with a second clone through a local bare repository, including a password
+changed on the other computer while the notebook is open (12). Dialogs show only as top-level windows in cage. Two independent
+code reviews ran (13 findings, then 9); everything they confirmed is fixed and has a test.
+
+**Not done / to check on the device:** the real pen (pressure curve, eraser end, side button, palm guard), real fingers and
+the compositor's held-finger right click, a real push to GitHub, the installed .deb, Mica on the real desktop, the Chromebook's
+speed with a long notebook, and the new-notebook dialog's height (705 px with the password fields) on a 768 px screen.
