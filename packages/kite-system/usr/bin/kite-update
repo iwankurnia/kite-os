@@ -63,13 +63,11 @@ DEB = re.compile(r"^(kite-[a-z0-9-]+)_([^_]+)_(all|amd64)\.deb$")
 # kite-power-manager-plugins) left with the XFCE desktop in KiteOS 2.0, and
 # the release no longer carries them.
 TAKES_PLACE_OF = {}
-# What an optional part runs on, built by KiteOS from Debian's source at the
-# version it was tried with (scripts/build-patched.sh), so that no new Debian
-# or upstream release changes it (owner, 2026-12-18): installed with the part
-# (--add), kept up to date with it, purged with it (--remove). Each takes the
-# place of Debian's package of that name, but only on a computer that has the
-# part: a person's own lxc or bindfs is never swapped. Same list as
-# scripts/android-packages.list.
+# What a retired part ran on: KiteOS's own builds of Debian packages that
+# came with it (KiteOS 2.4.0-2.4.2: kite-android's Waydroid, lxc, bindfs and
+# their libraries, each in the place of Debian's of that name), purged with it
+# (retire, --remove). Releases no longer carry them; the code is in git at tag
+# v2.4.2.
 HELD = {"kite-android": {
     "kite-waydroid": "waydroid", "kite-python3-gbinder": "python3-gbinder",
     "kite-libgbinder1": "libgbinder1", "kite-libglibutil1": "libglibutil1",
@@ -77,7 +75,6 @@ HELD = {"kite-android": {
     "kite-bindfs": "bindfs", "kite-libfuse2t64": "libfuse2t64",
 }}
 HELD_FOR = {held: part for part, names in HELD.items() for held in names}
-TAKES_PLACE_OF.update({held: debian for names in HELD.values() for held, debian in names.items()})
 # New KiteOS packages that an installed one now needs (only the release has
 # them, not apt): offered when the package that needs them is installed or
 # is being updated. KiteOS 2.0: kite-desktop became an empty package that
@@ -86,7 +83,6 @@ TAKES_PLACE_OF.update({held: debian for names in HELD.values() for held, debian 
 # would not fetch it, and a Depends would then stop that whole update; this
 # one, run again after updating itself, adds it.
 NEEDED_BY = {"kite-shell": "kite-desktop", "kite-wayfire-plugins": "kite-shell", "kite-qt-style": "kite-shell"}
-NEEDED_BY.update(HELD_FOR)
 SUMS = "kite-packages.sha256"
 KITE_STORAGE = os.environ.get("KITE_STORAGE_BIN", "/usr/sbin/kite-storage")
 # The installed release's tag (see the top).
@@ -94,7 +90,7 @@ RELEASE_FILE = os.environ.get("KITE_RELEASE_FILE", "/var/lib/kite/release")
 # Optional parts of KiteOS: on the releases, not on the ISO, installed by
 # choice (App Centre's KiteOS extras, --add) and then kept up to date like
 # every kite-* package.
-EXTRAS = ("kite-phone", "kite-wifi-channels", "kite-firewall", "kite-android")
+EXTRAS = ("kite-phone", "kite-wifi-channels", "kite-firewall")
 # Debian packages an optional part needs that only Debian's backports have:
 # --add writes a backports source pinned so that ONLY these come from it;
 # --remove takes it away again. None since 2026-12-18: kite-android's Waydroid
@@ -102,10 +98,11 @@ EXTRAS = ("kite-phone", "kite-wifi-channels", "kite-firewall", "kite-android")
 # --add wrote are taken away by the next update (drop_old_backports).
 BACKPORTS = {}
 # Parts KiteOS no longer has: an update takes them off a computer that still
-# has them (purged, then what --add brought for them, then their backports
-# source). None now: the Android Subsystem was one from 2026-12-10 (2.1.25)
-# until the owner brought it back on 2026-12-18.
-RETIRED = {}
+# has them (purged with what they ran on, then what --add brought for them,
+# their backports source, their leftovers and their cached files). The
+# Android Subsystem: dropped 2026-12-10 (2.1.25), back 2026-12-18 (2.4.0),
+# dropped again the same evening (owner: "also drop kite-android", 2.4.3).
+RETIRED = {"kite-android": "KiteOS Android Subsystem"}
 # What an optional part's Debian packages leave behind when they are purged
 # (seen 2026-12-18: Waydroid's Python cache written as root, an empty
 # AppArmor folder and two dnsmasq lease files of lxc's). Taken away after
@@ -461,6 +458,33 @@ def write_sums(folder, sums):
     with open(os.path.join(folder, SUMS), "w") as f:
         for name in sorted(sums):
             f.write("%s  %s\n" % (sums[name], name))
+
+
+def forget_cached(pkg, folder=None):
+    """--remove: the files of PKG and what it runs on (HELD) leave the
+    current cache once dpkg no longer knows them; only --repair reads that
+    cache, and only for installed packages, so they would just take space.
+    Returns the file names taken away."""
+    folder = folder or cache_dir("current")
+    names = [n for n in [pkg] + list(HELD.get(pkg, ())) if not present(n)]
+    sums = cache_sums(folder)
+    gone = [f for f in sums if DEB.match(f) and DEB.match(f).group(1) in names]
+    try:
+        gone += [f for f in os.listdir(folder) if f not in sums and DEB.match(f) and DEB.match(f).group(1) in names]
+    except OSError:
+        return []
+    for name in gone:
+        sums.pop(name, None)
+        try:
+            os.unlink(os.path.join(folder, name))
+        except OSError:
+            pass
+    if gone:
+        try:
+            write_sums(folder, sums)
+        except OSError as e:
+            warn("Could not update %s (%s)." % (os.path.join(folder, SUMS), e))
+    return gone
 
 
 def remember_current(paths):
@@ -1131,7 +1155,7 @@ def extra(pkg, add, get=None):
     installed release when it is known (so it matches the rest), else from
     the newest of this computer's line; its file checked like every update,
     kept in the current cache. Removed with its settings (apt purge)."""
-    if pkg not in EXTRAS:
+    if pkg not in EXTRAS and (add or pkg not in RETIRED):
         warn("%s is not an optional part of KiteOS (those are: %s)." % (pkg, ", ".join(EXTRAS)))
         return 2
     have = installed_version(pkg)
@@ -1142,6 +1166,7 @@ def extra(pkg, add, get=None):
             purge_added(pkg)
             remove_backports(pkg)
             clear_leftovers(pkg)
+            forget_cached(pkg)
             say("%s is not installed." % pkg)
             return 0
         say("Removing %s…" % pkg)
@@ -1153,6 +1178,7 @@ def extra(pkg, add, get=None):
         purge_added(pkg)
         remove_backports(pkg)
         clear_leftovers(pkg)
+        forget_cached(pkg)
         say("%s is removed." % pkg)
         return 0
     if have is not None:
@@ -1260,9 +1286,11 @@ def retire():
     rc = 0
     for pkg, name in RETIRED.items():
         if not present(pkg):
+            forget_cached(pkg)           # removed before it retired: its cached files (kite-system 1.5.12)
             continue
         say("KiteOS no longer includes %s: removing %s and what came with it…" % (name, pkg))
-        done = run(["apt-get", "purge", "-y", "-q", "-o", "DPkg::Lock::Timeout=%d" % LOCK_WAIT, pkg]).returncode
+        held = [h for h in HELD.get(pkg, ()) if present(h)]
+        done = run(["apt-get", "purge", "-y", "-q", "-o", "DPkg::Lock::Timeout=%d" % LOCK_WAIT, pkg] + held).returncode
         if done != 0:
             warn("Removing %s did not work (status %d); the next update tries again." % (pkg, done))
             rc = 1
@@ -1270,6 +1298,7 @@ def retire():
         purge_added(pkg)
         remove_backports(pkg)
         clear_leftovers(pkg)
+        forget_cached(pkg)
         say("%s is removed." % name)
     return rc
 

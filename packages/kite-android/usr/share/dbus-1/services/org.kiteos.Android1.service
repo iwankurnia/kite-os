@@ -1,4 +1,0 @@
-[D-BUS Service]
-Name=org.kiteos.Android1
-Exec=/usr/lib/kite/android/kite-androidd
-SystemdService=kite-androidd.service

@@ -1285,6 +1285,34 @@ Android phone apps as KiteOS windows through scrcpy. Plan, decisions and status:
   - The phone's power button puts it to sleep, and the windows go black.
   - After a phone restart nothing opens until the first unlock; the agent says so.
 
+## KiteOS Android Subsystem: dropped again (2026-12-18 evening, 2.4.3, not released)
+
+The owner uninstalled it from the Fujitsu after the first real set-up and an ARM try (TikTok still "not supported" in
+Aurora: its anonymous sign-in keeps the device profile from before ARM), asked for the leftovers to go, then "also drop
+kite-android". Done as on 2026-12-10; the code (kite-android 1.2.1, the held builds, the window-service patches, the
+tests, docs/android) is in git at tag **v2.4.2**; the sections below describe it.
+
+- **kite-system 1.5.13:** `RETIRED = {"kite-android": ...}` again, `EXTRAS` without it; `retire()` purges it together
+  with the nine held packages still present (`HELD` stays, now "what a retired part ran on"), then what --add brought,
+  the backports source, the leftovers and its cached files. `--remove kite-android` is still accepted (retired parts),
+  `--add` refuses it. Held packages are no longer offered as new or in Debian's place (`NEEDED_BY`/`TAKES_PLACE_OF`
+  no longer take them).
+- **kite-update --remove clears its cache (kite-system 1.5.13):** `forget_cached` takes the part's and its held
+  packages' files out of `/var/cache/kite-update/current` (and their checksum lines) once dpkg no longer knows them;
+  `retire()` does it also for a part removed before it retired (the Fujitsu's App Centre removal left 1.9 MB there).
+  The test helper `ku_py` now sandboxes `CACHE` and `LEFTOVER_ROOT` too (it had reached the real cache; refused as a
+  normal user).
+- **Back to the 2026-12-10 state** (files restored from 7fff154): kite-storage 1.3.11 (App Centre), kite-shell 2.1.64
+  (polkit agent name, kite-android/waydroid icons gone), kite-phone 1.3.21 (no Waydroid filter in adb.py),
+  build.sh / build-debs.sh / build-packages.sh / build-patched.sh (nothing patched), .gitignore, tests/run-all.sh.
+  Removed: packages/kite-android, patches/ (all of it), scripts/android-packages.list, scripts/build-android-windows.sh,
+  docs/android, tests/shell/test_android.py. Kept: the workflow's "~" renaming (2.4.1) and kite-update's name handling.
+- **The Fujitsu, cleaned by hand the same evening:** the ten cached .debs and their checksum lines; `binder_linux`
+  stays loaded until a restart (it cannot be unloaded). Kept: android-udev-rules and android-sdk-platform-tools-common
+  (kite-phone's adb), the installer's trixie-backports lines in /etc/apt/sources.list.
+- **Tested:** tests/test-system.sh 420 passed, the 7 usual failures of this machine (root, theme copies); shell tests
+  of polkitagent, phone agent/extras, icons with the sandboxed stand-in runner.
+
 ## KiteOS Android Subsystem: a set-up's download pauses with its window (2026-12-18, kite-android 1.2.1, not released)
 
 Owner, after the first real set-up on the Fujitsu (from 2.4.1): "when download this, pause it when I close the window and

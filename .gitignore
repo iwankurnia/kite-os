@@ -42,8 +42,3 @@ packages/kite-phone/usr/lib/kite/phone/tools.new/
 
 # written by build.sh for a release build (Settings > About)
 live/config/includes.chroot/var/lib/kite/release
-# The Android app windows' service: built by scripts/build-android-windows.sh
-# from a project without a licence, never committed.
-packages/kite-android/usr/lib/kite/android/windows/
-# The Android window service's source (no licence): a local copy only, never committed
-/third_party/

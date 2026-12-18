@@ -1,5 +1,0 @@
-# Debian's source files for this KiteOS build, from snapshot.debian.org (which keeps
-# every version for good): https://snapshot.debian.org/file/<sha1>. Checked by SHA-1.
-91a548df329c8cbcfcecd2fca8b20ad270e475e6  bindfs_1.14.7-1.1.dsc
-5dfeca54f7de53b0cfe8fa8ad5024eee0c17a6dd  bindfs_1.14.7.orig.tar.gz
-25dfb3f58a09d5d9933822af95a7092c1530c8e5  bindfs_1.14.7-1.1.debian.tar.xz

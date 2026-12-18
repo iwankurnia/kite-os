@@ -4,9 +4,8 @@ set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 cd "$REPO"
 echo "== shellcheck"
-# Only the project's own scripts (not live-build's working tree, nor code kept
-# exactly as its authors ship it: alsa-ucm-conf-cros, third_party/).
-mapfile -t files < <(git ls-files -co --exclude-standard | grep -v -e alsa-ucm-conf-cros -e '^third_party/' |
+# Only the project's own scripts (not live-build's working tree).
+mapfile -t files < <(git ls-files -co --exclude-standard | grep -v alsa-ucm-conf-cros |
                      while read -r f; do [ -f "$f" ] && head -c 20 "$f" | grep -qE '^#!/bin/(ba)?sh' && echo "$f"; done)
 LC_ALL=C.UTF-8 shellcheck "${files[@]}"
 echo "  ok   ${#files[@]} shell scripts"

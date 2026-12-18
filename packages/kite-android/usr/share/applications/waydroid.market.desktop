@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Open in Android
-NoDisplay=true
-MimeType=x-scheme-handler/market;
-Exec=androidctl market %u
-Icon=waydroid
-Terminal=false

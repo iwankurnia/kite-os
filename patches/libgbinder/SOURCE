@@ -1,5 +1,0 @@
-# Debian's source files for this KiteOS build, from snapshot.debian.org (which keeps
-# every version for good): https://snapshot.debian.org/file/<sha1>. Checked by SHA-1.
-47d5f3d021762cd048732a0b3c62c1e4d99743c5  libgbinder_1.1.54-3~bpo13+1.dsc
-7f7f7da420b7ea407bf5291194c551d7d84a0ab1  libgbinder_1.1.54.orig.tar.gz
-75ba11265e1699a0fdcab93701abe7eef255329b  libgbinder_1.1.54-3~bpo13+1.debian.tar.xz

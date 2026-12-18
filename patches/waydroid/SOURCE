@@ -1,5 +1,0 @@
-# Debian's source files for this KiteOS build, from snapshot.debian.org (which keeps
-# every version for good): https://snapshot.debian.org/file/<sha1>. Checked by SHA-1.
-ce1600705d5a23724260cc6dc047c13465899733  waydroid_1.6.3+ds-3~bpo13+1.dsc
-857ac014ccbb100528604320ee0a41286839d612  waydroid_1.6.3+ds.orig.tar.xz
-837d9acdc2017f1d8737e5b0c8c245f65fe6f6a4  waydroid_1.6.3+ds-3~bpo13+1.debian.tar.xz

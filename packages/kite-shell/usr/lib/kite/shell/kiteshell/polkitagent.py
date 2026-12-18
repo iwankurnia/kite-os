@@ -260,8 +260,6 @@ KNOWN = {
     "kite-text": ("Text Editor", "accessories-text-editor"),
     "kite-update": ("KiteOS Update", "system-software-update"),
     "kite-apphost": ("KiteOS apps", "kite-start"),
-    "kite-androidd": ("Android Subsystem", "kite-android"),     # its agent asks, not its window
-    "kite-android": ("Android Subsystem", "kite-android"),
 }
 # One process serving several apps (Files, Text Editor, Settings ...): the app
 # that asks is the one of its windows that has the focus.

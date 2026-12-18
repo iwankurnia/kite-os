@@ -63,18 +63,8 @@ def parse_devices(text):
             if sep and key in ("product", "model", "device", "transport_id", "usb"):
                 dev[key] = value
         dev["wifi"] = is_wifi(serial)
-        if is_waydroid(dev):
-            continue                # the Android Subsystem's own Android, not a phone
         out.append(dev)
     return out
-
-
-def is_waydroid(dev):
-    """The KiteOS Android Subsystem's container (Waydroid) answers adb as
-    "WayDroid x86_64 Device" on its own bridge (192.168.240.0/24): KiteOS
-    Phone never treats it as a phone."""
-    model = (dev.get("model") or "") + " " + (dev.get("product") or "") + " " + (dev.get("device") or "")
-    return "waydroid" in model.lower() or dev.get("serial", "").startswith("192.168.240.")
 
 
 def is_wifi(serial):
