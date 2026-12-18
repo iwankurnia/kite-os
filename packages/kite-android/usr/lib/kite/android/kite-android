@@ -34,6 +34,16 @@ WHAT_WORDS = {"system": "Android", "vendor": "Android's drivers", "fdroid": "F-D
               "arm": "the ARM translator", "microg_gms": "microG", "microg_companion": "microG's companion",
               "microg_gsf": "microG's framework", "aurora": "Aurora Store"}
 VARIANTS = ("VANILLA", "MICROG", "GAPPS")
+# What the Android Subsystem says about the apps' windows (the agent's
+# "windows": windows.py decides).
+WINDOW_WORDS = {
+    "kiteos": "Each app has a KiteOS window of its own: KiteOS's title bar, and its tablet or phone layout by the "
+              "window's size.",
+    "missing": "Waydroid's own windows: phone-shaped, with Android's title bar, and videos may stay blank. This "
+               "Android Subsystem was built without KiteOS's app windows (only a copy built on your own computer "
+               "has them: scripts/build-android-windows.sh).",
+    "account": "Waydroid's own windows: KiteOS's app windows are for the first account on this computer only.",
+}
 # "Change to ..." says these
 CHANGE_NAMES = {"VANILLA": "Android only", "MICROG": "Android with microG", "GAPPS": "Android with Google Play"}
 VARIANT_ICONS = {"VANILLA": "kite-android", "MICROG": "preferences-system", "GAPPS": "system-software-install"}
@@ -293,6 +303,9 @@ def make_app(apks):
                 mg.connect("clicked", lambda _b: self.call("Open", ["com.google.android.gms"], "(s)"))
                 status.add_row(kiteui.Row("microG Services", "Switch device registration and push messages on "
                                           "there once.", icon="preferences-system", control=mg))
+            words = WINDOW_WORDS.get(st.get("windows"))
+            if words:
+                status.add_row(kiteui.Row("Windows", words, icon="window-restore-symbolic"))
             parts.append(status)
 
             # the apps

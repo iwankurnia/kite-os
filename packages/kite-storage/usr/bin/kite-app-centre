@@ -862,7 +862,8 @@ KITE_EXTRAS = (
      "Blocks connections coming in to this computer unless you allow them, network by network",
      "kite-firewall", ["/usr/lib/kite/firewall/kite-firewall"]),
     ("kite-android", "KiteOS Android Subsystem",
-     "Android apps in their own windows, from F-Droid or Google Play; Android runs only while one is open",
+     "Android apps in their own windows, from F-Droid, Aurora Store (with microG) or Google Play; "
+     "Android runs only while one is open",
      "kite-android", ["/usr/lib/kite/android/kite-android"]),
 )
 # What Remove takes away besides the program, said before it does (owner,

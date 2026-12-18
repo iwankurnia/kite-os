@@ -3,6 +3,7 @@ graphics by detection, launchers, the freeze-then-stop rule, Waydroid's
 config, downloads, ARM translation, the root helper's folder safety,
 kite-update's backports source and the parts of other packages it touches. No Waydroid, GTK or
 network needed."""
+import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -646,6 +647,53 @@ def test_kite_update_purges_only_what_it_added(kite_update, monkeypatch):
     assert not os.path.exists(ku.added_file("kite-android"))
 
 
+def test_kite_update_clears_waydroids_leftovers(kite_update, tmp_path, monkeypatch):
+    ku = kite_update
+    root = tmp_path / "root"
+    cache = root / "usr/lib/waydroid/tools/__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "x.cpython-313.pyc").write_bytes(b"x")
+    (root / "etc/apparmor.d/local/lxc").mkdir(parents=True)
+    (root / "var/lib/misc").mkdir(parents=True)
+    for name in ("dnsmasq.lxcbr0.leases", "dnsmasq.waydroid0.leases", "dnsmasq.other.leases"):
+        (root / "var/lib/misc" / name).write_text("")
+    installed = {"lxc": "1:6.0.4"}                      # lxc still there: its leftovers stay
+    monkeypatch.setattr(ku, "installed_version", installed.get)
+    assert ku.clear_leftovers("kite-android", str(root)) == ["/usr/lib/waydroid", "/var/lib/misc/dnsmasq.waydroid0.leases"]
+    assert (root / "etc/apparmor.d/local/lxc").is_dir() and (root / "var/lib/misc/dnsmasq.lxcbr0.leases").exists()
+    installed.clear()
+    assert ku.clear_leftovers("kite-android", str(root)) == ["/etc/apparmor.d/local/lxc",
+                                                             "/var/lib/misc/dnsmasq.lxcbr0.leases"]
+    assert sorted(os.listdir(str(root / "var/lib/misc"))) == ["dnsmasq.other.leases"]
+    assert ku.clear_leftovers("kite-phone", str(root)) == []
+
+
+def test_kite_update_keeps_a_persons_file_among_leftovers(kite_update, tmp_path, monkeypatch):
+    ku = kite_update
+    root = tmp_path / "root"
+    (root / "usr/lib/waydroid").mkdir(parents=True)
+    (root / "usr/lib/waydroid/notes.txt").write_text("mine")      # not Python cache: the folder stays
+    (root / "etc/apparmor.d/local/lxc").mkdir(parents=True)
+    (root / "etc/apparmor.d/local/lxc/mine").write_text("x")       # not empty: stays
+    monkeypatch.setattr(ku, "installed_version", lambda pkg: None)
+    assert ku.clear_leftovers("kite-android", str(root)) == []
+    assert (root / "usr/lib/waydroid/notes.txt").exists() and (root / "etc/apparmor.d/local/lxc/mine").exists()
+
+
+def test_kite_update_remove_clears_leftovers_last(kite_update, monkeypatch):
+    ku = kite_update
+    order = []
+    monkeypatch.setattr(ku, "present", lambda pkg: True)
+    monkeypatch.setattr(ku, "run", lambda cmd, **k: order.append("purge " + cmd[-1]) or
+                        ku.subprocess.CompletedProcess(cmd, 0, stdout=""))
+    monkeypatch.setattr(ku, "purge_added", lambda pkg: order.append("added"))
+    monkeypatch.setattr(ku, "remove_backports", lambda pkg: order.append("backports"))
+    monkeypatch.setattr(ku, "clear_leftovers", lambda pkg: order.append("leftovers"))
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert ku.extra("kite-android", False) == 0
+    assert order == ["purge kite-android", "added", "backports", "leftovers"]
+
+
 # ------------------------------------------------------------- app windows --
 def test_windows_need_both_files(tmp_path):
     assert not windows.packaged(str(tmp_path))
@@ -781,6 +829,40 @@ def test_microg_grants_are_a_fixed_list(monkeypatch, capsys):
     assert helper.main_run(["x", "microg", "extra"]) == 2
 
 
+def test_same_images_need_no_download(tmp_path, monkeypatch, capsys):
+    pinned = pins.load(os.path.join(PKG, "usr", "share", "kite", "android", "images.conf"))
+    want = pins.wanted(pinned, "MICROG")
+    monkeypatch.setattr(paths, "SYSTEM_DIR", str(tmp_path / "system"))
+    monkeypatch.setattr(paths, "CACHE_DIR", str(tmp_path / "cache"))
+    (tmp_path / "system" / "images").mkdir(parents=True)
+    for what in ("system", "vendor"):
+        (tmp_path / "system" / "images" / (what + ".img")).write_bytes(b"img")
+    pins.save_installed("VANILLA", want, apps=pins.apps(pinned, "VANILLA"))
+    fetched, ran = [], []
+    monkeypatch.setattr(helper, "download", lambda item, dest, what, opener=None: fetched.append(item["name"]))
+    monkeypatch.setattr(helper, "run", lambda cmd, **k: ran.append(cmd))
+    monkeypatch.setattr(helper, "configure", lambda *a, **k: None)
+    monkeypatch.setattr(helper, "unpack", lambda *a: pytest.fail("the same image was unpacked again"))
+    helper.install("MICROG", os.path.join(PKG, "usr", "share", "kite", "android", "images.conf"))   # + microG
+    assert fetched == ["MICROG_GMS", "MICROG_COMPANION", "MICROG_GSF", "AURORA"]
+    assert [c[1] for c in ran] == ["upgrade"]                      # no `waydroid init -f`
+    have = pins.installed()
+    assert have["variant"] == "MICROG" and set(have["apps"]) == set(fetched)
+    assert not pins.update_available(pinned, have)
+    pinned["AURORA_SHA256"] = "f" * 64                             # a newer KiteOS pins a newer Aurora
+    assert pins.update_available(pinned, have)
+    assert not pins.update_available(pinned, dict(have, apps=None))  # 1.1.0 kept no record: images only
+
+
+def test_due_apps():
+    have = {"variant": "MICROG", "apps": {"MICROG_GMS": "a", "MICROG_COMPANION": "b", "MICROG_GSF": "c", "AURORA": "d"}}
+    assert [n for n, _s in pins.due_apps(have, {}, True)] == ["MICROG_GMS", "MICROG_COMPANION", "MICROG_GSF", "AURORA"]
+    assert pins.due_apps(have, {}, False) == []                    # no record: not put in again
+    assert pins.due_apps(have, {"MICROG_GMS": "a", "AURORA": "old"}, False) == [("AURORA", "d")]
+    assert pins.due_apps({"variant": "VANILLA"}, {}, True) == [("FDROID", "")]     # 1.1.0's installed.json
+    assert pins.due_apps(None, {}, True) == []
+
+
 # ------------------------------------------------------------------- agent --
 @pytest.fixture
 def agent(monkeypatch, tmp_path):
@@ -848,11 +930,123 @@ def test_agent_stops_an_android_that_restarted_itself(agent):
     assert ready == [True] and stopped == [True] and agent.said[-1][0] == "error"
 
 
+def test_agent_says_which_windows(agent, monkeypatch):
+    assert agent.windows_state() == "kiteos" and agent.own_windows()
+    monkeypatch.setattr(agent.mod.os, "getuid", lambda: 1001)
+    assert agent.windows_state() == "account" and not agent.own_windows()
+    monkeypatch.setattr(agent.mod.windows, "packaged", lambda folder=None: False)
+    assert agent.windows_state() == "missing"
+
+
+def test_agent_installs_set_up_apps_once_each(agent, monkeypatch, tmp_path):
+    files = tmp_path / "apks"
+    files.mkdir()
+    monkeypatch.setattr(agent.mod.paths, "app_file", lambda name: str(files / (name + ".apk")))
+    for name in agent.mod.pins.APPS["MICROG"]:
+        (files / (name + ".apk")).write_bytes(b"apk")
+    shas = {n: n.lower() for n in agent.mod.pins.APPS["MICROG"]}
+    monkeypatch.setattr(agent.mod.pins, "installed", lambda path=None: {"variant": "MICROG", "apps": dict(shas)})
+    settings = {}
+    monkeypatch.setattr(agent.mod.shares, "load_settings", lambda path=None: json.loads(json.dumps(settings)))
+    monkeypatch.setattr(agent.mod.shares, "save_settings", lambda data, path=None: settings.update(data))
+    installed, helpers = [], []
+    agent.spawn = lambda argv, done, lines=None: (installed.append(os.path.basename(argv[-1])), done(0, ""))
+    agent.run_helper = lambda program, args, done, **k: (helpers.append(args), done(True, ""))
+    monkeypatch.setattr(agent.mod.GLib, "timeout_add_seconds", lambda *a: 0)
+    agent.sync_apps(first=True)
+    assert installed == ["MICROG_GMS.apk", "MICROG_COMPANION.apk", "MICROG_GSF.apk", "AURORA.apk"]
+    assert helpers == [["microg"]] and settings["apps"] == shas and agent.ops == 0
+    del installed[:], helpers[:]
+    agent.sync_apps(first=False)                                    # nothing new pinned: nothing
+    assert installed == [] and helpers == []
+    shas["AURORA"] = "newer"
+    agent.sync_apps(first=False)                                    # a newer Aurora pinned: only that
+    assert installed == ["AURORA.apk"] and helpers == [] and settings["apps"]["AURORA"] == "newer"
+
+
+def test_agent_records_apps_of_an_older_set_up_without_installing(agent, monkeypatch, tmp_path):
+    monkeypatch.setattr(agent.mod.pins, "installed", lambda path=None: {"variant": "VANILLA", "apps": {"FDROID": "x"}})
+    settings = {}
+    monkeypatch.setattr(agent.mod.shares, "load_settings", lambda path=None: dict(settings))
+    monkeypatch.setattr(agent.mod.shares, "save_settings", lambda data, path=None: settings.update(data))
+    agent.spawn = lambda argv, done, lines=None: pytest.fail("installed again")
+    agent.sync_apps(first=False)
+    assert settings["apps"] == {"FDROID": "x"}
+
+
+# ---------------------------------------------------- the Android Subsystem --
+def manager():
+    return load_script("kite_android_app", os.path.join(LIB, "kite-android"))
+
+
+def test_manager_words_cover_every_choice():
+    m = manager()
+    assert m.VARIANTS == pins.VARIANTS
+    for table in (m.VARIANT_TEXT, m.CHANGE_NAMES, m.VARIANT_ICONS):
+        assert set(table) == set(pins.VARIANTS)
+    assert set(m.WINDOW_WORDS) == {"kiteos", "missing", "account"}
+    for what in helper.WHAT_NAMES:                                  # every download has a name in the window
+        text, _frac = m.progress_words({"step": "download", "what": what, "done": 1, "total": 2})
+        assert what not in text or what in ("system", "vendor"), text
+    assert m.size_words(1.2e9) == "1.2 GB" and m.size_words(75e6) == "75 MB"
+
+
+def test_manager_pages_draw(monkeypatch):
+    """Both pages built from a status, as the agent sends it (needs a display
+    and a session bus: skipped in the CI container)."""
+    if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")) or not os.environ.get(
+            "DBUS_SESSION_BUS_ADDRESS"):
+        pytest.skip("no display or session bus")
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    m = manager()
+    app = m.make_app([])
+    app.register(None)
+    app.activate()
+    main = app.main
+    main.refresh = lambda: None
+    pinned = pins.load(os.path.join(PKG, "usr", "share", "kite", "android", "images.conf"))
+    for variant, state in ((None, "unset"), ("MICROG", "stopped"), ("GAPPS", "frozen")):
+        have = {"variant": variant} if variant else None
+        main.status = {"state": state, "error": "", "progress": None, "variant": variant, "description": "Android",
+                       "update": True, "download": {v: pins.download_size(pinned, v) for v in pins.VARIANTS},
+                       "erases": [v for v in pins.VARIANTS if pins.erases(have, v)], "free": 8e10,
+                       "windows": "missing", "apps": [], "shares": [], "android_id": "",
+                       "arm": {"available": False}, "register_url": "", "freeze_after": 10, "stop_after": 300,
+                       "stop_after_saving": 60}
+        main.show()
+        texts = []
+
+        def walk(w):
+            if isinstance(w, Gtk.Label):
+                texts.append(w.get_text())
+            if isinstance(w, Gtk.Container):
+                for c in w.get_children():
+                    walk(c)
+        walk(main.holder)
+        if state == "unset":
+            assert "With microG" in texts
+        else:
+            assert m.WINDOW_WORDS["missing"] in texts
+            others = [m.CHANGE_NAMES[v] for v in pins.VARIANTS if v != variant]
+            assert all(any(o in t for t in texts) for o in others)
+    main.win.destroy()
+
+
+def test_splash_refuses_bad_arguments():
+    splash = load_script("kite_android_splash", os.path.join(LIB, "kite-android-splash"))
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert splash.main(["x"]) == 2
+        assert splash.main(["x", "not a package; rm", "Name", "icon"]) == 2
+
+
 # ------------------------------------------------ other packages it touches --
 def test_app_centre_offers_it():
     text = open(os.path.join(ROOT, "packages", "kite-storage", "usr", "bin", "kite-app-centre"),
                 encoding="utf-8").read()
     assert '("kite-android", "KiteOS Android Subsystem"' in text
+    assert "Aurora Store (with microG)" in text
     assert '"kite-android": "Android, every Android app' in text      # Remove says what goes
 
 

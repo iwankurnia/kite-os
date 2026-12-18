@@ -296,6 +296,21 @@ def install(variant, pin_file=None):
     want = pins.wanted(pinned, variant)
     os.makedirs(paths.CACHE_DIR, exist_ok=True)
     os.makedirs(paths.images_dir(), exist_ok=True)
+    # Android only -> With microG, or apps that moved on alone: the same
+    # images stay, only the apps are fetched (owner, 2026-12-18)
+    keep = pins.same_images(pins.installed(), want) and all(
+        os.path.isfile(os.path.join(paths.images_dir(), what + ".img")) for what in ("system", "vendor"))
+    if keep:
+        apps = pins.apps(pinned, variant)
+        for app in apps:
+            what = app["name"].lower()
+            emit(step="download", what=what, done=0, total=app["size"])
+            download(app, paths.app_file(app["name"]), what)
+        configure()
+        run([WAYDROID, "upgrade", "-o"])
+        pins.save_installed(variant, want, apps=apps)
+        emit(step="done", what="android", done=1, total=1)
+        return
     need = needed_bytes(want)
     if free_bytes(paths.SYSTEM_DIR) < need:
         raise Failure("Android needs about %s of free space; this computer has %s."
@@ -322,7 +337,7 @@ def install(variant, pin_file=None):
     run([WAYDROID, "init", "-f"])
     configure()
     run([WAYDROID, "upgrade", "-o"])
-    pins.save_installed(variant, want)
+    pins.save_installed(variant, want, apps=pins.apps(pinned, variant))
     emit(step="done", what="android", done=1, total=1)
 
 

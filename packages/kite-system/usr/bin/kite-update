@@ -90,6 +90,17 @@ BACKPORTS = {"kite-android": ("waydroid", "python3-gbinder", "libgbinder*", "lib
 # source). None now: the Android Subsystem was one from 2026-12-10 (2.1.25)
 # until the owner brought it back on 2026-12-18.
 RETIRED = {}
+# What an optional part's Debian packages leave behind when they are purged
+# (seen 2026-12-18: Waydroid's Python cache written as root, an empty
+# AppArmor folder and two dnsmasq lease files of lxc's). Taken away after
+# --remove, only once the packages that made them are gone too.
+LEFTOVERS = {"kite-android": (
+    ("waydroid", "tree", "/usr/lib/waydroid"),
+    ("lxc", "empty-dir", "/etc/apparmor.d/local/lxc"),
+    ("lxc", "file", "/var/lib/misc/dnsmasq.lxcbr0.leases"),
+    ("waydroid", "file", "/var/lib/misc/dnsmasq.waydroid0.leases"),
+)}
+LEFTOVER_ROOT = os.environ.get("KITE_LEFTOVER_ROOT", "/")
 APT_SOURCES = os.environ.get("KITE_APT_SOURCES", "/etc/apt/sources.list.d")
 APT_PREFERENCES = os.environ.get("KITE_APT_PREFERENCES", "/etc/apt/preferences.d")
 OS_RELEASE = os.environ.get("KITE_OS_RELEASE", "/etc/os-release")
@@ -1076,6 +1087,7 @@ def extra(pkg, add, get=None):
             # packages --add brought, and the backports source
             purge_added(pkg)
             remove_backports(pkg)
+            clear_leftovers(pkg)
             say("%s is not installed." % pkg)
             return 0
         say("Removing %s…" % pkg)
@@ -1085,6 +1097,7 @@ def extra(pkg, add, get=None):
             return 1
         purge_added(pkg)
         remove_backports(pkg)
+        clear_leftovers(pkg)
         say("%s is removed." % pkg)
         return 0
     if have is not None:
@@ -1141,6 +1154,39 @@ def extra(pkg, add, get=None):
     return 0
 
 
+def clear_leftovers(pkg, root=None):
+    """LEFTOVERS of PKG whose Debian package is no longer installed. A
+    "tree" goes only when nothing but folders and Python cache is in it, so a
+    person's own file there is never lost. Returns the paths taken away."""
+    root = root or LEFTOVER_ROOT
+    gone = []
+    for owner, kind, path in LEFTOVERS.get(pkg, ()):
+        if installed_version(owner) is not None:
+            continue
+        full = os.path.join(root, path.lstrip("/"))
+        if os.path.islink(full) or not os.path.lexists(full):
+            continue
+        try:
+            if kind == "file" and os.path.isfile(full):
+                os.unlink(full)
+            elif kind == "empty-dir" and os.path.isdir(full):
+                os.rmdir(full)
+            elif kind == "tree" and os.path.isdir(full):
+                files = [os.path.join(d, f) for d, _s, fs in os.walk(full) for f in fs]
+                if any(not f.endswith(".pyc") or os.path.islink(f) for f in files):
+                    continue
+                for d, _s, fs in os.walk(full, topdown=False):
+                    for f in fs:
+                        os.unlink(os.path.join(d, f))
+                    os.rmdir(d)
+            else:
+                continue
+        except OSError:
+            continue
+        gone.append(path)
+    return gone
+
+
 def retire():
     """Parts KiteOS no longer has (RETIRED), taken off this computer: as
     --remove does, with the reason said first. 0 when nothing failed."""
@@ -1156,6 +1202,7 @@ def retire():
             continue
         purge_added(pkg)
         remove_backports(pkg)
+        clear_leftovers(pkg)
         say("%s is removed." % name)
     return rc
 

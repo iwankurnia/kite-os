@@ -15,6 +15,16 @@ if [ -d "$REPO/packages/kite-phone" ] && [ -z "${KITE_NO_PHONE_TOOLS:-}" ]; then
     "$REPO/scripts/fetch-phone-tools.sh"
 fi
 
+# kite-android's app windows are built apart (no licence: never in the
+# repository, never on a public release). Say which kind this build makes.
+if [ -d "$REPO/packages/kite-android" ]; then
+    if [ -f "$REPO/packages/kite-android/usr/lib/kite/android/windows/libappdisplay.so" ]; then
+        echo "kite-android: WITH KiteOS app windows: for your own computers only, never a public release" >&2
+    else
+        echo "kite-android: with Waydroid's own windows (scripts/build-android-windows.sh adds KiteOS's)" >&2
+    fi
+fi
+
 for src in "$REPO"/packages/*/; do
     name=$(basename "$src")
     root=$WORK/$name

@@ -104,7 +104,37 @@ def update_available(pins, have):
         w = wanted(pins, have["variant"])
     except ValueError:
         return False
-    return (w["system"]["sha256"], w["vendor"]["sha256"]) != (have.get("system"), have.get("vendor"))
+    if not same_images(have, w):
+        return True
+    # the set-up's own apps (F-Droid, microG, Aurora Store), when this
+    # computer recorded them (1.2.0 and later)
+    if isinstance(have.get("apps"), dict):
+        return have["apps"] != {a["name"]: a["sha256"] for a in apps(pins, have["variant"])}
+    return False
+
+
+def due_apps(have, record, first):
+    """Which of the set-up's own apps (APPS) go into this person's Android
+    now: [(name, sha256)], in order. HAVE is installed.json, RECORD what
+    this person's Android was given before ({name: sha256}). At Android's
+    first start every one; later only one whose pinned file changed. An app
+    with no record (a person set up with 1.1.0, which kept none) is not put
+    in again: it is there already, and may have updated itself since."""
+    if not have:
+        return []
+    shas = have.get("apps") if isinstance(have.get("apps"), dict) else {}
+    out = []
+    for name in APPS.get(have.get("variant"), ()):
+        sha = shas.get(name, "")
+        if first or (name in record and sha and record[name] != sha):
+            out.append((name, sha))
+    return out
+
+
+def same_images(have, want):
+    """Whether HAVE (installed.json) has WANT's two images."""
+    return bool(have) and (want["system"]["sha256"], want["vendor"]["sha256"]) == (have.get("system"),
+                                                                                 have.get("vendor"))
 
 
 def store_of(variant, packages):
@@ -130,9 +160,9 @@ def describe(pins, have):
     return ", ".join(words)
 
 
-def save_installed(variant, want, path=None):
+def save_installed(variant, want, path=None, apps=None):
     data = {"variant": variant, "system": want["system"]["sha256"], "vendor": want["vendor"]["sha256"],
-            "date": want["system"]["date"]}
+            "date": want["system"]["date"], "apps": {a["name"]: a["sha256"] for a in apps or ()}}
     path = path or paths.installed_file()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"

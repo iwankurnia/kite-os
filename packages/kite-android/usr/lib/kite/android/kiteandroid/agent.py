@@ -181,7 +181,7 @@ class Agent:
             "update": pins.update_available(pinned, have),
             "download": {v: pins.download_size(pinned, v) for v in pins.VARIANTS},
             "erases": [v for v in pins.VARIANTS if pins.erases(have, v)],
-            "own_windows": self.own_windows(),
+            "windows": self.windows_state(),
             "free": free_bytes(paths.SYSTEM_DIR),
             "apps": launchers.list_apps(self.private_apps(), self.icons()),
             "shares": [{"key": k, "label": label, "folder": folder, "android": android, "on": on}
@@ -318,7 +318,15 @@ class Agent:
     def own_windows(self):
         """Apps get KiteOS windows: the package has the service, and this is
         the person it listens to (windows.py)."""
-        return windows.packaged() and os.getuid() == 1000
+        return self.windows_state() == "kiteos"
+
+    def windows_state(self):
+        """"kiteos": KiteOS windows; "missing": this kite-android was built
+        without the window service (every public release); "account": it is
+        there, but only for the first account (Android's system user)."""
+        if not windows.packaged():
+            return "missing"
+        return "kiteos" if os.getuid() == 1000 else "account"
 
     def open_window(self, kind, arg):
         """Open an app, its App info or a store link in an app window; with
@@ -478,8 +486,9 @@ class Agent:
         self.share_folders()
         self.watch_launchers()
         self.sync_launchers()
-        if self.first_start:
-            self.first_start = False
+        first, self.first_start = self.first_start, False
+        self.sync_apps(first)
+        if first:
             self.after_first_start()
         self.run_pending()
         self.check_windows()
@@ -518,15 +527,30 @@ class Agent:
         self.release()
 
     def after_first_start(self):
-        variant = (pins.installed() or {}).get("variant")
-        files = [paths.app_file(name) for name in pins.APPS.get(variant, ())]
-        self.install_apps([f for f in files if os.path.isfile(f)], microg=variant == "MICROG")
-        if variant == "GAPPS":
+        if (pins.installed() or {}).get("variant") == "GAPPS":
             self.m_ReadAndroidId()
 
-    def install_apps(self, files, microg=False):
-        """The set-up's own apps, one after the other, then what microG needs."""
-        if not files:
+    def sync_apps(self, first):
+        """The set-up's own apps this person's Android should have (pins.due_apps):
+        all at the first start, later the ones a newer KiteOS pinned. Apps with
+        no record are recorded as they are (see due_apps)."""
+        have = pins.installed() or {}
+        settings = shares.load_settings()
+        record = settings.get("apps") if isinstance(settings.get("apps"), dict) else {}
+        shas = have.get("apps") if isinstance(have.get("apps"), dict) else {}
+        unknown = {n: s for n, s in shas.items() if n not in record and n in pins.APPS.get(have.get("variant"), ())}
+        if unknown and not first:
+            record.update(unknown)
+            settings["apps"] = record
+            shares.save_settings(settings)
+        due = [(n, s) for n, s in pins.due_apps(have, record, first) if os.path.isfile(paths.app_file(n))]
+        self.install_apps(due, microg=any(n == "MICROG_GMS" for n, _s in due), quiet=not first)
+
+    def install_apps(self, due, microg=False, quiet=False):
+        """The set-up's own apps, one after the other, each recorded for this
+        person, then what microG needs. QUIET: an update, which Android may
+        refuse when the app updated itself further (said in the log only)."""
+        if not due:
             if microg:
                 self.ops += 1
 
@@ -538,16 +562,25 @@ class Agent:
                 self.run_helper(paths.RUN, ["microg"], granted)
             return
         self.ops += 1
+        name, sha = due[0]
+        path = paths.app_file(name)
 
         def done(status, out):
             self.ops -= 1
-            if status != 0:
-                self.message("error", "Could not install %s: %s" % (os.path.basename(files[0]),
+            if status != 0 and not quiet:
+                self.message("error", "Could not install %s: %s" % (os.path.basename(path),
                                                                    out or "Android said no"), True)
+            elif status != 0:
+                print("kite-androidd: %s not updated: %s" % (name, out), file=sys.stderr)
+            settings = shares.load_settings()
+            record = settings.get("apps") if isinstance(settings.get("apps"), dict) else {}
+            record[name] = sha                # never asked for again, even when Android said no
+            settings["apps"] = record
+            shares.save_settings(settings)
             GLib.timeout_add_seconds(3, lambda: (self.sync_launchers(), False)[1])
-            self.install_apps(files[1:], microg)
+            self.install_apps(due[1:], microg, quiet)
             self.check_windows()
-        self.spawn([WAYDROID, "app", "install", files[0]], done)
+        self.spawn([WAYDROID, "app", "install", path], done)
 
     # ---------------------------------------------------------- the windows
     def watch_windows(self):
@@ -798,6 +831,9 @@ class Agent:
                 launchers.remove_all()
                 remove_tree(self.private_apps())
                 self.android_id = ""
+                settings = shares.load_settings()
+                if settings.pop("apps", None) is not None:      # Android starts as new: all of them again
+                    shares.save_settings(settings)
             if ok and erase:
                 self.run_setup(["erase"], start_after=True)
                 return
@@ -815,7 +851,8 @@ class Agent:
             elif args[0] == "arm-off":
                 self.message("info", "ARM translation is off.")
             elif args[0] == "update":
-                self.message("info", "Android is updated.")
+                self.message("info", "Android is updated. Apps that came with it are brought up to date the "
+                             "next time Android starts.")
             elif args[0] == "install" or start_after:
                 self.message("info", "Android is set up. Its first start takes a few minutes.")
                 self.first_start = True

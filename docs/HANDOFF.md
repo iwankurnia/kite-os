@@ -1312,6 +1312,18 @@ section below this one describes the parts that did not change; tests and measur
   runs without an open window; watts not measured.
 - **Tested:** tests/shell/test_android.py (63), both suites with the same failures as v2.x. The service's windows, App
   info and a store link through this branch's `windows.py` on the Fujitsu.
+- **Battery, the service's own cost:** while Android runs it looks at Android's task list every 3 s
+  (`kTaskPollMs` in waydroid-app-displays) to close windows whose app ended; nothing when Android is paused or stopped.
+  Video is decoded in software (OMX.google.*, about a third of a core of the 76-84 % above): no VA-API in this image.
+- **Who gets KiteOS windows:** the first account only (Android's system user, uid 1000, owns the service's socket);
+  others get Waydroid's, and the Android Subsystem says so (`windows` in Status: kiteos, missing, account).
+- **Follow-ups done the same day (audit, 2026-12-18):** kite-update clears Waydroid's leftovers after `--remove`
+  (`LEFTOVERS`, `clear_leftovers`, only once their Debian package is gone, a tree only when it holds nothing but
+  Python cache); adding microG to Android only keeps the images (`pins.same_images`); the set-up's apps are recorded
+  per person and pinned updates installed at the next start (`pins.due_apps`, `apps` in installed.json and in
+  ~/.config/kite/android.json); the window kind shown in the Android Subsystem; App Centre text; build-packages.sh says
+  which kind it builds; a release-note draft in `docs/release-notes/kite-android-1.2.0.md`; tests for all of it, the
+  Android Subsystem's pages and the splash.
 - **NOT tested yet:** the package installed: set-up from App Centre, the overlay and init file as `prepare` writes
   them, microG's permissions, pausing with the new windows, an upgrade; touch, pen, games in play, a second account, AMD.
 
