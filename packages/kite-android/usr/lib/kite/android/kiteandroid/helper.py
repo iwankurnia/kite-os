@@ -79,6 +79,13 @@ MICROG_RE = "app.revanced.android.gms"
 # need. Set through each microG's settings provider (SettingsContract in
 # GmsCore: authority PACKAGE.microg.settings, tables check-in and gcm).
 MICROG_SWITCHES = (("check-in", "checkin_enable_service"), ("gcm", "gcm_enable_mcs_service"))
+# Android's own settings the set-up changes (the agent restarts Android after
+# this step, which is when they take effect). sound_effects_enabled 0: the UI's
+# click sounds, whose SoundPool tracks system_server keeps open from the start,
+# so Android's audio never stands by and plays silence into PipeWire all the
+# time (measured in the VM 2026-12-18: audio service ~27 % of a core, PipeWire
+# ~12 %; with it off, Android's output stands by and its stream goes away).
+ANDROID_SETTINGS = (("system", "sound_effects_enabled", "0"),)
 # What each download is called in a failure message.
 WHAT_NAMES = {"system": "Android image", "vendor": "Android drivers image", "fdroid": "F-Droid app",
               "arm": "ARM translator", "microg_gms": "microG app", "microg_companion": "microG companion app",
@@ -641,6 +648,8 @@ def microg():
         for table, key in MICROG_SWITCHES:
             run([WAYDROID, "shell", "--", "content", "update", "--uri",
                  "content://%s.microg.settings/%s" % (pkg, table), "--bind", key + ":b:true"], check=False)
+    for table, key, value in ANDROID_SETTINGS:
+        run([WAYDROID, "shell", "--", "settings", "put", table, key, value], check=False)
     emit(step="microg")
 
 

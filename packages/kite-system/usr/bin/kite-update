@@ -63,6 +63,21 @@ DEB = re.compile(r"^(kite-[a-z0-9-]+)_([^_]+)_(all|amd64)\.deb$")
 # kite-power-manager-plugins) left with the XFCE desktop in KiteOS 2.0, and
 # the release no longer carries them.
 TAKES_PLACE_OF = {}
+# What an optional part runs on, built by KiteOS from Debian's source at the
+# version it was tried with (scripts/build-patched.sh), so that no new Debian
+# or upstream release changes it (owner, 2026-12-18): installed with the part
+# (--add), kept up to date with it, purged with it (--remove). Each takes the
+# place of Debian's package of that name, but only on a computer that has the
+# part: a person's own lxc or bindfs is never swapped. Same list as
+# scripts/android-packages.list.
+HELD = {"kite-android": {
+    "kite-waydroid": "waydroid", "kite-python3-gbinder": "python3-gbinder",
+    "kite-libgbinder1": "libgbinder1", "kite-libglibutil1": "libglibutil1",
+    "kite-lxc": "lxc", "kite-liblxc1t64": "liblxc1t64", "kite-liblxc-common": "liblxc-common",
+    "kite-bindfs": "bindfs", "kite-libfuse2t64": "libfuse2t64",
+}}
+HELD_FOR = {held: part for part, names in HELD.items() for held in names}
+TAKES_PLACE_OF.update({held: debian for names in HELD.values() for held, debian in names.items()})
 # New KiteOS packages that an installed one now needs (only the release has
 # them, not apt): offered when the package that needs them is installed or
 # is being updated. KiteOS 2.0: kite-desktop became an empty package that
@@ -71,6 +86,7 @@ TAKES_PLACE_OF = {}
 # would not fetch it, and a Depends would then stop that whole update; this
 # one, run again after updating itself, adds it.
 NEEDED_BY = {"kite-shell": "kite-desktop", "kite-wayfire-plugins": "kite-shell", "kite-qt-style": "kite-shell"}
+NEEDED_BY.update(HELD_FOR)
 SUMS = "kite-packages.sha256"
 KITE_STORAGE = os.environ.get("KITE_STORAGE_BIN", "/usr/sbin/kite-storage")
 # The installed release's tag (see the top).
@@ -79,12 +95,12 @@ RELEASE_FILE = os.environ.get("KITE_RELEASE_FILE", "/var/lib/kite/release")
 # choice (App Centre's KiteOS extras, --add) and then kept up to date like
 # every kite-* package.
 EXTRAS = ("kite-phone", "kite-wifi-channels", "kite-firewall", "kite-android")
-# Debian packages an optional part needs that only Debian's backports have
-# (kite-android: Waydroid and its gbinder libraries are in trixie-backports
-# only). --add writes a backports source pinned so that ONLY these come from
-# it (owner, 2026-12-09: "backports, only with kite-android"); --remove takes
-# it away again. A computer without the part never reads backports.
-BACKPORTS = {"kite-android": ("waydroid", "python3-gbinder", "libgbinder*", "libglibutil*")}
+# Debian packages an optional part needs that only Debian's backports have:
+# --add writes a backports source pinned so that ONLY these come from it;
+# --remove takes it away again. None since 2026-12-18: kite-android's Waydroid
+# and gbinder libraries come from KiteOS (HELD); the source and pin an earlier
+# --add wrote are taken away by the next update (drop_old_backports).
+BACKPORTS = {}
 # Parts KiteOS no longer has: an update takes them off a computer that still
 # has them (purged, then what --add brought for them, then their backports
 # source). None now: the Android Subsystem was one from 2026-12-10 (2.1.25)
@@ -100,6 +116,8 @@ LEFTOVERS = {"kite-android": (
     ("lxc", "file", "/var/lib/misc/dnsmasq.lxcbr0.leases"),
     ("waydroid", "file", "/var/lib/misc/dnsmasq.waydroid0.leases"),
 )}
+# Debian's name -> KiteOS's held package of it (a leftover's owner is either)
+HELD_AS = {debian: held for names in HELD.values() for held, debian in names.items()}
 LEFTOVER_ROOT = os.environ.get("KITE_LEFTOVER_ROOT", "/")
 APT_SOURCES = os.environ.get("KITE_APT_SOURCES", "/etc/apt/sources.list.d")
 APT_PREFERENCES = os.environ.get("KITE_APT_PREFERENCES", "/etc/apt/preferences.d")
@@ -263,7 +281,8 @@ def plan(release, installed=installed_version, is_newer=newer):
             continue
         pkg, version = m.group(1), m.group(2)
         have = installed(pkg)
-        if have is None and pkg in TAKES_PLACE_OF and installed(TAKES_PLACE_OF[pkg]) is not None:
+        if (have is None and pkg in TAKES_PLACE_OF and installed(TAKES_PLACE_OF[pkg]) is not None
+                and (pkg not in HELD_FOR or installed(HELD_FOR[pkg]) is not None)):
             out.append((pkg, "%s %s" % (TAKES_PLACE_OF[pkg], installed(TAKES_PLACE_OF[pkg])), version, asset))
         elif have is not None and is_newer(version, have):
             out.append((pkg, have, version, asset))
@@ -1010,13 +1029,37 @@ def write_backports(pkg, codename=None, mirror=None):
 
 
 def remove_backports(pkg):
-    if pkg not in BACKPORTS:
-        return
+    """The backports source and pin --add wrote for PKG (now or before
+    BACKPORTS changed): only files kite-update wrote itself."""
     for path in backports_files(pkg):
         try:
-            os.unlink(path)
+            with open(path, encoding="utf-8") as f:
+                ours = f.readline().startswith("# Written by kite-update --add %s" % pkg)
         except OSError:
-            pass
+            continue
+        if ours:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
+def drop_old_backports():
+    """An earlier --add's backports source and pin, for a part that no longer
+    needs one (kite-android before 2026-12-18), once that part's held
+    packages are in. True when something was taken away."""
+    gone = False
+    for part in EXTRAS:
+        if part in BACKPORTS or not any(os.path.exists(p) for p in backports_files(part)):
+            continue
+        if part in HELD and any(installed_version(h) is None for h in HELD[part]) and present(part):
+            continue                 # its own packages not in yet: the next update
+        before = [os.path.exists(p) for p in backports_files(part)]
+        remove_backports(part)
+        if before != [os.path.exists(p) for p in backports_files(part)]:
+            say("Debian's backports are no longer used for %s." % part)
+            gone = True
+    return gone
 
 
 def installed_packages():
@@ -1091,7 +1134,8 @@ def extra(pkg, add, get=None):
             say("%s is not installed." % pkg)
             return 0
         say("Removing %s…" % pkg)
-        rc = run(["apt-get", "purge", "-y", "-q", "-o", "DPkg::Lock::Timeout=%d" % LOCK_WAIT, pkg]).returncode
+        held = [h for h in HELD.get(pkg, ()) if present(h)]
+        rc = run(["apt-get", "purge", "-y", "-q", "-o", "DPkg::Lock::Timeout=%d" % LOCK_WAIT, pkg] + held).returncode
         if rc != 0:
             warn("Removing %s did not work (status %d)." % (pkg, rc))
             return 1
@@ -1115,34 +1159,45 @@ def extra(pkg, add, get=None):
     tag = installed_release()
     release = next((r for r in releases if r.get("tag_name") == tag and not r.get("draft")), None) \
         or newest_of_line(releases, major)
-    asset = None
+    wanted = [pkg] + list(HELD.get(pkg, ()))       # the part and what it runs on
+    assets = {}
     for a in (release or {}).get("assets", []):
         m = DEB.match(a.get("name", ""))
-        if m and m.group(1) == pkg:
-            asset = a
-    if asset is None:
+        if m and m.group(1) in wanted:
+            assets[m.group(1)] = a
+    missing = [w for w in wanted if w not in assets]
+    if pkg in missing:
         warn("No KiteOS release on GitHub has %s for this computer yet." % pkg)
         return 1
+    if missing:
+        warn("KiteOS %s has %s but not %s, which it needs." % (release.get("tag_name", "?"), pkg,
+                                                              ", ".join(missing)))
+        return 1
+    asset = assets[pkg]
     say("Installing %s from KiteOS %s…" % (asset["name"], release.get("tag_name", "?")))
     with tempfile.TemporaryDirectory(prefix="kite-update.") as tmp:
-        try:
-            data, _digest = Downloads(get).deb(release, asset)
-        except Failure as e:
-            warn(str(e))
-            return 1
-        path = os.path.join(tmp, asset["name"])
-        with open(path, "wb") as f:
-            f.write(data)
+        paths = []
+        downloads = Downloads(get)
+        for name in wanted:
+            try:
+                data, _digest = downloads.deb(release, assets[name])
+            except Failure as e:
+                warn(str(e))
+                return 1
+            path = os.path.join(tmp, assets[name]["name"])
+            with open(path, "wb") as f:
+                f.write(data)
+            paths.append(path)
         if not recover():
             warn("Not installing on top of an unfinished installation.")
             return 1
         if not write_backports(pkg):
             return 1
         before = installed_packages()
-        rc = install([path])
+        rc = install(paths)
         ok = recover()
         if rc == 0 and ok:
-            remember_current([path])
+            remember_current(paths)
             remember_added(pkg, before, installed_packages())
     if (rc != 0 or not ok) and installed_version(pkg) is None:
         remove_backports(pkg)
@@ -1161,7 +1216,8 @@ def clear_leftovers(pkg, root=None):
     root = root or LEFTOVER_ROOT
     gone = []
     for owner, kind, path in LEFTOVERS.get(pkg, ()):
-        if installed_version(owner) is not None:
+        if installed_version(owner) is not None or (
+                owner in HELD_AS and installed_version(HELD_AS[owner]) is not None):
             continue
         full = os.path.join(root, path.lstrip("/"))
         if os.path.islink(full) or not os.path.lexists(full):
@@ -1207,12 +1263,32 @@ def retire():
     return rc
 
 
+def purge_replaced():
+    """Debian's packages a held kite-* package took the place of stay behind
+    as "config files" (rc): purged once the kite-* package is in, so dpkg
+    no longer lists them (their settings files moved to the kite-* package
+    with Replaces and stay). Returns the names purged."""
+    gone = []
+    for held, debian in TAKES_PLACE_OF.items():
+        if held not in HELD_FOR or installed_version(held) is None:
+            continue
+        r = run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}", debian], capture=True)
+        if (r.stdout or "").startswith("rc"):
+            gone.append(debian)
+    if gone and run(["dpkg", "--purge"] + gone).returncode != 0:
+        warn("Could not purge %s; the next update tries again." % ", ".join(gone))
+        return []
+    return gone
+
+
 def finish():
     """What is done once KiteOS is up to date: parts it no longer has taken
     off, and for Qt apps the Debian packages Qt only recommends
     (kite-storage qt-parts). A failure there is said, not counted: the next
     update tries again."""
     rc = retire()
+    drop_old_backports()
+    purge_replaced()
     if os.access(KITE_STORAGE, os.X_OK) and any(
             installed_version(p) is not None for p in ("libqt6gui6", "libqt5gui5t64")):
         if run([KITE_STORAGE, "qt-parts"]).returncode != 0:

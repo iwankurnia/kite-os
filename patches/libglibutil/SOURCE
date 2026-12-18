@@ -1,0 +1,5 @@
+# Debian's source files for this KiteOS build, from snapshot.debian.org (which keeps
+# every version for good): https://snapshot.debian.org/file/<sha1>. Checked by SHA-1.
+0045a8a2678ca2b28f698ab96e52a04b23ea3f82  libglibutil_1.0.83-4~bpo13+1.dsc
+5cfc01a64caf06e71c00363ff8db3cc197b74f72  libglibutil_1.0.83.orig.tar.gz
+fc3a514163dfb0ffd1ac3f4c21b63aff7454ce96  libglibutil_1.0.83-4~bpo13+1.debian.tar.xz

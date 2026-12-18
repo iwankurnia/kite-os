@@ -7,9 +7,11 @@ emulator, and it needs no phone.
 
 It is not on the ISO. Install it from **App Centre > Home > KiteOS extras > KiteOS Android Subsystem > Install**
 (or `kite-update --add kite-android`). **Remove** there takes it away again. It comes from your KiteOS release on
-GitHub, checked like every update. Waydroid itself comes from Debian's trixie-backports, which KiteOS adds for
-Waydroid's few packages only and takes away again when you remove the Subsystem. Afterwards `kite-update` keeps
-it up to date.
+GitHub, checked like every update, together with what it runs on: KiteOS's own builds of Waydroid, lxc, bindfs and
+their libraries, made from Debian's source at the versions KiteOS tried, so that no Debian update changes them
+under you. Afterwards `kite-update` keeps all of it up to date with KiteOS releases. A computer that had the
+Subsystem from Debian's trixie-backports moves to KiteOS's builds at its next update, and the backports source
+goes.
 
 You need a 64-bit Intel or AMD computer with about 5 GB free. The set-up page says how much Android takes and how
 much is free.

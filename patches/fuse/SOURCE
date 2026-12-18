@@ -1,0 +1,6 @@
+# Debian's source files for this KiteOS build, from snapshot.debian.org (which keeps
+# every version for good): https://snapshot.debian.org/file/<sha1>. Checked by SHA-1.
+231bb637bcb17bf5ea07e48e6ab0bbde13c58858  fuse_2.9.9-9.dsc
+943ba651b14bc4a3c6fd959ed4b8c04f4a59032d  fuse_2.9.9.orig.tar.gz
+b5d3a07106bfd03de062f39f12c96fb1d22f7cb3  fuse_2.9.9.orig.tar.gz.asc
+843749c16075429d87a3d57a832833ac65027268  fuse_2.9.9-9.debian.tar.xz

@@ -11,12 +11,15 @@ KiteOS Android Subsystem is back
 - **Restart Android** in one click: **Restart** in the Android Subsystem (or `androidctl restart`) stops Android and starts it again with the apps you had open.
 
 ## Improved
+- **Android's audio rests when nothing plays**, instead of sending silence to the speakers all the time, which kept the sound card and two processes busy.
+- **Pages an app opens by itself** (a sign-in check, a permission or install prompt) **get a window of their own** instead of waiting unseen.
 - **Android recovers by itself.** When Android restarts on its own (closing Android's own screen can do it), it is stopped, so that the next app you open starts it properly, with its network.
 - **The apps that come with Android are brought up to date** when KiteOS pins newer ones, and every account's Android gets them.
 - **The Android Subsystem shows which windows its apps use.**
 - **Removing it** also takes away what Waydroid's packages leave behind.
 
 ## Changed
+- **Waydroid and everything the Subsystem runs on now come with KiteOS**: its own builds of Waydroid, lxc, bindfs and their libraries, at the versions it was tried with, so no Debian update can change them. Debian's trixie-backports is no longer used; a computer that had it moves over at its next update.
 - **Android only and With Google Play are no longer offered.** A computer set up with one of them moves to Android with microG the next time Android is used, and asks for your password once. From Android only your apps and their data are kept; from With Google Play they are erased, because it is another Android.
 
 ## Updating

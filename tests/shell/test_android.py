@@ -579,41 +579,112 @@ def kite_update(tmp_path, monkeypatch):
     return load_script("ku_android", os.path.join(ROOT, "packages", "kite-system", "usr", "bin", "kite-update"))
 
 
-def test_kite_update_backports_only_for_android(kite_update, tmp_path):
+def test_kite_update_no_backports_any_more(kite_update, tmp_path):
+    """kite-android runs on KiteOS's own builds (HELD) since 2026-12-18: --add
+    writes no backports source, and the one an earlier --add wrote goes."""
     ku = kite_update
-    assert "kite-android" in ku.EXTRAS and "kite-phone" in ku.EXTRAS
+    assert "kite-android" in ku.EXTRAS and ku.BACKPORTS == {}
     assert ku.debian_codename() == "trixie"
     assert ku.debian_mirror() == "http://kartolo.sby.datautama.net.id/debian"
-    assert ku.write_backports("kite-phone")               # nothing to do for it
-    assert not (tmp_path / "sources.list.d" / "kite-backports.sources").exists()
     assert ku.write_backports("kite-android")
-    source = (tmp_path / "sources.list.d" / "kite-backports.sources").read_text()
-    assert "Suites: trixie-backports" in source and "kartolo" in source
-    assert "Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg" in source
-    prefs = (tmp_path / "preferences.d" / "kite-backports").read_text()
-    first, second = prefs.split("\n\n")
-    # the named packages first, then nothing else from backports at all
-    assert "Package: waydroid python3-gbinder libgbinder* libglibutil*" in first and "Priority: 500" in first
-    assert "Package: *" in second and "Pin-Priority: -1" in second
-    ku.remove_backports("kite-android")
-    assert os.listdir(str(tmp_path / "preferences.d")) == []
     assert sorted(os.listdir(str(tmp_path / "sources.list.d"))) == ["debian.sources"]
-
-
-def test_kite_update_uses_backports_already_there(kite_update, tmp_path):
-    """Debian's installer settings put trixie-backports in sources.list: then
-    only the pin is written, and the person's own backports stay usable."""
-    ku = kite_update
-    (tmp_path / "sources.list").write_text(
-        "deb http://deb.debian.org/debian trixie main\n"
-        "deb http://deb.debian.org/debian trixie-backports main non-free-firmware\n")
-    assert ku.has_suite("trixie-backports")
-    assert ku.write_backports("kite-android")
-    assert not (tmp_path / "sources.list.d" / "kite-backports.sources").exists()
-    prefs = (tmp_path / "preferences.d" / "kite-backports").read_text()
-    assert "Pin-Priority: 500" in prefs and "Package: *" not in prefs
+    # what 1.2.0's --add wrote, and a person's own pin that only looks alike
+    (tmp_path / "preferences.d").mkdir()
+    (tmp_path / "sources.list.d" / "kite-backports.sources").write_text(
+        "# Written by kite-update --add kite-android: only the packages pinned in\nTypes: deb\n")
+    (tmp_path / "preferences.d" / "kite-backports").write_text("# my own pin\nPackage: x\n")
     ku.remove_backports("kite-android")
-    assert not (tmp_path / "preferences.d" / "kite-backports").exists()
+    assert sorted(os.listdir(str(tmp_path / "sources.list.d"))) == ["debian.sources"]
+    assert (tmp_path / "preferences.d" / "kite-backports").exists()        # not kite-update's: kept
+
+
+def test_kite_update_drops_old_backports_once_held_are_in(kite_update, tmp_path, monkeypatch):
+    ku = kite_update
+    (tmp_path / "preferences.d").mkdir()
+    pin = tmp_path / "preferences.d" / "kite-backports"
+    pin.write_text("# Written by kite-update --add kite-android.\nPackage: waydroid\n")
+    have = {"kite-android": "1.2.0"}
+    monkeypatch.setattr(ku, "installed_version", have.get)
+    monkeypatch.setattr(ku, "present", lambda pkg: pkg in have)
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert not ku.drop_old_backports() and pin.exists()             # Debian's Waydroid still in use
+        have.update({h: "1" for h in ku.HELD["kite-android"]})
+        assert ku.drop_old_backports() and not pin.exists()
+
+
+def test_kite_update_held_list_matches_the_build(kite_update):
+    ku = kite_update
+    listed = [l.strip() for l in open(os.path.join(ROOT, "scripts", "android-packages.list"))
+              if l.strip() and not l.startswith("#")]
+    assert sorted(listed) == sorted(ku.HELD["kite-android"])
+    built = open(os.path.join(ROOT, "scripts", "build-patched.sh")).read()
+    for held, debian in ku.HELD["kite-android"].items():
+        assert "%s=%s" % (held, debian) in built                       # each one is built, as that name
+        assert ku.TAKES_PLACE_OF[held] == debian and ku.NEEDED_BY[held] == "kite-android"
+    # Depends by Debian's names (an older kite-update installs a new kite-android before it
+    # knows the held packages: Debian's Waydroid must still do), Recommends KiteOS's
+    control = open(os.path.join(PKG, "DEBIAN", "control")).read()
+    depends, recommends = control.split("\nDepends:")[1].split("\nRecommends:")
+    assert "kite-waydroid" not in depends and "waydroid (>=" in depends and "lxc (>=" in depends
+    assert all(held + " (>=" in recommends for held in ku.HELD["kite-android"])
+
+
+def test_kite_update_purges_debians_left_settings(kite_update, monkeypatch):
+    ku = kite_update
+    status = {"waydroid": "rc ", "lxc": "rc ", "bindfs": "ii "}         # bindfs: a person's own, still in use
+    have = {"kite-waydroid": "1", "kite-lxc": "1", "kite-android": "1"}
+    ran = []
+
+    def fake_run(cmd, capture=False):
+        ran.append(cmd)
+        out = status.get(cmd[-1], "") if cmd[0] == "dpkg-query" else ""
+        return ku.subprocess.CompletedProcess(cmd, 0, stdout=out)
+    monkeypatch.setattr(ku, "run", fake_run)
+    monkeypatch.setattr(ku, "installed_version", have.get)
+    assert ku.purge_replaced() == ["waydroid", "lxc"]
+    assert ran[-1] == ["dpkg", "--purge", "waydroid", "lxc"]
+
+
+def test_kite_update_add_brings_the_held_packages(kite_update, monkeypatch):
+    ku = kite_update
+    names = ["kite-android"] + list(ku.HELD["kite-android"])
+    files = {"%s_1+kite1_all.deb" % n: n.encode() for n in names}
+    sums = "".join("%s  %s\n" % (ku.hashlib.sha256(d).hexdigest(), f) for f, d in files.items())
+    assets = [{"name": f, "browser_download_url": "x://" + f} for f in files]
+    assets.append({"name": ku.SUMS, "browser_download_url": "x://sums"})
+    rel = {"tag_name": "v2.4.0", "assets": assets}
+
+    def get(url, binary=False):
+        if url.startswith("https://api.github.com/"):
+            return ku.json.dumps([rel])
+        return sums if url == "x://sums" else files[url[4:]]
+    installed = []
+    monkeypatch.setattr(ku, "installed_version", lambda pkg: None)
+    monkeypatch.setattr(ku, "line", lambda *a: 2)
+    monkeypatch.setattr(ku, "installed_release", lambda *a: "v2.4.0")
+    monkeypatch.setattr(ku, "recover", lambda: True)
+    monkeypatch.setattr(ku, "installed_packages", lambda: set())
+    monkeypatch.setattr(ku, "remember_current", lambda paths: None)
+    monkeypatch.setattr(ku, "install", lambda paths, **k: installed.append(sorted(os.path.basename(p) for p in paths)) or 0)
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        assert ku.extra("kite-android", True, get=get) == 0
+        assert installed == [sorted(files)]                          # one install, all of them together
+        rel["assets"] = [a for a in assets if not a["name"].startswith("kite-lxc_")]
+        assert ku.extra("kite-android", True, get=get) == 1          # one missing: nothing installed
+    assert len(installed) == 1
+
+
+def test_kite_update_swaps_debians_waydroid_only_with_kite_android(kite_update):
+    ku = kite_update
+    release = {"assets": [{"name": "kite-waydroid_1.6.3+ds-3~bpo13+1+kite1_all.deb"},
+                          {"name": "kite-lxc_6.0.4-4+deb13u4+kite1_amd64.deb"}]}
+    debian = {"waydroid": "1.6.3+ds-3~bpo13+1", "lxc": "1:6.0.4-4+deb13u4"}
+    # a person's own lxc, no kite-android: nothing is swapped
+    assert ku.plan(release, installed=debian.get) == []
+    with_android = dict(debian, **{"kite-android": "1.2.0"})
+    got = {p[0]: p[1] for p in ku.plan(release, installed=with_android.get)}
+    assert got == {"kite-waydroid": "waydroid 1.6.3+ds-3~bpo13+1", "kite-lxc": "lxc 1:6.0.4-4+deb13u4"}
+    assert ku.expected_removals(["/t/kite-waydroid_1_all.deb", "/t/kite-lxc_1_amd64.deb"]) == {"waydroid", "lxc"}
 
 
 def test_kite_update_backports_turned_off_counts_as_none(kite_update, tmp_path):
@@ -661,7 +732,7 @@ def test_kite_update_clears_waydroids_leftovers(kite_update, tmp_path, monkeypat
     (root / "var/lib/misc").mkdir(parents=True)
     for name in ("dnsmasq.lxcbr0.leases", "dnsmasq.waydroid0.leases", "dnsmasq.other.leases"):
         (root / "var/lib/misc" / name).write_text("")
-    installed = {"lxc": "1:6.0.4"}                      # lxc still there: its leftovers stay
+    installed = {"kite-lxc": "1:6.0.4+kite1"}           # KiteOS's lxc still there: its leftovers stay
     monkeypatch.setattr(ku, "installed_version", installed.get)
     assert ku.clear_leftovers("kite-android", str(root)) == ["/usr/lib/waydroid", "/var/lib/misc/dnsmasq.waydroid0.leases"]
     assert (root / "etc/apparmor.d/local/lxc").is_dir() and (root / "var/lib/misc/dnsmasq.lxcbr0.leases").exists()
@@ -687,15 +758,15 @@ def test_kite_update_keeps_a_persons_file_among_leftovers(kite_update, tmp_path,
 def test_kite_update_remove_clears_leftovers_last(kite_update, monkeypatch):
     ku = kite_update
     order = []
-    monkeypatch.setattr(ku, "present", lambda pkg: True)
-    monkeypatch.setattr(ku, "run", lambda cmd, **k: order.append("purge " + cmd[-1]) or
+    monkeypatch.setattr(ku, "present", lambda pkg: pkg in ("kite-android", "kite-waydroid", "kite-lxc"))
+    monkeypatch.setattr(ku, "run", lambda cmd, **k: order.append("purge " + " ".join(cmd[cmd.index("kite-android"):])) or
                         ku.subprocess.CompletedProcess(cmd, 0, stdout=""))
     monkeypatch.setattr(ku, "purge_added", lambda pkg: order.append("added"))
     monkeypatch.setattr(ku, "remove_backports", lambda pkg: order.append("backports"))
     monkeypatch.setattr(ku, "clear_leftovers", lambda pkg: order.append("leftovers"))
     with contextlib.redirect_stdout(io.StringIO()):
         assert ku.extra("kite-android", False) == 0
-    assert order == ["purge kite-android", "added", "backports", "leftovers"]
+    assert order == ["purge kite-android kite-waydroid kite-lxc", "added", "backports", "leftovers"]
 
 
 # ------------------------------------------------------------- app windows --
@@ -838,6 +909,8 @@ def test_microg_grants_are_a_fixed_list(monkeypatch, capsys):
         for table, key in (("check-in", "checkin_enable_service"), ("gcm", "gcm_enable_mcs_service")):
             assert [helper.WAYDROID, "shell", "--", "content", "update", "--uri",
                     "content://%s.microg.settings/%s" % (pkg, table), "--bind", key + ":b:true"] in ran
+    # the UI's click sounds off, so Android's audio stands by when nothing plays
+    assert [helper.WAYDROID, "shell", "--", "settings", "put", "system", "sound_effects_enabled", "0"] in ran
     assert helper.main_run(["x", "microg", "extra"]) == 2
 
 
@@ -1189,7 +1262,7 @@ def test_kite_phone_ignores_waydroid():
 
 def test_package_files():
     control = open(os.path.join(PKG, "DEBIAN", "control"), encoding="utf-8").read()
-    assert "Package: kite-android" in control and "waydroid (>= 1.6.3)" in control
+    assert "Package: kite-android" in control and "kite-waydroid (>= 1.6.3" in control
     assert "Version: 1.2.0" in control
     policy = open(os.path.join(PKG, "usr", "share", "polkit-1", "actions", "org.kiteos.android.policy"),
                   encoding="utf-8").read()

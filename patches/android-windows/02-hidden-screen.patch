@@ -1,0 +1,354 @@
+Description: Windows for what apps open on Android's hidden screen (KiteOS)
+ An activity that an app or a service starts by itself, not through
+ "launch", lands on display 0, Android's primary display, which no window
+ shows while Waydroid's full UI is closed: microG's reCAPTCHA sat there
+ visible, drawing 26 frames/s in software, unseen and unanswerable.
+ After each change of Android's tasks, display 0's visible standard root
+ tasks (not home, recents or the split-screen roots) are moved with
+ IActivityTaskManager.moveRootTaskToDisplay to their app's window: the
+ app's display if it has one, otherwise a new window titled with the app's
+ name, as "launch" opens one. Each task is tried once while it stays there.
+ Nothing is done while Waydroid shows display 0 itself (waydroid.active_apps
+ is not "none": its full UI, or an app it opened in its own window), or with
+ persist.waydroid.hidden_screen_windows=false.
+ Cost: no new timer or thread. It runs on the task listener's event, which
+ the service already handles (once per 250 ms burst of changes, not on the
+ 3 s poll): one more binder call (getAllRootTaskInfosOnDisplay(0)) each time.
+ Logs under the tag waydroid-app-displays, lines with "hidden screen".
+Author: KiteOS
+Forwarded: no
+Last-Update: 2026-12-18
+
+diff --git a/java/waydroid/appdisplay/AndroidBridge.java b/java/waydroid/appdisplay/AndroidBridge.java
+index 6e6ed5d..4da79e7 100644
+--- a/java/waydroid/appdisplay/AndroidBridge.java
++++ b/java/waydroid/appdisplay/AndroidBridge.java
+@@ -8,7 +8,10 @@ import android.content.ComponentName;
+ import android.content.Context;
+ import android.content.ContextWrapper;
+ import android.content.Intent;
++import android.content.pm.ApplicationInfo;
+ import android.content.pm.ResolveInfo;
++import android.content.res.AssetManager;
++import android.content.res.Resources;
+ import android.graphics.Bitmap;
+ import android.graphics.PixelFormat;
+ import android.graphics.Rect;
+@@ -294,6 +297,87 @@ final class AndroidBridge {
+         }
+     }
+ 
++    // ---- Android's hidden screen (KiteOS) ----
++
++    private static final int ACTIVITY_TYPE_STANDARD = 1;
++
++    /**
++     * The visible tasks on display 0, Android's own screen, which nothing shows while Waydroid has no
++     * window for it: apps and services start activities there by themselves (microG's reCAPTCHA,
++     * sign-in pages, prompts). One "TASKID PACKAGE" line each. Only standard root tasks with an
++     * activity: home, recents and the split-screen roots stay where they are. Empty while Waydroid
++     * shows display 0 itself (its full UI, or an app opened in Waydroid's own window), or when
++     * persist.waydroid.hidden_screen_windows is false.
++     */
++    String hiddenScreenTasks() {
++        String shown = prop("waydroid.active_apps", "none");
++        if (!(shown.isEmpty() || shown.equals("none"))
++                || prop("persist.waydroid.hidden_screen_windows", "true").equals("false"))
++            return "";
++        try {
++            StringBuilder out = new StringBuilder();
++            for (Object root : rootTasks(0)) {
++                if (field(root, "numActivities").getInt(root) <= 0 || !field(root, "visible").getBoolean(root))
++                    continue;
++                if ((Integer) method(root, "getActivityType", 0).invoke(root) != ACTIVITY_TYPE_STANDARD)
++                    continue;
++                ComponentName component = (ComponentName) field(root, "baseActivity").get(root);
++                if (component == null)
++                    component = (ComponentName) field(root, "topActivity").get(root);
++                if (component == null)
++                    continue;
++                out.append(field(root, "taskId").getInt(root)).append(' ')
++                        .append(component.getPackageName()).append('\n');
++            }
++            return out.toString();
++        } catch (Throwable t) {
++            Log.e(TAG, "listing the tasks on Android's hidden screen failed", t);
++            return "";
++        }
++    }
++
++    /** Moves a root task, with all its activities, to the display and on top there; false if Android refused. */
++    boolean moveTask(int taskId, int displayId) {
++        try {
++            method(taskManager, "moveRootTaskToDisplay", 2).invoke(taskManager, taskId, displayId);
++            Log.i(TAG, "hidden screen: moved task " + taskId + " to display " + displayId);
++            return true;
++        } catch (Throwable t) {
++            Log.e(TAG, "hidden screen: moving task " + taskId + " to display " + displayId + " failed", t);
++            return false;
++        }
++    }
++
++    /** The app's name as its launcher shows it, or the package name if it can't be read. */
++    String appLabel(String pkg) {
++        try {
++            Method get = method(packageManager, "getApplicationInfo", 3);
++            Object flags = get.getParameterTypes()[1] == long.class ? (Object) 0L : (Object) 0;
++            ApplicationInfo info = (ApplicationInfo) get.invoke(packageManager, pkg, flags, 0);
++            if (info == null)
++                return pkg;
++            CharSequence label = info.nonLocalizedLabel;
++            if (label == null && info.labelRes != 0) {
++                // Read from the app's own resources, in the system's language; no Context needed.
++                AssetManager assets = AssetManager.class.getDeclaredConstructor().newInstance();
++                try {
++                    AssetManager.class.getMethod("addAssetPath", String.class).invoke(assets, info.sourceDir);
++                    Resources system = Resources.getSystem();
++                    @SuppressWarnings("deprecation")
++                    Resources res = new Resources(assets, system.getDisplayMetrics(), system.getConfiguration());
++                    label = res.getText(info.labelRes);
++                } finally {
++                    assets.close();
++                }
++            }
++            String text = label == null ? "" : label.toString().trim();
++            return text.isEmpty() ? pkg : text;
++        } catch (Throwable t) {
++            Log.w(TAG, "can't read the name of " + pkg, t);
++            return pkg;
++        }
++    }
++
+     void watchTasks() {
+         TaskStackListener listener = new TaskStackListener() {
+             @Override
+diff --git a/native/appdisplay.cpp b/native/appdisplay.cpp
+index 7cbb101..6884552 100644
+--- a/native/appdisplay.cpp
++++ b/native/appdisplay.cpp
+@@ -124,6 +124,10 @@ struct {
+     bool tasks_dirty = false;
+     int64_t tasks_due = 0;
+     int64_t next_task_poll = 0;
++    // KiteOS: Android's task stack changed since display 0 was last looked at, and the tasks
++    // found there already dealt with (each once while it stays there).
++    bool hidden_scan = false;
++    std::set<int> hidden_tried;
+ 
+     // Current refresh rate of each monitor in mHz, by output and by registry name
+     std::map<wl_output *, Output> outputs;
+@@ -160,6 +164,24 @@ int java_task_count(int display_id) {
+     return java.check("taskCount") ? n : -1;
+ }
+ 
++// KiteOS: moves a task from Android's hidden screen to the display.
++bool java_move_task(int task, int display_id) {
++    bool ok = java.env->CallBooleanMethod(java.bridge, java.moveTask, task, display_id);
++    return java.check("moveTask") && ok;
++}
++
++// Takes a Java string's text and drops the local reference; "" for null.
++std::string take_string(jstring s) {
++    if (!s)
++        return "";
++    const char *c = java.env->GetStringUTFChars(s, nullptr);
++    std::string text = c ? c : "";
++    if (c)
++        java.env->ReleaseStringUTFChars(s, c);
++    java.env->DeleteLocalRef(s);
++    return text;
++}
++
+ // ---- Buffers ----
+ 
+ void buffer_release(void *data, wl_buffer *) {
+@@ -679,6 +701,21 @@ bool java_launch(Window *w) {
+     return java.check("launch") && ok;
+ }
+ 
++// Opens the window's app on its new display and brings in the task from Android's hidden screen
++// it is waiting for (KiteOS); a window opened only for that task gets the task and nothing else.
++bool start_app(Window *w) {
++    int task = w->move_task;
++    w->move_task = -1;
++    if (w->adopted_only) {
++        w->adopted_only = false;
++        return task >= 0 && java_move_task(task, w->display_id);
++    }
++    bool ok = java_launch(w);
++    if (ok && task >= 0)
++        java_move_task(task, w->display_id);
++    return ok;
++}
++
+ void start_display(Window *w) {
+     if (w->closing)
+         return;
+@@ -707,7 +744,7 @@ void start_display(Window *w) {
+     w->dpi = dpi;
+     w->last_resize = now_ms();
+ 
+-    if (!java_launch(w)) {
++    if (!start_app(w)) {
+         w->closing = true;
+         return;
+     }
+@@ -1070,6 +1107,7 @@ Window *create_window(const std::string &pkg, const std::string &title, const La
+ void relaunch_with(Window *w, const std::string &title, const LaunchOptions &opts) {
+     w->action = opts.action;
+     w->data = opts.data;
++    w->adopted_only = false; // a launch while it opens: the app starts too
+     if (w->hidden && !opts.hidden) {
+         ALOGI("%s: showing display %d in a window", w->pkg.c_str(), w->display_id);
+         w->hidden = false;
+@@ -1137,6 +1175,72 @@ Window *window_for_pkg(const std::string &pkg) {
+     return nullptr;
+ }
+ 
++bool valid_pkg(const std::string &s);
++
++// KiteOS: moves a task from Android's hidden screen into its app's window, opening one (titled
++// with the app's name) if the app has none.
++void adopt_task(int task, const std::string &pkg) {
++    Window *w = window_for_pkg(pkg);
++    if (w && w->display_id >= 0) {
++        if (w->hidden) {
++            ALOGI("%s: showing display %d for a task from the hidden screen", pkg.c_str(), w->display_id);
++            relaunch_with(w, "", LaunchOptions{});
++        }
++        ALOGI("%s: hidden screen: task %d to its window's display %d", pkg.c_str(), task, w->display_id);
++        java_move_task(task, w->display_id);
++        return;
++    }
++    if (w) {
++        // Its window is still opening: the task follows when the display is made.
++        if (w->move_task < 0)
++            w->move_task = task;
++        else
++            g.hidden_tried.erase(task); // one at a time; the next change of Android's tasks retries it
++        return;
++    }
++    jstring jpkg = java.env->NewStringUTF(pkg.c_str());
++    jstring jlabel = static_cast<jstring>(java.env->CallObjectMethod(java.bridge, java.appLabel, jpkg));
++    java.env->DeleteLocalRef(jpkg);
++    std::string title = java.check("appLabel") ? take_string(jlabel) : "";
++    ALOGI("%s: hidden screen: task %d, opening a window \"%s\" for it", pkg.c_str(), task, title.c_str());
++    w = create_window(pkg, title, LaunchOptions{});
++    w->move_task = task;
++    w->adopted_only = true;
++}
++
++// KiteOS: an app or a service that starts an activity by itself, not through `launch`, puts it on
++// display 0, which nobody sees while Waydroid shows no window for it. Run after a change of
++// Android's tasks only (the task listener's event, not the 3 s poll): one more binder call then.
++void adopt_hidden_tasks() {
++    jstring jlist = static_cast<jstring>(java.env->CallObjectMethod(java.bridge, java.hiddenScreenTasks));
++    if (!java.check("hiddenScreenTasks"))
++        return;
++    std::string list = take_string(jlist);
++    std::set<int> seen;
++    for (size_t pos = 0; pos < list.size();) {
++        size_t end = list.find('\n', pos);
++        if (end == std::string::npos)
++            end = list.size();
++        std::string line = list.substr(pos, end - pos);
++        pos = end + 1;
++        size_t space = line.find(' ');
++        if (space == std::string::npos)
++            continue;
++        char *rest = nullptr;
++        long task = strtol(line.c_str(), &rest, 10);
++        std::string pkg = line.substr(space + 1);
++        if (rest != line.c_str() + space || task < 0 || task > INT_MAX || !valid_pkg(pkg))
++            continue;
++        seen.insert(int(task));
++        if (!g.hidden_tried.insert(int(task)).second)
++            continue; // already moved, or failed to move: never tried twice while it stays there
++        adopt_task(int(task), pkg);
++    }
++    // A task that has left display 0 may be moved again if it comes back.
++    for (auto it = g.hidden_tried.begin(); it != g.hidden_tried.end();)
++        it = seen.count(*it) ? std::next(it) : g.hidden_tried.erase(it);
++}
++
+ void check_tasks() {
+     int64_t now = now_ms();
+     for (auto &[id, w] : g.windows) {
+@@ -1148,6 +1252,10 @@ void check_tasks() {
+         else if (n == 0 && (w->had_tasks || now - w->launched_at > kLaunchTimeoutMs))
+             w->closing = true;
+     }
++    if (g.hidden_scan) {
++        g.hidden_scan = false;
++        adopt_hidden_tasks();
++    }
+ }
+ 
+ // ---- Control socket ----
+@@ -1454,9 +1562,12 @@ void drain_messages() {
+             if (m.what == MSG_FRAME) {
+                 if (Window *w = window_by_id(m.window))
+                     try_acquire(w);
+-            } else if (m.what == MSG_TASKS_CHANGED && !g.tasks_dirty) {
+-                g.tasks_dirty = true;
+-                g.tasks_due = now_ms() + kTaskCheckDelayMs;
++            } else if (m.what == MSG_TASKS_CHANGED) {
++                g.hidden_scan = true;
++                if (!g.tasks_dirty) {
++                    g.tasks_dirty = true;
++                    g.tasks_due = now_ms() + kTaskCheckDelayMs;
++                }
+             }
+         }
+     }
+@@ -1481,6 +1592,7 @@ int loop(const char *control_path) {
+     if (g.control < 0)
+         return 1;
+     ALOGI("ready; control socket %s", control_path);
++    g.hidden_scan = true; // what landed on display 0 before this connection
+ 
+     std::vector<pollfd> fds;
+     std::vector<uint32_t> fence_windows;
+@@ -1549,6 +1661,7 @@ int loop(const char *control_path) {
+                 try_acquire(w.get());
+             g.tasks_dirty = true;
+             g.tasks_due = now_ms();
++            g.hidden_scan = true;
+         }
+         if (fds[2].revents & POLLIN)
+             serve_control();
+@@ -1733,6 +1846,9 @@ extern "C" JNIEXPORT jint JNICALL Java_waydroid_appdisplay_Native_run(JNIEnv *en
+             {&java.injectKey, "injectKey", "(IIIIIJ)V"},
+             {&java.setRefreshRate, "setRefreshRate", "(I)V"},
+             {&java.screenshot, "screenshot", "(Ljava/lang/String;IIII)V"},
++            {&java.hiddenScreenTasks, "hiddenScreenTasks", "()Ljava/lang/String;"},
++            {&java.appLabel, "appLabel", "(Ljava/lang/String;)Ljava/lang/String;"},
++            {&java.moveTask, "moveTask", "(II)Z"},
+     };
+     for (auto &m : methods) {
+         *m.id = env->GetMethodID(c, m.name, m.sig);
+diff --git a/native/appdisplay.h b/native/appdisplay.h
+index 81b0a1a..7694f35 100644
+--- a/native/appdisplay.h
++++ b/native/appdisplay.h
+@@ -110,6 +110,10 @@ struct Window {
+ 
+     bool launched = false;
+     bool had_tasks = false;
++    // KiteOS: a task from Android's hidden screen (display 0) to move here once the display is
++    // made, or -1; with adopted_only the window was opened for it and nothing is launched.
++    int move_task = -1;
++    bool adopted_only = false;
+     int64_t launched_at = 0;
+     bool closing = false;
+ };
+@@ -118,7 +122,8 @@ struct Java {
+     JNIEnv *env = nullptr;
+     jobject bridge = nullptr;
+     jmethodID createDisplay, displayId, resizeDisplay, releaseDisplay, launch, taskCount, removeTasks,
+-            focusDisplay, injectMotion, injectKey, setRefreshRate, screenshot;
++            focusDisplay, injectMotion, injectKey, setRefreshRate, screenshot, hiddenScreenTasks, appLabel,
++            moveTask;
+     jintArray ids = nullptr;
+     jfloatArray xy = nullptr;
+ 

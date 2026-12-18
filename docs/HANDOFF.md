@@ -1285,6 +1285,49 @@ Android phone apps as KiteOS windows through scrcpy. Plan, decisions and status:
   - The phone's power button puts it to sleep, and the windows go black.
   - After a phone restart nothing opens until the first unlock; the agent says so.
 
+## KiteOS Android Subsystem: everything it runs on held by KiteOS (2026-12-18, branch `wip/kite-android`, NOT released)
+
+Owner: "include waydroid and other component that in kite-android to kite os repo, since we dont want new release
+will break the one that we've work on"; then also lxc and bindfs.
+
+- **Held packages** (`scripts/build-patched.sh`, list in `scripts/android-packages.list` and kite-update's `HELD`):
+  Debian's source at the version tried, fetched from snapshot.debian.org by the SHA-1 of each file in
+  `patches/<source>/SOURCE` (snapshot keeps every version for good), built as kite-* packages that Provide, Conflict
+  with and Replace Debian's: kite-waydroid, kite-python3-gbinder, kite-libgbinder1, kite-libglibutil1 (all from
+  trixie-backports), kite-lxc, kite-liblxc1t64, kite-liblxc-common, kite-bindfs, kite-libfuse2t64 (trixie). Built in
+  order, each one's -dev packages installed for the next. Not on the ISO (build.sh removes them). `fuse` itself is
+  fuse3's, part of every KiteOS install, so not held.
+- **kite-update (kite-system 1.5.11):** `--add kite-android` fetches the part and all nine from the same release and
+  installs them in one apt call (refuses if one is missing); updates keep them (NEEDED_BY); `--remove` purges them
+  with it. They take the place of Debian's packages (TAKES_PLACE_OF) only where kite-android is installed, never a
+  person's own lxc or bindfs. BACKPORTS is empty; `drop_old_backports` (in `finish`) takes away the backports source
+  and pin an earlier `--add` wrote, once the held packages are in; only files carrying kite-update's own mark.
+- **kite-android** depends on the nine by name (>= the held versions).
+- **Window service source:** `scripts/build-android-windows.sh --vendor` copies the pinned commit to
+  `third_party/waydroid-app-displays/` (19 files, 236 KB), which the build then prefers (built offline from it,
+  2026-12-18). The project has no licence: the copy belongs in the repository only while it is private (the owner
+  made it private on 2026-12-18).
+- **WARNING, repository private (2026-12-18):** kite-update reads `api.github.com/repos/iwankurnia/kite-os/releases`
+  without signing in; for a private repository GitHub answers 404, so every installed KiteOS (and App Centre's
+  extras) says "Could not reach the KiteOS releases on GitHub: HTTP Error 404" until the owner decides (public
+  again without third_party/, or releases from a separate public repository through `/etc/kite/update.conf`).
+- **Audio:** the microG step sets Android's `sound_effects_enabled` to 0; with the restart after it, Android's audio
+  stands by when nothing plays (measured: before, its stream ran all the time, audio service ~27 % of a core and
+  PipeWire ~12 %; after, no stream at all).
+- **Hidden-screen pages:** `patches/android-windows/02-hidden-screen.patch` (see its header): visible standard
+  tasks on display 0 are moved (`moveRootTaskToDisplay`) to their app's window or a new one, on the task events
+  the service already gets; off while Waydroid shows display 0 itself (`waydroid.active_apps`), or with
+  `persist.waydroid.hidden_screen_windows=false`. Logs under `waydroid-app-displays`, "hidden screen".
+- **Tried in the VMware VM (2026-12-18):** a normal kite-update from the installed 1.5.11 against a pretend release
+  built from the local .debs (`/root/update-local.py`): the first pass installed kite-system and kite-android, the
+  re-run swapped all nine Debian packages for the held builds, said "Debian's backports are no longer used",
+  removed the backports pin; the three services stayed off; Debian's leftover "rc" entries purged with the
+  kite-* builds' settings files intact (now done by `purge_replaced`). Android on kite-waydroid: Aurora in its
+  window; `am start` of Settings on display 0 got its own window in 0.1 s ("moved task 39 to display 3"); no
+  Android sound stream in PipeWire. Shell suite 2761 passed on a clean copy.
+- **Not tried:** `--add` of the held packages from a real release, CI's build of them (build-debs.sh in the
+  workflow's container), the ISO build leaving them out, a real computer.
+
 ## KiteOS Android Subsystem: back, with KiteOS windows (2026-12-18, branch `wip/kite-android`, NOT released)
 
 The owner dropped it on 2026-12-10 and asked for it back on 2026-12-18 ("yes, bring kite-android back on a separate

@@ -71,7 +71,7 @@ echo "==> KiteOS's own Wayfire plug-ins (compositor/kite-wayfire)"
 build_slow compositor scripts/build-compositor.sh compositor scripts/build-compositor.sh
 echo "==> KiteOS's look for Qt apps (qt/kite-qt-style)"
 build_slow qt-style scripts/build-qt-style.sh qt scripts/build-qt-style.sh packages/kite-shell/usr/share/icons/KiteOS
-echo "==> Debian packages with KiteOS patches (patches/, none at the moment)"
+echo "==> Debian packages KiteOS builds itself (patches/: the Android Subsystem's Waydroid, lxc, bindfs)"
 scripts/build-patched.sh out/debs
 echo "==> face sign-in (Howdy and dlib, built once here so no computer has to)"
 build_slow howdy scripts/build-howdy.sh scripts/build-howdy.sh scripts/kite-howdy packages/kite-shell/usr/lib/kite/kite-face
@@ -92,9 +92,14 @@ rm -f live/config/packages.chroot/kite-wifi-channels_*.deb
 # The Firewall is opt-in too (owner, 2026-12-13): added from App Centre's
 # KiteOS extras, never on a fresh install by itself.
 rm -f live/config/packages.chroot/kite-firewall_*.deb
-# The KiteOS Android Subsystem is opt-in too (Waydroid from backports, Android
-# images downloaded at setup): App Centre and kite-update --add only.
+# The KiteOS Android Subsystem is opt-in too (Android images downloaded at
+# setup): App Centre and kite-update --add only, with the packages it runs on
+# (scripts/android-packages.list: KiteOS's own Waydroid, lxc, bindfs, ...).
 rm -f live/config/packages.chroot/kite-android_*.deb
+while read -r held; do
+    case $held in ''|'#'*) continue ;; esac
+    rm -f "live/config/packages.chroot/${held}_"*.deb
+done < scripts/android-packages.list
 
 # The installer shows the release version: the tag's (tag builds set
 # KITE_VERSION=1.2.3), else the version of the desktop on the ISO
