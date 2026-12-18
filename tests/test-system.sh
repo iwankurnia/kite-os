@@ -910,31 +910,35 @@ with contextlib.redirect_stdout(io.StringIO()):
 assert purged and purged[0][:2] == ["apt-get", "purge"] and purged[0][-1] == "kite-phone"
 with contextlib.redirect_stderr(io.StringIO()):
     assert ku.extra("kite-system", False) == 2 and ku.extra("bash", True) == 2'
-check "--add kite-android brings Waydroid from backports (only those packages); --remove and a failed --add take the source away" ku_py '
+check "--add kite-android brings KiteOS's own Waydroid, lxc and bindfs with it (no backports); --remove purges them too" ku_py '
 import contextlib, io, os
-rel = {"tag_name": "v2.1.18", "assets": [{"name": "kite-packages.sha256", "browser_download_url": "https://x/s"},
-       {"name": "kite-android_1.0.0_all.deb", "browser_download_url": "https://x/a"}]}
-ku.record_release("v2.1.18"); ku.line = lambda *a: 2; ku.all_releases = lambda get=None: [rel]
-ku.fetch = lambda url, binary=False: ("a" * 64 + "  kite-android_1.0.0_all.deb") if url.endswith("/s") else b"deb"
+names = ["kite-android"] + sorted(ku.HELD["kite-android"])
+rel = {"tag_name": "v2.4.0", "assets": [{"name": "kite-packages.sha256", "browser_download_url": "https://x/s"}]
+       + [{"name": n + "_1+kite1_all.deb", "browser_download_url": "https://x/" + n} for n in names]}
+ku.record_release("v2.4.0"); ku.line = lambda *a: 2; ku.all_releases = lambda get=None: [rel]
+ku.fetch = lambda url, binary=False: "".join("a" * 64 + "  " + n + "_1+kite1_all.deb\n" for n in names) if url.endswith("/s") else b"deb"
 ku.hashlib.sha256 = lambda d: type("H", (), {"hexdigest": lambda self: "a" * 64})()
 ku.recover = lambda: True; ku.remember_current = lambda paths: None
 src, prefs = ku.backports_files("kite-android")
 seen = []
-ku.install = lambda paths, **k: seen.append(os.path.exists(src) and os.path.exists(prefs)) or 0
+ku.install = lambda paths, **k: seen.append(sorted(os.path.basename(p).split("_")[0] for p in paths)) or 0
 ku.installed_version = {}.get
 with contextlib.redirect_stdout(io.StringIO()):
     assert ku.extra("kite-android", True) == 0
-assert seen == [True], seen                       # the source was there when apt installed it
-assert "trixie-backports" in open(src).read() and "Pin-Priority: -1" in open(prefs).read()
-ku.installed_version = {"kite-android": "1.0.0"}.get
-ku.run = lambda cmd, **k: type("R", (), {"returncode": 0, "stdout": ""})()
+assert seen == [sorted(names)], seen              # all ten in one install
+assert not os.path.exists(src) and not os.path.exists(prefs)
+ku.installed_version = lambda p: "1" if p in names else None
+ku.present = lambda p: p in names
+purged = []
+ku.run = lambda cmd, **k: purged.append(cmd) or type("R", (), {"returncode": 0, "stdout": ""})()
 with contextlib.redirect_stdout(io.StringIO()):
     assert ku.extra("kite-android", False) == 0
-assert not os.path.exists(src) and not os.path.exists(prefs)
-ku.installed_version = {}.get; ku.install = lambda paths, **k: 1
+assert purged[0][:2] == ["apt-get", "purge"] and set(names) <= set(purged[0])
+rel["assets"] = [a for a in rel["assets"] if not a["name"].startswith("kite-lxc_")]
+ku.installed_version = {}.get; seen.clear()
 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
     assert ku.extra("kite-android", True) == 1
-assert not os.path.exists(src)                    # a failed --add leaves no backports source behind'
+assert seen == []                                 # a release without one of them installs nothing'
 check "--remove after a removal that failed half-way purges the package again, then what --add brought" ku_py '
 import contextlib, io
 ku.installed_version = {}.get
