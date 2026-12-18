@@ -1365,7 +1365,7 @@ section below this one describes the parts that did not change; tests and measur
   Python cache); adding microG to Android only keeps the images (`pins.same_images`); the set-up's apps are recorded
   per person and pinned updates installed at the next start (`pins.due_apps`, `apps` in installed.json and in
   ~/.config/kite/android.json); the window kind shown in the Android Subsystem; App Centre text; build-packages.sh says
-  which kind it builds; a release-note draft in `docs/release-notes/kite-android-1.2.0.md`; tests for all of it, the
+  which kind it builds; the release notes (folded into `docs/release-notes/2.4.0.md`); tests for all of it, the
   Android Subsystem's pages and the splash.
 - **Changed the same day (owner, after the VM run below):** With microG is the only choice (`pins.OFFERED`); Android
   only and With Google Play are no longer offered or pinned (GAPPS image, F-Droid), and a computer set up with one
