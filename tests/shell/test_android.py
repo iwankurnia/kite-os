@@ -316,6 +316,42 @@ def test_download_resumes_and_checks(tmp_path, capsys):
     assert lines[0]["step"] == "download" and lines[0]["done"] == 5000
 
 
+def test_download_pauses_when_the_window_closes(tmp_path, monkeypatch):
+    """kite-androidd made the pause file (the Android Subsystem's window
+    closed): the download stops after its block, keeps the .part, and goes
+    on from there next time."""
+    data = b"x" * 3000
+    item = {"url": "https://example/x.zip", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    dest, pause = str(tmp_path / "x.zip"), tmp_path / "setup-pause"
+    monkeypatch.setenv("PKEXEC_UID", str(os.getuid() or 1000))
+    monkeypatch.setenv("KITE_ANDROID_PAUSE", str(pause))
+    monkeypatch.setattr(helper, "CHUNK", 1000)
+    pause.touch()
+    with pytest.raises(helper.Paused):
+        helper.download(item, dest, "system", lambda *a, **k: pytest.fail("fetched while paused"))
+    pause.unlink()
+    calls = []
+
+    def first(req, timeout=0):
+        calls.append(req.get_header("Range"))
+        pause.touch()                            # the window closes during this download
+        return FakeResponse(data)
+    with pytest.raises(helper.Paused):
+        helper.download(item, dest, "system", first)
+    assert os.path.getsize(dest + ".part") == 1000 and not os.path.exists(dest)
+    pause.unlink()
+    assert helper.download(item, dest, "system", lambda req, timeout=0: (
+        calls.append(req.get_header("Range")), FakeResponse(data[1000:], status=206))[1]) == dest
+    assert calls == [None, "bytes=1000-"] and open(dest, "rb").read() == data
+
+
+def test_setup_says_it_paused(monkeypatch, capsys):
+    monkeypatch.setenv("PKEXEC_UID", str(os.getuid() or 1000))
+    monkeypatch.setattr(helper, "install", lambda variant: (_ for _ in ()).throw(helper.Paused()))
+    assert helper.main_setup(["kite-android-setup", "install", "MICROG"]) == helper.PAUSED == 75
+    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {"step": "paused"}
+
+
 def test_download_damaged(tmp_path):
     item = {"url": "https://example/x.zip", "size": 4, "sha256": "0" * 64}
     with pytest.raises(helper.Failure):
@@ -958,6 +994,8 @@ def test_due_apps():
 def agent(monkeypatch, tmp_path):
     pytest.importorskip("gi")
     from kiteandroid import agent as mod
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))     # never the person's own settings
+    monkeypatch.setenv("KITE_ANDROID_PAUSE", str(tmp_path / "run" / "setup-pause"))
     monkeypatch.setattr(mod.paths, "private_home", lambda home_dir=None: str(tmp_path))
     monkeypatch.setattr(mod.pins, "installed", lambda path=None: {"variant": "MICROG"})
     a = mod.Agent(None)
@@ -1183,6 +1221,8 @@ def test_manager_words_cover_every_choice():
         text, _frac = m.progress_words({"step": "download", "what": what, "done": 1, "total": 2})
         assert what not in text or what in ("system", "vendor"), text
     assert m.size_words(1.2e9) == "1.2 GB" and m.size_words(75e6) == "75 MB"
+    assert m.progress_words({"step": "paused", "what": "system", "done": 143e6, "total": 847e6}) == (
+        "Download paused: Android, 143 MB of 847 MB.", 143 / 847)
 
 
 def test_manager_pages_draw(monkeypatch):
@@ -1263,7 +1303,7 @@ def test_kite_phone_ignores_waydroid():
 def test_package_files():
     control = open(os.path.join(PKG, "DEBIAN", "control"), encoding="utf-8").read()
     assert "Package: kite-android" in control and "kite-waydroid (>= 1.6.3" in control
-    assert "Version: 1.2.0" in control
+    assert "Version: 1.2.1" in control
     policy = open(os.path.join(PKG, "usr", "share", "polkit-1", "actions", "org.kiteos.android.policy"),
                   encoding="utf-8").read()
     # the no-password action is only the start/stop helper
@@ -1318,3 +1358,45 @@ def test_postrm_purge_finishes_and_cleans(tmp_path):
     assert (home / ".local/share/applications/other.desktop").exists()
     for gone in ("var/lib/kite/android", "var/lib/waydroid", "var/cache/kite/android", "etc/waydroid-extra"):
         assert not (root / gone).exists(), gone
+
+
+def test_agent_pauses_the_set_up_with_its_window_and_carries_on(agent, monkeypatch, tmp_path):
+    """Owner, 2026-12-18: closing the Android Subsystem's window pauses the
+    download; opening it again carries on (also after the agent ended)."""
+    mod, runs = agent.mod, []
+    pause = tmp_path / "run" / "setup-pause"
+    monkeypatch.setattr(mod.pins, "installed", lambda path=None: None)
+    agent.state = "unset"
+
+    def run_helper(program, args, done, progress=False, stdin_path=None, paused=None):
+        runs.append((list(args), done, paused))
+        agent.helper = object()
+    agent.run_helper = run_helper
+    agent.manager_vanished()                 # the agent started before any window: nothing to pause
+    assert not pause.exists()
+    agent.manager_appeared()
+    agent.m_Setup("MICROG")
+    assert runs[-1][0] == ["install", "MICROG"] and agent.state == "setting-up"
+    agent.progress = {"step": "download", "what": "system", "done": 143, "total": 847}
+    agent.manager_vanished()
+    assert pause.exists()
+    agent.helper = None
+    runs[-1][2]()                            # kite-android-setup ended with PAUSED
+    assert not pause.exists() and agent.state == "unset" and agent.setup is None
+    assert json.loads(agent.m_Status())["paused"] == {"step": "paused", "what": "system", "done": 143, "total": 847}
+    assert any("paused" in text for _k, text in agent.said)
+    # a new agent (the old one ended while idle) still knows
+    again = mod.Agent(None)
+    assert again.paused["args"] == ["install", "MICROG"] and again.paused["progress"]["done"] == 143
+    agent.manager_appeared()                 # the window opens again
+    assert runs[-1][0] == ["install", "MICROG"] and agent.state == "setting-up"
+    assert agent.paused is None and mod.load_paused() is None
+    agent.start = lambda: None
+    runs[-1][1](True, "")                    # finished: nothing left to carry on
+    assert agent.paused is None and not pause.exists()
+
+
+def test_agent_window_closing_without_a_set_up_pauses_nothing(agent, tmp_path):
+    agent.manager_appeared()
+    agent.manager_vanished()
+    assert not (tmp_path / "run" / "setup-pause").exists() and agent.paused is None

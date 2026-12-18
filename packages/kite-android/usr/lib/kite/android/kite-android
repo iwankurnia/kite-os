@@ -78,6 +78,8 @@ def progress_words(p):
     frac = (done / total) if total else None
     if step == "download":
         return "Downloading %s… %s of %s" % (what, size_words(done), size_words(total)), frac
+    if step == "paused":
+        return "Download paused: %s, %s of %s." % (what, size_words(done), size_words(total)), frac
     if step == "check":
         return "Checking %s…" % what, frac
     if step == "unpack":
@@ -202,6 +204,9 @@ def make_app(apks):
         def show(self):
             st = self.status
             state = st["state"]
+            if st.get("paused") and state in ("unset", "stopped"):
+                # the window's opening carries it on (kite-androidd): no flash of the set-up page
+                state, st = "setting-up", dict(st, progress=st["paused"])
             if state == "setting-up" and getattr(self, "bar", None) is not None:
                 text, frac = progress_words(st.get("progress"))
                 self.step.set_text(text)
@@ -270,7 +275,8 @@ def make_app(apks):
             self.bar, self.step = bar, kiteui.label(text, wrap=True)
             arm_step = (st.get("progress") or {}).get("what") == "arm"
             return kiteui.page(kiteui.page_title("Setting up ARM translation" if arm_step else "Setting up Android",
-                                                 "You can close this window; setting up carries on."),
+                                                 "Closing this window pauses the download; it carries on "
+                                                 "when you open the window again."),
                                self.step, bar,
                                kiteui.label("A download that is cut off carries on from where it stopped.",
                                             "kite-muted", wrap=True))

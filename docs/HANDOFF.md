@@ -1285,6 +1285,33 @@ Android phone apps as KiteOS windows through scrcpy. Plan, decisions and status:
   - The phone's power button puts it to sleep, and the windows go black.
   - After a phone restart nothing opens until the first unlock; the agent says so.
 
+## KiteOS Android Subsystem: a set-up's download pauses with its window (2026-12-18, kite-android 1.2.1, not released)
+
+Owner, after the first real set-up on the Fujitsu (from 2.4.1): "when download this, pause it when I close the window and
+continue it when I reopen the window".
+
+- **Window open or closed:** kite-androidd watches the session-bus name the Android Subsystem's window owns
+  (`org.kiteos.AndroidSubsystem`, the Gtk.Application id; `MANAGER_ID`, `Gio.bus_watch_name_on_connection`). Only a
+  window that was open can close: the agent may start first (App Centre, androidctl, a moved variant) and then hears
+  "vanished" at once. No polling: D-Bus name-owner signals only.
+- **Pausing:** the agent cannot signal the root helper (pkexec), so it makes `$XDG_RUNTIME_DIR/kite-android/setup-pause`
+  (`paths.pause_file`); `helper.download` looks for `/run/user/<PKEXEC_UID>/kite-android/setup-pause` before it
+  connects and after every 1 MB block, raises `Paused`, keeps the `.part` and exits 75 (`helper.PAUSED`, step
+  "paused"). Only downloads pause (Android's images, its apps, Update, ARM); unpacking and `waydroid init` carry on,
+  so a window closed then pauses at the next download, if any.
+- **Remembered:** `paused_setup` in ~/.config/kite/android.json (args, erase, start_after, last progress); `Status`
+  has `paused`; the state goes back to unset (or stopped for a paused Update), so the agent still ends when idle.
+  The window shows the set-up page for it ("Download paused: Android, 143 MB of 847 MB.") instead of Set up Android.
+  The window's opening carries it on (`resume_setup`, the same arguments; the Range resume continues the .part).
+  A quiet notification says it paused. Another Setup/Update/Erase replaces a paused one.
+- **Password:** polkit's `auth_admin_keep` asks again if the window reopens after 5 minutes; refused = the record is
+  cleared and Set up Android carries on from the .part anyway.
+- **Battery:** nothing new runs; the helper's check is a stat per downloaded megabyte.
+- **Tested:** tests/shell/test_android.py (4 new: download pause and resume from the .part, the helper's exit,
+  the agent's pause/remember/resume through a new agent, a window closed with no set-up). Run with a sandboxed
+  stand-in runner (no pytest on the Fujitsu): 86 passed, `test_manager_pages_draw` fails the same without the change
+  (the real Android Subsystem window was open, so the test's app was a remote instance). NOT tried on the device yet.
+
 ## KiteOS Android Subsystem: everything it runs on held by KiteOS (2026-12-18, branch `wip/kite-android`, NOT released)
 
 Owner: "include waydroid and other component that in kite-android to kite os repo, since we dont want new release

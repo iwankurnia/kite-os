@@ -102,6 +102,20 @@ class Failure(Exception):
     pass
 
 
+class Paused(Exception):
+    """The person closed the Android Subsystem's window during a download
+    (kite-androidd made paths.pause_file): stop, keep the .part, carry on
+    when the window opens again."""
+
+
+PAUSED = 75          # exit status of a paused set-up (EX_TEMPFAIL)
+
+
+def pause_wanted():
+    raw = os.environ.get("PKEXEC_UID") or os.environ.get("SUDO_UID")
+    return bool(raw and raw.isdigit() and os.path.lexists(paths.pause_file(int(raw))))
+
+
 # ----------------------------------------------------------------- the user --
 
 def caller():
@@ -157,6 +171,8 @@ def download(item, dest, what, opener=None):
         os.unlink(part)
         have = 0
     if not item["size"] or have < item["size"]:
+        if pause_wanted():
+            raise Paused()
         req = urllib.request.Request(item["url"], headers={"User-Agent": USER_AGENT})
         if have:
             req.add_header("Range", "bytes=%d-" % have)
@@ -173,6 +189,8 @@ def download(item, dest, what, opener=None):
                     out.write(block)
                     done += len(block)
                     emit(step="download", what=what, done=done, total=item["size"] or done)
+                    if pause_wanted():
+                        raise Paused()
     emit(step="check", what=what, done=0, total=item["size"])
     if sha256_of(part, what) != item["sha256"]:
         os.unlink(part)
@@ -680,6 +698,9 @@ def main_setup(argv):
             emit(error="usage: kite-android-setup install MICROG | update | erase | "
                        "arm-on [LIBNDK|LIBHOUDINI] | arm-file [NAME] | arm-off")
             return 2
+    except Paused:
+        emit(step="paused")
+        return PAUSED
     except (Failure, ValueError, OSError) as e:
         emit(error=str(e))
         return 1

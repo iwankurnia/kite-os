@@ -19,7 +19,8 @@ Each user (their own files; Android's own files inside are Android's ids):
                                                      shown: kite-androidd turns
                                                      them into KiteOS ones)
   ~/.local/share/applications/waydroid.<pkg>.desktop the KiteOS launchers
-  ~/.config/kite/android.json                        settings (shared folders)
+  ~/.config/kite/android.json                        settings (shared folders, a paused set-up)
+  $XDG_RUNTIME_DIR/kite-android/setup-pause          the window closed: pause the download
 """
 import os
 
@@ -35,6 +36,17 @@ WINDOWS = os.environ.get("KITE_ANDROID_WINDOWS", os.path.join(LIB, "windows"))
 SETUP = os.path.join(LIB, "kite-android-setup")
 RUN = os.path.join(LIB, "kite-android-run")
 SPLASH = os.path.join(LIB, "kite-android-splash")
+
+
+def pause_file(uid=None):
+    """Made by the person's kite-androidd when the Android Subsystem's window
+    closes during a set-up; kite-android-setup (root) only looks whether it is
+    there, and pauses its download (helper.Paused)."""
+    if uid is None:
+        base = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+    else:
+        base = "/run/user/%d" % uid
+    return os.environ.get("KITE_ANDROID_PAUSE") or os.path.join(base, "kite-android", "setup-pause")
 
 
 def images_dir():

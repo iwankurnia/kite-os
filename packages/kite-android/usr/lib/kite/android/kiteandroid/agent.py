@@ -41,6 +41,11 @@ APP_NAME = "Android Subsystem"
 ICON = "kite-android"
 SETTINGS_PKG = "com.android.settings"
 REGISTER_URL = "https://www.google.com/android/uncertified"
+# The Android Subsystem's window (kite-android, a Gtk.Application, owns this
+# name on the session bus while it is open): a set-up's download pauses when
+# it closes and carries on when it opens again (owner, 2026-12-18).
+MANAGER_ID = "org.kiteos.AndroidSubsystem"
+PAUSED = 75                      # kite-android-setup's exit status when it paused (helper.PAUSED)
 
 XML = """
 <node>
@@ -74,6 +79,40 @@ XML = """
 
 class Failure(Exception):
     pass
+
+
+def set_pause(on, path=None):
+    """Ask kite-android-setup to pause its download (ON), or let it go on."""
+    path = path or paths.pause_file()
+    try:
+        if on:
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            open(path, "a").close()
+        elif os.path.lexists(path):
+            os.unlink(path)
+    except OSError as e:
+        print("kite-androidd: %s: %s" % (path, e), file=sys.stderr)
+
+
+def load_paused():
+    p = shares.load_settings().get("paused_setup")
+    if (isinstance(p, dict) and isinstance(p.get("args"), list) and p["args"]
+            and all(isinstance(a, str) for a in p["args"])):
+        return {"args": p["args"], "erase": bool(p.get("erase")), "start_after": bool(p.get("start_after")),
+                "progress": p.get("progress") if isinstance(p.get("progress"), dict) else {}}
+    return None
+
+
+def save_paused(paused):
+    data = shares.load_settings()
+    if paused:
+        data["paused_setup"] = paused
+    elif data.pop("paused_setup", None) is None:
+        return
+    try:
+        shares.save_settings(data)
+    except OSError as e:
+        print("kite-androidd: %s" % e, file=sys.stderr)
 
 
 def notify(text, title=APP_NAME):
@@ -135,13 +174,39 @@ class Agent:
         self.after_stop = []             # callables to run when Android has stopped
         self.last_call = time.monotonic()
         self.progress_said, self.progress_step = 0.0, None
+        self.manager_open = False        # the Android Subsystem's window is open
+        self.setup = None                # (args, erase, start_after) of the set-up running
+        # a set-up paused when the window closed: {"args", "erase", "start_after", "progress"}
+        self.paused = load_paused()
 
     # ---------------------------------------------------------------- D-Bus
     def export(self, bus):
         self.bus = bus
         info = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
         bus.register_object(PATH, info, self.on_call, None, None)
+        Gio.bus_watch_name_on_connection(bus, MANAGER_ID, Gio.BusNameWatcherFlags.NONE,
+                                         lambda *_a: self.manager_appeared(), lambda *_a: self.manager_vanished())
         GLib.idle_add(self.migrate_old)
+
+    # ------------------------------------------- pause with the window
+    def manager_appeared(self):
+        self.manager_open = True
+        set_pause(False)
+        if self.paused and self.helper is None and self.state in ("stopped", "unset"):
+            self.resume_setup()
+
+    def manager_vanished(self):
+        """Only a window that was open closes: the agent may start before it
+        (App Centre, androidctl) and then hears "vanished" at once."""
+        was_open, self.manager_open = self.manager_open, False
+        if was_open and self.setup is not None and self.helper is not None:
+            set_pause(True)              # kite-android-setup stops at its next downloaded block
+
+    def resume_setup(self):
+        p, self.paused = self.paused, None
+        save_paused(None)
+        self.with_android_stopped(lambda: self.run_setup(p["args"], erase=p["erase"],
+                                                         start_after=p["start_after"]))
 
     def migrate_old(self):
         """A computer set up with a variant KiteOS no longer offers (Android
@@ -209,6 +274,7 @@ class Agent:
             "shares": [{"key": k, "label": label, "folder": folder, "android": android, "on": on}
                        for k, label, folder, android, on in shares.rows()],
             "android_id": self.android_id,
+            "paused": self.paused["progress"] if self.paused else None,
             "arm": self.arm_status(),
             "register_url": REGISTER_URL,
             "freeze_after": lifecycle.FREEZE_AFTER,
@@ -893,9 +959,28 @@ class Agent:
         (F-Droid goes in, or the Google ID is read)."""
         self.set_state("setting-up", error="")
         self.progress = {"step": "start", "what": args[0], "done": 0, "total": 1}
+        if self.paused:                  # another set-up replaces a paused one
+            self.paused = None
+            save_paused(None)
+        set_pause(False)
+        self.setup = (list(args), erase, start_after)
         self.changed()
 
+        def paused():
+            self.setup = None
+            set_pause(False)
+            self.paused = {"args": list(args), "erase": erase, "start_after": start_after,
+                           "progress": dict(self.progress or {}, step="paused")}
+            save_paused(self.paused)
+            self.progress = None
+            self.state = "stopped" if pins.installed() else "unset"
+            self.message("info", "Setting up Android is paused. Open the Android Subsystem to carry on.", True)
+            self.changed()
+            self.arm_exit()
+
         def finished(ok, out):
+            self.setup = None
+            set_pause(False)
             self.progress = None
             if ok and args[0] == "erase":
                 launchers.remove_all()
@@ -930,7 +1015,7 @@ class Agent:
             self.changed()
             self.arm_exit()
 
-        self.run_helper(paths.SETUP, args, finished, progress=True, stdin_path=stdin_path)
+        self.run_helper(paths.SETUP, args, finished, progress=True, stdin_path=stdin_path, paused=paused)
 
     def m_SetArm(self, on, name):
         """ARM translation on (the translator for this processor, or NAME:
@@ -989,10 +1074,11 @@ class Agent:
         self.request("android-id", None)
 
     # -------------------------------------------------------------- helpers
-    def run_helper(self, program, args, done, progress=False, stdin_path=None):
+    def run_helper(self, program, args, done, progress=False, stdin_path=None, paused=None):
         """pkexec PROGRAM ARGS; its JSON lines update progress, the Android
         ID and the error; DONE(ok, error text). STDIN_PATH: a file of the
-        person's, opened here (as them) and given to PROGRAM as stdin."""
+        person's, opened here (as them) and given to PROGRAM as stdin.
+        PAUSED(): called instead of DONE when PROGRAM paused (exit PAUSED)."""
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
         if stdin_path:
             launcher.set_stdin_file_path(stdin_path)
@@ -1025,6 +1111,9 @@ class Agent:
 
         def end(status):
             self.helper = None
+            if status == PAUSED and paused is not None and not errors:
+                paused()
+                return
             if status in (126, 127) and not errors:
                 errors.append("Permission was not given." if status == 126 else "The helper is missing.")
             done(status == 0, "; ".join(errors))
