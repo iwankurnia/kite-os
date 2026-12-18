@@ -6,16 +6,22 @@ import re
 
 from . import paths
 
+# Every variant a computer may have been set up with (1.0 to 1.2: chosen at
+# setup), and the one KiteOS offers now: With microG only (owner, 2026-12-18:
+# "only offers micro g version"). A computer set up with another moves to it
+# (the agent's migrate_old).
 VARIANTS = ("VANILLA", "MICROG", "GAPPS")
-# What the person sees for each variant (owner, 2026-12-09: chosen at setup,
-# "Android only" first; 2026-12-18: microG, a free stand-in for Google's
-# services, between them).
+OFFERED = ("MICROG",)
 VARIANT_NAMES = {"VANILLA": "Android only", "MICROG": "With microG", "GAPPS": "With Google Play"}
 # The Android image a variant runs on. microG needs no image of its own:
 # LineageOS lets it (and only it) stand in for Google's services.
 IMAGE = {"VANILLA": "VANILLA", "MICROG": "VANILLA", "GAPPS": "GAPPS"}
-# The apps its first start installs, in this order.
-APPS = {"VANILLA": ("FDROID",), "MICROG": ("MICROG_GMS", "MICROG_COMPANION", "MICROG_GSF", "AURORA"), "GAPPS": ()}
+# The apps a variant's Android is given, in this order. With microG: microG
+# itself, Aurora Store, and Morphe (owner, 2026-12-18) with Morphe's own
+# microG, which the apps Morphe patches (YouTube, YouTube Music) need.
+APPS = {"VANILLA": ("FDROID",),
+        "MICROG": ("MICROG_GMS", "MICROG_COMPANION", "MICROG_GSF", "AURORA", "MICROG_RE", "MORPHE"),
+        "GAPPS": ()}
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -117,16 +123,16 @@ def due_apps(have, record, first):
     """Which of the set-up's own apps (APPS) go into this person's Android
     now: [(name, sha256)], in order. HAVE is installed.json, RECORD what
     this person's Android was given before ({name: sha256}). At Android's
-    first start every one; later only one whose pinned file changed. An app
-    with no record (a person set up with 1.1.0, which kept none) is not put
-    in again: it is there already, and may have updated itself since."""
+    first start every one; later each one this Android has no record of (a
+    newly pinned app, a move to With microG, another account's Android) and
+    each one whose pinned file changed."""
     if not have:
         return []
     shas = have.get("apps") if isinstance(have.get("apps"), dict) else {}
     out = []
     for name in APPS.get(have.get("variant"), ()):
         sha = shas.get(name, "")
-        if first or (name in record and sha and record[name] != sha):
+        if first or (sha and record.get(name) != sha):
             out.append((name, sha))
     return out
 

@@ -53,6 +53,7 @@ XML = """
     <method name="Uninstall"><arg type="s" name="package" direction="in"/></method>
     <method name="OpenLink"><arg type="s" name="uri" direction="in"/></method>
     <method name="Stop"/>
+    <method name="Restart"/>
     <method name="Setup"><arg type="s" name="variant" direction="in"/></method>
     <method name="Update"/>
     <method name="Erase"/>
@@ -122,6 +123,8 @@ class Agent:
         self.launching_until = 0.0
         self.ops = 0                     # waydroid app ... commands still running
         self.splashes = {}               # package -> Gio.Subprocess
+        self.opened = {}                 # package -> when it was last opened (Restart brings back
+                                         # one still on its way to a window)
         self.freeze_id = self.stop_id = self.ready_id = self.exit_id = 0
         self.watch = None                # kiteshell.wf.Watch while Android runs
         self.monitor = None              # Gio.FileMonitor on Waydroid's launchers
@@ -138,6 +141,24 @@ class Agent:
         self.bus = bus
         info = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
         bus.register_object(PATH, info, self.on_call, None, None)
+        GLib.idle_add(self.migrate_old)
+
+    def migrate_old(self):
+        """A computer set up with a variant KiteOS no longer offers (Android
+        only, With Google Play) moves to With microG (owner, 2026-12-18:
+        "Move them on update"): Android only keeps its apps and data, Google
+        Play's are erased (another image). Asks for the password once; if
+        that is refused, the next start of this agent asks again."""
+        have = pins.installed()
+        if not have or have["variant"] in pins.OFFERED or self.state != "stopped":
+            return False
+        erase = pins.erases(have, "MICROG")
+        self.message("info", "KiteOS now offers Android with microG only, so %s moves to it now. %s"
+                     % (pins.VARIANT_NAMES[have["variant"]],
+                        "Android's apps and their data are erased." if erase else "Your apps and their data are kept."),
+                     True)
+        self.run_setup(["install", "MICROG"], erase=erase)
+        return False
 
     def emit(self, name, params=None):
         if self.bus:
@@ -179,8 +200,9 @@ class Agent:
             "variant": have["variant"] if have else None,
             "description": pins.describe(pinned, have),
             "update": pins.update_available(pinned, have),
-            "download": {v: pins.download_size(pinned, v) for v in pins.VARIANTS},
-            "erases": [v for v in pins.VARIANTS if pins.erases(have, v)],
+            "download": {v: pins.download_size(pinned, v) for v in pins.OFFERED},
+            "erases": [v for v in pins.OFFERED if pins.erases(have, v)],
+            "offered": list(pins.OFFERED),
             "windows": self.windows_state(),
             "free": free_bytes(paths.SYSTEM_DIR),
             "apps": launchers.list_apps(self.private_apps(), self.icons()),
@@ -347,6 +369,8 @@ class Agent:
             self.message("error", "Could not open it: %s" % e, True)
             return
         self.launching_until = time.monotonic() + lifecycle.LAUNCH_GRACE
+        if kind == "launch":
+            self.opened[pkg] = time.monotonic()
         # a Wayland window cannot raise itself: one already open is focused here
         self.focus_window(lifecycle.APP_PREFIX + pkg)
         self.ops += 1                       # Android is not frozen under it
@@ -378,6 +402,8 @@ class Agent:
         }[kind]
         if kind in ("launch", "full", "info", "link"):
             self.launching_until = time.monotonic() + lifecycle.LAUNCH_GRACE
+        if kind == "launch" and arg:
+            self.opened[arg] = time.monotonic()
         if kind in ("launch", "full"):
             # Android brings an open app's task forward, but a Wayland window
             # cannot raise itself: an app already on screen is focused here.
@@ -499,7 +525,7 @@ class Agent:
         and on the Fujitsu, 2026-12-18), and then it has no network. It is
         stopped, so that the next app starts it properly."""
         self.message("error", "Android restarted by itself. It is stopped now; open the app again.", True)
-        self.pending = []
+        self.drop_pending()
         self.stop()
 
     def not_ready(self):
@@ -517,6 +543,9 @@ class Agent:
 
     def on_session_end(self, status, out):
         self.session = None
+        if self.ready_id:                    # else it stops a later Android READY_TIMEOUT after this one began
+            GLib.source_remove(self.ready_id)
+            self.ready_id = 0
         if self.state in ("starting", "running", "frozen"):
             # Android ended by itself (or Waydroid's session failed to start)
             if self.state == "starting":
@@ -532,19 +561,14 @@ class Agent:
 
     def sync_apps(self, first):
         """The set-up's own apps this person's Android should have (pins.due_apps):
-        all at the first start, later the ones a newer KiteOS pinned. Apps with
-        no record are recorded as they are (see due_apps)."""
+        all at the first start, later the ones it has no record of and the ones
+        a newer KiteOS pinned. Only updates of recorded apps fail quietly."""
         have = pins.installed() or {}
         settings = shares.load_settings()
         record = settings.get("apps") if isinstance(settings.get("apps"), dict) else {}
-        shas = have.get("apps") if isinstance(have.get("apps"), dict) else {}
-        unknown = {n: s for n, s in shas.items() if n not in record and n in pins.APPS.get(have.get("variant"), ())}
-        if unknown and not first:
-            record.update(unknown)
-            settings["apps"] = record
-            shares.save_settings(settings)
         due = [(n, s) for n, s in pins.due_apps(have, record, first) if os.path.isfile(paths.app_file(n))]
-        self.install_apps(due, microg=any(n == "MICROG_GMS" for n, _s in due), quiet=not first)
+        self.install_apps(due, microg=any(n in ("MICROG_GMS", "MICROG_RE") for n, _s in due),
+                          quiet=not first and all(n in record for n, _s in due))
 
     def install_apps(self, due, microg=False, quiet=False):
         """The set-up's own apps, one after the other, each recorded for this
@@ -555,10 +579,15 @@ class Agent:
                 self.ops += 1
 
                 def granted(_ok, _out):
+                    # microG's wiki: restart once after installing it (owner,
+                    # 2026-12-18), with what is open brought back
                     self.ops -= 1
-                    self.message("info", "microG is installed. Open microG Services and switch on what you want: "
-                                 "device registration, push messages.", True)
-                    self.check_windows()
+                    self.message("info", "microG is set up, with device registration and push messages on. "
+                                 "Android restarts once to finish.", True)
+                    if self.state in ("running", "frozen"):
+                        self.restart()
+                    else:
+                        self.check_windows()
                 self.run_helper(paths.RUN, ["microg"], granted)
             return
         self.ops += 1
@@ -684,8 +713,48 @@ class Agent:
     # ------------------------------------------------------------- stopping
     def m_Stop(self):
         if self.state in ("running", "frozen", "starting"):
-            self.pending = []
+            self.drop_pending()
             self.stop()
+
+    def m_Restart(self):
+        """Stop Android and start it again with what is open now: the apps
+        whose windows are open, the ones still being opened, and Android's
+        own screen. With nothing open it only stops: the next app starts it
+        (nothing of Android runs without a window, for the battery)."""
+        if self.state not in ("running", "frozen", "starting"):
+            raise Failure("Android is not running. It starts when you open an Android app.")
+        self.restart()
+
+    def restart(self):
+        reopen = self.open_now()
+        self.drop_pending()
+        self.after_stop.append(lambda: [self.request(kind, arg) for kind, arg in reopen])
+        self.stop()
+
+    def open_now(self):
+        """[(kind, arg)] that brings back what is open: a "launch" for every
+        app window or app being opened, "full" for Android's own screen."""
+        found = []
+        try:
+            from kiteshell import wf
+            views = lifecycle.android_windows(wf.views(), self.splash_pids())
+        except Exception:
+            views = []
+        for view in views:
+            pkg = lifecycle.package_of(view.get("app-id"))
+            found.append(("launch", pkg) if pkg else ("full", None))
+        found += [(kind, arg) for kind, arg in self.pending if kind in ("launch", "full")]
+        found += [("launch", pkg) for pkg in self.splashes]
+        now = time.monotonic()
+        found += [("launch", pkg) for pkg, when in self.opened.items() if now - when < lifecycle.LAUNCH_GRACE]
+        return list(dict.fromkeys(found))
+
+    def drop_pending(self):
+        """Forget what was waiting for Android, and take its splash windows
+        away with it (they would stay up until READY_TIMEOUT)."""
+        self.pending = []
+        for pkg in list(self.splashes):
+            self.close_splash(pkg)
 
     def stop(self):
         if self.state in ("stopped", "unset", "stopping", "setting-up"):
@@ -709,13 +778,14 @@ class Agent:
         if self.session is not None:
             if not stopped:
                 self.session.send_signal(signal.SIGTERM)
-            # on_session_end releases when it has gone
-            GLib.timeout_add_seconds(30, self.kill_session)
+            # on_session_end releases when it has gone; the timer is for this
+            # session only (a Restart starts the next one within 30 s)
+            GLib.timeout_add_seconds(30, self.kill_session, self.session)
         else:
             self.release()
 
-    def kill_session(self):
-        if self.session is not None:
+    def kill_session(self, session=None):
+        if self.session is not None and (session is None or self.session is session):
             self.session.force_exit()
         return False
 
@@ -791,8 +861,8 @@ class Agent:
 
     # ----------------------------------------------------- setup and settings
     def m_Setup(self, variant):
-        if variant not in pins.VARIANTS:
-            raise Failure("Unknown Android image: %s" % variant)
+        if variant not in pins.OFFERED:
+            raise Failure("KiteOS offers Android with microG only (MICROG), not %s." % variant)
         if self.state == "setting-up":
             raise Failure("Android is being set up already.")
         erase = pins.erases(pins.installed(), variant)
@@ -812,7 +882,7 @@ class Agent:
         if self.state in ("stopped", "unset"):
             then()
         else:
-            self.pending = []
+            self.drop_pending()
             self.after_stop.append(then)
             self.stop()
 

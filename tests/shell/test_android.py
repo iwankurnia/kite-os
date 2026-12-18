@@ -35,12 +35,16 @@ def load_script(name, path):
 # ------------------------------------------------------------------ pins --
 def test_pins_shipped_are_complete():
     p = pins.load(os.path.join(PKG, "usr", "share", "kite", "android", "images.conf"))
-    for variant in pins.VARIANTS:
+    for variant in pins.OFFERED:
         w = pins.wanted(p, variant)
         assert w["system"]["url"].startswith("https://") and len(w["system"]["sha256"]) == 64
         assert w["vendor"]["size"] > 100_000_000
-    # Android only is the smaller download
-    assert pins.download_size(p, "VANILLA") < pins.download_size(p, "GAPPS")
+        assert [a["name"] for a in pins.apps(p, variant)] == list(pins.APPS[variant])   # every app pinned
+    # only With microG is offered (owner, 2026-12-18): Google Play's image and F-Droid are not pinned
+    assert pins.OFFERED == ("MICROG",) and set(pins.OFFERED) <= set(pins.VARIANTS)
+    with pytest.raises(ValueError):
+        pins.wanted(p, "GAPPS")
+    assert pins.apps(p, "VANILLA") == []
 
 
 def test_pins_pending_fdroid_is_skipped():
@@ -795,9 +799,10 @@ def test_windows_patch_and_service_agree():
 def test_microg_runs_on_the_android_only_image():
     pinned = pins.load(os.path.join(PKG, "usr", "share", "kite", "android", "images.conf"))
     assert pins.wanted(pinned, "MICROG") == pins.wanted(pinned, "VANILLA")
-    assert [a["name"] for a in pins.apps(pinned, "MICROG")] == ["MICROG_GMS", "MICROG_COMPANION", "MICROG_GSF", "AURORA"]
-    assert [a["name"] for a in pins.apps(pinned, "VANILLA")] == ["FDROID"] and pins.apps(pinned, "GAPPS") == []
+    assert [a["name"] for a in pins.apps(pinned, "MICROG")] == ["MICROG_GMS", "MICROG_COMPANION", "MICROG_GSF",
+                                                                 "AURORA", "MICROG_RE", "MORPHE"]
     assert pins.download_size(pinned, "MICROG") > pins.download_size(pinned, "VANILLA")
+    assert not pins.erases({"variant": "VANILLA"}, "MICROG") and pins.erases({"variant": "GAPPS"}, "MICROG")
     assert paths.app_file("FDROID").endswith("/fdroid.apk")   # where 1.1.0 keeps it
     assert paths.app_file("MICROG_GMS").endswith("/microg-gms.apk")
 
@@ -825,7 +830,14 @@ def test_microg_grants_are_a_fixed_list(monkeypatch, capsys):
     monkeypatch.setattr(helper, "caller", lambda: (1000, 1000, "/home/x"))
     assert helper.main_run(["x", "microg"]) == 0
     assert all(c[:3] == [helper.WAYDROID, "shell", "--"] for c in ran)
-    assert [c[6].rsplit(".", 1)[1] for c in ran if c[4] == "grant"] == list(helper.MICROG_GRANTS)
+    grants = [(c[5], c[6].rsplit(".", 1)[1]) for c in ran if c[4] == "grant"]
+    assert grants == [(helper.MICROG, g) for g in helper.MICROG_GRANTS] + [(helper.MICROG_RE, "POST_NOTIFICATIONS")]
+    # both microGs: no battery limit, device registration and push messages on (owner, 2026-12-18)
+    for pkg in (helper.MICROG, helper.MICROG_RE):
+        assert [helper.WAYDROID, "shell", "--", "dumpsys", "deviceidle", "whitelist", "+" + pkg] in ran
+        for table, key in (("check-in", "checkin_enable_service"), ("gcm", "gcm_enable_mcs_service")):
+            assert [helper.WAYDROID, "shell", "--", "content", "update", "--uri",
+                    "content://%s.microg.settings/%s" % (pkg, table), "--bind", key + ":b:true"] in ran
     assert helper.main_run(["x", "microg", "extra"]) == 2
 
 
@@ -844,7 +856,7 @@ def test_same_images_need_no_download(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(helper, "configure", lambda *a, **k: None)
     monkeypatch.setattr(helper, "unpack", lambda *a: pytest.fail("the same image was unpacked again"))
     helper.install("MICROG", os.path.join(PKG, "usr", "share", "kite", "android", "images.conf"))   # + microG
-    assert fetched == ["MICROG_GMS", "MICROG_COMPANION", "MICROG_GSF", "AURORA"]
+    assert fetched == list(pins.APPS["MICROG"])
     assert [c[1] for c in ran] == ["upgrade"]                      # no `waydroid init -f`
     have = pins.installed()
     assert have["variant"] == "MICROG" and set(have["apps"]) == set(fetched)
@@ -855,11 +867,16 @@ def test_same_images_need_no_download(tmp_path, monkeypatch, capsys):
 
 
 def test_due_apps():
-    have = {"variant": "MICROG", "apps": {"MICROG_GMS": "a", "MICROG_COMPANION": "b", "MICROG_GSF": "c", "AURORA": "d"}}
-    assert [n for n, _s in pins.due_apps(have, {}, True)] == ["MICROG_GMS", "MICROG_COMPANION", "MICROG_GSF", "AURORA"]
-    assert pins.due_apps(have, {}, False) == []                    # no record: not put in again
-    assert pins.due_apps(have, {"MICROG_GMS": "a", "AURORA": "old"}, False) == [("AURORA", "d")]
-    assert pins.due_apps({"variant": "VANILLA"}, {}, True) == [("FDROID", "")]     # 1.1.0's installed.json
+    have = {"variant": "MICROG", "apps": {"MICROG_GMS": "a", "MICROG_COMPANION": "b", "MICROG_GSF": "c", "AURORA": "d",
+                                          "MICROG_RE": "e", "MORPHE": "f"}}
+    assert [n for n, _s in pins.due_apps(have, {}, True)] == list(pins.APPS["MICROG"])
+    # no record (moved from Android only, another account's Android): every one
+    assert [n for n, _s in pins.due_apps(have, {"FDROID": "x"}, False)] == list(pins.APPS["MICROG"])
+    # a 1.2.0 set-up: the newly pinned Morphe apps, and the one whose pin changed
+    done = {"MICROG_GMS": "a", "MICROG_COMPANION": "b", "MICROG_GSF": "c", "AURORA": "old"}
+    assert pins.due_apps(have, done, False) == [("AURORA", "d"), ("MICROG_RE", "e"), ("MORPHE", "f")]
+    assert pins.due_apps(have, dict(done, AURORA="d", MICROG_RE="e", MORPHE="f"), False) == []
+    assert pins.due_apps({"variant": "MICROG"}, {}, False) == []   # nothing pinned recorded: nothing
     assert pins.due_apps(None, {}, True) == []
 
 
@@ -930,6 +947,79 @@ def test_agent_stops_an_android_that_restarted_itself(agent):
     assert ready == [True] and stopped == [True] and agent.said[-1][0] == "error"
 
 
+def test_agent_restart_brings_back_what_is_open(agent, monkeypatch):
+    import types
+    views = [{"app-id": "waydroid.com.aurora.store", "pid": 1}, {"app-id": "Waydroid", "pid": 2},
+             {"app-id": "waydroid.a.b", "pid": 3}, {"app-id": "kite-files", "pid": 4}]
+    monkeypatch.setitem(sys.modules, "kiteshell", types.SimpleNamespace(wf=types.SimpleNamespace(views=lambda: views)))
+    monkeypatch.setitem(sys.modules, "kiteshell.wf", sys.modules["kiteshell"].wf)
+    closed, stops, asked = [], [], []
+    agent.splashes = {"c.d": types.SimpleNamespace(get_identifier=lambda: "9")}   # being opened: back too
+    agent.close_splash = lambda pkg: closed.append(pkg) or agent.splashes.pop(pkg, None)
+    agent.pending = [("launch", "c.d"), ("install", "/x.apk")]
+    agent.stop = lambda: stops.append(True)
+    agent.request = lambda kind, arg: asked.append((kind, arg))
+    agent.state = "frozen"
+    agent.m_Restart()
+    assert stops == [True] and closed == ["c.d"] and agent.pending == [] and not asked
+    for f in agent.after_stop:                             # Android has stopped
+        f()
+    assert asked == [("launch", "com.aurora.store"), ("full", None), ("launch", "a.b"), ("launch", "c.d")]
+    # an app asked for a moment ago, with no window yet, comes back too; one from long ago does not
+    del asked[:]
+    agent.after_stop = []
+    agent.opened = {"e.f": agent.mod.time.monotonic(), "g.h": agent.mod.time.monotonic() - 3600}
+    views[:] = []
+    agent.m_Restart()
+    for f in agent.after_stop:
+        f()
+    assert asked == [("launch", "e.f")]
+
+
+def test_agent_restart_with_nothing_open_only_stops(agent, monkeypatch):
+    import types
+    monkeypatch.setitem(sys.modules, "kiteshell", types.SimpleNamespace(wf=types.SimpleNamespace(views=lambda: [])))
+    monkeypatch.setitem(sys.modules, "kiteshell.wf", sys.modules["kiteshell"].wf)
+    agent.stop, agent.request = (lambda: None), (lambda *a: pytest.fail("started again"))
+    agent.m_Restart()
+    for f in agent.after_stop:
+        f()
+    agent.state = "stopped"
+    with pytest.raises(agent.mod.Failure):
+        agent.m_Restart()
+
+
+def test_agent_timers_belong_to_their_own_session(agent, monkeypatch):
+    """A Restart starts the next Android within 30 s of stopping one, and an
+    Android that ended while starting leaves its ready timer: neither may
+    stop the next one (seen in the VM, 2026-12-18)."""
+    killed, removed = [], []
+    old, new = (type("S", (), {"force_exit": lambda self, n=n: killed.append(n)})() for n in ("old", "new"))
+    agent.session = new
+    agent.kill_session(old)                                         # the first stop's timer, 30 s later
+    assert killed == []
+    agent.kill_session(new)
+    assert killed == ["new"]
+    monkeypatch.setattr(agent.mod.GLib, "source_remove", lambda i: removed.append(i))
+    agent.release = lambda: None
+    agent.ready_id, agent.state = 42, "starting"
+    agent.on_session_end(1, "")
+    assert removed == [42] and agent.ready_id == 0
+
+
+def test_agent_takes_splashes_away_with_dropped_opens(agent):
+    """Stop, or ARM translation switched on while Android starts, drops the
+    opens that wait for Android: their splashes go too (they stayed up for
+    READY_TIMEOUT, seen in the VM 2026-12-18)."""
+    closed = []
+    agent.close_splash = lambda pkg: closed.append(pkg) or agent.splashes.pop(pkg, None)
+    agent.stop = lambda: None
+    for drop in (agent.m_Stop, lambda: agent.with_android_stopped(lambda: None)):
+        agent.state, agent.splashes, agent.pending = "starting", {"a.b": object()}, [("launch", "a.b")]
+        drop()
+        assert agent.pending == [] and agent.splashes == {} and closed[-1] == "a.b"
+
+
 def test_agent_says_which_windows(agent, monkeypatch):
     assert agent.windows_state() == "kiteos" and agent.own_windows()
     monkeypatch.setattr(agent.mod.os, "getuid", lambda: 1001)
@@ -952,11 +1042,14 @@ def test_agent_installs_set_up_apps_once_each(agent, monkeypatch, tmp_path):
     installed, helpers = [], []
     agent.spawn = lambda argv, done, lines=None: (installed.append(os.path.basename(argv[-1])), done(0, ""))
     agent.run_helper = lambda program, args, done, **k: (helpers.append(args), done(True, ""))
+    restarts = []
+    agent.restart = lambda: restarts.append(True)
     monkeypatch.setattr(agent.mod.GLib, "timeout_add_seconds", lambda *a: 0)
     agent.sync_apps(first=True)
-    assert installed == ["MICROG_GMS.apk", "MICROG_COMPANION.apk", "MICROG_GSF.apk", "AURORA.apk"]
+    assert installed == [n + ".apk" for n in agent.mod.pins.APPS["MICROG"]]
     assert helpers == [["microg"]] and settings["apps"] == shas and agent.ops == 0
-    del installed[:], helpers[:]
+    assert restarts == [True]                                       # once, after microG (its wiki)
+    del installed[:], helpers[:], restarts[:]
     agent.sync_apps(first=False)                                    # nothing new pinned: nothing
     assert installed == [] and helpers == []
     shas["AURORA"] = "newer"
@@ -964,14 +1057,42 @@ def test_agent_installs_set_up_apps_once_each(agent, monkeypatch, tmp_path):
     assert installed == ["AURORA.apk"] and helpers == [] and settings["apps"]["AURORA"] == "newer"
 
 
-def test_agent_records_apps_of_an_older_set_up_without_installing(agent, monkeypatch, tmp_path):
-    monkeypatch.setattr(agent.mod.pins, "installed", lambda path=None: {"variant": "VANILLA", "apps": {"FDROID": "x"}})
-    settings = {}
-    monkeypatch.setattr(agent.mod.shares, "load_settings", lambda path=None: dict(settings))
-    monkeypatch.setattr(agent.mod.shares, "save_settings", lambda data, path=None: settings.update(data))
-    agent.spawn = lambda argv, done, lines=None: pytest.fail("installed again")
-    agent.sync_apps(first=False)
-    assert settings["apps"] == {"FDROID": "x"}
+def test_agent_gives_a_moved_android_the_microg_apps(agent, monkeypatch, tmp_path):
+    """Moved from Android only (the record has F-Droid only) or 1.1.0's (no
+    record at all): every microG app goes in, then microG's step."""
+    files = tmp_path / "apks"
+    files.mkdir()
+    monkeypatch.setattr(agent.mod.paths, "app_file", lambda name: str(files / (name + ".apk")))
+    for name in agent.mod.pins.APPS["MICROG"]:
+        (files / (name + ".apk")).write_bytes(b"apk")
+    monkeypatch.setattr(agent.mod.pins, "installed", lambda path=None: {
+        "variant": "MICROG", "apps": {n: n.lower() for n in agent.mod.pins.APPS["MICROG"]}})
+    for record in ({"FDROID": "x"}, None):
+        settings = {"apps": record} if record else {}
+        monkeypatch.setattr(agent.mod.shares, "load_settings", lambda path=None: json.loads(json.dumps(settings)))
+        monkeypatch.setattr(agent.mod.shares, "save_settings", lambda data, path=None: settings.update(data))
+        installed, helpers = [], []
+        agent.spawn = lambda argv, done, lines=None: (installed.append(os.path.basename(argv[-1])), done(0, ""))
+        agent.run_helper = lambda program, args, done, **k: (helpers.append(args), done(True, ""))
+        agent.restart = lambda: None
+        monkeypatch.setattr(agent.mod.GLib, "timeout_add_seconds", lambda *a: 0)
+        agent.sync_apps(first=False)
+        assert installed == [n + ".apk" for n in agent.mod.pins.APPS["MICROG"]] and helpers == [["microg"]]
+
+
+def test_agent_moves_an_old_set_up_to_microg(agent, monkeypatch):
+    runs = []
+    agent.run_setup = lambda args, erase=False, **k: runs.append((args, erase))
+    agent.state = "stopped"
+    for variant, erase in (("VANILLA", False), ("GAPPS", True)):
+        monkeypatch.setattr(agent.mod.pins, "installed", lambda path=None, v=variant: {"variant": v})
+        agent.migrate_old()
+        assert runs[-1] == (["install", "MICROG"], erase) and agent.said[-1][0] == "info"
+    monkeypatch.setattr(agent.mod.pins, "installed", lambda path=None: {"variant": "MICROG"})
+    agent.migrate_old()                                             # already there: nothing
+    assert len(runs) == 2
+    with pytest.raises(agent.mod.Failure):
+        agent.m_Setup("VANILLA")
 
 
 # ---------------------------------------------------- the Android Subsystem --
@@ -981,7 +1102,7 @@ def manager():
 
 def test_manager_words_cover_every_choice():
     m = manager()
-    assert m.VARIANTS == pins.VARIANTS
+    assert m.VARIANTS == pins.VARIANTS and m.OFFERED == pins.OFFERED
     for table in (m.VARIANT_TEXT, m.CHANGE_NAMES, m.VARIANT_ICONS):
         assert set(table) == set(pins.VARIANTS)
     assert set(m.WINDOW_WORDS) == {"kiteos", "missing", "account"}
@@ -1010,8 +1131,8 @@ def test_manager_pages_draw(monkeypatch):
     for variant, state in ((None, "unset"), ("MICROG", "stopped"), ("GAPPS", "frozen")):
         have = {"variant": variant} if variant else None
         main.status = {"state": state, "error": "", "progress": None, "variant": variant, "description": "Android",
-                       "update": True, "download": {v: pins.download_size(pinned, v) for v in pins.VARIANTS},
-                       "erases": [v for v in pins.VARIANTS if pins.erases(have, v)], "free": 8e10,
+                       "update": True, "download": {v: pins.download_size(pinned, v) for v in pins.OFFERED},
+                       "erases": [v for v in pins.OFFERED if pins.erases(have, v)], "free": 8e10,
                        "windows": "missing", "apps": [], "shares": [], "android_id": "",
                        "arm": {"available": False}, "register_url": "", "freeze_after": 10, "stop_after": 300,
                        "stop_after_saving": 60}
@@ -1029,8 +1150,9 @@ def test_manager_pages_draw(monkeypatch):
             assert "With microG" in texts
         else:
             assert m.WINDOW_WORDS["missing"] in texts
-            others = [m.CHANGE_NAMES[v] for v in pins.VARIANTS if v != variant]
+            others = [m.CHANGE_NAMES[v] for v in pins.OFFERED if v != variant]   # an old set-up: to microG
             assert all(any(o in t for t in texts) for o in others)
+            assert not any("Android only" in t or "with Google Play" in t for t in texts if t.startswith("Change"))
     main.win.destroy()
 
 

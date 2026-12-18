@@ -11,45 +11,38 @@ GitHub, checked like every update. Waydroid itself comes from Debian's trixie-ba
 Waydroid's few packages only and takes away again when you remove the Subsystem. Afterwards `kite-update` keeps
 it up to date.
 
-You need a 64-bit Intel or AMD computer with about 4 GB free for Android only, or about 5 GB for With Google
-Play. The set-up page says how much your choice takes and how much is free.
+You need a 64-bit Intel or AMD computer with about 5 GB free. The set-up page says how much Android takes and how
+much is free.
 
 ## Setting it up
 
-Open **Android Subsystem** from Start and choose:
+Open **Android Subsystem** from Start. KiteOS sets up one Android: Android 13 (LineageOS 20) **with microG**, about
+1.2 GB to download. It comes with:
 
-- **Android only** (chosen at first): Android without Google, with **F-Droid**, a store of free apps. It is about
-  1 GB to download.
-- **With Google Play**: Android with Google's apps and Play Store, about 1.4 GB. Google asks you to register the
-  computer first; see below.
+- **microG**, a free stand-in for Google's services, so that apps which need them work without Google's own;
+- **Aurora Store**, which has Google Play's apps without a Google account;
+- **Morphe**, which makes an ad-free copy of YouTube, YouTube Music or Reddit on the computer, with **Morphe's own
+  microG**, which those copies sign in through.
 
-Then click **Set up Android** and type your password. The download carries on if you close the window. A download
+Click **Set up Android** and type your password. The download carries on if you close the window. A download
 that is cut off carries on from where it stopped. The images are checked against the sizes and checksums pinned
 in this KiteOS release, so every computer on the same release gets the same Android.
 
-Android's first start takes a minute or two. It unpacks and optimises its apps, and installs F-Droid on Android
-only.
+Android's first start takes a minute or two. It unpacks and optimises its apps, installs the ones above, gives
+microG what it needs (its permissions, no battery limit, and **Google device registration** and **Cloud Messaging**
+switched on, for Google sign-in and push messages) and then restarts once, as microG asks. The app you opened comes
+back by itself.
 
-### With microG
-
-microG is a free stand-in for Google's services. Apps come from **Aurora Store**, which has Google Play's apps: choose
-**Anonymous** there, no Google account is needed. Once, open **microG Services** (in the Android Subsystem) and switch on
-**Google device registration** and, for push messages, **Cloud Messaging**.
+- **Aurora Store:** choose **Anonymous**; no Google account is needed.
+- **Morphe:** install the stock YouTube (or YouTube Music, Reddit) from Aurora Store first, then open Morphe, pick
+  the app and let it patch. Open the copy Morphe made, not the stock app.
 
 Apps that ask Google whether this is a certified device may refuse to sign in: X does, some banks and games do. Use
 their website as a web app, or the app on your phone through KiteOS Phone.
 
-### With Google Play: registering the computer
-
-Google's Play Store refuses devices it does not know. After setting up, the Android Subsystem shows a
-**Google Play** row with **Register…**:
-
-1. Copy the number it shows (Google calls it the Android ID).
-2. Open Google's page, sign in with your Google account, paste the number and confirm.
-3. Wait a few minutes, then stop Android and open Google Play again.
-
-Some apps (banking, some games and streaming apps) still refuse to run on Waydroid, with or without Google Play,
-because Android tells them it is not a certified phone.
+A computer set up earlier with **Android only** or **With Google Play** moves to this Android by itself after the
+update, the next time Android is used (it asks for your password once). From Android only, apps and their data are
+kept; from With Google Play they are erased, because it is another Android.
 
 ## Using Android apps
 
@@ -62,7 +55,7 @@ because Android tells them it is not a certified phone.
 - **Android's own screen:** **Open Android** at the top of the Android Subsystem (or `androidctl full`) shows
   Android's home screen and settings in one window. While it is open, single app windows go away; they come back
   when you open the apps again.
-- **Installing apps:** in F-Droid or Google Play, as on a phone; or double-click an `.apk` file in Files; or use
+- **Installing apps:** in Aurora Store, as on a phone; or double-click an `.apk` file in Files; or use
   **Install app file…** in the Android Subsystem. A new app shows up in Start within a few seconds.
 - **Uninstalling:** each app's **…** menu in the Android Subsystem has **App info** and **Uninstall**.
 - **Android's own apps** (Settings, Files, Contacts and the rest) are not in Start. They are under **Android's own
@@ -84,6 +77,9 @@ Android runs only while one of its apps is open.
   opening an app again takes under a second.
 - It stops 5 minutes later (1 minute in Battery saver) and frees its memory, about 1.8 GB with one app open.
 - **Stop** in the Android Subsystem, or `androidctl stop`, stops it at once.
+- **Restart** (beside Stop), or `androidctl restart`, stops Android and starts it again with the apps that are
+  open, each in its window. Use it when Android or an app misbehaves. With no Android window open it only stops
+  Android; the next app you open starts it.
 
 So Android apps do not run, sync or show notifications in the background. That is the price of the battery rule,
 chosen on purpose. Nothing of Android runs while no Android window is open, apart from a small KiteOS agent that
@@ -109,10 +105,8 @@ Subsystem, under **Apps made for phones**, switch **ARM translation** on.
 
 ## Changing or removing it
 
-All three are in the Android Subsystem, under **Android**:
+Both are in the Android Subsystem, under **Android**:
 
-- **Change to With Google Play** (or **Change to Android only**) downloads the other Android. Android's apps and
-  their data are erased; your shared folders are not touched.
 - **Erase apps and data** starts Android again as new. Your shared folders are not touched.
 - **Remove the Android Subsystem** is in App Centre, KiteOS extras. It takes Android, its apps and their data
   away, and Waydroid with it. Your shared folders are not touched.
@@ -128,6 +122,7 @@ androidctl open PACKAGE        # open an app in its own window
 androidctl full                # Android's own screen in one window
 androidctl install FILE.apk    # install an app file
 androidctl stop                # stop Android now
+androidctl restart             # stop Android and start it again, with the apps that are open
 androidctl shares              # every folder that can be shared, and which are
 androidctl share pictures off  # stop sharing a folder (download, pictures, documents, music, videos)
 androidctl share ~/Projects on # share any other folder of your home folder
@@ -144,7 +139,7 @@ androidctl arm file X.zip      # ARM translation from your own copy of the trans
 - Graphics are drawn by the processor in a virtual machine and on computers whose graphics Android cannot use
   directly. Apps work but heavy games are slow there.
 - Closing Android's own screen (**Open Android**) has, once in our tests, stopped Android's graphics. Apps then
-  open no window. Click **Stop** in the Android Subsystem and open the app again.
+  open no window. Click **Restart** in the Android Subsystem.
 - Android's own on-screen keyboard does not open in app windows; KiteOS's does.
 - App windows work for the first account on the computer; others get Waydroid's own windows.
 - If the app store still says "App not supported" after ARM translation is switched on, sign out of the store and in

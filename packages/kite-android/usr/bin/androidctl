@@ -13,9 +13,11 @@ Android apps' launchers in Start and on the taskbar run).
   androidctl apps                the Android apps (package and name)
   androidctl stop                stop Android now (it also stops by itself
                                  when no Android window is open)
-  androidctl setup VANILLA|MICROG|GAPPS   set Android up: VANILLA = Android
-                                 only, MICROG = with microG and Aurora Store,
-                                 GAPPS = with Google Play (asks for your password)
+  androidctl restart             stop Android and start it again, with the
+                                 apps that are open (with none open, it only
+                                 stops; the next app starts it)
+  androidctl setup               set Android up, with microG, Aurora Store and
+                                 Morphe (asks for your password)
   androidctl update              install the newer pinned Android images
   androidctl shares               the folders that can be shared, and which are
   androidctl share FOLDER on|off share a folder of your home folder with Android
@@ -106,8 +108,10 @@ def main(argv):
                 print("%s\t%s" % (app["pkg"], app["name"]))
         elif cmd == "stop" and not rest:
             call("Stop", timeout=60000)
-        elif cmd == "setup" and len(rest) == 1:
-            call("Setup", [rest[0].upper()], "(s)")
+        elif cmd == "restart" and not rest:
+            call("Restart", timeout=60000)
+        elif cmd == "setup" and len(rest) <= 1:
+            call("Setup", [rest[0].upper() if rest else "MICROG"], "(s)")
         elif cmd == "update" and not rest:
             call("Update")
         elif cmd == "shares" and not rest:

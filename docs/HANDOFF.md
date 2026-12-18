@@ -1324,8 +1324,33 @@ section below this one describes the parts that did not change; tests and measur
   ~/.config/kite/android.json); the window kind shown in the Android Subsystem; App Centre text; build-packages.sh says
   which kind it builds; a release-note draft in `docs/release-notes/kite-android-1.2.0.md`; tests for all of it, the
   Android Subsystem's pages and the splash.
-- **NOT tested yet:** the package installed: set-up from App Centre, the overlay and init file as `prepare` writes
-  them, microG's permissions, pausing with the new windows, an upgrade; touch, pen, games in play, a second account, AMD.
+- **Changed the same day (owner, after the VM run below):** With microG is the only choice (`pins.OFFERED`); Android
+  only and With Google Play are no longer offered or pinned (GAPPS image, F-Droid), and a computer set up with one
+  moves to With microG at the agent's next start (`migrate_old`, password once; Android only keeps its apps, Google
+  Play's are erased). The microG set adds **Morphe** 2.11.0 (`app.morphe.manager`, GPL-3.0, patches YouTube, YouTube
+  Music and Reddit on the device; its patching JVM has x86_64) and Morphe's own microG (**MicroG-RE** 7.6.2,
+  `app.revanced.android.gms`, which the patched apps need); not F-Droid. The `microg` step also turns on Google
+  device registration and Cloud Messaging on both microGs (their settings providers, `content update` as root)
+  and takes both off the battery limit; Android then **restarts once** (microG's wiki). `pins.due_apps`: an app this
+  person's Android has no record of is installed (it used to be recorded as there, which meant adding microG to
+  Android only, a second account and newly pinned apps never got the apps). **Restart** beside Stop and
+  `androidctl restart`: stops Android, starts it again with the apps (and Android's own screen) that were open or
+  being opened; with none open it only stops. KiteOS's password dialog names the agent "Android Subsystem"
+  (kite-shell `polkitagent.KNOWN`).
+- **Fixed the same day:** a stop's 30 s kill timer was never cancelled and killed the next Android (every Restart);
+  an Android that ended while starting left its 7-minute ready timer, which then stopped a later Android with "did not
+  start in time"; dropped opens (Stop, ARM switched on while starting) left their splashes up for 7 minutes.
+- **Tried in the VMware VM (2026-12-18, the installed KiteOS 2.3.27 VM, software graphics, Intel host):** the add
+  through kite-update's own `extra()` with the local .deb served in place of GitHub (backports pin, the three
+  services off); set-up With microG from the Android Subsystem; the overlay and init file as `prepare` writes them;
+  Aurora in a KiteOS window (title bar, tablet layout); start 52-58 s; an upgrade over a running Android (agents
+  restarted, container stopped, not frozen); Update Android fetching MicroG-RE and Morphe and installing them at the
+  next start; all four microG switches on; Restart (stop 2 s, back in 56 s with Aurora's window); the move from Android
+  only (apps and data kept, all six apps given, one restart). Seen: Morphe's launcher appeared only after Android
+  ran a while.
+- **NOT tested yet:** set-up from App Centre's button (it fetches from a release, and none has 1.2.0 yet), a move
+  from With Google Play (erases), Morphe patching an app, sign-in or push through microG, pausing with the new
+  windows over time, a second account; touch, pen, games in play, AMD, a real computer's graphics.
 
 ## KiteOS Android Subsystem (2026-12-09, 2.x, opt-in package `kite-android`)
 

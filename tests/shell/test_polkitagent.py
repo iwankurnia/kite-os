@@ -106,6 +106,8 @@ def test_app_from_desktop_files_and_unknown_names():
         {"name": "GParted", "icon": "gparted", "program": "/usr/sbin/gparted"}
     assert pa.app_from_chain([["/opt/my-tool"]], {})["name"] == "My tool"
     assert pa.app_from_chain([["sh", "-c", "x"], ["kite-session"], ["foot"]], {})["name"] is None
+    # the Android Subsystem's agent asks for it (it said "Kite androidd", 2026-12-18)
+    assert pa.app_from_chain([["python3", "/usr/lib/kite/android/kite-androidd"]], {})["name"] == "Android Subsystem"
 
 
 def test_command_typed_in_a_terminal_is_put_down_to_the_terminal():

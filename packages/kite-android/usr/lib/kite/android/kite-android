@@ -32,8 +32,10 @@ STATE_WORDS = {
 }
 WHAT_WORDS = {"system": "Android", "vendor": "Android's drivers", "fdroid": "F-Droid",
               "arm": "the ARM translator", "microg_gms": "microG", "microg_companion": "microG's companion",
-              "microg_gsf": "microG's framework", "aurora": "Aurora Store"}
+              "microg_gsf": "microG's framework", "aurora": "Aurora Store", "microg_re": "Morphe's microG",
+              "morphe": "Morphe"}
 VARIANTS = ("VANILLA", "MICROG", "GAPPS")
+OFFERED = ("MICROG",)                # what set-up and "Change to" offer (pins.OFFERED)
 # What the Android Subsystem says about the apps' windows (the agent's
 # "windows": windows.py decides).
 WINDOW_WORDS = {
@@ -52,9 +54,10 @@ VARIANT_TEXT = {
                 "Android 13 (LineageOS 20). Apps come from F-Droid, which is installed for you, "
                 "or from app files (.apk). No account needed."),
     "MICROG": ("With microG",
-               "Android 13 (LineageOS 20) with microG, a free stand-in for Google's services, and Aurora Store, "
-               "which has Google Play's apps without a Google account. Nothing to register. Apps that check for "
-               "a certified device, such as X and some banks, may refuse to sign in."),
+               "Android 13 (LineageOS 20) with microG, a free stand-in for Google's services; Aurora Store, "
+               "which has Google Play's apps without a Google account; and Morphe, which makes ad-free copies "
+               "of YouTube, YouTube Music and Reddit. Nothing to register. Apps that check for a certified "
+               "device, such as X and some banks, may refuse to sign in."),
     "GAPPS": ("With Google Play",
               "Android 13 (LineageOS 20) with Google Play. After setup, register this computer "
               "with your Google account once."),
@@ -128,7 +131,7 @@ def make_app(apks):
             self.app = application
             self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
             self.status = None
-            self.choice = "VANILLA"
+            self.choice = OFFERED[0]
             self.register_wanted = False      # Register clicked, the number not read yet
             self.win = kiteui.Window(application=application, title="Android Subsystem", default_size=(760, 680))
             self.open_full = kiteui.pill_button("Open Android", icon="kite-android")
@@ -223,16 +226,19 @@ def make_app(apks):
                                        "and on the taskbar.")]
             if st.get("error"):
                 parts.append(kiteui.banner(st["error"], "error"))
-            parts.append(kiteui.section_label("Choose Android"))
+            parts.append(kiteui.section_label("Choose Android" if len(OFFERED) > 1 else "Android"))
             card = kiteui.Card()
             group = None
-            for variant in VARIANTS:
+            for variant in OFFERED:
                 title, text = VARIANT_TEXT[variant]
+                text += " Download %s." % size_words(st["download"].get(variant))
+                if len(OFFERED) == 1:
+                    card.add_row(kiteui.Row(title, text, icon=VARIANT_ICONS[variant]))
+                    continue
                 radio = Gtk.RadioButton.new_from_widget(group)
                 group = group or radio
                 radio.set_active(self.choice == variant)
                 radio.connect("toggled", lambda b, v=variant: b.get_active() and self.choose(v))
-                text += " Download %s." % size_words(st["download"].get(variant))
                 card.add_row(kiteui.Row(title, text, icon=VARIANT_ICONS[variant],
                                         control=radio, on_activate=lambda r=radio: r.set_active(True)))
             parts.append(card)
@@ -288,8 +294,14 @@ def make_app(apks):
             status = kiteui.Card()
             control = None
             if state in ("running", "frozen", "starting"):
-                control = kiteui.pill_button("Stop")
-                control.connect("clicked", lambda _b: self.call("Stop"))
+                control = Gtk.Box(spacing=6)
+                restart = kiteui.pill_button("Restart")
+                restart.set_tooltip_text("Stop Android and start it again, with the apps that are open now")
+                restart.connect("clicked", lambda _b: self.call("Restart"))
+                stop = kiteui.pill_button("Stop")
+                stop.connect("clicked", lambda _b: self.call("Stop"))
+                control.pack_start(restart, False, False, 0)
+                control.pack_start(stop, False, False, 0)
             status.add_row(kiteui.Row("Android", STATE_WORDS.get(state, state), icon="kite-android", control=control))
             if st.get("variant") == "GAPPS":
                 reg = kiteui.pill_button("Reading the number…" if self.register_wanted else "Register…")
@@ -349,7 +361,7 @@ def make_app(apks):
             parts.append(kiteui.section_label("Android"))
             card = kiteui.Card()
             card.add_row(kiteui.Row("Battery", self.battery_words(st)[len("Battery: "):], icon="battery"))
-            for other in (v for v in VARIANTS if v != st.get("variant")):
+            for other in (v for v in OFFERED if v != st.get("variant")):
                 change = kiteui.pill_button("Change…")
                 change.connect("clicked", lambda _b, v=other: self.confirm_change(v))
                 card.add_row(kiteui.Row("Change to %s" % CHANGE_NAMES[other],

@@ -1,7 +1,7 @@
 """The root side of the KiteOS Android Subsystem, run through pkexec by
 kite-androidd. Two programs, two polkit actions (org.kiteos.android.policy):
 
-  kite-android-setup install VANILLA|GAPPS   download the pinned images, check
+  kite-android-setup install MICROG          download the pinned images, check
                                              them, unpack, set Waydroid up
   kite-android-setup update                  the same for the installed variant
                                              (apps and data are kept)
@@ -72,10 +72,18 @@ ANDROID_SYSTEM_UID = 1000
 # What microG asks for; everything else it asks the person itself.
 MICROG = "com.google.android.gms"
 MICROG_GRANTS = ("GET_ACCOUNTS", "POST_NOTIFICATIONS", "READ_PHONE_STATE", "ACCESS_COARSE_LOCATION")
+# Morphe's own microG (pins MICROG_RE): what the apps Morphe patches use.
+MICROG_RE = "app.revanced.android.gms"
+# microG's own switches, on at set-up (owner, 2026-12-18): Google device
+# registration and cloud messaging, which push messages and Google sign-in
+# need. Set through each microG's settings provider (SettingsContract in
+# GmsCore: authority PACKAGE.microg.settings, tables check-in and gcm).
+MICROG_SWITCHES = (("check-in", "checkin_enable_service"), ("gcm", "gcm_enable_mcs_service"))
 # What each download is called in a failure message.
 WHAT_NAMES = {"system": "Android image", "vendor": "Android drivers image", "fdroid": "F-Droid app",
               "arm": "ARM translator", "microg_gms": "microG app", "microg_companion": "microG companion app",
-              "microg_gsf": "microG framework app", "aurora": "Aurora Store app"}
+              "microg_gsf": "microG framework app", "aurora": "Aurora Store app",
+              "microg_re": "Morphe's microG app", "morphe": "Morphe app"}
 
 
 def emit(**fields):
@@ -358,6 +366,8 @@ def update():
     have = pins.installed()
     if not have:
         raise Failure("Android is not set up yet.")
+    if have["variant"] not in pins.OFFERED:
+        raise Failure("%s is no longer offered: change to With microG." % pins.VARIANT_NAMES[have["variant"]])
     install(have["variant"])
 
 
@@ -625,7 +635,12 @@ def microg():
     whole is paused and stopped by kite-androidd all the same)."""
     for name in MICROG_GRANTS:
         run([WAYDROID, "shell", "--", "pm", "grant", MICROG, "android.permission." + name], check=False)
-    run([WAYDROID, "shell", "--", "dumpsys", "deviceidle", "whitelist", "+" + MICROG], check=False)
+    run([WAYDROID, "shell", "--", "pm", "grant", MICROG_RE, "android.permission.POST_NOTIFICATIONS"], check=False)
+    for pkg in (MICROG, MICROG_RE):
+        run([WAYDROID, "shell", "--", "dumpsys", "deviceidle", "whitelist", "+" + pkg], check=False)
+        for table, key in MICROG_SWITCHES:
+            run([WAYDROID, "shell", "--", "content", "update", "--uri",
+                 "content://%s.microg.settings/%s" % (pkg, table), "--bind", key + ":b:true"], check=False)
     emit(step="microg")
 
 
@@ -634,7 +649,7 @@ def microg():
 def main_setup(argv):
     os.umask(0o022)
     try:
-        if argv[1:2] == ["install"] and len(argv) == 3 and argv[2] in pins.VARIANTS:
+        if argv[1:2] == ["install"] and len(argv) == 3 and argv[2] in pins.OFFERED:
             caller()
             install(argv[2])
         elif argv[1:] == ["update"]:
@@ -653,7 +668,7 @@ def main_setup(argv):
             caller()
             arm_off()
         else:
-            emit(error="usage: kite-android-setup install VANILLA|MICROG|GAPPS | update | erase | "
+            emit(error="usage: kite-android-setup install MICROG | update | erase | "
                        "arm-on [LIBNDK|LIBHOUDINI] | arm-file [NAME] | arm-off")
             return 2
     except (Failure, ValueError, OSError) as e:

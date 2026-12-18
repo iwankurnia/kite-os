@@ -5,14 +5,19 @@ KiteOS Android Subsystem is back
 
 ## New
 - **The KiteOS Android Subsystem is back.** Android 13 apps run on the computer itself, each with its own name and icon in Start and on the taskbar. Install it from **App Centre › KiteOS extras**; it is not on the ISO.
-- **A third choice: With microG.** microG stands in for Google's services and **Aurora Store** brings Google Play's apps, without a Google account and with nothing to register. Android only (with F-Droid) and With Google Play are still there. Adding microG to Android only keeps your apps.
+- **One Android, with microG.** microG stands in for Google's services, with device registration and push messages on from the start, and **Aurora Store** brings Google Play's apps, without a Google account and with nothing to register.
+- **Morphe comes with it**: it makes ad-free copies of YouTube, YouTube Music and Reddit on the computer, with Morphe's own microG for signing in to them.
 - **App info and store links** open in windows of their own.
+- **Restart Android** in one click: **Restart** in the Android Subsystem (or `androidctl restart`) stops Android and starts it again with the apps you had open.
 
 ## Improved
 - **Android recovers by itself.** When Android restarts on its own (closing Android's own screen can do it), it is stopped, so that the next app you open starts it properly, with its network.
-- **Adding microG no longer downloads Android again,** and the apps that come with a set-up are brought up to date when KiteOS pins newer ones.
+- **The apps that come with Android are brought up to date** when KiteOS pins newer ones, and every account's Android gets them.
 - **The Android Subsystem shows which windows its apps use.**
 - **Removing it** also takes away what Waydroid's packages leave behind.
+
+## Changed
+- **Android only and With Google Play are no longer offered.** A computer set up with one of them moves to Android with microG the next time Android is used, and asks for your password once. From Android only your apps and their data are kept; from With Google Play they are erased, because it is another Android.
 
 ## Updating
 - KiteOS 2.x computers get this from **Update KiteOS** (or `kite-update`). The Android Subsystem is added only if you install it from App Centre; a computer that had it before 2.1.25 sets it up again.
