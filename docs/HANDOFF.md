@@ -1303,14 +1303,13 @@ will break the one that we've work on"; then also lxc and bindfs.
   person's own lxc or bindfs. BACKPORTS is empty; `drop_old_backports` (in `finish`) takes away the backports source
   and pin an earlier `--add` wrote, once the held packages are in; only files carrying kite-update's own mark.
 - **kite-android** depends on the nine by name (>= the held versions).
-- **Window service source:** `scripts/build-android-windows.sh --vendor` copies the pinned commit to
-  `third_party/waydroid-app-displays/` (19 files, 236 KB), which the build then prefers (built offline from it,
-  2026-12-18). The project has no licence: the copy belongs in the repository only while it is private (the owner
-  made it private on 2026-12-18).
-- **WARNING, repository private (2026-12-18):** kite-update reads `api.github.com/repos/iwankurnia/kite-os/releases`
-  without signing in; for a private repository GitHub answers 404, so every installed KiteOS (and App Centre's
-  extras) says "Could not reach the KiteOS releases on GitHub: HTTP Error 404" until the owner decides (public
-  again without third_party/, or releases from a separate public repository through `/etc/kite/update.conf`).
+- **Window service source:** never in the repository (no licence, and the repository is public). The build fetches
+  the pinned commit from the author's repository; `scripts/build-android-windows.sh --vendor` makes a local copy in
+  `third_party/waydroid-app-displays/` (git-ignored), which the build then prefers, so a computer that has built it
+  once keeps working if the author's repository goes. On 2026-12-18 the copy was committed while the repository was
+  private for a few hours; the owner then chose public releases from this repository again, and `wip/kite-android`
+  was rewritten so that no commit has it (a separate public releases repository, kite-os-releases, was tried the
+  same afternoon and dropped).
 - **Audio:** the microG step sets Android's `sound_effects_enabled` to 0; with the restart after it, Android's audio
   stands by when nothing plays (measured: before, its stream ran all the time, audio service ~27 % of a core and
   PipeWire ~12 %; after, no stream at all).

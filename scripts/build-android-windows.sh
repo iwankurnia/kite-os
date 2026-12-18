@@ -28,7 +28,7 @@ if [ "${1:-}" = "--vendor" ]; then
     [ "$(git -C "$VENDOR" rev-parse HEAD)" = "$COMMIT" ]
     rm -rf "$VENDOR/.git"
     echo "$COMMIT" > "$VENDOR/KITEOS-PINNED-COMMIT"
-    echo "copied $URL at $COMMIT to $VENDOR: commit it only while the repository is private"
+    echo "copied $URL at $COMMIT to $VENDOR (git-ignored: never commit it, it has no licence)"
     exit 0
 fi
 
@@ -40,9 +40,9 @@ mkdir -p "$WORK"
 TOOLS=${TOOLS:-$WORK/tools}
 export TOOLS
 rm -rf "$WORK/src"
-# The repository's own copy when it has one (third_party/, only while the
-# repository is private: see patches/android-windows/README.md), so the build
-# never depends on the author's repository still being there; else the pinned
+# A local copy when this computer has one (third_party/, git-ignored, never
+# committed: see patches/android-windows/README.md), so the build does not
+# depend on the author's repository still being there; else the pinned
 # commit from GitHub. `scripts/build-android-windows.sh --vendor` makes the copy.
 if [ -f "$VENDOR/KITEOS-PINNED-COMMIT" ]; then
     [ "$(cat "$VENDOR/KITEOS-PINNED-COMMIT")" = "$COMMIT" ] \

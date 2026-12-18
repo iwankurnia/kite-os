@@ -19,5 +19,5 @@ The patches (`01-kiteos.patch` the first three):
 
 **Keeping a copy (owner, 2026-12-18):** so that the build never depends on the author's repository still being
 there, `scripts/build-android-windows.sh --vendor` copies the pinned commit to `third_party/waydroid-app-displays/`,
-and the build then uses that copy. Commit it **only while this repository is private**: the project has no licence,
-so a public copy would publish someone else's code without permission.
+and the build then uses that copy. The folder is git-ignored and is **never committed**: the project has no
+licence, and this repository is public.
