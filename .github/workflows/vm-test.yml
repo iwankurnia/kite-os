@@ -10,12 +10,20 @@ on:
       tag:
         description: Release tag to test (e.g. v1.3.1)
         required: true
+      encrypted:
+        description: Also install with "Encrypt system" ticked (passphrase at GRUB, hibernate and resume, Secure Boot; about 25 minutes more)
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       tag:
         required: false
         type: string
         default: ''
+      encrypted:
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   vm:
@@ -60,6 +68,8 @@ jobs:
           ls -l
           sha256sum -c ./*.sha256
       - name: Run the VM test
+        env:
+          KITE_VM_ENCRYPTED: ${{ inputs.encrypted && '1' || '0' }}
         run: |
           rc=0
           tests/vm/ci-vm-test.sh iso/kiteos-*-amd64.iso vm-out || rc=$?
@@ -69,7 +79,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: vm-test-${{ inputs.tag || 'build' }}
+          name: vm-test-${{ inputs.tag || 'build' }}${{ inputs.encrypted && '-encrypted' || '' }}
           path: |
             vm-out/*.png
             vm-out/*.md

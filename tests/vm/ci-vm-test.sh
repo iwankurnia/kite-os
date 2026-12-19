@@ -11,6 +11,10 @@
 # computer without UEFI (SeaBIOS): the stick's menu, the live system from the
 # stick, a second install and the installed system. KITE_VM_BIOS=0 leaves the
 # BIOS part out, KITE_VM_BIOS_INSTALL=0 only its install (about 6 minutes).
+# KITE_VM_ENCRYPTED=1 adds an encrypted install ("Encrypt system" ticked)
+# before the USB-stick part: the passphrase at GRUB, the encrypted system's
+# checks, a hibernation and resume, and a start with Secure Boot on (about
+# 25 minutes more).
 # Screenshots, logs and report.md (a pass/fail table) go to OUTDIR. Exit
 # status: the number of failed checks (0 = all passed), or 100 when the run
 # itself broke.
@@ -27,6 +31,11 @@ export KITEVM_DIR=${KITEVM_DIR:-$OUT/run} KITEVM_RES=1360x768 KITEVM_CPU=${KITEV
 mkdir -p "$KITEVM_DIR"
 VM=kite
 FULL="Kite Tester" LOGIN=tester HOST=kiteos-test PASS=kitepass1
+# The encrypted install (KITE_VM_ENCRYPTED=1): its passphrase, typed at the
+# installer and at every start (GRUB's keyboard is US: plain letters and
+# digits only). Empty while the other installs run.
+CRYPT_PASS=
+CRYPT_PASSPHRASE=kitecrypt7
 REPORT=$OUT/report.md
 FAILS=0
 T0=$(date +%s)
@@ -67,6 +76,19 @@ lacks() {  # lacks "check" "command in the VM" "regex"  PASS when it does not ma
     elif grep -qE -- "$3" <<< "$out"; then row FAIL "$1" "found: $(short "$(grep -E -- "$3" <<< "$out" | head -n2)")"
     else row PASS "$1" ""; fi
 }
+# Commands as root, with the test account's password (sudo): rvm is vm,
+# rhas is has.
+rvm() {
+    local b64
+    b64=$(printf '%s' "$1" | base64 -w0)
+    vm "echo '$PASS' | sudo -S -p '' bash -c \"\$(echo $b64 | base64 -d)\" 2>&1" "${2:-120}"
+}
+rhas() {   # rhas "check" "commands run as root" "regex"
+    local out
+    out=$(rvm "$2" "${4:-120}")
+    if grep -qE -- "$3" <<< "$out"; then row PASS "$1" "$(short "$(grep -E -- "$3" <<< "$out" | head -n1)")"
+    else row FAIL "$1" "got: $(short "$out")"; fi
+}
 ocr_has() {  # ocr_has "check" "regex"
     if k ocr "$VM" | grep -qiE -- "$2"; then row PASS "$1" ""; else row FAIL "$1" "not on screen"; fi
 }
@@ -74,6 +96,10 @@ ocr_has() {  # ocr_has "check" "regex"
 # cannot go on, that is one more failed check, not a broken run.
 PHASE=main
 die() {
+    if [ "$PHASE" = crypt ]; then
+        row FAIL "Encrypted: test stopped early" "$1 (crypt-aborted.png)"; shot crypt-aborted
+        k stop "$VM" >/dev/null 2>&1; exit $(( FAILS - CRYPT_F0 ))
+    fi
     if [ "$PHASE" = bios ]; then
         row FAIL "BIOS: test stopped early" "$1 (bios-aborted.png)"; shot bios-aborted
         k stop "$VM" >/dev/null 2>&1; finish
@@ -267,6 +293,22 @@ run_installer() {
     next keyboard 8
     k clicktext "$VM" 'Erase disk' 60 >/dev/null || row FAIL "${P}installer: Erase disk option" "not found by OCR"
     sleep 3; shot "${S}33-inst-partitions"
+    if [ -n "$CRYPT_PASS" ]; then
+        # "Encrypt system" under the choices (Calamares' EncryptWidget: the
+        # box, then the passphrase and its confirmation in one row, shown
+        # once the box is ticked). Clicking the words ticks the box and
+        # gives it the focus; Tab goes on to the two fields. Their
+        # placeholder text is too pale for OCR, so they are reached by Tab.
+        if k clicktext "$VM" 'Encrypt system|Encrypt' 60 >/dev/null; then
+            sleep 2
+            k keys "$VM" tab; k type "$VM" "$CRYPT_PASS"
+            k keys "$VM" tab; k type "$VM" "$CRYPT_PASS"
+            sleep 2; shot "${S}33-inst-encrypt"
+            row INFO "${P}installer: Encrypt system ticked, passphrase typed twice" "${S}33-inst-encrypt.png"
+        else
+            die "no 'Encrypt system' box on the Partitions page (${S}33-inst-partitions.png)"
+        fi
+    fi
     next partitions 8; shot "${S}34-inst-users-empty"
     # The fields' placeholder text is too pale for OCR: click under the question
     # (the first field also has the focus already).
@@ -383,6 +425,10 @@ has   "installed: the screen locks after a while and before sleep (kite-idle)" '
 has   "installed: the shell's polkit agent answers password prompts" 'grep -h "polkitagent: registered" ~/.cache/kite/shell.log' 'registered for session'
 lacks "installed: no XFCE, LightDM or picom" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" "xfce4*" xfwm4 "lightdm*" picom 2>/dev/null' '^ii '
 lacks "installed: the installer's Qt Wayland plug-in removed with it" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" qt6-wayland calamares 2>/dev/null' '^ii '
+# The image lists cryptsetup(-initramfs) for encrypted installs; an
+# unencrypted one lets the installer's clean-up take them, as before
+# (/usr/lib/kite/installer/disk-encryption marks them automatic).
+lacks "installed: not encrypted, so the encryption tools went with the installer (start-up image as small as before)" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev}\n" cryptsetup cryptsetup-initramfs 2>/dev/null' '=ii'
 vm 'tail -n 80 ~/.local/state/kite/session.log 2>/dev/null' 30 > "$OUT/installed-session-log.txt"
 k stop "$VM"
 
@@ -403,6 +449,165 @@ if [ "$SB" = 1 ]; then
         k stop "$VM"
     else row FAIL "Secure Boot on: the installed system starts" "QEMU did not start with the Secure Boot firmware"; fi
     VM=kite
+fi
+
+# ---------------------------------------------- an encrypted install --
+# KITE_VM_ENCRYPTED=1 (the workflows' "encrypted" input): a second install
+# on a disk of its own, with "Encrypt system" ticked. GRUB asks for the
+# passphrase at every start (the encrypted root holds /boot); the start-up
+# image then opens the root with the key file the installer put in it, so the
+# passphrase is asked once. Resuming from hibernation asks again. This part
+# runs in a subshell: a step that cannot go on ends this part only, and its
+# failed checks are added to the others.
+# Wait for GRUB's question and answer it ($1: screenshot, $2: check).
+crypt_unlock() {
+    if k wait "$VM" 'passphrase|Enter pass' 300 >/dev/null; then
+        cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/$1.png" 2>/dev/null || shot "$1"
+        row PASS "$2" "$1.png"
+    else
+        shot "$1"; row FAIL "$2" "no passphrase question read on screen in 5 minutes ($1.png); typed it anyway"
+    fi
+    k type "$VM" "$CRYPT_PASS"; k keys "$VM" ret
+    UNLOCKED=$(date +%s)
+}
+# Every start: the passphrase, then (opened by the key file, nothing more to
+# type) the login screen; $1 $2: the screenshot and check for the question.
+crypt_start() {
+    crypt_unlock "$1" "$2"
+    if k wait "$VM" "$FULL|Password" 600 --nudge >/dev/null; then
+        return 0
+    fi
+    return 1
+}
+crypt_phase() {
+    local disk=$KITEVM_DIR/emmc-crypt.qcow2 p out bid mark wf t0
+    PHASE=crypt VM=kitecrypt CRYPT_PASS=$CRYPT_PASSPHRASE DISKDEV=/dev/nvme0n1
+    qemu-img create -q -f qcow2 "$disk" 32G
+    k start "$VM" --iso "$ISO" --disk "$disk" --kernel "$KITEVM_DIR/vmlinuz" \
+            --initrd "$KITEVM_DIR/initrd.img" --append "$APPEND" || die "live VM did not start"
+    k login "$VM" kite live >/dev/null || die "no serial login in the live session"
+    wait_desktop || { desktop_evidence crypt-live-desktop-failed.txt; die "live desktop did not come up (crypt-live-desktop-failed.txt)"; }
+    sleep 5
+    run_installer "Encrypted: " "crypt-"
+    if grep -q 'kite disk-encryption: encrypted: keeping cryptsetup cryptsetup-initramfs' "$OUT/crypt-calamares-session.log"; then
+        row PASS "Encrypted: the installer kept cryptsetup and cryptsetup-initramfs" "crypt-calamares-session.log"
+    else row INFO "Encrypted: the installer kept cryptsetup and cryptsetup-initramfs" "its line not found in crypt-calamares-session.log (checked on the system below)"; fi
+    if grep -qiE 'Could not (configure|create) LUKS key ?file|Encrypted rootfs setup error' "$OUT/crypt-calamares-session.log"; then
+        row FAIL "Encrypted: the installer added the key file to the encrypted partition" "$(grep -m1 -iE 'LUKS key ?file|rootfs setup error' "$OUT/crypt-calamares-session.log" | cut -c1-200)"
+    fi
+
+    # From the live session: open the new system with its passphrase, keep a
+    # copy of its boot settings (evidence when it does not start), and give
+    # it a serial console (test plumbing).
+    p=$(vm "lsblk -pnlo NAME,FSTYPE $DISKDEV"' | awk '"'"'$2 == "crypto_LUKS" { print $1 }'"'"' | head -n1' 30 | grep '^/dev/' | head -n1)
+    [ -n "$p" ] || die "no encrypted (crypto_LUKS) partition on $DISKDEV after the install"
+    row PASS "Encrypted: the installer made an encrypted (LUKS) partition" "$p"
+    # (still open if the installer left it so: then that one is used)
+    vm "m=\$(lsblk -pnlo NAME,TYPE $p | awk '\$2 == \"crypt\" { print \$1; exit }')
+        if [ -z \"\$m\" ]; then printf %s '$CRYPT_PASS' | sudo cryptsetup open $p kitecheck --key-file=- && m=/dev/mapper/kitecheck; fi
+        sudo mkdir -p /mnt/t && sudo mount \"\$m\" /mnt/t && echo \"MOUNTED \$m\"" 180 |
+        grep -q MOUNTED || die "could not open the encrypted partition with its passphrase and mount it"
+    vm 'sudo cryptsetup luksDump '"$p"' | grep -E "^(Version|Key Slot [0-9]: ENABLED|\s+Iterations)"; echo
+        esp=$(lsblk -pnlo NAME,FSTYPE '"$DISKDEV"' | awk '"'"'$2 == "vfat" { print $1; exit }'"'"'); sudo mount "$esp" /mnt/t/boot/efi
+        for f in /etc/crypttab /etc/fstab /etc/default/grub /etc/default/grub.d/kite-resume.cfg /etc/initramfs-tools/conf.d/* /boot/efi/EFI/debian/grub.cfg; do echo "== $f"; sudo cat "/mnt/t$f"; done
+        echo "== files"; sudo ls -l /mnt/t/crypto_keyfile.bin /mnt/t/boot/ /mnt/t/usr/share/initramfs-tools/hooks/encrypt_hook
+        sudo umount /mnt/t/boot/efi' 120 > "$OUT/crypt-installed-files.txt"
+    serial_console crypt-serial-setup.txt
+    grep -q 'grub=0' "$OUT/crypt-serial-setup.txt" || row FAIL "Encrypted: serial console added (test plumbing)" "update-grub in the encrypted system failed (crypt-serial-setup.txt)"
+    vm 'sudo cryptsetup close kitecheck 2>/dev/null; echo closed' 60 >/dev/null
+    k stop "$VM"; sleep 3
+
+    # The encrypted system, from its own boot entry.
+    k start "$VM" --disk "$disk" || die "the encrypted system did not start (QEMU)"
+    if crypt_start 80-crypt-grub-passphrase "Encrypted: GRUB asks for the passphrase"; then
+        sleep 5; shot 81-crypt-login
+        row PASS "Encrypted: one passphrase, then the login screen (the start-up image opened the root with its key file)" "$(( $(date +%s) - UNLOCKED ))s after the passphrase (81-crypt-login.png)"
+    else shot 81-crypt-login; die "no login screen after the passphrase (81-crypt-login.png)"; fi
+    k type "$VM" "$PASS"; k keys "$VM" ret
+    k login "$VM" "$LOGIN" "$PASS" >/dev/null || die "no serial login on the encrypted system"
+    wait_desktop || { desktop_evidence crypt-desktop-failed.txt
+                      row FAIL "Encrypted: desktop came up" "no compositor / shell (crypt-desktop-failed.txt)"; }
+    sleep 8; shot 82-crypt-desktop
+    vm 'lsblk -o NAME,TYPE,FSTYPE,SIZE,MOUNTPOINTS; echo; grep -v "^#" /etc/crypttab; echo; cat /proc/cmdline; echo; apt-mark showmanual cryptsetup cryptsetup-initramfs' 30 > "$OUT/crypt-lsblk.txt"
+    has   "Encrypted: / is on dm-crypt (LUKS), opened at start-up" 'echo "root=$(findmnt -no SOURCE /) type=$(lsblk -dno TYPE "$(findmnt -no SOURCE /)")"' '^root=/dev/mapper/luks-[0-9a-f-]+ type=crypt$'
+    has   "Encrypted: cryptsetup and cryptsetup-initramfs installed by hand (no autoremove can take them)" 'apt-mark showmanual cryptsetup cryptsetup-initramfs | tr "\n" " "' 'cryptsetup cryptsetup-initramfs'
+    lacks "Encrypted: an autoremove would keep everything the encrypted start needs" 'apt-get -s -q autoremove 2>/dev/null | grep "^Remv"' '^Remv (cryptsetup|cryptsetup-initramfs|cryptsetup-bin|libcryptsetup12|dmsetup|busybox) '
+    has   "Encrypted: crypttab opens the root with the key file (no second question), trims pass through" 'grep -Ev "^[[:space:]]*(#|$)" /etc/crypttab' '^luks-[0-9a-f-]+\s+UUID=[0-9a-f-]+\s+/crypto_keyfile\.bin\s+luks,discard,keyscript=/bin/cat$'
+    rhas  "Encrypted: the key file and the start-up image carrying it are readable by root only" \
+          'k=/boot/initrd.img-$(uname -r); echo "keyfile=$(stat -c %a /crypto_keyfile.bin) initrd=$(stat -c %a "$k") in-initrd=$(lsinitramfs "$k" | grep -cxE "(\./)?(crypto_keyfile\.bin|cryptroot/crypttab)")"' \
+          '^keyfile=[46]00 initrd=600 in-initrd=2$'
+    rhas  "Encrypted: GRUB opens the disk itself (GRUB_ENABLE_CRYPTODISK, cryptomount in the EFI pointer)" \
+          'echo "cryptodisk=$(sed -n "s/^GRUB_ENABLE_CRYPTODISK=//p" /etc/default/grub | tr -d "\"'"'"'") pointer=$(grep -c "^cryptomount -u" /boot/efi/EFI/debian/grub.cfg)"' \
+          '^cryptodisk=y pointer=[1-9]'
+    rhas  "Encrypted: hibernation resumes from the swap file inside the encrypted root (resume=, offset and the start-up image agree)" \
+          'src=$(findmnt -no SOURCE /); u=$(findmnt -no UUID /)
+f=$(filefrag -v /swapfile | awk '"'"'$1 == "0:" { sub(/\.\.$/, "", $4); print $4; exit }'"'"')
+off=$(( f * $(stat -f -c %S /swapfile) / $(getconf PAGESIZE) ))
+r=$(tr " " "\n" < /proc/cmdline | grep "^resume=" | tail -n1); o=$(tr " " "\n" < /proc/cmdline | grep "^resume_offset=" | tail -n1)
+dev=$(cat /sys/power/resume); want=$(lsblk -dno MAJ:MIN "$src" | tr -d " ")
+echo "$r $o swapfile=$off sys_power_resume=$dev root=$want"
+[ "$r" = "resume=UUID=$u" ] && [ "$o" = "resume_offset=$off" ] && [ "$dev" = "$want" ] && echo RESUME-OK' \
+          'RESUME-OK'
+    has   "Encrypted: hibernation ready (kite-hibernate-setup --check)" '/usr/sbin/kite-hibernate-setup --check; echo rc=$?' 'rc=0'
+    has   "Encrypted: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf "/usr/lib/kite/shell/kite-shell( |\$)")"' '^wayfire=1 shell=1$'
+    has   "Encrypted: no failed services" 'n=$(systemctl --failed --no-legend --plain | grep -vc serial-getty); echo failed=$n; systemctl --failed --no-legend --plain' 'failed=0'
+
+    # Hibernate, start again, passphrase, and the same session is back: the
+    # same boot, a mark kept only in memory, the same Wayfire.
+    out=$(vm 'cat /proc/sys/kernel/random/boot_id; m=hib-$(date +%s%N); echo "$m" > /dev/shm/kite-hibernate-mark; echo "$m"; pgrep -x wayfire' 30)
+    bid=$(grep -Em1 '^[0-9a-f]{8}-[0-9a-f-]+$' <<< "$out"); mark=$(grep -m1 '^hib-' <<< "$out"); wf=$(grep -Em1 '^[0-9]+$' <<< "$out")
+    rvm 'systemctl hibernate --check-inhibitors=no' 20 >/dev/null 2>&1
+    t0=$(date +%s)
+    while kill -0 "$(cat "$KITEVM_DIR/$VM.pid" 2>/dev/null)" 2>/dev/null; do
+        [ $(( $(date +%s) - t0 )) -lt 300 ] || break
+        sleep 3
+    done
+    if kill -0 "$(cat "$KITEVM_DIR/$VM.pid" 2>/dev/null)" 2>/dev/null; then
+        shot 83-crypt-hibernate; row FAIL "Encrypted: hibernates (the computer switches itself off)" "still on after 5 minutes (83-crypt-hibernate.png)"
+        k stop "$VM"
+    else
+        row PASS "Encrypted: hibernates (the computer switches itself off)" "$(( $(date +%s) - t0 ))s"
+        sleep 2
+        k start "$VM" --disk "$disk" || die "the encrypted system did not start again after hibernating (QEMU)"
+        crypt_unlock 84-crypt-resume-passphrase "Encrypted: after hibernating, GRUB asks for the passphrase again"
+        # back: the lock screen (locked before sleeping) or the desktop
+        k wait "$VM" "$FULL|Password|[0-9]{1,2}:[0-9]{2}" 600 --nudge >/dev/null
+        sleep 8; shot 85-crypt-resumed
+        out=
+        for _ in 1 2 3 4 5 6; do
+            out=$(vm 'echo "bid=$(cat /proc/sys/kernel/random/boot_id) mark=$(cat /dev/shm/kite-hibernate-mark 2>/dev/null) wayfire=$(pgrep -x wayfire)"' 20)
+            grep -q '^bid=' <<< "$out" && break
+            sleep 10
+        done
+        if [ -n "$bid" ] && grep -qx "bid=$bid mark=$mark wayfire=$wf" <<< "$out"; then
+            row PASS "Encrypted: resumed from hibernation: the same session (same boot, memory and Wayfire)" "$(( $(date +%s) - UNLOCKED ))s after the passphrase (85-crypt-resumed.png)"
+        else
+            row FAIL "Encrypted: resumed from hibernation: the same session (same boot, memory and Wayfire)" "after: $(short "$out"); before: bid=$bid mark=$mark wayfire=$wf (85-crypt-resumed.png)"
+        fi
+        k stop "$VM"
+    fi
+
+    # Secure Boot on, a firmware that has never seen the disk: the shim and
+    # Debian's signed GRUB from the fallback path (its LUKS support is built
+    # in: no modules are loaded under Secure Boot).
+    if [ "$SB" = 1 ]; then
+        sleep 3; VM=kitecryptsb
+        if k start "$VM" --secure-boot --disk "$disk"; then
+            crypt_unlock 86-crypt-secure-boot-passphrase "Encrypted, Secure Boot on: Debian's signed GRUB asks for the passphrase"
+            if timeout 600 "$HERE/kitevm.py" login "$VM" "$LOGIN" "$PASS" >/dev/null; then
+                has "Encrypted, Secure Boot on: the system starts and opens the encrypted root" 'echo "$(mokutil --sb-state) root=$(lsblk -dno TYPE "$(findmnt -no SOURCE /)")"' 'SecureBoot enabled root=crypt'
+            else shot 87-crypt-secure-boot; row FAIL "Encrypted, Secure Boot on: the system starts and opens the encrypted root" "no login prompt in 10 minutes (87-crypt-secure-boot.png)"; fi
+            k stop "$VM"
+        else row FAIL "Encrypted, Secure Boot on: the system starts" "QEMU did not start with the Secure Boot firmware"; fi
+    fi
+    exit $(( FAILS - CRYPT_F0 ))
+}
+if [ "${KITE_VM_ENCRYPTED:-0}" = 1 ]; then
+    CRYPT_F0=$FAILS
+    ( crypt_phase ); left=$?
+    FAILS=$(( FAILS + left )); VM=kite
+else
+    row INFO "Encrypted install" "not tested (KITE_VM_ENCRYPTED=1, the workflows' \"encrypted\" input, adds it)"
 fi
 
 # ------------------------------------------------ the ISO as a USB stick --

@@ -19,6 +19,11 @@ name: Build ISO
 
 on:
   workflow_dispatch:
+    inputs:
+      encrypted:
+        description: VM test also installs with "Encrypt system" ticked (about 25 minutes more)
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 
@@ -164,6 +169,7 @@ jobs:
   # Once the ISO is built, boot it in QEMU, install it and check the
   # installed system (tests/vm/ci-vm-test.sh, ~10 min): the release's ISO on a
   # v* tag, this run's own ISO on a manual run (a test build, no release).
+  # A manual run with "encrypted" ticked adds an encrypted install.
   # Screenshots and report.md are on the run page; a failed check fails this
   # job, not the release.
   vm-test:
@@ -171,6 +177,9 @@ jobs:
     uses: ./.github/workflows/vm-test.yml
     with:
       tag: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+      # The encrypted install only on a manual run that asks for it: a tag's
+      # release waits for this job before it becomes Latest.
+      encrypted: ${{ github.event_name == 'workflow_dispatch' && inputs.encrypted == true }}
 
   # The VM test passed: the release becomes Latest (its ISO is the one the
   # releases page offers). A v1.* release never does (1.x and 2.x are
