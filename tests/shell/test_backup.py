@@ -96,7 +96,7 @@ def test_exclude_args_add_your_own_list_and_a_destination_inside_home(tmp_path):
     own.write_text("# mine\n/Videos/\n")
     args = E.exclude_args(str(home), str(home / "Backups" / E.TOP / "h u"))
     assert "--exclude=/.cache/" in args and "--exclude=/Videos/" in args
-    assert args[-1] == "--exclude=/Backups/"
+    assert args[-1] == "--exclude=/Backups/%s/" % E.TOP
     assert E.exclude_args(str(home), str(tmp_path / "elsewhere"))[-1] == "--exclude=/Videos/"
 
 
@@ -190,6 +190,24 @@ def test_prune_for_space_stops_once_there_is_room(tmp_path):
     deleted = E.prune(str(root), now=now, statvfs=statvfs, remove=remove)
     assert len(deleted) == 2                          # 5 -> 8 -> 11 %: enough
     assert len(os.listdir(root)) == 2
+
+
+def test_prune_for_space_stops_when_a_deletion_frees_next_to_nothing(tmp_path):
+    """Review 2026-12-19: hard-linked backups free almost nothing when
+    deleted; one large change (or a drive full of other data) must not wipe
+    the whole history."""
+    root = tmp_path / "r"
+    now = datetime.datetime(2026, 12, 19, 12, 0)
+    for d in range(6):
+        (root / E.snapshot_name(now - datetime.timedelta(minutes=10 * d))).mkdir(parents=True)
+    gib = 1024 ** 3
+
+    def statvfs(_p):                                   # 1 TB drive, 50 GB free, nothing ever freed
+        return types.SimpleNamespace(f_bavail=50 * gib, f_frsize=1, f_blocks=1000 * gib)
+
+    deleted = E.prune(str(root), now=now, last_change=60 * gib, statvfs=statvfs)
+    assert len(deleted) == 1
+    assert len(os.listdir(root)) == 5
 
 
 # ----------------------------------------------------------------- names --
@@ -428,7 +446,29 @@ def test_end_to_end_destination_inside_home_is_left_out(tmp_path):
     (home / "Backups").mkdir()
     assert E.Run(source=str(home), out=io.StringIO(), now=datetime.datetime(2026, 12, 19, 9, 0))() == E.OK
     root, names = snapshots_of(home / "Backups")
-    assert names and not os.path.exists(os.path.join(root, names[0], "Backups"))
+    assert names and not os.path.exists(os.path.join(root, names[0], "Backups", E.TOP))
+
+
+def test_exclude_args_leave_out_only_the_backup_folder_never_its_neighbours(tmp_path):
+    """Review 2026-12-19: a backup kept in ~/Documents/Backups left out the
+    whole of ~/Documents. Only the "KiteOS Backups" folder itself goes."""
+    home = tmp_path / "home"
+    args = E.exclude_args(str(home), str(home / "Documents" / "Backups" / E.TOP / "h u"))
+    assert args[-1] == "--exclude=/Documents/Backups/%s/" % E.TOP
+    assert "--exclude=/Documents/" not in args
+    assert E.exclude_args(str(home), str(home / "a[1]*" / E.TOP / "h u"))[-1] == "--exclude=/a\\[1]\\*/%s/" % E.TOP
+
+
+@needs_rsync
+def test_end_to_end_backup_in_documents_still_backs_up_documents(tmp_path):
+    home = fake_home(tmp_path)
+    (home / "Documents" / "Backups").mkdir()
+    E.write_config(folder=str(home / "Documents" / "Backups"))
+    assert E.Run(source=str(home), out=io.StringIO(), now=datetime.datetime(2026, 12, 19, 9, 0))() == E.OK
+    root, names = snapshots_of(home / "Documents" / "Backups")
+    snap = os.path.join(root, names[0])
+    assert open(os.path.join(snap, "Documents", "letter.txt")).read() == "dear owner\n"
+    assert not os.path.exists(os.path.join(snap, "Documents", "Backups", E.TOP))
 
 
 @needs_rsync

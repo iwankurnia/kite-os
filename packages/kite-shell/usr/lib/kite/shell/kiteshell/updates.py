@@ -172,7 +172,13 @@ class Updates:
         self.signal = 0
         self.bus = None
         self.note_id = 0                 # the card of this session, replaced by the next one
-        self.seen, self.ids = load_seen()
+        # Our cards' ids are trusted for this shell's lifetime only: after a
+        # restart with an emptied list the notification server numbers from 1
+        # again, and a saved id could then be another app's card (review
+        # 2026-12-19). An old "Updates are ready" card in the list does not open
+        # App Centre after a restart; a new one comes with the next change.
+        self.seen, _saved_ids = load_seen()
+        self.ids = []
 
     def start(self):
         folder = os.path.dirname(STATE)
@@ -259,7 +265,6 @@ class Updates:
             return
         if self.note_id and self.note_id not in self.ids:
             self.ids = (self.ids + [self.note_id])[-KEEP_IDS:]
-            save_seen(self.seen, self.ids)
 
     def on_action(self, _bus, _sender, _path, _iface, _signal, params):
         note, action = params.unpack()

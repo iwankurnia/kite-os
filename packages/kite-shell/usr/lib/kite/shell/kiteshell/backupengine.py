@@ -463,7 +463,8 @@ def prune(root, now=None, last_change=0, one=False, statvfs=os.statvfs, remove=r
     by_age = set(prune_plan(snapshots, now, one=one))
     deleted = []
     for name in plan:
-        if name not in by_age:                     # a space deletion: only while still short
+        space_deletion = name not in by_age
+        if space_deletion:                         # only while still short
             free, total = space()
             if free is None or not low_space(free, total, last_change):
                 break
@@ -475,7 +476,21 @@ def prune(root, now=None, last_change=0, one=False, statvfs=os.statvfs, remove=r
             continue
         remove(path)
         deleted.append(name)
+        if space_deletion:
+            # Unchanged files are hard links shared with the other backups,
+            # so deleting one may free next to nothing; if it did, deleting
+            # more would only lose history without making room (other data
+            # fills the drive, or one large change): stop.
+            after, total = space()
+            if after is None or after - free < enough_freed(total):
+                break
     return deleted
+
+
+def enough_freed(total):
+    """What a deletion must free for the next one to be worth it: 1 % of the
+    drive, at most 1 GiB."""
+    return min(1024 ** 3, max(1, (total or 0) // 100))
 
 
 # ---------------------------------------------------------- when to run --
@@ -552,10 +567,23 @@ def exclude_args(home, dest_root):
     home = os.path.realpath(home)
     dest = os.path.realpath(dest_root)
     if dest == home or dest.startswith(home.rstrip("/") + "/"):
-        top = os.path.relpath(dest, home).split(os.sep)[0]
-        if top not in (".", ""):
-            args.append("--exclude=/%s/" % top.replace("[", "\\[").replace("*", "\\*").replace("?", "\\?"))
+        # Exactly the "KiteOS Backups" folder (every computer's backups in
+        # it), anchored at the home folder: only that folder, never the
+        # folder it sits in (a backup kept in ~/Documents/Backups must not
+        # leave out the rest of ~/Documents).
+        parent = os.path.dirname(dest)
+        place = parent if parent != home and parent.startswith(home.rstrip("/") + "/") else dest
+        rel = os.path.relpath(place, home)
+        if rel not in (".", ""):
+            args.append("--exclude=/%s/" % rsync_literal(rel))
     return args
+
+
+def rsync_literal(path):
+    """PATH with rsync's wildcard characters taken literally."""
+    for ch in ("\\", "[", "*", "?"):
+        path = path.replace(ch, "\\" + ch)
+    return path
 
 
 def human_error(code, stderr_lines, removed=False):

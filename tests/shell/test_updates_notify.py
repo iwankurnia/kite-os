@@ -594,3 +594,20 @@ def test_file_monitor_brings_a_new_list(up, monkeypatch, tmp_path):
         assert f.shown == ["1 update: Brave.", "2 updates, including Brave and VS Code."]
     finally:
         f.part.stop()
+
+
+def test_saved_ids_are_not_trusted_after_a_restart(up, tmp_path, monkeypatch):
+    """Review 2026-12-19: after a restart the notification server may number
+    from 1 again, so an id saved by an earlier shell could be another app's
+    card: a new shell trusts only the ids of cards it sent itself."""
+    from gi.repository import GLib
+    path = tmp_path / "announced.json"
+    monkeypatch.setattr(up, "SEEN", str(path), raising=False)
+    up.save_seen({"deb:a=1": 5}, [3], str(path))
+    monkeypatch.setattr(up, "load_seen", lambda path=None: ({"deb:a=1": 5}, [3]))
+    opened = []
+    monkeypatch.setattr(up, "open_updates", lambda: opened.append(1))
+    part = up.Updates(None)
+    assert part.seen == {"deb:a=1": 5} and part.ids == []
+    part.on_action(None, None, None, None, None, GLib.Variant("(us)", (3, "default")))
+    assert opened == []
