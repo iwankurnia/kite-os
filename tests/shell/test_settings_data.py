@@ -101,7 +101,7 @@ def test_search_title_match_ranks_first():
 def test_page_contract_ids():
     assert PAGES == ("network", "vpn", "bluetooth", "printers", "display", "graphics", "sound", "notifications",
                      "appearance", "accessibility", "battery", "keyboard", "touchpad", "datetime", "region", "users", "signin",
-                     "apps",
+                     "apps", "backup",
                      "drivers", "firmware", "troubleshoot",
                      "about")
 

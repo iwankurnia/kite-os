@@ -88,7 +88,7 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
 - **Settings**: `/usr/bin/kite-settings [PAGE]` opens the window on a page
   (`network`, `vpn`, `bluetooth`, `printers`, `display`, `graphics`,
   `sound`, `notifications`, `appearance`, `battery`, `keyboard`,
-  `touchpad`, `datetime`, `users`, `signin`, `apps`, `drivers`,
+  `touchpad`, `datetime`, `users`, `signin`, `apps`, `backup`, `drivers`,
   `firmware`, `about`; `kite-settings --list` prints them). Page `battery`
   is titled "Power" in the side bar.
 - **Keys** (wayfire.ini `[command]`, the shell's actions through
@@ -152,6 +152,8 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
   | `desktop.json`, `taskbar.json`, `start.json` | Settings, the shell | the shell | wallpaper and taskbar alignment, pins, Start's layout |
   | `locale.conf` | Settings > Region and language | `kite-session` at sign-in (to wire: `set -a; . file; set +a` before Wayfire) | `LANG=` your language; `LC_TIME`, `LC_NUMERIC`, `LC_MONETARY`, `LC_MEASUREMENT`, `LC_PAPER` = your formats; only locales in `locale -a`. The whole computer's is `/etc/default/locale` (localed, polkit) |
   | `picture` | Settings > Your account | the same | which of KiteOS's pictures `~/.face` was made from (the picker marks it) |
+  | `backup.json` | Settings > Backup | `kite-backup` (kiteshell/backupengine.py), kiteshell/backup.py | where the home folder is backed up: `uuid` + `subpath` (a drive, found by its filesystem UUID wherever it is mounted) or `folder` (a place that is always there); `label`; `auto` (default true: a backup starts when the drive is mounted, after sign-in and after a wake, if the last good one is over a day old and Battery saver is off). What happened is in `~/.local/state/kite/backup.json`; the run's progress in `$XDG_RUNTIME_DIR/kite/backup-progress` |
+  | `backup-exclude` | you (optional) | `kite-backup` | more rsync exclude patterns, as `/usr/share/kite/backup/excludes` |
 
 - **The shell's guard**: `kite-autostart` runs
   `/usr/lib/kite/shell/kite-shell-guard`, which runs `kite-shell` and starts

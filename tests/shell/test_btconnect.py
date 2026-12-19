@@ -95,7 +95,7 @@ def test_used_file(tmp_path, monkeypatch):
 
 def test_the_shell_starts_it():
     from_app = open(os.path.join(ROOT, "packages/kite-shell/usr/lib/kite/shell/kiteshell/app.py")).read()
-    assert '"btconnect")' in from_app
+    assert '"btconnect"' in from_app.split("MODULES = ", 1)[1].split(")", 1)[0]
 
 
 # ------------------------------------------------------------- the rounds --

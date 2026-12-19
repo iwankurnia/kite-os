@@ -63,6 +63,9 @@ gvfs
 gvfs-fuse
 udisks2
 libarchive-tools
+# Settings > Backup: dated backups of the home folder (kite-backup); its
+# libraries are already here (about 500 KB to download, 955 KB installed)
+rsync
 # Touchpad gestures (kite-gestures reads libinput)
 libinput-tools
 # The polkit agent is the shell's own (kiteshell/polkitagent.py): kite-shell
