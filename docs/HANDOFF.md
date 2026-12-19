@@ -4031,7 +4031,7 @@ then an independent review (three findings, all fixed in a66b839). Release notes
   login 53 s later under KVM, root on dm-crypt, cryptsetup manual, key file and initrd 0600, hibernate + resume into
   the same session, Secure Boot start). The first run (50456349766) failed only "Encrypted: hibernation ready":
   --check ran as the serial console's user, whom logind answers "challenge"; it runs as root now.
-- The owner installed the CI-built packages on the Fujitsu, signed out and in, tried Super+V, Super+., screen sharing in
+- The owner installed the CI-built packages on his other laptop (not the Fujitsu, which stayed on 2.5.3), signed out and in, tried Super+V, Super+., screen sharing in
   Brave and Settings > Backup with a USB stick: "all works, release it". Before that, the plan was: the owner installs the CI-built
   kite-shell/kite-system/kite-storage, signs out and in, and tries Super+V, Super+., screen sharing in Brave, Settings
   > Backup with a USB stick and the "Updates are ready" card.
