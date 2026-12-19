@@ -4,7 +4,7 @@ Section: admin
 Priority: optional
 Architecture: all
 Maintainer: KiteOS builder <root@localhost>
-Depends: systemd, initramfs-tools, e2fsprogs, util-linux, plymouth, plymouth-themes, earlyoom, upower, debianutils, kmod, python3, apt, ca-certificates, tlp
+Depends: systemd, initramfs-tools, e2fsprogs, util-linux, plymouth, plymouth-themes, earlyoom, upower, debianutils, kmod, python3, apt, ca-certificates, tlp, unattended-upgrades, powermgmt-base
 Recommends: grub-common
 Description: KiteOS system tuning for low-memory laptops
  Hibernation setup (kite-hibernate-setup), zswap compressed swap cache,
@@ -16,3 +16,6 @@ Description: KiteOS system tuning for low-memory laptops
  Intel GPU and screen, idle devices and what sleep costs. kite-drivers
  keeps the firmware a computer needs and brings more from the KiteOS USB
  stick; kite-hardware applies settings a few computers need at start.
+ Debian's security fixes install by themselves on mains power
+ (unattended-upgrades, security only, never a restart or an autoremove);
+ kite-updates-count counts the waiting updates for the desktop.

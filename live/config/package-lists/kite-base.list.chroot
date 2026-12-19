@@ -80,6 +80,12 @@ iio-sensor-proxy
 # Saving power on battery (KiteOS settings in /etc/tlp.d/60-kite.conf; also a
 # kite-system dependency, so kite-update brings it)
 tlp
+# Debian's security fixes install by themselves, only those, on mains power
+# (kite-system's /etc/apt/apt.conf.d/60kite-updates); powermgmt-base's
+# on_ac_power lets it stop when the charger is pulled. Both kite-system
+# dependencies, so kite-update brings them.
+unattended-upgrades
+powermgmt-base
 # Intel's thermal daemon: starts only where the firmware has Intel's tables
 # for it (/usr/lib/systemd/system/thermald.service.d/kite.conf)
 thermald

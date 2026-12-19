@@ -44,6 +44,21 @@ mask_ctrl_alt_del() {
     mkdir -p "${CAD_MARK%/*}" && : > "$CAD_MARK" || true
 }
 
+# The count of waiting updates (/var/lib/kite/updates.json) for the
+# desktop's "Updates are ready" notification: written now, so a computer that
+# gets this by kite-update has it before apt's next run (apt-daily, App
+# Centre) writes it again. The folder must be there for the desktop to watch
+# it. Nothing in a chroot (the script itself does nothing outside a running
+# system). unattended-upgrades needs no change of its own files: an older
+# installation keeps Debian's 20auto-upgrades and 50unattended-upgrades, and
+# /etc/apt/apt.conf.d/60kite-updates, read after them, decides (security
+# only, mains power, no restart, no autoremove).
+count_updates() {
+    mkdir -p /var/lib/kite || return 0
+    [ -x /usr/lib/kite/kite-updates-count ] || return 0
+    /usr/lib/kite/kite-updates-count >/dev/null 2>&1 || true
+}
+
 case "$1" in
     configure)
         build_plymouth_theme
@@ -79,6 +94,7 @@ case "$1" in
         # grub.cfg is written once with the new script in it.
         systemctl enable grub-common.service >/dev/null 2>&1 || true
         update_grub_once
+        count_updates
         ;;
 esac
 exit 0

@@ -575,7 +575,7 @@ check "TLP: Bluetooth adapter never autosuspended (headphones), off on battery o
 # A phone on the cable stays awake: suspended after 2 s idle, its adb
 # connection dropped every few seconds (owner's Sharp Sense 10, 2026-12-08)
 check "TLP leaves a phone on the cable awake (MTP or adb)" grep -qx 'USB_EXCLUDE_PHONE=1' "$TC"
-check "TLP is a kite-system dependency (kite-update brings it)" grep -q 'ca-certificates, tlp$' "$REPO/packages/kite-system/DEBIAN/control"
+check "TLP is a kite-system dependency (kite-update brings it)" grep -qE 'ca-certificates, tlp(,|$)' "$REPO/packages/kite-system/DEBIAN/control"
 check "kite-power.service ordered after multi-user.target like tlp.service (no ordering cycle at boot)" \
     grep -qx 'After=multi-user.target tlp.service' "$REPO/packages/kite-system/usr/lib/systemd/system/kite-power.service"
 check "plug/unplug runs kite-power through systemd" grep -q 'SUBSYSTEM=="power_supply".*systemctl --no-block start kite-power.service' "$REPO/packages/kite-system/usr/lib/udev/rules.d/90-kite-power.rules"
