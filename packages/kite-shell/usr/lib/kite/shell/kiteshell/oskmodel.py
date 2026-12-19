@@ -239,6 +239,32 @@ def parse_layout(text):
     return TABLET if (text or "").strip() == TABLET else DESKTOP
 
 
+TYPE_MAX = 64               # characters kite-osk takes from one request (an emoji is at most a few)
+
+
+def type_path(env):
+    """Text the shell asks kite-osk to type (the emoji picker, kiteshell/insert.py):
+    kite-osk holds the input method, so it commits it into the text field."""
+    base = env.get("XDG_RUNTIME_DIR") or "/tmp"
+    return base.rstrip("/") + "/kite/osk-type"
+
+
+def parse_type_request(text, now, fresh_s=2.0):
+    """The text of a request file ("TIME\\nTEXT", insert.type_request), or None
+    when it is malformed, empty or older than FRESH_S seconds at NOW (a request
+    left over from a keyboard that was not running must not type later)."""
+    stamp, sep, body = (text or "").partition("\n")
+    if not sep or not body:
+        return None
+    try:
+        when = float(stamp)
+    except ValueError:
+        return None
+    if not (now - fresh_s <= when <= now + fresh_s):
+        return None
+    return body[:TYPE_MAX]
+
+
 def split_at(row):
     """Index of the first key of ROW's right half: the first whose middle
     lies right of five units (the row's padding counted), so "qwert" |

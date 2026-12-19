@@ -27,3 +27,5 @@ polkit-ukui-authentication-agent-1.desktop
 lxpolkit.desktop
 lxqt-policykit-agent.desktop
 xfce-polkit.desktop
+# Orca: the shell starts it when the screen reader is on (kiteshell/screenreader.py)
+orca-autostart.desktop

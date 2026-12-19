@@ -27,6 +27,7 @@ MODULES = ("wallpaper", "panel", "desktop", "notify", "osd", "start", "gestures"
            "power", "battery", "lid", "secrets", "flight", "thememode", "polkitagent", "stickykeys", "hang", "osk",
            "tablet", "autobright", "updates", "btconnect",
            "backup")
+MODULES += ("cliphist", "emoji", "screenreader")     # Super+V, Super+., the screen reader (2026-12-19)
 FIRST = ("wallpaper", "panel")
 DEBUG = bool(os.environ.get("KITE_SHELL_DEBUG"))
 # How the process ends, for kite-shell-guard: any end is followed by a new

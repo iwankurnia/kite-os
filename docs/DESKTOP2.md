@@ -140,6 +140,7 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
   | ↳ `theme_mode` | `kite-shell-config mode light\|dark\|mixed` (= `set kite-shell theme_mode X`; Settings > Appearance "Choose your mode", the quick-settings tile through `kite-shell-action theme-mode light\|dark\|mixed\|toggle\|cycle`) | kiteshell/thememode.py; `kite-shell-config build` (the compositor's colours); kite-accent (the apps' theme and colour scheme) | `light` (default, also when missing), `dark`, `mixed`. See "Dark and mixed modes" |
   | ↳ `theme_shell` | written with `theme_mode`, never on its own | the shell and Kite apps (agent B's kitetheme.py, through the shell's one watch) | `light` or `dark` (dark in dark and mixed mode): how the shell, Start, quick settings, notifications and title bars are drawn |
   | ↳ `theme_last_dark` | written with a dark choice | the tile's click (`toggle`) | `dark` (default) or `mixed`: the dark choice a click on the tile goes back to |
+  | ↳ `clipboard_history` | Settings > Keyboard > Clipboard history; "Turn on" in the Super+V card | kiteshell/cliphist.py (through the shell's one watch) | `true`: one `wl-paste --watch kite-clipboard-hook` keeps the last 25 texts and PNG pictures in `$XDG_RUNTIME_DIR/kite/clipboard/items`; missing or `false`: off, and turning it off clears them (2026-12-19) |
   | `kite-shell-config reset-desktop` | Settings | (a command) | puts back: taskbar pins (`taskbar.json`) and alignment, auto-hide, all desktops' apps, desktop icon places, Start's pins and folders (`start.json`), the wallpaper (desktop.json's, per screen, fit, slideshow) and the accent from it (a chosen accent goes), Fluent-Light and the KiteOS icons, light mode (`theme_mode`, `theme_shell` go; `theme_last_dark` stays), one desktop (windows move to the first); then `kite-shell-action restart`. Files, apps' settings, the main screen, flight mode and reduce motion stay |
   | `wayfire.ini` | `kite-shell-config build` | Wayfire | the built file: never edit |
   | `look.ini` | `kite-shell-config look` (the shell, on an accent or text-scale change) | `kite-shell-config build` | `[kite-look] accent, scale` as the shell sent them (kept out of wayfire.ini) and the compositor cards' accent and fonts made from them; build makes them again for the mode, so in dark and mixed mode the compositor gets the dark-base accent |
@@ -987,6 +988,39 @@ adapter comes on or offers Audio Source (PipeWire is ready).
 - Those that do not answer get one more call 15 s later; then nothing runs.
 - `~/.local/state/kite/bluetooth-used.json` ({address: time}) keeps when each
   was used; before it exists, WirePlumber's `default-nodes` gives the order.
+
+## Clipboard history, emoji and the screen reader (2026-12-19)
+
+As Windows 11's Super+V, Super+. (or Super+;) and Ctrl+Super+Enter; all three
+are shell actions (`kite-shell-action clipboard|emoji|screen-reader`, bound in
+wayfire.ini's `[command]`).
+
+- **Clipboard history** (`kiteshell/cliphist.py`, `kite-clipboard-hook`): off
+  by default; while `clipboard_history` is on, one `wl-paste --watch` runs the
+  hook for every copy (wlroots data-control). Text (text/plain offered, up to
+  1 MB) and PNG pictures (no text, up to 5 MB) are files named by their
+  SHA-256, newest 25 by time; `CLIPBOARD_STATE=sensitive` (a password
+  manager) is never kept. A pick: `wl-copy --type MIME < item`, the card
+  closes, and when wl-copy's first process has ended (the clipboard is set)
+  and a round trip on GTK's connection shows the pop-up gone, the shell's own
+  virtual keyboard (`kiteshell/vkbd.py`, never the input method) sends Ctrl+V,
+  or Ctrl+Shift+V when the focused app id is a terminal (`insert.TERMINALS`).
+- **Emoji** (`kiteshell/emoji.py`): GTK 3's own data
+  (`/org/gtk/libgtk/emoji/en.data`, `a(ausasu)`, read in a thread at the first
+  opening), drawn by hand in one DrawingArea (only the rows on screen), Noto
+  Color Emoji. Recent (24) in `~/.local/state/kite/emoji-recent`, the skin
+  tone in `emoji-tone`. The pick is typed, never pasted, so the clipboard
+  stays: while kite-osk runs it holds the input method and is asked to commit
+  it (`$XDG_RUNTIME_DIR/kite/osk-type`, "TIME\nTEXT", ignored after 2 s);
+  otherwise the shell's virtual keyboard types each code point on a key of
+  its own (as wtype).
+- **Screen reader** (`kiteshell/screenreader.py`): Orca, not on the ISO
+  (about 80 MB with speech-dispatcher and espeak-ng); Settings >
+  Accessibility installs it with `pkexec kite-storage install orca
+  speech-dispatcher-espeak-ng`. The switch is GSettings
+  `org.gnome.desktop.a11y.applications screen-reader-enabled`; the shell
+  follows it (starts `orca --replace`, ends it) and starts Orca at sign-in
+  while it is on. Orca's own autostart entry is skipped (autostart-skip).
 
 ## Automatic brightness (2026-12-04)
 

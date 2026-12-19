@@ -302,6 +302,7 @@ class Popup:
     name = "popup"
     slide_from = None       # "right": slides in from the screen's right edge
     fill_height = False     # the card is as tall as the room above the bar
+    centred = False         # opened without a button: in the middle above the bar, not flush right
 
     def mark_anchor(self, anchor):
         """The button that opened the card shows its hover pill while the
@@ -465,6 +466,8 @@ class Popup:
             # The preferred width counts the margins: measure without the old one.
             self.card.set_margin_start(0)
             card_width = max(self.card.get_preferred_width()[1], 1)
+            if centre is None and self.centred:
+                centre = width / 2.0
             self.card.set_margin_start(place(centre, card_width, width))
         self.level = 0.0
         self.apply_level()

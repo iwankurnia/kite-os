@@ -66,7 +66,7 @@ KEYS = {"SPACE": "Space", "TAB": "Tab", "ESC": "Esc", "ENTER": "Enter", "SYSRQ":
         "VOLUMEUP": "Volume up key", "VOLUMEDOWN": "Volume down key", "MUTE": "Mute key",
         "MICMUTE": "Microphone mute key", "BRIGHTNESSUP": "Brightness up key",
         "BRIGHTNESSDOWN": "Brightness down key", "PAGEUP": "Page Up", "PAGEDOWN": "Page Down",
-        "HOME": "Home", "END": "End"}
+        "HOME": "Home", "END": "End", "SEMICOLON": ";"}
 BUTTONS = {"BTN_LEFT": "left mouse button", "BTN_RIGHT": "right mouse button",
            "BTN_MIDDLE": "middle mouse button"}
 
@@ -98,6 +98,10 @@ COMMANDS = {
     "settings": (DESKTOP, "Open Settings"),
     "screenshot": (DESKTOP, "Take a picture of the screen"),
     "screenshot_area": (DESKTOP, "Take a picture of part of the screen"),
+    "clipboard": (DESKTOP, "Clipboard history"),
+    "emoji": (DESKTOP, "Emoji"),
+    "emoji_alt": (DESKTOP, "Emoji"),
+    "screen_reader": (DESKTOP, "Screen reader on or off"),
     "volume_up": (MEDIA, "Volume up"),
     "volume_down": (MEDIA, "Volume down"),
     "volume_mute": (MEDIA, "Mute the sound"),

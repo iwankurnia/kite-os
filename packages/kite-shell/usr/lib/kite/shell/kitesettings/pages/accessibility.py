@@ -16,6 +16,12 @@ motion, the magnifier; what the keyboard cannot do yet.
                             while they are on: turn off when two keys are
                             pressed together, and play a sound (the shell
                             plays it, kiteshell/stickykeys.py)
+  screen reader             Orca (2026-12-19): GSettings
+                            org.gnome.desktop.a11y.applications
+                            screen-reader-enabled, which the shell follows
+                            (kiteshell/screenreader.py); Orca is not on the
+                            ISO, so without it the card offers to install it
+                            (pkexec kite-storage install, as App Centre)
 Bounce keys need the compositor too and are not offered yet.
 """
 import glob
@@ -27,6 +33,8 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
+
+from kiteshell import screenreader  # noqa: E402
 
 from .. import a11ykeys, looks, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
@@ -64,8 +72,10 @@ class Page(BasePage):
     title = "Accessibility"
     icon = "preferences-desktop-accessibility-symbolic"
     keywords = ("accessibility", "a11y", "vision", "contrast", "magnifier", "zoom", "larger", "bigger",
-                "text size", "pointer", "cursor", "motion", "animation", "sticky keys", "slow keys", "ease of access")
-    rows = (("a11y-text", "Text size", "font bigger larger"),
+                "text size", "pointer", "cursor", "motion", "animation", "sticky keys", "slow keys", "ease of access",
+                "screen reader", "orca", "narrator", "speech", "blind")
+    rows = (("screen-reader", "Screen reader (Orca)", "narrator orca speech read aloud blind voice talk"),
+            ("a11y-text", "Text size", "font bigger larger"),
             ("a11y-pointer", "Pointer size", "cursor mouse arrow bigger"),
             ("contrast", "High contrast", "contrast colours colors black white theme"),
             ("a11y-motion", "Reduce motion", "animation effects animations"),
@@ -98,6 +108,22 @@ class Page(BasePage):
                                 icon="preferences-desktop-display-symbolic"))
         vision.add_row(self.row("a11y-motion", "Windows and menus appear without zooming or sliding",
                                 self.motion, icon="media-playback-pause-symbolic"))
+
+        # The screen reader (2026-12-19): a switch once Orca is installed,
+        # an Install button before (kiteshell/screenreader.py says why).
+        self.reader_settings = screenreader.settings()
+        self.reader_handler = 0
+        self.reader_working = False
+        self.reader_switch = widgets.switch(False, self.on_reader)
+        self.reader_install = kiteui.pill_button(screenreader.INSTALL_WORDS)
+        self.reader_install.connect("clicked", self.on_reader_install)
+        self.reader_spin = Gtk.Spinner()
+        reader_controls = widgets.buttons(self.reader_spin, self.reader_install, self.reader_switch)
+        reader = kiteui.Card()
+        self.reader_row = reader.add_row(self.row("screen-reader", screenreader.card_words(screenreader.OFF)[0],
+                                                  reader_controls, icon="audio-volume-high-symbolic"))
+        for part in (self.reader_spin, self.reader_install, self.reader_switch):
+            widgets.show(part, False)
 
         self.magnifier = widgets.switch(False, self.on_magnifier)
         zoom = kiteui.Card()
@@ -144,7 +170,8 @@ class Page(BasePage):
         self.keys_missing = widgets.section("Keyboard", missing)
         for part in (self.keys_section, self.keys_missing, self.two_keys_row, self.sound_row, self.delay_row):
             widgets.show(part, False)
-        parts = [widgets.section("Vision", vision), self.zoom_section, self.keys_section, self.keys_missing]
+        parts = [widgets.section("Vision", vision), widgets.section("Screen reader", reader), self.zoom_section,
+                 self.keys_section, self.keys_missing]
         if self.interface is None:
             for control in (self.text_size, self.cursor_size, self.contrast, self.motion):
                 control.set_sensitive(False)
@@ -163,6 +190,16 @@ class Page(BasePage):
             self.motion.set_quietly(not self.interface.get_boolean("enable-animations"))
         self.later(magnifier_on, self.magnifier.set_quietly)
         self.later(a11ykeys.read_state, self.fill_keys)
+        if self.reader_settings is not None and not self.reader_handler:
+            # Ctrl+Windows key+Enter while the page is open: the switch follows
+            self.reader_handler = self.reader_settings.connect("changed::" + screenreader.KEY,
+                                                               lambda *_a: self.read_reader())
+        self.read_reader()
+
+    def hidden(self):
+        if self.reader_handler:
+            self.reader_settings.disconnect(self.reader_handler)
+            self.reader_handler = 0
 
     # ----------------------------------------------------------------- changes --
     def on_cursor_size(self, value):
@@ -187,6 +224,66 @@ class Page(BasePage):
 
     def on_magnifier(self, on):
         kiteui.run_async(lambda: set_magnifier(on))
+
+    # ----------------------------------------------------------- screen reader --
+    def read_reader(self):
+        if not self.reader_working:
+            self.later(screenreader.installed, self.fill_reader)
+
+    def fill_reader(self, installed, note=None):
+        state = screenreader.state(installed, screenreader.enabled(self.reader_settings))
+        words, button = screenreader.card_words(state)
+        can_install = os.access(screenreader.STORAGE, os.X_OK)
+        if state == screenreader.MISSING and not can_install:
+            words = ("Orca is not installed, and neither is App Centre's installer (kite-storage) "
+                     "that would add it.")
+        if state != screenreader.MISSING and self.reader_settings is None:
+            words = ("Orca is installed, but the desktop's settings store (gsettings-desktop-schemas) "
+                     "is not, so it cannot be switched here.")
+        self.reader_row.set_subtitle(note or words)
+        self.reader_spin.stop()
+        widgets.show(self.reader_spin, False)
+        widgets.show(self.reader_install, button is not None)
+        self.reader_install.set_sensitive(can_install)
+        widgets.show(self.reader_switch, state != screenreader.MISSING)
+        self.reader_switch.set_sensitive(self.reader_settings is not None)
+        self.reader_switch.set_quietly(state == screenreader.ON)
+
+    def on_reader(self, on):
+        if self.reader_settings is not None:
+            self.reader_settings.set_boolean(screenreader.KEY, on)     # the shell starts or ends Orca
+        self.reader_row.set_subtitle(screenreader.card_words(screenreader.ON if on else screenreader.OFF)[0])
+
+    def on_reader_install(self, _button):
+        if self.reader_working:
+            return
+        self.reader_working = True
+        self.reader_install.set_sensitive(False)
+        widgets.show(self.reader_spin, True)
+        self.reader_spin.start()
+        self.reader_row.set_subtitle("Installing Orca and its voice. This takes a few minutes; your password "
+                                     "is asked for first.")
+
+        def work():
+            rc, log = util.run(screenreader.install_argv(), timeout=1800)
+            return rc, log, screenreader.installed()
+
+        def done(result):
+            self.reader_working = False
+            rc, log, installed = result
+            note = None
+            if installed:
+                note = "Installed. Turn it on here, or with Ctrl + Windows key + Enter."
+            elif rc != 0:
+                tail = [ln for ln in log.strip().splitlines() if ln.strip()][-2:]
+                note = "Installing did not finish. %s" % " ".join(tail)
+            self.fill_reader(installed, note)
+
+        def failed(error):
+            self.reader_working = False
+            self.fill_reader(False, "Installing did not start: %s" % error)
+
+        kiteui.run_async(work, done, failed)
 
     # ------------------------------------------------- sticky and slow keys --
     @staticmethod

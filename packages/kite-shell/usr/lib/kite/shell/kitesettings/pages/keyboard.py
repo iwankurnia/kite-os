@@ -1,7 +1,9 @@
 """Settings > Keyboard: the layouts (several, in order, and the keys that
 switch between them), how keys repeat, the window keys, your own shortcuts
 the on-screen keyboard's Automatic switch (`kite-shell osk_auto`, the shell
-follows it at once) and the list of shortcuts the compositor knows.
+follows it at once), clipboard history (`kite-shell clipboard_history`, Super+V,
+kiteshell/cliphist.py; Clear empties it at once) and the list of shortcuts the
+compositor knows.
 
 Choices go to the compositor through `kite-shell-config set input ...`, which
 Wayfire applies at once: xkb_layout and xkb_variant as lists ("us,id" and
@@ -60,7 +62,8 @@ def gather():
             "own": read_own_shortcuts(), "busy": text,
             "osk_auto": util.wf_bool("kite-shell", "osk_auto", True),
             "osk_sound": util.wf_bool("kite-shell", "osk_sound", True),
-            "osk_split": util.wf_bool("kite-shell", "osk_split", False)}
+            "osk_split": util.wf_bool("kite-shell", "osk_split", False),
+            "clipboard": util.wf_bool("kite-shell", "clipboard_history", False)}
 
 
 class Page(BasePage):
@@ -76,6 +79,7 @@ class Page(BasePage):
             ("osk-auto", "On-screen keyboard", "touch screen tablet automatic show hide virtual typing"),
             ("osk-sound", "Key sounds", "on-screen keyboard click tap sound touch typing"),
             ("osk-split", "Floating keyboard", "on-screen keyboard split thumb halves two hands tablet"),
+            ("clipboard", "Clipboard history", "copy paste super v windows v history several items clear"),
             ("own-shortcuts", "Your own shortcuts", "custom shortcut command app key add"),
             ("shortcuts", "Keyboard shortcuts", "keys hotkeys list"))
 
@@ -137,6 +141,22 @@ class Page(BasePage):
                                   "within reach of your thumbs. The key beside 123 switches it too",
                                   self.osk_split, title="Floating keyboard"))
 
+        # 2026-12-19: Windows keeps clipboard history under System > Clipboard;
+        # KiteOS has no such page, and Super+V is a key, so it lives here.
+        self.clipboard = widgets.switch(False, self.on_clipboard)
+        clip_card = kiteui.Card()
+        clip_card.add_row(self.row("clipboard", "Keep the last 25 texts and pictures you copy and paste any of "
+                                   "them with Super + V. Kept in memory only, never passwords from a password "
+                                   "manager; cleared when you sign out or turn it off", self.clipboard,
+                                   icon="edit-paste-symbolic"))
+        self.clipboard_clear = kiteui.pill_button("Clear")
+        self.clipboard_clear.connect("clicked", self.on_clipboard_clear)
+        self.clipboard_clear_row = clip_card.add_row(kiteui.Row("Clear clipboard history",
+                                                                "Everything in the list goes; what is on the "
+                                                                "clipboard now stays",
+                                                                control=self.clipboard_clear))
+        widgets.show(self.clipboard_clear_row, False)          # until the choice is read (fill)
+
         self.own_card = kiteui.Card()
         add_own = kiteui.pill_button("Add a shortcut", icon="list-add-symbolic")
         add_own.connect("clicked", lambda *_: self.edit_shortcut(None))
@@ -150,6 +170,7 @@ class Page(BasePage):
                               widgets.section("Typing", repeat_card), test_box,
                               widgets.section("Window keys", keys_card), self.keys_note,
                               widgets.section("On-screen keyboard", osk_card),
+                              widgets.section("Clipboard history", clip_card),
                               widgets.column(self.own_section, own_box, spacing=8),
                               widgets.section("Built-in shortcuts", self.shortcuts_section))
 
@@ -175,6 +196,8 @@ class Page(BasePage):
         self.osk_auto.set_quietly(info["osk_auto"])
         self.osk_sound.set_quietly(info["osk_sound"])
         self.osk_split.set_quietly(info["osk_split"])
+        self.clipboard.set_quietly(info["clipboard"])
+        widgets.show(self.clipboard_clear_row, info["clipboard"])
         self.keys_pill.set_active_id(info["chosen"])
         self.show_keys_note(info["chosen"], info["in_use"])
         self.fill_own(info["own"])
@@ -322,6 +345,19 @@ class Page(BasePage):
 
     def on_osk_split(self, on):
         kiteui.run_async(lambda: util.wf_set("kite-shell", "osk_split", "true" if on else "false"))
+
+    def on_clipboard(self, on):
+        widgets.show(self.clipboard_clear_row, on)
+        kiteui.run_async(lambda: util.wf_set("kite-shell", "clipboard_history", "true" if on else "false"))
+
+    def on_clipboard_clear(self, _button):
+        """The items are files in the runtime folder (kiteshell/cliphist.py):
+        removed here, the shell reads the folder when Super+V opens."""
+        from kiteshell import cliphist
+        cliphist.clear()
+        self.clipboard_clear.set_sensitive(False)
+        from gi.repository import GLib
+        GLib.timeout_add(1200, lambda: self.clipboard_clear.set_sensitive(True) and False)
 
     def on_keys(self, style):
         def done(in_use):

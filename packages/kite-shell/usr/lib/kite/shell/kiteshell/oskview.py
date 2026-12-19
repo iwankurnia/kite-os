@@ -1165,13 +1165,51 @@ def run():
     # Its keyboard button (open or close, 2026-12-10) sends SIGUSR2.
     GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR2,
                          lambda: (later(keyboard.toggle), GLib.SOURCE_CONTINUE)[1])
+    type_watch = watch_type_requests(client)           # the emoji picker's text (kiteshell/insert.py)
     log("ready")
     loop.run()
     keyboard.publish(M.HIDDEN)
     keyboard.shown = False
     keyboard.tell_button()                   # nothing left for the dock to line up with
+    if type_watch is not None:
+        type_watch.cancel()
     client.close()
     return 0
+
+
+def watch_type_requests(client):
+    """Type what the shell writes to oskmodel.type_path (the emoji picker,
+    2026-12-19): this process holds the input method, so the text goes into
+    the field with the focus through commit_string (or as keys where there is
+    no field). One inotify watch on the runtime folder kite-osk already
+    watches (osk-layout); woken only by a write there."""
+    from gi.repository import Gio
+    path = M.type_path(os.environ)
+    try:
+        os.unlink(path)                       # a request from before this start is not typed
+    except OSError:
+        pass
+
+    def changed(_m, _f, _o, event):
+        if event not in (Gio.FileMonitorEvent.CHANGES_DONE_HINT, Gio.FileMonitorEvent.CREATED,
+                         Gio.FileMonitorEvent.MOVED_IN, Gio.FileMonitorEvent.RENAMED):
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = M.parse_type_request(f.read(), time.time())
+            os.unlink(path)
+        except (OSError, UnicodeDecodeError):
+            return
+        if text:
+            client.commit_text(text)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        watch = Gio.File.new_for_path(path).monitor_file(Gio.FileMonitorFlags.NONE, None)
+    except Exception as e:
+        log("typing requests: %s" % e)
+        return None
+    watch.connect("changed", changed)
+    return watch
 
 
 def main(argv):

@@ -26,13 +26,16 @@
 #   media-stop                                       player that plays (works without the shell)
 #   backup-now, backup-stop                          start or stop a backup of the
 #                                                    home folder (Settings > Backup)
+#   clipboard                                        clipboard history (Super+V)
+#   emoji                                            the emoji panel (Super+. or Super+;)
+#   screen-reader                                    the screen reader on or off (Ctrl+Super+Enter)
 #   restart                                          start the shell again
 #
 # Exit status: 0 done, 1 the shell is not running or has no such action,
 # 2 wrong use.
 case "${1:-}" in
     ""|-h|--help)
-        sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'
         [ -n "${1:-}" ] && exit 0
         exit 2 ;;
 esac
