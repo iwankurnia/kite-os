@@ -548,7 +548,10 @@ dev=$(cat /sys/power/resume); want=$(lsblk -dno MAJ:MIN "$src" | tr -d " ")
 echo "$r $o swapfile=$off sys_power_resume=$dev root=$want"
 [ "$r" = "resume=UUID=$u" ] && [ "$o" = "resume_offset=$off" ] && [ "$dev" = "$want" ] && echo RESUME-OK' \
           'RESUME-OK'
-    has   "Encrypted: hibernation ready (kite-hibernate-setup --check)" '/usr/sbin/kite-hibernate-setup --check; echo rc=$?' 'rc=0'
+    # As root: logind answers CanHibernate "challenge" to the serial console's
+    # user (not the session at the screen), which --check counts as not ready.
+    # Only the reasons (the ✗ lines) are printed, so a failure is not cut short.
+    rhas  "Encrypted: hibernation ready (kite-hibernate-setup --check)" '/usr/sbin/kite-hibernate-setup --check > /tmp/kite-hib-check; rc=$?; grep -E "✗|CanHibernate|lockdown" /tmp/kite-hib-check; echo rc=$rc' 'rc=0'
     has   "Encrypted: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf "/usr/lib/kite/shell/kite-shell( |\$)")"' '^wayfire=1 shell=1$'
     has   "Encrypted: no failed services" 'n=$(systemctl --failed --no-legend --plain | grep -vc serial-getty); echo failed=$n; systemctl --failed --no-legend --plain' 'failed=0'
 
