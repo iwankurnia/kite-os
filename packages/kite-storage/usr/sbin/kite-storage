@@ -94,12 +94,14 @@ require_ext() {
     fi
 }
 
-# Name of the disk (e.g. mmcblk0) that holds the running system.
+# Name of the disk (e.g. mmcblk0) that holds the running system: the disk at
+# the bottom of the stack, so also through an encrypted (dm-crypt) or LVM root,
+# whose parent is a partition, not the disk.
 root_disk() {
     local src
     src=$(findmnt -n -o SOURCE / 2>/dev/null | sed 's/\[.*//')
     [ -b "$src" ] || return 0
-    lsblk -no PKNAME "$src" 2>/dev/null | head -n1
+    lsblk -nslo NAME,TYPE "$src" 2>/dev/null | awk '$2 == "disk" { print $1; exit }'
 }
 
 # Disk (e.g. sdb) the live session was started from; empty on an installed system.

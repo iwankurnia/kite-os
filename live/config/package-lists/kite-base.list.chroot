@@ -38,6 +38,15 @@ dosfstools
 exfatprogs
 ntfs-3g
 libblockdev-tools
+# Full-disk encryption ("Encrypt system" in the installer): the tools, and the
+# part of the start-up image (initramfs) that opens the encrypted system. On
+# the list, not only a dependency of the installer's settings, so an encrypted
+# system has them as installed by hand and no "autoremove" can take them (the
+# installer's own clean-up purged cryptsetup on 2026-12-13). An unencrypted
+# install lets the installer's clean-up remove both again
+# (/usr/lib/kite/installer/disk-encryption).
+cryptsetup
+cryptsetup-initramfs
 grub-efi-amd64
 efibootmgr
 # GRUB's files for computers without UEFI (legacy BIOS). Not the grub-pc

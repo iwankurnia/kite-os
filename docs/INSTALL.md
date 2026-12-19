@@ -21,7 +21,16 @@
    - **Partitions:** "Erase disk" (ext4 only, which hibernation relies on). No swap
      partition is needed: the installer creates a swap file of RAM (room to hibernate)
      + max(10 GB − RAM, 2 GB) for apps: 10 GB on a 4 GB laptop, at most 40 % of the disk.
-   - Encryption is offered but **not tested** with hibernation on this device.
+   - **Encrypt system** (under "Erase disk"): tick it and type a passphrase twice.
+     Everything but the small EFI partition is encrypted, the swap file (and so
+     the hibernation image) included. At every start, and when waking from
+     hibernation, GRUB asks for the passphrase before anything else, on a plain
+     text screen with the **US keyboard layout**: choose one you can type there.
+     GRUB is slow at it: allow up to half a minute after Enter on a small
+     processor such as the Chromebook's. The system then opens without asking
+     again. There is no way back to an unencrypted disk short of a new install,
+     and a forgotten passphrase cannot be recovered.
+     (The VM test has an encrypted run; not yet tried on a real computer.)
 
    The pages run Welcome, Location, Keyboard, Partitions, Users, Summary,
    Install, Finish.

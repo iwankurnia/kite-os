@@ -813,13 +813,25 @@ def collect_kiteos_updates():
     return parse_kite_update_check(out + "\n" + err, rc)
 
 
+def stack_disk(lsblk_out):
+    """`lsblk -nslo NAME,TYPE DEVICE` -> the name of the disk under DEVICE
+    (DEVICE itself, then what it is built on, down to the disk), or ""."""
+    for line in (lsblk_out or "").splitlines():
+        f = line.split()
+        if len(f) == 2 and f[1] == "disk":
+            return f[0]
+    return ""
+
+
 def find_partitions():
     _, src, _ = run(["findmnt", "-n", "-o", "SOURCE", "/"])
     src = re.sub(r"\[.*", "", src.strip())
     root_disk = ""
     if src:
-        _, out, _ = run(["lsblk", "-no", "PKNAME", src])
-        root_disk = (out.splitlines() or [""])[0].strip()
+        # the disk at the bottom of the stack: also through an encrypted
+        # (dm-crypt) or LVM root, whose parent is a partition
+        _, out, _ = run(["lsblk", "-nslo", "NAME,TYPE", src])
+        root_disk = stack_disk(out)
     live_disk = ""
     _, live_src, _ = run(["findmnt", "-n", "-o", "SOURCE", "/run/live/medium"])
     if live_src.strip():

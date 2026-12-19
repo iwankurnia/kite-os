@@ -163,12 +163,25 @@ def uptime_s():
     return float(v[0]) if v else 0.0
 
 
+def block_name(device):
+    """Kernel name of the partition or disk a mounted DEVICE is on: an
+    encrypted (dm-crypt) or LVM volume (dm-0) is followed down to it."""
+    dev = os.path.basename(os.path.realpath(device))
+    for _ in range(8):
+        slaves = os.path.join(SYS, "class/block", dev, "slaves")
+        under = sorted(os.listdir(slaves)) if os.path.isdir(slaves) else []
+        if not under:
+            break
+        dev = under[0]
+    return dev
+
+
 def root_disk():
     """(device name, e.g. mmcblk0) of the disk that holds /."""
     for line in read(os.path.join(PROC, "self/mounts")).splitlines():
         f = line.split()
         if len(f) > 1 and f[1] == "/" and f[0].startswith("/dev/"):
-            dev = os.path.basename(os.path.realpath(f[0]))
+            dev = block_name(f[0])
             parent = os.path.join(SYS, "class/block", dev, "..")
             if os.path.isfile(os.path.join(SYS, "class/block", dev, "partition")):
                 return os.path.basename(os.path.realpath(parent))
@@ -186,7 +199,7 @@ def disks():
     for line in read(os.path.join(PROC, "self/mounts")).splitlines():
         f = line.split()
         if len(f) > 1 and f[0].startswith("/dev/"):
-            mounts.setdefault(os.path.basename(os.path.realpath(f[0])), []).append(f[1].replace("\\040", " "))
+            mounts.setdefault(block_name(f[0]), []).append(f[1].replace("\\040", " "))
     out = []
     base = os.path.join(SYS, "block")
     for dev in sorted(os.listdir(base)) if os.path.isdir(base) else []:
