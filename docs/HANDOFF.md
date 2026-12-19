@@ -3917,7 +3917,7 @@ Owner, on the Fujitsu (Wacom pen and touch screen): "make pen cursor become dot 
   apps, the lock screen, a second screen at another scale, KiteOS Notes (its pen palm guard does not depend on the cursor),
   build-compositor.yml.
 
-## Ready for every day: security updates, screen sharing, backup, encryption, clipboard, emoji, screen reader (2026-12-19, branch `wip/daily-use`, for KiteOS 2.6.0: kite-shell 2.1.66, kite-system 1.5.15, kite-storage 1.3.13; not released)
+## Ready for every day: security updates, screen sharing, backup, encryption, clipboard, emoji, screen reader (2026-12-19, released in KiteOS 2.6.0: kite-shell 2.1.66, kite-system 1.5.15, kite-storage 1.3.13)
 
 The owner asked for an audit of "what is still missing for a daily-use OS" and then "fix all of this". Choices he
 made: only Debian security fixes install by themselves (everything else is announced); backups are readable rsync
@@ -4031,6 +4031,7 @@ then an independent review (three findings, all fixed in a66b839). Release notes
   login 53 s later under KVM, root on dm-crypt, cryptsetup manual, key file and initrd 0600, hibernate + resume into
   the same session, Secure Boot start). The first run (50456349766) failed only "Encrypted: hibernation ready":
   --check ran as the serial console's user, whom logind answers "challenge"; it runs as root now.
-- Before tagging: the owner installs the CI-built
+- The owner installed the CI-built packages on the Fujitsu, signed out and in, tried Super+V, Super+., screen sharing in
+  Brave and Settings > Backup with a USB stick: "all works, release it". Before that, the plan was: the owner installs the CI-built
   kite-shell/kite-system/kite-storage, signs out and in, and tries Super+V, Super+., screen sharing in Brave, Settings
   > Backup with a USB stick and the "Updates are ready" card.
