@@ -192,6 +192,17 @@ class Tray:
                                                      self.on_call, self.on_get, None)
         self.owner = Gio.bus_own_name_on_connection(self.bus, WATCHER, Gio.BusNameOwnerFlags.NONE,
                                                     self.on_acquired, self.on_lost)
+        # "Your screen is being shared" (kiteshell/screenshare.py), first in
+        # the box, so it goes with the tray to the tablet layout's status bar.
+        self.sign = None
+        try:
+            from . import screenshare
+            self.sign = screenshare.Sign(self)
+            self.widget.pack_start(self.sign.widget, False, False, 0)
+            self.widget.reorder_child(self.sign.widget, 0)
+            self.relayout()                     # a share already on when the shell started
+        except Exception as e:
+            print("kiteshell.tray: screen-sharing sign: %s" % e, flush=True)
 
     def set_icon_size(self, px):
         """The icons' size in px: they follow Settings' Taskbar size (panel.size_dock)."""
@@ -199,6 +210,8 @@ class Tray:
             return
         self.icon_size = px
         self.chevron.set_pixel_size(px)
+        if self.sign is not None:
+            self.sign.set_icon_size(px)
         for item in self.items.values():
             if item.props:                      # else it is drawn once it has answered
                 item.update()                   # a picture of its own is scaled again
@@ -341,7 +354,7 @@ class Tray:
                 card.close(animate=False)
         self.more.set_visible(tucked)
         self.inline.set_visible(not tucked)
-        self.widget.set_visible(bool(keys))
+        self.widget.set_visible(bool(keys) or bool(getattr(self, "sign", None) and self.sign.on))
 
 
 class Item:

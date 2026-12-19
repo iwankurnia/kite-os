@@ -133,3 +133,5 @@ kite-storage
 # Settings portal: dark/light reaches libadwaita apps and Brave/Electron live (owner, 2026-12-02; +48 MB installed)
 xdg-desktop-portal
 xdg-desktop-portal-gtk
+# Screen sharing in browser calls (Meet, Teams, Zoom) and screenshots through the portal (kite-shell; +136 KB)
+xdg-desktop-portal-wlr

@@ -50,7 +50,7 @@ window-maximize window-restore open-menu system-search zoom-in zoom-out zoom-fit
 object-rotate-right object-select media-playback-start media-playback-pause media-playback-stop
 media-skip-forward media-skip-backward pan-up pan-down pan-start pan-end emblem-ok emblem-favorite pin
 system-shutdown system-reboot system-suspend system-lock-screen system-log-out kite-start kite-search
-kite-taskview
+kite-taskview kite-screen-share
 network-wireless-signal-none network-wireless-signal-weak network-wireless-signal-ok
 network-wireless-signal-good network-wireless-signal-excellent network-wireless-offline
 network-wireless-disabled network-wireless-encrypted network-wired network-wired-disconnected

@@ -154,6 +154,10 @@ window.kite-panel button.task.more.focused .mark { min-width: 16px; background-c
 window.kite-panel .panel-right { margin-left: 8px; margin-right: 2px; }
 window.kite-panel button.tray-item { min-width: 32px; }
 window.kite-panel button.tray-more { min-width: 28px; }
+/* "Your screen is being shared" (kiteshell/screenshare.py): a red screen at the
+ * front of the tray, as wide as a tray icon's button; the badge's red. */
+window.kite-panel .screen-share image { margin: 0 8px; color: #e0323b; }
+window.kite-statusbar .screen-share image { margin: 0 5px; color: #e0323b; }
 window.kite-panel button.quick { padding: 0 12px; }
 window.kite-panel button.layout { padding: 0 8px; font-size: 9pt; }
 /* The keyboard button, the very left of the bar while the on-screen keyboard is switched

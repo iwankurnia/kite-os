@@ -278,7 +278,8 @@ def test_sign_out_commands():
     assert quick.session_end_commands("c2") == [["loginctl", "terminate-session", "c2"]]
     assert quick.session_end_commands(None) == []
     # the GTK portal goes before the screen does (else it ends "failed")
-    assert quick.before_session_end_command() == ["systemctl", "--user", "stop", "xdg-desktop-portal-gtk.service"]
+    assert quick.before_session_end_command() == ["systemctl", "--user", "stop", "xdg-desktop-portal-gtk.service",
+                                                "xdg-desktop-portal-wlr.service", "xdg-desktop-portal.service"]
 
 
 # ---------------------------------------------------------------- tray --

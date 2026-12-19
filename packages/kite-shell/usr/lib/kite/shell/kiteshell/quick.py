@@ -348,9 +348,13 @@ def vpn_subtitle(vpn, busy_text=None):
 # User services tied to this session's screen that outlive it otherwise: the
 # user's systemd manager keeps running after a sign-out, and the GTK portal
 # (file choosers, ...) then loses its display and ends "failed" ("Error
-# reading events from display: Broken pipe"). Stopped first; D-Bus starts it
+# reading events from display: Broken pipe"); so does the wlr one (screen
+# sharing), which also restarts itself on failure. The portal itself goes
+# too, so that the next session's reads kiteos-portals.conf afresh (an update
+# that changes it needs only a sign-out). Stopped first; D-Bus starts them
 # again in the next session.
-DISPLAY_SERVICES = ("xdg-desktop-portal-gtk.service",)
+DISPLAY_SERVICES = ("xdg-desktop-portal-gtk.service", "xdg-desktop-portal-wlr.service",
+                    "xdg-desktop-portal.service")
 
 
 def before_session_end_command():

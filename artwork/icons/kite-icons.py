@@ -1060,6 +1060,10 @@ sym("devices", "input-keyboard", s_keyboard())
 sym("devices", "input-mouse", box(4.1, 1.5, 7.8, 13, 3.9) + line(8, 4.4, 8, 6.6, 1.4))
 sym("devices", "input-touchpad", box(1.5, 2.5, 13, 11, 2.1) + line(2.3, 9.6, 13.7, 9.6, 1.2) + line(8, 9.6, 8, 12.9, 1.2))
 sym("devices", "video-display", s_screen() + line(8, 11.2, 8, 13.4) + line(5.2, 13.6, 10.8, 13.6))
+# "Your screen is being shared" (kiteshell/screenshare.py, drawn red in the tray): the
+# screen with an arrow going up out of its middle, as Windows' share-screen sign
+sym("status", "kite-screen-share", s_screen() + line(8, 11.2, 8, 13.4) + line(5.2, 13.6, 10.8, 13.6)
+    + pline([(8.5, 8.5), (8.5, 5.5)]) + pline([(6.5, 7.5), (8.5, 5.5), (10.5, 7.5)]))
 sym("devices", "audio-speakers", box(3, 1, 10, 14, 2.5) + circle(8, 10, 2) + circle(8, 5, 1))
 sym("devices", "audio-headphones",
     arc(8, 8.6, 5.35, -90, 90) + rrect(1.9, 8.4, 3.3, 5.6, 1.4) + rrect(10.8, 8.4, 3.3, 5.6, 1.4))
