@@ -4026,6 +4026,11 @@ then an independent review (three findings, all fixed in a66b839). Release notes
 - tests/shell: the two known failures only (test_driver_window_data, test_report_name_and_folder: this laptop's
   driver survey and xdg-user-dirs). New files: test_updates_notify, test_screenshare, test_backup,
   test_disk_encryption, test_cliphist, test_emoji, test_screenreader. CI test job green (with shellcheck).
-- Before tagging: the CI ISO build + VM test (normal and encrypted) green; the owner installs the CI-built
+- CI: manual build-iso.yml run 50461486584 on a48abc7 with `encrypted=true`: test, debs, iso and vm-test all green,
+  90 PASS / 0 FAIL (UEFI, Secure Boot, stick, BIOS, and every Encrypted row: GRUB passphrase, one question then
+  login 53 s later under KVM, root on dm-crypt, cryptsetup manual, key file and initrd 0600, hibernate + resume into
+  the same session, Secure Boot start). The first run (50456349766) failed only "Encrypted: hibernation ready":
+  --check ran as the serial console's user, whom logind answers "challenge"; it runs as root now.
+- Before tagging: the owner installs the CI-built
   kite-shell/kite-system/kite-storage, signs out and in, and tries Super+V, Super+., screen sharing in Brave, Settings
   > Backup with a USB stick and the "Updates are ready" card.
