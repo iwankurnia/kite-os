@@ -288,7 +288,12 @@ class Picker:
             return False
         w, h = self.pictures[i].get_size_request()
         if pixbuf is not None:
-            self.pictures[i].set_from_pixbuf(pixbuf.scale_simple(w, h, GdkPixbuf.InterpType.BILINEAR))
+            # At the screen's own pixels (125 %, 200 %), shown at W x H units:
+            # sharp, not stretched (kitepic, owner 2026-12-16).
+            import kitepic
+            k = kitepic.scale_of(self.pictures[i])
+            pixels = pixbuf.scale_simple(max(1, round(w * k)), max(1, round(h * k)), GdkPixbuf.InterpType.BILINEAR)
+            self.pictures[i].set_from_surface(kitepic.surface(pixels, max(w, h)))
         return False
 
 
