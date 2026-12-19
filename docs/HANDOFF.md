@@ -3916,3 +3916,116 @@ Owner, on the Fujitsu (Wacom pen and touch screen): "make pen cursor become dot 
 - **Not tried:** the real Wacom pen (hover, writing, side button), its eraser end (stipc has only a pen), Brave, XWayland
   apps, the lock screen, a second screen at another scale, KiteOS Notes (its pen palm guard does not depend on the cursor),
   build-compositor.yml.
+
+## Ready for every day: security updates, screen sharing, backup, encryption, clipboard, emoji, screen reader (2026-12-19, branch `wip/daily-use`, for KiteOS 2.6.0: kite-shell 2.1.66, kite-system 1.5.15, kite-storage 1.3.13; not released)
+
+The owner asked for an audit of "what is still missing for a daily-use OS" and then "fix all of this". Choices he
+made: only Debian security fixes install by themselves (everything else is announced); backups are readable rsync
+snapshots; work on `wip/daily-use`, pushed for CI before his review; xdg-desktop-portal-wlr, unattended-upgrades,
+rsync and python3-pytest installed on the Fujitsu (Orca not). Built by five parallel builders in worktrees, merged,
+then an independent review (three findings, all fixed in a66b839). Release notes: docs/release-notes/2.6.0.md.
+
+### Automatic security updates and "Updates are ready"
+- kite-system Depends unattended-upgrades + powermgmt-base (both on the ISO). /etc/apt/apt.conf.d/60kite-updates is
+  read after Debian's 20auto-upgrades / 50unattended-upgrades and decides: `#clear` of the origins, only the two
+  Debian-Security patterns; OnlyOnACPower, not on metered connections, no reboot, no autoremove of any kind (unused
+  dependencies, new unused ones, kernels), MinimalSteps, nothing at shutdown. Checked with `apt-config dump`
+  (APT_CONFIG over a copy of a real apt.conf.d) and unattended-upgrade's own get_allowed_origins(). Debian's
+  apt-daily/apt-daily-upgrade already need mains power (ConditionACPower).
+- /usr/lib/kite/kite-updates-count writes /var/lib/kite/updates.json after every apt update (Post-Invoke-Success)
+  and installation (DPkg::Post-Invoke): python3-apt, no lock, ~0.2 s, never fails apt, nothing in a chroot. After an
+  apt update, at most once in 20 h, it starts `kite-update --check --json` as a transient unit (not in Battery saver,
+  not metered, 120 s limit). kite-update: `--check --json`; the release list is fetched gzip-compressed (2.9 MB -> 250 kB).
+- kite-shell kiteshell/updates.py: Gio monitor on the state file, one notification ("Updates are ready", app name
+  "Updates") through the shell's server; it opens `kite-app-centre --page updates`. Announced only when something new
+  that does not install by itself waits (~/.local/state/kite/updates-announced.json); 20 s after sign-in. Our cards'
+  ids are trusted for the shell's lifetime only (review fix).
+- Open: App Centre's "Update all" (`kite-storage update`) still runs `apt-get autoremove --purge` after the
+  upgrade (user-started; cryptsetup on encrypted systems is now protected by a manual mark). The per-row Update marks
+  a package manual; the page does not run apt update itself.
+
+### Screen sharing in browser calls
+- The portal had no ScreenCast or Screenshot: kiteos-portals.conf said default=gtk, GTK implements neither, and
+  wlr.portal's UseIn does not name KiteOS. kite-shell Depends xdg-desktop-portal-wlr (0.7.1, on the ISO) and
+  kiteos-portals.conf names `wlr` for org.freedesktop.impl.portal.ScreenCast and .Screenshot. Whole screens only.
+- /etc/xdg/xdg-desktop-portal-wlr/KiteOS: chooser_type=dmenu, chooser_cmd=kite-share-picker, max_fps=30,
+  exec_before/exec_after = kite-share-sign on/off. kite-share-picker: one screen = answered at once with no window;
+  two or more = a sysdialog card with a tile per screen (name, size, a grim picture shown through kitepic so it is
+  sharp at 125 %), arrows/Enter/Escape, declines after 120 s.
+- kiteshell/screenshare.py: a red kite-screen-share-symbolic at the front of the tray (so also on the tablet status
+  bar) while $XDG_RUNTIME_DIR/kite/screen-share exists; xdpw runs exec_before for the first share and exec_after when
+  the last ends; a crashed xdpw is caught by watching its bus name. Sign out now also stops xdg-desktop-portal-wlr and
+  xdg-desktop-portal, so the next session reads the portal config.
+- **Tried on the Fujitsu** (user-level copies of both config files, portal restarted, then removed and restarted
+  again): the portal offered ScreenCast and Screenshot; a full CreateSession/SelectSources/Start gave a 1536 x 864
+  stream (node 130); the sign file appeared while sharing and went when the session closed; the picker card with a
+  real and a made-up screen drew right and timed out to "declined". Not tried: Brave itself (no pipewiresrc here to
+  pull frames), the sign in the installed shell.
+- Battery: idle = one inotify watch (+ xdpw idle in poll); sharing = at most 30 frame copies a second.
+
+### Backup of the home folder (Settings > Backup, after Apps)
+- A drive (found by filesystem UUID wherever it is mounted) or a folder; each backup is
+  "<place>/KiteOS Backups/<host> <user>/YYYY-MM-DD HHMM", written into .in-progress and renamed only on success.
+  ext4/btrfs/xfs/f2fs: -aHAX --link-dest; NTFS: hard links without Unix owners/permissions; exFAT/FAT: one copy,
+  updated in place, symbolic links skipped and counted. --delete only ever acts inside .in-progress.
+- Engine /usr/lib/kite/kite-backup (kiteshell/backupengine.py): run [--auto], prune, status, stop; nice 19 + ionice
+  idle; flock; rsync dies with it; exit 23/24 = done with notes. Retention: all of 24 h, one a day for 14 days, a week
+  for 12 weeks, a month after; under 10 % free (or under the last change) the oldest go, but a deletion that frees
+  under 1 % of the drive (at most 1 GiB) ends it (review fix: hard-linked backups free next to nothing). Only
+  date-named folders directly inside the backup folder are ever deleted, never links.
+- Excludes /usr/share/kite/backup/excludes (+ ~/.config/kite/backup-exclude); a backup place inside home leaves out
+  only its own "KiteOS Backups" folder (review fix: it left out the whole top folder). Choice ~/.config/kite/backup.json,
+  results ~/.local/state/kite/backup.json.
+- kiteshell/backup.py starts `kite-backup run --auto` when the drive is mounted, 2 min after sign-in and 30 s after a
+  wake, if Automatically is on, the last good backup is over a day old and Battery saver is off. Notifications through
+  the shell (Do not disturb applies). Eject from Files: the backup stops on GIO's mount-pre-unmount.
+- kite-shell Depends rsync (on the ISO, in the CI test container).
+- **Tried on the Fujitsu:** the page in a Settings run from the branch on a private bus with a sandboxed home; two real
+  runs of a fake home into a scratch folder (unchanged files share an inode, .cache left out). Not tried: a real USB
+  drive (ext4, NTFS, exFAT), the shell part live, eject during a backup, the wake trigger.
+
+### Encrypted installs
+- "Encrypt system" (Calamares, erase disk, LUKS1 with /boot inside) could not have started: Calamares' fstab step
+  writes /crypto_keyfile.bin into crypttab only if the file exists, and KiteOS ran luksbootkeyfile after it ("none" +
+  keyscript=/bin/cat = no key). Now right after unpackfs, as in Debian. cryptsetup-initramfs was not on the ISO, and
+  cryptsetup came only with calamares-settings-debian, so Calamares' packages step (remove + autoremove per try_remove
+  entry) purged it: that is what ran `apt-get --purge autoremove` on the Fujitsu on 2026-12-13.
+- Both are on kite-base.list.chroot now; installer/disk-encryption (shellprocess@kite-encryption, before "packages")
+  marks them manual and sets UMASK=0077 on encrypted installs, auto on unencrypted ones (removed as before, start-up
+  image unchanged). crypttab options luks,discard,keyscript=/bin/cat. finish-install's fallback EFI pointer runs
+  cryptomount -u first when /boot is encrypted. resume= is the ext4 UUID inside the mapper; cryptroot (local-top) runs
+  before resume (local-premount).
+- kite-system postinst: a crypttab entry -> apt-mark manual cryptsetup cryptsetup-initramfs (every update).
+  kite-storage root_disk, App Centre and Task Manager find the disk under dm-crypt (lsblk -s, sysfs slaves);
+  kite-storage's "this is the internal disk" guard missed it.
+- VM test: input `encrypted` on vm-test.yml and the manual build-iso.yml (never on tags): encrypted install, GRUB
+  passphrase by OCR, checks, hibernate + resume, a Secure Boot start. Artifact vm-test-build-encrypted; screenshots
+  crypt-33-inst-encrypt, 80-crypt-grub-passphrase, 81-crypt-login, 84/85 resume, 86 Secure Boot.
+- Open: GRUB's unlock time on the N4020 (estimated 10-30 s, PBKDF2 calibrated at 2 s on the installing machine);
+  options if it is too slow: a low-iteration key-file slot + key-slot=1, or unencrypted /boot + LUKS2/argon2id.
+
+### Clipboard history, emoji panel, screen reader
+- Super+V: clipboard history, off until "Turn on" (card) or Settings > Keyboard > Clipboard history (shell.ini
+  clipboard_history). One `wl-paste --watch kite-clipboard-hook` while on; last 25 texts (1 MB) / PNGs (5 MB), 0600
+  files in $XDG_RUNTIME_DIR/kite/clipboard/items, never CLIPBOARD_STATE=sensitive; off clears it. Pick = wl-copy
+  --type, then Ctrl+V (Ctrl+Shift+V in terminals, insert.TERMINALS) from the shell's own virtual keyboard
+  (kiteshell/vkbd.py; never the input method).
+- Super+. / Super+;: emoji panel from GTK 3's emoji resource (/org/gtk/libgtk/emoji/en.data), search, groups,
+  Recent (24, ~/.local/state/kite/emoji-recent), skin tones. Typed, not pasted: through kite-osk's input method when it
+  runs ($XDG_RUNTIME_DIR/kite/osk-type), else the shell's virtual keyboard. The clipboard is left alone.
+- Ctrl+Super+Enter: screen reader. Settings > Accessibility installs Orca + espeak-ng (~80 MB, 18 MB download) through
+  pkexec kite-storage install; GSettings screen-reader-enabled is the switch; the shell starts/ends `orca --replace`
+  and starts it at sign-in. Orca is not on the ISO. On Wayfire Orca has no global key grabs: its own Insert commands
+  may only work inside GTK 3 and Qt apps.
+- kite-shell Depends fonts-noto-color-emoji (already on the ISO).
+- **Tried on the Fujitsu:** the virtual keyboard typed "a👍🏽é" into a real GTK window and Ctrl+V pasted; `wl-paste
+  --watch` with the hook stored text and a PNG, a repeat moved to the top. Not tried: the Super+V and Super+. cards in
+  the installed shell, XWayland apps, the kite-osk commit route, Orca.
+
+### Tests and what is left before the release
+- tests/shell: the two known failures only (test_driver_window_data, test_report_name_and_folder: this laptop's
+  driver survey and xdg-user-dirs). New files: test_updates_notify, test_screenshare, test_backup,
+  test_disk_encryption, test_cliphist, test_emoji, test_screenreader. CI test job green (with shellcheck).
+- Before tagging: the CI ISO build + VM test (normal and encrypted) green; the owner installs the CI-built
+  kite-shell/kite-system/kite-storage, signs out and in, and tries Super+V, Super+., screen sharing in Brave, Settings
+  > Backup with a USB stick and the "Updates are ready" card.
