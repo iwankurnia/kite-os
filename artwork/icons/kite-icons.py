@@ -3225,6 +3225,9 @@ brand("telegram org.telegram.desktop telegram-desktop", ("#4CC3F5", "#1E86D4"), 
     line(48.5, 57.5, 62, 47.5, 1.8), cast=False)))
 brand("whatsapp com.ktechpit.whatsie com.rtosta.zapzap whatsapp-desktop com.github.eneshecan.WhatsAppForLinux io.github.tobagin.karere", ("#5BDB7B", "#17A05A"), [
     front(_round_bubble, (29, 28, 80, 80), joined=True), white(HANDSET)])
+_wab_b = (line(48, 41.5, 48, 64.5, 5.4) + line(48, 41.5, 56.5, 41.5, 5.4) + arc(56.5, 47, 5.5, 0, 180, 5.4)   # the B: a stem and two round bowls
+          + line(48, 52.5, 57, 52.5, 5.4) + arc(57, 58.5, 6, 0, 180, 5.4) + line(48, 64.5, 57, 64.5, 5.4))
+brand("whatsapp-business", ("#5BDB7B", "#17A05A"), [front(_round_bubble, (29, 28, 80, 80), joined=True), white(_wab_b)])
 brand("viber com.viber.Viber", ("#9C83F2", "#5F44C4"), [front(_round_bubble, (29, 28, 80, 80), joined=True), white(HANDSET), white(arc(54.5, 50, 12, 10, 80, 3.6))])
 brand("signal-desktop org.signal.Signal signal", ("#6C9CFF", "#2C52D6"), [
     behind("".join(arc(54, 53.5, 24, a, a + 24, 3.8) for a in range(0, 360, 40)), (28, 28, 80, 80), pale=0.1),

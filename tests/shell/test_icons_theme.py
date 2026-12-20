@@ -154,7 +154,7 @@ def test_apps_people_install_have_a_drawing(theme):
     wanted = """brave-browser vscode onlyoffice-desktopeditors org.gnome.SimpleScan gvim firefox google-chrome gimp
 org.inkscape.Inkscape inkscape libreoffice-writer libreoffice-calc libreoffice-impress thunderbird vlc audacity shotwell
 kdenlive keepassxc transmission org.gnome.DiskUtility geany discord steam spotify telegram slack teams zoom dbeaver postman
-docker-desktop brave-cinhimbnkkaeohfgghhklpknlkffjgod-Default brave-hnpfjngllnobngcgfapefoaidbinmjnm-Default""".split()
+docker-desktop brave-cinhimbnkkaeohfgghhklpknlkffjgod-Default brave-hnpfjngllnobngcgfapefoaidbinmjnm-Default whatsapp-business""".split()
     assert not [n for n in wanted if n not in apps]
 
 
