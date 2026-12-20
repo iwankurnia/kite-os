@@ -438,14 +438,16 @@ def test_apt_clean_helper_and_policy():
 
 
 # ------------------------------------------------------------------ page --
-def test_page_builds_and_measures_a_scratch_home(sandbox):
+def test_page_builds_and_measures_a_scratch_home(sandbox, monkeypatch):
     gi = pytest.importorskip("gi")
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk
     if not Gtk.init_check()[0]:
         pytest.skip("no display")
     write(sandbox / "home" / "Pictures" / "a.png", 20000)
-    write(sandbox / "home" / "Downloads" / "old.zip", 20000, age_days=90)
+    write(sandbox / "home" / "Downloads" / "old.zip", 20000)
+    real_time = time.time
+    monkeypatch.setattr(S.time, "time", lambda: real_time() + 40 * 86400)     # looked at 40 days on
     from kitesettings.pages import storage as P
     page = P.Page(None)
     body = page.build()

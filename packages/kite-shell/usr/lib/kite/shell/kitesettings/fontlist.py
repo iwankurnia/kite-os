@@ -16,6 +16,8 @@ from . import looks, widgets  # noqa: E402
 
 SHOWN = 8               # families shown before "Show all"
 SEARCH_MAX = 40         # rows shown for a search
+BATCH = 8               # rows added per main-loop turn after the first SHOWN: each row loads its
+                        # own font, and hundreds at once could hold Settings for a second on an N4020
 
 
 def open_viewer(*args):
@@ -32,6 +34,8 @@ class FontsPanel:
     def __init__(self):
         self.families = []
         self.all_shown = False
+        self.pending = []               # rows still to add, a batch per idle turn
+        self.filler = 0                 # the idle source adding them
         self.search = kiteui.search_entry("Search fonts")
         self.search.connect("search-changed", lambda *_: self.show_rows())
         install = kiteui.pill_button("Install fonts…", icon="list-add-symbolic", compact=True)
@@ -61,12 +65,17 @@ class FontsPanel:
         self.show_rows()
 
     def show_rows(self):
+        self.stop()
         self.card.clear()
         words = self.search.get_text().strip().lower().split()
         found = [f for f in self.families if all(w in f[0].lower() for w in words)]
         limit = SEARCH_MAX if words else (len(found) if self.all_shown else SHOWN)
-        for family, styles, files, readable in found[:limit]:
+        rows = found[:limit]
+        for family, styles, files, readable in rows[:SHOWN]:
             self.card.add_row(self.family_row(family, styles, files, readable))
+        self.pending = list(rows[SHOWN:])
+        if self.pending:
+            self.filler = GLib.idle_add(self.add_batch, priority=GLib.PRIORITY_LOW)
         if not found:
             self.card.add_row(kiteui.Row("No font is called that" if words else "No fonts found"))
         self.card.show_all()
@@ -74,6 +83,24 @@ class FontsPanel:
                             "%d found" % len(found))
         self.more.set_label("Show fewer" if self.all_shown else "Show all %d" % len(found))
         widgets.show(self.more, not words and len(found) > SHOWN)
+
+    def add_batch(self):
+        """The next BATCH rows; the rest on the next idle turn, so drawing
+        and input go on between them."""
+        batch, self.pending = self.pending[:BATCH], self.pending[BATCH:]
+        for family, styles, files, readable in batch:
+            self.card.add_row(self.family_row(family, styles, files, readable)).show_all()
+        if self.pending:
+            return True
+        self.filler = 0
+        return False
+
+    def stop(self):
+        """No more rows of an earlier list (a new search, the page hidden)."""
+        if self.filler:
+            GLib.source_remove(self.filler)
+            self.filler = 0
+        self.pending = []
 
     @staticmethod
     def family_row(family, styles, files, readable=True):

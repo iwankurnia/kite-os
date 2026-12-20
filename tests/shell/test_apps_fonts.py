@@ -391,3 +391,36 @@ def test_viewer_window_says_installed_for_a_copy_of_a_system_font(tmp_path):
     assert win.state_box.get_visible() and not win.install.get_visible() and not win.uninstall.get_visible()
     assert win.state.get_text() == "Installed with KiteOS"
     win.destroy()
+
+
+def test_settings_show_all_adds_rows_a_batch_at_a_time():
+    """Show all with hundreds of families: the first rows at once, the rest
+    a batch per idle turn (each row loads its own font), and a new search
+    stops the old list."""
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import GLib, Gtk
+    if not Gtk.init_check()[0]:
+        pytest.skip("no display")
+    from kitesettings import fontlist
+    families = [("Family %03d" % i, ["Regular"], ["/usr/share/fonts/f%d.ttf" % i], True) for i in range(300)]
+    panel = fontlist.FontsPanel()
+    panel.fill(families)
+    assert len(panel.card.get_children()) == fontlist.SHOWN and not panel.filler
+    panel.toggle_all()
+    assert len(panel.card.get_children()) == fontlist.SHOWN and panel.filler
+    turns = 0
+    while panel.filler and turns < 1000:
+        GLib.MainContext.default().iteration(False)
+        turns += 1
+    assert len(panel.card.get_children()) == 300
+    assert turns >= (300 - fontlist.SHOWN) // fontlist.BATCH
+    panel.toggle_all()                                   # back to SHOWN
+    panel.toggle_all()                                   # again, then a search before it is done
+    panel.search.set_text("123")
+    panel.show_rows()
+    for _ in range(50):
+        GLib.MainContext.default().iteration(False)
+    assert [r.title.get_text() for r in panel.card.get_children()] == ["Family 123"]
+    panel.stop()
+    assert not panel.filler and not panel.pending

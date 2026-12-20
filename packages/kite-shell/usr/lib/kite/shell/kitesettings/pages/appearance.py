@@ -320,6 +320,8 @@ class Page(BasePage):
         kiteui.run_async(lambda: util.run([util.shell_config(), "mode", mode], timeout=30))
 
     def hidden(self):
+        if getattr(self, "fonts", None) is not None:
+            self.fonts.stop()
         if self.mode_monitor is not None:
             self.mode_monitor.cancel()
             self.mode_monitor = None
