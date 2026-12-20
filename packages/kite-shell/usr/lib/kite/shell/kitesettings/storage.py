@@ -147,7 +147,7 @@ class Totals:
         self.files = 0
         self.folders = 0
         self.unreadable = 0
-        self.newest = {}            # bucket -> newest mtime/atime seen (scan(times=True))
+        self.newest = {}            # bucket -> newest change seen (scan(times=True))
 
     def add(self, other):
         self.bytes.update(other.bytes)
@@ -156,6 +156,13 @@ class Totals:
         self.unreadable += other.unreadable
         for key, when in other.newest.items():
             self.newest[key] = max(self.newest.get(key, 0), when)
+
+
+def changed(st):
+    """When a file last changed or arrived: its content (mtime) or its
+    record (ctime: copied, downloaded, renamed). Never the access time:
+    KiteOS mounts its drives noatime, so that says nothing about use."""
+    return max(st.st_mtime, st.st_ctime)
 
 
 def used_bytes(st):
@@ -233,7 +240,7 @@ def _count(totals, key, st, seen, times):
     totals.bytes[key] += used_bytes(st)
     totals.files += 1
     if times:
-        when = max(st.st_mtime, st.st_atime)
+        when = changed(st)
         if when > totals.newest.get(key, 0):
             totals.newest[key] = when
 
@@ -430,8 +437,9 @@ def measure(cancel=None, progress=None, home_dir=None, status_file="/var/lib/dpk
     buckets = {path: key for key, path in user_folders(home_dir).items()}
     cache = cache_home() if home_dir == os.path.normpath(home()) else os.path.join(home_dir, ".cache")
     data = data_home() if home_dir == os.path.normpath(home()) else os.path.join(home_dir, ".local", "share")
-    buckets[os.path.normpath(cache)] = "cache"
-    buckets[os.path.normpath(os.path.join(cache, "thumbnails"))] = "thumbnails"
+    if cache_folder_ok(cache, home_dir):        # not the whole home counted as a cache
+        buckets[os.path.normpath(cache)] = "cache"
+        buckets[os.path.normpath(os.path.join(cache, "thumbnails"))] = "thumbnails"
     buckets[os.path.normpath(os.path.join(data, "Trash"))] = "trash"
     buckets[os.path.normpath(os.path.join(data, "flatpak"))] = "apps_flatpak"
     base = dict(m.parts)
@@ -519,7 +527,16 @@ DAY = 86400
 UNUSED_DAYS = 30
 # caches the desktop itself keeps (Start's icons, the dark icon copies) and
 # the font cache: never offered
-KEEP_CACHES = ("kite", "kite-start", "fontconfig")
+KEEP_CACHES = ("kite", "kite-start", "fontconfig", "tracker", "tracker3")
+KEEP_PREFIXES = ("localsearch",)            # the file search index (Start), however it is named
+# caches known to be made again without loss: ticked. Any other folder is
+# listed unticked (an IDE's local history, a model download, a search index
+# being built can live in ~/.cache too)
+SAFE_CACHES = {
+    "mesa_shader_cache", "mesa_shader_cache_db", "nvidia", "radv_builtin_shaders", "BraveSoftware", "mozilla",
+    "google-chrome", "chromium", "microsoft-edge", "vivaldi", "opera", "thunderbird", "pip", "npm", "yarn",
+    "pnpm", "go-build", "gstreamer-1.0", "appstream", "vlc", "spotify", "typescript", "node-gyp", "deno",
+}
 # what people know a cache folder by; others keep their folder's name
 CACHE_NAMES = {
     "mesa_shader_cache": "Graphics shader cache", "mesa_shader_cache_db": "Graphics shader cache",
@@ -586,7 +603,7 @@ def cache_plans(cache=None, cancel=None, proc="/proc", uid=None):
     except OSError:
         return plans
     for name in names:
-        if name in KEEP_CACHES or name == "thumbnails":
+        if name in KEEP_CACHES or name.startswith(KEEP_PREFIXES) or name == "thumbnails":
             continue
         path = os.path.join(cache, name)
         try:
@@ -597,25 +614,50 @@ def cache_plans(cache=None, cancel=None, proc="/proc", uid=None):
         if not size:
             continue
         busy = name in in_use
+        known = name in SAFE_CACHES
         title = cache_title(name)
-        detail = "In use: close the app first" if busy else ("App cache" if title == name else "App cache: " + name)
-        plans.append(Plan("cache:" + name, title, detail, [path], size, ticked=not busy, busy=busy))
+        if busy:
+            detail = "In use: close the app first"
+        elif known:
+            detail = "App cache" if title == name else "App cache: " + name
+        else:
+            detail = "Not known to be safe to delete: tick it only if you are sure"
+        plans.append(Plan("cache:" + name, title, detail, [path], size, ticked=known and not busy, busy=busy))
     return sorted(plans, key=lambda p: -p.bytes)
 
 
-def temporary_plan(cache=None, archives=None, cancel=None, proc="/proc", uid=None):
+def cache_folder_ok(cache, home_dir=None):
+    """The cache folder may be cleaned only when it is a real folder inside
+    the home, not the home itself, not a link and not elsewhere: an
+    XDG_CACHE_HOME set to the home or to / would offer every folder there as
+    an app cache."""
+    home_dir = os.path.realpath(home_dir or home())
+    try:
+        if os.path.islink(cache) or not os.path.isdir(cache):
+            return False
+        real = os.path.realpath(cache)
+    except OSError:
+        return False
+    return real != home_dir and real.startswith(home_dir.rstrip(os.sep) + os.sep)
+
+
+def temporary_plan(cache=None, archives=None, cancel=None, proc="/proc", uid=None, home_dir=None):
     """[Plan] of the Temporary files clean-up: thumbnails, each app's cache,
-    the app packages apt keeps (a root step)."""
+    the app packages apt keeps (a root step). Thumbnails and caches only
+    when the cache folder is a real one inside the home."""
     cache = os.path.normpath(cache or cache_home())
     archives = archives or apt_archives()
     plans = []
-    thumbs = os.path.join(cache, "thumbnails")
-    if os.path.isdir(thumbs):
+    if not cache_folder_ok(cache, home_dir):
+        cache = None
+    thumbs = os.path.join(cache, "thumbnails") if cache else None
+    if thumbs and os.path.isdir(thumbs) and not os.path.islink(thumbs):
         size = scan(thumbs, cancel=cancel).bytes[""]
         if size:
             plans.append(Plan("thumbnails", "Thumbnails", "Small pictures of your files; made again when needed",
                               [thumbs], size, ticked=True))
-    plans.extend(cache_plans(cache, cancel, proc, uid))
+    if cache:
+        plans.extend(cache_plans(cache, cancel, proc, uid))
     debs = apt_package_files(archives)
     size = sum(used_bytes(os.lstat(p)) for p in debs if os.path.lexists(p))
     if size:
@@ -633,9 +675,10 @@ def apt_package_files(archives=None):
 
 
 def downloads_plan(folder, now=None, days=UNUSED_DAYS, cancel=None):
-    """[Plan] of what is in the Downloads folder and has not been opened or
-    changed for DAYS days (a folder: nothing in it), biggest first. None is
-    ticked: the person ticks them one by one, and they go to the Trash."""
+    """[Plan] of what is in the Downloads folder and has not changed (nor
+    arrived) for DAYS days (a folder: nothing in it), biggest first. Whether
+    it was opened cannot be known (noatime). None is ticked: the person ticks
+    them one by one, and they go to the Trash."""
     now = time.time() if now is None else now
     limit = now - days * DAY
     plans = []
@@ -650,9 +693,9 @@ def downloads_plan(folder, now=None, days=UNUSED_DAYS, cancel=None):
             continue
         if stat.S_ISDIR(st.st_mode):
             t = scan(entry.path, cancel=cancel, times=True)
-            size, newest = t.bytes[""], max(t.newest.get("", 0), st.st_mtime)
+            size, newest = t.bytes[""], max(t.newest.get("", 0), changed(st))
         else:
-            size, newest = used_bytes(st), max(st.st_mtime, st.st_atime)
+            size, newest = used_bytes(st), changed(st)
         if newest < limit:
             plans.append(Plan("download:" + entry.name, entry.name, "folder" if stat.S_ISDIR(st.st_mode) else "file",
                               [entry.path], size, when=newest))

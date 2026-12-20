@@ -404,10 +404,10 @@ class Page(BasePage):
         self.trash_button.set_sensitive(trash > 0)
         unused = self.extras.get("downloads") or []
         if unused:
-            self.unused_row.set_subtitle("%d in Downloads not opened for %d days, %s" % (
+            self.unused_row.set_subtitle("%d in Downloads not changed for %d days, %s" % (
                 len(unused), storage.UNUSED_DAYS, size_words(sum(p.bytes for p in unused))))
         else:
-            self.unused_row.set_subtitle("Nothing in Downloads has gone unused for %d days" % storage.UNUSED_DAYS)
+            self.unused_row.set_subtitle("Nothing in Downloads is older than %d days" % storage.UNUSED_DAYS)
         self.unused_button.set_sensitive(bool(unused))
         flatpak = self.extras.get("flatpak")
         widgets.show(self.flatpak_row, flatpak is not None)
@@ -448,8 +448,8 @@ class Page(BasePage):
 
         def done(plans):
             chosen = choose_plans(self.window, "Large or unused files",
-                                  "These have not been opened or changed in Downloads for %d days. Tick the ones "
-                                  "you no longer need: they go to the Trash." % storage.UNUSED_DAYS,
+                                  "These came to Downloads, or last changed, more than %d days ago. Tick the "
+                                  "ones you no longer need: they go to the Trash." % storage.UNUSED_DAYS,
                                   plans, "Move to Trash", destructive=False)
             if chosen:
                 self.clean(chosen)
@@ -771,7 +771,7 @@ def choose_plans(parent, title, text, plans, ok, destructive=True):
         tick.connect("toggled", update)
         detail = plan.detail
         if plan.when:
-            detail = "Last used %s" % when_words(plan.when)
+            detail = "Downloaded or changed %s" % when_words(plan.when)
         line = Gtk.Box(spacing=12)
         kiteui.add_class(line, "kite-row")
         line.pack_start(tick, False, False, 0)

@@ -117,15 +117,45 @@ def test_scan_counts_a_hard_link_once(tmp_path):
     assert t2.files == 0
 
 
+def scan_as_nobody(folder):
+    """S.scan(FOLDER) run by an account that cannot read everything: this
+    one, or nobody when the tests run as root (CI), in a child process that
+    enters FOLDER first (its parents may be closed to nobody) and drops root."""
+    if os.geteuid() != 0:
+        return S.scan(folder)
+    import json
+    import pwd
+    who = pwd.getpwnam("nobody")
+    read, write_end = os.pipe()
+    pid = os.fork()
+    if pid == 0:                                    # the child: never returns
+        try:
+            os.close(read)
+            os.chdir(folder)
+            os.setgroups([])
+            os.setgid(who.pw_gid)
+            os.setuid(who.pw_uid)
+            t = S.scan(".")
+            os.write(write_end, json.dumps([t.unreadable, t.files]).encode())
+        finally:
+            os._exit(0)
+    os.close(write_end)
+    with os.fdopen(read) as f:
+        data = f.read()
+    os.waitpid(pid, 0)
+    unreadable, files = json.loads(data)
+    return types.SimpleNamespace(unreadable=unreadable, files=files)
+
+
 def test_scan_skips_unreadable_folders(tmp_path):
-    if os.geteuid() == 0:
-        pytest.skip("root reads every folder")
     write(tmp_path / "d" / "ok.txt", 100)
     locked = tmp_path / "d" / "locked"
     write(locked / "secret.txt", 100)
+    os.chmod(str(tmp_path / "d"), 0o755)
+    os.chmod(str(tmp_path / "d" / "ok.txt"), 0o644)
     os.chmod(str(locked), 0)
     try:
-        t = S.scan(str(tmp_path / "d"))
+        t = scan_as_nobody(str(tmp_path / "d"))
     finally:
         os.chmod(str(locked), 0o755)
     assert t.unreadable == 1 and t.files == 1
@@ -263,16 +293,18 @@ def test_swap_files(tmp_path):
 
 # --------------------------------------------------------------- clean-up --
 def test_downloads_plan_lists_only_old_things_unticked(sandbox):
+    """Looked at from 40 days on: what came now is old by then, what has a
+    (future) change time is not."""
     dl = sandbox / "home" / "Downloads"
-    write(dl / "old.iso", 50000, age_days=45)
-    write(dl / "new.pdf", 1000, age_days=2)
-    write(dl / "old-folder" / "a.txt", 3000, age_days=60)
-    write(dl / "mixed" / "old.txt", 3000, age_days=60)
-    write(dl / "mixed" / "fresh.txt", 3000, age_days=1)
-    old = time.time() - 60 * 86400
-    for folder in ("old-folder", "mixed"):
-        os.utime(str(dl / folder), (old, old))
-    plans = S.downloads_plan(str(dl))
+    later = time.time() + 40 * 86400
+    write(dl / "old.iso", 50000)
+    fresh = write(dl / "new.pdf", 1000)
+    os.utime(fresh, (later, later - 2 * 86400))
+    write(dl / "old-folder" / "a.txt", 3000)
+    write(dl / "mixed" / "old.txt", 3000)
+    recent = write(dl / "mixed" / "fresh.txt", 3000)
+    os.utime(recent, (later, later - 86400))
+    plans = S.downloads_plan(str(dl), now=later)
     assert [p.title for p in plans] == ["old.iso", "old-folder"]
     assert not any(p.ticked for p in plans)
     assert all(p.when and not p.needs_root for p in plans)
@@ -283,11 +315,27 @@ def test_downloads_plan_lists_only_old_things_unticked(sandbox):
     assert os.path.exists(str(dl / "old.iso"))
 
 
+def test_downloads_age_is_when_it_changed_or_came_never_when_it_was_read(sandbox):
+    """KiteOS mounts its drives noatime: the access time is about when a
+    file was made, so it cannot say "not opened". A file downloaded today
+    with an old date of its own (wget keeps the server's) is new; a file
+    read today but unchanged for 45 days is old."""
+    dl = sandbox / "home" / "Downloads"
+    kept_date = write(dl / "server-dated.tar", 1000)
+    long_ago = time.time() - 100 * 86400
+    os.utime(kept_date, (long_ago, long_ago))           # its ctime is now: it arrived today
+    assert S.downloads_plan(str(dl)) == []
+    later = time.time() + 45 * 86400
+    os.utime(kept_date, (later, long_ago))              # "read" on the day we look from
+    assert [p.title for p in S.downloads_plan(str(dl), now=later)] == ["server-dated.tar"]
+
+
 def test_temporary_plan_and_running_apps(sandbox, tmp_path):
     cache = sandbox / "home" / ".cache"
     write(cache / "thumbnails" / "normal" / "a.png", 4000)
     write(cache / "busyapp" / "db", 6000)
-    write(cache / "idleapp" / "blob", 9000)
+    write(cache / "pip" / "blob", 9000)                        # known to be made again: ticked
+    write(cache / "idleapp" / "blob", 9000)                    # not known: listed, not ticked
     write(cache / "kite" / "icons", 9000)                      # the desktop's own: never offered
     write(cache / "fontconfig" / "x.cache", 9000)
     write(sandbox / "apt-archives" / "pkg_1_all.deb", 5000)
@@ -298,16 +346,50 @@ def test_temporary_plan_and_running_apps(sandbox, tmp_path):
     os.symlink(str(cache / "busyapp" / "db"), str(proc / "123" / "fd" / "3"))
     (proc / "123" / "maps").write_text("7f00-7f01 r--p 0 08:02 1 /usr/lib/libc.so.6\n")
     plans = {p.key: p for p in S.temporary_plan(proc=str(proc), uid=os.getuid())}
-    assert set(plans) == {"thumbnails", "cache:busyapp", "cache:idleapp", "apt"}
+    assert set(plans) == {"thumbnails", "cache:busyapp", "cache:pip", "cache:idleapp", "apt"}
     assert plans["cache:busyapp"].busy and not plans["cache:busyapp"].ticked
-    assert plans["cache:idleapp"].ticked and plans["thumbnails"].ticked
+    assert plans["cache:pip"].ticked and plans["thumbnails"].ticked and not plans["cache:idleapp"].ticked
     assert plans["apt"].needs_root and plans["apt"].paths == [str(sandbox / "apt-archives" / "pkg_1_all.deb")]
-    problems = S.run_plans([plans["thumbnails"], plans["cache:idleapp"], plans["apt"]])
+    problems = S.run_plans([plans["thumbnails"], plans["cache:pip"], plans["apt"]])
     assert problems == []
     assert os.path.isdir(str(cache / "thumbnails")) and not os.listdir(str(cache / "thumbnails"))
-    assert not os.path.exists(str(cache / "idleapp"))
+    assert not os.path.exists(str(cache / "pip")) and os.path.exists(str(cache / "idleapp" / "blob"))
     assert os.path.exists(str(cache / "busyapp" / "db")) and os.path.exists(str(cache / "kite" / "icons"))
     assert os.path.exists(str(sandbox / "apt-archives" / "pkg_1_all.deb"))     # the root step is separate
+
+
+def test_only_known_caches_are_ticked_and_the_search_index_is_kept(sandbox, tmp_path):
+    cache = sandbox / "home" / ".cache"
+    for name in ("JetBrains", "huggingface", "ms-playwright", "BraveSoftware", "mesa_shader_cache", "tracker3",
+                 "localsearch", "localsearch-3", "kite-start"):
+        write(cache / name / "data", 5000)
+    (tmp_path / "proc").mkdir()
+    plans = {p.key[6:]: p for p in S.temporary_plan(proc=str(tmp_path / "proc")) if p.key.startswith("cache:")}
+    assert set(plans) == {"JetBrains", "huggingface", "ms-playwright", "BraveSoftware", "mesa_shader_cache"}
+    assert {n for n, p in plans.items() if p.ticked} == {"BraveSoftware", "mesa_shader_cache"}
+    assert "Not known to be safe" in plans["huggingface"].detail
+
+
+@pytest.mark.parametrize("where", ["home", "outside", "link"])
+def test_a_cache_folder_that_is_not_inside_the_home_is_not_cleaned(sandbox, tmp_path, monkeypatch, where):
+    """XDG_CACHE_HOME set to the home (or outside it, or a link) would offer
+    every folder there as an app cache."""
+    home = sandbox / "home"
+    write(home / "Documents" / "thesis.odt", 5000)
+    write(home / "Projects" / "code.py", 5000)
+    outside = tmp_path / "elsewhere"
+    write(outside / "Photos" / "a.jpg", 5000)
+    target = {"home": home, "outside": outside, "link": home / "cache-link"}[where]
+    if where == "link":
+        os.symlink(str(outside), str(target))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(target))
+    (tmp_path / "proc").mkdir()
+    plans = S.temporary_plan(proc=str(tmp_path / "proc"))
+    assert [p for p in plans if p.key.startswith("cache:") or p.key == "thumbnails"] == []
+    assert not S.cache_folder_ok(str(target)) and S.cache_folder_ok(str(sandbox / "home" / ".cache"))
+    if where == "home":
+        m = S.measure(status_file=str(tmp_path / "no-status"), flatpak=[], every=0)
+        assert m.parts["cache"] == 0 and m.parts["documents"] > 0 and m.parts["other"] > 0
 
 
 def test_trash_plan_and_emptying(sandbox):
