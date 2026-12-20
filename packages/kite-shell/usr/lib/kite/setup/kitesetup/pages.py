@@ -89,7 +89,7 @@ class Page:
 # ------------------------------------------------------------- region --
 class RegionPage(Page):
     id = "region"
-    icons = ["preferences-desktop-locale-symbolic", "globe-symbolic", "emblem-web-symbolic"]
+    icons = ["preferences-desktop-locale-symbolic", "globe-symbolic"]
     title = "Is this the right country or region?"
     text = "It sets the time zone and how dates and numbers look."
     back = False
@@ -99,7 +99,7 @@ class RegionPage(Page):
         items = [(code, name, None, code) for code, name in world.sorted_countries(names)]
         chosen = self.app.state.get("country") or self.app.guess_country()
         self.chooser = view.Chooser("Search countries", items, chosen, self.on_choose,
-                                    chosen_icon=["mark-location-symbolic", "find-location-symbolic"])
+                                    chosen_icon=["mark-location-symbolic"])
         self.chooser.search.connect("activate", self.on_enter)
         return self.chooser
 
@@ -500,7 +500,7 @@ class NetworkPage(Page):
             self.list.add(row)
         if self.devices.get("wifi") or self.found:
             hidden = view.PickRow("hidden", "Hidden network", None,
-                                  ["network-wireless-hidden-symbolic", "network-wireless-offline-symbolic"],
+                                  ["network-wireless-offline-symbolic"],
                                   end=ui.icon_image("go-next-symbolic", 16))
             self.list.add(hidden)
         self.list.show_all()
@@ -972,7 +972,7 @@ EXTRAS = (
 class ExtrasPage(Page):
     id = "extras"
     dot = 6
-    icons = ["application-x-addon-symbolic", "system-software-install-symbolic"]
+    icons = ["system-software-install-symbolic"]
     title = "Add KiteOS extras?"
     text = "Ticked ones suit this computer. All of them can be added or removed later in App Centre."
     skip = "Skip"
