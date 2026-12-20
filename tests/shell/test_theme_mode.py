@@ -243,6 +243,10 @@ def accent(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
     monkeypatch.setenv("KITE_SESSION", "wayland")
     monkeypatch.setenv("KITE_ACCENT_PRUNE_AFTER", "0")
+    # the mirror for Flatpak apps (never the real ~/.themes) and the system
+    # themes it may copy from (the stand-in Fluent-Light above)
+    monkeypatch.setenv("KITE_SANDBOX_THEMES", str(tmp_path / "home-themes"))
+    monkeypatch.setenv("KITE_SYSTEM_THEMES", str(tmp_path))
     module = load_script("kite_accent_theme_mode", ACCENT)
     settings = {"gtk-theme": "Fluent-Light", "color-scheme": "default", "accent-color": "blue"}
 

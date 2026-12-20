@@ -816,7 +816,9 @@ cmd_update() {
         log "updating Flatpak apps…"
         if "$FLATPAK" update --system -y; then
             fp_drop_unused
+            fp_recount
         else
+            fp_recount                  # some may have been updated
             # Debian's part is done: say what was not, and do not fail it all
             # (App Centre shows this line in its progress area)
             printf 'kite-storage: partial: %s\n' "The system and Debian's apps are updated, but Flathub's apps could not be updated (is Flathub reachable?). Try again later."
@@ -857,8 +859,15 @@ cmd_remove() {
 # (--noninteractive prints one line per part and no percentages).
 FLATPAK=${KITE_FLATPAK:-flatpak}
 FLATPAK_REMOTE=flathub
+# kite-system's count of waiting updates ("Updates are ready"): after every
+# Flatpak change it takes what was updated or removed off Flathub's list
+# (local only, no network).
+UPDATES_COUNT=${KITE_UPDATES_COUNT:-/usr/lib/kite/kite-updates-count}
 
 have_flatpak() { command -v "$FLATPAK" >/dev/null 2>&1; }
+fp_recount() {
+    if [ -x "$UPDATES_COUNT" ]; then "$UPDATES_COUNT" >/dev/null 2>&1 || true; fi
+}
 need_flatpak() { have_flatpak || die "Flatpak is not installed (the flatpak package)"; }
 
 # An app ID (com.spotify.Client) or a ref (app/com.spotify.Client/x86_64/stable):
@@ -935,6 +944,7 @@ cmd_flatpak_install() {
             fp_valid_ref "$what" || die "not a Flatpak app: $what"
             "$FLATPAK" install --system -y --or-update "$remote" "$what" ;;
     esac
+    fp_recount
     log "done."
 }
 
@@ -951,6 +961,7 @@ cmd_flatpak_remove() {
     # Its settings and files (~/.var/app/ID) are kept, as apt keeps them.
     "$FLATPAK" uninstall --system -y --app "${ids[@]}"
     fp_drop_unused
+    fp_recount
     log "removed: ${ids[*]}"
 }
 
@@ -964,6 +975,7 @@ cmd_flatpak_update() {
     done
     "$FLATPAK" update --system -y "$@"
     fp_drop_unused
+    fp_recount
     log "Flatpak apps are up to date."
 }
 
@@ -986,6 +998,7 @@ cmd_flatpak_clean() {
     need_root
     have_flatpak || return 0
     "$FLATPAK" uninstall --system -y --unused
+    fp_recount
 }
 
 main() {

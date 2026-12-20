@@ -552,12 +552,17 @@ def ks(tmp_path):
         t.chmod(0o755)
     log = tmp_path / "log"
     log.write_text("")
+    # kite-system's counter of waiting updates, stood in for: its runs go in
+    # their own log (tmp_path / "recounts")
+    counter = bindir / "kite-updates-count"
+    counter.write_text('#!/bin/sh\necho "recount $*" >> "%s"\n' % (tmp_path / "recounts"))
+    counter.chmod(0o755)
 
     def run(*args, root=True, env=None, stdin=""):
         e = {"PATH": "%s:/usr/bin:/bin" % bindir, "HOME": str(tmp_path), "FAKE_LOG": str(log),
              "KITE_STORAGE_CONF": str(tmp_path / "none.conf"), "KITE_STATE_DIR": str(tmp_path / "state"),
              "LANG": "C.UTF-8", "KS_UNDER_TEST": KS, "KITE_APP_CENTRE": AC, "TMPDIR": str(tmp_path),
-             "KITE_FLATPAK_TMP": str(tmp_path)}
+             "KITE_FLATPAK_TMP": str(tmp_path), "KITE_UPDATES_COUNT": str(counter)}
         e.update(env or {})
         # sourced (its own main does not run then: $0 is not the script), the
         # root check stood in for, then its main
@@ -707,6 +712,40 @@ def test_ks_update_all_includes_flatpak_only_when_there_are_apps(ks):
     log.write_text("")
     assert run("update", env={"FAKE_HAVE_APPS": "1"}).returncode == 0
     assert "update --system -y" in calls(log) and calls(log)[-1] == "uninstall --system -y --unused"
+
+
+def recounts(tmp_path):
+    path = tmp_path / "recounts"
+    return path.read_text().splitlines() if path.exists() else []
+
+
+@pytest.mark.parametrize("cmd", [["flatpak-install", "org.x.Y"], ["flatpak-remove", "org.x.Y"],
+                                 ["flatpak-update"], ["flatpak-update", "org.x.Y"], ["flatpak-clean"]])
+def test_ks_flatpak_changes_recount_the_waiting_updates(ks, tmp_path, cmd):
+    """After every Flatpak change, kite-system's counter takes what was
+    updated or removed off Flathub's list ("Updates are ready"), with no
+    options: its local recount, never the network check."""
+    run, _log = ks
+    assert run(*cmd).returncode == 0
+    assert recounts(tmp_path) == ["recount "]
+
+
+def test_ks_update_all_recounts_after_flatpak_even_when_it_fails(ks, tmp_path):
+    run, _log = ks
+    assert run("update").returncode == 0
+    assert recounts(tmp_path) == []                         # no Flatpak apps: nothing of Flathub's changed
+    assert run("update", env={"FAKE_HAVE_APPS": "1"}).returncode == 0
+    assert recounts(tmp_path) == ["recount "]
+    r = run("update", env={"FAKE_HAVE_APPS": "1", "FAKE_UPDATE_RC": "1"})
+    assert r.returncode == 0 and "partial:" in r.stdout
+    assert recounts(tmp_path) == ["recount ", "recount "]
+
+
+def test_ks_flatpak_failure_does_not_recount_and_missing_counter_is_fine(ks, tmp_path):
+    run, _log = ks
+    assert run("flatpak-install", "org.x.Y", env={"FAKE_RC": "1"}).returncode != 0
+    assert recounts(tmp_path) == []
+    assert run("flatpak-clean", env={"KITE_UPDATES_COUNT": str(tmp_path / "none")}).returncode == 0
 
 
 def test_ks_help_documents_the_contract():

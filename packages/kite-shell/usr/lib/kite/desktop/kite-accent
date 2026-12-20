@@ -44,6 +44,18 @@ up). libadwaita apps read no GTK theme: ~/.config/gtk-4.0/kite-colours.css
 exact accent for the mode and, in mixed mode, dark title bars (gtk4_colours).
 The copy is only written again when the colour or the mode changed.
 
+Flathub's apps (owner, 2026-12-21) live in a sandbox that sees neither
+~/.local/share/themes nor /usr/share/themes, so a GTK 3 app there was Adwaita
+blue. Every copy in use is mirrored in ~/.themes (where GTK 3 also looks, and
+the one folder kite-storage's Flatpak override lets every Flatpak app read):
+its style sheets linked or copied, and the pictures it links from Fluent copied
+once into ~/.themes/.kiteos-files (about 1.5 MB), so nothing in it points
+outside ~/.themes. GTK 3 apps in a sandbox take the theme's name from the
+settings portal, so they switch with the desktop. libadwaita apps there take
+the exact accent from the portal instead: the light-base accent is written to
+~/.config/kite/accent-colour, which kite-shell's back end (kiteshell/portal.py)
+gives out as org.freedesktop.appearance accent-color.
+
 Started at login and whenever the wallpaper changes by kite-accent-watch.
 Nothing happens to the theme while the account uses one other than
 Fluent-Light (or one of these copies): a theme chosen in Settings is left
@@ -69,6 +81,12 @@ DATA = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
 THEMES = os.path.join(DATA, "themes")
 CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 STATE = os.path.join(CONFIG, "kite", "accent")
+PORTAL_ACCENT = os.path.join(CONFIG, "kite", "accent-colour")     # kite-shell's settings portal reads it
+# The mirror for Flatpak apps (see above): ~/.themes, and the copies of what
+# the themes link to outside it.
+SANDBOX = os.environ.get("KITE_SANDBOX_THEMES") or os.path.join(os.path.expanduser("~"), ".themes")
+SANDBOX_FILES = ".kiteos-files"
+SYSTEM_THEMES = os.environ.get("KITE_SYSTEM_THEMES", "/usr/share/themes")
 LIGHT_SLOTS = ("KiteOS-Accent-A", "KiteOS-Accent-B")
 DARK_SLOTS = ("KiteOS-Accent-Dark-A", "KiteOS-Accent-Dark-B")
 SLOTS = LIGHT_SLOTS + DARK_SLOTS
@@ -748,6 +766,133 @@ def qt_only():
     write_qt_colours(accent, thememode.apps_scheme(mode()) == "dark")
 
 
+def write_portal_accent(accent, path=None):
+    """~/.config/kite/accent-colour: the light-base accent as #rrggbb, for
+    the settings portal (kite-shell); written only when it changes."""
+    path = path or PORTAL_ACCENT
+    text = hexc(accent) + "\n"
+    try:
+        with open(path) as f:
+            if f.read() == text:
+                return False
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w") as f:
+        f.write(text)
+    os.replace(path + ".new", path)
+    return True
+
+
+# ------------------------------------------------- the mirror for Flatpak --
+
+def same_file(a, b):
+    try:
+        if os.path.samefile(a, b):
+            return True
+        sa, sb = os.stat(a), os.stat(b)
+    except OSError:
+        return False
+    return sa.st_size == sb.st_size and int(sa.st_mtime) == int(sb.st_mtime)
+
+
+def put_file(src, dst):
+    """DST the same as the file SRC: a hard link where it can be (the copy
+    costs no room), else a copy; nothing done when it already is."""
+    import filecmp
+    import shutil
+    try:
+        if not os.path.islink(dst) and (os.path.samefile(src, dst) or filecmp.cmp(src, dst, shallow=False)):
+            return False
+    except OSError:
+        pass
+    tmp = dst + ".new"
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    try:
+        os.link(src, tmp)
+    except OSError:
+        shutil.copy2(src, tmp)
+    os.replace(tmp, dst)
+    return True
+
+
+def shared_copy(target, root=None):
+    """A copy inside the mirror of TARGET, a file or folder of a system theme
+    (/usr/share/themes/...), brought up to date; its path, or None for
+    anything else (nothing outside the system themes is copied)."""
+    import shutil
+    root = root or SANDBOX
+    real = os.path.realpath(target)
+    system = os.path.realpath(SYSTEM_THEMES)
+    if not real.startswith(system + os.sep) or not os.path.exists(real):
+        return None
+    dest = os.path.join(root, SANDBOX_FILES, os.path.relpath(real, system))
+    if os.path.isfile(real):
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        if not same_file(real, dest):
+            shutil.copy2(real, dest + ".new")
+            os.replace(dest + ".new", dest)
+        return dest
+    for folder, dirs, files in os.walk(real):
+        out = os.path.join(dest, os.path.relpath(folder, real))
+        os.makedirs(out, exist_ok=True)
+        for name in files:
+            src = os.path.join(folder, name)
+            if not os.path.isfile(src):
+                continue
+            if not same_file(src, os.path.join(out, name)):
+                shutil.copy2(src, os.path.join(out, name) + ".new")
+                os.replace(os.path.join(out, name) + ".new", os.path.join(out, name))
+    return dest
+
+
+def mirror(slot, root=None):
+    """~/.themes/SLOT, made from the copy SLOT so that a sandbox that sees
+    only ~/.themes has all of it: style sheets and index.theme linked (or
+    copied), what they link from the system themes copied once into
+    .kiteos-files and linked by a relative path. GTK 2's part is left out
+    (no Flatpak app uses it). True when anything was written."""
+    root = root or SANDBOX
+    src = os.path.join(THEMES, slot)
+    if not os.path.isdir(src):
+        return False
+    if os.path.lexists(root) and not os.path.isdir(root):
+        print("kite-accent: %s is not a folder: no theme for Flatpak apps" % root, file=sys.stderr)
+        return False
+    dst = os.path.join(root, slot)
+    changed = False
+    os.makedirs(dst, exist_ok=True)
+    if os.path.isfile(os.path.join(src, "index.theme")):
+        changed |= put_file(os.path.join(src, "index.theme"), os.path.join(dst, "index.theme"))
+    for gtk in ("gtk-3.0", "gtk-4.0"):
+        s_dir, d_dir = os.path.join(src, gtk), os.path.join(dst, gtk)
+        if not os.path.isdir(s_dir):
+            continue
+        os.makedirs(d_dir, exist_ok=True)
+        for name in os.listdir(s_dir):
+            s_path, d_path = os.path.join(s_dir, name), os.path.join(d_dir, name)
+            if os.path.islink(s_path):
+                copy = shared_copy(os.readlink(s_path) if os.path.isabs(os.readlink(s_path))
+                                   else os.path.join(s_dir, os.readlink(s_path)), root)
+                if copy is None:
+                    continue
+                link = os.path.relpath(copy, d_dir)
+                if not (os.path.islink(d_path) and os.readlink(d_path) == link):
+                    if os.path.isdir(d_path) and not os.path.islink(d_path):
+                        import shutil
+                        shutil.rmtree(d_path)
+                    elif os.path.lexists(d_path):
+                        os.unlink(d_path)
+                    os.symlink(link, d_path)
+                    changed = True
+            elif os.path.isfile(s_path):
+                changed |= put_file(s_path, d_path)
+    return changed
+
+
 def colour_scheme(dark, accent, slot=None, mixed=False):
     """What apps that do not read the GTK theme follow: GSettings
     color-scheme (libadwaita, the settings portal, Chromium and Electron),
@@ -756,6 +901,7 @@ def colour_scheme(dark, accent, slot=None, mixed=False):
     prefer-dark for GTK 3 (and the theme name, when it is one of ours)."""
     if not WAYLAND:
         return
+    write_portal_accent(accent)
     write_gtk4_colours(accent, dark, mixed)
     write_qt_colours(accent, dark)
     want = "prefer-dark" if dark else "default"
@@ -807,11 +953,13 @@ def apply(accent, picture, lock=None):
             if f.read().strip() == state and current in slots \
                     and os.path.isdir(os.path.join(THEMES, current)):
                 colour_scheme(dark, accent, current, mixed)
+                mirror(current)
                 return "unchanged: %s" % hexc(accent)
     except OSError:
         pass
     slot = slots[1] if current == slots[0] else slots[0]
     write_theme(slot, accent, dark, mixed)
+    mirror(slot)            # before the switch: a Flatpak app finds it at once
     # the theme and the colour scheme together, so every kind of app turns at once
     theme_name(slot)
     colour_scheme(dark, accent, slot, mixed)
@@ -829,17 +977,19 @@ def apply(accent, picture, lock=None):
     for other in SLOTS:
         if other not in (slot, in_use):
             prune(other)
+            prune(other, SANDBOX)
     unlock(lock)
     return "accent %s%s from %s" % (hexc(accent), " (dark %s)" % hexc(thememode.dark_accent(accent))
                                     if dark else "", picture or "no wallpaper")
 
 
-def prune(slot):
+def prune(slot, root=None):
     """Empty the copy no longer in use, so Settings > Appearance lists only
     the one in use; keep its links to Fluent's images, which apps that were
-    running may still load a check box or radio button picture from."""
+    running may still load a check box or radio button picture from. ROOT:
+    the themes folder (the mirror for Flatpak apps: SANDBOX)."""
     import shutil
-    path = os.path.join(THEMES, slot)
+    path = os.path.join(root or THEMES, slot)
     if not os.path.isdir(path):
         return
     for name in os.listdir(path):

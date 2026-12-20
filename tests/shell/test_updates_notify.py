@@ -39,6 +39,8 @@ def uc(tmp_path, monkeypatch):
     monkeypatch.setenv("KITE_POWER_STATE", str(tmp_path / "power"))
     monkeypatch.setenv("KITE_SYSTEMD_DIR", str(tmp_path / "no-systemd"))
     monkeypatch.setenv("KITE_UPDATE_BIN", str(tmp_path / "kite-update"))
+    monkeypatch.setenv("KITE_FLATPAK_BIN", str(tmp_path / "flatpak"))
+    monkeypatch.setenv("KITE_FLATPAK_DIR", str(tmp_path / "flatpak-home"))      # no Flatpak app unless a test adds one
     monkeypatch.delenv("KITE_UPDATES_FORCE", raising=False)
     m = load(COUNTER, "kite_updates_count")
     monkeypatch.setattr(m, "metered", lambda: False)
@@ -222,6 +224,163 @@ def test_release_check_is_started_apart_from_apt(uc):
     argv = run.calls[0]
     assert argv[:2] == ["systemd-run", "--no-block"] and argv[-1] == "--release"
     assert "--collect" in argv and "RuntimeMaxSec=%d" % uc.RELEASE_LIMIT in argv
+
+
+# ------------------------------------------------------------- Flathub --
+
+GIMP = "app/org.gimp.GIMP/x86_64/stable"
+GNOME = "runtime/org.gnome.Platform/x86_64/49"
+OLD_GIMP, NEW_GIMP = "a" * 64, "b" * 64
+OLD_GNOME, NEW_GNOME = "c" * 64, "d" * 64
+
+
+def flatpak_home(tmp_path, *apps):
+    """The system installation's app folders and launchers, for APPS
+    ((id, Name) pairs)."""
+    home = tmp_path / "flatpak-home"
+    (home / "app").mkdir(parents=True, exist_ok=True)
+    launchers = home / "exports" / "share" / "applications"
+    launchers.mkdir(parents=True, exist_ok=True)
+    for app_id, name in apps:
+        (home / "app" / app_id).mkdir(exist_ok=True)
+        (launchers / (app_id + ".desktop")).write_text(
+            "[Desktop Action new]\nName=New Window\n\n" if app_id.endswith("Odd") else
+            "[Desktop Entry]\nType=Application\nName=%s\nName[de]=Anders\n[Desktop Action x]\nName=No\n" % name)
+    return home
+
+
+class Flatpak:
+    """Stands in for kite-update and flatpak: ANSWERS maps the first words of
+    a command to (stdout, return code)."""
+
+    def __init__(self, tmp_path, answers):
+        self.prefix = {str(tmp_path / "kite-update"): "kite-update", str(tmp_path / "flatpak"): "flatpak"}
+        self.answers, self.calls = answers, []
+
+    def __call__(self, argv, **kw):
+        words = " ".join([self.prefix.get(argv[0], argv[0])] + list(argv[1:]))
+        self.calls.append(words)
+        assert kw.get("env", {}).get("LC_ALL", "C.UTF-8") == "C.UTF-8"
+        for start, (out, rc) in self.answers.items():
+            if words.startswith(start):
+                r = Ran(out, rc)
+                r.stderr = "" if rc == 0 else "error: Unable to load summary from remote flathub: Could not resolve host"
+                return r
+        raise AssertionError("unexpected: " + words)
+
+
+CURRENT = ('{"state": "current", "tag": "v2.7.0", "packages": []}', 0)
+REMOTE_LS = "flatpak remote-ls --system --updates --columns=ref,version,commit:f"
+LIST = "flatpak list --system --columns=ref,active:f"
+
+
+def test_flatpak_parsers(uc):
+    text = "%s\t3.0.6\t%s\n%s\t\t%s\n\nnot a ref\t1\tx\n%s\t3.0.6\t%s\n" % (
+        GIMP, NEW_GIMP, GNOME, NEW_GNOME, GIMP, NEW_GIMP)
+    assert uc.parse_flatpak_updates(text) == [
+        {"ref": GIMP, "version": "3.0.6", "commit": NEW_GIMP, "runtime": False},
+        {"ref": GNOME, "version": "", "commit": NEW_GNOME, "runtime": True}]
+    assert uc.parse_flatpak_list("%s\t%s\n%s\t%s\nOdd\tx\n" % (GIMP, OLD_GIMP, GNOME, OLD_GNOME)) == {
+        GIMP: OLD_GIMP, GNOME: OLD_GNOME}
+    assert uc.same_commit(NEW_GIMP, NEW_GIMP[:12]) and not uc.same_commit(NEW_GIMP, OLD_GIMP)
+    assert not uc.same_commit("", "") and not uc.same_commit("abc", "abc")        # too short to tell
+
+
+def test_flatpak_names_come_from_the_launchers(uc, tmp_path):
+    flatpak_home(tmp_path, ("org.gimp.GIMP", "GNU Image Manipulation Program"), ("org.x.Odd", ""))
+    assert uc.flatpak_name(GIMP) == "GNU Image Manipulation Program"
+    assert uc.flatpak_name("app/org.x.Odd/x86_64/stable") == "Odd"          # no [Desktop Entry] Name
+    assert uc.flatpak_name("app/org.y.Gone/x86_64/stable") == "Gone"        # no launcher
+    assert uc.flatpak_name(GNOME) == ""
+
+
+def test_no_flatpak_app_no_flatpak_at_all(uc, tmp_path):
+    run = Flatpak(tmp_path, {"kite-update": CURRENT})
+    assert uc.release_check(now=500, run=run) is True
+    assert run.calls == ["kite-update --check --json"]
+    assert "flatpak" not in json.loads((tmp_path / "lib" / "updates.json").read_text())
+    (tmp_path / "flatpak-home" / "app").mkdir(parents=True)               # Flatpak, no app: the same
+    assert uc.release_check(now=600, run=run) is True and len(run.calls) == 2
+    assert uc.count(now=700, rows=[], run=run) is True and len(run.calls) == 2
+
+
+def test_release_check_asks_flathub_and_count_drops_what_was_updated(uc, tmp_path):
+    flatpak_home(tmp_path, ("org.gimp.GIMP", "GIMP"))
+    path = tmp_path / "lib" / "updates.json"
+    installed = {"out": "%s\t%s\n%s\t%s\n" % (GIMP, OLD_GIMP, GNOME, OLD_GNOME)}
+    run = Flatpak(tmp_path, {"kite-update": CURRENT,
+                             REMOTE_LS: ("%s\t3.0.6\t%s\n%s\t\t%s\n" % (GIMP, NEW_GIMP, GNOME, NEW_GNOME), 0)})
+    run.answers[LIST] = installed["out"], 0
+    uc.count(now=400, rows=[], run=run)                                  # apt's part first
+    assert uc.release_check(now=500, run=run) is True
+    assert run.calls == ["kite-update --check --json", REMOTE_LS, LIST]      # (no list yet: count asked nothing)
+    fp = json.loads(path.read_text())["flatpak"]
+    assert fp == {"checked": 500, "packages": [
+        {"ref": GIMP, "name": "GIMP", "version": "3.0.6", "commit": NEW_GIMP, "runtime": False},
+        {"ref": GNOME, "name": "", "version": "", "commit": NEW_GNOME, "runtime": True}]}
+    # nothing changed: an apt run keeps it and does not write the file again
+    inode = os.stat(path).st_ino
+    assert uc.count(now=600, rows=[], run=run) is False and os.stat(path).st_ino == inode
+    # GIMP updated in App Centre (or a terminal): the next count drops it, offline
+    run.answers[LIST] = "%s\t%s\n%s\t%s\n" % (GIMP, NEW_GIMP[:12], GNOME, OLD_GNOME), 0
+    assert uc.count(now=700, rows=[], run=run) is True
+    assert [p["ref"] for p in json.loads(path.read_text())["flatpak"]["packages"]] == [GNOME]
+    assert not any("remote-ls" in c for c in run.calls[3:])               # never the network
+    # the runtime removed with the last app: nothing waits
+    run.answers[LIST] = "", 0
+    assert uc.count(now=800, rows=[], run=run) is True
+    assert json.loads(path.read_text())["flatpak"]["packages"] == []
+
+
+def test_an_update_while_flathub_answers_is_not_listed(uc, tmp_path):
+    flatpak_home(tmp_path, ("org.gimp.GIMP", "GIMP"))
+    run = Flatpak(tmp_path, {"kite-update": CURRENT, REMOTE_LS: ("%s\t3.0.6\t%s\n" % (GIMP, NEW_GIMP), 0),
+                             LIST: ("%s\t%s\n" % (GIMP, NEW_GIMP), 0)})
+    assert uc.release_check(now=500, run=run) is True
+    assert json.loads((tmp_path / "lib" / "updates.json").read_text())["flatpak"]["packages"] == []
+
+
+def test_flathub_unreachable_keeps_the_list_with_the_error(uc, tmp_path):
+    flatpak_home(tmp_path, ("org.gimp.GIMP", "GIMP"))
+    path = tmp_path / "lib" / "updates.json"
+    run = Flatpak(tmp_path, {"kite-update": CURRENT, REMOTE_LS: ("%s\t3.0.6\t%s\n" % (GIMP, NEW_GIMP), 0),
+                             LIST: ("%s\t%s\n" % (GIMP, OLD_GIMP), 0)})
+    uc.release_check(now=500, run=run)
+    run.answers[REMOTE_LS] = "", 1
+    assert uc.release_check(now=600, run=run) is True
+    fp = json.loads(path.read_text())["flatpak"]
+    assert fp["checked"] == 500 and [p["ref"] for p in fp["packages"]] == [GIMP]
+    assert "Could not resolve host" in fp["error"]
+    # the first check ever fails: an empty list with the error
+    path.unlink()
+    assert uc.release_check(now=700, run=run) is True
+    fp = json.loads(path.read_text())["flatpak"]
+    assert fp["packages"] == [] and fp["checked"] == 0 and fp["error"]
+    # a failing local look leaves the list alone and never fails apt
+    run.answers[REMOTE_LS] = "%s\t3.0.6\t%s\n" % (GIMP, NEW_GIMP), 0
+    uc.release_check(now=800, run=run)
+    uc.count(now=850, rows=[], run=run)
+    run.answers[LIST] = "", 1
+    assert uc.count(now=900, rows=[], run=run) is False
+    assert [p["ref"] for p in json.loads(path.read_text())["flatpak"]["packages"]] == [GIMP]
+
+
+def test_last_flatpak_app_gone_drops_the_part(uc, tmp_path):
+    home = flatpak_home(tmp_path, ("org.gimp.GIMP", "GIMP"))
+    path = tmp_path / "lib" / "updates.json"
+    run = Flatpak(tmp_path, {"kite-update": CURRENT, REMOTE_LS: ("%s\t3.0.6\t%s\n" % (GIMP, NEW_GIMP), 0),
+                             LIST: ("%s\t%s\n" % (GIMP, OLD_GIMP), 0)})
+    uc.release_check(now=500, run=run)
+    (home / "app" / "org.gimp.GIMP").rmdir()
+    calls = len(run.calls)
+    assert uc.count(now=600, rows=[], run=run) is True and len(run.calls) == calls     # a folder look only
+    assert json.loads(path.read_text())["flatpak"]["packages"] == []
+    uc.release_check(now=700, run=run)
+    assert "flatpak" not in json.loads(path.read_text())
+
+
+def test_release_check_fits_its_time_limit(uc):
+    assert uc.KITE_UPDATE_LIMIT + uc.FLATPAK_LIMIT + uc.FLATPAK_LOCAL_LIMIT < uc.RELEASE_LIMIT
 
 
 def test_nothing_outside_a_running_system(uc, tmp_path, monkeypatch):
@@ -444,6 +603,41 @@ def test_message_text(up):
     assert up.message(three)[1] == "3 updates, including Brave, VS Code and ONLYOFFICE."
     assert up.message(state(kiteos="v2.5.4")) == ("Updates are ready", "KiteOS 2.5.4 is out.")
     assert up.message(state(("a", "1", False), ("b", "1", False)))[1] == "2 updates."
+
+
+def with_flatpak(s, *rows):
+    """S with a Flathub part: ROWS are (ref, name, commit)."""
+    s["flatpak"] = {"checked": 1, "packages": [
+        {"ref": ref, "name": name, "version": "", "commit": commit, "runtime": not ref.startswith("app/")}
+        for ref, name, commit in rows]}
+    return s
+
+
+def test_message_counts_and_names_flathub_apps(up):
+    gimp = ("app/org.gimp.GIMP/x86_64/stable", "GIMP", "b" * 64)
+    gnome = ("runtime/org.gnome.Platform/x86_64/49", "", "d" * 64)
+    assert up.message(with_flatpak(state(), gimp)) == ("Updates are ready", "1 update: GIMP.")
+    assert up.message(with_flatpak(state(), gnome)) == ("Updates are ready", "1 update.")
+    s = with_flatpak(state(("code", "2", False), ("libfoo", "2", False), notable=["VS Code"]), gimp, gnome)
+    assert up.message(s)[1] == "4 updates, including VS Code and GIMP."
+    # Debian's known apps first, then Flathub's; three names at most
+    s = with_flatpak(state(("brave-browser", "2", False), ("code", "2", False), notable=["Brave", "VS Code"]),
+                     gimp, ("app/org.inkscape.Inkscape/x86_64/stable", "Inkscape", "e" * 64))
+    assert up.message(s)[1] == "4 updates, including Brave, VS Code and GIMP."
+    # a broken part is no part
+    assert up.message(dict(state(), flatpak={"packages": [{"name": "x"}, "y"]})) is None
+    assert up.message(dict(state(), flatpak="odd")) is None
+
+
+def test_decide_announces_a_new_flathub_commit(up):
+    gimp = ("app/org.gimp.GIMP/x86_64/stable", "GIMP", "b" * 64)
+    s = with_flatpak(state(), gimp)
+    yes, seen = up.decide(s, {}, 1000)
+    assert yes and set(seen) == {"flatpak:app/org.gimp.GIMP/x86_64/stable=" + "b" * 64}
+    assert not up.decide(s, seen, 2000)[0]
+    s["flatpak"]["packages"][0]["commit"] = "f" * 64                     # a newer one since
+    assert up.decide(s, seen, 3000)[0]
+    assert up.decide(state(), seen, 4000) == (False, seen)                # updated: quiet
 
 
 def test_decide_announces_only_what_is_new(up):

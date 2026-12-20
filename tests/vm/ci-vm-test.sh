@@ -457,6 +457,30 @@ for piece in sp.feed(open(\"/tmp/fp-install.log\", encoding=\"utf-8\", errors=\"
 rises = all(b >= a for a, b in zip(got, got[1:]))
 print(\"values=%d distinct=%d rises=%s last=%.2f\" % (len(got), len(set(got)), rises, got[-1] if got else -1))" 2>&1' 'distinct=([5-9]|[1-9][0-9]+) rises=True last=1\.00'
     has   "Flathub: its launcher is where Start looks (exports, on XDG_DATA_DIRS)" 'ls /var/lib/flatpak/exports/share/applications/' 'com\.daidouji\.oneko\.desktop'
+    # KiteOS's look in a sandbox (2026-12-21): the theme in use mirrored in
+    # ~/.themes, which kite-storage's override lets every Flatpak app read,
+    # whole (its pictures included) as the app sees it; the exact accent
+    # from the settings portal (kite-shell's back end, merged with GTK's).
+    has   "Flathub: every Flatpak app may read ~/.themes, read only (kite-storage's override)" 'flatpak override --system --show' 'filesystems=(.*;)?~/\.themes:ro'
+    has   "Flathub: an app in its sandbox sees the KiteOS theme whole (style sheet and pictures)" "$GUI"' t=$(gsettings get org.gnome.desktop.interface gtk-theme | tr -d "'"'"'"); flatpak run --env=T=$t --command=sh com.daidouji.oneko -c '"'"'test -s ~/.themes/$T/gtk-3.0/gtk.css && echo "theme=$T css=yes pictures=$(ls ~/.themes/$T/gtk-3.0/assets/ | wc -l) usr=$(ls /usr/share/themes 2>/dev/null | grep -c KiteOS)"'"'"' 2>&1' '^theme=KiteOS-Accent-[A-Za-z-]+ css=yes pictures=[1-9][0-9]* usr=0$' 120
+    has   "Flathub: the settings portal gives the exact accent (KiteOS's back end) and GTK's colour scheme" "$GUI"' d="gdbus call --session -d org.freedesktop.portal.Desktop -o /org/freedesktop/portal/desktop -m org.freedesktop.portal.Settings.ReadOne org.freedesktop.appearance"; echo "accent=$(cat ~/.config/kite/accent-colour) portal=$($d accent-color) scheme=$($d color-scheme)"' '^accent=#[0-9a-f]{6} portal=\(<\([0-9.e-]+, [0-9.e-]+, [0-9.e-]+\)>,\) scheme=\(<uint32 [0-2]>,\)$'
+    # Flathub's updates: the release check asks Flathub (oneko is current:
+    # nothing waits, no error), and a count afterwards compares the list with
+    # what flatpak says is installed (a stale entry stays, a current one goes).
+    rhas  "Flathub: the daily check asks Flathub for updates (nothing waits for a new app)" 'KITE_UPDATES_FORCE=1 /usr/lib/kite/kite-updates-count --release; python3 -c "import json; f = json.load(open(\"/var/lib/kite/updates.json\"))[\"flatpak\"]; print(\"checked=%s packages=%d error=%s\" % (f[\"checked\"] > 0, len(f[\"packages\"]), f.get(\"error\", \"none\")))"' '^checked=True packages=0 error=none$' 240
+    rhas  "Flathub: a count keeps an update still waiting and drops one installed since (flatpak list, offline)" 'python3 - <<"PY"
+import json, subprocess
+ref = "app/com.daidouji.oneko/x86_64/stable"
+active = subprocess.run(["flatpak", "list", "--system", "--columns=ref,active:f"], capture_output=True, text=True).stdout
+commit = [l.split("\t")[1] for l in active.splitlines() if l.startswith(ref + "\t")][0]
+def count(c):
+    s = json.load(open("/var/lib/kite/updates.json"))
+    s["flatpak"]["packages"] = [{"ref": ref, "name": "x", "version": "", "commit": c, "runtime": False}]
+    json.dump(s, open("/var/lib/kite/updates.json", "w"))
+    subprocess.run(["/usr/lib/kite/kite-updates-count"], env={"KITE_UPDATES_FORCE": "1", "PATH": "/usr/bin:/bin"})
+    return [p["name"] for p in json.load(open("/var/lib/kite/updates.json"))["flatpak"]["packages"]]
+print("stale=%s installed=%s" % (count("0" * 64), count(commit)))
+PY' '^stale=\[.x.\] installed=\[\]$' 120
     # The runtime is downloaded once (~500 MB): the app goes, the runtimes
     # stay and are counted, the app comes back without a download, then
     # flatpak-remove takes it and the runtimes no app uses. (flatpak-clean

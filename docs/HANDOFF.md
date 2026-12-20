@@ -4189,3 +4189,45 @@ independent reviewers (one Flatpak file blocker, about 25 should-fix and nits, a
 - **Battery:** nothing new runs while idle except the indexer's fanotify marks (0 CPU measured) and systemd's own
   timers for alarms; Clock and Recorder tick only while visible; the first index waits for mains power and pauses in
   Battery saver.
+
+## Flathub apps in KiteOS's accent; Flathub in "Updates are ready" (2026-12-21, on the Chromebook: kite-shell 2.1.71, kite-storage 1.3.15, kite-system 1.5.16; not released)
+
+The two follow-ups from 2.7.0. Owner's choices: both app families covered (portal accent and the GTK 3 theme, with a
+read-only override of `~/.themes` only, not host-os); Flathub asked once a day in the existing release check.
+- **libadwaita and GTK 4 apps** read `org.freedesktop.appearance accent-color` from the settings portal;
+  xdg-desktop-portal-gtk 1.15.3 has none (it passes GSettings' nine names on under `org.gnome.desktop.interface`).
+  kite-shell now hosts a Settings back end of its own (`kiteshell/portal.py`, bus name
+  `org.freedesktop.impl.portal.desktop.kite`, `portals/kite.portal`) that answers only that key, from
+  `~/.config/kite/accent-colour` (the light-base accent as #rrggbb, written by kite-accent in every mode, also with a
+  theme chosen in Settings), and signals SettingChanged through a file monitor. `kiteos-portals.conf` says
+  `org.freedesktop.impl.portal.Settings=kite;gtk`: xdg-desktop-portal 1.20 merges both back ends (checked on a private
+  bus: merged ReadAll, ReadOne, the signal passed on, and a back end that appears after the portal is used; before the
+  shell is up GTK's answers alone). The portal reads its config when it starts: an updated machine gets it at the next
+  sign-in. No new process; idle cost one inotify watch.
+- **GTK 3 apps** in a sandbox see neither `~/.local/share/themes` nor `/usr/share/themes` (the slot's `assets` link
+  into Fluent-Light). kite-accent now mirrors the slot in use in `~/.themes/<slot>` (style sheets and index.theme hard
+  linked or copied, the linked Fluent pictures copied once to `~/.themes/.kiteos-files`, relative links only;
+  `mirror()`, run after a new copy and on every "unchanged" run, so an existing account gets it at its next sign-in;
+  `prune` empties old mirrors like old copies). Measured here: 268 files, ~1.5 MB in the home folder, 0.18 s the first
+  time, 0.02 s at each sign-in after. kite-storage's postinst adds `flatpak override --system
+  --filesystem='~/.themes:ro'` once (marker `/var/lib/kite/storage/flatpak-themes-override`, so someone who takes it
+  away keeps it away). GTK 3 in a sandbox takes the theme's name from the portal, so it switches with the desktop.
+  Checked with bubblewrap hiding the system and data themes: GTK 3 draws a suggested button in the accent from the
+  mirror alone. Not covered: the account's own gtk.css tweaks (`gtk-apps.css`), a theme chosen in Settings, Qt/KDE
+  Flatpak apps.
+- **Updates count:** `kite-updates-count --release` (the once-a-day unit; Battery saver and metered still skip it)
+  also runs `flatpak remote-ls --system --updates --columns=ref,version,commit:f` when a Flatpak app is installed for
+  everyone (a folder look first: no flatpak process otherwise) and keeps the list as a `flatpak` part of
+  `/var/lib/kite/updates.json` (an error keeps the old list, marked). Every later count (apt's hooks, and kite-storage
+  after each Flatpak install, update, Update all, removal and clean-up) drops what was updated or removed by comparing
+  with `flatpak list --system --columns=ref,active:f`, offline (~0.1 s). The unit's limit went from 120 to 240 s
+  (kite-update 110, Flathub 90 + 30). The shell counts apps and runtimes in the number and names Flathub apps after
+  Debian's known ones, three names at most ("4 updates, including VS Code and GIMP."); a new Flathub commit is announced
+  once (`flatpak:<ref>=<commit>`). Apps installed for one account only are not counted.
+- **Tests:** tests/shell/test_flatpak_look.py (new; includes the real xdg-desktop-portal on a private bus),
+  test_updates_notify.py and test_app_centre_flathub.py extended; full tests/shell run here: 3,250 passed, the two
+  known failures (driver window data, problems report folder); touch tests apart, 75 passed. The VM test now checks
+  the override, oneko's sandbox seeing the theme whole, the portal's accent and colour scheme, the real Flathub
+  check and the offline recount. A real downgrade was not done (oneko's previous commit needs the 23.08 runtime).
+- **Not tried for real:** a Flathub GTK 3 or libadwaita app on screen (nothing installed on the Chromebook), the
+  shell's back end on the installed desktop, the daily unit with a real update waiting.

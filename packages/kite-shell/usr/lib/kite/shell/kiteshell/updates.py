@@ -4,7 +4,9 @@ of kite-shell.
 Only Debian's security fixes install by themselves (kite-system's
 unattended-upgrades settings, on mains power); everything else waits for the
 owner (owner, 2026-12-19): other Debian updates, Brave, VS Code, ONLYOFFICE,
-any other repository, and a newer KiteOS release. Root counts them after
+any other repository, Flathub's apps and runtimes (owner, 2026-12-21: asked
+once a day with the KiteOS release check), and a newer KiteOS release. Root
+counts them after
 every apt run into /var/lib/kite/updates.json (kite-system's
 /usr/lib/kite/kite-updates-count); this module watches that one file with a
 Gio file monitor (inotify: no timer, nothing while it does not change) and
@@ -12,7 +14,9 @@ shows one notification through the shell's own server, so Do not disturb and
 Settings > Notifications ("Updates") apply as to any app:
 
     Updates are ready
-    12 updates, including Brave and VS Code. KiteOS 2.5.4 is out.
+    12 updates, including Brave, VS Code and GIMP. KiteOS 2.5.4 is out.
+
+(at most NAMED names: Debian's known apps first, then Flathub's apps)
 
 Clicking it opens App Centre's Updates page (kite-app-centre --page
 updates). It is shown only when something new is waiting since the last
@@ -44,6 +48,7 @@ START_DELAY = 20                         # seconds after the shell starts
 SETTLE_MS = 500                          # a burst of file events read once
 FORGET_AFTER = 30 * 86400                # an announced update no longer waiting is forgotten after this
 KEEP_IDS = 8                             # our notifications' ids remembered (their clicks open App Centre)
+NAMED = 3                                # names in the text at most
 
 
 def log(text):
@@ -66,16 +71,26 @@ def kiteos_tag(state):
     return tag[1:] if tag[:1] == "v" and tag[1:2].isdigit() else tag
 
 
+def flatpak_packages(state):
+    """The Flathub part's waiting apps and runtimes ([] without one)."""
+    part = state.get("flatpak") if isinstance(state, dict) else None
+    if not isinstance(part, dict):
+        return []
+    return [p for p in part.get("packages") or [] if isinstance(p, dict) and isinstance(p.get("ref"), str)]
+
+
 def waiting(state):
     """What may be announced: a key per waiting update that does not install
-    by itself ("deb:name=version"), and one for a newer KiteOS
-    ("kiteos:2.5.4")."""
+    by itself ("deb:name=version", "flatpak:ref=commit"), and one for a
+    newer KiteOS ("kiteos:2.5.4")."""
     out = set()
     if not isinstance(state, dict):
         return out
     for p in state.get("packages") or []:
         if isinstance(p, dict) and p.get("name") and not p.get("security"):
             out.add("deb:%s=%s" % (p["name"], p.get("version") or ""))
+    for p in flatpak_packages(state):
+        out.add("flatpak:%s=%s" % (p["ref"], p.get("commit") or p.get("version") or ""))
     tag = kiteos_tag(state)
     if tag or (isinstance(state.get("kiteos"), dict) and state["kiteos"].get("state") == "updates"):
         out.add("kiteos:%s" % (tag or "new"))
@@ -98,7 +113,14 @@ def message(state):
         count = max(0, int(state.get("count") or 0))
     except (TypeError, ValueError):
         count = 0
+    flatpaks = flatpak_packages(state)
+    count += len(flatpaks)
     known = [n for n in state.get("notable") or [] if isinstance(n, str)]
+    for p in flatpaks:
+        name = p.get("name")
+        if not p.get("runtime") and isinstance(name, str) and name and name not in known:
+            known.append(name)
+    known = known[:NAMED]
     tag = kiteos_tag(state)
     parts = []
     if count == 1:
