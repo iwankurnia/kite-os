@@ -158,6 +158,10 @@ window.kite-panel button.tray-more { min-width: 28px; }
  * front of the tray, as wide as a tray icon's button; the badge's red. */
 window.kite-panel .screen-share image { margin: 0 8px; color: #e0323b; }
 window.kite-statusbar .screen-share image { margin: 0 5px; color: #e0323b; }
+/* The microphone and the camera in use (kiteshell/privacy.py): beside it, the
+ * same red, buttons (a click lists the apps) as wide as the tray's icons. */
+window.kite-panel button.privacy-sign image,
+window.kite-statusbar button.privacy-sign image { color: #e0323b; }
 window.kite-panel button.quick { padding: 0 12px; }
 window.kite-panel button.layout { padding: 0 8px; font-size: 9pt; }
 /* The keyboard button, the very left of the bar while the on-screen keyboard is switched
@@ -218,6 +222,26 @@ window.kite-panel button.show-desktop:active { background-color: alpha(@theme_fg
 }
 .kite-tray button.tray-item:hover { background-color: @shell_fill_hover; }
 .kite-tray button.tray-item:active { background-color: @shell_fill_active; }
+
+/* The card of the microphone or camera in use: a title, the apps with their
+ * icons, and for the microphone "Sound settings" (kiteshell/privacy.py). */
+.kite-popup-card.kite-privacy { padding: 12px 8px 8px; min-width: 248px; }
+.kite-privacy .privacy-title { padding: 0 8px 6px; font-size: 11pt; font-weight: 600; }
+.kite-privacy .privacy-row { min-height: 40px; padding: 0 8px; }
+.kite-privacy .privacy-app { font-size: 10pt; }
+.kite-privacy button.link-row {
+    min-height: 36px;
+    padding: 0 8px;
+    margin-top: 4px;
+    border: none;
+    border-radius: 4px;
+    box-shadow: none;
+    background-image: none;
+    background-color: transparent;
+    color: @shell_accent;
+}
+.kite-privacy button.link-row:hover { background-color: alpha(@theme_fg_color, 0.05); }
+.kite-privacy button.link-row:active { background-color: alpha(@theme_fg_color, 0.09); }
 
 /* The small lists the bar opens: an app's windows, its right-click menu,
  * a tray icon's menu. */

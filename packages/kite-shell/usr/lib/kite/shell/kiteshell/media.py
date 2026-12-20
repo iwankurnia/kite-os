@@ -25,6 +25,17 @@ process for the volume, one file monitor (inotify) for the brightness. When
 the last listener disconnects, the process is stopped and the monitor
 cancelled. Connect while you are on screen, disconnect when you leave.
 
+Other parts of the shell that follow the sound server share that one process
+rather than starting their own (the "microphone in use" sign,
+kiteshell/privacy.py):
+
+    handle = vol.watch_events(callback)   # callback(event, facility) for each
+                                          # line ("new", "source-output");
+                                          # ("gone", "server") when the server
+                                          # went, ("new", "server") when it
+                                          # is followed (again)
+    vol.unwatch_events(handle)
+
 KITE_BACKLIGHT_DIR points tests at a fake /sys/class/backlight.
 """
 import atexit
@@ -270,6 +281,7 @@ class Volume(_Level):
         self._retried = False
         self._fresh = False         # read since the listening began: events keep it right
         self._set_at = 0            # when we last set something ourselves (monotonic, µs)
+        self._event_hooks = {}      # watch_events() handle -> callback(event, facility)
         self.refresh()
 
     # ---- reading ----
@@ -332,6 +344,33 @@ class Volume(_Level):
             self._fresh = True
         return self._apply(available=True, **state)
 
+    # ---- sharing the events ----
+    def watch_events(self, callback):
+        """CALLBACK(event, facility) for every line of the `pactl subscribe`
+        this object runs; it keeps that process running as a `changed`
+        listener does. Returns a handle for unwatch_events()."""
+        handle = object()
+        self._event_hooks[handle] = callback
+        first = not self._listeners
+        self._listeners.add(handle)
+        if first:
+            self._watch()
+        elif self._sub is None:
+            self._retried = False
+            self._subscribe()
+        return handle
+
+    def unwatch_events(self, handle):
+        if self._event_hooks.pop(handle, None) is not None:
+            self._stopped_listening(handle)
+
+    def _tell(self, event, facility):
+        for callback in list(self._event_hooks.values()):
+            try:
+                callback(event, facility)
+            except Exception as e:
+                print("kiteshell.media: %s: %s" % (type(e).__name__, e), flush=True)
+
     # ---- listening ----
     def _watch(self):
         self._retried = False
@@ -354,6 +393,7 @@ class Volume(_Level):
         self._cancel = Gio.Cancellable()
         self._lines = Gio.DataInputStream.new(self._sub.get_stdout_pipe())
         self._lines.read_line_async(GLib.PRIORITY_DEFAULT, self._cancel, self._on_line, self._sub)
+        self._tell("new", "server")
 
     def _on_line(self, stream, result, sub):
         try:
@@ -365,11 +405,15 @@ class Volume(_Level):
         if line is None:                        # the sound server went away
             self._stop_subscribe()
             self._apply(available=False)
+            self._tell("gone", "server")
             if self._listeners and not self._retried and not self._retry:
                 self._retried = True
                 self._retry = GLib.timeout_add(RETRY_MS, self._again)
             return
         self._retried = False
+        event = parse_event(line)
+        if event is not None and self._event_hooks:
+            self._tell(*event)
         if event_matters(line) and not self._settle:
             self._settle = GLib.timeout_add(SETTLE_MS, self._refresh_async)
         stream.read_line_async(GLib.PRIORITY_DEFAULT, self._cancel, self._on_line, sub)

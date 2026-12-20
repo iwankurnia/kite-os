@@ -1127,6 +1127,12 @@ sym("devices", "video-display", s_screen() + line(8, 11.2, 8, 13.4) + line(5.2, 
 # screen with an arrow going up out of its middle, as Windows' share-screen sign
 sym("status", "kite-screen-share", s_screen() + line(8, 11.2, 8, 13.4) + line(5.2, 13.6, 10.8, 13.6)
     + pline([(8.5, 8.5), (8.5, 5.5)]) + pline([(6.5, 7.5), (8.5, 5.5), (10.5, 7.5)]))
+# The microphone and the camera in use (kiteshell/privacy.py, red in the tray beside
+# it, as Windows 11's): the plain microphone, and a video camera (a body and its
+# lens cone) where the camera's own icon is a still camera
+sym("status", "kite-microphone-in-use", s_mic())
+sym("status", "kite-camera-in-use", box(1, 3.5, 9.5, 9, 2)
+    + poly([(11.5, 6.6), (15, 4.4), (15, 11.6), (11.5, 9.4)]))
 sym("devices", "audio-speakers", box(3, 1, 10, 14, 2.5) + circle(8, 10, 2) + circle(8, 5, 1))
 sym("devices", "audio-headphones",
     arc(8, 8.6, 5.35, -90, 90) + rrect(1.9, 8.4, 3.3, 5.6, 1.4) + rrect(10.8, 8.4, 3.3, 5.6, 1.4))

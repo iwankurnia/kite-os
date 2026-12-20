@@ -61,7 +61,7 @@ def volume_percent(line):
 def _blocks(data):
     """Every "Sink #N", "Source #N", "Sink Input #N" ... block of pactl's
     plain listing as {"kind", "index", "name", "description", "mute",
-    "percent", "properties", "sink", "corked"}."""
+    "percent", "properties", "sink", "source", "corked"}."""
     devices = []
     current = None
     in_props = False
@@ -71,7 +71,7 @@ def _blocks(data):
         head = _HEADER.match(line)
         if head:
             current = {"kind": head.group(1), "index": int(head.group(2)), "name": "", "description": "",
-                       "mute": False, "percent": 0, "properties": {}, "sink": None, "corked": False,
+                       "mute": False, "percent": 0, "properties": {}, "sink": None, "source": None, "corked": False,
                        "channels": [], "channel_map": [], "ports": [], "active_port": ""}
             devices.append(current)
             in_props = False
@@ -119,6 +119,8 @@ def _blocks(data):
             in_props = True
         elif key == "Sink":
             current["sink"] = value
+        elif key == "Source":
+            current["source"] = value
         elif key == "Corked":
             current["corked"] = value.lower() == "yes"
     for device in devices:
