@@ -933,3 +933,10 @@ def test_ribbon_folds_as_a_widget():
     builder.sync()                          # both copies follow the state
     w.canvas.tool = "eraser"
     builder.sync()
+    rib.destroy()                           # as when a window closes: every child goes cleanly
+    assert rib.groups == [] and gc_collect() is None
+
+
+def gc_collect():
+    import gc
+    gc.collect()

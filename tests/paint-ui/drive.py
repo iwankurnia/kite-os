@@ -598,6 +598,12 @@ def scenario(win):
         output(1366, 768, 1.0)
 
         benchmark(win)
+        win.canvas.history.clear()
+        win.canvas.saved.mark(win.canvas.history.token())
+        win.close()                         # nothing unsaved: it closes at once
+        pump(300)
+        check("the window closes and lets go of its timers", not win.get_visible()
+              and win.canvas.fill_job is None and win.canvas.airbrush_source == 0)
     except Exception:
         traceback.print_exc()
         results.append(("scenario finished", False))

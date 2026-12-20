@@ -39,6 +39,7 @@ class Fold(Gtk.Container):
     """A group in its full form or folded into one button: the Ribbon says
     which (`folded`), and only that one is shown and given room."""
     __gtype_name__ = "KitePaintFold"
+    full = small = None                 # (do_forall may run before __init__ and after the end)
 
     def __init__(self, name, full, folded):
         super().__init__()
@@ -55,6 +56,12 @@ class Fold(Gtk.Container):
                 callback(child, *data)
 
     def do_remove(self, child):
+        if child is self.full:
+            self.full = None
+        elif child is self.small:
+            self.small = None
+        else:
+            return
         child.unparent()
 
     def do_child_type(self):
@@ -62,31 +69,36 @@ class Fold(Gtk.Container):
 
     def widths(self):
         """(full width, folded width) the Ribbon plans with."""
-        return (self.full.get_preferred_width()[1], self.small.get_preferred_width()[1])
+        full = self.full.get_preferred_width()[1] if self.full is not None else 0
+        small = self.small.get_preferred_width()[1] if self.small is not None else full
+        return (full, small)
 
     def shown(self):
-        return self.small if self.folded else self.full
+        return (self.small if self.folded else self.full) or self.full or self.small
 
     def do_get_preferred_width(self):
-        w = self.shown().get_preferred_width()
-        return w[0], w[1]
+        shown = self.shown()
+        return shown.get_preferred_width() if shown is not None else (0, 0)
 
     def do_get_preferred_height(self):
-        a, b = self.full.get_preferred_height(), self.small.get_preferred_height()
-        return max(a[0], b[0]), max(a[1], b[1])
+        hs = [c.get_preferred_height() for c in (self.full, self.small) if c is not None] or [(0, 0)]
+        return max(h[0] for h in hs), max(h[1] for h in hs)
 
     def do_size_allocate(self, allocation):
         self.set_allocation(allocation)
         shown = self.shown()
         for child in (self.full, self.small):
-            child.set_child_visible(child is shown)
-        shown.size_allocate(allocation)
+            if child is not None:
+                child.set_child_visible(child is shown)
+        if shown is not None:
+            shown.size_allocate(allocation)
 
 
 class Ribbon(Gtk.Container):
     """The groups in a row, left to right, with a thin line between them;
     groups fold (core.ribbon_plan) when the row does not fit."""
     __gtype_name__ = "KitePaintRibbon"
+    groups = ()
 
     def __init__(self):
         super().__init__()
