@@ -88,3 +88,25 @@ flowbox.kite-pictures > flowboxchild.kite-chosen {
 
 /* a keyboard focus ring that fits the picture tiles instead of a stray bar */
 flowbox.kite-pictures > flowboxchild:focus { outline: none; border-color: alpha(@kite_accent, 0.55); }
+
+/* ---- Storage: the drive's bar is thicker than a row's, red past 90 % (as
+ * Windows); the breadcrumb of a category's detail is plain text buttons ---- */
+levelbar.kite-storage-bar trough {
+    min-height: 8px;
+    border-radius: 999px;
+    border: none;
+    padding: 0;
+    background-color: alpha(@theme_fg_color, 0.10);
+}
+levelbar.kite-storage-bar block { min-height: 8px; border-radius: 999px; border: none; }
+levelbar.kite-storage-bar block.filled { background-color: @kite_accent; }
+levelbar.kite-storage-bar block.empty { background-color: transparent; }
+levelbar.kite-storage-bar.kite-full block.filled { background-color: @kite_danger; }
+.kite-size-row { padding-top: 10px; padding-bottom: 10px; }
+button.kite-crumb { padding: 2px 6px; min-height: 0; font-weight: 600; color: @kite_muted; }
+button.kite-crumb:hover { color: @theme_fg_color; }
+list.kite-clean-list > row { padding: 0; }
+.kite-crumb-sep { color: @kite_muted; font-size: 13pt; margin: 0 2px; }
+.kite-crumbs label.kite-mode-title { margin-left: 6px; }
+.kite-more-row label.kite-link { color: @kite_accent; }
+.kite-settings .kite-more-row image { color: @kite_accent; }

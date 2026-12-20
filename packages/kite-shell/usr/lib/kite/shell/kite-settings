@@ -3,7 +3,7 @@
 
   kite-settings [PAGE]     open Settings (on PAGE: network, vpn, bluetooth,
                            printers, display, graphics, sound,
-                           notifications, appearance, accessibility, battery, keyboard,
+                           notifications, appearance, accessibility, battery, storage, keyboard,
                            touchpad, datetime, region, users,
                            signin, apps, backup, drivers, firmware, troubleshoot,
                            about)

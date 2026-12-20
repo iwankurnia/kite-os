@@ -25,6 +25,11 @@ from kitesettings.app import load_pages  # noqa: E402
 def quiet_home(tmp_path, monkeypatch):
     """Pages read and write the account's files: point them at a scratch folder."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    # Storage measures the home and its caches when shown: a scratch one
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("KITE_APT_ARCHIVES", str(tmp_path / "apt-archives"))
+    monkeypatch.setattr("kitesettings.storage.home", lambda: str(tmp_path))
     monkeypatch.setenv("KITE_SHELL_CONFIG", "/nonexistent/kite-shell-config")
     monkeypatch.setenv("KITE_POWER", "/nonexistent/kite-power")
     monkeypatch.setenv("KITE_DRIVERS", "/nonexistent/kite-drivers")
