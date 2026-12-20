@@ -8,7 +8,7 @@ import importlib.util
 import os
 import re
 
-from test_gtk4_apps import read, rule_for
+from test_gtk4_apps import read, rule_for, rules
 from test_theme_mode import accent, set_mode  # noqa: F401 (the fixture)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -229,3 +229,18 @@ def test_caption_buttons_reach_the_edge_in_every_gtk_app():
         body = rule_for(three, root + ":not(.kite-own) headerbar button:not(.titlebutton)")
         assert "padding-top: 1px" in body and "padding-bottom: 1px" in body
     assert 26 + 2 * 1 + 2 * 3 <= 36
+
+
+def test_chromium_caption_glyphs_are_bolder():
+    """Brave shrinks the button pictures into a web app's lower bar, and the
+    1 px lines of the theme's glyphs could vanish there: maximise lost its
+    left side (owner, 2026-12-20). Copies of the glyph in its own colour,
+    in every state, for the bare header-bar only."""
+    three = read(os.path.join(SHELL, "gtk-apps.css"))
+    for state in ("", ":hover", ":active", ":backdrop"):
+        body = rule_for(three, "headerbar.header-bar button.titlebutton" + state)
+        assert "-gtk-icon-shadow: 1px 0 currentColor, 0 1px currentColor, 1px 1px currentColor" in body
+    # nothing else gets them: every rule with the shadow is for the bare header-bar
+    for head, body in rules(three).items():
+        if "currentColor, 0 1px currentColor" in body:
+            assert all(s.strip().startswith("headerbar.header-bar ") for s in head.split(","))

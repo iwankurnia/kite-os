@@ -283,3 +283,14 @@ window:not(.kite-own) headerbar entry, dialog:not(.kite-own) headerbar entry { p
 headerbar.header-bar { padding: 0; }
 headerbar.header-bar button.titlebutton { min-height: 40px; margin: 0 0 0 -6px; }
 headerbar.header-bar button.titlebutton.close { margin: 0; }
+/* Their glyphs a little bolder (owner, 2026-12-20): they draw the icon at
+ * twice the size and shrink the picture to the screen's scale and the bar's
+ * height, and in a web app's lower bar the 1 px lines of the theme's glyphs
+ * could vanish (maximise lost its left side). Three copies of the glyph one
+ * pixel of that picture right, down and both thicken every line by half;
+ * they take the glyph's own colour, so hover, backdrop and the white close
+ * glyph on red stay as they are. */
+headerbar.header-bar button.titlebutton, headerbar.header-bar button.titlebutton:hover,
+headerbar.header-bar button.titlebutton:active, headerbar.header-bar button.titlebutton:backdrop {
+    -gtk-icon-shadow: 1px 0 currentColor, 0 1px currentColor, 1px 1px currentColor;
+}
