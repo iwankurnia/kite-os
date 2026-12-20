@@ -149,6 +149,8 @@ ACTIONS = {
     "org.kiteos.tasks": "run as an administrator",
     "org.kiteos.journal": "read the system's messages",
     "org.kiteos.file-access": "change who owns an item and who may use it",
+    "org.kiteos.clean-apt": "delete the downloaded app packages",
+    "org.kiteos.fonts": "install or remove fonts for everyone",
 }
 
 # "Changing the graphics driver needs your password" -> "change the ..."
@@ -258,6 +260,7 @@ KNOWN = {
     "kite-files": ("Files", "system-file-manager"),
     "kite-terminal": ("Terminal", "utilities-terminal"),
     "kite-text": ("Text Editor", "accessories-text-editor"),
+    "kite-fonts": ("Font Viewer", "kite-fonts"),
     "kite-update": ("KiteOS Update", "system-software-update"),
     "kite-apphost": ("KiteOS apps", "kite-start"),
 }

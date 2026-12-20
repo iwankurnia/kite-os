@@ -74,3 +74,6 @@ iconview.kite-strip { border-radius: 4px; }
 
 /* ---- Screenshot ---- */
 .kite-shot-frame { background-color: @kite_surface; }
+
+/* ---- Font Viewer (kite-fonts): the font's name over its facts and samples ---- */
+.kite-font-title { font-size: 20pt; font-weight: 700; }

@@ -13,7 +13,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 |---|---|
 | alias | 163 |
 | left to the app | 2 |
-| present | 402 |
+| present | 404 |
 
 | name | status | wanted by |
 |---|---|---|
@@ -43,7 +43,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `application-vnd.rar` | alias | (e) .rar |
 | `application-x-7z-compressed` | alias | (e) .7z |
 | `application-x-cd-image` | present | (e) .iso |
-| `application-x-desktop` | present | (e) .desktop |
+| `application-x-desktop` | present | (a) kite-shell, (e) .desktop |
 | `application-x-executable` | present | (a) kite-shell, (c) GTK 3, (d) spec mimetypes |
 | `application-x-executable-symbolic` | present | (a) kite-shell, (a) kite-storage |
 | `application-x-shellscript` | alias | (e) .sh |
@@ -146,7 +146,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `document-print-preview-symbolic` | present | (d) spec actions |
 | `document-print-symbolic` | present | (d) spec actions |
 | `document-properties-symbolic` | present | (a) kite-shell, (d) spec actions |
-| `document-revert-symbolic` | alias | (d) spec actions |
+| `document-revert-symbolic` | alias | (a) kite-shell, (d) spec actions |
 | `document-save-as-symbolic` | alias | (a) kite-shell, (d) spec actions |
 | `document-save-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
 | `document-send-symbolic` | present | (a) kite-shell, (d) spec actions |
@@ -194,16 +194,16 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `emblem-system-symbolic` | present | (a) kite-shell, (d) spec emblems |
 | `emblem-unreadable` | present | (d) spec emblems |
 | `emblem-unreadable-symbolic` | present | (d) spec emblems |
-| `emoji-activities-symbolic` | alias | (c) GTK 3 |
-| `emoji-body-symbolic` | alias | (c) GTK 3 |
-| `emoji-flags-symbolic` | present | (c) GTK 3 |
-| `emoji-food-symbolic` | present | (c) GTK 3 |
-| `emoji-nature-symbolic` | alias | (c) GTK 3 |
-| `emoji-objects-symbolic` | present | (c) GTK 3 |
-| `emoji-people-symbolic` | present | (c) GTK 3 |
-| `emoji-recent-symbolic` | alias | (c) GTK 3 |
-| `emoji-symbols-symbolic` | alias | (c) GTK 3 |
-| `emoji-travel-symbolic` | alias | (c) GTK 3 |
+| `emoji-activities-symbolic` | alias | (a) kite-shell, (c) GTK 3 |
+| `emoji-body-symbolic` | alias | (a) kite-shell, (c) GTK 3 |
+| `emoji-flags-symbolic` | present | (a) kite-shell, (c) GTK 3 |
+| `emoji-food-symbolic` | present | (a) kite-shell, (c) GTK 3 |
+| `emoji-nature-symbolic` | alias | (a) kite-shell, (c) GTK 3 |
+| `emoji-objects-symbolic` | present | (a) kite-shell, (c) GTK 3 |
+| `emoji-people-symbolic` | present | (a) kite-shell, (c) GTK 3 |
+| `emoji-recent-symbolic` | alias | (a) kite-shell, (c) GTK 3 |
+| `emoji-symbols-symbolic` | alias | (a) kite-shell, (c) GTK 3 |
+| `emoji-travel-symbolic` | alias | (a) kite-shell, (c) GTK 3 |
 | `folder` | present | (a) kite-shell, (c) GTK 3, (d) spec places |
 | `folder-copy-symbolic` | present | (a) kite-shell |
 | `folder-documents-symbolic` | present | (a) kite-shell, (c) GTK 3 |
@@ -299,6 +299,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `kite-files-view-medium-symbolic` | present | (a) kite-shell |
 | `kite-files-view-tiles-symbolic` | present | (a) kite-shell |
 | `kite-files-view-xlarge-symbolic` | present | (a) kite-shell |
+| `kite-fonts` | present | (a) kite-shell |
 | `kite-layout-auto-symbolic` | present | (a) kite-shell |
 | `kite-layout-desktop-symbolic` | present | (a) kite-shell |
 | `kite-layout-tablet-symbolic` | present | (a) kite-shell |
@@ -319,6 +320,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `kite-preview-sidebar-symbolic` | present | (a) kite-shell |
 | `kite-preview-slideshow-symbolic` | present | (a) kite-shell |
 | `kite-preview-textselect-symbolic` | present | (a) kite-shell |
+| `kite-screen-share-symbolic` | present | (a) kite-shell |
 | `kite-screenshot` | present | (a) kite-shell |
 | `kite-shell-settings-symbolic` | alias | (a) kite-shell |
 | `kite-start-symbolic` | present | (a) kite-shell |

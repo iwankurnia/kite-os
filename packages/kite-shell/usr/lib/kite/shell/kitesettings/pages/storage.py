@@ -209,7 +209,7 @@ class Page(BasePage):
                                                            icon="folder-download-symbolic"))
         self.flatpak_button = kiteui.pill_button("Remove…", compact=True)
         self.flatpak_button.connect("clicked", lambda _b: self.on_flatpak())
-        self.flatpak_row = self.clean_card.add_row(kiteui.Row("Unused app runtimes", "", icon="application-x-addon-symbolic",
+        self.flatpak_row = self.clean_card.add_row(kiteui.Row("Unused app runtimes", "", icon="package-x-generic-symbolic",
                                                               control=self.flatpak_button))
         self.flatpak_row.set_no_show_all(True)
         cleanup = self.anchor("cleanup", widgets.section("Cleanup recommendations", self.clean_card))
@@ -645,7 +645,7 @@ class Page(BasePage):
         def done(packages):
             total = max((size for _n, size in packages), default=1) or 1
             if m is not None and m.parts["apps_flatpak"]:
-                row = SizeRow("Flatpak apps and runtimes", "application-x-addon-symbolic")
+                row = SizeRow("Flatpak apps and runtimes", "package-x-generic-symbolic")
                 row.set_size(m.parts["apps_flatpak"], m.parts["apps_flatpak"] / float(max(total, m.parts["apps_flatpak"])))
                 self.detail_card.add_row(row)
             for name, size in packages:

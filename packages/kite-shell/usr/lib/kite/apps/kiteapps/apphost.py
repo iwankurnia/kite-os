@@ -72,6 +72,8 @@ APPS = {
                        APPS_DIR + "/kite-screenshot-app"),
     "launcher": _app("launcher", "org.kiteos.LauncherEditor", "kite-launcher-editor",
                      ("script", APPS_DIR + "/kite-launcher-editor"), "make_app", APPS_DIR + "/kite-launcher-editor"),
+    "fonts": _app("fonts", "org.kiteos.Fonts", "kite-fonts",
+                  ("script", APPS_DIR + "/kite-fonts"), "make_app", APPS_DIR + "/kite-fonts"),
     "settings": _app("settings", "org.kiteos.Settings", "kite-settings",
                      ("module", SHELL_DIR, "kitesettings.app"), "Settings", SHELL_DIR + "/kite-settings"),
 }

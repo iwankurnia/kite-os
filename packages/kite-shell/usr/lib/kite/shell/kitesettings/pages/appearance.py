@@ -25,6 +25,8 @@ Where each choice goes:
   reduce motion          kite-shell reduce_motion (the compositor's animations) and
                          GSettings enable-animations (GTK's own)
   reset                  kite-shell-config reset-desktop
+  fonts                  the installed families are read with fc-list when the page is
+                         shown; Font Viewer (kite-fonts) installs and uninstalls
 """
 import os
 
@@ -37,7 +39,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 import kiteui  # noqa: E402
 from kiteshell import thememode  # noqa: E402  (no GTK at import: the modes' names and words)
 
-from .. import looks, randr, util, widgets  # noqa: E402
+from .. import fontlist, looks, randr, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 from ..swatches import Swatches  # noqa: E402
 
@@ -115,7 +117,8 @@ class Page(BasePage):
     id = "appearance"
     title = "Appearance"
     icon = "preferences-desktop-wallpaper-symbolic"
-    keywords = ("wallpaper", "background", "picture", "theme", "colour", "color", "accent", "font", "text size",
+    keywords = ("wallpaper", "background", "picture", "theme", "colour", "color", "accent", "font", "fonts",
+                "text size",
                 "cursor", "pointer", "icons", "look", "personalise", "personalize", "slideshow", "taskbar",
                 "animation", "motion", "reset", "dark", "light", "mixed", "mode", "night")
     rows = (("mode", "Choose your mode", "dark mode light mode mixed theme colour scheme black night"),
@@ -138,6 +141,7 @@ class Page(BasePage):
             ("cursor-theme", "Pointer style", "cursor mouse arrow theme"),
             ("cursor-size", "Pointer size", "cursor mouse arrow bigger"),
             ("icons", "Icons", "icon theme pack"),
+            ("fonts", "Fonts", "install fonts font families typeface uninstall ttf otf"),
             ("motion", "Reduce motion", "animation effects animations zoom slide fade"),
             ("reset", "Reset the desktop", "default restore start again layout"))
 
@@ -266,6 +270,10 @@ class Page(BasePage):
         sizes.add_row(self.row("cursor-size", "New windows show the new size", self.cursor_size))
         sizes.add_row(self.row("icons", "The pictures of apps and files", self.icons))
 
+        # ---- the installed fonts (Font Viewer installs and removes them) ----
+        self.fonts = fontlist.FontsPanel()
+        self.fonts_section = self.anchor("fonts", widgets.section("Fonts", self.fonts.widget))
+
         # ---- motion, reset ----
         self.motion = widgets.switch(False, self.on_motion)
         effects = kiteui.Card()
@@ -280,7 +288,8 @@ class Page(BasePage):
         self.wallpaper_section = widgets.section("Wallpaper", self.screen_card, box, background)
         parts = [widgets.section("Mode", mode_card),
                  self.wallpaper_section, widgets.section("Colour", accent), widgets.section("Taskbar", taskbar),
-                 widgets.section("Text, pointer and icons", sizes), widgets.section("Effects", effects),
+                 widgets.section("Text, pointer and icons", sizes), self.fonts_section,
+                 widgets.section("Effects", effects),
                  widgets.section("Start again", start_again)]
         if self.settings is None:
             for control in (self.text_size, self.cursor_size, self.cursor_theme, self.icons, self.font_button,
@@ -330,6 +339,7 @@ class Page(BasePage):
         desktop = util.read_desktop()
         self.align.set_active_id(desktop.get("taskbar_align", "center"))
         self.later(self.read_state, self.fill_state)
+        self.later(looks.read_font_families, self.fonts.fill)
         self.show_accent(desktop, None)
         if not self.loaded:
             self.loaded = True

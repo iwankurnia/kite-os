@@ -1715,7 +1715,7 @@ TONE_OF = {name: tone for tone, names_ in {
     "green": "kite-memory kite-recovery kite-performance kite-sheets kite-finance kite-calc kite-security kite-backup kite-games internet-group-chat preferences-system-power",
     "amber": "kite-files kite-lock kite-notes kite-tips utilities-file-archiver preferences-desktop-notification",
     "orange": "kite-slides kite-wallet kite-radio kite-clock kite-contacts kite-paint fwupd",
-    "coral": "kite-preview kite-calendar accessories-dictionary",
+    "coral": "kite-preview kite-calendar kite-fonts accessories-dictionary",
     "red": "kite-tools kite-power kite-maps kite-recorder internet-news-reader",
     "pink": "kite-photos kite-music preferences-desktop-theme preferences-desktop-multimedia",
     "violet": "kite-notebook kite-podcasts kite-assistant kite-video kite-login-settings kite-feedback accessories-character-map multimedia-volume-control "
@@ -1786,6 +1786,13 @@ app("kite-calc", [
     front(rrect(32, 28, 44, 52, 8), (32, 28, 76, 80)),
     white(rrect(39, 35, 30, 11, 3.2)),
     white("".join(circle(x, y, 3.7) for x in (42.7, 54, 65.3) for y in (55.5, 67.5)))])
+# Font Viewer (kite-fonts, 2026-12-20): a page of text and the letter A in
+# front of it, the one place a letter is the picture (Windows' font files too).
+_fv_page = rrect(29, 28, 36, 46, R_APP)
+_fv_a = pline([(49.5, 76.5), (63.5, 37), (77.5, 76.5)], 7.5) + line(54.5, 64.5, 72.5, 64.5, 6.5)
+app("kite-fonts", [
+    behind(_fv_page, (29, 28, 65, 74)), white(line(36.5, 38, 52, 38, 3.6) + line(36.5, 47, 46, 47, 3.6)),
+    gap(_fv_a, _fv_page), front(_fv_a, (45, 33, 81, 80), joined=True)])
 _corners = "".join(rline(rotp([(31, 42.5), (31, 31), (42.5, 31)], a, (54, 54)), 5, 6) for a in (0, 90, 180, 270))
 app("kite-screenshot", [
     behind(_corners, joined=True), front(rrect(39, 41, 30, 26, R_APP), (39, 41, 69, 67)), white(circle(54, 54, 6))])

@@ -250,3 +250,58 @@ def autohide_choice(value):
 
 def wallpaper_key(output):
     return "wallpaper_%s" % output
+
+
+# ------------------------------------------------------------------ fonts --
+# Appearance > Fonts lists the installed families (fc-list); Font Viewer
+# (kite-fonts) shows one, installs and uninstalls (kiteapps/fonts.py).
+FC_FORMAT = "%{family[0]}\x1f%{style[0]}\x1f%{file}\x1f%{charset}\x1e"
+
+
+def _has_letters(charset, text):
+    """True when fontconfig's CHARSET ("20-7e a0-17f") holds every letter
+    of TEXT: a family that cannot write its own name (a symbol font) is
+    listed in the interface font instead."""
+    ranges = []
+    for part in charset.split():
+        a, _sep, b = part.partition("-")
+        try:
+            ranges.append((int(a, 16), int(b or a, 16)))
+        except ValueError:
+            continue
+    return all(any(lo <= ord(c) <= hi for lo, hi in ranges) for c in text if c.isalnum())
+
+
+def parse_font_families(text):
+    """[(family, styles, files, readable)] from fc-list FC_FORMAT output, by
+    name; READABLE: every one of its fonts has the letters of its name."""
+    found = {}
+    for record in text.split("\x1e"):
+        parts = record.split("\x1f")
+        if len(parts) != 4 or not parts[0].strip():
+            continue
+        family = parts[0].replace("\\", "").strip()
+        styles, files, readable = found.setdefault(family, (set(), set(), [True]))
+        styles.add(parts[1].replace("\\", "").strip())
+        files.add(parts[2])
+        if not _has_letters(parts[3], family):
+            readable[0] = False
+    return [(f, sorted(found[f][0]), sorted(found[f][1]), found[f][2][0]) for f in sorted(found, key=str.lower)]
+
+
+def read_font_families():
+    _rc, out = util.run(["fc-list", "--format", FC_FORMAT], timeout=30)
+    return parse_font_families(out)
+
+
+def font_source(files, home=None):
+    """'you' when every file of a family is in the account's font folder,
+    'everyone' when in KiteOS's folder for every account, else '' (the
+    fonts that came with the system)."""
+    data = os.environ.get("XDG_DATA_HOME") or os.path.join(home or os.path.expanduser("~"), ".local", "share")
+    mine = os.path.join(data, "fonts") + os.sep
+    if files and all(f.startswith(mine) for f in files):
+        return "you"
+    if files and all(f.startswith("/usr/local/share/fonts/") for f in files):
+        return "everyone"
+    return ""
