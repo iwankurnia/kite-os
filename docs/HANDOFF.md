@@ -4236,3 +4236,55 @@ read-only override of `~/.themes` only, not host-os); Flathub asked once a day i
   check and the offline recount. A real downgrade was not done (oneko's previous commit needs the 23.08 runtime).
 - **Not tried for real:** a Flathub GTK 3 or libadwaita app on screen (nothing installed on the Chromebook), the
   shell's back end on the installed desktop, the daily unit with a real update waiting.
+
+## KiteOS's own installer and first-start setup (2026-12-21, for KiteOS 2026.12.1: kite-shell 2.1.72; the rest is on the ISO)
+
+Owner's idea (2026-12-21): a boot menu with Try / Install, an installer that only installs, and the account and
+the rest set up at the first start "like Windows". Plan, decisions and the build contract between the parts:
+[notes/own-installer-and-setup.md](notes/own-installer-and-setup.md) (section 8 is the contract; read it before
+changing any part). Built on branch `wip/own-installer` (worktree `~/Project/kite-os-installer` on the
+Chromebook) by three builder agents plus a clean-up agent, reviewed by an independent agent, all from one session;
+the owner was asleep from the mock-ups on and asked for an unattended release.
+
+- **Boot menu** (`live/config/bootloaders/grub-pc/grub.cfg`, checked by hook 0950): Try KiteOS (default, 5 s),
+  Install KiteOS (`kite.install`), Try KiteOS (safe graphics), Utilities. One grub.cfg for UEFI and BIOS.
+- **Install mode:** `kite.install` makes the live session's autostart `kite-install-auto.desktop` run
+  `kite-install --fullscreen --auto`; without the word it does nothing. Try KiteOS in the installer closes it.
+- **Installer app** `live/.../usr/lib/kite/installer/kite-installer` + `kiteinstaller/` (GTK 3, kiteui, the
+  mock-ups' look). Talks to the back end only through `kite-install-run probe` / `run PLAN` (passphrase on stdin).
+  The plan carries what the probe showed (`expect`): the back end refuses a disk that changed in between.
+- **Back end** `kite-install-run` + `kiteinstall/` (stdlib Python): erase / alongside (NTFS via ntfsresize,
+  ext via e2fsck + resize2fs; refusals: BitLocker, hibernated, dirty, too full, no slot, logical MBR partition)
+  / choose a partition or free space; UEFI GPT (300 MiB ESP + root) or BIOS MBR; LUKS1 with the key file in the
+  start-up image; then the KiteOS scripts Calamares called (bios-grub, disk-encryption, kite-drivers, kite-face,
+  kite-hibernate-setup, finish-install) at the same points. A running resize is never killed (no time limit,
+  stop requests wait). Log: `/var/log/kite-installer.log` (copied into the new system). `--dry-run` prints the
+  commands; `tests/install-dry-run.py` uses it for the other suites. `os-prober` and `fdisk` added to the image;
+  os-prober is switched on only when another system stays (menu shown 5 s).
+- **EFI:** `--bootloader-id=KiteOS` (as Calamares' branding had); finish-install now ALWAYS writes
+  `EFI/debian/grub.cfg` (Debian's signed GRUB reads only that), and writes the removable fallback only where
+  there is none or it is ours/Debian's (Windows' is left alone).
+- **First-start setup** (kite-shell 2.1.72, `/usr/lib/kite/setup/`): the back end's last step runs
+  `kite-setup-apply prepare` in the new system (user `_kitesetup`, sudo rule for its helper only while
+  `/var/lib/kite/setup/pending` exists, greetd's default session = `kite-setup-cage`). Pages: country, language
+  and formats, keyboard (a change restarts the cage and resumes), network, updates (`kite-update`), account,
+  sign-in (only with the hardware), extras (`kite-update --add`), getting ready. At the end the helper's
+  `finish` puts greetd's normal file back and removes the rule and flag; the app then signs the new account in
+  through greetd with the password just chosen (kitelock/greetd.py), so the login keyring is made with it.
+  If that cannot happen (resumed after the account page), the login screen takes over (kite-setup-cage starts
+  it when nothing is pending; until the next start it runs as `_kitesetup`). `sudo kite-setup --reset`
+  prepares a computer for a new owner (accounts removed at the next start, only if name, uid and home still
+  match the records).
+- **Calamares is gone** from the image, its config, build.sh and the tests; user docs (INSTALL, README,
+  TROUBLESHOOTING) describe the new flow.
+- **Tests:** tests/test-installer.sh (back end, 68 Python tests on recorded tool output), test-installer-app.sh
+  (app logic + off-screen page walks), test-setup.sh (helper against a scratch root, app walks, greetd login
+  with the mock greetd); test-system/hardware/bios/howdy and test_disk_encryption read the dry run.
+  `tests/vm/ci-vm-test.sh` drives the new installer and setup by OCR in every install (main, alongside a
+  Windows-like disk, encrypted with hibernate/resume and Secure Boot, BIOS), and checks the second start's
+  login screen. Page titles wrap: wait for a part that fits on one line.
+- **Battery:** nothing new runs on an installed computer: setup runs once, its files stay inert.
+- **Not tried for real:** real hardware (no install on the Chromebook or the Yoga), a real Windows on the
+  alongside path (the VM uses a Windows-like NTFS disk; real Windows' BitLocker/hibernation refusals are tested
+  only with recorded tool output), face/fingerprint enrolment in setup, Wi-Fi in setup (the VM is wired),
+  updates and extras in setup (skipped in the VM), the installer's power menu.
