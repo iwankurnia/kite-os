@@ -4174,7 +4174,10 @@ independent reviewers (one Flatpak file blocker, about 25 should-fix and nits, a
 - **Microphone and camera signs** (`kiteshell/privacy.py`, tray beside the screen-share sign): microphone from the
   shell's existing `pactl subscribe`; camera from inotify on capture nodes + one /proc fd scan per burst, PipeWire
   camera users through pw-dump; auto brightness's own reads excluded by verified pid/path; face sign-in not shown (as
-  Windows Hello). 0 extra wake-ups idle (measured).
+  Windows Hello). 0 extra wake-ups idle (measured). Looks settle 150 ms after a burst (cap 1 s) and a new user must
+  still be there 300 ms later, so device listings never flash the sign; the price: a camera held for under about
+  0.5 s (one frame) does not light it (the camera's own light still does). ALSA capture straight from /dev/snd counts
+  too. Apps are named with the taskbar's .desktop Name ("Brave Web Browser").
 - **Testing lessons from this round:** run every tests/shell suite with a scratch HOME/XDG_* (an existing test,
   test_tablet_layout::test_toggle_keeps_the_other_layout, wrote the real shell.ini; fixed), `--basetemp` in a scratch
   folder (/tmp filled to 100 % with 3.2 GB of pytest folders), and `NO_AT_BRIDGE=1 GTK_A11Y=none` with a private
