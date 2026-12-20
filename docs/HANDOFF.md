@@ -4121,3 +4121,68 @@ then "after you confident enough, release it". The 2.6.2 bolder glyphs (-gtk-ico
   drop. Also found: Brave's own title bar appears only for installed web apps and tabbed windows; `--app=URL` windows
   and `--disable-gpu` runs ask for KiteOS's frame, which is why the first rigs showed no GTK buttons.
 - **Battery:** style sheet only.
+
+## The apps you had on Windows (2026-12-20, for KiteOS 2.7.0: kite-shell 2.1.70, kite-storage 1.3.14)
+
+Owner, after an audit "what is still missing for a daily-use laptop, I used Windows before": "do this" on four items
+(Flathub, files in Start search, Clock/Sound Recorder/Paint/disk-space viewer, double-click font install), then "also
+build the mic and camera in use indicator". Decisions asked up front: Flathub on for all, Debian first; full indexing
+like Windows (LocalSearch: names and contents; he overrode the lighter search-as-you-type); Settings > Storage (not an
+app); commit on v2.x, audit, release when confident. Built by six parallel builders in worktrees, reviewed by four
+independent reviewers (one Flatpak file blocker, about 25 should-fix and nits, all fixed with regression tests).
+- **Flathub** (kite-storage): `Depends: flatpak`; `/etc/flatpak/remotes.d/flathub.flatpakrepo` (conffile; key
+  `6E5C05D979C76DAF93C081354184DD4D907A7CAE`, **expires 2027-06-14**: a test warns 90 days ahead, fetch the file again
+  then) applied offline by postinst (`flatpak remotes --system`; a removed Flathub stays removed). App Centre merges
+  AppStream's own Flathub catalogue (PoolFlags.LOAD_FLATPAK) with Debian's, one row per app, Debian first, Source
+  dropdown on the app page; catalogue fetched only when App Centre opens and the copy is a day old, never on a metered
+  connection unless Check for updates is pressed. Root subcommands in /usr/sbin/kite-storage: flatpak-install (ref,
+  ID, or a file with `--expect-name|--expect-ref --expect-url --expect-runtime-repo`: root copies the file to
+  /var/tmp, reads it with GKeyFile like flatpak, refuses duplicate groups/keys and anything that differs from what App
+  Centre showed), flatpak-remove, flatpak-update (Update all reports a partial success when Flathub is unreachable),
+  flatpak-unused-size (no root), flatpak-clean. Sizes include a missing runtime; a room check warns below need + 1 GB.
+  kite-session puts Flatpak's export folders AFTER /usr/share. First app costs ~500 MB download, ~1.4 GB on disk
+  (oneko measured). Open: Flathub GTK 3 apps get Adwaita (the portal has no accent-color in
+  xdg-desktop-portal-gtk 1.15.3, so kiteos-portals.conf's comment saying it does is wrong); the "updates available"
+  count does not include Flathub (would need the network); GL/codec extensions (~300 MB) are not in the shown size.
+- **File search** (kite-shell): Debian 13's indexer is `tracker-extract` (Provides localsearch; `tracker-miner-fs` and
+  `tracker` are empty transition packages), queried with tinysparql + gir1.2-tsparql-3.0. `kiteshell/indexer.py`
+  starts it 30 s after sign-in (its XDG autostart is OnlyShowIn GNOME/KDE/XFCE), pauses it with PauseForProcess in
+  Battery saver (tied to the shell's bus name), retries a refused pause. `60_kite-search.gschema.override`: the six
+  library folders + home non-recursive, throttle 0 (measured: throttle only stretches the same work and costs a third
+  more energy), first crawl on mains only, .git folders searched (their hidden .git skipped). `kiteshell/filesearch.py`
+  + Start's Files section (bound SPARQL values, stale results greyed and never opened by Enter), web row on Brave
+  Search, `kite-files --search TEXT`. Settings > Search (new page after Apps; `search_index` in shell.ini;
+  `~/.config/kite/search-excluded` lines `made:`/`kept:` so a person's own .trackerignore is never deleted).
+  Measured: 5,000 files indexed in 2.8 s of 3–4 s CPU, 0 CPU idle, ~31 MB resident, queries 1–10 ms.
+- **Settings > Storage** (kite-shell `kitesettings/storage.py`, `pages/storage.py`): categories from one cancellable
+  scan (0.47 s for 96,721 files here), clean-ups that list and ask (only known-safe caches ticked; search index never
+  offered; Downloads by mtime/ctime because installs are noatime, to the Trash); root helper `/usr/lib/kite/kite-clean-apt`
+  (polkit org.kiteos.clean-apt).
+- **Font Viewer** (`kite-fonts`, NoDisplay, default for font MIME types in /etc/xdg/mimeapps.list): renders an
+  uninstalled file through a private Pango font map; Install (~/.local/share/fonts) or for everyone through
+  `/usr/lib/kite/kite-font-install` (polkit org.kiteos.fonts; checks, streams, O_NOFOLLOW/O_EXCL). Settings >
+  Appearance > Fonts lists families in idle batches.
+- **Paint** (`kite-paint`, `kitepaint/`): Windows 11 Paint without layers; tile undo with a RAM budget; picture limit
+  a sixteenth of RAM (62 Mpx on 4 GB, 100 Mpx cap), size read from the header before decoding; Edit in Paint in Preview
+  and Screenshot. UI drive: tests/paint-ui/run.sh. GIF opens, cannot be saved (GdkPixbuf).
+- **Clock** (`kite-clock`): alarms are two unit files each in ~/.config/systemd/user (enabled under timers.target, no
+  WakeSystem, missed by over a minute = quiet "Missed alarm"); timers and snoozes are transient systemd-run units with
+  unique names, all systemctl calls through one worker. Ring = critical notification (passes DND) + sound for at most 5
+  min. Alarm tones from artwork/render-sounds.py.
+- **Sound Recorder** (`kite-recorder`): pulsesrc → MP3/Opus/WAV in Music/Recordings; pause without a gap; finishes the
+  file when the window goes (also at sign-out) with a 5 s fallback; a cut-short WAV is repaired at the next start.
+- **Microphone and camera signs** (`kiteshell/privacy.py`, tray beside the screen-share sign): microphone from the
+  shell's existing `pactl subscribe`; camera from inotify on capture nodes + one /proc fd scan per burst, PipeWire
+  camera users through pw-dump; auto brightness's own reads excluded by verified pid/path; face sign-in not shown (as
+  Windows Hello). 0 extra wake-ups idle (measured).
+- **Testing lessons from this round:** run every tests/shell suite with a scratch HOME/XDG_* (an existing test,
+  test_tablet_layout::test_toggle_keeps_the_other_layout, wrote the real shell.ini; fixed), `--basetemp` in a scratch
+  folder (/tmp filled to 100 % with 3.2 GB of pytest folders), and `NO_AT_BRIDGE=1 GTK_A11Y=none` with a private
+  XDG_RUNTIME_DIR (a sandboxed GTK run started an at-spi launcher that took the live accessibility bus). In one pytest
+  process the suite dies at test_touch_cancel_heals.py (already on cbee0bd): run the touch tests separately. Three
+  tests fail on this laptop before and after (driver window data, recovery guard, problems report folder).
+- **Not tried for real:** every pkexec step, system-wide Flatpak installs (the VM test covers them), the installed shell
+  with the new tray signs, a real pen in Paint, a real sleep before an alarm, the Chromebook.
+- **Battery:** nothing new runs while idle except the indexer's fanotify marks (0 CPU measured) and systemd's own
+  timers for alarms; Clock and Recorder tick only while visible; the first index waits for mains power and pauses in
+  Battery saver.

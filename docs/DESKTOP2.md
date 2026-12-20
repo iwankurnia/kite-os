@@ -141,6 +141,7 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
   | ↳ `theme_shell` | written with `theme_mode`, never on its own | the shell and Kite apps (agent B's kitetheme.py, through the shell's one watch) | `light` or `dark` (dark in dark and mixed mode): how the shell, Start, quick settings, notifications and title bars are drawn |
   | ↳ `theme_last_dark` | written with a dark choice | the tile's click (`toggle`) | `dark` (default) or `mixed`: the dark choice a click on the tile goes back to |
   | ↳ `clipboard_history` | Settings > Keyboard > Clipboard history; "Turn on" in the Super+V card | kiteshell/cliphist.py (through the shell's one watch) | `true`: one `wl-paste --watch kite-clipboard-hook` keeps the last 25 texts and PNG pictures in `$XDG_RUNTIME_DIR/kite/clipboard/items`; missing or `false`: off, and turning it off clears them (2026-12-19) |
+  | ↳ `search_index` | Settings > Search (on/off) | kiteshell/indexer.py (through the shell's one watch) | missing or `true` (default): the file indexer (LocalSearch, tracker-extract) starts 30 s after sign-in and pauses in Battery saver; `false`: it is stopped and Start shows no Files section (2026-12-20, KiteOS 2.7.0) |
   | `kite-shell-config reset-desktop` | Settings | (a command) | puts back: taskbar pins (`taskbar.json`) and alignment, auto-hide, all desktops' apps, desktop icon places, Start's pins and folders (`start.json`), the wallpaper (desktop.json's, per screen, fit, slideshow) and the accent from it (a chosen accent goes), Fluent-Light and the KiteOS icons, light mode (`theme_mode`, `theme_shell` go; `theme_last_dark` stays), one desktop (windows move to the first); then `kite-shell-action restart`. Files, apps' settings, the main screen, flight mode and reduce motion stay |
   | `wayfire.ini` | `kite-shell-config build` | Wayfire | the built file: never edit |
   | `look.ini` | `kite-shell-config look` (the shell, on an accent or text-scale change) | `kite-shell-config build` | `[kite-look] accent, scale` as the shell sent them (kept out of wayfire.ini) and the compositor cards' accent and fonts made from them; build makes them again for the mode, so in dark and mixed mode the compositor gets the dark-base accent |
@@ -730,7 +731,7 @@ before and after are in that file ("After the shared app host").
   loop), so a client never waits for a dialog. The standalone programs are
   unchanged and still work alone.
 - **Which apps**: Files, Text Editor, Calculator, Screenshot, Edit
-  launcher, Settings, Clock and Sound Recorder (2026-12-20; Clock's alarms ring
+  launcher, Settings, Paint, Font Viewer, Clock and Sound Recorder (2026-12-20; Clock's alarms ring
   through systemd user timers that run `kite-clock --ring` on its own, never in
   the host). Those alarm units (`kite-clock-alarm-*.timer` and `.service`) live in
   `~/.config/systemd/user`, written by Clock, and stay there if kite-shell is
