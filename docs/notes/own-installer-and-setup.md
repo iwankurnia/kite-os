@@ -119,12 +119,14 @@ How it runs:
   `[default_session]` is `kite-setup-cage` (cage, full screen, as system user
   `_kitesetup`, the keyboard of `/etc/default/keyboard`), the same pattern as
   `kite-greeter-cage`.
-- Changes that need root go through `kite-setup-apply` (root helper with a
-  polkit rule that allows `_kitesetup` only while setup is pending; input
-  checked: user and host names, locale and zone names from the system lists).
-- At the end: account made, KiteOS's normal greetd.toml written with a
-  one-time `[initial_session]` for the new account, pending flag removed,
-  greetd restarted: the desktop opens. Battery: runs once, nothing left
+- Changes that need root go through `kite-setup-apply` (root helper, run
+  through a sudo rule for `_kitesetup` that exists only while setup is
+  pending; input checked: user and host names, locale and zone names from
+  the system lists).
+- At the end: account made, KiteOS's normal greetd file back, pending flag
+  and sudo rule removed, then the setup app signs the new account in through
+  greetd with the password just chosen (as the login screen does), so the
+  login keyring is made with it: the desktop opens. Battery: runs once, nothing left
   running.
 
 Pages (Windows order, with Skip where Windows allows it):
@@ -199,9 +201,21 @@ Decided 2026-12-21 while building; changes to it are made here first.
 - Dual boot: `os-prober` is added to the image; the back end turns it on
   (`GRUB_DISABLE_OS_PROBER=false`, menu shown 5 s) only when another system
   was found on the computer. Without another system GRUB stays as today.
-- After setup the desktop opens once without a password (a one-time
-  `[initial_session]`), removed again before greetd starts at the next boot
-  (`kite-setup-cleanup.service`, kite-shell).
+- After setup the desktop opens through greetd's own protocol: setup runs as
+  greetd's greeter, so at the end of "Getting things ready" it logs the new
+  account in itself (create_session, the password just typed, start_session
+  with the session kite-greeter starts) and exits, as the login screen does.
+  PAM sees the password, so the login keyring is made with it (a one-time
+  passwordless `[initial_session]` was dropped: the keyring would have had
+  no password). `finish` writes what a normal install has (no
+  `/etc/kite/greetd.toml`, the drop-in naming the packaged file) and does
+  not restart greetd. The sign-in places chosen on the Sign-in page are
+  switched on only after greetd has checked the password. The password is
+  kept in memory only: after a restart past the Account page, or if greetd
+  refuses, setup finishes and exits and greetd's next greeter
+  (kite-setup-cage, which starts the login screen once nothing is pending)
+  asks for it. `kite-setup-cleanup.service` is now only for
+  `sudo kite-setup --reset` (removing the accounts at the next start).
 
 ### Part A: back end (`live/config/includes.chroot/usr/lib/kite/installer/`)
 Python 3 package `kiteinstall/` + CLI `kite-install-run` (root):
@@ -300,6 +314,6 @@ meaning, so a reader of the fields above keeps working):
   `kite-setup-cage` as `_kitesetup`, `kite-session-switch wayland`.
 - Subcommands used by the app: `locale`, `timezone`, `keyboard`, `wifi`,
   `update`, `user`, `hostname`, `extras`, `finish`; `reset` (by hand:
-  `sudo kite-setup --reset`). `finish`: normal greetd file + one-time
-  `[initial_session]` for the new account, `kite-setup-cleanup.service`
-  enabled, pending flag + sudoers file removed, greetd restarted.
+  `sudo kite-setup --reset`). `finish`: the normal greetd file back,
+  pending flag + sudoers file removed; the app then signs the account in
+  through greetd. `kite-setup-cleanup.service` only serves `reset`.
