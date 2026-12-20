@@ -291,6 +291,8 @@ def test_helper_script_and_policy():
     assert HELPER.FOLDER == F.SYSTEM_DIR
     policy = open(os.path.join(PKG, "usr", "share", "polkit-1", "actions", "org.kiteos.fonts.policy")).read()
     assert "/usr/lib/kite/kite-font-install" in policy and "<allow_active>auth_admin_keep</allow_active>" in policy
+    # as org.kiteos.storage: the password is kept only for the person at the computer
+    assert "<allow_any>auth_admin</allow_any>" in policy and "<allow_inactive>auth_admin</allow_inactive>" in policy
     r = subprocess.run([sys.executable, path, "install", "/nonexistent.ttf"], capture_output=True)
     assert r.returncode in (1, 3)                       # not root: refused before anything
 
@@ -424,3 +426,70 @@ def test_settings_show_all_adds_rows_a_batch_at_a_time():
     assert [r.title.get_text() for r in panel.card.get_children()] == ["Family 123"]
     panel.stop()
     assert not panel.filler and not panel.pending
+
+
+def test_helper_streams_each_copy_and_never_holds_the_fonts_in_memory(tmp_path, monkeypatch):
+    """Up to 256 files of up to 100 MB on a 4 GB computer: every file is
+    checked first (as before), then copied from its checked fd a megabyte
+    at a time."""
+    import tracemalloc
+    monkeypatch.setattr(HELPER, "refresh", lambda folder=None: None)
+    folder = str(tmp_path / "fonts-kite")
+    paths = []
+    for i in range(5):
+        data = sfnt(FONT) + bytes([i]) * (3 * 1024 * 1024)
+        paths.append(write(tmp_path / "in" / ("Big%d.ttf" % i), data))
+    tracemalloc.start()
+    try:
+        assert HELPER.main(["x", "install"] + paths, folder=folder, as_root=True) == 0
+        _now, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 4 * 1024 * 1024, peak                    # was 15 MB and more: every font at once
+    for p in paths:
+        with open(p, "rb") as a, open(os.path.join(folder, os.path.basename(p)), "rb") as b:
+            assert a.read() == b.read()
+    # the same file again is recognised by content, chunk by chunk
+    assert HELPER.main(["x", "install", paths[0]], folder=folder, as_root=True) == 0
+    assert sorted(os.listdir(folder)) == ["Big%d.ttf" % i for i in range(5)]
+    assert HELPER.MAX_FILES <= 256
+    too_many = ["x", "install"] + [paths[0]] * (HELPER.MAX_FILES + 1)
+    assert HELPER.main(too_many, folder=folder, as_root=True) == 2
+
+
+def test_helper_refuses_a_file_that_stops_being_a_font_after_the_check(tmp_path, monkeypatch):
+    monkeypatch.setattr(HELPER, "refresh", lambda folder=None: None)
+    folder = tmp_path / "fonts-kite"
+    folder.mkdir()
+    path = write(tmp_path / "in" / "Swap.ttf", sfnt(FONT))
+    fd, _size = HELPER.open_font(path)
+    try:
+        with open(path, "r+b") as f:                           # rewritten in place after the check
+            f.write(b"#!/b")
+        with pytest.raises(HELPER.Refused):
+            HELPER.copy_font(fd, str(folder / "Swap.ttf"))
+    finally:
+        os.close(fd)
+    assert os.listdir(str(folder)) == []
+
+
+def test_woff_name_table_is_unpacked_with_a_limit(tmp_path):
+    """A WOFF whose name table unpacks to far more than it says (or says it
+    is huge) is refused, without unpacking it all on the main loop."""
+    import tracemalloc
+    table = name_table(FONT)
+    bomb = zlib.compress(b"\0" * (64 * 1024 * 1024), 9)
+    header = b"wOFF" + struct.pack(">LLHHLHHLLLLL", 0x00010000, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    entry = struct.pack(">4sLLLL", b"name", len(header) + 20, len(bomb), len(table) + 100, 0)
+    path = write(tmp_path / "bomb.woff", header + entry + bomb)
+    tracemalloc.start()
+    try:
+        assert F.name_table(path) == {}
+        _now, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 8 * 1024 * 1024, peak
+    huge = struct.pack(">4sLLLL", b"name", len(header) + 20, len(bomb), 200 * 1024 * 1024, 0)
+    assert F.name_table(write(tmp_path / "huge.woff", header + huge + bomb)) == {}
+    # a proper one still reads
+    assert F.name_table(write(tmp_path / "ok.woff", woff(FONT)))["family"] == "Kite Sans"

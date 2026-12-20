@@ -237,14 +237,27 @@ def _tables(data, offset):
     return out
 
 
-def _woff_table(data, want):
-    """The bytes of table WANT of a WOFF 1 font (each table zlib-packed)."""
+NAME_TABLE_MAX = 16 * 1024 * 1024      # a name table is a few KB; past this it is not one
+
+
+def _woff_table(data, want, limit=NAME_TABLE_MAX):
+    """The bytes of table WANT of a WOFF 1 font (each table zlib-packed).
+    Unpacked to at most the size the font says, and never past LIMIT: a
+    file that unpacks to more (a "zip bomb") is refused with ValueError."""
     num = struct.unpack_from(">H", data, 12)[0]
     for i in range(num):
         tag, off, comp, orig, _check = struct.unpack_from(">4sLLLL", data, 44 + 20 * i)
         if tag == want:
             raw = data[off:off + comp]
-            return zlib.decompress(raw) if comp < orig else raw
+            if comp >= orig:
+                return raw
+            if orig > limit:
+                raise ValueError("the table says it is too large")
+            unpack = zlib.decompressobj()
+            table = unpack.decompress(raw, orig)
+            if unpack.unconsumed_tail or len(table) != orig:
+                raise ValueError("the table unpacks to another size than it says")
+            return table
     return None
 
 
@@ -281,7 +294,8 @@ def name_table(path, index=0, limit=MAX_BYTES):
     or anything that cannot be read."""
     try:
         with open(path, "rb") as f:
-            data = f.read(limit)
+            # read(n) sets aside n bytes first: ask for what the file holds
+            data = f.read(min(os.fstat(f.fileno()).st_size, limit))
         kind = kind_of(data)
         if kind == "woff":
             table = _woff_table(data, b"name")
