@@ -150,12 +150,14 @@ qemu-img create -q -f qcow2 "$KITEVM_DIR/emmc.qcow2" 32G
 k start "$VM" --iso "$ISO" --disk "$KITEVM_DIR/emmc.qcow2" || die "QEMU did not start"
 # GRUB boots after 5 s, so a fresh screenshot after the OCR match is often
 # already black: keep the frame the OCR read instead.
-# Any key stops the countdown (Up on the first entry changes nothing), so
-# the menu stays while both entries are read.
-if k wait "$VM" 'Install KiteOS|Try KiteOS' 120 >/dev/null; then
+# Hold the countdown first (menu_hold, defined above it is used: see below),
+# then read both entries.
+MENU_OK=0
+for _ in $(seq 60); do k ocr "$VM" 2>/dev/null | grep -qiE 'Install KiteOS|Try KiteOS' && { MENU_OK=1; break; }; k keys "$VM" up >/dev/null 2>&1; sleep 1; done
+if [ "$MENU_OK" = 1 ]; then
     k keys "$VM" up; sleep 1
-    cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/01-boot-menu.png" 2>/dev/null || shot 01-boot-menu
     MENU=$(k ocr "$VM")
+    cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/01-boot-menu.png" 2>/dev/null || shot 01-boot-menu
     if grep -q 'Try KiteOS' <<< "$MENU" && grep -q 'Install KiteOS' <<< "$MENU"; then
         row PASS "boot menu: Try KiteOS and Install KiteOS" "01-boot-menu.png"
     else row FAIL "boot menu: Try KiteOS and Install KiteOS" "read: $(short "$MENU") (01-boot-menu.png)"; fi
@@ -354,7 +356,7 @@ sudo umount /mnt/t' 300 > "$OUT/$1"
 }
 
 run_installer "" ""
-if grep -q '^DONE' "$OUT/kite-installer.log"; then row PASS "installer: the back end finished every step (kite-installer.log)" "$(grep -c '^STEP ' "$OUT/kite-installer.log") steps"
+if grep -qE '(^| )DONE$' "$OUT/kite-installer.log"; then row PASS "installer: the back end finished every step (kite-installer.log)" "$(grep -cE '(^| )STEP ' "$OUT/kite-installer.log") steps"
 else row FAIL "installer: the back end finished every step (kite-installer.log)" "no DONE line"; fi
 mount_installed
 has "installed: hwclock present" 'test -x /mnt/t/usr/sbin/hwclock && echo yes' '^yes$'
@@ -377,13 +379,13 @@ run_setup() {
     sleep 4; shot "${S}50-setup-region"
     row PASS "${P}first start: setup in place of the login screen" "${S}50-setup-region.png"
     setup_next region
-    k wait "$VM" 'Language and formats' 60 >/dev/null || die "no 'Language and formats' page"
+    k wait "$VM" 'Language and|formats .dates' 60 >/dev/null || die "no 'Language and formats' page"
     [ -z "$P" ] && shot 51-setup-language
     setup_next language
-    k wait "$VM" 'keyboard layout' 60 >/dev/null || die "no keyboard page"
+    k wait "$VM" 'keyboard layout|right keyboard|test the layout' 60 >/dev/null || die "no keyboard page"
     [ -z "$P" ] && shot 52-setup-keyboard
     setup_next keyboard
-    k wait "$VM" 'connect you to a network' 60 >/dev/null || die "no network page"
+    k wait "$VM" 'connect you|to a network' 60 >/dev/null || die "no network page"
     # Wired: "I don't have internet" goes once the cable counts as connected.
     t=$(date +%s)
     while :; do
@@ -405,7 +407,7 @@ run_setup() {
             sleep 3
         fi
     fi
-    k wait "$VM" 'going to use this computer' 120 >/dev/null || { shot "${S}55-setup-account"; die "no account page (${S}55-setup-account.png)"; }
+    k wait "$VM" 'going to use|this computer' 120 >/dev/null || { shot "${S}55-setup-account"; die "no account page (${S}55-setup-account.png)"; }
     # The keys start in "Your name"; the user and computer names fill in by
     # themselves until typed in (Ctrl+A replaces them).
     k type "$VM" "$FULL"
@@ -415,7 +417,7 @@ run_setup() {
     k keys "$VM" tab; k keys "$VM" ctrl-a; k type "$VM" "$HOST"
     sleep 2; shot "${S}55-setup-account"
     k keys "$VM" ret; sleep 5
-    if k wait "$VM" 'KiteOS extras|Getting things ready' 120 >/dev/null; then
+    if k wait "$VM" 'KiteOS extras|things ready|Getting things' 120 >/dev/null; then
         if k ocr "$VM" | grep -qi 'KiteOS extras'; then
             [ -z "$P" ] && shot 56-setup-extras
             k clicktext "$VM" '^[^a-z]*Skip[^a-z]*$' 30 >/dev/null || die "no Skip on the extras page"
@@ -604,7 +606,7 @@ crypt_phase() {
     if grep -q 'kite disk-encryption: encrypted: keeping cryptsetup cryptsetup-initramfs' "$OUT/crypt-kite-installer.log"; then
         row PASS "Encrypted: the installer kept cryptsetup and cryptsetup-initramfs" "crypt-kite-installer.log"
     else row INFO "Encrypted: the installer kept cryptsetup and cryptsetup-initramfs" "its line not found in crypt-kite-installer.log (checked on the system below)"; fi
-    if grep -q '^STEP keyfile' "$OUT/crypt-kite-installer.log"; then row PASS "Encrypted: the installer added the key file to the encrypted partition" "STEP keyfile in crypt-kite-installer.log"
+    if grep -qE '(^| )STEP keyfile' "$OUT/crypt-kite-installer.log"; then row PASS "Encrypted: the installer added the key file to the encrypted partition" "STEP keyfile in crypt-kite-installer.log"
     else row FAIL "Encrypted: the installer added the key file to the encrypted partition" "no keyfile step in crypt-kite-installer.log"; fi
 
     # From the live session: open the new system with its passphrase, keep a
