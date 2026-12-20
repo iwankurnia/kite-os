@@ -3159,6 +3159,11 @@ marks the release Latest when it passed (never a v1.* one). The trade-off:
 the packages reach installed computers before the VM test has checked a fresh
 installation; the tests job still gates both.
 
+**From 2026-12-21 (owner):** work happens on `main` (v2.x merged into it, no longer used), and releases
+are numbered `vYYYY.M.N` (year, month, increment: `v2026.12.1`, `v2026.12.2`, `v2027.1.1`); package
+versions are unchanged. 2.x computers follow these tags (`kite-update`, FOLLOW_MAJOR None, tags compared as
+numbers). In the commands below read `v2026.12.1` for `v2.1.2`.
+
 Create the release with its notes right after pushing the tag, as a
 pre-release (publish-debs makes it full):
 
