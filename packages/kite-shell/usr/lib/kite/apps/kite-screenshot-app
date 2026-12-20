@@ -398,13 +398,15 @@ def make_app():
             self.save_button = kiteui.pill_button("Save", icon="document-save-symbolic", suggested=True)
             self.copy_button = kiteui.pill_button("Copy", icon="edit-copy-symbolic")
             self.open_button = kiteui.pill_button("Open in Preview", icon="image-x-generic-symbolic")
+            self.paint_button = kiteui.pill_button("Edit in Paint", icon="kite-paint-pencil-symbolic")
             self.save_as_button = kiteui.pill_button("Save as…")         # a button like its neighbours (A4-32)
             self.save_button.connect("clicked", lambda *_: self.save())
             self.copy_button.connect("clicked", lambda *_: self.copy())
             self.open_button.connect("clicked", lambda *_: self.open_in_images())
+            self.paint_button.connect("clicked", lambda *_: self.edit_in_paint())
             self.save_as_button.connect("clicked", lambda *_: self.save_as())
             box.pack_start(button_row((self.save_button, self.copy_button, self.open_button,
-                                       self.save_as_button)), False, False, 0)
+                                       self.paint_button, self.save_as_button)), False, False, 0)
             return page(box, width=520, margin=20, scroll=False)
 
         def _build_recording(self):
@@ -666,6 +668,16 @@ def make_app():
                 subprocess.Popen([exe, path], start_new_session=True)
             except OSError as e:
                 kiteui.message(self, "Could not open Preview", e.strerror or str(e), error=True)
+
+        def edit_in_paint(self):
+            path = self.save()                            # Paint, too, opens a file that stays
+            if not path:
+                return
+            exe = shutil.which("kite-paint") or "kite-paint"
+            try:
+                subprocess.Popen([exe, path], start_new_session=True)
+            except OSError as e:
+                kiteui.message(self, "Could not open Paint", e.strerror or str(e), error=True)
 
         # ---- recording a video ----
         def record(self):

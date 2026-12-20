@@ -788,6 +788,69 @@ sym("actions", "kite-preview-resize",                   # a frame with a two-way
     + pline([(4.5, 8.5), (4.5, 11.5), (7.5, 11.5)]) + pline([(8.5, 4.5), (11.5, 4.5), (11.5, 7.5)]))
 sym("actions", "kite-preview-slideshow",
     box(1.5, 2.5, 13, 9, 2) + rpoly([(6.6, 5), (10.2, 7), (6.6, 9)], 0.4) + line(5.5, 14, 10.5, 14))
+# Paint (kite-paint, 2026-12-20): its tools, brushes, shapes and ribbon groups,
+# outlines like Preview's markup tools, with only a tip or a bristle filled.
+sym("actions", "kite-paint-pencil",
+    rline([(11.3, 1.6), (14.4, 4.7), (6.6, 12.5), (3.5, 9.4)], 0.6, closed=True)
+    + line(9.6, 3.4, 12.6, 6.4, 1) + rpoly([(3.0, 10.4), (5.6, 13.0), (2.0, 14.0)], 0.4))
+sym("actions", "kite-paint-brush",
+    line(14, 2, 8.6, 7.4) + rpoly([(7.4, 6.2), (9.8, 8.6), (8.6, 11.6), (5.2, 13.4), (2, 14),
+                                   (2.6, 10.8), (4.4, 7.4)], 0.9))
+sym("actions", "kite-paint-calligraphy",
+    rline([(8, 1.5), (12.5, 7), (8, 14.5), (3.5, 7)], 0.8, closed=True) + line(8, 7.5, 8, 14) + circle(8, 6.6, 1.2))
+sym("actions", "kite-paint-airbrush",
+    box(5, 6, 7, 9, 1.6) + rrect(7, 3.5, 3, 2.5, 0.6)
+    + circle(2.5, 2.5, 0.9) + circle(4.5, 1.5, 0.9) + circle(2, 5, 0.9) + circle(4.6, 4, 0.9))
+sym("actions", "kite-paint-marker",
+    rline([(10.4, 1.6), (14.4, 5.6), (8.6, 11.4), (4.6, 7.4)], 0.6, closed=True)
+    + rpoly([(4.4, 8.6), (7.4, 11.6), (4.6, 13.4), (2.6, 11.4)], 0.4) + line(1.5, 14.5, 4.5, 14.5))
+sym("actions", "kite-paint-natural",
+    rline([(11.3, 1.6), (14.4, 4.7), (8.2, 10.9), (5.1, 7.8)], 0.6, closed=True)
+    + rpoly([(4.6, 8.8), (7.2, 11.4), (3.8, 12.2)], 0.4)
+    + circle(2, 14, 0.75) + circle(4.4, 14.2, 0.75) + circle(6.8, 13.9, 0.75))
+sym("actions", "kite-paint-eraser",
+    rline([(9.4, 1.8), (14.2, 6.6), (7.6, 13.2), (2.8, 8.4)], 0.8, closed=True)
+    + rpoly([(2.8, 8.4), (5.2, 6), (10, 10.8), (7.6, 13.2)], 0.8) + line(7.5, 14, 14, 14, 1))
+sym("actions", "kite-paint-fill",
+    rline([(7, 2), (12.5, 7.5), (7.5, 12.5), (2, 7)], 0.8, closed=True) + line(4, 4.5, 10, 4.5, 1)
+    + "M13.6 9.8C14.6 11.3 15 12.2 15 12.9A1.5 1.5 0 0 1 12 12.9C12 12.2 12.5 11.3 13.6 9.8Z")
+sym("actions", "kite-paint-picker",
+    line(2.5, 13.5, 9, 7) + rpoly([(8.2, 4.6), (11.4, 7.8), (9.8, 9.4), (6.6, 6.2)], 0.5)
+    + circle(11.7, 4.3, 2.6))
+sym("actions", "kite-paint-text",
+    pline([(3, 14), (8, 2), (13, 14)]) + line(5.1, 9.5, 10.9, 9.5))
+sym("actions", "kite-paint-magnifier", ring(6.5, 6.5, 4.5) + line(10, 10, 14, 14, 2.8))
+salias("actions/kite-preview-select", "kite-paint-select")
+sym("actions", "kite-paint-select-free",               # a dashed loop with its lasso's tail
+    "".join(arc(8, 6.5, 5, a, a + 24) for a in range(0, 360, 45) if a != 225)
+    + pline([(4.2, 10), (4.2, 12), (2.5, 14.5)], 1))
+salias("actions/kite-preview-crop", "kite-paint-crop")
+salias("actions/kite-preview-resize", "kite-paint-resize")
+salias("actions/object-rotate-right", "kite-paint-rotate")
+salias("actions/object-flip-horizontal", "kite-paint-flip")
+salias("actions/kite-preview-line", "kite-paint-line")
+sym("actions", "kite-paint-curve",                    # a wave: the curve tool bends a line
+    arc(5, 9, 3, 270, 90) + arc(11, 9, 3, 90, 270) + line(1.5, 9, 2, 9) + line(14, 9, 14.5, 9))
+sym("actions", "kite-paint-rectangle", box(1.5, 3.5, 13, 9, 0.5))
+sym("actions", "kite-paint-rounded", box(1.5, 3, 13, 10, 3.5))
+salias("actions/kite-preview-ellipse", "kite-paint-ellipse")
+sym("actions", "kite-paint-triangle", rline([(8, 2.5), (14, 13.5), (2, 13.5)], 0.6, closed=True))
+sym("actions", "kite-paint-arrow",
+    rline([(1.5, 5.5), (8.5, 5.5), (8.5, 2), (14.5, 8), (8.5, 14), (8.5, 10.5), (1.5, 10.5)], 0.5, closed=True))
+sym("actions", "kite-paint-star",
+    rline([(8 + 6.6 * math.sin(math.radians(36 * i)) * (1 if i % 2 == 0 else 0.42),
+            8.6 - 6.6 * math.cos(math.radians(36 * i)) * (1 if i % 2 == 0 else 0.42)) for i in range(10)],
+          0.5, closed=True))
+sym("actions", "kite-paint-polygon",
+    rline([(5, 2), (13.5, 4), (14, 10.5), (7, 14), (2, 8.5)], 0.5, closed=True))
+sym("actions", "kite-paint-outline", box(2, 2, 12, 12, 2.5, 2) + line(5.5, 8, 10.5, 8, 1))
+sym("actions", "kite-paint-shape-fill", rrect(2, 2, 12, 12, 2.5))
+sym("actions", "kite-paint-size", line(2.5, 3.5, 13.5, 3.5, 1) + line(2.5, 7.5, 13.5, 7.5, 3.5)
+    + rrect(2, 11, 12, 3.5, 1.2))
+salias("categories/preferences-desktop-appearance", "actions/kite-paint-colours")
+sym("actions", "kite-paint-image",
+    box(1.5, 2.5, 13, 11, 2) + circle(10.5, 6, 1.5)
+    + rpoly([(3, 12), (6.5, 7.5), (9.5, 11), (11, 9.5), (13, 12)], 0.6))
 sym("actions", "media-eject",rpoly([(8, 2.6), (13.4, 9), (2.6, 9)], 1.1) + rrect(3, 11, 10, 2, 1))
 sym("actions", "pin", line(5.1, 2.6, 10.9, 2.6)
     + rline([(6.1, 2.6), (6.1, 6.6), (3.9, 9.6), (12.1, 9.6), (9.9, 6.6), (9.9, 2.6)], 0.7)

@@ -2260,6 +2260,7 @@ def make_app():
             if self.kind == "image":
                 items += [None,
                           ("Set as wallpaper", "preferences-desktop-wallpaper-symbolic", self.set_wallpaper, usable),
+                          ("Edit in Paint", "kite-paint-pencil-symbolic", self.edit_in_paint, usable),
                           ("Open with…", "document-open-symbolic", self.open_with),
                           ("Move to Trash", "user-trash-symbolic", self.trash_current, True, "Delete")]
             elif self.kind == "pdf":
@@ -2878,7 +2879,8 @@ def make_app():
                 ("Flip left to right", lambda: self.flip("h"), have, "object-flip-horizontal-symbolic"),
                 ("Flip upside down", lambda: self.flip("v"), have, "object-flip-vertical-symbolic"),
                 None,
-                ("Set as wallpaper", self.set_wallpaper, have, "preferences-desktop-wallpaper-symbolic")])
+                ("Set as wallpaper", self.set_wallpaper, have, "preferences-desktop-wallpaper-symbolic"),
+                ("Edit in Paint", self.edit_in_paint, have, "kite-paint-pencil-symbolic")])
 
         def set_wallpaper(self):
             if self.kind != "image" or not self.path:
@@ -3072,6 +3074,8 @@ def make_app():
                 here = n == self.index
                 items = [("Set as wallpaper", self.set_wallpaper, here and not self.failed_picture(),
                           "preferences-desktop-wallpaper-symbolic"),
+                         ("Edit in Paint", self.edit_in_paint, here and not self.failed_picture(),
+                          "kite-paint-pencil-symbolic"),
                          ("Open with…", self.open_with, here, "document-open-symbolic"),
                          None,
                          ("Move to Trash", self.trash_current, here, "user-trash-symbolic", "Delete")]
@@ -3483,6 +3487,20 @@ def make_app():
                 px = px.new_subpixbuf(x, y, w, h).copy()
             clip.set_image(px)
             self.say("Picture copied" if not self.selection else "Selection copied")
+
+        def edit_in_paint(self):
+            """The picture as it is saved, in KiteOS Paint (Preview's own
+            unsaved changes stay here)."""
+            if self.kind != "image" or not self.path:
+                return
+            info = Gio.DesktopAppInfo.new("kite-paint.desktop")
+            try:
+                if info is not None:
+                    info.launch([Gio.File.new_for_path(self.path)], None)
+                else:
+                    subprocess.Popen(["kite-paint", self.path], start_new_session=True)
+            except (GLib.Error, OSError) as e:
+                kiteui.message(self, "Could not open Paint", getattr(e, "message", None) or str(e), error=True)
 
         def open_with(self):
             if not self.path:
