@@ -346,3 +346,17 @@ def test_start_skips_stale_files_for_enter_and_arrows():
     assert "self.shown_text != self.entry.get_text()" in first.replace('getattr(self, "shown_text", None)',
                                                                       "self.shown_text")
     assert "self.refresh()" in first
+
+
+# --------------------------------------- "Search inside files" switched off --
+def test_no_contents_question_when_search_inside_files_is_off(monkeypatch):
+    """Review 2026-12-20: with Search inside files off (max-bytes 0) old
+    text read before still found files. The contents question is not asked."""
+    assert [k for k, _q, _b in fs.build_queries("budget", contents=False)] == ["names"]
+    backend = fs.TrackerBackend(follow_settings=False)
+    backend.contents = False
+    monkeypatch.setattr(backend, "running", lambda: True)
+    asked = []
+    monkeypatch.setattr(backend, "ask", lambda sparql, bindings, cancel: asked.append(bindings) or [])
+    backend("budget")
+    assert asked == [{"w0": "budget"}]

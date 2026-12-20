@@ -38,6 +38,7 @@ import threading
 import unicodedata
 
 SERVICE = "org.freedesktop.LocalSearch3"
+EXTRACT_SCHEMA = "org.freedesktop.Tracker3.Extract"
 MINER_PATH = "/org/freedesktop/Tracker3/Miner/Files"
 MINER_IFACE = "org.freedesktop.Tracker3.Miner"
 MAX_SHOWN = 6             # files shown in Start (Windows shows about as many)
@@ -90,9 +91,10 @@ CONTENT_QUERY = """SELECT ?url ?name ?mtime (SAMPLE(?mime) AS ?type) (MAX(fts:ra
 COUNT_QUERY = "SELECT (COUNT(DISTINCT ?f) AS ?n) WHERE { ?f a nfo:FileDataObject }"
 
 
-def build_queries(text):
+def build_queries(text, contents=True):
     """[(kind, sparql, {parameter: value})] for TEXT: 'names' (when there
-    is a word) and 'contents' (when a word has letters or digits). The
+    is a word) and 'contents' (when a word has letters or digits, and
+    CONTENTS: Settings > Search "Search inside files" is on). The
     SPARQL is made only of fixed text and parameter names (~w0, ~w1 ...,
     ~fts); TEXT itself is only ever in the values."""
     out = []
@@ -101,7 +103,7 @@ def build_queries(text):
         filters = " ".join("FILTER (CONTAINS(LCASE(?name), ~w%d))" % i for i in range(len(words)))
         out.append(("names", NAME_QUERY % (filters, NAME_LIMIT),
                     {"w%d" % i: w for i, w in enumerate(words)}))
-    fts = fts_expression(text)
+    fts = fts_expression(text) if contents else ""
     if fts:
         out.append(("contents", CONTENT_QUERY % CONTENT_LIMIT, {"fts": fts}))
     return out
@@ -299,10 +301,33 @@ class TrackerBackend:
     thread and kept; dropped when a question fails, so a restarted indexer
     is found again."""
 
-    def __init__(self, service=SERVICE):
+    def __init__(self, service=SERVICE, follow_settings=True):
         self.service = service
         self.conn = None
         self.lock = threading.Lock()
+        # "Search inside files" (max-bytes > 0). Off, text the indexer read
+        # before is not searched either (it stays in the index until Settings
+        # > Search's Rebuild). Followed through GSettings' changed signal,
+        # read on the main loop; the worker thread only reads this bool.
+        self.contents = True
+        self.extract = None
+        if follow_settings:
+            self.follow_extract()
+
+    def follow_extract(self):
+        try:
+            from gi.repository import Gio
+            source = Gio.SettingsSchemaSource.get_default()
+            if source is None or source.lookup(EXTRACT_SCHEMA, True) is None:
+                return
+            self.extract = Gio.Settings.new(EXTRACT_SCHEMA)
+            self.extract.connect("changed::max-bytes", lambda *_: self.read_extract())
+            self.read_extract()
+        except Exception as e:                    # noqa: BLE001 - contents stay on
+            print("kiteshell.filesearch: %s" % e, flush=True)
+
+    def read_extract(self):
+        self.contents = self.extract.get_int("max-bytes") > 0
 
     def running(self):
         from gi.repository import Gio, GLib
@@ -345,7 +370,7 @@ class TrackerBackend:
         found = {"names": [], "contents": []}
         with self.lock:
             try:
-                for kind, sparql, bindings in build_queries(text):
+                for kind, sparql, bindings in build_queries(text, self.contents):
                     if cancel is not None and cancel.is_set():
                         return None
                     found[kind] = [row(r[0], r[1], r[2], r[3]) for r in self.ask(sparql, bindings, cancel)]

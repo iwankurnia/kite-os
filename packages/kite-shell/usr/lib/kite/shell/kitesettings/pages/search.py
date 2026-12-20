@@ -60,7 +60,8 @@ class Page(BasePage):
         self.mode_row = files.add_row(self.row("mode", si.MODE_NOTES["classic"], self.mode_drop,
                                                icon="folder-symbolic"))
         self.content_row = files.add_row(self.row("content", "Documents, PDFs and text files by the words "
-                                                  "in them; off, only by their names",
+                                                  "in them; off, only by their names (Rebuild the "
+                                                  "index to also forget the text read so far)",
                                                   self.content_switch, icon="text-x-generic-symbolic"))
 
         self.status_value = widgets.value_label("")

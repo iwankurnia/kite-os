@@ -122,6 +122,35 @@ def test_override_compiles_strictly_and_sets_windows_like_defaults(tmp_path, rea
     assert keys["org.freedesktop.Tracker3.FTS"]["ignore-numbers"] is False
 
 
+def test_start_follows_search_inside_files(tmp_path):
+    """Start's backend reads max-bytes at once and follows its changes (the
+    stand-in schemas, a memory GSettings: nothing of the account's)."""
+    need_compiler()
+    folder = compile_dir(tmp_path, False)
+    code = textwrap.dedent("""\
+        import sys
+        sys.path.insert(0, %r)
+        from gi.repository import Gio, GLib
+        from kiteshell import filesearch
+        b = filesearch.TrackerBackend()
+        first = b.contents
+        s = Gio.Settings.new("org.freedesktop.Tracker3.Extract")
+        s.set_int("max-bytes", 0)
+        ctx = GLib.MainContext.default()
+        for _ in range(50):
+            ctx.iteration(False)
+        off = b.contents
+        s.reset("max-bytes")
+        for _ in range(50):
+            ctx.iteration(False)
+        print(first, off, b.contents)
+        """) % os.path.join(LIB, "shell")
+    env = dict(os.environ, GSETTINGS_SCHEMA_DIR=folder, GSETTINGS_BACKEND="memory")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.split() == ["True", "False", "True"]
+
+
 def test_override_names_only_keys_settings_reads(tmp_path):
     """The page's Classic is the override's value, Enhanced the whole home."""
     from kitesettings import searchindex as si
