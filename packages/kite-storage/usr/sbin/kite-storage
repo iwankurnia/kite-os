@@ -905,7 +905,9 @@ cmd_flatpak_install() {
         *.flatpakref|*.flatpak)
             [ -f "$what" ] || die "no such file: $what"
             local ext=${what##*.} tmp info kind name ref url rr
-            tmp=$(mktemp -d)                  # root's own, 0700
+            # root's own, 0700; on disk (/var/tmp), not /tmp: that is memory on
+            # some machines and a bundle can be hundreds of MB
+            tmp=$(mktemp -d -p "${KITE_FLATPAK_TMP:-/var/tmp}" kite-flatpak.XXXXXX)
             # shellcheck disable=SC2064
             trap "rm -rf '$tmp'" EXIT
             cp -- "$what" "$tmp/app.$ext"

@@ -556,7 +556,8 @@ def ks(tmp_path):
     def run(*args, root=True, env=None, stdin=""):
         e = {"PATH": "%s:/usr/bin:/bin" % bindir, "HOME": str(tmp_path), "FAKE_LOG": str(log),
              "KITE_STORAGE_CONF": str(tmp_path / "none.conf"), "KITE_STATE_DIR": str(tmp_path / "state"),
-             "LANG": "C.UTF-8", "KS_UNDER_TEST": KS, "KITE_APP_CENTRE": AC, "TMPDIR": str(tmp_path)}
+             "LANG": "C.UTF-8", "KS_UNDER_TEST": KS, "KITE_APP_CENTRE": AC, "TMPDIR": str(tmp_path),
+             "KITE_FLATPAK_TMP": str(tmp_path)}
         e.update(env or {})
         # sourced (its own main does not run then: $0 is not the script), the
         # root check stood in for, then its main
@@ -591,7 +592,7 @@ def test_ks_installs_files_only_as_shown(ks, tmp_path):
     (call,) = calls(log)
     # from root's own copy, not the file you can still change
     assert call.startswith("install --system -y --from ") and str(ref) not in call
-    assert call.split()[-1].startswith(str(tmp_path / "tmp")) and not os.path.exists(call.split()[-1])
+    assert call.split()[-1].startswith(str(tmp_path / "kite-flatpak.")) and not os.path.exists(call.split()[-1])
     bundle = tmp_path / "oneko.flatpak"
     make_bundle(bundle, "app/com.daidouji.oneko/x86_64/stable")
     r = run("flatpak-install", "--expect-ref", "app/com.daidouji.oneko/x86_64/stable", "--expect-url", "",
