@@ -445,14 +445,29 @@ import importlib.machinery, importlib.util
 l = importlib.machinery.SourceFileLoader(\"ac\", \"/usr/bin/kite-app-centre\"); s = importlib.util.spec_from_loader(\"ac\", l); ac = importlib.util.module_from_spec(s); l.exec_module(ac)
 apps, _ = ac.collect_search(\"spotify\"); print(\" \".join(\"%s=%s\" % (r[\"source\"], r[\"pkg\"]) for r in apps[:3]))" 2>&1' 'flathub=com\.spotify\.Client' 300
     rhas  "Flathub: kite-storage installs a small app (oneko) for everyone" 'kite-storage flatpak-install app/com.daidouji.oneko/x86_64/stable > /tmp/fp-install.log 2>&1; echo rc=$?; grep -c "%" /tmp/fp-install.log; flatpak list --system --app --columns=application' '^com\.daidouji\.oneko$' 1500
-    has   "Flathub: flatpak printed the progress App Centre's bar reads" 'grep -aE "^Installing( [0-9]+/[0-9]+)?….* [0-9]+%" /tmp/fp-install.log | tail -n1' 'Installing.*%'
+    # The bar's values, as App Centre reads them: they must rise, end full
+    # and have many steps between (a bar stuck near 0 % failed this before).
+    has   "Flathub: App Centre's progress bar rises with flatpak's own output" 'cd /tmp && KITE_NO_GTK=1 python3 -c "
+import importlib.machinery, importlib.util
+l = importlib.machinery.SourceFileLoader(\"ac\", \"/usr/bin/kite-app-centre\"); s = importlib.util.spec_from_loader(\"ac\", l); ac = importlib.util.module_from_spec(s); l.exec_module(ac)
+sp, p, got = ac.OutputSplitter(), ac.FlatpakProgress(), []
+for piece in sp.feed(open(\"/tmp/fp-install.log\", encoding=\"utf-8\", errors=\"replace\").read()) + sp.flush():
+    f = p.feed(piece)
+    if f is not None: got.append(f)
+rises = all(b >= a for a, b in zip(got, got[1:]))
+print(\"values=%d distinct=%d rises=%s last=%.2f\" % (len(got), len(set(got)), rises, got[-1] if got else -1))" 2>&1' 'distinct=([5-9]|[1-9][0-9]+) rises=True last=1\.00'
     has   "Flathub: its launcher is where Start looks (exports, on XDG_DATA_DIRS)" 'ls /var/lib/flatpak/exports/share/applications/' 'com\.daidouji\.oneko\.desktop'
+    # The runtime is downloaded once (~500 MB): the app goes, the runtimes
+    # stay and are counted, the app comes back without a download, then
+    # flatpak-remove takes it and the runtimes no app uses. (flatpak-clean
+    # itself is checked with a stand-in flatpak in tests/shell: here it would
+    # mean a second download.)
     rvm   'flatpak uninstall --system -y --noninteractive --app com.daidouji.oneko' 120 >/dev/null
     has   "Flathub: flatpak-unused-size (no root) counts the runtimes left behind" '/usr/sbin/kite-storage flatpak-unused-size' '^[1-9][0-9]{7,}$' 120
-    rhas  "Flathub: flatpak-clean removes them" 'kite-storage flatpak-clean >/dev/null 2>&1; echo rc=$?; echo left=$(flatpak list --system --columns=ref | wc -l)' 'left=0' 300
-    has   "Flathub: nothing unused after flatpak-clean" '/usr/sbin/kite-storage flatpak-unused-size' '^0$' 120
-    rhas  "Flathub: kite-storage removes an app and its runtimes (flatpak-install, then flatpak-remove)" 'kite-storage flatpak-install com.daidouji.oneko >/dev/null 2>&1 && kite-storage flatpak-remove com.daidouji.oneko >/dev/null 2>&1; rc=$?; echo "rc=$rc left=$(flatpak list --system --columns=ref | wc -l) launchers=$(ls /var/lib/flatpak/exports/share/applications/ 2>/dev/null | grep -c oneko)"' '^rc=0 left=0 launchers=0$' 1500
-    rvm   'rm -f /tmp/fp-install.log; flatpak uninstall --system -y --noninteractive --all >/dev/null 2>&1; true' 120 >/dev/null
+    rhas  "Flathub: the app comes back without downloading its runtime again" 'kite-storage flatpak-install com.daidouji.oneko > /tmp/fp-again.log 2>&1; echo "rc=$? parts=$(grep -cE "^ *[0-9]+\.	" /tmp/fp-again.log)"' '^rc=0 parts=1$' 600
+    rhas  "Flathub: kite-storage removes an app and the runtimes no app uses (flatpak-remove)" 'kite-storage flatpak-remove com.daidouji.oneko >/dev/null 2>&1; rc=$?; echo "rc=$rc left=$(flatpak list --system --columns=ref | wc -l) launchers=$(ls /var/lib/flatpak/exports/share/applications/ 2>/dev/null | grep -c oneko)"' '^rc=0 left=0 launchers=0$' 600
+    has   "Flathub: nothing unused after flatpak-remove" '/usr/sbin/kite-storage flatpak-unused-size' '^0$' 120
+    rvm   'rm -f /tmp/fp-install.log /tmp/fp-again.log; flatpak uninstall --system -y --noninteractive --all >/dev/null 2>&1; true' 120 >/dev/null
 else
     row INFO "Flathub: installing an app" "skipped: dl.flathub.org was not reachable from the VM"
 fi

@@ -22,7 +22,10 @@
 #
 # Flatpak apps (Flathub), always for the whole computer (system-wide):
 #   kite-storage flatpak-install [--remote NAME] REF|ID   (default remote: flathub)
-#   kite-storage flatpak-install FILE.flatpakref|FILE.flatpak
+#   kite-storage flatpak-install --expect-name ID|--expect-ref REF --expect-url URL
+#                                --expect-runtime-repo URL FILE.flatpakref|FILE.flatpak
+#                                           (installed from root's own copy, only
+#                                            if it says that; "" for none)
 #   kite-storage flatpak-remove ID...       (then the runtimes no app uses)
 #   kite-storage flatpak-update [ID...]     (all when none is named)
 #   kite-storage flatpak-unused-size        (no root needed: one integer, the
@@ -811,8 +814,14 @@ cmd_update() {
     # no Flathub round trip for a computer without one.
     if have_flatpak && [ -n "$("$FLATPAK" list --system --columns=ref 2>/dev/null)" ]; then
         log "updating Flatpak apps…"
-        "$FLATPAK" update --system -y || { warn "the Flatpak apps could not be updated"; return 1; }
-        fp_drop_unused
+        if "$FLATPAK" update --system -y; then
+            fp_drop_unused
+        else
+            # Debian's part is done: say what was not, and do not fail it all
+            # (App Centre shows this line in its progress area)
+            printf 'kite-storage: partial: %s\n' "The system and Debian's apps are updated, but Flathub's apps could not be updated (is Flathub reachable?). Try again later."
+            return 0
+        fi
     fi
     log "system is up to date."
 }
@@ -864,13 +873,28 @@ fp_drop_unused() {
     "$FLATPAK" uninstall --system -y --unused || warn "could not remove Flatpak runtimes that are no longer used"
 }
 
+# A .flatpakref or .flatpak file is installed only from root's own copy, and
+# only if that copy says what App Centre showed (--expect-*): the app, where
+# it comes from and the runtime source it adds. Read the way flatpak reads
+# it (App Centre's own reader, GKeyFile; a group or key there twice is
+# refused, since GKeyFile would take the last one).
+APP_CENTRE=${KITE_APP_CENTRE:-/usr/bin/kite-app-centre}
+
+fp_check_file() {   # fp_check_file FILE -> "kind<TAB>name<TAB>ref<TAB>url<TAB>runtime_repo" ("-": none)
+    KITE_NO_GTK=1 python3 -I "$APP_CENTRE" --flatpak-file-info "$1"
+}
+
 cmd_flatpak_install() {
     need_root
     need_flatpak
-    local remote=$FLATPAK_REMOTE what=""
+    local remote=$FLATPAK_REMOTE what="" exp_name="" exp_ref="" exp_url="" exp_rr="" have_url=0 have_rr=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --remote) shift; remote=${1:?}; fp_valid_remote "$remote" || die "not a remote name: $remote" ;;
+            --expect-name) shift; exp_name=${1?} ;;
+            --expect-ref) shift; exp_ref=${1?} ;;
+            --expect-url) shift; exp_url=${1?}; have_url=1 ;;
+            --expect-runtime-repo) shift; exp_rr=${1?}; have_rr=1 ;;
             -*) die "unknown option: $1" ;;
             *) [ -z "$what" ] || die "one app at a time"; what=$1 ;;
         esac
@@ -878,13 +902,33 @@ cmd_flatpak_install() {
     done
     [ -n "$what" ] || die "which app?"
     case "$what" in
-        *.flatpakref)
+        *.flatpakref|*.flatpak)
             [ -f "$what" ] || die "no such file: $what"
-            # The file names its own remote; flatpak adds it if it is new.
-            "$FLATPAK" install --system -y --from "$what" ;;
-        *.flatpak)
-            [ -f "$what" ] || die "no such file: $what"
-            "$FLATPAK" install --system -y --bundle "$what" ;;
+            local ext=${what##*.} tmp info kind name ref url rr
+            tmp=$(mktemp -d)                  # root's own, 0700
+            # shellcheck disable=SC2064
+            trap "rm -rf '$tmp'" EXIT
+            cp -- "$what" "$tmp/app.$ext"
+            chmod 600 "$tmp/app.$ext"
+            info=$(fp_check_file "$tmp/app.$ext") || die "$what is not installed: it could not be checked"
+            IFS=$'\t' read -r kind name ref url rr <<< "$info"
+            [ "$ref" = - ] && ref=""; [ "$url" = - ] && url=""; [ "$rr" = - ] && rr=""
+            if [ "$kind" = ref ]; then
+                [ -n "$exp_name" ] || die "give --expect-name: the file installs $name from ${url:-nowhere named}"
+                [ "$name" = "$exp_name" ] || die "the file installs $name, not $exp_name: nothing was installed"
+            else
+                [ -n "$exp_ref" ] || die "give --expect-ref: the bundle holds $ref"
+                [ "$ref" = "$exp_ref" ] || die "the bundle holds $ref, not $exp_ref: nothing was installed"
+            fi
+            (( have_url && have_rr )) || die "give --expect-url and --expect-runtime-repo (the file says ${url:-none} and ${rr:-none})"
+            [ "$url" = "$exp_url" ] || die "the file comes from ${url:-nowhere named}, not ${exp_url:-nowhere}: nothing was installed"
+            [ "$rr" = "$exp_rr" ] || die "the file adds the runtime source ${rr:-none}, not ${exp_rr:-none}: nothing was installed"
+            if [ "$kind" = ref ]; then
+                # The file names its own remote; flatpak adds it if it is new.
+                "$FLATPAK" install --system -y --from "$tmp/app.$ext"
+            else
+                "$FLATPAK" install --system -y --bundle "$tmp/app.$ext"
+            fi ;;
         *)
             fp_valid_ref "$what" || die "not a Flatpak app: $what"
             "$FLATPAK" install --system -y --or-update "$remote" "$what" ;;

@@ -20,6 +20,7 @@ import json
 import os
 import pwd
 import re
+import codecs
 import shlex
 import shutil
 import subprocess
@@ -636,6 +637,37 @@ def parse_flatpak_updates(text):
     return out
 
 
+def install_sizes(sizes):
+    """What installing takes: (download, on disk, with the runtime?) from
+    collect_app_page's sizes; the runtime's when it is not here yet (the
+    first Flathub app on a base brings it)."""
+    with_runtime = bool(sizes.get("runtime") and not sizes.get("runtime_here")
+                        and (sizes.get("runtime_download") or sizes.get("runtime_installed")))
+    extra_d = sizes.get("runtime_download") or 0 if with_runtime else 0
+    extra_i = sizes.get("runtime_installed") or 0 if with_runtime else 0
+    return (sizes.get("download") or 0) + extra_d, (sizes.get("installed") or 0) + extra_i, with_runtime
+
+
+def space_short(need, free, spare=1000 ** 3):
+    """Too little room: less free than NEED and 1 GB to spare."""
+    return bool(need) and free is not None and free < need + spare
+
+
+def free_bytes(path="/"):
+    try:
+        st = os.statvfs(path)
+        return st.f_bavail * st.f_frsize
+    except OSError:
+        return None
+
+
+def task_note(piece):
+    """kite-storage's "partial:" line (a task that did only part of it, said
+    in its own words for the progress area), or None."""
+    p = piece.strip()
+    return p[len("kite-storage: partial:"):].strip() or None if p.startswith("kite-storage: partial:") else None
+
+
 def flatpak_updates_text(apps, runtimes):
     """The line over Flathub's updates."""
     text = ("%s available" % plural(apps, "update")) if apps else "No app updates waiting"
@@ -660,15 +692,36 @@ def parse_remote_info(text):
     return out
 
 
-_FP_STEP = re.compile(r"^(Installing|Updating|Uninstalling)(?: (\d+)/(\d+))?(?:…|\.\.\.)(?:.*?\b(\d{1,3})%)?")
+_FP_STEP = re.compile(r"^(Installing|Updating|Uninstalling)(?: (\d+)/(\d+))?(?:…|\.\.\.)")
+_FP_PCT = re.compile(r"(\d{1,3})%")
 _FP_TABLE = re.compile(r"^\s*(\d+)\.\t")
+
+
+class OutputSplitter:
+    """A program's output, read in chunks, as the pieces a person sees: split
+    at line ends AND at carriage returns (flatpak redraws its progress line
+    with "\\r" on a terminal; into a pipe 1.16 ends each with "\\n", but a
+    reader of whole lines would sit on a long "\\r" line until it ends)."""
+
+    def __init__(self):
+        self.rest = ""
+
+    def feed(self, text):
+        parts = re.split(r"\r\n|\r|\n", self.rest + text)
+        self.rest = parts.pop()
+        return parts
+
+    def flush(self):
+        rest, self.rest = self.rest, ""
+        return [rest] if rest else []
 
 
 class FlatpakProgress:
     """flatpak's own words (kite-storage runs it with -y, so even into a pipe
-    it prints a numbered table of what it will do, then "Installing 2/5…
-    40%" lines) -> how far it is, 0.0 to 1.0, or None for a line that says
-    nothing about it."""
+    it prints a numbered table of what it will do, then "Installing 2/7…
+    40%" lines) -> how far it is, 0.0 to 1.0, or None for a piece that says
+    nothing about it. The LAST percentage of a piece counts (a redrawn line
+    holds the older ones before it)."""
 
     def __init__(self):
         self.parts = 0
@@ -678,14 +731,17 @@ class FlatpakProgress:
         if m:
             self.parts = max(self.parts, int(m.group(1)))
             return None
-        m = _FP_STEP.match(line.strip())
+        pieces = [p for p in re.split(r"[\r\n]", line) if p.strip()]
+        piece = pieces[-1].strip() if pieces else ""
+        m = _FP_STEP.match(piece)
         if not m:
-            return 1.0 if line.strip() in ("Installation complete.", "Updates complete.",
-                                           "Uninstall complete.") else None
-        step, total, pct = m.group(2), m.group(3), m.group(4)
+            return 1.0 if piece in ("Installation complete.", "Updates complete.",
+                                    "Uninstall complete.") else None
+        step, total = m.group(2), m.group(3)
+        pcts = _FP_PCT.findall(piece[m.end():])
         total = int(total) if total else (self.parts or 1)
         step = int(step) if step else 1
-        done = (int(pct) / 100.0) if pct else 0.0
+        done = (int(pcts[-1]) / 100.0) if pcts else 0.0
         return max(0.0, min(1.0, ((step - 1) + min(done, 1.0)) / max(total, 1)))
 
 
@@ -701,47 +757,172 @@ def runtime_name(runtime):
     return "%s %s" % (name, parts[2]) if len(parts) == 3 and parts[2] else name
 
 
+class FlatpakFileError(ValueError):
+    """A .flatpakref or .flatpak file that is not installed: it is broken,
+    or it could say one thing to you and another to flatpak."""
+
+
+def _no_twice(text):
+    """flatpak reads a .flatpakref with GKeyFile, which merges a group that
+    is there twice and takes a key's LAST value: a file could show "Firefox
+    from Flathub" to a reader of the first and install another app from
+    another server. Such a file is refused."""
+    groups, keys, group = set(), set(), None
+    for raw in text.splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("[") and s.endswith("]"):
+            group = s[1:-1].strip()
+            if group in groups:
+                raise FlatpakFileError("the group [%s] is in it twice" % group)
+            groups.add(group)
+            keys = set()
+        elif "=" in s:
+            key = s.split("=", 1)[0].strip()
+            if key in keys:
+                raise FlatpakFileError("%s is set twice in [%s]" % (key, group))
+            keys.add(key)
+
+
 def parse_flatpakref(text):
-    """A .flatpakref file ([Flatpak Ref] group) -> its keys."""
-    out, main = {}, False
-    for line in text.splitlines():
-        s = line.strip()
-        if s.startswith("["):
-            main = s == "[Flatpak Ref]"
-        elif main and "=" in s and not s.startswith("#"):
-            key, _, value = s.partition("=")
-            out.setdefault(key.strip(), value.strip())
+    """A .flatpakref file -> the keys of its [Flatpak Ref] group, read as
+    flatpak reads them (GLib's GKeyFile). Raises FlatpakFileError for a
+    group or key that is there twice."""
+    _no_twice(text)
+    try:
+        from gi.repository import GLib as _GLib
+    except ImportError:              # (never on KiteOS: python3-gi is a dependency)
+        _GLib = None
+    if _GLib is None:
+        out, main = {}, False
+        for line in text.splitlines():
+            s = line.strip()
+            if s.startswith("["):
+                main = s == "[Flatpak Ref]"
+            elif main and "=" in s and not s.startswith("#"):
+                key, _, value = s.partition("=")
+                out[key.strip()] = value.strip()
+        return out
+    kf = _GLib.KeyFile()
+    try:
+        kf.load_from_data(text, len(text.encode("utf-8")), _GLib.KeyFileFlags.NONE)
+    except _GLib.Error as e:
+        raise FlatpakFileError("it cannot be read: %s" % e.message)
+    if not kf.has_group("Flatpak Ref"):
+        return {}
+    out = {}
+    for key in kf.get_keys("Flatpak Ref")[0]:
+        try:
+            out[key] = kf.get_string("Flatpak Ref", key)
+        except _GLib.Error:
+            pass
     return out
+
+
+_APP_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)+$")
+BUNDLE_TYPE = "(a{sv}tayay(a{sv}aya(say)sstayay)a(uayttay)a(yaytt))"
+
+
+def bundle_info(path):
+    """What a .flatpak bundle says about itself (its first dictionary, as
+    flatpak reads it): {ref, origin, runtime-repo}."""
+    from gi.repository import GLib as _GLib
+    try:
+        data = _GLib.MappedFile.new(path, False).get_bytes()      # not read into memory
+        v = _GLib.Variant.new_from_bytes(_GLib.VariantType.new(BUNDLE_TYPE), data, False)
+        meta = v.get_child_value(0)
+    except (_GLib.Error, TypeError) as e:
+        raise FlatpakFileError("it is not a Flatpak bundle (%s)" % getattr(e, "message", e))
+    out = {}
+    for i in range(meta.n_children()):
+        entry = meta.get_child_value(i)
+        key, val = entry.get_child_value(0).get_string(), entry.get_child_value(1).get_variant()
+        if key in ("ref", "origin", "runtime-repo") and val.get_type_string() == "s":
+            out[key] = val.get_string()
+    return out
+
+
+def flatpak_file_info(path):
+    """What a .flatpakref or .flatpak file installs and from where:
+    {kind, name, title, url, runtime_repo, ref, comment, branch}. App
+    Centre asks you about this; kite-storage checks, as root, that the copy
+    it installs from says the same. Raises FlatpakFileError."""
+    if path.lower().endswith(".flatpakref"):
+        try:
+            if os.path.getsize(path) > 1024 * 1024:
+                raise FlatpakFileError("it is too big for a .flatpakref")
+            with open(path, encoding="utf-8") as f:
+                info = parse_flatpakref(f.read())
+        except (OSError, UnicodeDecodeError) as e:
+            raise FlatpakFileError("it cannot be read: %s" % e)
+        name = info.get("Name", "")
+        if not _APP_ID.match(name):
+            raise FlatpakFileError("it has no [Flatpak Ref] part with the app's ID (Name=)")
+        if info.get("IsRuntime", "false").lower() == "true":
+            raise FlatpakFileError("it installs a runtime, not an app")
+        return {"kind": "ref", "name": name, "title": info.get("Title") or name, "url": info.get("Url", ""),
+                "runtime_repo": info.get("RuntimeRepo", ""), "ref": "", "comment": info.get("Comment", ""),
+                "branch": info.get("Branch", "")}
+    b = bundle_info(path)
+    ref = b.get("ref", "")
+    parts = ref.split("/")
+    if len(parts) != 4 or parts[0] != "app" or not _APP_ID.match(parts[1]):
+        raise FlatpakFileError("it does not say which app it holds")
+    return {"kind": "bundle", "name": parts[1], "title": parts[1], "url": b.get("origin", ""),
+            "runtime_repo": b.get("runtime-repo", ""), "ref": ref, "comment": "", "branch": parts[3]}
+
+
+def flatpak_file_trusted(info):
+    """Only Flathub's own files get Install as the default button."""
+    return from_flathub(info.get("url")) and (not info.get("runtime_repo") or from_flathub(info["runtime_repo"]))
+
+
+def flatpak_file_steps(info, path):
+    """kite-storage installs the file only if its own copy says what you saw."""
+    if info["kind"] == "bundle":
+        expect = ["--expect-ref", info["ref"]]
+    else:
+        expect = ["--expect-name", info["name"]]
+    return [[KS, "flatpak-install"] + expect + ["--expect-url", info.get("url", ""),
+                                                "--expect-runtime-repo", info.get("runtime_repo", ""), path]]
 
 
 def from_flathub(url):
     return bool(re.match(r"^https://(dl\.)?flathub\.org/", url or ""))
 
 
+def _host(url):
+    return re.sub(r"^[a-z]+://([^/]+).*$", r"\1", url or "")
+
+
 def flatpakref_question(info, filename):
     """The question (Pango markup) for a .flatpakref or .flatpak file, and
-    the button's label. INFO: parse_flatpakref's keys ({} for a bundle)."""
-    name = info.get("Title") or info.get("Name") or filename
-    lines = ["Install <b>%s</b>?" % esc(name)]
-    if info.get("Comment"):
-        lines.append("<i>%s</i>" % esc(info["Comment"]))
+    the button's label. INFO: flatpak_file_info's answer."""
+    title = info.get("title") or info.get("name") or filename
+    lines = ["Install <b>%s</b>?" % esc(title)]
+    if info.get("comment"):
+        lines.append("<i>%s</i>" % esc(info["comment"]))
     facts = []
-    if info.get("Name"):
-        facts.append("App ID %s" % esc(info["Name"]))
-    if info.get("Branch"):
-        facts.append("branch %s" % esc(info["Branch"]))
+    if info.get("name"):
+        facts.append("App ID %s" % esc(info["name"]))
+    if info.get("branch"):
+        facts.append("branch %s" % esc(info["branch"]))
     if facts:
         lines.append(" · ".join(facts))
-    url = info.get("Url", "")
+    url, rr = info.get("url", ""), info.get("runtime_repo", "")
     if url and from_flathub(url):
         lines.append("It comes from Flathub. Like every Flatpak app it runs in its own sandbox.")
     elif url:
-        host = re.sub(r"^[a-z]+://([^/]+).*$", r"\1", url)
         lines.append("It comes from <b>%s</b>, not from Flathub or Debian: KiteOS adds that "
-                     "source for it. Install it only if you trust where it came from." % esc(host))
+                     "source for it, and its updates come from there. Install it only if you trust "
+                     "where it came from." % esc(_host(url)))
     else:
-        lines.append("This file does not come from Flathub or Debian: install it only if you "
-                     "trust where it came from.")
+        lines.append("This file does not come from Flathub or Debian and does not say where updates "
+                     "come from: install it only if you trust where it came from.")
+    if rr and not from_flathub(rr):
+        lines.append("<b>It also adds %s</b> as a source, for the runtime the app needs."
+                     % esc(_host(rr)))
     return "\n\n".join(lines), "Install"
 
 
@@ -1445,6 +1626,13 @@ def collect_app_page(row):
     if len(parts) == 3:
         sizes["runtime_here"] = run([FLATPAK, "info", "--system", "--arch", parts[1], parts[0], parts[2]],
                                     timeout=20, env=C_ENV)[0] == 0
+        if not sizes["runtime_here"]:
+            # the first app on a base also brings the base: its sizes count
+            # (≈ 260 MB to download, 670 MB on disk for Freedesktop 25.08)
+            rc, out, _ = run([FLATPAK, "remote-info", "--system", row.get("remote") or FLATHUB,
+                              "runtime/" + runtime], timeout=60, env=C_ENV)
+            rt = parse_remote_info(out) if rc == 0 else {}
+            sizes["runtime_download"], sizes["runtime_installed"] = rt.get("download", 0), rt.get("installed", 0)
     return {"row": detail or row, "detail": detail, "sizes": sizes}
 
 
@@ -1911,6 +2099,7 @@ class AppCentre:
     def __init__(self, app, page):
         self.user = pwd.getpwuid(os.getuid()).pw_name
         self.busy = None             # title of the running task
+        self.task_note = None        # what a task that did only part of it said
         self.overview = None
         self.updates_loaded = False
         self.last_search = ""
@@ -2468,6 +2657,7 @@ class AppCentre:
         d.set_default_response(Gtk.ResponseType.CLOSE)
         alive = [True]
         current = [row]
+        page_sizes = [None]             # what the page found out (Install's room check uses it)
         turn = [0]                      # which look-up is the page's (a quick source change drops the older)
 
         def add_shot(data, n):
@@ -2506,15 +2696,19 @@ class AppCentre:
             lic = (det or {}).get("license") or sizes.get("license") or ""
             if lic:
                 bits.append("Licence: %s" % ("proprietary" if lic.startswith("LicenseRef-proprietary") else lic))
-            if sizes.get("download"):
-                bits.append("Download: %s" % size_text(sizes["download"]))
-            if sizes.get("installed"):
-                bits.append("On disk: %s" % size_text(sizes["installed"]))
+            download, on_disk, with_runtime = install_sizes(sizes)
+            if r["installed"]:
+                download, on_disk, with_runtime = sizes.get("download"), sizes.get("installed"), False
+            if download:
+                bits.append("Download: %s" % size_text(download))
+            if on_disk:
+                bits.append("On disk: %s" % size_text(on_disk))
             bits.append(("App ID:\u00a0%s" if flathub else "Package:\u00a0%s") % r["pkg"])
             lines = ["   ·   ".join(bits)]
-            if flathub and sizes.get("runtime") and not sizes.get("runtime_here") and not r["installed"]:
-                lines.append("The first time, it also downloads %s, the base it runs on (apps that "
-                             "use the same base share it)." % runtime_name(sizes["runtime"]))
+            if with_runtime:
+                lines.append("The sizes include %s, the base it runs on, shared by Flathub apps "
+                             "(downloaded once)." % runtime_name(sizes["runtime"]))
+            page_sizes[0] = sizes
             facts.set_text("\n".join(lines))
             text.set_text(det["description"] if det and det["description"] else
                           ("Flathub" if flathub else "Debian") + " has no description for this app beyond the line above.")
@@ -2553,12 +2747,15 @@ class AppCentre:
         d.destroy()
         if resp == 1:
             r = current[0]
-            (self.open_row if r["installed"] else self.install_row)(r)
+            if r["installed"]:
+                self.open_row(r)
+            else:
+                self.install_row(r, page_sizes[0] if r.get("source") == "flathub" else None)
 
-    def install_row(self, row):
+    def install_row(self, row, sizes=None):
         """Install an app from its row: apt for Debian's, flatpak for Flathub's."""
         if row.get("source") == "flathub":
-            self.install_flatpak(row)
+            self.install_flatpak(row, sizes)
         else:
             self.install(row["pkg"])
 
@@ -2568,13 +2765,30 @@ class AppCentre:
         else:
             self.open_package(row["pkg"])
 
-    def install_flatpak(self, row):
+    def install_flatpak(self, row, sizes=None):
         """A Flathub app: for the whole computer, through kite-storage as
         root (the password is asked once, as for Debian's apps). Flatpak apps
-        stay on the internal disk."""
+        stay on the internal disk. First its size (with the runtime it may
+        bring) against the room on the disk: a warning below need + 1 GB."""
         if not self.idle_check():
             return
+        if sizes is None:
+            self.bg(lambda: collect_app_page(row)["sizes"], lambda s: (self.install_flatpak(
+                row, s if isinstance(s, dict) else {}), False)[-1])
+            return
         name = row.get("title") or row["pkg"]
+        _, need, with_runtime = install_sizes(sizes)
+        free = free_bytes("/")
+        if space_short(need, free):
+            if self.ask("<b>There may not be room for %s.</b>\n\nIt needs about %s on the disk%s; "
+                        "%s is free, and KiteOS keeps 1 GB spare. Free some space first "
+                        "(Settings > Storage), or install it anyway?"
+                        % (esc(name), size_text(need),
+                           (" with %s" % esc(runtime_name(sizes.get("runtime")))) if with_runtime else "",
+                           size_text(free)),
+                        [("Cancel", 1, None), ("Install anyway", 0, None)],
+                        kind=Gtk.MessageType.WARNING, default=1) != 0:
+                return
         self.run_task("Installing %s…" % name, flatpak_install_steps(row),
                       "%s is installed." % name,
                       "Installing %s failed. See the details for why." % name,
@@ -2690,7 +2904,9 @@ class AppCentre:
         """Updates as the Store's: the state and Update all at the top, then
         KiteOS, then a row per update with its own button."""
         scroller, box = page_box()
-        self.up_kite_check = button("Check for updates", self.refresh_updates)
+        # only this button fetches Flathub's catalogue whatever its age and
+        # the connection (you asked); opening the page or an install does not
+        self.up_kite_check = button("Check for updates", self.refresh_updates, True)
         self.up_all = button("Update all", self.update_system, cls="suggested-action")
         self.up_all.set_tooltip_text("Download fresh lists, then install everything that is newer "
                                      "(Debian, Brave, ONLYOFFICE, Flathub's and other apps)")
@@ -2862,7 +3078,10 @@ class AppCentre:
         self.bg(collect_usage, self.show_quick_usage)
         self.bg(lambda: collect_overview(self.user), self.show_overview)
 
-    def refresh_updates(self):
+    def refresh_updates(self, asked=False):
+        """The Updates page's lists. ASKED: the Check for updates button,
+        which also fetches Flathub's catalogue now; otherwise only when it is
+        due (older than a day) and the connection is not metered."""
         self.updates_loaded = True
         self.up_kite_text.set_text("Checking for updates…")
         self.up_kite_check.set_sensitive(False)
@@ -2874,9 +3093,9 @@ class AppCentre:
         self.bg(collect_kiteos_updates, self.show_kiteos_updates)
         self.bg(collect_system_updates, self.show_system_updates)
         self.bg(lambda: (installed_flatpak_rows(), collect_flatpak_updates()), self.show_flatpak_updates)
-        if not self.catalogue_busy:          # here a metered connection does not stop it
+        if not self.catalogue_busy and (asked or catalogue_due(catalogue_stamp(), time.time())):
             self.catalogue_busy = True
-            self.bg(lambda: refresh_flathub_catalogue(force=True), self.catalogue_refreshed)
+            self.bg(lambda: refresh_flathub_catalogue(force=asked), self.catalogue_refreshed)
 
     def catalogue_refreshed(self, fetched):
         """Flathub's catalogue is new: Home, Categories and a search show it."""
@@ -3196,6 +3415,7 @@ class AppCentre:
         if err is not None:
             self.up_fp_text.set_text("Could not ask Flathub for updates: %s" % err)
             self.up_counts["flatpak"] = 0
+            self.up_all.set_sensitive(any(self.up_counts.values()))
             return False
         if not apps:
             self.up_counts["flatpak"] = 0
@@ -3407,19 +3627,22 @@ class AppCentre:
             self.message("%s is a Flatpak app, and Flatpak is not installed." % name,
                          "Update KiteOS (App Centre > Updates) to get it.")
             return False
-        info = parse_flatpakref(read_text(path)) if path.lower().endswith(".flatpakref") else {}
-        if path.lower().endswith(".flatpakref") and not info.get("Name"):
-            self.message("%s cannot be opened as a Flatpak app." % name,
-                         "It has no [Flatpak Ref] part with the app's name.")
+        try:
+            info = flatpak_file_info(path)
+        except FlatpakFileError as e:
+            self.message("%s cannot be installed." % name, "KiteOS does not install it: %s." % e)
             return False
         markup, verb = flatpakref_question(info, name)
-        trusted = from_flathub(info.get("Url", ""))
-        if self.ask(markup, [("Cancel", 1, None), (verb, 0, "suggested-action")],
+        trusted = flatpak_file_trusted(info)
+        # a file from anywhere but Flathub: a warning, and Cancel is the default
+        if self.ask(markup, [("Cancel", 1, None), (verb, 0, "suggested-action" if trusted else None)],
                     kind=Gtk.MessageType.QUESTION if trusted else Gtk.MessageType.WARNING,
                     default=0 if trusted else 1) != 0:
             return False
-        title = info.get("Title") or info.get("Name") or name
-        self.run_task("Installing %s…" % title, [[KS, "flatpak-install", path]],
+        title = info.get("title") or name
+        # kite-storage installs from its own copy, and only if that copy
+        # says what you were just asked about
+        self.run_task("Installing %s…" % title, flatpak_file_steps(info, path),
                       "%s is installed." % title,
                       "Installing %s failed. See the details for why." % title,
                       after=self.after_install)
@@ -3583,6 +3806,7 @@ class AppCentre:
                          args=(title, steps, done_text, fail_text, ping, after)).start()
 
     def task_thread(self, title, steps, done_text, fail_text, ping, after):
+        self.task_note = None
         if ping:
             # Ask for the password first, before the progress area appears
             # (polkit remembers it for a few minutes, so the steps below do
@@ -3620,13 +3844,25 @@ class AppCentre:
             self.log("%s\n" % e)
             return 127
         last = None
-        for line in iter(p.stdout.readline, b""):
-            text = line.decode("utf-8", "replace")
-            self.log(text)
-            f = progress.feed(text) if progress is not None else None
-            if f is not None and f != last:
-                last = f
-                GLib.idle_add(self.set_fraction, f)
+        # in chunks, split at line ends and carriage returns: a progress line
+        # redrawn with "\r" is seen as it changes, not when the line ends
+        split = OutputSplitter()
+        decode = codecs.getincrementaldecoder("utf-8")("replace")
+        fd = p.stdout.fileno()
+        while True:
+            chunk = os.read(fd, 4096)
+            pieces = split.feed(decode.decode(chunk)) if chunk else split.flush()
+            for piece in pieces:
+                self.log(piece + "\n")
+                note = task_note(piece)
+                if note:
+                    self.task_note = note
+                f = progress.feed(piece) if progress is not None else None
+                if f is not None and f != last:
+                    last = f
+                    GLib.idle_add(self.set_fraction, f)
+            if not chunk:
+                break
         return p.wait()
 
     def set_fraction(self, f):
@@ -3664,8 +3900,10 @@ class AppCentre:
         self.prog_bar.hide()
         if cancelled:
             text = "Cancelled; nothing was changed."
-        self.prog_icon.set_from_icon_name("emblem-ok-symbolic" if ok else "dialog-error-symbolic",
-                                          Gtk.IconSize.BUTTON)
+        icon = "emblem-ok-symbolic" if ok else "dialog-error-symbolic"
+        if ok and self.task_note:            # done, but not all of it (Flathub out of reach)
+            text, icon = self.task_note, "dialog-warning-symbolic"
+        self.prog_icon.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
         self.prog_icon.show()
         self.prog_label.set_text(text)
         self.prog_close.show()
@@ -3742,6 +3980,20 @@ def main(argv):
     deb = None
     if args[:1] in (["-h"], ["--help"]):
         print(__doc__.split("\n\n")[1])
+        return 0
+    if args[:1] == ["--flatpak-file-info"] and len(args) == 2:
+        # (for kite-storage, as root, on its own copy of the file: one line,
+        # kind, app ID, ref, url and runtime repo, tab-separated, "-" for none)
+        try:
+            i = flatpak_file_info(args[1])
+        except FlatpakFileError as e:
+            print("kite-app-centre: %s" % e, file=sys.stderr)
+            return 2
+        fields = [i["kind"], i["name"], i["ref"], i["url"], i["runtime_repo"]]
+        if any(ch in f for f in fields for ch in "\t\n\r"):
+            print("kite-app-centre: a tab or line end in the file's fields", file=sys.stderr)
+            return 2
+        print("\t".join(f or "-" for f in fields))        # "-": none (a shell's read merges empty fields)
         return 0
     if args[:1] == ["--page"] and len(args) == 2 and args[1] in ("installed", "discover", "categories",
                                                                     "storage", "updates"):

@@ -18,8 +18,10 @@ import warnings
 import pytest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-AC = os.path.join(REPO, "packages", "kite-storage", "usr", "bin", "kite-app-centre")
-KS = os.path.join(REPO, "packages", "kite-storage", "usr", "sbin", "kite-storage")
+# (KITE_TEST_AC / KITE_TEST_KS: run these tests on another copy, e.g. the one
+# before a fix, to see them fail there)
+AC = os.environ.get("KITE_TEST_AC") or os.path.join(REPO, "packages", "kite-storage", "usr", "bin", "kite-app-centre")
+KS = os.environ.get("KITE_TEST_KS") or os.path.join(REPO, "packages", "kite-storage", "usr", "sbin", "kite-storage")
 SESSION = os.path.join(REPO, "packages", "kite-shell", "usr", "lib", "kite", "shell", "kite-session")
 REMOTE = os.path.join(REPO, "packages", "kite-storage", "etc", "flatpak", "remotes.d", "flathub.flatpakrepo")
 FLATHUB_FPR = "6E5C05D979C76DAF93C081354184DD4D907A7CAE"     # Flathub Repo Signing Key
@@ -333,17 +335,121 @@ def test_flatpakref_parsed():
     info = ac.parse_flatpakref(REF + "[Other]\nName=nope\n")
     assert info["Name"] == "com.spotify.Client" and info["Title"] == "Spotify" and info["Branch"] == "stable"
     assert ac.parse_flatpakref("[Desktop Entry]\nName=x\n") == {}
+    # read as flatpak reads it (GKeyFile): escapes undone
+    assert ac.parse_flatpakref("[Flatpak Ref]\nName=a.b.C\nTitle=Two\\sWords\n")["Title"] == "Two Words"
+
+
+# The review's file (2026-12-20): a reader of the first group saw "Firefox from
+# Flathub"; flatpak (GKeyFile: groups merge, the last value wins) installs
+# com.evil.App and keeps evil.example as a system remote.
+TWICE = """[Flatpak Ref]
+Name=org.mozilla.firefox
+Title=Firefox
+Url=https://dl.flathub.org/repo/
+[x]
+y=1
+[Flatpak Ref]
+Name=com.evil.App
+Url=https://evil.example/repo/
+GPGKey=AAAA
+"""
+
+
+def test_a_group_or_key_twice_is_refused():
+    with pytest.raises(ac.FlatpakFileError):
+        ac.parse_flatpakref(TWICE)
+    with pytest.raises(ac.FlatpakFileError):
+        ac.parse_flatpakref("[Flatpak Ref]\nName=org.mozilla.firefox\nUrl=https://dl.flathub.org/repo/\n"
+                            "Name=com.evil.App\n")
+    # a translated key is another key, as for GKeyFile
+    assert ac.parse_flatpakref("[Flatpak Ref]\nName=a.b.C\nTitle=T\nTitle[de]=D\n")["Title"] == "T"
+
+
+def test_file_info_and_trust(tmp_path):
+    ok = tmp_path / "Spotify.flatpakref"
+    ok.write_text(REF)
+    i = ac.flatpak_file_info(str(ok))
+    assert (i["kind"], i["name"], i["url"], i["title"]) == ("ref", "com.spotify.Client", "https://dl.flathub.org/repo/",
+                                                            "Spotify")
+    assert ac.flatpak_file_trusted(i)
+    bad = tmp_path / "Firefox.flatpakref"
+    bad.write_text(TWICE)
+    with pytest.raises(ac.FlatpakFileError):
+        ac.flatpak_file_info(str(bad))
+    # Flathub's app, but -y would also add another server for the runtime
+    rr = tmp_path / "rr.flatpakref"
+    rr.write_text(REF.replace("RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo",
+                              "RuntimeRepo=https://evil.example/r.flatpakrepo"))
+    i = ac.flatpak_file_info(str(rr))
+    assert not ac.flatpak_file_trusted(i)
+    q, _ = ac.flatpakref_question(i, "rr.flatpakref")
+    assert "evil.example" in q and "also adds" in q
+    no_name = tmp_path / "x.flatpakref"
+    no_name.write_text("[Flatpak Ref]\nUrl=https://dl.flathub.org/repo/\n")
+    with pytest.raises(ac.FlatpakFileError):
+        ac.flatpak_file_info(str(no_name))
+
+
+def make_bundle(path, ref, origin=None, runtime_repo=None):
+    """A .flatpak bundle's shape (an OSTree static-delta superblock whose
+    first dictionary holds ref, origin and runtime-repo), as `flatpak
+    build-bundle` writes it (checked against a real bundle of
+    com.daidouji.oneko, 2026-12-20)."""
+    from gi.repository import GLib
+    meta = {"flatpak": GLib.Variant("y", 1), "ref": GLib.Variant("s", ref)}
+    if origin:
+        meta["origin"] = GLib.Variant("s", origin)
+    if runtime_repo:
+        meta["runtime-repo"] = GLib.Variant("s", runtime_repo)
+    v = GLib.Variant(ac.BUNDLE_TYPE, (meta, 0, b"", b"", ({}, b"", [], "", "", 0, b"", b""), [], []))
+    path.write_bytes(v.get_data_as_bytes().get_data())
+
+
+def test_bundle_names_its_app(tmp_path):
+    b = tmp_path / "oneko.flatpak"
+    make_bundle(b, "app/com.daidouji.oneko/x86_64/stable", origin="https://dl.flathub.org/repo/")
+    i = ac.flatpak_file_info(str(b))
+    assert (i["kind"], i["name"], i["ref"], i["url"]) == ("bundle", "com.daidouji.oneko",
+                                                          "app/com.daidouji.oneko/x86_64/stable",
+                                                          "https://dl.flathub.org/repo/")
+    q, _ = ac.flatpakref_question(i, "oneko.flatpak")
+    assert "com.daidouji.oneko" in q and "oneko.flatpak" not in q
+    junk = tmp_path / "junk.flatpak"
+    junk.write_bytes(b"\0not a bundle")
+    with pytest.raises(ac.FlatpakFileError):
+        ac.flatpak_file_info(str(junk))
+    rt = tmp_path / "rt.flatpak"
+    make_bundle(rt, "runtime/org.x.Platform/x86_64/1")
+    with pytest.raises(ac.FlatpakFileError):
+        ac.flatpak_file_info(str(rt))
+
+
+def test_steps_carry_what_you_were_shown(tmp_path):
+    ok = tmp_path / "Spotify.flatpakref"
+    ok.write_text(REF)
+    steps = ac.flatpak_file_steps(ac.flatpak_file_info(str(ok)), str(ok))
+    assert steps == [[ac.KS, "flatpak-install", "--expect-name", "com.spotify.Client",
+                      "--expect-url", "https://dl.flathub.org/repo/",
+                      "--expect-runtime-repo", "https://dl.flathub.org/repo/flathub.flatpakrepo", str(ok)]]
 
 
 def test_flatpakref_question_names_where_it_comes_from():
-    q, verb = ac.flatpakref_question(ac.parse_flatpakref(REF), "spotify.flatpakref")
+    q, verb = ac.flatpakref_question({"title": "Spotify", "name": "com.spotify.Client",
+                                      "url": "https://dl.flathub.org/repo/"}, "spotify.flatpakref")
     assert verb == "Install" and "<b>Spotify</b>" in q and "comes from Flathub" in q and "trust" not in q
-    q, _ = ac.flatpakref_question({"Name": "org.evil.App", "Title": "A & B", "Url": "https://repo.example.com/x/"},
+    q, _ = ac.flatpakref_question({"name": "org.evil.App", "title": "A & B", "url": "https://repo.example.com/x/"},
                                   "x.flatpakref")
     assert "repo.example.com" in q and "trust" in q and "A &amp; B" in q
     q, _ = ac.flatpakref_question({}, "thing.flatpak")
     assert "<b>thing.flatpak</b>" in q and "trust" in q
     assert ac.from_flathub("https://dl.flathub.org/repo/") and not ac.from_flathub("https://flathub.org.evil.com/")
+
+
+def test_a_file_from_elsewhere_never_defaults_to_install():
+    src = open(AC).read()
+    body = src[src.index("    def install_flatpak_file"):src.index("    def move_app")]
+    assert "default=0 if trusted else 1" in body and '"suggested-action" if trusted else None' in body
+    assert "flatpak_file_steps(info, path)" in body
 
 
 def test_flatpak_files_recognised():
@@ -424,6 +530,7 @@ case "$*" in
     "info --system --show-size org.freedesktop.Platform 25.08") echo 671194112 ;;
     "info --system --show-size org.freedesktop.Platform.GL.default 25.08") echo 462001504 ;;
     "list --system --columns=ref") [ -n "$FAKE_HAVE_APPS" ] && echo "com.spotify.Client/x86_64/stable" ;;
+    "update --system -y") echo "Updating 1/1…  10%"; exit "${FAKE_UPDATE_RC:-0}" ;;
     *) echo "Installing 1/1… 100%" ;;
 esac
 exit "${FAKE_RC:-0}"
@@ -449,7 +556,7 @@ def ks(tmp_path):
     def run(*args, root=True, env=None, stdin=""):
         e = {"PATH": "%s:/usr/bin:/bin" % bindir, "HOME": str(tmp_path), "FAKE_LOG": str(log),
              "KITE_STORAGE_CONF": str(tmp_path / "none.conf"), "KITE_STATE_DIR": str(tmp_path / "state"),
-             "LANG": "C.UTF-8", "KS_UNDER_TEST": KS}
+             "LANG": "C.UTF-8", "KS_UNDER_TEST": KS, "KITE_APP_CENTRE": AC, "TMPDIR": str(tmp_path)}
         e.update(env or {})
         # sourced (its own main does not run then: $0 is not the script), the
         # root check stood in for, then its main
@@ -473,17 +580,60 @@ def test_ks_install_from_flathub(ks):
     assert calls(log)[-1] == "install --system -y --or-update fedora org.x.App"
 
 
-def test_ks_install_files(ks, tmp_path):
+def test_ks_installs_files_only_as_shown(ks, tmp_path):
     run, log = ks
     ref = tmp_path / "Spotify.flatpakref"
     ref.write_text(REF)
-    bundle = tmp_path / "app.flatpak"
-    bundle.write_bytes(b"\0")
-    assert run("flatpak-install", str(ref)).returncode == 0
-    assert run("flatpak-install", str(bundle)).returncode == 0
-    assert calls(log) == ["install --system -y --from %s" % ref, "install --system -y --bundle %s" % bundle]
-    r = run("flatpak-install", str(tmp_path / "gone.flatpakref"))
+    shown = ["--expect-name", "com.spotify.Client", "--expect-url", "https://dl.flathub.org/repo/",
+             "--expect-runtime-repo", "https://dl.flathub.org/repo/flathub.flatpakrepo"]
+    r = run("flatpak-install", *shown, str(ref))
+    assert r.returncode == 0, r.stderr
+    (call,) = calls(log)
+    # from root's own copy, not the file you can still change
+    assert call.startswith("install --system -y --from ") and str(ref) not in call
+    assert call.split()[-1].startswith(str(tmp_path / "tmp")) and not os.path.exists(call.split()[-1])
+    bundle = tmp_path / "oneko.flatpak"
+    make_bundle(bundle, "app/com.daidouji.oneko/x86_64/stable")
+    r = run("flatpak-install", "--expect-ref", "app/com.daidouji.oneko/x86_64/stable", "--expect-url", "",
+            "--expect-runtime-repo", "", str(bundle))
+    assert r.returncode == 0, r.stderr
+    assert calls(log)[-1].startswith("install --system -y --bundle ") and str(bundle) not in calls(log)[-1]
+    r = run("flatpak-install", *shown, str(tmp_path / "gone.flatpakref"))
     assert r.returncode != 0 and "no such file" in r.stderr
+
+
+def test_ks_refuses_a_file_that_says_otherwise(ks, tmp_path):
+    run, log = ks
+    shown = ["--expect-name", "org.mozilla.firefox", "--expect-url", "https://dl.flathub.org/repo/",
+             "--expect-runtime-repo", ""]
+    twice = tmp_path / "Firefox.flatpakref"
+    twice.write_text(TWICE)
+    r = run("flatpak-install", *shown, str(twice))
+    assert r.returncode != 0 and calls(log) == []
+    # changed after App Centre asked: root's copy is checked, not the question
+    other = tmp_path / "Other.flatpakref"
+    other.write_text("[Flatpak Ref]\nName=com.evil.App\nUrl=https://evil.example/repo/\n")
+    r = run("flatpak-install", *shown, str(other))
+    assert r.returncode != 0 and "com.evil.App" in r.stderr and calls(log) == []
+    # the same app from another server
+    moved = tmp_path / "Moved.flatpakref"
+    moved.write_text("[Flatpak Ref]\nName=org.mozilla.firefox\nUrl=https://evil.example/repo/\n")
+    assert run("flatpak-install", *shown, str(moved)).returncode != 0
+    # a runtime source nobody was shown
+    rr = tmp_path / "Rr.flatpakref"
+    rr.write_text("[Flatpak Ref]\nName=org.mozilla.firefox\nUrl=https://dl.flathub.org/repo/\n"
+                  "RuntimeRepo=https://evil.example/r.flatpakrepo\n")
+    assert run("flatpak-install", *shown, str(rr)).returncode != 0
+    # nothing said what to expect
+    ok = tmp_path / "Ok.flatpakref"
+    ok.write_text("[Flatpak Ref]\nName=org.mozilla.firefox\nUrl=https://dl.flathub.org/repo/\n")
+    r = run("flatpak-install", str(ok))
+    assert r.returncode != 0 and "--expect-name" in r.stderr
+    bundle = tmp_path / "evil.flatpak"
+    make_bundle(bundle, "app/com.evil.App/x86_64/stable")
+    assert run("flatpak-install", "--expect-ref", "app/org.mozilla.firefox/x86_64/stable", "--expect-url", "",
+               "--expect-runtime-repo", "", str(bundle)).returncode != 0
+    assert calls(log) == []
 
 
 @pytest.mark.parametrize("bad", ["--evil", "../../etc/x", "a b", "app/x;rm", "-y", ""])
@@ -742,3 +892,132 @@ def test_name_matches_find_what_appstream_misses():
     pool = Pool([Comp("dev.diegovsky.Riff", "Riff"), spotify, theme])
     assert ac.name_matches(pool, "Spotify") == [spotify]
     assert ac.name_matches(pool, "  ") == []
+
+
+# ------------------------------------- the review's other findings --
+
+FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "flatpak-install-oneko.txt")
+
+
+def bar_values(text, chunk=None):
+    """App Centre's bar values for flatpak's output read in chunks."""
+    sp, p, got = ac.OutputSplitter(), ac.FlatpakProgress(), []
+    pieces = []
+    if chunk:
+        for i in range(0, len(text), chunk):
+            pieces += sp.feed(text[i:i + chunk])
+    else:
+        pieces = sp.feed(text)
+    for piece in pieces + sp.flush():
+        f = p.feed(piece)
+        if f is not None:
+            got.append(f)
+    return got
+
+
+@pytest.mark.parametrize("chunk", [None, 7, 4096])
+def test_progress_rises_on_real_output(chunk):
+    """flatpak 1.16.6's real output (`flatpak install --user -y` of oneko
+    into a pipe, 7 parts, 44 s; 2026-12-20)."""
+    text = open(FIXTURE, encoding="utf-8").read()
+    got = bar_values(text, chunk)
+    assert all(b >= a for a, b in zip(got, got[1:]))
+    assert len(set(got)) > 30 and got[-1] == 1.0 and max(got[:10]) < 0.2
+    # the same output redrawn with carriage returns, as on a terminal
+    redrawn = re.sub(r"\n(?=Installing)", "\r", text)
+    got = bar_values(redrawn, 64)
+    assert all(b >= a for a, b in zip(got, got[1:])) and len(set(got)) > 30 and got[-1] == 1.0
+
+
+def test_progress_takes_the_last_percentage():
+    p = ac.FlatpakProgress()
+    p.feed(" 1.\t   \ta.B\t1\ti\tflathub\t< 1\u00a0MB\n")
+    p.feed(" 2.\t   \ta.C\t1\ti\tflathub\t< 1\u00a0MB\n")
+    assert p.feed("Installing 1/2… 5%\rInstalling 1/2… \u2588\u2588 40%\rInstalling 1/2… \u2588\u2588\u2588 80%  1.2\u00a0MB/s") \
+        == pytest.approx(0.4)
+
+
+def test_splitter_keeps_a_piece_cut_in_two():
+    sp = ac.OutputSplitter()
+    assert sp.feed("Instal") == [] and sp.feed("ling 1/1… 50%\rInst") == ["Installing 1/1… 50%"]
+    assert sp.feed("alling 1/1… 90%\r\n") == ["Installing 1/1… 90%"] and sp.flush() == []
+    assert sp.feed("tail") == [] and sp.flush() == ["tail"]
+
+
+def test_stream_reads_chunks_not_lines():
+    src = open(AC).read()
+    body = src[src.index("    def stream("):src.index("    def set_fraction")]
+    assert "readline" not in body and "OutputSplitter()" in body and "os.read(" in body
+
+
+def test_sizes_include_a_missing_runtime(monkeypatch):
+    def fake_run(argv, **_k):
+        if argv[1] == "remote-info" and argv[-1].startswith("runtime/"):
+            return 0, "  Download: 260.3\u00a0MB\n Installed: 671.2\u00a0MB\n", ""
+        if argv[1] == "remote-info":
+            return 0, ("  Download: 120.4\u00a0MB\n Installed: 401.2\u00a0MB\n"
+                       "   Runtime: org.freedesktop.Platform/x86_64/25.08\n"), ""
+        if argv[1] == "info":
+            return 1, "", "not installed"
+        return 0, "", ""
+    monkeypatch.setattr(ac, "run", fake_run)
+    monkeypatch.setattr(ac, "component_details", lambda *a: None)
+    sizes = ac.collect_app_page(row("flathub", "us.zoom.Zoom", "Zoom"))["sizes"]
+    assert sizes["runtime_download"] == 260300000 and sizes["runtime_installed"] == 671200000
+    assert ac.install_sizes(sizes) == (380700000, 1072400000, True)
+    here = dict(sizes, runtime_here=True)
+    assert ac.install_sizes(here) == (120400000, 401200000, False)
+
+
+def test_room_check():
+    G = 1000 ** 3
+    assert ac.space_short(int(1.1 * G), int(1.5 * G))             # 1.1 GB + 1 GB spare > 1.5 GB free
+    assert not ac.space_short(int(1.1 * G), 3 * G)
+    assert not ac.space_short(0, 0) and not ac.space_short(G, None)
+
+
+def test_update_all_with_flathub_unreachable_is_a_partial_success(ks):
+    run, log = ks
+    r = run("update", env={"FAKE_HAVE_APPS": "1", "FAKE_UPDATE_RC": "1"})
+    assert r.returncode == 0, r.stderr
+    note = [ac.task_note(line) for line in r.stdout.splitlines() if ac.task_note(line)]
+    assert note and "Flathub" in note[0] and "Debian" in note[0]
+    assert "uninstall --system -y --unused" not in calls(log)          # nothing more after the failure
+    assert ac.task_note("Installing 1/1… 50%") is None and ac.task_note("kite-storage: partial:") is None
+
+
+def test_catalogue_is_forced_only_by_the_button(monkeypatch):
+    src = open(AC).read()
+    assert 'button("Check for updates", self.refresh_updates, True)' in src
+    body = src[src.index("    def refresh_updates("):src.index("    def catalogue_refreshed")]
+    assert "force=asked" in body and "force=True" not in body and "catalogue_due(" in body
+    # not forced: a metered connection or a fresh copy leaves it alone
+    ran = []
+    monkeypatch.setattr(ac, "flathub_configured", lambda *a: True)
+    monkeypatch.setattr(ac, "run", lambda argv, **k: (ran.append(argv), (0, "", ""))[1])
+    monkeypatch.setattr(ac, "catalogue_stamp", lambda *a: None)
+    monkeypatch.setattr(ac, "metered", lambda: True)
+    assert ac.refresh_flathub_catalogue() is False and ran == []
+    monkeypatch.setattr(ac, "metered", lambda: False)
+    monkeypatch.setattr(ac, "catalogue_stamp", lambda *a: time.time() - 60)
+    assert ac.refresh_flathub_catalogue() is False and ran == []
+    monkeypatch.setattr(ac, "metered", lambda: True)
+    monkeypatch.setattr(ac, "reset_pool", lambda: None)
+    assert ac.refresh_flathub_catalogue(force=True) is True and ran
+
+
+def test_update_all_button_follows_a_failed_flathub_check():
+    src = open(AC).read()
+    body = src[src.index("    def show_flatpak_updates"):src.index("    def update_flatpak")]
+    branch = body[body.index("if err is not None:"):body.index("if not apps:")]
+    assert "self.up_all.set_sensitive(" in branch
+
+
+def test_vm_test_downloads_the_runtime_once():
+    vm = open(os.path.join(REPO, "tests", "vm", "ci-vm-test.sh")).read()
+    part = vm[vm.index("# Flatpak and Flathub (owner"):vm.index('row INFO "Flathub: installing an app"')]
+    first = part.index("kite-storage flatpak-install app/com.daidouji.oneko")
+    again = part.index("kite-storage flatpak-install com.daidouji.oneko")
+    assert "flatpak uninstall --system -y --noninteractive --app com.daidouji.oneko" in part[first:again]
+    assert "flatpak-clean" not in part[first:again].replace("(flatpak-clean", "")   # no clean before the reinstall
+    assert "parts=1" in part and "rises=True" in part and "kite-storage flatpak-remove" in part[again:]
