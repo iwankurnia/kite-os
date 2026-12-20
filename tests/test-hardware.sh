@@ -249,8 +249,17 @@ check "signed boot loader: GRUB's pointer is also where the signed GRUB looks (E
 check "fallback path: the shim, with GRUB and the key manager beside it" bash -c \
     "[ \"\$(cat '$H/efi/BOOT/BOOTX64.EFI')\" = shim ] && [ \"\$(cat '$H/efi/BOOT/grubx64.efi')\" = grub ] && [ \"\$(cat '$H/efi/BOOT/mmx64.efi')\" = mm ]"
 check "given a boot folder, the script touches nothing else (no systemctl, no live-session clean-up)" test ! -e "$H/calls"
-echo mine > "$H/efi/debian/grub.cfg"; fin
-check "an existing EFI/debian pointer is left alone" bash -c "[ \"\$(cat '$H/efi/debian/grub.cfg')\" = mine ]"
+echo older > "$H/efi/debian/grub.cfg"; fin
+check "an EFI/debian pointer left by an older install is replaced by the new system's" bash -c "[ \"\$(cat '$H/efi/debian/grub.cfg')\" = pointer ]"
+check "a reinstall replaces KiteOS's own fallback copy (the same shim)" bash -c "[ \"\$(cat '$H/efi/BOOT/BOOTX64.EFI')\" = shim ]"
+efi KiteOS; echo shim > "$H/efi/KiteOS/shimx64.efi"; echo pointer > "$H/efi/KiteOS/grub.cfg"
+mkdir -p "$H/efi/Microsoft/Boot" "$H/efi/BOOT"; echo windows > "$H/efi/BOOT/BOOTX64.EFI"; fin
+check "beside Windows: Windows' fallback boot file is left as it is; the pointer is still written" bash -c \
+    "[ \"\$(cat '$H/efi/BOOT/BOOTX64.EFI')\" = windows ] && [ ! -e '$H/efi/BOOT/grubx64.efi' ] && [ \"\$(cat '$H/efi/debian/grub.cfg')\" = pointer ]"
+printf 'older shim, signed with the Debian Secure Boot CA\n' > "$H/efi/BOOT/BOOTX64.EFI"; fin
+check "an older Debian or KiteOS shim at the fallback path is replaced" bash -c "[ \"\$(cat '$H/efi/BOOT/BOOTX64.EFI')\" = shim ]"
+efi KiteOS; mkdir -p "$H/efi/BOOT"; echo other > "$H/efi/BOOT/BOOTX64.EFI"; fin
+check "no signed boot loader, another system's fallback: left as it is" bash -c "[ \"\$(cat '$H/efi/BOOT/BOOTX64.EFI')\" = other ]"
 efi KiteOS; echo shim > "$H/efi/KiteOS/shimx64.efi"; fin
 check "no pointer in the boot folder: one is written (file system by UUID, then /boot/grub/grub.cfg)" bash -c \
     "grep -qx 'search.fs_uuid 1234-ABCD root' '$H/efi/debian/grub.cfg' && grep -qx \"set prefix=(\\\$root)'/boot/grub'\" '$H/efi/debian/grub.cfg' && grep -qx 'configfile \$prefix/grub.cfg' '$H/efi/debian/grub.cfg'"

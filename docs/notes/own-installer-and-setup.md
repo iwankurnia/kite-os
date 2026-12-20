@@ -289,6 +289,37 @@ meaning, so a reader of the fields above keeps working):
 - `fdisk` (sfdisk) is on the base list beside `os-prober`: Calamares brought
   it in through KPMcore, so it would leave the image with Calamares.
 
+After the review (2026-12-21):
+- Plan, optional `"expect"`: what the app's probe said about the chosen disk,
+  `{"size", "model", "serial", "table_id", "partition": {"path", "start",
+  "size", "uuid"}}` (`partition` for alongside and for formatting an existing
+  partition). Every key given must equal what the disks say at run time, or
+  the run ends with `FAILED plan` before anything is written. The probe's
+  disks now also carry `"serial"` and `"table_id"` (GPT GUID or MBR
+  signature, lower case, no "0x"). The app fills `expect` in
+  (`model.make_plan(choice, disk)`).
+- Alongside on an MBR logical partition (number above 4) is blocked:
+  `"unsupported"`, reason "KiteOS can't be put beside a logical partition
+  yet."
+- A resize is never cut short: e2fsck, resize2fs, ntfsresize and the sfdisk
+  that shrinks the partition have no time limit; SIGTERM, SIGINT or SIGHUP
+  while one runs is noted, the tool finishes, then the run stops with
+  `FAILED <id> The installer was stopped.` after its clean-up. If the app
+  stops reading (its end of the pipe closed), the run goes on to its end or
+  its clean-up with the log file as the record. `kite-install` holds a
+  logind inhibitor for idle, sleep, shutdown, the lid and the power key.
+- Other systems are looked into read-only without replaying a journal:
+  ext3/ext4 `noload`, xfs `norecovery`, btrfs `nologreplay`, NTFS through
+  ntfs-3g only (read-only it never replays NTFS's log).
+- `finish-install` always writes EFI/debian/grub.cfg for the new system (an
+  older Debian's or KiteOS's pointer is replaced), and writes the fallback
+  EFI/BOOT/BOOTX64.EFI only when there is none or the one there is a shim or
+  GRUB of KiteOS's or Debian's; another system's (Windows' boot manager,
+  another distribution's shim) is left as it is. The EFI folder stays
+  `KiteOS`, as Calamares had it (branding's `bootloaderEntryName`; KiteOS's
+  Calamares set had no `bootloader.conf`, and Debian's leaves
+  `efiBootloaderId` unset).
+
 ### Part B: installer app, boot menu, install mode
 - `live/config/includes.chroot/usr/lib/kite/installer/kite-installer`
   (Python 3 + GTK 3 + kiteui, the mock-up's look:

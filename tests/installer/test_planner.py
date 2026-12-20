@@ -386,6 +386,59 @@ class Partition(unittest.TestCase, Common):
                           bios, ctx())
 
 
+class Expect(unittest.TestCase):
+    """The plan carries what the app's probe said; a different disk at the
+    same path is refused before anything is written."""
+
+    def plan(self, **expect):
+        return plan("alongside", "/dev/nvme0n1", shrink={"partition": "/dev/nvme0n1p3", "kite_size": 60 * GiB},
+                    expect=expect)
+
+    def test_matching(self):
+        data = probe_of("windows11")
+        d = data["disks"][0]
+        c = next(p for p in d["partitions"] if p["path"] == "/dev/nvme0n1p3")
+        planner.build(self.plan(size=d["size"], model=d["model"], serial=d["serial"], table_id=d["table_id"],
+                                partition={"path": c["path"], "start": c["start"], "size": c["size"],
+                                           "uuid": c["uuid"]}), data, ctx())
+
+    def test_mismatches(self):
+        data = probe_of("windows11")
+        d = data["disks"][0]
+        c = next(p for p in d["partitions"] if p["path"] == "/dev/nvme0n1p3")
+        for bad, words in (({"size": d["size"] + 512}, "its size"), ({"model": "Another disk"}, "its model"),
+                           ({"serial": "X1"}, "its serial"), ({"table_id": "0x1234"}, "its table id"),
+                           ({"partition": {"path": c["path"], "start": c["start"] + 1}}, "start differs"),
+                           ({"partition": {"path": c["path"], "uuid": "AAAA"}}, "uuid differs"),
+                           ({"partition": {"path": "/dev/nvme0n1p9"}}, "not on")):
+            with self.assertRaisesRegex(PlanError, words, msg=str(bad)):
+                planner.build(self.plan(**bad), data, ctx())
+
+    def test_not_readable(self):
+        p = plan("erase", "/dev/nvme0n1")
+        p["expect"] = ["size"]
+        with self.assertRaisesRegex(PlanError, "not readable"):
+            planner.build(p, probe_of("empty-nvme"), ctx())
+
+
+class Resizes(unittest.TestCase):
+    """A resize is never given a time limit or stopped half way."""
+
+    def test_critical(self):
+        for name, part, fs_tools in (("windows11", "/dev/nvme0n1p3", ["ntfsresize", "ntfsresize"]),
+                                     ("bios-dos-linux", "/dev/sda1", ["e2fsck", "resize2fs"])):
+            data = probe_of(name)
+            steps, _ = planner.build(plan("alongside", data["disks"][0]["path"],
+                                          shrink={"partition": part, "kite_size": 40 * GiB}), data, ctx())
+            runs = [a for a in actions(steps, "partition", Run) if a.argv[0] != "swapoff"]
+            critical = [a for a in runs if a.critical]
+            self.assertEqual([a.argv[0] for a in critical], fs_tools + ["sfdisk"])
+            self.assertTrue(all(a.timeout is None for a in critical))
+            self.assertIn("-N", critical[-1].argv)
+            self.assertFalse([a for s in steps for a in s.actions if isinstance(a, Run) and a.critical
+                              and a not in critical])
+
+
 class Refusals(unittest.TestCase):
     def test_live_stick(self):
         with self.assertRaisesRegex(PlanError, "USB stick"):

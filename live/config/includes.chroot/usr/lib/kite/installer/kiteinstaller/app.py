@@ -1001,7 +1001,7 @@ class Installer:
         if self.installing:
             return
         made = self.current_choice()
-        plan = model.make_plan(made)
+        plan = model.make_plan(made, self.choice["disk"])
         passphrase = self.pass1.get_text() if made["encrypt"] and hasattr(self, "pass1") else None
         self.groups = model.step_groups(made["mode"], made["encrypt"])
         self.group_now = -1

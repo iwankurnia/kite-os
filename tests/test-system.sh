@@ -1653,8 +1653,8 @@ check "kite-install: root's own caches and runtime folder (removed afterwards); 
     "grep -qx 'XDG_CACHE_HOME=/root/.cache' '$K/app.env' && grep -q '^XDG_RUNTIME_DIR=/tmp/kite-install\.' '$K/app.env' && rt=\$(sed -n 's/^XDG_RUNTIME_DIR=//p' '$K/app.env') && [ ! -e \"\$rt\" ] && grep -qx 'XDG_DATA_HOME=$K/home/.local/share' '$K/app.env'"
 check "kite-install: not the user's session bus or X display; no Qt, no GVfs or accessibility bus for root" bash -c \
     "! grep -q '^DBUS_SESSION_BUS_ADDRESS=\|^DISPLAY=\|^QT_' '$K/app.env' && grep -qx 'XDG_SESSION_TYPE=wayland' '$K/app.env' && grep -qx 'GIO_USE_VFS=local' '$K/app.env' && grep -qx 'NO_AT_BRIDGE=1' '$K/app.env'"
-check "kite-install: no sleep, idle or lid switch while the installer is open" bash -c \
-    "grep -qx -- '--what=idle:sleep:handle-lid-switch' '$K/inhibit.args' && grep -qx -- '--mode=block' '$K/inhibit.args'"
+check "kite-install: no sleep, idle, lid switch, shutdown or power button while the installer is open" bash -c \
+    "grep -qx -- '--what=idle:sleep:shutdown:handle-lid-switch:handle-power-key' '$K/inhibit.args' && grep -qx -- '--mode=block' '$K/inhibit.args'"
 # With sudo: sudo has dropped WAYLAND_DISPLAY and XDG_RUNTIME_DIR (2.0.1 aborted).
 ki_clean
 env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=0 SUDO_UID=1000 HOME=/root KITE_RUN_USER="$K/run" \

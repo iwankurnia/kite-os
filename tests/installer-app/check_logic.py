@@ -118,6 +118,16 @@ check("plan, choose a partition: the partition", model.make_plan(plans["partitio
       {"partition": "/dev/nvme0n1p3"})
 p = model.make_plan(plans["free"])
 check("plan, space not in use: its start and size", set(p["target"]) == {"free_start", "size"})
+p = model.make_plan(plans["erase"], disk)
+check("plan with the probe's disk: what the probe said about it, to be checked before writing",
+      p["expect"].get("size") == disk["size"] and p["expect"].get("model") == disk.get("model")
+      and "partition" not in p["expect"])
+p = model.make_plan(plans["alongside"], disk)
+part3 = model.partition_of(disk, "/dev/nvme0n1p3")
+check("plan, alongside: the partition to shrink as the probe saw it",
+      p["expect"]["partition"]["path"] == "/dev/nvme0n1p3" and p["expect"]["partition"]["size"] == part3["size"]
+      and p["expect"]["partition"]["start"] == part3["start"])
+check("plan, space not in use: no partition to expect", "partition" not in model.make_plan(plans["free"], disk)["expect"])
 check("summary, erase: one plain sentence naming the disk",
       model.summary(dict(plans["erase"], os=None), disk).startswith("Everything on Samsung SSD 980 512GB (512 GB) will be erased"))
 check("Ready: the start-up menu offers Windows after alongside, nothing after erase",
@@ -209,8 +219,10 @@ if os.access(REAL, os.X_OK):
         with open(os.path.join(scratch, "probe.json"), "w") as f:
             f.write(subprocess.run([fake, "probe"], env=dict(os.environ, KITE_FAKE_PROBE="windows"),
                                    capture_output=True, text=True, check=True).stdout)
+        found = json.load(open(os.path.join(scratch, "probe.json")))
+        the_disk = next(d for d in found["disks"] if d["path"] == choice["disk"])
         with open(os.path.join(scratch, "plan.json"), "w") as f:
-            json.dump(model.make_plan(choice), f)
+            json.dump(model.make_plan(choice, the_disk), f)
         r = subprocess.run([REAL, "run", os.path.join(scratch, "plan.json"), "--dry-run",
                             "--probe", os.path.join(scratch, "probe.json"), "--seed", "1"],
                            input=(secret + "\n") if choice["encrypt"] else "", capture_output=True, text=True,
@@ -220,6 +232,18 @@ if os.access(REAL, os.X_OK):
         lines = r.stdout.splitlines()
         check("kite-install-run --dry-run takes the app's %s plan (DONE)" % name,
               r.returncode == 0 and lines and lines[-1] == "DONE" and secret not in r.stdout)
+    # the disk at the path is another one now: refused before anything is written
+    plan = model.make_plan(plans["erase"], the_disk)
+    plan["expect"]["size"] += 1
+    with open(os.path.join(scratch, "plan.json"), "w") as f:
+        json.dump(plan, f)
+    r = subprocess.run([REAL, "run", os.path.join(scratch, "plan.json"), "--dry-run",
+                        "--probe", os.path.join(scratch, "probe.json"), "--seed", "1"], input="",
+                       capture_output=True, text=True, timeout=60,
+                       env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
+                                KITE_INSTALL_PATH=os.path.join(scratch, "nothing"), KITE_INSTALL_PATH_ONLY="1"))
+    check("kite-install-run refuses a plan whose disk is not the one the app showed (FAILED plan)",
+          r.returncode == 1 and r.stdout.startswith("FAILED plan The disk at /dev/nvme0n1 is not the one chosen"))
 else:
     print("skip the real back end is not there")
 

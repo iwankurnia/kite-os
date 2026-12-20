@@ -208,21 +208,50 @@ def groups():
     return {line.split(":", 1)[0] for line in (read("etc/group") or "").splitlines() if ":" in line}
 
 
+def account_line(rec):
+    return "%s %d %s %s" % (rec["name"], rec["uid"], rec["home"], rec.get("made") or "-")
+
+
+def parse_account(value):
+    """{"name", "uid", "home", "made"} from "NAME UID HOME MADE", or None."""
+    parts = value.split()
+    if len(parts) != 4 or not rules.USER_RULE.match(parts[0]) or not parts[1].isdigit():
+        return None
+    if not parts[2].startswith("/") or ".." in parts[2].split("/"):
+        return None
+    return {"name": parts[0], "uid": int(parts[1]), "home": parts[2], "made": parts[3]}
+
+
 def records():
-    """{"accounts": [...], "wifi": [uuid, ...]}: what setup made."""
+    """{"accounts": [{"name", "uid", "home", "made"}], "wifi": [uuid, ...]}:
+    what setup made. An account is known by its name, uid and home together:
+    a name alone could belong by now to someone made later."""
     out = {"accounts": [], "wifi": []}
     for line in (read(RECORDS) or "").splitlines():
         kind, _sep, value = line.partition(" ")
-        if kind in out and value and value not in out[kind]:
-            out[kind].append(value)
+        if kind == "account":
+            rec = parse_account(value)
+            if rec and rec not in out["accounts"]:
+                out["accounts"].append(rec)
+        elif kind == "wifi" and re.fullmatch(r"[0-9a-f-]{36}", value) and value not in out["wifi"]:
+            out["wifi"].append(value)
     return out
 
 
 def save_records(data):
-    lines = ["# What KiteOS setup made (kite-setup-apply). Read by sudo kite-setup --reset."]
-    for kind in ("accounts", "wifi"):
-        lines += ["%s %s" % (kind, value) for value in data[kind]]
+    lines = ["# What KiteOS setup made (kite-setup-apply): accounts as name, uid, home and",
+             "# when; Wi-Fi networks by uuid. Read by sudo kite-setup --reset."]
+    lines += ["account %s" % account_line(rec) for rec in data["accounts"]]
+    lines += ["wifi %s" % ident for ident in data["wifi"]]
     write(RECORDS, "\n".join(lines) + "\n", 0o600)
+
+
+def still_ours(rec):
+    """The account setup made is still there as it made it: the same name
+    with the same uid and the same home (not a later account that took the
+    name after it was removed)."""
+    entry = passwd().get(rec["name"])
+    return entry is not None and entry[0] == rec["uid"] and entry[2] == rec["home"] and rec["uid"] >= 1000
 
 
 def pending():
@@ -471,22 +500,38 @@ def cmd_wifi(args):
 
 
 # ------------------------------------------------------------- account --
+def made_record():
+    """The record of the account setup made, if it is still that account."""
+    ours = [rec for rec in records()["accounts"] if still_ours(rec)]
+    return ours[-1] if ours else None
+
+
 def made_account():
-    accounts = records()["accounts"]
-    return accounts[-1] if accounts else None
+    rec = made_record()
+    return rec["name"] if rec else None
 
 
-def remove_account(name):
-    """Take an account setup made off again, with its home and its pictures."""
-    if name not in passwd():
-        return
-    uid = passwd()[name][0]
-    if uid < 1000:
-        raise Refused("%s is not a person's account" % name)
-    run(["userdel", "--remove", name], timeout=120)
-    for rel in (os.path.join(ACCOUNT_ICONS, name), os.path.join(ACCOUNT_USERS, name)):
-        remove(rel)
+def remove_account(rec):
+    """Take an account setup made off again, with its home and its pictures;
+    only while it is still the one setup made (name, uid and home). Returns
+    whether it was removed."""
+    if not still_ours(rec):
+        if rec["name"] in passwd():
+            say("Kept %s: it is not the account setup made any more (another uid or home)" % rec["name"])
+        return False
+    name = rec["name"]
+    rc, out = run(["userdel", "--remove", name], timeout=120)
+    if rc != 0:
+        say("Could not remove %s: %s" % (name, out.strip()))
+        return False
+    for rel in (os.path.join(ACCOUNT_ICONS, name), os.path.join(ACCOUNT_USERS, name),
+                os.path.join("etc/howdy/models", name + ".dat"), os.path.join("var/lib/fprint", name)):
+        if os.path.isdir(path(rel)) and not os.path.islink(path(rel)):
+            shutil.rmtree(path(rel), ignore_errors=True)
+        else:
+            remove(rel)
     say("Removed the account %s" % name)
+    return True
 
 
 def picture_bytes(picture):
@@ -551,17 +596,18 @@ def cmd_user(args):
     picture = args[2] if len(args) > 2 else ""
     password = secret_line()
     people = passwd()
-    ours = made_account()
+    ours_rec = made_record()
+    ours = ours_rec["name"] if ours_rec else None
     taken = {n for n in people if n != ours}
     for problem in (rules.user_problem(name, taken), rules.full_name_problem(full),
                     rules.password_problem(password, password)):
         if problem:
             raise Refused(problem)
     data, kite = picture_bytes(picture)
-    if ours and ours != name:
-        remove_account(ours)
+    if ours_rec and ours != name:
+        remove_account(ours_rec)
         recs = records()
-        recs["accounts"] = [a for a in recs["accounts"] if a != ours]
+        recs["accounts"] = [a for a in recs["accounts"] if a != ours_rec]
         save_records(recs)
     if name not in passwd():
         extra = sorted(g for g in GROUPS if g in groups())
@@ -571,9 +617,12 @@ def cmd_user(args):
         must(argv + [name], "Making the account")
     else:
         must(["usermod", "--comment", full, name], "Changing the account")
+    uid, _gid, home = passwd()[name]
+    rec = {"name": name, "uid": uid, "home": home,
+           "made": datetime.datetime.now().isoformat(timespec="seconds")}
     recs = records()
-    if name not in recs["accounts"]:
-        recs["accounts"].append(name)
+    if not any(r["name"] == name and r["uid"] == uid and r["home"] == home for r in recs["accounts"]):
+        recs["accounts"] = [r for r in recs["accounts"] if r["name"] != name] + [rec]
         save_records(recs)
     must(["chpasswd"], "Setting the password", stdin="%s:%s\n" % (name, password))
     uid, gid, home = passwd()[name]
@@ -658,13 +707,17 @@ def cmd_reset(args):
     if args not in ([], ["--yes"]):
         raise Refused("say: reset")
     recs = records()
-    gone = [n for n in recs["accounts"] if n in passwd()]
-    kept = sorted(n for n, (uid, _g, _h) in passwd().items() if 1000 <= uid < 60000 and n not in gone)
+    gone = [rec for rec in recs["accounts"] if still_ours(rec)]
+    changed = [rec["name"] for rec in recs["accounts"] if rec not in gone and rec["name"] in passwd()]
+    kept = sorted(n for n, (uid, _g, _h) in passwd().items()
+                  if 1000 <= uid < 60000 and n not in [rec["name"] for rec in gone])
     say("KiteOS setup will show at the next start, for a new owner.")
     if gone:
         say("These accounts, with everything in their home folders, are removed then:")
-        for n in gone:
-            say("  %s (%s)" % (n, passwd()[n][2]))
+        for rec in gone:
+            say("  %s (%s)" % (rec["name"], rec["home"]))
+    for name in changed:
+        say("Not removed: %s is not the account setup made any more (another uid or home)." % name)
     if kept:
         say("Kept (made another way; remove them in Settings > Other people): %s" % ", ".join(kept))
     if recs["wifi"]:
@@ -675,8 +728,8 @@ def cmd_reset(args):
         if sys.stdin.readline().strip().lower() != "yes":
             say("Nothing was changed.")
             return 1
-    write(REMOVE, "".join("account %s\n" % n for n in gone) + "".join("wifi %s\n" % w for w in recs["wifi"]),
-          0o600)
+    write(REMOVE, "".join("account %s\n" % account_line(rec) for rec in gone) +
+          "".join("wifi %s\n" % w for w in recs["wifi"]), 0o600)
     cmd_prepare([])
     rc, out = systemctl("enable", CLEANUP_UNIT)
     if rc != 0:
@@ -686,24 +739,30 @@ def cmd_reset(args):
 
 
 def cmd_cleanup(args):
+    """What reset listed, checked again now: an account goes only if its
+    name, uid and home are still those setup recorded."""
     if args or asker():
         raise Refused("cleanup runs at start-up (kite-setup-cleanup.service)")
     todo = (read(REMOVE) or "").splitlines()
     recs = records()
+    signin_off = False
     for line in todo:
         kind, _sep, value = line.partition(" ")
-        if kind == "account" and value in recs["accounts"]:
-            for method in ("face", "fingerprint"):
-                run(["/usr/lib/kite/kite-signin", method, "all", "off"], timeout=60)
-            for rel in (os.path.join("etc/howdy/models", value + ".dat"), os.path.join("var/lib/fprint", value)):
-                if os.path.isdir(path(rel)):
-                    shutil.rmtree(path(rel), ignore_errors=True)
-                else:
-                    remove(rel)
-            remove_account(value)
-            recs["accounts"].remove(value)
+        if kind == "account":
+            rec = parse_account(value)
+            if rec is None or rec not in recs["accounts"]:
+                continue
+            if still_ours(rec) and not signin_off:
+                for method in ("face", "fingerprint"):
+                    run(["/usr/lib/kite/kite-signin", method, "all", "off"], timeout=60)
+                signin_off = True
+            remove_account(rec)
+            recs["accounts"].remove(rec)
         elif kind == "wifi" and value in recs["wifi"] and re.fullmatch(r"[0-9a-f-]{36}", value):
-            remove(os.path.join(NM_DIR, "kite-setup-%s.nmconnection" % value))
+            rel = os.path.join(NM_DIR, "kite-setup-%s.nmconnection" % value)
+            # only the connection setup wrote (NetworkManager keeps its uuid)
+            if re.search(r"^uuid=%s$" % re.escape(value), read(rel) or "", re.M):
+                remove(rel)
             recs["wifi"].remove(value)
     if todo:
         save_records(recs)

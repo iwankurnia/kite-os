@@ -35,6 +35,12 @@ fail = os.environ.get("KITE_TEST_FAIL")
 if fail and fail in line:
     print("stand-in: %%s fails on purpose" %% name)
     sys.exit(1)
+if name == "ntfsresize" and "--force" in sys.argv and os.environ.get("KITE_TEST_SLOW_RESIZE"):
+    import time
+    print("resizing", flush=True)
+    time.sleep(3)
+    with open(os.environ["KITE_TEST_SLOW_RESIZE"], "w") as f:
+        f.write("finished\\n")
 if name == "unsquashfs":
     for n in (0, 12, 50, 99, 100):
         print(n, flush=True)
@@ -102,6 +108,24 @@ class FakeRun(unittest.TestCase):
                     os.makedirs(os.path.dirname(node), exist_ok=True)
                     open(node, "w").close()
         return summary
+
+    def env(self, **more):
+        env = {"PATH": self.bin, "HOME": os.environ["HOME"], "KITE_INSTALL_PATH": self.bin,
+               "KITE_INSTALL_PATH_ONLY": "1", "KITE_INSTALL_ALLOW_USER": "1", "KITE_INSTALL_TARGET": self.target,
+               "KITE_INSTALL_SQUASHFS": "/run/live/medium/live/filesystem.squashfs", "KITE_INSTALL_LOG": self.log,
+               "KITE_INSTALL_PLYMOUTH_THEME": "kite", "KITE_INSTALL_DEV_ROOT": self.dev,
+               "KITE_INSTALL_SYS_ROOT": self.sys, "KITE_TEST_CALLS": self.calls}
+        env.update(more)
+        return env
+
+    def start(self, plan, data, env):
+        with open(os.path.join(self.dir, "plan.json"), "w") as f:
+            json.dump(plan, f)
+        with open(os.path.join(self.dir, "probe.json"), "w") as f:
+            json.dump(data, f)
+        return subprocess.Popen([sys.executable, "-I", "-B", BACKEND, "run", os.path.join(self.dir, "plan.json"),
+                                 "--probe", os.path.join(self.dir, "probe.json")], stdout=subprocess.PIPE,
+                                stdin=subprocess.DEVNULL, env=env)
 
     def run_backend(self, plan, data, stdin="", extra=(), fail=None):
         with open(os.path.join(self.dir, "plan.json"), "w") as f:
@@ -335,6 +359,58 @@ class FakeRun(unittest.TestCase):
         out = subprocess.run(["ps", "-eo", "args"], stdout=subprocess.PIPE).stdout.decode() \
             if shutil.which("ps") else ""
         self.assertNotIn(self.bin + "/unsquashfs", out)
+
+    def alongside_plan(self):
+        data = renamed(probe_of("windows11"), "/dev/nvme0n1", "/dev/kitetestn1")
+        plan = {"mode": "alongside", "disk": "/dev/kitetestn1", "encrypt": False,
+                "shrink": {"partition": "/dev/kitetestn1p3", "kite_size": 60 * 1024 ** 3}}
+        self.nodes(plan, data)
+        return plan, data
+
+    def test_a_resize_is_never_cut_short(self):
+        import signal
+        plan, data = self.alongside_plan()
+        marker = os.path.join(self.dir, "resize-finished")
+        proc = self.start(plan, data, self.env(KITE_TEST_SLOW_RESIZE=marker))
+        lines = []
+        for raw in proc.stdout:
+            lines.append(raw.decode().rstrip("\n"))
+            if lines[-1] == "LOG resizing":
+                # the app (or a person) asks it to stop, twice, mid-resize
+                proc.send_signal(signal.SIGTERM)
+                proc.send_signal(signal.SIGINT)
+                break
+        self.assertFalse(os.path.exists(marker))
+        rest = proc.communicate(timeout=60)[0].decode().splitlines()
+        self.assertEqual(proc.returncode, 1)
+        self.assertTrue(os.path.exists(marker), "the resize was stopped half way")
+        self.assertTrue(rest[-1].startswith("FAILED partition The installer was stopped."), rest[-1])
+        self.assertIn("LOG cleaning up after the failure", rest)
+        with open(self.calls) as f:
+            calls = [json.loads(line) for line in f]
+        names = [c["argv"][0] for c in calls]
+        # stopped after the resize, before the next command
+        self.assertEqual(names[-1], "ntfsresize")
+        with open(self.log) as f:
+            log = f.read()
+        self.assertIn("waiting for the running tool to finish first", log)
+
+    def test_the_app_going_away_does_not_stop_the_install(self):
+        plan, data = self.alongside_plan()
+        proc = self.start(plan, data, self.env(KITE_TEST_SLOW_RESIZE=os.path.join(self.dir, "m")))
+        for raw in proc.stdout:
+            if raw.decode().startswith("LOG resizing"):
+                break
+        proc.stdout.close()  # the installer app closed or crashed
+        proc.wait(timeout=120)
+        self.assertEqual(proc.returncode, 0)
+        with open(self.log) as f:
+            log = f.read()
+        self.assertIn("the installer app stopped reading; the install carries on", log)
+        self.assertIn(" STEP unmount Unmounting", log)
+        self.assertTrue(log.rstrip().endswith(" DONE"))
+        with open(self.calls) as f:
+            self.assertIn("/usr/lib/kite/setup/kite-setup-apply", f.read())
 
     def test_usage(self):
         r = subprocess.run([sys.executable, "-I", "-B", BACKEND, "fly"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)

@@ -72,6 +72,7 @@ def parse_sfdisk(text):
             "name": p.get("name"),
         })
     return {
+        "id": table.get("id"),
         "label": table.get("label"),
         "sector_size": int(table.get("sectorsize", 512)),
         "first_lba": table.get("firstlba"),
@@ -212,6 +213,15 @@ def _dos_type(t):
     return t[2:] if t.startswith("0x") else t
 
 
+def _table_id(value):
+    """A partition table's id, the same from lsblk and sfdisk: a GPT's GUID
+    or an MBR's disk signature, lower case, without "0x"."""
+    if not value:
+        return None
+    value = str(value).strip().lower()
+    return (value[2:] if value.startswith("0x") else value) or None
+
+
 def _free_regions(table, disk_size):
     """Unused stretches of the disk (bytes, whole MiB), from sfdisk's table."""
     ss = table["sector_size"]
@@ -328,6 +338,9 @@ def assemble(firmware, secure_boot, ram, devices, tables, blkid, ntfs, ext, insi
             "live_medium": path == live_disk, "table": label if label in ("gpt", "dos") else None,
             "partitions": parts, "free": _free_regions(table, size) if label in ("gpt", "dos") else [],
             "sector_size": ss, "ssd": not d.get("rota", True),
+            # what tells this disk from another at the same path (the plan's "expect")
+            "serial": (d.get("serial") or "").strip() or None,
+            "table_id": _table_id(d.get("ptuuid") or (table or {}).get("id")),
         }
         disk["_esp"] = next((p for p in parts if p["esp"]), None)
         disk["_bios_boot"] = any(_upper(p["type"]) == GPT_BIOS_BOOT for p in parts)
@@ -376,7 +389,13 @@ def _alongside(disk, firmware, ntfs, ext, linux_hibernated):
         entry = {"partition": p["path"], "os": p["os"], "fstype": p["fstype"], "size": p["size"],
                  "used": p["used"], "kite_min": MIN_SIZE, "kite_max": 0, "blocker": None}
         keep = None
-        if fs == "bitlocker":
+        special = None
+        if disk["table"] == "dos" and (p["number"] or 0) > 4:
+            # A logical partition: the space freed would be inside the
+            # extended partition, where only another logical one could go.
+            entry["blocker"] = "unsupported"
+            special = "KiteOS can't be put beside a logical partition yet."
+        elif fs == "bitlocker":
             entry["blocker"] = "bitlocker"
         elif fs == "ntfs":
             info = ntfs.get(p["path"]) or {"blocker": "unsupported"}
@@ -402,7 +421,7 @@ def _alongside(disk, firmware, ntfs, ext, linux_hibernated):
             entry["kite_max"] = max(0, room_end - align_up(p["start"] + keep))
             if not entry["blocker"] and entry["kite_max"] < MIN_SIZE:
                 entry["blocker"] = "too-full"
-        entry["reason"] = reason(entry["blocker"], p["os"])
+        entry["reason"] = special or reason(entry["blocker"], p["os"])
         disk["alongside"].append(entry)
 
 
@@ -437,7 +456,7 @@ def _targets(disk, firmware):
 # ------------------------------------------------------------- gathering --
 LSBLK = ["lsblk", "-J", "-b", "-o",
          "PATH,PKNAME,NAME,TYPE,SIZE,MODEL,TRAN,RM,RO,ROTA,PTTYPE,FSTYPE,LABEL,UUID,PARTTYPE,"
-         "PARTLABEL,PARTN,LOG-SEC,MOUNTPOINT,START"]
+         "PARTLABEL,PARTN,LOG-SEC,MOUNTPOINT,START,SERIAL,PTUUID"]
 
 
 class Tools:
@@ -466,14 +485,21 @@ class Tools:
         return os.path.exists(os.path.join(self.sysroot, path.lstrip("/")))
 
     def inspect(self, dev, fstype, mountpoint):
-        """look_inside() through a read-only mount (or the mount already there)."""
+        """look_inside() through a read-only mount (or the mount already there).
+        Read-only, and without replaying a journal where the file system
+        has one (ext*: noload, xfs: norecovery, btrfs: nologreplay), so
+        nothing on another system's disk changes by being looked at. A file
+        system not listed here is not looked into at all."""
         if mountpoint and mountpoint.startswith("/") and os.path.isdir(mountpoint):
             return look_inside(mountpoint)
         here = os.path.join(self.probe_dir, os.path.basename(dev))
-        tries = {"ext2": [["-t", "ext2", "-o", "ro,noload"]], "ext3": [["-t", "ext3", "-o", "ro,noload"]],
+        tries = {"ext2": [["-t", "ext2", "-o", "ro"]], "ext3": [["-t", "ext3", "-o", "ro,noload"]],
                  "ext4": [["-t", "ext4", "-o", "ro,noload"]],
-                 "ntfs": [["-t", "ntfs3", "-o", "ro"], ["-t", "ntfs-3g", "-o", "ro"]],
-                 "vfat": [["-t", "vfat", "-o", "ro"]], "btrfs": [["-t", "btrfs", "-o", "ro"]],
+                 # ntfs-3g only: read-only it never replays NTFS's log (the
+                 # kernel's ntfs3 has no such promise)
+                 "ntfs": [["-t", "ntfs-3g", "-o", "ro"]],
+                 "vfat": [["-t", "vfat", "-o", "ro"]],
+                 "btrfs": [["-t", "btrfs", "-o", "ro,nologreplay"], ["-t", "btrfs", "-o", "ro,rescue=nologreplay"]],
                  "xfs": [["-t", "xfs", "-o", "ro,norecovery"]]}.get(fstype)
         if not tries:
             return None

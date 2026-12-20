@@ -336,10 +336,28 @@ def layout_words(layouts, variants, layout, variant=""):
     return names.get(layout, layout)
 
 
-def make_plan(choice):
+def expect_of(choice, disk):
+    """What the probe said about the chosen disk (and partition), for the
+    plan's "expect": the back end refuses to write when the disk at that
+    path is not this one any more (another disk plugged in, the names
+    shuffled, the table changed since the probe)."""
+    expect = {key: disk.get(key) for key in ("size", "model", "serial", "table_id") if key in disk}
+    path = None
+    if choice["mode"] == "alongside":
+        path = choice["shrink_partition"]
+    elif choice["mode"] == "partition" and choice["target"].get("kind") != "free":
+        path = choice["target"].get("path")
+    part = partition_of(disk, path) if path else None
+    if part is not None:
+        expect["partition"] = {key: part.get(key) for key in ("path", "start", "size", "uuid") if key in part}
+    return expect
+
+
+def make_plan(choice, disk=None):
     """The plan JSON (a dict) for CHOICE: {"mode", "disk", "shrink_partition",
-    "kite_size", "target", "encrypt", "language", "keyboard"}. The
-    passphrase is never part of it: it goes to the back end's stdin."""
+    "kite_size", "target", "encrypt", "language", "keyboard"}; with DISK (the
+    probe's entry for it), also "expect" (expect_of). The passphrase is
+    never part of it: it goes to the back end's stdin."""
     mode = choice["mode"]
     plan = {"mode": mode, "disk": choice["disk"], "encrypt": bool(choice.get("encrypt")),
             "language": choice.get("language") or DEFAULT_LANGUAGE,
@@ -355,6 +373,8 @@ def make_plan(choice):
             plan["target"] = {"partition": target["path"]}
     elif mode != "erase":
         raise ValueError("unknown mode %r" % mode)
+    if disk is not None:
+        plan["expect"] = expect_of(choice, disk)
     return plan
 
 

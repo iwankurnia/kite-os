@@ -84,16 +84,17 @@ if [ -z "$wl" ] || [ ! -S "$wl" ]; then
 fi
 
 # What runs as root: its own runtime folder and session bus, then the
-# installer. While it is open the computer does not go to sleep, not for
-# being idle and not when the lid closes: an install stopped half-way leaves
-# a disk that starts nothing. logind's inhibitor also keeps kite-idle-sleep
+# installer. While it is open the computer does not go to sleep (not for
+# being idle, not when the lid closes) and the power button and a shutdown
+# from the desktop wait for it: an install stopped half-way leaves a disk
+# that starts nothing, and a resize cut short loses the other system. logind's inhibitor also keeps kite-idle-sleep
 # from dimming the screen.
 # shellcheck disable=SC2016  # expanded by the root shell
 ROOT='rt=$(mktemp -d /tmp/kite-install.XXXXXX) || exit 1
 export XDG_RUNTIME_DIR="$rt"
 trap "rm -rf $rt" EXIT
 trap "exit 129" HUP; trap "exit 130" INT; trap "exit 143" TERM
-dbus-run-session -- systemd-inhibit --what=idle:sleep:handle-lid-switch --mode=block \
+dbus-run-session -- systemd-inhibit --what=idle:sleep:shutdown:handle-lid-switch:handle-power-key --mode=block \
     --who="KiteOS installer" --why="Installing KiteOS" "$@"'
 set -- /bin/sh -c "$ROOT" kite-install "$INSTALLER"
 [ -n "$full" ] && set -- "$@" "$full"

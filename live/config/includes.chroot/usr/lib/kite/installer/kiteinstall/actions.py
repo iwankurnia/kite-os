@@ -35,13 +35,17 @@ class Action:
 
 
 class Run(Action):
-    """A command. chroot=True runs it inside the new system. stdin: None,
+    """A command. chroot=True runs it inside the new system (timeout None:
+    no limit). stdin: None,
     SECRET (the passphrase, exactly as typed) or a text (an sfdisk script).
     only_if: a path in the new system that must exist, else it is skipped."""
 
     def __init__(self, argv, chroot=False, stdin=None, ok=(0,), ignore=False, timeout=600,
-                 progress=None, only_if=None):
+                 progress=None, only_if=None, critical=False):
         self.argv = list(argv)
+        # critical: a tool that must never be stopped half way (a file system
+        # being shrunk): no time limit, and a request to stop waits for it.
+        self.critical = critical
         self.chroot = chroot
         self.stdin = stdin
         self.ok = tuple(ok)

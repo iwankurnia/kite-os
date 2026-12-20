@@ -180,6 +180,83 @@ class Chromebook(unittest.TestCase):
         self.assertEqual(exfat["blocker"], "too-small")
 
 
+class Logical(unittest.TestCase):
+    """An MBR disk whose second system is a logical partition (inside the
+    extended one): the space freed would be where only another logical
+    partition could go, so alongside is refused for it."""
+
+    def setUp(self):
+        fx = fixture("bios-dos-linux")
+        p = fx["sfdisk"]["/dev/sda"]["partitiontable"]["partitions"]
+        p[0]["size"] = 200000000
+        p[1].update(start=200002048, size=976773168 - 200002048)
+        p[2].update(start=200004096, size=976773168 - 200004096, type="7")
+        kids = fx["lsblk"]["blockdevices"][0]["children"]
+        kids[0]["size"] = 200000000 * 512
+        kids[1]["start"] = 200002048
+        kids[2].update(start=200004096, size=(976773168 - 200004096) * 512, fstype="ntfs", parttype="0x7")
+        fx["blkid"] = fx["blkid"].replace("UUID=9b1f3c3e-7a51-4c1c-8f3e-1c2d3e4f5a6b\nTYPE=swap",
+                                          "UUID=1122334455667788\nTYPE=ntfs")
+        fx["ntfsresize"] = {"/dev/sda5": [0, "Space in use       : 50000 MB (12%)\n"
+                                             "You might resize at 50000000000 bytes or 50000 MB\n"]}
+        fx["inside"]["/dev/sda5"] = {"os": None, "windows_boot": False, "used": 50000000000, "free": 300000000000}
+        self.data = probe.gather(FakeTools(fx))
+
+    def test_logical_is_blocked(self):
+        d = self.data["disks"][0]
+        a = {x["partition"]: x for x in d["alongside"]}
+        self.assertEqual(a["/dev/sda5"]["blocker"], "unsupported")
+        self.assertEqual(a["/dev/sda5"]["reason"], "KiteOS can't be put beside a logical partition yet.")
+        self.assertIsNone(a["/dev/sda1"]["blocker"])
+
+    def test_planner_refuses(self):
+        from kiteinstall import planner
+        from kiteinstall.common import PlanError
+        with self.assertRaisesRegex(PlanError, "logical"):
+            planner.build({"mode": "alongside", "disk": "/dev/sda", "shrink": {"partition": "/dev/sda5",
+                                                                               "kite_size": 100 * GiB}},
+                          self.data, planner.Context(seed=1, squashfs="/x"))
+
+
+class Identity(unittest.TestCase):
+    def test_serial_and_table_id(self):
+        fx = fixture("windows11")
+        fx["lsblk"]["blockdevices"][0]["serial"] = " 22345A800123 "
+        d = disk(probe.gather(FakeTools(fx)), "/dev/nvme0n1")
+        self.assertEqual(d["serial"], "22345A800123")
+        # the table's id from sfdisk when lsblk has none, the same form as lsblk's
+        self.assertEqual(d["table_id"], "5e1a6f84-2c0b-4c77-9e59-3b0a3c1f7e21")
+        dos = disk(probe_of("bios-dos-linux"), "/dev/sda")
+        self.assertEqual(dos["table_id"], "4f3c2b1a")
+        self.assertIsNone(dos["serial"])
+
+
+class ReadOnlyLooks(unittest.TestCase):
+    """How other systems are looked into: read-only, no journal replayed."""
+
+    def options(self, fstype):
+        seen = []
+
+        class T(probe.Tools):
+            def run(self, argv, timeout=120):
+                seen.append(argv)
+                return 1, ""
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            T(probe_dir=d).inspect("/dev/kitetest9", fstype, None)
+        return [a[a.index("-o") + 1] for a in seen if a[0] == "mount"]
+
+    def test_mount_options(self):
+        self.assertEqual(self.options("ext4"), ["ro,noload,nosuid,nodev,noexec"])
+        self.assertEqual(self.options("ext3"), ["ro,noload,nosuid,nodev,noexec"])
+        self.assertEqual(self.options("xfs"), ["ro,norecovery,nosuid,nodev,noexec"])
+        self.assertEqual(self.options("btrfs"), ["ro,nologreplay,nosuid,nodev,noexec",
+                                                 "ro,rescue=nologreplay,nosuid,nodev,noexec"])
+        self.assertEqual(self.options("ntfs"), ["ro,nosuid,nodev,noexec"])
+        self.assertEqual(self.options("crypto_LUKS"), [])
+        self.assertEqual(self.options("f2fs"), [])
+
+
 class Parsers(unittest.TestCase):
     def test_ntfs_dirty(self):
         out = ("ntfsresize v2022.10.3 (libntfs-3g)\nDevice name        : /dev/sda2\n"

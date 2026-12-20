@@ -153,6 +153,14 @@ def check_plan(plan):
     }
     if not isinstance(plan.get("encrypt", False), bool):
         raise PlanError("The plan's encryption choice is not readable.")
+    expect = plan.get("expect")
+    if expect is not None:
+        if not isinstance(expect, dict) or not isinstance(expect.get("partition", {}), dict):
+            raise PlanError("The plan's description of the disk is not readable.")
+        for value in list(expect.values()) + list(expect.get("partition", {}).values()):
+            if not isinstance(value, (str, int, dict, type(None))) or isinstance(value, bool):
+                raise PlanError("The plan's description of the disk is not readable.")
+    out["expect"] = expect or {}
     if mode == "alongside":
         shrink = plan.get("shrink") or {}
         out["shrink_partition"] = common.check_device(shrink.get("partition"), "partition to shrink")
@@ -309,17 +317,22 @@ def _layout_alongside(p, disk, fw):
     if fs == "ntfs":
         # The test run first, without --force: a hibernated, Fast Startup or
         # dirty Windows is refused here, before anything changes.
-        acts += [Run(["ntfsresize", "--no-action", "--size", str(keep), part["path"]], timeout=1800),
-                 Run(["ntfsresize", "--force", "--size", str(keep), part["path"]], stdin="y\n", timeout=7200)]
+        # No time limit and never stopped half way (critical): a resize cut
+        # short loses the system being shrunk.
+        acts += [Run(["ntfsresize", "--no-action", "--size", str(keep), part["path"]], timeout=None,
+                     critical=True),
+                 Run(["ntfsresize", "--force", "--size", str(keep), part["path"]], stdin="y\n", timeout=None,
+                     critical=True)]
     elif fs in ("ext2", "ext3", "ext4"):
         fs_keep = align_down(keep, 4096)
-        acts += [Run(["e2fsck", "-f", "-y", part["path"]], ok=(0, 1), timeout=3600),
-                 Run(["resize2fs", part["path"], "%ds" % (fs_keep // 512)], timeout=7200)]
+        acts += [Run(["e2fsck", "-f", "-y", part["path"]], ok=(0, 1), timeout=None, critical=True),
+                 Run(["resize2fs", part["path"], "%ds" % (fs_keep // 512)], timeout=None, critical=True)]
     else:
         raise PlanError("The installer cannot shrink %s (%s)." % (part["path"], part["fstype"]))
     # The partition follows its file system: same start, smaller size.
     acts += [Run(["sfdisk", "--no-reread", "--wipe", "never", "--wipe-partitions", "never", "-N", str(num),
-                  disk["path"]], stdin="%d,%d\n" % (_sectors(part["start"], ss), _sectors(keep, ss))),
+                  disk["path"]], stdin="%d,%d\n" % (_sectors(part["start"], ss), _sectors(keep, ss)),
+                 timeout=None, critical=True),
              Run(["partx", "-u", disk["path"]], ok=(0, 1)),
              Run(["udevadm", "settle"], ok=(0, 1)),
              CheckPartition(part["path"], part["start"], keep)]
@@ -360,6 +373,34 @@ def _layout_partition(p, disk, fw):
     return lay
 
 
+DISK_KEYS = ("size", "model", "serial", "table_id")
+PART_KEYS = ("path", "start", "size", "uuid")
+
+
+def check_expect(p, disk):
+    """The disk (and the partition) at the plan's path must be the ones the
+    installer app showed: what the app took from its probe (the plan's
+    "expect") has to match what the disks say now, before anything is
+    written. Only the keys the plan names are compared."""
+    expect = p.get("expect") or {}
+    for key in DISK_KEYS:
+        if key in expect and expect[key] != disk.get(key):
+            raise PlanError("The disk at %s is not the one chosen (its %s is %r, not %r). Nothing was changed: "
+                            "start the installer again." % (disk["path"], key.replace("_", " "), disk.get(key),
+                                                            expect[key]))
+    want = expect.get("partition")
+    if want:
+        path = want.get("path") or p.get("shrink_partition") or p.get("target_partition")
+        part = partition_of(disk, path)
+        if part is None:
+            raise PlanError("The partition %s is not on %s any more. Nothing was changed: start the installer "
+                            "again." % (path, disk["path"]))
+        for key in PART_KEYS:
+            if key in want and want[key] != part.get(key):
+                raise PlanError("The partition %s is not the one chosen (its %s differs). Nothing was changed: "
+                                "start the installer again." % (path, key))
+
+
 def other_systems(probe, destroyed):
     """Systems that stay on the computer: (partition, name) pairs. An EFI
     partition's "Windows" (its boot manager) does not count by itself: it
@@ -382,6 +423,7 @@ def build(plan, probe, ctx):
         raise PlanError("The disk %s was not found." % p["disk"])
     if disk.get("live_medium"):
         raise PlanError("%s is the USB stick KiteOS is running from." % p["disk"])
+    check_expect(p, disk)
     if not disk.get("sector_size"):
         disk = dict(disk, sector_size=512)
     fw = probe.get("firmware")

@@ -59,6 +59,11 @@ class Runner:
         self.total = sum(s.weight for s in steps) or 1
         self.done_weight = 0
         self.last_progress = None
+        # While a critical tool runs (a resize) or the clean-up after a
+        # failure, a request to stop (SIGTERM, SIGINT, SIGHUP) is only noted.
+        self.critical = False
+        self.tearing_down = False
+        self.stop_asked = None
 
     # ---------------------------------------------------------- output --
     def _clean(self, text):
@@ -69,11 +74,30 @@ class Runner:
 
     def emit(self, line, log_only=False):
         line = self._clean(line)
-        if not log_only:
-            self.out.write(line + "\n")
-            self.out.flush()
+        if not log_only and self.out is not None:
+            try:
+                self.out.write(line + "\n")
+                self.out.flush()
+            except (OSError, ValueError):
+                # The installer app is gone (its end of the pipe closed). The
+                # install goes on to its end, or to a proper clean-up, with
+                # the log file as the record; a disk is never left half done.
+                self._lost_output()
         if self.logf:
             self.logf.write("%s %s\n" % (time.strftime("%H:%M:%S"), line))
+            self.logf.flush()
+
+    def _lost_output(self):
+        dead, self.out = self.out, None
+        try:
+            dead.close()
+        except (OSError, ValueError):
+            pass
+        if dead is sys.stdout:
+            sys.stdout = open(os.devnull, "w")
+        if self.logf:
+            self.logf.write("%s (the installer app stopped reading; the install carries on)\n"
+                            % time.strftime("%H:%M:%S"))
             self.logf.flush()
 
     def log(self, text, full=None):
@@ -128,12 +152,12 @@ class Runner:
                 pass
             finally:
                 proc.stdin.close()
-        end = time.monotonic() + (timeout or 3600)
+        end = None if timeout is None else time.monotonic() + timeout
         buf = b""
         fd = proc.stdout.fileno()
         try:
             while True:
-                left = end - time.monotonic()
+                left = 1.0 if end is None else end - time.monotonic()
                 if left <= 0:
                     self.log("%s took longer than %d s: stopped" % (argv[0], timeout))
                     os.killpg(proc.pid, signal.SIGKILL)
@@ -154,6 +178,11 @@ class Runner:
                 self._output(buf.decode("utf-8", "replace"), progress, on_percent)
             return proc.wait()
         except BaseException:
+            if self.critical:
+                # Never stop a tool that is rewriting a file system: wait
+                # for it, then let the error go on.
+                proc.wait()
+                raise
             # Stopped (SIGTERM) while it ran: it does not go on by itself.
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
@@ -187,9 +216,17 @@ class Runner:
     # ------------------------------------------------------------- run --
     def execute(self):
         """True when every step went through."""
-        def stop(_sig, _frame):
+        def stop(sig, _frame):
+            if self.critical or self.tearing_down:
+                if self.stop_asked is None and self.logf:
+                    self.logf.write("%s (asked to stop: waiting for the running tool to finish first)\n"
+                                    % time.strftime("%H:%M:%S"))
+                    self.logf.flush()
+                self.stop_asked = sig
+                return
             raise Stopped()
-        old = signal.signal(signal.SIGTERM, stop)
+        sigs = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+        old = {sig: signal.signal(sig, stop) for sig in sigs}
         current = "plan"
         try:
             self.emit("LOG KiteOS installer back end%s: %s" % (
@@ -208,31 +245,38 @@ class Runner:
                     self.log(full if self.dry_run else full.splitlines()[0], full=full)
                     if not self.dry_run:
                         self._do(step, action, lambda f, d=done, w=w: self.progress(step, (d + w * f) / total))
+                        if self.stop_asked is not None:
+                            raise Stopped()
                     done += w
                     self.progress(step, done / total)
                 self.done_weight += step.weight
             self.emit("PROGRESS 1.000")
             self.emit("DONE")
             return True
-        except (StepFailed, Stopped, ActionError, OSError) as e:
-            if isinstance(e, Stopped):
+        except (StepFailed, Stopped, ActionError, OSError, KeyboardInterrupt, Exception) as e:
+            if isinstance(e, (Stopped, KeyboardInterrupt)):
                 message = "The installer was stopped."
-            else:
+            elif isinstance(e, (StepFailed, ActionError, OSError)):
                 message = str(e)
+            else:
+                message = "The installer's back end went wrong (%s: %s)." % (type(e).__name__, e)
             ident = getattr(e, "id", current)
             if not self.dry_run:
+                self.tearing_down = True
                 self._teardown()
             if self.log_path:
                 message += " (the log: %s)" % self.log_path
             self.emit("FAILED %s %s" % (ident, message.replace("\n", " ")))
             return False
         finally:
-            signal.signal(signal.SIGTERM, old)
+            for sig, handler in old.items():
+                signal.signal(sig, handler)
             if self.logf:
                 self.logf.close()
                 self.logf = None
 
     def _do(self, step, action, on_percent):
+        self.critical = bool(getattr(action, "critical", False))
         try:
             if isinstance(action, Run) and action.progress:
                 self._run_with_progress(action, on_percent)
@@ -244,6 +288,8 @@ class Runner:
                 self.log("note: that did not work (%s); the install goes on" % text)
                 return
             raise StepFailed(step.id, "%s: %s" % (step.words, text))
+        finally:
+            self.critical = False
 
     def _run_with_progress(self, action, on_percent):
         rc = self.run_process(action.full_argv(self), None, action.timeout, action.progress, on_percent)

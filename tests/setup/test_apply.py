@@ -181,7 +181,9 @@ def test_user_made_with_groups_password_and_picture(tmp):
     assert "Icon=/var/lib/AccountsService/icons/sam" in fixture.read(root, "var/lib/AccountsService/users/sam")
     assert os.path.isfile(os.path.join(root, "home/sam/.face"))
     assert fixture.read(root, "home/sam/.config/kite/picture").strip() == "/usr/share/kite/avatars/cat.svg"
-    assert "accounts sam" in fixture.read(root, "var/lib/kite/setup-records")
+    import re
+    assert re.search(r"^account sam 1001 /home/sam \d{4}-\d\d-\d\dT[\d:]+$",
+                     fixture.read(root, "var/lib/kite/setup-records"), re.M)
     # no password on any command line
     for c in fixture.calls(tmp):
         assert not any("s3cret" in a for a in c["args"]), c
@@ -196,7 +198,7 @@ def test_user_again_with_another_name_replaces_it(tmp):
     assert "samt" in names and "sam" not in names and "old" in names
     assert not os.path.exists(os.path.join(root, "home/sam"))
     rec = fixture.read(root, "var/lib/kite/setup-records")
-    assert "accounts samt" in rec and "accounts sam\n" not in rec
+    assert "account samt " in rec and "account sam " not in rec
     # the same name again: kept, the full name changed
     rc, out = apply(tmp, "user", "samt", "Samuel Taylor", stdin="pw3\n")
     assert rc == 0, out
@@ -393,3 +395,91 @@ def test_units_and_package():
     assert "\nVersion: 2.1.72\n" in "\n" + control
     for name in ("kite-setup", "kite-setup-apply", "kite-setup-cage"):
         assert os.access(os.path.join(fixture.SETUP, name), os.X_OK), name
+
+
+def standin(tmp, *argv):
+    """Run a stand-in program by hand (someone changing the accounts later)."""
+    env = fixture.helper_env(tmp)
+    r = subprocess.run([os.path.join(tmp, "bin", argv[0])] + list(argv[1:]), env=env,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    assert r.returncode == 0, r.stdout
+
+
+def made_and_finished(tmp):
+    root = prepared(tmp)
+    assert apply(tmp, "user", "sam", "Sam", stdin="pw\n")[0] == 0
+    assert apply(tmp, "finish", "sam")[0] == 0
+    return root
+
+
+def test_reset_keeps_a_later_account_that_took_the_name(tmp):
+    root = made_and_finished(tmp)
+    # sam is removed by hand; later a new "sam" (another uid) is made
+    standin(tmp, "userdel", "--remove", "sam")
+    standin(tmp, "useradd", "--create-home", "--comment", "Someone Else", "dummy")
+    standin(tmp, "useradd", "--create-home", "--comment", "New Sam", "sam")
+    os.makedirs(os.path.join(root, "home/sam/Documents"), exist_ok=True)
+    uid = int(next(l for l in fixture.read(root, "etc/passwd").splitlines() if l.startswith("sam:")).split(":")[2])
+    assert uid != 1001
+    rc, out = apply(tmp, "reset", stdin="yes\n")
+    assert rc == 0, out
+    assert "Not removed: sam is not the account setup made any more" in out, out
+    assert "removed then" not in out
+    assert "account " not in (fixture.read(root, "var/lib/kite/setup-remove"))
+    rc, out = apply(tmp, "cleanup")
+    assert rc == 0, out
+    assert ":New Sam:/home/sam:" in fixture.read(root, "etc/passwd")
+    assert os.path.isdir(os.path.join(root, "home/sam/Documents"))
+    removals = [c for c in fixture.calls(tmp) if c["cmd"] == "userdel" and c["args"] == ["--remove", "sam"]]
+    assert len(removals) == 1, removals         # only the removal by hand above
+
+
+def test_cleanup_checks_again_at_the_next_start(tmp):
+    """Reset listed sam; before the restart sam was replaced by another
+    account of the same name: cleanup keeps it."""
+    root = made_and_finished(tmp)
+    rc, out = apply(tmp, "reset", stdin="yes\n")
+    assert rc == 0 and "sam (/home/sam)" in out, out
+    standin(tmp, "userdel", "--remove", "sam")
+    standin(tmp, "useradd", "--create-home", "--comment", "Another", "x1")
+    standin(tmp, "useradd", "--create-home", "--comment", "Other Sam", "sam")
+    rc, out = apply(tmp, "cleanup")
+    assert rc == 0 and "Kept sam" in out, out
+    assert ":Other Sam:/home/sam:" in fixture.read(root, "etc/passwd")
+
+
+def test_same_uid_but_another_home_is_kept(tmp):
+    root = made_and_finished(tmp)
+    lines = fixture.read(root, "etc/passwd").replace(":Sam:/home/sam:", ":Sam:/home/elsewhere:")
+    fixture.write(os.path.join(root, "etc/passwd"), lines)
+    rc, out = apply(tmp, "reset", stdin="yes\n")
+    assert rc == 0 and "Not removed: sam" in out, out
+    assert apply(tmp, "cleanup")[0] == 0
+    assert "sam:" in fixture.read(root, "etc/passwd")
+
+
+def test_a_name_reused_during_setup_is_not_setups(tmp):
+    """While setup is pending, an account of the recorded name with another
+    uid is not "the account setup made": sign-in, finish and replacing it
+    are refused or leave it alone."""
+    root = prepared(tmp)
+    assert apply(tmp, "user", "sam", "Sam", stdin="pw\n")[0] == 0
+    standin(tmp, "userdel", "--remove", "sam")
+    standin(tmp, "useradd", "--create-home", "--comment", "Another", "x1")
+    standin(tmp, "useradd", "--create-home", "--comment", "Other Sam", "sam")
+    assert apply(tmp, "signin", "add", "face")[0] == 2
+    assert apply(tmp, "finish", "sam")[0] == 2
+    rc, out = apply(tmp, "user", "sam", "Sam", stdin="pw\n")
+    assert rc == 2 and "used already" in out, out
+    rc, out = apply(tmp, "user", "samuel", "Sam", stdin="pw\n")
+    assert rc == 0, out
+    assert ":Other Sam:/home/sam:" in fixture.read(root, "etc/passwd")
+
+
+def test_cleanup_ignores_what_setup_did_not_record(tmp):
+    root = made_and_finished(tmp)
+    fixture.write(os.path.join(root, "var/lib/kite/setup-remove"), "account old 1000 /home/old -\n"
+                  "wifi 00000000-0000-0000-0000-000000000000\n")
+    rc, out = apply(tmp, "cleanup")
+    assert rc == 0, out
+    assert "old:" in fixture.read(root, "etc/passwd") and "sam:" in fixture.read(root, "etc/passwd")
