@@ -4063,3 +4063,30 @@ theme only had `brave-<id>-Default`, and one address cannot tell WhatsApp from W
   suggested to find it).
 - **Release:** the owner said "release them" after the plug-in build; notes docs/release-notes/2.6.1.md.
 - **Not tried:** the installed shell and plug-ins on his machine (Start, taskbar, window switcher, Task view).
+
+## Icon search in Change icon; bolder caption glyphs in Brave (2026-12-20, for KiteOS 2.6.2: kite-shell 2.1.68)
+
+Owner, with a picture of his WhatsApp Business web app in Brave's GTK look: "look at maximize button" (its square had
+no left side). Then: "In change icon dialog I want to be able to search icon".
+- **Brave's glyphs (3f0bcf4):** the icon files are whole at every size. Chromium (ui/gtk/nav_button_provider_gtk.cc)
+  draws the button at the next whole scale (2 at 125 %) with gtk_render_background and gtk_render_icon on
+  `headerbar.header-bar button.titlebutton.<kind>`, shrinks it to the screen's scale, and shrinks it again where the
+  bar is lower than the 40 px buttons (a web app's bar). The theme's 1 px lines could drop out there. gtk-apps.css now
+  gives that bare header-bar `-gtk-icon-shadow: 1px 0, 0 1px, 1px 1px` in currentColor: three copies of the glyph, so
+  lines are 3 px instead of 2 in Chromium's picture (about 1.9 px on the 125 % screen); colours follow hover, backdrop
+  and the white close glyph on red. GTK, libadwaita, Qt and KiteOS's own windows do not match the selector. Chromium
+  reads the icon by name (`window-*-symbolic`, 16 px), so a separate thicker icon for Brave alone is not possible.
+- **Checked:** the four buttons in three states drawn as Chromium does, in a sandboxed cage, before and after (2 -> 3
+  px). Brave itself would not draw its own title bar in a headless Wayfire (it asked for the compositor's frame with
+  the plug-ins and without), so **not tried in Brave**, nor GTK 4 mode (`--gtk-version=4`, gtk4-apps.css unchanged).
+- **Icon search (7899c46):** kitefiles/properties.py `pick_icon`: "Search icons" field with the focus, FlowBox filter
+  on the icon name (`search_words`, `icon_matches`: every typed word somewhere in the name; - and _ count as spaces),
+  "No icons match.", Enter keeps the chosen icon or takes the first shown, a hidden choice is unselected. Searches the
+  dialog's own list only: Brave web-app pictures are named by id (`brave-<id>-Default`), so "whatsapp" does not find
+  them. Checked in a sandboxed cage: empty, "whats", "zzzz", "doc fold" (Applications list).
+- **Battery:** nothing runs; a filter pass per keystroke while the dialog is open.
+- **Tests:** test_files_properties.py and test_other_toolkits.py, 44 passed. The full `pytest tests/shell` again
+  stops at about 95 % without a summary (known, see 2.6.1); test_existing_apps.py::test_driver_window_data fails on
+  this laptop with and without these changes (it reads the laptop's drivers).
+- **Release:** the owner said "commit both ... then release all"; notes docs/release-notes/2.6.2.md.
+- **Not tried:** the installed shell (Files' dialog) and Brave on his machine.
