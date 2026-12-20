@@ -4288,3 +4288,12 @@ the owner was asleep from the mock-ups on and asked for an unattended release.
   alongside path (the VM uses a Windows-like NTFS disk; real Windows' BitLocker/hibernation refusals are tested
   only with recorded tool output), face/fingerprint enrolment in setup, Wi-Fi in setup (the VM is wired),
   updates and extras in setup (skipped in the VM), the installer's power menu.
+- **VM test results:** CI run 50684985733 (6d7a6fa1, encrypted=true) passed every check but the first boot-menu
+  read (a timing flake: the second read came after GRUB's countdown, the screen was black; the menu passed in
+  runs 50673486478 and 50676996609, and the test now judges the frame that matched). Erase install 2 min,
+  encrypted 2.5 min, BIOS 2 min; alongside: NTFS shrunk and consistent, Windows' file and boot manager kept,
+  GRUB offers Windows, KiteOS starts into setup. A dummy Windows ESP needs `EFI/Microsoft/Boot/BCD` beside
+  bootmgfw.efi, or os-prober ignores it.
+- **Also fixed on the way (kite-system 1.5.17):** `flatpak list --columns=ref` prints `ID/arch/branch`
+  without `app/`, so 2.7.1's Flathub count dropped every waiting update at a recount (2.7.1's own VM test
+  failed on it and it was released anyway). parse_flatpak_list now files such a ref under both kinds.

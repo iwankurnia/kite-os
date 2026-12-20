@@ -152,12 +152,18 @@ k start "$VM" --iso "$ISO" --disk "$KITEVM_DIR/emmc.qcow2" || die "QEMU did not 
 # already black: keep the frame the OCR read instead.
 # Hold the countdown first (menu_hold, defined above it is used: see below),
 # then read both entries.
-MENU_OK=0
-for _ in $(seq 60); do k ocr "$VM" 2>/dev/null | grep -qiE 'Install KiteOS|Try KiteOS' && { MENU_OK=1; break; }; k keys "$VM" up >/dev/null 2>&1; sleep 1; done
+# Judge the frame that matched: a second read can come after the countdown
+# ran out (a black screen, run 50684985733); read again only when that
+# frame lacks one of the two entries.
+MENU_OK=0 MENU=
+for _ in $(seq 60); do MENU=$(k ocr "$VM" 2>/dev/null); grep -qiE 'Install KiteOS|Try KiteOS' <<< "$MENU" && { MENU_OK=1; break; }; k keys "$VM" up >/dev/null 2>&1; sleep 1; done
 if [ "$MENU_OK" = 1 ]; then
-    k keys "$VM" up; sleep 1
-    MENU=$(k ocr "$VM")
     cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/01-boot-menu.png" 2>/dev/null || shot 01-boot-menu
+    if ! { grep -q 'Try KiteOS' <<< "$MENU" && grep -q 'Install KiteOS' <<< "$MENU"; }; then
+        k keys "$VM" up; sleep 1
+        MENU="$MENU $(k ocr "$VM")"
+        cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/01-boot-menu.png" 2>/dev/null || true
+    fi
     if grep -q 'Try KiteOS' <<< "$MENU" && grep -q 'Install KiteOS' <<< "$MENU"; then
         row PASS "boot menu: Try KiteOS and Install KiteOS" "01-boot-menu.png"
     else row FAIL "boot menu: Try KiteOS and Install KiteOS" "read: $(short "$MENU") (01-boot-menu.png)"; fi
