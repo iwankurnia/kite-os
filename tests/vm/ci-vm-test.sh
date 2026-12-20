@@ -96,6 +96,10 @@ ocr_has() {  # ocr_has "check" "regex"
 # cannot go on, that is one more failed check, not a broken run.
 PHASE=main
 die() {
+    if [ "$PHASE" = alongside ]; then
+        row FAIL "Alongside Windows: test stopped early" "$1 (side-aborted.png)"; shot side-aborted
+        k stop "$VM" >/dev/null 2>&1; exit $(( FAILS - SIDE_F0 ))
+    fi
     if [ "$PHASE" = crypt ]; then
         row FAIL "Encrypted: test stopped early" "$1 (crypt-aborted.png)"; shot crypt-aborted
         k stop "$VM" >/dev/null 2>&1; exit $(( FAILS - CRYPT_F0 ))
@@ -167,8 +171,9 @@ k stop "$VM"; sleep 2
 # from a loop of its own: one OCR pass takes 3-5 s, so pressing once per pass
 # let GRUB's 5 s countdown run out now and then (Secure Boot, CD on
 # 2026-12-01, stick on 2026-12-02).
-menu_hold() {  # menu_hold SECONDS
+menu_hold() {  # menu_hold SECONDS [REGEX: what counts as the menu, default the stick's entries]
     local end=$(( $(date +%s) + $1 )) text presser rc=1 stop="$KITEVM_DIR/$VM.menu-held"
+    local want=${2:-'Install KiteOS|Try KiteOS|safe graphics|Utilities'}
     rm -f "$stop"
     ( while [ ! -e "$stop" ]; do k keys "$VM" up >/dev/null 2>&1; sleep 1; done ) &
     presser=$!
@@ -178,7 +183,7 @@ menu_hold() {  # menu_hold SECONDS
         # small monospaced entries (seen under Secure Boot, 2026-12-01). Not
         # the bare title: the splash says KiteOS too, and taking that for the
         # menu let the countdown run out (BIOS run, 2026-12-02)
-        if grep -qiE 'Install KiteOS|Try KiteOS|safe graphics|Utilities' <<< "$text"; then rc=0; break; fi
+        if grep -qiE -- "$want" <<< "$text"; then rc=0; break; fi
         sleep 1
     done
     # let the last Up land before the caller types anything
@@ -710,6 +715,97 @@ echo "$r $o swapfile=$off sys_power_resume=$dev root=$want"
     fi
     exit $(( FAILS - CRYPT_F0 ))
 }
+# ------------------------------------------------ alongside Windows --
+# The install that can cost someone their files: a disk laid out as Windows
+# 11 leaves it (EFI partition with Windows' boot manager, MSR, NTFS with a
+# Windows folder and a file of known content), "Install alongside Windows",
+# then: the NTFS is still consistent and smaller, the file is unchanged,
+# Windows' boot manager is still there, and the start-up menu offers Windows
+# (os-prober, shown 5 s). Real Windows cannot be started here: only its menu
+# entry is checked.
+side_phase() {
+    local disk=$KITEVM_DIR/emmc-side.qcow2 out
+    PHASE=alongside VM=kiteside DISKDEV=/dev/nvme0n1
+    qemu-img create -q -f qcow2 "$disk" 64G
+    k start "$VM" --iso "$ISO" --disk "$disk" --kernel "$KITEVM_DIR/vmlinuz" \
+            --initrd "$KITEVM_DIR/initrd.img" --append "$APPEND" || die "live VM did not start"
+    k login "$VM" kite live >/dev/null || die "no serial login in the live session"
+    wait_desktop || die "live desktop did not come up"
+    out=$(vm 'set -e
+sudo sfdisk -q /dev/nvme0n1 <<SF
+label: gpt
+size=300MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="EFI system partition"
+size=16MiB, type=E3C9E316-0B5C-4DB8-817D-F92DF00215AE, name="Microsoft reserved partition"
+type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, name="Basic data partition"
+SF
+sudo udevadm settle
+sudo mkfs.fat -F32 -n SYSTEM /dev/nvme0n1p1 >/dev/null
+sudo mkntfs -Q -L Windows /dev/nvme0n1p3 >/dev/null
+sudo mkdir -p /mnt/w /mnt/e
+sudo mount -t vfat /dev/nvme0n1p1 /mnt/e
+sudo mkdir -p /mnt/e/EFI/Microsoft/Boot /mnt/e/EFI/Boot
+echo kite-test | sudo tee /mnt/e/EFI/Microsoft/Boot/bootmgfw.efi >/dev/null
+sudo umount /mnt/e
+sudo mount -t ntfs-3g /dev/nvme0n1p3 /mnt/w
+sudo mkdir -p /mnt/w/Windows/System32 /mnt/w/Users/Tester/Documents
+sudo dd if=/dev/urandom of=/mnt/w/Users/Tester/Documents/keep.bin bs=1M count=64 status=none
+sha256sum /mnt/w/Users/Tester/Documents/keep.bin | cut -d" " -f1 | sudo tee /mnt/w/keep.sha >/dev/null
+sync; sudo umount /mnt/w
+echo "MADE $(cat /dev/null)"; lsblk -no NAME,SIZE,FSTYPE /dev/nvme0n1' 300)
+    grep -q MADE <<< "$out" || die "could not lay out the Windows-like disk: $(short "$out")"
+    row INFO "Alongside Windows: a Windows-like disk laid out" "$(short "$(grep -v MADE <<< "$out")")"
+    vm "$GUI"' (setsid kite-install --fullscreen >/tmp/kite-install.log 2>&1 &)' 30 >/dev/null
+    k wait "$VM" 'Welcome to KiteOS' 240 >/dev/null || die "installer did not open"
+    sleep 3; next welcome
+    k wait "$VM" 'Where should' 120 >/dev/null || die "no Where page"
+    sleep 3; shot side-31-where
+    if k ocr "$VM" | grep -q 'Install alongside Windows'; then row PASS "Alongside Windows: the installer offers to install alongside Windows" "side-31-where.png"
+    else row FAIL "Alongside Windows: the installer offers to install alongside Windows" "not read (side-31-where.png)"; fi
+    k clicktext "$VM" 'Install alongside' 60 >/dev/null || die "no 'Install alongside' choice"
+    sleep 2; next where
+    k wait "$VM" 'Share the disk' 60 >/dev/null || { shot side-32-share; die "no 'Share the disk' page (side-32-share.png)"; }
+    sleep 2; shot side-32-share
+    next share
+    k wait "$VM" 'Encrypt KiteOS' 60 >/dev/null || die "no Encrypt page"
+    next encrypt
+    k wait "$VM" 'Ready to install' 60 >/dev/null || die "no Ready page"
+    sleep 2; shot side-33-ready
+    if k ocr "$VM" | grep -qiE 'shrunk|kept'; then row PASS "Alongside Windows: Ready says Windows is shrunk and its files kept" "side-33-ready.png"
+    else row FAIL "Alongside Windows: Ready says Windows is shrunk and its files kept" "not read (side-33-ready.png)"; fi
+    k move "$VM" 4 4; sleep 1; k keys "$VM" ret; sleep 5
+    k ocr "$VM" | grep -qi 'Installing KiteOS' || k clicktext "$VM" '^[^a-z]*Install[^a-z]*$' 20 --filled >/dev/null || die "no Install button"
+    if k wait "$VM" 'KiteOS is installed|could not be installed' 3600 --nudge >/dev/null; then
+        shot side-34-finished
+        vm 'sudo cat /var/log/kite-installer.log' 120 > "$OUT/side-kite-installer.log"
+        k ocr "$VM" | grep -qi 'could not be installed' && die "installation failed (side-34-finished.png, side-kite-installer.log)"
+        row PASS "Alongside Windows: install finished" "side-kite-installer.log"
+    else shot side-34-finished; die "install did not finish within an hour"; fi
+    has "Alongside Windows: the NTFS is consistent after the shrink (ntfsresize --info)" 'sudo ntfsresize --info --force --no-action /dev/nvme0n1p3 2>&1 | grep -E "Current volume size|ERROR|inconsistent|hibernat" ; echo rc=$?' 'Current volume size'
+    has "Alongside Windows: Windows' file is unchanged" 'sudo mount -o ro -t ntfs-3g /dev/nvme0n1p3 /mnt/w && cd /mnt/w && [ "$(sha256sum Users/Tester/Documents/keep.bin | cut -d" " -f1)" = "$(cat keep.sha)" ] && echo SAME; cd /; sudo umount /mnt/w' '^SAME$'
+    has "Alongside Windows: Windows' boot manager kept on the shared EFI partition" 'sudo mount -o ro /dev/nvme0n1p1 /mnt/e && cat /mnt/e/EFI/Microsoft/Boot/bootmgfw.efi; ls /mnt/e/EFI; sudo umount /mnt/e' 'kite-test'
+    vm 'lsblk -o NAME,SIZE,FSTYPE,PARTLABEL /dev/nvme0n1' 30 > "$OUT/side-lsblk.txt"
+    has "Alongside Windows: KiteOS's own partition was added after Windows'" 'lsblk -nlo NAME,FSTYPE /dev/nvme0n1 | awk '"'"'$2 == "ext4" { print $1 }'"'"'' 'nvme0n1p[4-9]'
+    k stop "$VM"; sleep 3
+    # The installed disk: GRUB's menu now shows (another system is there) and offers Windows.
+    k start "$VM" --disk "$disk" || die "the installed system did not start (QEMU)"
+    if menu_hold 300 'Windows'; then
+        cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/side-40-grub-menu.png" 2>/dev/null || shot side-40-grub-menu
+        k keys "$VM" home; sleep 1; k keys "$VM" ret
+        row PASS "Alongside Windows: the start-up menu offers Windows" "side-40-grub-menu.png"
+    else shot side-40-grub-menu; row FAIL "Alongside Windows: the start-up menu offers Windows" "not read (side-40-grub-menu.png)"; fi
+    if k wait "$VM" 'right country|country or region' 600 --nudge >/dev/null; then row PASS "Alongside Windows: KiteOS starts from the menu into its first-start setup" ""
+    else shot side-41-start; row FAIL "Alongside Windows: KiteOS starts from the menu into its first-start setup" "side-41-start.png"; fi
+    k stop "$VM"
+    exit $(( FAILS - SIDE_F0 ))
+}
+if [ "${KITE_VM_ALONGSIDE:-1}" = 1 ]; then
+    SIDE_F0=$FAILS
+    ( side_phase ); left=$?
+    FAILS=$(( FAILS + left )); VM=kite; DISKDEV=/dev/nvme0n1
+else
+    row INFO "Alongside Windows" "not tested (KITE_VM_ALONGSIDE=0)"
+fi
+
 if [ "${KITE_VM_ENCRYPTED:-0}" = 1 ]; then
     CRYPT_F0=$FAILS
     ( crypt_phase ); left=$?
