@@ -54,6 +54,7 @@ BACKLIGHT_TYPES = ("firmware", "platform", "raw")
 SETTLE_MS = 40          # several events for one change (sink + server + card) become one read
 OWN_SET_MS = 300        # a read this soon after our own change may still show the old value
 RETRY_MS = 2000         # the sound server went away: look once more, then wait to be asked
+RETRY_MAX_MS = 60000    # ... but while watch_events() hooks follow it, keep looking, doubling up to this
 
 
 # ------------------------------------------------------------ pure logic --
@@ -279,6 +280,7 @@ class Volume(_Level):
         self._settle = 0
         self._retry = 0
         self._retried = False
+        self._backoff = RETRY_MS    # the next wait before looking for the server again (watch_events)
         self._fresh = False         # read since the listening began: events keep it right
         self._set_at = 0            # when we last set something ourselves (monotonic, µs)
         self._event_hooks = {}      # watch_events() handle -> callback(event, facility)
@@ -406,11 +408,10 @@ class Volume(_Level):
             self._stop_subscribe()
             self._apply(available=False)
             self._tell("gone", "server")
-            if self._listeners and not self._retried and not self._retry:
-                self._retried = True
-                self._retry = GLib.timeout_add(RETRY_MS, self._again)
+            self._retry_later()
             return
         self._retried = False
+        self._backoff = RETRY_MS
         event = parse_event(line)
         if event is not None and self._event_hooks:
             self._tell(*event)
@@ -418,10 +419,30 @@ class Volume(_Level):
             self._settle = GLib.timeout_add(SETTLE_MS, self._refresh_async)
         stream.read_line_async(GLib.PRIORITY_DEFAULT, self._cancel, self._on_line, sub)
 
+    def _retry_later(self):
+        """Look for the server again in a while: once for `changed`
+        listeners (they ask again when they need to), and on and on, each
+        wait twice the last up to RETRY_MAX_MS, while watch_events() hooks
+        need its events (nobody would ask for them)."""
+        if not self._listeners or self._retry:
+            return
+        if self._event_hooks:
+            delay = self._backoff
+            self._backoff = min(self._backoff * 2, RETRY_MAX_MS)
+        elif not self._retried:
+            self._retried = True
+            delay = RETRY_MS
+        else:
+            return
+        self._retry = GLib.timeout_add(delay, self._again)
+
     def _again(self):
         self._retry = 0
         if self._listeners:
             self._subscribe()
+            if self._sub is None:               # could not even start pactl
+                self._retry_later()
+                return False
             self._refresh_async()
         return False
 

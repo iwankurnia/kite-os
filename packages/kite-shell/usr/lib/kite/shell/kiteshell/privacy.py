@@ -3,45 +3,64 @@ shows them: a red microphone and a red camera at the front of the tray,
 beside "Your screen is being shared" (kiteshell/screenshare.py), while any app
 records sound or has a camera open. Part of kite-shell.
 
-    hover    "Brave is using your microphone"
-             "Brave and Sound Recorder are using your microphone"
+    hover    "Brave Web Browser is using your microphone"
+             "Brave Web Browser and Sound Recorder are using your microphone"
     click    a small card with the apps and their icons; the microphone's
              has "Sound settings" under them (Settings > Sound). Settings has
              no camera page, so the camera's card is the list alone.
 
-The microphone: a recording is a PulseAudio "source output" (PipeWire's pulse
-server shows every recording stream of PipeWire's own apps there too) that is
-not paused (corked) and records from a real source, not from a ".monitor"
-(what a sink plays: a screen recording's sound, Windows does not count it
-either). KiteOS's own sound filters are not apps: the microphone's noise
-reduction (kite-mic: its "kite.mic.capture" stream records the microphone
-whenever an app records from it) and the speaker and headphone filters
-(kitesettings.pactl.is_own_filter). Settings > Sound's input level meter is
-counted, as Windows counts its own Settings.
+An app is named as the taskbar names it: the Name of its .desktop file (found
+by the stream's own name, its process, or the scope KiteOS or Flatpak started
+it in), else the name the stream or the program gives itself. Both signs name
+apps the same way.
+
+The microphone, two ways:
+  - a PulseAudio "source output" (PipeWire's pulse server shows every
+    recording stream of PipeWire's own apps there too) that is not paused
+    (corked) and records from a real source, not from a ".monitor" (what a
+    sink plays: a screen recording's sound, Windows does not count it
+    either). KiteOS's own sound filters are not apps: the microphone's noise
+    reduction (kite-mic: its "kite.mic.capture" stream records the microphone
+    whenever an app records from it) and the speaker and headphone filters
+    (kitesettings.pactl.is_own_filter). Settings > Sound's input level meter
+    is counted, as Windows counts its own Settings;
+  - a program that opens an ALSA capture device itself (/dev/snd/pcmC*D*c),
+    past PipeWire. PipeWire's own processes open those for every recording
+    above and are left out.
 
 The camera: a process has a V4L2 capture node (/dev/videoN that udev marks
-":capture:"; not the metadata nodes beside them) open. The kernel reports
-every open and close of a watched node by any process through inotify
-(IN_OPEN, IN_CLOSE_*; checked on this kernel on a character device); each
-burst of those is followed, 150 ms later, by one look through /proc/*/fd to
-see who holds a node now. That is when the apps are named. The shell's own
-short looks at the room's light (auto brightness: kiteshell/camlight.py, run
-from the shell or Settings, and the v4l2-ctl it runs) never show the sign: a
-look that is over within the 150 ms is not even looked for, and a longer one
-is recognised by its command and left out. The Camera app and facial
-recognition (Howdy) do count. Howdy runs as root, whose open files the shell
-cannot read: an open the kernel reported that no readable process explains is
-put down to Howdy while a Howdy process is running ("Facial recognition"),
-and forgotten otherwise. PipeWire holds the node for apps that use the camera
-through it (the camera portal): those apps are found in one `pw-dump`, the
-streams linked to a camera node.
+":capture:"; not the metadata nodes beside them) open. PipeWire holds the
+node for apps that use the camera through it (the camera portal): those apps
+are the streams linked to a camera node in one `pw-dump`; when no stream is
+linked (WirePlumber opens a camera for a few seconds to probe it at sign-in
+or when it is plugged in) nothing is shown.
 
-Battery: nothing new runs while nothing records. The microphone shares the
-`pactl subscribe` the shell already runs for the volume (kiteshell/media.py,
-watch_events); only the lines about recordings and sources lead to a read, two
-short pactl runs 100 ms after a burst. The camera is one inotify descriptor
-(the capture nodes and /dev itself, for a camera plugged in later) that wakes
-the shell only when a node is opened or closed. No timer, no polling.
+Devices are followed through inotify: the kernel reports every open and
+close of a watched node by any process (IN_OPEN, IN_CLOSE_*; checked on a
+character device on this kernel). After a burst of events settles (150 ms
+after the last, and at most 1 s after the first) one look through
+/proc/*/fd says who holds a node. A new holder is shown only when a second
+look 300 ms later still finds it, so a program that only lists the cameras
+(Brave opens every /dev/video* to do so) or asks one a short question never
+lights the sign; one that lets go is taken off at once.
+
+KiteOS's own looks at the room's light are not apps: the shell's auto
+brightness runs `python3 .../kiteshell/camlight.py` (this very folder's)
+and camlight runs v4l2-ctl. A process counts as one of those only when it is
+the shell, a Python interpreter running exactly that camlight.py as a child
+of the shell, or a v4l2-ctl whose parent is one of the two; a name or an
+argument alone proves nothing. Facial recognition (Howdy at the lock screen,
+the sign-in screen or a password prompt) shows no sign, as Windows shows
+none for Windows Hello: it runs as root, whose open files the shell cannot
+see in /proc, and such a holder is not guessed at.
+
+Battery: nothing new runs while nothing records. The microphone's streams
+come from the `pactl subscribe` the shell already runs for the volume
+(kiteshell/media.py, watch_events); only recording streams, sources coming
+or going and the server lead to a read (two short pactl runs). The devices
+are one inotify descriptor (the capture nodes, /dev and /dev/snd for devices
+plugged in later) that wakes the shell only when a node is opened or closed.
+Timers run only after such an event, a few times, and stop. No polling.
 
     python3 -m kiteshell.privacy --test-print   follow both, printing every
                                                 change, without the shell
@@ -59,13 +78,15 @@ ICONS = {MIC: "kite-microphone-in-use-symbolic", CAMERA: "kite-camera-in-use-sym
 TITLES = {MIC: "Microphone in use", CAMERA: "Camera in use"}
 SOUND_SETTINGS = "Sound settings"
 UNKNOWN = "An app"
-FACE = "Facial recognition"
-FACE_ICON = "auth-face-symbolic"         # Settings > Sign-in's own
 FALLBACK_ICONS = {MIC: "audio-input-microphone-symbolic", CAMERA: "camera-web-symbolic"}
 
-MIC_FACILITIES = ("source-output", "source", "server")
 MIC_SETTLE_MS = 100     # a recording that starts is several events: one read after them
-CAMERA_SETTLE_MS = 150  # opens and closes within this are never looked for
+DEVICE_SETTLE_MS = 150  # a device's opens and closes: one look 150 ms after the last
+CAP_MS = 1000           # ... and at most this long after the first of a burst
+CONFIRM_MS = 300        # a new user is shown when a look this much later still finds it
+RESCAN_MS = 1500        # a device node came: udev describes it and opens it up first
+RESCAN_TRIES = 3        # a node that cannot be watched yet is tried again this often
+SUBSCRIBE_EVENTS = {("new", "source"), ("remove", "source")}
 
 # Recording streams of KiteOS's own that are an app's in all but name:
 # the name the stream gives -> the .desktop Name to show.
@@ -75,6 +96,9 @@ OWN_STREAM_NAMES = {"KiteOS Settings": "Settings"}
 GENERIC_PROGRAMS = {"python3", "python", "sh", "bash", "dash", "parec", "pacat", "pw-record", "pw-cat",
                     "arecord", "gst-launch-1.0", "kite-apphost", "ffmpeg"}
 INTERPRETERS = ("python", "perl", "ruby", "node", "sh", "bash", "dash")
+PIPEWIRE = ("pipewire", "wireplumber", "pipewire-pulse")
+# auto brightness's reader (kiteshell/autobright.py runs this very file)
+CAMLIGHT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "camlight.py")
 
 # inotify (linux/inotify.h)
 IN_CLOSE_WRITE = 0x00000008
@@ -89,6 +113,7 @@ NODE_MASK = IN_OPEN | IN_CLOSE_WRITE | IN_CLOSE_NOWRITE
 DIR_MASK = IN_CREATE | IN_DELETE | IN_ONLYDIR
 EVENT = struct.Struct("iIII")
 VIDEO_NAME = re.compile(r"^video\d+$")
+PCM_CAPTURE_NAME = re.compile(r"^pcmC\d+D\d+c$")
 
 
 def log(text):
@@ -166,59 +191,177 @@ def recorders(outputs_text, sources_text):
     return out
 
 
+def mic_event_matters(event, facility):
+    """Does a `pactl subscribe` event change who records? Recording streams
+    and the server do; a source only when it comes or goes (its levels and
+    state change all through a call)."""
+    return facility in ("source-output", "server") or (event, facility) in SUBSCRIBE_EVENTS
+
+
 MIC_SCRIPT = "pactl list source-outputs; printf '\\036'; pactl list sources short"
 
 
-class MicWatch:
-    """Which apps record, from the sound server's events. SCHEDULE(ms, fn)
-    runs FN once after MS (returns an id), READ(done) reads MIC_SCRIPT's
-    printout and calls done(text or None), ON_CHANGE(streams) gets the
-    recordings (recorders()) when they change."""
+# ---------------------------------------------------------------- timing --
+class Timers:
+    """GLib's one-shot timers and clock; tests give their own with the
+    same three methods."""
 
-    def __init__(self, schedule, read, on_change):
-        self.schedule, self.read, self.on_change = schedule, read, on_change
-        self.pending = 0
+    def add(self, ms, fn):
+        from gi.repository import GLib
+
+        def once():
+            fn()
+            return False
+        return GLib.timeout_add(max(0, int(ms)), once)
+
+    def remove(self, tid):
+        from gi.repository import GLib
+        GLib.source_remove(tid)
+
+    def now(self):
+        from gi.repository import GLib
+        return GLib.get_monotonic_time() // 1000
+
+
+class Settle:
+    """FN once a burst of pokes is over: SETTLE_MS after the last one, and
+    no later than CAP_MS after the first."""
+
+    def __init__(self, timers, settle_ms, cap_ms, fn):
+        self.timers, self.settle_ms, self.cap_ms, self.fn = timers, settle_ms, cap_ms, fn
+        self.tid = 0
+        self.first = None
+
+    def poke(self):
+        now = self.timers.now()
+        if self.first is None:
+            self.first = now
+        self.cancel(keep_first=True)
+        wait = max(0, min(self.settle_ms, self.cap_ms - (now - self.first)))
+        self.tid = self.timers.add(wait, self.fire)
+
+    def fire(self):
+        self.tid = 0
+        self.first = None
+        self.fn()
+
+    def cancel(self, keep_first=False):
+        if self.tid:
+            self.timers.remove(self.tid)
+            self.tid = 0
+        if not keep_first:
+            self.first = None
+
+
+class Shown:
+    """Who the sign shows. A user a look finds for the first time is shown
+    only when a look CONFIRM_MS later still finds it (LOOK is asked for
+    that one); one a look no longer finds goes at once. KEY(user) says when
+    two are the same (a stream's number changes when an app reopens it);
+    ON_CHANGE(users) hears every change."""
+
+    def __init__(self, timers, look, on_change, confirm_ms=CONFIRM_MS, key=None):
+        self.timers, self.look, self.on_change, self.confirm_ms = timers, look, on_change, confirm_ms
+        self.key = key or (lambda user: user)
+        self.users = []
+        self.candidates = []            # [(key, first seen)]
+        self.tid = 0
+
+    def propose(self, users):
+        now = self.timers.now()
+        self.cancel()
+        shown = [self.key(u) for u in self.users]
+        keep, kept, pending = [], [], []
+        for user in users:
+            k = self.key(user)
+            if k in kept or any(k == pk for pk, _t in pending):
+                continue
+            since = next((t for ck, t in self.candidates if ck == k), now)
+            if k in shown or now - since >= self.confirm_ms:
+                keep.append(user)
+                kept.append(k)
+            else:
+                pending.append((k, since))
+        self.candidates = pending
+        if pending:
+            wait = min(self.confirm_ms - (now - t) for _k, t in pending)
+            self.tid = self.timers.add(max(1, wait), self.fire)
+        self.tell(keep)
+
+    def fire(self):
+        self.tid = 0
+        self.look()
+
+    def cancel(self):
+        if self.tid:
+            self.timers.remove(self.tid)
+            self.tid = 0
+
+    def clear(self):
+        self.cancel()
+        self.candidates = []
+        self.tell([])
+
+    def tell(self, users):
+        if users != self.users:
+            self.users = list(users)
+            self.on_change(list(users))
+
+
+def stream_key(stream):
+    """A recording stream as the sign tells them apart: its app, not its number."""
+    return (stream.get("app"), stream.get("binary"), stream.get("pid"))
+
+
+class MicWatch:
+    """Which apps record, from the sound server's events. READ(done) reads
+    MIC_SCRIPT's printout and calls done(text or None); ON_CHANGE(streams)
+    gets the recordings (recorders()) when they change. TIMERS: Timers()."""
+
+    def __init__(self, timers, read, on_change):
+        self.read = read
+        self.settle = Settle(timers, MIC_SETTLE_MS, CAP_MS, self.look)
+        self.shown = Shown(timers, self.look, on_change, key=stream_key)
         self.reading = False
         self.again = False
-        self.streams = []
+        self.generation = 0             # a read started before the server went is not believed
+
+    @property
+    def streams(self):
+        return self.shown.users
 
     def event(self, event, facility):
-        if facility not in MIC_FACILITIES:
-            return
         if event == "gone" and facility == "server":
-            self.take(None)
+            self.generation += 1
+            self.settle.cancel()
+            self.again = False
+            self.shown.clear()
             return
-        if not self.pending:
-            self.pending = self.schedule(MIC_SETTLE_MS, self.due) or 1
+        if mic_event_matters(event, facility):
+            self.settle.poke()
 
-    def due(self):
-        self.pending = 0
+    def look(self):
         if self.reading:
             self.again = True
-            return False
+            return
         self.reading = True
-        self.read(self.done)
-        return False
+        generation = self.generation
+        self.read(lambda text: self.done(generation, text))
 
-    def done(self, text):
+    def done(self, generation, text):
         self.reading = False
-        self.take(text)
+        if generation == self.generation:
+            streams = []
+            if text:
+                outputs, _sep, sources = text.partition("\x1e")
+                streams = recorders(outputs, sources)
+            self.shown.propose(streams)
         if self.again:
             self.again = False
-            self.due()
-
-    def take(self, text):
-        streams = []
-        if text:
-            outputs, _sep, sources = text.partition("\x1e")
-            streams = recorders(outputs, sources)
-        key = sorted((s["index"], s["app"], s["binary"], s["pid"]) for s in streams)
-        if key != sorted((s["index"], s["app"], s["binary"], s["pid"]) for s in self.streams):
-            self.streams = streams
-            self.on_change(streams)
+            self.look()
 
 
-# ---------------------------------------------------------------- camera --
+# --------------------------------------------------------------- devices --
 def _read(path, binary=False):
     try:
         with open(path, "rb") as f:
@@ -251,6 +394,15 @@ def capture_nodes(dev="/dev", sysfs="/sys/class/video4linux", udev="/run/udev/da
     return out
 
 
+def pcm_capture_nodes(snd="/dev/snd"):
+    """/dev/snd/pcmC<card>D<device>c: every ALSA capture device."""
+    try:
+        names = sorted(os.listdir(snd))
+    except OSError:
+        return []
+    return [os.path.join(snd, n) for n in names if PCM_CAPTURE_NAME.match(n)]
+
+
 def pids(proc="/proc"):
     try:
         return sorted(int(n) for n in os.listdir(proc) if n.isdigit())
@@ -260,7 +412,8 @@ def pids(proc="/proc"):
 
 def holders(nodes, proc="/proc"):
     """{pid: [nodes it has open]} of the processes whose open files can be
-    read (the person's own); a root process's cannot."""
+    read (the person's own); a root process's cannot. A node that was
+    unplugged while open still counts ("/dev/video0 (deleted)")."""
     wanted = set(nodes)
     out = {}
     if not wanted:
@@ -276,6 +429,8 @@ def holders(nodes, proc="/proc"):
                 target = os.readlink(os.path.join(folder, fd))
             except OSError:
                 continue
+            if target.endswith(" (deleted)"):
+                target = target[:-len(" (deleted)")]
             if target in wanted:
                 out.setdefault(pid, [])
                 if target not in out[pid]:
@@ -292,6 +447,15 @@ def comm(pid, proc="/proc"):
     return (_read(os.path.join(proc, str(pid), "comm")) or "").strip()
 
 
+def exe_name(pid, proc="/proc"):
+    """The program file's name (/proc/PID/exe), which a process cannot
+    choose as it can its argv; "" when it cannot be read."""
+    try:
+        return os.path.basename(os.readlink(os.path.join(proc, str(pid), "exe")).replace(" (deleted)", ""))
+    except OSError:
+        return ""
+
+
 def parent(pid, proc="/proc"):
     stat = _read(os.path.join(proc, str(pid), "stat")) or ""
     try:
@@ -300,37 +464,29 @@ def parent(pid, proc="/proc"):
         return 0
 
 
-def is_camlight(pid, proc="/proc"):
-    return any(os.path.basename(a) == "camlight.py" for a in cmdline(pid, proc)[:3])
-
-
-def own_reader(pid, proc="/proc", shell_pid=None):
-    """One of KiteOS's own looks at the room's light: the shell itself, a
-    camlight.py (from the shell or Settings), or the v4l2-ctl one of those
-    or another KiteOS program runs."""
+def is_camlight(pid, proc="/proc", shell_pid=None, script=None):
+    """Is PID auto brightness's reading: a Python interpreter running
+    exactly the shell's camlight.py, started by the shell?"""
     shell_pid = os.getpid() if shell_pid is None else shell_pid
-    if pid == shell_pid or is_camlight(pid, proc):
+    argv = cmdline(pid, proc)
+    return (exe_name(pid, proc).startswith("python") and len(argv) >= 2 and argv[1] == (script or CAMLIGHT)
+            and parent(pid, proc) == shell_pid)
+
+
+def own_reader(pid, proc="/proc", shell_pid=None, script=None):
+    """One of KiteOS's own looks at the room's light: the shell itself, its
+    camlight.py, or a v4l2-ctl one of those two runs."""
+    shell_pid = os.getpid() if shell_pid is None else shell_pid
+    if pid == shell_pid or is_camlight(pid, proc, shell_pid, script):
         return True
-    if comm(pid, proc) == "v4l2-ctl":
+    if exe_name(pid, proc) == "v4l2-ctl":
         up = parent(pid, proc)
-        return (up == shell_pid or is_camlight(up, proc)
-                or any(a.startswith("/usr/lib/kite/") for a in cmdline(up, proc)[:2]))
-    return False
-
-
-def face_running(proc="/proc"):
-    """Is Howdy (facial recognition) running? Its compare.py or the howdy
-    command; their command lines can be read whoever runs them."""
-    for pid in pids(proc):
-        for arg in cmdline(pid, proc)[:3]:
-            base = os.path.basename(arg)
-            if base == "howdy" or ("/howdy/" in arg and base.endswith(".py")):
-                return True
+        return up == shell_pid or is_camlight(up, proc, shell_pid, script)
     return False
 
 
 def pipewire_holder(pid, proc="/proc"):
-    return comm(pid, proc) in ("pipewire", "wireplumber")
+    return exe_name(pid, proc) in PIPEWIRE or comm(pid, proc) in PIPEWIRE
 
 
 def pw_camera_users(dump):
@@ -385,53 +541,21 @@ def parse_events(data):
     return out
 
 
-class CameraState:
-    """What inotify said: for each node, opens not yet closed. The kernel
-    folds two identical events in a row into one, so this is a hint, never
-    the answer: the answer is who holds a node (holders())."""
-
-    def __init__(self):
-        self.count = {}
-
-    def event(self, node, mask):
-        """One event on NODE (None: the queue overflowed). True when it may
-        change who uses a camera."""
-        if mask & IN_Q_OVERFLOW or node is None:
-            self.count = {k: 0 for k in self.count}
-            return True
-        if mask & IN_IGNORED:
-            self.count.pop(node, None)
-            return True
-        if mask & IN_OPEN:
-            self.count[node] = self.count.get(node, 0) + 1
-            return True
-        if mask & (IN_CLOSE_WRITE | IN_CLOSE_NOWRITE):
-            self.count[node] = max(0, self.count.get(node, 0) - 1)
-            return True
-        return False
-
-    def opened(self):
-        return any(n > 0 for n in self.count.values())
-
-    def forget(self):
-        self.count = {k: 0 for k in self.count}
-
-
-def camera_users(state, nodes, proc="/proc", shell_pid=None, found=None, face=None):
-    """(pids of the apps that hold a camera, through_pipewire, face): the
-    look made after a burst of events. FOUND: holders() (looked up when
-    None); FACE: face_running() (looked up when needed and None). A count
-    that no readable process and no Howdy explains is forgotten."""
+def camera_holders(nodes, proc="/proc", shell_pid=None, found=None, script=None):
+    """(pids of the apps that hold a camera, whether PipeWire holds one):
+    KiteOS's own light readings left out."""
     found = holders(nodes, proc) if found is None else found
-    apps = [pid for pid in sorted(found) if not own_reader(pid, proc, shell_pid)]
+    apps = [pid for pid in sorted(found) if not own_reader(pid, proc, shell_pid, script)]
     through = [pid for pid in apps if pipewire_holder(pid, proc)]
-    apps = [pid for pid in apps if pid not in through]
-    hidden = False
-    if not found and state.opened():
-        hidden = face_running(proc) if face is None else face
-        if not hidden:
-            state.forget()
-    return apps, bool(through), hidden
+    return [pid for pid in apps if pid not in through], bool(through)
+
+
+def pcm_holders(nodes, proc="/proc", found=None):
+    """(pids of the programs that hold an ALSA capture device themselves,
+    False): PipeWire's own processes, which hold it for every stream the
+    sound server already lists, left out."""
+    found = holders(nodes, proc) if found is None else found
+    return [pid for pid in sorted(found) if not pipewire_holder(pid, proc)], False
 
 
 # ----------------------------------------------------------------- names --
@@ -499,13 +623,16 @@ def app_index(dirs=None):
 
 
 class Namer:
-    """A user's name and icon: the app's .desktop file where one can be
-    found, else what the stream or process says. INDEX: a kite-tasks
+    """A user's name and icon: the Name and Icon of the app's .desktop file
+    where one can be found (as the taskbar shows it), else what the stream
+    or process says. INDEX: a kite-tasks
     AppIndex (or None); PROC: /proc."""
 
     def __init__(self, index, proc="/proc"):
         self.index = index
         self.proc = proc
+        self.made = 0.0                 # when the index was read (Signs)
+        self.missed = False             # an app was named without a .desktop file
         self.by_name = {}
         if index is not None:
             for _did, app in getattr(index, "ids", []):
@@ -547,12 +674,9 @@ class Namer:
             found = self._from_pid(self._live_pid(pid, binary))
         if found is None and self.index is not None and binary and binary not in GENERIC_PROGRAMS:
             found = self.index.find(binary, binary)
-        if found is not None:
-            label = found["name"]
-            # the app's own shorter name ("Brave" of "Brave Web Browser")
-            if app_name and len(app_name) < len(label) and label.lower().startswith(app_name.lower() + " "):
-                label = app_name
-            return {"name": label, "icon": found.get("icon") or icon or FALLBACK_ICONS[kind]}
+        if found is not None:                   # the taskbar's name for it
+            return {"name": found["name"], "icon": found.get("icon") or icon or FALLBACK_ICONS[kind]}
+        self.missed = True
         label = app_name or (program(pid, self.proc) if pid and os.path.isdir(os.path.join(self.proc, str(pid)))
                              else "") or binary or UNKNOWN
         return {"name": label, "icon": icon or FALLBACK_ICONS[kind]}
@@ -615,126 +739,159 @@ class Inotify:
             self.fd = -1
 
 
-class CameraWatch:
-    """The camera's watcher in the main loop: ON_CHANGE(users) with users a
-    list of pids, {"app", ...} dicts (PipeWire's) and FACE for Howdy."""
+class DeviceWatch:
+    """Device nodes followed through inotify, for one sign. NODES(): the
+    paths to watch now; FOLDER, NAME: where new ones appear and what they
+    are called; SCAN(paths): (pids of the users, whether PipeWire holds
+    one); DUMP(done): `pw-dump`'s text to done(text), asked only when
+    PipeWire holds a node (None: never asked). ON_CHANGE(users): pids, and
+    PipeWire's users as dicts. TIMERS and INOTIFY (an object with add(path,
+    mask) -> wd or None, and close()) are GLib's and the kernel's unless a
+    test gives its own; it calls on_events itself."""
 
-    def __init__(self, on_change, dev="/dev", sysfs="/sys/class/video4linux", udev="/run/udev/data",
-                 proc="/proc", shell_pid=None):
-        self.on_change = on_change
-        self.dev, self.sysfs, self.udev, self.proc = dev, sysfs, udev, proc
-        self.shell_pid = os.getpid() if shell_pid is None else shell_pid
-        self.state = CameraState()
-        self.watches = {}          # wd -> node
-        self.pending = 0
-        self.rescan_due = 0
-        self.users = []
-        self.dumping = None
-        self.inotify = Inotify(self.on_events)
-        self.dir_wd = self.inotify.add(dev, DIR_MASK)
-        self.watch_nodes()
-        self.settle()                                  # a camera already in use when the shell starts
+    def __init__(self, on_change, nodes, folder, name, scan, dump=None, timers=None, inotify=None):
+        self.nodes, self.name, self.scan, self.dump = nodes, name, scan, dump
+        self.timers = timers or Timers()
+        self.settle = Settle(self.timers, DEVICE_SETTLE_MS, CAP_MS, self.look)
+        self.shown = Shown(self.timers, self.look, on_change)
+        self.watches = {}               # wd -> path
+        self.inodes = {}                # path -> (st_dev, st_ino, st_rdev) of the node watched for it
+        self.generation = 0             # a look's number: an answer to an older one is not believed
+        self.rescan_tid = 0
+        self.tries = 0
+        self.inotify = inotify if inotify is not None else Inotify(self.on_events)
+        self.dir_wd = self.inotify.add(folder, DIR_MASK) if os.path.isdir(folder) else None
+        if self.watch_nodes():
+            self.schedule_rescan()
+        self.settle.poke()              # a device already in use when the shell starts
 
-    def watch_nodes(self):
-        have = set(self.watches.values())
-        for node in capture_nodes(self.dev, self.sysfs, self.udev):
-            if node in have:
-                continue
-            wd = self.inotify.add(node, NODE_MASK)
-            if wd is not None:
-                self.watches[wd] = node
+    @property
+    def users(self):
+        return self.shown.users
 
-    def nodes(self):
+    def paths(self):
         return sorted(set(self.watches.values()))
 
+    def watch_nodes(self):
+        """Watch every node not watched yet, or that is a new node under an
+        old name (a camera plugged in again while an app still holds the old
+        one). True when one could not be watched (udev has not opened it up
+        to the person yet)."""
+        missed = False
+        for node in self.nodes():
+            try:
+                st = os.stat(node)
+            except OSError:
+                continue
+            ident = (st.st_dev, st.st_ino, st.st_rdev)
+            if self.inodes.get(node) == ident:
+                continue
+            wd = self.inotify.add(node, NODE_MASK)
+            if wd is None:
+                missed = True
+                continue
+            self.watches[wd] = node
+            self.inodes[node] = ident
+        return missed
+
+    def schedule_rescan(self):
+        if not self.rescan_tid:
+            self.rescan_tid = self.timers.add(RESCAN_MS, self.rescan)
+
+    def rescan(self):
+        self.rescan_tid = 0
+        if self.watch_nodes() and self.tries < RESCAN_TRIES:
+            self.tries += 1
+            self.schedule_rescan()
+        else:
+            self.tries = 0
+        self.settle.poke()
+
     def on_events(self, events):
-        from gi.repository import GLib
         moved = False
         for wd, mask, name in events:
             if mask & IN_Q_OVERFLOW:
-                moved = self.state.event(None, mask) or moved
-            elif wd == self.dir_wd:
-                if VIDEO_NAME.match(name or "") and not self.rescan_due:
-                    # a camera came or went: udev describes it and opens it
-                    # up to the video group first
-                    self.rescan_due = GLib.timeout_add(1500, self.rescan)
+                moved = True
+            elif wd == self.dir_wd and wd is not None:
+                if self.name.match(name or ""):
+                    self.schedule_rescan()
             elif wd in self.watches:
-                node = self.watches[wd]
                 if mask & IN_IGNORED:
-                    del self.watches[wd]
-                moved = self.state.event(node, mask) or moved
+                    node = self.watches.pop(wd)
+                    if node not in self.watches.values():
+                        self.inodes.pop(node, None)
+                    self.schedule_rescan()
+                moved = True
         if moved:
-            self.settle()
-
-    def rescan(self):
-        self.rescan_due = 0
-        self.watch_nodes()
-        self.settle()
-        return False
-
-    def settle(self):
-        from gi.repository import GLib
-        if not self.pending:
-            self.pending = GLib.timeout_add(CAMERA_SETTLE_MS, self.look)
+            self.settle.poke()
 
     def look(self):
-        self.pending = 0
-        apps, through, hidden = camera_users(self.state, self.nodes(), self.proc, self.shell_pid)
-        users = list(apps) + ([FACE] if hidden else [])
-        if through:
-            self.dump(users)
+        self.generation += 1
+        generation = self.generation
+        users, through = self.scan(self.paths())
+        if through and self.dump is not None:
+            self.dump(lambda text: self.dumped(generation, users, text))
         else:
-            self.tell(users)
-        return False
+            self.found(generation, users)
 
-    def dump(self, users):
-        """Ask PipeWire who reads its camera nodes (one pw-dump)."""
-        from gi.repository import Gio, GLib
-        try:
-            proc = Gio.Subprocess.new(["pw-dump"], Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
-        except GLib.Error:
-            self.tell(users + [{"app": "", "binary": "", "pid": 0, "icon": ""}])
-            return
-        self.dumping = proc
+    def dumped(self, generation, users, text):
+        if generation == self.generation:
+            self.found(generation, list(users) + pw_camera_users(text or "[]"))
 
-        def done(p, result):
-            if p is not self.dumping:
-                return
-            self.dumping = None
-            try:
-                _ok, out, _err = p.communicate_utf8_finish(result)
-            except GLib.Error:
-                out = ""
-            found = pw_camera_users(out or "[]")
-            self.tell(users + (found or [{"app": "", "binary": "", "pid": 0, "icon": ""}]))
-
-        proc.communicate_utf8_async(None, None, done)
-
-    def tell(self, users):
-        if users != self.users:
-            self.users = users
-            self.on_change(users)
+    def found(self, generation, users):
+        if generation == self.generation:
+            self.shown.propose(users)
 
     def close(self):
-        from gi.repository import GLib
-        for name in ("pending", "rescan_due"):
-            if getattr(self, name):
-                GLib.source_remove(getattr(self, name))
-                setattr(self, name, 0)
+        self.settle.cancel()
+        self.shown.cancel()
+        if self.rescan_tid:
+            self.timers.remove(self.rescan_tid)
+            self.rescan_tid = 0
+        self.generation += 1
         self.inotify.close()
 
 
+def pw_dump(done):
+    """`pw-dump` without waiting for it: done(its JSON text, or None)."""
+    from gi.repository import Gio, GLib
+    try:
+        proc = Gio.Subprocess.new(["pw-dump"], Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
+    except GLib.Error:
+        done(None)
+        return
+
+    def finished(p, result):
+        try:
+            _ok, out, _err = p.communicate_utf8_finish(result)
+        except GLib.Error:
+            out = None
+        done(out)
+
+    proc.communicate_utf8_async(None, None, finished)
+
+
+def camera_watch(on_change, shell_pid=None):
+    """The cameras' watcher: KiteOS's own light readings left out,
+    PipeWire's users asked of PipeWire."""
+    shell_pid = os.getpid() if shell_pid is None else shell_pid
+    return DeviceWatch(on_change, capture_nodes, "/dev", VIDEO_NAME,
+                       lambda paths: camera_holders(paths, shell_pid=shell_pid), dump=pw_dump)
+
+
+def pcm_watch(on_change):
+    """ALSA capture devices opened past PipeWire."""
+    return DeviceWatch(on_change, pcm_capture_nodes, "/dev/snd", PCM_CAPTURE_NAME, pcm_holders)
+
+
 def start_mic(on_change):
-    """The microphone's watcher on the volume's `pactl subscribe`. Returns
-    (MicWatch, handle) or None without a sound server's tools."""
+    """The microphone's streams, from the volume's `pactl subscribe`.
+    Returns (MicWatch, handle) or None without a sound server's tools."""
     import shutil
     from gi.repository import Gio, GLib
     from . import media
     if not shutil.which("pactl"):
         return None
-
-    def schedule(ms, fn):
-        return GLib.timeout_add(ms, fn)
 
     def read(done):
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
@@ -755,7 +912,7 @@ def start_mic(on_change):
 
         proc.communicate_async(None, None, finished)
 
-    watch = MicWatch(schedule, read, on_change)
+    watch = MicWatch(Timers(), read, on_change)
     handle = media.volume().watch_events(watch.event)
     watch.event("new", "server")          # what records now (the shell may start mid-call)
     return watch, handle
@@ -875,7 +1032,12 @@ def _make_card(sign):
 
 class Signs:
     """The microphone's and the camera's signs in TRAY, after the screen's
-    (screenshare.Sign), and their watchers."""
+    (screenshare.Sign), and their watchers. The names of the apps come from
+    one Namer kept for the shell's life (made at the first recording); it
+    reads the .desktop files again when an app could not be named and the
+    last reading is over NAMER_AGE_S old (an app installed since)."""
+
+    NAMER_AGE_S = 600
 
     def __init__(self, tray, position=1):
         self.tray = tray
@@ -885,35 +1047,37 @@ class Signs:
             tray.widget.pack_start(sign.widget, False, False, 0)
             tray.widget.reorder_child(sign.widget, position + offset)
         self.namer = None
-        self.mic_watch = None
-        self.camera_watch = None
-        try:
-            self.mic_watch = start_mic(self.on_mic)
-        except Exception as e:
-            log("microphone: %s: %s" % (type(e).__name__, e))
-        try:
-            self.camera_watch = CameraWatch(self.on_camera)
-        except Exception as e:
-            log("camera: %s: %s" % (type(e).__name__, e))
+        self.mic_streams = []
+        self.mic_devices = []
+        self.mic_watch = self.pcm_watch = self.camera_watch = None
+        for attr, start in (("mic_watch", lambda: start_mic(self.on_mic_streams)),
+                            ("pcm_watch", lambda: pcm_watch(self.on_mic_devices)),
+                            ("camera_watch", lambda: camera_watch(self.on_camera))):
+            try:
+                setattr(self, attr, start())
+            except Exception as e:
+                log("%s: %s: %s" % (attr, type(e).__name__, e))
 
     def names(self, users, kind):
+        import time
         if not users:
-            self.namer = None                       # read the .desktop files afresh next time
             return []
-        if self.namer is None:
+        now = time.monotonic()
+        if self.namer is None or (self.namer.missed and now - self.namer.made > self.NAMER_AGE_S):
             self.namer = Namer(app_index())
+            self.namer.made = now
         return name_users(self.namer, users, kind)
 
-    def on_mic(self, streams):
-        self.mic.set_users(self.names(streams, MIC))
+    def on_mic_streams(self, streams):
+        self.mic_streams = streams
+        self.mic.set_users(self.names(self.mic_streams + self.mic_devices, MIC))
+
+    def on_mic_devices(self, pids_):
+        self.mic_devices = pids_
+        self.mic.set_users(self.names(self.mic_streams + self.mic_devices, MIC))
 
     def on_camera(self, users):
-        named = self.names([u for u in users if u != FACE], CAMERA) if users else []
-        if FACE in users:
-            named.append({"name": FACE, "icon": FACE_ICON})
-        if users and not named:
-            named = [{"name": UNKNOWN, "icon": FALLBACK_ICONS[CAMERA]}]
-        self.camera.set_users(named)
+        self.camera.set_users(self.names(users, CAMERA))
 
     @property
     def signs(self):
@@ -924,26 +1088,31 @@ class Signs:
 def test_print():
     """Follow the microphone and the camera without the shell; print each
     change (`python3 -m kiteshell.privacy --test-print`)."""
+    import signal
     import time
     from gi.repository import GLib
     loop = GLib.MainLoop()
     namer = Namer(app_index())
+    state = {MIC + "s": [], MIC + "d": []}
 
     def say(kind, users):
-        named = name_users(namer, [u for u in users if u != FACE], kind) if users else []
-        if FACE in users:
-            named.append({"name": FACE, "icon": FACE_ICON})
+        named = name_users(namer, users, kind)
         print("%s %s: %s" % (time.strftime("%H:%M:%S"), kind,
                              tip([n["name"] for n in named], kind) if named else "not in use"), flush=True)
 
-    start_mic(lambda streams: say(MIC, streams))
-    watch = CameraWatch(lambda users: say(CAMERA, users))
-    print("watching %s; Ctrl+C ends" % ", ".join(watch.nodes() or ["no camera"]), flush=True)
-    import signal
+    def mic(part, users):
+        state[MIC + part] = users
+        say(MIC, state[MIC + "s"] + state[MIC + "d"])
+
+    start_mic(lambda streams: mic("s", streams))
+    pcm = pcm_watch(lambda users: mic("d", users))
+    cam = camera_watch(lambda users: say(CAMERA, users))
+    print("watching %s; Ctrl+C ends" % ", ".join(cam.paths() + pcm.paths() or ["nothing"]), flush=True)
     for signum in (signal.SIGINT, signal.SIGTERM):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, lambda *_a: loop.quit() or False)
     loop.run()
-    watch.close()       # media's atexit stops its `pactl subscribe`
+    cam.close()
+    pcm.close()         # media's atexit stops its `pactl subscribe`
 
 
 if __name__ == "__main__":

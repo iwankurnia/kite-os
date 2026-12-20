@@ -192,9 +192,13 @@ class Tray:
                                                      self.on_call, self.on_get, None)
         self.owner = Gio.bus_own_name_on_connection(self.bus, WATCHER, Gio.BusNameOwnerFlags.NONE,
                                                     self.on_acquired, self.on_lost)
-        # "Your screen is being shared" (kiteshell/screenshare.py), first in
-        # the box, so it goes with the tray to the tablet layout's status bar;
-        # then the microphone and the camera in use (kiteshell/privacy.py).
+        self.add_signs()
+        self.relayout()                         # a share or a call already on when the shell started
+
+    def add_signs(self):
+        """The signs: "Your screen is being shared" (kiteshell/screenshare.py) first in
+        the box, so it goes with the tray to the tablet layout's status bar;
+        then the microphone and the camera in use (kiteshell/privacy.py)."""
         self.sign = None
         self.signs = []
         try:
@@ -212,7 +216,6 @@ class Tray:
             self.signs.extend(self.privacy.signs)
         except Exception as e:
             print("kiteshell.tray: microphone and camera signs: %s" % e, flush=True)
-        self.relayout()                         # a share or a call already on when the shell started
 
     def set_icon_size(self, px):
         """The icons' size in px: they follow Settings' Taskbar size (panel.size_dock)."""
