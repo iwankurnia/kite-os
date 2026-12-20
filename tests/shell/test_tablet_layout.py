@@ -57,13 +57,16 @@ def test_desktop_and_tablet_stay_whatever_tablet_mode_says():
     tabletlayout.reset()
 
 
-def test_toggle_keeps_the_other_layout():
+def test_toggle_keeps_the_other_layout(monkeypatch):
+    saved = []                                  # never the account's real shell.ini (it did, 2026-12-20)
+    monkeypatch.setattr(tabletlayout, "_save", saved.append)
     tabletlayout.reset()
     tabletlayout.toggle()                       # `kite-shell-action tablet-layout`
     assert tabletlayout.choice() == "tablet" and tabletlayout.active()
     tabletlayout.set_auto(True)
     tabletlayout.toggle()
     assert tabletlayout.choice() == "desktop" and not tabletlayout.active()
+    assert saved == ["tablet", "desktop"]
     tabletlayout.reset()
 
 
