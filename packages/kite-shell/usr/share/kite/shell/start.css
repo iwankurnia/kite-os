@@ -114,6 +114,36 @@ window.kite-start-window {
     -gtk-outline-radius: 8px;
 }
 .kite-start .tile.dragged { opacity: 0.25; }
+
+/* A search's Files and Web sections (start.py fill_files): rows as in
+ * Windows 11's Start, the file type's icon, the name, and its folder muted
+ * under it; the same soft fills and focus ring as the tiles, 4 px corners
+ * (rows). */
+.kite-start list.results { background: none; }
+.kite-start list.results row.result {
+    padding: 0;
+    border-radius: 4px;
+    background: none;
+    color: @theme_fg_color;
+    outline: none;
+    transition: background-color 100ms ease-out;
+}
+.kite-start list.results row.result:hover { background-color: alpha(@theme_fg_color, 0.06); }
+.kite-start list.results row.result:selected,
+.kite-start list.results row.result:selected:hover {
+    background-color: alpha(@theme_selected_bg_color, 0.12);
+    color: @theme_fg_color;
+}
+.kite-start list.results row.result:focus {
+    outline-color: @theme_selected_bg_color;
+    outline-style: solid;
+    outline-width: 2px;
+    outline-offset: -2px;
+    -gtk-outline-radius: 4px;
+}
+.kite-start .result-title { color: @theme_fg_color; }
+.kite-start .result-where { font-size: 9pt; color: alpha(@theme_fg_color, 0.58); }
+
 .kite-start .tile.ghost { opacity: 0.45; }
 /* The apps with notifications in the list (owner, 2026-12-15): how many, on
  * the icon's top right, red ("makes the badges red"). A folder counts its apps. */

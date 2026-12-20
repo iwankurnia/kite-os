@@ -29,6 +29,9 @@ recent:/// the files you opened lately.
   -h, --help            show this help
   --new-window          always open a new window (the default)
   --properties PATH     show only the Properties of PATH
+  --search TEXT [FOLDER]  search FOLDER (your home folder) and the folders
+                        inside it for names holding TEXT (Start's "Show more
+                        in Files")
 """
 
 
@@ -58,6 +61,7 @@ class FilesApp(kiteui.Application):
                          flags=Gio.ApplicationFlags.HANDLES_OPEN)
         self.clipboard = None
         self.properties_only = False
+        self.skip_activate = False        # `--search` on its own: no extra home window
         nw = Gio.SimpleAction.new("new-window", None)
         nw.connect("activate", lambda *_: self.open_window(None))
         self.add_action(nw)
@@ -66,6 +70,10 @@ class FilesApp(kiteui.Application):
         props = Gio.SimpleAction.new("properties", GLib.VariantType.new("s"))
         props.connect("activate", lambda _a, v: self.show_properties(v.get_string()))
         self.add_action(props)
+        # app.search((TEXT, FOLDER)): `kite-files --search TEXT [FOLDER]`
+        search = Gio.SimpleAction.new("search", GLib.VariantType.new("(ss)"))
+        search.connect("activate", lambda _a, v: self.search(*v.unpack()))
+        self.add_action(search)
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
@@ -78,8 +86,25 @@ class FilesApp(kiteui.Application):
         self.clipboard = Clipboard()
 
     def do_activate(self):
+        if self.skip_activate:            # app.run's own activation, once
+            self.skip_activate = False
+            return
         if not self.properties_only:
             self.open_window(None)
+
+    def search(self, text, folder=None):
+        """A window on FOLDER (home) searching it and the folders inside it
+        for TEXT, as Enter in its search field does."""
+        folder = folder if folder and os.path.isdir(folder) else os.path.expanduser("~")
+        win = self.open_window(folder)
+
+        def go():
+            win.start_search()
+            win.toolbar.search.set_text(text)
+            win._search_deep()
+            return False
+        GLib.idle_add(go)
+        return win
 
     def show_properties(self, path):
         from .properties import Properties
@@ -114,6 +139,12 @@ class FilesApp(kiteui.Application):
             if not os.path.lexists(path):
                 return 1, "kite-files: %s is not there" % path
             self.show_properties(path)
+            return 0, ""
+        if args and args[0] == "--search":
+            if not args[1:] or not args[1].strip():
+                return 2, "kite-files: --search needs the TEXT to look for"
+            folder = command_args(args[2:3], cwd)[0] if args[2:3] else None
+            self.search(args[1].strip(), folder)
             return 0, ""
         fixed = command_args(args, cwd)
         if fixed:
@@ -165,6 +196,8 @@ def main(argv):
     args = [a for a in args if a != "--new-window"]
     if args and args[0] == "--properties":
         return properties_main(args[1:])
+    if args and args[0] == "--search":
+        return search_main(args[1:])
     # Paths relative to where we were started, before GApplication sees them.
     fixed = [argv[0]] + command_args(args, os.getcwd())
     app = FilesApp()
@@ -191,6 +224,27 @@ def command_args(args, cwd):
         else:
             out.append(os.path.normpath(os.path.join(cwd or "/", os.path.expanduser(a))))
     return out
+
+
+def search_main(args):
+    """kite-files --search TEXT [FOLDER]: a window searching FOLDER (home)
+    for TEXT, in the running Files when there is one."""
+    if not args or not args[0].strip():
+        print("kite-files: --search needs the TEXT to look for", file=sys.stderr)
+        return 2
+    text = args[0].strip()
+    folder = command_args(args[1:2], os.getcwd())[0] if args[1:2] else ""
+    app = FilesApp()
+    app.skip_activate = True
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (app.stop_now(), False)[1])
+    app.register(None)
+    app.activate_action("search", GLib.Variant("(ss)", (text, folder)))
+    if app.get_is_remote():
+        conn = app.get_dbus_connection()
+        if conn is not None:
+            conn.flush_sync(None)            # the request must leave before we exit
+        return 0
+    return app.run([sys.argv[0]])
 
 
 def properties_main(paths):

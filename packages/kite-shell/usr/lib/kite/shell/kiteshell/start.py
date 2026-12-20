@@ -3,7 +3,9 @@
 It opens above the Start button: a search box, your apps and folders in the
 order you arranged them, and your name with the Settings and power buttons at
 the bottom.
-Typing searches at once. Drag an app onto the middle of another tile to make
+Typing searches at once: apps, Settings, and (with the indexer running)
+your files by name and by what is in them, then a row that searches the web
+(kiteshell/filesearch.py). Drag an app onto the middle of another tile to make
 (or fill) a folder, onto its left or right edge to move it there. Right-click
 an app to change its launcher (kite-launcher-editor). Settings
 panels and system tools start in the Settings and System folders; new apps
@@ -33,7 +35,9 @@ desktop's KiteOS Start: order, folders, known, recent).
 
 Battery: nothing runs while it is closed. The drawer is built once and kept
 (so it opens at once); Gio.AppInfoMonitor tells it about installed or removed
-apps (an inotify watch GLib keeps anyway). Opening and closing animate on the
+apps (an inotify watch GLib keeps anyway). A file search runs on a thread
+150 ms after typing pauses (two questions to the index, about a millisecond
+each). Opening and closing animate on the
 frame clock for 140 ms and stop; a scroll bar fades 0.6 s after scrolling.
 
     python3 -m kiteshell.start      run it alone (testing) as the application
@@ -569,7 +573,8 @@ FOLDER_PREVIEW = 4      # a folder's icon always shows a 2x2 grid, empty cells i
 MINI = 17               # px of each icon in that grid
 HOLD_OPEN_MS = 700      # an app held over a folder this long opens it
 BAR_HIDE_MS = 600       # the scroll bar fades this long after scrolling stops
-SEARCH_HINT = "Search apps and settings"
+SEARCH_HINT = "Search apps, settings and files"
+FILE_ICON = 24          # px of a file's icon in the Files section of a search
 FOLDER_SPACING = (8, 14)  # px between rows, columns of apps in an open folder
 PAGE_MS = 200           # a folder's page turn (a cut with reduce motion)
 PAGE_EDGE = 28          # px at a paged folder's top and bottom where a dragged app turns the page
@@ -687,7 +692,7 @@ def _make_start(app):
     gi.require_version("GdkPixbuf", "2.0")
     gi.require_version("GtkLayerShell", "0.1")
     from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, GtkLayerShell, Pango
-    from . import appicon, tips
+    from . import appicon, filesearch, tips
 
     def load_css():
         """The shell loads start.css too; twice is harmless."""
@@ -798,6 +803,14 @@ def _make_start(app):
             self.badges = []             # each tile's badge (its .ids: the apps it counts)
             self.note_counts = {}        # app id -> notifications in the list
             self.notes_server = None
+            # The Files section of a search: the last answer of the indexer
+            # (None: no indexer, or nothing asked yet) and the text it was for.
+            self.files_found = None
+            self.files_text = ""
+            self.files_box = None
+            self.file_lists = []          # the Files and Web lists while searching
+            self.file_headings = []       # and their headings
+            self.searcher = filesearch.Searcher(filesearch.TrackerBackend(), self.on_files)
             for name, handler in (("start", lambda *_: self.toggle()),
                                   ("start-search", lambda *_: self.toggle(search=True))):
                 action = Gio.SimpleAction.new(name, None)
@@ -965,6 +978,7 @@ def _make_start(app):
             if not self.is_open:
                 return
             self.is_open = False
+            self.searcher.stop()
             from . import autohide
             autohide.hold("start", False)
             self.watch_windows(False)
@@ -982,6 +996,7 @@ def _make_start(app):
             self.prepare_later(CLOSE_MS + 200)          # after the slide-out
 
         def stop(self):
+            self.searcher.stop()
             self.watch_windows(False)
             self.unwatch_outside()
             self.stop_animation()
@@ -1004,6 +1019,7 @@ def _make_start(app):
                 self.apps_dirty = False
                 self.load()
             self.folder = None
+            self.files_found = None                 # no files from the last opening
             if self.entry.get_text():
                 self.entry.set_text("")
             self.refresh()
@@ -1720,6 +1736,8 @@ def _make_start(app):
             self.headings = []
             self.main_flow = None
             q = self.entry.get_text()
+            self.file_lists = []
+            self.files_box = None
             if q.strip():
                 best, sett = search(self.shown, q, self.settings_ids)
                 for title, ids in (("Best matches", best), ("Settings", sett)):
@@ -1727,9 +1745,11 @@ def _make_start(app):
                         self.add_heading(title, bool(self.flows))
                         self.flows.append(self.flow([("app", i) for i in ids], "search"))
                         self.content.pack_start(self.flows[-1], False, False, 0)
-                if not best and not sett:
-                    empty = style(Gtk.Label(label="No apps or settings match", margin_top=40), "empty")
-                    self.content.pack_start(empty, False, False, 0)
+                # files and the web: filled now with the last answer, again
+                # when the indexer answers for this text (on_files)
+                self.files_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                self.content.pack_start(self.files_box, False, False, 0)
+                self.fill_files()
             else:
                 recent = recent_row(self.cfg, {a["id"] for a in self.shown})
                 if recent:
@@ -1747,10 +1767,227 @@ def _make_start(app):
                     self.content.pack_start(self.flows[-1], False, False, 0)
             self.content.show_all()
             self.draw_panel()
-            if q.strip() and self.flows:
-                first = self.flows[0].get_child_at_index(0)
+            if q.strip():
+                self.mark_first()
+            if self.searcher is not None:
+                self.searcher.request(q if self.is_open or not q.strip() else "")
+
+        # ---- the Files and Web sections of a search ----
+        def on_files(self, text, found):
+            """The indexer's answer for TEXT (None: no indexer, or no text)."""
+            self.files_found, self.files_text = found, text
+            if self.files_box is not None and text == self.entry.get_text():
+                self.fill_files()
+                self.files_box.show_all()
+                if self.entry.has_focus() or self.window.get_focus() is None:
+                    self.mark_first()
+
+        def fill_files(self):
+            box = self.files_box
+            self.headings = [h for h in self.headings if h not in self.file_headings]
+            self.file_headings = []
+            for child in box.get_children():
+                box.remove(child)
+                child.destroy()
+            self.file_lists = []
+            q = self.entry.get_text()
+            found = self.files_found if self.files_found is not None else []
+            if found:
+                self.add_files_heading(box, "Files")
+                rows = [self.file_row(f) for f in found]
+                if GLib.find_program_in_path("kite-files"):
+                    rows.append(self.action_row("system-search-symbolic", "Show more in Files",
+                                                None, ("more", q)))
+                box.pack_start(self.result_list(rows), False, False, 0)
+            if not self.flows and not found:
+                what = "No apps, settings or files match" if self.files_found is not None \
+                    else "No apps or settings match"
+                box.pack_start(style(Gtk.Label(label=what, margin_top=28, margin_bottom=8), "empty"),
+                               False, False, 0)
+            self.add_files_heading(box, "Web")
+            web = self.action_row("globe-symbolic", "Search the web for \u2018%s\u2019" % q.strip(),
+                                  "Brave Search", ("web", q))
+            box.pack_start(self.result_list([web]), False, False, 0)
+
+        def add_files_heading(self, box, text):
+            lab = self.heading(text, bool(self.flows) or bool(self.file_lists))
+            self.headings.append(lab)
+            self.file_headings.append(lab)
+            box.pack_start(lab, False, False, 0)
+
+        def result_list(self, rows):
+            lst = style(Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE,
+                                    activate_on_single_click=True), "results")
+            for r in rows:
+                lst.add(r)
+            lst.connect("row-activated", lambda _l, r: self.on_result(r))
+            self.file_lists.append(lst)
+            return lst
+
+        def result_row(self, image, title, subtitle, what):
+            row = style(Gtk.ListBoxRow(), "result")
+            row.what = what
+            line = Gtk.Box(spacing=12, margin_start=10, margin_end=10, margin_top=6, margin_bottom=6)
+            image.set_valign(Gtk.Align.CENTER)
+            line.pack_start(image, False, False, 0)
+            words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, valign=Gtk.Align.CENTER)
+            name = Gtk.Label(label=title, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE)
+            words.pack_start(style(name, "result-title"), False, False, 0)
+            row.title_label = name
+            if subtitle:
+                where = Gtk.Label(label=subtitle, xalign=0, ellipsize=Pango.EllipsizeMode.START)
+                words.pack_start(style(where, "result-where"), False, False, 0)
+            line.pack_start(words, True, True, 0)
+            ev = Gtk.EventBox()
+            ev.add(line)
+            ev.connect("button-press-event", lambda _w, e: self.on_result_button(row, e))
+            row.add(ev)
+            row.get_accessible().set_name(title if not subtitle else "%s, %s" % (title, subtitle))
+            return row
+
+        def file_row(self, f):
+            # the indexer's type; without one (contents not read), from the name
+            ctype = f["type"] or ("inode/directory" if os.path.isdir(f["path"])
+                                  else Gio.content_type_guess(f["name"], None)[0])
+            gicon = Gio.content_type_get_icon(ctype) if ctype else None
+            image = Gtk.Image.new_from_gicon(gicon or Gio.ThemedIcon.new("text-x-generic"), Gtk.IconSize.DND)
+            image.set_pixel_size(FILE_ICON)
+            row = self.result_row(image, f["name"], filesearch.folder_label(f["folder"]), ("file", f["path"]))
+            tips.when_cut(row, row.title_label)        # a long name cut with "…": in full on hover
+            return row
+
+        def action_row(self, icon, title, subtitle, what):
+            image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DND)
+            image.set_pixel_size(20)
+            image.set_size_request(FILE_ICON, FILE_ICON)
+            return self.result_row(image, title, subtitle, what)
+
+        def sections(self):
+            """The lists the arrow keys walk through, top to bottom."""
+            return [w for w in self.flows + self.file_lists if w.get_mapped() and w.get_children()]
+
+        @staticmethod
+        def at_edge(item, down):
+            """Is ITEM (a tile or a row) in its list's last (DOWN) or first
+            row, so the arrow key has nowhere to go inside it?"""
+            ys = [c.get_allocation().y for c in item.get_parent().get_children() if c.get_visible()]
+            y = item.get_allocation().y
+            return y >= max(ys) if down else y <= min(ys)
+
+        def arrow(self, down):
+            """Up or Down between the search box and the sections, as in
+            Windows' Start: past a section's edge to the next section's first
+            item or the previous one's last, above the first to the search
+            box. True when it moved the focus here (else GTK moves it inside
+            the list)."""
+            sections = self.sections()
+            if not sections:
+                return False
+            focus = self.window.get_focus()
+            if focus is None or focus is self.entry:
+                if not down:
+                    return False
+                target, item = sections[0], sections[0].get_children()[0]
+            else:
+                holder = focus.get_parent() if isinstance(focus, (Gtk.FlowBoxChild, Gtk.ListBoxRow)) else None
+                if holder not in sections or not self.at_edge(focus, down):
+                    return False
+                i = sections.index(holder) + (1 if down else -1)
+                if i < 0:
+                    holder.unselect_all()
+                    self.entry.grab_focus_without_selecting()
+                    return True
+                if i >= len(sections):
+                    return True                   # the last item stays
+                target = sections[i]
+                items = target.get_children()
+                item = items[0] if down else items[-1]
+            item.grab_focus()
+            if isinstance(target, Gtk.ListBox):
+                target.select_row(item)
+            else:
+                target.select_child(item)
+            return True
+
+        def mark_first(self):
+            """While searching, the first match is marked (Enter opens it):
+            the first app, else the first file, else the web row."""
+            for fb in self.flows:
+                first = fb.get_child_at_index(0)
                 if first is not None:
-                    self.flows[0].select_child(first)
+                    fb.select_child(first)
+                    return
+            for lst in self.file_lists:
+                first = lst.get_row_at_index(0)
+                if first is not None:
+                    lst.select_row(first)
+                    return
+
+        def on_result(self, row):
+            kind, value = row.what
+            if kind == "file":
+                self.open_file(value)
+            elif kind == "more":
+                self.spawn(["kite-files", "--search", value.strip()], "kite-files")
+                self.close()
+            elif kind == "web":
+                self.open_uri(filesearch.web_search_url(value))
+
+        def on_result_button(self, row, event):
+            if event.button != 3 or row.what[0] != "file":
+                return False
+            path = row.what[1]
+            menu = style(Gtk.Menu(), "kite-menu")
+            for label, do in (("Open", lambda *_: self.open_file(path)),
+                              ("Open file location", lambda *_: self.open_location(path)),
+                              ("Copy path", lambda *_: self.copy_path(path))):
+                item = Gtk.MenuItem(label=label)
+                item.connect("activate", do)
+                menu.append(item)
+            menu.show_all()
+            self.busy_add(1)
+            menu.connect("deactivate", lambda *_: self.busy_add(-1))
+            menu.attach_to_widget(row)
+            menu.popup_at_pointer(event)
+            return True
+
+        def open_uri(self, uri):
+            from . import appscope
+            try:
+                Gio.AppInfo.launch_default_for_uri(uri, appscope.launch_context())
+            except GLib.Error as e:
+                print("kiteshell.start: %s" % e.message, file=sys.stderr)
+            self.close()
+
+        def open_file(self, path):
+            """The file with its default app; a folder in Files."""
+            if os.path.isdir(path) and GLib.find_program_in_path("kite-files"):
+                self.spawn(["kite-files", path], "kite-files")
+                self.close()
+                return
+            self.open_uri(Gio.File.new_for_path(path).get_uri())
+
+        def open_location(self, path):
+            """Files on the file's folder with the file selected."""
+            if GLib.find_program_in_path("kite-files"):
+                self.spawn(["kite-files", path], "kite-files")
+                self.close()
+            else:
+                self.open_uri(Gio.File.new_for_path(os.path.dirname(path)).get_uri())
+
+        def copy_path(self, path):
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(path, -1)
+            self.close()
+
+        @staticmethod
+        def spawn(argv, name):
+            from . import appscope
+            try:
+                appscope.spawned(GLib.spawn_async(argv, flags=GLib.SpawnFlags.SEARCH_PATH
+                                                  | GLib.SpawnFlags.STDOUT_TO_DEV_NULL
+                                                  | GLib.SpawnFlags.STDERR_TO_DEV_NULL), name)
+            except GLib.Error as e:
+                print("kiteshell.start: %s" % e.message, file=sys.stderr)
 
         def draw_panel(self):
             for child in self.panel_box.get_children():
@@ -2010,6 +2247,11 @@ def _make_start(app):
                 child = fb.get_child_at_index(0)
                 if child is not None:
                     self.on_activate(fb, child)
+                    return
+            for lst in self.file_lists:
+                row = lst.get_row_at_index(0)
+                if row is not None:
+                    self.on_result(row)
                     return
 
         def launch(self, app_id):
@@ -2367,6 +2609,9 @@ def _make_start(app):
             if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter) and self.entry.has_focus():
                 self.open_first()
                 return True
+            if event.keyval in (Gdk.KEY_Down, Gdk.KEY_KP_Down, Gdk.KEY_Up, Gdk.KEY_KP_Up) \
+                    and self.folder is None and self.arrow(event.keyval in (Gdk.KEY_Down, Gdk.KEY_KP_Down)):
+                return True
             # Typing anywhere searches (it closes an open folder).
             if not self.entry.has_focus() and not self.title.has_focus() \
                     and event.string and event.string.isprintable():
@@ -2391,16 +2636,19 @@ def _make_start(app):
             for fb in flows:
                 if widget is None or not widget.is_ancestor(fb):
                     fb.unselect_all()
+            for lst in self.file_lists:
+                if widget is None or not widget.is_ancestor(lst):
+                    lst.unselect_all()
+                elif isinstance(widget, Gtk.ListBoxRow):
+                    lst.select_row(widget)
             # The arrow keys cross a paged folder's pages: the page turns to
             # the app they land on.
             if self.fpaged and widget is not None and widget.get_parent() is self.folder_flow                     and self.folder_flow is not None:
                 page = page_of(widget.get_index(), self.fcols, self.fper)
                 if page != self.fpage:
                     self.show_page(page)
-            if widget is self.entry and self.entry.get_text().strip() and self.flows:
-                first = self.flows[0].get_child_at_index(0)
-                if first is not None:
-                    self.flows[0].select_child(first)
+            if widget is self.entry and self.entry.get_text().strip():
+                self.mark_first()
 
         def on_active(self, window, *_):
             # GTK on Wayland does not always send focus-out-event when the

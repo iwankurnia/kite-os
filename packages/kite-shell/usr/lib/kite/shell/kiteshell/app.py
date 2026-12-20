@@ -28,6 +28,7 @@ MODULES = ("wallpaper", "panel", "desktop", "notify", "osd", "start", "gestures"
            "tablet", "autobright", "updates", "btconnect",
            "backup")
 MODULES += ("cliphist", "emoji", "screenreader")     # Super+V, Super+., the screen reader (2026-12-19)
+MODULES += ("indexer",)     # Start's file search: the indexer with the session, paused in Battery saver (2026-12-20)
 FIRST = ("wallpaper", "panel")
 DEBUG = bool(os.environ.get("KITE_SHELL_DEBUG"))
 # How the process ends, for kite-shell-guard: any end is followed by a new

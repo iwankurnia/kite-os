@@ -66,6 +66,14 @@ libarchive-tools
 # Settings > Backup: dated backups of the home folder (kite-backup); its
 # libraries are already here (about 500 KB to download, 955 KB installed)
 rsync
+# Start's file search, by name and by what is in files (owner, 2026-12-20:
+# "full indexing like Windows"): the indexer LocalSearch 3.8 is Debian's
+# tracker-extract (tracker-miner-fs and tracker are empty transitional
+# packages), the query library tinysparql. About 6 MB to download, 33 MB
+# installed with what they pull in (libexiv2-data alone is 12 MB).
+tracker-extract
+tinysparql
+gir1.2-tsparql-3.0
 # Touchpad gestures (kite-gestures reads libinput)
 libinput-tools
 # The polkit agent is the shell's own (kiteshell/polkitagent.py): kite-shell

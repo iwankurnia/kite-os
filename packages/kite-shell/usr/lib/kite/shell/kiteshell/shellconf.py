@@ -12,7 +12,7 @@ writes (Settings, kite-shell-action) and keeps out of the file Wayfire reads.
 Keys in use (docs/DESKTOP2.md, "Files of the account"): main_output,
 flight_mode, flight_restore, reduce_motion, taskbar_autohide, dock_autohide, taskbar_size, dock_size,
 layout, taskbar_all_desktops, battery_percentage,
-wallpaper_<OUTPUT>, slideshow_folder, slideshow_minutes.
+wallpaper_<OUTPUT>, slideshow_folder, slideshow_minutes, search_index (kiteshell/indexer.py).
 
 Costs while idle: one Gio file monitor (inotify) on shell.ini for the whole
 shell, made by the first watch(); the file is read when it changes and when
