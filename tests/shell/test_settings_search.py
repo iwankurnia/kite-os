@@ -158,6 +158,58 @@ def test_include_keeps_a_marker_the_person_made(account):
     assert (folder / ".trackerignore").read_text() == "mine\n"
 
 
+def test_include_never_deletes_an_empty_marker_the_person_made(account):
+    """Review 2026-12-20: `touch ~/Projects/.trackerignore`, add the folder,
+    remove it: the person's empty marker must stay."""
+    from kitesettings import searchindex as si
+    folder = account / "home" / "Music" / "Old"
+    (folder / ".trackerignore").write_text("")
+    si.exclude(str(folder))
+    si.include(str(folder))
+    assert (folder / ".trackerignore").exists() and (folder / ".trackerignore").read_text() == ""
+    assert si.read_excluded() == []
+
+
+def test_include_keeps_a_marker_with_our_text_that_we_did_not_make(account):
+    from kitesettings import searchindex as si
+    folder = account / "home" / "Music" / "Old"
+    (folder / ".trackerignore").write_text(si.MARKER_TEXT)        # copied from elsewhere
+    si.exclude(str(folder))
+    si.include(str(folder))
+    assert (folder / ".trackerignore").exists()
+
+
+def test_include_removes_only_the_marker_kiteos_made_unchanged(account):
+    from kitesettings import searchindex as si
+    folder = account / "home" / "Music" / "Old"
+    si.exclude(str(folder))
+    marker = folder / ".trackerignore"
+    marker.write_text(si.MARKER_TEXT + "mine too\n")               # the person added to it
+    si.include(str(folder))
+    assert marker.exists()
+    si.exclude(str(folder))                                         # still there: not ours now
+    marker.unlink()
+    si.exclude(str(folder))                                         # made by KiteOS again
+    si.include(str(folder))
+    assert not marker.exists()
+
+
+def test_a_list_from_before_the_fix_still_reads(account):
+    """2.x before the fix wrote bare paths: still listed; such a marker goes
+    only when it is exactly KiteOS's text."""
+    from kitesettings import searchindex as si
+    a, b = account / "home" / "Music" / "Old", account / "home" / "Music"
+    (a / ".trackerignore").write_text(si.MARKER_TEXT)
+    (b / ".trackerignore").write_text("")
+    os.makedirs(os.path.dirname(si.excluded_path()), exist_ok=True)
+    with open(si.excluded_path(), "w") as f:
+        f.write("# old\n%s\n%s\n" % (a, b))
+    assert si.read_excluded() == [str(a), str(b)]
+    si.include(str(a))
+    si.include(str(b))
+    assert not (a / ".trackerignore").exists() and (b / ".trackerignore").exists()
+
+
 def test_exclude_refuses_what_is_not_a_folder(account):
     from kitesettings import searchindex as si
     with pytest.raises(OSError):

@@ -16,7 +16,8 @@ Where each choice lives (LocalSearch 3.8, Debian's tracker-extract):
                              on 3.8.2: an absolute path in ignored-directories
                              is NOT honoured), listed in
                              ~/.config/kite/search-excluded so the page can
-                             show and remove them
+                             show and remove them; a marker that was there
+                             before is never deleted
     Rebuild the index        `localsearch reset -s` (ends the indexer and
                              deletes its database), then the indexer is
                              started again
@@ -88,52 +89,87 @@ def excluded_path():
     return os.path.join(util.config_dir(), "search-excluded")
 
 
-def read_excluded():
-    out = []
+# Each line of the list is "made:PATH" (KiteOS put the marker there) or
+# "kept:PATH" (the folder had a marker already: never removed). A bare PATH
+# is from 2.x before 2026-12-20, which did not say.
+MADE, KEPT = "made:", "kept:"
+
+
+def read_entries():
+    """[(folder, made by KiteOS: True, False, or None when not known)]."""
+    out, seen = [], set()
     for line in util.read_text(excluded_path()).splitlines():
         line = line.strip()
-        if line and not line.startswith("#") and line not in out:
-            out.append(line)
+        if not line or line.startswith("#"):
+            continue
+        made = None
+        if line.startswith(MADE):
+            made, line = True, line[len(MADE):]
+        elif line.startswith(KEPT):
+            made, line = False, line[len(KEPT):]
+        if line and line not in seen:
+            seen.add(line)
+            out.append((line, made))
     return out
 
 
+def read_excluded():
+    return [folder for folder, _made in read_entries()]
+
+
+def write_entries(entries):
+    text = "# Folders Settings > Search leaves out of search (each holds a %s file;\n" \
+           "# made: KiteOS put it there, kept: it was there before)\n" % MARKER
+    util.write_atomic(excluded_path(), text + "".join(
+        "%s%s\n" % (KEPT if made is False else MADE if made else "", folder) for folder, made in entries))
+
+
 def write_excluded(paths):
-    text = "# Folders Settings > Search leaves out of search (each holds a %s file)\n" % MARKER
-    util.write_atomic(excluded_path(), text + "".join(p + "\n" for p in paths))
+    known = dict(read_entries())
+    write_entries([(p, known.get(p)) for p in paths])
 
 
 def exclude(folder):
-    """Leave FOLDER out: put the marker in it and list it. The new list;
-    OSError when the folder cannot take the marker (read-only, gone)."""
+    """Leave FOLDER out: put the marker in it and list it, saying whether
+    KiteOS made the marker. The new list; OSError when the folder cannot
+    take the marker (read-only, gone)."""
     folder = os.path.normpath(folder)
     marker = os.path.join(folder, MARKER)
     if not os.path.isdir(folder):
         raise OSError("%s is not a folder" % folder)
-    if not os.path.exists(marker):
-        with open(marker, "w", encoding="utf-8") as f:
+    entries = read_entries()
+    if any(f == folder for f, _m in entries):
+        return [f for f, _m in entries]
+    made = False
+    if not os.path.lexists(marker):
+        with open(marker, "x", encoding="utf-8") as f:
             f.write(MARKER_TEXT)
-    paths = read_excluded()
-    if folder not in paths:
-        paths.append(folder)
-        write_excluded(paths)
-    return paths
+        made = True
+    entries.append((folder, made))
+    write_entries(entries)
+    return [f for f, _m in entries]
 
 
 def include(folder):
-    """Take FOLDER off the list and out of hiding: its marker goes when it
-    is ours (a marker the person made by hand stays). The new list."""
+    """Take FOLDER off the list and out of hiding. Its marker goes only when
+    KiteOS made it (or, for a list from before KiteOS said, may have) and it
+    still holds exactly KiteOS's text: a marker the person made, even an
+    empty one, or changed, stays. The new list."""
     folder = os.path.normpath(folder)
+    entries = read_entries()
+    made = dict(entries).get(folder)
     marker = os.path.join(folder, MARKER)
-    try:
-        with open(marker, encoding="utf-8") as f:
-            ours = f.read() in ("", MARKER_TEXT)
-        if ours:
-            os.remove(marker)
-    except OSError:
-        pass
-    paths = [p for p in read_excluded() if p != folder]
-    write_excluded(paths)
-    return paths
+    if made is not False:
+        try:
+            if not os.path.islink(marker):
+                with open(marker, encoding="utf-8") as f:
+                    if f.read() == MARKER_TEXT:
+                        os.remove(marker)
+        except OSError:
+            pass
+    entries = [(f, m) for f, m in entries if f != folder]
+    write_entries(entries)
+    return [f for f, _m in entries]
 
 
 def label_for(folder):
