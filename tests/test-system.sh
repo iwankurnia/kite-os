@@ -233,7 +233,6 @@ echo "== the KiteOS desktop package (kite-shell takes the place of kite-desktop)
 SC=$REPO/packages/kite-shell/DEBIAN/control
 DC=$REPO/packages/kite-desktop/DEBIAN/control
 LISTS=$REPO/live/config/package-lists
-CAL=$REPO/live/config/includes.chroot/etc/calamares
 dep() { sed -n '/^Depends:/,/^[A-Z][a-z]*:/p' "$SC" | sed 's/^Depends://' | tr ',' '\n' | sed 's/^ *//; s/ .*//' | grep -qx "$1"; }
 check "kite-shell 2.x takes the place of kite-desktop 1.x (Provides, Replaces, Breaks)" bash -c \
     "grep -qE '^Provides: kite-desktop(, |\$)' '$SC' && grep -qx 'Replaces: kite-desktop (<< 2.0~)' '$SC' && grep -qx 'Breaks: kite-desktop (<< 2.0~)' '$SC' && grep -q '^Version: 2\.' '$SC'"
@@ -254,31 +253,7 @@ check "ISO: the Wayland desktop and its login screen" bash -c \
     "for p in kite-shell wayfire xwayland kite-wayfire-plugins greetd cage swayidle libglx-mesa0 librsvg2-common libgtk-session-lock0 python3-pampy gvfs udisks2 libarchive-tools; do grep -qx \"\$p\" '$LISTS/kite-desktop.list.chroot' || exit 1; done"
 check "ISO: Mesa's GLX listed before Wayfire (else NVIDIA's from non-free)" bash -c \
     "[ \$(grep -nx libglx-mesa0 '$LISTS/kite-desktop.list.chroot' | cut -d: -f1) -lt \$(grep -nx wayfire '$LISTS/kite-desktop.list.chroot' | cut -d: -f1) ]"
-check "ISO: the installer's Qt Wayland plug-in, removed after the install" bash -c \
-    "grep -qx qt6-wayland '$LISTS/kite-live.list.chroot' && grep -q \"'qt6-wayland'\" '$CAL/modules/packages.conf'"
 check "ISO apps: VS Code (Microsoft repo, pinned key) and git" bash -c "grep -qx code '$LISTS/kite-apps.list.chroot' && grep -qx git '$LISTS/kite-apps.list.chroot' && grep -q '^\"vscode|https://packages.microsoft.com/keys/microsoft.asc|EB3E94ADBE1229CF|deb \[arch=amd64\] https://packages.microsoft.com/repos/code stable main\"' '$REPO/scripts/fetch-vendor-keys.sh'"
-check "installer has no Desktop page (one layout)" bash -c "! grep -q packagechooser '$CAL/settings.conf'"
-# QML's font has pointSize and pixelSize, no pointSizeF: the side bar read
-# "undefined" and stayed at 10 pt while the pages grew with the text scale.
-check "installer side bar and slides: text size from the pages' font (pointSize, no pointSizeF)" bash -c \
-    "for q in '$CAL/branding/kite/calamares-sidebar.qml' '$CAL/branding/kite/show.qml'; do ! grep -q '[A-Za-z]\.pointSizeF' \"\$q\" && grep -q 'appFont: Qt.application.font' \"\$q\" && grep -q 'appFont.pointSize > 0 ? appFont.pointSize' \"\$q\" || exit 1; done"
-check "installer: greetd instead of Debian's displaymanager step (LightDM)" bash -c \
-    "! grep -q '^  - displaymanager' '$CAL/settings.conf' && [ ! -e '$CAL/modules/displaymanager.conf' ] && grep -q '^  - shellprocess@kite-login' '$CAL/settings.conf' && grep -q 'config:   shellprocess-kite-login.conf' '$CAL/settings.conf' && grep -q '/usr/lib/kite/installer/login-setup' '$CAL/modules/shellprocess-kite-login.conf'"
-check "installer: the login screen is set up after the person is made and before the boot loader" bash -c \
-    "s='$CAL/settings.conf'; [ \$(grep -n '^  - users' \"\$s\" | tail -n1 | cut -d: -f1) -lt \$(grep -n '^  - shellprocess@kite-login' \"\$s\" | cut -d: -f1) ] && [ \$(grep -n '^  - shellprocess@kite-login' \"\$s\" | cut -d: -f1) -lt \$(grep -n '^  - bootloader$' \"\$s\" | cut -d: -f1) ]"
-# The installer's login step on a made-up system (kite-session-switch stand-in).
-LS=$T/login; mkdir -p "$LS/root/etc/kite" "$LS/root/etc/systemd/system/greetd.service.d" "$LS/root/usr/share/kite/shell" "$LS/bin"
-cp "$REPO/packages/kite-shell/usr/share/kite/shell/greetd.toml" "$LS/root/usr/share/kite/shell/"
-printf '#!/bin/sh\necho "$*" >> "%s/calls"\n' "$LS" > "$LS/bin/kite-session-switch"; chmod 755 "$LS/bin/kite-session-switch"
-printf 'live\n[initial_session]\nuser = "kite"\n' > "$LS/root/etc/kite/greetd.toml"; echo live > "$LS/root/etc/systemd/system/greetd.service.d/kite.conf"
-printf 'users:x:100:\nautologin:x:990:\n' > "$LS/root/etc/group"
-PATH="$LS/bin:$PATH" sh "$REPO/live/config/includes.chroot/usr/lib/kite/installer/login-setup" --root "$LS/root"
-check "installer, no automatic login: the live system's greetd.toml and drop-in go, the switch runs on the new system" bash -c \
-    "[ ! -e '$LS/root/etc/kite/greetd.toml' ] && [ ! -e '$LS/root/etc/systemd/system/greetd.service.d/kite.conf' ] && grep -qx -- '--root $LS/root wayland' '$LS/calls'"
-printf 'users:x:100:\nautologin:x:990:anna\n' > "$LS/root/etc/group"
-PATH="$LS/bin:$PATH" sh "$REPO/live/config/includes.chroot/usr/lib/kite/installer/login-setup" --root "$LS/root"
-check "installer, \"Log in automatically\" ticked: greetd logs that person in at start-up" bash -c \
-    "grep -q '^\[initial_session\]' '$LS/root/etc/kite/greetd.toml' && grep -qx 'user = \"anna\"' '$LS/root/etc/kite/greetd.toml' && grep -qx 'command = \"/usr/lib/kite/shell/kite-session\"' '$LS/root/etc/kite/greetd.toml' && grep -q '^\[default_session\]' '$LS/root/etc/kite/greetd.toml'"
 H=$REPO/live/config/hooks/normal/0500-kite-live-session.hook.chroot
 check "live system: greetd logs the live account in without a password, through its own greetd.toml" bash -c \
     "sh -n '$H' && grep -q 'user = \"kite\"' '$H' && grep -q 'username=kite' '$REPO/live/auto/config' && grep -q 'kite-session-switch wayland' '$H' && ! grep -q 'xfconf\|XFCE' '$H'"
@@ -286,8 +261,8 @@ check "the session starts without a GPU driver too (Wayfire may use software Ope
     "S='$REPO/packages/kite-shell/usr/lib/kite/shell/kite-session'; sh -n \"\$S\" && grep -q '^export WLR_RENDERER_ALLOW_SOFTWARE=\"\${WLR_RENDERER_ALLOW_SOFTWARE:-1}\"' \"\$S\" && [ \"\$(grep -n 'WLR_RENDERER_ALLOW_SOFTWARE=' \"\$S\" | cut -d: -f1)\" -lt \"\$(grep -n '^exec wayfire' \"\$S\" | cut -d: -f1)\" ]"
 check "live system: no lock for being idle; the installer takes that out of the new account again" bash -c \
     "grep -q 'LOCK_AFTER=0' '$H' && grep -q '# KiteOS live session' '$H' && grep -q 'idle.conf' '$REPO/live/config/includes.chroot/usr/lib/kite/installer/finish-install'"
-check "Install KiteOS starts Calamares on the Wayland session (no xhost)" bash -c \
-    "grep -q 'QT_QPA_PLATFORM=wayland' '$REPO/live/config/includes.chroot/usr/bin/kite-install' && ! grep -q xhost '$REPO/live/config/includes.chroot/usr/bin/kite-install'"
+check "Install KiteOS starts the installer on the Wayland session (GTK on Wayland, no xhost)" bash -c \
+    "grep -q 'GDK_BACKEND=wayland' '$REPO/live/config/includes.chroot/usr/bin/kite-install' && ! grep -q xhost '$REPO/live/config/includes.chroot/usr/bin/kite-install'"
 check "the ISO build makes KiteOS's Wayfire plug-ins" grep -qE '^(scripts/build-compositor.sh out/debs|build_slow compositor scripts/build-compositor.sh )' "$REPO/build.sh"
 check "kite-shell takes over kite-desktop's Brave diversion without renaming Brave's launcher" bash -c \
     "sh -n '$REPO/packages/kite-shell/DEBIAN/preinst' && grep -q 'dpkg-divert --package kite-desktop --remove --no-rename' '$REPO/packages/kite-shell/DEBIAN/preinst' && grep -q 'divert --no-rename' '$REPO/packages/kite-shell/DEBIAN/preinst' && grep -q 'kite-shell --remove --rename' '$REPO/packages/kite-shell/DEBIAN/postrm'"
@@ -1630,64 +1605,91 @@ check "gestures: other finger counts ignored, a cancelled sideways swipe cancels
 check "gestures run as a system service (libinput needs root), enabled at install" bash -c \
     "grep -qx 'ExecStart=/usr/lib/kite/desktop/kite-gestures' '$REPO/packages/kite-shell/usr/lib/systemd/system/kite-gestures.service' && grep -q 'systemctl enable kite-gestures.service' '$REPO/packages/kite-shell/DEBIAN/postinst' && grep -q 'libinput-tools' '$REPO/packages/kite-shell/DEBIAN/control'"
 
-echo "== kite-install (the environment Calamares gets as root)"
+echo "== kite-install (the environment the installer gets as root)"
+# tests/test-installer-app.sh covers the plain start from the session
+# (sudo env -i, the socket's full path, HOME=/root, the user's GTK settings,
+# --fullscreen, --auto with and without kite.install). Here: the other ways
+# in (sudo, plain root), what stays out of root's environment, the inhibitor
+# and the exit statuses.
 KI=$REPO/live/config/includes.chroot/usr/bin/kite-install
 K=$T/kite-install
 mkdir -p "$K/bin" "$K/run/1000" "$K/home/.config" "$K/home/.local/share"
 python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$K/run/1000/wayland-7"
 : > "$K/run/1000/wayland-7.lock"
 # Stand-ins: sudo runs the command as this user, with the stand-ins first on
-# the PATH the root side is given; calamares writes down what it got; mv
-# (the /etc/fstab moves) does nothing; id and getent describe user 1000.
+# the PATH the root side is given; the installer (KITE_INSTALLER) writes down
+# its environment and arguments; systemd-inhibit writes down what it blocks;
+# id and getent describe user 1000.
 cat > "$K/bin/sudo" <<EOF
 #!/bin/sh
 for x do shift; case \$x in PATH=*) x=PATH=$K/bin:/usr/bin:/bin ;; esac; set -- "\$@" "\$x"; done
 printf '%s\n' "\$@" > "$K/sudo.args"
 exec "\$@"
 EOF
-cat > "$K/bin/calamares" <<EOF
+cat > "$K/bin/fake-installer" <<EOF
 #!/bin/sh
-env | sort > "$K/calamares.env"; echo "\$*" > "$K/calamares.args"
+env | sort > "$K/app.env"; echo "\$*" > "$K/app.args"
 EOF
 printf '#!/bin/sh\n[ "$1" = -- ] && shift\nexec "$@"\n' > "$K/bin/dbus-run-session"
-printf '#!/bin/sh\nwhile case $1 in --*) true ;; *) false ;; esac; do shift; done\nexec "$@"\n' > "$K/bin/systemd-inhibit"
-printf '#!/bin/sh\nexit 0\n' > "$K/bin/mv"
+cat > "$K/bin/systemd-inhibit" <<EOF
+#!/bin/sh
+: > "$K/inhibit.args"
+while case \$1 in --*) true ;; *) false ;; esac; do echo "\$1" >> "$K/inhibit.args"; shift; done
+exec "\$@"
+EOF
 printf '#!/bin/sh\n[ "$1" = -u ] && { echo "$KIT_UID"; exit 0; }\nexec /usr/bin/id "$@"\n' > "$K/bin/id"
 printf '#!/bin/sh\n[ "$1 $2" = "passwd 1000" ] && { echo "kite:x:1000:1000::%s/home:/bin/sh"; exit 0; }\nexec /usr/bin/getent "$@"\n' "$K" > "$K/bin/getent"
-printf '#!/bin/sh
-exit 0
-' > "$K/bin/sed"   # not the real stylesheet's accent line
 chmod 755 "$K"/bin/*
-ki_env() { grep -qx -- "$1" "$K/calamares.env"; }
+ki_clean() { rm -f "$K"/app.* "$K/sudo.args" "$K/inhibit.args"; }
 # As the live user in the session (taskbar, Start, a terminal).
-rm -f "$K"/calamares.*
+ki_clean
 env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=1000 HOME="$K/home" LANG=en_GB.UTF-8 \
     XDG_RUNTIME_DIR="$K/run/1000" WAYLAND_DISPLAY=wayland-7 DISPLAY=:0 \
     DBUS_SESSION_BUS_ADDRESS=unix:path="$K/run/1000/bus" XDG_CURRENT_DESKTOP=KiteOS \
-    sh "$KI" --example >/dev/null 2>&1 || true
-check "kite-install: Calamares starts, through sudo with a cleared environment (env -i)" bash -c \
-    "[ -s '$K/calamares.env' ] && grep -qx -- --example '$K/calamares.args' && [ \"\$(sed -n 1,2p '$K/sudo.args' | tr '\n' ' ')\" = 'env -i ' ]"
-check "kite-install: the Wayland socket as a full path; root's own home, caches and runtime folder" bash -c \
-    "grep -qx 'WAYLAND_DISPLAY=$K/run/1000/wayland-7' '$K/calamares.env' && grep -qx 'HOME=/root' '$K/calamares.env' && grep -qx 'XDG_CACHE_HOME=/root/.cache' '$K/calamares.env' && grep -q '^XDG_RUNTIME_DIR=/tmp/kite-install\.' '$K/calamares.env' && rt=\$(sed -n 's/^XDG_RUNTIME_DIR=//p' '$K/calamares.env') && [ ! -e \"\$rt\" ]"
-check "kite-install: not the user's session bus or X display; Wayland with GTK's look, Qt Quick in software" bash -c \
-    "! grep -q '^DBUS_SESSION_BUS_ADDRESS=\|^DISPLAY=' '$K/calamares.env' && grep -qx 'QT_QPA_PLATFORM=wayland' '$K/calamares.env' && grep -qx 'QT_QPA_PLATFORMTHEME=gtk3' '$K/calamares.env' && grep -qx 'QT_QUICK_BACKEND=software' '$K/calamares.env' && grep -qx 'QT_WAYLAND_DISABLED_INTERFACES=zxdg_decoration_manager_v1' '$K/calamares.env'"
-check "kite-install: the user's GTK settings and themes, language and desktop name kept" bash -c \
-    "grep -qx 'XDG_CONFIG_HOME=$K/home/.config' '$K/calamares.env' && grep -qx 'XDG_DATA_HOME=$K/home/.local/share' '$K/calamares.env' && grep -qx 'LANG=en_GB.UTF-8' '$K/calamares.env' && grep -qx 'XDG_CURRENT_DESKTOP=KiteOS' '$K/calamares.env'"
+    KITE_INSTALLER="$K/bin/fake-installer" sh "$KI" >/dev/null 2>&1 && rc=0 || rc=$?
+check "kite-install: the installer (KITE_INSTALLER) starts, with no arguments in a window, status 0 passed on" bash -c \
+    "[ $rc = 0 ] && [ -s '$K/app.env' ] && ! grep -q . '$K/app.args'"
+check "kite-install: root's own caches and runtime folder (removed afterwards); the user's data folder for themes" bash -c \
+    "grep -qx 'XDG_CACHE_HOME=/root/.cache' '$K/app.env' && grep -q '^XDG_RUNTIME_DIR=/tmp/kite-install\.' '$K/app.env' && rt=\$(sed -n 's/^XDG_RUNTIME_DIR=//p' '$K/app.env') && [ ! -e \"\$rt\" ] && grep -qx 'XDG_DATA_HOME=$K/home/.local/share' '$K/app.env'"
+check "kite-install: not the user's session bus or X display; no Qt, no GVfs or accessibility bus for root" bash -c \
+    "! grep -q '^DBUS_SESSION_BUS_ADDRESS=\|^DISPLAY=\|^QT_' '$K/app.env' && grep -qx 'XDG_SESSION_TYPE=wayland' '$K/app.env' && grep -qx 'GIO_USE_VFS=local' '$K/app.env' && grep -qx 'NO_AT_BRIDGE=1' '$K/app.env'"
+check "kite-install: no sleep, idle or lid switch while the installer is open" bash -c \
+    "grep -qx -- '--what=idle:sleep:handle-lid-switch' '$K/inhibit.args' && grep -qx -- '--mode=block' '$K/inhibit.args'"
 # With sudo: sudo has dropped WAYLAND_DISPLAY and XDG_RUNTIME_DIR (2.0.1 aborted).
-rm -f "$K"/calamares.*
+ki_clean
 env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=0 SUDO_UID=1000 HOME=/root KITE_RUN_USER="$K/run" \
-    sh "$KI" >/dev/null 2>&1 || true
-check "sudo kite-install: the socket and settings of the user who ran sudo" bash -c \
-    "grep -qx 'WAYLAND_DISPLAY=$K/run/1000/wayland-7' '$K/calamares.env' && grep -qx 'XDG_CONFIG_HOME=$K/home/.config' '$K/calamares.env' && grep -qx 'HOME=/root' '$K/calamares.env'"
+    KITE_INSTALLER="$K/bin/fake-installer" sh "$KI" >/dev/null 2>&1 || true
+check "sudo kite-install: the socket, settings and desktop of the user who ran sudo" bash -c \
+    "grep -qx 'WAYLAND_DISPLAY=$K/run/1000/wayland-7' '$K/app.env' && grep -qx 'XDG_CONFIG_HOME=$K/home/.config' '$K/app.env' && grep -qx 'HOME=/root' '$K/app.env' && grep -qx 'KITE_SESSION_UID=1000' '$K/app.env'"
 # As root with no sudo: the owner of the running Wayland session.
-rm -f "$K"/calamares.*
-env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=0 HOME=/root KITE_RUN_USER="$K/run" sh "$KI" >/dev/null 2>&1 || true
-check "kite-install as root without sudo: finds the session's owner by its socket" \
-    ki_env "WAYLAND_DISPLAY=$K/run/1000/wayland-7"
-rm -f "$K"/calamares.* "$K/run/1000/wayland-7"
-out=$(env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=1000 HOME="$K/home" XDG_RUNTIME_DIR="$K/run/1000" sh "$KI" 2>&1) && rc=0 || rc=$?
-check "kite-install: no Wayland socket -> says so, exit 1, no Calamares" bash -c \
-    "[ $rc = 1 ] && [ ! -e '$K/calamares.env' ] && printf '%s' \"\$1\" | grep -q 'no Wayland display'" _ "$out"
+ki_clean
+env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=0 HOME=/root KITE_RUN_USER="$K/run" \
+    KITE_INSTALLER="$K/bin/fake-installer" sh "$KI" --fullscreen >/dev/null 2>&1 || true
+check "kite-install as root without sudo: finds the session's owner by its socket (not its .lock)" bash -c \
+    "grep -qx 'WAYLAND_DISPLAY=$K/run/1000/wayland-7' '$K/app.env' && grep -qx 'KITE_SESSION_UID=1000' '$K/app.env' && grep -qx -- --fullscreen '$K/app.args'"
+# Install mode on a stick started with Try KiteOS: nothing, and no error.
+ki_clean
+echo "BOOT_IMAGE=/live/vmlinuz boot=live components quiet splash kite.installer=no" > "$K/cmdline"
+env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=1000 HOME="$K/home" XDG_RUNTIME_DIR="$K/run/1000" WAYLAND_DISPLAY=wayland-7 \
+    KITE_CMDLINE="$K/cmdline" KITE_INSTALLER="$K/bin/fake-installer" sh "$KI" --auto >/dev/null 2>&1 && rc=0 || rc=$?
+check "kite-install --auto without kite.install (a look-alike word does not count): exit 0, no installer, no sudo" bash -c \
+    "[ $rc = 0 ] && [ ! -e '$K/app.env' ] && [ ! -e '$K/sudo.args' ]"
+ki_clean
+out=$(env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=1000 HOME="$K/home" XDG_RUNTIME_DIR="$K/run/1000" WAYLAND_DISPLAY=wayland-7 \
+    KITE_INSTALLER="$K/bin/fake-installer" sh "$KI" --example 2>&1) && rc=0 || rc=$?
+check "kite-install: an unknown option -> says so, exit 2, no installer" bash -c \
+    "[ $rc = 2 ] && [ ! -e '$K/app.env' ] && printf '%s' \"\$1\" | grep -q 'unknown option --example'" _ "$out"
+printf '#!/bin/sh\nexit 3\n' > "$K/bin/failing-installer"; chmod 755 "$K/bin/failing-installer"
+out=$(env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=1000 HOME="$K/home" XDG_RUNTIME_DIR="$K/run/1000" WAYLAND_DISPLAY=wayland-7 \
+    KITE_INSTALLER="$K/bin/failing-installer" sh "$KI" 2>&1) && rc=0 || rc=$?
+check "kite-install: the installer failing -> its status, and where the install log is" bash -c \
+    "[ $rc = 3 ] && printf '%s' \"\$1\" | grep -q '/var/log/kite-installer.log'" _ "$out"
+ki_clean
+rm -f "$K/run/1000/wayland-7"
+out=$(env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=1000 HOME="$K/home" XDG_RUNTIME_DIR="$K/run/1000" \
+    KITE_INSTALLER="$K/bin/fake-installer" sh "$KI" 2>&1) && rc=0 || rc=$?
+check "kite-install: no Wayland socket -> says so, exit 1, no installer" bash -c \
+    "[ $rc = 1 ] && [ ! -e '$K/app.env' ] && printf '%s' \"\$1\" | grep -q 'no Wayland display'" _ "$out"
 check "kite-install: sudo -E is gone (the user's environment is never handed to root)" bash -c \
     "! grep -v '^ *#' '$KI' | grep -q 'sudo -E'"
 

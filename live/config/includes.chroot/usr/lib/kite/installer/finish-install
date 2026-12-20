@@ -1,6 +1,6 @@
 #!/bin/sh
-# Runs inside the newly installed system (from Calamares) to remove the
-# live-session leftovers.
+# Runs inside the newly installed system (the installer's finish step,
+# kiteinstall) to remove the live-session leftovers.
 set -e
 if [ -z "${KITE_EFI_DIR:-}" ]; then
     rm -f /usr/share/applications/kite-install.desktop /usr/bin/kite-install /etc/xdg/autostart/kite-live-nolock.desktop

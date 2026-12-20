@@ -23,7 +23,6 @@ KFS=$REPO/packages/kite-shell/usr/lib/kite/shell/kitesettings/signin.py   # Sett
 BH=$REPO/scripts/build-howdy.sh
 PARTS=$REPO/scripts/kite-howdy
 LISTS=$REPO/live/config/package-lists
-CAL=$REPO/live/config/includes.chroot/etc/calamares
 PY=$(command -v python3)
 F=$T/face; mkdir -p "$F/bin"
 
@@ -207,18 +206,14 @@ check "kite-face: \"trim\" is a known word, needs root like every change, and no
 find "$REPO/packages" -name __pycache__ -prune -exec rm -rf {} +
 
 echo "== the ISO and the installer"
-check "the installer takes it off or sets it up, after everything else, offline, without ever failing the install" bash -c \
-    "'$PY' - '$CAL' <<'PYEOF'
-import sys, yaml
-d = sys.argv[1]
-s = yaml.safe_load(open(d + '/settings.conf'))
-seq = [x for step in s['sequence'] for x in step.get('exec', [])]
-i = seq.index('shellprocess@kite-signin')
-assert seq.index('packages') < seq.index('initramfs') < i < seq.index('shellprocess@kite-finish'), seq
-c = yaml.safe_load(open(d + '/modules/shellprocess-kite-signin.conf'))
-assert [x['command'] for x in c['script']] == ['-/usr/lib/kite/kite-face trim', '-/usr/lib/kite/kite-face install'], c
-assert c['dontChroot'] is False and all(x['timeout'] <= 600 for x in c['script']) and c['timeout'] <= 600, c
-PYEOF"
+# The installer's back end (kiteinstall), as its --dry-run lists the commands
+# of a fresh install (tests/install-dry-run.py); nothing is run.
+NOTED='   (a failure is only noted)'
+check "the installer takes it off or sets it up in the new system, after the live packages and the drivers, before finish; never fails the install" \
+    "$PY" -I "$REPO/tests/install-dry-run.py" --in-order "cleanup chroot /target sh -c 'set --; for p in live-boot*" \
+        "drivers chroot /target /usr/sbin/kite-drivers trim$NOTED" \
+        "signin chroot /target /usr/lib/kite/kite-face trim$NOTED" "signin chroot /target /usr/lib/kite/kite-face install$NOTED" \
+        "finish chroot /target /usr/lib/kite/installer/finish-install$NOTED"
 check "kite-howdy is on the ISO with the peripherals, and the tool that tells cameras apart with it" bash -c \
     "grep -qx kite-howdy '$LISTS/kite-peripherals.list.chroot' && grep -qx v4l-utils '$LISTS/kite-peripherals.list.chroot' && [ \"\$(cat '$LISTS'/*.chroot | grep -v '^#' | grep -ci 'howdy\|dlib\|opencv')\" = 1 ]"
 check "build.sh builds it once, with the other KiteOS packages, before they go into the ISO" bash -c \

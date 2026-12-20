@@ -6,7 +6,7 @@ goal on all of them. It began on, and must keep working on, the owner's
 **HP Chromebook 11 G8 EE** (board VORTICON, Gemini Lake N4020, 4 GB RAM,
 32 GB eMMC, MrChromebox UEFI firmware); his **Lenovo Yoga Slim 7 14IMH9**
 (83CV, Core Ultra 7 155H, Secure Boot on) is the second machine it is checked
-on. It is built as a live/installer ISO with live-build and Calamares.
+on. It is built as a live/installer ISO with live-build and KiteOS's own installer.
 
 **Read [docs/HANDOFF.md](docs/HANDOFF.md) first.** It has the full history,
 decisions, test results, known issues and the open to-do list from the session
@@ -51,7 +51,7 @@ tests/vm/kitevm.py --help             # drive a QEMU test VM (boot, click, type,
 - `live/config/package-lists/`: what the ISO carries: base, firmware (also read by `scripts/fetch-firmware.sh`), peripherals, desktop, apps
 - `patches/<package>/`: KiteOS patches to Debian packages, built by `scripts/build-patched.sh` under a kite-* name (kite-docklike = xfce4-docklike-plugin with fixed-height previews)
 - `qt/kite-qt-style/`: KiteOS's look for Qt apps (style, icon engine), built by `scripts/build-qt-style.sh`
-- `live/`: live-build config: package lists, hooks, Calamares config and branding, boot menu theme
+- `live/`: live-build config: package lists, hooks, the installer (`usr/lib/kite/installer`), boot menu theme
 - `artwork/`: SVG sources; `render.sh` renders PNGs
 - `tests/`: unit tests, VM driver (`tests/vm`), measurement helpers (`tests/measure`), a window of every control per toolkit (`tests/toolkits`)
 - `docs/`: user docs, `TEST-REPORT.md`, `HANDOFF.md`

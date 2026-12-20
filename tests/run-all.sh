@@ -11,12 +11,6 @@ LC_ALL=C.UTF-8 shellcheck "${files[@]}"
 echo "  ok   ${#files[@]} shell scripts"
 echo "== XML / YAML / Python"
 find packages -name '*.xml' -exec xmllint --noout {} +
-python3 - <<'PY'
-import glob, yaml
-for f in glob.glob("live/config/includes.chroot/etc/calamares/**/*.conf", recursive=True) + \
-         glob.glob("live/config/includes.chroot/etc/calamares/**/*.desc", recursive=True):
-    yaml.safe_load(open(f))
-PY
 # Every Python program and module the packages ship (found by "#!...python"
 # or ".py", so a moved or new one is never missed), and the howdy self-test.
 mapfile -t py < <(find packages -type f ! -path '*/__pycache__/*' ! -path '*/DEBIAN/*' |

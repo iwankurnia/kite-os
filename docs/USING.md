@@ -349,7 +349,8 @@ camera** (the kind Windows Hello uses). Debian has no package for it, so the
 KiteOS stick carries its own build of Howdy, made when the ISO was made.
 **The installer keeps it where it finds such a camera and takes it off every
 other computer**, with the libraries only it needed: nothing is downloaded or
-compiled, and it works offline. Then **Add my face** and tick the places. If
+compiled, and it works offline. Then **Add my face** and tick the places (the
+first-start setup's Sign-in page offers the same). If
 it was taken off (a camera added later), **Install** in the window fetches
 Howdy from its maker instead: that needs the internet, several minutes and
 about 1 GB of disk.

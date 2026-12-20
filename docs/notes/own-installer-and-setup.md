@@ -243,6 +243,38 @@ Python 3 package `kiteinstall/` + CLI `kite-install-run` (root):
   image, GRUB pointer + fallback, BIOS GRUB offline, live packages gone,
   cryptsetup kept only when encrypted, plymouth theme, resume=).
 
+Additions made while building part A (2026-12-21; nothing above changed
+meaning, so a reader of the fields above keeps working):
+- Probe, extra fields: every alongside and target entry has `"reason"`
+  (null or a plain English sentence to show as it is); disks also have
+  `"blocker"` (null | `"live"` | `"too-small"`), `"reason"`,
+  `"sector_size"`, `"ssd"` and `"esp"` (path of the disk's EFI partition
+  or null); partitions also have `"uuid"`, `"type"` (sfdisk's partition
+  type) and `"mountpoint"`. Alongside entries also have `"fstype"`,
+  `"size"`, `"used"`.
+- Blocker values beyond the list above. Alongside: `"no-slot"` (an MBR
+  disk with four primary partitions), `"no-esp"` / `"esp-full"` (UEFI, the
+  disk's EFI partition is missing or has under 16 MB free), `"no-bios-boot"`
+  (no UEFI: a GPT disk without a BIOS boot partition, or an MBR disk whose
+  first partition starts before 1 MiB), `"no-table"`. Targets: `"live"`,
+  `"too-small"`, and the same `no-*` / `esp-full` codes. Alongside lists
+  every NTFS, BitLocker and ext2/3/4 partition of at least `min_size` (not
+  only those with an `os`); Windows' recovery partition is left out.
+  `"hibernated"` also covers a Linux whose swap holds a hibernation image.
+- `FAILED plan <message>`: the plan was refused before anything was written
+  (bad plan, unknown disk, the live stick, a blocker, no passphrase).
+- A step with nothing to do in this plan is left out (`keyfile` without
+  encryption); the app must not expect every id.
+- `--dry-run` prints the same STEP lines and each action as `LOG $ <command>`
+  (or `LOG write <path> …`), ends with `DONE`, and writes no log. Tests and
+  previews: `--probe FILE` uses a recorded probe, `--seed N` fixes the new
+  UUIDs; environment overrides are listed in `kiteinstall/cli.py`.
+- The `finish` step removes `/usr/lib/kite/installer` (the app, this back
+  end, the scripts) and `/etc/xdg/autostart/kite-install-auto.desktop` from
+  the new system.
+- `fdisk` (sfdisk) is on the base list beside `os-prober`: Calamares brought
+  it in through KPMcore, so it would leave the image with Calamares.
+
 ### Part B: installer app, boot menu, install mode
 - `live/config/includes.chroot/usr/lib/kite/installer/kite-installer`
   (Python 3 + GTK 3 + kiteui, the mock-up's look:

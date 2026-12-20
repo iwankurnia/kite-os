@@ -9,7 +9,7 @@ r() { rsvg-convert "$@"; }
 # by render-wallpapers.py (soft gradients make multi-MB PNGs).
 mkdir -p $P/kite-shell/usr/share/backgrounds/kite $P/kite-shell/usr/share/kite \
          $P/kite-shell/usr/share/icons/hicolor/scalable/apps $P/kite-shell/usr/share/icons/hicolor/256x256/apps \
-         $P/kite-system/usr/share/kite/plymouth ../live/config/includes.chroot/etc/calamares/branding/kite
+         $P/kite-system/usr/share/kite/plymouth
 rm -f $P/kite-shell/usr/share/backgrounds/kite/*
 # Wallpapers and login backgrounds: 1920 x 1200, sharp on 16:10 monitors too
 python3 render-wallpapers.py $P/kite-shell/usr/share/backgrounds/kite
@@ -20,7 +20,5 @@ cp logo.svg     $P/kite-shell/usr/share/icons/hicolor/scalable/apps/kiteos.svg
 r -w 256 install.svg            -o ../live/config/includes.chroot/usr/share/icons/hicolor/256x256/apps/kiteos-install.png
 cp install.svg  ../live/config/includes.chroot/usr/share/icons/hicolor/scalable/apps/kiteos-install.svg
 r -w 300 watermark.svg          -o $P/kite-system/usr/share/kite/plymouth/watermark.png
-r -w 128 logo.svg               -o ../live/config/includes.chroot/etc/calamares/branding/kite/kite-logo.png
-r -w 800 -h 450 wallpaper-bloom.svg -o ../live/config/includes.chroot/etc/calamares/branding/kite/welcome.png
 r -w 800 -h 600 live-boot.svg -o ../live/config/bootloaders/grub-pc/splash.png
 echo "artwork rendered"

@@ -128,6 +128,23 @@ one.)
 
 ## Specific problems
 
+**The installer will not install alongside Windows.** The *Where* page says
+why under the choice: BitLocker on (turn off Device encryption in Windows and
+restart into it once), Windows hibernated, or Fast startup leaving its disk in
+use (turn Fast startup off, restart once and shut down), or too little free
+space. Do that in Windows, then start the installer again; or erase the disk.
+
+**The installer stopped.** Its last page says whether anything was written.
+The whole log is `/var/log/kite-installer.log` on the live system (**Show the
+log** shows it); after a finished install it is also in the installed system's
+`/var/log/`. To try again, start the stick with **Install KiteOS**; a disk the
+installer only partly changed does not start KiteOS until an install finishes.
+Keep the log if you ask for help.
+
+**The first-start setup.** It shows in place of the login screen until it has
+made an account. To show it again (a computer passed on to someone else):
+`sudo kite-setup --reset`, then restart.
+
 **Hibernation doesn't work.**
 ```bash
 sudo kite-hibernate-setup --check      # tells you what is missing

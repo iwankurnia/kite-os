@@ -146,10 +146,17 @@ qemu-img create -q -f qcow2 "$KITEVM_DIR/emmc.qcow2" 32G
 k start "$VM" --iso "$ISO" --disk "$KITEVM_DIR/emmc.qcow2" || die "QEMU did not start"
 # GRUB boots after 5 s, so a fresh screenshot after the OCR match is often
 # already black: keep the frame the OCR read instead.
-if k wait "$VM" 'Try or install KiteOS|install KiteOS' 120 >/dev/null; then
+# Any key stops the countdown (Up on the first entry changes nothing), so
+# the menu stays while both entries are read.
+if k wait "$VM" 'Install KiteOS|Try KiteOS' 120 >/dev/null; then
+    k keys "$VM" up; sleep 1
     cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/01-boot-menu.png" 2>/dev/null || shot 01-boot-menu
-    row PASS "boot menu" "KiteOS entries shown (01-boot-menu.png)"
-else shot 01-boot-menu; row FAIL "boot menu" "no 'Try or install KiteOS' entry (01-boot-menu.png)"; fi
+    MENU=$(k ocr "$VM")
+    if grep -q 'Try KiteOS' <<< "$MENU" && grep -q 'Install KiteOS' <<< "$MENU"; then
+        row PASS "boot menu: Try KiteOS and Install KiteOS" "01-boot-menu.png"
+    else row FAIL "boot menu: Try KiteOS and Install KiteOS" "read: $(short "$MENU") (01-boot-menu.png)"; fi
+    k keys "$VM" home
+else shot 01-boot-menu; row FAIL "boot menu: Try KiteOS and Install KiteOS" "no KiteOS entry (01-boot-menu.png)"; fi
 k keys "$VM" ret; sleep 2; shot 02-boot-loading
 row INFO "boot: screen while Linux loads" "02-boot-loading.png (a black rectangle in 1.3.0)"
 sleep 25; shot 03-splash
@@ -171,7 +178,7 @@ menu_hold() {  # menu_hold SECONDS
         # small monospaced entries (seen under Secure Boot, 2026-12-01). Not
         # the bare title: the splash says KiteOS too, and taking that for the
         # menu let the countdown run out (BIOS run, 2026-12-02)
-        if grep -qiE 'install KiteOS|safe graphics|Utilities|Starts automatically' <<< "$text"; then rc=0; break; fi
+        if grep -qiE 'Install KiteOS|Try KiteOS|safe graphics|Utilities' <<< "$text"; then rc=0; break; fi
         sleep 1
     done
     # let the last Up land before the caller types anything
@@ -254,112 +261,74 @@ vm 'sudo umount /mnt/kite-external 2>/dev/null; true' 30 >/dev/null
 k usb "$VM" del >/dev/null 2>&1 || true
 
 # ------------------------------------------------------------- installer --
-# "Next" is the accent-filled button (white words), which the screen-wide
-# OCR skips: kitevm.py's find then reads each filled button on its own.
-next() { k clicktext "$VM" 'Next' 60 --last >/dev/null || die "no Next button ($1)"; sleep "${2:-6}"; }
-# Click through the installer in the running live session and wait for it to
-# finish. $1 goes in front of the check names and $2 in front of the file
-# names: both empty for the main run, "BIOS: " and "bios-" for the second
-# install, which leaves out the checks of wording the first one has made.
+# KiteOS's own installer (2026-12-21, replaces Calamares): Welcome, Where
+# should KiteOS go?, Encrypt KiteOS?, Ready to install, Installing KiteOS,
+# KiteOS is installed. "Next" is the accent-filled button (white words), which
+# the screen-wide OCR skips: kitevm.py's find then reads each filled button on
+# its own.
+next() { k clicktext "$VM" 'Next' 60 --last >/dev/null || die "no Next button ($1)"; sleep "${2:-4}"; }
+# Click through the installer and wait for it to finish. $1 goes in front of
+# the check names and $2 in front of the file names: both empty for the main
+# run, "BIOS: " / "bios-" and "Encrypted: " / "crypt-" for the others, which
+# leave out the checks of wording the first one has made. $3 = auto: the
+# installer was opened by itself (kite.install on the kernel line), so it is
+# only waited for, not started.
 run_installer() {
-    local P=$1 S=$2 VER CLOCK1 CLOCK2 h1 h2 SUMMARY TI
-    vm "$GUI"' (setsid kite-install >/tmp/kite-install.log 2>&1 &)' 30 >/dev/null
-    if ! k wait "$VM" 'Welcome to the' 180 >/dev/null; then
+    local P=$1 S=$2 TI OUTTEXT
+    if [ "${3:-}" != auto ]; then
+        vm "$GUI"' (setsid kite-install --fullscreen >/tmp/kite-install.log 2>&1 &)' 30 >/dev/null
+    fi
+    if ! k wait "$VM" 'Welcome to KiteOS' 240 >/dev/null; then
         shot "${S}30-inst-welcome"
-        vm 'cat /tmp/kite-install.log' 30 > "$OUT/${S}kite-install.log"
+        vm 'cat /tmp/kite-install.log 2>/dev/null; tail -n 40 ~/.local/state/kite/session.log 2>/dev/null' 30 > "$OUT/${S}kite-install.log"
         die "installer did not open (${S}kite-install.log)"
     fi
     sleep 4; shot "${S}30-inst-welcome"
+    if [ "${3:-}" = auto ]; then row PASS "${P}installer: opened by itself, full screen (Install KiteOS in the boot menu)" "${S}30-inst-welcome.png"; fi
     if [ -z "$P" ]; then
-        ocr_has "installer: welcome wording" 'Welcome to the KiteOS'
-        VER=$(basename "$ISO" | sed -nE 's/kiteos-([0-9.]+)-amd64\.iso/\1/p')
-        # A test build (no tag) is named after the day and its installer still shows
-        # the last release's number: nothing to compare.
-        if [[ "$VER" =~ ^[0-9]{8}$ ]]; then row INFO "installer: version" "a test build ($VER): not compared"
-        elif [ -n "$VER" ]; then ocr_has "installer: shows version $VER" "${VER//./\\.}"; fi
+        ocr_has "installer: welcome wording" 'This puts KiteOS on this computer'
+        ocr_has "installer: keyboard layout defaults to English (US)" 'English \(US\)'
+        ocr_has "installer: Try KiteOS offered" 'Try KiteOS'
     fi
-    CLOCK1=$(vm 'date +%H:%M' 20 | grep -E '^[0-9]{2}:[0-9]{2}$' | tail -n1)
-    next welcome; shot "${S}31-inst-location"
-    if [ -z "$P" ]; then
-        ocr_has "installer: Location defaults to Jakarta" 'Jakarta'
-        CLOCK2=$(vm 'date +%H:%M' 20 | grep -E '^[0-9]{2}:[0-9]{2}$' | tail -n1)
-        if [ -n "$CLOCK1" ] && [ -n "$CLOCK2" ]; then
-            h1=${CLOCK1%%:*} h2=${CLOCK2%%:*}
-            if [ $(( (10#$h2 - 10#$h1 + 24) % 24 )) -le 1 ]; then row PASS "installer: live clock unchanged" "$CLOCK1 → $CLOCK2"
-            else row FAIL "installer: live clock unchanged" "$CLOCK1 → $CLOCK2"; fi
-        fi
-    fi
-    next location; shot "${S}32-inst-keyboard"
-    next keyboard 8
-    k clicktext "$VM" 'Erase disk' 60 >/dev/null || row FAIL "${P}installer: Erase disk option" "not found by OCR"
-    sleep 3; shot "${S}33-inst-partitions"
+    next welcome
+    k wait "$VM" 'Where should' 120 >/dev/null || die "no 'Where should KiteOS go?' page (${S}31-inst-where.png)"
+    sleep 3; shot "${S}31-inst-where"
+    k clicktext "$VM" 'Erase the disk' 60 >/dev/null || row FAIL "${P}installer: Erase the disk option" "not found by OCR"
+    sleep 2
+    next where
+    k wait "$VM" 'Encrypt KiteOS' 60 >/dev/null || die "no 'Encrypt KiteOS?' page"
+    sleep 2
     if [ -n "$CRYPT_PASS" ]; then
-        # "Encrypt system" under the choices (Calamares' EncryptWidget: the
-        # box, then the passphrase and its confirmation in one row, shown
-        # once the box is ticked). Clicking the words ticks the box and
-        # gives it the focus; Tab goes on to the two fields. Their
-        # placeholder text is too pale for OCR, so they are reached by Tab.
-        if k clicktext "$VM" 'Encrypt system|Encrypt' 60 >/dev/null; then
-            sleep 2
-            k keys "$VM" tab; k type "$VM" "$CRYPT_PASS"
-            k keys "$VM" tab; k type "$VM" "$CRYPT_PASS"
-            sleep 2; shot "${S}33-inst-encrypt"
-            row INFO "${P}installer: Encrypt system ticked, passphrase typed twice" "${S}33-inst-encrypt.png"
-        else
-            die "no 'Encrypt system' box on the Partitions page (${S}33-inst-partitions.png)"
-        fi
+        # The keys start on the switch (Space turns it on and moves to the
+        # first passphrase box); the boxes are reached by Tab.
+        k keys "$VM" spc; sleep 1
+        k type "$VM" "$CRYPT_PASS"
+        k keys "$VM" tab; k type "$VM" "$CRYPT_PASS"
+        sleep 2; shot "${S}32-inst-encrypt"
+        if k ocr "$VM" | grep -qiE 'Strong|Good|Fair'; then row INFO "${P}installer: Encrypt on, passphrase typed twice" "${S}32-inst-encrypt.png"
+        else row FAIL "${P}installer: Encrypt on, passphrase typed twice" "no strength hint read (${S}32-inst-encrypt.png)"; fi
+    else
+        shot "${S}32-inst-encrypt"
     fi
-    next partitions 8; shot "${S}34-inst-users-empty"
-    # The fields' placeholder text is too pale for OCR: click under the question
-    # (the first field also has the focus already).
-    k clicktext "$VM" 'What is your name' 60 --dy 26 >/dev/null || die "users page not found"
-    k type "$VM" "$FULL"
-    k keys "$VM" tab; k keys "$VM" ctrl-a; k type "$VM" "$LOGIN"
-    k keys "$VM" tab; k keys "$VM" ctrl-a; k type "$VM" "$HOST"
-    k keys "$VM" tab; k type "$VM" "$PASS"
-    k keys "$VM" tab; k type "$VM" "$PASS"
-    sleep 3; shot "${S}35-inst-users-filled"
-    next users 8; shot "${S}38-inst-summary"
-    if [ -z "$P" ]; then
-        SUMMARY=$(k ocr "$VM")
-        if grep -q 'English (UK)' <<< "$SUMMARY"; then row FAIL "installer: keyboard stays English (US)" "Summary says English (UK)"
-        elif grep -q 'English (US)' <<< "$SUMMARY"; then row PASS "installer: keyboard stays English (US)" "on the Summary page"
-        else row FAIL "installer: keyboard stays English (US)" "keyboard layout not read on the Summary page"; fi
-    fi
-    # "Install" is the accent-filled button (--filled: not the side bar's
-    # step of that name); else the button right of "Back". Both missing: the
-    # window has grown under the taskbar (branding.desc: windowExpanding).
-    # The pointer is still where Next was, which is where Install now is: it
-    # covers the word and its hover changes the fill. Park it first.
+    next encrypt
+    k wait "$VM" 'Ready to install' 60 >/dev/null || die "no 'Ready to install' page (${S}32-inst-encrypt.png)"
+    sleep 2; shot "${S}33-inst-ready"
+    if [ -z "$P" ]; then ocr_has "installer: Ready says the disk will be erased" 'will be erased'; fi
+    # The keys start on Install (Enter presses it); OCR is the fallback.
     k move "$VM" 4 4; sleep 1
-    k clicktext "$VM" '^[^a-z]*Install[^a-z]*$' 20 --filled >/dev/null ||
-        k clicktext "$VM" '\bBack\b' 40 --last --dx 86 >/dev/null || {
-        # Last resort: the button's own keyboard mnemonic (Alt+I), as shown
-        # underlined in the 2026-12-02 run's screenshot.
-        k keys "$VM" alt-i && row INFO "installer: Install found" "pressed with Alt+I (OCR found no button)"
-    } || die "no Back/Install buttons on the Summary page"
-    sleep 4; shot "${S}39-inst-confirm"
-    # When OCR cannot read "Install Now" (seen in the BIOS run, 2026-12-01,
-    # and with the accent focus line round it, 2026-12-02), its own keyboard
-    # mnemonic presses it: "&Install Now", Alt+I, whichever button has the
-    # focus (checked in the rig, 2026-12-02). A wrong press shows up below
-    # as an install that never finishes.
-    if ! k clicktext "$VM" 'Install Now' 30 >/dev/null; then
-        shot "${S}39-inst-confirm-ocr"
-        k keys "$VM" alt-i
-        row INFO "${P}installer: Install Now" "label not read by OCR; pressed Alt+I, the button's mnemonic (${S}39-inst-confirm-ocr.png)"
+    k keys "$VM" ret; sleep 5
+    if ! k ocr "$VM" | grep -qiE 'Installing KiteOS'; then
+        k clicktext "$VM" '^[^a-z]*Install[^a-z]*$' 20 --filled >/dev/null || die "no Install button on the Ready page"
     fi
     TI=$(date +%s)
     log "installing"
-    # --nudge: the pointer moves before each look, so a screen the compositor
-    # switched off for being idle comes back on.
-    if k wait "$VM" 'All done|has been installed|Installation Failed' 3600 --nudge >/dev/null; then
-        shot "${S}40-inst-finished"
-        SUMMARY=$(k ocr "$VM")
-        grep -qi 'Installation Failed' <<< "$SUMMARY" && die "installation failed (${S}40-inst-finished.png)"
+    if k wait "$VM" 'KiteOS is installed|could not be installed' 3600 --nudge >/dev/null; then
+        shot "${S}34-inst-finished"
+        OUTTEXT=$(k ocr "$VM")
+        vm 'sudo cat /var/log/kite-installer.log' 120 > "$OUT/${S}kite-installer.log"
+        grep -qi 'could not be installed' <<< "$OUTTEXT" && die "installation failed (${S}34-inst-finished.png, ${S}kite-installer.log)"
         row PASS "${P}installer: install finished" "$(( $(date +%s) - TI ))s"
-    else shot "${S}40-inst-finished"; die "install did not finish within an hour"; fi
-    vm 'sudo cat "$(sudo ls -t /root/.cache/Calamares/session.log /root/.cache/calamares/session.log 2>/dev/null | head -n1)"' 120 > "$OUT/${S}calamares-session.log"
+    else shot "${S}34-inst-finished"; vm 'sudo cat /var/log/kite-installer.log' 120 > "$OUT/${S}kite-installer.log"; die "install did not finish within an hour"; fi
 }
 # From the live session: mount the system just installed on the disk at
 # /mnt/t (its files can be checked there), then give it a serial console
@@ -380,23 +349,88 @@ sudo umount /mnt/t' 300 > "$OUT/$1"
 }
 
 run_installer "" ""
-if grep -qiE 'hwclock failed|failed to run command .hwclock' "$OUT/calamares-session.log"; then row FAIL "installer: hwclock" "$(grep -m1 -iE 'hwclock' "$OUT/calamares-session.log" | cut -c1-200)"
-else row PASS "installer: hwclock" "no hwclock error"; fi
+if grep -q '^DONE' "$OUT/kite-installer.log"; then row PASS "installer: the back end finished every step (kite-installer.log)" "$(grep -c '^STEP ' "$OUT/kite-installer.log") steps"
+else row FAIL "installer: the back end finished every step (kite-installer.log)" "no DONE line"; fi
 mount_installed
 has "installed: hwclock present" 'test -x /mnt/t/usr/sbin/hwclock && echo yes' '^yes$'
 serial_console serial-setup.txt
 k stop "$VM"; sleep 3
 
+# ----------------------------------------------------- first-start setup --
+# The installed system starts into KiteOS's first-start setup (in place of the
+# login screen): country, language and formats, keyboard, network, updates,
+# account, sign-in (skipped: no hardware), extras, then it signs the new
+# account in and the desktop opens. The VM has a wired network (QEMU's user
+# network), so the network page goes on by itself; updates and extras are
+# skipped (nothing downloaded). $1/$2 as for run_installer.
+setup_next() { k clicktext "$VM" 'Next' 60 --last >/dev/null || die "no Next button in setup ($1)"; sleep "${2:-3}"; }
+run_setup() {
+    local P=$1 S=$2 t text
+    if ! k wait "$VM" 'right country|country or region' 900 --nudge >/dev/null; then
+        shot "${S}50-setup-start"; die "first-start setup did not appear (${S}50-setup-start.png)"
+    fi
+    sleep 4; shot "${S}50-setup-region"
+    row PASS "${P}first start: setup in place of the login screen" "${S}50-setup-region.png"
+    setup_next region
+    k wait "$VM" 'Language and formats' 60 >/dev/null || die "no 'Language and formats' page"
+    [ -z "$P" ] && shot 51-setup-language
+    setup_next language
+    k wait "$VM" 'keyboard layout' 60 >/dev/null || die "no keyboard page"
+    [ -z "$P" ] && shot 52-setup-keyboard
+    setup_next keyboard
+    k wait "$VM" 'connect you to a network' 60 >/dev/null || die "no network page"
+    # Wired: "I don't have internet" goes once the cable counts as connected.
+    t=$(date +%s)
+    while :; do
+        text=$(k ocr "$VM")
+        grep -qiE 'have internet' <<< "$text" || break
+        if [ $(( $(date +%s) - t )) -gt 90 ]; then
+            row INFO "${P}first start: network" "not connected after 90 s; went on without internet"
+            k clicktext "$VM" 'have internet' 20 >/dev/null; break
+        fi
+        sleep 5
+    done
+    [ -z "$P" ] && shot 53-setup-network
+    if grep -qiE 'have internet' <<< "$text"; then :; else
+        [ -z "$P" ] && { grep -qiE 'Connected by cable|Connected' <<< "$text" && row PASS "first start: the wired network counts as connected" "53-setup-network.png" || row INFO "first start: wired network" "no 'Connected' read (53-setup-network.png)"; }
+        setup_next network
+        if k wait "$VM" 'updates|up to date|Updating KiteOS' 60 >/dev/null; then
+            [ -z "$P" ] && shot 54-setup-updates
+            k clicktext "$VM" 'Skip for now' 30 >/dev/null || setup_next updates
+            sleep 3
+        fi
+    fi
+    k wait "$VM" 'going to use this computer' 120 >/dev/null || { shot "${S}55-setup-account"; die "no account page (${S}55-setup-account.png)"; }
+    # The keys start in "Your name"; the user and computer names fill in by
+    # themselves until typed in (Ctrl+A replaces them).
+    k type "$VM" "$FULL"
+    k keys "$VM" tab; k keys "$VM" ctrl-a; k type "$VM" "$LOGIN"
+    k keys "$VM" tab; k type "$VM" "$PASS"
+    k keys "$VM" tab; k type "$VM" "$PASS"
+    k keys "$VM" tab; k keys "$VM" ctrl-a; k type "$VM" "$HOST"
+    sleep 2; shot "${S}55-setup-account"
+    k keys "$VM" ret; sleep 5
+    if k wait "$VM" 'KiteOS extras|Getting things ready' 120 >/dev/null; then
+        if k ocr "$VM" | grep -qi 'KiteOS extras'; then
+            [ -z "$P" ] && shot 56-setup-extras
+            k clicktext "$VM" '^[^a-z]*Skip[^a-z]*$' 30 >/dev/null || die "no Skip on the extras page"
+        fi
+    fi
+    sleep 3; shot "${S}57-setup-ready"
+}
+
 # ------------------------------------------------------- installed system --
 k start "$VM" --disk "$KITEVM_DIR/emmc.qcow2" || die "installed system did not start"
-if k wait "$VM" "$FULL|Password" 600 --nudge >/dev/null; then
-    sleep 5; shot 50-login; row PASS "installed: login screen" "50-login.png"
-else shot 50-login; row FAIL "installed: login screen" "user not shown (50-login.png)"; fi
-k type "$VM" "$PASS"; k keys "$VM" ret
-k login "$VM" "$LOGIN" "$PASS" >/dev/null || die "no serial login on the installed system"
+run_setup "" ""
+k login "$VM" "$LOGIN" "$PASS" >/dev/null || die "no serial login on the installed system (the account setup made)"
 wait_desktop || { desktop_evidence installed-desktop-failed.txt
                   row FAIL "installed: desktop came up" "no compositor / shell (installed-desktop-failed.txt)"; }
 sleep 8; shot 51-desktop
+# What the first-start setup left (the account was made there, not by the installer).
+has   "first start: the computer name and the account setup made" 'echo "host=$(hostname) groups=$(id -nG)"' "^host=$HOST groups=.*\\bsudo\\b"
+has   "first start: language and time zone set" 'echo "lang=$(sed -n "s/^LANG=//p" /etc/default/locale) zone=$(readlink /etc/localtime | sed "s#.*/zoneinfo/##")"' '^lang=[a-z]{2}_[A-Z]{2}\.UTF-8 zone=[A-Za-z]+/'
+lacks "first start: setup switched itself off (no pending flag, no sudo rule for its account)" 'ls /var/lib/kite/setup/pending /etc/sudoers.d/kite-setup 2>/dev/null' '.'
+has   "first start: signed in with the password through greetd, so the login keyring opens with it" 'ls ~/.local/share/keyrings/' 'login\.keyring'
 has   "installed: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf "/usr/lib/kite/shell/kite-shell( |\$)")"' '^wayfire=1 shell=1$'
 has   "installed: no failed services" 'n=$(systemctl --failed --no-legend --plain | grep -vc serial-getty); echo failed=$n; systemctl --failed --no-legend --plain' 'failed=0'
 has   "installed: KiteOS's own window animations loaded (kite-animate)" 'grep -E "^plugins *=" ~/.config/kite/wayfire.ini' 'kite-animate'
@@ -424,7 +458,7 @@ lacks "installed: the live system's automatic login and idle setting are gone" '
 has   "installed: the screen locks after a while and before sleep (kite-idle)" 'pgrep -a swayidle' 'swayidle -w .*timeout [0-9]+ /usr/bin/kite-lock .*before-sleep /usr/bin/kite-lock'
 has   "installed: the shell's polkit agent answers password prompts" 'grep -h "polkitagent: registered" ~/.cache/kite/shell.log' 'registered for session'
 lacks "installed: no XFCE, LightDM or picom" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" "xfce4*" xfwm4 "lightdm*" picom 2>/dev/null' '^ii '
-lacks "installed: the installer's Qt Wayland plug-in removed with it" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" qt6-wayland calamares 2>/dev/null' '^ii '
+lacks "installed: the installer is gone from the installed system" 'ls -d /usr/lib/kite/installer /usr/bin/kite-install /usr/share/applications/kite-install.desktop /etc/xdg/autostart/kite-install-auto.desktop 2>/dev/null' '.'
 # The image lists cryptsetup(-initramfs) for encrypted installs; an
 # unencrypted one lets the installer's clean-up take them, as before
 # (/usr/lib/kite/installer/disk-encryption marks them automatic).
@@ -506,6 +540,10 @@ k stop "$VM"
 if [ "$SB" = 1 ]; then
     sleep 3; VM=kitesb2
     if k start "$VM" --secure-boot --disk "$KITEVM_DIR/emmc.qcow2"; then
+        # The second start: setup is done, so the login screen shows the account.
+        if k wait "$VM" "$FULL|Password" 420 --nudge >/dev/null; then
+            sleep 3; shot 59-login; row PASS "installed, second start: the login screen with the account setup made" "59-login.png"
+        else shot 59-login; row FAIL "installed, second start: the login screen with the account setup made" "not read (59-login.png)"; fi
         if timeout 420 "$HERE/kitevm.py" login "$VM" "$LOGIN" "$PASS" >/dev/null; then
             has "Secure Boot on: the installed system starts (fallback path, through the shim)" 'mokutil --sb-state' 'SecureBoot enabled'
             has "Secure Boot on: the lid sleeps (the kernel is locked down and will not hibernate)" 'sleep 25; cat /run/systemd/logind.conf.d/90-kite-no-hibernate.conf' '^HandleLidSwitch=suspend$' 90
@@ -538,9 +576,10 @@ crypt_unlock() {
 }
 # Every start: the passphrase, then (opened by the key file, nothing more to
 # type) the login screen; $1 $2: the screenshot and check for the question.
-crypt_start() {
+crypt_start() {   # the first start: the passphrase, then the first-start setup
     crypt_unlock "$1" "$2"
-    if k wait "$VM" "$FULL|Password" 600 --nudge >/dev/null; then
+    if k wait "$VM" 'right country|country or region' 600 --nudge >/dev/null; then
+        run_setup "Encrypted: " "crypt-"
         return 0
     fi
     return 1
@@ -550,17 +589,18 @@ crypt_phase() {
     PHASE=crypt VM=kitecrypt CRYPT_PASS=$CRYPT_PASSPHRASE DISKDEV=/dev/nvme0n1
     qemu-img create -q -f qcow2 "$disk" 32G
     k start "$VM" --iso "$ISO" --disk "$disk" --kernel "$KITEVM_DIR/vmlinuz" \
-            --initrd "$KITEVM_DIR/initrd.img" --append "$APPEND" || die "live VM did not start"
+            --initrd "$KITEVM_DIR/initrd.img" --append "$APPEND kite.install" || die "live VM did not start"
     k login "$VM" kite live >/dev/null || die "no serial login in the live session"
     wait_desktop || { desktop_evidence crypt-live-desktop-failed.txt; die "live desktop did not come up (crypt-live-desktop-failed.txt)"; }
     sleep 5
-    run_installer "Encrypted: " "crypt-"
-    if grep -q 'kite disk-encryption: encrypted: keeping cryptsetup cryptsetup-initramfs' "$OUT/crypt-calamares-session.log"; then
-        row PASS "Encrypted: the installer kept cryptsetup and cryptsetup-initramfs" "crypt-calamares-session.log"
-    else row INFO "Encrypted: the installer kept cryptsetup and cryptsetup-initramfs" "its line not found in crypt-calamares-session.log (checked on the system below)"; fi
-    if grep -qiE 'Could not (configure|create) LUKS key ?file|Encrypted rootfs setup error' "$OUT/crypt-calamares-session.log"; then
-        row FAIL "Encrypted: the installer added the key file to the encrypted partition" "$(grep -m1 -iE 'LUKS key ?file|rootfs setup error' "$OUT/crypt-calamares-session.log" | cut -c1-200)"
-    fi
+    # Started as "Install KiteOS" in the boot menu does it (kite.install):
+    # the installer opens by itself, full screen.
+    run_installer "Encrypted: " "crypt-" auto
+    if grep -q 'kite disk-encryption: encrypted: keeping cryptsetup cryptsetup-initramfs' "$OUT/crypt-kite-installer.log"; then
+        row PASS "Encrypted: the installer kept cryptsetup and cryptsetup-initramfs" "crypt-kite-installer.log"
+    else row INFO "Encrypted: the installer kept cryptsetup and cryptsetup-initramfs" "its line not found in crypt-kite-installer.log (checked on the system below)"; fi
+    if grep -q '^STEP keyfile' "$OUT/crypt-kite-installer.log"; then row PASS "Encrypted: the installer added the key file to the encrypted partition" "STEP keyfile in crypt-kite-installer.log"
+    else row FAIL "Encrypted: the installer added the key file to the encrypted partition" "no keyfile step in crypt-kite-installer.log"; fi
 
     # From the live session: open the new system with its passphrase, keep a
     # copy of its boot settings (evidence when it does not start), and give
@@ -586,10 +626,9 @@ crypt_phase() {
     # The encrypted system, from its own boot entry.
     k start "$VM" --disk "$disk" || die "the encrypted system did not start (QEMU)"
     if crypt_start 80-crypt-grub-passphrase "Encrypted: GRUB asks for the passphrase"; then
-        sleep 5; shot 81-crypt-login
-        row PASS "Encrypted: one passphrase, then the login screen (the start-up image opened the root with its key file)" "$(( $(date +%s) - UNLOCKED ))s after the passphrase (81-crypt-login.png)"
-    else shot 81-crypt-login; die "no login screen after the passphrase (81-crypt-login.png)"; fi
-    k type "$VM" "$PASS"; k keys "$VM" ret
+        shot 81-crypt-setup-done
+        row PASS "Encrypted: one passphrase, then the first-start setup (the start-up image opened the root with its key file)" "$(( $(date +%s) - UNLOCKED ))s after the passphrase until setup finished (81-crypt-setup-done.png)"
+    else shot 81-crypt-login; die "no first-start setup after the passphrase (81-crypt-login.png)"; fi
     k login "$VM" "$LOGIN" "$PASS" >/dev/null || die "no serial login on the encrypted system"
     wait_desktop || { desktop_evidence crypt-desktop-failed.txt
                       row FAIL "Encrypted: desktop came up" "no compositor / shell (crypt-desktop-failed.txt)"; }
@@ -733,7 +772,7 @@ if menu_hold 150; then
     # kernel is started from GRUB's command line with one: one line, so no
     # key is typed while GRUB is busy reading the stick.
     k keys "$VM" c; sleep 2
-    k type "$VM" "linux $KERN $APPEND; initrd $INITRD; boot"
+    k type "$VM" "linux $KERN $APPEND kite.install; initrd $INITRD; boot"
     sleep 1; shot 71-bios-grub-command; k keys "$VM" ret
     if timeout 420 "$HERE/kitevm.py" login "$VM" kite live >/dev/null 2>&1; then
         LIVE=yes
@@ -744,14 +783,14 @@ if menu_hold 150; then
     fi
 else
     shot 70-bios-boot-menu
-    row FAIL "BIOS: the stick's boot menu" "no 'Try or install KiteOS' entry (70-bios-boot-menu.png)"
+    row FAIL "BIOS: the stick's boot menu" "no KiteOS entry (70-bios-boot-menu.png)"
 fi
 if [ "$LIVE" != yes ]; then
     # Still try the install: start the kernel with QEMU's own loader, the ISO
     # staying a USB stick.
     k stop "$VM" >/dev/null 2>&1; sleep 2
     k start "$VM" --bios --stick --iso "$ISO" --disk "$DISK2" --kernel "$KITEVM_DIR/vmlinuz" \
-            --initrd "$KITEVM_DIR/initrd.img" --append "$APPEND" || die "the live VM did not start without UEFI firmware"
+            --initrd "$KITEVM_DIR/initrd.img" --append "$APPEND kite.install" || die "the live VM did not start without UEFI firmware"
     timeout 600 "$HERE/kitevm.py" login "$VM" kite live >/dev/null 2>&1 || die "no serial login in the live session without UEFI"
     row INFO "BIOS: live session" "started with QEMU's kernel loader, not the stick's GRUB"
 fi
@@ -762,7 +801,7 @@ if [ "${KITE_VM_BIOS_INSTALL:-1}" != 1 ]; then
 fi
 wait_desktop || { desktop_evidence bios-live-desktop-failed.txt; die "live desktop did not come up (bios-live-desktop-failed.txt)"; }
 sleep 8; shot 73-bios-live-desktop
-run_installer "BIOS: " "bios-"
+run_installer "BIOS: " "bios-" auto
 # the SATA disk by its transport, not its letter (the USB stick is a disk too)
 d=$(vm 'lsblk -dpno NAME,TRAN | awk '"'"'$2 == "sata" { print $1; exit }'"'"'' 30 | grep '^/dev/' | head -n1)
 DISKDEV=${d:-$DISKDEV}
@@ -772,6 +811,7 @@ k stop "$VM"; sleep 3
 
 VM=kitebios2
 k start "$VM" --bios --disk "$DISK2" || die "the installed system did not start (QEMU)"
+run_setup "BIOS: " "bios-"
 if timeout 600 "$HERE/kitevm.py" login "$VM" "$LOGIN" "$PASS" >/dev/null 2>&1; then
     shot 74-bios-installed
     has   "BIOS: the installed system starts without UEFI" 'echo "firmware=$([ -d /sys/firmware/efi ] && echo uefi || echo bios)"' '^firmware=bios$'

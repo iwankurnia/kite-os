@@ -18,7 +18,6 @@ bad()  { echo "  FAIL $*"; fail=$((fail + 1)); }
 check() { local msg=$1; shift; if "$@"; then ok "$msg"; else bad "$msg"; fi; }
 
 LISTS=$REPO/live/config/package-lists
-CAL=$REPO/live/config/includes.chroot/etc/calamares
 INST=$REPO/live/config/includes.chroot/usr/lib/kite/installer
 GRUBDIR=$REPO/live/config/bootloaders/grub-pc
 B=$T/b; mkdir -p "$B/bin"
@@ -60,36 +59,32 @@ if command -v grub-script-check >/dev/null 2>&1; then
 else
     echo "  skip grub-script-check is not installed here (package grub-common)"
 fi
-mkdir -p "$B/iso/boot/grub"
-printf 'menuentry "Live system (amd64)" --hotkey=l {\n}\nmenuentry "Live system (amd64 fail-safe mode)" {\n}\n' > "$B/iso/boot/grub/grub.cfg"
-(cd "$B/iso" && sh "$REPO/live/config/hooks/normal/0950-kite-boot-menu.hook.binary")
-check "one grub.cfg serves both: the KiteOS entry names are in it" bash -c \
-    "grep -q 'menuentry \"Try or install KiteOS\"' '$B/iso/boot/grub/grub.cfg' && grep -q 'menuentry \"Try KiteOS (safe graphics)\"' '$B/iso/boot/grub/grub.cfg' && ! grep -q 'Live system' '$B/iso/boot/grub/grub.cfg'"
+check "one grub.cfg serves both: the KiteOS entry names are in it, live-build's own are not" bash -c \
+    "grep -q 'menuentry \"Try KiteOS\"' '$GRUBDIR/grub.cfg' && grep -q 'menuentry \"Install KiteOS\"' '$GRUBDIR/grub.cfg' && grep -q 'menuentry \"Try KiteOS (safe graphics)\"' '$GRUBDIR/grub.cfg' && ! grep -q 'Live system' '$GRUBDIR/grub.cfg'"
 
 echo "== the installer: partition table and boot loader steps"
-check "partition table by firmware: the type is not forced, so Calamares makes GPT on UEFI and MBR on BIOS" python3 - "$CAL" <<'PY'
-import sys, yaml
-c = yaml.safe_load(open(sys.argv[1] + '/modules/partition.conf'))
-assert 'defaultPartitionTableType' not in c and 'requiredPartitionTableType' not in c, c
-# the UEFI layout itself is untouched
-assert c['efi'] == {'mountPoint': '/boot/efi', 'recommendedSize': '300MiB', 'minimumSize': '32MiB', 'label': 'EFI'}, c['efi']
-assert c['initialPartitioningChoice'] == 'erase' and c['defaultFileSystemType'] == 'ext4' and c['userSwapChoices'] == ['none'], c
-PY
-check "the BIOS step runs in the new system, after the hibernation set-up and before Debian's boot loader steps" python3 - "$CAL" <<'PY'
-import sys, yaml
-d = sys.argv[1]
-s = yaml.safe_load(open(d + '/settings.conf'))
-inst = {i['id']: i for i in s['instances']}
-assert inst['kite-bios'] == {'id': 'kite-bios', 'module': 'shellprocess', 'config': 'shellprocess-kite-bios.conf'}, inst
-seq = [x for step in s['sequence'] for x in step.get('exec', [])]
-order = [seq.index(x) for x in ('shellprocess@kite-hibernate', 'shellprocess@kite-bios', 'bootloader-config', 'grubcfg', 'bootloader', 'initramfs', 'shellprocess@kite-finish')]
-assert order == sorted(order), seq
-c = yaml.safe_load(open(d + '/modules/shellprocess-kite-bios.conf'))
-# the leading "-": a failure there does not abort the install
-assert c['script'] == ['-/usr/lib/kite/installer/bios-grub'] and c['dontChroot'] is False and c['timeout'] >= 120, c
-PY
-check "no boot loader settings of KiteOS's own: Debian's bootloader.conf (GRUB, EFI fallback) stays in charge on UEFI" \
-    test ! -e "$CAL/modules/bootloader.conf"
+# The installer's back end (kiteinstall), as its --dry-run shows a fresh
+# install on an empty disk (tests/install-dry-run.py); nothing is run.
+DRY=$REPO/tests/install-dry-run.py
+NOTED='   (a failure is only noted)'
+python3 -I "$DRY" > "$T/uefi.dry" 2>&1
+python3 -I "$DRY" --bios > "$T/bios.dry" 2>&1
+check "partition table by firmware, UEFI: GPT with a 300 MiB EFI partition (FAT32) and an ext4 root, no swap partition" bash -c \
+    "grep -qx \"LOG \\\$ sfdisk --wipe always --wipe-partitions always /dev/sda <<< 'label: gpt\" '$T/uefi.dry' && grep -q '^LOG start=2048, size=614400, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=\"EFI\"' '$T/uefi.dry' && grep -qx 'LOG \$ mkfs.fat -F 32 -i [0-9A-F]* /dev/sda1' '$T/uefi.dry' && grep -qx 'LOG \$ mkfs.ext4 -F -U [0-9a-f-]* /dev/sda2' '$T/uefi.dry' && ! grep -qi 'swap' '$T/uefi.dry'"
+check "partition table by firmware, BIOS: MBR with one bootable ext4 root, no EFI partition, no swap partition" bash -c \
+    "grep -qx \"LOG \\\$ sfdisk --wipe always --wipe-partitions always /dev/sda <<< 'label: dos\" '$T/bios.dry' && grep -qx 'LOG start=2048, type=83, bootable' '$T/bios.dry' && grep -qx 'LOG \$ mkfs.ext4 -F -U [0-9a-f-]* /dev/sda1' '$T/bios.dry' && ! grep -q 'mkfs.fat\|efi' '$T/bios.dry' && ! grep -qi 'swap' '$T/bios.dry'"
+for fw in uefi bios; do
+    flag=; [ "$fw" = bios ] && flag=--bios
+    check "the BIOS step runs in the new system ($fw), after the hibernation set-up and before the boot loader, start-up image and finish; never fails the install" \
+        python3 -I "$DRY" $flag --in-order "hibernate chroot /target /usr/sbin/kite-hibernate-setup --apply --no-update$NOTED" \
+            "bootloader chroot /target /usr/lib/kite/installer/bios-grub$NOTED" "bootloader chroot /target grub-install *" \
+            "bootloader chroot /target grub-mkconfig -o /boot/grub/grub.cfg" "initramfs chroot /target update-initramfs -u -k all" \
+            "finish chroot /target /usr/lib/kite/installer/finish-install$NOTED"
+done
+check "boot loader by firmware: GRUB for UEFI into the EFI partition as KiteOS, GRUB for BIOS on the disk itself" bash -c \
+    "grep -qx 'LOG \$ chroot /target grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=KiteOS --force' '$T/uefi.dry' && grep -qx 'LOG \$ chroot /target grub-install --target=i386-pc --recheck --force /dev/sda' '$T/bios.dry'"
+check "the EFI fallback path (EFI/BOOT/BOOTX64.EFI) is still written by finish-install" bash -c \
+    "grep -q 'EFI/BOOT/BOOTX64.EFI' '$INST/finish-install'"
 
 echo "== the installer on a computer without UEFI: grub-pc in place of grub-efi-amd64"
 BG=$INST/bios-grub

@@ -29,7 +29,7 @@ The newest release is **[KiteOS 2.2.1](https://github.com/iwankurnia/kite-os/rel
 | **When something goes wrong** | Ctrl+Alt+Delete opens a safety screen (restart the desktop without losing your windows, sign out, restart), apps that stop responding can be closed or reopened, and **Settings → Troubleshoot** restarts Wi-Fi, Bluetooth, sound or the desktop, repairs an update or goes back to the previous version, and has a system log and a problem report. |
 | **External storage** | App Centre installs an app to the internal disk, then can copy its program files and/or its settings and data to a USB or SD disk and symlink them back. APT refuses to touch those apps while the disk is unplugged, and their launchers say "connect your disk" instead of failing silently. |
 | **Chromebook hardware** | Keyboard via `keyd`: tap Search for the menu, the top row works as printed, Search + top row = F1–F10, Search + Backspace = Delete, Search + arrows = Home/End/PgUp/PgDn. Audio through SOF with the Chromebook UCM profiles (`alsa-ucm-conf-cros`), and the touchpad ignores input while you type. |
-| **Installer and updates** | A live USB with a graphical installer (Calamares). Installed computers update KiteOS's own packages with `kite-update` (also in App Centre), from the newest release of their line; Debian's packages update through APT as usual. |
+| **Installer and updates** | A live USB with KiteOS's own installer (erase the disk, install alongside Windows or another Linux, or choose a partition; optional encryption); language, network, account and the rest are set at the first start. Installed computers update KiteOS's own packages with `kite-update` (also in App Centre), from the newest release of their line; Debian's packages update through APT as usual. |
 
 ## Quick start
 
@@ -47,9 +47,11 @@ The newest release is **[KiteOS 2.2.1](https://github.com/iwankurnia/kite-os/rel
    On Windows: `copy /b kiteos-2.2.1-amd64.iso.part00 + kiteos-2.2.1-amd64.iso.part01 kiteos-2.2.1-amd64.iso`.
    To build it yourself, run `sudo ./build.sh` (see [docs/BUILD.md](docs/BUILD.md)).
 3. **Write the ISO to a USB stick**, plug it in, power on and choose the USB
-   drive from the boot menu (**Esc** on the Chromebook). The live desktop
-   starts. Click **Install KiteOS** (the first pinned app). See
-   [docs/INSTALL.md](docs/INSTALL.md).
+   drive from the boot menu (**Esc** on the Chromebook). On the stick's
+   menu choose **Install KiteOS** (or **Try KiteOS**, then **Install KiteOS**
+   on the taskbar), pick where it goes, and restart. The first start asks
+   for region, keyboard, network, updates, your account, sign-in and extras.
+   See [docs/INSTALL.md](docs/INSTALL.md).
 4. After the first reboot, check hibernation:
    ```bash
    sudo kite-hibernate-setup --check
@@ -88,7 +90,7 @@ packages/
   kite-phone/               KiteOS Phone (optional extra, not on the ISO)
   kite-desktop/             empty since 2.0: moves a KiteOS 1.x computer to kite-shell
 compositor/kite-wayfire/    KiteOS's own Wayfire plug-ins (kite-wayfire-plugins: animations, Task view, touch and edge swipes, rotation, power key, phone keys)
-live/                       live-build config, Calamares installer config and branding, test flavours
+live/                       live-build config, KiteOS's installer (kite-installer, kite-install-run), boot menu, test flavours
 scripts/                    package builds (KiteOS, compositor plug-ins, Howdy), firmware and phone tools, vendor repository keys
 artwork/                    SVG sources for the logo, wallpaper, splash (render.sh → PNGs)
 tests/                      unit/integration tests, VM and VMware test beds, a UI preview renderer
@@ -130,7 +132,7 @@ Run `sudo tests/run-all.sh` before committing.
 - Keyboard mapping logic adapted from [WeirdTreeThing/cros-keyboard-map](https://github.com/WeirdTreeThing/cros-keyboard-map) (BSD-3-Clause).
 - Headphone correction data from [AutoEq](https://github.com/jaakkopasanen/AutoEq).
 - KiteOS Phone uses Android's `adb` and [scrcpy](https://github.com/Genymobile/scrcpy); face sign-in uses [Howdy](https://github.com/boltgolt/howdy).
-- Debian, Wayfire, greetd, cage, keyd, PipeWire, Calamares and Plymouth.
+- Debian, Wayfire, greetd, cage, keyd, PipeWire and Plymouth.
 - Fluent theme by [vinceliuice](https://github.com/vinceliuice) (GPL-3.0); icons are KiteOS's own (third-party apps keep their own icons).
 
 KiteOS is an unofficial personal build. It is not affiliated with Google, HP, Lenovo, Fujitsu, Debian, Brave, ONLYOFFICE or Microsoft.

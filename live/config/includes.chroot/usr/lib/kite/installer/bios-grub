@@ -1,10 +1,11 @@
 #!/bin/sh
-# Runs inside the newly installed system (from Calamares), before the boot
-# loader is installed. For a computer without UEFI: a legacy BIOS, or UEFI
-# firmware set to "legacy"/CSM. On UEFI it does nothing.
+# Runs inside the newly installed system (the installer's bootloader step,
+# kiteinstall), before the boot loader is installed. For a computer without
+# UEFI: a legacy BIOS, or UEFI firmware set to "legacy"/CSM. On UEFI it does
+# nothing.
 #
 # The image has Debian's UEFI boot loader package (grub-efi-amd64) and
-# GRUB's BIOS files (grub-pc-bin), which is all Calamares needs to install
+# GRUB's BIOS files (grub-pc-bin), which is all the installer needs to install
 # GRUB for a BIOS. What it lacks there is the package that looks after a
 # BIOS boot loader later on: grub-pc, which writes the new boot code to the
 # disk when GRUB is updated. The two packages cannot be installed together,
@@ -14,14 +15,14 @@
 # your GRUB install devices".
 #
 # Nothing here may stop the install: on any trouble it says so and ends
-# well, and the system still starts (Calamares runs grub-install itself).
+# well, and the system still starts (the installer runs grub-install itself).
 set -u
 SYS=${KITE_SYS:-/sys}
 DEBS=${KITE_BIOS_DEBS:-/usr/share/kite/bios}
 BYID=${KITE_BYID:-/dev/disk/by-id}
 say() { echo "kite bios-grub: $*"; }
 
-# The same question Calamares and Debian's own installer step ask.
+# The same question the installer's back end and Debian's own installer ask.
 if [ -d "$SYS/firmware/efi/efivars" ]; then
     say "UEFI firmware: nothing to do"
     exit 0

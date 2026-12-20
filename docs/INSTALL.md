@@ -14,14 +14,36 @@
    system start either way. With it on, Debian's kernel does not hibernate,
    so the lid only sleeps; switch Secure Boot off in the firmware settings
    if you want hibernation (the Chromebook has none to switch).
-3. The live desktop starts by itself (no password needed; if the screen
-   ever asks, the live password is `live`). Check that Wi-Fi,
-   sound, the touchpad and the keyboard work.
-4. Click **Install KiteOS** (first pinned app on the taskbar):
-   - **Partitions:** "Erase disk" (ext4 only, which hibernation relies on). No swap
-     partition is needed: the installer creates a swap file of RAM (room to hibernate)
-     + max(10 GB − RAM, 2 GB) for apps: 10 GB on a 4 GB laptop, at most 40 % of the disk.
-   - **Encrypt system** (under "Erase disk"): tick it and type a passphrase twice.
+3. The stick's menu offers **Try KiteOS** (the default, after 5 seconds),
+   **Install KiteOS**, **Try KiteOS (safe graphics)** (for a screen that stays
+   black) and **Utilities...**.
+   - **Try KiteOS** starts the live desktop by itself (no password needed; if
+     the screen ever asks, the live password is `live`). Check that Wi-Fi,
+     sound, the touchpad and the keyboard work, then click **Install KiteOS**
+     (first pinned app on the taskbar) to open the installer in a window.
+   - **Install KiteOS** starts the same live system with the installer open
+     over the whole screen; **Try KiteOS** on its first page closes it and
+     the live desktop is there.
+4. The installer only puts KiteOS on the disk. Its pages:
+   - **Welcome:** the language of the installer's pages and the keyboard
+     layout (used for the passphrase below; the computer's own language and
+     keyboard are chosen at the first start).
+   - **Where:** the disk, and how to use it:
+     - *Erase the disk and install KiteOS*: everything on the disk goes.
+     - *Install alongside Windows* (or another Linux): a slider shares the
+       space and the other system keeps its files; at every start a menu
+       lets you choose. Back up anything important first. The choice is
+       refused, with the reason and what to do, when BitLocker is on, Windows
+       was hibernated or left its disk in use by Fast startup, or there is
+       too little free space.
+     - *Choose a partition*: for people who know partitions; the one you
+       pick is erased, the computer's EFI partition is reused.
+
+     KiteOS uses ext4 only (hibernation relies on it) and needs no swap
+     partition: the installer creates a swap file of RAM (room to hibernate)
+     + max(10 GB − RAM, 2 GB) for apps: 10 GB on a 4 GB laptop, at most 40 %
+     of the disk.
+   - **Encrypt** (off by default): switch it on and type a passphrase twice.
      Everything but the small EFI partition is encrypted, the swap file (and so
      the hibernation image) included. At every start, and when waking from
      hibernation, GRUB asks for the passphrase before anything else, on a plain
@@ -31,14 +53,40 @@
      again. There is no way back to an unencrypted disk short of a new install,
      and a forgotten passphrase cannot be recovered.
      (The VM test has an encrypted run; not yet tried on a real computer.)
+   - **Ready:** what will happen, in one sentence (for example which disk is
+     erased). Nothing is written to the disk before **Install**.
 
-   The pages run Welcome, Location, Keyboard, Partitions, Users, Summary,
-   Install, Finish.
-   Near the end the installer removes the big firmware sets this computer
-   does not use (Wi-Fi, graphics); they stay on the stick. Keep the stick:
-   when you change a part or add an adapter, plug it in and open
+   While it installs, a bar shows each step; **Show the log** shows the
+   details (`/var/log/kite-installer.log`, also kept in the installed
+   system). Near the end the installer removes the big firmware sets this
+   computer does not use (Wi-Fi, graphics); they stay on the stick. Keep the
+   stick: when you change a part or add an adapter, plug it in and open
    **Settings → Drivers** (or `sudo kite-drivers install`).
-5. Reboot when asked and remove the USB stick.
+5. **Restart** when it is done and remove the USB stick when the screen goes
+   dark.
+
+## The first start
+
+The installed computer starts into a full-screen **setup** in place of the
+login screen, and asks, in this order:
+
+1. **Region:** language, formats and time zone.
+2. **Keyboard:** the layout, with a field to try it.
+3. **Network:** a Wi-Fi network and its password (or Skip).
+4. **Updates:** when online, KiteOS's newest packages are installed (or Skip).
+5. **Account:** your name, login name, password and picture, and the
+   computer's name.
+6. **Sign-in:** face or fingerprint, only where the computer has the camera or
+   the reader (or later, in **Settings → Sign-in options**).
+7. **Extras:** KiteOS's optional apps that suit this computer (Phone,
+   Firewall, Notes, Wi-Fi channels); without a network they can be added
+   later from App Centre.
+
+Then the desktop opens, once without asking for the password; from the next
+start the login screen asks as usual. Because the account is made at the first
+start, KiteOS can be installed for someone else, who sets it up themselves.
+`sudo kite-setup --reset` prepares the computer for a new owner: the setup
+shows again at the next start.
 
 ## After installing: check-list
 

@@ -38,6 +38,13 @@ dosfstools
 exfatprogs
 ntfs-3g
 libblockdev-tools
+# The installer's partitioning (sfdisk; Calamares brought it in through
+# KPMcore until KiteOS's own installer replaced it), and finding the other
+# systems on a computer for GRUB's menu. The installer turns os-prober on
+# only where another system was found (/etc/default/grub.d/zz-kite-dual-boot.cfg);
+# elsewhere GRUB_DISABLE_OS_PROBER=true (kite-system) keeps it off.
+fdisk
+os-prober
 # Full-disk encryption ("Encrypt system" in the installer): the tools, and the
 # part of the start-up image (initramfs) that opens the encrypted system. On
 # the list, not only a dependency of the installer's settings, so an encrypted

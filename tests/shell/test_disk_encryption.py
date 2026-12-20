@@ -1,5 +1,6 @@
-"""Full-disk encryption ("Encrypt system" in the installer): what the ISO
-carries, the installer's order and settings, the installer step that keeps or
+"""Full-disk encryption ("Encrypt" in the installer): what the ISO
+carries, the installer's order and settings (its back end's --dry-run,
+tests/install-dry-run.py), the installer step that keeps or
 lets go of cryptsetup, kite-system's postinst for machines already installed,
 GRUB's pointer on the EFI partition, and the tools that look for the disk the
 system is on. Nothing here touches the real system: every path is in tmp_path
@@ -10,12 +11,13 @@ import os
 import re
 import stat
 import subprocess
+import sys
 
 import pytest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LIVE = os.path.join(REPO, "live", "config")
-CAL = os.path.join(LIVE, "includes.chroot", "etc", "calamares")
+DRY = os.path.join(REPO, "tests", "install-dry-run.py")
 INSTALLER = os.path.join(LIVE, "includes.chroot", "usr", "lib", "kite", "installer")
 STEP = os.path.join(INSTALLER, "disk-encryption")
 FINISH = os.path.join(INSTALLER, "finish-install")
@@ -45,18 +47,42 @@ def load(path, name):
     return mod
 
 
-def exec_steps():
-    """The installer's exec sequence, in order (settings.conf, read as text:
-    the steps are the "  - name" lines after "- exec:")."""
-    steps, on = [], False
-    for line in read(os.path.join(CAL, "settings.conf")).splitlines():
-        if line.startswith("- "):
-            on = line.strip() == "- exec:"
-            continue
-        m = re.match(r"^  - (\S+)\s*$", line)
-        if on and m:
-            steps.append(m.group(1))
-    return steps
+_DRY = {}
+
+
+def dry_run(*flags):
+    """The installer back end's lines for a fresh install (an empty disk,
+    nothing run), as (step id, line) pairs: "$ <command>" for a command,
+    "write <path> ..." and the file's lines for a file it writes."""
+    if flags not in _DRY:
+        r = subprocess.run([sys.executable, "-I", "-B", DRY] + list(flags), capture_output=True, text=True, timeout=120)
+        assert r.returncode == 0, r.stderr
+        out, step = [], ""
+        for line in r.stdout.splitlines():
+            if line.startswith("STEP "):
+                step = line.split()[1]
+            elif line.startswith("LOG "):
+                out.append((step, line[4:]))
+        _DRY[flags] = out
+    return _DRY[flags]
+
+
+def steps_of(lines):
+    order = []
+    for step, _ in lines:
+        if step not in order:
+            order.append(step)
+    return order
+
+
+def first(lines, pred):
+    """Index of the first line that PRED accepts (it must be there)."""
+    hits = [i for i, (step, text) in enumerate(lines) if pred(step, text)]
+    assert hits, "not in the dry run"
+    return hits[0]
+
+
+NOTED = "   (a failure is only noted)"
 
 
 def stubs(tmp_path, installed=("cryptsetup", "cryptsetup-initramfs"), apt_mark_rc=0):
@@ -89,48 +115,79 @@ def test_iso_lists_cryptsetup_and_its_initramfs_part():
 
 
 def test_nothing_the_installer_removes_is_needed_to_open_the_disk():
-    packages = read(os.path.join(CAL, "modules", "packages.conf"))
-    assert "cryptsetup" not in packages and "busybox" not in packages
-    for name in os.listdir(os.path.join(CAL, "modules")):
-        if name.startswith("shellprocess-") and name != "shellprocess-kite-encryption.conf":
-            text = read(os.path.join(CAL, "modules", name))
-            assert "cryptsetup" not in text and "autoremove" not in text, name
+    """The live packages the back end removes leave cryptsetup and busybox
+    alone; only disk-encryption (apt-mark) decides whether autoremove takes
+    cryptsetup, and no other step in the new system touches it."""
+    lines = dry_run("--encrypt")
+    remove = [t for s, t in lines if s == "cleanup" and "apt-get --purge -q -y remove" in t]
+    assert len(remove) == 1
+    words = re.findall(r"for p in (.*?); do", remove[0])[0].split()
+    assert "live-boot" in words
+    assert not [w for w in words if w.startswith(("cryptsetup", "busybox", "initramfs-tools"))], words
+    for step, text in lines:
+        if text.startswith("$ chroot /target ") and "disk-encryption" not in text:
+            assert "cryptsetup" not in text and "apt-mark" not in text, (step, text)
 
 
 def test_luks1_and_the_key_file_in_crypttab():
     """GRUB opens the root (/boot is in it): LUKS1 (GRUB has no Argon2); the
     start-up image reads the key file with keyscript=/bin/cat; discard lets
     the weekly fstrim reach the disk."""
-    assert re.search(r"^luksGeneration: luks1$", read(os.path.join(CAL, "modules", "partition.conf")), re.M)
-    m = re.search(r"^crypttabOptions: (\S+)$", read(os.path.join(CAL, "modules", "fstab.conf")), re.M)
-    assert m and m.group(1).split(",") == ["luks", "discard", "keyscript=/bin/cat"]
+    lines = dry_run("--encrypt")
+    fmt = [t for s, t in lines if s == "format" and " luksFormat " in t]
+    assert len(fmt) == 1 and "--type luks1" in fmt[0], fmt
+    entries = [t for s, t in lines if s == "fstab" and t.startswith("luks-")]
+    assert len(entries) == 1, entries
+    assert entries[0].split()[2:] == ["/crypto_keyfile.bin", "luks,discard,keyscript=/bin/cat"], entries
+
+
+def test_no_crypttab_entry_and_no_key_without_encryption():
+    """crypttab gets only its commented header (so disk-encryption lets
+    cryptsetup go); no key file, no LUKS, no GRUB_ENABLE_CRYPTODISK."""
+    lines = dry_run()
+    assert "keyfile" not in steps_of(lines)
+    assert not [t for s, t in lines if "cryptsetup" in t or "GRUB_ENABLE_CRYPTODISK" in t or "crypto_keyfile" in t]
+    start = first(lines, lambda s, t: s == "fstab" and t.startswith("write /target/etc/crypttab"))
+    body = []
+    for step, text in lines[start + 1:]:
+        if step != "fstab" or text.startswith("write "):
+            break
+        body.append(text)
+    assert body and all(not x.strip() or x.startswith("#") for x in body), body
 
 
 # ------------------------------------------------------- the installer order --
 def test_key_file_is_made_before_crypttab_is_written():
-    """Calamares' fstab step writes /crypto_keyfile.bin into crypttab only
-    when the file is already there; with "none" the start-up image gets no
-    key from keyscript=/bin/cat and the system cannot start. Debian's own
-    sequence has it right after unpackfs."""
-    s = exec_steps()
-    assert s.count("luksbootkeyfile") == 1
-    assert s.index("unpackfs") < s.index("luksbootkeyfile") < s.index("fstab")
+    """crypttab names /crypto_keyfile.bin and the start-up image takes the
+    file in: it is added to the LUKS slot right after the copy, before the
+    fstab step writes crypttab (Calamares' luksbootkeyfile before fstab)."""
+    lines = dry_run("--encrypt")
+    order = steps_of(lines)
+    assert order.index("copy") < order.index("keyfile") < order.index("fstab")
+    made = first(lines, lambda s, t: s == "keyfile" and t.startswith("write ") and "/target/crypto_keyfile.bin" in t)
+    added = first(lines, lambda s, t: s == "keyfile" and t.startswith("$ cryptsetup luksAddKey ")
+                  and t.endswith(" /target/crypto_keyfile.bin < (passphrase)"))
+    hook = first(lines, lambda s, t: s == "keyfile" and t.startswith("write /target/usr/share/initramfs-tools/hooks/"))
+    crypttab = first(lines, lambda s, t: s == "fstab" and t.startswith("write /target/etc/crypttab"))
+    assert made < added < crypttab and hook < crypttab
 
 
 def test_encryption_step_between_crypttab_and_the_clean_up():
-    s = exec_steps()
-    i = s.index("shellprocess@kite-encryption")
-    assert s.index("fstab") < i < s.index("packages") < s.index("initramfscfg") < s.index("initramfs")
-    # GRUB_ENABLE_CRYPTODISK (grubcfg) before GRUB is installed
-    assert s.index("grubcfg") < s.index("bootloader")
+    lines = dry_run("--encrypt")
+    order = steps_of(lines)
+    step = first(lines, lambda s, t: t == "$ chroot /target /usr/lib/kite/installer/disk-encryption" + NOTED)
+    assert lines[step][0] == "cleanup"
+    remove = first(lines, lambda s, t: s == "cleanup" and "apt-get --purge -q -y remove" in t)
+    autoremove = first(lines, lambda s, t: s == "cleanup" and "apt-get --purge -q -y autoremove" in t)
+    initramfs = first(lines, lambda s, t: t == "$ chroot /target update-initramfs -u -k all")
+    assert order.index("fstab") < order.index("cleanup")
+    assert step < remove < autoremove < initramfs
+    # GRUB_ENABLE_CRYPTODISK before GRUB is installed
+    cryptodisk = first(lines, lambda s, t: s == "bootloader" and t.endswith("GRUB_ENABLE_CRYPTODISK=y"))
+    assert cryptodisk < first(lines, lambda s, t: t.startswith("$ chroot /target grub-install "))
     # the swap file and resume= are in place before the boot files are made
-    assert s.index("shellprocess@kite-hibernate") < s.index("grubcfg") < s.index("initramfs")
-    settings = read(os.path.join(CAL, "settings.conf"))
-    assert re.search(r"- id:\s+kite-encryption\n\s+module:\s+shellprocess\n\s+config:\s+shellprocess-kite-encryption.conf",
-                     settings)
-    conf = read(os.path.join(CAL, "modules", "shellprocess-kite-encryption.conf"))
-    # the leading "-": a failure there does not stop the install
-    assert '"-/usr/lib/kite/installer/disk-encryption"' in conf and "dontChroot: false" in conf
+    hibernate = first(lines, lambda s, t: t.startswith("$ chroot /target /usr/sbin/kite-hibernate-setup --apply"))
+    assert hibernate < cryptodisk < initramfs
     assert os.stat(STEP).st_mode & stat.S_IXUSR
 
 
@@ -156,9 +213,9 @@ def test_step_encrypted_keeps_both_and_hides_the_start_up_image(tmp_path):
 
 @pytest.mark.parametrize("crypttab", [HEADER, "", None, "   \n#luks-x UUID=y none luks\n"])
 def test_step_not_encrypted_leaves_them_to_the_clean_up(tmp_path, crypttab):
-    """Calamares writes its commented header on every install: no entry, so
-    both go back to "automatic" and the packages step's autoremove takes
-    them, as before KiteOS listed them."""
+    """No entry (a commented header, an empty file or none): both go back to
+    "automatic" and the clean-up step's autoremove takes them, as before
+    KiteOS listed them."""
     r, umask = run_step(tmp_path, crypttab)
     assert r.returncode == 0
     assert calls(tmp_path) == ["apt-mark auto cryptsetup cryptsetup-initramfs"]

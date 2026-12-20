@@ -197,18 +197,15 @@ check "the session log leaves out Wayfire's device and configure floods, keeps t
     "noise=\$(sed -n \"s/^noise='\\(.*\\)'\$/\\1/p\" '$REPO/packages/kite-shell/usr/lib/kite/shell/kite-session'); [ -n \"\$noise\" ] && printf '%s\\n' 'x Cannot map device \"Lid Switch\" to output (not found in this cursor)' 'x A configure is scheduled for an uninitialized xdg_surface 0x1' 'a real line' | grep -v -E \"\$noise\" | grep -qx 'a real line' && [ \"\$(printf '%s\\n' 'x Cannot map device \"Lid Switch\" to output (not found in this cursor)' | grep -v -E \"\$noise\" | wc -l)\" = 0 ]"
 check "build: the stick gets the firmware packages and their index (fetch-firmware.sh), not kept in git" bash -c \
     "grep -q '^scripts/fetch-firmware.sh\$' '$REPO/build.sh' && grep -qx 'live/config/includes.binary/kite/firmware/' '$REPO/.gitignore' && grep -qx 'live/config/includes.chroot/usr/share/kite/firmware/' '$REPO/.gitignore'"
-check "installer: unused firmware goes after the packages step and before the initramfs is built; never fails the install" bash -c \
-    "python3 - '$REPO/live/config/includes.chroot/etc/calamares' <<'PY'
-import sys, yaml
-d = sys.argv[1]
-s = yaml.safe_load(open(d + '/settings.conf'))
-seq = [x for step in s['sequence'] for x in step.get('exec', [])]
-i = seq.index('shellprocess@kite-drivers')
-assert seq.index('packages') < i < seq.index('initramfs') and i < seq.index('shellprocess@kite-finish'), seq
-assert any(x['id'] == 'kite-drivers' and x['config'] == 'shellprocess-kite-drivers.conf' for x in s['instances'])
-c = yaml.safe_load(open(d + '/modules/shellprocess-kite-drivers.conf'))
-assert c['dontChroot'] is False and c['script'][0]['command'] == '-/usr/sbin/kite-drivers trim', c
-PY"
+# The installer's back end (kiteinstall), as its --dry-run lists the commands
+# of a fresh install (tests/install-dry-run.py): KiteOS's scripts at the
+# step where Calamares ran them.
+DRY=$REPO/tests/install-dry-run.py
+NOTED='   (a failure is only noted)'
+check "installer: unused firmware goes after the live packages and before the start-up image is built; never fails the install" \
+    python3 -I "$DRY" --in-order "cleanup chroot /target sh -c 'set --; for p in live-boot*" \
+        "drivers chroot /target /usr/sbin/kite-drivers trim$NOTED" \
+        "initramfs chroot /target update-initramfs -u -k all" "finish chroot /target /usr/lib/kite/installer/finish-install$NOTED"
 check "peripherals: printers and scanners, Thunderbolt, firmware updates, fingerprint readers" bash -c \
     "for p in cups ipp-usb system-config-printer sane-airscan simple-scan bolt fwupd fprintd libpam-fprintd; do grep -qx \"\$p\" '$LISTS/kite-peripherals.list.chroot' || exit 1; done"
 PH=$REPO/live/config/hooks/normal/0700-kite-peripherals.hook.chroot
@@ -620,17 +617,8 @@ assert [k for k, _, _ in m.PLACES] == ['lock', 'login', 'admin']
 assert 'not as secure as a password' in m.FACE_WARNING and 'password always works' in m.FACE_ABOUT and 'asked for once' in dict((k, n) for k, _, n in m.PLACES)['login']
 PY
 grep -q '<allow_active>auth_admin</allow_active>' '$REPO/packages/kite-shell/usr/share/polkit-1/actions/org.kiteos.face.policy' && grep -q 'exec.path\">/usr/lib/kite/kite-face<' '$REPO/packages/kite-shell/usr/share/polkit-1/actions/org.kiteos.face.policy'"
-check "the installer takes face sign-in off a computer without an infrared camera and sets it up where there is one, after everything else, without ever failing the install" bash -c \
-    "python3 - '$REPO/live/config/includes.chroot/etc/calamares' <<'PY'
-import sys, yaml
-d = sys.argv[1]
-s = yaml.safe_load(open(d + '/settings.conf'))
-seq = [x for step in s['sequence'] for x in step.get('exec', [])]
-i = seq.index('shellprocess@kite-signin')
-assert seq.index('initramfs') < i < seq.index('shellprocess@kite-finish'), seq
-c = yaml.safe_load(open(d + '/modules/shellprocess-kite-signin.conf'))
-assert [x['command'] for x in c['script']] == ['-/usr/lib/kite/kite-face trim', '-/usr/lib/kite/kite-face install'] and c['dontChroot'] is False, c
-PY
+check "the installer takes face sign-in off a computer without an infrared camera and sets it up where there is one, after the drivers, without ever failing the install" bash -c \
+    "python3 -I '$DRY' --in-order 'drivers chroot /target /usr/sbin/kite-drivers trim$NOTED' 'signin chroot /target /usr/lib/kite/kite-face trim$NOTED' 'signin chroot /target /usr/lib/kite/kite-face install$NOTED' 'finish chroot /target /usr/lib/kite/installer/finish-install$NOTED' &&
 grep -qx v4l-utils '$LISTS/kite-peripherals.list.chroot' && grep -A6 '^def install' '$KF' | grep -q 'shutil.which(\"v4l2-ctl\") and not infrared()'"
 check "Howdy is on the ISO only as KiteOS's own build (kite-howdy, with the peripherals), and no KiteOS package depends on it" bash -c \
     "[ \"\$(grep -v '^#' '$LISTS'/*.chroot | grep -i 'howdy\|dlib')\" = '$LISTS/kite-peripherals.list.chroot:kite-howdy' ] && ! grep -qi 'howdy\|dlib' '$REPO'/packages/*/DEBIAN/control"

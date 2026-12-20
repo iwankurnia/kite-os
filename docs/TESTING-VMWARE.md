@@ -106,8 +106,8 @@ and in from the desktop.
 
 A full ISO build is still needed for: live-build hooks
 (`live/config/hooks/`), package lists (anything apt would install), the boot
-menu and `includes.binary`, the installer's Calamares settings when what you test
-is the installer starting fresh, and anything that must hold from the first boot
+menu and `includes.binary`, the installer (`usr/lib/kite/installer`) when what
+you test is the installer starting fresh, and anything that must hold from the first boot
 (early services, the greeter's first login). The installer unpacks the ISO's
 squashfs, not the running system, so deployed files do **not** reach an installed
 system: deploy into that system over SSH after it boots, or build an ISO.
