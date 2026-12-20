@@ -429,6 +429,33 @@ lacks "installed: the installer's Qt Wayland plug-in removed with it" 'dpkg-quer
 # unencrypted one lets the installer's clean-up take them, as before
 # (/usr/lib/kite/installer/disk-encryption marks them automatic).
 lacks "installed: not encrypted, so the encryption tools went with the installer (start-up image as small as before)" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev}\n" cryptsetup cryptsetup-initramfs 2>/dev/null' '=ii'
+# Flatpak and Flathub (owner, 2026-12-20): the remote comes with kite-storage
+# (/etc/flatpak/remotes.d, applied by its postinst, offline); the session
+# lists Flatpak's launchers after Debian's.
+has   "installed: Flathub is a system remote (added offline by kite-storage)" 'flatpak remotes --system --columns=name,url' '^flathub[[:space:]]+https://dl\.flathub\.org/repo/'
+has   "installed: the session lists Flatpak's app folders after Debian's" 'tr "\0" "\n" < /proc/$(pgrep -nx wayfire)/environ | sed -n "s/^XDG_DATA_DIRS=//p"' '/usr/share:(.*:)?[^:]*/\.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share$'
+# With Flathub reachable: one small app through kite-storage, as App Centre
+# does it. com.daidouji.oneko is 77 kB, but the first app also brings the
+# Freedesktop runtime 25.08 and its GL, VA-API and codec extensions: about
+# 500 MB to download and 1.4 GB on disk (measured 2026-12-20). Its catalogue
+# (~100 MB on disk) is fetched as App Centre fetches it.
+if [ "$(vm 'curl -s -o /dev/null -w "%{http_code}" --max-time 20 https://dl.flathub.org/repo/summary.idx' 40 | tail -n1)" = 200 ]; then
+    rhas  "Flathub: App Centre's catalogue reads Flathub's apps (flatpak update --appstream)" 'flatpak update --appstream --system flathub >/dev/null 2>&1; cd /tmp && KITE_NO_GTK=1 python3 -c "
+import importlib.machinery, importlib.util
+l = importlib.machinery.SourceFileLoader(\"ac\", \"/usr/bin/kite-app-centre\"); s = importlib.util.spec_from_loader(\"ac\", l); ac = importlib.util.module_from_spec(s); l.exec_module(ac)
+apps, _ = ac.collect_search(\"spotify\"); print(\" \".join(\"%s=%s\" % (r[\"source\"], r[\"pkg\"]) for r in apps[:3]))" 2>&1' 'flathub=com\.spotify\.Client' 300
+    rhas  "Flathub: kite-storage installs a small app (oneko) for everyone" 'kite-storage flatpak-install app/com.daidouji.oneko/x86_64/stable > /tmp/fp-install.log 2>&1; echo rc=$?; grep -c "%" /tmp/fp-install.log; flatpak list --system --app --columns=application' '^com\.daidouji\.oneko$' 1500
+    has   "Flathub: flatpak printed the progress App Centre's bar reads" 'grep -aE "^Installing( [0-9]+/[0-9]+)?….* [0-9]+%" /tmp/fp-install.log | tail -n1' 'Installing.*%'
+    has   "Flathub: its launcher is where Start looks (exports, on XDG_DATA_DIRS)" 'ls /var/lib/flatpak/exports/share/applications/' 'com\.daidouji\.oneko\.desktop'
+    rvm   'flatpak uninstall --system -y --noninteractive --app com.daidouji.oneko' 120 >/dev/null
+    has   "Flathub: flatpak-unused-size (no root) counts the runtimes left behind" '/usr/sbin/kite-storage flatpak-unused-size' '^[1-9][0-9]{7,}$' 120
+    rhas  "Flathub: flatpak-clean removes them" 'kite-storage flatpak-clean >/dev/null 2>&1; echo rc=$?; echo left=$(flatpak list --system --columns=ref | wc -l)' 'left=0' 300
+    has   "Flathub: nothing unused after flatpak-clean" '/usr/sbin/kite-storage flatpak-unused-size' '^0$' 120
+    rhas  "Flathub: kite-storage removes an app and its runtimes (flatpak-install, then flatpak-remove)" 'kite-storage flatpak-install com.daidouji.oneko >/dev/null 2>&1 && kite-storage flatpak-remove com.daidouji.oneko >/dev/null 2>&1; rc=$?; echo "rc=$rc left=$(flatpak list --system --columns=ref | wc -l) launchers=$(ls /var/lib/flatpak/exports/share/applications/ 2>/dev/null | grep -c oneko)"' '^rc=0 left=0 launchers=0$' 1500
+    rvm   'rm -f /tmp/fp-install.log; flatpak uninstall --system -y --noninteractive --all >/dev/null 2>&1; true' 120 >/dev/null
+else
+    row INFO "Flathub: installing an app" "skipped: dl.flathub.org was not reachable from the VM"
+fi
 vm 'tail -n 80 ~/.local/state/kite/session.log 2>/dev/null' 30 > "$OUT/installed-session-log.txt"
 k stop "$VM"
 

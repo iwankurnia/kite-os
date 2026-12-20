@@ -19,6 +19,15 @@
 #   kite-storage remove PKG...              (apt remove; settings are kept)
 #   kite-storage qt-parts                   (what the Qt apps here still lack)
 #   kite-storage apt-pre-install            (APT hook, reads stdin)
+#
+# Flatpak apps (Flathub), always for the whole computer (system-wide):
+#   kite-storage flatpak-install [--remote NAME] REF|ID   (default remote: flathub)
+#   kite-storage flatpak-install FILE.flatpakref|FILE.flatpak
+#   kite-storage flatpak-remove ID...       (then the runtimes no app uses)
+#   kite-storage flatpak-update [ID...]     (all when none is named)
+#   kite-storage flatpak-unused-size        (no root needed: one integer, the
+#                                            bytes flatpak-clean would free, or 0)
+#   kite-storage flatpak-clean              (removes runtimes no app uses)
 
 set -euo pipefail
 shopt -s nullglob
@@ -798,6 +807,13 @@ cmd_update() {
     DEBIAN_FRONTEND=noninteractive apt-get "${aptopts[@]}" "${DPKG_KEEP[@]}" -y full-upgrade
     DEBIAN_FRONTEND=noninteractive apt-get "${DPKG_KEEP[@]}" -y autoremove --purge
     apt-get "${aptopts[@]}" clean
+    # Flatpak apps too ("Update all" means all), only when there are some:
+    # no Flathub round trip for a computer without one.
+    if have_flatpak && [ -n "$("$FLATPAK" list --system --columns=ref 2>/dev/null)" ]; then
+        log "updating Flatpak apps…"
+        "$FLATPAK" update --system -y || { warn "the Flatpak apps could not be updated"; return 1; }
+        fp_drop_unused
+    fi
     log "system is up to date."
 }
 
@@ -825,6 +841,107 @@ cmd_remove() {
     log "removed: ${pkgs[*]}"
 }
 
+# ------------------------------------------------------------ Flatpak --
+# Flathub's apps, installed for everyone (--system), the way apt installs.
+# -y and not --noninteractive: then flatpak prints "Installing 2/5… 40%"
+# lines even into a pipe, which App Centre turns into its progress bar
+# (--noninteractive prints one line per part and no percentages).
+FLATPAK=${KITE_FLATPAK:-flatpak}
+FLATPAK_REMOTE=flathub
+
+have_flatpak() { command -v "$FLATPAK" >/dev/null 2>&1; }
+need_flatpak() { have_flatpak || die "Flatpak is not installed (the flatpak package)"; }
+
+# An app ID (com.spotify.Client) or a ref (app/com.spotify.Client/x86_64/stable):
+# letters, digits, . _ - and slashes, nothing an option or a path could hide in.
+fp_valid_ref() {
+    [[ "$1" =~ ^(app/)?[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_.-]*){0,2}$ ]]
+}
+fp_valid_remote() { [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; }
+
+# Runtimes no app uses any more (flatpak's own idea of "unused").
+fp_drop_unused() {
+    "$FLATPAK" uninstall --system -y --unused || warn "could not remove Flatpak runtimes that are no longer used"
+}
+
+cmd_flatpak_install() {
+    need_root
+    need_flatpak
+    local remote=$FLATPAK_REMOTE what=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --remote) shift; remote=${1:?}; fp_valid_remote "$remote" || die "not a remote name: $remote" ;;
+            -*) die "unknown option: $1" ;;
+            *) [ -z "$what" ] || die "one app at a time"; what=$1 ;;
+        esac
+        shift
+    done
+    [ -n "$what" ] || die "which app?"
+    case "$what" in
+        *.flatpakref)
+            [ -f "$what" ] || die "no such file: $what"
+            # The file names its own remote; flatpak adds it if it is new.
+            "$FLATPAK" install --system -y --from "$what" ;;
+        *.flatpak)
+            [ -f "$what" ] || die "no such file: $what"
+            "$FLATPAK" install --system -y --bundle "$what" ;;
+        *)
+            fp_valid_ref "$what" || die "not a Flatpak app: $what"
+            "$FLATPAK" install --system -y --or-update "$remote" "$what" ;;
+    esac
+    log "done."
+}
+
+cmd_flatpak_remove() {
+    need_root
+    need_flatpak
+    local id ids=()
+    for id in "$@"; do
+        case "$id" in -*) die "unknown option: $id" ;; esac
+        fp_valid_ref "$id" || die "not a Flatpak app: $id"
+        ids+=("$id")
+    done
+    (( ${#ids[@]} > 0 )) || die "which app(s)?"
+    # Its settings and files (~/.var/app/ID) are kept, as apt keeps them.
+    "$FLATPAK" uninstall --system -y --app "${ids[@]}"
+    fp_drop_unused
+    log "removed: ${ids[*]}"
+}
+
+cmd_flatpak_update() {
+    need_root
+    need_flatpak
+    local id
+    for id in "$@"; do
+        case "$id" in -*) die "unknown option: $id" ;; esac
+        fp_valid_ref "$id" || die "not a Flatpak app: $id"
+    done
+    "$FLATPAK" update --system -y "$@"
+    fp_drop_unused
+    log "Flatpak apps are up to date."
+}
+
+# The bytes `flatpak uninstall --unused` would free. No root needed: flatpak
+# lists what it would remove and asks; the answer is no. Each part's size is
+# flatpak's own (flatpak info --show-size, in bytes). 0 when nothing is unused
+# or Flatpak is not there.
+cmd_flatpak_unused_size() {
+    have_flatpak || { echo 0; return 0; }
+    local total=0 name branch size
+    while IFS=$'\t' read -r name branch; do
+        size=$("$FLATPAK" info --system --show-size "$name" "$branch" 2>/dev/null | tr -dc '0-9')
+        [ -n "$size" ] && total=$(( total + size ))
+    done < <( { printf 'n\n' | LC_ALL=C.UTF-8 "$FLATPAK" uninstall --system --unused 2>/dev/null || true; } |
+              awk -F'\t' '$1 ~ /^ *[0-9]+\.$/ && $3 != "" { print $3 "\t" $4 }')
+    echo "$total"
+}
+
+cmd_flatpak_clean() {
+    need_root
+    have_flatpak || return 0
+    "$FLATPAK" uninstall --system -y --unused
+}
+
 main() {
     local cmd=${1:-status}
     [ $# -gt 0 ] && shift
@@ -844,8 +961,13 @@ main() {
         update) cmd_update ;;
         remove) cmd_remove "$@" ;;
         apt-pre-install) cmd_apt_pre_install ;;
+        flatpak-install) cmd_flatpak_install "$@" ;;
+        flatpak-remove) cmd_flatpak_remove "$@" ;;
+        flatpak-update) cmd_flatpak_update "$@" ;;
+        flatpak-unused-size) cmd_flatpak_unused_size ;;
+        flatpak-clean) cmd_flatpak_clean ;;
         ping) need_root ;;   # used by the GUI to ask for the password up front
-        -h|--help|help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' ;;
+        -h|--help|help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' ;;
         *) die "unknown command: $cmd (see: $PROG --help)" ;;
     esac
 }

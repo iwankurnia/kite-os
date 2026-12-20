@@ -72,6 +72,29 @@ export WLR_RENDERER_ALLOW_SOFTWARE="${WLR_RENDERER_ALLOW_SOFTWARE:-1}"
 # the ones both sessions share; after /usr/local/share (apps moved to an
 # external disk), before /usr/share.
 XDG_DATA_DIRS="/usr/local/share:/usr/share/kite/shell/xdg:/usr/share/kite/xdg:${XDG_DATA_DIRS:-/usr/share}"
+# Flatpak apps (Flathub, from App Centre): their launchers and icons, AFTER
+# Debian's, so an app that is in both opens Debian's and KiteOS's own icon
+# drawings still come first. Flatpak's /etc/profile.d/flatpak.sh puts them
+# in front when a login shell started us: taken out, then added at the end.
+# The user's own installation before the system one, as flatpak orders them.
+# A folder that is not there yet costs nothing: GLib's app list waits for it
+# without a timer (measured: no wake-ups) and sees it when flatpak makes it.
+kite_flatpak_user="${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports/share"
+kite_dirs=""
+kite_ifs=$IFS
+IFS=:
+set -f
+for kite_dir in $XDG_DATA_DIRS; do
+    case $kite_dir in
+        ""|"$kite_flatpak_user"|"$kite_flatpak_user/"|/var/lib/flatpak/exports/share|/var/lib/flatpak/exports/share/) continue ;;
+    esac
+    case ":$kite_dirs:" in *":$kite_dir:"*) continue ;; esac     # once each
+    kite_dirs="${kite_dirs:+$kite_dirs:}$kite_dir"
+done
+set +f
+IFS=$kite_ifs
+XDG_DATA_DIRS="$kite_dirs:$kite_flatpak_user:/var/lib/flatpak/exports/share"
+unset kite_dir kite_dirs kite_ifs kite_flatpak_user
 XDG_CONFIG_DIRS="/usr/share/kite/shell/xdg-config:/usr/share/kite/xdg-config:${XDG_CONFIG_DIRS:-/etc/xdg}"
 export XDG_DATA_DIRS XDG_CONFIG_DIRS
 

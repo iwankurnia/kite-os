@@ -136,5 +136,9 @@ kite-storage
 # Settings portal: dark/light reaches libadwaita apps and Brave/Electron live (owner, 2026-12-02; +48 MB installed)
 xdg-desktop-portal
 xdg-desktop-portal-gtk
+# Flatpak, for Flathub's apps in App Centre beside Debian's (owner, 2026-12-20:
+# Spotify, Zoom, Slack, Discord, Obsidian...); also a kite-storage dependency.
+# The Flathub remote comes with kite-storage (/etc/flatpak/remotes.d). ~8 MB installed.
+flatpak
 # Screen sharing in browser calls (Meet, Teams, Zoom) and screenshots through the portal (kite-shell; +136 KB)
 xdg-desktop-portal-wlr

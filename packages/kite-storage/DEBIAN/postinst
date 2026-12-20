@@ -6,5 +6,16 @@ if [ "$1" = configure ]; then
     # folder must exist before login, or the menu never looks inside it.
     mkdir -p /usr/local/share/applications
     command -v update-desktop-database >/dev/null && update-desktop-database -q /usr/share/applications || true
+    # Flathub for the whole computer (App Centre lists its apps beside
+    # Debian's). /etc/flatpak/remotes.d/flathub.flatpakrepo carries Flathub's
+    # address and signing key; flatpak adds a remote from there the first
+    # time root opens the system installation, and remembers that it did
+    # (xa.applied-remotes), so a Flathub that someone removed stays removed.
+    # Opening it here adds it now, offline (the ISO build, the installer, an
+    # update through kite-update): nothing is downloaded until App Centre
+    # opens.
+    if command -v flatpak >/dev/null; then
+        flatpak remotes --system >/dev/null 2>&1 || echo "kite-storage: could not add Flathub (flatpak remotes failed)" >&2
+    fi
 fi
 exit 0
