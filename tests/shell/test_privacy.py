@@ -534,16 +534,21 @@ def test_the_camera_app_shows_and_auto_brightness_does_not(proc):
     assert P.camera_holders(nodes, str(proc), SHELL_PID, script=CAMLIGHT) == ([900], True)
 
 
-def test_facial_recognition_shows_no_sign(proc):
+def test_facial_recognition_shows_no_sign(proc, monkeypatch):
     """Howdy runs as root: its files cannot be read, and as Windows for
-    Windows Hello the sign stays off."""
+    Windows Hello the sign stays off. (The fd folder is made unreadable by
+    a stand-in listdir: chmod does not stop root, which runs the tests in CI.)"""
     root_only = make_proc(proc, 950, "python3", ("/usr/bin/python3", "/lib/security/howdy/compare.py", "eyvan"),
                           ("/dev/video2",))
-    os.chmod(str(root_only / "fd"), 0)
-    try:
-        assert P.camera_holders(["/dev/video2"], str(proc), SHELL_PID, script=CAMLIGHT) == ([], False)
-    finally:
-        os.chmod(str(root_only / "fd"), 0o755)
+    closed = str(root_only / "fd")
+    real_listdir = os.listdir
+
+    def listdir(path="."):
+        if os.fspath(path) == closed:
+            raise PermissionError(13, "Permission denied", closed)
+        return real_listdir(path)
+    monkeypatch.setattr(os, "listdir", listdir)
+    assert P.camera_holders(["/dev/video2"], str(proc), SHELL_PID, script=CAMLIGHT) == ([], False)
     assert not hasattr(P, "FACE")
 
 
@@ -697,12 +702,14 @@ def test_a_camera_plugged_in_again_is_watched_again(tmp_path):
     IN_IGNORED); the new one under the same name is a new watch."""
     rig = Rig(tmp_path)
     old_wd = rig.inotify.wd(str(rig.nodes[0]))
+    held = open(str(rig.nodes[0]))                      # the app still holds the old node: its inode stays in use
     rig.nodes[0].unlink()
-    rig.nodes[0].write_text("")                         # the same name, a new node
+    rig.nodes[0].write_text("")                         # the same name, a new node (a new inode on any file system)
     rig.watch.on_events([(rig.watch.dir_wd, P.IN_CREATE, "video0")])
     rig.timers.advance(P.RESCAN_MS)
     new_wd = rig.inotify.wd(str(rig.nodes[0]))
     assert new_wd != old_wd and rig.watch.watches[new_wd] == str(rig.nodes[0])
+    held.close()
     rig.watch.on_events([(old_wd, P.IN_IGNORED, "")])   # the old one goes at last: the new one stays
     assert rig.watch.watches.get(new_wd) == str(rig.nodes[0])
     assert old_wd not in rig.watch.watches

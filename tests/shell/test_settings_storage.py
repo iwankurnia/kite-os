@@ -111,7 +111,9 @@ def test_scan_counts_a_hard_link_once(tmp_path):
     os.link(a, str(tmp_path / "d" / "b.bin"))
     seen = set()
     t = S.scan(str(tmp_path / "d"), seen=seen)
-    assert t.bytes[""] - os.lstat(str(tmp_path / "d")).st_blocks * 512 == blocks(a)
+    # the file once (the folder's own blocks may or may not be counted, as the
+    # file system reports them: overlayfs in CI differs from ext4 here)
+    assert blocks(a) <= t.bytes[""] <= blocks(a) + blocks(tmp_path / "d") < 2 * blocks(a)
     # a second scan sharing SEEN does not count it again
     t2 = S.scan(str(tmp_path / "d"), seen=seen)
     assert t2.files == 0
