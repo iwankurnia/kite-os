@@ -432,6 +432,7 @@ def test_apt_clean_helper_and_policy():
     assert "exec apt-get clean" in text and '"$#" -ne 0' in text
     policy = open(os.path.join(PKG, "usr", "share", "polkit-1", "actions", "org.kiteos.clean-apt.policy")).read()
     assert "/usr/lib/kite/kite-clean-apt" in policy and "<allow_active>auth_admin_keep</allow_active>" in policy
+    assert "<allow_any>auth_admin</allow_any>" in policy and "<allow_inactive>auth_admin</allow_inactive>" in policy
     import subprocess
     r = subprocess.run(["sh", helper, "extra"], capture_output=True)
     assert r.returncode == 2
