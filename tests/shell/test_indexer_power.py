@@ -28,6 +28,12 @@ FAKE = r'''
 import json, os, signal, sys
 from gi.repository import Gio, GLib
 LOG = sys.argv[1]
+MODE = LOG + ".mode"
+def mode():
+    try:
+        return open(MODE).read().strip()
+    except OSError:
+        return ""
 XML = """<node><interface name="org.freedesktop.Tracker3.Miner">
 <method name="GetStatus"><arg type="s" direction="out"/></method>
 <method name="Pause"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="i" direction="out"/></method>
@@ -36,7 +42,7 @@ XML = """<node><interface name="org.freedesktop.Tracker3.Miner">
 <method name="GetPauseDetails"><arg type="as" direction="out"/><arg type="as" direction="out"/></method>
 <signal name="Paused"/><signal name="Resumed"/>
 </interface></node>"""
-pauses, nxt = {}, [1]
+pauses, nxt, own_id = {}, [1], [0]
 def log(**what):
     with open(LOG, "a") as f:
         f.write(json.dumps(dict(pid=os.getpid(), **what)) + "\n")
@@ -44,8 +50,20 @@ def call(conn, sender, path, iface, method, params, inv):
     args = params.unpack()
     log(method=method, args=list(args))
     if method in ("Pause", "PauseForProcess"):
+        m = mode()
+        if m == "fail-once":
+            os.remove(MODE)
+            inv.return_dbus_error("org.freedesktop.Tracker3.Miner.Error", "not now")
+            return
         cookie = nxt[0]; nxt[0] += 1; pauses[cookie] = args
-        inv.return_value(GLib.Variant("(i)", (cookie,)))
+        if m == "slow":
+            # gives the name up at once (a newer indexer takes it), answers later
+            os.remove(MODE)
+            Gio.bus_unown_name(own_id[0])
+            log(method="unowned")
+            GLib.timeout_add(600, lambda: (inv.return_value(GLib.Variant("(i)", (cookie,))), False)[1])
+        else:
+            inv.return_value(GLib.Variant("(i)", (cookie,)))
     elif method == "Resume":
         if args[0] not in pauses:
             inv.return_dbus_error("org.freedesktop.Tracker3.Miner.Error", "Cookie not recognized to resume paused miner")
@@ -58,8 +76,8 @@ def call(conn, sender, path, iface, method, params, inv):
 loop = GLib.MainLoop()
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 bus.register_object("/org/freedesktop/Tracker3/Miner/Files", Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], call)
-Gio.bus_own_name_on_connection(bus, "org.freedesktop.LocalSearch3", Gio.BusNameOwnerFlags.NONE,
-                               lambda *a: log(method="owned"), lambda *a: loop.quit())
+own_id[0] = Gio.bus_own_name_on_connection(bus, "org.freedesktop.LocalSearch3", Gio.BusNameOwnerFlags.NONE,
+                                           lambda *a: log(method="owned"), lambda *a: None)
 GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (log(method="SIGTERM"), loop.quit(), False)[2])
 loop.run()
 '''
@@ -237,3 +255,35 @@ def test_switched_off_at_sign_in_it_is_never_started(world):
     f = follower(world)
     spin(lambda: False, 0.5)
     assert f.owner is None and calls(world) == []
+
+
+def test_a_failed_pause_is_tried_again(world):
+    """Review 2026-12-20: an error from Pause left the indexer running in
+    Battery saver for good."""
+    with open(str(world["log"]) + ".mode", "w") as f:
+        f.write("fail-once")
+    set_power(world, "saving")
+    f = follower(world)
+    assert spin(lambda: f.cookie is not None), "not paused after the first pause failed"
+    assert len(calls(world, "PauseForProcess")) == 2
+
+
+def test_a_reply_from_an_indexer_that_has_gone_is_ignored(world):
+    """Review 2026-12-20: a newer indexer took the name while a pause was on
+    its way to the old one: the new one must be paused too, and the old
+    one's late answer (its cookie) not kept."""
+    f = follower(world)
+    assert spin(lambda: f.owner is not None)
+    with open(str(world["log"]) + ".mode", "w") as fh:
+        fh.write("slow")
+    first = calls(world, "owned")[0]["pid"]
+    set_power(world, "saving")
+    assert spin(lambda: calls(world, "unowned"))              # the old one let go, answer pending
+    f.start_indexer()                                         # D-Bus starts a new one
+    assert spin(lambda: len(calls(world, "owned")) == 2)
+    assert spin(lambda: [c for c in calls(world, "PauseForProcess") if c["pid"] != first]), \
+        "the new indexer got no pause"
+    assert spin(lambda: f.cookie is not None and not f.busy)
+    spin(lambda: False, 0.8)                                  # the old one's late answer comes
+    assert f.cookie is not None and f.owner is not None
+    assert len([c for c in calls(world, "PauseForProcess") if c["pid"] != first]) == 1

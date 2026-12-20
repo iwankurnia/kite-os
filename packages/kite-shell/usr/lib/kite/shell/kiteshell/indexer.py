@@ -37,6 +37,7 @@ MINER_IFACE = "org.freedesktop.Tracker3.Miner"
 APP_NAME = "KiteOS"
 PAUSE_REASON = "Battery saver"
 START_DELAY = 30            # seconds after the shell starts
+RETRIES = 3                 # a refused pause is asked again this often, then left (logged)
 ENABLED_KEY = "search_index"
 DBUS_SERVICES = ("/usr/share/dbus-1/services/org.freedesktop.LocalSearch3.service",)
 
@@ -86,6 +87,7 @@ class Follower:
         self.busy = False              # a Pause or Resume call is on its way
         self.enabled = True
         self.started = False           # the start delay has passed
+        self.failures = 0              # pauses refused in a row by this indexer
 
     # ---- life ----
     def start(self):
@@ -181,6 +183,7 @@ class Follower:
     def on_appeared(self, _bus, _name, owner):
         self.owner = owner
         self.cookie = None             # a new indexer knows no old pause
+        self.failures = 0
         if self.started and not self.enabled:
             self.end_indexer()
             return
@@ -205,24 +208,36 @@ class Follower:
             self.miner_call("Resume", GLib.Variant("(i)", (cookie,)), self.on_resumed)
 
     def miner_call(self, method, args, done):
-        self.bus.call(SERVICE, MINER_PATH, MINER_IFACE, method, args, None,
-                      Gio.DBusCallFlags.NO_AUTO_START, 10000, None, done)
+        """METHOD on the indexer that runs now, by its unique name: the
+        answer belongs to that one; DONE(answer or None, for_owner)."""
+        owner = self.owner
 
-    def on_paused(self, bus, result):
-        self.busy = False
-        try:
-            self.cookie = bus.call_finish(result).unpack()[0]
-        except GLib.Error as e:
-            print("kite-shell: indexer: pause: %s" % e.message, flush=True)
-            return
-        self.apply_power()
+        def finished(bus, result):
+            try:
+                answer = bus.call_finish(result)
+            except GLib.Error as e:
+                print("kite-shell: indexer: %s: %s" % (method, e.message), flush=True)
+                answer = None
+            done(answer, owner)
+        self.bus.call(owner, MINER_PATH, MINER_IFACE, method, args, None,
+                      Gio.DBusCallFlags.NO_AUTO_START, 10000, None, finished)
 
-    def on_resumed(self, bus, result):
+    def on_paused(self, answer, owner):
         self.busy = False
-        try:
-            bus.call_finish(result)
-        except GLib.Error as e:          # it was restarted meanwhile: nothing to resume
-            print("kite-shell: indexer: resume: %s" % e.message, flush=True)
+        if owner != self.owner:
+            pass                         # an indexer that has gone: its cookie means nothing now
+        elif answer is not None:
+            self.cookie = answer.unpack()[0]
+            self.failures = 0
+        else:
+            self.failures += 1
+        # look again: a newer indexer, a change of mode while waiting, or a
+        # failed pause (tried again, up to RETRIES times in a row)
+        if self.failures <= RETRIES:
+            self.apply_power()
+
+    def on_resumed(self, answer, owner):
+        self.busy = False                # an error: it was restarted meanwhile, nothing to resume
         self.apply_power()
 
 
