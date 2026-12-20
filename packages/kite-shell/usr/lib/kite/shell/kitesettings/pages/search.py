@@ -81,10 +81,10 @@ class Page(BasePage):
 
         self.missing = widgets.note("")
         self.missing.set_no_show_all(True)
-        notes = widgets.note("Hidden files and folders, code checkouts (Git) and folders of downloaded code "
-                             "(node_modules) are always left out, and USB drives and memory cards are never "
-                             "indexed. In Battery saver indexing pauses; the first full look through your "
-                             "folders waits until the computer is plugged in.")
+        notes = widgets.note("Hidden files and folders and folders of downloaded code (node_modules) are "
+                             "always left out, and USB drives and memory cards are never indexed. In Battery "
+                             "saver indexing pauses; the first full look through your folders waits until the "
+                             "computer is plugged in.")
         self.body = widgets.column(self.missing, widgets.section("Find my files", files),
                                    widgets.section("Status", state), excluded, notes)
         self.parts = (files, state, excluded)

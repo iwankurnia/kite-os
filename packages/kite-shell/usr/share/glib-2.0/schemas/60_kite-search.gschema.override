@@ -31,9 +31,14 @@ ignored-files=['*~', '*.o', '*.la', '*.lo', '*.loT', '*.in', '*.m4', '*.rej', '*
 # Folders of downloaded code and build caches: thousands of files nobody
 # searches for, changing all the time.
 ignored-directories=['po', 'CVS', 'core-dumps', 'lost+found', 'node_modules', 'bower_components', '__pycache__', 'site-packages', 'venv', '.venv', '.tox', '.gradle', '.mypy_cache', '.pytest_cache']
-# A folder holding one of these is left out with everything in it: code
-# checkouts (git, Mercurial, Subversion) and caches marked with CACHEDIR.TAG.
-ignored-directories-with-content=['.trackerignore', '.git', '.hg', '.svn', '.nomedia', 'CACHEDIR.TAG']
+# A folder holding one of these is left out with everything in it: a folder
+# left out in Settings > Search (.trackerignore), media folders marked
+# .nomedia and caches marked with CACHEDIR.TAG. Not .git, .hg or .svn
+# (upstream's list has .git and .hg): as in Windows, a folder kept in git is
+# searched (Notes' synced folder, an Obsidian vault, a dotfiles repo at ~/.git
+# that would otherwise hide the whole home folder in Enhanced); the hidden
+# .git folder itself is left out like every hidden folder.
+ignored-directories-with-content=['.trackerignore', '.nomedia', 'CACHEDIR.TAG']
 
 # What is read inside files: the text of documents (PDF, office files, e-books)
 # and of these plain text files, up to 1 MiB of text per file (upstream's

@@ -108,8 +108,13 @@ def test_override_compiles_strictly_and_sets_windows_like_defaults(tmp_path, rea
     assert miner["throttle"] == 0 and miner["low-disk-space-limit"] == 5
     for folder in ("node_modules", "__pycache__", ".venv"):
         assert folder in miner["ignored-directories"]
-    for marker in (".git", ".trackerignore", "CACHEDIR.TAG", ".nomedia"):
+    for marker in (".trackerignore", "CACHEDIR.TAG", ".nomedia"):
         assert marker in miner["ignored-directories-with-content"]
+    # Windows-like (review 2026-12-20): a folder kept in git (Notes' synced
+    # folder, an Obsidian vault, a dotfiles repo at ~/.git) is still searched;
+    # the hidden .git folder itself is left out as every hidden folder is
+    for vcs in (".git", ".hg", ".svn"):
+        assert vcs not in miner["ignored-directories-with-content"], vcs
     assert "*.swp" in miner["ignored-files"] and "*~" in miner["ignored-files"]
     extract = keys["org.freedesktop.Tracker3.Extract"]
     assert extract["max-bytes"] == 1048576
