@@ -35,6 +35,9 @@ jobs:
     runs-on: ubuntu-24.04
     container: debian:trixie
     steps:
+      # tracker-extract: the indexer's own GSettings schemas, which Start's file
+      # search override is compiled against (tests/shell/test_settings_search.py);
+      # libglib2.0-bin: glib-compile-schemas for it.
       - name: Install test tools
         run: |
           apt-get update
@@ -44,7 +47,8 @@ jobs:
             gir1.2-gdkpixbuf-2.0 gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 gir1.2-gtksessionlock-0.1 \
             gir1.2-libxfce4windowing-0.0 gir1.2-nm-1.0 gir1.2-upowerglib-1.0 gir1.2-dbusmenu-gtk3-0.4 \
             gir1.2-accountsservice-1.0 gir1.2-vte-2.91 gir1.2-gtksource-4 librsvg2-common \
-            gir1.2-poppler-0.18 python3-cryptography rsync
+            gir1.2-poppler-0.18 python3-cryptography rsync \
+            libglib2.0-bin tracker-extract
       - uses: actions/checkout@v5
       - name: Tests
         run: |

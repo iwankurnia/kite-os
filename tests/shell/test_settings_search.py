@@ -97,6 +97,9 @@ def need_compiler():
 def test_override_compiles_strictly_and_sets_windows_like_defaults(tmp_path, real):
     need_compiler()
     if real and not all(os.path.exists(os.path.join(SYSTEM, n)) for n in REAL):
+        # CI installs tracker-extract for this (.github/workflows/build-iso.yml):
+        # there a missing schema is a failure, not a skip
+        assert not os.environ.get("CI"), "CI must install tracker-extract for the indexer's schemas"
         pytest.skip("the indexer's schemas are not installed here")
     keys = read_keys(compile_dir(tmp_path, real))
     miner = keys["org.freedesktop.Tracker3.Miner.Files"]
