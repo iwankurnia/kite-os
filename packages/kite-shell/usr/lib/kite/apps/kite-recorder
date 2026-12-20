@@ -23,7 +23,6 @@ time moves once a second (kiteapps/ticker.py).
 """
 import os
 import sys
-import time
 import warnings
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
