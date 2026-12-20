@@ -37,6 +37,7 @@ PRGNAME = "kite-recorder"
 RECORDER_CSS = os.environ.get("KITE_RECORDER_CSS", "/usr/share/kite/apps/recorder.css")
 SHELL_DIR = os.environ.get("KITE_SHELL_DIR", "/usr/lib/kite/shell")
 SIDE_WIDTH = 280
+STOP_LIMIT = 5                  # s Stop and save waits for the file to be finished
 BAR_W, BAR_GAP = 3, 2           # the level meter's bars, px
 
 
@@ -645,10 +646,24 @@ def make_app():
         def toggle_record(self):
             st = self.state()
             if st in (rd.RECORDING, rd.PAUSED):
-                self.engine.stop()
-                self._show_state()
+                self.stop_recording()
             elif st == rd.IDLE:
                 self.start_recording()
+
+        def stop_recording(self):
+            """Stop and save: the file is finished when GStreamer says so (end
+            of stream); if that has not come after STOP_LIMIT seconds, it is
+            finished anyway (a WAV's header set from its length) so the window
+            is never stuck at Saving."""
+            self.engine.stop()
+            self._show_state()
+            engine = self.engine
+            GLib.timeout_add_seconds(STOP_LIMIT, lambda: (self._stop_overdue(engine), False)[1])
+
+        def _stop_overdue(self, engine):
+            if engine is self.engine and engine.state == rd.STOPPING:
+                print("kite-recorder: no end of stream after %d s: finished as it is" % STOP_LIMIT, file=sys.stderr)
+                engine.finish_now(timeout=0)
 
         def start_recording(self):
             from kiteapps import recorder
@@ -860,8 +875,7 @@ def make_app():
             stop_it, _close = rd.close_answer("stop" if answer == Gtk.ResponseType.OK else "keep")
             if stop_it and self.engine is not None:
                 self.close_after = True
-                self.engine.stop()
-                self._show_state()
+                self.stop_recording()
             return True
 
         def _destroyed(self, *_):
@@ -870,8 +884,12 @@ def make_app():
             if self.player is not None:
                 self.player.close()
                 self.player = None
-            if self.engine is not None:             # the app is quitting: finish the file
-                self.engine.stop()
+            if self.engine is not None:
+                # the app is quitting (sign-out: the host destroys its windows
+                # and its main loop ends): finish the file here and now
+                engine, self.engine = self.engine, None
+                engine.on_done = engine.on_error = engine.on_level = None
+                engine.finish_now()
             if self.monitor is not None:
                 self.monitor.cancel()
 

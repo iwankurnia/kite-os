@@ -131,6 +131,35 @@ class Engine:
         self.set_levels(False)
         self.pipeline.send_event(Gst.Event.new_eos())
 
+    def finish_now(self, timeout=2.0):
+        """Finish the file at once, with no main loop to come (the window is
+        going: sign-out, the app host told to stop): end-of-stream is sent
+        and waited for on the bus for up to TIMEOUT seconds, so the encoder
+        writes its last frames and a WAV its header. If it does not come in
+        time, the pipeline is stopped all the same and a WAV's header is set
+        from its length. Then on_done(path)."""
+        if self.pipeline is None or self.state not in (rd.RECORDING, rd.PAUSED, rd.STOPPING):
+            return
+        if self.state != rd.STOPPING:
+            self.state = rd.STOPPING
+            self.set_levels(False)
+            self.pipeline.send_event(Gst.Event.new_eos())
+        msg = self.pipeline.get_bus().timed_pop_filtered(int(max(0.0, timeout) * Gst.SECOND),
+                                                         Gst.MessageType.EOS | Gst.MessageType.ERROR)
+        if msg is not None and msg.type == Gst.MessageType.ERROR:
+            err, _debug = msg.parse_error()
+            print("kite-recorder: %s" % err.message, file=sys.stderr)
+        self.close()
+        self.state = rd.IDLE
+        if os.path.isfile(self.path):
+            if os.path.getsize(self.path) == 0:
+                os.unlink(self.path)
+            elif self.path.endswith(".wav"):
+                rd.repair_wav(self.path)          # a no-op when the header was written
+        rd.clear_note()
+        if self.on_done:
+            self.on_done(self.path)
+
     def set_levels(self, on):
         self.level.set_property("post-messages", bool(on) and self.state == rd.RECORDING)
 

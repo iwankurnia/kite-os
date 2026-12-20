@@ -193,3 +193,53 @@ def test_pause_leaves_no_gap(tmp_path, fmt):
         biggest = max(abs(mono[i + 1] - mono[i]) for i in range(len(mono) - 1))
         # a 440 Hz sine at 0.3 moves at most ~570 a sample; a hard join would jump further
         assert biggest < 700, biggest
+
+
+# ------------------------------------------------- review fixes (2026-12-20) --
+def run_for(ms):
+    from gi.repository import GLib
+    loop = GLib.MainLoop()
+    GLib.timeout_add(ms, loop.quit)
+    loop.run()
+
+
+@pytest.mark.skipif(not gst_has("audiotestsrc", "lamemp3enc", "opusenc", "oggmux", "wavenc", "level"),
+                    reason="GStreamer's plug-ins are not here")
+@pytest.mark.parametrize("fmt", ["wav", "mp3", "opus"])
+def test_finishing_without_a_main_loop_saves_a_whole_file(tmp_path, fmt):
+    """Sign-out during a recording: the window goes and the main loop with
+    it; the file is finished at once (EOS waited for on the bus)."""
+    import gi
+    gi.require_version("GstPbutils", "1.0")
+    from gi.repository import Gst, GstPbutils
+    from kiteapps import recorder
+    path = str(tmp_path / ("t" + rd.EXT[fmt]))
+    eng = recorder.Engine(path, fmt, "high", source="audiotestsrc is-live=true wave=sine volume=0.3")
+    assert eng.start()
+    run_for(800)
+    eng.finish_now()                       # no main loop runs after this
+    assert eng.state == rd.IDLE and not os.path.exists(rd.state_path())
+    seconds = GstPbutils.Discoverer.new(5 * Gst.SECOND).discover_uri("file://" + path).get_duration() / Gst.SECOND
+    assert 0.5 < seconds < 1.2, seconds
+    if fmt == "wav":
+        with wave.open(path) as w:
+            assert w.getnframes() > 0
+        assert not rd.repair_wav(path)     # the header was already right
+
+
+@pytest.mark.skipif(not gst_has("audiotestsrc", "wavenc", "level"), reason="GStreamer's plug-ins are not here")
+def test_a_stop_that_never_finishes_is_given_up_and_repaired(tmp_path):
+    """No end-of-stream in time (finish_now with no wait): the pipeline is
+    stopped, the WAV's header set from its length, the note cleared."""
+    from kiteapps import recorder
+    path = str(tmp_path / "t.wav")
+    done = []
+    eng = recorder.Engine(path, "wav", "high", source="audiotestsrc is-live=true volume=0.3",
+                          on_done=done.append)
+    assert eng.start()
+    run_for(600)
+    eng.finish_now(timeout=0)
+    assert eng.state == rd.IDLE and done == [path] and not os.path.exists(rd.state_path())
+    with wave.open(path) as w:
+        frames = w.getnframes()
+        assert frames > 0 and abs(frames * w.getsampwidth() * w.getnchannels() - (os.path.getsize(path) - 44)) <= 4
