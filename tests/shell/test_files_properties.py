@@ -278,3 +278,36 @@ def test_policy_names_the_helper_and_asks_every_time():
     assert text.count("<allow_active>auth_admin</allow_active>") == 1
     assert "<allow_active>auth_admin_keep" not in text
     assert os.access(HELPER, os.X_OK)
+
+
+# ------------------------------------------------------------ icon search --
+
+def _icon_search():
+    """search_words and icon_matches from properties.py, read without
+    importing GTK."""
+    import ast
+    path = os.path.join(LIB, "apps", "kitefiles", "properties.py")
+    with open(path, encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    keep = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("search_words", "icon_matches")]
+    space = {}
+    exec(compile(ast.Module(body=keep, type_ignores=[]), path, "exec"), space)
+    return space["search_words"], space["icon_matches"]
+
+
+def test_icon_search_matches_parts_of_names():
+    words, matches = _icon_search()
+    assert words("  Whats-App ") == ["whats", "app"]
+    assert matches("whatsapp", words("whats app"))
+    assert matches("folder-documents", words("doc fold"))
+    assert matches("folder-documents", words("FOLDER_doc"))
+    assert not matches("folder-music", words("doc"))
+    assert matches("anything", words(""))                   # nothing typed: every icon
+
+
+def test_icon_dialog_has_the_search():
+    with open(os.path.join(LIB, "apps", "kitefiles", "properties.py"), encoding="utf-8") as f:
+        text = f.read()
+    body = text[text.index("def pick_icon("):]
+    assert 'search_entry("Search icons")' in body
+    assert "set_filter_func" in body and "No icons match" in body

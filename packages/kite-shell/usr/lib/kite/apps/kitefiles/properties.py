@@ -1149,6 +1149,18 @@ def theme_icons(context):
     return out
 
 
+def search_words(text):
+    """What was typed in the icon search, as lower-case words."""
+    return text.lower().replace("-", " ").replace("_", " ").split()
+
+
+def icon_matches(name, words):
+    """Every word is somewhere in the icon's name ("whats app" finds
+    "whatsapp", "doc fold" finds "folder-documents"); no words: all."""
+    flat = name.lower()
+    return all(w in flat for w in words)
+
+
 def pick_icon(parent, context, current):
     """Windows' Change Icon: a grid of the theme's icons in CONTEXT, or a
     picture of your own. Returns ("name", icon name), ("file", uri) or
@@ -1179,9 +1191,43 @@ def pick_icon(parent, context, current):
         grid.add(child)
         if name == current:
             chosen = child
+    search = kiteui.search_entry("Search icons")
+    area.pack_start(search, False, False, 0)
+    none = kiteui.label("No icons match.", "kite-muted", xalign=0.5)
+    none.set_no_show_all(True)
+    none.set_vexpand(True)
+    words = []
+
+    def visible(child):
+        return icon_matches(child.icon_name, words)
+
+    def refilter(_entry):
+        words[:] = search_words(search.get_text())
+        grid.invalidate_filter()
+        shown = [c for c in grid.get_children() if visible(c)]
+        none.set_visible(not shown)
+        for c in grid.get_selected_children():     # a hidden icon can't stay the choice
+            if not visible(c):
+                grid.unselect_child(c)
+
+    def first(_entry):
+        """Enter in the search: the icon already chosen, or else the first
+        one the search shows."""
+        if not grid.get_selected_children():
+            shown = [c for c in grid.get_children() if visible(c)]
+            if not shown:
+                return
+            grid.select_child(shown[0])
+        d.response(Gtk.ResponseType.OK)
+    grid.set_filter_func(visible)
+    search.connect("search-changed", refilter)
+    search.connect("activate", first)
     scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
     scroller.set_size_request(-1, 280)
-    scroller.add(grid)
+    stack = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    stack.pack_start(grid, False, False, 0)
+    stack.pack_start(none, True, True, 0)
+    scroller.add(stack)
     area.pack_start(kiteui.card_box(scroller, 4), True, True, 0)
     picture = kiteui.pill_button("Choose a picture…", icon="image-x-generic-symbolic", flat=True)
     picture.set_halign(Gtk.Align.START)
@@ -1210,6 +1256,7 @@ def pick_icon(parent, context, current):
     d.show_all()
     if chosen is not None:
         grid.select_child(chosen)
+    search.grab_focus()
     r = d.run()
     selected = grid.get_selected_children()
     d.destroy()
