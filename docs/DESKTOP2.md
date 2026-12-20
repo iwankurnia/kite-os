@@ -732,7 +732,9 @@ before and after are in that file ("After the shared app host").
 - **Which apps**: Files, Text Editor, Calculator, Screenshot, Edit
   launcher, Settings, Clock and Sound Recorder (2026-12-20; Clock's alarms ring
   through systemd user timers that run `kite-clock --ring` on its own, never in
-  the host). **Not** Preview (it replaced Images on 2026-12-03 and runs as its
+  the host). Those alarm units (`kite-clock-alarm-*.timer` and `.service`) live in
+  `~/.config/systemd/user`, written by Clock, and stay there if kite-shell is
+  removed (each would then fail to start, harmlessly; delete them by hand). **Not** Preview (it replaced Images on 2026-12-03 and runs as its
   own process: Poppler reads PDFs, and a damaged file that crashes it must not
   take the host's other windows with it; see `docs/PREVIEW.md`), Terminal (VTE and the shells in it: a crash of the host
   would end every running shell, and its shells would get the host's

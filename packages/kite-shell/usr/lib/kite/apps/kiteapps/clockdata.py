@@ -38,6 +38,8 @@ import os
 import re
 import shutil
 import subprocess
+import queue
+import threading
 import time
 import unicodedata
 import uuid
@@ -129,18 +131,21 @@ def load(path=None):
     data = common.load_json(path or settings_path(), {})
     if not isinstance(data, dict):
         data = {}
-    alarms = [clean_alarm(a) for a in data.get("alarms") or [] if isinstance(a, dict)]
+    # A file edited by hand or half written: a bad entry is left out, never
+    # a crash (Clock would not open and no alarm would ring).
+    alarms = _cleaned(data.get("alarms"), clean_alarm)
     if "timers" in data:
-        timers = [clean_timer(t) for t in data.get("timers") or [] if isinstance(t, dict)]
+        timers = _cleaned(data.get("timers"), clean_timer)
     else:                                       # the first start: Windows' four timers
         timers = [new_timer(s, n) for s, n in DEFAULT_TIMERS]
     sw = data.get("stopwatch") if isinstance(data.get("stopwatch"), dict) else {}
+    laps = sw.get("laps") if isinstance(sw.get("laps"), list) else []
     stopwatch = {"started": _num(sw.get("started")), "elapsed": max(0.0, _num(sw.get("elapsed")) or 0.0),
-                 "laps": [float(x) for x in sw.get("laps") or [] if isinstance(x, (int, float))]}
+                 "laps": [float(x) for x in laps if _num(x) is not None]}
     cities = [{"zone": c["zone"], "name": str(c.get("name") or city_of_zone(c["zone"]))}
-              for c in data.get("cities") or [] if isinstance(c, dict) and valid_zone(c.get("zone"))]
-    snoozed = {k: v for k, v in (data.get("snoozed") or {}).items()
-               if isinstance(v, dict) and _num(v.get("until"))}
+              for c in _list(data.get("cities")) if isinstance(c, dict) and valid_zone(c.get("zone"))]
+    raw = data.get("snoozed") if isinstance(data.get("snoozed"), dict) else {}
+    snoozed = {str(k): v for k, v in raw.items() if isinstance(v, dict) and _num(v.get("until"))}
     tab = data.get("tab") if data.get("tab") in ("timer", "alarm", "stopwatch", "world") else "alarm"
     return {"alarms": alarms, "timers": timers, "stopwatch": stopwatch, "cities": cities,
             "snoozed": snoozed, "tab": tab}
@@ -150,6 +155,22 @@ def save(data, path=None):
     common.save_json(path or settings_path(), data)
 
 
+def _list(value):
+    return value if isinstance(value, list) else []
+
+
+def _cleaned(items, clean):
+    out = []
+    for item in _list(items):
+        if not isinstance(item, dict):
+            continue
+        try:
+            out.append(clean(item))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 def _num(value):
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
@@ -157,11 +178,11 @@ def _num(value):
 def clean_alarm(a):
     sound = a.get("sound") if a.get("sound") in dict(SOUNDS) else DEFAULT_SOUND
     snooze = a.get("snooze") if a.get("snooze") in dict(SNOOZES) else DEFAULT_SNOOZE
-    days = sorted({int(d) for d in a.get("days") or [] if isinstance(d, int) and 0 <= d <= 6})
+    days = sorted({int(d) for d in _list(a.get("days")) if isinstance(d, int) and 0 <= d <= 6})
     ident = str(a.get("id") or new_id())
     if not re.fullmatch(r"[0-9a-f]{1,32}", ident):
         ident = new_id()
-    return {"id": ident, "hour": min(23, max(0, int(a.get("hour") or 0))),
+    return {"id": ident, "hour": min(23, max(0, int(a.get("hour") or 0))),            # ValueError: left out
             "minute": min(59, max(0, int(a.get("minute") or 0))), "name": str(a.get("name") or "Alarm"),
             "days": days, "sound": sound, "snooze": snooze, "on": bool(a.get("on"))}
 
@@ -325,16 +346,26 @@ def timer_text(alarm):
                unit_base(alarm["id"])))
 
 
+def unit_word(text):
+    """TEXT as one word of a unit file's ExecStart= or Environment=: % and $
+    doubled (systemd's specifiers and variables), in double quotes when it
+    has a space, a quote or a backslash."""
+    text = str(text).replace("%", "%%").replace("$", "$$")
+    if any(c in text for c in " \t\"'\\"):
+        text = '"%s"' % text.replace("\\", "\\\\").replace('"', '\\"')
+    return text
+
+
 def service_text(alarm, env=None):
     env = os.environ if env is None else env
     extra = ""
     # a checkout, or a different settings folder (a test): the ring must read the same settings
     if env.get("XDG_CONFIG_HOME"):
-        extra += "Environment=XDG_CONFIG_HOME=%s\n" % env["XDG_CONFIG_HOME"].replace("%", "%%")
+        extra += "Environment=%s\n" % unit_word("XDG_CONFIG_HOME=" + env["XDG_CONFIG_HOME"])
     return ("# Written by KiteOS Clock: change it in Clock, not here.\n"
             "[Unit]\nDescription=KiteOS Clock: ring the alarm %s\n\n"
             "[Service]\nType=exec\n%sExecStart=%s --ring alarm %s\n"
-            % (_quote(alarm["name"]), extra, PROGRAM, alarm["id"]))
+            % (_quote(alarm["name"]), extra, unit_word(PROGRAM), alarm["id"]))
 
 
 def wanted_units(alarms, env=None):
@@ -390,9 +421,16 @@ def sync_units(alarms, run=subprocess.run, env=None):
         for name in os.listdir(folder):
             if name.startswith(UNIT_PREFIX) and name.endswith((".timer", ".service")):
                 have.add(name.rsplit(".", 1)[0])
+    # Changed: its files say something else, or it never got going (an
+    # enable or a start that failed: no user manager yet, a timeout, the app
+    # closed half-way, a home folder restored without the links): no link
+    # in timers.target.wants, or no stamp (systemd makes a Persistent=
+    # timer's stamp when it starts it). Checked on disk, no systemctl.
     changed = sorted(n for n, (t, s) in want.items()
                      if _read(os.path.join(folder, n + ".timer")) != t
-                     or _read(os.path.join(folder, n + ".service")) != s)
+                     or _read(os.path.join(folder, n + ".service")) != s
+                     or not os.path.lexists(os.path.join(folder, "timers.target.wants", n + ".timer"))
+                     or not os.path.exists(os.path.join(stamps, "stamp-%s.timer" % n)))
     removed = sorted(have - set(want))
     ok = True
     if removed:
@@ -452,6 +490,44 @@ def cancel(unit, run=subprocess.run):
         systemctl(["stop", unit + ".timer"], run)
 
 
+class SerialWorker:
+    """One thread for every systemctl and systemd-run call of an app, in the
+    order they were asked for: a timer's cancel always runs before the next
+    start's schedule (two threads could run them the other way round).
+    run(work, done) runs WORK() there and DONE(result) through POST (the
+    app's GLib.idle_add); the thread starts on the first job and waits on
+    its queue (no polling)."""
+
+    def __init__(self, post):
+        self.post = post
+        self.jobs = queue.Queue()
+        self.thread = None
+
+    def run(self, work, done=None):
+        self.jobs.put((work, done))
+        if self.thread is None:
+            self.thread = threading.Thread(target=self._loop, daemon=True)
+            self.thread.start()
+
+    def _loop(self):
+        while True:
+            work, done = self.jobs.get()
+            try:
+                result = work()
+            except Exception as e:              # noqa: BLE001 - one job never stops the others
+                print("kite-clock: %s" % e)
+                result = None
+            if done is not None:
+                self.post(done, result)
+            self.jobs.task_done()
+
+    def wait(self, seconds=None):
+        """For tests: until every job so far has run."""
+        end = time.time() + (seconds or 0)
+        while self.jobs.unfinished_tasks and (seconds is None or time.time() < end):
+            time.sleep(0.01)
+
+
 def have_systemd():
     return bool(shutil.which("systemctl") and shutil.which("systemd-run"))
 
@@ -492,8 +568,20 @@ def timer_start(timer, now):
     if left <= 0:
         left = timer["total"]
     timer["deadline"] = now + left
-    timer["unit"] = "%s%s-%d" % (TIMER_PREFIX, timer["id"], int(timer["deadline"]))
+    # a name of its own for each start: a pause and a start within the same
+    # second must not stop and start one unit name in a race
+    timer["unit"] = "%s%s-%s" % (TIMER_PREFIX, timer["id"], new_id())
     return timer["deadline"]
+
+
+def schedule_failed(timer, unit, now):
+    """The transient unit UNIT of TIMER could not be made: the timer is
+    paused where it is (shown so, never as running with nothing to ring it),
+    unless another start has replaced it since. True when it was paused."""
+    if timer.get("unit") != unit or not timer.get("deadline"):
+        return False
+    timer_pause(timer, now)
+    return True
 
 
 def timer_pause(timer, now):

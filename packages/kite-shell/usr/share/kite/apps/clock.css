@@ -51,3 +51,4 @@ button.kite-round.large { min-width: 48px; min-height: 48px; border-radius: 6px;
 spinbutton.kite-clock-wheel { font-size: 20pt; font-weight: 600; }
 spinbutton.kite-clock-wheel entry { min-width: 64px; }
 .kite-clock-wheel-colon { font-size: 20pt; font-weight: 600; color: @kite_muted; }
+.kite-clock-problem { color: @kite_danger_text; }

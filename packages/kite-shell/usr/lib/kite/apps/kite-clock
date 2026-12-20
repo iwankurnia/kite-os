@@ -120,6 +120,10 @@ def make_app():
             self.monitor = Gio.File.new_for_path(self.path).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None)
             self.monitor.connect("changed", self._changed)
             self.twelve = clockring.twelve_hours()
+            # every systemctl and systemd-run call, one after another (a timer's
+            # cancel before its next start's schedule), off the main loop
+            self.worker = cd.SerialWorker(lambda fn, result: GLib.idle_add(lambda: (fn(result), False)[1]))
+            self.failed_timers = set()        # their unit could not be made: the card says so
 
         def save(self):
             try:
@@ -150,11 +154,11 @@ def make_app():
                 return
             self.sync_busy = True
             alarms = [dict(a) for a in self.data["alarms"]]
-            kiteui.run_async(lambda: cd.sync_units(alarms), self._synced, self._sync_failed)
+            self.worker.run(lambda: cd.sync_units(alarms), self._synced)
 
         def _synced(self, result):
             self.sync_busy = False
-            ok = bool(result[2])
+            ok = bool(result and result[2])
             if ok != self.sync_ok:
                 self.sync_ok = ok
                 self.emit("sync")
@@ -162,13 +166,8 @@ def make_app():
                 self.sync_again = False
                 self.sync_alarms()
 
-        def _sync_failed(self, e):
-            print("kite-clock: alarms: %s" % e, file=sys.stderr)
-            self._synced(([], [], False))
-            return False
-
-        def run_later(self, work):
-            kiteui.run_async(work)
+        def run_later(self, work, done=None):
+            self.worker.run(work, done)
 
     # ------------------------------------------------------------- dialogs --
     def dialog(parent, title, ok_label):
@@ -359,6 +358,12 @@ def make_app():
             buttons.pack_start(self.play, False, False, 0)
             buttons.pack_start(self.reset, False, False, 0)
             self.pack_start(buttons, False, False, 0)
+            self.problem = kiteui.label("Could not start: the system's timers are not available.",
+                                        "kite-small", "kite-clock-problem", wrap=True, xalign=0.5)
+            self.problem.set_justify(Gtk.Justification.CENTER)
+            self.problem.set_max_width_chars(26)          # it wraps inside the card, never widens it
+            self.problem.set_no_show_all(True)
+            self.pack_start(self.problem, False, False, 0)
             self.fraction = 1.0
 
         def show_timer(self, timer, now):
@@ -372,6 +377,8 @@ def make_app():
                                                      else "media-playback-start-symbolic", Gtk.IconSize.BUTTON)
             self.play.set_tooltip_text("Pause" if running else "Start")
             self.reset.set_sensitive(state != "idle")
+            failed = self.timer_id in self.page.store.failed_timers
+            self.problem.set_visible(failed)
             self.ring.queue_draw()
 
         def _draw(self, area, cr):
@@ -482,14 +489,26 @@ def make_app():
                 unit = cd.timer_pause(t, now)
                 self.store.run_later(lambda: cd.cancel(unit))
             else:
+                self.store.failed_timers.discard(timer_id)
                 deadline = cd.timer_start(t, now)
                 unit, name = t["unit"], t["name"]
                 self.store.run_later(lambda: cd.schedule(unit, deadline, "timer", timer_id,
-                                                         "KiteOS Clock: timer %s" % name))
+                                                         "KiteOS Clock: timer %s" % name),
+                                     lambda ok: ok or self._not_scheduled(timer_id, unit))
             self.store.save()
             self.refresh()
 
+        def _not_scheduled(self, timer_id, unit):
+            """Its ring could not be set up (no user manager): paused, and the
+            card says why, rather than running with nothing to ring it."""
+            t = cd.find(self.store.data["timers"], timer_id)
+            if t is not None and cd.schedule_failed(t, unit, time.time()):
+                self.store.failed_timers.add(timer_id)
+                self.store.save()
+                self.refresh()
+
         def reset(self, timer_id):
+            self.store.failed_timers.discard(timer_id)
             t = cd.find(self.store.data["timers"], timer_id)
             if t is None:
                 return

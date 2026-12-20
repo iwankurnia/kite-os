@@ -164,7 +164,7 @@ def test_sync_writes_enables_and_removes(sandbox):
     stamps.mkdir(parents=True)
     old_stamp = stamps / ("stamp-kite-clock-alarm-%s.timer" % a["id"])
     old_stamp.write_text("")
-    run = FakeRun()
+    run = EnablingRun(units)
     changed, removed, ok = cd.sync_units([a, b], run=run)
     name = "kite-clock-alarm-" + a["id"]
     assert ok and changed == [name] and removed == []
@@ -174,17 +174,19 @@ def test_sync_writes_enables_and_removes(sandbox):
     assert run.calls == [["systemctl", "--user", "daemon-reload"],
                          ["systemctl", "--user", "enable", name + ".timer"],
                          ["systemctl", "--user", "restart", name + ".timer"]]
-    # nothing changed: nothing is run
+    # nothing changed (enabled, and started: systemd made its stamp): nothing is run
+    old_stamp.write_text("")
     run2 = FakeRun()
     assert cd.sync_units([a, b], run=run2) == ([], [], True) and run2.calls == []
     # a new time: written again and restarted
     a["hour"] = 6
-    run3 = FakeRun()
+    run3 = EnablingRun(units)
     assert cd.sync_units([a, b], run=run3)[0] == [name]
     assert "OnCalendar=Mon *-*-* 06:00:00" in (units / (name + ".timer")).read_text()
     # switched off: stopped, disabled, files and stamp and link gone
-    (units / "timers.target.wants").mkdir()
-    (units / "timers.target.wants" / (name + ".timer")).symlink_to(units / (name + ".timer"))
+    (units / "timers.target.wants").mkdir(exist_ok=True)
+    if not os.path.lexists(units / "timers.target.wants" / (name + ".timer")):
+        (units / "timers.target.wants" / (name + ".timer")).symlink_to(units / (name + ".timer"))
     old_stamp.write_text("")
     a["on"] = False
     run4 = FakeRun()
@@ -244,10 +246,10 @@ def test_timer_life():
     t = cd.new_timer(180, "Tea")
     assert cd.timer_state(t, 0) == "idle" and cd.timer_left(t, 0) == 180
     deadline = cd.timer_start(t, 1000.0)
-    assert deadline == 1180.0 and t["unit"] == "kite-clock-timer-%s-1180" % t["id"]
+    assert deadline == 1180.0 and t["unit"].startswith("kite-clock-timer-%s-" % t["id"])
     assert cd.timer_state(t, 1100) == "running" and cd.timer_left(t, 1100.5) == 79.5
     unit = cd.timer_pause(t, 1100.5)
-    assert unit.endswith("-1180") and t["unit"] == "" and t["left"] == 79.5
+    assert unit.startswith("kite-clock-timer-") and t["unit"] == "" and t["left"] == 79.5
     assert cd.timer_state(t, 5000) == "paused" and cd.timer_left(t, 5000) == 79.5
     assert cd.timer_start(t, 2000.0) == 2079.5                       # from where it was paused
     assert cd.timer_state(t, 2080) == "done" and cd.timer_left(t, 2080) == 0
@@ -459,3 +461,128 @@ def test_alarm_sounds_are_made_here_and_loop_short():
             seconds = w.getnframes() / w.getframerate()
             assert w.getnchannels() == 1 and 1.5 < seconds < 3.0
     assert cd.sound_file("nonsense").endswith("alarm-chimes.wav")
+
+
+# ------------------------------------------------- review fixes (2026-12-20) --
+def test_each_start_of_a_timer_gets_its_own_unit():
+    """Paused and started again within a second: the old and new transient
+    units must not share a name (the cancel of one stopped the other)."""
+    t = cd.new_timer(60, "Tea")
+    cd.timer_start(t, 1000.3)
+    first = cd.timer_pause(t, 1000.5)
+    cd.timer_start(t, 1000.8)
+    assert t["unit"] != first and t["unit"].startswith(cd.TIMER_PREFIX + t["id"] + "-")
+
+
+def test_systemd_calls_run_in_order_on_one_worker():
+    """A cancel always runs before the schedule that follows it."""
+    import threading
+    import time as _time
+    done = []
+    order = []
+    w = cd.SerialWorker(post=lambda fn, *a: fn(*a))
+
+    def slow_cancel():
+        _time.sleep(0.2)
+        order.append("cancel")
+
+    w.run(slow_cancel)
+    w.run(lambda: order.append("schedule") or True, lambda ok: done.append(ok))
+    w.wait(5)
+    assert order == ["cancel", "schedule"] and done == [True]
+    assert threading.active_count() >= 1
+
+
+def test_a_failed_schedule_leaves_the_timer_paused():
+    t = cd.new_timer(60, "Eggs")
+    cd.timer_start(t, 1000.0)
+    unit = t["unit"]
+    assert cd.schedule_failed(t, unit, 1010.0)
+    assert cd.timer_state(t, 1011.0) == "paused" and t["left"] == 50.0 and t["unit"] == ""
+    # a later start already replaced it: that one is left alone
+    cd.timer_start(t, 1020.0)
+    assert not cd.schedule_failed(t, unit, 1021.0) and cd.timer_state(t, 1021.0) == "running"
+
+
+class EnablingRun(FakeRun):
+    """systemctl that works as the real one does for enable/disable links."""
+
+    def __init__(self, folder, rc=0):
+        super().__init__(rc)
+        self.folder = folder
+
+    def __call__(self, argv, **kw):
+        if self.rc == 0 and argv[2:3] == ["enable"]:
+            wants = self.folder / "timers.target.wants"
+            wants.mkdir(parents=True, exist_ok=True)
+            for name in argv[3:]:
+                link = wants / name
+                if not os.path.lexists(link):
+                    link.symlink_to(self.folder / name)
+        return super().__call__(argv, **kw)
+
+
+def test_an_alarm_that_never_got_enabled_is_repaired(sandbox):
+    units = sandbox / "config" / "systemd" / "user"
+    stamps = sandbox / "data" / "systemd" / "timers"
+    a = cd.new_alarm(7, 0, "Morning", days=[0])
+    name = "kite-clock-alarm-" + a["id"]
+    changed, _removed, ok = cd.sync_units([a], run=EnablingRun(units, rc=1))     # no user manager yet
+    assert changed == [name] and ok is False
+    run = EnablingRun(units)
+    changed, _removed, ok = cd.sync_units([a], run=run)          # the files are there; the link is not
+    assert changed == [name] and ok
+    assert ["systemctl", "--user", "enable", name + ".timer"] in run.calls
+    stamps.mkdir(parents=True, exist_ok=True)
+    (stamps / ("stamp-%s.timer" % name)).write_text("")          # systemd starts it: its stamp
+    assert cd.sync_units([a], run=EnablingRun(units))[0] == []
+    (stamps / ("stamp-%s.timer" % name)).unlink()                # enabled, but never started
+    assert cd.sync_units([a], run=EnablingRun(units))[0] == [name]
+
+
+def test_unit_files_quote_odd_paths(monkeypatch):
+    monkeypatch.setattr(cd, "PROGRAM", "/opt/my apps/50%/kite-clock")
+    a = cd.new_alarm(7, 0)
+    text = cd.service_text(a, env={"XDG_CONFIG_HOME": "/home/x/my config/100%"})
+    assert 'Environment="XDG_CONFIG_HOME=/home/x/my config/100%%"\n' in text
+    assert 'ExecStart="/opt/my apps/50%%/kite-clock" --ring alarm ' + a["id"] + "\n" in text
+    plain = cd.service_text(a, env={})
+    assert "ExecStart=\"/opt/my apps/50%%/kite-clock\"" in plain
+
+
+@pytest.mark.skipif(not shutil.which("systemd-analyze"), reason="systemd-analyze is not here")
+def test_systemd_reads_the_quoted_unit(tmp_path, monkeypatch):
+    folder = tmp_path / "a b%"
+    folder.mkdir()
+    prog = folder / "kite-clock"
+    prog.write_text("#!/bin/sh\n")
+    prog.chmod(0o755)
+    monkeypatch.setattr(cd, "PROGRAM", str(prog))
+    a = cd.new_alarm(7, 0)
+    unit = tmp_path / ("kite-clock-alarm-%s.service" % a["id"])
+    unit.write_text(cd.service_text(a, env={"XDG_CONFIG_HOME": str(folder)}))
+    res = subprocess.run(["systemd-analyze", "verify", "--man=no", str(unit)], capture_output=True, text=True)
+    assert res.returncode == 0 and "Invalid" not in res.stderr, res.stderr
+
+
+def test_a_broken_settings_file_does_not_stop_clock(sandbox):
+    path = cd.settings_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump({"alarms": [{"id": "a1", "hour": "seven", "minute": 0, "on": True},
+                              {"id": "a2", "hour": 6, "minute": "x"},
+                              {"id": "a3", "hour": 6, "minute": 30, "days": "Mon", "on": True},
+                              "nonsense", None],
+                   "timers": [{"id": "t1", "total": "ten"}, {"id": "t2", "total": 60, "left": "lots"}],
+                   "snoozed": ["a1"], "stopwatch": {"laps": "x", "started": "y"},
+                   "cities": "London"}, f)
+    data = cd.load()
+    assert [a["id"] for a in data["alarms"]] == ["a3"] and data["alarms"][0]["days"] == []
+    assert [t["id"] for t in data["timers"]] == ["t2"] and data["timers"][0]["left"] == 60
+    assert data["snoozed"] == {} and data["stopwatch"]["laps"] == [] and data["cities"] == []
+    # and a ring of the broken alarm is nothing, not a crash
+    assert clockring.prepare("alarm", "a1", None, 0.0, JAKARTA, data) is None
+    with open(path, "w") as f:
+        json.dump({"snoozed": {"a3": "soon", "a4": {"until": "x"}}, "alarms": {"a": 1}}, f)
+    data = cd.load()
+    assert data["snoozed"] == {} and data["alarms"] == []
