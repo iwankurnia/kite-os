@@ -131,6 +131,13 @@ class FilesApp(kiteui.Application):
     def host_command(self, argv, cwd):
         """A command line handed over by kite-apphost: (exit status, message
         for the person). The same as main() does on its own."""
+        if argv[1:2] == ["--search"]:         # the text and folder as given, "-h" or "--new-window" too
+            args = argv[2:]
+            if not args or not args[0].strip():
+                return 2, "kite-files: --search needs the TEXT to look for"
+            folder = command_args(args[1:2], cwd)[0] if args[1:2] else None
+            self.search(args[0].strip(), folder)
+            return 0, ""
         args = [a for a in argv[1:] if a != "--new-window"]
         if args and args[0] == "--properties":
             if not args[1:]:
@@ -139,12 +146,6 @@ class FilesApp(kiteui.Application):
             if not os.path.lexists(path):
                 return 1, "kite-files: %s is not there" % path
             self.show_properties(path)
-            return 0, ""
-        if args and args[0] == "--search":
-            if not args[1:] or not args[1].strip():
-                return 2, "kite-files: --search needs the TEXT to look for"
-            folder = command_args(args[2:3], cwd)[0] if args[2:3] else None
-            self.search(args[1].strip(), folder)
             return 0, ""
         fixed = command_args(args, cwd)
         if fixed:
@@ -190,14 +191,15 @@ class FilesApp(kiteui.Application):
 
 def main(argv):
     args = argv[1:]
+    # what follows --search is the text and the folder, whatever they look like
+    if args[:1] == ["--search"]:
+        return search_main(args[1:])
     if any(a in ("-h", "--help") for a in args):
         print(USAGE, end="")
         return 0
     args = [a for a in args if a != "--new-window"]
     if args and args[0] == "--properties":
         return properties_main(args[1:])
-    if args and args[0] == "--search":
-        return search_main(args[1:])
     # Paths relative to where we were started, before GApplication sees them.
     fixed = [argv[0]] + command_args(args, os.getcwd())
     app = FilesApp()

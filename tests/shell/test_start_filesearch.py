@@ -360,3 +360,25 @@ def test_no_contents_question_when_search_inside_files_is_off(monkeypatch):
     monkeypatch.setattr(backend, "ask", lambda sparql, bindings, cancel: asked.append(bindings) or [])
     backend("budget")
     assert asked == [{"w0": "budget"}]
+
+
+def test_files_search_text_is_never_taken_for_an_option(monkeypatch, capsys):
+    """Review 2026-12-20: `kite-files --search -h` printed the help. What
+    follows --search is the text (and the folder), whatever it looks like."""
+    lib = os.path.join(SHELL, "..")
+    for part in ("ui", "apps"):
+        sys.path.insert(0, os.path.abspath(os.path.join(lib, part)))
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from kitefiles import app as files
+    seen = []
+    monkeypatch.setattr(files, "search_main", lambda args: seen.append(args) or 0)
+    assert files.main(["kite-files", "--search", "-h"]) == 0
+    assert files.main(["kite-files", "--search", "--new-window", "x"]) == 0
+    assert seen == [["-h"], ["--new-window", "x"]] and "Usage" not in capsys.readouterr().out
+    got = []
+    monkeypatch.setattr(files.FilesApp, "search", lambda self, text, folder=None: got.append((text, folder)))
+    a = files.FilesApp()
+    assert a.host_command(["kite-files", "--search", "--new-window"], "/") == (0, "")
+    assert a.host_command(["kite-files", "--search", "--help"], "/") == (0, "")
+    assert got == [("--new-window", None), ("--help", None)]
