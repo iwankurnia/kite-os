@@ -283,14 +283,20 @@ window:not(.kite-own) headerbar entry, dialog:not(.kite-own) headerbar entry { p
 headerbar.header-bar { padding: 0; }
 headerbar.header-bar button.titlebutton { min-height: 40px; margin: 0 0 0 -6px; }
 headerbar.header-bar button.titlebutton.close { margin: 0; }
-/* Their glyphs a little bolder (owner, 2026-12-20): they draw the icon at
- * twice the size and shrink the picture to the screen's scale and the bar's
- * height, and in a web app's lower bar the 1 px lines of the theme's glyphs
- * could vanish (maximise lost its left side). Three copies of the glyph one
- * pixel of that picture right, down and both thicken every line by half;
- * they take the glyph's own colour, so hover, backdrop and the white close
- * glyph on red stay as they are. */
-headerbar.header-bar button.titlebutton, headerbar.header-bar button.titlebutton:hover,
-headerbar.header-bar button.titlebutton:active, headerbar.header-bar button.titlebutton:backdrop {
-    -gtk-icon-shadow: 1px 0 currentColor, 0 1px currentColor, 1px 1px currentColor;
+/* The window's shadow, 1 px wider and 1 px lower than the theme's (owner,
+ * 2026-12-20: Brave's maximise glyph lost its left side after a resize).
+ * Brave and Chromium measure their frame from this shadow: the theme's
+ * 0 11px 23px layer gave 46 px at the sides, 35 above and 57 below. At 125 %
+ * only a multiple of 4 is a whole number of screen pixels, and kite-place
+ * rounds the whole surface, shadow included, to one after every resize, so
+ * the window itself, and the caption buttons Chromium pastes from its right
+ * edge as finished pictures, sat half a pixel off and were resampled: a
+ * 1 px line could fade to nothing. 0 12px 24px gives 48, 36, 48 and 60.
+ * Other GTK 3 windows keep their size (the theme's transparent 30 px ring
+ * sets it) and KiteOS's own windows, maximised, tiled, solid and pop-up ones
+ * are left as the theme has them; the 1 px ring takes the text colour, which
+ * is the theme's black in light mode and white in dark. */
+window.csd:not(.popup):not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-right):not(.tiled-bottom):not(.tiled-left):not(.solid-csd):not(.unified):not(.kite-own) > decoration:not(:backdrop) {
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 16px 18px rgba(0, 0, 0, 0.15), 0 12px 24px rgba(0, 0, 0, 0.13),
+                0 0 0 1px alpha(@theme_fg_color, 0.12), 0 15px 30px transparent;
 }

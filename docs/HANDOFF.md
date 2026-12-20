@@ -4090,3 +4090,34 @@ no left side). Then: "In change icon dialog I want to be able to search icon".
   this laptop with and without these changes (it reads the laptop's drivers).
 - **Release:** the owner said "commit both ... then release all"; notes docs/release-notes/2.6.2.md.
 - **Not tried:** the installed shell (Files' dialog) and Brave on his machine.
+
+## Brave's caption glyphs on whole pixels after a resize (2026-12-20, for KiteOS 2.6.3: kite-shell 2.1.69)
+
+Owner, after 2.6.2: "please use 1 px for title bar right icon like before, and make it render correctly when resize";
+then "after you confident enough, release it". The 2.6.2 bolder glyphs (-gtk-icon-shadow) are taken out again.
+- **Correction to the 2.6.2 entry:** Brave 1.101 (Chromium 159.0.8154.113) styles a web app's buttons as
+  `headerbar.header-bar` too, like a tabbed window (the `default-decoration` path in Chromium's source is not used for
+  them). A web app's bar is 28 DIP, so Chromium shrinks the 40 px buttons by 0.7 to 32 x 28; that is not the fault.
+- **Cause, reproduced:** Chromium (ui/gtk/window_frame_provider_gtk.cc, GetFrameThicknessDip) measures its frame from
+  the theme's window shadow: the first non-transparent pixel of `window.background.csd > decoration`, which the
+  theme's `0 11px 23px` layer put at 46 px left and right, 35 above, 57 below. At 125 % only a multiple of 4 DIP is a
+  whole number of screen pixels, and kite-place rounds the whole surface (shadow included) to one after every resize,
+  so the window, and the caption buttons that Chromium pastes from its right edge as finished pictures
+  (nav_button_provider_gtk.cc renders them at 2x and downscales), sat half a pixel off and were resampled. In a
+  headless Wayfire with kite-place, after real drag-resizes (stipc), the maximise glyph lost its left side every time;
+  widths not rounded by kite-place gave three different looks in a cycle of 4 px.
+- **Fix (gtk-apps.css):** the same shadow with that layer at `0 12px 24px` for ordinary CSD windows only (not pop-ups,
+  maximised, full-screen, tiled, solid, unified or `.kite-own` windows; focused state only, Chromium measures that one),
+  ring in `alpha(@theme_fg_color, 0.12)` (= the theme's black 0.12 in light, white 0.12 in dark). Chromium's frame is
+  48, 36, 48, 60 then (checked with a Python copy of its measurement). Other GTK 3 windows keep their surface size
+  (the theme's transparent 30 px ring sets it: a probe window 85/70/85/100 with and without).
+- **Checked in the rig** (headless Wayfire 1920 x 1080 at 125 % with kite-decor, kite-place, move, resize, grid,
+  stipc; a throwaway profile holding only the WhatsApp Business web-app registration, signed out): web app after six
+  drag-resizes and a tabbed window after five: the same whole glyphs every time; tabbed maximised: restore and close
+  whole. The glyphs are Chromium's own 2x-then-1.25 picture of the theme's 1 px icon, so a line covers one screen pixel
+  and a faint neighbour; a 1 px line on exact pixels would need Chromium to draw at 1.25.
+- **Not checked:** half-screen tiling, 150 % and 175 % (insets are multiples of 4, so it should hold), the installed
+  session, Electron apps. While a drag is in progress the size is not rounded yet, so the glyphs can flicker until the
+  drop. Also found: Brave's own title bar appears only for installed web apps and tabbed windows; `--app=URL` windows
+  and `--disable-gpu` runs ask for KiteOS's frame, which is why the first rigs showed no GTK buttons.
+- **Battery:** style sheet only.

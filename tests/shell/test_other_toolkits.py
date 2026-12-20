@@ -231,16 +231,23 @@ def test_caption_buttons_reach_the_edge_in_every_gtk_app():
     assert 26 + 2 * 1 + 2 * 3 <= 36
 
 
-def test_chromium_caption_glyphs_are_bolder():
-    """Brave shrinks the button pictures into a web app's lower bar, and the
-    1 px lines of the theme's glyphs could vanish there: maximise lost its
-    left side (owner, 2026-12-20). Copies of the glyph in its own colour,
-    in every state, for the bare header-bar only."""
+def test_chromium_frame_lands_on_whole_pixels():
+    """Brave's maximise glyph lost its left side after a resize (owner,
+    2026-12-20). Chromium measures its frame from the window shadow; at 125 %
+    only a multiple of 4 is whole screen pixels, and kite-place rounds the
+    surface, shadow included, to one. The widest layer sets the frame: twice
+    its blur at the sides, minus and plus its drop above and below."""
     three = read(os.path.join(SHELL, "gtk-apps.css"))
-    for state in ("", ":hover", ":active", ":backdrop"):
-        body = rule_for(three, "headerbar.header-bar button.titlebutton" + state)
-        assert "-gtk-icon-shadow: 1px 0 currentColor, 0 1px currentColor, 1px 1px currentColor" in body
-    # nothing else gets them: every rule with the shadow is for the bare header-bar
-    for head, body in rules(three).items():
-        if "currentColor, 0 1px currentColor" in body:
-            assert all(s.strip().startswith("headerbar.header-bar ") for s in head.split(","))
+    head = [h for h in rules(three) if "> decoration:not(:backdrop)" in h]
+    assert len(head) == 1
+    for left_alone in (".popup", ".maximized", ".fullscreen", ".tiled", ".solid-csd", ".kite-own"):
+        assert ":not(%s)" % left_alone in head[0]
+    body = rules(three)[head[0]]
+    layers = [m for m in re.findall(r"0 (\d+)px (\d+)px rgba", body)]
+    drop, blur = max(((int(d), int(b)) for d, b in layers), key=lambda x: x[1])
+    for inset in (2 * blur, 2 * blur - drop, 2 * blur + drop):
+        assert inset % 4 == 0 and inset <= 64           # 64: Chromium's largest frame
+    assert "alpha(@theme_fg_color, 0.12)" in body       # the theme's ring, light and dark
+    assert "0 15px 30px transparent" in body             # GTK windows keep their size
+    # the glyphs are the theme's 1 px ones again (2.6.2 made them bolder)
+    assert "-gtk-icon-shadow: 1px" not in three
