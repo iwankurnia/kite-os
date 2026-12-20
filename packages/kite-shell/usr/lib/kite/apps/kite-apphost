@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """kite-apphost: one process for the KiteOS apps (Files, Text Editor,
-Calculator, Screenshot, Edit launcher, Settings).
+Calculator, Screenshot, Edit launcher, Settings, Clock, Sound Recorder).
 
   kite-apphost             serve org.kiteos.Apps on the session bus (D-Bus
                            starts it: /usr/share/dbus-1/services/org.kiteos.Apps.service)

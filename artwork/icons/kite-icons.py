@@ -1777,7 +1777,7 @@ TONE_OF = {name: tone for tone, names_ in {
             "preferences-system-privacy",
     "green": "kite-memory kite-recovery kite-performance kite-sheets kite-finance kite-calc kite-security kite-backup kite-games internet-group-chat preferences-system-power",
     "amber": "kite-files kite-lock kite-notes kite-tips utilities-file-archiver preferences-desktop-notification",
-    "orange": "kite-slides kite-wallet kite-radio kite-clock kite-contacts kite-paint fwupd",
+    "orange": "kite-slides kite-wallet kite-radio kite-clock preferences-system-time kite-contacts kite-paint fwupd",
     "coral": "kite-preview kite-calendar kite-fonts accessories-dictionary",
     "red": "kite-tools kite-power kite-maps kite-recorder internet-news-reader",
     "pink": "kite-photos kite-music preferences-desktop-theme preferences-desktop-multimedia",
@@ -1970,7 +1970,13 @@ app("kite-calendar", [
     front(_cal, (28, 33, 80, 79)), behind("M28 46V41A8 8 0 0 1 36 33H72A8 8 0 0 1 80 41V46Z", (28, 33, 80, 46), cast=False),
     front(line(41, 30.5, 41, 38, 5) + line(67, 30.5, 67, 38, 5), (38, 28, 70, 41)),
     white("".join(circle(x, y, 3.5) for x, y in ((54, 56), (67, 56), (41, 68), (54, 68))))])
-app("kite-clock", [disc(), white(pline([(54, 39.5), (54, 55), (64.5, 61)], 5.5))])
+# Clock: an alarm clock, its two bells behind the face (Windows' Clock is a face too).
+_bells = circle(37, 38, 9) + circle(71, 38, 9)
+_face = circle(54, 57.5, 22.5)
+app("kite-clock", [behind(_bells, (28, 29, 80, 47)), gap(_face, _bells), front(_face, (31.5, 35, 76.5, 80)),
+                   white(pline([(54, 45.5), (54, 58), (63, 63.2)], 5.2))])
+# Date and time (Settings), and a plain "clock": the face alone, as Clock's was until 2026-12-20.
+app("preferences-system-time", [disc(), white(pline([(54, 39.5), (54, 55), (64.5, 61)], 5.5))])
 _env = rrect(28, 34, 52, 41, 8)
 app("internet-mail", [
     front(_env, (28, 34, 80, 75)),
@@ -2270,7 +2276,8 @@ weather("severe-alert", front(rpoly([(54, 28), (81, 78), (27, 78)], [8, 8, 8]), 
         white(line(54, 46, 54, 59, 5.6) + circle(54, 68.5, 3.5)))
 
 alias("scalable/apps/kite-calendar", "office-calendar", "calendar")
-alias("scalable/apps/kite-clock", "preferences-system-time", "clock", "alarm-clock")
+alias("scalable/apps/kite-clock", "alarm-clock")
+alias("scalable/apps/preferences-system-time", "clock")
 alias("scalable/apps/internet-mail", "mail-client")
 alias("scalable/apps/kite-contacts", "contacts", "address-book")
 alias("scalable/apps/kite-maps", "maps")
@@ -2320,6 +2327,21 @@ sym("actions", "kite-camera-timer",
     ring(8, 9, 4.9, 1.4) + line(8, 9, 8, 6.3, 1.4) + line(6.2, 1.5, 9.8, 1.5, 1.6) + line(8, 1.5, 8, 3.4, 1.4)
     + line(12.2, 4.3, 13.2, 5.3, 1.4))
 sym("status", "camera-disabled", slashed(_CAM_SYM + ring(8, 8.6, 2.2, 1.4)))
+# Clock's tabs (as Windows 11's Clock): an hourglass for Timer, an alarm clock
+# with its two bells for Alarm, the camera's stopwatch for Stopwatch (the
+# globe is World clock), and a flag for a stopwatch's lap.
+sym("actions", "kite-clock-timer",
+    line(3.5, 1.75, 12.5, 1.75, 1.5) + line(3.5, 14.25, 12.5, 14.25, 1.5)
+    + rline([(4.75, 2.5), (4.75, 4.6), (8, 8), (11.25, 4.6), (11.25, 2.5)], 1.2, 1.3)
+    + rline([(4.75, 13.5), (4.75, 11.4), (8, 8), (11.25, 11.4), (11.25, 13.5)], 1.2, 1.3)
+    + poly([(6.2, 12.75), (9.8, 12.75), (8, 10.9)]))
+sym("actions", "kite-clock-alarm",
+    ring(8, 8.9, 5.1, 1.4) + pline([(8, 6.2), (8, 8.9), (9.9, 10.1)], 1.4)
+    + arc(3.1, 3.4, 2.1, 285, 75, 1.4) + arc(12.9, 3.4, 2.1, 285, 75, 1.4)
+    + line(4.6, 13.2, 3.6, 14.4, 1.4) + line(11.4, 13.2, 12.4, 14.4, 1.4))
+salias("actions/kite-camera-timer", "actions/kite-clock-stopwatch")
+sym("actions", "kite-clock-lap",
+    line(3.75, 1.75, 3.75, 14.25, 1.5) + rpoly([(3.75, 2.25), (12.75, 2.25), (10.5, 5.6), (12.75, 8.9), (3.75, 8.9)], 0.6))
 GRID = False
 
 # The KiteOS mark, flat and calm: the logo's four facets and tail (artwork/logo.svg), in its 512 units.

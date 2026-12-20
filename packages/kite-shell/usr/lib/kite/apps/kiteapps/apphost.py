@@ -76,6 +76,10 @@ APPS = {
                      ("script", APPS_DIR + "/kite-launcher-editor"), "make_app", APPS_DIR + "/kite-launcher-editor"),
     "fonts": _app("fonts", "org.kiteos.Fonts", "kite-fonts",
                   ("script", APPS_DIR + "/kite-fonts"), "make_app", APPS_DIR + "/kite-fonts"),
+    "clock": _app("clock", "org.kiteos.Clock", "kite-clock",
+                  ("script", APPS_DIR + "/kite-clock"), "make_app", APPS_DIR + "/kite-clock"),
+    "recorder": _app("recorder", "org.kiteos.SoundRecorder", "kite-recorder",
+                     ("script", APPS_DIR + "/kite-recorder"), "make_app", APPS_DIR + "/kite-recorder"),
     "settings": _app("settings", "org.kiteos.Settings", "kite-settings",
                      ("module", SHELL_DIR, "kitesettings.app"), "Settings", SHELL_DIR + "/kite-settings"),
 }
