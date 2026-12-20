@@ -206,6 +206,16 @@ def folder_label(folder, home=None):
     return folder
 
 
+def files_state(found, found_for, query):
+    """'none': no indexer (no Files section); 'fresh': FOUND answers QUERY;
+    'stale': FOUND answers older text (FOUND_FOR) and the answer for QUERY
+    has not come yet. Stale files stay on show, greyed, so the section does
+    not blink on every key, but Enter and the arrows never reach them."""
+    if found is None:
+        return "none"
+    return "fresh" if (found_for or "").strip() == (query or "").strip() else "stale"
+
+
 def web_search_url(text):
     """Brave Search for TEXT (Start's last row)."""
     from urllib.parse import quote

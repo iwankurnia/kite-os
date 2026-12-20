@@ -1736,6 +1736,7 @@ def _make_start(app):
             self.headings = []
             self.main_flow = None
             q = self.entry.get_text()
+            self.shown_text = q           # what the lists now on show were drawn for
             self.file_lists = []
             self.files_box = None
             if q.strip():
@@ -1791,6 +1792,7 @@ def _make_start(app):
                 child.destroy()
             self.file_lists = []
             q = self.entry.get_text()
+            state = filesearch.files_state(self.files_found, self.files_text, q)
             found = self.files_found if self.files_found is not None else []
             if found:
                 self.add_files_heading(box, "Files")
@@ -1798,8 +1800,13 @@ def _make_start(app):
                 if GLib.find_program_in_path("kite-files"):
                     rows.append(self.action_row("system-search-symbolic", "Show more in Files",
                                                 None, ("more", q)))
-                box.pack_start(self.result_list(rows), False, False, 0)
-            if not self.flows and not found:
+                files = self.result_list(rows)
+                if state == "stale":
+                    # the last search's files until this one's come: greyed,
+                    # no click, no Enter, no arrow key (they are not an answer)
+                    files.set_sensitive(False)
+                box.pack_start(files, False, False, 0)
+            if not self.flows and not found and state != "stale":
                 what = "No apps, settings or files match" if self.files_found is not None \
                     else "No apps or settings match"
                 box.pack_start(style(Gtk.Label(label=what, margin_top=28, margin_bottom=8), "empty"),
@@ -1864,7 +1871,8 @@ def _make_start(app):
 
         def sections(self):
             """The lists the arrow keys walk through, top to bottom."""
-            return [w for w in self.flows + self.file_lists if w.get_mapped() and w.get_children()]
+            return [w for w in self.flows + self.file_lists
+                    if w.get_mapped() and w.get_children() and w.get_sensitive()]
 
         @staticmethod
         def at_edge(item, down):
@@ -1919,7 +1927,7 @@ def _make_start(app):
                     return
             for lst in self.file_lists:
                 first = lst.get_row_at_index(0)
-                if first is not None:
+                if first is not None and lst.get_sensitive():
                     lst.select_row(first)
                     return
 
@@ -2241,6 +2249,11 @@ def _make_start(app):
                 self.launch(key)
 
         def open_first(self, *_):
+            # GTK's search box says "changed" 150 ms after the last key: an
+            # Enter before that would open a match of the text before. Draw
+            # the lists for what the box says now first.
+            if getattr(self, "shown_text", None) != self.entry.get_text():
+                self.refresh()
             if DEBUG:
                 print("kiteshell.start: open first of %d lists" % len(self.flows), flush=True)
             for fb in self.flows:
@@ -2250,7 +2263,7 @@ def _make_start(app):
                     return
             for lst in self.file_lists:
                 row = lst.get_row_at_index(0)
-                if row is not None:
+                if row is not None and lst.get_sensitive():     # never a file of the last search
                     self.on_result(row)
                     return
 

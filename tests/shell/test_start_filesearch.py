@@ -315,3 +315,34 @@ def test_files_takes_a_search_from_the_command_line(monkeypatch, tmp_path):
     assert a.host_command(["kite-files", "--search", "q3", "Documents"], str(tmp_path)) == (0, "")
     assert got == [("budget", None), ("q3", str(tmp_path / "Documents"))]
     assert "--search TEXT" in files.USAGE
+
+
+# ------------------------------------------ files of an older search --
+def test_files_found_for_older_text_are_shown_but_never_opened_by_enter():
+    """Review 2026-12-20: type "budget", wait, select all, type "tax", Enter
+    within 150 ms: a budget file opened. The files on show belong to
+    "budget" until the answer for "tax" comes: they stay (no flicker) but
+    greyed, and Enter goes past them (to the web row)."""
+    files = [{"path": "/h/budget.ods"}]
+    assert fs.files_state(files, "budget", "budget") == "fresh"
+    assert fs.files_state(files, "budget", "tax") == "stale"
+    assert fs.files_state(files, "budget", " tax ") == "stale"
+    assert fs.files_state([], "tax", "tax") == "fresh"
+    assert fs.files_state(None, "tax", "tax") == "none"         # no indexer
+    assert fs.files_state(files, "budget", "budget ") == "fresh"   # spaces round it do not count
+
+
+def test_start_skips_stale_files_for_enter_and_arrows():
+    """Start's own code asks files_state before marking or opening a file
+    (no screen here: read the source)."""
+    src = open(os.path.join(SHELL, "kiteshell", "start.py"), encoding="utf-8").read()
+    body = src.split("def fill_files(self):", 1)[1].split("\n        def ", 1)[0]
+    assert "filesearch.files_state(" in body and "set_sensitive(False)" in body
+    for name in ("def mark_first(self):", "def open_first(self, *_):", "def sections(self):"):
+        part = src.split(name, 1)[1].split("\n        def ", 1)[0]
+        assert "get_sensitive()" in part, name
+    # Enter before GTK's 150 ms "search-changed": the lists are drawn for the text first
+    first = src.split("def open_first(self, *_):", 1)[1].split("\n        def ", 1)[0]
+    assert "self.shown_text != self.entry.get_text()" in first.replace('getattr(self, "shown_text", None)',
+                                                                      "self.shown_text")
+    assert "self.refresh()" in first
