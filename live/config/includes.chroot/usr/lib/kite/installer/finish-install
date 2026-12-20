@@ -5,6 +5,13 @@ set -e
 if [ -z "${KITE_EFI_DIR:-}" ]; then
     rm -f /usr/share/applications/kite-install.desktop /usr/bin/kite-install /etc/xdg/autostart/kite-live-nolock.desktop
     rm -f /etc/fstab.orig.calamares
+    # The live session's "never lock for being idle" (hook 0500), in the
+    # skeleton and in the account the installer just made from it.
+    for f in /etc/skel/.config/kite/idle.conf /home/*/.config/kite/idle.conf; do
+        if [ -f "$f" ] && head -n1 "$f" | grep -q '^# KiteOS live session'; then
+            rm -f "$f"
+        fi
+    done
     # The BIOS boot loader package the image carries for the installer
     # (bios-grub): installed by now where it was needed.
     rm -rf /usr/share/kite/bios
@@ -19,7 +26,11 @@ EFI=${KITE_EFI_DIR:-/boot/efi/EFI}
 write_grub_pointer() {
     uuid=$(grub-probe --target=fs_uuid /boot/grub 2>/dev/null) || return 0
     rel=$(grub-mkrelpath /boot/grub 2>/dev/null) || rel=/boot/grub
+    # An encrypted system (/boot inside it): GRUB opens it first, asking for
+    # the passphrase (what grub-install's own pointer does).
+    crypt=$(grub-probe --target=cryptodisk_uuid /boot/grub 2>/dev/null) || crypt=
     {
+        for c in $crypt; do printf 'cryptomount -u %s\n' "$c"; done
         printf 'search.fs_uuid %s root\n' "$uuid"
         printf "set prefix=(\$root)'%s'\n" "$rel"
         # shellcheck disable=SC2016

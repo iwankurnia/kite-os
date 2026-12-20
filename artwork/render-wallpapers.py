@@ -12,7 +12,8 @@ each picture's subject.
   artwork/render-wallpapers.py OUTPUT_DIR [NAME...]
 
 NAME is a wallpaper (wallpaper-NAME.svg -> NAME.jpg) or login-NAME
-(login-NAME.svg -> login-NAME.jpg). Uses GdkPixbuf's SVG loader (librsvg).
+(login-NAME.svg -> login-NAME.jpg). The newer pictures come in pairs that
+suit the light and dark modes: NAME and NAME-dark. Uses GdkPixbuf's SVG loader (librsvg).
 """
 import os
 import sys
@@ -24,7 +25,13 @@ from gi.repository import GdkPixbuf  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAMES = ("bloom", "aurora", "waves", "dunes", "lagoon", "nightfall", "horizon",
          "mist", "mirror", "cabin", "meadow", "coast",
-         "login-frosted", "login-aurora", "login-dusk")
+         # light and dark pairs ("NAME" and "NAME-dark")
+         "ripple", "ripple-dark", "pebbles", "pebbles-dark", "peaks", "peaks-dark",
+         "glass", "glass-dark", "orbit", "orbit-dark", "folds", "folds-dark",
+         "kites", "kites-dark", "contour", "contour-dark",
+         "login-frosted", "login-aurora", "login-dusk",
+         "login-haze", "login-haze-dark", "login-tide", "login-tide-dark",
+         "login-ember", "login-ember-dark", "login-prism", "login-prism-dark")
 SIZE = (1920, 1200)
 # Where the subject is, across the 1920-wide source (default: the middle);
 # the side crop keeps it in view.

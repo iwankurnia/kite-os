@@ -2,66 +2,69 @@
 
 ## The desktop
 
-A Windows-style taskbar at the bottom: the **Start** menu, search and your
-apps on the left; notifications, volume, tray icons, battery and the clock on
-the right. Fluent theme, Papirus-Light icons.
+Since KiteOS 2.0 the desktop is KiteOS's own, on Wayland: the Wayfire
+compositor and a shell written for KiteOS, in place of XFCE. Apps written for
+X11 still run (through XWayland). A taskbar at the bottom has **Start**, Task
+view and your apps in the middle; the tray, the quick settings (network,
+volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
 
-- **Start menu:** tap the **Search** key (or click Start). It is an app
-  drawer: just type to search apps and settings (Enter opens the first),
-  Esc closes it. Your most recent apps are on top, then all apps in the
-  order you arrange them: drag an app to move it, drop it on the middle of
-  another to make a folder, hold it over a folder to open it. Settings
-  panels and system tools start in the Settings and System folders. Your
-  name and the power button (lock, sleep, hibernate, restart, shut down,
+- **Start:** tap the **Search** key (Super + Space) or click Start. Type to
+  search apps and settings (Enter opens the first), Esc closes it. Your name,
+  the Settings button and the power button (lock, sleep, restart, shut down,
   sign out) are at the bottom.
-- **Switching windows:** Alt+Tab shows your windows as previews; Tab moves
-  along, letting go of Alt switches (Esc stays). A quick three-finger swipe
-  sideways does the same: a flick moves one window, a slow slide several,
-  lifting your fingers switches.
-- **Task view:** the button beside Start, Search+W or a three-finger swipe up
-  or down shows every window at once over your wallpaper, with a search box:
-  click one to go to it, × closes it, a click on the background goes back.
-- **Pinned apps:** Brave, ONLYOFFICE, Files, Terminal, App Centre and Settings.
-  Right-click an app to pin or unpin it.
-- Lock the screen with **Search + L**.
-- **Accent colour:** taken from your wallpaper, as on Windows: selections,
-  buttons, switches and check boxes in apps, the Start menu's highlight, the
-  mark under the active app on the taskbar and today's date in the calendar
-  use it, and window backgrounds and title bars carry a hint of it. The lock
-  screen follows your wallpaper too; the login screen takes its accent from
-  its own background (Settings → Login Screen). Change the wallpaper and the
-  colour follows within a couple of seconds. A wallpaper with hardly any
-  colour keeps the standard blue; choosing another theme in Settings →
-  Appearance turns this off.
-- **Animations:** windows fade in and out with a slight zoom; the Start menu
-  slides up from the taskbar and its folders zoom; the calendar and menus
-  just fade. They are short on purpose, and resizing,
-  maximising and tiling stay instant. To turn them off (XFCE's own compositor
-  keeps the shadows), put `ANIMATIONS=0` in `~/.config/kite/display.conf`
-  and log in again.
-- **Window previews:** point at an app on the taskbar to see its windows
-  (also when it has only one); click one to switch to it, or use its ×,
-  which shows while you point at that window.
-- **Music and video** open in **VLC**.
+- **Change an app's launcher:** right-click the app in Start, **Edit
+  launcher…**: its name, icon, description, command, the folder it starts in,
+  search words, and whether it runs in a terminal. **Text** shows the whole
+  `.desktop` file. The app's own file is left alone: yours is a copy for your
+  account, and **Restore the original** takes it away again.
+- **Switching windows:** Alt+Tab shows your windows as live pictures; a quick
+  three-finger swipe sideways does the same.
+- **Task view:** the button beside Start, Super+W or a three-finger swipe up
+  shows every window at once; click one to go to it.
+- **Pinned apps:** Brave, ONLYOFFICE, Files, Terminal, App Centre and
+  Settings. Right-click an app on the taskbar to pin or unpin it, or to open
+  a new window.
+- **Quick settings** (click the network, volume and battery icons): Wi-Fi,
+  Bluetooth, volume, brightness and the power mode, plus Settings, Lock and
+  the power menu. **Notifications** pop up at the bottom right; the calendar
+  (click the clock) keeps the ones you have not read.
+- **Keys:** Super+L locks the screen, Super+E opens Files, Super+I Settings,
+  Ctrl+Shift+Esc Task Manager, Print Screen takes a screenshot (Shift+Print
+  Screen an area).
+- **Accent colour:** taken from your wallpaper: selections, buttons, switches
+  and the mark under the active app on the taskbar use it. The lock screen
+  follows your wallpaper too; the login screen takes its accent from its own
+  background (Settings → Users).
+- **Animations:** windows grow in and fade, shrink away when they close and
+  fly to the taskbar when minimised; menus and pop-ups fade. They are short
+  on purpose (150 ms or less).
+- **Videos** open in **Video**, **music** in **Music**, folders in **Files**,
+  text in **Text Editor**, pictures in **Image Viewer**. Video finds a
+  subtitle file with the video's name beside it (`.srt`, `.ass`, `.vtt` ...),
+  lets you choose subtitles and the audio track, and starts where you left
+  off. Space plays or pauses, Left/Right skip 5 s (Ctrl: 60 s), Up/Down
+  change the volume, F or a double-click is full screen. VLC is in App
+  Centre if you want it.
 - **Passwords saved by apps** (VS Code, Brave, Git credential helpers) go into
   the GNOME keyring, which your login password unlocks when you log in; no
   extra password prompt. If you change your password with `passwd`, the
   keyring follows.
+- **Password prompts** for system tasks (installing, Settings pages that
+  change the system) come from a small window that asks for your password.
 
-To put the desktop back to the KiteOS defaults without logging out:
+### Moving from KiteOS 1.x (XFCE)
 
-```bash
-kite-layout desktop
-```
+KiteOS 1.x and 2.x are separate release lines. The only way from 1.x to
+2.0 is a new installation from the 2.0 ISO: `kite-update` on a 1.x computer
+stays on 1.x, and installing the 2.0 packages on a 1.x system by hand is not
+supported. Copy your files somewhere safe before installing.
 
-This replaces the panel, theme and keyboard shortcuts; your files, apps,
-fonts and other settings stay as they are.
-
-**Wallpaper:** KiteOS ships twelve, all 1920 × 1200 (sharp on 16:10 and 16:9
+**Wallpaper:** KiteOS ships twenty, all 1920 × 1200 (sharp on 16:10 and 16:9
 screens): Bloom (the default), Aurora,
 Waves, Dunes, Lagoon, Nightfall, Horizon, Mist, Mirror, Cabin, Meadow and
-Coast. Open
-**Settings → Desktop** and pick one from `/usr/share/backgrounds/kite` (the
+Coast, and Ripple, Pebbles, Peaks, Glass, Orbit, Folds, Kites and Contour,
+each of these eight in a light and a dark version. Open
+**Settings → Appearance** and pick one, or a picture of your own (the
 desktop itself has no right-click menu).
 
 **Task Manager** (Ctrl + Shift + Esc, or Task Manager in the menu): one list
@@ -77,7 +80,7 @@ while it is plugged in), Wi-Fi and the battery; **Startup apps** switches login 
 processes too.
 
 **Login and lock screen:** both show the same frosted card. Open
-**Settings → Login Screen** to pick your picture (one of eight KiteOS ones or
+**Settings → Users** to pick your picture (one of eight KiteOS ones or
 your own photo) and the login screen background (Frosted, Aurora, Dusk or
 your own picture). The lock screen shows your desktop wallpaper. From a
 terminal: `kite-login-theme` shows the current background;
@@ -106,7 +109,29 @@ in `/etc/keyd/`.
 
 - Closing the lid suspends. After **60 minutes** asleep (or when the battery
   runs low) it hibernates, so a flat battery never loses your work.
-- On battery, 30 minutes of inactivity → hibernate. At critical battery → hibernate.
+- On battery: after 2 minutes of inactivity the screen dims to 30 %, after 30
+  minutes the laptop hibernates (sleeps where hibernation is not set up).
+  Plugged in it never goes to sleep by itself. A playing video or song, or an
+  app that asks to stay awake, keeps it awake. Your own times go in
+  `~/.config/kite/idle.conf` (`SLEEP_ON_BATTERY=`, `SLEEP_PLUGGED_IN=`,
+  `DIM_ON_BATTERY=`, `LOCK_AFTER=`, in seconds; 0 means never).
+- At 10 % a notification offers Battery saver; at 5 % a second one says what
+  happens next. At critical battery (UPower's level) → hibernate.
+- **Power button:** a short press asks: Sleep, Hibernate (when set up), Shut
+  down, Restart or Sign out (Esc cancels). Settings > Battery changes that;
+  "Lock and switch the screen off" is one of the choices. **When I press it
+  twice** (within half a second) appears there once the button has passed on
+  two presses that fast, and **When I hold it** (1.5 s) once it has reported
+  a press of any length. Not every button can: some send down and up at once,
+  and some let only one press through every second or two.
+  When the screen is dark a press only switches it on again, locked or not
+  (any key or the touchpad does too); on the lock screen a press switches
+  the screen off. While
+  the screen is dark, however it went dark, the touchscreen and pen are off:
+  a touch does nothing. Holding it down for several seconds still forces it
+  off.
+- **Lid closed with a monitor attached:** the laptop stays on and its own
+  screen switches off; opening the lid brings it back.
 - Change the delay: `sudo KITE_HIBERNATE_DELAY=30min kite-hibernate-setup`
 - Status/diagnosis: `sudo kite-hibernate-setup --check`
 - Hibernating and resuming takes roughly 10–30 s on eMMC.
@@ -155,7 +180,9 @@ In Battery saver:
   the Bluetooth adapter excepted, so nothing you touch or hear drops out.
 - **Wi-Fi** sleeps between the access point's beacons. **Bluetooth** is
   switched off when you unplug if nothing is connected (switch it on in the
-  tray when you need it).
+  tray when you need it). After you sign in, wake the computer or switch
+  Bluetooth on, KiteOS connects to the speaker or headphones you used last;
+  if they do not answer it tries your other paired ones. Phones are left alone.
 - **Idle devices TLP does not reach** (I2C and SPI devices and their
   controllers: touchpad and sensor buses) may sleep when idle too. If one
   misbehaves, name it in `IDLE_DEVICES_SKIP` in `/etc/kite/power.conf`
@@ -240,6 +267,21 @@ just works).
 - **Firmware updates from the maker** (BIOS, SSD, dock): **Settings →
   Firmware Updates** lists the devices, checks when you press the button and
   installs what the maker offers. KiteOS does not check in the background.
+- **Intel Wi-Fi and 5 GHz networks it cannot see:** Intel cards choose their
+  channels from their firmware's table for the country they work out from
+  nearby access points, and some countries' tables leave most 5 GHz channels
+  off (in Indonesia only 149–161). **App Centre → KiteOS extras → Wi-Fi
+  channels** (or `sudo kite-update --add kite-wifi-channels`) builds a copy
+  of Intel's driver that follows a country you choose instead (US to start
+  with); it is built again by itself after every kernel update.
+  **Settings → Network → Wi-Fi channels** shows what the card uses now (the
+  country, the 5 GHz channels it may use, whether the driver is built for
+  this kernel) and **Change…** picks another country or gives the choice
+  back to the card.
+  The same from a terminal: `kite-wifi-channels`,
+  `sudo kite-wifi-channels set XX`, `sudo kite-wifi-channels set off`. Using another country's channels may not be
+  allowed where you are. With Secure Boot on, enrol DKMS's key first
+  (`kite-wifi-channels` says how); until then the card keeps Intel's rules.
 
 ## Two graphics chips, and NVIDIA's own driver
 
@@ -298,11 +340,11 @@ password prompt under it always works. `/usr/lib/kite/desktop/kite-auth-overlay
 demo` plays it. The lock screen and the login screen have no card: there
 the screen itself says what it is waiting for.
 
-**Fingerprint** (**Settings → Fingerprint**): on every KiteOS install; the
+**Fingerprint** (**Settings → Sign-in options**): on every KiteOS install; the
 window names the reader, adds and removes your fingers, and has the three
 ticks. On a computer without a reader it says so.
 
-**Face** (**Settings → Face Sign-in**) needs a laptop with an **infrared
+**Face** (**Settings → Sign-in options**) needs a laptop with an **infrared
 camera** (the kind Windows Hello uses). Debian has no package for it, so the
 KiteOS stick carries its own build of Howdy, made when the ISO was made.
 **The installer keeps it where it finds such a camera and takes it off every
@@ -383,6 +425,44 @@ sudo kite-storage remove gimp
 kite-storage status
 ```
 
+## Drives in Files: format, check and partitions
+
+Every drive shows in Files' side bar under **Devices** and in **Computer**,
+also ones Files cannot open, with the reason beside the name (*Blank*,
+*Can't read this drive*, *Locked*, *Swap space*, *Can't open it here (ISO
+9660)* for an installer image written to a stick). A drive with several
+partitions is a row with its partitions under it (click the row to fold
+them away); in Computer it has its own heading.
+
+Right-click a drive (or one of its partitions) for:
+
+- **Format drive…**: the whole drive becomes one partition. Pick a name and
+  a type: **exFAT** (the default; works with Windows, Mac, cameras and
+  phones), **FAT32** (older devices; files up to 4 GB) or **ext4** (Linux
+  only; keeps permissions). exFAT and FAT32 drives up to 2 TB get an MBR
+  partition table, the layout cameras and older devices read; ext4 and
+  bigger drives get GPT. *Erase everything first* writes zeros over the
+  whole drive (slow). A removable drive is opened again afterwards.
+- **Partitions…**: the drive's layout as a bar and a list. Make a new
+  partition in free space, format or delete one, or resize one. Resizing is
+  offered only where the system's tools can do it (ext4 grows and shrinks;
+  exFAT and FAT32 cannot be resized here, and the window says so).
+- **Format partition…**: format just that partition; the rest of the drive
+  is left as it is.
+- **Check and repair**: checks the file system (it is closed for that and
+  opened again after) and offers a repair if it finds problems.
+- **Eject** and **Properties** (model, size, how full, file system,
+  partition table, connection).
+
+What Files allows:
+
+| Drive | Format, partitions, check |
+| --- | --- |
+| A drive you plugged in (USB stick, SD card, external disk) | Yes, after a plain "Are you sure?" |
+| An internal disk with nothing on it in use | Yes: type the disk's name to confirm anything that deletes, then give the administrator password |
+| The disk KiteOS runs from (/, /boot, /boot/efi, /home or swap on it) | Never; only Properties |
+| Anything in a RAID or LVM set, a disc drive, an empty card reader | Never |
+
 ## Updating
 
 App Centre → Updates → **Update all**, or `sudo kite-storage update`
@@ -391,14 +471,17 @@ App Centre → Updates → **Update all**, or `sudo kite-storage update`
 ## Updating KiteOS
 
 ```bash
-kite-update --check     # what's new in the latest KiteOS release
+kite-update --check     # what's new in the newest KiteOS release of your line
 kite-update             # install it (asks for your password)
 sudo apt update && sudo apt upgrade     # Debian, Brave, ONLYOFFICE and VS Code updates
 ```
 
 App Centre → Updates shows the same check, with **Update KiteOS**.
 `kite-update` installs the newer KiteOS packages (`kite-system`, `kite-desktop`, …)
-attached to the latest release on GitHub, after checking them against the
+attached to the newest KiteOS release of this computer's line on GitHub
+(a 2.x computer follows the newest release, 2.x or a later major, never
+1.x and never a pre-release; a 1.x computer stays on 1.x; moving from 1.x to
+2.x is only a new installation from the 2.0 ISO), after checking them against the
 release's checksum list, together with any new Debian packages they need. Your
 own changes to files under `/etc` are kept. Log out and in again afterwards.
 
@@ -409,14 +492,12 @@ own changes to files under `/etc` are kept. Log out and in again afterwards.
 - `/etc/kite/brave-flags.conf`: Brave's command-line flags (hardware video decoding is on).
   Put your own in `~/.config/brave-flags.conf`; `--enable-features` lists from both files are merged.
 - `/etc/kite/zswap.conf`: compressed swap cache (zstd, up to 25% of RAM).
-- `/etc/kite/display.conf`: "vivid" colours on the built-in screen (1.2× saturation, done by the
-  graphics hardware). Change it for yourself with `kite-vivid 1.3`, `kite-vivid off` or `kite-vivid status`.
+- `/etc/kite/display.conf`: the built-in screen in the power modes (panel self refresh, a fast
+  screen at 60 Hz in Battery saver). The vivid colours of KiteOS 1.x (`kite-vivid`) needed X11 and
+  are not in the Wayland desktop.
 - `/usr/lib/systemd/system/earlyoom.service.d/kite.conf`: out-of-memory guard.
-- The desktop is kept in memory when memory runs low, so the pointer and
-  switching between windows stay quick while Brave fills the rest: the X
-  server (`lightdm.service.d/kite-ui.conf`), the window manager and picom
-  (`kite-ui-<uid>.scope`, made at login by `/usr/lib/kite/kite-ui-protect`)
-  are protected from reclaim and never swapped out; the kernel also keeps
-  whatever was used in the last second in memory
-  (`/usr/lib/tmpfiles.d/kite-memory.conf`). The panel is not protected: the
-  apps it starts would inherit the protection.
+- The kernel keeps whatever was used in the last second in memory
+  (`/usr/lib/tmpfiles.d/kite-memory.conf`), so switching between windows stays
+  quick while Brave fills the rest. (KiteOS 1.x also shielded the X server,
+  the window manager and picom from swapping; the Wayland desktop does not do
+  that yet.)

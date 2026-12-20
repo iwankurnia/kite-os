@@ -54,6 +54,51 @@ check "the new file takes the other name: /swapfile -> /swapfile2" test "$(other
 check "and back: /swapfile2 -> /swapfile" test "$(other_swapfile /swapfile2)" = /swapfile
 check "any other name -> /swapfile" test "$(other_swapfile /swapfile.new)" = /swapfile
 
+# move_to_base, with the system calls replaced by a log: the swap file always
+# ends up as /swapfile again (new one on first, old one off, old one removed).
+movetest() {
+    bash -c ". '$REPO/packages/kite-system/usr/sbin/kite-hibernate-setup'; set +e
+        L=$T/move.log; : > \$L
+        swap_active() { true; }; in_chroot() { false; }
+        df() { printf 'Avail\n%sM\n' \"\$DISK\"; }
+        make_swap_at() { echo \"make \$1 \$2\" >> \$L; }
+        swapon() { echo \"on \$1\" >> \$L; return \${ON_FAILS:-0}; }
+        swapoff() { echo \"off \$1\" >> \$L; return \${OFF_FAILS:-0}; }
+        rm() { echo \"rm \$2\" >> \$L; }
+        log() { :; }; warn() { :; }
+        SWAPFILE=\$START; move_to_base 10240 ext4; echo \"\$SWAPFILE\" >> \$L; tr '\n' ',' < \$L"
+}
+check "/swapfile2 is moved back to /swapfile" \
+    test "$(START=/swapfile2 DISK=20000 movetest)" = "make /swapfile 10240,on /swapfile,off /swapfile2,rm /swapfile2,/swapfile,"
+check "/swapfile already: nothing done" test "$(START=/swapfile DISK=20000 movetest)" = "/swapfile,"
+check "no room beside it: /swapfile2 kept" test "$(START=/swapfile2 DISK=5000 movetest)" = "/swapfile2,"
+check "new one will not switch on: removed, /swapfile2 kept" \
+    test "$(START=/swapfile2 DISK=20000 ON_FAILS=1 movetest)" = "make /swapfile 10240,on /swapfile,rm /swapfile,/swapfile2,"
+echo "== kite-vm-resize (the screen follows the VM window)"
+VMR=$REPO/packages/kite-shell/usr/lib/kite/shell/kite-vm-resize
+mkdir -p "$T/vmsys/class/drm/card0-Virtual-1" "$T/vmsys/class/drm/card0-Virtual-2" "$T/vmsys/drivers/vmwgfx"
+printf 'connected\n' > "$T/vmsys/class/drm/card0-Virtual-1/status"
+printf '1668x998\n4096x2160\n' > "$T/vmsys/class/drm/card0-Virtual-1/modes"
+printf 'disconnected\n' > "$T/vmsys/class/drm/card0-Virtual-2/status"
+mkdir -p "$T/vmsys/class/drm/card0/device"; ln -s "$T/vmsys/drivers/vmwgfx" "$T/vmsys/class/drm/card0/device/driver"
+check "the connected virtual screen's preferred size is wanted" \
+    test "$(bash -c ". '$VMR'; SYS='$T/vmsys'; wanted_sizes card0")" = "Virtual-1 1668x998"
+check "the card's driver is read from sysfs" test "$(bash -c ". '$VMR'; SYS='$T/vmsys'; card_driver card0")" = vmwgfx
+randr='Virtual-1 "(null) (null) (Virtual-1)"
+  Enabled: yes
+  Modes:
+    1280x800 px, 60.000000 Hz (preferred, current)
+    4096x2160 px, 60.000000 Hz
+eDP-1 "laptop"
+    1920x1080 px, 60.000000 Hz (preferred, current)'
+check "wlr-randr's current size of that screen" test "$(bash -c ". '$VMR'; current_size Virtual-1" <<< "$randr")" = 1280x800
+check "a screen not in this session: no size" test -z "$(bash -c ". '$VMR'; current_size HDMI-A-1" <<< "$randr")"
+check "the rule matches virtual graphics only, on hotplug" \
+    grep -q 'ENV{HOTPLUG}=="1", DRIVERS=="vmwgfx|virtio_gpu|qxl|vboxvideo"' "$REPO/packages/kite-shell/usr/lib/udev/rules.d/72-kite-vm-resize.rules"
+
+check "old one will not switch off: new one off and removed, /swapfile2 kept" \
+    test "$(START=/swapfile2 DISK=20000 OFF_FAILS=1 movetest)" = "make /swapfile 10240,on /swapfile,off /swapfile2,off /swapfile,rm /swapfile,/swapfile2,"
+
 RESUME_CONF=$T/initramfs/resume
 GRUB_DROPIN=$T/grub.d/kite-resume.cfg
 write_resume_config 1111-root 528384 >/dev/null
@@ -67,6 +112,11 @@ enable_hibernate_power_policy
 check "lid -> suspend-then-hibernate" grep -qx 'HandleLidSwitch=suspend-then-hibernate' "$LOGIND_DROPIN"
 check "UPower critical action -> Hibernate" grep -qx 'CriticalPowerAction=Hibernate' "$UPOWER_CONF"
 check "logind drop-in sorts after the package default" test "$(printf '%s\n' 60-kite.conf 70-kite-hibernate.conf | sort | tail -n1)" = 70-kite-hibernate.conf
+check "power key with hibernation set up and no shell: sleep, then hibernate, like the lid" grep -qx 'HandlePowerKey=suspend-then-hibernate' "$LOGIND_DROPIN"
+LD=$REPO/packages/kite-system/usr/lib/systemd/logind.conf.d/60-kite.conf
+check "power key without the shell: a press sleeps (not logind's instant power-off), holding it shuts down" bash -c "grep -qx 'HandlePowerKey=suspend' '$LD' && grep -qx 'HandlePowerKeyLongPress=poweroff' '$LD' && grep -qx 'HandleLidSwitch=suspend' '$LD'"
+check "the shell still takes the button with logind's handle-power-key inhibitor (always honoured, so its menu wins)" \
+    grep -q '"handle-power-key", "KiteOS"' "$REPO/packages/kite-shell/usr/lib/kite/shell/kiteshell/power.py"
 
 # Real swap file on this machine's file system (mkswap only, never swapon).
 fs=$(stat -f -c %T "$T")
@@ -96,10 +146,15 @@ check "falls back to the classic 10-key row" grep -q '^forward = forward' "$T/de
 check "every section header is known to keyd" bash -c "! grep -E '^\[' '$T/kite.conf' | grep -vxE '\[(ids|main|meta|alt|control\+alt)\]'"
 
 echo "== patches to Debian packages"
-check "patches are numbered, so they apply in the order they were made" bash -c \
-    "! ls '$REPO'/patches/*/*.patch | xargs -n1 basename | grep -vE '^[0-9]{2}-'"
-check "every patch says what it does (Description, for the changelog)" bash -c \
-    "for f in '$REPO'/patches/*/*.patch; do grep -q '^Description: ' \"\$f\" || exit 1; done"
+if ls "$REPO"/patches/*/*.patch >/dev/null 2>&1; then
+    check "patches are numbered, so they apply in the order they were made" bash -c \
+        "! ls '$REPO'/patches/*/*.patch | xargs -n1 basename | grep -vE '^[0-9]{2}-'"
+    check "every patch says what it does (Description, for the changelog)" bash -c \
+        "for f in '$REPO'/patches/*/*.patch; do grep -q '^Description: ' \"\$f\" || exit 1; done"
+else
+    check "no patched Debian packages: build-patched.sh builds nothing (the XFCE ones left in 2.0)" \
+        bash -c "grep -qx 'PATCHED=(' '$REPO/scripts/build-patched.sh' && ! grep -v '^#' '$REPO/scripts/build-patched.sh' | grep -q 'kite-docklike|'"
+fi
 
 echo "== EC event masks (lid after hibernate)"
 EC=$REPO/packages/kite-chromebook/usr/lib/kite/chromebook/kite-ec-events
@@ -124,6 +179,42 @@ check "sleep hook restores only after waking (post)" bash -c "grep -q '\"\$1\" =
 U=$REPO/packages/kite-chromebook/usr/lib/systemd/system/kite-ec-events.service
 check "boot service saves the masks, only on a Chrome EC" bash -c "grep -qx 'ConditionPathExists=/dev/cros_ec' '$U' && grep -q 'kite-ec-events save' '$U'"
 check "kite-chromebook enables the boot service" grep -q 'systemctl enable kite-ec-events.service' "$REPO/packages/kite-chromebook/DEBIAN/postinst"
+# KiteOS Phone removed: each signed-in user's agent ends (owner, 2026-12-09:
+# it kept running from its deleted files); updated: a running one restarts
+check "kite-phone stops each user's phone agent when it is removed" bash -c \
+    "sh -n '$REPO/packages/kite-phone/DEBIAN/prerm' && grep -q 'remove|deconfigure)' '$REPO/packages/kite-phone/DEBIAN/prerm' && grep -q 'stop kite-phoned.service' '$REPO/packages/kite-phone/DEBIAN/prerm'"
+check "kite-phone restarts a running phone agent after an update" bash -c \
+    "sh -n '$REPO/packages/kite-phone/DEBIAN/postinst' && grep -q 'try-restart kite-phoned.service' '$REPO/packages/kite-phone/DEBIAN/postinst'"
+
+# Wi-Fi channels (owner, 2026-12-13): Intel's driver built by DKMS with the
+# owner's country in place of the card's own, again for every kernel.
+W=$REPO/packages/kite-wifi-channels
+# The DKMS module has its own version (it changes only with the patch, so a
+# new package version does not rebuild the driver for nothing).
+WS=$(find "$W/usr/src" -maxdepth 1 -name 'kite-iwlwifi-*' | sort | head -n1)
+WV=${WS##*/kite-iwlwifi-}
+check "kite-wifi-channels: one DKMS source folder; dkms.conf and postinst carry its version" bash -c \
+    "[ \$(ls -d '$W'/usr/src/kite-iwlwifi-* | wc -l) = 1 ] && grep -qx 'PACKAGE_VERSION=\"$WV\"' '$WS/dkms.conf' && grep -qx 'VER=$WV' '$W/DEBIAN/postinst'"
+check "kite-wifi-channels: status --keys gives Settings its key=value lines" bash -c \
+    "grep -q 'status) if \\[ \"\\\${2:-}\" = \"--keys\" \\]' '$W/usr/sbin/kite-wifi-channels' && for k in setting driver param rules channels5 kernel built secureboot key; do grep -q \"echo \\\"\$k=\" '$W/usr/sbin/kite-wifi-channels' || exit 1; done"
+check "kite-wifi-channels: rebuilt on every kernel (AUTOINSTALL) and when /usr/src changes (trigger)" bash -c \
+    "grep -qx 'AUTOINSTALL=\"yes\"' '$WS/dkms.conf' && grep -qx 'interest-noawait /usr/src' '$W/DEBIAN/triggers' && grep -q 'triggered)' '$W/DEBIAN/postinst'"
+check "kite-wifi-channels: the three driver parts are built together into updates/dkms" bash -c \
+    "for m in iwlwifi iwlmvm iwldvm; do grep -q \"BUILT_MODULE_NAME\\[[0-9]\\]=\\\"\$m\\\"\" '$WS/dkms.conf' || exit 1; done; [ \$(grep -c 'DEST_MODULE_LOCATION.*=\"/updates/dkms\"' '$WS/dkms.conf') = 3 ]"
+check "kite-wifi-channels: maintainer scripts parse and never fail the installation on a build" bash -c \
+    "for f in postinst prerm postrm; do sh -n '$W/DEBIAN/'\$f || exit 1; done; bash -n '$WS/kite-prepare' && bash -n '$W/usr/sbin/kite-wifi-channels' && grep -q 'not built for kernel' '$W/DEBIAN/postinst'"
+check "kite-wifi-channels: the build stops (kernel's own driver kept) on mismatched source or Secure Boot without DKMS's key" bash -c \
+    "grep -q 'source_deb\" = \"\$kernel_deb\"' '$WS/kite-prepare' && grep -q 'mokutil --test-key' '$WS/kite-prepare'"
+check "kite-wifi-channels: opt-in (kite-update extra, App Centre row, not on the ISO)" bash -c \
+    "grep -q '\"kite-wifi-channels\"' '$REPO/packages/kite-system/usr/bin/kite-update' && grep -q '(\"kite-wifi-channels\", \"Wi-Fi channels\"' '$REPO/packages/kite-storage/usr/bin/kite-app-centre' && grep -q 'kite-wifi-channels_\\*.deb' '$REPO/build.sh'"
+check "kite-wifi-channels refuses a country code that is not two letters" bash -c \
+    "out=\$(KITE_WIFI_CONF=/nonexistent '$W/usr/sbin/kite-wifi-channels' set 1X 2>&1); [ \$(id -u) = 0 ] && echo \"\$out\" | grep -q 'two-letter' || echo \"\$out\" | grep -q 'sudo'"
+if [ -f /usr/src/linux-source-6.12.tar.xz ] && command -v patch >/dev/null; then
+    check "kite-wifi-channels: kite-country.patch fits the driver in linux-source-6.12" bash -c \
+        "t=\$(mktemp -d); trap 'rm -rf \$t' EXIT; tar -xJf /usr/src/linux-source-6.12.tar.xz -C \$t --strip-components=5 linux-source-6.12/drivers/net/wireless/intel/iwlwifi/mvm/nvm.c && patch -p1 -d \$t/iwlwifi --dry-run -s < '$WS/kite-country.patch'"
+else
+    echo "  (skipped: kite-country.patch against linux-source-6.12, not installed here)"
+fi
 
 echo "== boot splash builder"
 if [ -f /usr/share/plymouth/themes/spinner/spinner.plymouth ]; then
@@ -138,195 +229,128 @@ else
     echo "  skip (plymouth-themes not installed here)"
 fi
 
-echo "== kite-layout (the KiteOS desktop)"
-KL=$REPO/packages/kite-desktop/usr/bin/kite-layout
-LH=$T/layout; mkdir -p "$LH/themes/Fluent-Light/gtk-3.0" "$LH/themes/Fluent-Light/xfwm4" "$LH/apps"
-for a in brave-browser thunar xfce4-terminal kite-apps; do touch "$LH/apps/$a.desktop"; done
-# KITE_DMI_DIR: no DMI data, so not a Chromebook (Windows keys) on any test machine
-kl() { env HOME="$LH/home" XDG_CONFIG_HOME="$LH/home/.config" DISPLAY= KITE_DMI_DIR="$LH/no-dmi" KITE_LAYOUT_DATA="$REPO/packages/kite-desktop/usr/share/kite/layouts" \
-       KITE_THEMES_DIR="$LH/themes" KITE_APPS_DIR="$LH/apps" python3 "$KL" "$@"; }
-X=$LH/home/.config/xfce4/xfconf/xfce-perchannel-xml
-# An account left on the dropped mac layout (a menu bar = panel-2, a launcher-4)
-mkdir -p "$LH/home/.config/kite" "$X" "$LH/home/.config/xfce4/panel/launcher-4"
-echo mac > "$LH/home/.config/kite/layout"
-echo '<channel name="xfce4-panel" version="1.0"><property name="panel-2" type="empty"/></channel>' > "$X/xfce4-panel.xml"
-kl --first-login
-check "first login: an account on the dropped mac layout gets the desktop" grep -qx desktop "$LH/home/.config/kite/layout"
-check "nothing of the mac layout left (its launchers)" test ! -d "$LH/home/.config/xfce4/panel/launcher-4"
-echo changed > "$LH/home/.config/gtk-3.0/gtk.css"; kl --first-login
-check "first login runs only once" grep -qx changed "$LH/home/.config/gtk-3.0/gtk.css"
-kl desktop >/dev/null
-check "kite-layout desktop puts the desktop back" bash -c "! grep -qx changed '$LH/home/.config/gtk-3.0/gtk.css'"
-check "desktop: one taskbar" bash -c "! grep -q '<property name=\"panel-2\"' '$X/xfce4-panel.xml'"
-check "desktop: Fluent theme and Papirus-Light icons" bash -c "grep -q 'value=\"Fluent-Light\"' '$X/xsettings.xml' && grep -q 'value=\"Papirus-Light\"' '$X/xsettings.xml'"
-check "desktop: buttons on the right" grep -q 'value="menu:minimize,maximize,close"' "$X/xsettings.xml"
-check "no placeholders left" bash -c "! grep -rq '@[A-Z_]*@' '$LH/home/.config'"
-check "panel plugins run in their own processes (battery + volume crash the panel together)" grep -q 'name="force-all-internal" type="bool" value="false"' "$X/xfce4-panel.xml"
-check "battery on the taskbar" grep -q 'value="power-manager-plugin"' "$X/xfce4-panel.xml"
-check "desktop: 36 px taskbar, tray in one row" bash -c "grep -q 'name=\"size\" type=\"uint\" value=\"36\"' '$X/xfce4-panel.xml' && grep -q 'name=\"single-row\" type=\"bool\" value=\"true\"' '$X/xfce4-panel.xml'"
-check "desktop: no pop-up shadows (borders instead)" grep -q 'name="show_popup_shadow" type="bool" value="false"' "$X/xfwm4.xml"
-check "desktop: Start and Search icons shipped in hicolor" bash -c "grep -qx 'Icon=kite-start-symbolic' '$LH/home/.config/xfce4/panel/launcher-1/start.desktop' && grep -qx 'Icon=kite-search-symbolic' '$LH/home/.config/xfce4/panel/launcher-2/search.desktop' && test -f '$REPO/packages/kite-desktop/usr/share/icons/hicolor/scalable/actions/kite-start-symbolic.svg' -a -f '$REPO/packages/kite-desktop/usr/share/icons/hicolor/scalable/actions/kite-search-symbolic.svg'"
-check "Bluetooth tray applet not hidden for new accounts" test ! -e "$REPO/packages/kite-desktop/etc/skel/.config/autostart/blueman.desktop"
-check "taskbar Start button opens kite-start (no Whisker menu)" bash -c "grep -qx 'Exec=kite-start' '$LH/home/.config/xfce4/panel/launcher-1/start.desktop' && xmllint --xpath \"//property[@name='plugin-1']/property[@name='items']/value/@value\" '$X/xfce4-panel.xml' | grep -q start.desktop && ! grep -rq whisker '$LH/home/.config/xfce4'"
-check "pins only installed apps, Brave first" grep -qx "pinned=$LH/apps/brave-browser.desktop;$LH/apps/thunar.desktop;$LH/apps/xfce4-terminal.desktop;$LH/apps/kite-apps.desktop;" "$LH/home/.config/xfce4/panel/docklike-20.rc"
-touch "$LH/apps/kite-install.desktop"; kl desktop >/dev/null
-check "live session: Install KiteOS pinned first" grep -q "^pinned=$LH/apps/kite-install.desktop;" "$LH/home/.config/xfce4/panel/docklike-20.rc"
-if [ -f /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml ]; then
-    f=$X/xfce4-keyboard-shortcuts.xml
-    check "shortcuts: Search key opens the Start menu" bash -c "xmllint --xpath \"//property[@name='commands']/property[@name='custom']/property[@name='<Super>space']/@value\" '$f' | grep -q 'value=\"kite-start\"'"
-    check "shortcuts: tiling keys" bash -c "xmllint --xpath \"//property[@name='xfwm4']/property[@name='custom']/property[@name='<Super>Left']/@value\" '$f' | grep -q tile_left_key"
-    n_def=$(xmllint --xpath "count(//property[@name='commands']/property[@name='default']/property)" "$f")
-    n_cus=$(xmllint --xpath "count(//property[@name='commands']/property[@name='custom']/property)" "$f")
-    check "shortcuts: XFCE defaults kept ($n_def defaults, $n_cus custom)" test "${n_cus%.*}" -gt "${n_def%.*}"
-else
-    echo "  skip shortcut merge (xfce4-settings not installed here)"
-fi
-# Live switch with stand-ins: the session owns xfwm4, so kite-layout must never
-# start one (v1.3.0 left no window manager); its settings go through xfconf.
-mkdir -p "$LH/fake"
-for c in xfce4-panel pkill xfconf-query xfsettingsd xfdesktop xfwm4; do
-    printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n' "$c" "$LH" > "$LH/fake/$c"; chmod 755 "$LH/fake/$c"
+echo "== the KiteOS desktop package (kite-shell takes the place of kite-desktop)"
+SC=$REPO/packages/kite-shell/DEBIAN/control
+DC=$REPO/packages/kite-desktop/DEBIAN/control
+LISTS=$REPO/live/config/package-lists
+CAL=$REPO/live/config/includes.chroot/etc/calamares
+dep() { sed -n '/^Depends:/,/^[A-Z][a-z]*:/p' "$SC" | sed 's/^Depends://' | tr ',' '\n' | sed 's/^ *//; s/ .*//' | grep -qx "$1"; }
+check "kite-shell 2.x takes the place of kite-desktop 1.x (Provides, Replaces, Breaks)" bash -c \
+    "grep -qE '^Provides: kite-desktop(, |\$)' '$SC' && grep -qx 'Replaces: kite-desktop (<< 2.0~)' '$SC' && grep -qx 'Breaks: kite-desktop (<< 2.0~)' '$SC' && grep -q '^Version: 2\.' '$SC'"
+check "kite-desktop is an empty transitional package that brings kite-shell" bash -c \
+    "grep -q '^Version: 2\.' '$DC' && grep -q '^Recommends: kite-shell (>= 2' '$DC' && [ -z \"\$(cd '$REPO/packages/kite-desktop' && find . -type f ! -path './DEBIAN/*')\" ]"
+check "kite-desktop 2.0 removes the X11 settings files it shipped (rm_conffile in all three scripts)" bash -c \
+    "for s in preinst postinst postrm; do grep -q 'rm_conffile /etc/xdg/autostart/kite-start.desktop 2.0~' '$REPO/packages/kite-desktop/DEBIAN/'\$s && grep -q 'rm_conffile /etc/lightdm/lightdm.conf.d/50-kite.conf' '$REPO/packages/kite-desktop/DEBIAN/'\$s || exit 1; done"
+check "no settings file removed that kite-shell now ships" bash -c \
+    "! grep -o 'rm_conffile [^ ]*' '$REPO/packages/kite-desktop/DEBIAN/postinst' | cut -d' ' -f2 | while read -r c; do [ -e '$REPO/packages/kite-shell'\"\$c\" ] && echo \"\$c\"; done | grep ."
+for p in wayfire xwayland greetd cage swayidle kite-wayfire-plugins libglx-mesa0 librsvg2-common polkitd gir1.2-polkit-1.0 gnome-keyring libpam-gnome-keyring python3-pampy gir1.2-gtksessionlock-0.1 gir1.2-libxfce4windowing-0.0 libinput-tools; do
+    check "kite-shell depends on $p" dep "$p"
 done
-rm -f "$LH/calls"
-rm -rf "$LH/themes/Fluent-Light/xfwm4"          # window theme falls back to Default
-env HOME="$LH/home" XDG_CONFIG_HOME="$LH/home/.config" XDG_CACHE_HOME="$LH/cache" DISPLAY=:99 PATH="$LH/fake:$PATH" \
-    KITE_LAYOUT_DATA="$REPO/packages/kite-desktop/usr/share/kite/layouts" \
-    KITE_THEMES_DIR="$LH/themes" KITE_APPS_DIR="$LH/apps" python3 "$KL" desktop >/dev/null
-check "live apply: never starts a window manager" bash -c "! grep -q '^xfwm4' '$LH/calls'"
-check "live apply: window theme set through xfconf" grep -q '^xfconf-query -c xfwm4 -p /general/theme -n -t string -s Default' "$LH/calls"
-check "live apply: window buttons on the right through xfconf" grep -q '^xfconf-query -c xfwm4 -p /general/button_layout -n -t string -s O|HMC' "$LH/calls"
-check "live apply: window settings sent before xfconfd reloads (else xfwm4 is not told)" bash -c "a=\$(grep -n '^xfconf-query -c xfwm4' '$LH/calls' | head -n1 | cut -d: -f1); b=\$(grep -n '^xfce4-panel --quit' '$LH/calls' | head -n1 | cut -d: -f1); [ -n \"\$a\" ] && [ -n \"\$b\" ] && [ \"\$a\" -lt \"\$b\" ]"
-check "live apply: panel quit, then started again" bash -c "grep -n '^xfce4-panel' '$LH/calls' | tr '\n' ' ' | grep -q 'xfce4-panel --quit.*xfce4-panel *\$\|xfce4-panel --quit .*:xfce4-panel '"
-check "live apply: settings daemon reloads (shortcuts, theme)" grep -q '^xfsettingsd --replace' "$LH/calls"
-check "live apply without picom: xfwm4's compositor on" grep -q '^xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s true' "$LH/calls"
-# With picom running (start-compositor), xfwm4's compositor must stay off.
-printf '#!/bin/sh\ncase "$*" in *picom*) exit 0 ;; esac\nexit 1\n' > "$LH/fake/pgrep"; chmod 755 "$LH/fake/pgrep"
-rm -f "$LH/calls"
-env HOME="$LH/home" XDG_CONFIG_HOME="$LH/home/.config" XDG_CACHE_HOME="$LH/cache" DISPLAY=:99 PATH="$LH/fake:$PATH" \
-    KITE_LAYOUT_DATA="$REPO/packages/kite-desktop/usr/share/kite/layouts" \
-    KITE_THEMES_DIR="$LH/themes" KITE_APPS_DIR="$LH/apps" python3 "$KL" desktop >/dev/null
-rm -f "$LH/fake/pgrep"
-check "live apply with picom: xfwm4's compositor never switched on" bash -c "! grep -q 'use_compositing .* -s true' '$LH/calls'"
-check "live apply with picom: xfwm4's compositor kept off after the reload" bash -c "a=\$(grep -n '^xfce4-panel --quit' '$LH/calls' | head -n1 | cut -d: -f1); b=\$(grep -n 'use_compositing -n -t bool -s false' '$LH/calls' | tail -n1 | cut -d: -f1); [ -n \"\$a\" ] && [ -n \"\$b\" ] && [ \"\$b\" -gt \"\$a\" ]"
-# Applying the layout again keeps the user's own Files/Terminal settings and fonts.
-echo '<channel name="thunar" version="1.0"><property name="mine" type="bool" value="true"/></channel>' > "$X/thunar.xml"
-sed -i.bak 's/value="Inter 10"/value="Ubuntu 12"/' "$X/xsettings.xml" && rm -f "$X/xsettings.xml.bak"
-kl desktop >/dev/null
-check "re-apply keeps the user's Files settings" grep -q 'name="mine"' "$X/thunar.xml"
-check "re-apply keeps the user's font" grep -q 'value="Ubuntu 12"' "$X/xsettings.xml"
-check "cursor size is an XSETTINGS key (Gtk/CursorThemeSize)" bash -c "python3 -c 'import sys, xml.etree.ElementTree as E; r = E.parse(sys.argv[1]).getroot(); sys.exit(0 if r.find(\"./property[@name=\x27Gtk\x27]/property[@name=\x27CursorThemeSize\x27]\") is not None and r.find(\"./property[@name=\x27Net\x27]/property[@name=\x27CursorThemeSize\x27]\") is None else 1)' '$X/xsettings.xml'"
-check "window theme follows the GTK theme (fallback: Default)" grep -q 'name="theme" type="string" value="Default"' "$X/xfwm4.xml"
-mkdir -p "$LH/themes/Fluent-Light/xfwm4"
-# Window keys: one key per action (xfwm4 ignores a second key for an action),
-# ChromeOS keys on a Chromebook, Windows keys elsewhere.
-SX=$LH/xdg/xfce4/xfconf/xfce-perchannel-xml; mkdir -p "$SX" "$LH/dmi"
-cat > "$SX/xfce4-keyboard-shortcuts.xml" <<'XML'
-<?xml version="1.0" encoding="UTF-8"?>
-<channel name="xfce4-keyboard-shortcuts" version="1.0">
-  <property name="commands" type="empty"><property name="default" type="empty">
-    <property name="&lt;Alt&gt;F2" type="string" value="xfce4-appfinder --collapsed"/>
-  </property></property>
-  <property name="xfwm4" type="empty"><property name="default" type="empty">
-    <property name="&lt;Alt&gt;F4" type="string" value="close_window_key"/>
-    <property name="&lt;Alt&gt;Tab" type="string" value="cycle_windows_key"/>
-    <property name="&lt;Alt&gt;F9" type="string" value="hide_window_key"/>
-    <property name="&lt;Alt&gt;F10" type="string" value="maximize_window_key"/>
-    <property name="&lt;Primary&gt;&lt;Alt&gt;d" type="string" value="show_desktop_key"/>
-    <property name="&lt;Super&gt;KP_Left" type="string" value="tile_left_key"/>
-  </property></property>
-</channel>
-XML
-klk() { env XDG_CONFIG_DIRS="$LH/xdg" KITE_DMI_DIR="$LH/dmi" HOME="$LH/home" XDG_CONFIG_HOME="$LH/home/.config" DISPLAY= KITE_LAYOUT_DATA="$REPO/packages/kite-desktop/usr/share/kite/layouts" \
-        KITE_THEMES_DIR="$LH/themes" KITE_APPS_DIR="$LH/apps" python3 "$KL" "$@"; }
-wk() { python3 -c 'import sys, xml.etree.ElementTree as E; r = E.parse(sys.argv[1]).getroot(); print("\n".join(p.get("name") for p in r.findall("./property[@name=\x27xfwm4\x27]/property[@name=\x27custom\x27]/property") if p.get("value") == sys.argv[2]))' "$X/xfce4-keyboard-shortcuts.xml" "$1"; }
-echo "Generic" > "$LH/dmi/sys_vendor"; rm -f "$LH/home/.config/kite/keys"
-klk desktop >/dev/null
-check "keys (standard): Super+Left tiles, the keypad key is gone" test "$(wk tile_left_key)" = "<Super>Left"
-check "keys (standard): Alt+F4 still closes" test "$(wk close_window_key)" = "<Alt>F4"
-echo "Google" > "$LH/dmi/sys_vendor"
-klk desktop >/dev/null
-check "keys (Chromebook detected): ChromeOS close key, one key only" test "$(wk close_window_key)" = "<Primary><Shift>w"
-check "Alt+Tab is KiteOS's switcher: xfwm4's own has no key left" bash -c "[ -z \"\$(wk cycle_windows_key)\" ] && [ -z \"\$(wk cycle_reverse_windows_key)\" ]"
-check "keys (Chromebook): Alt+[ docks left" test "$(wk tile_left_key)" = "<Alt>bracketleft"
-klk keys standard >/dev/null
-check "keys: choosing standard on a Chromebook is kept" bash -c "grep -qx standard '$LH/home/.config/kite/keys'"
-check "keys: standard on a Chromebook gives the Windows keys" test "$(wk close_window_key)" = "<Alt>F4"
-klk keys auto >/dev/null
-check "keys: auto goes back to detection" bash -c "test ! -e '$LH/home/.config/kite/keys'"
-check "keys: auto on a Chromebook gives the ChromeOS keys again" test "$(wk close_window_key)" = "<Primary><Shift>w"
-check "keys: no action has two keys" bash -c "python3 -c 'import sys, xml.etree.ElementTree as E, collections; r = E.parse(sys.argv[1]).getroot(); v = [p.get(\"value\") for p in r.findall(\"./property[@name=\x27xfwm4\x27]/property[@name=\x27custom\x27]/property\") if p.get(\"type\") == \"string\"]; d = [k for k, n in collections.Counter(v).items() if n > 1]; sys.exit(1 if d else 0)' '$X/xfce4-keyboard-shortcuts.xml'"
-check "keyring for apps (VS Code, Brave), unlocked by the login password" bash -c "sed -n '/^Depends:/,/^[A-Z]/p' '$REPO/packages/kite-desktop/DEBIAN/control' | grep -q 'gnome-keyring, libpam-gnome-keyring'"
-echo windows > "$LH/home/.config/kite/layout"; touch "$LH/home/.config/xfce4/panel/kept-by-user"
-KITE_LAYOUT_DATA="$REPO/packages/kite-desktop/usr/share/kite/layouts" XDG_CONFIG_HOME="$LH/home/.config" HOME="$LH/home" \
-    KITE_THEMES_DIR="$LH/themes" KITE_APPS_DIR="$LH/apps" python3 "$KL" --first-login
-check "an account on \"windows\" (the old name) keeps its desktop: nothing re-applied" test -e "$LH/home/.config/xfce4/panel/kept-by-user"
-check "kite-layout reports it as the desktop layout" bash -c "XDG_CONFIG_HOME='$LH/home/.config' HOME='$LH/home' python3 '$KL' | grep -qx 'layout: desktop'"
-rm -f "$LH/home/.config/xfce4/panel/kept-by-user"
-check "rejects unknown layouts, mac and windows (old names) included" bash -c "! python3 '$KL' gnome 2>/dev/null && ! python3 '$KL' mac 2>/dev/null && ! python3 '$KL' windows 2>/dev/null && ! python3 '$KL' --system windows 2>/dev/null"
-check "ISO apps: VS Code (Microsoft repo, pinned key) and git" bash -c "grep -qx code '$REPO/live/config/package-lists/kite-apps.list.chroot' && grep -qx git '$REPO/live/config/package-lists/kite-apps.list.chroot' && grep -q '^\"vscode|https://packages.microsoft.com/keys/microsoft.asc|EB3E94ADBE1229CF|deb \[arch=amd64\] https://packages.microsoft.com/repos/code stable main\"' '$REPO/scripts/fetch-vendor-keys.sh'"
-check "installer has no Desktop page (one layout)" bash -c "! grep -q packagechooser '$REPO/live/config/includes.chroot/etc/calamares/settings.conf'"
-GC=$REPO/packages/kite-desktop/usr/share/lightdm/lightdm-gtk-greeter.conf.d/50-kite.conf
-check "login screen: lightdm-gtk-greeter with the KiteOS-Login theme" bash -c "grep -qx 'greeter-session=lightdm-gtk-greeter' '$REPO/packages/kite-desktop/etc/lightdm/lightdm.conf.d/50-kite.conf' && grep -qx 'theme-name=KiteOS-Login' '$GC'"
-check "login theme = Fluent-Light + the shared KiteOS card" bash -c "grep -q 'Fluent-Light/gtk-3.0/gtk.css' '$REPO/packages/kite-desktop/usr/share/themes/KiteOS-Login/gtk-3.0/gtk.css' && grep -q 'kite/login/kite-login.css' '$REPO/packages/kite-desktop/usr/share/themes/KiteOS-Login/gtk-3.0/gtk.css'"
-check "lock screen imports the same card (desktop gtk.css)" grep -q 'file:///usr/share/kite/login/kite-login.css' "$REPO/packages/kite-desktop/usr/share/kite/layouts/desktop/.config/gtk-3.0/gtk.css"
-check "card rules are scoped to the greeter/lock widgets" bash -c "! grep -E '^[a-z*]' '$REPO/packages/kite-desktop/usr/share/kite/login/kite-login.css' | grep -v '^ ' >/dev/null"
-check "installer picks lightdm-gtk-greeter (Calamares writes it into lightdm.conf)" grep -q 'preferred_greeters: \["lightdm-gtk-greeter.desktop"\]' "$REPO/live/config/includes.chroot/etc/calamares/modules/displaymanager.conf"
-LC=$T/lightdm.conf; printf '[Seat:*]\n#greeter-session=example\ngreeter-session=slick-greeter\n' > "$LC"
-sed "s#/etc/lightdm/lightdm.conf#$LC#g; s#systemctl#true#; s#update-alternatives#true#g; s#glib-compile-schemas#true#; s#gtk-update-icon-cache#true#; s#/usr/share/icons/#$T/no-icons/#g" "$REPO/packages/kite-desktop/DEBIAN/postinst" > "$T/kd-postinst"
-sh "$T/kd-postinst" configure >/dev/null 2>&1
-check "postinst moves an installed system's lightdm.conf off slick-greeter" bash -c "grep -qx 'greeter-session=lightdm-gtk-greeter' '$LC' && grep -qx '#greeter-session=example' '$LC'"
-check "no slick-greeter left" bash -c "! grep -rq slick-greeter '$REPO/packages/kite-desktop/DEBIAN/control' '$REPO/live/config/package-lists' && [ ! -e '$REPO/packages/kite-desktop/usr/share/glib-2.0/schemas/90_kite-slick-greeter.gschema.override' ]"
-check "locked screen shows the wallpaper (screensaver theme)" bash -c "grep -q 'screensavers-kite-wallpaper' '$REPO/packages/kite-desktop/etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-screensaver.xml' && grep -qx 'Exec=/usr/lib/kite/desktop/kite-lock-picture' '$REPO/packages/kite-desktop/usr/share/applications/screensavers/kite-wallpaper.desktop'"
-check "Settings > Login Screen entry" bash -c "grep -q 'X-XFCE-SettingsDialog' '$REPO/packages/kite-desktop/usr/share/applications/kite-login-settings.desktop' && python3 -m py_compile '$REPO/packages/kite-desktop/usr/bin/kite-login-settings'"
-check "pkexec message for kite-login-theme" grep -q '/usr/bin/kite-login-theme' "$REPO/packages/kite-desktop/usr/share/polkit-1/actions/org.kiteos.login-theme.policy"
+check "kite-shell depends on nothing of XFCE, LightDM or X11 tools" bash -c \
+    "! sed -n '/^Depends:/,/^[A-Z][a-z]*:/p' '$SC' | grep -Eq '(^| |,)(xfce4|xfwm4|xfdesktop|xfconf|thunar|lightdm|picom|kite-docklike|kite-screensaver|kite-power-manager|wmctrl|xdotool|x11-utils|gir1.2-wnck)'"
+check "ISO: no XFCE, LightDM, X server or the XFCE apps" bash -c \
+    "! cat '$LISTS'/*.list.chroot | grep -v '^#' | grep -Eqx 'xfce4.*|xfwm4|xfdesktop4|xfconf|thunar.*|lightdm.*|picom|ristretto|mousepad|xarchiver|exo-utils|xserver-xorg.*|kite-docklike|kite-screensaver|kite-power-manager-plugins|kite-desktop|blueman'"
+check "ISO: the Wayland desktop and its login screen" bash -c \
+    "for p in kite-shell wayfire xwayland kite-wayfire-plugins greetd cage swayidle libglx-mesa0 librsvg2-common libgtk-session-lock0 python3-pampy gvfs udisks2 libarchive-tools; do grep -qx \"\$p\" '$LISTS/kite-desktop.list.chroot' || exit 1; done"
+check "ISO: Mesa's GLX listed before Wayfire (else NVIDIA's from non-free)" bash -c \
+    "[ \$(grep -nx libglx-mesa0 '$LISTS/kite-desktop.list.chroot' | cut -d: -f1) -lt \$(grep -nx wayfire '$LISTS/kite-desktop.list.chroot' | cut -d: -f1) ]"
+check "ISO: the installer's Qt Wayland plug-in, removed after the install" bash -c \
+    "grep -qx qt6-wayland '$LISTS/kite-live.list.chroot' && grep -q \"'qt6-wayland'\" '$CAL/modules/packages.conf'"
+check "ISO apps: VS Code (Microsoft repo, pinned key) and git" bash -c "grep -qx code '$LISTS/kite-apps.list.chroot' && grep -qx git '$LISTS/kite-apps.list.chroot' && grep -q '^\"vscode|https://packages.microsoft.com/keys/microsoft.asc|EB3E94ADBE1229CF|deb \[arch=amd64\] https://packages.microsoft.com/repos/code stable main\"' '$REPO/scripts/fetch-vendor-keys.sh'"
+check "installer has no Desktop page (one layout)" bash -c "! grep -q packagechooser '$CAL/settings.conf'"
+# QML's font has pointSize and pixelSize, no pointSizeF: the side bar read
+# "undefined" and stayed at 10 pt while the pages grew with the text scale.
+check "installer side bar and slides: text size from the pages' font (pointSize, no pointSizeF)" bash -c \
+    "for q in '$CAL/branding/kite/calamares-sidebar.qml' '$CAL/branding/kite/show.qml'; do ! grep -q '[A-Za-z]\.pointSizeF' \"\$q\" && grep -q 'appFont: Qt.application.font' \"\$q\" && grep -q 'appFont.pointSize > 0 ? appFont.pointSize' \"\$q\" || exit 1; done"
+check "installer: greetd instead of Debian's displaymanager step (LightDM)" bash -c \
+    "! grep -q '^  - displaymanager' '$CAL/settings.conf' && [ ! -e '$CAL/modules/displaymanager.conf' ] && grep -q '^  - shellprocess@kite-login' '$CAL/settings.conf' && grep -q 'config:   shellprocess-kite-login.conf' '$CAL/settings.conf' && grep -q '/usr/lib/kite/installer/login-setup' '$CAL/modules/shellprocess-kite-login.conf'"
+check "installer: the login screen is set up after the person is made and before the boot loader" bash -c \
+    "s='$CAL/settings.conf'; [ \$(grep -n '^  - users' \"\$s\" | tail -n1 | cut -d: -f1) -lt \$(grep -n '^  - shellprocess@kite-login' \"\$s\" | cut -d: -f1) ] && [ \$(grep -n '^  - shellprocess@kite-login' \"\$s\" | cut -d: -f1) -lt \$(grep -n '^  - bootloader$' \"\$s\" | cut -d: -f1) ]"
+# The installer's login step on a made-up system (kite-session-switch stand-in).
+LS=$T/login; mkdir -p "$LS/root/etc/kite" "$LS/root/etc/systemd/system/greetd.service.d" "$LS/root/usr/share/kite/shell" "$LS/bin"
+cp "$REPO/packages/kite-shell/usr/share/kite/shell/greetd.toml" "$LS/root/usr/share/kite/shell/"
+printf '#!/bin/sh\necho "$*" >> "%s/calls"\n' "$LS" > "$LS/bin/kite-session-switch"; chmod 755 "$LS/bin/kite-session-switch"
+printf 'live\n[initial_session]\nuser = "kite"\n' > "$LS/root/etc/kite/greetd.toml"; echo live > "$LS/root/etc/systemd/system/greetd.service.d/kite.conf"
+printf 'users:x:100:\nautologin:x:990:\n' > "$LS/root/etc/group"
+PATH="$LS/bin:$PATH" sh "$REPO/live/config/includes.chroot/usr/lib/kite/installer/login-setup" --root "$LS/root"
+check "installer, no automatic login: the live system's greetd.toml and drop-in go, the switch runs on the new system" bash -c \
+    "[ ! -e '$LS/root/etc/kite/greetd.toml' ] && [ ! -e '$LS/root/etc/systemd/system/greetd.service.d/kite.conf' ] && grep -qx -- '--root $LS/root wayland' '$LS/calls'"
+printf 'users:x:100:\nautologin:x:990:anna\n' > "$LS/root/etc/group"
+PATH="$LS/bin:$PATH" sh "$REPO/live/config/includes.chroot/usr/lib/kite/installer/login-setup" --root "$LS/root"
+check "installer, \"Log in automatically\" ticked: greetd logs that person in at start-up" bash -c \
+    "grep -q '^\[initial_session\]' '$LS/root/etc/kite/greetd.toml' && grep -qx 'user = \"anna\"' '$LS/root/etc/kite/greetd.toml' && grep -qx 'command = \"/usr/lib/kite/shell/kite-session\"' '$LS/root/etc/kite/greetd.toml' && grep -q '^\[default_session\]' '$LS/root/etc/kite/greetd.toml'"
+H=$REPO/live/config/hooks/normal/0500-kite-live-session.hook.chroot
+check "live system: greetd logs the live account in without a password, through its own greetd.toml" bash -c \
+    "sh -n '$H' && grep -q 'user = \"kite\"' '$H' && grep -q 'username=kite' '$REPO/live/auto/config' && grep -q 'kite-session-switch wayland' '$H' && ! grep -q 'xfconf\|XFCE' '$H'"
+check "the session starts without a GPU driver too (Wayfire may use software OpenGL; a VM, nomodeset)" bash -c \
+    "S='$REPO/packages/kite-shell/usr/lib/kite/shell/kite-session'; sh -n \"\$S\" && grep -q '^export WLR_RENDERER_ALLOW_SOFTWARE=\"\${WLR_RENDERER_ALLOW_SOFTWARE:-1}\"' \"\$S\" && [ \"\$(grep -n 'WLR_RENDERER_ALLOW_SOFTWARE=' \"\$S\" | cut -d: -f1)\" -lt \"\$(grep -n '^exec wayfire' \"\$S\" | cut -d: -f1)\" ]"
+check "live system: no lock for being idle; the installer takes that out of the new account again" bash -c \
+    "grep -q 'LOCK_AFTER=0' '$H' && grep -q '# KiteOS live session' '$H' && grep -q 'idle.conf' '$REPO/live/config/includes.chroot/usr/lib/kite/installer/finish-install'"
+check "Install KiteOS starts Calamares on the Wayland session (no xhost)" bash -c \
+    "grep -q 'QT_QPA_PLATFORM=wayland' '$REPO/live/config/includes.chroot/usr/bin/kite-install' && ! grep -q xhost '$REPO/live/config/includes.chroot/usr/bin/kite-install'"
+check "the ISO build makes KiteOS's Wayfire plug-ins" grep -qE '^(scripts/build-compositor.sh out/debs|build_slow compositor scripts/build-compositor.sh )' "$REPO/build.sh"
+check "kite-shell takes over kite-desktop's Brave diversion without renaming Brave's launcher" bash -c \
+    "sh -n '$REPO/packages/kite-shell/DEBIAN/preinst' && grep -q 'dpkg-divert --package kite-desktop --remove --no-rename' '$REPO/packages/kite-shell/DEBIAN/preinst' && grep -q 'divert --no-rename' '$REPO/packages/kite-shell/DEBIAN/preinst' && grep -q 'kite-shell --remove --rename' '$REPO/packages/kite-shell/DEBIAN/postrm'"
+check "Wayfire's bare session is not offered at the login screen (diverted aside)" bash -c \
+    "grep -q 'wayland-sessions/wayfire.desktop.kite-hidden' '$REPO/packages/kite-shell/DEBIAN/preinst' && grep -q 'wayland-sessions/wayfire.desktop.kite-hidden' '$REPO/packages/kite-shell/DEBIAN/postrm'"
+check "postinst: greetd becomes the login screen once, when KiteOS 2.0 arrives (never on later updates)" bash -c \
+    "sh -n '$REPO/packages/kite-shell/DEBIAN/postinst' && grep -q 'dpkg --compare-versions \"\$2\" lt 2.0~' '$REPO/packages/kite-shell/DEBIAN/postinst' && grep -q '/usr/sbin/kite-session-switch wayland' '$REPO/packages/kite-shell/DEBIAN/postinst'"
+check "postinst: a LightDM login background of KiteOS 1.x becomes the KiteOS login screen's" \
+    grep -q '90-kite-login-background.conf' "$REPO/packages/kite-shell/DEBIAN/postinst"
+check "postinst: sign-in choices made for LightDM and the XFCE lock screen carried over, once (kite-signin --migrate)" bash -c \
+    "grep -q '/usr/lib/kite/kite-signin --migrate' '$REPO/packages/kite-shell/DEBIAN/postinst' && grep -q -- '--migrate' '$REPO/packages/kite-shell/usr/lib/kite/kite-signin'"
+check "every icon theme gets its cache (Papirus, gone since 2026-12-02, had none: GTK apps scanned 43,000 files)" bash -c \
+    "grep -q 'for t in /usr/share/icons/\\*/' '$REPO/packages/kite-shell/DEBIAN/postinst' && grep -q 'for t in /usr/share/icons/\\*/' '$H'"
+check "KiteOS Terminal answers x-terminal-emulator (and leaves when removed)" bash -c \
+    "grep -q 'x-terminal-emulator /usr/bin/kite-terminal' '$REPO/packages/kite-shell/DEBIAN/postinst' && grep -q 'remove x-terminal-emulator /usr/bin/kite-terminal' '$REPO/packages/kite-shell/DEBIAN/prerm'"
+M=$REPO/packages/kite-shell/etc/xdg/mimeapps.list
+check "default apps: folders in Files, text in Text Editor, pictures in Image Viewer, video in Video, music in Music" bash -c \
+    "grep -qx 'inode/directory=kite-files.desktop' '$M' && grep -qx 'text/plain=kite-text.desktop' '$M' && grep -qx 'image/png=kite-preview.desktop' '$M' && grep -qx 'application/pdf=kite-preview.desktop' '$M' && grep -qx 'video/mp4=kite-video.desktop' '$M' && grep -qx 'audio/mpeg=kite-music.desktop' '$M' && ! grep -q 'thunar\|mousepad\|ristretto\|vlc' '$M'"
+check "every default app named exists (KiteOS's own, or Brave, ONLYOFFICE)" bash -c \
+    "sed -n 's/^[^#[][^=]*=//p' '$M' | tr ';' '\n' | sort -u | while read -r d; do [ -z \"\$d\" ] && continue; ls '$REPO'/packages/*/usr/share/applications/\"\$d\" >/dev/null 2>&1 || case \$d in brave-browser.desktop|onlyoffice-desktopeditors.desktop) ;; *) echo \"\$d\"; exit 1 ;; esac; done"
+check "keyring for apps (VS Code, Brave), unlocked by the login password (greetd's PAM)" dep libpam-gnome-keyring
+check "kite-shell needs the kite-system that knows Balanced, the charge limit, the new desktop and the kite-update that picks its release by major (earlyoom spares it)" grep -q 'kite-system (>= 1.5.1)' "$SC"
 
 echo "== kite-login-theme (login screen background)"
-LT=$REPO/packages/kite-desktop/usr/bin/kite-login-theme; G=$T/greeter/conf.d/90-kite-login-background.conf; GS=$T/greeter/store
-lt() { KITE_GREETER_CONF=$G KITE_LOGIN_STORE=$GS KITE_ACCENT=$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-accent sh "$LT" "$@"; }
-check "default is frosted" bash -c "KITE_GREETER_CONF='$G' sh '$LT' | grep -q 'frosted (default)'"
+LT=$REPO/packages/kite-shell/usr/bin/kite-login-theme; G=$T/greeter/login.conf; GS=$T/greeter/store; LG=$T/greeter/legacy.conf
+KAC=$REPO/packages/kite-shell/usr/lib/kite/desktop/kite-accent
+lt() { KITE_LOGIN_CONF=$G KITE_LEGACY_GREETER_CONF=$LG KITE_LOGIN_STORE=$GS KITE_ACCENT=$KAC sh "$LT" "$@"; }
+check "default is frosted" bash -c "KITE_LOGIN_CONF='$G' KITE_LEGACY_GREETER_CONF='$LG' sh '$LT' | grep -q 'frosted (default)'"
+mkdir -p "$T/greeter"; printf '# Written by kite-login-theme\n[greeter]\nbackground=/usr/share/backgrounds/kite/login-dusk.jpg\n' > "$LG"
+check "a choice made for LightDM's greeter (KiteOS 1.x) is still reported" bash -c "KITE_LOGIN_CONF='$G' KITE_LEGACY_GREETER_CONF='$LG' sh '$LT' | grep -q 'login screen: dusk$'"
 lt aurora >/dev/null
-check "writes its own greeter file, marked as ours" test "$(cat "$G")" = "$(printf '# Written by kite-login-theme (removed when kite-desktop is purged)\n[greeter]\nbackground=/usr/share/backgrounds/kite/login-aurora.jpg')"
-check "reports the current one" bash -c "KITE_GREETER_CONF='$G' sh '$LT' | grep -q 'login screen: aurora$'"
-# (the exact colour depends on the picture decoder: compared with kite-accent's own answer)
-check "login screen accent from its own background (aurora)" bash -c \
-    "grep -qx \"\$('$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-accent' --css /usr/share/backgrounds/kite/login-aurora.jpg | tail -n1)\" '$GS/login-accent.css' && ! grep -q '1A73E8' '$GS/login-accent.css'"
-lt "$REPO/packages/kite-desktop/usr/share/backgrounds/kite/waves.jpg" >/dev/null
-check "own picture copied where the greeter can read it" bash -c "cmp -s '$GS/login-background.jpg' '$REPO/packages/kite-desktop/usr/share/backgrounds/kite/waves.jpg' && grep -qx 'background=$GS/login-background.jpg' '$G'"
-check "reports an own picture" bash -c "KITE_GREETER_CONF='$G' sh '$LT' | grep -q 'own picture'"
+check "writes /etc/kite/login.conf (the KiteOS login screen's), marked as ours" test "$(cat "$G")" = "$(printf '# Written by kite-login-theme (removed when kite-shell is purged)\nbackground=/usr/share/backgrounds/kite/login-aurora.jpg')"
+check "the login screen reads that file (kitelock/loginconf.py)" grep -q 'etc/kite/login.conf' "$REPO/packages/kite-shell/usr/lib/kite/shell/kitelock/loginconf.py"
+check "reports the current one" bash -c "KITE_LOGIN_CONF='$G' sh '$LT' | grep -q 'login screen: aurora$'"
+check "login screen accent from its own background" grep -q '^@define-color theme_selected_bg_color #' "$GS/login-accent.css"
+lt "$REPO/packages/kite-shell/usr/share/backgrounds/kite/waves.jpg" >/dev/null
+check "own picture copied where the login screen can read it" bash -c "cmp -s '$GS/login-background.jpg' '$REPO/packages/kite-shell/usr/share/backgrounds/kite/waves.jpg' && grep -qx 'background=$GS/login-background.jpg' '$G'"
+check "reports an own picture" bash -c "KITE_LOGIN_CONF='$G' sh '$LT' | grep -q 'own picture'"
 echo 'not a picture' > "$T/greeter/fake.jpg"
-check "refuses a file that is not a picture" bash -c "! KITE_GREETER_CONF='$G' KITE_LOGIN_STORE='$GS' sh '$LT' '$T/greeter/fake.jpg' 2>/dev/null"
-check "an own picture gives its own accent" bash -c "grep -q '@define-color theme_selected_bg_color #' '$GS/login-accent.css' && ! grep -q '#233676' '$GS/login-accent.css'"
+check "refuses a file that is not a picture" bash -c "! KITE_LOGIN_CONF='$G' KITE_LOGIN_STORE='$GS' sh '$LT' '$T/greeter/fake.jpg' 2>/dev/null"
 lt dusk >/dev/null
 check "a KiteOS picture again removes the copy" bash -c "[ ! -e '$GS/login-background.jpg' ] && grep -q login-dusk.jpg '$G'"
-check "rejects unknown names and options" bash -c "! KITE_GREETER_CONF='$G' sh '$LT' sunset 2>/dev/null && ! KITE_GREETER_CONF='$G' sh '$LT' --x 2>/dev/null"
-rm -f "$GS/login-accent.css"; lt accent
-check "accent again for the current background (postinst)" bash -c \
-    "grep -qx \"\$('$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-accent' --css /usr/share/backgrounds/kite/login-dusk.jpg | tail -n1)\" '$GS/login-accent.css' && ! grep -q '1A73E8' '$GS/login-accent.css'"
-KITE_GREETER_CONF=$G KITE_LOGIN_STORE=$GS KITE_ACCENT=/nonexistent sh "$LT" accent
-check "no colour tool: Fluent's blue still written (the theme needs the file)" grep -q '#1A73E8' "$GS/login-accent.css"
-check "login theme imports the accent; postinst makes sure the file exists" bash -c \
-    "grep -q 'file:///var/lib/kite/login-accent.css' '$REPO/packages/kite-desktop/usr/share/themes/KiteOS-Login/gtk-3.0/gtk.css' && grep -q 'kite-login-theme accent' '$REPO/packages/kite-desktop/DEBIAN/postinst' && grep -q 'login-accent.css' '$REPO/packages/kite-desktop/DEBIAN/postinst'"
-check "login and lock screen card and top bar: tinted, main button and password line in the accent, no fixed blue" bash -c \
-    "! grep -qi '0067c0\|1975c5' '$REPO/packages/kite-desktop/usr/share/kite/login/kite-login.css' && grep -q 'background: @theme_selected_bg_color' '$REPO/packages/kite-desktop/usr/share/kite/login/kite-login.css' && grep -q 'alpha(mix(#ffffff, @theme_selected_bg_color, 0.05), 0.78)' '$REPO/packages/kite-desktop/usr/share/kite/login/kite-login.css' && grep -q 'alpha(mix(#ffffff, @theme_selected_bg_color, 0.05), 0.55)' '$REPO/packages/kite-desktop/usr/share/kite/login/kite-login.css'"
-# kite-desktop's postrm, pointed at the test copies
+check "rejects unknown names and options" bash -c "! KITE_LOGIN_CONF='$G' sh '$LT' sunset 2>/dev/null && ! KITE_LOGIN_CONF='$G' sh '$LT' --x 2>/dev/null"
+KITE_LOGIN_CONF=$G KITE_LOGIN_STORE=$GS KITE_ACCENT=/nonexistent sh "$LT" accent
+check "no colour tool: Fluent's blue still written" grep -q '#1A73E8' "$GS/login-accent.css"
 DPR=$T/greeter/postrm
-sed "s#/etc/lightdm/lightdm-gtk-greeter.conf.d/90-kite-login-background.conf#$G#; s#/etc/lightdm/slick-greeter.conf#$T/greeter/slick.conf#; s#/var/lib/kite#$GS#g" "$REPO/packages/kite-desktop/DEBIAN/postrm" > "$DPR"
-printf '# Written by kite-login-theme (x)\n[Greeter]\n' > "$T/greeter/slick.conf"; lt "$REPO/packages/kite-desktop/usr/share/backgrounds/kite/waves.jpg" >/dev/null
+sed "s#/etc/kite/login.conf#$G#g; s#/var/lib/kite#$GS#g; s#dpkg-divert#true#g" "$REPO/packages/kite-shell/DEBIAN/postrm" > "$DPR"
+lt "$REPO/packages/kite-shell/usr/share/backgrounds/kite/waves.jpg" >/dev/null
 sh "$DPR" purge
-check "purge removes what kite-login-theme wrote (both greeters, own picture, accent)" bash -c "[ ! -e '$G' ] && [ ! -e '$T/greeter/slick.conf' ] && [ ! -e '$GS/login-background.jpg' ] && [ ! -e '$GS/login-accent.css' ]"
-mkdir -p "$(dirname "$G")"; printf '[greeter]\nbackground=/x.png\n' > "$G"; sh "$DPR" purge
-check "purge keeps a greeter file someone else wrote" test -s "$G"
-check "all three login images ship" bash -c "for l in frosted aurora dusk; do [ -s '$REPO/packages/kite-desktop/usr/share/backgrounds/kite/login-'\$l.jpg ] || exit 1; done"
-check "all twelve wallpapers ship (1920 x 1200), Bloom by default" bash -c "for w in bloom aurora waves dunes lagoon nightfall horizon mist mirror cabin meadow coast; do [ -s '$REPO/packages/kite-desktop/usr/share/backgrounds/kite/'\$w.jpg ] || exit 1; done; grep -q 'kite/bloom.jpg' '$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-user-init'"
-check "greeter default is frosted" grep -qx "background=/usr/share/backgrounds/kite/login-frosted.jpg" "$GC"
-check "postinst looks for Brave itself, not the KiteOS wrapper" bash -c "! grep -q '\[ -x /usr/bin/brave-browser-stable \]' '$REPO/packages/kite-desktop/DEBIAN/postinst' && grep -q '/usr/bin/brave-browser-stable.distrib' '$REPO/packages/kite-desktop/DEBIAN/postinst'"
+check "purge removes what kite-login-theme wrote (choice, own picture, accent)" bash -c "[ ! -e '$G' ] && [ ! -e '$GS/login-background.jpg' ] && [ ! -e '$GS/login-accent.css' ]"
+printf 'background=/x.png\n' > "$G"; sh "$DPR" purge
+check "purge keeps a login.conf someone else wrote" test -s "$G"
+check "pkexec message for kite-login-theme" grep -q '/usr/bin/kite-login-theme' "$REPO/packages/kite-shell/usr/share/polkit-1/actions/org.kiteos.login-theme.policy"
+check "all three login images ship" bash -c "for l in frosted aurora dusk; do [ -s '$REPO/packages/kite-shell/usr/share/backgrounds/kite/login-'\$l.jpg ] || exit 1; done"
+check "all twelve wallpapers ship, Bloom by default" bash -c "for w in bloom aurora waves dunes lagoon nightfall horizon mist mirror cabin meadow coast; do [ -s '$REPO/packages/kite-shell/usr/share/backgrounds/kite/'\$w.jpg ] || exit 1; done; grep -q 'kite/bloom.jpg' '$REPO/packages/kite-shell/usr/lib/kite/shell/kite-shell-init'"
+check "postinst looks for Brave itself, not the KiteOS wrapper" bash -c "! grep -q '\[ -x /usr/bin/brave-browser-stable \]' '$REPO/packages/kite-shell/DEBIAN/postinst' && grep -q '/usr/bin/brave-browser-stable.distrib' '$REPO/packages/kite-shell/DEBIAN/postinst'"
 
 echo "== Brave flags wrapper"
-W=$REPO/packages/kite-desktop/usr/bin/brave-browser-stable
+W=$REPO/packages/kite-shell/usr/bin/brave-browser-stable
 mkdir -p "$T/brave/cfg"
 printf '#!/bin/sh\nfor a in "$@"; do echo "$a"; done\n' > "$T/brave/launcher"; chmod 755 "$T/brave/launcher"
 brave() { env KITE_BRAVE_LAUNCHER="$T/brave/launcher" XDG_CONFIG_HOME="$T/brave/cfg" "$@"; }
-out=$(brave KITE_BRAVE_FLAGS="$REPO/packages/kite-desktop/etc/kite/brave-flags.conf" sh "$W" 'https://example.org/?a=1&b=*')
+out=$(brave KITE_BRAVE_FLAGS="$REPO/packages/kite-shell/etc/kite/brave-flags.conf" sh "$W" 'https://example.org/?a=1&b=*')
 check "KiteOS default enables hardware video decoding" grep -qx -- '--enable-features=AcceleratedVideoDecodeLinuxGL' <<< "$out"
 check "commented-out flags are ignored" test -z "$(grep ZeroCopy <<< "$out")"
 check "arguments passed on unchanged (no glob expansion)" test "$(tail -n1 <<< "$out")" = 'https://example.org/?a=1&b=*'
@@ -340,107 +364,6 @@ check "other flags kept" grep -qx -- '--ozone-platform=x11' <<< "$out"
 check "own arguments come last" test "$(tail -n1 <<< "$out")" = --incognito
 out=$(brave KITE_BRAVE_FLAGS=/nonexistent XDG_CONFIG_HOME=/nonexistent sh "$W" x)
 check "no flag files: arguments only" test "$out" = x
-
-echo "== kite-vivid (screen saturation)"
-V=$REPO/packages/kite-desktop/usr/bin/kite-vivid
-# xrandr (Debian 13) takes CTM as 9 decimal matrix values and encodes them itself;
-# pre-encoded S31.32 integers were read as huge coefficients (white screen, v1.2).
-check "level 1.0 is the identity matrix" test "$(python3 "$V" --print-ctm 1.0)" = \
-    1.000000,0.000000,0.000000,0.000000,1.000000,0.000000,0.000000,0.000000,1.000000
-check "level 1.2 matrix" test "$(python3 "$V" --print-ctm 1.2)" = \
-    1.157480,-0.143040,-0.014440,-0.042520,1.056960,-0.014440,-0.042520,-0.143040,1.185560
-check "CTM is 9 values, none above 2 (never pre-encoded integers)" python3 -c "
-v=[float(x) for x in '$(python3 "$V" --print-ctm 2.0)'.split(',')]
-assert len(v) == 9 and all(abs(x) <= 2 for x in v)"
-check "greys stay grey (each row sums to 1)" python3 -c "
-s=1.3; W=(0.2126,0.7152,0.0722)
-assert all(abs(sum(s*(i==j)+(1-s)*W[j] for j in range(3))-1) < 1e-9 for i in range(3))"
-check "system default is 1.2" grep -qx 'SATURATION=1.2' "$REPO/packages/kite-desktop/etc/kite/display.conf"
-mkdir -p "$T/vivid"; PY=$(command -v python3)    # PATH below hides xrandr, so call python by path
-env XDG_CONFIG_HOME="$T/vivid" PATH=/nonexistent "$PY" "$V" off >/dev/null 2>&1 || true
-check "kite-vivid off saves 1.0 for the user" grep -qx 'SATURATION=1.0' "$T/vivid/kite/vivid.conf"
-check "login run without xrandr exits quietly" env XDG_CONFIG_HOME="$T/vivid" PATH=/nonexistent "$PY" "$V"
-check "rejects out-of-range levels" bash -c "! python3 '$V' 5 2>/dev/null"
-# A fake xrandr: built-in screen with CTM, plus an external screen to leave alone.
-mkdir -p "$T/vivid/bin"
-cat > "$T/vivid/bin/xrandr" <<EOF
-#!/bin/sh
-if [ "\$1" = --prop ]; then
-    printf 'Screen 0: minimum 320 x 200, current 1366 x 768\n'
-    printf 'eDP-1 connected primary 1366x768+0+0 (normal left inverted right) 256mm x 144mm\n'
-    printf '\tEDID: \n\t\t00ffffffffffff00\n\tCTM: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0 \n\t\t0 1 \n'
-    printf '   1366x768      60.00*+\n'
-    printf 'HDMI-1 connected 1920x1080+1366+0 (normal) 510mm x 290mm\n'
-    printf '\tCTM: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0 \n\t\t0 1 \n'
-else
-    echo "\$*" >> "$T/vivid/calls"
-fi
-EOF
-chmod 755 "$T/vivid/bin/xrandr"
-env XDG_CONFIG_HOME="$T/vivid" PATH="$T/vivid/bin:$PATH" python3 "$V" 1.3 >/dev/null
-check "sets CTM on the built-in screen" grep -q '^--output eDP-1 --set CTM 1.236220,-0.214560,' "$T/vivid/calls"
-check "leaves external screens alone" bash -c "! grep -q HDMI '$T/vivid/calls'"
-check "new level saved" grep -qx 'SATURATION=1.3' "$T/vivid/kite/vivid.conf"
-
-echo "== compositor (picom animations, xfwm4's compositor as the fallback)"
-SC=$REPO/packages/kite-desktop/usr/lib/kite/desktop/start-compositor
-PC=$REPO/packages/kite-desktop/etc/kite/picom.conf
-C=$T/comp; mkdir -p "$C/bin" "$C/cfg/kite"
-printf '#!/bin/sh\necho "xfwm $6" >> "%s/log"\n' "$C" > "$C/bin/xfconf-query"
-printf '#!/bin/sh\necho "picom $*" >> "%s/log"\nexit ${FAKE_PICOM_EXIT:-0}\n' "$C" > "$C/bin/picom"
-chmod 755 "$C/bin/xfconf-query" "$C/bin/picom"
-run_sc() { rm -f "$C/log"; env PATH="$C/bin:/usr/bin:/bin" XDG_CONFIG_HOME="$C/cfg" KITE_DISPLAY_CONF=/nonexistent "$@" sh "$SC" || true; }
-run_sc FAKE_PICOM_EXIT=1
-check "picom replaces xfwm4 compositing, then hands it back when picom exits" \
-    test "$(tr '\n' '|' < "$C/log")" = "xfwm false|picom --config /etc/kite/picom.conf|xfwm true|"
-echo ANIMATIONS=0 > "$C/cfg/kite/display.conf"; run_sc
-check "ANIMATIONS=0: xfwm4 compositing only" test "$(tr '\n' '|' < "$C/log")" = "xfwm true|"
-printf '#!/bin/sh\nexit 0\n' > "$C/bin/pgrep"; chmod 755 "$C/bin/pgrep"; rm "$C/cfg/kite/display.conf"; run_sc
-check "second start while picom runs: touches nothing" test ! -e "$C/log"
-# picom missing: a PATH with only what start-compositor needs besides picom
-# (a real /usr/bin/picom on the test machine must not count).
-rm "$C/bin/pgrep" "$C/bin/picom"; mkdir -p "$C/sys"
-for t in sed tail id; do ln -sf "$(command -v "$t")" "$C/sys/$t"; done
-rm -f "$C/log"; env PATH="$C/bin:$C/sys" XDG_CONFIG_HOME="$C/cfg" KITE_DISPLAY_CONF=/nonexistent "$(command -v sh)" "$SC" || true
-check "picom missing: xfwm4 compositing only" test "$(tr '\n' '|' < "$C/log")" = "xfwm true|"
-# On battery, animations stay by default (the owner's choice): picom while
-# saving power too. With ANIMATIONS_ON_BATTERY=0: xfwm4's compositor while
-# saving, picom again once the charger is plugged in.
-printf '#!/bin/sh\necho "picom $*" >> "%s/log"\nexit ${FAKE_PICOM_EXIT:-0}\n' "$C" > "$C/bin/picom"; chmod 755 "$C/bin/picom"
-echo saving > "$C/power"
-rm -f "$C/log"; env PATH="$C/bin:/usr/bin:/bin" XDG_CONFIG_HOME="$C/cfg" XDG_RUNTIME_DIR="$C" KITE_DISPLAY_CONF=/nonexistent KITE_POWER_STATE="$C/power" FAKE_PICOM_EXIT=1 timeout 8 sh "$SC" || true
-check "on battery by default: picom and its animations stay" test "$(tr '\n' '|' < "$C/log")" = "xfwm false|picom --config /etc/kite/picom.conf|xfwm true|"
-check "animations on battery by default (display.conf)" grep -qx 'ANIMATIONS_ON_BATTERY=1' "$REPO/packages/kite-desktop/etc/kite/display.conf"
-echo ANIMATIONS_ON_BATTERY=0 > "$C/cfg/kite/display.conf"
-rm -f "$C/log"; env PATH="$C/bin:/usr/bin:/bin" XDG_CONFIG_HOME="$C/cfg" XDG_RUNTIME_DIR="$C" KITE_DISPLAY_CONF=/nonexistent KITE_POWER_STATE="$C/power" timeout 3 sh "$SC" || true
-check "ANIMATIONS_ON_BATTERY=0, saving power: xfwm4's compositor, no picom" test "$(tr '\n' '|' < "$C/log")" = "xfwm true|"
-rm -f "$C/log"
-( sleep 2; echo ac > "$C/power" ) &
-env PATH="$C/bin:/usr/bin:/bin" XDG_CONFIG_HOME="$C/cfg" XDG_RUNTIME_DIR="$C" KITE_DISPLAY_CONF=/nonexistent KITE_POWER_STATE="$C/power" FAKE_PICOM_EXIT=1 timeout 12 sh "$SC" || true
-wait
-check "ANIMATIONS_ON_BATTERY=0, charger plugged in: picom comes back" test "$(tr '\n' '|' < "$C/log")" = "xfwm true|xfwm false|picom --config /etc/kite/picom.conf|xfwm true|"
-rm -f "$C/cfg/kite/display.conf" "$C/bin/picom"
-check "animations on by default" grep -qx 'ANIMATIONS=1' "$REPO/packages/kite-desktop/etc/kite/display.conf"
-# Calm animations: short, a small zoom at most, nothing on resize/maximise
-# (picom stretches the old picture), the taskbar and desktop never move.
-# KiteOS Start is the one exception, on purpose: it rises as it fades in
-# and its folders zoom from 85 %, like a phone's.
-PC_OTHERS=$(mktemp); grep -v -e "class_g = 'Kite-start'" -e "name = 'kite-start-folder'" "$PC" | awk '/^  # KiteOS Start [(]kite-start/ { skip = 1 } /# The taskbar and the desktop/ { skip = 0 } !skip' > "$PC_OTHERS"
-check "every animation is shorter than 0.16 s (but KiteOS Start's)" bash -c \
-    "! grep -o 'duration = [0-9.]*' '$PC_OTHERS' | awk '{ if (\$3 >= 0.16) bad = 1 } END { exit !bad }'"
-check "windows grow from 96 % or more (no big zoom; but KiteOS Start's folders)" bash -c \
-    "! grep -o 'scale = [0-9.]*' '$PC_OTHERS' | awk '{ if (\$3 < 0.96) bad = 1 } END { exit !bad }'"
-check "KiteOS Start rises and fades in, fades out when it closes, its folders zoom" bash -c \
-    "grep -A12 \"class_g = 'Kite-start'\" '$PC' | grep -q 'offset-y = { duration = 0.14; start = 48' && grep -A12 \"class_g = 'Kite-start'\" '$PC' | grep -q 'preset = \"disappear\"; duration = 0.10; scale = 1.0' && grep -A6 \"name = 'kite-start-folder'\" '$PC' | grep -q 'scale = 0.85'"
-rm -f "$PC_OTHERS"
-check "no animation on resize, maximise or tiling" bash -c "! grep -q '\"geometry\"' '$PC'"
-check "xrender backend (glx left a restarted taskbar invisible)" grep -qx 'backend = "xrender";' "$PC"
-check "no picom shadow on windows that draw their own (Brave's pale box)" grep -q 'match = "_GTK_FRAME_EXTENTS@"; shadow = false;' "$PC"
-check "taskbar pop-up: rounded card with a shadow" bash -c "grep -A3 \"class_g = 'Wrapper-2.0' && window_type = 'normal'\" '$PC' | grep -q 'corner-radius = 8'"
-check "taskbar and desktop: no animation, no shadow" grep -q "window_type = 'dock' || window_type = 'desktop'\"; shadow = false; animations = ();" "$PC"
-check "menus and tooltips: no shadow (gtk.css border), fade only" bash -c \
-    "grep -A3 'override_redirect ||' '$PC' | grep -q 'shadow = false' && grep -A3 'override_redirect ||' '$PC' | grep -q 'scale = 1.0'"
-check "Start menu and calendar (panel pop-ups): fade only" bash -c "grep -A2 \"class_g = 'Wrapper-2.0'\" '$PC' | grep -q 'scale = 1.0'"
 
 echo "== kite-power (saving power on battery) and TLP settings"
 KP=$REPO/packages/kite-system/usr/sbin/kite-power
@@ -487,10 +410,7 @@ check "choosing one mode clears the other; auto follows the charger again (TLP: 
 check "apply with Battery saver chosen while plugged in: GPU capped like on battery" kp_py \
     'supply("BAT0", type="Battery"); supply("AC", type="Mains", online="1"); open(kp.SAVER, "w").write("plugged\n"); g = os.environ["KITE_SYS"] + "/class/drm/card0"; os.makedirs(g); [open(g + "/" + n, "w").write(v) for n, v in (("gt_RPn_freq_mhz", "200"), ("gt_RP0_freq_mhz", "650"), ("gt_max_freq_mhz", "650"), ("gt_boost_freq_mhz", "650"))]; kp.apply(); assert open(kp.STATE).read().strip() == "saving" and open(g + "/gt_max_freq_mhz").read() == "470"'
 check "Settings > Battery: the three-stop Battery saver / Balanced / Best performance slider (kite-power saver / balanced / full)" bash -c \
-    "grep -q 'Battery saver' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && grep -q 'WANT = {SAVER: \"saver\", BALANCED: \"balanced\", PERFORMANCE: \"full\"}' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && grep -q 'add_mark(BALANCED, Gtk.PositionType.BOTTOM, \"Bal\")' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings' && ! grep -q 'Full speed on battery' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings'"
-check "Settings > Battery waits for a drag to end before switching (it passes the middle stop)" bash -c \
-    "grep -q 'self.settle = GLib.timeout_add(SETTLE_MS, self.switch)' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings'"
-check "kite-desktop needs the kite-system that knows Balanced and the charge limit" grep -q 'kite-system (>= 1.3.2)' "$REPO/packages/kite-desktop/DEBIAN/control"
+    "grep -q 'STOPS = ((\"saver\", \"Battery saver\"), (\"balanced\", \"Balanced\"), (\"full\", \"Best performance\"))' '$REPO/packages/kite-shell/usr/lib/kite/shell/kitesettings/power.py'"
 check "P/E cores found from the hybrid PMUs; none on the N4020" kp_py \
     'assert kp.e_cores() is None; d = os.environ["KITE_SYS"] + "/devices"; os.makedirs(d + "/cpu_atom"); os.makedirs(d + "/cpu_core"); open(d + "/cpu_atom/cpus", "w").write("12-19\n"); open(d + "/cpu_core/cpus", "w").write("0-11\n"); assert kp.e_cores() == "12-19" and kp.cpu_list("0-3,8") == [0, 1, 2, 3, 8]'
 check "Intel GPU capped at 60 % of its range on battery (UHD 600: 200-650 MHz -> 470)" kp_py \
@@ -588,7 +508,7 @@ check "the screen in words: frame-buffer compression, display idle states, DRRS"
 assert kp.panel_lines() == ["frame-buffer compression off: plane not visible", "display idle states: firmware loaded, entered 412 times", "lower refresh rate while the picture is still (DRRS): off"], kp.panel_lines()
 put(d + "/i915_fbc_status", "FBC enabled\nCompressing: yes\n"); put(d + "/i915_dmc_info", "DMC initialized: no\nfw loaded: no\n"); assert kp.panel_lines()[:2] == ["frame-buffer compression on", "display idle states: firmware NOT loaded (package firmware-intel-graphics)"]'
 check "self refresh on by default in display.conf, with what it is and how to switch it off" bash -c \
-    "grep -qx 'PANEL_SELF_REFRESH=1' '$REPO/packages/kite-desktop/etc/kite/display.conf' && grep -q '0 = never' '$REPO/packages/kite-desktop/etc/kite/display.conf'"
+    "grep -qx 'PANEL_SELF_REFRESH=1' '$REPO/packages/kite-shell/etc/kite/display.conf' && grep -q '0 = never' '$REPO/packages/kite-shell/etc/kite/display.conf'"
 
 # Idle devices TLP does not reach: I2C and SPI, and non-PCI I2C controllers
 IDLE_FAKE='b = os.environ["KITE_SYS"] + "/bus"
@@ -643,7 +563,7 @@ check "systemd's sleep hook hands both ends of a sleep to kite-power, and never 
 check "the sleep record is the hook's to write: not through the polkit action" kp_py \
     'os.environ["PKEXEC_UID"] = "1000"; assert kp.main(["sleep", "pre", "suspend"]) in (1, 2) and not os.path.exists(kp.SLEEP_PRE)'
 check "kite-power sleep (no root): the cost in words, for Settings > Battery" bash -c \
-    "KITE_VAR='$PW/none' python3 '$KP' sleep | grep -q '^No sleep on battery of ten minutes or more has been measured yet.$' && grep -q '\[KP, \"sleep\"\]' '$REPO/packages/kite-desktop/usr/bin/kite-power-settings'"
+    "KITE_VAR='$PW/none' python3 '$KP' sleep | grep -q '^No sleep on battery of ten minutes or more has been measured yet.$' && grep -q '\[kite_power(), \"sleep\"\]' '$REPO/packages/kite-shell/usr/lib/kite/shell/kitesettings/power.py'"
 check "kite-power full/saver/auto need root" bash -c "! KITE_RUN='$PW/run' python3 '$KP' full 2>/dev/null || [ \"\$(id -u)\" = 0 ]"
 TC=$REPO/packages/kite-system/etc/tlp.d/60-kite.conf
 check "TLP on battery: energy policy power, no turbo, no dynamic boost" bash -c \
@@ -652,57 +572,20 @@ check "TLP on battery: PCIe powersupersave, runtime PM, Wi-Fi power saving" bash
     "grep -qx 'PCIE_ASPM_ON_BAT=powersupersave' '$TC' && grep -qx 'RUNTIME_PM_ON_BAT=auto' '$TC' && grep -qx 'WIFI_PWR_ON_BAT=on' '$TC'"
 check "TLP: Bluetooth adapter never autosuspended (headphones), off on battery only when unused" bash -c \
     "grep -qx 'USB_EXCLUDE_BTUSB=1' '$TC' && grep -qx 'DEVICES_TO_DISABLE_ON_BAT_NOT_IN_USE=\"bluetooth\"' '$TC'"
-check "TLP is a kite-system dependency (kite-update brings it)" grep -q 'ca-certificates, tlp$' "$REPO/packages/kite-system/DEBIAN/control"
+# A phone on the cable stays awake: suspended after 2 s idle, its adb
+# connection dropped every few seconds (owner's Sharp Sense 10, 2026-12-08)
+check "TLP leaves a phone on the cable awake (MTP or adb)" grep -qx 'USB_EXCLUDE_PHONE=1' "$TC"
+check "TLP is a kite-system dependency (kite-update brings it)" grep -qE 'ca-certificates, tlp(,|$)' "$REPO/packages/kite-system/DEBIAN/control"
 check "kite-power.service ordered after multi-user.target like tlp.service (no ordering cycle at boot)" \
     grep -qx 'After=multi-user.target tlp.service' "$REPO/packages/kite-system/usr/lib/systemd/system/kite-power.service"
 check "plug/unplug runs kite-power through systemd" grep -q 'SUBSYSTEM=="power_supply".*systemctl --no-block start kite-power.service' "$REPO/packages/kite-system/usr/lib/udev/rules.d/90-kite-power.rules"
 check "Settings > Battery switches without a password for the person at the laptop" bash -c \
     "grep -q '<allow_active>yes</allow_active>' '$REPO/packages/kite-system/usr/share/polkit-1/actions/org.kiteos.power.policy' && grep -q '/usr/sbin/kite-power' '$REPO/packages/kite-system/usr/share/polkit-1/actions/org.kiteos.power.policy'"
-check "Brave's energy saver on battery (policy)" python3 -c "import json, sys; sys.exit(0 if json.load(open('$REPO/packages/kite-desktop/etc/brave/policies/managed/kite.json')).get('BatterySaverModeAvailability') == 2 else 1)"
+check "Brave's energy saver on battery (policy)" python3 -c "import json, sys; sys.exit(0 if json.load(open('$REPO/packages/kite-shell/etc/brave/policies/managed/kite.json')).get('BatterySaverModeAvailability') == 2 else 1)"
 
-echo "== desktop kept in memory (kite-ui-protect, Xorg, MGLRU)"
-UP=$REPO/packages/kite-desktop/usr/lib/kite/kite-ui-protect
-U=$T/uiprot; mkdir -p "$U/bin" "$U/proc"
-me=$(id -u)
-mkproc() {      # pid, program, cgroup
-    mkdir -p "$U/proc/$1"; ln -sfn "$2" "$U/proc/$1/exe"; echo "0::$3" > "$U/proc/$1/cgroup"
-}
-mkproc 101 /usr/bin/xfwm4 "/user.slice/user-$me.slice/session-2.scope"
-mkproc 102 /usr/bin/picom "/user.slice/user-$me.slice/session-2.scope"
-mkproc 103 /opt/brave.com/brave/brave "/user.slice/user-$me.slice/session-2.scope"
-mkproc 104 /usr/bin/picom "/user.slice/user-$me.slice/kite-ui-$me.scope"
-mkproc 105 /tmp/xfwm4 "/user.slice/user-$me.slice/session-2.scope"
-mkproc 106 /usr/bin/xfwm4 "/user.slice/user-4242.slice/session-3.scope"; chown 4242 "$U/proc/106"
-printf '#!/bin/sh\n[ "$1" = is-active ] && exit ${FAKE_ACTIVE:-1}\nexit 0\n' > "$U/bin/systemctl"
-printf '#!/bin/sh\necho "$*" >> "%s/calls"\n[ "$5" = StartTransientUnit ] && exit ${FAKE_START_EXIT:-0}\nexit 0\n' "$U" > "$U/bin/busctl"
-chmod 755 "$U/bin/systemctl" "$U/bin/busctl"
-up() { rm -f "$U/calls"; env PATH="$U/bin:/usr/bin:/bin" KITE_PROC="$U/proc" PKEXEC_UID="$me" "$@" sh "$UP"; }
-up; check "the caller's xfwm4 and picom go into a protected scope (no swap); Brave, renamed programs, other users' and already moved ones do not" \
-    test "$(cat "$U/calls")" = "call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager StartTransientUnit ssa(sv)a(sa(sv)) kite-ui-$me.scope fail 5 PIDs au 2 101 102 Slice s user-$me.slice Description s KiteOS desktop kept in memory (window manager, compositor) MemoryLow t 134217728 MemorySwapMax t 0 0"
-up FAKE_ACTIVE=0; check "scope already there (picom restarted): attached" \
-    test "$(cat "$U/calls")" = "call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager AttachProcessesToUnit ssau kite-ui-$me.scope  2 101 102"
-up FAKE_START_EXIT=1; check "two calls at login race: the loser attaches" \
-    test "$(tail -n1 "$U/calls" | cut -d' ' -f5-6)" = "AttachProcessesToUnit ssau"
-rm -rf "$U/proc/101" "$U/proc/102"; up; check "nothing to move: no systemd call" test ! -e "$U/calls"
-check "kite-ui-protect only through pkexec" bash -c "! env -u PKEXEC_UID sh '$UP' 2>/dev/null && ! PKEXEC_UID='0 1' sh '$UP' 2>/dev/null"
-check "polkit: no password at the laptop, nobody else" bash -c \
-    "p='$REPO/packages/kite-desktop/usr/share/polkit-1/actions/org.kiteos.ui-protect.policy'; grep -q '<allow_active>yes</allow_active>' \"\$p\" && grep -q '<allow_any>no</allow_any>' \"\$p\" && grep -q '<allow_inactive>no</allow_inactive>' \"\$p\" && grep -q '>/usr/lib/kite/kite-ui-protect<' \"\$p\""
-D=$REPO/packages/kite-desktop/usr/lib/systemd/system
-check "X server (pointer) kept in memory: lightdm.service protected, no swap, and its slice passes it on" bash -c \
-    "grep -qx 'MemoryLow=256M' '$D/lightdm.service.d/kite-ui.conf' && grep -qx 'MemorySwapMax=0' '$D/lightdm.service.d/kite-ui.conf' && grep -qx 'MemoryLow=256M' '$D/system.slice.d/kite-ui.conf'"
-check "user slices pass on the desktop scope's 128 MiB" bash -c \
-    "grep -qx 'MemoryLow=128M' '$D/user.slice.d/kite-ui.conf' && grep -qx 'MemoryLow=128M' '$D/user-.slice.d/kite-ui.conf' && grep -q 'low=\$((128 \* 1024 \* 1024))' '$UP'"
-printf '#!/bin/sh\necho protect >> "%s/protect"\n' "$U" > "$U/bin/protect-ui"; chmod 755 "$U/bin/protect-ui"
-printf '#!/bin/sh\nexit 0\n' > "$U/bin/xfconf-query"; printf '#!/bin/sh\nexec sleep 30\n' > "$U/bin/picom"; chmod 755 "$U/bin/xfconf-query" "$U/bin/picom"
-rm -f "$U/protect"; env PATH="$U/bin:/usr/bin:/bin" XDG_RUNTIME_DIR="$U" KITE_DISPLAY_CONF=/nonexistent KITE_POWER_STATE=/nonexistent KITE_PROTECT_UI="$U/bin/protect-ui" timeout 5 sh "$SC" || true
-sleep 1; pkill -f "^sleep 30$" || true
-check "start-compositor asks for the protection at login and after picom starts" test "$(wc -l < "$U/protect")" -eq 2
-check "MGLRU on with a 1 s working-set guard (as on ChromeOS)" bash -c \
-    "grep -qx 'w- /sys/kernel/mm/lru_gen/enabled - - - - y' '$REPO/packages/kite-system/usr/lib/tmpfiles.d/kite-memory.conf' && grep -qx 'w- /sys/kernel/mm/lru_gen/min_ttl_ms - - - - 1000' '$REPO/packages/kite-system/usr/lib/tmpfiles.d/kite-memory.conf'"
-check "kite-desktop depends on pkexec" grep -q 'procps, pkexec,' "$REPO/packages/kite-desktop/DEBIAN/control"
 
 echo "== kite-tasks (Task Manager)"
-KT=$REPO/packages/kite-desktop/usr/bin/kite-tasks
+KT=$REPO/packages/kite-shell/usr/bin/kite-tasks
 FP=$T/tasks/proc; FA=$T/tasks/apps; FS=$T/tasks/autostart-sys; FU=$T/tasks/autostart-user
 python3 - "$FP" "$FA" "$FS" <<'TASKS_FIXTURE'
 import os, sys
@@ -714,10 +597,9 @@ def mk(pid, comm, ppid, uid, exe, argv, ticks=0, anon=1000):
     open(d + "/cmdline", "w").write("\0".join(argv) + "\0")
     os.symlink(exe, d + "/exe")
 mk(1, "systemd", 0, 0, "/usr/lib/systemd/systemd", ["/sbin/init"])
-mk(50, "xfce4-session", 1, 1000, "/usr/bin/xfce4-session", ["xfce4-session"])
-mk(100, "xfce4-panel", 50, 1000, "/usr/bin/xfce4-panel", ["xfce4-panel"])
-mk(101, "wrapper-2.0", 100, 1000, "/usr/lib/x/wrapper-2.0", ["wrapper-2.0", "/x/libdocklike.so", "20", "1", "docklike", "Docklike Taskbar"])
-mk(200, "code", 101, 1000, "/usr/share/code/code", ["/usr/share/code/code"], anon=200000)
+mk(50, "wayfire", 1, 1000, "/usr/bin/wayfire", ["wayfire", "-c", "/home/kite/.config/kite/wayfire.ini"])
+mk(100, "kite-shell", 50, 1000, "/usr/bin/python3.13", ["/usr/bin/python3", "/usr/lib/kite/shell/kite-shell"])
+mk(200, "code", 100, 1000, "/usr/share/code/code", ["/usr/share/code/code"], anon=200000)
 mk(201, "code", 200, 1000, "/usr/share/code/code", ["/usr/share/code/code", "--type=renderer"], anon=300000)
 mk(300, "brave-browser-s", 50, 1000, "/usr/bin/bash", ["/bin/bash", "/usr/bin/brave-browser-stable.distrib"])
 mk(301, "brave", 300, 1000, "/opt/brave.com/brave/brave", ["/opt/brave.com/brave/brave"])
@@ -735,6 +617,7 @@ for name, body in (("code", "Name=Visual Studio Code\nExec=/usr/share/code/code 
                    ("nm-applet", "Name=Network\nExec=nm-applet\nNoDisplay=true")):
     open("%s/%s.desktop" % (apps, name), "w").write("[Desktop Entry]\nType=Application\n" + body + "\n")
 for name, body in (("blueman", "Name=Blueman Applet\nExec=blueman-applet"),
+                   ("polkit-mate-authentication-agent-1", "Name=Authentication agent\nExec=/usr/libexec/polkit-mate-authentication-agent-1\nNotShowIn=GNOME;KDE;"),
                    ("xfsettingsd", "Name=Xfce Settings Daemon\nExec=xfsettingsd\nOnlyShowIn=XFCE;"),
                    ("gnome-only", "Name=GNOME thing\nExec=x\nOnlyShowIn=GNOME;")):
     open("%s/%s.desktop" % (sysauto, name), "w").write("[Desktop Entry]\nType=Application\n" + body + "\n")
@@ -770,7 +653,7 @@ os.makedirs(os.path.join(proc, "self"), exist_ok=True)
 open(os.path.join(proc, "self/mounts"), "w").write(
     "/dev/mmcblk0p2 / ext4 rw 0 0\n/dev/sda1 /media/kite/USB\\040STICK vfat rw 0 0\nproc /proc proc rw 0 0\n")
 DISKS_FIXTURE
-kt_py() { KITE_PROC=$FP KITE_SYS=$T/tasks/sys KITE_APP_DIRS=$FA KITE_AUTOSTART_SYSTEM=$FS KITE_AUTOSTART_USER=$FU python3 - "$KT" <<TASKS_PY
+kt_py() { KITE_AUTOSTART_SKIP=$REPO/packages/kite-shell/usr/share/kite/shell/autostart-skip KITE_PROC=$FP KITE_SYS=$T/tasks/sys KITE_APP_DIRS=$FA KITE_AUTOSTART_SYSTEM=$FS KITE_AUTOSTART_USER=$FU python3 - "$KT" <<TASKS_PY
 import importlib.machinery, importlib.util, sys
 loader = importlib.machinery.SourceFileLoader("kt", sys.argv[1])
 spec = importlib.util.spec_from_loader("kt", loader); kt = importlib.util.module_from_spec(spec); loader.exec_module(kt)
@@ -790,10 +673,8 @@ check "no window: a background process, even with a .desktop file" kt_py \
     'assert groups(set())["Visual Studio Code"]["kind"] == "background"'
 check "Thunar is Thunar, not Bulk Rename (same program)" kt_py \
     'assert "Thunar File Manager" in groups({450}) and "Bulk Rename" not in groups({450})'
-check "panel plugins by their own name, not ended from here" kt_py \
-    'g = groups(set())["Panel: Docklike Taskbar"]; assert g["kind"] == "background" and not g["endable"]'
-check "the desktop itself and system processes cannot be ended" kt_py \
-    'gs = groups(set()); assert not gs["xfce4-session"]["endable"] and not gs["NetworkManager"]["endable"] and gs["NetworkManager"]["kind"] == "system"'
+check "the desktop itself (compositor, shell) and system processes cannot be ended" kt_py \
+    'gs = groups(set()); assert not gs["wayfire"]["endable"] and not gs["kite-shell"]["endable"] and not gs["NetworkManager"]["endable"] and gs["NetworkManager"]["kind"] == "system"'
 check "as administrator, system processes can be ended (never init)" kt_py \
     'gs = groups(set(), admin=True); assert gs["NetworkManager"]["endable"] and not gs["systemd"]["endable"]'
 check "memory figures in bytes, zswap included" kt_py \
@@ -812,31 +693,53 @@ check "card total: every interface but loopback, received + sent" kt_py \
     'import os; os.makedirs(os.path.join(kt.PROC, "net"), exist_ok=True); open(os.path.join(kt.PROC, "net/dev"), "w").write("h1\nh2\n    lo: 900 0 0 0 0 0 0 0 900 0 0 0 0 0 0 0\n wlan0: 1000 0 0 0 0 0 0 0 300 0 0 0 0 0 0 0\n  eth0: 50 0 0 0 0 0 0 0 7 0 0 0 0 0 0 0\n"); assert kt.net_total() == 1357, kt.net_total()'
 check "sizes read well" kt_py \
     'assert (kt.fmt_bytes(500), kt.fmt_bytes(1536 * 1024), kt.fmt_bytes(3 * 1024 ** 3)) == ("500 B", "1.5 MB", "3.0 GB")'
-check "startup apps: XFCE ones only, essentials marked" kt_py \
-    'e = {x["file"]: x for x in kt.startup_entries()}; assert set(e) == {"blueman.desktop", "xfsettingsd.desktop"} and e["xfsettingsd.desktop"]["essential"] and not e["blueman.desktop"]["essential"]'
+check "startup apps: the KiteOS session's only (not XFCE's, nor another desktop's polkit agent: the shell is the agent)" kt_py \
+    'e = {x["file"]: x for x in kt.startup_entries()}; assert set(e) == {"blueman.desktop"}, set(e); assert not e["blueman.desktop"]["essential"]'
 kt_py 'kt.set_startup("blueman.desktop", False)' >/dev/null
 check "switching one off writes Hidden=true to your own autostart" bash -c "grep -qx 'Hidden=true' '$FU/blueman.desktop' && grep -qx 'Name=Blueman Applet' '$FU/blueman.desktop'"
 check "and the list shows it off" kt_py \
     'assert not {x["file"]: x for x in kt.startup_entries()}["blueman.desktop"]["enabled"]'
 kt_py 'kt.set_startup("blueman.desktop", True)' >/dev/null
 check "on again: Hidden=false, written once" bash -c "[ \"\$(grep -c '^Hidden=' '$FU/blueman.desktop')\" = 1 ] && grep -qx 'Hidden=false' '$FU/blueman.desktop'"
-# Debian's plain picom autostart entry is switched off by KiteOS's copy
-# (start-compositor runs picom): not a startup app, not started twice.
-printf '[Desktop Entry]\nType=Application\nName=picom\nExec=picom\n' > "$FS/picom.desktop"
-check "KiteOS's switched-off entries are not listed (Debian's plain picom)" bash -c \
-    "KITE_AUTOSTART_KITE='$REPO/packages/kite-desktop/usr/share/kite/xdg-config/autostart' KITE_PROC=$FP KITE_SYS=$T/tasks/sys KITE_APP_DIRS=$FA KITE_AUTOSTART_SYSTEM=$FS KITE_AUTOSTART_USER=$FU python3 -c 'import importlib.machinery, importlib.util, sys; l = importlib.machinery.SourceFileLoader(\"kt\", \"$KT\"); s = importlib.util.spec_from_loader(\"kt\", l); kt = importlib.util.module_from_spec(s); l.exec_module(kt); sys.exit(0 if \"picom.desktop\" not in {x[\"file\"] for x in kt.startup_entries()} else 1)'"
-rm -f "$FS/picom.desktop"
-check "the session finds KiteOS's autostart copies first" bash -c \
-    "grep -q '^XDG_CONFIG_DIRS=\"/usr/share/kite/xdg-config:' '$REPO/packages/kite-desktop/etc/X11/Xsession.d/45kite-user-init' && grep -qx 'Hidden=true' '$REPO/packages/kite-desktop/usr/share/kite/xdg-config/autostart/picom.desktop'"
+check "Task Manager lists startup apps by the session's own folders (kite-session's XDG_CONFIG_DIRS)" bash -c \
+    "grep -q '^XDG_CONFIG_DIRS=\"/usr/share/kite/shell/xdg-config:/usr/share/kite/xdg-config:' '$REPO/packages/kite-shell/usr/lib/kite/shell/kite-session' && grep -q 'SESSION_CONFIG_DIRS = \"/usr/share/kite/shell/xdg-config:/usr/share/kite/xdg-config:/etc/xdg\"' '$KT'"
 check "Task Manager opens compact (720 x 500)" grep -q 'self.set_default_size(720, 500)' "$KT"
 check "Performance: every drive, system disk first, USB stick and SD card named" kt_py \
     'd = kt.disks(); assert [(x["dev"], x["kind"], x["name"]) for x in d] == [("mmcblk0", "system", "Disk (system)"), ("mmcblk1", "sd", "SD card"), ("sda", "usb", "USB drive")], d'
 check "Performance: a drive's mount points (spaces decoded) and model" kt_py \
     'd = {x["dev"]: x for x in kt.disks()}; assert d["mmcblk0"]["mounts"] == ["/"] and d["sda"]["mounts"] == ["/media/kite/USB STICK"] and d["sda"]["model"] == "Kingston DataTraveler 3.0" and d["mmcblk1"]["mounts"] == [], d'
 check "processes: one list, no Apps / Background / System sections" bash -c "! grep -q 'SECTIONS\|section:' '$KT'"
-check "Ctrl+Shift+Esc opens it" grep -q '"<Primary><Shift>Escape": "kite-tasks"' "$REPO/packages/kite-desktop/usr/bin/kite-layout"
-check "administrator mode through pkexec, with a window" bash -c "grep -q 'exec.allow_gui\">true' '$REPO/packages/kite-desktop/usr/share/polkit-1/actions/org.kiteos.tasks.policy' && grep -q '/usr/bin/kite-tasks' '$REPO/packages/kite-desktop/usr/share/polkit-1/actions/org.kiteos.tasks.policy'"
-check "xfce4-taskmanager replaced" bash -c "! grep -q xfce4-taskmanager '$REPO/packages/kite-desktop/DEBIAN/control' '$REPO/live/config/package-lists/kite-desktop.list.chroot'"
+check "a key opens it (the compositor's command_tasks), unwrapped: a rescue tool keeps the desktop's protection" grep -qx 'command_tasks = kite-tasks' "$REPO/packages/kite-shell/usr/share/kite/shell/wayfire.ini"
+check "administrator mode through pkexec, with a window" bash -c "grep -q 'exec.allow_gui\">true' '$REPO/packages/kite-shell/usr/share/polkit-1/actions/org.kiteos.tasks.policy' && grep -q '/usr/bin/kite-tasks' '$REPO/packages/kite-shell/usr/share/polkit-1/actions/org.kiteos.tasks.policy'"
+check "xfce4-taskmanager replaced" bash -c "! grep -q xfce4-taskmanager '$REPO/packages/kite-shell/DEBIAN/control' '$REPO/live/config/package-lists/kite-desktop.list.chroot'"
+
+echo "== the mobile hotspot's helper (kite-hotspot, polkit org.kiteos.hotspot)"
+KH=$REPO/packages/kite-shell/usr/lib/kite/kite-hotspot
+KHP=$REPO/packages/kite-shell/usr/share/polkit-1/actions/org.kiteos.hotspot.policy
+check "kite-hotspot is a script that parses" bash -c "test -x '$KH' && bash -n '$KH'"
+check "the person at the computer runs it through pkexec without a password, others as administrator" bash -c \
+    "grep -q '<allow_active>yes</allow_active>' '$KHP' && grep -q '<allow_inactive>auth_admin</allow_inactive>' '$KHP' && grep -q '<allow_any>auth_admin</allow_any>' '$KHP' && grep -q 'exec.path\">/usr/lib/kite/kite-hotspot<' '$KHP'"
+check "the policy is well-formed XML" python3 -c "import xml.etree.ElementTree as E; E.parse('$KHP')"
+mkdir -p "$T/hs/net/wlan0/phy80211" "$T/hs/net/eth0"
+echo 00:11:22:33:44:55 > "$T/hs/net/wlan0/address"
+printf '#!/bin/sh\necho "$@" >> %s\n' "$T/hs/iw.log" > "$T/hs/iw"; chmod +x "$T/hs/iw"
+# The helper honours its test switches only for a normal user (never root:
+# pkexec clears the environment, and root must not be redirected); CI runs
+# these tests as root, so there the helper runs as nobody (setpriv).
+khu=""
+if [ "$(id -u)" = 0 ] && command -v setpriv >/dev/null 2>&1; then
+    # a copy nobody can read (a checkout in a private home folder is not)
+    cp "$KH" "$T/hs/kite-hotspot"; KH=$T/hs/kite-hotspot
+    chmod -R a+rwX "$T/hs"; chmod a+rx "$T"
+    khu="setpriv --reuid=65534 --regid=65534 --clear-groups"
+fi
+kh() { $khu env KITE_HOTSPOT_TEST=1 KITE_SYS_NET="$T/hs/net" KITE_IW="$T/hs/iw" bash "$KH" "$@" >/dev/null 2>&1; }
+kh add wlan0 || true
+check "it makes kiteap0 on the Wi-Fi card with a local address of its own" grep -qx 'dev wlan0 interface add kiteap0 type __ap addr 02:11:22:33:44:55' "$T/hs/iw.log"
+check "and refuses anything that is not a Wi-Fi interface (or is kiteap0 itself)" bash -c \
+    "! $khu env KITE_HOTSPOT_TEST=1 KITE_SYS_NET='$T/hs/net' KITE_IW='$T/hs/iw' bash '$KH' add eth0 2>/dev/null && ! $khu env KITE_HOTSPOT_TEST=1 KITE_SYS_NET='$T/hs/net' KITE_IW='$T/hs/iw' bash '$KH' add ../wlan0 2>/dev/null && ! $khu env KITE_HOTSPOT_TEST=1 KITE_SYS_NET='$T/hs/net' KITE_IW='$T/hs/iw' bash '$KH' add kiteap0 2>/dev/null"
+check "without the test switch it wants root" bash -c "[ \"\$(id -u)\" = 0 ] || { bash '$KH' remove 2>/dev/null; [ \$? = 4 ]; }"
+check "the hotspot's tile icon is in the KiteOS theme" test -f "$REPO/packages/kite-shell/usr/share/icons/KiteOS/symbolic/status/network-wireless-hotspot-symbolic.svg"
 
 echo "== kite-update (KiteOS packages from GitHub releases)"
 KU=$REPO/packages/kite-system/usr/bin/kite-update
@@ -844,6 +747,11 @@ ku_py() { python3 - "$KU" <<PYEOF
 import importlib.machinery, importlib.util, sys
 loader = importlib.machinery.SourceFileLoader("ku", sys.argv[1])
 spec = importlib.util.spec_from_loader("ku", loader); ku = importlib.util.module_from_spec(spec); loader.exec_module(ku)
+import tempfile; ku.RELEASE_FILE = tempfile.mkdtemp() + "/release"     # never the real /var/lib/kite/release
+_t = tempfile.mkdtemp(); ku.ADDED_DIR = _t + "/extras"; ku.APT_SOURCES = _t + "/sources.list.d"; ku.APT_PREFERENCES = _t + "/preferences.d"
+ku.CACHE = _t + "/cache"; ku.LEFTOVER_ROOT = _t + "/root"     # never the real cache or /
+ku.OS_RELEASE = _t + "/os-release"; open(ku.OS_RELEASE, "w").write("VERSION_CODENAME=trixie\n")
+ku.installed_packages = lambda: set()           # never the real dpkg database
 from itertools import zip_longest
 def vkey(v): return [int(x) for x in v.split(".")]
 newer = lambda a, b: vkey(a) > vkey(b)          # dpkg isn't available everywhere the tests run
@@ -860,13 +768,14 @@ check "offers only installed packages with a newer version" ku_py \
     'assert [(p, h, v) for p, h, v, _ in ku.plan(release, installed, newer)] == [("kite-system", "1.0.0", "1.1.0")]'
 check "nothing to do when up to date" ku_py \
     'assert ku.plan(release, {"kite-system": "1.1.0"}.get, newer) == []'
-check "offers kite-docklike in place of Debian's plugin, nothing from Debian itself" ku_py \
-    'release["assets"] += [{"name": "kite-docklike_0.4.3-1+kite1_amd64.deb"}, {"name": "xfwm4_4.20.0-1_amd64.deb"}]
-p = ku.plan(release, {"xfce4-docklike-plugin": "0.4.3-1+b1", "xfwm4": "4.18.0-1"}.get, lambda a, b: a != b)
-assert [(x[0], x[1]) for x in p] == [("kite-docklike", "xfce4-docklike-plugin 0.4.3-1+b1")], p'
-check "kite-docklike not offered where neither docklike is installed" ku_py \
-    'release["assets"] += [{"name": "kite-docklike_0.4.3-1+kite1_amd64.deb"}]
+check "a package the update needs comes too: kite-desktop (empty on 2.x) brings kite-shell, which brings the Wayfire plug-ins" ku_py \
+    'release["assets"] = [{"name": "kite-system_1.1.0_all.deb"}, {"name": "kite-desktop_2.0.0_all.deb"}, {"name": "kite-shell_2.0.0_all.deb"}, {"name": "kite-wayfire-plugins_0.1.0_amd64.deb"}, {"name": "kite-howdy_3.0.2+kite1_amd64.deb"}]
+p = ku.plan(release, {"kite-desktop": "1.4.13", "kite-system": "1.0.0"}.get, lambda a, b: a != b)
+assert [(x[0], x[1]) for x in p] == [("kite-desktop", "1.4.13"), ("kite-shell", "new, for kite-desktop"), ("kite-system", "1.0.0"), ("kite-wayfire-plugins", "new, for kite-shell")], p'
+check "new packages are offered only to a system that needs them (kite-howdy never)" ku_py \
+    'release["assets"] += [{"name": "kite-shell_2.0.0_all.deb"}, {"name": "kite-wayfire-plugins_0.1.0_amd64.deb"}, {"name": "kite-howdy_3.0.2+kite1_amd64.deb"}]
 assert ku.plan(release, {}.get, newer) == []'
+check "the XFCE packages KiteOS patched are no longer offered" bash -c "! grep -q 'kite-docklike\": \|kite-screensaver\": \|kite-power-manager-plugins\": ' '$KU'"
 ku_lines='
 import json, contextlib, io
 rels = [{"tag_name": "v1.6.0", "draft": False, "prerelease": False},
@@ -902,21 +811,22 @@ rels[:] = [dict(r, assets=v1_assets if r["tag_name"].startswith("v1.") else v2_a
 check "release choice: one release list, never GitHub latest" ku_py "$ku_lines"'
 ku.find_release(1, get); ku.find_release(2, get)
 assert urls == ["https://api.github.com/repos/" + ku.repo() + "/releases?per_page=100"] * 2, urls'
-check "release choice: 1.x is pinned to v1.* (FOLLOW_MAJOR = 1) and stays there when v2 and v3 exist" ku_py "$ku_lines"'
-assert ku.FOLLOW_MAJOR == 1 and ku.find_release(1, get)["tag_name"] == "v1.9.0"'
-check "release choice: newest v1 by number (v1.6.10 > v1.6.9; pre-release v1.7.0 skipped)" ku_py "$ku_lines"'
+check "release choice: 2.x follows the newest release of any later major (v3.0.0 over v2.0.10; pre-release v3.1.0, draft v4.0.0 skipped)" ku_py "$ku_lines"'
+assert ku.FOLLOW_MAJOR is None and ku.find_release(2, get)["tag_name"] == "v3.0.0"'
+check "release choice: 2.x never goes back to v1.*, even one listed newer by date" ku_py "$ku_lines"'
+rels[:] = [r for r in rels if r["tag_name"].startswith("v1.")]
+assert ku.find_release(2, get) is None
+rc, out, err = check_run({"kite-shell": "2.0.0"})
+assert rc == 1 and err == "No KiteOS 2.x release on GitHub yet.", (rc, err)'
+check "release choice: pinning a line is one constant (FOLLOW_MAJOR = 2: v2.0.10 > v2.0.9; 1: newest v1.*, never v2)" ku_py "$ku_lines"'
+ku.FOLLOW_MAJOR = 2; assert ku.find_release(2, get)["tag_name"] == "v2.0.10"
+ku.FOLLOW_MAJOR = 1; assert ku.find_release(1, get)["tag_name"] == "v1.9.0"
 rels[:] = [r for r in rels if r["tag_name"] != "v1.9.0"]; assert ku.find_release(1, get)["tag_name"] == "v1.6.10"'
-check "release choice: no newer v1 is up to date, though v2 and v3 are newer" ku_py "$ku_lines"'
-rels[:] = [r for r in rels if r["tag_name"] != "v1.9.0"]
-rc, out, err = check_run({"kite-desktop": "1.4.13", "kite-system": "1.3.4"})
-assert rc == 0 and out == "KiteOS is up to date (latest release v1.6.10).", (rc, out, err)
-rc, out, err = check_run({"kite-desktop": "1.4.13", "kite-system": "1.3.3"})
-assert rc == 0 and out.startswith("Updates in KiteOS v1.6.10:") and "kite-system      1.3.3 -> 1.3.4" in out, out'
-check "release choice: no v1 release is reported, never an update to another line" ku_py "$ku_lines"'
-rels[:] = [r for r in rels if not r["tag_name"].startswith("v1.")]
-assert ku.find_release(1, get) is None
-rc, out, err = check_run({"kite-desktop": "1.4.13"})
-assert rc == 1 and err == "No KiteOS 1.x release on GitHub yet.", (rc, err)'
+check "release choice: nothing newer is up to date" ku_py "$ku_lines"'
+rc, out, err = check_run({"kite-shell": "2.0.0", "kite-desktop": "2.0.0", "kite-system": "1.5.0"})
+assert rc == 0 and out == "KiteOS is up to date (latest release v3.0.0).", (rc, out, err)
+rc, out, err = check_run({"kite-shell": "2.0.0", "kite-system": "1.4.0"})
+assert rc == 0 and out.startswith("Updates in KiteOS v3.0.0:") and "kite-system      1.4.0 -> 1.5.0" in out, out'
 check "release choice: the line is read from kite-shell / kite-desktop (higher wins), not kite-system" ku_py '
 assert ku.line({"kite-desktop": "1.4.13", "kite-system": "1.5.0"}.get) == 1
 assert ku.line({"kite-shell": "2.0.0", "kite-desktop": "2.0.0", "kite-system": "1.5.0"}.get) == 2
@@ -930,6 +840,22 @@ check "release choice: tags compare as numbers, malformed tags ignored" ku_py \
     'assert ku.tag_key("v1.6.10") > ku.tag_key("v1.6.9") and ku.tag_key("v2.0.0-rc1") is None and ku.tag_key("2.0.0") is None and ku.tag_key(None) is None'
 check "reads the release checksum list" ku_py \
     'assert ku.checksums("a" * 64 + "  kite-system_1.1.0_all.deb" + chr(10) + "junk line") == {"kite-system_1.1.0_all.deb": "a" * 64}'
+check "a file GitHub renamed (~ served as .) still matches its checksum" ku_py '
+import hashlib
+data = b"waydroid"
+sums = hashlib.sha256(data).hexdigest() + "  kite-waydroid_1.6.3+ds-3~bpo13+1+kite1_all.deb\n"
+asset = {"name": "kite-waydroid_1.6.3+ds-3.bpo13+1+kite1_all.deb", "browser_download_url": "deb"}
+release = {"tag_name": "v2.4.0", "assets": [{"name": ku.SUMS, "browser_download_url": "sums"}, asset]}
+d = ku.Downloads(lambda url, binary=False: data if url == "deb" else sums)
+assert d.deb(release, asset)[0] == data
+assert ku.file_version("1.6.3+ds-3~bpo13+1+kite1") == "1.6.3+ds-3.bpo13+1+kite1"'
+check "an installed backport build is not offered again under the name GitHub serves" ku_py '
+import subprocess
+newer = lambda a, b: subprocess.run(["dpkg", "--compare-versions", a, "gt", b]).returncode == 0
+release = {"assets": [{"name": "kite-waydroid_1.6.3+ds-3.bpo13+1+kite1_all.deb"}]}
+assert ku.plan(release, {"kite-waydroid": "1.6.3+ds-3~bpo13+1+kite1"}.get, newer) == []
+release = {"assets": [{"name": "kite-waydroid_1.6.3+ds-3.bpo13+1+kite2_all.deb"}]}
+assert [p for p, *_ in ku.plan(release, {"kite-waydroid": "1.6.3+ds-3~bpo13+1+kite1"}.get, newer)] == ["kite-waydroid"]'
 check "update source is the KiteOS repository" grep -qx 'REPO=iwankurnia/kite-os' "$REPO/packages/kite-system/etc/kite/update.conf"
 check "rejects unknown options" bash -c "! python3 '$KU' --bogus 2>/dev/null"
 ku_drop='
@@ -948,16 +874,6 @@ def run(fail_on):
     last = err.getvalue().splitlines()[-1]
     assert rc == 1 and last.startswith("Could not reach the KiteOS releases on GitHub: "), (rc, last)
 '
-check "offers kite-power-manager-plugins in place of Debian's battery plugin" ku_py \
-    'release["assets"] += [{"name": "kite-power-manager-plugins_4.20.0-1+kite2_amd64.deb"}]
-p = ku.plan(release, {"xfce4-power-manager-plugins": "4.20.0-1"}.get, lambda a, b: a != b)
-assert [(x[0], x[1]) for x in p] == [("kite-power-manager-plugins", "xfce4-power-manager-plugins 4.20.0-1")], p'
-check "battery pop-up: three-stop power mode slider (Battery saver / Balanced / Best performance) through kite-power" bash -c \
-    "grep -q 'kite_power_mode_add' '$REPO/patches/xfce4-power-manager/01-kite-power-mode.patch' && grep -q 'G_SPAWN_DO_NOT_REAP_CHILD' '$REPO/patches/xfce4-power-manager/01-kite-power-mode.patch' && grep -q '{ \"saver\", \"balanced\", \"full\" }' '$REPO/patches/xfce4-power-manager/01-kite-power-mode.patch' && grep -q 'kite_power_stop_at_pointer' '$REPO/patches/xfce4-power-manager/01-kite-power-mode.patch' && grep -q '_(\"Bal\")' '$REPO/patches/xfce4-power-manager/01-kite-power-mode.patch' && grep -q 'xfce4-power-manager|4.20.0-1|2|kite-power-manager-plugins|xfce4-power-manager-plugins' '$REPO/scripts/build-patched.sh' && grep -qx 'kite-power-manager-plugins' '$REPO/live/config/package-lists/kite-desktop.list.chroot'"
-check "offers kite-screensaver in place of Debian's xfce4-screensaver" ku_py \
-    'release["assets"] += [{"name": "kite-screensaver_4.18.4-1+kite1_amd64.deb"}]
-p = ku.plan(release, {"xfce4-screensaver": "4.18.4-1"}.get, lambda a, b: a != b)
-assert [(x[0], x[1]) for x in p] == [("kite-screensaver", "xfce4-screensaver 4.18.4-1")], p'
 check "after updating kite-system, kite-update runs its new self once (never loops)" ku_py '
 import contextlib, io
 release["assets"] = [dict(a, browser_download_url="https://x/" + a["name"]) for a in release["assets"]]
@@ -966,13 +882,116 @@ ku.os.geteuid = lambda: 0
 ku.fetch = lambda url, binary=False: __import__("json").dumps([release]) if url.startswith("https://api.") else ("a" * 64 + "  kite-system_1.1.0_all.deb" if url.endswith(".sha256") else b"deb")
 ku.hashlib.sha256 = lambda d: type("H", (), {"hexdigest": lambda self: "a" * 64})()
 ku.subprocess.run = lambda *a, **k: type("R", (), {"returncode": 0})()
+ku.recover = lambda: True; ku.keep_previous = lambda *a: None; ku.remember_current = lambda *a: None
 calls = []
 ku.os.execv = lambda prog, argv: calls.append(argv)
+ku.present = lambda pkg: False                    # nothing retired to take away
 with contextlib.redirect_stdout(io.StringIO()):
     ku.main([]); ku.main(["--again"])
 assert len(calls) == 1 and calls[0][-1] == "--again", calls'
 check "kite-update accepts --again (its own re-run), still rejects other options" bash -c "! python3 '$KU' --bogus 2>/dev/null"
-check "the ISO installs kite-screensaver (kite-desktop accepts either: it Provides xfce4-screensaver)" bash -c "grep -qx kite-screensaver '$REPO/live/config/package-lists/kite-desktop.list.chroot' && grep -q 'xfce4-screensaver|4.18.4-1|1|kite-screensaver' '$REPO/scripts/build-patched.sh'"
+check "an update notes the release installed (Settings > About shows it), a bad note is no release" ku_py '
+ku.record_release("v2.1.7"); assert ku.installed_release() == "v2.1.7"
+open(ku.RELEASE_FILE, "w").write("rubbish"); assert ku.installed_release() is None
+ku.record_release(None); assert not ku.os.path.exists(ku.RELEASE_FILE) and ku.installed_release() is None'
+check "--add installs an optional part from the installed release, checked; --remove purges it; others refused" ku_py '
+import contextlib, io
+rel = {"tag_name": "v2.1.6", "assets": [{"name": "kite-packages.sha256", "browser_download_url": "https://x/s"},
+       {"name": "kite-phone_1.1.1_amd64.deb", "browser_download_url": "https://x/p"}]}
+newest = {"tag_name": "v2.1.9", "assets": [{"name": "kite-phone_1.2.0_amd64.deb", "browser_download_url": "https://x/q"}]}
+ku.record_release("v2.1.6")
+ku.line = lambda *a: 2
+ku.all_releases = lambda get=None: [newest, rel]
+ku.fetch = lambda url, binary=False: ("a" * 64 + "  kite-phone_1.1.1_amd64.deb") if url.endswith("/s") else b"deb"
+ku.hashlib.sha256 = lambda d: type("H", (), {"hexdigest": lambda self: "a" * 64})()
+ku.recover = lambda: True; ku.remember_current = lambda paths: None
+got = []
+ku.install = lambda paths, **k: got.append([ku.os.path.basename(p) for p in paths]) or 0
+ku.installed_version = {}.get
+with contextlib.redirect_stdout(io.StringIO()):
+    assert ku.extra("kite-phone", True) == 0
+assert got == [["kite-phone_1.1.1_amd64.deb"]], got          # the installed release, not the newest
+purged = []
+ku.installed_version = {"kite-phone": "1.1.1"}.get
+ku.run = lambda cmd, **k: purged.append(cmd) or type("R", (), {"returncode": 0})()
+with contextlib.redirect_stdout(io.StringIO()):
+    assert ku.extra("kite-phone", True) == 0 and got == [["kite-phone_1.1.1_amd64.deb"]]   # there already
+    assert ku.extra("kite-phone", False) == 0
+assert purged and purged[0][:2] == ["apt-get", "purge"] and purged[0][-1] == "kite-phone"
+with contextlib.redirect_stderr(io.StringIO()):
+    assert ku.extra("kite-system", False) == 2 and ku.extra("bash", True) == 2'
+check "--remove after a removal that failed half-way purges the package again, then what --add brought" ku_py '
+import contextlib, io
+ku.installed_version = {}.get
+ku.remember_added("kite-phone", {"bash"}, {"bash", "libfoo1", "libbar2"})
+ran = []
+ku.installed_packages = lambda: {"bash", "libfoo1", "libbar2"}
+auto = "libfoo1 libbar2"                          # apt-mark showauto (split on white space)
+ku.run = lambda cmd, **k: ran.append(cmd) or type("R", (), {"returncode": 0,
+                                                            "stdout": auto if cmd[:2] == ["apt-mark", "showauto"] else ""})()
+ku.present = lambda pkg: True                     # dpkg: "ic", configuration files left
+with contextlib.redirect_stdout(io.StringIO()):
+    assert ku.extra("kite-phone", False) == 0
+assert any("kite-phone" in c for c in ran), ran
+assert ran[-1][-2:] == ["libbar2", "libfoo1"], ran
+ku.remember_added("kite-phone", {"bash"}, {"bash", "libfoo1"}); ran.clear()
+ku.present = lambda pkg: False                    # the package is gone, the record is not
+with contextlib.redirect_stdout(io.StringIO()):
+    assert ku.extra("kite-phone", False) == 0
+assert ran and ran[-1][-1] == "libfoo1" and not any(c[-1] == "kite-phone" for c in ran), ran'
+check "the Android Subsystem is gone from KiteOS (owner, 2026-12-10, again 2026-12-18): no package, no --add, no App Centre entry, no held builds" bash -c \
+    "[ ! -e '$REPO/packages/kite-android' ] && [ ! -e '$REPO/patches' ] && [ ! -e '$REPO/scripts/android-packages.list' ] && ! grep -q 'kite-android' '$REPO/packages/kite-storage/usr/bin/kite-app-centre' && ! grep -rqi --exclude-dir=__pycache__ 'waydroid' '$REPO/packages/kite-phone' '$REPO/build.sh' && [ ! -e '$REPO/packages/kite-shell/usr/share/icons/KiteOS/scalable/apps/waydroid.svg' ]"
+check "an update takes the retired Android Subsystem off a computer: purged, then what --add brought, then the backports source" ku_py '
+import contextlib, io, os
+assert "kite-android" not in ku.EXTRAS and "kite-android" in ku.RETIRED
+src, prefs = ku.backports_files("kite-android")
+for path in (src, prefs):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").write("# Written by kite-update --add kite-android\n")
+ku.remember_added("kite-android", {"bash"}, {"bash", "waydroid", "lxc"})
+ran = []
+ku.installed_packages = lambda: {"bash", "waydroid", "lxc"}
+ku.run = lambda cmd, **k: ran.append(cmd) or type("R", (), {"returncode": 0,
+                                                            "stdout": "waydroid lxc" if cmd[:2] == ["apt-mark", "showauto"] else ""})()
+held = sorted(ku.HELD["kite-android"])
+ku.present = lambda pkg: pkg == "kite-android" or pkg in held[:3]
+forgot = []
+ku.forget_cached = lambda pkg, folder=None: forgot.append(pkg) or []
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    assert ku.retire() == 0
+assert "no longer includes KiteOS Android Subsystem" in out.getvalue(), out.getvalue()
+purges = [c for c in ran if c[:2] == ["apt-get", "purge"]]
+assert purges[0][-4] == "kite-android" and sorted(purges[0][-3:]) == held[:3] and purges[-1][-2:] == ["lxc", "waydroid"], purges
+assert forgot == ["kite-android"]
+assert not os.path.exists(src) and not os.path.exists(prefs)
+# not there: nothing is run; a failed purge leaves the rest for the next update
+ran.clear(); forgot.clear(); ku.present = lambda pkg: False
+assert ku.retire() == 0 and ran == [] and forgot == ["kite-android"]   # removed before: only its cached files
+ku.present = lambda pkg: True
+ku.run = lambda cmd, **k: ran.append(cmd) or type("R", (), {"returncode": 100, "stdout": ""})()
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    assert ku.retire() == 1
+assert ran and all("kite-android" in c for c in ran), ran
+ku.present = lambda pkg: False; ku.run = lambda cmd, **k: type("R", (), {"returncode": 0, "stdout": ""})()
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    assert ku.extra("kite-android", False) == 0 and ku.extra("kite-android", True) == 2   # --remove only'
+check "kite-update --add needs exactly one package" bash -c "! python3 '$KU' --add 2>/dev/null"
+check "up to date as root (the --again re-run after kite-system came) still notes the release; --check never" ku_py '
+import contextlib, io
+rel = {"tag_name": "v2.1.7", "assets": [{"name": "kite-shell_2.1.7_all.deb"}]}
+ku.line = lambda *a: 2
+ku.fetch = lambda url, binary=False: __import__("json").dumps([rel])
+ku.plan = lambda r: []
+ku.os.geteuid = lambda: 0
+ku.present = lambda pkg: False                    # nothing retired to take away
+with contextlib.redirect_stdout(io.StringIO()):
+    assert ku.main(["--check"]) == 0
+assert ku.installed_release() is None
+with contextlib.redirect_stdout(io.StringIO()):
+    assert ku.main(["--again"]) == 0
+assert ku.installed_release() == "v2.1.7"'
+
 check "a release still building (no packages yet) says so, not up to date" ku_py '
 import contextlib, io
 release["assets"] = []
@@ -983,6 +1002,373 @@ with contextlib.redirect_stdout(out):
 assert rc == 0 and "still being built" in out.getvalue() and "up to date" not in out.getvalue(), (rc, out.getvalue())'
 check "dropped connection on the checksum list: one plain line, exit 1" ku_py "$ku_drop"'run(".sha256")'
 check "dropped connection on a package: one plain line, exit 1" ku_py "$ku_drop"'run(".deb")'
+
+echo "== kite-update --repair / --previous and recovery"
+mkdir -p "$T/ku"
+ku_rec='
+import contextlib, io, json, os, hashlib
+CACHE = os.environ["KU_T"] + "/cache"
+import shutil; shutil.rmtree(CACHE, ignore_errors=True); os.makedirs(CACHE)
+ku.CACHE = CACHE
+ku.os.geteuid = lambda: 0
+calls = []
+def fake_run(answers):
+    def run(cmd, capture=False):
+        calls.append(cmd)
+        for prefix, (rc, out) in answers.items():
+            if " ".join(cmd).startswith(prefix):
+                return ku.subprocess.CompletedProcess(cmd, rc, stdout=out)
+        return ku.subprocess.CompletedProcess(cmd, 0, stdout="")
+    return run
+ku.wait_for_dpkg = lambda: True
+def out_err(fn, *a):
+    o, e = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e): rc = fn(*a)
+    return rc, o.getvalue(), e.getvalue()
+def put(folder, name, data):
+    d = os.path.join(CACHE, folder); os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, name), "wb").write(data)
+    sums = ku.cache_sums(d); sums[name] = hashlib.sha256(data).hexdigest(); ku.write_sums(d, sums)
+SHA = lambda d: hashlib.sha256(d).hexdigest()
+def rel(tag, debs, pre=False):
+    assets = [{"name": n, "browser_download_url": "https://x/%s/%s" % (tag, n)} for n in debs + ["kite-packages.sha256"]]
+    return {"tag_name": tag, "draft": False, "prerelease": pre, "assets": assets}
+def getter(rels):
+    def get(url, binary=False):
+        if url.startswith("https://api."): return json.dumps(rels)
+        tag, name = url.split("/")[-2:]
+        if name == "kite-packages.sha256":
+            r = [x for x in rels if x["tag_name"] == tag][0]
+            return "".join("%s  %s\n" % (SHA(("%s/%s" % (tag, a["name"])).encode()), a["name"]) for a in r["assets"] if a["name"].endswith(".deb"))
+        return ("%s/%s" % (tag, name)).encode()
+    return get
+'
+export KU_T="$T/ku"
+check "--remove: the part and what it ran on leave the current cache, nothing else" ku_py "$ku_rec"'
+for name in ("kite-phone_1.3.20_amd64.deb", "kite-libx1_1.0.bpo13+kite1_amd64.deb", "kite-shell_2.1.63_all.deb"):
+    put("current", name, name.encode())
+open(os.path.join(CACHE, "current", "kite-phone_1.3.19_amd64.deb"), "wb").write(b"old, not in the list")
+ku.HELD = {"kite-phone": {"kite-libx1": "libx1"}}
+ku.present = lambda p: p == "kite-shell"
+gone = ku.forget_cached("kite-phone")
+assert sorted(gone) == ["kite-libx1_1.0.bpo13+kite1_amd64.deb", "kite-phone_1.3.19_amd64.deb",
+                        "kite-phone_1.3.20_amd64.deb"], gone
+assert sorted(os.listdir(os.path.join(CACHE, "current"))) == ["kite-packages.sha256", "kite-shell_2.1.63_all.deb"]
+assert list(ku.cache_sums(os.path.join(CACHE, "current"))) == ["kite-shell_2.1.63_all.deb"]
+ku.present = lambda p: True                       # a purge that failed: kept for the next try
+put("current", "kite-phone_1.3.20_amd64.deb", b"x")
+assert ku.forget_cached("kite-phone") == [] and ku.forget_cached("kite-phone", "/nonexistent") == []'
+check "recover: nothing half done -> only dpkg --audit and apt-get -s, nothing installed" ku_py "$ku_rec"'
+ku.run = fake_run({})
+assert ku.recover() is True and [c[:2] for c in calls] == [["dpkg", "--audit"], ["apt-get", "-s"]], calls'
+check "recover: an interrupted install is finished (dpkg --configure -a keeping your settings, then apt-get -f install)" ku_py "$ku_rec"'
+ku.run = fake_run({"dpkg --audit": (0, "The following packages are only half configured:\n kite-shell"), "apt-get -s": (0, "Inst libfoo (1.0 Debian:13)\nConf libfoo")})
+rc, out, err = out_err(ku.recover)
+assert rc is True and ["dpkg", "--force-confdef", "--force-confold", "--configure", "-a"] in calls, calls
+assert any(c[:4] == ["apt-get", "-f", "install", "-y"] for c in calls) and "not finished" in out, (calls, out)'
+check "recover: never lets apt-get -f install remove packages (says which, stops)" ku_py "$ku_rec"'
+ku.run = fake_run({"apt-get -s": (0, "Remv kite-shell [2.0.15]\nInst libfoo")})
+rc, out, err = out_err(ku.recover)
+assert rc is False and "kite-shell" in err and not any(c[:3] == ["apt-get", "-f", "install"] for c in calls), (calls, err)'
+check "recover: dpkg that cannot finish is a failure" ku_py "$ku_rec"'
+ku.run = fake_run({"dpkg --audit": (0, "half-installed"), "dpkg --force-confdef": (1, "")})
+assert out_err(ku.recover)[0] is False'
+check "another installation running: waits for it (3 s steps, says so), gives up after the limit" ku_py '
+import io, contextlib
+states = [True, True, False]; naps = []
+o = io.StringIO()
+with contextlib.redirect_stdout(o): ok = ku.wait_for_dpkg(lambda: states.pop(0), naps.append, 120)
+assert ok and naps == [3, 3] and "Waiting for another installation" in o.getvalue(), (naps, o.getvalue())
+with contextlib.redirect_stdout(io.StringIO()): assert ku.wait_for_dpkg(lambda: True, lambda s: None, 9) is False'
+check "dpkg --verify: changed and missing files count; your config files and the docs KiteOS leaves out do not" ku_py '
+rules = ku.path_rules([])
+rules = [(True, "/usr/share/doc/*"), (False, "/usr/share/doc/*/copyright")]
+text = "missing     /usr/share/doc/kite-wayfire-plugins/README.md\n??5??????   /usr/lib/kite/shell/kiteshell/app.py\n??5?????? c /etc/kite/update.conf\nmissing     /usr/share/doc/kite-shell/copyright\n"
+assert ku.damaged_files(text, rules) == ["/usr/lib/kite/shell/kiteshell/app.py", "/usr/share/doc/kite-shell/copyright"], ku.damaged_files(text, rules)
+b = ku.broken_packages({"kite-shell": ("ii", "2.0.15"), "kite-system": ("iU", "1.5.0"), "kite-storage": ("hi", "1.3.0")}, lambda p: text if p == "kite-shell" else "", rules)
+assert set(b) == {"kite-shell", "kite-system"} and b["kite-shell"].startswith("2 damaged files") and b["kite-system"] == "not completely installed", b'
+check "dpkg path-exclude rules read in order (a later path-include wins)" ku_py '
+import tempfile, os
+d = tempfile.mkdtemp(); f = os.path.join(d, "slim"); open(f, "w").write("path-exclude=/usr/share/doc/*\npath-include=/usr/share/doc/*/copyright\n# x\n")
+r = ku.path_rules([f]); assert ku.left_out("/usr/share/doc/a/README", r) and not ku.left_out("/usr/share/doc/a/copyright", r) and not ku.left_out("/usr/bin/x", r)'
+check "dpkg-query rows: installed or half done kept, removed ones left out" ku_py '
+assert ku.installed_kite("kite-shell ii 2.0.15\nkite-system iU 1.5.0\nkite-old rc 1.0\nkite-x un <none>\nkite-held hi 1.0\n") == {"kite-shell": ("ii", "2.0.15"), "kite-system": ("iU", "1.5.0"), "kite-held": ("hi", "1.0")}'
+check "a package version is looked up on every release, newest full release first (no epoch in file names)" ku_py "$ku_rec"'
+rels = [rel("v2.0.14", ["kite-system_1.5.0_all.deb"]), rel("v2.0.15", ["kite-system_1.5.0_all.deb"]), rel("v2.0.16", ["kite-system_1.5.0_all.deb"], pre=True), rel("v2.0.13", ["kite-system_1.4.0_all.deb"])]
+assert ku.find_deb(rels, "kite-system", "1.5.0")[0]["tag_name"] == "v2.0.15"
+assert ku.find_deb(rels, "kite-system", "1:1.4.0")[0]["tag_name"] == "v2.0.13" and ku.find_deb(rels, "kite-system", "9") is None'
+check "update: what it replaces is kept for --previous (current cache first, else the release that had it, checksummed)" ku_py "$ku_rec"'
+rels = [rel("v2.0.14", ["kite-shell_2.0.14_all.deb", "kite-system_1.4.0_all.deb"]), rel("v2.0.15", ["kite-shell_2.0.15_all.deb", "kite-system_1.5.0_all.deb"])]
+put("current", "kite-shell_2.0.14_all.deb", b"shell 2.0.14 from the cache")
+todo = [("kite-shell", "2.0.14", "2.0.15", None), ("kite-system", "1.4.0", "1.5.0", None), ("kite-wayfire-plugins", "new, for kite-shell", "0.5", None)]
+rc, out, err = out_err(ku.keep_previous, todo, rels, ku.Downloads(getter(rels)), "v2.0.15")
+prev = os.path.join(CACHE, "previous")
+undo = json.load(open(os.path.join(prev, "undo.json")))
+assert undo == {"release": "v2.0.15", "from": None, "packages": {"kite-shell": "2.0.14", "kite-system": "1.4.0"}}, undo
+assert open(ku.cached_deb(prev, "kite-shell", "2.0.14"), "rb").read() == b"shell 2.0.14 from the cache"
+assert open(ku.cached_deb(prev, "kite-system", "1.4.0"), "rb").read() == b"v2.0.14/kite-system_1.4.0_all.deb" and err == "", err'
+check "update: a damaged cached package is never used (checksum), a missing one is only a note" ku_py "$ku_rec"'
+put("current", "kite-shell_2.0.14_all.deb", b"good"); open(os.path.join(CACHE, "current", "kite-shell_2.0.14_all.deb"), "wb").write(b"bad")
+assert ku.cached_deb(os.path.join(CACHE, "current"), "kite-shell", "2.0.14") is None
+rc, out, err = out_err(ku.keep_previous, [("kite-shell", "2.0.14", "2.0.15", None)], [], ku.Downloads(getter([])), "v2.0.15")
+assert "kite-update --previous downloads them" in err and json.load(open(os.path.join(CACHE, "previous", "undo.json")))["packages"] == {"kite-shell": "2.0.14"}, err'
+check "update run again (cut short, or --again): the record of that release is added to, the earliest versions kept" ku_py "$ku_rec"'
+rels = [rel("v2.0.14", ["kite-shell_2.0.14_all.deb", "kite-system_1.4.0_all.deb"]), rel("v2.0.15", ["kite-shell_2.0.15_all.deb", "kite-system_1.5.0_all.deb"])]
+out_err(ku.keep_previous, [("kite-shell", "2.0.14", "2.0.15", None), ("kite-system", "1.4.0", "1.5.0", None)], rels, ku.Downloads(getter(rels)), "v2.0.15")
+offline = ku.Downloads(lambda *a, **k: 1 / 0)
+# kite-shell was installed before the cut: the second run has only kite-system left (and no network)
+rc, out, err = out_err(ku.keep_previous, [("kite-system", "1.4.0", "1.5.0", None)], [], offline, "v2.0.15")
+prev = os.path.join(CACHE, "previous")
+undo = json.load(open(os.path.join(prev, "undo.json")))
+assert undo == {"release": "v2.0.15", "from": None, "packages": {"kite-shell": "2.0.14", "kite-system": "1.4.0"}}, undo
+assert ku.cached_deb(prev, "kite-shell", "2.0.14") and ku.cached_deb(prev, "kite-system", "1.4.0") and err == "", err
+# a version recorded by the earlier try wins (it is the one from before the update)
+out_err(ku.keep_previous, [("kite-shell", "2.0.14.9", "2.0.15", None)], [], offline, "v2.0.15")
+assert json.load(open(os.path.join(prev, "undo.json")))["packages"]["kite-shell"] == "2.0.14"
+assert ku.cached_deb(prev, "kite-shell", "2.0.14")
+# the next release starts a record of its own
+put("current", "kite-shell_2.0.15_all.deb", b"shell 2.0.15")
+out_err(ku.keep_previous, [("kite-shell", "2.0.15", "2.0.16", None)], [], offline, "v2.0.16")
+assert json.load(open(os.path.join(prev, "undo.json"))) == {"release": "v2.0.16", "from": None, "packages": {"kite-shell": "2.0.15"}}'
+check "install: simulated first; one that would remove a package is refused, nothing installed" ku_py "$ku_rec"'
+ku.run = fake_run({"apt-get -s -q install": (0, "Inst kite-shell [2.0.14] (2.0.15 local-deb [all])\nRemv someapp [1.0]\n")})
+rc, out, err = out_err(ku.install, ["/nonexistent/kite-shell_2.0.15_all.deb"])
+assert rc == ku.REFUSED and "someapp" in err and not any(c[:2] == ["apt-get", "install"] for c in calls), (calls, err)
+calls[:] = []
+ku.run = fake_run({"apt-get -s -q install": (0, "Inst kite-shell [2.0.14] (2.0.15 local-deb [all])\nConf kite-shell\n")})
+assert ku.install(["/nonexistent/kite-shell_2.0.15_all.deb"], downgrade=True) == 0
+sim = [c for c in calls if c[:2] == ["apt-get", "-s"]][0]; real = [c for c in calls if c[:2] == ["apt-get", "install"]][0]
+assert "--allow-downgrades" in sim and sim[-1].endswith(".deb") and "--allow-downgrades" in real and "-y" in real, calls
+calls[:] = []
+ku.run = fake_run({"apt-get -s -q install": (100, "E: something apt explains itself\n")})
+assert ku.install(["/nonexistent/kite-shell_2.0.15_all.deb"]) == 0 and any(c[:2] == ["apt-get", "install"] for c in calls), calls'
+check "install: the Debian package a kite-* one takes the place of may go" ku_py "$ku_rec"'
+ku.TAKES_PLACE_OF = {"kite-docklike": "xfce4-docklike-plugin"}
+ku.run = fake_run({"apt-get -s -q install": (0, "Remv xfce4-docklike-plugin [0.4]\nInst kite-docklike\n")})
+assert out_err(ku.install, ["/nonexistent/kite-docklike_0.4+kite1_amd64.deb"])[0] == 0
+assert any(c[:2] == ["apt-get", "install"] for c in calls), calls'
+check "update: a refused removal says nothing was changed (no repair hint)" ku_py "$ku_rec"'
+rels = [rel("v2.0.15", ["kite-shell_2.0.15_all.deb", "kite-desktop_2.0.0_all.deb"])]
+ku.fetch = getter(rels); ku.installed_version = {"kite-shell": "2.0.14", "kite-desktop": "2.0.0"}.get
+ku.plan.__defaults__ = (ku.installed_version, lambda a, b: a > b)
+ku.recover = lambda: True; ku.keep_previous = lambda *a: None; ku.remember_current = lambda f: 1 / 0
+ku.install = lambda files, **k: ku.REFUSED
+rc, out, err = out_err(ku.main, [])
+assert rc == 1 and "nothing was changed" in err and "--repair" not in err, (rc, err)'
+check "update: finishes a half-done install first, keeps the old packages, installs, checks again, remembers the new ones" ku_py "$ku_rec"'
+rels = [rel("v2.0.15", ["kite-shell_2.0.15_all.deb", "kite-desktop_2.0.0_all.deb"])]
+ku.fetch = getter(rels); ku.installed_version = {"kite-shell": "2.0.14", "kite-desktop": "2.0.0"}.get
+ku.plan.__defaults__ = (ku.installed_version, lambda a, b: a > b)
+steps = []
+ku.recover = lambda: steps.append("recover") or True
+ku.keep_previous = lambda *a: steps.append("keep")
+ku.install = lambda files, **k: steps.append(("install", [os.path.basename(f) for f in files])) or 0
+ku.remember_current = lambda files: steps.append("remember")
+rc, out, err = out_err(ku.main, [])
+assert rc == 0 and steps == ["recover", "keep", ("install", ["kite-shell_2.0.15_all.deb"]), "recover", "remember"], (steps, err)
+steps[:] = []; ku.install = lambda files, **k: steps.append("install") or 100
+rc, out, err = out_err(ku.main, [])
+assert rc == 100 and "remember" not in steps and "kite-update --repair" in err, (rc, steps, err)
+steps[:] = []; ku.recover = lambda: steps.append("recover") or False
+rc, out, err = out_err(ku.main, [])
+assert rc == 1 and steps == ["recover"] and "unfinished installation" in err, (steps, err)'
+check "--repair: all in order -> says so, exit 0, nothing downloaded or installed" ku_py "$ku_rec"'
+ku.recover = lambda: True
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.15"), "kite-system": ("ii", "1.5.0")}
+ku.broken_packages = lambda p: {}
+ku.fetch = lambda *a, **k: 1 / 0
+ku.install = lambda *a, **k: 1 / 0
+rc, out, err = out_err(ku.main, ["--repair"])
+assert rc == 0 and "All 2 KiteOS packages are in order" in out, (rc, out, err)'
+check "--repair: a damaged package is installed again at its own version, from the cache offline, else from GitHub" ku_py "$ku_rec"'
+ku.recover = lambda: True
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.15"), "kite-system": ("iU", "1.5.0")}
+ku.broken_packages = lambda p: {"kite-shell": "1 damaged file (/x)", "kite-system": "not completely installed"}
+put("current", "kite-shell_2.0.15_all.deb", b"cached shell")
+rels = [rel("v2.0.15", ["kite-shell_2.0.15_all.deb", "kite-system_1.5.0_all.deb"])]
+ku.fetch = getter(rels)
+got = []
+ku.install = lambda files, **k: got.append(([open(f, "rb").read() for f in files], k)) or 0
+rc, out, err = out_err(ku.main, ["--repair"])
+assert rc == 0 and got == [([b"cached shell", b"v2.0.15/kite-system_1.5.0_all.deb"], {"reinstall": True})], (got, err)
+assert "Repaired: kite-shell, kite-system." in out and ku.cached_deb(os.path.join(CACHE, "current"), "kite-system", "1.5.0"), out'
+check "--repair: a version no release has -> says so, exit 1" ku_py "$ku_rec"'
+ku.recover = lambda: True
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.99")}
+ku.broken_packages = lambda p: {"kite-shell": "1 damaged file (/x)"}
+ku.fetch = getter([rel("v2.0.15", ["kite-shell_2.0.15_all.deb"])])
+rc, out, err = out_err(ku.main, ["--repair"])
+assert rc == 1 and "no KiteOS release on GitHub has kite-shell 2.0.99" in err, err'
+check "--previous: undoes the last update from the cache (offline), downgrade allowed, then a second run goes to GitHub" ku_py "$ku_rec"'
+ku.recover = lambda: True
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.15"), "kite-system": ("ii", "1.5.0"), "kite-desktop": ("ii", "2.0.0")}
+put("previous", "kite-shell_2.0.14_all.deb", b"old shell")
+json.dump({"release": "v2.0.15", "packages": {"kite-shell": "2.0.14", "kite-system": "1.5.0"}}, open(os.path.join(CACHE, "previous", "undo.json"), "w"))
+ku.fetch = lambda *a, **k: 1 / 0
+got = []
+ku.install = lambda files, **k: got.append(([open(f, "rb").read() for f in files], k)) or 0
+rc, out, err = out_err(ku.main, ["--previous"])
+assert rc == 0 and got == [([b"old shell"], {"downgrade": True})], (got, err)
+assert "before the update to v2.0.15" in out and "kite-shell" in out and "2.0.15 -> 2.0.14" in out and ku.undo_record() is None, out'
+check "--previous without a record: the release before the installed one (same major, full releases only)" ku_py "$ku_rec"'
+ku.recover = lambda: True
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.15"), "kite-system": ("ii", "1.5.0"), "kite-desktop": ("ii", "2.0.0")}
+rels = [rel("v2.0.15", ["kite-shell_2.0.15_all.deb", "kite-system_1.5.0_all.deb", "kite-desktop_2.0.0_all.deb"]),
+        rel("v2.0.14", ["kite-shell_2.0.14_all.deb", "kite-system_1.4.0_all.deb", "kite-desktop_2.0.0_all.deb", "kite-howdy_3_amd64.deb"]),
+        rel("v2.0.14.1", ["kite-shell_2.0.14.1_all.deb"], pre=True), rel("v1.6.10", ["kite-desktop_1.4.13_all.deb"]), rel("v2.0.16", ["kite-shell_2.0.16_all.deb"])]
+ku.fetch = getter(rels)
+got = []
+ku.install = lambda files, **k: got.append((sorted(os.path.basename(f) for f in files), k)) or 0
+rc, out, err = out_err(ku.main, ["--previous"])
+assert rc == 0 and got == [(["kite-shell_2.0.14_all.deb", "kite-system_1.4.0_all.deb"], {"downgrade": True})], (got, out, err)
+assert "Going back from KiteOS v2.0.15 to v2.0.14" in out, out'
+check "--previous: no earlier release, or the installed one unknown -> says so, exit 1, nothing installed" ku_py "$ku_rec"'
+ku.recover = lambda: True
+ku.install = lambda *a, **k: 1 / 0
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.0")}
+ku.fetch = getter([rel("v2.0.0", ["kite-shell_2.0.0_all.deb"]), rel("v1.6.10", ["kite-desktop_1.4.13_all.deb"])])
+rc, out, err = out_err(ku.main, ["--previous"])
+assert rc == 1 and "no KiteOS 2.x release before v2.0.0" in err.replace("There is", "").lower().replace("kiteos", "KiteOS"), err
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.7+local")}
+rc, out, err = out_err(ku.main, ["--previous"])
+assert rc == 1 and "Cannot tell which KiteOS release is installed" in err, err'
+check "--previous / --repair need root (sudo when run by hand; Settings runs them with pkexec)" ku_py "$ku_rec"'
+seen = []
+ku.os.geteuid = lambda: 1000
+ku.os.execvp = lambda prog, argv: seen.append(argv) or (_ for _ in ()).throw(SystemExit(0))
+try: ku.main(["--repair"])
+except SystemExit: pass
+assert seen and seen[0][0] == "sudo" and seen[0][-1] == "--repair", seen'
+check "one mode at a time: --repair --previous is a usage error" bash -c "python3 '$KU' --repair --previous 2>/dev/null; [ \$? = 2 ]"
+check "the options are in the help Settings and the docs point at" bash -c "python3 '$KU' --bogus 2>&1 | grep -q -- '--repair' && python3 '$KU' --bogus 2>&1 | grep -q -- '--previous'"
+
+echo "== recovery: SysRq, panic, GRUB menu after a failed boot, memory protection, kite-run-app"
+SY=$REPO/packages/kite-system/usr/lib/sysctl.d/60-kite.conf
+check "SysRq 502: Debian's 438 plus the signal group (Alt+SysRq+F, full REISUB)" bash -c "grep -qx 'kernel.sysrq = 502' '$SY' && [ \$(( 502 & 64 )) = 64 ] && [ \$(( 502 & ~64 )) = 438 ]"
+check "a kernel panic restarts after 10 s, set by sysctl (not on the kernel command line)" bash -c "grep -qx 'kernel.panic = 10' '$SY' && ! grep -q 'panic=' '$REPO/packages/kite-system/etc/default/grub.d/kite.cfg'"
+check "the KiteOS sysctl file sorts after systemd's 50-default.conf (which sets 438)" test "$(printf '%s\n' 50-default.conf 60-kite.conf | sort | tail -n1)" = 60-kite.conf
+check "postinst applies the sysctl file on an installed system" grep -q 'sysctl -q -p /usr/lib/sysctl.d/60-kite.conf' "$REPO/packages/kite-system/DEBIAN/postinst"
+GC=$REPO/packages/kite-system/etc/default/grub.d/kite.cfg
+check "GRUB: hidden 1 s menu normally, 5 s menu after a failed boot (valid shell)" bash -c \
+    "( . '$GC'; [ \"\$GRUB_TIMEOUT\" = 1 ] && [ \"\$GRUB_TIMEOUT_STYLE\" = hidden ] && [ \"\$GRUB_RECORDFAIL_TIMEOUT\" = 5 ] )"
+GF=$REPO/packages/kite-system/etc/grub.d/01_kite_failed_boot
+check "GRUB failed-boot script is executable, POSIX sh, sorts after 00_header" bash -c "[ -x '$GF' ] && sh -n '$GF' && [ \"\$(printf '%s\n' 00_header 01_kite_failed_boot 10_linux | sort | sed -n 2p)\" = 01_kite_failed_boot ]"
+mkdir -p "$T/grub"
+fake_probe() { printf '#!/bin/sh\ncase "$1" in --target=abstraction) printf "%%s\\n" "%s" ;; --target=fs) echo %s ;; esac\nexit %s\n' "$1" "$2" "${3:-0}" > "$T/grub/probe"; chmod 755 "$T/grub/probe"; }
+fake_probe "" ext2
+out=$(grub_probe="$T/grub/probe" sh "$GF")
+check "ext4 /boot: every boot marks itself (recordfail=1 saved, not on a one-time boot), with the marker postinst looks for" bash -c \
+    "printf '%s' \"\$1\" | grep -q 'save_env recordfail' && printf '%s' \"\$1\" | grep -q 'boot_once' && printf '%s' \"\$1\" | grep -q 'kite-failed-boot 1' && ! printf '%s' \"\$1\" | grep -q 'unset'" _ "$out"
+fake_probe "" fat; out=$(grub_probe="$T/grub/probe" sh "$GF")
+check "FAT /boot: marks too" bash -c "printf '%s' \"\$1\" | grep -q 'save_env recordfail'" _ "$out"
+for case in "lvm:ext2" "cryptodisk:ext2" "diskfilter:ext2" ":btrfs" ":xfs"; do
+    fake_probe "${case%%:*}" "${case#*:}"; out=$(grub_probe="$T/grub/probe" sh "$GF")
+    check "GRUB cannot write grubenv on '${case}': no save_env (menu stays hidden), marker still there" bash -c \
+        "! printf '%s' \"\$1\" | grep -q save_env && printf '%s' \"\$1\" | grep -q 'kite-failed-boot 1'" _ "$out"
+done
+fake_probe "" ext2 1; out=$(grub_probe="$T/grub/probe" sh "$GF"); rc=$?
+check "grub-probe failing: nothing written, update-grub not broken (exit 0)" bash -c "[ $rc = 0 ] && ! printf '%s' \"\$1\" | grep -q save_env" _ "$out"
+if [ -f /etc/grub.d/00_header ]; then
+    check "this system's Debian 00_header honours recordfail with GRUB_RECORDFAIL_TIMEOUT (what the script relies on)" bash -c \
+        "grep -q 'recordfail}\" = 1' /etc/grub.d/00_header && grep -q 'GRUB_RECORDFAIL_TIMEOUT' /etc/grub.d/00_header"
+fi
+check "grub-common.service (Debian's, clears the mark at multi-user.target and after hibernation) is enabled by postinst" \
+    grep -q 'systemctl enable grub-common.service' "$REPO/packages/kite-system/DEBIAN/postinst"
+check "postinst rebuilds grub.cfg once (no marker yet), never in a chroot" bash -c \
+    "sh -n '$REPO/packages/kite-system/DEBIAN/postinst' && grep -q \"grep -q 'kite-failed-boot 1'\" '$REPO/packages/kite-system/DEBIAN/postinst' && grep -q 'ischroot' '$REPO/packages/kite-system/DEBIAN/postinst'"
+SC=$REPO/packages/kite-system/usr/lib/systemd/system.conf.d/60-kite.conf
+check "Ctrl+Alt+Delete on a text console: the seven-press forced restart is off" bash -c \
+    "grep -qx '\[Manager\]' '$SC' && grep -qx 'CtrlAltDelBurstAction=none' '$SC'"
+check "Ctrl+Alt+Delete on a text console: postinst masks ctrl-alt-del.target when configured" bash -c \
+    "grep -q '^mask_ctrl_alt_del() {' '$REPO/packages/kite-system/DEBIAN/postinst' && sed -n '/^    configure)/,/;;/p' '$REPO/packages/kite-system/DEBIAN/postinst' | grep -qx '        mask_ctrl_alt_del'"
+mkdir -p "$T/cad/bin" "$T/cad/etc/systemd/system"
+printf '#!/bin/sh\necho "systemctl $*" >> "%s/cad/calls"\n[ "$1" = mask ] && ln -sf /dev/null "%s/cad/etc/systemd/system/$2"\n[ "$1" = unmask ] && rm -f "%s/cad/etc/systemd/system/$2"\nexit 0\n' "$T" "$T" "$T" > "$T/cad/bin/systemctl"
+printf '#!/bin/sh\nexit 0\n' > "$T/cad/bin/update-alternatives"
+chmod 755 "$T/cad/bin/systemctl" "$T/cad/bin/update-alternatives"
+{ sed -n '/^CAD_MARK=/,/^}/p' "$REPO/packages/kite-system/DEBIAN/postinst" | sed "s#/var/lib/kite/#$T/cad/var/lib/kite/#g"
+  echo 'mask_ctrl_alt_del; mask_ctrl_alt_del'; } > "$T/cad/mask.sh"
+env PATH="$T/cad/bin:$PATH" sh -e "$T/cad/mask.sh"
+check "postinst masks ctrl-alt-del.target once and marks it" bash -c \
+    "[ \"\$(grep -c 'systemctl mask ctrl-alt-del.target' '$T/cad/calls')\" = 1 ] && [ -e '$T/cad/var/lib/kite/ctrl-alt-del-masked' ] && [ \"\$(readlink '$T/cad/etc/systemd/system/ctrl-alt-del.target')\" = /dev/null ]"
+rm -f "$T/cad/etc/systemd/system/ctrl-alt-del.target"; : > "$T/cad/calls"
+env PATH="$T/cad/bin:$PATH" sh -e "$T/cad/mask.sh"
+check "postinst keeps an administrator's unmask on upgrades (the mark says it was done)" bash -c "[ ! -s '$T/cad/calls' ]"
+sed -e "s#/etc/#$T/cad/etc/#g" -e "s#/var/lib/kite/#$T/cad/var/lib/kite/#g" -e "s#/usr/share/plymouth/#$T/cad/plymouth/#g" \
+    "$REPO/packages/kite-system/DEBIAN/postrm" > "$T/cad/postrm"
+ln -sf /dev/null "$T/cad/etc/systemd/system/ctrl-alt-del.target"
+env PATH="$T/cad/bin:$PATH" sh "$T/cad/postrm" remove >/dev/null 2>&1
+check "postrm remove unmasks it (only its own mask) and drops the mark" bash -c \
+    "grep -qx 'systemctl unmask ctrl-alt-del.target' '$T/cad/calls' && [ ! -e '$T/cad/var/lib/kite/ctrl-alt-del-masked' ] && [ ! -e '$T/cad/etc/systemd/system/ctrl-alt-del.target' ]"
+ln -sf /dev/null "$T/cad/etc/systemd/system/ctrl-alt-del.target"; : > "$T/cad/calls"
+env PATH="$T/cad/bin:$PATH" sh "$T/cad/postrm" remove >/dev/null 2>&1
+check "postrm leaves a mask it did not make" bash -c "! grep -q unmask '$T/cad/calls' && [ -L '$T/cad/etc/systemd/system/ctrl-alt-del.target' ]"
+check "the docs say Ctrl+Alt+Delete does nothing on a text console" grep -q 'On a text console Ctrl+Alt+Delete' "$REPO/docs/TROUBLESHOOTING.md"
+check "no hardware watchdog shipped (RuntimeWatchdogSec: uncertain hardware, wake-ups, resets during sleep)" bash -c \
+    "! grep -rqs 'RuntimeWatchdog' '$REPO/packages/kite-system/usr/lib/systemd'"
+check "memory protection: each level's MemoryLow fits in its parent's, and only one value per file" python3 - "$REPO/packages/kite-system/usr/lib/systemd" <<'PY'
+import os, re, sys
+base = sys.argv[1]
+def low(rel):
+    vals = re.findall(r"^MemoryLow=(\d+)M$", open(os.path.join(base, rel, "60-kite-memory.conf")).read(), re.M)
+    assert len(vals) == 1, rel
+    return int(vals[0])
+user, per_user = low("system/user.slice.d"), low("system/user-.slice.d")
+scope, manager, sess = low("system/session-.scope.d"), low("system/user@.service.d"), low("user/session.slice.d")
+system, keyd, logind = low("system/system.slice.d"), low("system/keyd.service.d"), low("system/systemd-logind.service.d")
+assert user >= per_user == scope + manager, (user, per_user, scope, manager)
+assert user == per_user, "more on user.slice would be shared with apps"
+assert sess == manager and system == keyd + logind, (sess, manager, system, keyd, logind)
+assert scope >= 256, scope
+sections = {"system/user.slice.d": "Slice", "system/user-.slice.d": "Slice", "system/session-.scope.d": "Scope",
+            "system/user@.service.d": "Service", "user/session.slice.d": "Slice", "system/system.slice.d": "Slice",
+            "system/keyd.service.d": "Service", "system/systemd-logind.service.d": "Service"}
+for rel, sec in sections.items():
+    text = open(os.path.join(base, rel, "60-kite-memory.conf")).read()
+    assert re.findall(r"^\[(\w+)\]$", text, re.M) == [sec], rel
+PY
+check "no MemorySwapMax / MemoryMax on the desktop (apps are still in its scope until the shell uses kite-run-app)" bash -c \
+    "! grep -rqs 'MemorySwapMax\|MemoryMax\|MemoryHigh' '$REPO/packages/kite-system/usr/lib/systemd/system/session-.scope.d' '$REPO/packages/kite-system/usr/lib/systemd/system/user-.slice.d'"
+RA=$REPO/packages/kite-shell/usr/lib/kite/shell/kite-run-app
+check "kite-run-app: POSIX sh, executable" bash -c "[ -x '$RA' ] && sh -n '$RA'"
+for a in "" "--pid" "--pid abc" "--id" "--bogus x" "--pid 1 extra"; do
+    check "kite-run-app rejects '$a' with status 2" bash -c "sh '$RA' $a >/dev/null 2>&1; [ \$? = 2 ]"
+done
+mkdir -p "$T/ra/bin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/ra/busctl.args"\nexit 0\n' "$T" > "$T/ra/bin/busctl"; chmod 755 "$T/ra/bin/busctl"
+out=$(env -i KITE_SYSTEMD_RUN="$T" PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent \
+      sh "$RA" --id org.kiteos.Test-App.desktop -- sh -c 'echo "pid=$$ oom=$(cat /proc/self/oom_score_adj)"' 2>&1)
+pid=${out#pid=}; pid=${pid%% *}
+check "kite-run-app: asks the user manager for app-kite-<escaped id>-<pid>.scope in app.slice holding this very process, then runs the app" bash -c \
+    "a=\$(tr '\n' ' ' < '$T/ra/busctl.args'); case \"\$a\" in *'StartTransientUnit ssa(sv)a(sa(sv)) app-kite-org.kiteos.Test\\x2dApp-$pid.scope fail 4 PIDs au 1 $pid Slice s app.slice CollectMode s inactive-or-failed'*) ;; *) echo \"\$a\"; exit 1 ;; esac"
+check "kite-run-app: the app's out-of-memory score is raised to 200" bash -c "printf '%s' \"\$1\" | grep -q 'oom=200'" _ "$out"
+rm -f "$T/ra/busctl.args"
+out=$(env -i KITE_SYSTEMD_RUN="$T" PATH="$T/ra/bin:/usr/bin:/bin" sh "$RA" sh -c 'echo ran' 2>&1)
+check "kite-run-app without a session bus: the app still starts, no scope asked for" bash -c "[ \"\$1\" = ran ] && [ ! -e '$T/ra/busctl.args' ]" _ "$out"
+printf '#!/bin/sh\nexit 1\n' > "$T/ra/bin/busctl"
+out=$(env -i KITE_SYSTEMD_RUN="$T" PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x sh "$RA" -- sh -c 'echo ran' 2>&1)
+check "kite-run-app: the scope refused, the app still starts (at once, no waiting)" test "$out" = ran
+sleep 30 & sp=$!
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/ra/busctl.args"\nexit 0\n' "$T" > "$T/ra/bin/busctl"
+env -i KITE_SYSTEMD_RUN="$T" PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x sh "$RA" --pid "$sp" --id kite-files >/dev/null 2>&1
+check "kite-run-app --pid: moves a started app (GLib's launched signal) and raises its score" bash -c \
+    "grep -qx 'app-kite-kite\\\\x2dfiles-$sp.scope' '$T/ra/busctl.args' && [ \"\$(cat /proc/$sp/oom_score_adj)\" = 200 ]"
+kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null || true   # set -e is on here
+check "kite-run-app --pid of a process that is gone: nothing, exit 0" bash -c "sh '$RA' --pid 999999999 >/dev/null 2>&1"
+check "kite-run-app: busctl waits 2 s at most (its own default is 25)" grep -qx -- '--timeout=2' "$T/ra/busctl.args"
+printf '#!/bin/sh\nexec sleep 30\n' > "$T/ra/bin/busctl"
+start=$(date +%s)
+out=$(env -i KITE_SYSTEMD_RUN="$T" PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x sh "$RA" -- sh -c 'echo ran' 2>&1)
+took=$(( $(date +%s) - start ))
+check "kite-run-app: a session bus that never answers holds the app up 3 s at most, then it starts" bash -c "[ \"\$1\" = ran ] && [ $took -le 5 ]" _ "$out"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/ra/busctl.args"\nexit 0\n' "$T" > "$T/ra/bin/busctl"
+out=$(env -i KITE_SYSTEMD_RUN="$T" PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x \
+      sh -c 'echo 200 > /proc/self/oom_score_adj; exec sh "$1" --desktop --id kite-shell-guard -- sh -c "echo pid=\$\$ oom=\$(cat /proc/self/oom_score_adj)"' _ "$RA" 2>&1)
+pid=${out#pid=}; pid=${pid%% *}
+check "kite-run-app --desktop: a desktop part started from an app gets the desktop's score back (200 -> 0)" bash -c "printf '%s' \"\$1\" | grep -q 'oom=0'" _ "$out"
+check "kite-run-app --desktop: kite-<id>-<pid>.scope in session.slice, not an app scope" bash -c \
+    "a=\$(tr '\n' ' ' < '$T/ra/busctl.args'); case \"\$a\" in *'kite-kite\\x2dshell\\x2dguard-$pid.scope fail 4 PIDs au 1 $pid Slice s session.slice'*) ;; *) echo \"\$a\"; exit 1 ;; esac"
+check "kite-run-app --desktop takes a command, not --pid" bash -c "sh '$RA' --desktop --pid 1 >/dev/null 2>&1; [ \$? = 2 ]"
+check "earlyoom thresholds unchanged (hibernation room floor and 1 Hz polling kept)" grep -q -- '-m 4 -r 3600' "$REPO/packages/kite-system/usr/lib/systemd/system/earlyoom.service.d/kite.conf"
 
 echo "== kite-resource-report options"
 RR=$REPO/packages/kite-system/usr/bin/kite-resource-report
@@ -1003,7 +1389,9 @@ mnt "$SP/prerm" upgrade
 check "kite-system prerm: upgrade leaves the units enabled" test ! -e "$T/mnt/calls"
 mnt "$SP/prerm" remove
 check "kite-system prerm: remove disables zswap and first-boot hibernation" bash -c "grep -qx 'systemctl disable kite-zswap.service' '$T/mnt/calls' && grep -qx 'systemctl disable kite-hibernate-firstboot.service' '$T/mnt/calls'"
-sed -e "s#/etc/#$T/mnt/etc/#g" -e "s#/usr/share/plymouth/#$T/mnt/plymouth/#g" "$SP/postrm" > "$T/mnt/system-postrm"
+# (and grub.cfg: not this computer's own, which may carry the failed-boot mark)
+sed -e "s#/etc/#$T/mnt/etc/#g" -e "s#/usr/share/plymouth/#$T/mnt/plymouth/#g" -e "s#/var/lib/kite/#$T/mnt/var/lib/kite/#g" \
+    -e "s#/boot/grub/#$T/mnt/boot/grub/#g" "$SP/postrm" > "$T/mnt/system-postrm"
 : > "$T/mnt/calls"; mnt "$T/mnt/system-postrm" purge
 check "kite-system purge without a resume drop-in skips update-grub" bash -c "! grep -q update-grub '$T/mnt/calls'"
 touch "$T/mnt/etc/default/grub.d/kite-resume.cfg"; mnt "$T/mnt/system-postrm" purge
@@ -1055,7 +1443,7 @@ check ".deb: the question names the change, the extras and the trust warning" ac
 check ".deb: reinstall and downgrade pass apt the right option" ac_py \
     'assert ac.install_steps("/home/u/foo.deb", "u", False, False, ["--reinstall"])[0][-4:] == ["--reinstall", "--user", "u", "/home/u/foo.deb"]'
 check ".deb: double-click opens App Centre's installer, and it is the default" bash -c \
-    "grep -qx 'Exec=kite-app-centre --install-file %f' '$REPO/packages/kite-storage/usr/share/applications/kite-install-package.desktop' && grep -q 'application/vnd.debian.binary-package' '$REPO/packages/kite-storage/usr/share/applications/kite-install-package.desktop' && grep -qx 'application/vnd.debian.binary-package=kite-install-package.desktop' '$REPO/packages/kite-desktop/etc/xdg/mimeapps.list'"
+    "grep -qx 'Exec=kite-app-centre --install-file %f' '$REPO/packages/kite-storage/usr/share/applications/kite-install-package.desktop' && grep -q 'application/vnd.debian.binary-package' '$REPO/packages/kite-storage/usr/share/applications/kite-install-package.desktop' && grep -qx 'application/vnd.debian.binary-package=kite-install-package.desktop' '$REPO/packages/kite-shell/etc/xdg/mimeapps.list'"
 check ".deb handler claims no window class (the taskbar pin must find App Centre's launcher)" bash -c \
     "! grep -q '^StartupWMClass=' '$REPO/packages/kite-storage/usr/share/applications/kite-install-package.desktop'"
 check "no two KiteOS launchers share a window class (docklike matches pins by it first)" bash -c \
@@ -1111,11 +1499,11 @@ check "dpkg-query -S: shared files, arch suffix, diversions" ac_py \
 check "installed apps: desktop parts hidden, launcher named after the package wins" ac_py '
 A = "/usr/share/applications/"
 owners = [("thunar", A + "thunar-bulk-rename.desktop"), ("thunar", A + "thunar.desktop"), ("kite-desktop", A + "kite-x.desktop"),
-          ("xfce4-terminal", A + "xfce4-terminal.desktop"), ("vlc", A + "vlc.desktop"), ("ghost", A + "ghost.desktop")]
+          ("xfce4-terminal", A + "xfce4-terminal.desktop"), ("audacity", A + "audacity.desktop"), ("ghost", A + "ghost.desktop")]
 entries = {A + "thunar-bulk-rename.desktop": {"Name": "Bulk Rename"}, A + "thunar.desktop": {"Name": "Files", "Comment": "Browse"},
-           A + "kite-x.desktop": {"Name": "X"}, A + "xfce4-terminal.desktop": {"Name": "Terminal"}, A + "vlc.desktop": {"Name": "VLC media player", "GenericName": "Media player", "Icon": "vlc"}}
+           A + "kite-x.desktop": {"Name": "X"}, A + "xfce4-terminal.desktop": {"Name": "Terminal"}, A + "audacity.desktop": {"Name": "Audacity", "GenericName": "Sound editor", "Icon": "audacity"}}
 r = ac.pick_installed_apps(owners, entries)
-assert [(a["pkg"], a["name"], a["summary"]) for a in r] == [("thunar", "Files", "Browse"), ("vlc", "VLC media player", "Media player")], r'
+assert [(a["pkg"], a["name"], a["summary"]) for a in r] == [("audacity", "Audacity", "Sound editor"), ("thunar", "Files", "Browse")], r'
 check "apt-get -s remove: packages that would go" ac_py \
     'assert ac.parse_simulated_removal("NOTE: This is only a simulation!\nRemv gimp [2.10.38-1]\nRemv gimp-data [2.10.38-1]\n") == ["gimp", "gimp-data"]'
 check "set-up partitions: unpluggable disks only, never the system disk or live stick" ac_py '
@@ -1148,7 +1536,7 @@ assert ac.move_steps("gimp", "iwan", True, True) == [[KS, "move-app", "gimp"], [
 assert ac.move_steps("gimp", "iwan", False, True) == [[KS, "move-data", "gimp", "--user", "iwan"]]
 assert ac.restore_steps("gimp", "iwan") == [[KS, "restore-app", "gimp"], [KS, "restore-data", "gimp", "--user", "iwan"]]'
 check "every root command App Centre uses exists in kite-storage" bash -c \
-    "for c in ping install move-app move-data restore-app restore-data move-dir restore-dir setup update remove status; do grep -qE \"^        \$c\\) \" '$REPO/packages/kite-storage/usr/sbin/kite-storage' || { echo \"missing: \$c\"; exit 1; }; done"
+    "for c in ping install move-app move-data restore-app restore-data move-dir restore-dir setup update remove status flatpak-install flatpak-remove flatpak-update flatpak-unused-size flatpak-clean; do grep -qE \"^        \$c\\) \" '$REPO/packages/kite-storage/usr/sbin/kite-storage' || { echo \"missing: \$c\"; exit 1; }; done"
 check "rejects unknown options" bash -c "! KITE_NO_GTK=1 python3 '$AC' --bogus 2>/dev/null"
 check "says what is missing without GTK" bash -c "KITE_NO_GTK=1 python3 '$AC' 2>&1 | grep -q 'needs GTK 3'"
 check "kite-apps still opens App Centre" grep -qx 'exec /usr/bin/kite-app-centre "\$@"' "$REPO/packages/kite-storage/usr/bin/kite-apps"
@@ -1156,130 +1544,8 @@ D=$REPO/packages/kite-storage/usr/share/applications/kite-apps.desktop
 check "launcher: App Centre, grouped as kite-apps" bash -c "grep -qx 'Name=App Centre' '$D' && grep -qx 'Exec=kite-app-centre' '$D' && grep -qx 'StartupWMClass=kite-apps' '$D'"
 check "kite-storage depends on Python GTK 3" grep -qE '^Depends:.*python3-gi, gir1.2-gtk-3.0' "$REPO/packages/kite-storage/DEBIAN/control"
 
-echo "== kite-start (Start menu with an app drawer)"
-KS=$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-start
-ks_py() { python3 - "$KS" "$T" <<PYEOF
-import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader("ks", sys.argv[1])
-spec = importlib.util.spec_from_loader("ks", loader); ks = importlib.util.module_from_spec(spec); loader.exec_module(ks)
-def app(i, name, cats, exe=""):
-    return {"id": i, "name": name, "categories": cats.split(";"), "exec": exe, "generic": "", "keywords": []}
-apps = [app("brave.desktop", "Brave", "Network;WebBrowser"), app("code.desktop", "Visual Studio Code", "TextEditor;Development;IDE"),
-        app("display.desktop", "Display", "XFCE;GTK;Settings"), app("battery.desktop", "Battery", "Settings;HardwareSettings"),
-        app("thunar.desktop", "Files", "System;Core;GTK"), app("term.desktop", "Terminal", "GTK;System;TerminalEmulator"),
-        app("mousepad.desktop", "Mousepad", "Utility;TextEditor;GTK"), app("pavu.desktop", "Volume Control", "AudioVideo;Audio;Mixer"),
-        app("vlc.desktop", "VLC media player", "AudioVideo;Player"), app("ristretto.desktop", "Image Viewer", "GTK;Graphics;Viewer"),
-        app("kite-apps.desktop", "App Centre", "System;Settings;PackageManager"), app("bt.desktop", "Bluetooth", "System", "kite-bluetooth"),
-        app("picom.desktop", "picom", "Utility", "picom"), app("xfce4-session-logout.desktop", "Log Out", "System;X-XFCE", "xfce4-session-logout"),
-        app("xfce4-run.desktop", "Run Program...", "Utility;X-XFCE", "xfce4-appfinder"), app("wa.desktop", "WhatsApp Web", "")]
-$1
-PYEOF
-}
-check "settings panels go in Settings, App Centre and Bluetooth placed right" ks_py \
-    'c = {a["id"]: ks.classify(a) for a in apps}; assert (c["display.desktop"], c["battery.desktop"], c["bt.desktop"], c["kite-apps.desktop"]) == ("settings", "settings", "settings", "app"), c'
-check "system tools go in System (Files, Terminal, Mousepad, Volume Control)" ks_py \
-    'assert [ks.classify(a) for a in apps if a["id"] in ("thunar.desktop", "term.desktop", "mousepad.desktop", "pavu.desktop")] == ["system"] * 4'
-check "your apps stay loose (Brave, VS Code, VLC, Image Viewer, web apps)" ks_py \
-    'assert all(ks.classify(a) == "app" for a in apps if a["id"] in ("brave.desktop", "code.desktop", "vlc.desktop", "ristretto.desktop", "wa.desktop"))'
-check "hidden: picom, Log Out (in the power menu), Run Program (search covers it)" ks_py \
-    'assert [ks.classify(a) for a in apps if a["id"] in ("picom.desktop", "xfce4-session-logout.desktop", "xfce4-run.desktop")] == ["hidden"] * 3'
-check "first run: Whisker favourites first in its order (only there, even system apps), your other apps, then the folders" ks_py \
-    'cfg = ks.sync_config(None, apps, ["vlc.desktop", "thunar.desktop", "gone.desktop", "brave.desktop"]); assert cfg["order"] == ["vlc.desktop", "thunar.desktop", "brave.desktop", "kite-apps.desktop", "ristretto.desktop", "code.desktop", "wa.desktop", "folder:Settings", "folder:System"], cfg["order"]; assert "thunar.desktop" not in cfg["folders"]["System"], cfg["folders"]'
-check "first run with no Whisker favourites: KiteOS's default favourites first" ks_py \
-    'cfg = ks.sync_config(None, apps); assert cfg["order"][:3] == ["code.desktop", "thunar.desktop", "mousepad.desktop"], cfg["order"]'
-check "Whisker favourites are read from the panel settings (xfconf array)" ks_py \
-    'assert ks.parse_xfconf_array("Value is an array with 2 items:\n\nbrave-browser.desktop\nthunar.desktop\n") == ["brave-browser.desktop", "thunar.desktop"]'
-check "an app installed later: a settings panel joins Settings, your app goes at the end" ks_py \
-    'cfg = ks.sync_config(None, apps, []); cfg2 = ks.sync_config(cfg, apps + [app("kb.desktop", "Keyboard", "XFCE;Settings"), app("gimp.desktop", "GIMP", "Graphics")]); assert "kb.desktop" in cfg2["folders"]["Settings"] and cfg2["order"][-1] == "gimp.desktop", cfg2["order"]'
-check "your order is never re-sorted" ks_py \
-    'cfg = ks.sync_config(None, apps, []); cfg["order"] = ks.move_item(cfg["order"], "vlc.desktop", cfg["order"][0], False); assert ks.sync_config(cfg, apps)["order"][0] == "vlc.desktop"'
-check "drag to the right edge of a tile: placed after it" ks_py \
-    'assert ks.move_item(["a", "b", "c"], "a", "c", True) == ["b", "c", "a"] and ks.move_item(["a", "b", "c"], "c", "a", False) == ["c", "a", "b"]'
-check "your own folder changes are kept (an app you took out is not put back)" ks_py \
-    'cfg = ks.sync_config(None, apps, []); cfg = ks.remove_from_folder(cfg, "System", "term.desktop"); cfg2 = ks.sync_config(cfg, apps); assert "term.desktop" not in cfg2["folders"]["System"] and "term.desktop" in cfg2["order"]'
-check "an app both loose and in a folder: taking it out of the folder adds no second copy" ks_py \
-    'cfg = ks.sync_config(None, apps, ["thunar.desktop"]); cfg = ks.remove_from_folder(cfg, "System", "thunar.desktop"); assert cfg["order"].count("thunar.desktop") == 1, cfg["order"]'
-check "drag out of a folder into All apps: placed where dropped, gone from the folder" ks_py \
-    'cfg = ks.sync_config(None, apps, []); live = list(cfg["order"]); live.insert(1, "term.desktop"); cfg = ks.commit_drop(cfg, "term.desktop", "System", None, live); assert cfg["order"][1] == "term.desktop" and "term.desktop" not in cfg["folders"].get("System", []), cfg'
-check "drag from All apps into an open folder: placed where dropped, gone from All apps" ks_py \
-    'cfg = ks.sync_config(None, apps, []); live = list(cfg["folders"]["System"]); live.insert(0, "vlc.desktop"); cfg = ks.commit_drop(cfg, "vlc.desktop", None, "System", live); assert cfg["folders"]["System"][0] == "vlc.desktop" and "vlc.desktop" not in cfg["order"], cfg'
-check "rearranging inside a folder or inside All apps keeps everything else" ks_py \
-    'cfg = ks.sync_config(None, apps, []); live = ks.move_item(cfg["folders"]["System"], "term.desktop", cfg["folders"]["System"][0], False); c2 = ks.commit_drop(cfg, "term.desktop", "System", "System", live); assert c2["folders"]["System"][0] == "term.desktop" and c2["order"] == cfg["order"]'
-check "folder icons are one size whatever the folder holds (2 or 25 apps)" bash -c "grep -q 'FOLDER_PREVIEW = 4' '$KS' && grep -q 'set_size_request(MINI, MINI)' '$KS'"
-check "drag an app onto another: a folder with both, where the target was" ks_py \
-    'cfg = ks.sync_config(None, apps, []); cfg = ks.make_folder(cfg, "vlc.desktop", "brave.desktop"); pos = ks.sync_config(None, apps, [])["order"].index("brave.desktop"); assert cfg["folders"]["Folder"] == ["brave.desktop", "vlc.desktop"] and cfg["order"][pos] == "folder:Folder" and "vlc.desktop" not in cfg["order"], cfg["order"]'
-check "a folder left with one app dissolves; the app takes its place" ks_py \
-    'cfg = ks.sync_config(None, apps, []); cfg = ks.make_folder(cfg, "vlc.desktop", "brave.desktop"); cfg = ks.remove_from_folder(cfg, "Folder", "vlc.desktop"); pos = ks.sync_config(None, apps, [])["order"].index("brave.desktop"); cfg = ks.sync_config(cfg, apps); assert "Folder" not in cfg["folders"] and cfg["order"][pos] == "brave.desktop", cfg["order"]'
-check "search: name start, then word start, then anywhere; settings in their own section" ks_py \
-    'best, sett = ks.search(ks.visible(apps), "vi", {"display.desktop", "battery.desktop", "bt.desktop"}); assert best == ["code.desktop", "ristretto.desktop"] and sett == [], (best, sett)
-best, sett = ks.search(ks.visible(apps), "dis", {"display.desktop"}); assert best == [] and sett == ["display.desktop"], (best, sett)'
-check "folders are saved and read back" ks_py \
-    'import os; p = os.path.join(sys.argv[2], "kite-start.json"); ks.save_config({"order": ["folder:A"], "folders": {"A": ["x", "y"]}, "known": ["x", "y"]}, p); assert ks.load_config(p)["order"] == ["folder:A"]'
-check "no method shadows Gtk.Application's own (run() did: it re-launched itself in a loop)" bash -c \
-    "! grep -nE '^        def (run|quit|activate|hold|release|register|open)\(' '$KS'"
-check "recently used: the app just opened goes first, no duplicates, at most 10 kept" ks_py \
-    'cfg = {"recent": [str(i) for i in range(10)]}; cfg = ks.record_use(cfg, "5"); assert cfg["recent"][:3] == ["5", "0", "1"] and len(cfg["recent"]) == 10 and cfg["recent"].count("5") == 1'
-check "recently used row: one row (5), only apps still installed, folder apps included" ks_py \
-    'assert ks.recent_row({"recent": ["gone.desktop", "display.desktop", "vlc.desktop", "brave.desktop", "code.desktop", "wa.desktop", "thunar.desktop"]}, {a["id"] for a in apps}) == ["display.desktop", "vlc.desktop", "brave.desktop", "code.desktop", "wa.desktop"]'
-check "no tooltips on the tiles (hover only lights them up)" bash -c "! grep -n tooltip_text=name '$KS'"
-check "Whisker favourites saved at the switch are read on the first run" ks_py \
-    'import os; p = os.path.join(sys.argv[2], "wf"); open(p, "w").write("b.desktop\na.desktop\n"); assert ks.saved_favourites(p) == ["b.desktop", "a.desktop"] and ks.saved_favourites(p + "x") is None'
-check "kept in memory: started hidden at login, the command asks it over D-Bus (10 ms, not 0.5 s)" bash -c \
-    "grep -qx 'Exec=kite-start --background' '$REPO/packages/kite-desktop/etc/xdg/autostart/kite-start.desktop' && grep -q 'org.gtk.Actions.Activate toggle' '$REPO/packages/kite-desktop/usr/bin/kite-start' && grep -q 'Gio.SimpleAction.new(\"toggle\"' '$KS' && sh -n '$REPO/packages/kite-desktop/usr/bin/kite-start'"
-check "kite-start starts the menu when none is running" bash -c \
-    "d=\$(mktemp -d); printf '#!/bin/sh\\nexit 1\\n' > \$d/gdbus; printf '#!/bin/sh\\necho started \"\$*\"\\n' > \$d/app; chmod +x \$d/gdbus \$d/app; out=\$(PATH=\$d:\$PATH KITE_START_APP=\$d/app sh '$REPO/packages/kite-desktop/usr/bin/kite-start'); rm -rf \$d; [ \"\$out\" = 'started ' ]"
-check "a click on Start that took the focus away hides it, and does not show it straight back" grep -q 'time.monotonic() - self.hidden_by_focus >= REOPEN_S' "$KS"
-check "new and removed apps show without a restart (Gio.AppInfoMonitor)" grep -q 'Gio.AppInfoMonitor.get()' "$KS"
-check "no Whisker left: package, panel layout, Search key" bash -c "! grep -rq whisker '$REPO/packages/kite-desktop/usr/share/kite/layouts' '$REPO/packages/kite-desktop/usr/bin/kite-layout' '$REPO/live/config/package-lists' && ! grep -q whisker '$REPO/packages/kite-desktop/DEBIAN/control'"
-
-check "every icon theme gets its cache (Papirus had none: GTK apps scanned 43,000 files)" bash -c \
-    "grep -q 'for t in /usr/share/icons/\\*/' '$REPO/packages/kite-desktop/DEBIAN/postinst' && grep -q 'for t in /usr/share/icons/\\*/' '$REPO/live/config/hooks/normal/0500-kite-live-session.hook.chroot'"
-
-echo "== kite-user-init: Whisker menu swapped for kite-start once"
-UI=$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-user-init
-UH=$(mktemp -d); mkdir -p "$UH/cfg/xfce4/xfconf/xfce-perchannel-xml" "$UH/cfg/xfce4/panel" "$UH/bin"
-printf '#!/bin/sh\nexit 1\n' > "$UH/bin/pgrep"; chmod +x "$UH/bin/pgrep"
-cat > "$UH/cfg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml" <<'XML'
-<?xml version="1.0" encoding="UTF-8"?>
-<channel name="xfce4-panel" version="1.0">
-  <property name="plugins" type="empty">
-    <property name="plugin-5" type="string" value="whiskermenu">
-      <property name="button-icon" type="string" value="kite-start-symbolic"/>
-      <property name="favorites" type="array">
-        <value type="string" value="thunar.desktop"/>
-        <value type="string" value="brave-browser.desktop"/>
-      </property>
-    </property>
-    <property name="plugin-2" type="string" value="launcher"/>
-  </property>
-</channel>
-XML
-printf '<channel name="xfce4-keyboard-shortcuts" version="1.0"><property name="commands" type="empty"><property name="custom" type="empty"><property name="&lt;Super&gt;space" type="string" value="xfce4-popup-whiskermenu"/></property></property></channel>\n' > "$UH/cfg/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml"
-echo 'favorites=x.desktop' > "$UH/cfg/xfce4/panel/whiskermenu-5.rc"
-ui_run() { PATH="$UH/bin:$PATH" XDG_CONFIG_HOME="$UH/cfg" KITE_LAYOUT_DATA="$REPO/packages/kite-desktop/usr/share/kite/layouts" python3 -I -c '
-import importlib.machinery, importlib.util, sys
-l = importlib.machinery.SourceFileLoader("kui", sys.argv[1]); sp = importlib.util.spec_from_loader("kui", l); m = importlib.util.module_from_spec(sp); l.exec_module(m)
-m.setup_start_menu()' "$UI"; }
-ui_run
-UP=$UH/cfg/xfce4/xfconf/xfce-perchannel-xml
-check "the Whisker plugin becomes a kite-start launcher, same plugin id" bash -c "xmllint --xpath \"//property[@name='plugin-5']/@value\" '$UP/xfce4-panel.xml' | grep -q launcher && grep -qx 'Exec=kite-start' '$UH/cfg/xfce4/panel/launcher-5/start.desktop' && test ! -e '$UH/cfg/xfce4/panel/whiskermenu-5.rc' && ! grep -q favorites '$UP/xfce4-panel.xml'"
-check "Whisker favourites saved for kite-start, in Whisker's order" bash -c "test \"\$(cat '$UH/cfg/kite/whisker-favourites')\" = \"\$(printf 'thunar.desktop\nbrave-browser.desktop')\""
-check "Search key opens kite-start" grep -q 'value="kite-start"' "$UP/xfce4-keyboard-shortcuts.xml"
-check "other plugins untouched" bash -c "xmllint --xpath \"//property[@name='plugin-2']/@value\" '$UP/xfce4-panel.xml' | grep -q launcher"
-sed -i 's/value="launcher"/value="whiskermenu"/' "$UP/xfce4-panel.xml"; ui_run
-check "done once: a Whisker menu added back later stays" grep -q 'name="plugin-5" type="string" value="whiskermenu"' "$UP/xfce4-panel.xml"
-printf 'indicatorColorFromTheme=false\n' > "$UH/cfg/xfce4/panel/docklike-20.rc"; mkdir -p "$UH/cfg/gtk-3.0"
-printf '/* Clock calendar pop-up */ a { color: #0067c0; }\n.docklike-popup > box.menu {\n  background-color: #ececec;\n}\n' > "$UH/cfg/gtk-3.0/gtk.css"
-PATH="$UH/bin:$PATH" XDG_CONFIG_HOME="$UH/cfg" python3 -I -c '
-import importlib.machinery, importlib.util, sys
-l = importlib.machinery.SourceFileLoader("kui", sys.argv[1]); sp = importlib.util.spec_from_loader("kui", l); m = importlib.util.module_from_spec(sp); l.exec_module(m)
-m.setup_accent()' "$UI"
-check "accent once at login: taskbar marks from the theme, calendar's blue = the accent, pop-up tinted" bash -c \
-    "grep -qx 'indicatorColorFromTheme=true' '$UH/cfg/xfce4/panel/docklike-20.rc' && grep -q 'color: @theme_selected_bg_color' '$UH/cfg/gtk-3.0/gtk.css' && grep -q 'mix(#ececec, @theme_selected_bg_color, 0.05)' '$UH/cfg/gtk-3.0/gtk.css' && test -e '$UH/cfg/kite/accent-setup'"
-rm -rf "$UH"
-
 echo "== kite-accent (accent colour from the wallpaper)"
-KA=$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-accent
+KA=$REPO/packages/kite-shell/usr/lib/kite/desktop/kite-accent
 AT=$(mktemp -d)
 # A tiny Fluent-Light: CSS with every form of its blue, assets, xfwm4 images.
 mkdir -p "$AT/base/gtk-3.0/assets" "$AT/base/gtk-4.0" "$AT/base/gtk-2.0" "$AT/base/xfwm4" "$AT/bin"
@@ -1345,18 +1611,9 @@ check "Appearance lists only the copy in use (the other keeps just its image lin
 check "a theme chosen in Settings is left alone" ka_apply \
     'assert "left alone" in ka.apply((60, 95, 222), "/y.jpg"); assert open(sys.argv[2] + "/xf/xsettings_Net_ThemeName").read().strip() == "Adwaita"'
 rm -rf "$AT"
-check "follows the wallpaper: started at login, runs again when a wallpaper changes" bash -c \
-    "grep -qx 'Exec=/usr/lib/kite/desktop/kite-accent-watch' '$REPO/packages/kite-desktop/etc/xdg/autostart/kite-accent.desktop' && grep -q 'xfconf-query -c xfce4-desktop -m' '$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-accent-watch' && grep -q 'last-image' '$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-accent-watch'"
-check "taskbar window pop-up tinted with the accent" grep -q 'mix(#ececec, @theme_selected_bg_color, 0.05)' "$REPO/packages/kite-desktop/usr/share/kite/layouts/desktop/.config/gtk-3.0/gtk.css"
-check "KiteOS Start and the calendar use the theme's accent, not a fixed blue" bash -c \
-    "! grep -qi '0067c0\|0, 103, 192' '$KS' '$REPO/packages/kite-desktop/usr/share/kite/layouts/desktop/.config/gtk-3.0/gtk.css' && grep -q 'theme_selected_bg_color' '$KS'"
-check "taskbar: the active app's mark in the accent (docklike patch 05, colour from theme on)" bash -c \
-    "grep -q 'theme_selected_bg_color' '$REPO/patches/xfce4-docklike-plugin/05-kite-accent-indicator.patch' && grep -qx 'indicatorColorFromTheme=true' '$REPO/packages/kite-desktop/usr/share/kite/layouts/desktop/.config/xfce4/panel/docklike-20.rc'"
-check "kite-layout desktop puts the accent back after resetting the theme" grep -q 'kite-accent' "$REPO/packages/kite-desktop/usr/bin/kite-layout"
 
-echo "== kite-switcher (Alt+Tab, overview) and kite-gestures (three-finger swipes)"
-KW=$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-switcher
-KGE=$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-gestures
+echo "== kite-gestures (three-finger swipes)"
+KGE=$REPO/packages/kite-shell/usr/lib/kite/desktop/kite-gestures
 mod_py() { python3 -I -B - "$1" <<MODEOF
 import importlib.machinery, importlib.util, sys
 loader = importlib.machinery.SourceFileLoader("m", sys.argv[1])
@@ -1366,69 +1623,73 @@ def swipe(dx, dy, secs, n=10, fingers=3, end=""):
 $2
 MODEOF
 }
-check "Alt+Tab: one row of full-size previews when they fit" mod_py "$KW" 'assert m.row_layout(4, 1366, 768) == (4, 236, 4)'
-check "Alt+Tab: smaller previews, then more rows, never past the screen" mod_py "$KW" 'c, w, n = m.row_layout(12, 1366, 768); assert c == 6 and w == m.MIN_CARD_W and n == 12; assert m.row_layout(40, 1366, 768)[2] < 40'
-check "Alt+Tab: most recently used first" mod_py "$KW" 'w = [{"xid": 1, "stack": 0}, {"xid": 2, "stack": 1}, {"xid": 3, "stack": 2}]; assert [x["xid"] for x in m.ordered(w, [3, 1])] == [1, 3, 2]'
-check "overview: at most 4 x 2 at once (more scroll), bigger when few" mod_py "$KW" 'assert m.overview_layout(12, 1100, 520)[0] == 4 and m.overview_layout(2, 1100, 520)[1] > m.overview_layout(8, 1100, 520)[1]'
-check "overview search: title or app name" mod_py "$KW" 'w = {"title": "notes.txt - Mousepad", "app": "Mousepad"}; assert m.matches(w, "mouse") and m.matches(w, "") and not m.matches(w, "brave")'
 check "gestures: libinput lines with a repeat count are read (the device prints them)" mod_py "$KGE" 'assert list(m.parse(swipe(0, -300, 0.5))) == ["up"]'
 check "gestures: up or down at once, a quick short flick too" mod_py "$KGE" 'assert list(m.parse(swipe(0, -40, 0.08))) == ["up"] and list(m.parse(swipe(0, 300, 0.6))) == ["down"]'
 check "gestures: a quick sideways flick moves one window, a slow slide several" mod_py "$KGE" 'assert list(m.parse(swipe(450, 0, 0.15))) == ["h-begin", "h-next", "h-end"]; r = list(m.parse(swipe(300, 5, 0.8))); assert r[0] == "h-begin" and r.count("h-next") >= 3 and r[-1] == "h-end"'
 check "gestures: other finger counts ignored, a cancelled sideways swipe cancels" mod_py "$KGE" 'assert list(m.parse(swipe(0, 300, 0.5, fingers=4))) == [] and list(m.parse(swipe(300, 0, 0.8, end=" cancelled")))[-1] == "h-cancel"'
 check "gestures run as a system service (libinput needs root), enabled at install" bash -c \
-    "grep -qx 'ExecStart=/usr/lib/kite/desktop/kite-gestures' '$REPO/packages/kite-desktop/usr/lib/systemd/system/kite-gestures.service' && grep -q 'systemctl enable kite-gestures.service' '$REPO/packages/kite-desktop/DEBIAN/postinst' && grep -q 'libinput-tools' '$REPO/packages/kite-desktop/DEBIAN/control'"
-check "kite-switcher: started hidden at login, the command asks it over D-Bus" bash -c \
-    "grep -qx 'Exec=kite-switcher --background' '$REPO/packages/kite-desktop/etc/xdg/autostart/kite-switcher.desktop' && grep -q 'org.gtk.Actions.Activate' '$REPO/packages/kite-desktop/usr/bin/kite-switcher' && sh -n '$REPO/packages/kite-desktop/usr/bin/kite-switcher'"
-check "Task view button beside Start on the taskbar" bash -c \
-    "xmllint --xpath \"//property[@name='plugin-ids']/value[2]/@value\" '$REPO/packages/kite-desktop/usr/share/kite/layouts/desktop/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml' | grep -q '\"21\"' && grep -qx 'Exec=kite-switcher --overview' '$REPO/packages/kite-desktop/usr/share/kite/layouts/desktop/.config/xfce4/panel/launcher-21/taskview.desktop' && test -f '$REPO/packages/kite-desktop/usr/share/icons/hicolor/scalable/actions/kite-taskview-symbolic.svg'"
-check "picom: the switcher and overview draw their own shadow; the overview stays composited" bash -c \
-    "grep -A3 \"name = 'kite-overview'\" '$REPO/packages/kite-desktop/etc/kite/picom.conf' | grep -q 'unredir = false' && grep -A2 \"name = 'kite-switcher'\" '$REPO/packages/kite-desktop/etc/kite/picom.conf' | grep -q 'shadow = false'"
-SW=$(mktemp -d); mkdir -p "$SW/cfg/xfce4/xfconf/xfce-perchannel-xml" "$SW/cfg/xfce4/panel"
-cat > "$SW/cfg/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml" <<'XML'
-<channel name="xfce4-keyboard-shortcuts" version="1.0"><property name="commands" type="empty"><property name="custom" type="empty"><property name="&lt;Super&gt;w" type="string" value="xfdesktop --windowlist"/></property></property><property name="xfwm4" type="empty"><property name="custom" type="empty"><property name="&lt;Alt&gt;Tab" type="string" value="cycle_windows_key"/><property name="&lt;Super&gt;Left" type="string" value="tile_left_key"/></property></property></channel>
-XML
-cat > "$SW/cfg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml" <<'XML'
-<channel name="xfce4-panel" version="1.0"><property name="panels" type="array"><value type="int" value="1"/><property name="panel-1" type="empty"><property name="plugin-ids" type="array"><value type="int" value="1"/><value type="int" value="2"/></property></property></property><property name="plugins" type="empty"><property name="plugin-1" type="string" value="launcher"/><property name="plugin-2" type="string" value="launcher"/></property></channel>
-XML
-XDG_CONFIG_HOME="$SW/cfg" KITE_LAYOUT_DATA="$REPO/packages/kite-desktop/usr/share/kite/layouts" python3 -I -c '
-import importlib.machinery, importlib.util, sys
-l = importlib.machinery.SourceFileLoader("kui", sys.argv[1]); sp = importlib.util.spec_from_loader("kui", l); m = importlib.util.module_from_spec(sp); l.exec_module(m)
-m.setup_switcher(); m.setup_switcher()' "$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-user-init"
-SK=$SW/cfg/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml; SP=$SW/cfg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml
-check "once at login: Alt+Tab and Search+W go to kite-switcher, xfwm4's switcher loses Alt+Tab" bash -c \
-    "grep -q 'value=\"kite-switcher\"' '$SK' && grep -q 'kite-switcher --overview' '$SK' && ! grep -q cycle_windows_key '$SK' && grep -q tile_left_key '$SK'"
-check "once at login: Task view goes beside Start, only once" bash -c \
-    "[ \"\$(xmllint --xpath \"//property[@name='plugin-ids']/value[2]/@value\" '$SP')\" = ' value=\"21\"' ] && [ \"\$(grep -c taskview.desktop '$SP')\" = 1 ] && test -f '$SW/cfg/xfce4/panel/launcher-21/taskview.desktop'"
-rm -rf "$SW"
+    "grep -qx 'ExecStart=/usr/lib/kite/desktop/kite-gestures' '$REPO/packages/kite-shell/usr/lib/systemd/system/kite-gestures.service' && grep -q 'systemctl enable kite-gestures.service' '$REPO/packages/kite-shell/DEBIAN/postinst' && grep -q 'libinput-tools' '$REPO/packages/kite-shell/DEBIAN/control'"
 
-echo "== window guard (title bars kept on screen)"
-WG=$REPO/packages/kite-desktop/usr/lib/kite/desktop/kite-window-guard
-wg_py() { python3 - "$WG" <<PYEOF
-import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader("wg", sys.argv[1])
-spec = importlib.util.spec_from_loader("wg", loader); wg = importlib.util.module_from_spec(spec); loader.exec_module(wg)
-wa = [(0, 0, 1366, 700)]
-$1
-PYEOF
-}
-check "window fully on screen: left alone" wg_py 'assert wg.place((100, 100, 800, 600), wa) is None'
-check "title bar above the screen: moved down to the top" wg_py 'assert wg.place((100, -40, 800, 600), wa) == (100, 0)'
-check "title bar under the taskbar: moved up" wg_py 'assert wg.place((100, 690, 800, 600), wa) == (100, 668)'
-check "partly off the left with 150 px of title bar showing: left alone" wg_py 'assert wg.place((-650, 100, 800, 600), wa) is None'
-check "only 50 px of title bar showing: pulled in to 100 px" wg_py 'assert wg.place((-750, 100, 800, 600), wa) == (-700, 100)'
-check "off the right edge: pulled in to 100 px" wg_py 'assert wg.place((1300, 100, 800, 600), wa) == (1266, 100)'
-check "entirely off screen (monitor unplugged): centred" wg_py 'assert wg.place((2000, 300, 800, 600), wa) == (283, 50)'
-check "bigger than the screen and off it: top-left corner" wg_py 'assert wg.place((3000, 50, 1600, 900), wa) == (0, 0)'
-check "on the second monitor: left alone" wg_py 'assert wg.place((1500, 100, 800, 600), wa + [(1366, 0, 1920, 1050)]) is None'
-check "window that thinks it is bigger than it is (Brave restore bug)" wg_py 'assert wg.size_mismatch((1366, 732), (1398, 774)) and not wg.size_mismatch((1366, 732), (1366, 732))'
-check "window guard starts with the XFCE session" grep -qx 'Exec=/usr/lib/kite/desktop/kite-window-guard' "$REPO/packages/kite-desktop/etc/xdg/autostart/kite-window-guard.desktop"
-check "kite-desktop depends on Wnck for the window guard" grep -q 'gir1.2-wnck-3.0' "$REPO/packages/kite-desktop/DEBIAN/control"
-
-echo "== touchpad defaults"
-TP=$REPO/packages/kite-desktop/etc/X11/xorg.conf.d/50-kite-touchpad.conf
-check "tap to click" grep -q 'Option "Tapping" "on"' "$TP"
-check "natural scrolling" grep -q 'Option "NaturalScrolling" "true"' "$TP"
-check "touchpads only" grep -q 'MatchIsTouchpad "on"' "$TP"
+echo "== kite-install (the environment Calamares gets as root)"
+KI=$REPO/live/config/includes.chroot/usr/bin/kite-install
+K=$T/kite-install
+mkdir -p "$K/bin" "$K/run/1000" "$K/home/.config" "$K/home/.local/share"
+python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$K/run/1000/wayland-7"
+: > "$K/run/1000/wayland-7.lock"
+# Stand-ins: sudo runs the command as this user, with the stand-ins first on
+# the PATH the root side is given; calamares writes down what it got; mv
+# (the /etc/fstab moves) does nothing; id and getent describe user 1000.
+cat > "$K/bin/sudo" <<EOF
+#!/bin/sh
+for x do shift; case \$x in PATH=*) x=PATH=$K/bin:/usr/bin:/bin ;; esac; set -- "\$@" "\$x"; done
+printf '%s\n' "\$@" > "$K/sudo.args"
+exec "\$@"
+EOF
+cat > "$K/bin/calamares" <<EOF
+#!/bin/sh
+env | sort > "$K/calamares.env"; echo "\$*" > "$K/calamares.args"
+EOF
+printf '#!/bin/sh\n[ "$1" = -- ] && shift\nexec "$@"\n' > "$K/bin/dbus-run-session"
+printf '#!/bin/sh\nwhile case $1 in --*) true ;; *) false ;; esac; do shift; done\nexec "$@"\n' > "$K/bin/systemd-inhibit"
+printf '#!/bin/sh\nexit 0\n' > "$K/bin/mv"
+printf '#!/bin/sh\n[ "$1" = -u ] && { echo "$KIT_UID"; exit 0; }\nexec /usr/bin/id "$@"\n' > "$K/bin/id"
+printf '#!/bin/sh\n[ "$1 $2" = "passwd 1000" ] && { echo "kite:x:1000:1000::%s/home:/bin/sh"; exit 0; }\nexec /usr/bin/getent "$@"\n' "$K" > "$K/bin/getent"
+printf '#!/bin/sh
+exit 0
+' > "$K/bin/sed"   # not the real stylesheet's accent line
+chmod 755 "$K"/bin/*
+ki_env() { grep -qx -- "$1" "$K/calamares.env"; }
+# As the live user in the session (taskbar, Start, a terminal).
+rm -f "$K"/calamares.*
+env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=1000 HOME="$K/home" LANG=en_GB.UTF-8 \
+    XDG_RUNTIME_DIR="$K/run/1000" WAYLAND_DISPLAY=wayland-7 DISPLAY=:0 \
+    DBUS_SESSION_BUS_ADDRESS=unix:path="$K/run/1000/bus" XDG_CURRENT_DESKTOP=KiteOS \
+    sh "$KI" --example >/dev/null 2>&1 || true
+check "kite-install: Calamares starts, through sudo with a cleared environment (env -i)" bash -c \
+    "[ -s '$K/calamares.env' ] && grep -qx -- --example '$K/calamares.args' && [ \"\$(sed -n 1,2p '$K/sudo.args' | tr '\n' ' ')\" = 'env -i ' ]"
+check "kite-install: the Wayland socket as a full path; root's own home, caches and runtime folder" bash -c \
+    "grep -qx 'WAYLAND_DISPLAY=$K/run/1000/wayland-7' '$K/calamares.env' && grep -qx 'HOME=/root' '$K/calamares.env' && grep -qx 'XDG_CACHE_HOME=/root/.cache' '$K/calamares.env' && grep -q '^XDG_RUNTIME_DIR=/tmp/kite-install\.' '$K/calamares.env' && rt=\$(sed -n 's/^XDG_RUNTIME_DIR=//p' '$K/calamares.env') && [ ! -e \"\$rt\" ]"
+check "kite-install: not the user's session bus or X display; Wayland with GTK's look, Qt Quick in software" bash -c \
+    "! grep -q '^DBUS_SESSION_BUS_ADDRESS=\|^DISPLAY=' '$K/calamares.env' && grep -qx 'QT_QPA_PLATFORM=wayland' '$K/calamares.env' && grep -qx 'QT_QPA_PLATFORMTHEME=gtk3' '$K/calamares.env' && grep -qx 'QT_QUICK_BACKEND=software' '$K/calamares.env' && grep -qx 'QT_WAYLAND_DISABLED_INTERFACES=zxdg_decoration_manager_v1' '$K/calamares.env'"
+check "kite-install: the user's GTK settings and themes, language and desktop name kept" bash -c \
+    "grep -qx 'XDG_CONFIG_HOME=$K/home/.config' '$K/calamares.env' && grep -qx 'XDG_DATA_HOME=$K/home/.local/share' '$K/calamares.env' && grep -qx 'LANG=en_GB.UTF-8' '$K/calamares.env' && grep -qx 'XDG_CURRENT_DESKTOP=KiteOS' '$K/calamares.env'"
+# With sudo: sudo has dropped WAYLAND_DISPLAY and XDG_RUNTIME_DIR (2.0.1 aborted).
+rm -f "$K"/calamares.*
+env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=0 SUDO_UID=1000 HOME=/root KITE_RUN_USER="$K/run" \
+    sh "$KI" >/dev/null 2>&1 || true
+check "sudo kite-install: the socket and settings of the user who ran sudo" bash -c \
+    "grep -qx 'WAYLAND_DISPLAY=$K/run/1000/wayland-7' '$K/calamares.env' && grep -qx 'XDG_CONFIG_HOME=$K/home/.config' '$K/calamares.env' && grep -qx 'HOME=/root' '$K/calamares.env'"
+# As root with no sudo: the owner of the running Wayland session.
+rm -f "$K"/calamares.*
+env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=0 HOME=/root KITE_RUN_USER="$K/run" sh "$KI" >/dev/null 2>&1 || true
+check "kite-install as root without sudo: finds the session's owner by its socket" \
+    ki_env "WAYLAND_DISPLAY=$K/run/1000/wayland-7"
+rm -f "$K"/calamares.* "$K/run/1000/wayland-7"
+out=$(env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=1000 HOME="$K/home" XDG_RUNTIME_DIR="$K/run/1000" sh "$KI" 2>&1) && rc=0 || rc=$?
+check "kite-install: no Wayland socket -> says so, exit 1, no Calamares" bash -c \
+    "[ $rc = 1 ] && [ ! -e '$K/calamares.env' ] && printf '%s' \"\$1\" | grep -q 'no Wayland display'" _ "$out"
+check "kite-install: sudo -E is gone (the user's environment is never handed to root)" bash -c \
+    "! grep -v '^ *#' '$KI' | grep -q 'sudo -E'"
 
 echo
 echo "system tests: $pass passed, $fail failed"

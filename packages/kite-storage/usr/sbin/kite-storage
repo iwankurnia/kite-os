@@ -17,7 +17,20 @@
 #   kite-storage verify [--repair] [--quiet]
 #   kite-storage update                     (apt full-upgrade with checks)
 #   kite-storage remove PKG...              (apt remove; settings are kept)
+#   kite-storage qt-parts                   (what the Qt apps here still lack)
 #   kite-storage apt-pre-install            (APT hook, reads stdin)
+#
+# Flatpak apps (Flathub), always for the whole computer (system-wide):
+#   kite-storage flatpak-install [--remote NAME] REF|ID   (default remote: flathub)
+#   kite-storage flatpak-install --expect-name ID|--expect-ref REF --expect-url URL
+#                                --expect-runtime-repo URL FILE.flatpakref|FILE.flatpak
+#                                           (installed from root's own copy, only
+#                                            if it says that; "" for none)
+#   kite-storage flatpak-remove ID...       (then the runtimes no app uses)
+#   kite-storage flatpak-update [ID...]     (all when none is named)
+#   kite-storage flatpak-unused-size        (no root needed: one integer, the
+#                                            bytes flatpak-clean would free, or 0)
+#   kite-storage flatpak-clean              (removes runtimes no app uses)
 
 set -euo pipefail
 shopt -s nullglob
@@ -93,12 +106,14 @@ require_ext() {
     fi
 }
 
-# Name of the disk (e.g. mmcblk0) that holds the running system.
+# Name of the disk (e.g. mmcblk0) that holds the running system: the disk at
+# the bottom of the stack, so also through an encrypted (dm-crypt) or LVM root,
+# whose parent is a partition, not the disk.
 root_disk() {
     local src
     src=$(findmnt -n -o SOURCE / 2>/dev/null | sed 's/\[.*//')
     [ -b "$src" ] || return 0
-    lsblk -no PKNAME "$src" 2>/dev/null | head -n1
+    lsblk -nslo NAME,TYPE "$src" 2>/dev/null | awk '$2 == "disk" { print $1; exit }'
 }
 
 # Disk (e.g. sdb) the live session was started from; empty on an installed system.
@@ -512,6 +527,45 @@ parse_user() {
     echo "$u"
 }
 
+# What Debian's Qt only recommends, and KiteOS (no Recommends) therefore does
+# not install, though a Qt app is poor without it: its Wayland part (else it
+# runs blurred through XWayland), GTK's file dialogs and SVG pictures. Prints
+# the ones still missing once the packages in "$@" are installed.
+qt_parts() {
+    local sim gui p cand
+    sim=$( { LC_ALL=C apt-get -s install "$@" 2>/dev/null || true; } |
+        awk '$1 == "Inst" { print $2 }')
+    for gui in libqt6gui6 libqt5gui5t64; do
+        grep -qx "$gui" <<<"$sim" || pkg_installed "$gui" || continue
+        case "$gui" in
+            libqt6gui6) set -- qt6-wayland qt6-gtk-platformtheme qt6-svg-plugins ;;
+            *) set -- qtwayland5 qt5-gtk-platformtheme libqt5svg5 ;;
+        esac
+        for p in "$@"; do
+            grep -qx "$p" <<<"$sim" && continue
+            pkg_installed "$p" && continue
+            # (read to the end: grep -q would stop apt-cache with a broken
+            # pipe, which counts as a failure here)
+            cand=$(LC_ALL=C apt-cache policy "$p" 2>/dev/null | sed -n 's/^  Candidate: //p')
+            if [ -n "$cand" ] && [ "$cand" != "(none)" ]; then echo "$p"; fi
+        done
+    done
+    return 0
+}
+
+# qt-parts: the same for the Qt apps already there (kite-update runs it after
+# an update), so they need not wait for the next app to be installed.
+cmd_qt_parts() {
+    need_root
+    local parts=()
+    mapfile -t parts < <(qt_parts)
+    (( ${#parts[@]} > 0 )) || return 0
+    log "Qt apps are installed: adding what lets them look and work like the rest of KiteOS (${parts[*]})"
+    local get=(env DEBIAN_FRONTEND=noninteractive apt-get "${DPKG_KEEP[@]}" -y -q install "${parts[@]}")
+    "${get[@]}" || { apt-get -q update && "${get[@]}"; } || die "could not add ${parts[*]}; the next update tries again"
+    apt-mark auto "${parts[@]}" >/dev/null || true
+}
+
 cmd_install() {
     need_root
     # pkgs: what apt installs (package names or .deb files); names: the
@@ -555,6 +609,13 @@ cmd_install() {
         aptopts+=(-o "Dir::Cache::archives=$(ext_root)/apt-archives/")
     fi
 
+    local parts=()
+    mapfile -t parts < <(qt_parts "${pkgs[@]}")
+    if (( ${#parts[@]} > 0 )); then
+        log "a Qt app: also adding what lets it look and work like the rest of KiteOS (${parts[*]})"
+        pkgs+=("${parts[@]}")
+    fi
+
     # Check there is room on the internal disk for the unpacked app.
     local need free
     # (--assume-no always exits 1 after printing the size: ignore that.)
@@ -572,6 +633,9 @@ cmd_install() {
     after=$(dpkg-query -W -f='${Package}\n' | sort)
     new=$(comm -13 <(echo "$before") <(echo "$after") | tr '\n' ' ')
     if ext_ready; then apt-get "${aptopts[@]}" clean || true; fi
+    # They are there for Qt, which recommends them: apt may take them away
+    # with the last Qt app.
+    if (( ${#parts[@]} > 0 )); then apt-mark auto "${parts[@]}" >/dev/null || true; fi
 
     local p
     if (( app_ext )); then
@@ -746,6 +810,21 @@ cmd_update() {
     DEBIAN_FRONTEND=noninteractive apt-get "${aptopts[@]}" "${DPKG_KEEP[@]}" -y full-upgrade
     DEBIAN_FRONTEND=noninteractive apt-get "${DPKG_KEEP[@]}" -y autoremove --purge
     apt-get "${aptopts[@]}" clean
+    # Flatpak apps too ("Update all" means all), only when there are some:
+    # no Flathub round trip for a computer without one.
+    if have_flatpak && [ -n "$("$FLATPAK" list --system --columns=ref 2>/dev/null)" ]; then
+        log "updating Flatpak apps…"
+        if "$FLATPAK" update --system -y; then
+            fp_drop_unused
+            fp_recount
+        else
+            fp_recount                  # some may have been updated
+            # Debian's part is done: say what was not, and do not fail it all
+            # (App Centre shows this line in its progress area)
+            printf 'kite-storage: partial: %s\n' "The system and Debian's apps are updated, but Flathub's apps could not be updated (is Flathub reachable?). Try again later."
+            return 0
+        fi
+    fi
     log "system is up to date."
 }
 
@@ -773,6 +852,155 @@ cmd_remove() {
     log "removed: ${pkgs[*]}"
 }
 
+# ------------------------------------------------------------ Flatpak --
+# Flathub's apps, installed for everyone (--system), the way apt installs.
+# -y and not --noninteractive: then flatpak prints "Installing 2/5… 40%"
+# lines even into a pipe, which App Centre turns into its progress bar
+# (--noninteractive prints one line per part and no percentages).
+FLATPAK=${KITE_FLATPAK:-flatpak}
+FLATPAK_REMOTE=flathub
+# kite-system's count of waiting updates ("Updates are ready"): after every
+# Flatpak change it takes what was updated or removed off Flathub's list
+# (local only, no network).
+UPDATES_COUNT=${KITE_UPDATES_COUNT:-/usr/lib/kite/kite-updates-count}
+
+have_flatpak() { command -v "$FLATPAK" >/dev/null 2>&1; }
+fp_recount() {
+    if [ -x "$UPDATES_COUNT" ]; then "$UPDATES_COUNT" >/dev/null 2>&1 || true; fi
+}
+need_flatpak() { have_flatpak || die "Flatpak is not installed (the flatpak package)"; }
+
+# An app ID (com.spotify.Client) or a ref (app/com.spotify.Client/x86_64/stable):
+# letters, digits, . _ - and slashes, nothing an option or a path could hide in.
+fp_valid_ref() {
+    [[ "$1" =~ ^(app/)?[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_.-]*){0,2}$ ]]
+}
+fp_valid_remote() { [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; }
+
+# Runtimes no app uses any more (flatpak's own idea of "unused").
+fp_drop_unused() {
+    "$FLATPAK" uninstall --system -y --unused || warn "could not remove Flatpak runtimes that are no longer used"
+}
+
+# A .flatpakref or .flatpak file is installed only from root's own copy, and
+# only if that copy says what App Centre showed (--expect-*): the app, where
+# it comes from and the runtime source it adds. Read the way flatpak reads
+# it (App Centre's own reader, GKeyFile; a group or key there twice is
+# refused, since GKeyFile would take the last one).
+APP_CENTRE=${KITE_APP_CENTRE:-/usr/bin/kite-app-centre}
+
+fp_check_file() {   # fp_check_file FILE -> "kind<TAB>name<TAB>ref<TAB>url<TAB>runtime_repo" ("-": none)
+    KITE_NO_GTK=1 python3 -I "$APP_CENTRE" --flatpak-file-info "$1"
+}
+
+cmd_flatpak_install() {
+    need_root
+    need_flatpak
+    local remote=$FLATPAK_REMOTE what="" exp_name="" exp_ref="" exp_url="" exp_rr="" have_url=0 have_rr=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --remote) shift; remote=${1:?}; fp_valid_remote "$remote" || die "not a remote name: $remote" ;;
+            --expect-name) shift; exp_name=${1?} ;;
+            --expect-ref) shift; exp_ref=${1?} ;;
+            --expect-url) shift; exp_url=${1?}; have_url=1 ;;
+            --expect-runtime-repo) shift; exp_rr=${1?}; have_rr=1 ;;
+            -*) die "unknown option: $1" ;;
+            *) [ -z "$what" ] || die "one app at a time"; what=$1 ;;
+        esac
+        shift
+    done
+    [ -n "$what" ] || die "which app?"
+    case "$what" in
+        *.flatpakref|*.flatpak)
+            [ -f "$what" ] || die "no such file: $what"
+            local ext=${what##*.} tmp info kind name ref url rr
+            # root's own, 0700; on disk (/var/tmp), not /tmp: that is memory on
+            # some machines and a bundle can be hundreds of MB
+            tmp=$(mktemp -d -p "${KITE_FLATPAK_TMP:-/var/tmp}" kite-flatpak.XXXXXX)
+            # shellcheck disable=SC2064
+            trap "rm -rf '$tmp'" EXIT
+            cp -- "$what" "$tmp/app.$ext"
+            chmod 600 "$tmp/app.$ext"
+            info=$(fp_check_file "$tmp/app.$ext") || die "$what is not installed: it could not be checked"
+            IFS=$'\t' read -r kind name ref url rr <<< "$info"
+            [ "$ref" = - ] && ref=""; [ "$url" = - ] && url=""; [ "$rr" = - ] && rr=""
+            if [ "$kind" = ref ]; then
+                [ -n "$exp_name" ] || die "give --expect-name: the file installs $name from ${url:-nowhere named}"
+                [ "$name" = "$exp_name" ] || die "the file installs $name, not $exp_name: nothing was installed"
+            else
+                [ -n "$exp_ref" ] || die "give --expect-ref: the bundle holds $ref"
+                [ "$ref" = "$exp_ref" ] || die "the bundle holds $ref, not $exp_ref: nothing was installed"
+            fi
+            (( have_url && have_rr )) || die "give --expect-url and --expect-runtime-repo (the file says ${url:-none} and ${rr:-none})"
+            [ "$url" = "$exp_url" ] || die "the file comes from ${url:-nowhere named}, not ${exp_url:-nowhere}: nothing was installed"
+            [ "$rr" = "$exp_rr" ] || die "the file adds the runtime source ${rr:-none}, not ${exp_rr:-none}: nothing was installed"
+            if [ "$kind" = ref ]; then
+                # The file names its own remote; flatpak adds it if it is new.
+                "$FLATPAK" install --system -y --from "$tmp/app.$ext"
+            else
+                "$FLATPAK" install --system -y --bundle "$tmp/app.$ext"
+            fi ;;
+        *)
+            fp_valid_ref "$what" || die "not a Flatpak app: $what"
+            "$FLATPAK" install --system -y --or-update "$remote" "$what" ;;
+    esac
+    fp_recount
+    log "done."
+}
+
+cmd_flatpak_remove() {
+    need_root
+    need_flatpak
+    local id ids=()
+    for id in "$@"; do
+        case "$id" in -*) die "unknown option: $id" ;; esac
+        fp_valid_ref "$id" || die "not a Flatpak app: $id"
+        ids+=("$id")
+    done
+    (( ${#ids[@]} > 0 )) || die "which app(s)?"
+    # Its settings and files (~/.var/app/ID) are kept, as apt keeps them.
+    "$FLATPAK" uninstall --system -y --app "${ids[@]}"
+    fp_drop_unused
+    fp_recount
+    log "removed: ${ids[*]}"
+}
+
+cmd_flatpak_update() {
+    need_root
+    need_flatpak
+    local id
+    for id in "$@"; do
+        case "$id" in -*) die "unknown option: $id" ;; esac
+        fp_valid_ref "$id" || die "not a Flatpak app: $id"
+    done
+    "$FLATPAK" update --system -y "$@"
+    fp_drop_unused
+    fp_recount
+    log "Flatpak apps are up to date."
+}
+
+# The bytes `flatpak uninstall --unused` would free. No root needed: flatpak
+# lists what it would remove and asks; the answer is no. Each part's size is
+# flatpak's own (flatpak info --show-size, in bytes). 0 when nothing is unused
+# or Flatpak is not there.
+cmd_flatpak_unused_size() {
+    have_flatpak || { echo 0; return 0; }
+    local total=0 name branch size
+    while IFS=$'\t' read -r name branch; do
+        size=$("$FLATPAK" info --system --show-size "$name" "$branch" 2>/dev/null | tr -dc '0-9')
+        [ -n "$size" ] && total=$(( total + size ))
+    done < <( { printf 'n\n' | LC_ALL=C.UTF-8 "$FLATPAK" uninstall --system --unused 2>/dev/null || true; } |
+              awk -F'\t' '$1 ~ /^ *[0-9]+\.$/ && $3 != "" { print $3 "\t" $4 }')
+    echo "$total"
+}
+
+cmd_flatpak_clean() {
+    need_root
+    have_flatpak || return 0
+    "$FLATPAK" uninstall --system -y --unused
+    fp_recount
+}
+
 main() {
     local cmd=${1:-status}
     [ $# -gt 0 ] && shift
@@ -780,6 +1008,7 @@ main() {
         status) cmd_status ;;
         setup) cmd_setup "$@" ;;
         install) cmd_install "$@" ;;
+        qt-parts) cmd_qt_parts ;;
         move-app) cmd_move_app "$@" ;;
         restore-app) cmd_restore_app "$@" ;;
         move-data) cmd_move_data "$@" ;;
@@ -791,8 +1020,13 @@ main() {
         update) cmd_update ;;
         remove) cmd_remove "$@" ;;
         apt-pre-install) cmd_apt_pre_install ;;
+        flatpak-install) cmd_flatpak_install "$@" ;;
+        flatpak-remove) cmd_flatpak_remove "$@" ;;
+        flatpak-update) cmd_flatpak_update "$@" ;;
+        flatpak-unused-size) cmd_flatpak_unused_size ;;
+        flatpak-clean) cmd_flatpak_clean ;;
         ping) need_root ;;   # used by the GUI to ask for the password up front
-        -h|--help|help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' ;;
+        -h|--help|help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' ;;
         *) die "unknown command: $cmd (see: $PROG --help)" ;;
     esac
 }

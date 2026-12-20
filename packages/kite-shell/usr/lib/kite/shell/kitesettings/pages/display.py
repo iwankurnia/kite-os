@@ -1,0 +1,477 @@
+"""Settings > Display: resolution, refresh rate, scale, rotation, and how two
+screens are used: side by side (left or right), the same picture on both, or
+only one of them, as Windows' Win+P offers ("PC screen only", "Second
+screen only"): the other is switched off (`mode off`) and gets its own mode
+back when it is used again (randr.arrange_with_off).
+
+The screens are read with wlr-randr (randr.py). A change is written with
+`kite-shell-config set output:NAME ...` (Wayfire's [output:NAME] section,
+applied at once), then "Keep these settings?" is asked: without an answer in
+15 seconds everything goes back, so a mode the screen cannot show never
+leaves the computer unusable.
+
+With two screens on, each card offers "Make this my main screen": the one
+with the taskbar, Start, notifications and the desktop icons (saved with
+`kite-shell-config set kite-shell main_output NAME`; the shell follows at
+once, kiteshell.screens). It needs no confirmation: nothing can become
+unusable by it.
+"""
+import os
+import subprocess
+import time
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+
+import kiteui  # noqa: E402
+
+from .. import nightpanel, randr, refreshrate, util, widgets  # noqa: E402
+from ..page import BasePage  # noqa: E402
+
+SETTLE = 0.7                    # seconds the compositor gets to apply a change
+VIRTUAL_SIZES = ((1920, 1080), (1600, 900), (1366, 768), (1280, 720))
+MAIN_SETTING = ("kite-shell", "main_output")      # the shell's (kiteshell.screens)
+MAIN_KEY = "kite-shell:main_output"              # where read_state puts it in the settings
+ORDER_KEY = "compositor:order"                   # and the compositor's order of the screens
+ARRANGEMENTS = (("right", "Extend to the right"), ("left", "Extend to the left"), ("mirror", "Show the same on both"),
+                ("first-only", "Only the first screen"), ("second-only", "Only the second screen"))
+
+
+def offered_modes(out):
+    """The modes to offer. A virtual screen (the compositor's headless
+    output, with one mode and no size in millimetres) takes any size, so a
+    few common ones are added for it."""
+    modes = list(out["modes"])
+    if out["name"].upper().startswith("HEADLESS") and len(modes) <= 1:
+        have = {(m["width"], m["height"]) for m in modes}
+        for w, h in VIRTUAL_SIZES:
+            if (w, h) not in have:
+                modes.append({"width": w, "height": h, "refresh": 60.0, "preferred": False, "current": False})
+    return modes
+
+
+def suggested_scales():
+    """{connector: scale} that suits each screen, from its own size
+    (kite-scale --list, which reads the screens' EDID)."""
+    rc, out = util.run([os.environ.get("KITE_SCALE", "/usr/bin/kite-scale"), "--list"])
+    found = {}
+    for line in out.splitlines() if rc == 0 else []:
+        parts = line.split()
+        try:
+            found[parts[0]] = float(parts[1])
+        except (IndexError, ValueError):
+            pass
+    return found
+
+
+def read_state():
+    """The screens, and for each the mode setting in force (to tell a
+    mirrored screen), the scale that suits it, and whether the Battery
+    saver switch applies here. Runs wlr-randr, kite-shell-config and
+    kite-scale: call it off the main loop."""
+    outputs = randr.read_outputs()
+    settings = {out["name"]: util.wf_get("output:%s" % out["name"], "mode") for out in outputs}
+    settings[MAIN_KEY] = util.wf_get(*MAIN_SETTING)
+    if len(outputs) > 1:
+        settings[ORDER_KEY] = compositor_order()
+    return outputs, settings, suggested_scales(), refreshrate.enabled()
+
+
+def compositor_order():
+    """The output names in the compositor's own order (its first is the
+    shell's main screen when none is chosen); [] when it does not answer."""
+    import json
+    rc, out = util.run([os.environ.get("KITE_WF", "kite-wf"), "call", "window-rules/list-outputs"], timeout=5)
+    try:
+        found = json.loads(out) if rc == 0 else []
+    except ValueError:
+        return []
+    return [o["name"] for o in found if isinstance(o, dict) and isinstance(o.get("name"), str)]         if isinstance(found, list) else []
+
+
+def main_output(outputs, chosen, order=None):
+    """The name of the main screen, as the shell works it out
+    (kiteshell.screens): CHOSEN when that screen is on, else the first one
+    on in the compositor's ORDER (else in OUTPUTS' order). None with none on."""
+    on = [o["name"] for o in outputs if o.get("enabled")]
+    if chosen in on:
+        return chosen
+    for name in order or []:
+        if name in on:
+            return name
+    return on[0] if on else None
+
+
+def scale_items(scales, suggested=None):
+    """The scale list's (value, label) pairs; the one that suits the screen
+    says so, as Windows marks its recommended scale."""
+    return [("%.2f" % s, randr.scale_label(s) + (" (suggested)" if suggested and abs(s - suggested) < 0.01 else ""))
+            for s in scales]
+
+
+def apply_changes(changes, follow=None):
+    """Write {section: {key: value or None}}; returns what was there before
+    in the same shape, for going back. FOLLOW, when given, is asked once
+    the compositor has applied them for more changes made the same way (a
+    screen switched back on: only now is its size known, so where the
+    other one sits can be worked out)."""
+    before = {}
+
+    def write(found):
+        for section, keys in found.items():
+            for key, value in keys.items():
+                if key not in before.get(section, {}):
+                    before.setdefault(section, {})[key] = util.wf_get(section, key)
+                if value is None:
+                    util.wf_unset(section, key)
+                else:
+                    util.wf_set(section, key, value)
+        time.sleep(SETTLE)
+
+    write(changes)
+    more = follow() if follow is not None else None
+    if more:
+        write(more)
+    return before
+
+
+def placed_again(first_name, second_name, where):
+    """After a screen came back on: the positions for WHERE, from the sizes
+    the compositor reports now ({} if a screen is missing)."""
+    outputs = {out["name"]: out for out in randr.read_outputs()}
+    first, second = outputs.get(first_name), outputs.get(second_name)
+    if first is None or second is None or not (first["enabled"] and second["enabled"]):
+        return {}
+    return {"output:%s" % name: dict(keys) for name, keys in randr.arrange(first, second, where).items()}
+
+
+class Page(BasePage):
+    id = "display"
+    title = "Display"
+    icon = "video-display-symbolic"
+    keywords = ("screen", "monitor", "resolution", "refresh rate", "hz", "scale", "zoom", "rotation",
+                "rotate", "orientation", "external", "projector", "mirror", "hdmi", "arrangement")
+    rows = (("resolution", "Resolution", "size pixels"),
+            ("refresh", "Refresh rate", "hz hertz"),
+            ("scale", "Scale", "zoom bigger smaller text size"),
+            ("rotation", "Rotation", "orientation portrait landscape turn"),
+            ("arrangement", "Several screens", "arrangement left right mirror duplicate extend external "
+                                                "projector second screen only this screen only win+p"),
+            ("main", "Main screen", "primary main display taskbar start notifications desktop icons"),
+            ("saver_rate", "Lower refresh rate in Battery saver", "60 hz battery saver power 120 hz"),
+            ("auto_brightness", "Adjust brightness automatically",
+             "auto brightness light sensor ambient adaptive dim bright camera webcam"),
+            ("brightness_source", "Light from",
+             "auto brightness light sensor camera webcam source ambient"),
+            ("brightness_calibrate", "Calibrate automatic brightness",
+             "calibrate auto brightness reset learning measure camera light")) + \
+        nightpanel.ROWS
+
+    def build(self):
+        self.outputs = []
+        self.settings = {}
+        self.applying = False
+        self.monitor_handlers = []
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        self.body.pack_start(widgets.spinner_label("Reading the screens…"), False, False, 0)
+        # Night light: its own card under the screens (nightpanel.py), kept
+        # across the page's rebuilds.
+        self.night = nightpanel.NightPanel(self)
+        self.night_anchors = {k: self.anchors[k] for k, _t, _w in nightpanel.ROWS}
+        return self.body
+
+    def shown(self):
+        display = Gdk.Display.get_default()
+        if display is not None:
+            for signal in ("monitor-added", "monitor-removed"):
+                self.monitor_handlers.append((display, display.connect(signal, self.on_monitors)))
+        self.reload()
+        self.night.refresh()
+
+    def hidden(self):
+        for display, handler in self.monitor_handlers:
+            display.disconnect(handler)
+        self.monitor_handlers = []
+
+    def remeasure(self):
+        """The page's column keeps the height it had before the screens were
+        filled in, so its last card (Night light) could not be scrolled to:
+        have it measured again once this round of changes is done."""
+        def again():
+            parent = self.body.get_parent()
+            if parent is not None:
+                parent.queue_resize()
+            return False
+        GLib.idle_add(again)
+
+    def on_monitors(self, *_):
+        # a screen was plugged in or taken out: give the compositor a moment
+        GLib.timeout_add(600, lambda: (self.reload() if self.on_screen and not self.applying else None, False)[1])
+
+    def reload(self):
+        self.later(read_state, self.fill)
+
+    # ----------------------------------------------------------------- showing --
+    def fill(self, state):
+        self.outputs, self.settings, self.suggested, saver_on = state
+        for child in self.body.get_children():
+            self.body.remove(child)
+        self.anchors.clear()
+        self.anchors.update(self.night_anchors)
+        enabled = [o for o in self.outputs if o["enabled"]]
+        if not self.outputs:
+            text = ("wlr-randr is not installed." if not util.which("wlr-randr")
+                    else "The compositor did not answer. Display settings work in the KiteOS session.")
+            self.body.pack_start(kiteui.empty_state("video-display-symbolic",
+                                                    "The screens could not be read", text), False, False, 0)
+            self.body.pack_start(self.night.widget, False, False, 0)
+            self.body.show_all()
+            self.night.show_rows()
+            self.remeasure()
+            return
+        if len(self.outputs) >= 2:
+            self.body.pack_start(self.arrangement_section(), False, False, 0)
+        for out in self.outputs:
+            title = randr.title(out)
+            heading = title if title == out["name"] else "%s (%s)" % (title, out["name"])
+            if len(self.outputs) == 1:
+                heading = "This screen" if title == out["name"] or title.startswith("Headless") else title
+            self.body.pack_start(widgets.section(heading, self.output_card(out, len(enabled))), False, False, 0)
+        if refreshrate.has_fast_screen(self.outputs):
+            # Only where a built-in screen is faster than 60 Hz: elsewhere
+            # the switch would do nothing.
+            card = kiteui.Card()
+            card.add_row(self.row("saver_rate", "A fast screen runs at 60 Hz while Battery saver is on, "
+                                                "and at its own rate again afterwards",
+                                  widgets.switch(saver_on, self.on_saver_rate)))
+            self.body.pack_start(widgets.section("Battery", card), False, False, 0)
+        found = self.light_sources()
+        if found:
+            source = self.light_source(found)
+            camera = source != "sensor"
+            card = kiteui.Card()
+            if camera and "sensor" not in dict(found):
+                text = ("No light sensor here: the front camera looks at the room's light for a moment at "
+                        "sign-in, unlock and wake (its light blinks), and the brightness learns from you")
+            elif camera:
+                text = ("The front camera looks at the room's light for a moment at sign-in, unlock and "
+                        "wake (its light blinks), and the brightness learns from you")
+            else:
+                text = ("Follows the room's light and learns from the brightness you choose; the sensor is "
+                        "only read while the screen is in use")
+            card.add_row(self.row("auto_brightness", text,
+                                  widgets.switch(util.wf_bool("kite-shell", "auto_brightness",
+                                                              "sensor" in dict(found)),
+                                                 self.on_auto_brightness)))
+            if len(found) > 1:
+                drop = widgets.dropdown(found, source, self.on_light_source)
+                card.add_row(self.row("brightness_source",
+                                      "The light sensor follows the room all the time; a camera looks only "
+                                      "at sign-in, unlock and wake" if "sensor" in dict(found) else
+                                      "The camera looks at the room's light only at sign-in, unlock and wake",
+                                      drop))
+            buttons = Gtk.Box(spacing=8)
+            for label, what in ((("Measure now", "measure"),) if camera else ()) + \
+                    (("Calibrate", "calibrate"), ("Reset", "reset")):
+                button = kiteui.pill_button(label, compact=True)
+                button.connect("clicked", lambda _b, what=what: self.brightness_action(what))
+                buttons.pack_start(button, False, False, 0)
+            card.add_row(self.row("brightness_calibrate",
+                                  ("Set the brightness you like with the slider, then Calibrate: the whole "
+                                   "curve moves to match it%s. Reset forgets what was learnt"
+                                   % (", for every light sensor and camera" if len(found) > 1 else "")),
+                                  buttons))
+            self.body.pack_start(widgets.section("Brightness", card), False, False, 0)
+        self.body.pack_start(widgets.note(
+            "A change is tried first: if you do not confirm it within 15 seconds, it is undone."),
+            False, False, 0)
+        self.body.pack_start(self.night.widget, False, False, 0)
+        self.body.show_all()
+        self.night.show_rows()
+        self.remeasure()
+
+    def output_card(self, out, enabled_count):
+        card = kiteui.Card()
+        name = out["name"]
+        section = "output:%s" % name
+        first = out is self.outputs[0]
+
+        def row(key, subtitle, control):
+            # the first screen's rows are the ones the search jumps to
+            return self.row(key, subtitle, control) if first else kiteui.Row(self.row_title(key), subtitle,
+                                                                             control=control)
+
+        if not out["enabled"]:
+            mirrored = (self.settings.get(name) or "").startswith("mirror")
+            card.add_row(kiteui.Row("Switched off" if not mirrored else "Shows the same picture",
+                                    "Choose how the screens are used under “Several screens” to use it."))
+            return card
+        modes = offered_modes(out)
+        shown = dict(out, modes=modes)
+        mode = randr.current_mode(out)
+        if mode is None:
+            card.add_row(kiteui.Row("This screen reports no modes", "Its resolution cannot be changed here."))
+        else:
+            size = (mode["width"], mode["height"])
+            sizes = randr.resolutions(shown)
+            items = [("%dx%d" % s, "%d × %d" % s) for s in sizes]
+
+            def on_size(value, out=out, shown=shown):
+                w, h = (int(n) for n in value.split("x"))
+                rates = randr.refresh_rates(shown, w, h)
+                self.apply({section: {"mode": randr.mode_value(w, h, rates[0] if rates else None)}})
+
+            drop = widgets.dropdown(items, "%dx%d" % size, on_size, width=220)
+            drop.set_sensitive(len(items) > 1)
+            card.add_row(row("resolution", "How many pixels the screen shows", drop))
+
+            rates = randr.refresh_rates(shown, *size)
+            rate_items = [("%.3f" % r, randr.rate_label(r)) for r in rates]
+            current_rate = min(rates, key=lambda r: abs(r - mode["refresh"])) if rates else None
+
+            def on_rate(value, size=size):
+                self.apply({section: {"mode": randr.mode_value(size[0], size[1], float(value))}})
+
+            drop = widgets.dropdown(rate_items, "%.3f" % current_rate if current_rate is not None else None,
+                                    on_rate, width=220)
+            drop.set_sensitive(len(rate_items) > 1)
+            card.add_row(row("refresh", "Higher is smoother; lower saves a little battery", drop))
+
+            scales = randr.scale_choices(*size)
+            if not any(abs(s - out["scale"]) < 0.01 for s in scales):
+                scales = sorted(scales + [out["scale"]])
+            drop = widgets.dropdown(scale_items(scales, self.suggested.get(name)), "%.2f" % out["scale"],
+                                    lambda value: self.apply({section: {"scale": value.rstrip("0").rstrip(".")}}),
+                                    width=220)
+            drop.set_sensitive(len(scales) > 1)
+            card.add_row(row("scale", "Makes everything on the screen larger", drop))
+
+        if enabled_count >= 2:
+            card.add_row(row("main", "Where the taskbar, Start, notifications and the desktop icons are",
+                             self.main_control(name)))
+
+        transforms = list(randr.TRANSFORMS)
+        if out["transform"] not in dict(transforms):
+            transforms.append((out["transform"], out["transform"].capitalize()))
+        drop = widgets.dropdown(transforms, out["transform"],
+                                lambda value: self.apply({section: {"transform": value}}), width=220)
+        card.add_row(row("rotation", "Turn the picture for a screen that stands upright", drop))
+        return card
+
+    def arrangement_section(self):
+        first, second = self.outputs[0], self.outputs[1]
+        where = randr.arrangement_choice(first, second, self.settings)
+        drop = widgets.dropdown(randr.arrangement_items(first, second), where, self.on_arrangement)
+        card = kiteui.Card()
+        card.add_row(self.row("arrangement",
+                              "How %s is used beside %s" % (randr.title(second), randr.title(first)),
+                              drop, icon="video-display-symbolic"))
+        if len(self.outputs) > 2:
+            return widgets.section("More than one screen", card,
+                                   widgets.note("Only the first two screens are arranged here."))
+        return widgets.section("More than one screen", card)
+
+    def main_control(self, name):
+        if name == main_output(self.outputs, self.settings.get(MAIN_KEY), self.settings.get(ORDER_KEY)):
+            return kiteui.label("Main screen", "kite-tag", "accent")
+        make = kiteui.pill_button("Make this my main screen", compact=True)
+        make.connect("clicked", lambda _b: self.make_main(name))
+        return make
+
+    # ----------------------------------------------------------------- changes --
+    def make_main(self, name):
+        """Saved at once, no keep-or-go-back question: the shell simply moves."""
+        kiteui.run_async(lambda: util.wf_set(MAIN_SETTING[0], MAIN_SETTING[1], name),
+                         lambda _ok: self.on_screen and not self.applying and self.reload())
+
+    @staticmethod
+    def light_sources():
+        """What this computer can measure light with, as [(value, label)]:
+        the light sensor first, then every camera by name; [] = no automatic
+        brightness. Sysfs only."""
+        try:
+            from kiteshell import autobright, camlight
+        except ImportError:
+            return []
+        found = [("sensor", "Light sensor")] if autobright.has_sensor() else []
+        return found + [("%s:%s" % (autobright.CAMERA, name), name) for name, _dev in camlight.named_cameras()]
+
+    @staticmethod
+    def light_source(found):
+        """The source in use, as the shell chooses it."""
+        from kiteshell import autobright, camlight
+        values = {autobright.SOURCE_KEY: util.wf_get("kite-shell", autobright.SOURCE_KEY)}
+        names = [label for value, label in found if value != "sensor"]
+
+        def facing():
+            dev = camlight.find_camera()
+            return next((name for name, d in camlight.named_cameras() if d == dev), None)
+        return autobright.source_for(values, "sensor" in dict(found), names, facing)
+
+    def on_light_source(self, value):
+        """Saved for this account; the shell switches at once, and the page
+        is built again for the other source's words and buttons."""
+        kiteui.run_async(lambda: util.wf_set("kite-shell", "auto_brightness_source", value),
+                         lambda _ok: self.on_screen and not self.applying and self.reload())
+
+    @staticmethod
+    def brightness_action(what):
+        """The shell does it (it holds the light reading)."""
+        kiteui.run_async(lambda: subprocess.run(["kite-shell-action", "auto-brightness", what],
+                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                                timeout=5, check=False))
+
+    def on_auto_brightness(self, on):
+        kiteui.run_async(lambda: util.wf_set("kite-shell", "auto_brightness", "true" if on else "false"))
+
+    def on_saver_rate(self, on):
+        """Saved for this account; the screen follows at once if Battery
+        saver is on now (kite-refresh does the change and ends)."""
+        def work():
+            refreshrate.set_enabled(on)
+            helper = os.environ.get("KITE_REFRESH", "/usr/lib/kite/desktop/kite-refresh")
+            if os.access(helper, os.X_OK):
+                subprocess.run([helper, "auto"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        kiteui.run_async(work, lambda _r: self.on_screen and not self.applying and self.reload())
+
+    def on_arrangement(self, where):
+        first, second = self.outputs[0], self.outputs[1]
+        found, kept = randr.arrange_with_off(first, second, where, self.settings, util.read_display_off())
+        changes = {"output:%s" % name: dict(keys) for name, keys in found.items()}
+        try:
+            util.write_display_off(kept)
+        except OSError:
+            pass
+        follow = None
+        if where in ("left", "right") and not (first["enabled"] and second["enabled"]):
+            names = (first["name"], second["name"])
+            follow = lambda: placed_again(names[0], names[1], where)       # noqa: E731
+        self.apply(changes, follow)
+
+    def apply(self, changes, follow=None):
+        if self.applying:
+            return
+        self.applying = True
+        kiteui.run_async(lambda: apply_changes(changes, follow), self.applied,
+                         lambda e: self.applied(None))
+
+    def applied(self, before):
+        """The change is on screen: ask whether it stays."""
+        keep = before is None or widgets.keep_or_revert(
+            self.window, "Keep these display settings?",
+            "The display goes back to how it was in %d seconds.", seconds=15,
+            keep="Keep", revert="Go back")
+        if keep:
+            self.applying = False
+            if self.on_screen:
+                self.reload()
+            return
+        kiteui.run_async(lambda: apply_changes(before), self.reverted, lambda e: self.reverted(None))
+
+    def reverted(self, _before):
+        self.applying = False
+        if self.on_screen:
+            self.reload()

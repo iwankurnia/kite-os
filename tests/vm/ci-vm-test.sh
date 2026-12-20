@@ -11,6 +11,10 @@
 # computer without UEFI (SeaBIOS): the stick's menu, the live system from the
 # stick, a second install and the installed system. KITE_VM_BIOS=0 leaves the
 # BIOS part out, KITE_VM_BIOS_INSTALL=0 only its install (about 6 minutes).
+# KITE_VM_ENCRYPTED=1 adds an encrypted install ("Encrypt system" ticked)
+# before the USB-stick part: the passphrase at GRUB, the encrypted system's
+# checks, a hibernation and resume, and a start with Secure Boot on (about
+# 25 minutes more).
 # Screenshots, logs and report.md (a pass/fail table) go to OUTDIR. Exit
 # status: the number of failed checks (0 = all passed), or 100 when the run
 # itself broke.
@@ -27,6 +31,11 @@ export KITEVM_DIR=${KITEVM_DIR:-$OUT/run} KITEVM_RES=1360x768 KITEVM_CPU=${KITEV
 mkdir -p "$KITEVM_DIR"
 VM=kite
 FULL="Kite Tester" LOGIN=tester HOST=kiteos-test PASS=kitepass1
+# The encrypted install (KITE_VM_ENCRYPTED=1): its passphrase, typed at the
+# installer and at every start (GRUB's keyboard is US: plain letters and
+# digits only). Empty while the other installs run.
+CRYPT_PASS=
+CRYPT_PASSPHRASE=kitecrypt7
 REPORT=$OUT/report.md
 FAILS=0
 T0=$(date +%s)
@@ -50,7 +59,9 @@ vm() {
     k sh "$VM" "echo $b64 | base64 -d | bash" "${2:-120}" 2>&1 | tr -d '\r'
 }
 # GUI environment for commands run from the serial console.
-GUI='export DISPLAY=:0 XAUTHORITY=$HOME/.Xauthority DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus;'
+# The KiteOS desktop is Wayland (Wayfire): its socket is the one wayland-N in
+# the runtime folder; X11 programs go through XWayland on :0.
+GUI='export XDG_RUNTIME_DIR=/run/user/$(id -u); export WAYLAND_DISPLAY=$(cd $XDG_RUNTIME_DIR && ls -d wayland-[0-9]* 2>/dev/null | grep -v lock | head -n1) DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus;'
 short() { tr '\n' ' ' <<< "$1" | sed 's/  */ /g' | cut -c1-200; }
 has() {    # has "check" "command in the VM" "regex"   PASS when the output matches
     local out
@@ -65,6 +76,19 @@ lacks() {  # lacks "check" "command in the VM" "regex"  PASS when it does not ma
     elif grep -qE -- "$3" <<< "$out"; then row FAIL "$1" "found: $(short "$(grep -E -- "$3" <<< "$out" | head -n2)")"
     else row PASS "$1" ""; fi
 }
+# Commands as root, with the test account's password (sudo): rvm is vm,
+# rhas is has.
+rvm() {
+    local b64
+    b64=$(printf '%s' "$1" | base64 -w0)
+    vm "echo '$PASS' | sudo -S -p '' bash -c \"\$(echo $b64 | base64 -d)\" 2>&1" "${2:-120}"
+}
+rhas() {   # rhas "check" "commands run as root" "regex"
+    local out
+    out=$(rvm "$2" "${4:-120}")
+    if grep -qE -- "$3" <<< "$out"; then row PASS "$1" "$(short "$(grep -E -- "$3" <<< "$out" | head -n1)")"
+    else row FAIL "$1" "got: $(short "$out")"; fi
+}
 ocr_has() {  # ocr_has "check" "regex"
     if k ocr "$VM" | grep -qiE -- "$2"; then row PASS "$1" ""; else row FAIL "$1" "not on screen"; fi
 }
@@ -72,6 +96,10 @@ ocr_has() {  # ocr_has "check" "regex"
 # cannot go on, that is one more failed check, not a broken run.
 PHASE=main
 die() {
+    if [ "$PHASE" = crypt ]; then
+        row FAIL "Encrypted: test stopped early" "$1 (crypt-aborted.png)"; shot crypt-aborted
+        k stop "$VM" >/dev/null 2>&1; exit $(( FAILS - CRYPT_F0 ))
+    fi
     if [ "$PHASE" = bios ]; then
         row FAIL "BIOS: test stopped early" "$1 (bios-aborted.png)"; shot bios-aborted
         k stop "$VM" >/dev/null 2>&1; finish
@@ -83,13 +111,24 @@ finish() {
     cp -f "$KITEVM_DIR"/*.serial.log "$OUT"/ 2>/dev/null || true
     exit "${1:-$FAILS}"
 }
-wait_desktop() {  # until the window manager and the panel run
-    local i
-    for i in $(seq 90); do
-        vm 'pgrep -x xfwm4 >/dev/null && pgrep -x xfce4-panel >/dev/null && echo UP' 15 | grep -q UP && return 0
+# KiteOS's shell (the taskbar) is "python3 /usr/lib/kite/shell/kite-shell";
+# the pattern leaves out kite-shell-guard (which keeps it running) and the
+# other kite-shell-* helpers, so a guard alone does not count as the shell.
+wait_desktop() {  # until the compositor and KiteOS's shell (the taskbar) run
+    for _ in $(seq 90); do
+        vm 'pgrep -x wayfire >/dev/null && pgrep -f "/usr/lib/kite/shell/kite-shell( |\$)" >/dev/null && echo UP' 15 | grep -q UP && return 0
         sleep 2
     done
     return 1
+}
+# Why the desktop is not there, saved to OUTDIR/FILE (uploaded with the
+# screenshots): what runs, greetd's journal and the session's own log, where
+# kite-session's output and Wayfire's errors go.
+desktop_evidence() {  # desktop_evidence FILE
+    vm 'echo "== processes"; pgrep -a "wayfire|cage|greetd|kite-"
+        echo "== greetd (journal)"
+        printf "%s\n" "'"$PASS"'" | sudo -S -p "" journalctl -b --no-pager -o short-monotonic -u greetd 2>&1 | tail -n 60
+        echo "== ~/.local/state/kite/session.log"; tail -n 80 ~/.local/state/kite/session.log 2>&1' 60 > "$OUT/$1"
 }
 
 {
@@ -173,48 +212,30 @@ APPEND="boot=live components quiet splash username=kite user-fullname=KiteOS hos
 k start "$VM" --iso "$ISO" --disk "$KITEVM_DIR/emmc.qcow2" --kernel "$KITEVM_DIR/vmlinuz" \
         --initrd "$KITEVM_DIR/initrd.img" --append "$APPEND" || die "live VM did not start"
 k login "$VM" kite live >/dev/null || die "no serial login in the live session"
-wait_desktop || die "live desktop did not come up"
+wait_desktop || { desktop_evidence live-desktop-failed.txt; die "live desktop did not come up (live-desktop-failed.txt)"; }
 log "live desktop up"
 sleep 8; shot 10-live-desktop
-has   "live: desktop layout" 'cat ~/.config/kite/layout' '^desktop$'
-has   "live: picom animations running" 'pgrep -a picom' 'picom --config /etc/kite/picom.conf'
-has   "live: xfwm4 compositor off while picom runs" "$GUI"' xfconf-query -c xfwm4 -p /general/use_compositing' '^false'
-has   "live: VLC plays audio and video by default" "$GUI"' echo "$(xdg-mime query default video/mp4) $(xdg-mime query default audio/mpeg) $(command -v vlc)"' '^vlc.desktop vlc.desktop /usr/bin/vlc$'
-lacks "live: no add-calamares-desktop-icon error" 'cat ~/.xsession-errors 2>/dev/null' 'add-calamares'
-has   "live: panel plugins in their own processes (wrappers)" 'echo wrappers=$(pgrep -c -f "xfce4/panel/wrapper")' 'wrappers=[1-9]'
+# The KiteOS desktop: greetd logged the live account in (initial_session),
+# Wayfire and KiteOS's shell run, nothing of XFCE or LightDM is there.
+# kite-session-switch is an administrator's tool in /usr/sbin, which is not
+# on a user's PATH (its status needs no root); kite-idle is the session's own
+# helper in /usr/lib/kite/shell.
+has   "live: login screen is greetd (KiteOS login screen chosen)" 'echo "greetd=$(systemctl is-active greetd) switch=$(/usr/sbin/kite-session-switch status | cut -d: -f1)"' '^greetd=active switch=wayland$'
+has   "live: logged in without a password through greetd, a Wayland session" 'for s in $(loginctl list-sessions --no-legend | awk '"'"'$3 == "kite" { print $1 }'"'"'); do loginctl show-session "$s" -p Service -p Type --value | tr "\n" " "; echo; done' 'greetd wayland'
+has   "live: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf "/usr/lib/kite/shell/kite-shell( |\$)")"' '^wayfire=1 shell=1$'
+has   "live: the taskbar is on screen (layer surface kite-panel)" "$GUI"' kite-wf call window-rules/list-views | grep -c "\"kite-panel\""' '^[1-9]'
+has   "live: the shell's polkit agent answers password prompts" 'grep -h "polkitagent: registered" ~/.cache/kite/shell.log' 'registered for session'
+# Nothing locks the live session: not for being idle, not before sleep, not
+# when logind asks. Both what kite-idle would start and the swayidle that
+# kite-autostart did start.
+has   "live: no lock and no sleep for being idle (nobody knows the live password; an install must not stop)" 'o=$(/usr/lib/kite/shell/kite-idle --print 2>&1); r=$(pgrep -a swayidle); case "$o $r" in *kite-lock*) echo "LOCKS: $o / $r" ;; *"kite-idle-sleep sleep"*) echo "SLEEPS: $o / $r" ;; "swayidle -w"*swayidle\ -w*) echo "NO-LOCK: $r" ;; *) echo "UNEXPECTED: $o / ${r:-no swayidle running}" ;; esac' '^NO-LOCK: '
+lacks "live: no XFCE, LightDM or picom installed" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" "xfce4*" xfwm4 "lightdm*" picom 2>/dev/null' '^ii '
+has   "live: Video and Music play video and audio by default" "$GUI"' echo "$(xdg-mime query default video/mp4) $(xdg-mime query default audio/mpeg) $(command -v kite-video)"' '^kite-video.desktop kite-music.desktop /usr/bin/kite-video$'
+has   "live: folders open in KiteOS Files" "$GUI"' xdg-mime query default inode/directory' '^kite-files.desktop$'
+lacks "live: no add-calamares-desktop-icon error" 'cat ~/.local/state/kite/session.log 2>/dev/null' 'add-calamares'
 lacks "live: ONLYOFFICE finds all its libraries" 'cd /opt/onlyoffice/desktopeditors && LD_LIBRARY_PATH=$PWD:$PWD/converter ldd DesktopEditors' 'not found'
-has   "live: window keys = standard (not a Chromebook)" 'kite-layout keys' 'standard'
-has   "live: one key per window action" 'python3 - <<"PY"
-import collections, os, xml.etree.ElementTree as E
-r = E.parse(os.path.expanduser("~/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml")).getroot()
-v = [p.get("value") for p in r.findall("./property[@name=\"xfwm4\"]/property[@name=\"custom\"]/property") if p.get("type") == "string"]
-d = [a for a, n in collections.Counter(v).items() if n > 1]
-print("duplicates:", ", ".join(d) if d else "none")
-PY' 'duplicates: none'
-has   "live: Start button opens kite-start" 'grep -h ^Exec= ~/.config/xfce4/panel/launcher-*/start.desktop' '^Exec=kite-start$'
-
-# Putting the desktop back (kite-layout desktop) in a running session: each
-# time there must still be a window manager, one panel process and the theme.
-for i in 1 2; do
-    t=$(date +%s)
-    vm "$GUI kite-layout desktop" 120 >/dev/null
-    took=$(( $(date +%s) - t ))
-    sleep 6
-    st=$(vm "$GUI"' echo "wm=$(pgrep -cx xfwm4) panels=$(pgrep -cx xfce4-panel) theme=$(xfconf-query -c xfwm4 -p /general/theme) buttons=$(xfconf-query -c xfwm4 -p /general/button_layout)"' 30)
-    shot "1$((i + 1))-reapply-$i"
-    if grep -q 'wm=1 panels=1' <<< "$st" && grep -qE "theme=(Fluent|KiteOS-Accent-[AB])" <<< "$st"; then
-        row PASS "live: kite-layout desktop, run $i" "${took}s, $(short "$st")"
-    else
-        row FAIL "live: kite-layout desktop, run $i" "${took}s, $(short "$st") (1$((i + 1))-reapply-$i.png)"
-    fi
-done
-vm 'tail -n 30 ~/.cache/kite-layout.log' 30 > "$OUT/kite-layout-log.txt"
-
-# Your own settings stay when the desktop is put back.
-vm "$GUI"' xfconf-query -c xfce4-terminal -p /font-name -n -t string -s "DejaVu Sans Mono 13"; xfconf-query -c xsettings -p /Gtk/FontName -s "DejaVu Sans 11"' 30 >/dev/null
-vm "$GUI kite-layout desktop" 200 >/dev/null; sleep 6
-has "live: Terminal font kept by kite-layout desktop" "$GUI"' xfconf-query -c xfce4-terminal -p /font-name' 'DejaVu Sans Mono 13'
-has "live: desktop font kept by kite-layout desktop" "$GUI"' xfconf-query -c xsettings -p /Gtk/FontName' 'DejaVu Sans 11'
+has   "live: window keys = standard (not a Chromebook)" 'kite-shell-config keys' 'standard'
+vm 'tail -n 60 ~/.local/state/kite/session.log' 30 > "$OUT/live-session-log.txt"
 
 # Command-line safety (kite-storage) with a throw-away USB disk.
 qemu-img create -q -f raw "$KITEVM_DIR/usb.img" 2G
@@ -233,6 +254,8 @@ vm 'sudo umount /mnt/kite-external 2>/dev/null; true' 30 >/dev/null
 k usb "$VM" del >/dev/null 2>&1 || true
 
 # ------------------------------------------------------------- installer --
+# "Next" is the accent-filled button (white words), which the screen-wide
+# OCR skips: kitevm.py's find then reads each filled button on its own.
 next() { k clicktext "$VM" 'Next' 60 --last >/dev/null || die "no Next button ($1)"; sleep "${2:-6}"; }
 # Click through the installer in the running live session and wait for it to
 # finish. $1 goes in front of the check names and $2 in front of the file
@@ -270,6 +293,22 @@ run_installer() {
     next keyboard 8
     k clicktext "$VM" 'Erase disk' 60 >/dev/null || row FAIL "${P}installer: Erase disk option" "not found by OCR"
     sleep 3; shot "${S}33-inst-partitions"
+    if [ -n "$CRYPT_PASS" ]; then
+        # "Encrypt system" under the choices (Calamares' EncryptWidget: the
+        # box, then the passphrase and its confirmation in one row, shown
+        # once the box is ticked). Clicking the words ticks the box and
+        # gives it the focus; Tab goes on to the two fields. Their
+        # placeholder text is too pale for OCR, so they are reached by Tab.
+        if k clicktext "$VM" 'Encrypt system|Encrypt' 60 >/dev/null; then
+            sleep 2
+            k keys "$VM" tab; k type "$VM" "$CRYPT_PASS"
+            k keys "$VM" tab; k type "$VM" "$CRYPT_PASS"
+            sleep 2; shot "${S}33-inst-encrypt"
+            row INFO "${P}installer: Encrypt system ticked, passphrase typed twice" "${S}33-inst-encrypt.png"
+        else
+            die "no 'Encrypt system' box on the Partitions page (${S}33-inst-partitions.png)"
+        fi
+    fi
     next partitions 8; shot "${S}34-inst-users-empty"
     # The fields' placeholder text is too pale for OCR: click under the question
     # (the first field also has the focus already).
@@ -287,21 +326,34 @@ run_installer() {
         elif grep -q 'English (US)' <<< "$SUMMARY"; then row PASS "installer: keyboard stays English (US)" "on the Summary page"
         else row FAIL "installer: keyboard stays English (US)" "keyboard layout not read on the Summary page"; fi
     fi
-    # The sidebar also says "Install": take the button right of "Back".
-    k clicktext "$VM" '^Back$' 60 --last --dx 86 >/dev/null || die "no Back/Install buttons on the Summary page"
+    # "Install" is the accent-filled button (--filled: not the side bar's
+    # step of that name); else the button right of "Back". Both missing: the
+    # window has grown under the taskbar (branding.desc: windowExpanding).
+    # The pointer is still where Next was, which is where Install now is: it
+    # covers the word and its hover changes the fill. Park it first.
+    k move "$VM" 4 4; sleep 1
+    k clicktext "$VM" '^[^a-z]*Install[^a-z]*$' 20 --filled >/dev/null ||
+        k clicktext "$VM" '\bBack\b' 40 --last --dx 86 >/dev/null || {
+        # Last resort: the button's own keyboard mnemonic (Alt+I), as shown
+        # underlined in the 2026-12-02 run's screenshot.
+        k keys "$VM" alt-i && row INFO "installer: Install found" "pressed with Alt+I (OCR found no button)"
+    } || die "no Back/Install buttons on the Summary page"
     sleep 4; shot "${S}39-inst-confirm"
-    # "Install Now" is the dialog's default button, so Return presses it when
-    # OCR cannot read the label (seen in the BIOS run, 2026-12-01: keyboard
-    # mnemonics underlined the buttons' letters); a wrong press shows up below
-    # as an install that never finishes
-    if ! k clicktext "$VM" 'Install Now' 60 >/dev/null; then
+    # When OCR cannot read "Install Now" (seen in the BIOS run, 2026-12-01,
+    # and with the accent focus line round it, 2026-12-02), its own keyboard
+    # mnemonic presses it: "&Install Now", Alt+I, whichever button has the
+    # focus (checked in the rig, 2026-12-02). A wrong press shows up below
+    # as an install that never finishes.
+    if ! k clicktext "$VM" 'Install Now' 30 >/dev/null; then
         shot "${S}39-inst-confirm-ocr"
-        k keys "$VM" ret
-        row INFO "${P}installer: Install Now" "label not read by OCR; pressed Return, the dialog's default button (${S}39-inst-confirm-ocr.png)"
+        k keys "$VM" alt-i
+        row INFO "${P}installer: Install Now" "label not read by OCR; pressed Alt+I, the button's mnemonic (${S}39-inst-confirm-ocr.png)"
     fi
     TI=$(date +%s)
     log "installing"
-    if k wait "$VM" 'All done|has been installed|Installation Failed' 3600 >/dev/null; then
+    # --nudge: the pointer moves before each look, so a screen the compositor
+    # switched off for being idle comes back on.
+    if k wait "$VM" 'All done|has been installed|Installation Failed' 3600 --nudge >/dev/null; then
         shot "${S}40-inst-finished"
         SUMMARY=$(k ocr "$VM")
         grep -qi 'Installation Failed' <<< "$SUMMARY" && die "installation failed (${S}40-inst-finished.png)"
@@ -337,26 +389,23 @@ k stop "$VM"; sleep 3
 
 # ------------------------------------------------------- installed system --
 k start "$VM" --disk "$KITEVM_DIR/emmc.qcow2" || die "installed system did not start"
-if k wait "$VM" "$FULL|Password" 600 >/dev/null; then
+if k wait "$VM" "$FULL|Password" 600 --nudge >/dev/null; then
     sleep 5; shot 50-login; row PASS "installed: login screen" "50-login.png"
 else shot 50-login; row FAIL "installed: login screen" "user not shown (50-login.png)"; fi
 k type "$VM" "$PASS"; k keys "$VM" ret
 k login "$VM" "$LOGIN" "$PASS" >/dev/null || die "no serial login on the installed system"
-wait_desktop || row FAIL "installed: desktop came up" "no window manager / panel"
+wait_desktop || { desktop_evidence installed-desktop-failed.txt
+                  row FAIL "installed: desktop came up" "no compositor / shell (installed-desktop-failed.txt)"; }
 sleep 8; shot 51-desktop
-has   "installed: account layout = desktop" 'cat ~/.config/kite/layout' '^desktop$'
-has   "installed: window manager running" 'pgrep -x xfwm4 && echo WM' '^WM$'
+has   "installed: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf "/usr/lib/kite/shell/kite-shell( |\$)")"' '^wayfire=1 shell=1$'
 has   "installed: no failed services" 'n=$(systemctl --failed --no-legend --plain | grep -vc serial-getty); echo failed=$n; systemctl --failed --no-legend --plain' 'failed=0'
-has   "installed: picom animations running" 'pgrep -a picom' 'picom --config /etc/kite/picom.conf'
+has   "installed: KiteOS's own window animations loaded (kite-animate)" 'grep -E "^plugins *=" ~/.config/kite/wayfire.ini' 'kite-animate'
 # kite-power must start at boot (v1.5.0 lost it to an ordering cycle): it writes the mode.
 has   "installed: kite-power ran at boot (power mode written)" 'cat /run/kite/power' '^(ac|saving)$'
 # Balanced is a TLP drop-in: only a real TLP can show it reads it, and that it goes again.
 has   "installed: Balanced chosen: TLP's battery profile gets the full-speed processor settings" "echo '$PASS' | sudo -S sh -c 'kite-power balanced >/dev/null 2>&1; cat /run/kite/power; tlp-stat -c | grep CPU_ENERGY_PERF_POLICY_ON_BAT' 2>&1" '62-kite-balanced.conf.*balance_performance'
 lacks "installed: following the charger again: Balanced's drop-in is gone" "echo '$PASS' | sudo -S sh -c 'kite-power auto >/dev/null 2>&1; ls /etc/tlp.d; cat /run/kite/power' 2>&1" '62-kite-balanced|balanced'
-has   "installed: X server kept in memory (lightdm, no swap)" 'systemctl show lightdm.service -p MemorySwapMax' '^MemorySwapMax=0$'
-has   "installed: window manager + picom kept in memory (kite-ui scope)" 'sleep 20; systemctl show "kite-ui-$(id -u).scope" -p ActiveState -p MemorySwapMax | sort | tr "\n" " "' 'ActiveState=active MemorySwapMax=0'
 has   "installed: MGLRU working-set guard 1 s" 'cat /sys/kernel/mm/lru_gen/min_ttl_ms' '^1000$'
-has   "installed: xfwm4 compositor off while picom runs" "$GUI"' xfconf-query -c xfwm4 -p /general/use_compositing' '^false'
 has   "installed: hibernation ready" 'grep -o "resume=[^ ]*" /proc/cmdline' 'resume='
 # Calamares 3.3 reads mount options from mount.conf; up to v1.5.1 they sat in fstab.conf and were ignored.
 has   "installed: / mounted noatime (eMMC)" 'findmnt -no OPTIONS /' '(^|,)noatime(,|$)'
@@ -369,8 +418,84 @@ has   "installed: ESP mounted umask=0077" 'findmnt -no OPTIONS /boot/efi' 'fmask
 has   "installed: GPT partition table (UEFI)" 'lsblk -dno PTTYPE /dev/nvme0n1' '^gpt$'
 has   "installed: Debian's UEFI boot loader package kept, the installer's copy of the BIOS one gone" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev} " grub-efi-amd64 2>/dev/null; test -e /usr/share/kite/bios || echo COPY-GONE' 'grub-efi-amd64=ii .*COPY-GONE'
 lacks "installed: no BIOS boot loader package on a UEFI computer" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev} " grub-pc 2>/dev/null' 'grub-pc=ii'
-has   "installed: login screen = lightdm-gtk-greeter, KiteOS-Login theme" 'grep -h "^theme-name" /usr/share/lightdm/lightdm-gtk-greeter.conf.d/50-kite.conf' 'KiteOS-Login'
-vm 'tail -n 80 ~/.xsession-errors 2>/dev/null' 30 > "$OUT/installed-xsession-errors.txt"
+has   "installed: login screen = greetd with the KiteOS login screen" 'echo "greetd=$(systemctl is-active greetd) dm=$(cat /etc/X11/default-display-manager) switch=$(/usr/sbin/kite-session-switch status | cut -d: -f1)"' '^greetd=active dm=/usr/sbin/greetd switch=wayland$'
+has   "installed: logged in at the login screen, through greetd, a Wayland session" 'for s in $(loginctl list-sessions --no-legend | awk '"'"'$3 == "'"$LOGIN"'" { print $1 }'"'"'); do loginctl show-session "$s" -p Service -p Type --value | tr "\n" " "; echo; done' 'greetd wayland'
+lacks "installed: the live system's automatic login and idle setting are gone" 'cat /etc/kite/greetd.toml ~/.config/kite/idle.conf /etc/skel/.config/kite/idle.conf 2>/dev/null' 'initial_session|KiteOS live session'
+has   "installed: the screen locks after a while and before sleep (kite-idle)" 'pgrep -a swayidle' 'swayidle -w .*timeout [0-9]+ /usr/bin/kite-lock .*before-sleep /usr/bin/kite-lock'
+has   "installed: the shell's polkit agent answers password prompts" 'grep -h "polkitagent: registered" ~/.cache/kite/shell.log' 'registered for session'
+lacks "installed: no XFCE, LightDM or picom" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" "xfce4*" xfwm4 "lightdm*" picom 2>/dev/null' '^ii '
+lacks "installed: the installer's Qt Wayland plug-in removed with it" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" qt6-wayland calamares 2>/dev/null' '^ii '
+# The image lists cryptsetup(-initramfs) for encrypted installs; an
+# unencrypted one lets the installer's clean-up take them, as before
+# (/usr/lib/kite/installer/disk-encryption marks them automatic).
+lacks "installed: not encrypted, so the encryption tools went with the installer (start-up image as small as before)" 'dpkg-query -W -f "\${Package}=\${db:Status-Abbrev}\n" cryptsetup cryptsetup-initramfs 2>/dev/null' '=ii'
+# Flatpak and Flathub (owner, 2026-12-20): the remote comes with kite-storage
+# (/etc/flatpak/remotes.d, applied by its postinst, offline); the session
+# lists Flatpak's launchers after Debian's.
+has   "installed: Flathub is a system remote (added offline by kite-storage)" 'flatpak remotes --system --columns=name,url' '^flathub[[:space:]]+https://dl\.flathub\.org/repo/'
+has   "installed: the session lists Flatpak's app folders after Debian's" 'tr "\0" "\n" < /proc/$(pgrep -nx wayfire)/environ | sed -n "s/^XDG_DATA_DIRS=//p"' '/usr/share:(.*:)?[^:]*/\.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share$'
+# With Flathub reachable: one small app through kite-storage, as App Centre
+# does it. com.daidouji.oneko is 77 kB, but the first app also brings the
+# Freedesktop runtime 25.08 and its GL, VA-API and codec extensions: about
+# 500 MB to download and 1.4 GB on disk (measured 2026-12-20). Its catalogue
+# (~100 MB on disk) is fetched as App Centre fetches it.
+if [ "$(vm 'curl -s -o /dev/null -w "%{http_code}" --max-time 20 https://dl.flathub.org/repo/summary.idx' 40 | tail -n1)" = 200 ]; then
+    rhas  "Flathub: App Centre's catalogue reads Flathub's apps (flatpak update --appstream)" 'flatpak update --appstream --system flathub >/dev/null 2>&1; cd /tmp && KITE_NO_GTK=1 python3 -c "
+import importlib.machinery, importlib.util
+l = importlib.machinery.SourceFileLoader(\"ac\", \"/usr/bin/kite-app-centre\"); s = importlib.util.spec_from_loader(\"ac\", l); ac = importlib.util.module_from_spec(s); l.exec_module(ac)
+apps, _ = ac.collect_search(\"spotify\"); print(\" \".join(\"%s=%s\" % (r[\"source\"], r[\"pkg\"]) for r in apps[:3]))" 2>&1' 'flathub=com\.spotify\.Client' 300
+    rhas  "Flathub: kite-storage installs a small app (oneko) for everyone" 'kite-storage flatpak-install app/com.daidouji.oneko/x86_64/stable > /tmp/fp-install.log 2>&1; echo rc=$?; grep -c "%" /tmp/fp-install.log; flatpak list --system --app --columns=application' '^com\.daidouji\.oneko$' 1500
+    # The bar's values, as App Centre reads them: they must rise, end full
+    # and have many steps between (a bar stuck near 0 % failed this before).
+    has   "Flathub: App Centre's progress bar rises with flatpak's own output" 'cd /tmp && KITE_NO_GTK=1 python3 -c "
+import importlib.machinery, importlib.util
+l = importlib.machinery.SourceFileLoader(\"ac\", \"/usr/bin/kite-app-centre\"); s = importlib.util.spec_from_loader(\"ac\", l); ac = importlib.util.module_from_spec(s); l.exec_module(ac)
+sp, p, got = ac.OutputSplitter(), ac.FlatpakProgress(), []
+for piece in sp.feed(open(\"/tmp/fp-install.log\", encoding=\"utf-8\", errors=\"replace\").read()) + sp.flush():
+    f = p.feed(piece)
+    if f is not None: got.append(f)
+rises = all(b >= a for a, b in zip(got, got[1:]))
+print(\"values=%d distinct=%d rises=%s last=%.2f\" % (len(got), len(set(got)), rises, got[-1] if got else -1))" 2>&1' 'distinct=([5-9]|[1-9][0-9]+) rises=True last=1\.00'
+    has   "Flathub: its launcher is where Start looks (exports, on XDG_DATA_DIRS)" 'ls /var/lib/flatpak/exports/share/applications/' 'com\.daidouji\.oneko\.desktop'
+    # KiteOS's look in a sandbox (2026-12-21): the theme in use mirrored in
+    # ~/.themes, which kite-storage's override lets every Flatpak app read,
+    # whole (its pictures included) as the app sees it; the exact accent
+    # from the settings portal (kite-shell's back end, merged with GTK's).
+    has   "Flathub: every Flatpak app may read ~/.themes, read only (kite-storage's override)" 'flatpak override --system --show' 'filesystems=(.*;)?~/\.themes:ro'
+    has   "Flathub: an app in its sandbox sees the KiteOS theme whole (style sheet and pictures)" "$GUI"' t=$(gsettings get org.gnome.desktop.interface gtk-theme | tr -d "'"'"'"); flatpak run --env=T=$t --command=sh com.daidouji.oneko -c '"'"'test -s ~/.themes/$T/gtk-3.0/gtk.css && echo "theme=$T css=yes pictures=$(ls ~/.themes/$T/gtk-3.0/assets/ | wc -l) usr=$(ls /usr/share/themes 2>/dev/null | grep -c KiteOS)"'"'"' 2>&1' '^theme=KiteOS-Accent-[A-Za-z-]+ css=yes pictures=[1-9][0-9]* usr=0$' 120
+    has   "Flathub: the settings portal gives the exact accent (KiteOS's back end) and GTK's colour scheme" "$GUI"' d="gdbus call --session -d org.freedesktop.portal.Desktop -o /org/freedesktop/portal/desktop -m org.freedesktop.portal.Settings.ReadOne org.freedesktop.appearance"; echo "accent=$(cat ~/.config/kite/accent-colour) portal=$($d accent-color) scheme=$($d color-scheme)"' '^accent=#[0-9a-f]{6} portal=\(<\([0-9.e-]+, [0-9.e-]+, [0-9.e-]+\)>,\) scheme=\(<uint32 [0-2]>,\)$'
+    # Flathub's updates: the release check asks Flathub (oneko is current:
+    # nothing waits, no error), and a count afterwards compares the list with
+    # what flatpak says is installed (a stale entry stays, a current one goes).
+    rhas  "Flathub: the daily check asks Flathub for updates (nothing waits for a new app)" 'KITE_UPDATES_FORCE=1 /usr/lib/kite/kite-updates-count --release; python3 -c "import json; f = json.load(open(\"/var/lib/kite/updates.json\"))[\"flatpak\"]; print(\"checked=%s packages=%d error=%s\" % (f[\"checked\"] > 0, len(f[\"packages\"]), f.get(\"error\", \"none\")))"' '^checked=True packages=0 error=none$' 240
+    rhas  "Flathub: a count keeps an update still waiting and drops one installed since (flatpak list, offline)" 'python3 - <<"PY"
+import json, subprocess
+ref = "app/com.daidouji.oneko/x86_64/stable"
+active = subprocess.run(["flatpak", "list", "--system", "--columns=ref,active:f"], capture_output=True, text=True).stdout
+commit = [l.split("\t")[1] for l in active.splitlines() if l.startswith(ref + "\t")][0]
+def count(c):
+    s = json.load(open("/var/lib/kite/updates.json"))
+    s["flatpak"]["packages"] = [{"ref": ref, "name": "x", "version": "", "commit": c, "runtime": False}]
+    json.dump(s, open("/var/lib/kite/updates.json", "w"))
+    subprocess.run(["/usr/lib/kite/kite-updates-count"], env={"KITE_UPDATES_FORCE": "1", "PATH": "/usr/bin:/bin"})
+    return [p["name"] for p in json.load(open("/var/lib/kite/updates.json"))["flatpak"]["packages"]]
+print("stale=%s installed=%s" % (count("0" * 64), count(commit)))
+PY' '^stale=\[.x.\] installed=\[\]$' 120
+    # The runtime is downloaded once (~500 MB): the app goes, the runtimes
+    # stay and are counted, the app comes back without a download, then
+    # flatpak-remove takes it and the runtimes no app uses. (flatpak-clean
+    # itself is checked with a stand-in flatpak in tests/shell: here it would
+    # mean a second download.)
+    rvm   'flatpak uninstall --system -y --noninteractive --app com.daidouji.oneko' 120 >/dev/null
+    has   "Flathub: flatpak-unused-size (no root) counts the runtimes left behind" '/usr/sbin/kite-storage flatpak-unused-size' '^[1-9][0-9]{7,}$' 120
+    rhas  "Flathub: the app comes back without downloading its runtime again" 'kite-storage flatpak-install com.daidouji.oneko > /tmp/fp-again.log 2>&1; echo "rc=$? parts=$(grep -cE "^ *[0-9]+\.	" /tmp/fp-again.log)"' '^rc=0 parts=1$' 600
+    rhas  "Flathub: kite-storage removes an app and the runtimes no app uses (flatpak-remove)" 'kite-storage flatpak-remove com.daidouji.oneko >/dev/null 2>&1; rc=$?; echo "rc=$rc left=$(flatpak list --system --columns=ref | wc -l) launchers=$(ls /var/lib/flatpak/exports/share/applications/ 2>/dev/null | grep -c oneko)"' '^rc=0 left=0 launchers=0$' 600
+    has   "Flathub: nothing unused after flatpak-remove" '/usr/sbin/kite-storage flatpak-unused-size' '^0$' 120
+    rvm   'rm -f /tmp/fp-install.log /tmp/fp-again.log; flatpak uninstall --system -y --noninteractive --all >/dev/null 2>&1; true' 120 >/dev/null
+else
+    row INFO "Flathub: installing an app" "skipped: dl.flathub.org was not reachable from the VM"
+fi
+vm 'tail -n 80 ~/.local/state/kite/session.log 2>/dev/null' 30 > "$OUT/installed-session-log.txt"
 k stop "$VM"
 
 # ---------------------------------- installed system, Secure Boot on --
@@ -390,6 +515,168 @@ if [ "$SB" = 1 ]; then
         k stop "$VM"
     else row FAIL "Secure Boot on: the installed system starts" "QEMU did not start with the Secure Boot firmware"; fi
     VM=kite
+fi
+
+# ---------------------------------------------- an encrypted install --
+# KITE_VM_ENCRYPTED=1 (the workflows' "encrypted" input): a second install
+# on a disk of its own, with "Encrypt system" ticked. GRUB asks for the
+# passphrase at every start (the encrypted root holds /boot); the start-up
+# image then opens the root with the key file the installer put in it, so the
+# passphrase is asked once. Resuming from hibernation asks again. This part
+# runs in a subshell: a step that cannot go on ends this part only, and its
+# failed checks are added to the others.
+# Wait for GRUB's question and answer it ($1: screenshot, $2: check).
+crypt_unlock() {
+    if k wait "$VM" 'passphrase|Enter pass' 300 >/dev/null; then
+        cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/$1.png" 2>/dev/null || shot "$1"
+        row PASS "$2" "$1.png"
+    else
+        shot "$1"; row FAIL "$2" "no passphrase question read on screen in 5 minutes ($1.png); typed it anyway"
+    fi
+    k type "$VM" "$CRYPT_PASS"; k keys "$VM" ret
+    UNLOCKED=$(date +%s)
+}
+# Every start: the passphrase, then (opened by the key file, nothing more to
+# type) the login screen; $1 $2: the screenshot and check for the question.
+crypt_start() {
+    crypt_unlock "$1" "$2"
+    if k wait "$VM" "$FULL|Password" 600 --nudge >/dev/null; then
+        return 0
+    fi
+    return 1
+}
+crypt_phase() {
+    local disk=$KITEVM_DIR/emmc-crypt.qcow2 p out bid mark wf t0
+    PHASE=crypt VM=kitecrypt CRYPT_PASS=$CRYPT_PASSPHRASE DISKDEV=/dev/nvme0n1
+    qemu-img create -q -f qcow2 "$disk" 32G
+    k start "$VM" --iso "$ISO" --disk "$disk" --kernel "$KITEVM_DIR/vmlinuz" \
+            --initrd "$KITEVM_DIR/initrd.img" --append "$APPEND" || die "live VM did not start"
+    k login "$VM" kite live >/dev/null || die "no serial login in the live session"
+    wait_desktop || { desktop_evidence crypt-live-desktop-failed.txt; die "live desktop did not come up (crypt-live-desktop-failed.txt)"; }
+    sleep 5
+    run_installer "Encrypted: " "crypt-"
+    if grep -q 'kite disk-encryption: encrypted: keeping cryptsetup cryptsetup-initramfs' "$OUT/crypt-calamares-session.log"; then
+        row PASS "Encrypted: the installer kept cryptsetup and cryptsetup-initramfs" "crypt-calamares-session.log"
+    else row INFO "Encrypted: the installer kept cryptsetup and cryptsetup-initramfs" "its line not found in crypt-calamares-session.log (checked on the system below)"; fi
+    if grep -qiE 'Could not (configure|create) LUKS key ?file|Encrypted rootfs setup error' "$OUT/crypt-calamares-session.log"; then
+        row FAIL "Encrypted: the installer added the key file to the encrypted partition" "$(grep -m1 -iE 'LUKS key ?file|rootfs setup error' "$OUT/crypt-calamares-session.log" | cut -c1-200)"
+    fi
+
+    # From the live session: open the new system with its passphrase, keep a
+    # copy of its boot settings (evidence when it does not start), and give
+    # it a serial console (test plumbing).
+    p=$(vm "lsblk -pnlo NAME,FSTYPE $DISKDEV"' | awk '"'"'$2 == "crypto_LUKS" { print $1 }'"'"' | head -n1' 30 | grep '^/dev/' | head -n1)
+    [ -n "$p" ] || die "no encrypted (crypto_LUKS) partition on $DISKDEV after the install"
+    row PASS "Encrypted: the installer made an encrypted (LUKS) partition" "$p"
+    # (still open if the installer left it so: then that one is used)
+    vm "m=\$(lsblk -pnlo NAME,TYPE $p | awk '\$2 == \"crypt\" { print \$1; exit }')
+        if [ -z \"\$m\" ]; then printf %s '$CRYPT_PASS' | sudo cryptsetup open $p kitecheck --key-file=- && m=/dev/mapper/kitecheck; fi
+        sudo mkdir -p /mnt/t && sudo mount \"\$m\" /mnt/t && echo \"MOUNTED \$m\"" 180 |
+        grep -q MOUNTED || die "could not open the encrypted partition with its passphrase and mount it"
+    vm 'sudo cryptsetup luksDump '"$p"' | grep -E "^(Version|Key Slot [0-9]: ENABLED|\s+Iterations)"; echo
+        esp=$(lsblk -pnlo NAME,FSTYPE '"$DISKDEV"' | awk '"'"'$2 == "vfat" { print $1; exit }'"'"'); sudo mount "$esp" /mnt/t/boot/efi
+        for f in /etc/crypttab /etc/fstab /etc/default/grub /etc/default/grub.d/kite-resume.cfg /etc/initramfs-tools/conf.d/* /boot/efi/EFI/debian/grub.cfg; do echo "== $f"; sudo cat "/mnt/t$f"; done
+        echo "== files"; sudo ls -l /mnt/t/crypto_keyfile.bin /mnt/t/boot/ /mnt/t/usr/share/initramfs-tools/hooks/encrypt_hook
+        sudo umount /mnt/t/boot/efi' 120 > "$OUT/crypt-installed-files.txt"
+    serial_console crypt-serial-setup.txt
+    grep -q 'grub=0' "$OUT/crypt-serial-setup.txt" || row FAIL "Encrypted: serial console added (test plumbing)" "update-grub in the encrypted system failed (crypt-serial-setup.txt)"
+    vm 'sudo cryptsetup close kitecheck 2>/dev/null; echo closed' 60 >/dev/null
+    k stop "$VM"; sleep 3
+
+    # The encrypted system, from its own boot entry.
+    k start "$VM" --disk "$disk" || die "the encrypted system did not start (QEMU)"
+    if crypt_start 80-crypt-grub-passphrase "Encrypted: GRUB asks for the passphrase"; then
+        sleep 5; shot 81-crypt-login
+        row PASS "Encrypted: one passphrase, then the login screen (the start-up image opened the root with its key file)" "$(( $(date +%s) - UNLOCKED ))s after the passphrase (81-crypt-login.png)"
+    else shot 81-crypt-login; die "no login screen after the passphrase (81-crypt-login.png)"; fi
+    k type "$VM" "$PASS"; k keys "$VM" ret
+    k login "$VM" "$LOGIN" "$PASS" >/dev/null || die "no serial login on the encrypted system"
+    wait_desktop || { desktop_evidence crypt-desktop-failed.txt
+                      row FAIL "Encrypted: desktop came up" "no compositor / shell (crypt-desktop-failed.txt)"; }
+    sleep 8; shot 82-crypt-desktop
+    vm 'lsblk -o NAME,TYPE,FSTYPE,SIZE,MOUNTPOINTS; echo; grep -v "^#" /etc/crypttab; echo; cat /proc/cmdline; echo; apt-mark showmanual cryptsetup cryptsetup-initramfs' 30 > "$OUT/crypt-lsblk.txt"
+    has   "Encrypted: / is on dm-crypt (LUKS), opened at start-up" 'echo "root=$(findmnt -no SOURCE /) type=$(lsblk -dno TYPE "$(findmnt -no SOURCE /)")"' '^root=/dev/mapper/luks-[0-9a-f-]+ type=crypt$'
+    has   "Encrypted: cryptsetup and cryptsetup-initramfs installed by hand (no autoremove can take them)" 'apt-mark showmanual cryptsetup cryptsetup-initramfs | tr "\n" " "' 'cryptsetup cryptsetup-initramfs'
+    lacks "Encrypted: an autoremove would keep everything the encrypted start needs" 'apt-get -s -q autoremove 2>/dev/null | grep "^Remv"' '^Remv (cryptsetup|cryptsetup-initramfs|cryptsetup-bin|libcryptsetup12|dmsetup|busybox) '
+    has   "Encrypted: crypttab opens the root with the key file (no second question), trims pass through" 'grep -Ev "^[[:space:]]*(#|$)" /etc/crypttab' '^luks-[0-9a-f-]+\s+UUID=[0-9a-f-]+\s+/crypto_keyfile\.bin\s+luks,discard,keyscript=/bin/cat$'
+    rhas  "Encrypted: the key file and the start-up image carrying it are readable by root only" \
+          'k=/boot/initrd.img-$(uname -r); echo "keyfile=$(stat -c %a /crypto_keyfile.bin) initrd=$(stat -c %a "$k") in-initrd=$(lsinitramfs "$k" | grep -cxE "(\./)?(crypto_keyfile\.bin|cryptroot/crypttab)")"' \
+          '^keyfile=[46]00 initrd=600 in-initrd=2$'
+    rhas  "Encrypted: GRUB opens the disk itself (GRUB_ENABLE_CRYPTODISK, cryptomount in the EFI pointer)" \
+          'echo "cryptodisk=$(sed -n "s/^GRUB_ENABLE_CRYPTODISK=//p" /etc/default/grub | tr -d "\"'"'"'") pointer=$(grep -c "^cryptomount -u" /boot/efi/EFI/debian/grub.cfg)"' \
+          '^cryptodisk=y pointer=[1-9]'
+    rhas  "Encrypted: hibernation resumes from the swap file inside the encrypted root (resume=, offset and the start-up image agree)" \
+          'src=$(findmnt -no SOURCE /); u=$(findmnt -no UUID /)
+f=$(filefrag -v /swapfile | awk '"'"'$1 == "0:" { sub(/\.\.$/, "", $4); print $4; exit }'"'"')
+off=$(( f * $(stat -f -c %S /swapfile) / $(getconf PAGESIZE) ))
+r=$(tr " " "\n" < /proc/cmdline | grep "^resume=" | tail -n1); o=$(tr " " "\n" < /proc/cmdline | grep "^resume_offset=" | tail -n1)
+dev=$(cat /sys/power/resume); want=$(lsblk -dno MAJ:MIN "$src" | tr -d " ")
+echo "$r $o swapfile=$off sys_power_resume=$dev root=$want"
+[ "$r" = "resume=UUID=$u" ] && [ "$o" = "resume_offset=$off" ] && [ "$dev" = "$want" ] && echo RESUME-OK' \
+          'RESUME-OK'
+    # As root: logind answers CanHibernate "challenge" to the serial console's
+    # user (not the session at the screen), which --check counts as not ready.
+    # Only the reasons (the ✗ lines) are printed, so a failure is not cut short.
+    rhas  "Encrypted: hibernation ready (kite-hibernate-setup --check)" '/usr/sbin/kite-hibernate-setup --check > /tmp/kite-hib-check; rc=$?; grep -E "✗|CanHibernate|lockdown" /tmp/kite-hib-check; echo rc=$rc' 'rc=0'
+    has   "Encrypted: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf "/usr/lib/kite/shell/kite-shell( |\$)")"' '^wayfire=1 shell=1$'
+    has   "Encrypted: no failed services" 'n=$(systemctl --failed --no-legend --plain | grep -vc serial-getty); echo failed=$n; systemctl --failed --no-legend --plain' 'failed=0'
+
+    # Hibernate, start again, passphrase, and the same session is back: the
+    # same boot, a mark kept only in memory, the same Wayfire.
+    out=$(vm 'cat /proc/sys/kernel/random/boot_id; m=hib-$(date +%s%N); echo "$m" > /dev/shm/kite-hibernate-mark; echo "$m"; pgrep -x wayfire' 30)
+    bid=$(grep -Em1 '^[0-9a-f]{8}-[0-9a-f-]+$' <<< "$out"); mark=$(grep -m1 '^hib-' <<< "$out"); wf=$(grep -Em1 '^[0-9]+$' <<< "$out")
+    rvm 'systemctl hibernate --check-inhibitors=no' 20 >/dev/null 2>&1
+    t0=$(date +%s)
+    while kill -0 "$(cat "$KITEVM_DIR/$VM.pid" 2>/dev/null)" 2>/dev/null; do
+        [ $(( $(date +%s) - t0 )) -lt 300 ] || break
+        sleep 3
+    done
+    if kill -0 "$(cat "$KITEVM_DIR/$VM.pid" 2>/dev/null)" 2>/dev/null; then
+        shot 83-crypt-hibernate; row FAIL "Encrypted: hibernates (the computer switches itself off)" "still on after 5 minutes (83-crypt-hibernate.png)"
+        k stop "$VM"
+    else
+        row PASS "Encrypted: hibernates (the computer switches itself off)" "$(( $(date +%s) - t0 ))s"
+        sleep 2
+        k start "$VM" --disk "$disk" || die "the encrypted system did not start again after hibernating (QEMU)"
+        crypt_unlock 84-crypt-resume-passphrase "Encrypted: after hibernating, GRUB asks for the passphrase again"
+        # back: the lock screen (locked before sleeping) or the desktop
+        k wait "$VM" "$FULL|Password|[0-9]{1,2}:[0-9]{2}" 600 --nudge >/dev/null
+        sleep 8; shot 85-crypt-resumed
+        out=
+        for _ in 1 2 3 4 5 6; do
+            out=$(vm 'echo "bid=$(cat /proc/sys/kernel/random/boot_id) mark=$(cat /dev/shm/kite-hibernate-mark 2>/dev/null) wayfire=$(pgrep -x wayfire)"' 20)
+            grep -q '^bid=' <<< "$out" && break
+            sleep 10
+        done
+        if [ -n "$bid" ] && grep -qx "bid=$bid mark=$mark wayfire=$wf" <<< "$out"; then
+            row PASS "Encrypted: resumed from hibernation: the same session (same boot, memory and Wayfire)" "$(( $(date +%s) - UNLOCKED ))s after the passphrase (85-crypt-resumed.png)"
+        else
+            row FAIL "Encrypted: resumed from hibernation: the same session (same boot, memory and Wayfire)" "after: $(short "$out"); before: bid=$bid mark=$mark wayfire=$wf (85-crypt-resumed.png)"
+        fi
+        k stop "$VM"
+    fi
+
+    # Secure Boot on, a firmware that has never seen the disk: the shim and
+    # Debian's signed GRUB from the fallback path (its LUKS support is built
+    # in: no modules are loaded under Secure Boot).
+    if [ "$SB" = 1 ]; then
+        sleep 3; VM=kitecryptsb
+        if k start "$VM" --secure-boot --disk "$disk"; then
+            crypt_unlock 86-crypt-secure-boot-passphrase "Encrypted, Secure Boot on: Debian's signed GRUB asks for the passphrase"
+            if timeout 600 "$HERE/kitevm.py" login "$VM" "$LOGIN" "$PASS" >/dev/null; then
+                has "Encrypted, Secure Boot on: the system starts and opens the encrypted root" 'echo "$(mokutil --sb-state) root=$(lsblk -dno TYPE "$(findmnt -no SOURCE /)")"' 'SecureBoot enabled root=crypt'
+            else shot 87-crypt-secure-boot; row FAIL "Encrypted, Secure Boot on: the system starts and opens the encrypted root" "no login prompt in 10 minutes (87-crypt-secure-boot.png)"; fi
+            k stop "$VM"
+        else row FAIL "Encrypted, Secure Boot on: the system starts" "QEMU did not start with the Secure Boot firmware"; fi
+    fi
+    exit $(( FAILS - CRYPT_F0 ))
+}
+if [ "${KITE_VM_ENCRYPTED:-0}" = 1 ]; then
+    CRYPT_F0=$FAILS
+    ( crypt_phase ); left=$?
+    FAILS=$(( FAILS + left )); VM=kite
+else
+    row INFO "Encrypted install" "not tested (KITE_VM_ENCRYPTED=1, the workflows' \"encrypted\" input, adds it)"
 fi
 
 # ------------------------------------------------ the ISO as a USB stick --
@@ -473,7 +760,7 @@ if [ "${KITE_VM_BIOS_INSTALL:-1}" != 1 ]; then
     row INFO "BIOS: install" "not tested: KITE_VM_BIOS_INSTALL=${KITE_VM_BIOS_INSTALL:-}"
     k stop "$VM"; finish
 fi
-wait_desktop || die "live desktop did not come up"
+wait_desktop || { desktop_evidence bios-live-desktop-failed.txt; die "live desktop did not come up (bios-live-desktop-failed.txt)"; }
 sleep 8; shot 73-bios-live-desktop
 run_installer "BIOS: " "bios-"
 # the SATA disk by its transport, not its letter (the USB stick is a disk too)

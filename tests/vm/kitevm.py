@@ -13,11 +13,17 @@
   kitevm.py click NAME X Y [left|right|middle] [--double]
   kitevm.py move NAME X Y
   kitevm.py ocr NAME                   screenshot + print recognised text
-  kitevm.py wait NAME "text" [TIMEOUT] wait until text is on screen (OCR)
-  kitevm.py find NAME "regex"          print X Y of the text on screen (OCR), or exit 1
-  kitevm.py clicktext NAME "regex" [TIMEOUT] [--last] [--dx N] [--dy N]
+  kitevm.py wait NAME "text" [TIMEOUT] [--nudge]
+                                       wait until text is on screen (OCR)
+                                       (--nudge: move the pointer a pixel
+                                       first each time, so a screen switched
+                                       off for being idle comes back)
+  kitevm.py find NAME "regex" [--last] [--filled]
+                                       print X Y of the text on screen (OCR), or exit 1
+  kitevm.py clicktext NAME "regex" [TIMEOUT] [--last] [--filled] [--dx N] [--dy N]
                                        wait for the text, then click its middle
-                                       (--last: the lowest match; --dx/--dy: offset)
+                                       (--last: the lowest match; --dx/--dy: offset;
+                                       --filled: only buttons filled with a colour)
   kitevm.py sh NAME "command" [TIMEOUT] run a command on the serial console (logged in)
   kitevm.py login NAME USER PASSWORD   log in on the serial console
   kitevm.py usb NAME add|del [IMG]     plug / unplug the virtual USB disk
@@ -168,13 +174,67 @@ def ocr(name):
     return r.stdout
 
 
-def find_text(name, text, last=False):
+def find_text(name, text, last=False, filled=False):
     """Screen position (x, y) of the middle of the first (or lowest) OCR line
-    part matching the regex TEXT, or None. tesseract reads a 2x grey copy."""
+    part matching the regex TEXT, or None. tesseract reads a 2x grey copy.
+
+    First the whole screen as sparse text (--psm 11), which reads scattered
+    labels best. That takes a button filled with a colour (KiteOS 2's accent
+    "Next" and "Install": white words on the accent) for a picture and skips
+    its words, so when it finds nothing, each such button is read on its own
+    (filled_buttons) and the middle of the button is returned. FILLED: only
+    those buttons (Calamares's "Install" button, not the side bar's step)."""
     out = p(name, "find.png")
     shot(name, out)
     big = p(name, "find-big.png")
     subprocess.run(["convert", out, "-resize", "200%", "-colorspace", "Gray", big], check=True)
+    hits = [] if filled else _find_in(big, text)
+    if not hits:
+        rx = re.compile(text, re.I)
+        hits = [(x + w // 2, y + h // 2) for x, y, w, h, words in filled_buttons(name, out, big)
+                if rx.search(words)]
+    if not hits:
+        return None
+    hits.sort(key=lambda h: (h[1], h[0]))
+    return hits[-1] if last else hits[0]
+
+
+def filled_buttons(name, out, big):
+    """(x, y, w, h, words) of every button-shaped patch of strong colour on the
+    screenshot OUT (an accent-filled button), its words read by tesseract
+    from BIG (the 2x grey copy) cut to the button and turned light-on-dark
+    into dark-on-light."""
+    # Saturation (HSB: the grey and the near-white window colours stay low),
+    # closed so the words do not cut holes in the patch.
+    r = subprocess.run(["convert", out, "-colorspace", "HSB", "-channel", "G", "-separate", "+channel",
+                        "-threshold", "40%", "-morphology", "Close", "Disk:3",
+                        "-define", "connected-components:verbose=true",
+                        "-define", "connected-components:area-threshold=300",
+                        "-connected-components", "8", "null:"], capture_output=True, text=True)
+    found = []
+    for line in r.stdout.splitlines():
+        m = re.match(r"\s*\d+: (\d+)x(\d+)\+(\d+)\+(\d+) \S+ (\d+)(?:\.\d*)? (\S+)", line)
+        # Patches only, not the holes between them (black: gray(0),
+        # srgb(0,0,0), black or #000000, as ImageMagick 6 or 7 writes it).
+        if not m or re.match(r"(s?gray\(0%?\)|s?rgba?\((0%?,){2,3}0%?\)|black|#0+)$", m.group(6)):
+            continue
+        w, h, x, y, area = (int(v) for v in m.groups()[:5])
+        # A button: wider than tall, a line of words high, nearly all colour
+        # (not a picture, the wallpaper or a taskbar icon).
+        if not (16 <= h <= 80 and 32 <= w <= 400 and w >= h and area >= 0.8 * w * h):
+            continue
+        crop = p(name, "button.png")
+        inset = 3
+        subprocess.run(["convert", big, "-crop", "%dx%d+%d+%d" % (2 * w - 4 * inset, 2 * h - 4 * inset,
+                                                              2 * x + 2 * inset, 2 * y + 2 * inset),
+                        "+repage", "-negate", crop], check=True)
+        t = subprocess.run(["tesseract", crop, "-", "--psm", "7"], capture_output=True, text=True)
+        found.append((x, y, w, h, " ".join(t.stdout.split())))
+    return found
+
+
+def _find_in(big, text):
+    """Screen positions of the OCR line parts of BIG (a 2x copy) matching TEXT."""
     r = subprocess.run(["tesseract", big, "-", "--psm", "11", "tsv"], capture_output=True, text=True)
     lines = {}
     for row in r.stdout.splitlines()[1:]:
@@ -200,16 +260,13 @@ def find_text(name, text, last=False):
         x0 = min(w[0] for w in sel); y0 = min(w[1] for w in sel)
         x1 = max(w[0] + w[2] for w in sel); y1 = max(w[1] + w[3] for w in sel)
         hits.append(((x0 + x1) // 4, (y0 + y1) // 4))
-    if not hits:
-        return None
-    hits.sort(key=lambda h: (h[1], h[0]))
-    return hits[-1] if last else hits[0]
+    return hits
 
 
-def click_text(name, text, timeout=60, last=False, dx=0, dy=0):
+def click_text(name, text, timeout=60, last=False, dx=0, dy=0, filled=False):
     end = time.time() + float(timeout)
     while True:
-        pos = find_text(name, text, last)
+        pos = find_text(name, text, last, filled)
         if pos:
             click(name, pos[0] + dx, pos[1] + dy)
             return pos
@@ -218,10 +275,16 @@ def click_text(name, text, timeout=60, last=False, dx=0, dy=0):
         time.sleep(3)
 
 
-def wait(name, text, timeout=600):
+def wait(name, text, timeout=600, nudge=False):
     end = time.time() + float(timeout)
     rx = re.compile(text, re.I)
+    step = 0
     while time.time() < end:
+        if nudge:
+            # Near the left edge, clear of windows and the taskbar.
+            step ^= 1
+            move(name, 4 + step, H // 3)
+            time.sleep(1)
         t = ocr(name)
         if rx.search(t):
             return True
@@ -374,23 +437,25 @@ def main():
     elif cmd == "ocr":
         print(ocr(name))
     elif cmd == "wait":
-        ok = wait(name, rest[0], rest[1] if len(rest) > 1 else 600)
+        args = [r for r in rest if r != "--nudge"]
+        ok = wait(name, args[0], args[1] if len(args) > 1 else 600, "--nudge" in rest)
         print("found" if ok else "TIMEOUT")
         return 0 if ok else 1
     elif cmd == "find":
-        pos = find_text(name, rest[0], "--last" in rest)
+        pos = find_text(name, rest[0], "--last" in rest, "--filled" in rest)
         if not pos:
             return 1
         print(*pos)
     elif cmd == "clicktext":
-        args = [r for r in rest if r != "--last"]
+        args = [r for r in rest if r not in ("--last", "--filled")]
         dx = dy = 0
         for flag in ("--dx", "--dy"):
             if flag in args:
                 i = args.index(flag)
                 val = int(args[i + 1]); del args[i:i + 2]
                 dx, dy = (val, dy) if flag == "--dx" else (dx, val)
-        pos = click_text(name, args[0], args[1] if len(args) > 1 else 60, "--last" in rest, dx, dy)
+        pos = click_text(name, args[0], args[1] if len(args) > 1 else 60, "--last" in rest, dx, dy,
+                         "--filled" in rest)
         if not pos:
             print("NOT FOUND: %s" % args[0], file=sys.stderr)
             return 1

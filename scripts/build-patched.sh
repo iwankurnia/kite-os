@@ -19,11 +19,15 @@ OUT=$(cd "$OUT" && pwd)
 
 # Debian source | its version the patches are made for | KiteOS revision | KiteOS package name
 # [| the Debian binary package it replaces, when that is not named after the source]
+# None since KiteOS 2.0: the three XFCE packages it patched (kite-docklike,
+# kite-screensaver, kite-power-manager-plugins) left with the XFCE desktop.
+# The machinery stays for the next Debian package that needs a patch.
 PATCHED=(
-"xfce4-docklike-plugin|0.4.3-1|4|kite-docklike"
-"xfce4-screensaver|4.18.4-1|1|kite-screensaver"
-"xfce4-power-manager|4.20.0-1|2|kite-power-manager-plugins|xfce4-power-manager-plugins"
 )
+if [ ${#PATCHED[@]} -eq 0 ]; then
+    echo "no patched Debian packages to build"
+    exit 0
+fi
 
 export DEBIAN_FRONTEND=noninteractive
 src=/etc/apt/sources.list.d/debian.sources

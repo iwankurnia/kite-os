@@ -32,7 +32,7 @@ Follow-up requests, all done:
 | | |
 |---|---|
 | Last commit | see `git log` |
-| Releases | v1.0 cloud-built (VM-tested); v1.1 Brave VA-API; v1.2 has a vivid white-screen bug (use 1.2.1+); v1.2.2 skipped; **v1.2.3 boots and works on the HP Chromebook 11 G8 EE** from USB (animations, Bluetooth audio, drive icons, vivid colours); v1.2.4 adds picom fades, stronger shadows and touchpad tap-to-click/natural scrolling (not yet on the device); **v1.3.0** (Latest) replaces the shelf and rofi with the windows and mac layouts, and its `xfwm4.xml` (xfwm4's own compositor, no picom) replaces 1.2.4's fades and shadows; **v1.3.1** (2026-11-24) fixes everything the 1.3.0 VM test and code review found (installer Desktop choice, live switch without restarting xfwm4, `/boot` move guard, light login screen, Chromebook/standard window keys); **v1.3.2** (2026-11-24, newest) fixes what the 1.3.1 VM test found (US keyboard kept, live switch really changes the window theme, `kite-layout keys` applies at once, panel plugins back inside the panel for RAM, App Centre chooser and blank USB sticks, plain menu names, windows moved out from under the mac menu bar). v1.3.2 was released without a re-test; it was installed on the device on 2026-11-24. **v1.4.0** (2026-11-24, Latest, newest) is the `laptop-fixes` branch below (windows layout only, Papirus icons, lightdm-gtk-greeter login and lock screen, Task Manager, VS Code and git, keyring); VM test 34/34 passed, not yet on the device. Every release from 1.2.3 carries the kite-*.deb files for `kite-update` |
+| Releases | v1.0 cloud-built (VM-tested); v1.1 Brave VA-API; v1.2 has a vivid white-screen bug (use 1.2.1+); v1.2.2 skipped; **v1.2.3 boots and works on the HP Chromebook 11 G8 EE** from USB (animations, Bluetooth audio, drive icons, vivid colours); v1.2.4 adds picom fades, stronger shadows and touchpad tap-to-click/natural scrolling (not yet on the device); **v1.3.0** (Latest) replaces the shelf and rofi with the windows and mac layouts, and its `xfwm4.xml` (xfwm4's own compositor, no picom) replaces 1.2.4's fades and shadows; **v1.3.1** (2026-11-24) fixes everything the 1.3.0 VM test and code review found (installer Desktop choice, live switch without restarting xfwm4, `/boot` move guard, light login screen, Chromebook/standard window keys); **v1.3.2** (2026-11-24, newest) fixes what the 1.3.1 VM test found (US keyboard kept, live switch really changes the window theme, `kite-layout keys` applies at once, panel plugins back inside the panel for RAM, App Centre chooser and blank USB sticks, plain menu names, windows moved out from under the mac menu bar). v1.3.2 was released without a re-test; it was installed on the device on 2026-11-24. **v1.4.0** (2026-11-24, Latest, newest) is the `laptop-fixes` branch below (windows layout only, Papirus icons, lightdm-gtk-greeter login and lock screen, Task Manager, VS Code and git, keyring); VM test 34/34 passed, not yet on the device. Every release from 1.2.3 carries the kite-*.deb files for `kite-update`. From v2.0.0 (branch `v2.x`, a full release not marked latest) 1.x and 2.x are separate lines. `kite-update` reads the installed major from the desktop package (kite-shell 2.* or kite-desktop 1.*, the higher wins) and picks from GitHub's release list (drafts, pre-releases and malformed tags skipped, tags compared as numbers): 2.x (kite-system 1.5.0, `FOLLOW_MAJOR = None`) takes the newest release of 2 or any later major, never v1.*; 1.x (kite-system 1.3.4 in v1.6.1, branch `v1-kite-update-major`, `FOLLOW_MAJOR = 1`) stays on v1.*. 1.x to 2.0 is only a new installation from the 2.0 ISO. 1.x computers on 1.6.0 or older still follow GitHub's "latest" until they have 1.6.1; from v2.0.2 (owner, 2026-12-03) "latest" is the newest 2.x release, so such a computer would be offered 2.x packages (update it to 1.6.1 first) |
 | Base | Debian 13.8, kernel 6.12.117, XFCE 4.20, Calamares 3.3.14, Brave 1.100.58, ONLYOFFICE 10.0.0 |
 | Tests | `sudo tests/run-all.sh`: 38 scripts lint-clean, 35 system and 31 storage checks pass |
 | Verified in a VM | 1.2 shelf build: everything in [TEST-REPORT.md](TEST-REPORT.md). 1.3.0 and 1.3.1: full VM runs by a cloud Claude session (live, every installer page, Mac-style install, installed boot, layout switches, keys, App Centre, kite-storage safety) and by the GitHub "VM test" workflow (below). 1.3.2: not VM-tested. 1.4.0: GitHub VM test passed, 34 of 34 checks (run 45430760357, 2026-11-24); screenshots of the live desktop, installer Summary, login screen and installed desktop looked right |
@@ -262,7 +262,21 @@ kite-desktop 1.4.0, kite-system 1.2.3, kite-storage 1.1.3:
   the container: kite-power with no battery, the compositor switch both ways
   with Brave open (no pale box), Settings → Battery; pkexec is not there.
 - **Desktop kept in memory** (owner, 2026-11-25: the pointer and moving
-  between apps must not lag when memory is low). The X server lives in
+  between apps must not lag when memory is low). **KiteOS 1.x (XFCE) only:**
+  none of what this paragraph describes (lightdm drop-in, `kite-ui-protect`,
+  `protect-ui`) was ported to 2.x; only the MGLRU part at its end is in both.
+  The 2.x design (2026-12-07, docs/notes/recovery-audit.md item F): kite-system
+  drop-ins give `session-.scope` (Wayfire, the shell, the lock and login
+  screens) `MemoryLow=256M`, `user@.service` and the user manager's
+  `session.slice` (session D-Bus, PipeWire, WirePlumber, portals) 128M,
+  `user-.slice`/`user.slice` 384M to pass it down, `keyd` and
+  `systemd-logind` 16M in `system.slice` (32M); apps leave the session scope
+  through `/usr/lib/kite/shell/kite-run-app` (own `app-kite-*.scope` in
+  `app.slice`, oom_score_adj 200). The shell's launch sites (Start, taskbar,
+  desktop icons, notifications, Close and reopen) and Wayfire's app key
+  bindings still have to use it; until then apps share the session scope's
+  protection. earlyoom thresholds unchanged (polling cost, see the comment in
+  its drop-in). 1.x: the X server lives in
   lightdm.service (lightdm spawns it; the session has its own scope):
   drop-in `MemoryLow=256M`, `MemorySwapMax=0`, and `system.slice` gets
   `MemoryLow=256M` because protection is handed down the tree. xfwm4 and
@@ -1029,17 +1043,1622 @@ In short:
   minutes longer), the installer step on a real install, a real infrared
   camera, adding and recognising a face.
 
+## KiteOS Phone (2026-12-07, 2.x, opt-in package `kite-phone`)
+
+- **2.1.28 (2026-12-10), kite-phone 1.2.11, companion 1.0.40:** over a USB cable the companion's low-latency Wi-Fi
+  lock (two of them) collapsed the SH-M33's Wi-Fi uplink and Android blocklisted network after network (report
+  in the owner's ~/Documents/kite-phone-wifi-lock on eyvan-farq27011). `connected_args` now sends `wifi_link`
+  (`adb.is_wifi(serial)`); the companion takes ONE lock only while streaming AND over Wi-Fi (no extra: the
+  phone's USB state decides). `streaming` itself is unchanged (media volume). MIN_VERSION 40.
+- **2.1.27 (2026-12-10), kite-shell 2.1.22:** Task view holds a hidden taskbar up while it is open
+  (`autohide.hold("taskview")`), its desktop strip and click-catching backdrop lifted by the bar's room
+  (`taskview.bar_lift`). The Mac layout (Part 2 of docs/notes/taskbar-hide-and-mac-layout.md) was built and
+  then dropped by the owner the same day; nothing of it is in the tree.
+- **2.1.26 (2026-12-10), kite-shell 2.1.21:** the taskbar hides only for the focused maximised window (new
+  `maximized` mode; `overlap` follows the focused window too), a bottom-edge swipe brings a hidden bar up, and
+  Settings' four-way "Hide the taskbar"; see "Taskbar: hide only for a maximised window" below.
+- **2.1.25 (2026-12-10), kite-shell 2.1.20, kite-phone 1.2.10, kite-system 1.5.7, kite-storage 1.3.3, plug-ins
+  0.5.22:** Waydroid dropped (kite-android retired by kite-update), the on-screen keyboard's taskbar button, lock
+  and login keyboard, key sounds and closing order, kite-rotate's turn animation, the camera upright on a turn,
+  and KiteOS Phone's touch fix; each has its own section below ("KiteOS Android Subsystem: removed" onwards).
+- **2.1.24 (2026-12-10), kite-shell 2.1.19:** App Centre showed a placeholder for KiteOS Android Subsystem: its
+  KITE_EXTRAS icon (and every kite-android .desktop) is `waydroid`, which only Waydroid's own package ships. The
+  KiteOS theme now draws `kite-android` (artwork/icons/kite-icons.py: a slate phone, green screen, 2 x 2 white app
+  tiles; no Android robot or logo; inside the 108-unit frame's 27–81 box) with `waydroid` as its alias, so it shows
+  before and after installing. Regenerated with `kite-icons.py ... --copies`; a fresh run equals the theme.
+- **2.1.23 (2026-12-10), kite-shell 2.1.18 + kite-phone 1.2.9:** (1) the phone's sound stayed on the earbuds after
+  switching to the speaker. scrcpy (static SDL 3.4.18) opens the default output by its name, so its stream carries
+  `target.object = <sink>`; WirePlumber 0.5's lutils.checkFollowDefault would give it `target.node = -1` (follow the
+  default, as PulseAudio did), but only when the linked target IS the default node, and KiteOS's smart filters
+  (kite.headphones.input, kite.speaker.input) sit in between, so the check never matched; SDL itself never migrated
+  (watched with pactl: the stream stayed pinned after the default changed). kite-shell ships
+  /usr/share/wireplumber/scripts/kite/follow-default.lua (a select-target hook before
+  linking/find-defined-target: an audio stream whose own target names the real default, via
+  lutils.findDefaultLinkable, gets target.node -1 in the default metadata; skips node.link-group filters,
+  dont-move, dont-reconnect and streams with a target already in the metadata) and
+  wireplumber.conf.d/60-kite-follow-default.conf, which adds it as a WANT of policy.standard through
+  wireplumber.components.rules (a profile "optional" entry loads nothing unless wanted; "required" would stop
+  WirePlumber on a script error). Tried live: Buds → speaker → Buds, the phone followed both ways through the
+  filters. Note `pw-metadata 0` lists only subject 0; use `pw-metadata -n default <id>`. (2) KiteOS Phone ›
+  Phone settings › Connection › "Restart the phone link": `systemctl --user restart kite-phoned.service` through
+  Gio.Subprocess (async), the button busy for ~3 s after; the bus proxy follows the new agent. Tried live.
+- **2.1.17 (2026-12-09), audit follow-ups (owner's picks), kite-shell 2.1.16; built by four parallel helpers, each
+  tried live by the owner:** (1) Screenshot records video: kiteapps/screenrec.py builds `setpriv --pdeathsig INT --
+  wf-recorder [-g geometry] -c h264_vaapi -d /dev/dri/renderD128` (software `libx264 -p preset=veryfast -x yuv420p`
+  only if VA fails in the first piece's first 5 s), `--audio-backend=pulse --audio=<sink>.monitor|<source>`, `-r 30` in
+  Battery saver; Pause = SIGINT (piece-NNN.mp4 in a hidden ".<name>.parts" folder beside the target), Resume = same
+  command, Stop joins with GStreamer `splitmuxsrc ! h264parse/aacparse ! mp4mux` (no re-encode; one piece is renamed);
+  two StatusNotifierItems (Pause/Resume, Stop) on private bus connections while recording, plus the notification
+  with Stop. wf-recorder 0.5 has no pause of its own. (2) Preview: Blur/Pixelate marks (coarse grid, ≥14 px cells),
+  Straighten (−45..45°, largest upright rectangle), Warmth and Sharpen (per-channel LUTs, unsharp mask, no numpy),
+  Filters; under ~820 px Rotate right and Flips leave the markup bar (Flips are in the right-click menu); see
+  docs/PREVIEW.md. (3) Files: kitefiles/udisks.py (UDisks2 2.10 over D-Bus, the safety rule `drive_access`: the
+  system disk and anything holding /, /boot, /boot/efi, /home, /usr, /var, live medium or active swap = Properties
+  only; removable mounted only under /media = plain confirm; internal with nothing mounted = polkit admin + typed
+  model name for destructive actions) and drivetools.py (Format drive/partition, Partitions window, New, Delete,
+  Resize — FS then partition when shrinking, partition then FS when growing; greying from Manager.CanFormat/CanCheck/
+  CanRepair/CanResize — Check and repair, Eject, Properties); the sidebar's Devices is a tree, unreadable drives show
+  their reason. vfat resize needs libblockdev-tools' vfat-resize (not only libparted-fs-resize0t64); exFAT cannot be
+  resized. Tried on the owner's Kingston stick (the KiteOS ISO on it, wiped with his yes). (4) Settings > Troubleshoot:
+  kitesettings/journal.py (journalctl JSON, -b 0/-1, priority 3/4/7, app filter, search; system messages through
+  `pkexec journalctl` once per read, org.kiteos.journal.policy auth_admin without keep: journalctl can also vacuum),
+  report.py (zip on the desktop; Scrubber removes home path, names, host name, serials, MACs, SSIDs, machine id),
+  problems.py (the views). (5) "Sign out" stops xdg-desktop-portal-gtk first (quick.before_session_end_command): the
+  user manager outlives the session and the portal otherwise ends "failed" ("Error reading events from display:
+  Broken pipe"); the safety screen's sign-out is unchanged. Depends added: wf-recorder, gstreamer1.0-plugins-bad,
+  dosfstools, exfatprogs, e2fsprogs, ntfs-3g, libblockdev-tools; ISO lists: wf-recorder (desktop), ntfs-3g and
+  libblockdev-tools (base). Secure Boot on the Fujitsu stays off (firmware in Setup Mode, and Debian's lockdown
+  stops hibernation). Battery: nothing new runs while idle; recording costs one wf-recorder (hardware H.264, frames
+  only on screen changes); the System log reads only on demand.
+- **2.1.16 (2026-12-09), the audit after 2.1.15:** PipeWire, WirePlumber and pipewire-pulse still ran SCHED_OTHER,
+  nice 0 with rtkit installed. PipeWire 1.4's module-rt asks org.freedesktop.portal.Realtime first and falls back
+  to RealtimeKit only when the portal is missing; xdg-desktop-portal 1.20.3 answers "Realtime error: Could not get
+  pidns for pid N: Could not fstatat ns/pid: Not a directory", so RealtimeKit is never asked (a throwaway
+  `pipewire -c` with `rtportal.enabled = false` got nice -11 from RealtimeKit; with the portal, 0). Debian grants
+  the limits to @pipewire (pipewire-bin's /etc/security/limits.d/25-pw-rlimits.conf); KiteOS accounts (Calamares
+  defaultGroups, Settings' AccountsService CreateUser) are not in it. kite-shell 2.1.15:
+  /etc/security/limits.d/25-kite-sound.conf gives uids 1000:59999 rtprio 95, nice -19, memlock 4194304 (Debian's
+  values), applied by pam_limits in /usr/lib/pam.d/systemd-user, so only from the next start of the user's
+  systemd manager (a restart; the manager can outlive a sign-out). module-rt then sets real-time directly, no
+  portal or RealtimeKit needed. Not yet seen working on the device (needs the restart). The session-log filter
+  also drops Wayfire's command plug-in lines "The option command/(repeatable_|always_|release_)?binding_X is
+  neither specified nor has a default value" (it looks up every binding kind for each command at each reload;
+  758 → 236 lines on the Fujitsu). Other audit findings (Secure Boot off on the Fujitsu, charge limit unset at
+  87 % battery health, s2idle vs deep, an i915 intel_pps_vdd_on_unlocked warning, thermald's "Unknown group
+  power", alsa-utils' 90-alsa-restore.rules GOTO) were reported to the owner, not changed.
+- **2.1.15 (2026-12-09), the Fujitsu (chassis 32, detachable, Wacom touch + pen):** (1) touch did not turn with
+  the screen: tablet.py maps touch/pen to the built-in output (`[input-device:NAME] output`) while rotating and
+  wlroots 0.18 turns mapped touch/tablet input by the output transform (wlr_cursor.c apply_output_transform), but
+  Wayfire 0.9 applies `output` only in refresh_device_mappings (a device or output added, and only once RUNNING),
+  never on a config reload; plug-ins 0.5.18: kite-touch maps every touch and tablet device itself on
+  reload_config_signal, input_device_added_signal and output_layout_configuration_changed_signal (and once after
+  start). (2) No on-screen keyboard on detaching: intel-hid creates "Intel HID switches" (SW_TABLET_MODE) only at
+  the first detach, after the shell looked; the chassis fallback (no keyboard) never fires because the AT keyboard
+  always counts. kite-shell 2.1.13: tablet.SwitchScan watches /dev/input (inotify) when no switch was found at
+  start and hands a new switch to SwitchWatcher (Part.switch_appeared). Neither was tried on the device before the
+  release (no plug-in build tools on the Fujitsu; the owner chose to release directly). The first v2.1.15 tag's
+  debs job failed (kite-touch.cpp needed <wayfire/input-device.hpp>); the tag was moved. Also in 2.1.15:
+  mesa-vulkan-drivers on the ISO (kite-base list) and in kite-shell 2.1.14's Depends (owner: Claude desktop logged
+  that Vulkan would not start; ~131 MB), rtkit (RealtimeKit for PipeWire's audio threads) and at-spi2-core (the
+  accessibility bus), the owner's "include everything". kite-session passes the session's output through a
+  named pipe and one grep that drops Wayfire 0.9 / wlroots 0.18's harmless floods: "Cannot map device ... not
+  found in this cursor" (Wayfire's refresh_device_mappings tries every keyboard and switch) and "A configure is
+  scheduled for/sent to an uninitialized xdg_surface/wlr_layer_surface_v1" (Wayfire configures before the first
+  commit). Fixing those in Wayfire itself would need a patched Wayfire.
+- **2.1.14 (2026-12-09):** KiteOS Phone removed (App Centre, purge at 00:57) left kite-phoned running from its
+  deleted files and the Phone tile in Quick settings (it showed for any paired phone; the pairing stays in
+  ~/.local/state/kite/phone). kite-phone 1.2.3: DEBIAN/prerm stops every signed-in user's agent on
+  remove/deconfigure (`systemctl --user --machine=USER@.host stop`), DEBIAN/postinst try-restarts a running one
+  after an install or update (nothing did; it kept the old code). kite-shell 2.1.12: phonelink.paired (used by
+  the taskbar and Quick settings) also needs /usr/lib/kite/phone/kite-phoned.
+- **2.1.13 (2026-12-09):** at the owner's word ("better for app streaming via Wi-Fi capped as before") kite-phone
+  1.2.2 drops 2.1.9's Wi-Fi levels (WIFI_LEVELS / wifi_level, up to the cable's 60 fps / 16 Mbit/s / 256 kbit/s)
+  and restores the 2.1.8 Wi-Fi rules: the power mode's 30 fps (20 on a poor link: under 20 Mbit/s or 5 % loss),
+  2-6 Mbit/s from a tenth of the phone's sending speed, never over the mode's most (4 in Balanced, 8 on mains),
+  2 less on a jittery link (over 100 ms or 2 % loss), sound 128 kbit/s (64 poor). The cable keeps 60 / 16 / 256,
+  Battery saver 15 fps / 2 Mbit/s; the jitter buffer and the measuring before each window are unchanged.
+- **2.1.12 (2026-12-08, late night):** the Sharp Sense 10 on the Fujitsu's USB-C port stayed on Wi-Fi with the
+  cable in. Three causes: (1) the port gives 3 A and the phone says "AC powered", so the companion's onUsb (battery
+  EXTRA_PLUGGED) called it a charger and kept USB debugging off; companion **1.0.28** also counts the sticky
+  `android.hardware.usb.action.USB_STATE` connected + configured (only a host configures the phone's USB) and
+  looks again 5 s after plugging in (MIN_VERSION 28); (2) TLP's USB autosuspend (2 s) kept dropping the phone off
+  the bus (udev add/remove every 2-3 s, adb offline/authorizing): kite-system 1.5.5 sets `USB_EXCLUDE_PHONE=1`
+  (TLP keeps MTP/adb/PTP devices awake); (3) kite-phone 1.2.1: when the phone's serial changes (Wi-Fi to cable or
+  back) the sound scrcpy, the events stream and the clipboard bridge restart on the new one (they stayed on
+  Wi-Fi and the sound stuttered), and the sound has `--audio-output-buffer=10`. Diagnosed with `udevadm monitor`
+  and the phone's logcat (`UsbFfs: connection terminated`, `libusbconfigfs`).
+- **2.1.10 (2026-12-08, night):** companion **1.0.27** pinned (MIN_VERSION 27). kite-phone 1.2.0
+  (`kitephone/extras.py`, `library.py`, `pages.py`): the phone's notifications as KiteOS notifications (the
+  companion is a NotificationListenerService allowed over adb with `cmd notification allow_listener`; one idle
+  `adb exec-out content read --uri .../events` carries a JSON line per notification and each ringer change;
+  closing a card here dismisses it on the phone, its no-typing buttons press the phone's); the clipboard both
+  ways (the companion's ClipBridge run as adb's shell by `app_process` from its APK, plus `wl-paste --watch`;
+  echoes and password-manager copies are not sent); Ring / Vibrate / Mute set by the shell's `cmd audio
+  set-ringer-mode` (an app's silent turns Do Not Disturb on; the shell's is a plain mute) and vibrate while
+  connected (the companion puts the ring back itself when the computer goes); Phone app tabs Apps / Photos /
+  Files / Manage (photos and app lists read through the companion's provider, files listed with `stat`, moved
+  with adb pull/push; drags out copy into ~/.cache/kite/phone first; GTK list rows get no clicks of their own:
+  presses, right-clicks and drags go through the list); several phones, one in use (settings "active",
+  `SetActivePhone`, the agent lists the active phone first so the taskbar and Quick settings follow it). The
+  companion shows the KiteOS lock at once on connect, holds a dim screen lock while connected so Android's
+  timeout never locks the phone, closes the lock on disconnect. kite-shell 2.1.10: Phone tile and Phone page in
+  Quick settings (the link on/off; choose the phone); notification cards on the OVERLAY layer (TOP under a
+  full-screen app) and never hidden for a pop-up; a replaces_id from before a shell restart no longer
+  overwrites another app's notification in the list (the agent also forgets its ids when the notification
+  service changes hands). Found on the way: the phone status read failed whenever nothing played (grep's exit
+  code; the command now ends with `true`); the phone is reachable under two adb names and the agent moves
+  between them, so the Phone app's pages keep the same phone across names. Battery: three idle processes while
+  a phone is connected (events, clipboard bridge, wl-paste), none with the phone away or Phone off. Not tried
+  on the phone: a notification's buttons, closing one here, install / uninstall / Save APK in Manage.
+- **2.1.9 (2026-12-08, evening):** companion **1.0.26** pinned (MIN_VERSION 26: wallpaper provider, MIRROR
+  broadcast). kite-phone 1.1.2: the phone's sound is one scrcpy of its own for the whole connection
+  (sessions.sound_args, retried every 30 s while the phone is locked); the phone drawn with its wallpaper and a
+  click (or Start's "Phone screen", `phonectl screen`) mirrors its own screen with the lock away (MIRROR on/off);
+  now playing from `dumpsys media_session` with the status (MediaKey; a closed window pauses its own music);
+  Wi-Fi levels up to the cable's 60 fps / 16 Mbit/s / 256 kbit/s (sessions.wifi_level), the link measured
+  just before each window with low-latency Wi-Fi on; protected (DRM) videos: a logcat watch on InputDispatcher
+  sees DROP_INPUT, the app's task moves to display 0 (`am display move-stack`, lock away) and back when its
+  window is no longer SENSITIVE_FOR_PRIVACY (checked every 2 s, 15 min at most); fps from `--print-fps` (scrcpy
+  run by `stdbuf -oL`: its stdout into a pipe was 4 KB-buffered). kite-shell 2.1.9: taskbar drag to arrange
+  (taskbar.arranged_pins), now playing in Quick settings, Screenshot on Area. Plug-ins 0.5.17: no fit switch on
+  the mirrored screen. Battery saver caps phone windows at 15 fps / 2 Mbit/s whatever the link.
+- **Released 2026-12-08:** KiteOS **2.1.5** (kite-phone 1.1.0 with companion 1.0.25 pinned, kite-shell 2.1.5,
+  plug-ins 0.5.16; the first tag's tests failed on curl and a 0.5.15 check, it was moved twice before it
+  passed) and **2.1.6** (kite-phone 1.1.1: a window closed here closes the app on the phone, `am stack
+  remove`). Afterwards the Fujitsu was **put back to 2.1.4** at the owner's word: kite-shell 2.1.4, plug-ins
+  0.5.15, kite-phone purged with its pairing, settings, adb keys and the five packages it pulled in; the
+  phone's companion and its pairing entry are for the owner to remove on the phone. Next: update the
+  Fujitsu with `kite-update` to 2.1.6 and pair again. Open: draw KiteOS's own network-cellular-* icons
+  (they come from Adwaita now); Phone Link Photos/notifications tabs; a 5 GHz link for smooth streaming.
+
+- **2026-12-08 round (Fujitsu, Infinix HOT 60 Pro+, Android 16; kite-phone 1.1.0 still unreleased):**
+  - Status: `GetPhoneStatus` (battery, Wi-Fi, mobile, link; `kitephone/status.py`), shown as an Android-style
+    pill beside the phone's name in the Phone app and as a row at the top of Quick settings (kite-shell 2.1.5,
+    hidden when not connected); read only while one of them is open.
+  - Launch window `kite-phone-splash` at the app window's size; the app's window takes its place (Wayfire IPC).
+  - Reconnect: the phone's last address is remembered; an away phone is looked for after 3 s, then every 15 s,
+    by announcement and address; **Reconnect** button / `phonectl reconnect`. A restarted adb server did not
+    hear the announcement again (Wireless debugging stayed on).
+  - Cable: USB debugging is switched on over Wi-Fi (`adb_enabled`), so plugging in moves to the cable;
+    *Use the cable when it is plugged in* and **Switch to Wi-Fi** (`adb tcpip`) in the Phone settings.
+  - Streaming adapts per window (`sessions.stream_profile`, `audio_settings`): H.265 where the phone has a hardware
+    encoder (fallback H.264), 30 fps on Wi-Fi, bit rate from the link speed, buffer = measured jitter (6 pings),
+    audio 64/128 kbit/s; cable 60 fps, 16 Mbit/s, 256 kbit/s. Companion 17+ holds a low-latency Wi-Fi lock while
+    streaming. The busy 2.4 GHz network (duplicate packets) is the main limit.
+  - Display: the phone's own screen (1080x2400/420) with the video scaled by `--max-size`, no `--flex-display`:
+    apps like TikTok size themselves by the main screen, and another density made them 2-2.5x too big.
+    `SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1`: windows in real pixels (they were stretched 125 %).
+  - Up/Down: Android gives keys injected by scrcpy to no accessibility service, so the companion's key filter
+    never fired; compositor plug-in **kite-phone-keys** (kite-wayfire-plugins 0.5.16) turns them into a wheel
+    step in phone windows; the **Back** button kite-decor now draws on a phone window's title bar ends there as
+    a right click (scrcpy's Back). The phone's icon sits in the taskbar's status pill (kiteshell/phonelink.py,
+    dimmed while away; no polling). Built on GitHub, not yet tried.
+  - Companion (iwankurnia/kite-phone-companion, Compose + Material 3): **1.0.25 released** and pinned in
+    `scripts/phone-tools.conf` (MIN_VERSION 25); KiteOS 2.1.5 ships kite-phone 1.1.0 with it.
+- **Later on 2026-12-08 (same machine):**
+  - Each phone app **follows its window** by default (`--flex-display` at the phone's density scaled to the
+    window: 432 px at 168 dpi = the phone's 411 dp) or keeps **the phone's own size** (the earlier way, for
+    apps like TikTok). Per package in `~/.config/kite/phone-fit`; the switch on the title bar (kite-decor,
+    left of minimise) runs `phonectl fit APP-ID` → `ToggleFit`, which reopens the app. Back on the title bar
+    works since kite-phone-keys sends its right click after the click on the bar is over (an idle call);
+    kite-decor decides Back again when the app id comes after the frame. Plug-ins 114ad2a installed here.
+  - Taskbar: the phone left of Wi-Fi only while connected, with its response time (one ping every 30 s while
+    connected, "USB" on a cable); taskbar and Quick settings never start the agent (DO_NOT_AUTO_START).
+  - Loading window: kite-decor's bar drawn in GTK (Back, title on the left).
+  - Start: sticky section titles (pinned copy over the list, full width, line and soft shadow), 10 pt bold.
+  - Companion 1.0.21-1.0.23: **debugging on demand** (USB and wireless on at a remembered Wi-Fi, a computer's
+    USB cable or the tile; off when no computer comes within 15 min, 10 min after it lets go, or with no Wi-Fi
+    and no cable); several icons in one read (`icons/a+b+...`; the agent falls back to one a read).
+    The off path is being tried on the Infinix (2026-12-08, 03:20-03:50): reading the companion's state
+    reopens debugging, so a test must not read it.
+  - Phone app laid out like Windows 11's Phone Link: the phone in a column at the left (drawn phone, name,
+    status, link, Reconnect, apps open here, Phone settings), its apps at the right. Photos and notifications
+    as tabs are the next step, not started.
+
+- **1.1.0 (owner, 2026-12-07): scrcpy and adb inside the package.** `scripts/fetch-phone-tools.sh` (run by
+  `build-packages.sh`) fetches the release pinned in `scripts/phone-tools.conf`, checks its SHA-256 and puts
+  adb, scrcpy, scrcpy-server, the licence files and a README into `/usr/lib/kite/phone/tools` (gitignored). The
+  package is amd64 now. Gone: `kite-phone-tools`, its polkit action, the Phone app's Install page and
+  `phonectl install-tools`. `build.sh` keeps kite-phone off the ISO (live-build installs everything in
+  `packages.chroot`; the 2.1.4 ISO still carries kite-phone 1.0.0). scrcpy's adb is Google's prebuilt
+  platform-tools binary, redistributed as scrcpy's own release does. App Centre cannot list kite-phone (it reads
+  AppStream); installing is the .deb from the release, then kite-update keeps it current.
+
+Android phone apps as KiteOS windows through scrcpy. Plan, decisions and status:
+[phone/PLAN.md](phone/PLAN.md) §3b. User guide: [phone/USING.md](phone/USING.md). The companion APK project is
+`Code\Personal\kite-phone-companion` on the Windows laptop: version 2, not in git yet.
+
+- **Tested:** in the VMware VM against the Android 17 emulator. Locked phone kept awake, screen-off, keyboard,
+  launchers following the connection, settings page. 75 unit tests pass. Not yet tried on a real phone or on
+  the Fujitsu.
+- **Battery:**
+  - Computer: while a phone is paired, the agent (one Python process) and an idle adb server stay running.
+    adb reports device changes; nothing polls.
+  - Keep-awake: one adb call every 2 minutes per phone with windows open.
+  - Windows: scrcpy decoding, at 15 fps and 2 Mbit/s in Battery saver.
+  - Phone: video encoding, and the screen stays awake. "Turn off the phone's screen" keeps the panel dark.
+  - Measured on nothing real yet; only the device can tell.
+- **Known issues:**
+  - On VMware's vmwgfx, Wayfire/Xwayland refuses scrcpy's dmabufs. The agent uses Mesa's software OpenGL there
+    (`sessions.py`, the GPU driver table).
+  - Android Studio's adb competes for a USB phone.
+  - The phone's power button puts it to sleep, and the windows go black.
+  - After a phone restart nothing opens until the first unlock; the agent says so.
+
+## KiteOS Android Subsystem: dropped again (2026-12-18 evening, 2.4.3, not released)
+
+The owner uninstalled it from the Fujitsu after the first real set-up and an ARM try (TikTok still "not supported" in
+Aurora: its anonymous sign-in keeps the device profile from before ARM), asked for the leftovers to go, then "also drop
+kite-android". Done as on 2026-12-10; the code (kite-android 1.2.1, the held builds, the window-service patches, the
+tests, docs/android) is in git at tag **v2.4.2**; the sections below describe it.
+
+- **kite-system 1.5.13:** `RETIRED = {"kite-android": ...}` again, `EXTRAS` without it; `retire()` purges it together
+  with the nine held packages still present (`HELD` stays, now "what a retired part ran on"), then what --add brought,
+  the backports source, the leftovers and its cached files. `--remove kite-android` is still accepted (retired parts),
+  `--add` refuses it. Held packages are no longer offered as new or in Debian's place (`NEEDED_BY`/`TAKES_PLACE_OF`
+  no longer take them).
+- **kite-update --remove clears its cache (kite-system 1.5.13):** `forget_cached` takes the part's and its held
+  packages' files out of `/var/cache/kite-update/current` (and their checksum lines) once dpkg no longer knows them;
+  `retire()` does it also for a part removed before it retired (the Fujitsu's App Centre removal left 1.9 MB there).
+  The test helper `ku_py` now sandboxes `CACHE` and `LEFTOVER_ROOT` too (it had reached the real cache; refused as a
+  normal user).
+- **Back to the 2026-12-10 state** (files restored from 7fff154): kite-storage 1.3.11 (App Centre), kite-shell 2.1.64
+  (polkit agent name, kite-android/waydroid icons gone), kite-phone 1.3.21 (no Waydroid filter in adb.py),
+  build.sh / build-debs.sh / build-packages.sh / build-patched.sh (nothing patched), .gitignore, tests/run-all.sh.
+  Removed: packages/kite-android, patches/ (all of it), scripts/android-packages.list, scripts/build-android-windows.sh,
+  docs/android, tests/shell/test_android.py. Kept: the workflow's "~" renaming (2.4.1) and kite-update's name handling.
+- **The Fujitsu, cleaned by hand the same evening:** the ten cached .debs and their checksum lines; `binder_linux`
+  stays loaded until a restart (it cannot be unloaded). Kept: android-udev-rules and android-sdk-platform-tools-common
+  (kite-phone's adb), the installer's trixie-backports lines in /etc/apt/sources.list.
+- **Tested:** tests/test-system.sh 420 passed, the 7 usual failures of this machine (root, theme copies); shell tests
+  of polkitagent, phone agent/extras, icons with the sandboxed stand-in runner.
+
+## KiteOS Android Subsystem: a set-up's download pauses with its window (2026-12-18, kite-android 1.2.1, not released)
+
+Owner, after the first real set-up on the Fujitsu (from 2.4.1): "when download this, pause it when I close the window and
+continue it when I reopen the window".
+
+- **Window open or closed:** kite-androidd watches the session-bus name the Android Subsystem's window owns
+  (`org.kiteos.AndroidSubsystem`, the Gtk.Application id; `MANAGER_ID`, `Gio.bus_watch_name_on_connection`). Only a
+  window that was open can close: the agent may start first (App Centre, androidctl, a moved variant) and then hears
+  "vanished" at once. No polling: D-Bus name-owner signals only.
+- **Pausing:** the agent cannot signal the root helper (pkexec), so it makes `$XDG_RUNTIME_DIR/kite-android/setup-pause`
+  (`paths.pause_file`); `helper.download` looks for `/run/user/<PKEXEC_UID>/kite-android/setup-pause` before it
+  connects and after every 1 MB block, raises `Paused`, keeps the `.part` and exits 75 (`helper.PAUSED`, step
+  "paused"). Only downloads pause (Android's images, its apps, Update, ARM); unpacking and `waydroid init` carry on,
+  so a window closed then pauses at the next download, if any.
+- **Remembered:** `paused_setup` in ~/.config/kite/android.json (args, erase, start_after, last progress); `Status`
+  has `paused`; the state goes back to unset (or stopped for a paused Update), so the agent still ends when idle.
+  The window shows the set-up page for it ("Download paused: Android, 143 MB of 847 MB.") instead of Set up Android.
+  The window's opening carries it on (`resume_setup`, the same arguments; the Range resume continues the .part).
+  A quiet notification says it paused. Another Setup/Update/Erase replaces a paused one.
+- **Password:** polkit's `auth_admin_keep` asks again if the window reopens after 5 minutes; refused = the record is
+  cleared and Set up Android carries on from the .part anyway.
+- **Battery:** nothing new runs; the helper's check is a stat per downloaded megabyte.
+- **Tested:** tests/shell/test_android.py (4 new: download pause and resume from the .part, the helper's exit,
+  the agent's pause/remember/resume through a new agent, a window closed with no set-up). Run with a sandboxed
+  stand-in runner (no pytest on the Fujitsu): 86 passed, `test_manager_pages_draw` fails the same without the change
+  (the real Android Subsystem window was open, so the test's app was a remote instance). NOT tried on the device yet.
+
+## KiteOS Android Subsystem: everything it runs on held by KiteOS (2026-12-18, branch `wip/kite-android`, NOT released)
+
+Owner: "include waydroid and other component that in kite-android to kite os repo, since we dont want new release
+will break the one that we've work on"; then also lxc and bindfs.
+
+- **Held packages** (`scripts/build-patched.sh`, list in `scripts/android-packages.list` and kite-update's `HELD`):
+  Debian's source at the version tried, fetched from snapshot.debian.org by the SHA-1 of each file in
+  `patches/<source>/SOURCE` (snapshot keeps every version for good), built as kite-* packages that Provide, Conflict
+  with and Replace Debian's: kite-waydroid, kite-python3-gbinder, kite-libgbinder1, kite-libglibutil1 (all from
+  trixie-backports), kite-lxc, kite-liblxc1t64, kite-liblxc-common, kite-bindfs, kite-libfuse2t64 (trixie). Built in
+  order, each one's -dev packages installed for the next. Not on the ISO (build.sh removes them). `fuse` itself is
+  fuse3's, part of every KiteOS install, so not held.
+- **kite-update (kite-system 1.5.11):** `--add kite-android` fetches the part and all nine from the same release and
+  installs them in one apt call (refuses if one is missing); updates keep them (NEEDED_BY); `--remove` purges them
+  with it. They take the place of Debian's packages (TAKES_PLACE_OF) only where kite-android is installed, never a
+  person's own lxc or bindfs. BACKPORTS is empty; `drop_old_backports` (in `finish`) takes away the backports source
+  and pin an earlier `--add` wrote, once the held packages are in; only files carrying kite-update's own mark.
+- **kite-android** depends on the nine by name (>= the held versions).
+- **Window service source:** never in the repository (no licence, and the repository is public). The build fetches
+  the pinned commit from the author's repository; `scripts/build-android-windows.sh --vendor` makes a local copy in
+  `third_party/waydroid-app-displays/` (git-ignored), which the build then prefers, so a computer that has built it
+  once keeps working if the author's repository goes. On 2026-12-18 the copy was committed while the repository was
+  private for a few hours; the owner then chose public releases from this repository again, and `wip/kite-android`
+  was rewritten so that no commit has it (a separate public releases repository, kite-os-releases, was tried the
+  same afternoon and dropped).
+- **Audio:** the microG step sets Android's `sound_effects_enabled` to 0; with the restart after it, Android's audio
+  stands by when nothing plays (measured: before, its stream ran all the time, audio service ~27 % of a core and
+  PipeWire ~12 %; after, no stream at all).
+- **Hidden-screen pages:** `patches/android-windows/02-hidden-screen.patch` (see its header): visible standard
+  tasks on display 0 are moved (`moveRootTaskToDisplay`) to their app's window or a new one, on the task events
+  the service already gets; off while Waydroid shows display 0 itself (`waydroid.active_apps`), or with
+  `persist.waydroid.hidden_screen_windows=false`. Logs under `waydroid-app-displays`, "hidden screen".
+- **Tried in the VMware VM (2026-12-18):** a normal kite-update from the installed 1.5.11 against a pretend release
+  built from the local .debs (`/root/update-local.py`): the first pass installed kite-system and kite-android, the
+  re-run swapped all nine Debian packages for the held builds, said "Debian's backports are no longer used",
+  removed the backports pin; the three services stayed off; Debian's leftover "rc" entries purged with the
+  kite-* builds' settings files intact (now done by `purge_replaced`). Android on kite-waydroid: Aurora in its
+  window; `am start` of Settings on display 0 got its own window in 0.1 s ("moved task 39 to display 3"); no
+  Android sound stream in PipeWire. Shell suite 2761 passed on a clean copy.
+- **Fixed in 2.4.1 (kite-system 1.5.12, 2026-12-18):** the first real `--add` (App Centre, the Fujitsu, from
+  2.4.0) failed with "kite-waydroid_1.6.3+ds-3.bpo13+1+kite1_all.deb: checksum does not match". GitHub turns "~" into
+  "." in a release file's name, while kite-packages.sha256 kept the build's `3~bpo13` names; the bytes matched. Also
+  latent: `plan` compared the served `3.bpo13` with the installed `3~bpo13`, which dpkg sorts as newer, so every
+  update would have offered the held packages again. kite-update now keys the sums by the served name (`asset_name`),
+  `file_version` maps "~" to ".", and `plan` compares in that form; the workflow names the files that way before
+  hashing. All ten files of 2.4.0 verified with the fix (download and checksum, no install).
+- **Not tried:** `--add` of the held packages from a real release, CI's build of them (build-debs.sh in the
+  workflow's container), the ISO build leaving them out, a real computer.
+
+## KiteOS Android Subsystem: back, with KiteOS windows (2026-12-18, branch `wip/kite-android`, NOT released)
+
+The owner dropped it on 2026-12-10 and asked for it back on 2026-12-18 ("yes, bring kite-android back on a separate
+branch"), after a day of tests on the Fujitsu. Decisions: [android/PLAN.md](android/PLAN.md#decisions-2026-12-18). The
+section below this one describes the parts that did not change; tests and measurements of the day are in
+`~/Project/Personal/kite-android-test/NOTES.md` on the Fujitsu.
+
+- **Packages:** kite-android 1.2.0; kite-system 1.5.11 (`--add` offers it and writes the backports source again,
+  `RETIRED` is empty but stays); kite-storage 1.3.10 (App Centre); kite-phone 1.3.20 (never takes Android for a phone);
+  kite-shell 2.1.63 (icon, in the 2026-12-15 style).
+- **App windows** (`kiteandroid/windows.py`): a service inside Android gives each app a display and a Wayland window.
+  `prepare` (root, before every start) puts it into Waydroid's overlay (`vendor/kite`, `vendor/etc/init`), so an updated
+  package takes effect at the next start. Android's init copies the library to `/data/kite-android`. The agent sends
+  `launch PACKAGE [action=A data=URI] -- TITLE` to `control.sock` there; no answer within 12 s: Waydroid's own window.
+  App info and store links open in a window too. `multi_windows` is `false` with the service (in Waydroid's
+  multi-window mode video areas are empty), `true` without.
+- **The service has no licence** ([patches/android-windows/README.md](../patches/android-windows/README.md)): run
+  `scripts/build-android-windows.sh` before `scripts/build-packages.sh`. A .deb with it must not go on a public release;
+  build.sh and the release workflow do not build it, so a release made as today has Waydroid's own windows.
+- **With microG**: pins for microG 0.3.18, its companion, GsfProxy and Aurora Store 4.8.4 in `images.conf`; installed at
+  the first start, then `kite-android-run microg` grants a fixed list of permissions.
+- **Measured on the Fujitsu** (i5-1145G7, Iris Xe; Waydroid 1.6.3 with these images and this service, before they were
+  in the package): Android ready in 10.6 s; pause and wake 25 ms each, 0 % while paused; about 1.0-1.3 GB; YouTube in its
+  window 30.0 fps, 76-84 % of one core for all of Android; a still app 1.6 %. Battery: the rule did not change, nothing
+  runs without an open window; watts not measured.
+- **Tested:** tests/shell/test_android.py (63), both suites with the same failures as v2.x. The service's windows, App
+  info and a store link through this branch's `windows.py` on the Fujitsu.
+- **Battery, the service's own cost:** while Android runs it looks at Android's task list every 3 s
+  (`kTaskPollMs` in waydroid-app-displays) to close windows whose app ended; nothing when Android is paused or stopped.
+  Video is decoded in software (OMX.google.*, about a third of a core of the 76-84 % above): no VA-API in this image.
+- **Who gets KiteOS windows:** the first account only (Android's system user, uid 1000, owns the service's socket);
+  others get Waydroid's, and the Android Subsystem says so (`windows` in Status: kiteos, missing, account).
+- **Follow-ups done the same day (audit, 2026-12-18):** kite-update clears Waydroid's leftovers after `--remove`
+  (`LEFTOVERS`, `clear_leftovers`, only once their Debian package is gone, a tree only when it holds nothing but
+  Python cache); adding microG to Android only keeps the images (`pins.same_images`); the set-up's apps are recorded
+  per person and pinned updates installed at the next start (`pins.due_apps`, `apps` in installed.json and in
+  ~/.config/kite/android.json); the window kind shown in the Android Subsystem; App Centre text; build-packages.sh says
+  which kind it builds; the release notes (folded into `docs/release-notes/2.4.0.md`); tests for all of it, the
+  Android Subsystem's pages and the splash.
+- **Changed the same day (owner, after the VM run below):** With microG is the only choice (`pins.OFFERED`); Android
+  only and With Google Play are no longer offered or pinned (GAPPS image, F-Droid), and a computer set up with one
+  moves to With microG at the agent's next start (`migrate_old`, password once; Android only keeps its apps, Google
+  Play's are erased). The microG set adds **Morphe** 2.11.0 (`app.morphe.manager`, GPL-3.0, patches YouTube, YouTube
+  Music and Reddit on the device; its patching JVM has x86_64) and Morphe's own microG (**MicroG-RE** 7.6.2,
+  `app.revanced.android.gms`, which the patched apps need); not F-Droid. The `microg` step also turns on Google
+  device registration and Cloud Messaging on both microGs (their settings providers, `content update` as root)
+  and takes both off the battery limit; Android then **restarts once** (microG's wiki). `pins.due_apps`: an app this
+  person's Android has no record of is installed (it used to be recorded as there, which meant adding microG to
+  Android only, a second account and newly pinned apps never got the apps). **Restart** beside Stop and
+  `androidctl restart`: stops Android, starts it again with the apps (and Android's own screen) that were open or
+  being opened; with none open it only stops. KiteOS's password dialog names the agent "Android Subsystem"
+  (kite-shell `polkitagent.KNOWN`).
+- **Fixed the same day:** a stop's 30 s kill timer was never cancelled and killed the next Android (every Restart);
+  an Android that ended while starting left its 7-minute ready timer, which then stopped a later Android with "did not
+  start in time"; dropped opens (Stop, ARM switched on while starting) left their splashes up for 7 minutes.
+- **Tried in the VMware VM (2026-12-18, the installed KiteOS 2.3.27 VM, software graphics, Intel host):** the add
+  through kite-update's own `extra()` with the local .deb served in place of GitHub (backports pin, the three
+  services off); set-up With microG from the Android Subsystem; the overlay and init file as `prepare` writes them;
+  Aurora in a KiteOS window (title bar, tablet layout); start 52-58 s; an upgrade over a running Android (agents
+  restarted, container stopped, not frozen); Update Android fetching MicroG-RE and Morphe and installing them at the
+  next start; all four microG switches on; Restart (stop 2 s, back in 56 s with Aurora's window); the move from Android
+  only (apps and data kept, all six apps given, one restart). Seen: Morphe's launcher appeared only after Android
+  ran a while.
+- **NOT tested yet:** set-up from App Centre's button (it fetches from a release, and none has 1.2.0 yet), a move
+  from With Google Play (erases), Morphe patching an app, sign-in or push through microG, pausing with the new
+  windows over time, a second account; touch, pen, games in play, AMD, a real computer's graphics.
+
+## KiteOS Android Subsystem (2026-12-09, 2.x, opt-in package `kite-android`)
+
+Android 13 (LineageOS 20) apps as KiteOS windows through Waydroid 1.6.3. Planned with the owner the same day
+(decisions in [android/PLAN.md](android/PLAN.md), user guide [android/USING.md](android/USING.md), release-note
+[release-notes/2.1.18.md](release-notes/2.1.18.md)). Built on the Windows laptop (commit a08e344 on v2.x) and
+**released in 2.1.18** (2026-12-09); tried in the VMware test VM only, not yet on a real computer. Copy and paste
+between Android and KiteOS (Waydroid's clipboard through `pyshim/pyclip.py`) is built but was not tried end to end,
+so the release note leaves it out.
+
+- **Package:** `packages/kite-android` (1.0.0): the agent `kite-androidd` (user service, D-Bus
+  `org.kiteos.Android1`, ends after 2 idle minutes), the manager `kite-android` ("Android Subsystem"),
+  `kite-android-splash`, `androidctl`, two root helpers behind pkexec (`kite-android-setup`: download, checks,
+  `waydroid init`, erase, change; `kite-android-run`: prepare, share, release, android-id) with their polkit
+  actions, `pyshim/pyclip.py` (Waydroid's clipboard through wl-clipboard). The postinst disables Debian's
+  `waydroid-container.service` (and lxc-net/lxc-monitord on a fresh install with no other LXC containers; lxc.service
+  is a oneshot and stays); the preinst diverts Waydroid's own `Waydroid.desktop`; `binder_linux` gets
+  `devices=binder,hwbinder,vndbinder` from `/etc/modprobe.d/kite-android.conf`.
+- **kite-update 1.5.6:** `--add kite-android` adds trixie-backports for Waydroid's packages only (APT pin 500 for
+  them, -1 for everything else; if the computer already has backports, as Calamares installs do, only the pin is
+  written), records what it added and `--remove` purges exactly that and takes the source away again. A failed
+  `--add` also takes it away. `has_suite` reads one-line and deb822 sources and skips `Enabled: no` stanzas.
+- **Also changed:** App Centre (kite-storage 1.3.2) offers it under KiteOS extras; kite-phone ignores Waydroid's
+  adb device (`adb.py`); `build.sh` builds it but no package list puts it on the ISO.
+- **Images:** pinned in `/usr/share/kite/android/images.conf` (URL, size, SHA-256 from Waydroid's OTA feeds;
+  F-Droid 2.0.3 from F-Droid's index). To move to newer images, follow the comment at its top.
+- **Window behaviour (Waydroid's, read from its hwcomposer source):** each app task gets an `xdg_toplevel` as big
+  as Android's display, maximised by Waydroid, transparent outside the app, with the input region limited to the
+  app plus 15 px (Android 13 and later). Clicks beside the app reach the window behind it (checked in the VM).
+  Android draws its own caption (Back, minimise, maximise, close) instead of KiteOS's frame. The agent focuses an
+  already-open app's window through Wayfire's IPC when it is opened again, because Wayland windows cannot raise
+  themselves. Opening **Open Android** (the full UI) closes the separate app windows; that is Waydroid's design.
+- **Shared folders:** bindfs mounts over `/data/media/0/<folder>` made by `kite-android-run share` **after**
+  Android is ready (mounts made before the container starts are invisible to apps: Android 13's MediaProvider reads
+  through vold's `/mnt/pass_through` bind, and only later mounts propagate). Files Android saves are owned by the
+  user, `--create-with-perms=u=rwD,go=rD`.
+- **GPU:** by detection (`gpu.py`): software (Android reports ANGLE over SwiftShader) on VMware's vmwgfx, on
+  NVIDIA and with no render node; otherwise the render node Waydroid would pick, preferring the chip that drives
+  the built-in screen (`boot_vga`) so a second chip can sleep. Only software was tried (VM).
+- **Tried in the VMware VM (2026-12-09):** `--add` through kite-update (backports already there: only the pin);
+  set-up of Android only through the GUI (about 11 min at about 2.5 MB/s; images 1.83 GB + 0.56 GB, the download
+  cache cleared afterwards); first start ready in about 30 s (60 s another time), F-Droid installed; an app opens
+  from paused in about 0.84 s; closing the last window paused Android within about 12 s; installing an APK from
+  stopped 46 s with the launcher and icon in Start and on the taskbar; Android's network works; shared folders both
+  ways; raising an open app; clicking through beside an app. Start has the installed apps (F-Droid) with their
+  icons, Exec `androidctl open PACKAGE`. Memory with F-Droid open: about 1.8 GB used of the VM's 3.9 GB
+  (system_server 341 MB, systemui 314 MB, launcher3 314 MB, F-Droid 290 MB, settings 207 MB, surfaceflinger
+  196 MB). Disk: the images 2.3 GB in /var/lib/waydroid (via /var/lib/kite/android/images), Android's data
+  about 250 MB.
+- **Timers, measured in the VM:** last window closed → paused after 12-13 s (45 s when the app was opened less
+  than 45 s before: the launch grace) → stopped 5 min later (17:18:04 → 17:23:02); in Battery saver stopped 60 s
+  after pausing. While paused the container's cgroup used 0 µs of processor in 30 s (`cgroup.freeze` 1). Android
+  only set-up from a fresh add: 15 min, first start ready in 26 s with F-Droid installed by itself. Once, in an
+  earlier run, Android was woken 175 s after pausing and did not stop; a debug run
+  could not repeat it (screen off, screen on and mouse moves do not wake it). Watch for it on a real laptop.
+- **Change, Register, Erase, Remove (VM):** Change to With Google Play: 16.5 min (1.2 GB download, the vendor
+  image kept), first start 2.7 min, Google Play opens in its own window at "Sign in". Register… wakes Android
+  just to read the Android ID (`android-id` request; it pauses again afterwards) and opens the dialog by
+  itself; registering with a real Google account was not done. Erase: apps, data and Start entries gone, the
+  image kept. Remove: `kite-update --remove kite-android` purges the package, what `--add` brought (bindfs,
+  libfuse2t64, libgbinder1, libglibutil1, liblxc-common, liblxc1t64, lxc, python3-gbinder, waydroid), the
+  backports pin, the diversions, every user's Android data and the images. Fresh `--add` afterwards: Waydroid's
+  container service, lxc-net and lxc-monitord disabled; lxc.service (a oneshot) left.
+- **Found and fixed in the VM:** the postrm stopped half-way under `set -e` (a loop ending in a false `&&`
+  test), so dpkg left kite-android as "config files"; `kite-update --remove` then said "not installed" and left
+  Waydroid installed. Fixed in the postrm (and a sandboxed postrm purge test), and kite-update's remove now
+  purges a package dpkg still knows in any state (`present()`) and always finishes what `--add` recorded. The
+  root helpers wrote `__pycache__` into /usr/lib/kite/android, which kept the folder after a purge: they now set
+  `sys.dont_write_bytecode` and the postrm removes any left.
+- **Battery:** nothing of Android runs with no Android window open: the container is frozen (cgroup freezer, no
+  CPU) 10 s after the last window and stopped 5 min later (1 min in Battery saver), so its about 1.8 GB is freed.
+  The agent waits on Wayfire's view events (no polling) and ends 2 minutes after Android stops. Android apps never
+  run or notify in the background; that is the trade the owner chose. lxc-net (dnsmasq on lxcbr0) is switched
+  off on fresh installs; Waydroid brings its own network up only while Android runs. While an app is open the
+  cost is Android itself (about 1.8 GB of memory, and the processor for its rendering, in software on unknown
+  chips); only a real laptop can tell the watts.
+- **Known issues:**
+  - Closing the full Android window once (of three tries) crashed Waydroid's hardware composer
+    (`xdg_toplevel_handle_close`, null mutex in `hwcomposer.waydroid.so`), and SurfaceFlinger and system_server
+    with it; Android came back on FallbackHome and opened no windows until it was stopped and started again. It
+    is Waydroid's bug; USING.md tells the user to click Stop.
+  - Android's own title bar instead of KiteOS's frame.
+  - Not tried: a real computer's GPU path, With Google Play's Play Store after registering, touch.
+  - Seen in the test VM, not caused by kite-android: `/usr` and `/etc` are `drwxrwxr-x` (group-writable,
+    `/usr` dated 2026-12-07, before this work). Check whether the vmtest build (or the release ISO) makes them
+    so; Debian has 755.
+
+### ARM translation (2026-12-09, KiteOS 2.1.19, kite-android 1.1.0)
+
+Apps made only for phones' ARM processors, through a native bridge in Android. Audit, decisions and design in
+[android/ARM.md](android/ARM.md); user side in [android/USING.md](android/USING.md); release note
+[release-notes/2.1.19.md](release-notes/2.1.19.md).
+
+- **Decisions (owner):** by processor (libndk_translation on AMD, libhoudini on Intel); downloaded on switch-on,
+  never shipped (asked to pack them first; withdrawn after the licence fact check: libndk's licence allows
+  redistribution only with the sale of an AMD processor, libhoudini has none); binfmt_misc left out; a switch in
+  the manager, off by default, plus `androidctl arm on|off|file`.
+- **Code:** `kiteandroid/arm.py` (pins, per-file lists, extraction checked file by file, removal), helper
+  `arm-on` / `arm-file` (stdin, the agent opens the person's file) / `arm-off`, agent `SetArm` and
+  `ArmFromFile` and an `arm` block in `Status`, the manager's "Apps made for phones" section.
+  Pins: `/usr/share/kite/android/arm.conf` and `arm/{libndk,libhoudini}.sha256` (170 and 643 files).
+- **Tried in the VMware VM (Intel, so libhoudini), from the released 2.1.18 plus kite-android 1.1.0:**
+  - Switching on: 18 s (75 MB from the first mirror), 643 files and 208 MB in `/var/lib/waydroid/overlay/system`.
+    Waydroid's own `[properties]` are enough: Android reports `ro.dalvik.vm.native.bridge=libhoudini.so` and the
+    ARM ABIs, and both zygotes start with `-XX:NativeBridge=libhoudini.so`. The community script's `resetprop`
+    (a Magisk binary) is not needed.
+  - Two ARM-only F-Droid apps (picked from F-Droid's index, checked by its SHA-256): UDP Bus
+    (`libudphub.so`) and RetroDrawing (libGDX) install with `primaryCpuAbi=arm64-v8a`; RetroDrawing opens in
+    its own window and draws, with `libhoudini.so` mapped in its process. Before switching on, the same apps
+    were refused.
+  - KiteOS's binfmt_misc table stays as it was (`python3.13` only).
+  - Off: every file, empty folder, property and the state file go; the apps and their data stay.
+    "Use an archive file" (the zip given on stdin): 4 s. A zip with one byte changed in `lib64/libhoudini.so`
+    is refused ("not the file KiteOS checked") and nothing is installed. libndk: downloaded and all 170 files
+    checked, then removed again; **Android was not started with it**, because its licence allows running it
+    only on AMD processors and the VM is Intel. Nothing is left in the download cache.
+  - The switch and both confirmations in the manager window.
+- **Found and fixed on the way (also in 2.1.18):** upgrading kite-android while Android is paused left a
+  frozen container that nothing could stop (`postinst` stopped Waydroid's container service before restarting
+  the agents; a frozen container cannot be stopped), and every later start failed with "Container is already
+  running". `postinst` now restarts the agents first (they thaw and stop Android); tried again in the VM with
+  Android paused: container stopped, the next open worked. A test holds the order.
+- **Seen once, not from ARM translation:** Android's System UI crashed at the first start (KeyguardService,
+  before ARM was on) and Launcher3 crashed once inflating its recents view (Java); apps kept working.
+- **Not tried:** libndk running on a real AMD computer; a real Intel laptop; heavy games; the cost on battery
+  (only a real laptop can tell; nothing runs for it while no ARM app is open). Not proven: that the mirror's
+  files are Google's and Intel's unaltered builds (ARM.md says how that could be checked).
+- **Tooling:** `tests/vmware/kitevmw.ps1 put` (Windows OpenSSH `scp`) failed with exit 1 this time while `ssh`
+  worked; Git Bash's own `scp` with the same key worked. Not looked into.
+
+### Shared folders: every home folder (2026-12-09, KiteOS 2.1.19)
+
+Owner: list every folder of the home folder with a switch; Downloads, Pictures, Documents and Music shared by
+default (Videos no longer). `kiteandroid/shares.py` `folders()`: the five usual folders first (XDG user-dirs, as
+before), then every other visible, real (not a link) folder directly in the home folder, A to Z, key
+`home/<name>`, off by default. Another folder goes to a top-level Android folder of its own name; a name that
+matches one of Android's own folders (Android, DCIM, Movies, ...; Android's storage ignores capitals) gets
+" (KiteOS)" so Android's own folders are never covered. `androidctl shares` lists them; `androidctl share`
+takes a key, a folder name or a path. Settings key stays `shares` in `~/.config/kite/android.json`; on a
+computer where Videos was never switched by hand it is now off (said in the release note).
+Tried in the VM: the list, defaults, ~/Projects and ~/DCIM switched on (Android shows `Projects` and
+`DCIM (KiteOS)`, its own DCIM untouched), a file saved from Android lands in ~/Projects as the person's own,
+switching off while Android runs unmounts at once, the switch in the window. Not done: a folder made while the
+window is open appears at its next refresh (no folder watcher, for the battery).
+
+### Phone window keys for videos (2026-12-10, KiteOS 2.1.19, kite-phone 1.2.5, plug-ins 0.5.19)
+
+Owner: with a video in a phone app's window, Up/Down swipe 40 % of the window's height from the centre (Down:
+the finger goes up), Space plays and pauses, Left/Right rewind and go forward; Ctrl+Up/Down one wheel step in
+every phone window; everywhere else, and while a text field has the focus, the keys are the app's. The rules
+are in `kite-phone-keymap.hpp` (meson test `phone-keymap`), the swipe numbers in `kite-phone-swipe.hpp`;
+kite-phone-windows carries the same rules in `Core/PhoneKeymap.cs`. Companion 1.0.29 says on the events stream
+which apps shown here are typed in, have a media player (its media sessions, needs notification access) or
+show a video view covering half the window; kite-phone writes it to `$XDG_RUNTIME_DIR/kite/phone-apps/<phone>`
+("typing|player|video <package>" lines), which the plug-in reads per key press. No file (older companion, the
+mirror, the stream gone): only Ctrl+Up/Down are taken. Space in a video app with no player taps the middle.
+Battery: the companion looks at the windows only while the computer streams apps, 150 ms after things settle;
+players through Android's callbacks. Tested: meson 10/10 and the phone shell tests in the rig. Not yet on a
+real phone: whether apps honour rewind/fast-forward, and how well the video-view check finds TikTok-style
+players. Found on his phone (2026-12-10, YouTube Shorts): the companion looked 150 ms after a tap, before the
+Short's SurfaceView existed (it covers 81 % of the window once playing), and a playing video sends no event;
+companion 1.0.30 looks again at 1 s and 3 s. YouTube's media session stays STOPPED in Shorts, so only the
+video-view check catches them.
+
+### Phone window keys: detection removed (2026-12-10, KiteOS 2.1.22, kite-phone 1.2.8, plug-ins 0.5.21)
+
+Owner, after the video/typing/pager detection kept missing in X and Shorts: "remove all detection ... just let
+the keyboard works as it is". Every key now reaches the app; only Ctrl+Up/Down (one wheel step) is taken
+(`kite-phone-keymap.hpp`). Gone: the swipe (`kite-phone-swipe.hpp`), Space's tap and media keys, the phone-apps
+file kite-phone wrote, and on the phone companion 1.0.35's ShownApps/Players/FOCUS/DUMP and its Up/Down key
+filter (its accessibility service reads no window content again). The touchpad finger was removed the same day
+(owner: "just use them as normal for scrolling"; `kite-phone-drag.hpp` and its test gone), after the Windows
+port's 1:1 version, which read the touchpad's contacts in millimetres, still did not feel right. Companion 1.0.36
+puts the media volume at full while the computer streams windows and back after:
+Android applies the phone's volume before scrcpy captures the sound, so the phone's volume turned the computer's
+sound down too. kite-phone-windows 1.0.9 does the same. Not yet compiled here: the plug-in needs
+build-compositor.yml (no compiler on the Windows laptop); phone shell tests pass in the rig apart from the six
+that need GLib.
+
+Media volume slider (owner: "controll device volume in the kite-phone", the phone's media volume; Windows and
+KiteOS 1:1). Companion 1.0.37 adds MEDIA (`--ei level`) and the volume in hello (`media`, `mediaMax`) and in
+`media` events (from Android's VOLUME_CHANGED_ACTION, said only when the shown level changes). While windows
+stream the companion turns the volume up to full. 1.0.38
+always releases a hold on streaming=false (a restart mid-stream had left one) and logs
+the broadcasts (tag KiteEvents). 1.0.39 (pinned, MIN_VERSION 39; logs gone) reports and sets the real level,
+held at full too (owner: "companion app max the volume to 100%, but kite-phone dont see that"); 1.0.37 had
+shown and set the level to go back to. The agent keeps `volume_known` like `ringer_known`; GetPhoneStatus has `volume`
+and `volume_max`; D-Bus SetVolume(phone, level as a string); `phonectl volume [PHONE] LEVEL`. The Phone app's
+slider sends 150 ms after it rests, only for a move by hand (GtkRange change-value; on Windows the slider once
+sent 0 by itself as the window opened). Testing: `cmd media_session volume --set` does nothing on the SH-M33;
+use `cmd audio set-volume 3 N`. Battery: no new process or timer; one broadcast per volume change on the phone.
+
+### Two-finger touchpad scrolling as a finger (2026-12-10, plug-ins 0.5.20, not released)
+
+Owner: two-finger scrolling in a phone window, any direction, as touching the screen; audit first, then
+"go ahead". `kite-phone-drag.hpp` (meson test `phone-drag`) holds the rules, `kite-phone-keys` drives its
+virtual pointer: only finger-source axis events from a real device, no modifier, over the active phone
+window's picture (decoration margins left out). The finger touches only after 24 px of scrolling (never a
+tap), starts at the pointer kept out of the window's outer quarters, follows 1:1 in layout pixels, is lifted
+12 px from an edge (a new touch after 24 px more), on the axis stop and after 150 ms at rest (never a long
+press); the pointer goes back where it was. Wayfire 0.9 supports IGNORE only for button, key and touch-down
+events, so taken axis events go on with delta 0 (the client sees an axis stop). Any other pointer motion or
+click lifts the finger first. Mouse wheels are untouched. Not tried on a real touchpad yet: the 1:1 scale
+(Wayfire's touchpad scroll speed may apply after the signal), how Android flings at the edge lift.
+
+## On-screen keyboard: the taskbar button, the lock and login screens (2026-12-10, kite-shell 2.1.20)
+
+Owner's requests, one after another, each tried on the Fujitsu (test debs 2.1.20~test1..4):
+- **The taskbar's keyboard button** (kiteshell/panel.py, the old Hide chevron's place at the far left): shown while
+  kite-osk runs (the Keyboard tile, tablet mode, no keyboard on a touch screen: osk.available() tells the panel),
+  `input-keyboard-symbolic`, shaded (`.keyboard-up`) while the board is up. Click: osk.toggle_keyboard() ->
+  Runner.ask_toggle() -> SIGUSR2 -> oskview Keyboard.toggle().
+- **No opening or closing by focus** ("since text area focus a bit problematic, dont automate open and close"):
+  activate() only remembers the field's kind (its page) and deactivate() does nothing; the field-to-field hide
+  debounce timer is gone. Then "type on physical keyboard will automatically close the osk": a key seen through
+  the input method's keyboard grab hides it again (client.on_physical_key = keyboard.hide_key).
+- **Typing with no text field** (apps without Wayland text input): oskwl.CharKeys gives each character its own
+  key in the virtual keyboard's keymap (evdev codes 130..247, keysym "U%04X", least recently used reused, the
+  keymap re-sent only for a new character), as wtype does; commit_text() falls back to it when there is no
+  input-method context.
+- **Taller keys** ("a bit taller"): 10.5 mm on a laptop/tablet screen (was 9), 8 mm on a phone (was 7.5); size
+  unknown: a sixteenth of the height up to 66 px (was an eighteenth, 60). The Fujitsu: 53 px keys, 245 px board.
+- **Lock and login screens** ("so I can type my password"): the layer-shell keyboard cannot show over a session
+  lock or in cage, so kitelock/keyboard.py draws the same oskview.Board inside the screen (kitelock/ui.py
+  Screen.add_keyboard), typing into the sign-in box through EntrySend (insert-at-cursor, backspace, activate).
+  At the very bottom, the corner buttons moved up just above it; no preview strip there (headroom 0: it would
+  cover the corner buttons). A Keyboard corner button; a physical key hides it (Screen.hide_on_typing).
+  Automatic by device mode (Mode/wanted()): a touch screen and the SW_TABLET_MODE switch on (or no keyboard);
+  the lock screen also honours the Keyboard tile and Automatic off. The login screen reads the switch through
+  the existing uaccess rule (71-kite-input.rules), which logind applies to the greeter's _greetd session.
+  Limit: the Fujitsu's "Intel HID switches" appears only at the first detach after boot.
+- **Two bugs found on the way:** (1) panel.py used `self.keyboard` both for the OSK's oskmodel.Line and for
+  Super+T's True/False, so the new button crashed the osk and tablet parts at shell start ("left out
+  (AttributeError: 'bool' object has no attribute 'state')"); the Line is now `self.osk_line`. (2) Showing the
+  board straight from the SIGUSR2 callback blocked kite-osk for good in `win.show_all()` (main thread on a
+  futex; found with faulthandler on SIGWINCH); both signals now go through later() (an idle call), as a
+  focused field always did. A stuck kite-osk also keeps the input method bound, and Wayfire refuses a second
+  ("Trying to bind to input-method-v1 while another input method is active"), so every new kite-osk was cut off.
+- **Key sound** ("Play sound when clicking on osk", then "a little" lower, then 50 %): kiteshell/oskclick.py, a
+  soft tap (osk-key.wav from artwork/render-sounds.py tap(), level 0.11) as a finger goes down, on the desktop
+  board and the lock/login boards; Settings > Keyboard > Key sounds (`osk_sound`, missing: on). Findings, all
+  measured by recording the default sink's monitor with parec and counting bursts: a kept GStreamer pulsesink
+  player lost every tap after the first (EOS then pause cut it; rewinding never replayed), a fresh pulsesink
+  stream lost its first tap while the smart filters linked; `pw-play` per tap is reliable because a pw_stream
+  pulls only once linked. The sound card sleeps after 1 s (snd_hda_intel power_save 1, TLP) and waking eats a
+  30 ms tap, so a silent `pw-cat` from /dev/zero keeps the path awake from the board opening until 10 s after
+  the last key (a key with the path asleep plays WAKE_MS 250 later). A "no sound" during testing turned out to
+  be Settings > Troubleshoot > Restart sound leaving the card with no profiles (Dummy Output only); a second
+  restart of pipewire + wireplumber brought it back. Not investigated further.
+- **Several fingers at once** left keys down: Board.seq_id numbered touch sequences by their place in a list,
+  so lifting one renumbered the others; each now keeps its number until it lifts, and the last lift drops any
+  stray touch press.
+- **Lock screen media card** (what is playing) sat under the keys: it moves up by the keys' height
+  (MEDIA_LIFT + keys) and the sign-in makes room above it.
+- **Closing in reverse** ("on osk close, move the window first then close osk"): hide() announces CLOSING at
+  once with the slide's start CLOSE_WAIT_MS (160) ahead, so the taskbar gives the windows their room back and
+  holds its lift (oskmodel.lift_at before t0) while they re-lay out under the board; then the board and the
+  taskbar slide down. A show() during the wait cancels it. Reduce motion closes at once.
+Battery: nothing new runs while idle; the lock and login screens add one fd watch on the switch.
+
+## The screen turns with an animation; the camera stays upright (2026-12-10, plug-ins 0.5.22, kite-shell 2.1.20)
+
+- **kite-rotate** (owner: "smooth animation", turn and fade): kiteshell/tablet.py's Screen.rotate asks
+  `kite-rotate/prepare {"output"}` over IPC (unless Reduce motion), waits TURN_WAIT_MS (60), then sets the
+  transform. The plug-in copies the next frame (post hook, glBlitFramebuffer into its own framebuffer_t),
+  and on output_configuration_changed_signal with OUTPUT_TRANSFORM_CHANGE draws for `duration` (350 ms) the
+  copy turning by kite-turn.hpp's degrees() and fading out while the live frame turns in from -deg, both
+  with render_transformed_texture in a centred ortho projection; set_redraw_always only during the turn; a
+  prepare with no turn is forgotten after 1.5 s. Tried on the Fujitsu: smooth, the defaults (direction 1,
+  invert_y false) right. Only the automatic rotation animates (Settings > Display does not ask yet).
+  **Lesson:** adding a NEW plug-in to a running session (kite-shell-config build after installing it)
+  crashed Wayfire and the whole session: Wayfire reads plug-ins' metadata only at start, and an
+  option_wrapper_t for an unknown option throws. kite-rotate reads its options with
+  config.get_option<T>() and a default (kite-drag-raise already did). A new plug-in is tried after a
+  sign-out/in, not loaded live. Built with build-compositor.yml on a pushed wip/rotate-turn branch.
+- **Camera upright** (owner: "the camera not rotate correctly"): kite-camera turns the preview (the
+  view-flip / sink rotate-method), photos (GdkPixbuf.rotate_simple) and new recordings (rec-flip) by
+  cameradata.image_turn(screen quarter from `wlr-randr --json`, facing); re-read when a GdkMonitor's
+  geometry changes. Facing: the firmware's USB physical_location says "unknown" on the Fujitsu, so the
+  sharpest of two or more cameras faces away (FJ 5M Camera), the others face the person; FRONT_SIGN 1,
+  BACK_SIGN -1, checked on both cameras. Then "why the back camera mirror?": the mirror settings apply to
+  a front-facing camera only (CameraWindow.mirrors), their menu words say so.
+
+## KiteOS Phone: a finger scrolls, it does not tap (2026-12-10, kite-phone 1.2.10, kite-shell 2.1.20)
+
+Owner: "scrolling with touchscreen clicked the item in all tab ... learn from start menu". Found with an
+instrumented copy of the app (a Gdk.event_handler_set logger, app id org.kiteos.PhoneDebug, opening off):
+- **Apps:** a finger on a tile (an EventBox with its own window, no touch mask) became a pretend mouse
+  press with NO motion between press and lift: the scrolled window saw no slide, did not scroll, and the
+  lift opened the app. Start's tiles get GDK_TOUCH_MASK from their drag source's gesture, so the finger
+  stays a touch and the scrolled window takes the slide. The tiles now add TOUCH_MASK and
+  BUTTON_MOTION_MASK. **Lesson:** a child with its own window inside a kinetic scrolled window must ask
+  for touch, or slides become taps. My first try (kitetouch.hold_gate on every tab) did not help: the
+  press it waited for never came with any movement.
+- **Photos:** KiteOS Files' rule (owner): kitetouch.hold_gate, tap selects, tap on a selected photo
+  opens, a held selected photo flashes (pages.TileFlash, a GrabFlash painted over the FlowBoxChild after
+  the list draws) and drags past drag_px(); kinetic scrolling is held off while held.
+- **Files:** no hover from a finger (pages.no_touch_hover: touch enter/motion stopped after the drag
+  source's handlers). **Manage** was already right.
+- **kitetouch._heal** also sends a LEAVE (mode TOUCH_END) to the window of a cancelled touch: the tab
+  pills stayed lit after a held touch the compositor took back (every KiteOS app).
+Tried on the Fujitsu with 1.2.10~test2 / 2.1.20~test11. Battery: nothing new runs; the flash only while
+an item is held.
+
+## Taskbar: hide only for a maximised window (2026-12-10, kite-shell 2.1.21)
+
+Owner: "I want the taskbar hide intelligently rather than always"; planned with the mac layout in
+[notes/taskbar-hide-and-mac-layout.md](notes/taskbar-hide-and-mac-layout.md) (Part 1 is this; Part 2, the mac
+layout, is not started). Decisions there: only maximised or full-screen windows count, a fourth mode beside
+`overlap`, Never stays the default, a bottom swipe shows a hidden bar first.
+- **Only the focused window counts** (owner, after the first test build: "when window is maximize meaning
+  the focus window ... when switch focus to maximize one, then it close again", then "same apply for window
+  over"): `autohide.focused()` (the `activated` toplevel) decides for `overlap` and `maximized` alike;
+  focus a window that does not cover the bar (or none) and it comes up, focus one that does and it goes.
+  `view-focused` joined `COVER_EVENTS`.
+- **`taskbar_autohide = maximized`** (kiteshell/autohide.py `fills()`, `zone()`): the bar hides while the
+  focused window is full screen or maximised (`tiled-edges` 15 in window-rules/list-views, checked on the
+  Chromebook). Its 40 px exclusive zone is kept, as with auto-hide off, while no mapped, unminimised app
+  window on its screen's desktop is maximised or full screen; with one (focused or not) the zone goes and
+  stays gone while the focus moves, so maximised windows never resize at a change of focus (a smaller
+  window focused beside them has the bar over its foot). It comes back over the window for the pointer,
+  the holds or a finger. panel.py reads it with the same window events as `overlap` (`COVER_EVENTS`,
+  100 ms after they settle); the keyboard lift is dropped when a window takes a lifted bar's place.
+- **autohide.room()** now follows the bar's zone (`note_zone()`): pop-ups leave the bar's height free only
+  while the bar has no zone, so they do not sit 80 px up in the new mode.
+- **Touch** (every hiding mode): kiteshell/gestures.py asks `autohide.reveal_by_touch()` first at a bottom
+  edge swipe; a hidden bar comes up with a "touch" hold that ends 3 s (`TOUCH_MS`) after the last press on
+  the bar. With the bar up the swipe opens Task view as before.
+- **Settings > Appearance:** the switch is a drop-down, "Hide the taskbar": Never / Always / When a window
+  covers it / When a window is maximised (`looks.AUTOHIDE`; old values read through autohide.parse_mode).
+Battery: nothing new runs while idle; the window events are the ones `overlap` already used plus a focus
+change (one IPC read 100 ms after it), and the touch hold is one timer only after a touch reveal.
+
+## Frosted taskbar and Start, Mica in KiteOS apps (2026-12-11/12, released in 2.1.31: kite-shell 2.1.24, kite-phone 1.3.2, plug-ins 0.5.25)
+
+Owner: "try frosted blur on the taskbar", then "the tint should be light or dark (depend on the light mode)",
+then "do the same for start menu".
+- **Blur:** Wayfire's stock `blur` plug-in (in the `wayfire` package, nothing new to install) in the base
+  plug-in list, `[blur] blur_by_default = app_id is "kite-panel" | app_id is "kite-start"`: a layer-shell
+  namespace is the surface's app-id in the compositor (window-rules/list-views: the taskbar is type `panel`,
+  role `desktop-environment`, 1536 x 40 on the Chromebook), so windows and the pop-ups are not blurred.
+  `toggle = none`.
+- **Start's full-screen surface is fine:** Start's window covers the screen (it catches a click outside the
+  drawer), but Wayfire 0.9's blur shows only where the surface itself shows; tried on the device, the screen
+  round the drawer stayed sharp and the drawer's soft shadow left no haze.
+- **Start** (start.css): the drawer is `@start_glass` (`alpha(@theme_bg_color, 0.85)`; 80 % was tried and put
+  back; the shell's dark theme_bg_color makes it dark by itself), with the same glass
+  edge as the bar all round: `border: 1px solid @start_glass_edge` and `inset 0 1px @start_glass_shine`
+  before its shadows (dark values in shell-dark.css). The menus stay solid.
+- **Start's open folder is frosted too, its backdrop clear** (owner: "do the same for folder, make backdrop
+  transparent"): `.dim` (the layer over the drawer that catches the closing click) is transparent; the card
+  is `@start_folder_glass` with the glass edge, over the drawer's apps blurred by `frosted_backdrop()`
+  (start.py `draw_folder_backdrop`). Then "the blur should more spread and give the tint not just plain
+  white, but from white + tint like taskbar, also make the folder more rounded": FOLDER_BLUR = (1/20,
+  three 3 x 3 passes, 40 px round it) against the pill's (1/12, two, 24 px); the tint is
+  `alpha(mix(@theme_base_color, @theme_bg_color, 0.5), 0.55)`, half white, half the taskbar's colour (which
+  follows the wallpaper's accent); corners 24 px (FOLDER_RADIUS; 8, then 16, then 24). About 0.6 ms a redraw off screen.
+- **Folders open and close with an animation; the drawer behind stays clear** (owner: "give some animation
+  when open/close folder"): the revealer has no transition now: `fold_animate()` takes `flevel` 0 -> 1 in
+  FOLDER_OPEN_MS 180 (ease out) and back in FOLDER_CLOSE_MS 140; the card's opacity follows it, and the
+  card is drawn from FOLDER_ZOOM 0.92 to full size round its middle (the scale is set on the cairo context in
+  its draw handler, before GTK draws it). Reduce motion: fade only. `close_folder()` runs the close animation
+  first, then closes; Start's own close, typing and search still close a folder at once. A frame tick only
+  while it moves. Tried and dropped the same day: blurring the drawer behind the folder (the folder's blur,
+  then a lighter one, then the folder's again with the sharp list faded out so the drawer's glass showed);
+  owner: "ok no backdrop blur". The `.dim` layer is clear and only catches the closing click.
+- **Quick settings, the calendar and notifications are frosted too** (owner: "apply frosted and tint to quick
+  setting, calendar and notification"): `kite-popup` and `kite-notify` joined the blur rule (kite-popup is
+  also the bar's overflow lists, which come along). shell.css: `.kite-popup-card` and `.kite-subcard` (the
+  calendar's two cards) are `@shell_glass` (`alpha(@shell_surface, 0.85)`) with `@shell_glass_edge` all round
+  and `inset 0 1px @shell_glass_shine` before their shadows; notify.css: the cards are `@notify_glass` (their
+  old mix of bg and base at 85 %) with the same edge. Edge colours as the bar's, dark ones in shell-dark.css;
+  notify.css names them again (it is a sheet of its own). Tiles and rows inside keep their own fills.
+- **KiteOS Phone's column shows the wallpaper, frosted (Mica)** (owner: "I need that kind of blur for kite-phone
+  sidebar", then "for kite-phone use the blur from wallpaper one"; asked first for Start and the pop-ups, then
+  "I'm good with current for taskbar + popup": they keep the compositor's live blur). New kite-shell module
+  `kiteshell/mica.py`: the picture the screen shows (kiteshell.wallpaper's per-screen picture and fit; a
+  slideshow's current picture is the shell's own, so Mica shows desktop.json's) drawn 120 rows high, blurred
+  with the lock screen's Gaussian (kitelock.wallpaper.blur, sigma 3 % of the height) and saturation 1.2, in a
+  thread (about 0.3 s on the Chromebook, once), kept in memory and ~/.cache/kite/mica-<key>-<W>x<H>.png.
+  `mica.Follow(window, changed)` asks Wayfire where the window is (window-rules/list-views: this pid and title;
+  its `geometry`, the window without its shadow, plus a widget's place from the window's title bar, from the
+  corner of the desktop under the window's middle (not modulo: a window dragged off the left edge, x -117, had
+  wrapped to the wallpaper's right side); never the view's `bbox`, which moved to (424, 74) and (23, 441) while a window at (173, 74) opened) and listens to window events only while the window is mapped. kite-phone:
+  `.kite-phone-side` paints `mica.paint()` in its draw handler, then its old colour at 90 % over it ("use 90% tint"). "there is a gap at the top of sidebar": the
+  notice area's two empty boxes kept their 6 px spacing above the pages; they now hide while empty.
+  Then "try to give title bar/top element the same": the header bar (class `kite-mica`) has its background
+  cleared by a provider at GTK's user priority + 5 (above kite-chrome-dark.css at + 1) and `draw_header` paints
+  the frosted wallpaper, then `kite_dark_page` (dark and mixed mode, kitetheme.chrome_dark) or `kite_page` at
+  90 % (100 % until the picture is there), inside 8 px top corners (square when maximised, tiled or full screen).
+  Then "when window is not focus use the old styling" (as Windows 11's Mica): both are frosted only while the
+  window is active (`frosted_now`); `notify::is-active` repaints them and starts or stops `Follow`, so a Phone
+  window in the background wakes for no window events. In the background the column's 90 % tint lies on the
+  window's own colour and the title bar is its solid colour: the look from before.
+  Then "why it not continious while dragging?": Wayfire 0.9's move plug-in never moves a dragged window
+  (the shared core_drag_t draws it at the pointer through a scale_around_grab_t transformer and moves it in
+  adjust_view_on_output at the drop), so no window event comes until then. kite-place (plug-ins 0.5.25,
+  built with nlohmann-json like kite-scale-titles) offers `kite-place/drag-watch`: per motion
+  {view-drag, view-id, output, x, y, width, height}, the window proper as drawn (transformer box plus the
+  window's shadow offset, output-local), and view-drag-done at the drop; nothing is sent without a watcher.
+  `mica.Follow` watches it while started and uses the reported corner during a drag. Tried on the Chromebook
+  (test build of plug-ins 0.5.25 from branch test/frosted-drag, run 48845334687, meson tests 11/11): 16 drags
+  of the Phone window sent 3,156 reports, about one per pointer motion.
+  Then "while drag the color is old color, not mica": the compositor's drag takes the window's focus, so
+  the not-focused rule turned the frost off and stopped Follow, drag reports included. Now an inactive window
+  only `pause()`s (the general events; the drag reports stay, they come only during drags) and
+  `frosted_now()` is true while its own window is dragged (`Follow.dragging()`).
+- **Every KiteOS app** (owner: "now apply the same to all kite apps"): the Mica code moved from kite-phone into
+  kiteui (`Window._mica_setup`, `_draw_header`, `mica_now`; `kiteui.mica_side(widget)` for a column), so every
+  kiteui.Window's title bar is frosted (the tab row's colour, `kite_tabbar`, in a tabbed window). Columns that opt
+  in, each with its colour at 90 % in its CSS: Files `.kite-files-side` (kf_surface), Settings
+  `.kite-settings-side`, Task Manager `.kite-tasks-rail`, Music `.kite-music-side`, Phone `.kite-phone-side`, and
+  Camera's shutter bar `.kite-camera-bar` ("in camera give this bar mica as well"). Follow picks, among a
+  process's windows with one title (kite-apphost holds Files and Settings), the one it was, else the focused one.
+  Each open app window keeps one IPC connection for drag reports; every drag's motions reach every such window
+  (a Python wake each), only while something is dragged. core_drag_t's
+  all_views is private in 0.9, hence the main view's transformer through get_transformer<>(). Checked
+  live with a test window (the right part of the wallpaper under it); tests/shell/test_mica.py. Release:
+  kite-phone's Depends must ask for the kite-shell that has mica.py; a hand-copied mica.py is not removed by
+  `apt-get install --reinstall kite-shell` (delete it when putting back).
+- **Glass edge** (owner: "a thin top border like glass edge"): `border-top: 1px solid @shell_bar_edge` (black 8 % light,
+  white 14 % dark) with `box-shadow: inset 0 1px @shell_bar_shine` (white 70 % light, 5 % dark) under it;
+  shell-dark.css only names the colours (its old `border-top-color` rule is gone).
+- **Tint:** `shell_bar` is `alpha(@theme_bg_color, 0.85)` in shell.css and `alpha(@kite_dark_page, 0.85)` in
+  shell-dark.css, so the mode decides light or dark with no code. The bar window itself stays transparent.
+- **Tuned by eye on the Chromebook** (owner, about a dozen rounds): kawase offset 4.0, 3 passes, degrade 3,
+  saturation 1.2; tint 85 % in both modes (tried 70-90 %, offsets 2-4, 1-4 passes). Blur values can be tried
+  live per account (`kite-shell-config set blur kawase_offset 3.0`, picked up at once); the tint needs the
+  stylesheet copied in and `kite-desktop-restart`.
+- **Checked on the device:** a window of sharp red/black stripes moved under the bar (configure-view over
+  IPC) came out as a smooth wash in light and dark mode; Start opened over a window came out frosted in both
+  modes. tests/shell/test_frosted_taskbar.py holds the rule, the strength, the tints and the edges.
+- **Battery: not measured.** With the bar's exclusive zone (Hide the taskbar: Never) only the still
+  wallpaper is behind it; the blur is worked out again only when the bar or what is under it is redrawn (the
+  clock once a minute, a hover, a window sliding under a hiding bar). Start costs blur work only while it is
+  open, mostly as it slides in. Nothing new runs while idle. Open:
+  whether Battery saver should switch it off (the shell would then need an opaque bar again).
+
+## Quick settings Bluetooth list (2026-12-12, released in 2.1.32: kite-shell 2.1.25)
+
+Owner, after his Galaxy Buds Pro would not show up (they were not in pairing mode): "in quick setting while
+scannig only shows bluetooth with name, also dont automatically scanning on bluetooth page, give separation
+between paired device and new device". Asked which page: Quick settings only; Settings > Bluetooth unchanged.
+- **Named devices only** (`quick.bluetooth_devices`): a device nearby whose Alias is its address (BlueZ gives
+  it with dashes, `FE-67-E3-6D-CE-EC`) is left out; a paired one stays. The old `named` test compared the
+  Alias with the colon address and never matched.
+- **Two groups** (`bluetooth_groups`, `Page.show_grouped`, `.chooser-section` in shell.css): "Your devices"
+  (paired, connected first; heading hidden when none) and "Devices nearby" (always shown while on).
+- **Search on Refresh only:** `BluetoothPage.entered` and switching on no longer call `search()`; the line
+  under "Devices nearby" (`bluetooth_hint`) says "Looking for devices…" during a search, else "Press Refresh
+  to look for new devices." `searching()` refreshes the page so the line follows the search.
+- **Tests:** tests/shell/test_panel_data.py (`test_bluetooth_devices`, `test_bluetooth_groups_and_hint`).
+  Checked on the Fujitsu with a stand-in runner (no pytest there) and screenshots of the page drawn from the
+  repo with sample devices; not tried live before the release (no sudo in the session).
+- **Battery:** less than before: no discovery unless Refresh is pressed.
+
+## Phone picture quality and the laptop's own Wi-Fi (2026-12-12, released in 2.1.33: kite-phone 1.3.4, plug-ins 0.5.26)
+
+Owner: "in the title bar of an app stream I can reduce the quality by percent manually". His answers: the
+percentage is **resolution** ("agent can request smaller resolution and scale in the laptop"), for **that window
+only**, **80 % by default** at every open, a **new button with a menu of steps**.
+- **Button** (kite-decor `button_t::QUALITY`, a gauge, left of the keys button, app windows only like the fit
+  switch): runs `phonectl quality APP-ID` → agent `QualityMenu` → SIGUSR2 to the own window → `quality_menu`
+  (Gtk.Menu, steps `sessions.QUALITY_STEPS` 100…50, the window's own ticked). A step chosen is printed as
+  `QUALITY: N`; the agent (`session_line`) reopens the window at N like the fit switch (`s.reopen`), and
+  `start_session(quality=)` carries it over the reopen (the fit switch's too). A new open starts at the default.
+  scrcpy windows get a message (they draw at the screen's pixels).
+- **How fewer pixels:** the step is the own window's draw scale (`own_draw_scale(scale, quality)`, replacing the
+  fixed `OWN_DRAW_SHARE` 0.8): the phone display is made at scale × N % pixels a point and a lower dpi, so the
+  layout in dp stays; `KITE_PHONE_DRAW` and `KITE_PHONE_QUALITY` go to the window. `MIN_DRAW` 0.5 (80 dpi);
+  `display_size`/`follow_display` now accept scales under one. **Default** (`default_quality`): 80, or the next
+  step that keeps one pixel a point, so a 1x screen (the Chromebook) stays at 100 = as before; 1.25x = 80 = 1.0
+  as before.
+- **Checked on the Fujitsu** (Infinix over Wi-Fi): X at 60 % reopened from his pick in the gauge's menu, phone
+  display 312 × 584 / 120 dpi (80 %: 408 × 776 / 160); Files by Google captured from the phone at 80 % and 60 %
+  had the same layout. Not tried: resizing a window at 60 % (relies on scrcpy keeping the display's dpi on a
+  flex resize). Phone Settings on the Infinix is oversized on any virtual display (it sizes from the main screen).
+- **The laptop's own Wi-Fi** (from the "App stream resolution" session's findings; owner chose the values): the
+  Fujitsu's AX201 has channel 36 disabled (regdom 00), so it sits on Residence3 2.4 GHz while the phone is on
+  5 GHz at 259 Mbit/s; a 6 Mbit/s stream queued on the laptop's leg (pings 8–437 ms while streaming).
+  `sessions.host_wifi` reads the default route's interface (`/proc/net/route`) and, only if it is wireless,
+  `iw dev IF link` (freq, tx bitrate; iw comes with kite-shell), in `measure_link` (before a window, once a
+  minute while streaming: no new timer). `bit_rate`/`stream_profile` take `slower_link` (phone's or laptop's) and
+  cap at `HOST_24GHZ_MOST_MBPS` 3 while the laptop is on 2.4 GHz; under 20 Mbit/s the laptop link is poor (20 fps,
+  64K audio). A gateway ping was left out (the pings to the phone already cross the laptop's leg); no hint text
+  (his choice). Checked: X at 3M / 30 fps, the laptop received 3.2 Mbit/s over 10 s (6.6 before).
+- **Tests:** tests/shell/test_phone_core.py, test_phone_agent.py (258 phone tests with a stand-in runner, no
+  pytest on the Fujitsu); plug-ins compiled and their meson tests passed in run 48862911937.
+- **Battery:** lower quality steps send fewer pixels (less encoding on the phone, less Wi-Fi); the 3 Mbit/s cap
+  halves the radio's work on 2.4 GHz. One extra `iw` call per link measurement; nothing new runs while idle.
+
+## Quick settings Open Phone (2026-12-12, released in 2.1.34: kite-shell 2.1.26)
+
+Owner, with a screenshot: "cannot open kite-phone from this button". The Phone page's "Open Phone" ran a bare
+`kite-phone`, which is not on PATH (the package puts the app in `/usr/lib/kite/phone/kite-phone` and only
+`phonectl` in `/usr/bin`); `run()` printed the error to shell.log and nothing showed.
+- **Fix (b13dc48):** `Page` takes `settings_app` (a .desktop id) next to `settings_argv`; the Phone page passes
+  `org.kiteos.Phone.desktop` and the card's new `launch_app()` starts it with `Gio.DesktopAppInfo`, as Start
+  does. The other pages are unchanged.
+- **Checked** live on the Fujitsu: the file installed by hand with his sudo, `kite-desktop-restart`, button
+  clicked by the owner. No unit test (pytest is not on the Fujitsu).
+- **Battery:** no change.
+
+## Power button: two presses, a hold, lock and screen off (2026-12-12, branch wip/power-button-press: kite-shell 2.1.27, plug-ins 0.5.27)
+
+Owner: "configure long press in kite-settings, also add lock screen (screen lock + screen off)", and "when
+screen locked and off, a press of the power button turns the screen on".
+- **The Fujitsu cannot report a hold.** A read-only evdev watch (sudo) saw the button only on "Intel HID 5
+  button array" with down and up at the same instant, 0 ms on a ~2 s hold: intel-hid reports the press with
+  autorelease and drops the firmware's release; ACPI's Power Button does the same. The ACPI interrupt
+  counters (`/sys/firmware/acpi/interrupts`) showed nothing either. Owner's choice: two presses on every
+  computer, and a hold only where the button reports one (a patched intel-hid via DKMS was offered and not
+  taken).
+- **Settings > Battery > Power button and lid:** "When I press the power button", "When I press it twice"
+  (within 400 ms) and "When I hold it" (1.5 s, before 4 s firmware cut-offs). The last two are shown, and
+  acted on, only once the shell has seen the button can: two presses arriving within 400 ms
+  (`POWER_TWICE_SEEN=yes` in buttons.conf), a press of 25 ms or more (`POWER_HOLD_SEEN=yes`). A single press
+  waits 400 ms for a second one only where two presses have been seen and "twice" does something. One list for all three: Ask me, Sleep, Hibernate, Shut down,
+  **Lock and switch the screen off**, Do nothing. Two presses and a hold default to Do nothing, so nothing
+  changes for anyone who does not choose.
+- **Lock screen (owner's answers):** locked and off: a press only switches the screen on; locked and on:
+  "Ask me" and "Lock" switch it off (a phone's button); explicit Sleep/Hibernate/Shut down still do that.
+  Any key or the pointer also wakes it. After touch-off came in, he chose that a press on a dark screen
+  only wakes it when unlocked too (the button may be the only way to wake a tablet).
+- **Touchscreen and pen off while the screen is dark** (owner, after the live round; plug-ins 0.5.28): every
+  screen-off, the idle timer's too, and the pen with the finger (both his picks). kite-power-key switches
+  touch, tablet and tablet-pad devices off at libinput (`set_enabled(false)`), so a touch neither acts nor
+  wakes the screen; keys, the touchpad and the power button still wake it.
+  **Checked live on the Fujitsu (2026-12-12, after a sign-out: Wayfire keeps an unloaded plug-in's old code
+  mapped, so a reload is not enough):** locked and unlocked, touch and pen did nothing on a dark screen; the
+  compositor had the Wacom pen and finger devices (event3, event4) open while lit and closed while dark
+  (`/proc/<wayfire>/fd`); the power button on a dark unlocked screen only lit it (no lock, no menu); a key or
+  the touchpad woke it as meant. The idle timer's screen-off was not waited out (same signal path).
+- **New plug-in kite-power-key** (README section): press/release with `screen_was_off` and `held_ms`, and
+  `screen-off` until the next input. The shell (`KeyWatch`) uses it when it is loaded and falls back to
+  Wayfire's key binding (press only, no screen off: "Ask me" sleeps on the lock screen as before, "Lock"
+  only locks). Logic in `Presses`, `press_action`, `key_event`, `reports_holds` (tests/shell/
+  test_power_choices.py), the plug-in's rules in `kite-power-key-state.hpp` (tests/power-key-state.cpp).
+- **Live on the Fujitsu (owner, 2026-12-12):** one press (lock, then screen off), any input waking it,
+  and the lock-screen press all worked; **two presses did not**: a kernel-level evdev watch showed the
+  firmware passes on at most one press every ~1.8 s (six presses, 1.8 to 3 s apart, while he
+  double-pressed fast and slowly). His choice: keep "twice" only where it works, learned like the hold
+  So this Fujitsu offers one press only.
+- **Checked:** tests/shell with a pytest stand-in (pytest is not on the Fujitsu): test_power_choices,
+  test_settings_gaps, test_rotate_turn 71 passed; the rest of tests/shell has the same failures with and
+  without the change. The C++ (plug-in and its test) has not been compiled yet: no compiler here, it
+  needs build-compositor.yml on the pushed branch. **Not yet tried live.**
+- **Battery:** nothing new runs while idle; a press starts at most one GLib timer (gone within 1.5 s); the
+  plug-in compares one key code per key event and listens to seat activity only while it holds the
+  screen off.
+
+## Lock screen drawn before sleep and hibernate (2026-12-12, kite-shell, not released)
+
+Owner: after a hibernate on the Fujitsu, the last desktop picture stood frozen on the screen before the lock
+screen came up; "do the same for sleep".
+- **Cause:** `swayidle before-sleep` waits for `kite-lock`, which returned on the compositor's
+  ext-session-lock "locked" event. Wayfire 0.9 sends that once the lock windows are handed over, before a
+  frame showing them has reached the screen: measured live on the Fujitsu, the first lock frame was
+  presented **482 ms after "locked"**. Sleep and hibernate went ahead in that gap, so the display (and the
+  hibernate image) still held the desktop, shown again on waking until Wayfire drew its next frame.
+- **Fix:** `kitelock/covered.py` (no GTK): "covered" = "locked" AND a presented frame of every lock
+  window (GTK frame timings: complete with a presentation time from wp_presentation), or `LIMIT` = 2 s after
+  "locked" for a display that is off. `kite-lock` sets its D-Bus `locked` state and tells the caller only
+  then, and logs `kite-lock: covered, drawn, N ms after locked` to `~/.local/state/kite/lock.log`. Covers
+  Sleep, Hibernate, the lid and the power button alike (all go through `before-sleep`).
+- **Checked:** tests/shell/test_lock_covered.py, 17 tests; the other lock tests unchanged (stand-in runner,
+  no pytest on the Fujitsu: 3 failures in test_lock_logic/test_lock_media, the same on HEAD). Live on the
+  Fujitsu: the repo's `kite-lock` returned 776 ms after it was started, "drawn, 482 ms after locked".
+  **Not yet seen across a real sleep or hibernate** (needs the package installed, or the repo's
+  `kite-lock && systemctl suspend`).
+- **Battery:** nothing while idle; while a lock starts, a GTK tick callback per lock window runs until its
+  first frame is presented (half a second here, never more than 2 s), and one GLib timer.
+- **Stop signal (same day, after the greeter's slow-shutdown fix):** the lock screen's SIGTERM/SIGINT/SIGHUP
+  handler ran at `GLib.PRIORITY_HIGH`, like kite-greeter's; with PyGObject 3.50 a `Gtk.main_quit()` from
+  there never returns, so a lock screen told to stop stayed, frozen. Now `PRIORITY_DEFAULT`
+  (tests/shell/test_lock_signals.py, reusing test_greeter_signals' checker; fails on the old line). Live on
+  the Fujitsu: SIGTERM ended the repo's lock screen in 108 ms, the watcher started a new one ("ended while
+  locked ... starting it again in 0.5 s", drawn 446 ms after locked), the screen stayed locked throughout.
+
+## Shut down and Restart from the login screen: 90 s faster (2026-12-12, kite-shell 2.1.27, not released)
+
+Owner: on the Fujitsu, Shut down or Restart chosen on the login screen took a very long time.
+- **Cause, from the journal** (`journalctl -b -2`, a Restart from the login screen at 04:40:52): greetd
+  and every service stopped within a second, then `session-5.scope` (the `_greetd` session) waited until
+  `04:42:23 session-5.scope: Stopping timed out. Killing. ... Killing process 3687 (kite-greeter) with
+  signal SIGKILL`: the full 90 s of `DefaultTimeoutStopSec`. Shutdowns from the desktop (boots -1, -3,
+  -4) took 6 s or less; the phone, NetworkManager, Bluetooth and the swap file played no part.
+- **Why kite-greeter outlived SIGTERM:** it quit from `GLib.unix_signal_add(GLib.PRIORITY_HIGH, ...)`.
+  With PyGObject 3.50 (Debian 13), `Gtk.main_quit()` from any source of higher than default priority
+  leaves the overridden `Gtk.main()` waiting on a futex for ever (a 10-line script does it every time; a
+  high-priority timeout too, so it is the priority, not the signal; default priority, an idle, a plain
+  `GLib.MainLoop` or the raw `gtk_main` all return). The handler ran (greetd got `cancel_session`) but
+  the program never ended. Reproduced with the repo's greeter in a nested `cage` against the mock greetd.
+- **Fix:** kite-greeter registers SIGTERM, SIGINT and SIGHUP at `GLib.PRIORITY_DEFAULT`, as every other
+  KiteOS GTK program already does. With it the greeter ends within a second and still cancels the attempt.
+- **Tests:** tests/shell/test_greeter_signals.py: the program's signal sources read from its source (no
+  GTK); Gtk.main() returning after SIGTERM; `kite-greeter --window` against the mock greetd, asked for a
+  password, then SIGTERM: ends with 0 within 10 s and greetd got `cancel_session`. The last two need a
+  display and skip without one (tests/test-shell.sh runs with none). With the stand-in runner: 4 passed
+  with a display; against HEAD's greeter the source check and the end-to-end test fail.
+- **Ships in** kite-shell 2.1.27 (already above the released 2.1.26; nothing on disk to migrate: the
+  greeter is started afresh by greetd). **Not yet seen** across a real shutdown from the login screen
+  (needs the package installed); then `journalctl -b -1 | grep session-` should show no "timed out".
+- **Same trap elsewhere:** `kite-lock` (`on_signal` → `leave` → `Gtk.main_quit`, also `PRIORITY_HIGH`)
+  will hang on SIGTERM the same way; left for the lock-screen work. `kiteshell/app.py` (Gtk.Application,
+  checked with the same kind of script: it quits) and `kiteshell/oskview.py` (a plain MainLoop) are fine.
+- **Battery:** no change.
+
+## Small windows: every KiteOS app down to 360 x 400 (2026-12-12, kite-shell 2.1.27, kite-storage 1.3.4, kite-system 1.5.8, kite-phone 1.3.5, not released)
+
+Owner: "make all kite apps minimum width and height as low as it can be so that this distro can running
+on many resolution ... make it still usable". Target agreed with him: **360 x 400 logical px, title bar
+included** (`kiteui.SMALLEST`): a phone's width, two apps side by side on an 800 px screen, 1280 x 720 at
+150 %, 1024 x 600 netbooks. Side bars: his pick, "hide behind a menu button" (Windows 11 Settings narrow).
+- **Measured, not guessed:** an off-screen probe (a `sitecustomize.py` that stubs `Gtk.Window.show` and
+  reads every window's preferred width and height-for-width, wide and with each `SideLayout` forced
+  narrow) and, on screen, the compositor's own `min-size` (`kite-wf call window-rules/view-info`).
+- **Minimum size before → after (w x h):** Phone 1191 x 232 → 302 x 270; Music 1044 x 460 → 308 x 340;
+  Files 880 x 312 → 360 x 312; App Centre 800 x 374 → 259 x 179; Preview 723 x 255 → 330 x 255;
+  Settings 720 x 480 → 356 at most (Keyboard page) x 68; Task Manager 642 x 497 → 272 x 220; Screenshot
+  560 x 351 → 301 x 68; Terminal 526 x 60 → 326 x 68; Text Editor 482 x 121 → 326 x 129; Camera
+  381 x 113 → 328 x 113; Drivers 322 x 60 → 225 x 68; Calculator 316 x 588 → 316 x 396; Video
+  259 x 255 → 330 x 255 (up on purpose: at 259 its control card stuck out of the window).
+- **kiteui (shared):** `SideLayout` (side bar beside the page while the page keeps `PAGE_ROOM` 420 px,
+  else behind a ☰ title-bar button, sliding over a dimmed page; a row, Escape or a click on the page
+  closes it; `kite-narrow` class on the window); `Reflow` (a row's control goes under its words;
+  `kiteui.Row` uses it); `Wrap` (buttons go on to new lines); `Squeezer` (first child that fits);
+  `choice_or_list` (pill group → drop-down); `fit_to_screen` + `Window.do_show` (never opens larger than
+  the screen); `page()` columns shrink below their width; the title-tab strip shrinks to the chosen tab
+  (`TAB_ACTIVE_MIN` 150 → 130); empty states wrap and centre.
+- **Per app:** Settings rows reflow, drop-downs 240 → 180 and sliders 220 → 140 at the least, Battery's
+  mode tabs become a drop-down; Files: places in a SideLayout, search collapses to a button below 560,
+  command row icon-only then overflow menu, Details hides Type, Size, Modified in turn, preview pane steps
+  aside; Music: player bar goes to three lines below 602 px, album header cover 168 → 96, columns hide;
+  Video: volume into a pop-over below 560; Preview: title-bar buttons fold into More one by one, markup
+  bar two lines, side columns slide over; Camera: title shortens; Screenshot: pages shrink and scroll,
+  choices become drop-downs, preview drawn to fit; Text/Terminal: fields shrink, Terminal's Preferences
+  move to the right-click menu when narrow; Calculator: keys down to 32 px tall, display 40; Task Manager:
+  the rail lies over the page when narrow, process columns give way by importance, Performance tiles
+  become a drop-down; App Centre: SideLayout, rows reflow, featured cards in a FlowBox, disk cards stack;
+  Drivers: buttons wrap; Phone: column in a SideLayout, title tabs → drop-down, page heads fold into menus.
+- **Older kite-shell:** App Centre and Drivers (which do not depend on kite-shell) fall back to their plain
+  GTK look when kiteui lacks `SideLayout`/`Wrap`; kite-phone now depends on kite-shell (>= 2.1.27).
+- **Tests:** tests/shell/test_kiteui_small_windows.py (9) and test_files_small_window.py (7); two tests
+  adjusted (title-tab touch test window given room for two tabs; video `controls_narrow`). Whole
+  tests/shell with the stand-in runner: 2,493 passed, 4 failed, the same 4 as a HEAD snapshot
+  (test_existing_apps driver data, test_media_parse, test_quick_refresh, test_theme_mode).
+- **Seen on screen** at 360 x 400 for all 14 apps (contact sheet in the session) and at normal sizes for
+  each, compared with HEAD. **Not seen:** Phone pages with a real phone (privacy), real-phone menus,
+  every Settings page by eye at 360 (measured only), larger text sizes (1.25/1.5 will raise some minimums;
+  Calculator has 4 px to spare at 400 tall).
+- **Known limits:** Task Manager's rail drawer and Preview's side columns have no dimmed page, so a click
+  on the page does not close them (their own buttons do); Screenshot's Take button is below the fold at
+  400 tall; Music at 360 x 400 shows about four song rows (the three-line player bar takes 110 px).
+- **Battery:** none. Layout changes only, decided in size-allocate (idle callbacks, no timers).
+
+## Covered windows rest (2026-12-12, kite-shell 2.1.28, kite-wayfire-plugins 0.5.29, not released)
+
+Owner: "check the battery usage here, what can we optimize?", then "find deeper" and "build it". Found on
+the Fujitsu FARQ27011 (i5-1145G7): since power-on the package had **never reached PC9/PC10** and the display
+**never entered DC5/DC6** (`/sys/kernel/debug/pmc_core/package_cstate_show`, `i915_dmc_info`); battery
+history: 6-9 W most of the time, under 4 W only 3 % of it. Cause: the screen redrew ~60 times a second at
+idle (753 i915 interrupts/s, Wayfire 172 wakeups/s) because **Brave, fully covered by Claude, was still
+animating a page**. Minimising Brave: 0 and 0. Wayfire 0.9 sends a surface `wl_surface.frame` only where
+it is visible and clips its damage to that, but subtracts the windows above by their opaque regions only
+with `workarounds/enable_opaque_region_damage_optimizations` (default off), so every window on the
+desktop counted as visible (`src/view/wlr-surface-node.cpp`, `compute_visibility`, `on_surface_damage`).
+- **wayfire.ini** (kite-shell): the option on. `kite-session` rebuilds `~/.config/kite/wayfire.ini` at
+  every sign-in, so updated machines get it after the usual sign-out; no migration. Tried live on the
+  Fujitsu through `wayfire/set-config-options` (Brave covered by Claude, 30 s idle, nothing touched):
+  **753 → 91 i915 interrupts/s, Wayfire 172 → 22 wakeups/s, Brave's GPU time 2 % → under 0.05 %.**
+  The remainder is Claude's own drawing (or its corners, outside its opaque region).
+- **kite-preview.hpp** (plug-ins 0.5.29): a preview builds its own render instances, which never had
+  their visibility computed; with the option on, a fully covered window would have got no frame
+  callbacks while its taskbar peek, Alt+Tab card or Task view snapshot was shown, so the picture froze.
+  `refresh()` now computes the whole window as visible for its instances, which keeps the window drawing
+  for as long as the preview lives (all three users make previews only while they are on screen).
+  kite-shell Depends `kite-wayfire-plugins (>= 0.5.29)`.
+- **Tests:** tests/shell/test_covered_windows.py (3, passed with a plain runner; pytest is not on the
+  Fujitsu). build-compositor.yml run 48994829844 on wip/covered-windows-rest: green.
+- **Checked live on the Fujitsu after a sign-out** (plug-ins 0.5.29 from that run, the option through
+  `kite-shell-config set` while kite-shell was still 2.1.26; a local page animating every frame in
+  Brave, exactly behind Claude; `kite-peek/show` over IPC): Brave covered, idle: **4** i915
+  interrupts/s, Brave's GPU ~0; its taskbar preview shown: Brave drawing (4.3 % GPU), so the preview
+  is live; preview hidden: **0** interrupts/s.
+- **Caveat (Wayfire's own note):** an app that marks a region opaque but draws it translucent would hide
+  the window under it from updates there. GTK, Chromium and Electron set opaque regions correctly; frosted
+  KiteOS surfaces are layer-shell (blur), not opaque.
+
+## Phone windows keep drawing under their own picture (2026-12-13, kite-wayfire-plugins 0.5.32, not released)
+
+Owner, on the Fujitsu: a phone app's window could not be resized (the picture stayed at its first size)
+and Edit keys... from the title bar's keyboard button never showed. Both since covered windows rest
+(2.1.36). Cause: `kite-phone-window` draws the phone's picture with GStreamer's waylandsink on an
+**opaque subsurface covering the whole GTK window**, so with
+`enable_opaque_region_damage_optimizations` Wayfire subtracts it from the window under it, finds
+nothing visible and sends that window no `wl_surface.frame`. GTK 3 lays out and draws only when a
+frame callback comes: the configure for the new size was never applied (no size-allocate, no
+RESIZE_DISPLAY to the phone; the phone's virtual display stayed 392 x 776 under a 588-wide window) and
+the key editor, a subsurface of the window, never appeared because the window never committed again.
+The picture kept playing because it is the subsurface's own. Mapped keys themselves worked.
+- **Proof, live on the Fujitsu** (instrumented copy of the window from a scratch folder): with the
+  picture rectangle 2 px short of the window's bottom, the resize reached the phone at once
+  (598 x 667) and the editor showed with its markers; a plain GTK window resized fine.
+- **Fix** (`src/kite-phone-frames.hpp`, part of kite-phone-keys, so no wayfire.ini change): after every
+  commit of a phone window's own surface (`is_phone_view`), its frame callbacks are sent 16 ms later
+  (`wlr_surface_send_frame_done`; a callback Wayfire already sent is gone, so a visible window sees no
+  change). Battery: nothing while the window's GTK side is still (almost always: the picture is the
+  subsurface's); one timer per GTK commit while it resizes or the editor is open.
+- **Tests:** tests/shell/test_covered_windows.py 4/4 with a plain run; build-compositor.yml run
+  49099668342 on wip/phone-frame-callbacks green (meson 12/12). That build is installed on the Fujitsu;
+  after a sign-out the owner checked resizing and Edit keys: "all works".
+- **Ships** in the next full release as kite-wayfire-plugins 0.5.32 (build-compositor.yml first).
+- QR pairing, reported in the same breath, worked in a live try (an Infinix X6886 paired from its
+  `_adb-tls-pairing._tcp` announcement and connected); the earlier failure was not seen.
+- **Battery:** saves; nothing new runs. Covered windows stop drawing (and stop making the compositor
+  draw) until part of them shows again.
+
+## Screenshot: a long screenshot fits the window (2026-12-13, kite-shell 2.1.29, branch wip/screenshot-fit, not released)
+
+Owner: "on screenshot app when take long screenshot, just fit that in the window instead of scrolling".
+- **Cause:** the result page's picture always asked for its full fitted size (up to 480 x 270) and the
+  page scrolled whenever the window was shorter than picture + caption + buttons. After a capture the
+  window keeps the capture page's height (about 351 at 640 wide), so a tall capture was cut off at the top
+  with a scroll bar; and it was loaded at 480 x 270, so it stayed tiny in a big window.
+- **Fix:** the result page never scrolls (`page(..., scroll=False)`); `Picture` fills the room left
+  (down to `MIN_HEIGHT` 64) and draws the whole screenshot fitted inside it, never larger than the
+  screenshot itself; loaded at up to 1600 x 1600 so it stays sharp when the window is bigger.
+- **Checked on screen** with a 1080 x 4200 test picture fed to the result page (no capture taken): at
+  640 x 351 the old page scrolled and cut the top, the new one shows it whole; 360 x 400 and 700 x 760
+  fit too (it grows with the window). The result page's minimum height is now 239 (it was 68 with the
+  scroll), still within 360 x 400.
+- **Tests:** test_apps_screenshot.py adds a source test for the no-scroll result page; screenshot (9),
+  screen recording (56) and tooltip tests pass.
+- **Battery:** none.
+
+## Tablet layout (2026-12-13, merged to v2.x, not released: kite-shell 2.1.30 (with the screenshot fix above), kite-wayfire-plugins 0.5.30)
+
+Owner: a tablet layout with the tray, clock and notifications in a status bar along the top "like android";
+then "learn from android tablet, dont want half bake layout", "utilize mika for top bar and shade" and
+"please be an ui/ux expert, i dont want weird ui". Modelled on Android 16's dual shade.
+- **When** (`kiteshell/tabletlayout.py`): on by itself in tablet mode (tablet.py's IO.osk calls
+  `tabletlayout.set_auto`), and the **Tablet layout** tile in Quick settings switches it by hand until tablet
+  mode next changes (as the Keyboard tile). `kite-shell-action tablet-layout` does what the tile does.
+  Nothing is saved.
+- **Status bar** (`kiteshell/statusbar.py`, namespace `kite-statusbar`, 30 px (32 and 28 tried) with an 85 % tint over its Mica (70 % tried and dropped), TOP layer, exclusive zone):
+  left the bell (unread count as the taskbar's, crossed out with Do not disturb), then up to three icons
+  of the apps with notifications in the list, each its own icon in its colours (the
+  generic app icon when it has none; monochrome Android-style icons were tried first and dropped by the owner) and a dot
+  for more; the date and time in the middle; the taskbar's own Tray
+  (moved over) and the status icons on the right, Do not disturb's bell first. The bell with the app icons,
+  the clock and the status icons are groups with the taskbar's hover pill, kept while their shade is open.
+  Landscape and portrait alike (owner): a finger's tap or pull on the left 35 % pulls down the
+  notifications alone, on the middle 30 % the calendar alone, on the right 35 % Quick settings. In
+  landscape the notifications are a column at the left; in portrait every shade is a centred column 90 % of
+  the screen's width (`popup.PORTRAIT_SHARE`; owner: not the whole width, then "more wider"). The keyboard shortcut still opens both
+  parts (portrait: the date and this week over the list). A mouse click opens the taskbar's pop-ups instead, sliding down
+  from behind the bar their whole height (owner: "like the animation for calendar"; popup.py's drop
+  surface, 220 ms in, 160 ms out) under the group clicked, as tall as they are (`from_top` in popup.py; owner: "click will
+  simply bring popup", "popup from the topbar"); Quick settings' card then has the shade's order; the bell's click drops the
+  notifications alone, the clock's the calendar alone (owner: "separate notification and calendar").
+  A tap on a tray icon stays that icon's. The taskbar (panel.py `apply_layout`) hides its right end and Show
+  desktop and keeps Start, Task view and the apps; all back as before when the layout ends.
+  A soft 16 px shadow (eased fade, `shadow_stops`) lies under the bar (a see-through strip in its surface that lets clicks through;
+  owner: "give some shadow from top bar").
+- **Quick settings in pages** (owner: "paginated quick setting into 3*3", the taskbar's card too): tiles
+  on pages of nine (`quick.tile_pages`) in landscape only, every tile at once in portrait (owner; the first
+  try had it the other way round), turning up and down (owner: "make the pagination vertical"),
+  every page as tall as a full one, a swipe up or down, the wheel or a dot (a column at the tiles' right
+  edge) turns the page, back to the first at every opening; in the shade a swipe up over the tiles pages
+  them instead of lifting it. As the calendar's month: the pages' event box has its own window (else the
+  wheel over a tile never reached it) and the swipe is never claimed (a claim halfway lost to the tile's
+  own touch: "bit hard to swipe"); the page turns on the lift and that touch taps no tile.
+  The bar's shadow is drawn again along the top of a shade's backdrop (the shade's surface covers it).
+  A full-screen window covers the bar and its shadow (checked with `wm-actions/set-fullscreen` on Brave);
+  brought in over one by the top edge, the bar comes without its shadow (owner).
+- **Shades** (popup.py, shade mode, namespace `kite-shade`): the same pop-ups, their card moved into a
+  surface over the whole screen under the status bar (exclusive zone -1: over the taskbar too), coming down
+  from the top with the finger (open past a third or flicked), closed by a swipe up that follows the finger
+  from anywhere on it (owner; not over the month, which pages), a tap on the backdrop (on the lift),
+  Escape or Back; OVERLAY over a full-screen app. Notification shade (clock.py `arrange`): landscape, the
+  notifications a 560 px column at the left, only as tall as they are, and the calendar column (380 px) at
+  the right (owner swapped them after trying the other way round); portrait, the date and this week on top (chevron for the month), the list under it. Quick
+  settings: top right (full width in portrait), sliders above the tiles and Now playing under the card.
+  A notification in the list swipes away sideways (`clock.swipe_dismisses`). Over the notifications a
+  large time and the date, as on iOS, with room round it (`shade_clock`, a wake on the minute only while
+  it shows; owner). In
+  portrait the calendar's day cells grow square with the column (`portrait_day_side`; owner: "higher,
+  maintain aspect ratio").
+- **Mica** (owner's ask): the status bar and the shade backdrop paint the frosted wallpaper
+  (`mica.paint_at`, new; their place on the screen is known, no Follow), the backdrop fading in with the
+  shade, 16 % darker; the live blur is **not** used for them (wayfire.ini [blur] unchanged).
+- **Smooth slide** (owner: "why animation when open shade not smooth?"; measured with frame times):
+  3–6 frames 50–85 ms apart, the backdrop alone 55 ms a frame (Mica's small picture scaled to the whole
+  2x buffer every frame; GTK draws at 2x on the 1.25x screen). Now `mica.screen_surface` makes the
+  darkened backdrop once per wallpaper, screen and scale at device pixels (10 ms to blend, 1:1), it fades
+  in ahead of the card (`backdrop_level`, all there by 60 % of the slide, then not redrawn), and the cards
+  drop their soft shadows while they move (`.sliding`): 60 frames a second after the first. Later (owner:
+  the shadow "looks weird", it popped back on landing) a shade's cards have no drop shadow at all, only
+  the glass edge's shine, as Android's flat cards on the scrim.
+  Closing (owner: "close animatiion?") took 90 ms, five frames; now 220 ms the whole way, speeding up as
+  it leaves (`ease_in`), its share when part way (`shade_ms`); opening 260 ms, slowing as it lands.
+- **Pop-ups** (notify.py `place_window`): in the tablet layout they drop in at the top centre under the
+  date and time, newest nearest the bar, 16 px corners; swipe up = put away (stays in the list), sideways =
+  dismissed (`swipe_outcome`). While a shade is open they are put away and new ones go straight to its list
+  (`shade()`), so nothing shows twice.
+- **Full-screen apps** (kite-edge 0.5.30, written by a sub-agent; built and its tests, the top-edge ones
+  included, green in build-compositor.yml run 49013596900 on v2.x, 2026-12-13; not tried on the device): new IPC
+  `kite-edge/top {"on": bool}`; the top edge is recognised only while it is on (the shell asks for it while
+  the layout is in force and the bar is not already showing) and the topmost window is full screen. The
+  shell (gestures.py) then brings the bar in over the app for 3 s (`statusbar.reveal`); a pull on it opens
+  a shade over the app. The shell works without 0.5.30 (no top edge; Depends stays >= 0.5.29).
+- **Checked live on the Fujitsu** (the repo's shell run in place of the installed one, then put back;
+  screenshots): status bar, pop-ups at the top, both shades in landscape and portrait (screen turned with
+  `output:eDP-1/transform` through IPC `wayfire/set-config-options` and back: **don't do that** on a
+  machine in use, IPC-set options are locked against wayfire.ini until Wayfire restarts, which stopped
+  auto-rotate (kite-shell-config writes the file) until a sign-out; turn it with `kite-shell-config set`), Mica, the new notification while a shade is open, the way back to the
+  desktop layout. **Not tried:** pulls, swipes and taps with a finger (only the shell actions and the
+  pointer), the keyboard coming off, Reduce motion, dark mode, the top edge (needs the plug-in build).
+- **Tests:** tests/shell/test_tablet_layout.py (38) with a pytest stand-in (no pytest on the Fujitsu);
+  test_frosted_taskbar and test_edge_swipes adjusted; tests/edge-swipe.cpp has top-edge cases (CI only).
+  The rest of tests/shell: the same failures as a HEAD snapshot (the stand-in's missing fixtures).
+- **Battery:** nothing new while idle: the clock is the taskbar's (one wake a minute), the icons follow
+  signals already listened to. Mica's picture is made once per wallpaper and screen size (a thread) and
+  drawn as one small scaled picture per redraw, cheaper than the live blur the plan first used. A shade
+  draws only while it moves. The top edge costs one full-screen check per touch-down in the top strip.
+
+## Auto-rotate: the accelerometer claim is sent again when it times out (2026-12-13, kite-shell 2.1.33, not released)
+
+Seen on the Fujitsu FARQ27011 in freshly started test shells: `kiteshell.tablet: accelerometer: Timeout was
+reached` at start and again after `rotation_unlocked` went false -> true. The shell then never read the
+first orientation (the screen turned only at the next PropertiesChanged, if the proxy took the claim late).
+- **Cause (outside the shell):** iio-sensor-proxy 3.7 answers `ClaimAccelerometer` on its one thread, and
+  only after a synchronous polkit check (`polkit_authority_check_authorization_sync`, action
+  `net.hadess.SensorProxy.claim-sensor`, added in 3.4) and, for the first client, after switching the sensor
+  on. On the Intel sensor hub that takes 0.2 s for the accelerometer and 0.7 s for the compass here, every
+  time it was measured (cold claims, release-then-claim with 0-3 s gaps, a fresh shell start, a probe on
+  the proxy for ~10 min); the shell waited only 5 s, so whatever slows polkit or the hub at that moment
+  (session start, other shells coming and going) is enough. Not the call flags, not the bus connection:
+  a Claude-started process has no logind session, yet polkit falls back to the display session and
+  allows it in 4 ms. `gdbus call` "returning at once" was a claim made while another client already held
+  the sensor (no power-up then). The proxy's and polkit's own logs need root (journal), not read.
+- **Fix** (`kiteshell/tablet.py`, `Sensor`): the claim waits 10 s (it is asynchronous, nothing waits on
+  it); a claim that times out, gets no reply or finds the proxy not on the bus is sent again after 1, 3,
+  10 and 30 s while rotation is still on (`claim_retryable`, `CLAIM_RETRY_S`); a second claim from the same
+  client is a no-op for the proxy. A refused claim is not repeated. Release cancels a waiting retry; the
+  late answer of an older claim is ignored (serial). The orientation is read after the claim that worked.
+- **Checked:** tests/shell/test_tablet_claim_retry.py (8, on a fake bus; 6 of them fail on the old code),
+  test_tablet*, 81 in all, with a pytest stand-in that sandboxes HOME and XDG_*; the rest of tests/shell:
+  the same 33 stand-in failures as HEAD's tablet.py. Live on the Fujitsu with the patched module against
+  the real proxy (claimed, orientation read at once) and against a missing proxy name (retried, then gave
+  up). The timeout itself could not be made to happen again, so the retry has not run against a slow proxy.
+- **Battery:** nothing while idle; only after a failed claim, at most four one-shot timers.
+- **Version:** 2.1.33 because wip/osk-mica has 2.1.31 and the tablet-dock work 2.1.32; take the next free
+  number at merge time.
+
+## On-screen keyboard Mica (2026-12-13, merged to v2.x, not released: kite-shell 2.1.34)
+
+Owner: "put mica effect on on screen keyboard". The strip under the keys
+(kiteshell/oskview.py, Board.paint_mica) is now Mica, as the status bar and
+the taskbar: the screen's wallpaper, frosted (kiteshell/mica.py), under
+`osk_glass` (osk.css: `alpha(@shell_surface, 0.85)`). The picture stays still
+on the screen while the board slides over it (drawn at `top - offset`, so
+every frame is a whole-pixel copy). The keyboard window works the strip's copy
+out once per wallpaper and screen size (`mica.screen_surface`, at start-up in
+warm() and on each show), so a frame only copies it. The lock and login
+screens' board (kitelock/keyboard.py) sets no Mica and keeps its plain strip,
+as does a keyboard whose frosted picture is still being made (it is redrawn
+when it is there). Keys stay opaque.
+
+Checked: tests/shell/test_osk_mica.py (6, draws the board off-screen: tint,
+picture through it, still while sliding, plain strip without Mica); the other
+keyboard and Mica tests pass. Run on the Fujitsu from the branch's code (not
+installed, state file in a scratch folder): the frosted wallpaper shows under
+the keys. Not tried: the real kite-osk after an install, dark mode, a rotated
+screen, a second screen. Owner looked at it on screen and kept the 85 % tint.
+Branch wip/osk-mica carried 2.1.31; v2.x had 2.1.33 (auto-rotate) by the
+merge, so the merge is 2.1.34.
+
+## Floating keyboard (2026-12-13, merged to v2.x, not released: kite-shell 2.1.34)
+
+Owner: "add a toggle for floating keyboard, where the key is divided into 2 for
+thumb reachability". His picks: one full-width Mica strip whose keys part into
+two halves at the screen edges, with a gap between (not two floating panels;
+the windows still make room above the strip as before); a switch on the board
+plus Settings > Keyboard > Floating keyboard; split in portrait too. After
+trying it he moved the switch ("put the toggle somewhere else"; his pick: a
+small round button above the board's top-right corner, in the clear space the
+board keeps for key pop-ups) and asked for the page to stay ("make 123/symbol
+mode sticky, dont change to abc mode directly after a key").
+
+- Model (oskmodel.py): `split_at(row)` parts a row at its first key whose
+  middle lies right of five units (`qwert | yuiop`, `asdfg | hjkl`,
+  Shift `zxcv | bnm` Backspace); `layout(page, split)` gives, split, two
+  space bars parting at 5.5 units (the bottom row is otherwise as before, the
+  space bar centred); `row_rects(..., middle)` moves the right half;
+  `split_button()` places the round switch (radius 0.42 key heights, at least
+  34 px across, right edge, a gap above the board) and `split_button_hit()`
+  takes a gap round it; `split_sizes()` keeps
+  the keys no bigger than one piece, each half within SPLIT_HALF_MM (95 mm)
+  when the screen's size is known (else 34 % of a landscape screen), the gap at
+  least 16 % of the width, and spans the screen. `board_height()` is shared.
+- View (oskview.py): the button (Board.draw_split_button: Mica under the glass
+  tint, a soft shadow, the keyboard picture: two halves = tap to split, whole =
+  tap to join) acts on press, before any key, and is added to the window's
+  input region (the rest of the clear space still lets taps through); no timer
+  (its picture changing is the feedback). `Keyboard.set_split`
+  re-plans, re-makes the Mica strip, redraws and, when the height changes
+  (portrait), tells the taskbar (state file). Saved as `kite-shell osk_split`
+  through kite-shell-config (not waited for); Settings' switch is followed
+  while the board is up through shellconf's shared watch (inotify, no timer).
+- Where the button goes depends on the layout (owner: "please mind the right
+  taskbar content when we're not in tablet mode"): in the tablet layout it
+  floats above the board's top-right corner; in the desktop layout the
+  full-width taskbar sits just above the board (tray and clock at its right
+  end), so it goes inside the strip, level with the top row: right of the keys
+  in one piece (Keyboard.plan narrows the board on a screen without that
+  margin, `button_room()`), in the middle of the gap when floating. The shell
+  tells kite-osk the layout: osk.py `tell_layout()` writes "tablet" or
+  "desktop" to `$XDG_RUNTIME_DIR/kite/osk-layout` at start and on every
+  kiteshell/tabletlayout change (only when it differs); kite-osk reads it as the
+  board opens and watches it (inotify). Missing file (an older shell): desktop,
+  the placement that is always clear of the taskbar.
+- The tablet layout's dock lines its open/close keyboard button up with the
+  switch (owner: "for keyboard button, please align that with dock when
+  keyboard hide, and align with split keyboard button when show"; asked by the
+  tablet-dock session): while the board is up in the tablet layout kite-osk
+  writes `$XDG_RUNTIME_DIR/kite/osk-split-button`, one line "ABOVE RADIUS
+  SIDE" (logical px: the switch's centre above the strip's top, its radius,
+  its edge gap from the right edge; oskmodel.format_split_button), written as
+  it opens and on any change, removed as it starts to close, in the desktop
+  layout and when kite-osk ends. The dock reads it (wip/tablet-dock).
+- The lock and login screens' board (kitelock/keyboard.py) sets no on_split:
+  no button, never splits.
+- Sticky page: a text field reports its kind (content_type) again after every
+  change it commits, and `Keyboard.content` used to put the board back on the
+  field's first page each time, so letters came back after every number or
+  symbol. Now only `activate` (a field takes the focus; it always says kind 0,
+  the real kind follows as content) or a content report with a different kind
+  picks the page (`Keyboard.field_page`).
+
+Checked: tests/shell/test_osk_split.py (14: halves, units on every page,
+the row as before, sizes on seven screens, geometry at the edges, the
+button's place and hit area, a tap on it types nothing and calls the
+keyboard, no button without a switch, drawing, wiring, Settings, the page
+staying after a key, the switch clear of the keys and the taskbar in both
+layouts, the layout file, the place published for the dock); 170
+keyboard/Mica/tablet tests pass. Live from the
+branch's code on the Fujitsu: the key version in portrait (and, by his own
+hand, under the tablet-dock session's shell with KITE_OSK_BIN), the button
+version in landscape (preview). Not tried: the button and the sticky page
+under a real finger, the Settings switch while the board is up.
+
+## Tablet layout: dock and floating keyboard button (2026-12-13, merged to v2.x, not released: kite-shell 2.1.35)
+
+Owner: "on tablet mode, make the taskbar into dock like mac os, as for the keyboard toggle button, make it
+floating on the right side". (A Mac layout for the desktop was dropped on 2026-12-10; this is the tablet
+layout's taskbar only, asked for by the owner.)
+- **Dock** (panel.py `set_dock`): in the tablet layout the bar is a rounded glass box (radius 16) only as
+  wide as Start, Task view and the apps, 8 px above the bottom edge, 60 px tall with 36 px icons on square
+  52 x 52 buttons, its corners concentric with the hover pills (4 px round every pill with the border,
+  12 px round every icon, radius 12 + 4 = 16; owner: "make dock rounded align with content", "padding
+  more symmetrical") (`Taskbar.set_icon_size`), the taskbar's own glass (the compositor's blur under the 85 % tint;
+  owner: "why dont use one like the taskbar ... instead of mica.py"), always centred. The
+  window and its exclusive zone grow to the dock's 68 px (`self.height`, `autohide.HEIGHT`, the desktop
+  icons' reserve); only the dock takes the pointer. No outer shadow on the dock or the floating button:
+  the bar's see-through window is not cleared round the dock on a partial redraw, so a shadow stacked
+  into a dark ring with every hover (owner: "getting weirder as I hover"). The real cause, found next
+  ("the hover sometimes stuck"): GTK keeps a see-through window's last picture and draws a redrawn part
+  over it, so anything see-through piled up (a hovered button left as a patch); the taskbar
+  (`panel.clear_window`), the status bar and every pop-up window now clear the part they redraw first. How many apps fit: the screen less 80 px a side.
+- **Dock size** (owner): Settings > Appearance > Dock size, Small / Medium / Large (kite-shell `dock_size`,
+  panel.py `DOCK_SIZES`: 52/30, 60/36, 72/44 px dock/icon, tiles 4 px in, radius tile + 4; followed at
+  once through shell.ini's watch, put back by `kite-shell-config reset-desktop`). "Hide the taskbar" is now
+  "Hide the taskbar and dock": the dock shares the taskbar's auto-hide. When the dock is full the extra
+  apps go into the "…" button, as on the taskbar (owner: fine, no shrinking like a Mac's).
+  Dock size is a slider (owner, 2026-12-13): kite-shell dock_size is the dock height in px, 44-88 (the
+  old words small/medium/large still read, medium = 60); panel.dock_metrics derives tiles (height - 8),
+  icons, pill and concentric corner radii, applied as a style sheet of the dock's own (dock_css). The
+  keyboard button is as big as the dock's tiles while the keyboard is closed. Start opens over the dock's
+  middle in the tablet layout whatever the alignment (start.start_align).
+  Auto-hide with the dock: hidden, the 2 px strip along the edge takes the pointer (the dock's own input
+  shape had stayed, out of sight: owner could not bring it back with the mouse); up, the dock, the gap
+  below it and the edge strip take it, so a pointer resting on the edge keeps it up.
+  With auto-hide the bar is not lifted above the keyboard, so the floating keyboard button follows the
+  keyboard up on its own lift (key_lift, the keyboard's curve and clock); over a hidden taskbar in the
+  desktop layout the same floating button (44 px, bottom left) shows whenever the taskbar is hidden and
+  the keyboard is switched on (owner: "make keyboard button floating like in tablet mode"), and while the
+  keyboard is up, since the taskbar's own button is out of sight (owner: "when dock hide and I open keyboard, the keyboard toggle
+  button is missing"; "the behaviour is the same" on the taskbar).
+  Auto-hide slide (owner: "make taskbar and dock animation show hide smoothher"): the surface keeps its
+  size and slides past the bottom edge on layer-shell's bottom margin (negative), autohide.TRIGGER px left
+  on screen as the strip that brings it back (contents at opacity 0 while out of sight); up 220 ms ease-out,
+  down 180 ms ease-in, on the frame clock, at once with Reduce motion. Before, a Gtk.Revealer re-laid the
+  bar out every frame and the surface grew back from a 2 px strip as the slide began, losing frames.
+  Battery: a frame-clock tick only during the slide (about 0.2 s), nothing while still.
+  Task view close buttons (kite-wayfire-plugins 0.5.31, kite-scale-titles; owner: "when using touchscreen,
+  in task viewer makes the close button always visible, when using mouse again make it only visible when
+  hover"): while kite-touch's shield is up every window gets a close-only label (a tap closes it, before
+  scale sees the tap); the mouse moving drops the shield and the buttons, back to hover only. Not compiled
+  on the laptop (no toolchain): build-compositor.yml builds it; trying it needs that .deb and a sign-out.
+  The dock is always centred: Settings' Taskbar alignment waits for the taskbar (Left had packed the
+  dock's apps at its start with the taskbar's 8 px margin: owner saw extra space on the left).
+- **Keyboard button** (`show_key_button`): a 52 px round glass button floating at the bottom left (owner
+  moved it from the right) on the
+  dock's middle line (its own layer surface, namespace kite-panel), shown while the on-screen keyboard is
+  switched on, its keyboard glyph filled while the keyboard is up (`set_key_icon`, the shell's own
+  icons/keyboard-filled-symbolic.svg; owner); on the dock's middle line while the keyboard is hidden, and
+  while it is up level with the keyboard's split button and as big, mirrored at the left edge (owner), from
+  `$XDG_RUNTIME_DIR/kite/osk-split-button` ("ABOVE RADIUS SIDE" px, written by the keyboard: a contract
+  asked of the wip/osk-mica session; without the file it stays on the dock's line, lifted above the
+  keyboard; one inotify watch on the file). Not on the dock.
+- **After the platforms' guidance** (owner: "please learn ios, macos and android doc"; a research pass over
+  Apple's HIG, Apple Support and Android/AOSP pages, many of which give no numbers): open apps show a small
+  dot under the icon (macOS "Show indicators for open applications"; the focused one in the accent), and a
+  thin divider keeps the pinned apps apart from the other open ones (the macOS and iPadOS Docks keep
+  recent apps after a divider; `Taskbar.set_docked`). The keyboard button stays on the left, the owner's
+  choice, although both platforms put that key on the right.
+- **Checked on screen:** the dock in landscape, the floating button (Keyboard switched on for a moment and
+  put back). Not tried: portrait, auto-hide, the keyboard actually up (the lift), a finger.
+- **Shared with wip/osk-mica:** osk.py's `tell_layout()` (writes "tablet"/"desktop" to
+  `$XDG_RUNTIME_DIR/kite/osk-layout` at start and on each layout change) taken from that branch unchanged,
+  so the keyboard puts its split button above the board in the tablet layout; it needs `TABLET`, `DESKTOP`
+  and `layout_path` from that branch's oskmodel (a temporary "Bridge" block on wip/tablet-dock, dropped in
+  the merge: v2.x has them).
+- **Branch:** a worktree (.claude/worktrees/tablet-dock) because another session had switched the shared
+  checkout to wip/osk-mica with its own changes; v2.x has since taken 2.1.33 (claim retry) and 2.1.34
+  (keyboard Mica, floating keyboard), hence 2.1.35 here.
+- **Battery:** none new: a redraw of the dock paints one small scaled picture (Mica); the button is idle.
+
+## Front camera left dark by auto brightness (2026-12-12/13, released in 2.1.35 and 2.2.1; the second fix is kite-shell 2.1.36)
+
+Owner: "why is my front camera so dark?" twice. The front camera (Fujitsu `/dev/video2`, "FJ Camera") was on
+manual exposure, so every app saw a dark picture. `kiteshell/camlight.py` switches the camera to manual for a
+reading and puts the camera's own settings back afterwards; two ways round that left it on manual:
+- **A reading stopped half-way** (ddf8e48, released in 2.1.35): kite-shell stopping or a sign-out killed it before
+  its `finally`, and every later reading took manual for the camera's own setting. Fix: the settings are noted in
+  `$XDG_RUNTIME_DIR/kite-camlight-videoN.json` before the change and the next reading puts back what a killed one
+  left (`heal`, the note names its camera); SIGTERM/SIGHUP leave through SystemExit so `finally` runs.
+- **Two readings at once** (d505038, 2.2.1, kite-shell 2.1.36): `calibrate_others` reads every camera but
+  `self.camera`, which is "" when autobright uses the camera facing the user, so a calibration read the same camera
+  as a normal reading; the second noted the first's manual exposure (447) as the camera's own and the notes
+  overwrote each other. Fix: a per-camera `flock` (`kite-camlight-videoN.lock`), a second reading waits up to
+  `LOCK_WAIT` 15 s, then gives up as busy. calibrate_others still reads that camera (now harmless, one extra reading).
+- **Checked** on the Fujitsu: readings stopped with SIGTERM and SIGKILL, then healed; two readings 0.3/0.6/0.9 s
+  apart (the old code interfered every time, the new one took turns, camera left on automatic).
+  tests/shell/test_camlight.py (29) with a sandboxed stand-in runner (pytest is not on the Fujitsu).
+- A camera already stuck before the update has no note and stays dark until
+  `v4l2-ctl -d /dev/videoN --set-ctrl=auto_exposure=3` (in the 2.2.1 notes).
+- **Battery:** no change (no new process; a waiting reading sleeps in 0.1 s steps for at most a few seconds).
+
+## Wi-Fi channels: Intel cards on other countries' channel rules (2026-12-13, released in 2.3.0: kite-wifi-channels 1.0.1, kite-system 1.5.9, kite-storage 1.3.5)
+
+Owner: "is it possible to connect to 5ghz wifi?", then "patch the wifi driver so it connects to any 5 GHz
+channel, since Windows can", "make it persist kernel/driver updates", as an opt-in KiteOS extra. The Chromebook's
+Intel 9560 (CNVi, iwlmvm) is self-managed (LAR): the firmware picks a country from nearby beacons (ID here) and
+its ID table allows only 5 GHz 149–161 at 20 MHz, stricter than Linux's own regdb for ID (36–64 indoor + 149–161).
+Residence4_5G (ch 44) and Residence3_5G (ch 40) were invisible; `iw reg set` does nothing on a self-managed phy
+and iwlmvm's `lar_disable` parameter is gone.
+- **Patch** (`usr/src/kite-iwlwifi-<ver>/kite-country.patch`, mvm/nvm.c): module parameter
+  `iwlmvm.kite_country=XX`; `iwl_mvm_update_mcc` (every country change goes through it: init, the firmware's
+  chub notifications, GET_CURRENT queries, resume) sends XX instead of the code it was given. Empty = stock.
+- **Result on this card:** any non-ID code tried (US, AU, SG, JP) gets the firmware's world table "00": 2.4 GHz
+  1–13 and every 5 GHz channel 36–165, all passive (no-IR/radar). Keeping or forcing the MCC source (BIOS) made no
+  difference. Passive is enough to join an access point (heard, then joined): connected to Residence3_5G on ch 40,
+  80 MHz, VHT 2x2, 650/867 Mbit/s rx/tx (Residence4 on 2.4 GHz was 65/144). Hidden 5 GHz networks cannot be found
+  (no active probes), and a hotspot cannot use these channels.
+- **Package** kite-wifi-channels (EXTRAS in kite-update, a "Wi-Fi channels" row in App Centre with no Open button,
+  left off the ISO in build.sh): DKMS module `kite-iwlwifi` builds iwlwifi + iwlmvm + iwldvm together into
+  `updates/dkms` (found before the kernel's own). `kite-prepare` (PRE_BUILD) takes the iwlwifi folder from
+  `/usr/src/linux-source-<series>.tar.xz` and applies the patch; it refuses (stock driver kept, Wi-Fi still works)
+  when linux-source's Debian version differs from the kernel's, when the patch no longer fits, or with Secure
+  Boot on and DKMS's key (`/var/lib/dkms/mok.pub`) not enrolled (an unenrolled module would be refused and leave no
+  Wi-Fi: matters for the Yoga). **Kept across updates:** AUTOINSTALL + Debian dkms's kernel/header hooks for a
+  new kernel (Depends linux-headers-amd64 brings its headers), and a dpkg trigger on `/usr/src` rebuilds when
+  linux-source arrives after the kernel. The country lives in `/etc/modprobe.d/kite-wifi-channels.conf`, written
+  by postinst (not a conffile), removed on remove/purge. `kite-wifi-channels` status / set XX|off / apply
+  (apply unloads and loads the driver: Wi-Fi drops a few seconds).
+- **Costs:** about 400 MB of disk for DKMS, gcc, headers and linux-source-6.12 (154 MB download); a build is
+  ~3 min on the N4020 at each kernel update. Battery: nothing runs; the card's power behaviour is unchanged.
+- **Checked** on the Chromebook: built by DKMS from the package, loaded with US, 5 GHz connected as above;
+  `modinfo -n iwlmvm` resolves to updates/dkms and initramfs-tools leaves wireless out, so a restart loads it.
+  **Not checked:** a real restart, a real kernel update (the hooks are Debian's own), Secure Boot on the Yoga,
+  install through `kite-update --add` (needs a release), App Centre row on screen.
+  tests/test-system.sh: 8 new checks (417 passed; the 6 title-bar theme failures are the same on v2.x here).
+- Legal note given to the owner: in Indonesia 5 GHz 100–144 is not allowed for Wi-Fi; he chose to go ahead.
+- **In Settings → Network** (branch wifi-channels-settings; kite-shell 2.1.37, kite-wifi-channels 1.0.1): owner
+  asked "is this have gui", then (after seeing it as a page of its own) "can we merge it into network page?". A
+  "Wi-Fi channels" card between Connection details and Mobile hotspot: `kitesettings/wifipanel.py` (GTK, the
+  nightpanel.py pattern) over `kitesettings/wifichannels.py` (no GTK; tests/shell/test_settings_wifichannels.py).
+  Hidden without the extra or an Intel iwlmvm card. Rows: the country (subtitle: 5 GHz channels as ranges and
+  "worldwide rules" for 00) with Change… (searchable list from tzdata's iso3166.tab, "The card's own choice"
+  first) → `pkexec kite-wifi-channels set XX|off`; "Intel Wi-Fi driver": KiteOS build / the kernel's own and
+  whether it is built for this kernel; a state row only when something needs saying (setting not in use yet +
+  Restart Wi-Fi, Secure Boot without DKMS's key + the steps, not built for this kernel, switching…). Reads
+  `kite-wifi-channels status --keys` (new in 1.0.1; an older one shows "Update KiteOS") when Network is shown,
+  nothing while hidden. App Centre's row opens Network. The DKMS module keeps its own version (1.0.0): a package
+  update with the same patch does not rebuild the driver.
+  **Checked:** the card from the repo copy on the Chromebook against the live driver (screenshot, reached with a
+  throwaway launcher that jumps to the row: `kite-settings` opens pages at the top); every state through
+  `fill()` (test_settings_pages.py). **Not on screen:** the Change… dialog, the pkexec prompt, a real switch from
+  the card.
+
+## Firewall (2026-12-13, released in 2.3.0: new opt-in package kite-firewall 1.0.0, kite-shell 2.1.37 (its icon), kite-system 1.5.9, kite-storage 1.3.5)
+
+A Windows-style incoming firewall as its own app, **opt-in** (owner's choice): added from App Centre's
+KiteOS extras or `kite-update --add kite-firewall`, never on the ISO (`build.sh` drops the .deb from
+`packages.chroot`) and never on by itself. Removing it takes its rules away; purging takes its settings.
+
+- **Engine: one nftables table of its own, no daemon.** `table inet kite_firewall`, an `input` hook only
+  (priority filter + 10, policy drop): nothing going out and nothing forwarded is ever touched, so Docker,
+  VMs and the hotspot's own forwarding work as before. Always accepted: loopback, established/related,
+  DHCP and DHCPv6 replies, IPv6 neighbour discovery, and virtual interfaces (docker*, br-*, virbr*, veth*,
+  vmnet*, vboxnet*, podman*, …). The hotspot (`kiteap0`, or any NetworkManager "shared" connection) gets
+  DNS and DHCP. Broadcast/multicast is dropped before logging, so a busy network doesn't fill the log.
+  The table is replaced in one `nft -f` transaction (`table …; delete table …; table … {…}`): no moment
+  without rules. Rules load from `kite-firewall.service` (sysinit, Before=network-pre.target) and again from
+  the NetworkManager dispatcher on up/down/vpn-up/vpn-down (`90-kite-firewall`).
+- **Public / Private per network**, keyed by the NetworkManager connection UUID. New networks are public;
+  the Overview asks "Do you trust X?" once for a connected Wi-Fi or cable network it hasn't asked about.
+  Private adds mDNS (Let devices find this computer), ping, and apps allowed on private networks.
+- **Allowed apps**: entries are proto + port or range + where (private / all) + a name for people. Names
+  never reach the rules; ports are checked (`config.parse_ports`) before anything is written.
+- **Root helper** `/usr/lib/kite/firewall/kite-firewall-helper` through pkexec (polkit
+  `org.kiteos.firewall`, auth_admin_keep): apply, enable, disable, network, allow, remove, option, reset.
+  It validates everything, holds a lock, writes `/etc/kite/firewall.json` atomically and
+  `/run/kite/firewall/state.json` (what is loaded, per interface, and any nft error). Test overrides
+  (`KITE_FIREWALL_TEST`, `KITE_NFT`, `KITE_NMCLI`, …) are honoured only when not root.
+- **What was blocked**: the table logs dropped new connections at most 6 a minute (burst 4).
+  `kite-firewall-watch.service` (root, hardened, started by the helper only while the firewall is on; the Blocked list needs it even with notifications off)
+  reads `/dev/kmsg` from its end, finds which program listens on that port via `/proc/net/*` and the
+  socket inodes, and keeps the newest 50 in `/run/kite/firewall/blocked.json` (gone at reboot).
+- **Notification** (`kite-firewall-notify`, user session, autostart OnlyShowIn=KiteOS): watches
+  `blocked.json` with inotify. Only when a real program was listening: "python3 was blocked", buttons
+  "Allow on private networks" (or "on all networks" on a public one) and "Keep blocked"; the same app and
+  port again only after 10 minutes. Nothing for scans of closed ports (they appear under "Other attempts").
+- **App** (`org.kiteos.Firewall`): Overview, Networks, Allowed apps, Blocked, Settings; kiteui.Window with
+  the Mica title bar and a Mica side column; works down to 380 px wide (side column becomes a menu).
+  Checked headless in light, dark and narrow; Mica itself needs the real desktop (no wallpaper headless).
+- **Icon** `kite-firewall`: KiteOS's shield, blue, with a white brick wall (owner chose blue over orange;
+  the green shield with a tick stays the "secure" status icon). Drawn in `artwork/icons/kite-icons.py` and
+  shipped in kite-shell's KiteOS theme (2.1.37), not in kite-firewall, so App Centre shows it before the
+  Firewall is installed; kite-firewall depends on kite-shell (>= 2.1.37).
+- **Mica:** the side column has `alpha(@kite_page, 0.90)` over the Mica, as in Settings, Music and Task
+  Manager; without it the bare frosted wallpaper did not match the title bar (owner saw the seam).
+  Owner checked it on his screen: matches.
+- **Looking at it headless:** GTK on Wayland takes its theme, font and icons from dconf, so a run with
+  XDG_CONFIG_HOME in a scratch folder falls back to GNOME's Adwaita look. Link `~/.config/dconf` into the
+  scratch folder and set GTK_THEME, or screenshots mislead (they did here at first).
+
+**Battery cost.** No timers and no polling. With nothing blocked, nothing wakes. The watcher sleeps in
+`read()` on `/dev/kmsg`; it wakes at most 6 times a minute, and only while something is actually being
+blocked; the notifier wakes only on an inotify event. Memory measured on this laptop: notifier 30 MB RSS
+(14 MB its own, the rest shared GTK/GLib libraries), watcher about 11 MB. Rules are evaluated in the kernel
+per new incoming connection only. Measured on this laptop only, not on the Chromebook.
+
+**Tests.** `tests/test-firewall.sh` (in `run-all.sh`): settings validation, the rules text, then the
+real rules in an unprivileged network namespace (`unshare -rn`) with two namespaces and a virtual cable:
+public/private/allowed ports open or dropped, going out still works, reload over itself, off removes the
+table; the helper's commands in test mode; kernel-log parsing, listener lookup and the 50-entry list; the
+notification's words; the package's scripts. Interfaces in the namespace test are named `kt0`/`kt1`,
+because `veth*` is always accepted.
+
+**Not done / to check on the device:** installing the .deb on a real machine (pkexec prompt, the service
+at boot, the dispatcher on a real Wi-Fi switch, the watcher reading /dev/kmsg as a hardened unit), Mica on
+the real desktop, and the notification's buttons on KiteOS's notification server.
+
 ## Open to-do list
 
-0. **Next session:** **v1.6.1 is prepared** on branch `v1-kite-update-major`
-   (not merged, not tagged): `kite-update` takes the newest full v1.* release
-   from GitHub's release list (`FOLLOW_MAJOR = 1`), never "latest" and never
-   2.x; the line is read from kite-desktop (1.*) / kite-shell (2.*);
-   kite-system 1.3.4; notes in docs/release-notes/1.6.1.md. Merge it to main,
-   then `gh release create v1.6.1 --title "KiteOS 1.6.1" --notes-file
-   docs/release-notes/1.6.1.md --latest` before v2.0.0 is published (not
-   marked latest): 1.x computers on 1.6.0 or older follow "latest" until they
-   have 1.6.1. **v1.6.0**
+0. **Now (2026-12-12):** the 2.x line (branch `v2.x`) is where work goes on.
+   Desktop 2.x details are in [DESKTOP2.md](DESKTOP2.md); the newest work is in
+   the dated sections above, from "Quick settings Bluetooth list" on. The 1.x
+   notes further down are history.
+   - **Releases:** **v2.1.35** and **v2.1.36**, both 2026-12-12, are full
+     releases with their .debs published, so `kite-update` offers them; their ISO
+     builds were still running when this was written, and v2.1.34 stays Latest
+     until v2.1.36's VM test is green (see "Releasing"; check `gh release list`).
+     **v2.1.35** (small windows, the power button's two presses and hold, "Lock
+     and switch the screen off", the lock screen drawn before sleep, faster Shut
+     down and Restart from the login screen; kite-shell 2.1.27, plug-ins 0.5.28,
+     kite-system 1.5.8, kite-storage 1.3.4, kite-phone 1.3.5; its first tag build
+     failed on shellcheck, the tag now points at f9f2ecd) and **v2.1.36** (covered
+     windows rest; kite-shell 2.1.28, plug-ins 0.5.29).
+   - **The Fujitsu** (FARQ27011, i5-1145G7) is where 2.x changes are tried
+     first; the repo is in `~/Project/kite-os` and Claude Code runs there. It is
+     updated to **2.1.36** through `kite-update` (kite-shell 2.1.28, plug-ins
+     0.5.29 from the release, kite-system 1.5.8, kite-storage 1.3.4, kite-phone
+     1.3.5).
+   - **Then on real hardware, what has only been tried in parts:** the lock
+     screen across a real sleep and a real hibernate (no frozen desktop before
+     the lock shows); Shut down and Restart from the login screen with a real
+     shutdown; small windows at text sizes 1.25 and 1.5, and the Phone pages with
+     a real phone; idle power with a covered window after the update (i915
+     interrupts a second, PC10 in `pmc_core/package_cstate_show`, DC5/DC6 in
+     `i915_dmc_info`).
+   - **Tablet layout** (2026-12-13, merged to v2.x, not released; section above): the next release carries
+     kite-shell 2.1.30 and plug-ins 0.5.30 (built on v2.x: build-compositor.yml run 49013596900, green). Still to try by hand: finger pulls and swipes, the keyboard coming off,
+     Reduce motion, dark mode, the top-edge swipe over a full-screen app.
+   - **Still open from before:** the Fujitsu's light sensor (`acpi-als`) reads
+     0 lux; the **Lenovo Yoga Slim 7** has never run KiteOS (start with Secure
+     Boot on, then face sign-in, 120 Hz in Battery saver, the woofers); the
+     device checks in to-do 3 and 4.
+
+   Earlier (1.x, kept as history): nothing was waiting to be released. **v1.6.0**
    (2026-12-02, tag on ee21a10) is the newest release: many computers
    (firmware for every maker and kite-drivers, Secure Boot, legacy BIOS),
    Balanced mode, the charge limit, screen scale, finger and face sign-in with
@@ -1070,7 +2689,7 @@ In short:
    After that, what is open: the device checks in to-do 3 and 4, the keyring
    at a new install's first login (gap described above), App Centre (to-do
    7) and the optional ideas (to-do 6). Desktop 2 (Wayland) is a separate
-   line of work on the `desktop2-wayland` branch (docs/DESKTOP2.md there).
+   line of work on the `v2.x` branch (docs/DESKTOP2.md there).
    Done since 2026-11-25: v1.5.0 to v1.6.0, each described above; the
    Chromebook is installed on the eMMC and is where changes are tried first
    (request → try on the device → owner's OK → commit, push, release → put
@@ -1108,7 +2727,8 @@ In short:
    - a check that the keyd map matches the 11 G8 EE top row
 7. **App Centre** (`kite-app-centre`): VM-tested in 1.3.1 (all four pages,
    Move a folder guard, disk setup). Still open: the `sudo -A` fallback with no
-   polkit agent; Discover still lists some packages that are not apps.
+   polkit agent. (Search listing non-apps: done in 2.0.12, App Centre reads the
+   AppStream catalogue; see DESKTOP2.md.)
 8. **GitHub VM test** (`.github/workflows/vm-test.yml`,
    `tests/vm/ci-vm-test.sh`): KVM on the runner, a full live + install +
    installed-system run takes ~7 min (the install itself 161 s; 38 min in an
@@ -1222,6 +2842,51 @@ In short:
     build-iso.yml`, or a tag), read the VM test (boot through the shim,
     firmware trim, peripherals hook), then try the stick on the Lenovo with
     Secure Boot on (live session only: Windows stays) and on the Chromebook.
+13. **KiteOS Phone: smoother app windows** (owner, 2026-12-11, written on the
+   Mac; continue on the Fujitsu). The macOS edition (kite-phone-mac v1.0.0)
+   streams visibly smoother with the same phone: it decodes on the GPU, while
+   KiteOS's stock scrcpy decodes in software on the CPU. The plan, in order:
+   measure (`top`, `intel_gpu_top`, `vainfo`, the fps figure), GPU renderer
+   and codec by laptop, laptop Wi-Fi power save off while streaming, the Mac's
+   scroll tuning, then KiteOS Phone's own client decoding with VA-API
+   (GStreamer). Everything is in [phone/SMOOTHER-STREAMING.md](phone/SMOOTHER-STREAMING.md).
+   **2026-12-11 on the Fujitsu (committed, not released):** measured (the
+   link, not decoding, is what stutters; 5 GHz is the big gain), the video
+   buffer now follows five minutes of pings (next windows only, at most
+   250 ms), Battery saver 30 fps, fewer pixels tried and taken back, and the
+   touchpad glide in phone windows (plug-ins 0.5.23: finger pace ×2.5, one
+   axis, a glide only after a hard flick, 2200 points a second, 50 %, 500 ms;
+   tuned by the owner with sliders). Needs a release:
+   build-compositor.yml first, then kite-phone and the plug-ins. Next: port
+   the glide's values to the Windows edition (SMOOTHER-STREAMING §3).
+   **§4 built the same day:** `kite-phone-window`, KiteOS Phone's own window
+   decoding on the graphics chip (GStreamer VA-API into the GTK window), used
+   wherever `--check` says it can, scrcpy elsewhere; tried on the Fujitsu
+   with the owner (picture, title bar, touch, typing, Back, fit, resize, the
+   phone's screen), preferred over scrcpy side by side. Try it on the
+   Chromebook before the release.
+14b. **Mapped keys built 2026-12-11** in the own window (to-do 14, way A):
+   presets, Ctrl+Alt+K, the title bar's keyboard button (plug-ins 0.5.24)
+   and the editor over the live picture; tried with the owner in YouTube.
+   Details in [phone/KEY-MAPPER.md](phone/KEY-MAPPER.md). Also the same day:
+   Settings > Mouse and touchpad > Scrolling speed (Wayfire's
+   touchpad_scroll_speed; the owner uses 0.6), and phone windows divide that
+   speed back out (kite-phone-keys), so their tuned pace stays.
+14c. **Black phone windows on idle (found 2026-12-11 on a HOT 60 Pro+):** on
+   Android 14+ each app display has its own sleep timer at the phone's screen
+   timeout (30 s there); X's display switched off and its window went black
+   for good (shell-injected input and KEYCODE_WAKEUP do not wake that display
+   group). The agent now holds the phone's screen timeout at its longest
+   while any window is open and puts the phone's own value back after the
+   last one (kept in ~/.local/state/kite/phone/<phone>/screen-timeout, so a
+   crash or a dropped link restores it when the phone next connects).
+14. **KiteOS Phone: mapped keys** (owner, 2026-12-11, written on the Mac;
+   continue on the Fujitsu). Port the macOS edition's key mapper: keys play
+   taps, swipes, holds, a W/A/S/D joystick and recorded macros, per app, with
+   TikTok/Instagram/YouTube presets, an editor over the window and a toggle.
+   Same JSON keymaps as the Mac. Plays through KiteOS Phone's own client if
+   to-do 13 builds one, else a virtual wlr_touch in kite-phone-keys. Plan in
+   [phone/KEY-MAPPER.md](phone/KEY-MAPPER.md); nothing built yet.
 
 ## How it was built and tested (so you can repeat it)
 
@@ -1322,16 +2987,189 @@ cores). On the device, use `sudo kite-resource-report`.
 | xfwm4 + picom for animations (2026-11-25, owner's call), not Compiz | Keeps xfwm4's Fluent theme, window keys and settings as they are; picom only composites. Calm animations (short, small zoom, none on resize). xfwm4's compositor is the fallback. Compiz was built and tried first, then dropped by the owner |
 | Brave policy: Rewards/Wallet/VPN/Tor/P3A off | Lighter; owner can change `/etc/brave/policies/managed/kite.json` |
 
+## Tray arrow with no tray icons (2026-12-14, released in 2.3.2: kite-shell 2.1.38)
+
+Owner's screenshot: the tray's "Show hidden icons" chevron showed with no tray icon registered and opened
+an empty card. `Tray.__init__` called `self.more.show_all()` and only `relayout()` (run when an item comes
+or goes) hid it, so with no items ever it stayed. Now only the chevron image is shown at start; `relayout`
+alone decides the button. Checked on a private session bus (old code: chevron at 0 icons; new: only at 4+)
+and live on the Chromebook after installing 2.1.38 and restarting the shell. Battery: no change.
+
+## Separate taskbar and dock hide (2026-12-14, released in 2.3.3: kite-shell 2.1.39)
+
+Owner: "separate taskbar and dock hide setting". New shell.ini key `kite-shell dock_autohide` (same values as
+`taskbar_autohide`); `autohide.mode()` reads it while the bar is the dock (`autohide.set_docked`, called by
+`panel.set_dock`, which then re-applies auto-hide), and falls back to `taskbar_autohide` while it is unset or
+empty, so updated machines behave as before. Settings > Appearance: "Hide the taskbar" and "Hide the dock"
+drop-downs; Reset the desktop clears `dock_autohide`. Checked: tablet-layout and auto-hide tests by hand
+(sandboxed HOME), the Settings rows on screen, and live on the Fujitsu after installing 2.1.39 and restarting
+the shell (dock_autohide=true left the taskbar on its own choice, no traceback). **Not exercised live:** the
+dock hiding with a different choice from the taskbar in the tablet layout. Battery: no change (same shell.ini
+watch).
+
+## Layout tile: Desktop, Tablet or Auto (2026-12-14, released in 2.3.4: kite-shell 2.1.40)
+
+Owner: "3 switch toggle to layout in quick setting: Desktop, Tablet and auto ... desktop and tablet: stay on the
+layout whatever ... auto: auto detect, like now", then "like light/dark mode". The Tablet layout tile is now
+**Layout**, built as the Dark mode tile: named after the choice (Desktop / Tablet / Auto layout, new symbolic
+icons `kite-layout-desktop|tablet|auto` from artwork/icons/kite-icons.py), on while the tablet layout is in force;
+a click switches to the other layout (kept as a fixed choice), its › opens `LayoutPage` with the three. The
+choice is the new shell.ini key `kite-shell layout` (`auto` when missing or unknown), read on the first
+`tabletlayout.active()` and followed through the shell's one shell.ini watch; Reset the desktop clears it. The
+old "the tile holds until tablet mode next changes" override is gone: Auto is that behaviour, Desktop and Tablet
+ignore tablet mode. Updated machines start on Auto, as before, so no migration. Picking a layout that changes
+what is in force closes Quick settings (panel.apply_layout closes pop-ups, as the old tile did). Checked: layout
+tests with a sandboxed HOME (no pytest here); icons rendered; owner installed 2.1.40 on the Chromebook: "works".
+Battery: no change (no timer, same watch).
+
+## Managed sleep for the phone (2026-12-14, not released: kite-phone 1.3.6, companion 1.0.42)
+
+Owner's decision, Windows first (KiteOS Phone for Windows a7f7a58, 1.1.2), then ported here: while the computer is
+connected the phone looks and behaves as usual (its own screen timeout, the power button, locked) but never really
+sleeps, because a sleeping phone blacks out the scrcpy displays behind the app windows. The companion 1.0.41's (1.0.42 pinned)
+`ScreenBridge` (run as adb's shell from its APK, like ClipBridge) turns every sleep Android takes into "locked,
+awake, panel off". Here (`kitephone/extras.py`, managed sleep section): one idle `adb shell -T` per phone with
+`companion.SCREEN_COMMAND`, started by `link()` (the companion's service is on) and only with `companion_ok`
+(MIN_VERSION 42); READY → `DARK` (unless the phone-screen window is open); the bridge's DARK/LIGHT renew CONNECTED
+at once with the new extras `managed_sleep true` (always) and `dark` (the companion holds the screen only while
+dark; no KiteOS lock in managed mode). Let go (Disconnect, Forget, Phone off, agent stop, phone gone): `END`
+written at once, the process stopped 1.5 s later; a connection that moves (Wi-Fi ↔ cable) only swaps the bridge.
+A bridge that ends by itself forgets "dark" and starts again after 30 s. The phone-screen window closing says
+DARK; a protected video handed to the phone says LIGHT, DARK when it comes back or its window closes. While a
+bridge runs, windows no longer ask scrcpy for `--turn-screen-off` (scrcpy turns the panel on when it ends).
+`scripts/phone-tools.conf` pins companion 1.0.42. Tests: `test_phone_core.test_managed_sleep_words`,
+`test_phone_extras.test_managed_sleep_*` and `test_no_screen_off_from_windows_while_managed`, written on the
+Windows laptop without pytest, **not run yet**: run `tests/run-all.sh` before committing. Not tried on a phone
+from KiteOS. Screen timeout (owner, 2026-12-14: "let ScreenBridge time out"): the 2026-12-11 hold of the phone's
+screen timeout at "never" is now only for a phone that is not managed (setup unfinished); a managed phone keeps
+its own timeout, and companion 1.0.42's ScreenBridge tells Android every 10 s that app displays in a power group
+of their own are in use (IPowerManager.userActivity(displayId, ...), allowed for adb's shell; group-0 displays
+are never told, or the phone would stay lit). A timeout held before the bridge was ready is put back on READY.
+Checked on the Android 17 emulator only, which puts app displays in group 0: the call works from the shell; the
+Infinix's own groups need the real phone. Battery: one more idle `adb shell` per connected phone (no
+polling here; ScreenBridge waits on Android's display listener); on the phone, an awake phone with its panel off
+instead of real sleep while connected.
+
+## Menus: round at the bottom too (2026-12-15, kite-shell 2.1.41, not released)
+
+Owner: "sometimes the bottom of popup menu not rounded like top one, it makes the menu look like cut in half".
+Two causes, both reproduced on the Fujitsu with a GTK 3 test menu and grim (scale 1.25):
+- `gtk-apps.css` sets `decoration { border-radius: 8px 8px 0 0; }` for windows. It is loaded from the account's
+  gtk.css at GTK's **user** priority, above the theme and above the shell's own sheets (application priority), so
+  it also squared the bottom of every menu's pop-up window: the outline and shadow under the round menu card were
+  square. The shell's `window.kite-menu-window decoration { border-radius: 8px }` never won. Fix: a later
+  `window.popup decoration { border-radius: 8px; }` in gtk-apps.css (all GTK 3 menus, combo lists, the shell's).
+  Menu scroll arrows also take the menu's background and 7 px corners (the theme drew them as square white
+  strips), so a menu taller than its room keeps round ends.
+- A tray icon's menu (dbusmenu) opened on its first entries; on Wayland GTK 3 cannot grow an open pop-up
+  (`reposition()` and a second `popup_at_*` do nothing), so the rest arrived into a short menu cut off by a scroll
+  arrow. `tray.py` now opens it when a 50 ms look finds no new entry (at most the old second), and when the program
+  changes the entries of an open menu (its about-to-show) and the height no longer fits, closes it and opens it
+  again 80 ms later (opening again in the same tick fails), at most twice per opening.
+Not changed then: menus opened low in a window ran over the taskbar (fixed next, below). GTK 3 pop-overs were not
+looked at on the screen. Checked: tests/shell/test_menu_corners.py (7) with a sandboxed HOME (no pytest here); the CSS by
+screenshots before/after; the tray change only by the unit tests and the test menu (no sudo to install it live).
+Battery: none (the 50 ms look already ran while a menu was asked for; nothing new runs while idle).
+
+## Menus stay out of the taskbar (2026-12-15, kite-wayfire-plugins 0.5.33, not released)
+
+Owner: "fix the menus that slide over the taskbar too". Wayfire 0.9 keeps an xdg pop-up inside
+`output->get_relative_geometry()` (the whole screen; src/view/xdg-shell.cpp `unconstrain()`), so a menu opened low
+in a window, which fits the screen but not the room above the taskbar, opened down over the taskbar. With the pointer
+inside the window Wayfire does flip a menu that would leave the screen (measured with a GTK test menu; an earlier
+test that seemed to show sliding had its anchor below the window). Apps cannot fix it: a GTK 3 window on Wayland does
+not know where it is on screen (the desktop can, and turns its menus itself, desktop.py popup).
+`kite-place` now fits every new pop-up of a window again into the **work area** (`wlr_xdg_popup_unconstrain_from_box`,
+the app's own flip/slide/resize rules), measured as Wayfire does (box minus the window surface's `to_global`), maths
+in `src/kite-popup-box.hpp` with `tests/popup-box.cpp`. Timing: Debian's Wayfire (patch 0013, wlroots 0.18 port)
+sends `new_xdg_surface_signal` only for windows, just before it makes the window's view, so kite-place's listener on
+the surface's `new_popup` runs before Wayfire's; a pop-up's own surface is watched from its parent's `new_popup` (for
+submenus). That listener only queues the pop-up and adds an idle, which runs after Wayfire's unconstrain and before
+the configure idle it scheduled, so the first configure already carries the fitted place. Left alone: full-screen
+windows, pop-ups of layer-shell surfaces (the shell's own), pop-ups already mapped (windows opened before the plug-in
+loaded). Needs a sign-out after installing (Wayfire keeps the old .so). Checked: header test logic by reading (no
+compiler here); compile and meson tests by build-compositor.yml. Battery: one idle per new pop-up, nothing while idle.
+
+## Files > Properties like Windows (2026-12-15, kite-shell 2.1.43, KiteOS 2.3.11 notes, not released)
+
+Owner: "make it more like windows with many can be change, learn windows files/explorer for that". Grill answers:
+tabs General + Security + Details, and both extras (Shortcut, Customise); owner change WITH the administrator's
+password; music tags editable (new dependency python3-mutagen). The old read-only card in dialogs.py is gone.
+- `kitefiles/properties.py`: tabbed dialog (kiteui.pill_group over a homogeneous Gtk.Stack, pages scroll past 500 px),
+  OK / Cancel / Apply in Windows' order; facts on one line each (`InfoCard`: label left, value right, one SizeGroup per
+  page). Tabs: one item = General, Security, then Details (file) or Customise (folder); a link or a .desktop launcher
+  also gets Shortcut and opens on it (Windows' order and first tab); several items = General only (as Windows).
+  Nothing changes until Apply/OK; Apply runs a `Plan` off the main loop (user steps, then one `pkexec` batch, then the
+  rename last), shows failures in one message, then rebuilds the dialog from the new state. Trash, network places and
+  /proc are shown without Apply.
+- General: name box renames (Files' window passes `renamed=`, so Ctrl+Z undoes it like F2; the `.hidden` entry follows
+  the new name), Opens with + Change… (`dialogs.choose_default_app`, the Open with chooser refactored into
+  `_choose_app`; takes effect at once, as on Windows), Size / Size on disk (st_blocks, hard links once) / Contains,
+  Created (GIO time::created = statx btime) / Modified / Accessed, Read-only and Hidden ticks (tri-state for several;
+  clicking a dash ticks all). Read-only = no write bits for anyone, untick = owner write back; for a folder a pill asks
+  "This folder only / And everything inside". Hidden = the folder's `.hidden` list (GIO and every GTK file manager read
+  it); dot names stay hidden (tick greyed).
+- Security: owner (people uid 1000-59999 + root) and group drop-downs, access per class (files None / Read only /
+  Read and write; folders None / List files only / Open files / Create and delete files; odd bits show as Special and
+  are kept), Allow running as a program, Apply to everything inside (folders same levels, files the matching read or
+  read-write, run bits kept; "None" clears a class's run bit too). Done as you when the item is yours and the group is
+  one of yours; otherwise one `pkexec /usr/lib/kite/kite-file-access` (JSON changes on stdin: owner, mode, inside,
+  readonly; lchown, links never followed; policy `org.kiteos.file-access`, auth_admin every time). A recursive walk
+  opens a folder (u+rx) before going in and closes it after, so taking access away never locks the walk out.
+- Details (`kitefiles/mediainfo.py`, worker thread): pictures GdkPixbuf.get_file_info + Preview's EXIF reader
+  (`kiteapps/preview.read_exif/describe_exif`); music/video GstPbutils.Discoverer (tags, length, streams); PDF Poppler;
+  a File section at the foot. Music tags (title, artists, album artist, album, year, #, genre) are editable when
+  mutagen reads the file (easy tags; "A; B" splits artists and genres); kite-shell now Depends on python3-mutagen.
+- Shortcut: a link's target (retargeted in one step: new link renamed over the old), Open file location (Files'
+  window goes there with it selected; standalone, `kite-files TARGET`); a launcher's Name / Comment (locale key kept
+  when there is one) / Exec / Path / Terminal / Icon written with GLib.KeyFile (comments and translations kept).
+- Customise: folder icon via GIO metadata `metadata::custom-icon` (a picture's URI) or `metadata::custom-icon-name`
+  (a theme icon), as Nautilus/Nemo keep it (gvfs-metadata, per user; a move outside GIO loses it). Picker = the
+  theme's Places icons, one of each picture (content hash: KiteOS ships copies), or Choose a picture…. Shown by the
+  Files view (`view.ATTRS` + `kiteui.custom_folder_icon`, not on /proc) and the desktop (`desktop._custom_icon`).
+- Tests: `tests/shell/test_files_properties.py` (24, run here with a sandboxed stand-in runner; the mutagen round trip
+  and the root helper run only where mutagen / root exist), `test_dialog_corners.py` now reads properties.py. A
+  scripted run drove every Apply path on scratch files (rename + Hidden + Read-only, access + running, folder icon
+  set and reset, link target, launcher fields, several items, everything inside, owner change batched for the helper,
+  a bad name keeping Apply grey): all passed. Screenshots of every tab checked (folder, picture, song, PDF, link,
+  launcher, several items, icon picker).
+- Not exercised: the pkexec password path on a real install (the helper ran only its refuse-without-root path here),
+  writing music tags (mutagen not installed on this laptop), the dark theme, kite-apphost's Files.
+- Battery: none while idle; the work runs only while Properties is open (one tree walk, one media probe). The Files
+  view asks GIO for two metadata attributes more per item (read from gvfs-metadata's memory-mapped store).
+
 ## Releasing
 
-Push a `v*` tag and the Build ISO workflow tests, builds and attaches
-`kiteos-<version>-amd64.iso` and its `.sha256` to the release for that tag,
-straight from the runner. To write the notes yourself, create the release
-first; the workflow then only adds the files:
+Push a `v*` tag and the Build ISO workflow (`.github/workflows/build-iso.yml`)
+runs the tests, then two jobs side by side (owner, 2026-12-07: installed
+computers should not wait for the ISO):
+
+- **debs → publish-debs** builds the KiteOS packages
+  (`scripts/build-debs.sh`), puts them and `kite-packages.sha256` on the
+  release, and makes it a full release. `kite-update` never offers a
+  pre-release, so installed computers get the update from that moment, while
+  the ISO is still building (about 15 minutes after the tag instead of an
+  hour).
+- **iso** builds the ISO and attaches only `kiteos-<version>-amd64.iso` (in
+  parts, see below) and its `.sha256`; the packages on the release stay the
+  ones publish-debs put there.
+
+Then **vm-test** boots, installs and checks the release's ISO, and **latest**
+marks the release Latest when it passed (never a v1.* one). The trade-off:
+the packages reach installed computers before the VM test has checked a fresh
+installation; the tests job still gates both.
+
+Create the release with its notes right after pushing the tag, as a
+pre-release (publish-debs makes it full):
 
 ```bash
-gh release create v1.2 --title "KiteOS 1.2" --notes-file notes.md   # creates the tag, starts the build
+git tag v2.1.2 && git push origin v2.1.2
+gh release create v2.1.2 --verify-tag --prerelease --latest=false --title "KiteOS 2.1.2" --notes-file docs/release-notes/2.1.2.md
 ```
+
+Since 2.0 the notes are kept in the repository first, one file per release:
+`docs/release-notes/<version>.md` ("KiteOS <version>: summary", then New /
+Changed / Improved / Fixed / Updating), passed as `--notes-file`.
 
 GitHub takes release files up to 2 GiB. Since 1.6.0 (2.37 GB, firmware for
 every maker and face sign-in) the ISO is bigger, so the workflow uploads it in
@@ -1346,14 +3184,25 @@ cmd /c copy /b kiteos-1.6.0-amd64.iso.part00 + kiteos-1.6.0-amd64.iso.part01 kit
 The VM test joins them itself before it boots the ISO. A smaller ISO goes up
 whole, as before.
 
-Every release also carries the four `kite-*.deb` files and
+**Prove the tests before tagging** (2026-12-13, after the 2.3.0 tag had to move twice): CI runs the tests
+as root, with shellcheck, python3-yaml and pytest, none of which the Chromebook has, so a local run is not
+enough. Push to the branch, run `gh workflow run build-iso.yml --ref v2.x`, wait for its `test` job, cancel
+the rest of that run, then tag. Tests that use a program's test mode must run it as `nobody` under root.
+
+Every release also carries the `kite-*.deb` files and
 `kite-packages.sha256`, which `kite-update` on installed systems uses. So a
 fix that needs a new Debian package must add it to a kite package's
 `Depends` (as `libspa-0.2-bluetooth` is), not only to
 `live/config/package-lists`, or installed systems won't get it.
 
+"Latest" (owner, 2026-12-03): from v2.0.2 the newest 2.x release is marked
+latest, by the workflow's latest job once the VM test passed, and a v1.*
+release never is.
+
 Without a release, a pushed tag gets one with generated notes. Manual runs
-(`gh workflow run build-iso.yml`) only leave the ISO as a 90-day artifact.
+(`gh workflow run build-iso.yml`) build both and leave the ISO and the
+packages as 90-day artifacts (`kiteos-iso`, `kite-debs`); nothing goes on a
+release.
 
 ## Continuing on another machine
 
@@ -1368,13 +3217,11 @@ git config user.email "6760806+iwankurnia@users.noreply.github.com"   # repo onl
 claude                             # reads CLAUDE.md, which points here
 ```
 
-Where things stand (2026-12-01): v1.5.16 is the newest release (see above),
-built and VM-tested on GitHub. KiteOS is installed on the device's eMMC and
-kept current with `kite-update`; Claude Code runs there too
-(`~/Project/kite-os`). The Windows laptop has a clone in
-`Code\Personal\kite-os`, the Mac in `~/Project/Personal/kite-os`. Next: to-do 0
-(the device on 1.5.16), the remaining device checks (to-do 3), then the Brave
-video check (to-do 4).
+Where things stand (2026-12-12): work goes on in branch `v2.x`; the newest
+releases and what to check next are in to-do 0. 2.x changes are tried first on
+the Fujitsu FARQ27011, where Claude Code runs (`~/Project/kite-os`), and kept
+current with `kite-update`. The Windows laptop has a clone in
+`Code\Personal\kite-os`, the Mac in `~/Project/Personal/kite-os`. Next: to-do 0.
 
 To pick up in Claude Code on the other laptop, start a **fresh** session in the
 cloned folder (not a moved one) and say: "Read CLAUDE.md and docs/HANDOFF.md,
@@ -1391,3 +3238,996 @@ the same pointers.
   USB stick first; it is erased.
 - Local test runs need Linux as root (`sudo tests/run-all.sh`); on macOS or
   Windows, rely on the workflow's test job.
+
+## Double tap to wake (2026-12-14, KiteOS 2.3.6: kite-phone 1.3.7 (released as 1.3.8), companion 1.0.43)
+
+Companion 1.0.43's ScreenBridge watches the touchscreen with `getevent -lt` only while the panel is held dark
+(managed sleep) and lights it on two short taps (<= 300 ms each, 40-350 ms apart, within a fifth of the width), as
+the power button does. kite-phone only pins the APK (`scripts/phone-tools.conf`) and needs it (`companion.MIN_VERSION`
+43); no agent change. Tried on the emulator (console `event send`); battery: a blocked read while dark, nothing while lit.
+
+## Restart the phone link on the front page (2026-12-15, KiteOS 2.3.6: kite-phone 1.3.8)
+
+Owner: move Restart the phone link from Phone settings > Connection to the Phone app's front page. It is now a flat
+pill with view-refresh-symbolic at the foot of the phone column, above Phone settings (`foot` box); the old row's
+words are its tooltip; while busy its label (`restart_label`) reads "Restarting the phone link...". Same
+`RESTART_COMMAND`, no battery cost. Installed and tried by the owner on the Chromebook (1.3.8 from a local build).
+Applied the same day to KiteOS Phone for Windows and for macOS (see their repos' release notes).
+
+## Phone Files tab: microSD card, copy progress, menu hover (2026-12-15, KiteOS 2.3.7: kite-phone 1.3.9)
+
+Owner, three asks in one sitting. (1) The Files tab reads the phone's public volumes once on opening and on rescan
+(`sm list-volumes public`; block major 179 = SD card, else USB drive; `library.parse_volumes`, `Library.volumes`); a
+line under the title (`crumbs`) holds a flat pill naming the storage (phone-symbolic / media-flash-symbolic) whose
+menu switches storage, and the path as "› DCIM › 100IMAGE" (he asked for it under the title: beside it the path was
+squeezed to "..."). `library.kept_path` keeps every storage root and its Android folder from Delete. (2)
+`Page.copy_progress(verb, n)` shows a bar at the page's foot for copies of two or more files (Photos save/send/drag,
+Files send/drag), counting files as each ends; `each_with` steps sequential loops, `DragOut(step=)` the parallel
+drag copies. (3) `menu_button` clears PRELIGHT|ACTIVE on the menu's hide (the open menu held the pointer, so the
+button never saw it leave), as the tray's `on_menu_hidden`. Checked on the Chromebook against his SH-M33 with a
+card (/storage/6AB8-DE0D): a scripted copy of the app (APP_ID swapped, grim shots) browsed the card, sent 15 x 3 MB
+with the bar counting, deleted the test folder. Battery: one adb call per tab open/rescan, nothing while idle. The
+"negative dimensions" GTK warnings (KitePhoneLean) predate this. Windows 1.1.6 and macOS 1.0.4 carry the same.
+
+## Dialogs: no notches under the title bar (2026-12-15, kite-shell 2.1.42 + kite-storage 1.3.6, not released)
+
+Owner (screenshot of Files > Properties): black corners where the dialog's title bar met its body; "check every
+pop-up like this and fix". Cause: GTK 3 paints a window's body **below** its title bar with the window's own
+border-radius. `gtk-apps.css` (every GTK 3 app, user priority) and `kite-ui.css` set `dialog.csd { border-radius:
+8px }`, so every dialog that keeps a title bar had its body rounded at the top as well; the corners under the bar
+showed what was behind, black where the opaque region claims them. Message dialogs too: GTK always gives them an
+empty title strip, which `kiteui.dialog_look` keeps. Reproduced with grim over a red parent window (the notches
+show red), on this laptop.
+- Fix (both sheets): `dialog.csd, messagedialog.csd { border-radius: 0 0 8px 8px }`, `dialog decoration` stays
+  8 px, and only `dialog.csd.kite-dialog` (dialog_look: an empty 0 px strip, no bar) is round all round. Covers
+  file choosers, colour/app pickers, Settings' header-bar dialogs, App Centre and any non-KiteOS GTK 3 app.
+- Files > Properties now calls `kiteui.dialog_look` (title = the name line), as DriveProperties already did.
+- App Centre (kite-storage) never used the dialog pattern: a `dialog_look(d)` helper applies kiteui's when
+  kite-shell is there (plain GTK otherwise) to its five app dialogs; the sudo askpass box is left as it was.
+- The desktop's own tell/ask message boxes (kiteshell/desktop.py) load neither sheet's dialog rule; left as they were.
+- Tests: `tests/shell/test_dialog_corners.py` (run here by hand: no pytest on this laptop). Battery: none (CSS only).
+- Checked on screen: plain dialog, dialog_look dialog, message dialog, the real Files Properties (repo code and
+  sheets loaded over the installed ones). Not yet checked: the dark theme and a real install of the debs.
+
+## Files: Sort and View menus as Windows 11's (2026-12-15, RELEASED in KiteOS 2.3.12: kite-shell 2.1.44)
+
+Owner (screenshot of the command row): "make this two menu popup more nice and more complete like windows".
+- **Look:** every row has its picture (new symbolic icons `kite-files-*` in artwork/icons/kite-icons.py, drawn in
+  the theme's 16 px style), a choice that is not chosen and a switch that is off show nothing in front (the grey
+  discs and boxes are gone), the chosen one a small accent dot (`kite-files-menu-dot`), a switch that is on an
+  accent tick; keys sit at the right in grey and read **Ctrl+Shift+1**, not GTK's "Shift+Ctrl+1"
+  (`toolbar.windows_keys` moves such a key from the GtkAccelLabel to a label of its own). The dots and ticks are
+  in `usr/share/kite/apps/files-menus.css`, loaded by app.py at **user priority + 5**: gtk-apps.css (user) and the
+  dark sheet (user + 1) draw every menu radio and check, and in GTK 3 a priority beats a more exact selector.
+  Every rule there starts with `menu.kite-files-menu`, so the other apps in kite-apphost keep their menus.
+- **Sort:** Name, Date modified, **Date created** (`time::created`, statx; 0 where the file system has none, so
+  those sort first ascending), Type, Size; Ascending, Descending. Group by is not done.
+- **View:** **Extra large icons** (Ctrl+Shift+1; 144 px icons, 192 px pictures, not Windows' 256, so a folder
+  of photos keeps ~150 KB a picture on the 4 GB Chromebook), Large, **Medium icons** (was "Icons", same layout),
+  List, Details, **Tiles** (Ctrl+Shift+7: a 48 px picture with name, type and size beside it, an IconView like
+  List), then **Compact view** (less room round each item in every layout; Details rows 36 → 30 px), then
+  **Show ▸** Navigation pane (hides the side bar's slot; a narrow window keeps its Places button), Preview pane,
+  Item check boxes (= selection mode), File name extensions (off: names shown without the last extension,
+  folders and dot-files whole; rename and every action still use the real name), Hidden items. Small icons (4)
+  and Content (8) are not here: List already is Windows' Small icons in shape.
+- Navigation pane, Compact view and extensions are saved in Files' settings (`navigation`, `compact`,
+  `extensions`) and apply to every tab; the right-click menu's Sort by and View are the same menus
+  (`toolbar.sort_menu`, `view_menu`, `menu_look`), the View button shows the chosen layout's picture.
+- **Tests:** tests/shell/test_files_menus.py (18; run here with a sandboxed stand-in runner, no pytest on this
+  laptop), with the Files, icon theme, menu corner, title tab, Mica, theme mode and touch tests (320) still passing.
+  Checked on screen from the worktree (grim, scale 1.25): both menus, Show submenu, Extra large, Tiles, Tiles
+  compact without extensions or side bar, Details compact. Not checked: dark theme, a real install of the deb.
+- **Battery:** none while idle (menus and layouts only). Extra large decodes bigger thumbnails once per folder.
+- **Released 2026-12-15 as v2.3.12** (tag on the commit "Tests green for 2.3.12"), carrying the unreleased 2.3.9-2.3.11 work too
+  (dialog corners, menus above the taskbar with plug-ins 0.5.33, Files Properties). CI's first test run failed on three checks: a
+  41-character Hidden tooltip in properties.py, no polkit-agent phrase for org.kiteos.file-access, and the touch wiring test counting
+  2 ItemFlash (Tiles makes 3); fixed before tagging. publish-debs green; `kite-update --check` on this laptop offers kite-shell
+  2.1.40 -> 2.1.44, kite-storage 1.3.6, plug-ins 0.5.33 (not installed here yet).
+
+## Notification list: kept through restarts, not grouped, click keeps it open (2026-12-15, RELEASED in KiteOS 2.3.13: kite-shell 2.1.45)
+
+Owner: "notification list should preserve even when shell restart, app icon should be per app. click on the notification
+popup card (the one above calendar) should not hide the notification card". Asked: "per app" = "notification should not
+grouped"; the click = "notification list window above calendar" (the calendar pop-up's notifications card).
+- **Kept** (kiteshell/notify.py): the history goes to `~/.local/state/kite/notification-list.json` (0600, dir 0700) one
+  second after it changes (SAVE_MS, one write per burst) and in stop(); read in the server's __init__ (`Store.restore`), new
+  ids go on from the highest saved one (else a new notification would have taken an old one's id and removed it from the
+  list). image-data pictures are written as PNGs to `~/.local/state/kite/notification-pictures/` while listed
+  (`tidy_pictures` removes the rest on each save). Same 50-entry cap; no age limit. A sender's stale replaces_id after a
+  restart works as before (same app: replaced; another app's: new id).
+- **Not grouped** (kiteshell/clock.py): `group_notes`, `group_head` and the per-app Clear button are gone; every row has a
+  head line with the app's own icon (`notify.app_gicon`), its name and the time; summary and body under it. CSS
+  `.note-head`, `.note-group*` removed from shell.css.
+- **Click keeps the pop-up open**: `Calendar.act` closes only in the tablet layout's shade. The note is still dealt with and
+  leaves the list, as before.
+- Checked: test_notify_store.py (four new tests) + test_shell_xsh.py with a sandboxed stand-in runner (no pytest here); a
+  live server on a private D-Bus with sandboxed XDG dirs (save, stop, start, ids 3/2/1, Clear all empties file and
+  pictures); rows drawn off-screen with shell.css. Not checked: the real shell on screen (this laptop runs kite-shell 2.1.40).
+- **Battery:** nothing new while idle; one small file write per change of the list (at most one a second).
+- **Released 2026-12-15 as v2.3.13** (tag on 9f93cab, with the phone session's kite-phone 1.3.10 splash). The first proving run
+  failed: statusbar.py's `note_apps` still called the removed `clock.group_key` (test_tablet_layout.py); it is
+  `clock.app_key` now. Proving run 49564806715 test job green, then tagged; release run 49565549167 publish-debs green.
+  `kite-update --check` on this laptop offered kite-shell 2.1.40 -> 2.1.45, kite-storage 1.3.6, plug-ins 0.5.33.
+
+## Phone notifications already in the tray come across quietly (2026-12-15, KiteOS 2.3.14: kite-shell 2.1.46, kite-phone 1.3.11, companion 1.0.44)
+
+Owner: "is there anyway for us to sync already happen notification (still on the notification tray on phone) to this
+laptop?", then "build it quietly in the notification centre" (my recommendation, over a pop-up for each).
+- **Companion 1.0.44** (kite-phone-companion, PhoneNotifications.kt + Events.kt): when the computer opens the events stream,
+  `sendEarlier(out)` sends the tray's notifications to that stream only (Events.sendTo), newest MAX_EARLIER = 24, oldest first,
+  through the same `describe`/`wanted` filter as live ones, each with `"earlier": true`. Posted on the main looper (sentWords
+  is the listener's). onListenerConnected sends them to every stream when the listener is bound after the stream opened
+  (the agent allows the listener and opens the stream at about the same time). sentWords is filled, so a removal on the
+  phone still reaches the computer. Built only by CI (tag v1.0.44, run 49566002666); companion.MIN_VERSION 44 and
+  scripts/phone-tools.conf pin it.
+- **kite-phone 1.3.11** (extras.py `show_note`): an earlier one gets the hints `x-kite-quiet` (b) and `x-kite-time` (d,
+  the phone's postTime in seconds). Live ones are unchanged. `companion.parse_event` carries `earlier` (only a JSON true).
+- **kite-shell 2.1.46** (notify.py): `x-kite-quiet` = into the list only, the Do not disturb path ("silent", sender hears
+  EXPIRED, so kite-phone keeps its note to answer from the list); a critical one still shows. `x-kite-time` sets
+  Note.time (never later than now). `Store.record` keeps the list newest first BY TIME (an earlier one goes below newer
+  ones; a full list drops one older than all kept), so the bell does not count old ones as unread. A quiet note with no
+  replaces_id takes the row of a listed one with the same app, summary and body: the list survives a sign-out (2.1.45)
+  but kite-phone's key -> id map does not, so a reconnect would otherwise add duplicates.
+- Checked: test_notify_store.py (four new tests), test_phone_extras.py (one new), phone and notify modules (359 tests)
+  with the sandboxed stand-in runner; CI test job on the branch (run 49566619528) green before the tag. Not checked: a
+  real phone (no device run in this session).
+- **Open:** the Windows and Mac ports read the same stream and will pop up every earlier notification once a phone has
+  1.0.44 (they ignore "earlier"); give them the same quiet handling before using 1.0.44 with them. Also (older than this
+  change): a notification removed on the phone closes its card here but its row stays in the list (CloseNotification
+  only closes cards); the quiet ones now make that more visible.
+- **Battery:** one burst of at most 24 lines (pictures 96 px) when the phone connects; nothing new while idle.
+- **Released 2026-12-15 as v2.3.14** (tag on 58c362d; companion v1.0.44 released first from its own CI, run 49566002666,
+  APK sha256 0784c2e0...59d7). Proving run 49566619528 test job green, then tagged; release run 49567357476 publish-debs
+  green. `kite-update --check` on this laptop offers kite-phone 1.3.11, kite-shell 2.1.46 (plus 2.3.13's kite-storage
+  1.3.6 and plug-ins 0.5.33). A `gh release create` made before the companion's CI finished would have made its publish
+  step fail (the workflow creates the release itself): for the companion, push the tag only.
+
+## Badges, picture quality default, Start icon, Back at an app's first screen (2026-12-15, KiteOS 2.3.15: kite-shell 2.1.47, kite-phone 1.3.12)
+
+Owner, one session: "add dot/counter/badge to app that have notification in start menu and kite-phone", "makes the badges
+red", "yes, bell red too"; "in kite-phone I want to set default picture quality for app streaming"; "change start menu icon
+in the taskbar like the one in the chromebook os" then "or use android 17 on dekstop mode start menu icon"; "on app stream
+dont let the app back to blank screen (back from app home screen that will close the app)".
+- **Badges** (kiteshell/start.py `note_counts`, `badged`; start.css `.tile-badge`): every app tile (All apps, Recent,
+  search, the phone's section) carries a count of its notifications in the list, "9+" over nine; a folder counts its apps.
+  Matched by desktop-entry (`note_key`: lower case, no ".desktop"; a phone app's is phone.<id>.<package>), else by app name.
+  Follows notify's "history-changed", no timer. The icon gets BADGE_ROOM = 8 px either side so the badge stands half out
+  past its corner. **Phone app** (kite-phone Apps tab): reads the shell's saved list (`sessions.note_list_path`,
+  ~/.local/state/kite/notification-list.json, kite-shell 2.1.45+) with a Gio file monitor; counts only the phone in use.
+  Red `#e0323b`, white text, for these and for the bell's `.clock-badge` / `.status-badge` (were the accent colour).
+- **Picture quality default** (sessions.DEFAULTS `quality`, 0 = Automatic, else a QUALITY_STEPS value; `default_quality(scale,
+  chosen)`; agent `m_SetSetting("quality", "60")`; Phone app Settings > While apps are open > Picture quality, a
+  ComboBoxText). Own windows only (scrcpy windows have no quality). A value that is not a step is ignored on save.
+- **Start icon** (artwork/icons/kite-icons.py `start_launcher`, coloured app icon `kite-launcher`; panel START_ICONS
+  picks it first): three dots and a magnifier, after Launcher3's ic_transient_taskbar_all_apps_search_button (shape only,
+  drawn anew), in the old app grid's blue-to-violet gradient. Tried first: ChromeOS's ring, then a plain symbolic version
+  ("too plan, make it kiteos style"). "Chromebook OS" (Googlebook OS) launcher art could not be found. COVERAGE.md
+  regenerated (it was stale from the Files menus).
+- **Task view icon** (kite-icons.py `kite-taskview`): the same two cards, now in Start's blue-to-violet gradient (the one
+  behind 45 % paler), rounder corners (6.5), both a little smaller so the pair sits inside the frame Start's dots use (28 to 80; the old cards were cut at the edges).
+- **Back at an app's first screen** (client/window.py `back_check_soon`, Session `check_after_back`; client/server.py
+  `display_id_of`, `app_shown`, `APP_SHOWN_COMMAND`): the server's "New display: ... (id=N)" line gives the display; 0.7 s
+  after the last Back (right click / kite-decor Back) one `dumpsys activity activities | grep` asks whether a task of the
+  package is `visible=true` on display N; if not, START_APP without "+" (its task comes forward, or it starts at its first
+  screen). Checked on the AQUOS (Android 17): the grep works, a closed app's display shows `visible=false`; the shown case
+  was not seen live (no window open). Not covered: an app that closes itself, scrcpy windows.
+- Checked: 450 tests with the sandboxed stand-in runner (now with a tiny pytest stub for parametrize/importorskip:
+  /tmp scratchpad, not in the repo); tiles, the settings row and the icon drawn off-screen with the real CSS. Not checked:
+  the real Start, taskbar and Phone app (this laptop ran kite-shell 2.1.40).
+- **Battery:** nothing new while idle: badges follow a signal and a file monitor; one adb query 0.7 s after Back.
+- **Released 2026-12-15 as v2.3.15** (tag on a335d0c). Proving runs 49572647530 (first icon) and 49574192399 (final)
+  test jobs green, then tagged; release run 49575021323 publish-debs green. `kite-update --check` on this laptop offers
+  kite-phone 1.3.12, kite-shell 2.1.47 (plus 2.3.13's kite-storage 1.3.6 and plug-ins 0.5.33). Latest moves to 2.3.15
+  when its VM test passes (2.3.14 is Latest until then).
+
+## Phone launch splash: no white line (2026-12-15, KiteOS 2.3.16: kite-phone 1.3.13)
+
+Owner, with a screenshot of the splash on black: "please fix this white like above loading". The splash's empty
+`Gtk.Box()` title bar (set so GTK draws the window client-side and kite-decor adds no bar) was shown by `show_all` and
+the theme drew it as a 1 px strip across the window's top. Now `set_no_show_all(True)` keeps it hidden and the CSS clears
+`.titlebar` too. Checked in the process with GTK: before, title bar visible and 1 px tall; after, hidden, 0 px; and on
+screen over his black background (no line). Test: test_phone_core.py test_launch_splash_has_no_title_bar_line.
+The Windows and Mac ports had no such splash (icon, name and spinner inside the frame); they get the icon-only splash
+look as a port (Windows 1.1.8, Mac after 1.0.5).
+- **Released 2026-12-15 as v2.3.16** (tag on 2f05d92; proving run 49583089376 test job green; release run 49583933002
+  publish-debs green). This laptop already had 2.3.15 installed: `kite-update --check` offers only kite-phone 1.3.12 -> 1.3.13.
+  Ports: Windows 1.1.8 released with the icon-only splash (CI draws it: artifact `splash-preview`); Mac 1.0.5 tagged directly
+  (owner: Mac CI too slow, release from the tag run), Mac splash to follow as 1.0.6.
+
+## New icons for everything (2026-12-15, KiteOS 2.3.17: kite-shell 2.1.48, kite-storage 1.3.7, kite-phone 1.3.14)
+
+Owner, one session: "redefine all kite os app icon so it match kite os icon style like start menu and task viewer"; "not the
+same color, I mean the vibe is the same, but keep the icons professional and nice"; "do research for icon... as complete as
+the one in windows"; "go ahead with this set, also make the icon more complete"; "also generate the icon for 3rd party apps".
+- **Recipe** (artwork/icons/kite-icons.py, "The apps, in the style of Start and Task view"): `front()` a main shape between two
+  neighbouring hues (TONES), `behind()` one layer 45 % paler, `gap()` the white gap where they overlap, `white()` details. An
+  app's tone is in TONE_OF (a test fails if one is missing). `joined=True` on a path made of overlapping pieces: its light rim
+  is then drawn from the silhouette (a stroke showed the seams). Start, Task view and the kite mark are unchanged.
+- **Research:** Microsoft's app icon guidance (one metaphor, two hues lit from the top left, few layers, no letters unless
+  needed); coverage against the Windows Tools folder, the AppLocker inbox app list, freedesktop's naming specification,
+  Flathub's 300 most popular apps and Stack Overflow's survey.
+- **The set:** 857 drawings and 950 other names (was 455 and 332). Coloured: apps, Settings pages, folders (signs and eleven
+  colours; Files' icon picker lists them by itself), devices, file types, dialogs, emblems, battery, weather.
+- **Other makers' apps** (`brand()`, `also()`): KiteOS's own drawings under the names the .debs, Flathub and vendors use; this
+  replaces "third-party apps keep their own icons" (2026-12-02). Not listed = own icon. Trademarks: said in the release notes.
+- **Web apps:** Brave writes `Icon=` as a file path, which no theme can replace. kiteshell/appicon.py `of(info)` shows the
+  theme's drawing of the same name instead (only for pictures under icons/hicolor; phone apps are not touched). The ID in the
+  name is SHA-256 twice of the app's manifest address, 32 hex digits as a to p (tested). The window switcher (compositor,
+  kite-preview.hpp) still shows a web app's own picture.
+- **App Centre** (`themed_icon`): the theme's drawing before the catalogue's picture.
+- **Cost:** nothing while idle. Other names are links in the .deb (scripts/build-packages.sh; copies in git, for Windows) and
+  in the dark-surface copy (kitedarkicons.py VERSION 5). On this laptop: theme 3.6 MB on disk (was 3.2), dark copy made once
+  in 0.53 s (was 0.35 s) and 3.9 MB. The N4020's time is not measured.
+- Start's icon cache also looks at when a file was put there (ctime): a package's files carry their build time.
+- **Released 2026-12-16 as v2.3.17** (tag on 9a67df9; proving run 49600968780: test and debs green; release run 49603458867
+  publish-debs green). build-debs.sh and build.sh now install python3 (build-packages.sh runs the icon generator). Latest moves
+  to 2.3.17 when its VM test passes. Not seen on the real taskbar, Start and App Centre before the release.
+
+## Icons sharp everywhere (2026-12-16, released in KiteOS 2.3.19: kite-shell 2.1.49, kite-storage 1.3.8, kite-phone 1.3.15, plug-ins 0.5.34)
+
+Owner, with a screenshot of Files in dark mode: "please check why the icon looks pixelate?"; "the light icon too?"; "not just
+files, but in all place makesure the icon always looks sharp no metter the size". Two faults, one over the other:
+- **Dark mode** (kitedarkicons.py): the dark-surface copy held the original as an `<image>` inside the filter. librsvg 2.60 draws
+  an embedded SVG at the element's 48 px and stretches it (old and new copies are equal pixel for pixel at 48 px and differ at 16,
+  24, 96 and 144). `inline_svg` puts the drawing itself inside the filter; what cannot be parsed, or has no known size, still
+  goes in as an image, as PNG-only icons do. VERSION 6. Copies load in 0.38 s for 631 (were 0.43 s), 3.1 MB (were 3.9 MB).
+- **Scaled screens, light and dark:** pictures loaded by hand as a GdkPixbuf are shown one pixel per unit; on the Fujitsu
+  (125 %, GTK scale 2) they were stretched. New shared `kitepic` (/usr/lib/kite/ui): `surface`, `file_image`, `scale_of`. Used
+  by Files (all views, preview pane, Properties), the notification list, the phone's media line in Quick settings, the password
+  prompt, Task view's desktop cards, Settings' pictures, Preview's filter strip and the Phone app. App Centre asked
+  `get_primary_monitor()` for the scale; Wayland has none, so it was always 1 (screen_scale now).
+- **Window switcher and taskbar peek** (kite-preview.hpp): of an app's PNG icons the smallest was taken (16 px, stretched); now
+  the smallest that is large enough. Icons sit on whole device pixels. A web app's own picture gives way to KiteOS's drawing.
+- **Files' photos** get 4/3 of the pixels each way on a scaled screen (THUMB_DENSITY), which is what 125 % needs, not GTK's 2:
+  about 260 KB a picture at Extra large instead of 150 (2x would be 590). At 100 % nothing changes (the Chromebook).
+- tests/shell/test_sharp_pictures.py fails on any new plain pixbuf in a Gtk.Image, a cell or a drag, and on the primary monitor.
+- Looked at: Files' views, the copies and the small pictures drawn off-screen at scale 2. Not yet on the real desktop. The
+  plug-ins compiled in build-compositor run 49642360635 (the commit before this one, with the frame fix below).
+- **Battery:** nothing new runs; icons are made once per size and kept.
+
+## No see-through line round a maximised window (2026-12-16, released in KiteOS 2.3.19: plug-ins 0.5.34)
+
+Owner, with a screenshot of Grab maximised: "why on full screen mode there is transparent line around the window?"
+- **Cause:** `kite-decor` left its 1 px margin at the left, right and bottom of a maximised window and drew only its
+  see-through line there, so the window behind (VS Code) showed. Every window with KiteOS's own title bar had it (phone
+  windows, foot, some Qt and X11 apps). True full screen never did.
+- **Fix** (kite-decor.cpp, `border_on`): no margin and no line on an edge the window is tiled to. A snapped window keeps
+  the line only on its inner edges. Floating windows are unchanged, and a restored window gets its old size back (Wayfire
+  keeps the outer size and works the margins out again).
+- **Compiled by CI (run 49642360635), not seen on the screen yet.** Look at a phone window and foot: maximised, snapped left and right, full screen, and restored.
+- **Battery:** nothing new runs.
+
+## The notification list is a history (2026-12-16, for KiteOS 2.3.19: kite-shell 2.1.50, kite-phone 1.3.16)
+
+Owner: "when notification open dont remove the notification in notification list, once notification in, keep notification
+until I clear or delete notification (show x icon on the top right of notification list)"; "notification list will behave
+like notification history"; "the badges in app menu should count as unread notification, not all notification. I can read
+notification by open it/marks as read".
+
+- Opening one (its card, its row, a button) used to `forget()` it; now `Store.mark_opened` marks the record `read` and
+  `opened` and it stays. Out of the list only by its x, a swipe sideways, or Clear all. A sender that withdraws its notification only takes
+  the card away (as before). A newer version of the same notification (same id) still replaces its row.
+- Marking as read without opening: a tick beside the x of an unread row, and "Mark all as read" by Clear all while anything
+  is unread (`Store.mark_read`: `read` only; the sender is told nothing, so the row's buttons still work). An unread row's
+  title is bold, a read one's is not. A click on a row with nothing to open marks it as read.
+- The badges count the unread (`notify.is_unread`): the bell, Start's tiles, the status bar's app icons, the Phone
+  app's tiles (`sessions.note_counts`, from the saved list; hence kite-phone).
+- Once opened, a sender has been told it is closed and hears nothing more (`notify.finished`): its buttons are no longer
+  shown, and a click starts its app. Resident notifications and files (x-kite-file: screenshots) keep theirs.
+- `HISTORY_KEEP` 50 -> 200, the oldest making room. The list makes `ROWS` (30) rows and 30 more near the end of a scroll,
+  so opening it costs less than 50 rows did (Fujitsu: 18-23 ms to make them at any length; 200 at once took 174 ms with layout).
+- A picture in a folder that does not last (the phone's contact photos in XDG_RUNTIME_DIR, deleted when the notification
+  closes) is kept small with the record, as image-data is.
+- The x: 16 px (was 12), level with the row's head line, tooltip "Delete".
+- Battery: nothing new runs; the list file is written as before, up to 4 times as long.
+- Checked: the real server on a private bus in headless cage (card opened, withdrawn, button pressed, row clicked again, x,
+  Clear all, saved and read back) and a picture of the list; the real Start in a headless Wayfire: its tiles' badges followed
+  each step, open or closed. Not tried on the installed shell yet. Open: which app a Brave web app's notification names
+  (WhatsApp Web), so on which tile its badge lands.
+
+## Phone apps open as a card on the right (2026-12-16, for KiteOS 2.3.20: kite-phone 1.3.17)
+
+Owner: "Kite Phone: always open new app stream window on the right side of the screen like a side card".
+- New `kitephone/sidecard.py`: the window keeps its size and goes 8 points from the work area's right edge, in the middle of
+  its height. Wayfire opens every window in the middle, so `kite-phoned` moves it on the compositor's "view-mapped" event
+  (`await_window`, from `spawn`, so a retry is placed too); the look every 250 ms stays as a fallback while the launch icon is up.
+- The launch icon places itself the same way (`--size` is the coming window's size) and draws nothing until it is there.
+- Several apps open on top of each other at the same place. The phone's own screen (Phone screen) opens in the middle as
+  before. A window opened again (quality, fit switch) goes to the right too, as it went to the middle before.
+- **Battery:** one connection to the compositor while a window is awaited, closed once it is there; no new timer.
+- Checked in a headless Wayfire with the installed plug-ins: at its place 4-5 ms after it opened (under a frame). Not tried with
+  a real phone. The Windows and Mac editions are not changed.
+
+## Phone apps: maximum frame rate (2026-12-16, for KiteOS 2.3.20: kite-phone 1.3.17)
+
+Owner: "I also want to set maximum fps in the kite phone".
+- Both choices sit at the right end of the tabs' row ("put this setting and also picture quality setting on the front page on
+  the top right, align with tab"; moved out of Phone settings): `build_picture`, a drop-down each, the gauge for quality as on
+  a phone window's own button. `Fold` makes them one button with both lists when they would push the tabs off the centre
+  (under about 900 px). Centred from 640 px up with all three window buttons; smallest window still 360 px.
+- The frame rate: Automatic, 60, 45, 30, 20, 15 fps (`max_fps` in ~/.config/kite/phone.json,
+  `sessions.FPS_CHOICES`; D-Bus `SetSetting max_fps N`). For windows opened after the change, the phone's own screen too.
+- A chosen rate is used as it is (owner: "battery saver, poor link and wifi fps only apply when I choose automatic"):
+  Automatic alone has 60 by cable, 30 on Wi-Fi and in Battery saver, 20 on a poor link. The bit rate is the connection's as before: 60 fps on Wi-Fi shares the same 2 to
+  6 Mbit/s, so fast scenes look softer, and a busy 2.4 GHz link may stutter (why Automatic is 30).
+- No step over 60: Android draws a display made for another screen at 60.
+- **Battery:** Automatic changes nothing; 60 on Wi-Fi or in Battery saver decodes and sends twice the frames (not measured).
+- Checked: the real Phone app against a stand-in agent (choices saved and shown, widths 360 to 980). Not tried with a real phone.
+
+## The phone side card sits at the bottom (2026-12-16, for KiteOS 2.3.21: kite-phone 1.3.18)
+
+Owner, after 2.3.20 was tagged: "anyway the window should align to bottom ya, especially on landscape". `sidecard.spot`: 8 points
+above the taskbar (the work area's bottom) instead of the middle of the height; a window too tall still starts at the top. The
+launch icon is in the middle of the coming window (`--size`, its height too). Checked in a headless Wayfire as before.
+
+## Brightness and volume keys move by 2 % (2026-12-16, for KiteOS 2.3.22: kite-shell 2.1.51)
+
+The owner asked for a smaller step. `STEP` in `kiteshell/osd.py` is 2 (it was
+5), and the Quick settings sliders use the same step for the wheel and the
+arrow keys. Brightness down now stops at 2 %, not 5 %. A held key repeats as
+fast as before, so 0 to 100 % takes about 1.3 s.
+
+A backlight with few levels (10 to 20 on some computers) would round most 2 %
+steps to no change, so `Brightness.step` always moves at least one level
+(`test_brightness_key_always_moves`). No cost while idle: nothing new runs.
+
+Checked: `test_media_parse.py` and `test_autobright.py` through a stand-in
+for pytest. Not tried with the real keys.
+
+## Paired Bluetooth devices connect by themselves (2026-12-16, for KiteOS 2.3.22: kite-shell 2.1.52)
+
+Owner: "automatically try connect to paired bluetooth on startup". His choices: the one used last first, one speaker or
+headphones only; after sign-in, after waking, and when Bluetooth is switched on.
+- **Why nothing did before:** headphones and speakers call the computer when they are switched on; one that was on already
+  waited. BlueZ reconnects only after a lost link. LE mice and keyboards always came back by themselves.
+- New `kiteshell/btconnect.py` (rules in docs/DESKTOP2.md). No setting for it; phones are never called.
+- TLP is not in the way: it switches Bluetooth off only on unplugging or a change of power mode. Bluetooth that is off stays off.
+- **Battery:** idle, four D-Bus matches and no timer. A round calls each device that does not answer for about 5 s, twice at
+  most. The 5 s is Bluetooth's usual page timeout, not measured here.
+- Checked: tests/shell/test_btconnect.py (stand-in runner, no pytest on the Fujitsu); the module against a fake BlueZ and
+  logind on a private bus; the order read from the Fujitsu's real BlueZ. **Not tried with a real speaker, a real sign-in or
+  a real wake:** have the OontZ on, then restart, and hibernate and open the lid. `~/.local/state/kite/session.log` says
+  "kiteshell.btconnect: connected to ...".
+
+## Taskbar size in Settings (2026-12-16, for KiteOS 2.3.22: kite-shell 2.1.53)
+
+Owner: "adjust taskbar size on setting". Settings > Appearance > Taskbar > Taskbar size, a slider as the dock's: 32 to 72 px,
+the mark at the usual 40 (shell.ini `kite-shell taskbar_size`, live; Reset the desktop clears it). Desktop layout only; the
+tablet layout's dock keeps its own Dock size.
+- `panel.bar_metrics`: app buttons, their icons and marks grow with the bar; clock, tray and quick-settings icons at half that
+  rate. `bar_css` is a style sheet over shell.css and is empty at 40, so the usual bar is drawn exactly as before.
+- `size_dock` sizes both the bar and the dock; what used a fixed 40 (Start, pop-ups, desktop icons, "when a window covers it",
+  Settings' dialogs) now reads `autohide.HEIGHT`, the height in force.
+- **Fixed on the way:** with Text size Largest the bar drew 46 px high but kept only 40 free, so it lay over the foot of
+  maximised windows. `bar_room` keeps what the clock's two lines need; also what stops a 32 px bar with large text.
+- A window that is not maximised stays where it is when the bar grows, so its foot may be under it until it is moved.
+- **Battery:** nothing new runs; the bar is laid out again only when the setting changes.
+- Checked in a headless Wayfire (1366 x 768): six sizes, text at 125 and 150 %, auto-hide, tablet layout and back, Start, a
+  maximised window following, a tray icon, the real Settings slider. **Not tried on the installed shell,** nor with the
+  on-screen keyboard up at another size.
+
+## Battery percentage beside the icon (2026-12-16, for KiteOS 2.3.22: kite-shell 2.1.54)
+
+Owner: "add setting to show battery percentage". Settings > Battery > Show battery percentage, off by default (shell.ini
+`kite-shell battery_percentage`, live; Reset the desktop clears it); the row is there only on a computer with a battery.
+- "87 %" after the battery's icon, the last one, on the taskbar (`show_battery_words`; its size follows Taskbar size) and on
+  the tablet layout's status bar (`set_status(..., charge)`). Quick settings showed it already, whatever the choice.
+- **Battery:** nothing new runs: the number is the one the icon's UPower signal already brings.
+- Checked in a headless Wayfire with the Fujitsu's real battery reading: the real switch on and off, the bar at 32, 40 and
+  72 px, the status bar, back to the taskbar. Not tried on the installed shell.
+
+## Black lines round tooltips (2026-12-17: kite-shell 2.1.56)
+
+Found while looking for why DBeaver "dont display correctly, especially when hover something", but **not what the owner meant**:
+that was whole areas going blank, see "DBeaver's blank areas" below. This one is a KiteOS fault every GTK 3 app had.
+- **Cause:** the tooltip's 1 px border was see-through (`alpha(@theme_fg_color, 0.14)`), but GTK 3 tells the compositor that the
+  whole tooltip is opaque, so nothing is repainted under the border. On each frame of kite-animate's fade-in the border was
+  drawn over itself and went dark, or kept stray pixels. Not the screen scale (1.0 and 1.25 alike), nor
+  `enable_opaque_region_damage_optimizations`.
+- **Fix:** the same shade as a solid colour (`mix()`), in gtk-apps.css and, for dark mode, kite-dark.css. The fade stays.
+  **Keep the outer border of any GTK 3 tooltip solid;** tests/shell/test_tooltip_border.py checks both files.
+- **Battery:** nothing new runs.
+- Checked in a headless Wayfire with the fade on, against the same tooltip without it: DBeaver 26.3.0 in light mode (up to 1,407
+  wrong pixels a hover before, none after) and a small GTK 3 app in light and dark (up to 953 before, none after). GTK 3 menus
+  were right before and after. **Not tried on the installed shell;** gtk4-apps.css has the same see-through border, not tested.
+- DBeaver's AI Chat panel is a separate matter: it needs libwebkit2gtk-4.1-0, which KiteOS does not install.
+
+## Edit launcher (2026-12-17, for KiteOS 2.3.23: kite-shell 2.1.57)
+
+Owner: "when right click on apps in start menu, give me option to edit the launcher/.desktop, make gui to edit that".
+Start > right-click an app (All apps, a folder, search results) > **Edit launcher…** opens `kite-launcher-editor ID`, an app
+in the shared host: a form (name, icon, description, command, start in, search words, terminal) and the file as text. Phone
+apps have no such menu: the phone writes their launchers.
+- `kiteapps/launcher.py` does the work, without GTK. The package's file is never touched: a copy with the same id goes to
+  `~/.local/share/applications`, and Restore the original deletes it. A launcher that is only there is changed in place.
+- **A wrong command is refused**, because GLib drops a launcher whose program is missing: the app would vanish from Start.
+- A changed command also goes into the launcher's other commands that begin the same way (New window), and removes
+  `DBusActivatable`, which would start the app past the command. A changed name removes its translations.
+- The copy gets `TryExec` = the app's program, so it goes from Start when the app is removed.
+- **kite-gpu** keeps its copies in the same folder: the launcher inside its wrapping is edited, then wrapped again.
+- A picture chosen as the icon is copied to `~/.local/share/kite/launchers`.
+- **Battery:** nothing runs until it is opened, and nothing stays after.
+- Checked in a headless Wayfire with the real Start: edit, wrong command, save, Start's new name, restore, broken text, the
+  icon list, 360 x 400, dark. Tests: tests/shell/test_launcher_editor.py (stand-in runner). **Not tried:** the installed
+  shell, the Browse… and Choose a picture… file dialogs, a computer with two graphics chips (kite-gpu's part is tested).
+
+## One look for every toolkit (2026-12-17, for KiteOS 2.3.23: kite-qt-style 1.0.0, kite-shell 2.1.58, plug-ins 0.5.35)
+
+Owner: "can we customize the ui of each engine to follow kite os language?", then "try harder to make every toolkit looks
+similar with kiteos". Other people's Qt 5, Qt 6, GTK 3 and GTK 4 apps now have the controls of KiteOS's own.
+- **Qt:** a style and an icon engine of our own (`qt/kite-qt-style`, its README has the details), his choice over a Kvantum
+  theme (Debian's pulls in Qt 5 and Qt 6). The package needs no Qt and is 0.6 MB, so every KiteOS has it. `kite-session` sets
+  `QT_STYLE_OVERRIDE=kite`; colours come from `~/.config/kite/qt-colours.conf` (kite-accent), live while apps run.
+- **Qt's title bars** are the compositor's (`kite-decor`, `undecided_t`): an app that leaves the choice open is told "server".
+  `QT_WAYLAND_DISABLED_INTERFACES` left kite-session; the squeezed dialogs it was there for are gone. kite-install keeps its own.
+- **Qt's missing parts:** KiteOS installs no Recommends, so Qt apps came without Wayland, GTK dialogs and SVG pictures.
+  `kite-storage install` (App Centre) now adds them with a Qt app (`qt_parts`), and says so. Plain `apt install` does not.
+- **GTK 3 and 4:** `gtk-plain.css` and `gtk4-plain.css`, added by kite-accent to the theme copy (a theme is below the style
+  sheets apps carry; gtk-apps.css is above them). `LOOK` in kite-accent is in its state: change it when the copies must be made
+  again. GTK 3 calls dialogs `dialog`/`messagedialog`, not `window`: `with_dialogs()` writes the rules for them too.
+- **KiteOS's own windows are left out** by the class `kite-own` (`kitetheme.mark_own`, wraps the constructors). **Never an
+  emission hook for this:** it runs for every widget, half-made ones too, and crashed the Text Editor.
+- **A new package and kite-update:** kite-shell only Recommends kite-qt-style. A Depends would stop the whole update on a
+  machine whose kite-update does not know the package yet; the new one, run again after updating itself, adds it (NEEDED_BY).
+- **Text size, fonts, high contrast:** Qt reads none of them from GTK's settings, so the shell runs `kite-accent --qt`
+  (`panel.send_look`) when one changes; under high contrast the style draws lines and muted words in the full text colour.
+- **Title bars** kite-decor draws have the window's own colour (`thememode.page`, sent with the accent in `look_layer`, which
+  now comes after `theme_layer`) and the title semi-bold in the middle (owner, 2026-12-17; on the left until then).
+- **Qt apps already there:** `kite-update` ends with `kite-storage qt-parts`, which adds what they lack. A failure is only said.
+- **Electron:** nothing new. A KiteOS colour theme for VS Code is open; what is inside other Electron apps is theirs.
+- **Battery:** nothing runs while idle: one inotify watch per Qt app; a busy progress bar draws only while it can be seen.
+- Checked in a headless Wayfire with Qt, the compiler and wayfire-dev unpacked into a folder: every control in both Qts, GTK 3
+  and GTK 4 (`tests/toolkits`), light, dark, mixed, live switches, 1.25; FeatherPad, VLC, DBeaver, yad, ONLYOFFICE (unchanged to
+  the pixel). KiteOS's own apps are the same to the pixel in light and dark. The update from 2.3.22 simulated with apt: five
+  packages, then kite-qt-style on the second pass. **Not tried:** the installed session, a real click
+  or touch on a Qt menu, hover and pressed states by hand, the ISO, `scripts/build-qt-style.sh` in CI, test-storage.sh (root).
+
+## DBeaver's blank areas under the pointer (2026-12-17, for KiteOS 2.3.24: plug-ins 0.5.36, kite-shell 2.1.59)
+
+Owner, with a screenshot: in DBeaver rows, tabs, headings and buttons vanish when the pointer moves over the window; "can we do
+anything other than using x11?". Two faults that only show together:
+- **SWT's (DBeaver's, Eclipse's):** it paints outside the part of the window it reports as changed. When an overlay scroll bar
+  fades in it reports a few thin strips and clears the rectangle round them. Its own picture has the holes under any compositor
+  (read from its shared memory); on X11, and where only the reported part is copied (cage), they never reach the screen.
+- **Wayfire 0.9's:** it holds each window's texture without saying so to wlroots (`n_ignore_locks`), so every commit copied the
+  whole window, holes included.
+- **Fix:** new plug-in `kite-damage` (how: compositor/kite-wayfire/README.md), in `OWN_ADDONS` of kite-shell-config. No change to
+  DBeaver, native Wayland, sharp at 1.25.
+- **Not the cause** (each tried): the theme, gtk-apps.css, kite-animate, the other KiteOS plug-ins,
+  `enable_opaque_region_damage_optimizations`, the scale, GTK's pixel cache and GDK_RENDERING, refresh rate, focus, window size.
+- **Do not use `SWT_GTK4=1`:** Java's AWT loads GTK 3 beside it and DBeaver hangs at the start; with DISPLAY hidden it starts, but
+  Export data does nothing. `GDK_BACKEND=x11` works, a little soft at 1.25.
+- **Battery:** no timer; one comparison per commit and less copied for every app that draws in shared memory. Compositor
+  processor time over 20 s of moving the pointer over DBeaver: 2.57 s before, 1.42 s after; idle the same.
+- Checked in a headless Wayfire with all of KiteOS's plug-ins, the same pointer sweeps with and without: DBeaver's table
+  properties and data grid, floating and maximised, at 1.0 and 1.25; Files, Text, Calculator, App Centre and the GTK 3 gallery equal
+  a full redraw pixel for pixel; X11 and GTK 4 windows; 12 resizes, minimise, Task view, programs killed, the plug-in unloaded
+  and loaded with windows open. **Not tried on the installed session, with Qt or phone windows, or on another graphics chip.**
+  All plug-ins build from this tree with Meson, no warnings, 14 of 14 tests (locally, tools unpacked in a scratch folder); the last
+  check ran that kite-damage beside the installed 0.5.35 plug-ins. build-compositor.yml then built 0.5.36 (14 of 14) and its
+  package loaded in a headless Wayfire without errors; the full test suite passed on GitHub. Released on the owner's word
+  without a try on the installed session: if parts of a window stop updating, suspect this plug-in first.
+
+## Close buttons that stopped short of the window's edge (2026-12-17, for KiteOS 2.3.25: kite-shell 2.1.60)
+
+Owner, with a picture of Brave in the GTK theme: the close button's red ended 6 px before the window's edge; then "check
+possibility it happen on other apps that use same toolkit". Not from the new look: both faults were there before it.
+- **Brave, Chromium, Chrome and Electron apps with GTK's buttons** build a bare `headerbar.header-bar` (a class GTK itself no
+  longer sets, so it selects only them) and read each size alone. A negative margin does not pull a button over the bar's
+  padding there, and `button + button` never matches. They get no padding, even spacing, and buttons as tall as the tab strip.
+- **GTK 3 windows with buttons in the title bar**, file choosers and dialogs too: those buttons stretched the bar to 40 px round
+  36 px caption buttons, which left 2 px above and below. They are 28 px high now (`gtk-apps.css`), so the bar stays at 36.
+- **Battery:** style sheets only.
+- Checked in a headless Wayfire by pointing at the close button (stipc) and measuring the red against the window's geometry:
+  no gap at the right or the top in GTK 3 (6 kinds of window), GTK 4, libadwaita, Qt 5 and 6, VLC, KiteOS's apps, Brave
+  (window, maximised, web app, and all with `--gtk-version=4`) and VS Code with the native title bar. At 1.25 within 1 px.
+  VS Code's own title bar has its own round buttons. **Not tried:** Firefox and Thunderbird, the installed session.
+
+## The shell crashed when an app was ended from its tray menu (2026-12-17, for KiteOS 2.3.26: kite-shell 2.1.61)
+
+Owner: "kite-shell crash when I exit app from tray in taskbar". Two segmentation faults in `shell-crash.log`, each in the second
+Cloud Tunnel Manager (Avalonia) ended. In the tray since it was written; not from a recent change.
+- **Cause, in libdbusmenu-gtk:** `build_client()` connects the menu to its client's "root-changed" with a bare pointer and
+  `dispose()` never disconnects it. The client holds a reference to itself while a click waits for its answer (1 s at most). A
+  program that ends on its own "Exit" never answers, so the client outlives the menu that `Item.destroy` has just freed,
+  hears that the program has gone, and calls `root_changed()` on the freed menu.
+- **Fix:** `tray.destroy_menu()` disconnects that handler, then destroys the menu. Both places that destroy one use it.
+- **Battery:** nothing runs; one disconnect when a menu is dropped.
+- Checked in a headless Wayfire with the shell's real `Tray`: the old code crashed at the first Exit, every time, with the real
+  Cloud Tunnel Manager and with a test item that calls `os._exit` in its own click; the new code came through 64 exits of the
+  two, 24 of them with `MALLOC_PERTURB_` set so that a read of freed memory shows. **Not tried:** the installed session.
+- A line "dbusmenu_menuitem_get_parent: assertion ... failed" in `shell.log` after such an exit is harmless: the library looks
+  up the parent of an entry that is gone, gets NULL and returns.
+- To see a native crash of the shell without installing anything: unpack gdb and the -dbgsym packages (debian-debug) with
+  `dpkg -x` in a scratch folder and run the part under it; faulthandler shows only the Python side.
+
+## Windows on whole screen pixels (2026-12-18, for KiteOS 2.3.26: plug-ins 0.5.37)
+
+Owner: "why cloud tunnel manager seems blurry?", at 125 % on the 1920 x 1080 laptop. Two causes; only the second is fixed.
+- **X11 apps are enlarged (not fixed).** Wayfire 0.9 has no scaling for XWayland: such an app draws at 100 % and is stretched.
+  `xwayland-satellite` 0.8.3, built in a scratch folder, cures it (Avalonia finds 1.25 by itself; about 41 MB while it runs), but
+  Cloud Tunnel Manager then opened taller than the screen, and menus, clipboard and drag and drop were not tried. Packaging it
+  is undecided. Wayfire 0.11 has `force_xwayland_scaling`.
+- **Every app was softened by where its window stood (fixed).** At 125 % one place in sixteen is on whole screen pixels. The
+  rule, its limits and the figures are in compositor/kite-wayfire/README.md, kite-place; `[kite-place] whole_pixels = false`
+  turns it off.
+- **Screens the scale does not divide evenly** (1366 x 768 at 125 %, 1920 x 1080 at 175 %) have no sharp place: Wayfire stretches
+  the whole picture. `grim` rescales its picture on those; read pixels with `wf-recorder -c rawvideo -x bgr0 -m rawvideo`.
+- **Battery:** nothing runs while idle. A window's commits are listened to until it has been measured, three seconds at most,
+  after it opens, is resized or the scale changes. Power use not measured.
+- Checked in a headless Wayfire with the owner's plug-in list: Brave (KiteOS's frame and its own) opened, moved, dragged,
+  resized and on another desktop at 1.25 and 1.5, at 1.25 on a turned screen, and unchanged at 1.0; Cloud Tunnel Manager through
+  satellite; GTK 3 windows still cascade and keep their size; 25 windows killed while opening. The package from
+  build-compositor.yml gave the same results. **Not tried:** the installed session, phone windows, two screens, Firefox, a
+  change of scale with Brave open (it did not redraw at the new scale there, with the old plug-in either).
+
+## Settings beside Power in Start (2026-12-17, for KiteOS 2.3.27: kite-shell 2.1.62)
+
+Owner: "I want setting beside power button on start menu". The same icon, name and order (Settings, then Power) as at the foot
+of Quick settings. It runs `kite-settings` itself (`Start.run_tool`, shared with Edit launcher), so it works with the Settings
+launcher hidden too. No test of its own: the button needs a screen.
+- **Battery:** nothing runs.
+- Checked in a headless Wayfire: light and dark, the click opens Settings and closes Start, Tab. **Not tried:** the installed shell.
+
+## Notes (2026-12-18, released in KiteOS 2.5.0: new opt-in package kite-notes 1.0.0, kite-system 1.5.14, kite-storage 1.3.12; 2.5.1: kite-notes 1.0.1; 2.5.2: kite-notes 1.1.0)
+
+Owner: "note taking apps in kite os, that can create using typing/touch/pen (toggle between touch and pen, default touch, when
+pen active, touch become panning the sheet), choose the paper size in a notebook (whole notebook), sync through github, export
+a page, selected pages or the whole notebook to PDF/PNG ... offer as additional feature in kite store"; then "automatically
+detect for pen" and "also add option to encrypt notebook". Research first (GoodNotes, Notability, OneNote, Samsung Notes,
+Xournal++, Rnote, Saber, Joplin, Obsidian Git); decisions from two question rounds: all four extras (pictures, PDF import, shape
+snap, search typed text); pattern per notebook with a per-page override; **sync = a folder the owner chooses, and when it is in
+a git repository Notes commits every save and pushes 30 s after the last one** (he dropped the GitHub sign-in and the Google
+Drive idea for this: git's own credentials, any git host); the first pen stroke switches to Pen only; encryption per item.
+
+- **Package** `kite-notes` (Python + GTK 3 + kiteui, app id `org.kiteos.Notes`, `/usr/lib/kite/notes`): opt-in like the
+  Firewall (kite-update `EXTRAS`, App Centre `KITE_EXTRAS`, dropped from the ISO in build.sh). Its app icon is kite-shell's
+  amber `kite-notes` (already in the KiteOS theme), tool icons are its own (`/usr/share/kite/notes/icons`, fill-only so GTK
+  recolours them in dark mode). Depends on git, gir1.2-poppler-0.18 and python3-cryptography. Preview stays the PDF viewer;
+  Notes is offered under Open with (a PDF opened with it is imported as a notebook).
+- **On disk** (kitenotes/model.py): `<folder>/<notebook id>/notebook.json`, `pages/<page id>.json`, `assets/`. Plain JSON
+  written the same way every time, one page item per line, lengths in 0.01 mm, pressure 0-255, format version 1. Default folder
+  `~/Documents/Notes`; settings of this computer (never synced) in `~/.config/kite/notes.json`.
+- **Merging** (model.merge_page/merge_notebook, driver `kite-notes-merge`, attributes `/usr/share/kite/notes/gitattributes`,
+  passed only on Notes' own git commands with `-c`): items by id; changed on one side takes that side; changed on both, the newer
+  ("t") wins and text keeps the older as a copy; deleted on one side and changed on the other is kept; additions from the other
+  computer go after this one's. The window also merges before each save when the file changed under it (a pull landed).
+- **Sync** (kitenotes/sync.py): one worker thread, git commands in order with timeouts, never a prompt (no askpass, ssh
+  BatchMode, hooks and gpg signing off for Notes' commits), commits only the notebook folders, never pushes a branch that holds
+  other commits, never touches a merge or rebase of the owner's in progress. The push after closing finishes in a detached
+  `python3 -m kitenotes.sync push`. Status line at the foot of the side column ("Synced at 14:32", no clock timer).
+- **Input** (kitenotes/canvas.py): Touch draws (default: a finger writes, two fingers move and pinch; a palm is ignored while the
+  pen is near or for 0.6 s after) or Pen only (a finger moves the page). The first pen stroke switches to Pen only with a note and
+  Undo, until the owner presses the toggle once (`mode_chosen`). The pen's eraser end and a side button held while writing
+  erase. Mouse writes; middle button pans; Ctrl+wheel and a touchpad pinch zoom. KiteOS' compositor turns a finger held still into
+  a right click: that opens the page menu.
+- **Tools:** pen with pressure, highlighter (one layer per page, overlaps do not darken), eraser (whole strokes or part of a
+  stroke, along the whole swipe), lasso (move, resize by the corner handle, recolour, duplicate, cut, delete), text boxes
+  (sizes Normal/Large/Heading/Title, bold, colours), pictures, PDF pages as backgrounds, shape snap (hold the pen still 0.55 s:
+  line, arrow, triangle, rectangle, circle, ellipse; the highlighter straightens), undo/redo (200 steps), search of titles and
+  typed text (accent-insensitive). Export (kitenotes/export.py): vector PDF or PNG at 150/300 dpi of this page, ticked pages or
+  the whole notebook, with or without the paper pattern.
+- **Encryption** (kitenotes/crypt.py): password per notebook (at least 8 characters, NFC), scrypt N=2^16 (64 MB) to a master
+  key kept in memory until Notes closes or Lock now, HMAC-derived AES and file keys; every item AES-256-GCM on its own with id,
+  time and kind readable (kind and time bound as associated data), so merges and the push after closing work without the
+  password; unchanged items keep their ciphertext (small git diffs); title encrypted; pictures and PDFs sealed under keyed names
+  with a nonce from the keyed hash (the same picture on two computers is the same file: no git conflict); commit messages name
+  such a notebook by id only. Crash-safe changes: Encrypt writes the settings before any page (plain items open in an encrypted
+  notebook); Change password first stores the new settings with the old key sealed under the new one ("previous"), so a crash
+  half-way leaves a notebook the new password opens completely; Remove writes plain pages before notebook.json loses the
+  settings. A locked notebook is never written (model.save_page refuses). A key that stops fitting (password changed on another
+  computer) is dropped; with the notebook open, Notes asks for the new password at once (cancelled: it closes, unsaved writing
+  is not kept because it could only be written readable). Encrypting an existing notebook warns that older versions stay in
+  the repository's history. A forgotten password cannot be recovered.
+- **Menus:** right click (or a finger held still) on a cover or a page picture is caught by the FlowBox/ListBox and finds the
+  item by position (handlers on the children never ran); the page's right-click menu on the canvas carries the page entries
+  itself (one menu per click); Rename and Delete are in the open notebook's More menu too.
+- **Small windows:** below 1100 px the tools lose their words, below 860 the toggle's word, below 700 Insert picture goes into
+  More, below 600 the five tools fold into one button, below 480 Redo goes into More; the options pill scrolls sideways.
+
+**Battery cost.** Nothing runs while Notes is closed. While it is open and idle nothing wakes: the only timers are the save
+(1.5 s after a change), the push (30 s after a save), the shape-snap hold while the pen is down and the 8 s pen note. Pages are
+kept as pictures at the current zoom (6 at most, none over 18 Mpx), so writing redraws only the area of the new stroke. Not
+measured on the Chromebook.
+
+**Tests.** `tests/test-notes.sh` (in run-all.sh): `tests/notes/run.py` (no pytest needed; HOME, XDG_* and git's global config
+point into a scratch folder before anything is imported) with the model, merge, sync against a bare repository and two clones,
+export, PDF import, shapes, editing, search and encryption; then package checks (launcher, desktop file, icons fill-only and all
+present, CSS loads, attributes, opt-in registration, timers). A scripted drive of the real window in a headless cage (every tool
+through the canvas's own handlers, touch events through the touch handler, pen detection, encryption, export, search) and
+screenshots in light, dark and at 420 px wide: `tests/notes-ui/run.sh [OUT]` (cage, grim; sandboxed HOME; not in run-all.sh,
+CI has no compositor) runs three drives of the real window: every tool and input path (50 checks), every menu entry and dialog
+path with the modal parts stubbed (30), and git sync with a second clone through a local bare repository, including a password
+changed on the other computer while the notebook is open (12). Dialogs show only as top-level windows in cage. Two independent
+code reviews ran (13 findings, then 9); everything they confirmed is fixed and has a test.
+
+**2.5.1 (kite-notes 1.0.1), found with the owner's real pen on the Fujitsu** (a logged copy of the window on his screen,
+`event` signal hook, a scratch copy of his notebook): (1) PyGObject hands `get_axis()` as a bare float, and `get_state()` as a
+(found, state) pair, on the Gdk.EventButton/EventMotion a handler receives; the canvas unpacked a pair and every pen stroke died
+on its first point (fingers and mouse never read pressure). `Canvas._pressure`/`_state` take both shapes; the UI drive's stand-in
+pen events now return the real shapes. (2) GTK 3 on KiteOS's Wayfire never delivers proximity-out to the widget, so the palm
+guard's "pen is near" flag stayed set and no finger could write in Touch draws after the pen was used: the guard is now
+PALM_MS after the last pen event (hovering sends motion all the time the pen is near). (3) The title bar's minimum width
+followed what was showing (874 px with the tool names), and the names were hidden only once the window was narrower: the
+tools and the Touch/Pen button are now kiteui.Squeezers (names and icons, icons only, one tool button). (4) The title-bar
+tools' track was the bar's full height: `/usr/share/kite/shell/gtk-apps.css` gives title-bar buttons 26 px and 3 px margins
+at GTK's user priority, above any app style sheet, so Notes loads `notes-chrome.css` at USER + 5 for its title-bar rules
+(other KiteOS apps with a pill group in the title bar are affected the same way; not changed). Floating bars: round
+buttons, the ScrolledWindow's viewport transparent and room for the shadow (it was clipped into a grey box).
+
+**2.5.2 (kite-notes 1.1.0), owner's next round:** four pens (`"pen": "ballpoint" | "fountain" | "pencil" | "marker"` on a
+pen stroke; render.width_factor per pen; pencil = the stroke as a group at 85 % masked by a fixed 64 px graphite grain
+pattern tied to the paper, PENCIL_GRAIN_MM; marker constant width; strokes without "pen" keep the 1.0 curve), each pen
+with a width slider (owner: "make the stroke width a slider", "the smallest is more small", "default is 0.1mm"):
+prefs.WIDTH_RANGES per pen, the highlighter, shapes and the eraser, logarithmic, a hairline at the fine end, the pen's
+default 0.1 mm; switching pens keeps the place along the slider; prefs written 600 ms after the slider stops. Shapes tool (`shapes.make`:
+line, arrow, rectangle, ellipse, triangle dragged corner to corner, stored as a marker stroke with `"shape": kind`).
+Pen only is one round icon toggle (owner: "pen active or not", "icon only is ok"), lit while on, greyed out and shown off
+(notes-chrome.css opacity, because KiteOS' pill style sets the text colour outright) unless the computer has both a touch
+screen and a pen; the pen turns it on every time it writes (owner: "every time a pen writes"; the "Pen found" note the
+first time in a session; `mode_chosen` is gone): GdkSeat capabilities and
+slaves (TOUCHSCREEN, PEN/ERASER, TABLET_STYLUS), followed by the seat's device-added/removed signals;
+`KITE_NOTES_INPUTS=touch,pen` stands in for the hardware in tests; without a pen `Canvas.pen_available` is False and a
+finger writes whatever was chosen. On a narrow window the title bar's tool Squeezer falls to an empty box and a vertical
+icon pill (`kite-notes-rail`) floats at the left of the page (owner: "floating on the left side of window").
+Speed (owner: "very laggy" after writing a while, then "zoom is laggy when page full", then a "crash"): the stroke being
+written is drawn a piece at a time on one reused ARGB layer (only the last stroke's patch cleared); a finished pen stroke is
+painted onto the cached page picture (`Canvas._grow_cache`; the ink is the top layer) instead of a full redraw; the
+side-column picture is made from the canvas's cached picture at the save; while scrolling or zooming (and SETTLE_MS = 200 ms
+after) the cached picture is stretched, and the sharp one is drawn on a worker thread (`_render_later`, thread-local
+Poppler/pixbuf caches in render.py) while the app keeps reading input. The "crash" was Wayfire dropping the app: each pencil
+stroke's grain layer covered the whole page, so a sharp redraw of a page with 19 pencil strokes took 1.3 s at 120 % and 4.3 s
+zoomed in; the layers now cover the stroke's box (0.1-0.2 s), and the longest main-loop stop measured after a pinch on a full
+page is about 30 ms. Fountain pen: pressure from 0.08 (floor) over 0.6 of full scale to 0.15-2.75 x the width, times a nib
+factor by direction (NIB_ANGLE -40 degrees); pencil: alpha from pressure, a 0.18 mm grain stretched 2 x across and a 0.9 mm
+density cloud, a rough second pass. The invisible "Pen found" note (a crossfading Revealer keeps its size) took pen presses
+at the foot of the page: it is hidden whenever it is not shown.
+Checked: the UI drives, screenshots (pens, shapes, the toggle with and without a pen, 420 px with the strip), a benchmark of
+100-150 strokes (writing and pinch-zoom against 2.5.1), and the owner's real pen in a logged test copy on his screen. In cage a
+narrowed KiteOS window loses its close button off the screen edge (the Firewall too): a cage artefact, not the app.
+
+**Not done / to check on the device:** the pen's eraser end and side button, real fingers and
+the compositor's held-finger right click, a real push to GitHub, the installed .deb, Mica on the real desktop, the Chromebook's
+speed with a long notebook, and the new-notebook dialog's height (705 px with the password fields) on a 768 px screen.
+
+## A dot for the pen, everywhere (2026-12-19: plug-ins 0.5.38, kite-shell 2.1.65; not released)
+
+Owner, on the Fujitsu (Wacom pen and touch screen): "make pen cursor become dot instead of mouse cursor ... I mean everywhere".
+- **What:** new plug-in `kite-pen-dot` (how and why: compositor/kite-wayfire/README.md, "A dot for the pen"). While the pen is
+  near the screen the pointer is a 6 px dark dot with a light ring (the eraser end: a 10 px ring), in every app and on the
+  desktop, and no app can change it (GTK, Brave and Wayfire's own "crosshair" are refused while the plug-in holds a
+  cursor-hiding reference). Pen away: nothing shown. The first mouse or touchpad event brings the normal pointer back, the
+  app's own shape included (a shield, as kite-touch's, gives the app a fresh enter). Fingers: unchanged.
+  `kite-shell-config set kite-pen-dot enabled false` turns it off at once (back: `unset`).
+- **Shipping:** in `kite-wayfire-plugins` 0.5.38 (needs `build-compositor.yml` first); `kite-shell-config` adds it to
+  `[core] plugins` (`OWN_ADDONS`, after kite-touch and kite-edge, before kite-hang) whenever the .so is installed, and
+  kite-session runs `kite-shell-config build` at every sign-in, so **no maintainer-script migration**: an updated machine
+  gets it at the next sign-out and sign-in (a new plug-in is not loaded into the running session). kite-shell 2.1.65 depends
+  on plug-ins >= 0.5.38.
+- **Battery:** no timer, no polling, nothing composited. The dot is the cursor's own picture (hardware cursor plane where
+  there is one); per pen event a few comparisons and a look-up of the screen under the pen, per mouse or touchpad event one
+  comparison; the picture goes to the graphics chip only when it changes. Nothing without a pen. Not measured on the device.
+- **Checked:** `meson test` 16 of 16 (new `pen-dot`: the rules, 200 random event sequences, the picture at ten scales), all
+  plug-ins build with no warnings (tools unpacked in a scratch folder); in a headless Wayfire 0.9 at 125 % with Wayfire's
+  `stipc` test pen and a GTK 3 text entry, photographed after each step (I-beam, dot near/moving/writing, nothing after
+  proximity out, I-beam back with the mouse, desktop, finger, unload and reload with the dot showing, off and on). The first
+  load found a real fault, fixed: `<wlr/interfaces/wlr_buffer.h>` needs `extern "C"` (the plug-in did not load).
+  tests/shell/test_compositor_pen_dot.py; test-system.sh 420 passed, the 7 known failures (kite-run-app, kite-accent).
+- **Not tried:** the real Wacom pen (hover, writing, side button), its eraser end (stipc has only a pen), Brave, XWayland
+  apps, the lock screen, a second screen at another scale, KiteOS Notes (its pen palm guard does not depend on the cursor),
+  build-compositor.yml.
+
+## Ready for every day: security updates, screen sharing, backup, encryption, clipboard, emoji, screen reader (2026-12-19, released in KiteOS 2.6.0: kite-shell 2.1.66, kite-system 1.5.15, kite-storage 1.3.13)
+
+The owner asked for an audit of "what is still missing for a daily-use OS" and then "fix all of this". Choices he
+made: only Debian security fixes install by themselves (everything else is announced); backups are readable rsync
+snapshots; work on `wip/daily-use`, pushed for CI before his review; xdg-desktop-portal-wlr, unattended-upgrades,
+rsync and python3-pytest installed on the Fujitsu (Orca not). Built by five parallel builders in worktrees, merged,
+then an independent review (three findings, all fixed in a66b839). Release notes: docs/release-notes/2.6.0.md.
+
+### Automatic security updates and "Updates are ready"
+- kite-system Depends unattended-upgrades + powermgmt-base (both on the ISO). /etc/apt/apt.conf.d/60kite-updates is
+  read after Debian's 20auto-upgrades / 50unattended-upgrades and decides: `#clear` of the origins, only the two
+  Debian-Security patterns; OnlyOnACPower, not on metered connections, no reboot, no autoremove of any kind (unused
+  dependencies, new unused ones, kernels), MinimalSteps, nothing at shutdown. Checked with `apt-config dump`
+  (APT_CONFIG over a copy of a real apt.conf.d) and unattended-upgrade's own get_allowed_origins(). Debian's
+  apt-daily/apt-daily-upgrade already need mains power (ConditionACPower).
+- /usr/lib/kite/kite-updates-count writes /var/lib/kite/updates.json after every apt update (Post-Invoke-Success)
+  and installation (DPkg::Post-Invoke): python3-apt, no lock, ~0.2 s, never fails apt, nothing in a chroot. After an
+  apt update, at most once in 20 h, it starts `kite-update --check --json` as a transient unit (not in Battery saver,
+  not metered, 120 s limit). kite-update: `--check --json`; the release list is fetched gzip-compressed (2.9 MB -> 250 kB).
+- kite-shell kiteshell/updates.py: Gio monitor on the state file, one notification ("Updates are ready", app name
+  "Updates") through the shell's server; it opens `kite-app-centre --page updates`. Announced only when something new
+  that does not install by itself waits (~/.local/state/kite/updates-announced.json); 20 s after sign-in. Our cards'
+  ids are trusted for the shell's lifetime only (review fix).
+- Open: App Centre's "Update all" (`kite-storage update`) still runs `apt-get autoremove --purge` after the
+  upgrade (user-started; cryptsetup on encrypted systems is now protected by a manual mark). The per-row Update marks
+  a package manual; the page does not run apt update itself.
+
+### Screen sharing in browser calls
+- The portal had no ScreenCast or Screenshot: kiteos-portals.conf said default=gtk, GTK implements neither, and
+  wlr.portal's UseIn does not name KiteOS. kite-shell Depends xdg-desktop-portal-wlr (0.7.1, on the ISO) and
+  kiteos-portals.conf names `wlr` for org.freedesktop.impl.portal.ScreenCast and .Screenshot. Whole screens only.
+- /etc/xdg/xdg-desktop-portal-wlr/KiteOS: chooser_type=dmenu, chooser_cmd=kite-share-picker, max_fps=30,
+  exec_before/exec_after = kite-share-sign on/off. kite-share-picker: one screen = answered at once with no window;
+  two or more = a sysdialog card with a tile per screen (name, size, a grim picture shown through kitepic so it is
+  sharp at 125 %), arrows/Enter/Escape, declines after 120 s.
+- kiteshell/screenshare.py: a red kite-screen-share-symbolic at the front of the tray (so also on the tablet status
+  bar) while $XDG_RUNTIME_DIR/kite/screen-share exists; xdpw runs exec_before for the first share and exec_after when
+  the last ends; a crashed xdpw is caught by watching its bus name. Sign out now also stops xdg-desktop-portal-wlr and
+  xdg-desktop-portal, so the next session reads the portal config.
+- **Tried on the Fujitsu** (user-level copies of both config files, portal restarted, then removed and restarted
+  again): the portal offered ScreenCast and Screenshot; a full CreateSession/SelectSources/Start gave a 1536 x 864
+  stream (node 130); the sign file appeared while sharing and went when the session closed; the picker card with a
+  real and a made-up screen drew right and timed out to "declined". Not tried: Brave itself (no pipewiresrc here to
+  pull frames), the sign in the installed shell.
+- Battery: idle = one inotify watch (+ xdpw idle in poll); sharing = at most 30 frame copies a second.
+
+### Backup of the home folder (Settings > Backup, after Apps)
+- A drive (found by filesystem UUID wherever it is mounted) or a folder; each backup is
+  "<place>/KiteOS Backups/<host> <user>/YYYY-MM-DD HHMM", written into .in-progress and renamed only on success.
+  ext4/btrfs/xfs/f2fs: -aHAX --link-dest; NTFS: hard links without Unix owners/permissions; exFAT/FAT: one copy,
+  updated in place, symbolic links skipped and counted. --delete only ever acts inside .in-progress.
+- Engine /usr/lib/kite/kite-backup (kiteshell/backupengine.py): run [--auto], prune, status, stop; nice 19 + ionice
+  idle; flock; rsync dies with it; exit 23/24 = done with notes. Retention: all of 24 h, one a day for 14 days, a week
+  for 12 weeks, a month after; under 10 % free (or under the last change) the oldest go, but a deletion that frees
+  under 1 % of the drive (at most 1 GiB) ends it (review fix: hard-linked backups free next to nothing). Only
+  date-named folders directly inside the backup folder are ever deleted, never links.
+- Excludes /usr/share/kite/backup/excludes (+ ~/.config/kite/backup-exclude); a backup place inside home leaves out
+  only its own "KiteOS Backups" folder (review fix: it left out the whole top folder). Choice ~/.config/kite/backup.json,
+  results ~/.local/state/kite/backup.json.
+- kiteshell/backup.py starts `kite-backup run --auto` when the drive is mounted, 2 min after sign-in and 30 s after a
+  wake, if Automatically is on, the last good backup is over a day old and Battery saver is off. Notifications through
+  the shell (Do not disturb applies). Eject from Files: the backup stops on GIO's mount-pre-unmount.
+- kite-shell Depends rsync (on the ISO, in the CI test container).
+- **Tried on the Fujitsu:** the page in a Settings run from the branch on a private bus with a sandboxed home; two real
+  runs of a fake home into a scratch folder (unchanged files share an inode, .cache left out). Not tried: a real USB
+  drive (ext4, NTFS, exFAT), the shell part live, eject during a backup, the wake trigger.
+
+### Encrypted installs
+- "Encrypt system" (Calamares, erase disk, LUKS1 with /boot inside) could not have started: Calamares' fstab step
+  writes /crypto_keyfile.bin into crypttab only if the file exists, and KiteOS ran luksbootkeyfile after it ("none" +
+  keyscript=/bin/cat = no key). Now right after unpackfs, as in Debian. cryptsetup-initramfs was not on the ISO, and
+  cryptsetup came only with calamares-settings-debian, so Calamares' packages step (remove + autoremove per try_remove
+  entry) purged it: that is what ran `apt-get --purge autoremove` on the Fujitsu on 2026-12-13.
+- Both are on kite-base.list.chroot now; installer/disk-encryption (shellprocess@kite-encryption, before "packages")
+  marks them manual and sets UMASK=0077 on encrypted installs, auto on unencrypted ones (removed as before, start-up
+  image unchanged). crypttab options luks,discard,keyscript=/bin/cat. finish-install's fallback EFI pointer runs
+  cryptomount -u first when /boot is encrypted. resume= is the ext4 UUID inside the mapper; cryptroot (local-top) runs
+  before resume (local-premount).
+- kite-system postinst: a crypttab entry -> apt-mark manual cryptsetup cryptsetup-initramfs (every update).
+  kite-storage root_disk, App Centre and Task Manager find the disk under dm-crypt (lsblk -s, sysfs slaves);
+  kite-storage's "this is the internal disk" guard missed it.
+- VM test: input `encrypted` on vm-test.yml and the manual build-iso.yml (never on tags): encrypted install, GRUB
+  passphrase by OCR, checks, hibernate + resume, a Secure Boot start. Artifact vm-test-build-encrypted; screenshots
+  crypt-33-inst-encrypt, 80-crypt-grub-passphrase, 81-crypt-login, 84/85 resume, 86 Secure Boot.
+- Open: GRUB's unlock time on the N4020 (estimated 10-30 s, PBKDF2 calibrated at 2 s on the installing machine);
+  options if it is too slow: a low-iteration key-file slot + key-slot=1, or unencrypted /boot + LUKS2/argon2id.
+
+### Clipboard history, emoji panel, screen reader
+- Super+V: clipboard history, off until "Turn on" (card) or Settings > Keyboard > Clipboard history (shell.ini
+  clipboard_history). One `wl-paste --watch kite-clipboard-hook` while on; last 25 texts (1 MB) / PNGs (5 MB), 0600
+  files in $XDG_RUNTIME_DIR/kite/clipboard/items, never CLIPBOARD_STATE=sensitive; off clears it. Pick = wl-copy
+  --type, then Ctrl+V (Ctrl+Shift+V in terminals, insert.TERMINALS) from the shell's own virtual keyboard
+  (kiteshell/vkbd.py; never the input method).
+- Super+. / Super+;: emoji panel from GTK 3's emoji resource (/org/gtk/libgtk/emoji/en.data), search, groups,
+  Recent (24, ~/.local/state/kite/emoji-recent), skin tones. Typed, not pasted: through kite-osk's input method when it
+  runs ($XDG_RUNTIME_DIR/kite/osk-type), else the shell's virtual keyboard. The clipboard is left alone.
+- Ctrl+Super+Enter: screen reader. Settings > Accessibility installs Orca + espeak-ng (~80 MB, 18 MB download) through
+  pkexec kite-storage install; GSettings screen-reader-enabled is the switch; the shell starts/ends `orca --replace`
+  and starts it at sign-in. Orca is not on the ISO. On Wayfire Orca has no global key grabs: its own Insert commands
+  may only work inside GTK 3 and Qt apps.
+- kite-shell Depends fonts-noto-color-emoji (already on the ISO).
+- **Tried on the Fujitsu:** the virtual keyboard typed "a👍🏽é" into a real GTK window and Ctrl+V pasted; `wl-paste
+  --watch` with the hook stored text and a PNG, a repeat moved to the top. Not tried: the Super+V and Super+. cards in
+  the installed shell, XWayland apps, the kite-osk commit route, Orca.
+
+### Tests and what is left before the release
+- tests/shell: the two known failures only (test_driver_window_data, test_report_name_and_folder: this laptop's
+  driver survey and xdg-user-dirs). New files: test_updates_notify, test_screenshare, test_backup,
+  test_disk_encryption, test_cliphist, test_emoji, test_screenreader. CI test job green (with shellcheck).
+- CI: manual build-iso.yml run 50461486584 on a48abc7 with `encrypted=true`: test, debs, iso and vm-test all green,
+  90 PASS / 0 FAIL (UEFI, Secure Boot, stick, BIOS, and every Encrypted row: GRUB passphrase, one question then
+  login 53 s later under KVM, root on dm-crypt, cryptsetup manual, key file and initrd 0600, hibernate + resume into
+  the same session, Secure Boot start). The first run (50456349766) failed only "Encrypted: hibernation ready":
+  --check ran as the serial console's user, whom logind answers "challenge"; it runs as root now.
+- The owner installed the CI-built packages on his other laptop (not the Fujitsu, which stayed on 2.5.3), signed out and in, tried Super+V, Super+., screen sharing in
+  Brave and Settings > Backup with a USB stick: "all works, release it". Before that, the plan was: the owner installs the CI-built
+  kite-shell/kite-system/kite-storage, signs out and in, and tries Super+V, Super+., screen sharing in Brave, Settings
+  > Backup with a USB stick and the "Updates are ready" card.
+
+## WhatsApp Business icon; web apps found in any browser profile (2026-12-20, released in KiteOS 2.6.1: kite-shell 2.1.67, plug-ins 0.5.39)
+
+Owner: "whatsapp business icon for kite-os". His WhatsApp Business is a Brave web app of web.whatsapp.com in a
+second profile (`--profile-directory=Default_2`, Name=WhatsApp Business), so it showed Brave's own picture: the
+theme only had `brave-<id>-Default`, and one address cannot tell WhatsApp from WhatsApp Business.
+- **Icon:** `whatsapp-business` in artwork/icons/kite-icons.py: the WhatsApp bubble and green with a round white B
+  (a stem and two arcs; a blocky B from STROKES was tried first and dropped after the preview). Judged at 16 to 96 px
+  on light and dark (rendered through GdkPixbuf: rsvg-convert is not on this laptop).
+- **Shell (kiteshell/appicon.py, 9a4e0c7):** a Brave/Chrome/Chromium/Edge/Vivaldi web-app picture
+  (`<browser>-<32 letters a-p>-<profile>`) asks the theme for the app's name as a slug first
+  ("WhatsApp Business" -> `whatsapp-business`), then the file name, then `<browser>-<id>-Default`; a hicolor hit does
+  not count. Any other picture: file name only, as before. Side effect, accepted by the owner: a web app named like a
+  KiteOS app ("Music") gets that app's drawing. Checked on his launchers: WhatsApp and YouTube Music keep the same
+  pictures (now by name), WhatsApp Business gets the new one.
+- **Plug-ins (d9b3c05):** the same order in the window switcher, Task view and title bars: new
+  compositor/kite-wayfire/src/kite-web-icon.hpp (pure, meson test `web-icon`), used by app_icon() in kite-preview.hpp.
+  Not compiled on this laptop (no g++); build-compositor.yml run 50607348944 on wip/web-app-icons: green, meson test
+  17 of 17 (web-icon included), no warnings.
+- **Shipping:** kite-shell 2.1.67 (theme + appicon.py) depends on kite-wayfire-plugins >= 0.5.39. No migration: the
+  theme and lookups are read at start; the plug-in change needs a sign-out and in.
+- **Battery:** nothing runs; up to two more icon look-ups per web app, once (the plug-ins cache per app).
+- **Checked:** tests/shell/test_appicon.py and test_icons_theme.py 21 passed. The full `pytest tests/shell` run
+  ends at about 95 % with exit 1 and no summary when it reaches test_touch_cancel_heals.py; 98684b8 does the same,
+  and the file passes 5/5 alone: an earlier test's left-over GTK state, not this change (a separate session was
+  suggested to find it).
+- **Release:** the owner said "release them" after the plug-in build; notes docs/release-notes/2.6.1.md.
+- **Not tried:** the installed shell and plug-ins on his machine (Start, taskbar, window switcher, Task view).
+
+## Icon search in Change icon; bolder caption glyphs in Brave (2026-12-20, for KiteOS 2.6.2: kite-shell 2.1.68)
+
+Owner, with a picture of his WhatsApp Business web app in Brave's GTK look: "look at maximize button" (its square had
+no left side). Then: "In change icon dialog I want to be able to search icon".
+- **Brave's glyphs (3f0bcf4):** the icon files are whole at every size. Chromium (ui/gtk/nav_button_provider_gtk.cc)
+  draws the button at the next whole scale (2 at 125 %) with gtk_render_background and gtk_render_icon on
+  `headerbar.header-bar button.titlebutton.<kind>`, shrinks it to the screen's scale, and shrinks it again where the
+  bar is lower than the 40 px buttons (a web app's bar). The theme's 1 px lines could drop out there. gtk-apps.css now
+  gives that bare header-bar `-gtk-icon-shadow: 1px 0, 0 1px, 1px 1px` in currentColor: three copies of the glyph, so
+  lines are 3 px instead of 2 in Chromium's picture (about 1.9 px on the 125 % screen); colours follow hover, backdrop
+  and the white close glyph on red. GTK, libadwaita, Qt and KiteOS's own windows do not match the selector. Chromium
+  reads the icon by name (`window-*-symbolic`, 16 px), so a separate thicker icon for Brave alone is not possible.
+- **Checked:** the four buttons in three states drawn as Chromium does, in a sandboxed cage, before and after (2 -> 3
+  px). Brave itself would not draw its own title bar in a headless Wayfire (it asked for the compositor's frame with
+  the plug-ins and without), so **not tried in Brave**, nor GTK 4 mode (`--gtk-version=4`, gtk4-apps.css unchanged).
+- **Icon search (7899c46):** kitefiles/properties.py `pick_icon`: "Search icons" field with the focus, FlowBox filter
+  on the icon name (`search_words`, `icon_matches`: every typed word somewhere in the name; - and _ count as spaces),
+  "No icons match.", Enter keeps the chosen icon or takes the first shown, a hidden choice is unselected. Searches the
+  dialog's own list only: Brave web-app pictures are named by id (`brave-<id>-Default`), so "whatsapp" does not find
+  them. Checked in a sandboxed cage: empty, "whats", "zzzz", "doc fold" (Applications list).
+- **Battery:** nothing runs; a filter pass per keystroke while the dialog is open.
+- **Tests:** test_files_properties.py and test_other_toolkits.py, 44 passed. The full `pytest tests/shell` again
+  stops at about 95 % without a summary (known, see 2.6.1); test_existing_apps.py::test_driver_window_data fails on
+  this laptop with and without these changes (it reads the laptop's drivers).
+- **Release:** the owner said "commit both ... then release all"; notes docs/release-notes/2.6.2.md.
+- **Not tried:** the installed shell (Files' dialog) and Brave on his machine.
+
+## Brave's caption glyphs on whole pixels after a resize (2026-12-20, for KiteOS 2.6.3: kite-shell 2.1.69)
+
+Owner, after 2.6.2: "please use 1 px for title bar right icon like before, and make it render correctly when resize";
+then "after you confident enough, release it". The 2.6.2 bolder glyphs (-gtk-icon-shadow) are taken out again.
+- **Correction to the 2.6.2 entry:** Brave 1.101 (Chromium 159.0.8154.113) styles a web app's buttons as
+  `headerbar.header-bar` too, like a tabbed window (the `default-decoration` path in Chromium's source is not used for
+  them). A web app's bar is 28 DIP, so Chromium shrinks the 40 px buttons by 0.7 to 32 x 28; that is not the fault.
+- **Cause, reproduced:** Chromium (ui/gtk/window_frame_provider_gtk.cc, GetFrameThicknessDip) measures its frame from
+  the theme's window shadow: the first non-transparent pixel of `window.background.csd > decoration`, which the
+  theme's `0 11px 23px` layer put at 46 px left and right, 35 above, 57 below. At 125 % only a multiple of 4 DIP is a
+  whole number of screen pixels, and kite-place rounds the whole surface (shadow included) to one after every resize,
+  so the window, and the caption buttons that Chromium pastes from its right edge as finished pictures
+  (nav_button_provider_gtk.cc renders them at 2x and downscales), sat half a pixel off and were resampled. In a
+  headless Wayfire with kite-place, after real drag-resizes (stipc), the maximise glyph lost its left side every time;
+  widths not rounded by kite-place gave three different looks in a cycle of 4 px.
+- **Fix (gtk-apps.css):** the same shadow with that layer at `0 12px 24px` for ordinary CSD windows only (not pop-ups,
+  maximised, full-screen, tiled, solid, unified or `.kite-own` windows; focused state only, Chromium measures that one),
+  ring in `alpha(@theme_fg_color, 0.12)` (= the theme's black 0.12 in light, white 0.12 in dark). Chromium's frame is
+  48, 36, 48, 60 then (checked with a Python copy of its measurement). Other GTK 3 windows keep their surface size
+  (the theme's transparent 30 px ring sets it: a probe window 85/70/85/100 with and without).
+- **Checked in the rig** (headless Wayfire 1920 x 1080 at 125 % with kite-decor, kite-place, move, resize, grid,
+  stipc; a throwaway profile holding only the WhatsApp Business web-app registration, signed out): web app after six
+  drag-resizes and a tabbed window after five: the same whole glyphs every time; tabbed maximised: restore and close
+  whole. The glyphs are Chromium's own 2x-then-1.25 picture of the theme's 1 px icon, so a line covers one screen pixel
+  and a faint neighbour; a 1 px line on exact pixels would need Chromium to draw at 1.25.
+- **Not checked:** half-screen tiling, 150 % and 175 % (insets are multiples of 4, so it should hold), the installed
+  session, Electron apps. While a drag is in progress the size is not rounded yet, so the glyphs can flicker until the
+  drop. Also found: Brave's own title bar appears only for installed web apps and tabbed windows; `--app=URL` windows
+  and `--disable-gpu` runs ask for KiteOS's frame, which is why the first rigs showed no GTK buttons.
+- **Battery:** style sheet only.
+
+## The apps you had on Windows (2026-12-20, for KiteOS 2.7.0: kite-shell 2.1.70, kite-storage 1.3.14)
+
+Owner, after an audit "what is still missing for a daily-use laptop, I used Windows before": "do this" on four items
+(Flathub, files in Start search, Clock/Sound Recorder/Paint/disk-space viewer, double-click font install), then "also
+build the mic and camera in use indicator". Decisions asked up front: Flathub on for all, Debian first; full indexing
+like Windows (LocalSearch: names and contents; he overrode the lighter search-as-you-type); Settings > Storage (not an
+app); commit on v2.x, audit, release when confident. Built by six parallel builders in worktrees, reviewed by four
+independent reviewers (one Flatpak file blocker, about 25 should-fix and nits, all fixed with regression tests).
+- **Flathub** (kite-storage): `Depends: flatpak`; `/etc/flatpak/remotes.d/flathub.flatpakrepo` (conffile; key
+  `6E5C05D979C76DAF93C081354184DD4D907A7CAE`, **expires 2027-06-14**: a test warns 90 days ahead, fetch the file again
+  then) applied offline by postinst (`flatpak remotes --system`; a removed Flathub stays removed). App Centre merges
+  AppStream's own Flathub catalogue (PoolFlags.LOAD_FLATPAK) with Debian's, one row per app, Debian first, Source
+  dropdown on the app page; catalogue fetched only when App Centre opens and the copy is a day old, never on a metered
+  connection unless Check for updates is pressed. Root subcommands in /usr/sbin/kite-storage: flatpak-install (ref,
+  ID, or a file with `--expect-name|--expect-ref --expect-url --expect-runtime-repo`: root copies the file to
+  /var/tmp, reads it with GKeyFile like flatpak, refuses duplicate groups/keys and anything that differs from what App
+  Centre showed), flatpak-remove, flatpak-update (Update all reports a partial success when Flathub is unreachable),
+  flatpak-unused-size (no root), flatpak-clean. Sizes include a missing runtime; a room check warns below need + 1 GB.
+  kite-session puts Flatpak's export folders AFTER /usr/share. First app costs ~500 MB download, ~1.4 GB on disk
+  (oneko measured). Open: Flathub GTK 3 apps get Adwaita (the portal has no accent-color in
+  xdg-desktop-portal-gtk 1.15.3, so kiteos-portals.conf's comment saying it does is wrong); the "updates available"
+  count does not include Flathub (would need the network); GL/codec extensions (~300 MB) are not in the shown size.
+- **File search** (kite-shell): Debian 13's indexer is `tracker-extract` (Provides localsearch; `tracker-miner-fs` and
+  `tracker` are empty transition packages), queried with tinysparql + gir1.2-tsparql-3.0. `kiteshell/indexer.py`
+  starts it 30 s after sign-in (its XDG autostart is OnlyShowIn GNOME/KDE/XFCE), pauses it with PauseForProcess in
+  Battery saver (tied to the shell's bus name), retries a refused pause. `60_kite-search.gschema.override`: the six
+  library folders + home non-recursive, throttle 0 (measured: throttle only stretches the same work and costs a third
+  more energy), first crawl on mains only, .git folders searched (their hidden .git skipped). `kiteshell/filesearch.py`
+  + Start's Files section (bound SPARQL values, stale results greyed and never opened by Enter), web row on Brave
+  Search, `kite-files --search TEXT`. Settings > Search (new page after Apps; `search_index` in shell.ini;
+  `~/.config/kite/search-excluded` lines `made:`/`kept:` so a person's own .trackerignore is never deleted).
+  Measured: 5,000 files indexed in 2.8 s of 3–4 s CPU, 0 CPU idle, ~31 MB resident, queries 1–10 ms.
+- **Settings > Storage** (kite-shell `kitesettings/storage.py`, `pages/storage.py`): categories from one cancellable
+  scan (0.47 s for 96,721 files here), clean-ups that list and ask (only known-safe caches ticked; search index never
+  offered; Downloads by mtime/ctime because installs are noatime, to the Trash); root helper `/usr/lib/kite/kite-clean-apt`
+  (polkit org.kiteos.clean-apt).
+- **Font Viewer** (`kite-fonts`, NoDisplay, default for font MIME types in /etc/xdg/mimeapps.list): renders an
+  uninstalled file through a private Pango font map; Install (~/.local/share/fonts) or for everyone through
+  `/usr/lib/kite/kite-font-install` (polkit org.kiteos.fonts; checks, streams, O_NOFOLLOW/O_EXCL). Settings >
+  Appearance > Fonts lists families in idle batches.
+- **Paint** (`kite-paint`, `kitepaint/`): Windows 11 Paint without layers; tile undo with a RAM budget; picture limit
+  a sixteenth of RAM (62 Mpx on 4 GB, 100 Mpx cap), size read from the header before decoding; Edit in Paint in Preview
+  and Screenshot. UI drive: tests/paint-ui/run.sh. GIF opens, cannot be saved (GdkPixbuf).
+- **Clock** (`kite-clock`): alarms are two unit files each in ~/.config/systemd/user (enabled under timers.target, no
+  WakeSystem, missed by over a minute = quiet "Missed alarm"); timers and snoozes are transient systemd-run units with
+  unique names, all systemctl calls through one worker. Ring = critical notification (passes DND) + sound for at most 5
+  min. Alarm tones from artwork/render-sounds.py.
+- **Sound Recorder** (`kite-recorder`): pulsesrc → MP3/Opus/WAV in Music/Recordings; pause without a gap; finishes the
+  file when the window goes (also at sign-out) with a 5 s fallback; a cut-short WAV is repaired at the next start.
+- **Microphone and camera signs** (`kiteshell/privacy.py`, tray beside the screen-share sign): microphone from the
+  shell's existing `pactl subscribe`; camera from inotify on capture nodes + one /proc fd scan per burst, PipeWire
+  camera users through pw-dump; auto brightness's own reads excluded by verified pid/path; face sign-in not shown (as
+  Windows Hello). 0 extra wake-ups idle (measured). Looks settle 150 ms after a burst (cap 1 s) and a new user must
+  still be there 300 ms later, so device listings never flash the sign; the price: a camera held for under about
+  0.5 s (one frame) does not light it (the camera's own light still does). ALSA capture straight from /dev/snd counts
+  too. Apps are named with the taskbar's .desktop Name ("Brave Web Browser").
+- **Testing lessons from this round:** run every tests/shell suite with a scratch HOME/XDG_* (an existing test,
+  test_tablet_layout::test_toggle_keeps_the_other_layout, wrote the real shell.ini; fixed), `--basetemp` in a scratch
+  folder (/tmp filled to 100 % with 3.2 GB of pytest folders), and `NO_AT_BRIDGE=1 GTK_A11Y=none` with a private
+  XDG_RUNTIME_DIR (a sandboxed GTK run started an at-spi launcher that took the live accessibility bus). In one pytest
+  process the suite dies at test_touch_cancel_heals.py (already on cbee0bd): run the touch tests separately. Three
+  tests fail on this laptop before and after (driver window data, recovery guard, problems report folder).
+- **Not tried for real:** every pkexec step, system-wide Flatpak installs (the VM test covers them), the installed shell
+  with the new tray signs, a real pen in Paint, a real sleep before an alarm, the Chromebook.
+- **Battery:** nothing new runs while idle except the indexer's fanotify marks (0 CPU measured) and systemd's own
+  timers for alarms; Clock and Recorder tick only while visible; the first index waits for mains power and pauses in
+  Battery saver.
+
+## Flathub apps in KiteOS's accent; Flathub in "Updates are ready" (2026-12-21, on the Chromebook: kite-shell 2.1.71, kite-storage 1.3.15, kite-system 1.5.16; not released)
+
+The two follow-ups from 2.7.0. Owner's choices: both app families covered (portal accent and the GTK 3 theme, with a
+read-only override of `~/.themes` only, not host-os); Flathub asked once a day in the existing release check.
+- **libadwaita and GTK 4 apps** read `org.freedesktop.appearance accent-color` from the settings portal;
+  xdg-desktop-portal-gtk 1.15.3 has none (it passes GSettings' nine names on under `org.gnome.desktop.interface`).
+  kite-shell now hosts a Settings back end of its own (`kiteshell/portal.py`, bus name
+  `org.freedesktop.impl.portal.desktop.kite`, `portals/kite.portal`) that answers only that key, from
+  `~/.config/kite/accent-colour` (the light-base accent as #rrggbb, written by kite-accent in every mode, also with a
+  theme chosen in Settings), and signals SettingChanged through a file monitor. `kiteos-portals.conf` says
+  `org.freedesktop.impl.portal.Settings=kite;gtk`: xdg-desktop-portal 1.20 merges both back ends (checked on a private
+  bus: merged ReadAll, ReadOne, the signal passed on, and a back end that appears after the portal is used; before the
+  shell is up GTK's answers alone). The portal reads its config when it starts: an updated machine gets it at the next
+  sign-in. No new process; idle cost one inotify watch.
+- **GTK 3 apps** in a sandbox see neither `~/.local/share/themes` nor `/usr/share/themes` (the slot's `assets` link
+  into Fluent-Light). kite-accent now mirrors the slot in use in `~/.themes/<slot>` (style sheets and index.theme hard
+  linked or copied, the linked Fluent pictures copied once to `~/.themes/.kiteos-files`, relative links only;
+  `mirror()`, run after a new copy and on every "unchanged" run, so an existing account gets it at its next sign-in;
+  `prune` empties old mirrors like old copies). Measured here: 268 files, ~1.5 MB in the home folder, 0.18 s the first
+  time, 0.02 s at each sign-in after. kite-storage's postinst adds `flatpak override --system
+  --filesystem='~/.themes:ro'` once (marker `/var/lib/kite/storage/flatpak-themes-override`, so someone who takes it
+  away keeps it away). GTK 3 in a sandbox takes the theme's name from the portal, so it switches with the desktop.
+  Checked with bubblewrap hiding the system and data themes: GTK 3 draws a suggested button in the accent from the
+  mirror alone. Not covered: the account's own gtk.css tweaks (`gtk-apps.css`), a theme chosen in Settings, Qt/KDE
+  Flatpak apps.
+- **Updates count:** `kite-updates-count --release` (the once-a-day unit; Battery saver and metered still skip it)
+  also runs `flatpak remote-ls --system --updates --columns=ref,version,commit:f` when a Flatpak app is installed for
+  everyone (a folder look first: no flatpak process otherwise) and keeps the list as a `flatpak` part of
+  `/var/lib/kite/updates.json` (an error keeps the old list, marked). Every later count (apt's hooks, and kite-storage
+  after each Flatpak install, update, Update all, removal and clean-up) drops what was updated or removed by comparing
+  with `flatpak list --system --columns=ref,active:f`, offline (~0.1 s). The unit's limit went from 120 to 240 s
+  (kite-update 110, Flathub 90 + 30). The shell counts apps and runtimes in the number and names Flathub apps after
+  Debian's known ones, three names at most ("4 updates, including VS Code and GIMP."); a new Flathub commit is announced
+  once (`flatpak:<ref>=<commit>`). Apps installed for one account only are not counted.
+- **Tests:** tests/shell/test_flatpak_look.py (new; includes the real xdg-desktop-portal on a private bus),
+  test_updates_notify.py and test_app_centre_flathub.py extended; full tests/shell run here: 3,250 passed, the two
+  known failures (driver window data, problems report folder); touch tests apart, 75 passed. The VM test now checks
+  the override, oneko's sandbox seeing the theme whole, the portal's accent and colour scheme, the real Flathub
+  check and the offline recount. A real downgrade was not done (oneko's previous commit needs the 23.08 runtime).
+- **Not tried for real:** a Flathub GTK 3 or libadwaita app on screen (nothing installed on the Chromebook), the
+  shell's back end on the installed desktop, the daily unit with a real update waiting.
