@@ -11,6 +11,7 @@
 #pragma once
 
 #include "kite-easing.hpp"
+#include "kite-web-icon.hpp"
 
 #include <wayfire/core.hpp>
 #include <wayfire/geometry.hpp>
@@ -508,7 +509,9 @@ inline cairo_surface_t *app_icon(const std::string& app_id, int size)
             if (char *path = g_file_get_path(g_file_icon_get_file(G_FILE_ICON(icon))))
             {
                 // A web app's picture: KiteOS's own drawing of it comes first,
-                // as in the shell (kiteshell/appicon.py).
+                // as in the shell (kiteshell/appicon.py); asked by the app's
+                // name, its file name and its Default twin (kite-web-icon.hpp).
+                // A hicolor hit is the app's own picture again: it waits.
                 std::string file = path;
                 if (file.find("/icons/hicolor/") != std::string::npos)
                 {
@@ -516,7 +519,17 @@ inline cairo_surface_t *app_icon(const std::string& app_id, int size)
                     auto dot   = file.rfind('.');
                     if (dot != std::string::npos && dot > slash)
                     {
-                        names.push_back(file.substr(slash + 1, dot - slash - 1));
+                        const char *label = g_app_info_get_name(G_APP_INFO(info));
+                        for (auto& name : kite_web_icon::names(file.substr(slash + 1, dot - slash - 1),
+                            label ? label : ""))
+                        {
+                            auto drawn = find_icon_file(name, size);
+                            if (!drawn.empty() && (drawn.find("/hicolor/") == std::string::npos))
+                            {
+                                names.push_back(drawn);
+                                break;
+                            }
+                        }
                     }
                 }
 

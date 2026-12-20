@@ -1,5 +1,5 @@
 project('kite-wayfire', 'cpp',
-    version: '0.5.38',
+    version: '0.5.39',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -145,6 +145,11 @@ test('popup-box', popup_box)
 pixel_grid = executable('pixel-grid', 'tests/pixel-grid.cpp',
     include_directories: include_directories('src'))
 test('pixel-grid', pixel_grid)
+
+# The icon names tried for a web app's picture (kite-web-icon.hpp, meson test).
+web_icon = executable('web-icon', 'tests/web-icon.cpp',
+    include_directories: include_directories('src'))
+test('web-icon', web_icon)
 
 # kite-power-key's held time and screen-off rules (meson test).
 power_key_state = executable('power-key-state', 'tests/power-key-state.cpp',
