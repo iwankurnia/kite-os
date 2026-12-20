@@ -35,6 +35,12 @@ that built this.
   in a full release (not draft or pre-release) on the right line, with the .debs and `kite-packages.sha256`
   attached; plug-ins need `build-compositor.yml` first. In the hand-off, name the package and version that
   carries the fix, and check it with `kite-update --check` once released.
+- **Branch and release numbers** (owner, 2026-12-21): all work happens on **main** (v2.x was merged into
+  it and is no longer worked on; v1.x has ended). KiteOS releases are numbered **[year].[month].[increment]**,
+  tags `vYYYY.M.N` with no leading zeros (`v2026.12.1`, the next one in December `v2026.12.2`, then
+  `v2027.1.1`). Only the release number changed: each kite-* package keeps its own version, and computers
+  keep their line from kite-desktop (2.x), so `kite-update` (FOLLOW_MAJOR None: any tag from 2 up, compared
+  as numbers) moves 2.x computers to these releases. Release notes: `docs/release-notes/<version>.md`.
 - Never commit build output (`out/`, `live/chroot`, `live/binary`, `live/cache`, generated `live/config/*`; see `.gitignore`).
 - Vendor signing keys are checked by key ID in `scripts/fetch-vendor-keys.sh`. If a vendor rotates a key, verify it against the vendor's website before updating the ID.
 
