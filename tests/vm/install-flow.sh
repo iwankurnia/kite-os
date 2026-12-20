@@ -14,7 +14,7 @@ VM=$1
 k() { ./kitevm.py "$@"; }
 # The buttons are found by OCR (kitevm.py reads the accent-filled "Next" on
 # its own), not by coordinates.
-next() { k clicktext "$VM" 'Next' 60 --last >/dev/null; sleep "${1:-4}"; }
+next() { k clicktext "$VM" 'Next' 60 --last >/dev/null; sleep 4; }
 
 # The live session's taskbar pins "Install KiteOS" first among the apps.
 if [ "${KITE_INSTALL_X:-596}" != none ]; then
