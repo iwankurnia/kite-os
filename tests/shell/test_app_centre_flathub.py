@@ -1,0 +1,744 @@
+"""App Centre and Flathub (owner, 2026-12-20): Flatpak on every machine,
+Debian's and Flathub's apps side by side, Debian first. App Centre's helpers
+(no GTK), kite-storage's flatpak-* commands with a stand-in `flatpak`, the
+session's XDG_DATA_DIRS, the shipped Flathub remote and the .flatpakref
+handler. Nothing here runs the real flatpak or writes outside tmp_path."""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import textwrap
+import time
+import warnings
+
+import pytest
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+AC = os.path.join(REPO, "packages", "kite-storage", "usr", "bin", "kite-app-centre")
+KS = os.path.join(REPO, "packages", "kite-storage", "usr", "sbin", "kite-storage")
+SESSION = os.path.join(REPO, "packages", "kite-shell", "usr", "lib", "kite", "shell", "kite-session")
+REMOTE = os.path.join(REPO, "packages", "kite-storage", "etc", "flatpak", "remotes.d", "flathub.flatpakrepo")
+FLATHUB_FPR = "6E5C05D979C76DAF93C081354184DD4D907A7CAE"     # Flathub Repo Signing Key
+
+
+def load_ac():
+    os.environ["KITE_NO_GTK"] = "1"
+    loader = importlib.machinery.SourceFileLoader("kite_app_centre_flathub", AC)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+ac = load_ac()
+
+
+def row(source, pkg, title, cid=None, installed=False, **kw):
+    r = {"source": source, "pkg": pkg, "name": pkg, "title": title, "id": cid or pkg,
+         "summary": "", "icon": None, "installed": installed, "categories": []}
+    if source == "flathub":
+        r.update(ref="app/%s/x86_64/stable" % pkg, remote="flathub")
+    r.update(kw)
+    return r
+
+
+# ----------------------------------------------------------- the basics --
+
+def test_loads_without_gtk():
+    assert ac.Gtk is None and ac.WM_CLASS == "kite-apps"
+
+
+def test_source_labels():
+    assert ac.source_label(row("debian", "gimp", "GIMP")) == "Debian"
+    assert ac.source_label(row("flathub", "com.spotify.Client", "Spotify")) == "Flathub"
+    # an app from another Flatpak source (a .flatpakref added it)
+    assert ac.source_label(row("flathub", "org.x.Y", "Y", remote="fedora")) == "Flatpak"
+    assert ac.source_label({"pkg": "x"}) == "Debian"
+
+
+# ------------------------------------------------------ Debian first --
+
+def test_merge_debian_first_by_component_id_any_case():
+    rows = [row("flathub", "org.videolan.VLC", "VLC"),
+            row("debian", "vlc", "VLC", cid="org.videolan.vlc"),
+            row("flathub", "com.spotify.Client", "Spotify")]
+    out = ac.merge_sources(rows)
+    assert [(r["source"], r["pkg"]) for r in out] == [("debian", "vlc"), ("flathub", "com.spotify.Client")]
+    # Debian's took Flathub's place (first), and Flathub's is the alternative
+    assert out[0]["alt"]["pkg"] == "org.videolan.VLC" and out[0]["alt"]["source"] == "flathub"
+    assert "alt" not in out[1]
+
+
+def test_merge_old_desktop_ids_and_by_name():
+    out = ac.merge_sources([row("debian", "geany", "Geany", cid="geany.desktop"),
+                            row("flathub", "org.geany.Geany", "Geany"),
+                            row("debian", "transmission-gtk", "Transmission", cid="transmission-gtk.desktop"),
+                            row("flathub", "com.transmissionbt.Transmission", "Transmission")])
+    assert [(r["pkg"], r["alt"]["pkg"]) for r in out] == [
+        ("geany", "org.geany.Geany"), ("transmission-gtk", "com.transmissionbt.Transmission")]
+    # ".desktop" endings and letter case do not split one app in two
+    out = ac.merge_sources([row("debian", "foo", "Foo", cid="org.example.Foo.desktop"),
+                            row("flathub", "org.example.foo", "Foo Player")])
+    assert len(out) == 1 and out[0]["source"] == "debian"
+
+
+def test_merge_does_not_pair_different_apps_with_one_name():
+    out = ac.merge_sources([row("debian", "foo-notes", "Notes", cid="foo-notes.desktop"),
+                            row("flathub", "io.bar.Notes", "Notes")])
+    assert [r["source"] for r in out] == ["debian", "flathub"] and not any(r.get("alt") for r in out)
+
+
+def test_merge_shows_what_you_have():
+    out = ac.merge_sources([row("debian", "gimp", "GIMP", cid="org.gimp.GIMP"),
+                            row("flathub", "org.gimp.GIMP", "GIMP", installed=True)])
+    assert out[0]["source"] == "flathub" and out[0]["installed"] and out[0]["alt"]["source"] == "debian"
+    both = ac.merge_sources([row("debian", "gimp", "GIMP", cid="org.gimp.GIMP", installed=True),
+                             row("flathub", "org.gimp.GIMP", "GIMP", installed=True)])
+    assert both[0]["source"] == "debian"
+
+
+def test_merge_pairs_once_and_keeps_order():
+    rows = [row("debian", "a", "A", cid="x.A"), row("flathub", "x.A", "A"), row("flathub", "x.a", "A"),
+            row("debian", "b", "B"), row("flathub", "c.C", "C")]
+    out = ac.merge_sources(rows)
+    assert [r["pkg"] for r in out] == ["a", "x.a", "b", "c.C"]
+    assert out[0]["alt"]["pkg"] == "x.A"
+
+
+def test_merge_is_quick_for_the_whole_catalogue():
+    rows = [row("debian", "p%d" % i, "App %d" % i, cid="org.d.p%d" % i) for i in range(3000)] + \
+           [row("flathub", "org.d.P%d" % i, "App %d" % i) for i in range(0, 6000, 2)]
+    t = time.monotonic()
+    out = ac.merge_sources(rows)
+    assert time.monotonic() - t < 2.0
+    assert len(out) == 3000 + 1500       # p0..p2999 paired with the even Flathub ones below 3000
+
+
+def test_rank_by_name_puts_the_named_app_first():
+    rows = [row("flathub", "dev.diegovsky.Riff", "Riff"), row("flathub", "io.github.hrkfdn.ncspot", "ncspot"),
+            row("flathub", "com.spotify.Client", "Spotify"), row("debian", "spotify-tray", "Spotify Tray")]
+    assert [r["title"] for r in ac.rank_by_name(rows, "Spotify")] == ["Spotify", "Spotify Tray", "Riff", "ncspot"]
+    assert [r["title"] for r in ac.rank_by_name(rows, "")] == [r["title"] for r in rows]
+    # the last part of the ID counts as the name
+    assert ac.rank_by_name([row("flathub", "a.B", "Zed"), row("flathub", "com.x.Obsidian", "Notes app")],
+                           "obsidian")[0]["pkg"] == "com.x.Obsidian"
+
+
+# ------------------------------------------ AppStream components -> rows --
+
+class Nick:
+    def __init__(self, nick):
+        self.value_nick = nick
+
+
+class Icon:
+    def __init__(self, kind, filename=None, name=None, width=64):
+        self.kind, self.filename, self.name, self.width = kind, filename, name, width
+
+    def get_kind(self):
+        return Nick(self.kind)
+
+    def get_filename(self):
+        return self.filename
+
+    def get_name(self):
+        return self.name
+
+    def get_width(self):
+        return self.width
+
+
+class Bundle:
+    def __init__(self, ref):
+        self.ref = ref
+
+    def get_kind(self):
+        return Nick("flatpak")
+
+    def get_id(self):
+        return self.ref
+
+
+class Comp:
+    """The parts of AppStream.Component App Centre reads (the real shapes:
+    kinds are enums with value_nick, icons and bundles are lists)."""
+
+    def __init__(self, cid, name, pkg=None, ref=None, kind="desktop-app", icons=(), cats=("Utility",)):
+        self.cid, self.name, self.pkg, self.ref, self.kind = cid, name, pkg, ref, kind
+        self.icons, self.cats = list(icons), list(cats)
+
+    def get_kind(self):
+        return Nick(self.kind)
+
+    def get_pkgname(self):
+        return self.pkg
+
+    def get_pkgnames(self):
+        return [self.pkg] if self.pkg else []
+
+    def get_bundles(self):
+        return [Bundle(self.ref)] if self.ref else []
+
+    def get_name(self):
+        return self.name
+
+    def get_summary(self):
+        return "About " + self.name
+
+    def get_icons(self):
+        return self.icons
+
+    def get_id(self):
+        return self.cid
+
+    def get_categories(self):
+        return self.cats
+
+
+def test_component_rows_say_their_source(tmp_path):
+    icon = tmp_path / "appstream" / "flathub" / "x86_64" / "active" / "icons" / "64x64" / "com.spotify.Client.png"
+    icon.parent.mkdir(parents=True)
+    icon.write_bytes(b"png")
+    fh = ac.component_row(Comp("com.spotify.Client", "Spotify", ref="app/com.spotify.Client/x86_64/stable",
+                               icons=[Icon("cached", str(icon))]))
+    assert fh["source"] == "flathub" and fh["pkg"] == "com.spotify.Client"
+    assert fh["ref"] == "app/com.spotify.Client/x86_64/stable" and fh["remote"] == "flathub"
+    assert fh["icon"] == str(icon)
+    deb = ac.component_row(Comp("org.gimp.GIMP", "GIMP", pkg="gimp"))
+    assert deb["source"] == "debian" and deb["pkg"] == "gimp" and "ref" not in deb
+    # not apps: add-ons and runtimes; KiteOS's own packages stay hidden
+    assert ac.component_row(Comp("org.gtk.Gtk3theme.X", "X", ref="runtime/org.gtk.Gtk3theme.X/x86_64/3.22",
+                                 kind="runtime")) is None
+    assert ac.component_row(Comp("kite.x", "X", pkg="kite-shell")) is None
+
+
+def test_remote_from_the_icon_path():
+    assert ac.remote_of(["/var/lib/flatpak/appstream/fedora/x86_64/active/icons/64x64/a.png"]) == "fedora"
+    h = "a" * 64
+    assert ac.remote_of(["/home/u/.local/share/flatpak/appstream/flathub/x86_64/%s/icons/a.png" % h]) == "flathub"
+    assert ac.remote_of([]) == "flathub" and ac.remote_of([None]) == "flathub"
+
+
+def test_catalogue_rows_filter_only_debian_by_apt():
+    comps = [Comp("org.gimp.GIMP", "GIMP", pkg="gimp"),
+             Comp("org.gimp.GIMP", "GIMP", ref="app/org.gimp.GIMP/x86_64/stable"),
+             Comp("org.x.NotHere", "Not here", pkg="nothere"),
+             Comp("com.spotify.Client", "Spotify", ref="app/com.spotify.Client/x86_64/stable")]
+    rows = ac.catalogue_rows(comps, installed={"com.spotify.Client"}, candidates={"gimp": "2.10"})
+    assert [(r["source"], r["pkg"], r["installed"]) for r in rows] == [
+        ("debian", "gimp", False), ("flathub", "org.gimp.GIMP", False), ("flathub", "com.spotify.Client", True)]
+
+
+# ----------------------------------------------- flatpak's own output --
+
+# Real lines from flatpak 1.16.6 (`flatpak install --user -y flathub
+# com.daidouji.oneko` into a pipe, 2026-12-20), and the multi-part shape.
+ONE_PART = ["Looking for matches…\n", "\n", "com.daidouji.oneko permissions:\n", "    ipc\tx11\n", "\n",
+            " 1.\t   \tcom.daidouji.oneko\tstable\ti\tflathub\t< 77.1\u00a0kB\n", "\n", "Installing…\n",
+            "Installing…                        0%  0 bytes/s\n",
+            "Installing… \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588 100%\n",
+            "Installation complete.\n"]
+
+
+def test_progress_one_part():
+    p = ac.FlatpakProgress()
+    got = [p.feed(line) for line in ONE_PART]
+    assert [g for g in got if g is not None] == [0.0, 0.0, 1.0, 1.0]
+    assert p.parts == 1
+
+
+def test_progress_many_parts():
+    p = ac.FlatpakProgress()
+    table = [" %d.\t   \torg.x.Part%d\t25.08\ti\tflathub\t< 10\u00a0MB\n" % (i, i) for i in range(1, 5)]
+    for line in table:
+        assert p.feed(line) is None
+    assert p.parts == 4
+    assert p.feed("Installing 1/4… \u2588\u2588   50%  2.1\u00a0MB/s  00:10\n") == pytest.approx(0.125)
+    assert p.feed("Installing 3/4…\n") == pytest.approx(0.5)
+    assert p.feed("Installing 4/4… \u2588\u2588\u2588\u2588 100%\n") == pytest.approx(1.0)
+    assert ac.FlatpakProgress().feed("Updating 2/2...  40%\n") == pytest.approx(0.7)
+    assert ac.FlatpakProgress().feed("Uninstalling 1/2…\n") == pytest.approx(0.0)
+
+
+def test_progress_ignores_apt():
+    p = ac.FlatpakProgress()
+    for line in ("Reading package lists...\n", "Unpacking gimp (2.10) ...\n", "Setting up gimp (2.10) ...\n",
+                 "Progress: [ 45%]\n", "Get:1 http://deb.debian.org trixie/main gimp 2.10 [5 MB]\n"):
+        assert p.feed(line) is None
+
+
+def test_human_bytes():
+    assert ac.human_bytes("151.6\u00a0kB") == 151600
+    assert ac.human_bytes("1.4 GB") == 1400000000
+    assert ac.human_bytes("512 bytes") == 512
+    assert ac.human_bytes("") == 0 and ac.human_bytes("unknown") == 0
+
+
+def test_parse_flatpak_list():
+    text = ("com.daidouji.oneko\toneko\t1.2.0\tstable\tflathub\tuser\t151.6\u00a0kB\tcom.daidouji.oneko/x86_64/stable\n"
+            "com.spotify.Client\tSpotify\t1.2.95\tstable\tflathub\tsystem\t14.1\u00a0MB\tcom.spotify.Client/x86_64/stable\n"
+            "junk\n")
+    apps = ac.parse_flatpak_list(text)
+    assert [(a["id"], a["installation"], a["size"]) for a in apps] == [
+        ("com.daidouji.oneko", "user", 151600), ("com.spotify.Client", "system", 14100000)]
+    assert apps[1]["name"] == "Spotify" and apps[1]["origin"] == "flathub"
+
+
+def test_parse_flatpak_updates():
+    rows = ac.parse_flatpak_updates("com.spotify.Client\t1.2.96\tstable\tflathub\tapp/com.spotify.Client/x86_64/stable\n"
+                                    "org.freedesktop.Platform\t25.08.22\t25.08\tflathub\truntime/org.freedesktop.Platform/x86_64/25.08\n")
+    assert [(r["id"], r["runtime"]) for r in rows] == [("com.spotify.Client", False), ("org.freedesktop.Platform", True)]
+
+
+def test_parse_remote_info():
+    text = textwrap.dedent("""
+        Spotify - Online music streaming service
+
+                ID: com.spotify.Client
+               Ref: app/com.spotify.Client/x86_64/stable
+           Version: 1.2.95.453.g0eeebbed
+           License: LicenseRef-proprietary=https://www.spotify.com/us/legal/end-user-agreement/
+          Download: 9.8\u00a0MB
+         Installed: 14.1\u00a0MB
+           Runtime: org.freedesktop.Platform/x86_64/25.08
+               Sdk: org.freedesktop.Sdk/x86_64/25.08
+
+            Commit: c220ff3a3fea
+        """)
+    info = ac.parse_remote_info(text)
+    assert info["download"] == 9800000 and info["installed"] == 14100000
+    assert info["runtime"] == "org.freedesktop.Platform/x86_64/25.08" and info["version"].startswith("1.2.95")
+    assert info["license"].startswith("LicenseRef-proprietary")
+
+
+# ------------------------------------------------ .flatpakref files --
+
+REF = """[Flatpak Ref]
+Name=com.spotify.Client
+Branch=stable
+Title=Spotify
+IsRuntime=false
+Url=https://dl.flathub.org/repo/
+SuggestRemoteName=flathub
+GPGKey=mQINBFlD2sABEAD
+RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
+"""
+
+
+def test_flatpakref_parsed():
+    info = ac.parse_flatpakref(REF + "[Other]\nName=nope\n")
+    assert info["Name"] == "com.spotify.Client" and info["Title"] == "Spotify" and info["Branch"] == "stable"
+    assert ac.parse_flatpakref("[Desktop Entry]\nName=x\n") == {}
+
+
+def test_flatpakref_question_names_where_it_comes_from():
+    q, verb = ac.flatpakref_question(ac.parse_flatpakref(REF), "spotify.flatpakref")
+    assert verb == "Install" and "<b>Spotify</b>" in q and "comes from Flathub" in q and "trust" not in q
+    q, _ = ac.flatpakref_question({"Name": "org.evil.App", "Title": "A & B", "Url": "https://repo.example.com/x/"},
+                                  "x.flatpakref")
+    assert "repo.example.com" in q and "trust" in q and "A &amp; B" in q
+    q, _ = ac.flatpakref_question({}, "thing.flatpak")
+    assert "<b>thing.flatpak</b>" in q and "trust" in q
+    assert ac.from_flathub("https://dl.flathub.org/repo/") and not ac.from_flathub("https://flathub.org.evil.com/")
+
+
+def test_flatpak_files_recognised():
+    assert ac.is_flatpak_file("/home/u/Downloads/Spotify.flatpakref")
+    assert ac.is_flatpak_file("/tmp/app.FLATPAK")
+    assert not ac.is_flatpak_file("/tmp/app.deb") and not ac.is_flatpak_file("/tmp/app.flatpakrepo")
+
+
+def test_handler_opens_flatpak_files_with_app_centre():
+    desk = open(os.path.join(REPO, "packages", "kite-storage", "usr", "share", "applications",
+                             "kite-install-package.desktop")).read()
+    assert "Exec=kite-app-centre --install-file %f" in desk
+    for mime in ("application/vnd.flatpak.ref", "application/vnd.flatpak", "application/vnd.debian.binary-package"):
+        assert mime + ";" in desk
+    mimeapps = open(os.path.join(REPO, "packages", "kite-shell", "etc", "xdg", "mimeapps.list")).read()
+    assert "application/vnd.flatpak.ref=kite-install-package.desktop" in mimeapps.splitlines()
+    assert "application/vnd.flatpak=kite-install-package.desktop" in mimeapps.splitlines()
+
+
+# ------------------------------------------------- the catalogue's age --
+
+def test_catalogue_due():
+    now = 1_800_000_000
+    assert ac.catalogue_due(None, now)                       # never fetched
+    assert not ac.catalogue_due(now - 3600, now)
+    assert ac.catalogue_due(now - 86400, now)
+    assert ac.catalogue_due(now + 86400, now)                # a clock that went back
+
+
+def test_flathub_configured_and_stamp(tmp_path):
+    assert not ac.flathub_configured(str(tmp_path)) and ac.catalogue_stamp(str(tmp_path)) is None
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "repo" / "config").write_text('[core]\nrepo_version=1\n\n[remote "flathub"]\nurl=https://dl.flathub.org/repo/\n')
+    stamp = tmp_path / "appstream" / "flathub" / "x86_64" / ".timestamp"
+    stamp.parent.mkdir(parents=True)
+    stamp.write_text("")
+    os.utime(stamp, (1_700_000_000, 1_700_000_000))
+    assert ac.flathub_configured(str(tmp_path)) and ac.catalogue_stamp(str(tmp_path)) == 1_700_000_000
+
+
+def test_steps():
+    r = row("flathub", "com.spotify.Client", "Spotify")
+    assert ac.flatpak_install_steps(r) == [[ac.KS, "flatpak-install", "--remote", "flathub",
+                                            "app/com.spotify.Client/x86_64/stable"]]
+    assert ac.flatpak_remove_steps({"pkg": "com.spotify.Client", "installation": "system"}) == [
+        [ac.KS, "flatpak-remove", "com.spotify.Client"]]
+    own = ac.flatpak_remove_steps({"pkg": "com.daidouji.oneko", "installation": "user"})
+    assert all(s[0] == ac.AS_USER and "--user" in s for s in own) and "--unused" in own[1]
+    assert ac.flatpak_desktop_file("a.B", "user", "/home/u") == \
+        "/home/u/.local/share/flatpak/exports/share/applications/a.B.desktop"
+    assert ac.flatpak_desktop_file("a.B").endswith("/flatpak/exports/share/applications/a.B.desktop")
+
+
+def test_installed_rows_read_the_exported_launcher(tmp_path):
+    apps = ac.parse_flatpak_list("com.daidouji.oneko\toneko\t1.2.0\tstable\tflathub\tuser\t151.6\u00a0kB\tcom.daidouji.oneko/x86_64/stable\n"
+                                 "org.x.NoLauncher\tX\t1\tstable\tflathub\tuser\t1\u00a0MB\torg.x.NoLauncher/x86_64/stable\n")
+    d = tmp_path / ".local" / "share" / "flatpak" / "exports" / "share" / "applications"
+    d.mkdir(parents=True)
+    (d / "com.daidouji.oneko.desktop").write_text("[Desktop Entry]\nName=Oneko\nComment=A cat\nIcon=com.daidouji.oneko\n")
+    rows = ac.installed_flatpak_rows(apps, home=str(tmp_path))
+    assert [(r["name"], r["summary"], r["source"], bool(r["desktop"])) for r in rows] == [
+        ("Oneko", "A cat", "flathub", True), ("X", "", "flathub", False)]
+
+
+# --------------------------------------- kite-storage's flatpak commands --
+
+FAKE_FLATPAK = r"""#!/bin/sh
+# a stand-in flatpak: writes what it was asked, answers like flatpak 1.16
+echo "$*" >> "$FAKE_LOG"
+case "$*" in
+    "uninstall --system --unused")
+        cat >/dev/null
+        if [ -n "$FAKE_UNUSED" ]; then
+            printf '\n\n 1.\t   \torg.freedesktop.Platform.GL.default\t25.08\tr\n 2.\t   \torg.freedesktop.Platform\t25.08\tr\n\nProceed with these changes to the system installation? [Y/n]: '
+            exit 1
+        fi
+        echo "Nothing unused to uninstall"; exit 0 ;;
+    "info --system --show-size org.freedesktop.Platform 25.08") echo 671194112 ;;
+    "info --system --show-size org.freedesktop.Platform.GL.default 25.08") echo 462001504 ;;
+    "list --system --columns=ref") [ -n "$FAKE_HAVE_APPS" ] && echo "com.spotify.Client/x86_64/stable" ;;
+    *) echo "Installing 1/1… 100%" ;;
+esac
+exit "${FAKE_RC:-0}"
+"""
+
+
+@pytest.fixture
+def ks(tmp_path):
+    """Runs kite-storage's commands with the stand-in flatpak (root checks
+    stood in for, nothing outside tmp_path touched). -> (run, log path)"""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake = bindir / "flatpak"
+    fake.write_text(FAKE_FLATPAK)
+    fake.chmod(0o755)
+    for tool in ("apt-get",):              # cmd_update's apt part: a no-op here
+        t = bindir / tool
+        t.write_text("#!/bin/sh\necho \"%s $*\" >> \"$FAKE_LOG\"\n" % tool)
+        t.chmod(0o755)
+    log = tmp_path / "log"
+    log.write_text("")
+
+    def run(*args, root=True, env=None, stdin=""):
+        e = {"PATH": "%s:/usr/bin:/bin" % bindir, "HOME": str(tmp_path), "FAKE_LOG": str(log),
+             "KITE_STORAGE_CONF": str(tmp_path / "none.conf"), "KITE_STATE_DIR": str(tmp_path / "state"),
+             "LANG": "C.UTF-8", "KS_UNDER_TEST": KS}
+        e.update(env or {})
+        # sourced (its own main does not run then: $0 is not the script), the
+        # root check stood in for, then its main
+        script = '. "$KS_UNDER_TEST"; %s main "$@"' % ("need_root() { :; };" if root else "")
+        return subprocess.run(["bash", "-c", script, "kite-storage-test"] + list(args), capture_output=True,
+                              text=True, env=e, input=stdin, timeout=30)
+    return run, log
+
+
+def calls(log):
+    return [line for line in log.read_text().splitlines() if line]
+
+
+def test_ks_install_from_flathub(ks):
+    run, log = ks
+    r = run("flatpak-install", "app/com.spotify.Client/x86_64/stable")
+    assert r.returncode == 0, r.stderr
+    assert calls(log) == ["install --system -y --or-update flathub app/com.spotify.Client/x86_64/stable"]
+    assert "Installing 1/1… 100%" in r.stdout          # flatpak's progress reaches App Centre
+    run("flatpak-install", "--remote", "fedora", "org.x.App")
+    assert calls(log)[-1] == "install --system -y --or-update fedora org.x.App"
+
+
+def test_ks_install_files(ks, tmp_path):
+    run, log = ks
+    ref = tmp_path / "Spotify.flatpakref"
+    ref.write_text(REF)
+    bundle = tmp_path / "app.flatpak"
+    bundle.write_bytes(b"\0")
+    assert run("flatpak-install", str(ref)).returncode == 0
+    assert run("flatpak-install", str(bundle)).returncode == 0
+    assert calls(log) == ["install --system -y --from %s" % ref, "install --system -y --bundle %s" % bundle]
+    r = run("flatpak-install", str(tmp_path / "gone.flatpakref"))
+    assert r.returncode != 0 and "no such file" in r.stderr
+
+
+@pytest.mark.parametrize("bad", ["--evil", "../../etc/x", "a b", "app/x;rm", "-y", ""])
+def test_ks_refuses_odd_refs(ks, bad):
+    run, log = ks
+    r = run("flatpak-install", bad)
+    assert r.returncode != 0
+    assert calls(log) == []
+    r = run("flatpak-remove", bad) if bad else run("flatpak-remove")
+    assert r.returncode != 0 and calls(log) == []
+    assert run("flatpak-install", "--remote", "a/b", "org.x.Y").returncode != 0
+
+
+def test_ks_remove_takes_unused_runtimes_too(ks):
+    run, log = ks
+    r = run("flatpak-remove", "com.spotify.Client")
+    assert r.returncode == 0, r.stderr
+    assert calls(log) == ["uninstall --system -y --app com.spotify.Client", "uninstall --system -y --unused"]
+
+
+def test_ks_update(ks):
+    run, log = ks
+    assert run("flatpak-update").returncode == 0
+    assert run("flatpak-update", "com.spotify.Client").returncode == 0
+    assert calls(log) == ["update --system -y", "uninstall --system -y --unused",
+                          "update --system -y com.spotify.Client", "uninstall --system -y --unused"]
+
+
+def test_ks_failure_is_passed_on(ks):
+    run, log = ks
+    r = run("flatpak-install", "org.x.Y", env={"FAKE_RC": "1"})
+    assert r.returncode != 0
+
+
+def test_ks_unused_size_needs_no_root(ks):
+    run, log = ks
+    r = run("flatpak-unused-size", root=False, env={"FAKE_UNUSED": "1"})
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == str(671194112 + 462001504)
+    assert "uninstall --system --unused" in calls(log)       # asked, answered no: nothing removed
+    assert not any("-y" in c.split() for c in calls(log))
+    assert run("flatpak-unused-size", root=False).stdout.strip() == "0"
+
+
+def test_ks_unused_size_without_flatpak(ks, tmp_path):
+    run, _log = ks
+    r = run("flatpak-unused-size", root=False, env={"PATH": "/usr/bin:/bin", "KITE_FLATPAK": "/nonexistent/flatpak"})
+    assert r.returncode == 0 and r.stdout.strip() == "0"
+
+
+def test_ks_clean(ks):
+    run, log = ks
+    r = run("flatpak-clean")
+    assert r.returncode == 0 and calls(log) == ["uninstall --system -y --unused"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the root check only bites for other users")
+@pytest.mark.parametrize("cmd", [["flatpak-install", "org.x.Y"], ["flatpak-remove", "org.x.Y"],
+                                 ["flatpak-update"], ["flatpak-clean"]])
+def test_ks_root_commands_need_root(ks, cmd):
+    run, log = ks
+    r = run(*cmd, root=False)
+    assert r.returncode != 0 and "needs root" in r.stderr and calls(log) == []
+
+
+def test_ks_update_all_includes_flatpak_only_when_there_are_apps(ks):
+    run, log = ks
+    assert run("update").returncode == 0
+    assert not any(c.startswith("update --system") for c in calls(log))
+    log.write_text("")
+    assert run("update", env={"FAKE_HAVE_APPS": "1"}).returncode == 0
+    assert "update --system -y" in calls(log) and calls(log)[-1] == "uninstall --system -y --unused"
+
+
+def test_ks_help_documents_the_contract():
+    out = subprocess.run(["bash", KS, "--help"], capture_output=True, text=True, timeout=10).stdout
+    assert "kite-storage flatpak-unused-size" in out and "kite-storage flatpak-clean" in out
+    assert "one integer" in out
+
+
+def test_app_centre_only_uses_commands_kite_storage_has():
+    src = open(AC).read()
+    used = set(re.findall(r'\[KS, "([a-z-]+)"', src))
+    assert {"flatpak-install", "flatpak-remove", "flatpak-update"} <= used
+    ks_src = open(KS).read()
+    for cmd in used:
+        assert re.search(r"^        %s\) " % re.escape(cmd), ks_src, re.M), cmd
+
+
+# ------------------------------------------- the session's app folders --
+
+def session_dirs(inherited, home="/home/u"):
+    block = re.search(r'^XDG_DATA_DIRS="/usr/local/share.*?^unset kite_dir[^\n]*\n',
+                      open(SESSION).read(), re.S | re.M).group(0)
+    env = {"HOME": home, "PATH": "/usr/bin:/bin"}
+    if inherited is not None:
+        env["XDG_DATA_DIRS"] = inherited
+    out = subprocess.run(["sh", "-c", block + 'printf %s "$XDG_DATA_DIRS"'], capture_output=True, text=True,
+                         env=env, timeout=10)
+    assert out.returncode == 0, out.stderr
+    return out.stdout.split(":")
+
+
+def test_session_puts_flatpak_after_debian():
+    dirs = session_dirs(None)
+    assert dirs[:4] == ["/usr/local/share", "/usr/share/kite/shell/xdg", "/usr/share/kite/xdg", "/usr/share"]
+    assert dirs[4:] == ["/home/u/.local/share/flatpak/exports/share", "/var/lib/flatpak/exports/share"]
+
+
+def test_session_moves_flatpaks_own_order_back():
+    # /etc/profile.d/flatpak.sh (a login shell) puts them in front
+    dirs = session_dirs("/home/u/.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share/:"
+                        "/usr/local/share:/usr/share:/opt/extra")
+    assert dirs.index("/usr/share") < dirs.index("/var/lib/flatpak/exports/share")
+    assert dirs[-2:] == ["/home/u/.local/share/flatpak/exports/share", "/var/lib/flatpak/exports/share"]
+    assert len(dirs) == len(set(dirs)) and "/opt/extra" in dirs
+    assert "/var/lib/flatpak/exports/share/" not in dirs
+
+
+def test_session_twice_is_the_same():
+    once = ":".join(session_dirs(None))
+    assert ":".join(session_dirs(once)) == once
+
+
+# ---------------------------------------------------- the package --
+
+def test_package_depends_on_flatpak_and_the_iso_has_it():
+    control = open(os.path.join(REPO, "packages", "kite-storage", "DEBIAN", "control")).read()
+    depends = re.search(r"^Depends: (.*)$", control, re.M).group(1)
+    assert "flatpak" in [d.strip() for d in depends.split(",")]
+    lists = open(os.path.join(REPO, "live", "config", "package-lists", "kite-desktop.list.chroot")).read()
+    assert "flatpak" in lists.splitlines()
+
+
+def test_flathub_remote_is_shipped_and_applied():
+    text = open(REMOTE).read()
+    keys = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+    assert text.startswith("[Flatpak Repo]\n")
+    assert keys["Url"] == "https://dl.flathub.org/repo/" and keys["Title"] == "Flathub"
+    assert len(keys["GPGKey"]) > 2000
+    postinst = open(os.path.join(REPO, "packages", "kite-storage", "DEBIAN", "postinst")).read()
+    assert "flatpak remotes --system" in postinst
+
+
+@pytest.mark.skipif(not shutil.which("gpg"), reason="gpg is not installed")
+def test_flathub_key_is_flathubs(tmp_path):
+    import base64
+    keys = dict(line.split("=", 1) for line in open(REMOTE).read().splitlines() if "=" in line)
+    key = tmp_path / "flathub.gpg"
+    key.write_bytes(base64.b64decode(keys["GPGKey"]))
+    home = tmp_path / "gnupg"
+    home.mkdir(mode=0o700)
+    out = subprocess.run(["gpg", "--homedir", str(home), "--batch", "--with-colons", "--show-keys", str(key)],
+                         capture_output=True, text=True, timeout=30).stdout
+    fprs = [line.split(":")[9] for line in out.splitlines() if line.startswith("fpr:")]
+    assert fprs and fprs[0] == FLATHUB_FPR, fprs
+    # The key expires (2027-06-14 for this one): when Flathub extends it, the
+    # file must be fetched again (scripts note in HANDOFF). Warn 90 days ahead.
+    expiry = [int(line.split(":")[6]) for line in out.splitlines() if line.startswith("pub:") and line.split(":")[6]]
+    if expiry and expiry[0] - time.time() < 90 * 86400:
+        warnings.warn("Flathub's signing key in %s expires on %s: fetch Flathub's .flatpakrepo again"
+                      % (REMOTE, time.strftime("%Y-%m-%d", time.gmtime(expiry[0]))))
+
+
+# --------------------------------- a real AppStream pool (bindings only) --
+
+CATALOGUE = """<?xml version="1.0" encoding="UTF-8"?>
+<components version="0.14" origin="kite-test">
+  <component type="desktop-application">
+    <id>org.gimp.GIMP</id><pkgname>gimp</pkgname><name>GIMP</name><summary>Edit photos</summary>
+    <categories><category>Graphics</category></categories>
+  </component>
+  <component type="desktop-application">
+    <id>org.gimp.GIMP</id><name>GIMP</name><summary>Edit photos (Flathub)</summary>
+    <bundle type="flatpak">app/org.gimp.GIMP/x86_64/stable</bundle>
+    <categories><category>Graphics</category></categories>
+  </component>
+  <component type="desktop-application">
+    <id>com.spotify.Client</id><name>Spotify</name><summary>Music</summary>
+    <bundle type="flatpak">app/com.spotify.Client/x86_64/stable</bundle>
+    <categories><category>AudioVideo</category></categories>
+  </component>
+</components>
+"""
+
+
+def test_appstream_reads_bundles_and_package_names(tmp_path):
+    """The real AppStream bindings (gir1.2-appstream-1.0) on a small
+    catalogue with both kinds: App Centre's rows from the real objects. Run
+    in its own process with a scratch HOME and cache (AppStream writes a
+    cache)."""
+    probe = subprocess.run([sys.executable, "-c", "import gi; gi.require_version('AppStream', '1.0')"],
+                           capture_output=True, timeout=30)
+    if probe.returncode != 0:
+        pytest.skip("AppStream bindings are not installed")
+    cat = tmp_path / "catalogue"
+    cat.mkdir()
+    (cat / "test.xml").write_text(CATALOGUE)
+    script = textwrap.dedent("""
+        import importlib.machinery, importlib.util, json, sys
+        loader = importlib.machinery.SourceFileLoader("ac", sys.argv[1])
+        spec = importlib.util.spec_from_loader("ac", loader); ac = importlib.util.module_from_spec(spec); loader.exec_module(ac)
+        pool = ac.appstream_pool()
+        rows = ac.catalogue_rows(ac._box_items(pool.get_components()), limit=100)
+        merged = ac.merge_sources(rows)
+        print(json.dumps([[r["source"], r["pkg"], r.get("ref", ""), (r.get("alt") or {}).get("source", "")] for r in merged]))
+        """)
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "XDG_CACHE_HOME": str(tmp_path / "cache"),
+           "XDG_DATA_HOME": str(tmp_path / "data"), "XDG_CONFIG_HOME": str(tmp_path / "config"),
+           "KITE_NO_GTK": "1", "KITE_APPSTREAM_DIR": str(cat), "LANG": "C.UTF-8"}
+    out = subprocess.run([sys.executable, "-c", script, AC], capture_output=True, text=True, env=env, timeout=60)
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    assert sorted(map(tuple, got)) == sorted([("debian", "gimp", "", "flathub"),
+                                             ("flathub", "com.spotify.Client", "app/com.spotify.Client/x86_64/stable", "")])
+
+
+# ------------------------------------------------- words on the pages --
+
+def test_runtime_names_are_plain():
+    assert ac.runtime_name("org.freedesktop.Platform/x86_64/25.08") == "the Freedesktop runtime 25.08"
+    assert ac.runtime_name("org.gnome.Platform/x86_64/49") == "the GNOME runtime 49"
+    assert ac.runtime_name("org.kde.Platform/x86_64/6.9") == "the KDE runtime 6.9"
+    assert ac.runtime_name("io.elementary.Platform/x86_64/8") == "the runtime elementary 8"
+
+
+def test_flatpak_updates_line():
+    assert ac.flatpak_updates_text(1, 0) == "1 update available."
+    assert ac.flatpak_updates_text(2, 1) == "2 updates available. Update all also brings 1 update for the runtimes the apps share."
+    assert ac.flatpak_updates_text(0, 3).startswith("No app updates waiting. Update all also brings 3 updates")
+
+
+def test_name_matches_find_what_appstream_misses():
+    """AppStream 1.0.5 stems what it stores ("spotifi") but not the search
+    word, so "spotify" missed Spotify: App Centre adds apps whose name
+    starts with the word."""
+    class Box:
+        def __init__(self, items):
+            self.items = items
+
+        def get_size(self):
+            return len(self.items)
+
+        def index_safe(self, i):
+            return self.items[i]
+
+    class Pool:
+        def __init__(self, comps):
+            self.comps = comps
+
+        def get_components(self):
+            return Box(self.comps)
+
+    spotify = Comp("com.spotify.Client", "Spotify", ref="app/com.spotify.Client/x86_64/stable")
+    theme = Comp("org.gtk.Gtk3theme.Spotify", "Spotify theme", kind="addon")
+    pool = Pool([Comp("dev.diegovsky.Riff", "Riff"), spotify, theme])
+    assert ac.name_matches(pool, "Spotify") == [spotify]
+    assert ac.name_matches(pool, "  ") == []

@@ -1,12 +1,14 @@
 #!/usr/bin/python3
-"""App Centre: install and remove apps, keep apps and folders on an external
-disk, and update KiteOS and the system. A GTK 3 front end for the root tool
-/usr/sbin/kite-storage (it replaces the yad dialogs of kite-apps).
+"""App Centre: install and remove apps (Debian's, and Flathub's through
+Flatpak), keep apps and folders on an external disk, and update KiteOS and the
+system. A GTK 3 front end for the root tool /usr/sbin/kite-storage (it
+replaces the yad dialogs of kite-apps).
 
   kite-app-centre                     open the window
   kite-app-centre --page PAGE         open on discover (Home, the default), categories, installed, storage or updates
-  kite-app-centre --install-file F    install a .deb file (double-clicking one in Files
-                                      or a download opens this: kite-install-package.desktop)
+  kite-app-centre --install-file F    install a .deb, .flatpakref or .flatpak file (double-
+                                      clicking one in Files or a download opens this:
+                                      kite-install-package.desktop)
   kite-app-centre --askpass [PROMPT]  password box for sudo -A (no polkit agent)
 
 The parsing helpers at the top import without GTK or a display, so the tests
@@ -19,9 +21,11 @@ import os
 import pwd
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 
 Gtk = Gdk = GLib = Gio = GdkPixbuf = Pango = None
@@ -67,6 +71,12 @@ SHOT_LIMIT = 3                   # screenshots fetched for an app page
 SHOT_WIDTH = 624                 # the catalogue's thumbnail nearest to this is used
 GIB = 1024 ** 3
 C_ENV = dict(os.environ, LC_ALL="C.UTF-8")
+# Flatpak and Flathub (owner, 2026-12-20: on every machine, Debian first)
+FLATPAK = os.environ.get("KITE_FLATPAK", "flatpak")
+FLATPAK_DIR = os.environ.get("KITE_FLATPAK_DIR", "/var/lib/flatpak")    # the system installation
+FLATHUB = "flathub"
+CATALOGUE_MAX_AGE = 86400        # Flathub's catalogue is fetched again when older than a day
+SOURCE_NAMES = {"debian": "Debian", "flathub": "Flathub"}
 
 # Packages that ship a launcher but are part of the desktop itself, not apps
 # (the same list as kite-apps had).
@@ -261,6 +271,14 @@ _pool = None
 _pool_tried = False
 
 
+def reset_pool():
+    """Forget the loaded catalogue (Flathub's was refreshed): the next use
+    loads it again."""
+    global _pool, _pool_tried
+    with _pool_lock:
+        _pool, _pool_tried = None, False
+
+
 def appstream_pool():
     """The loaded AppStream pool, or None when the bindings or the catalogue
     are missing. Loaded once, on first use, in a worker thread (the system
@@ -277,12 +295,20 @@ def appstream_pool():
             gi.require_version("AppStream", "1.0")
             from gi.repository import AppStream
             pool = AppStream.Pool()
+            flags = AppStream.PoolFlags.LOAD_OS_CATALOG
             extra = os.environ.get("KITE_APPSTREAM_DIR")          # tests and try-outs
-            if extra:
+            if extra:                    # that catalogue alone
                 pool.reset_extra_data_locations()
                 pool.set_load_std_data_locations(False)
                 pool.add_extra_data_location(extra, AppStream.FormatStyle.CATALOG)
-            pool.set_flags(AppStream.PoolFlags.LOAD_OS_CATALOG)
+                flags = AppStream.PoolFlags.NONE
+            elif os.environ.get("KITE_NO_FLATPAK") != "1":
+                # Flathub's catalogue, which flatpak keeps beside its apps
+                # (/var/lib/flatpak/appstream/flathub/<arch>/active): AppStream
+                # reads it itself. Its first load after a refresh builds a
+                # cache (~2 s here), the next ones are instant.
+                flags |= AppStream.PoolFlags.LOAD_FLATPAK
+            pool.set_flags(flags)
             if pool.load() and pool.get_components().get_size() > 0:
                 _pool = pool
         except Exception:               # no bindings, no catalogue, an unreadable cache
@@ -316,58 +342,116 @@ def component_icon(comp, want=64):
     return stock
 
 
+def flatpak_ref(comp):
+    """The Flatpak ref of a component from a Flatpak catalogue
+    ("app/com.spotify.Client/x86_64/stable"), or None for Debian's."""
+    for b in comp.get_bundles() or []:
+        if getattr(b.get_kind(), "value_nick", "") == "flatpak" and b.get_id():
+            return b.get_id()
+    return None
+
+
+_REMOTE_IN_PATH = re.compile(r"/appstream/([A-Za-z0-9_.-]+)/[^/]+/(?:active|[0-9a-f]{64})/")
+
+
+def remote_of(paths, default=FLATHUB):
+    """The Flatpak remote a component came from: AppStream says only
+    "flatpak", but its cached icons sit in flatpak's appstream/REMOTE/ARCH."""
+    for path in paths:
+        m = _REMOTE_IN_PATH.search(path or "")
+        if m:
+            return m.group(1)
+    return default
+
+
 def component_row(comp, want=64):
     """An AppStream component -> the row App Centre shows, or None when it is
-    not an app a person installs (add-ons, fonts, codecs, desktop parts...)."""
+    not an app a person installs (add-ons, fonts, codecs, desktop parts...).
+    "source" says where it comes from: "debian" (a package apt installs,
+    "pkg" is its name) or "flathub" (a Flatpak app, "pkg" is its app ID and
+    "ref" what flatpak installs; "remote" is Flathub's name or another one a
+    .flatpakref added)."""
     if _kind(comp) != "desktop-app":
         return None
+    common = {"summary": comp.get_summary() or "", "icon": component_icon(comp, want),
+              "id": comp.get_id(), "installed": False, "categories": list(comp.get_categories() or [])}
+    ref = flatpak_ref(comp)
+    if ref:
+        app = ref.split("/")[1] if ref.count("/") >= 1 else comp.get_id()
+        icons = [ic.get_filename() for ic in comp.get_icons() or [] if ic.get_filename()]
+        return dict(common, name=app, pkg=app, title=comp.get_name() or app, source="flathub",
+                    ref=ref, remote=remote_of(icons))
     pkg = comp.get_pkgname() or (list(comp.get_pkgnames() or []) or [""])[0]
     if not pkg or any(fnmatch.fnmatch(pkg, pat) for pat in HIDDEN_PACKAGES):
         return None
-    name = comp.get_name() or pkg
-    return {"name": pkg, "pkg": pkg, "title": name, "summary": comp.get_summary() or "",
-            "icon": component_icon(comp, want), "id": comp.get_id(), "installed": False,
-            "categories": list(comp.get_categories() or [])}
+    return dict(common, name=pkg, pkg=pkg, title=comp.get_name() or pkg, source="debian")
 
 
 def catalogue_rows(components, installed=(), candidates=None, limit=CATALOGUE_LIMIT):
-    """Components -> unique app rows in the order given. With `candidates`
-    ({package: version or None}) only apps apt can install here (or that are
-    already installed) are kept."""
+    """Components -> unique app rows in the order given (one per source:
+    merge_sources() pairs them). With `candidates` ({package: version or
+    None}) only Debian apps apt can install here (or that are already
+    installed) are kept; Flathub's are all installable. `installed` holds
+    Debian package names and Flatpak app IDs."""
     rows, seen = [], set()
     for comp in components:
         r = component_row(comp)
-        if r is None or r["pkg"] in seen:
+        if r is None or (r["source"], r["pkg"]) in seen:
             continue
         r["installed"] = r["pkg"] in installed
-        if candidates is not None and not r["installed"] and not candidates.get(r["pkg"]):
+        if r["source"] == "debian" and candidates is not None and not r["installed"] \
+                and not candidates.get(r["pkg"]):
             continue
-        seen.add(r["pkg"])
+        seen.add((r["source"], r["pkg"]))
         rows.append(r)
         if len(rows) >= limit:
             break
     return rows
 
 
+_names = {"pool": None, "index": []}
+
+
+def name_matches(pool, term, limit=20):
+    """Components whose name starts with TERM. AppStream 1.0.5 can miss
+    those: it stems what it stores ("spotifi") but matches the search word
+    as typed, so "spotify" did not find Spotify. The names are read once per
+    loaded catalogue (~0.6 s for 6,700 apps on the Fujitsu, in the worker
+    thread), then each search is a scan of a list."""
+    if _names["pool"] is not pool:
+        _names["index"] = [((c.get_name() or "").lower(), c) for c in _box_items(pool.get_components())
+                           if _kind(c) == "desktop-app"]
+        _names["pool"] = pool
+    t = term.strip().lower()
+    if not t:
+        return []
+    return [c for name, c in _names["index"] if name.startswith(t)][:limit]
+
+
 def catalogue_search(term):
-    """The catalogue's components for a search, ranked by AppStream, or None
-    when there is no catalogue."""
+    """The catalogue's components for a search, ranked by AppStream (apps
+    whose name starts with the term added), or None when there is no
+    catalogue."""
     pool = appstream_pool()
-    return None if pool is None else _box_items(pool.search(term))
+    if pool is None:
+        return None
+    found = _box_items(pool.search(term))
+    have = {c.get_data_id() for c in found}
+    return found + [c for c in name_matches(pool, term) if c.get_data_id() not in have]
 
 
-def catalogue_by_ids(ids):
-    """{component id: row} for the ids the catalogue knows."""
+def catalogue_by_ids(ids, source="debian"):
+    """{component id: row} for the ids the catalogue knows, from SOURCE when
+    it has the app (Debian's by default), else from the other."""
     pool = appstream_pool()
     out = {}
     if pool is None:
         return out
     for cid in ids:
-        for comp in _box_items(pool.get_components_by_id(cid)):
-            r = component_row(comp, 64)
-            if r:
-                out[cid] = r
-                break
+        rows = [r for r in (component_row(c, 64) for c in _box_items(pool.get_components_by_id(cid))) if r]
+        rows.sort(key=lambda r: r["source"] != source)
+        if rows:
+            out[cid] = rows[0]
     return out
 
 
@@ -399,19 +483,321 @@ def pick_screenshot_urls(comp, limit=SHOT_LIMIT, width=SHOT_WIDTH):
     return urls
 
 
-def component_details(comp_id):
-    """What the app page shows from the catalogue, or None."""
+def component_details(comp_id, source="debian"):
+    """What the app page shows from the catalogue (SOURCE's component when
+    there are two), or None."""
     pool = appstream_pool()
     if pool is None:
         return None
-    for comp in _box_items(pool.get_components_by_id(comp_id)):
-        row = component_row(comp, 64)
+    comps = [(c, component_row(c, 64)) for c in _box_items(pool.get_components_by_id(comp_id))]
+    comps.sort(key=lambda cr: cr[1] is None or cr[1]["source"] != source)
+    for comp, row in comps:
         if row:
             row.update({"description": plain_text(comp.get_description()),
                         "license": comp.get_project_license() or "",
                         "shots": pick_screenshot_urls(comp)})
             return row
     return None
+
+
+
+# ------------------------------------------------------ Flatpak (Flathub) --
+# Debian first (owner, 2026-12-20): when both have an app, Debian's is the one
+# a row installs (lighter, and it looks like the rest of KiteOS); the app page
+# offers Flathub's instead. Flathub's own apps (Spotify, Zoom, Slack...)
+# stand alone.
+
+def source_label(row):
+    """The small tag that says where an app comes from."""
+    if row.get("source") == "flathub":
+        return "Flathub" if row.get("remote", FLATHUB) == FLATHUB else "Flatpak"
+    return SOURCE_NAMES.get(row.get("source") or "debian", "Debian")
+
+
+def norm_id(cid):
+    """A component ID as the two catalogues may spell it: Debian has
+    "org.videolan.vlc", Flathub "org.videolan.VLC"; older ones end in
+    ".desktop"."""
+    cid = (cid or "").strip().lower()
+    return cid[:-8] if cid.endswith(".desktop") else cid
+
+
+def _words(text):
+    return [w for w in re.split(r"[^a-z0-9]+", (text or "").lower()) if w]
+
+
+def same_app(deb, fh):
+    """Is Flathub's row FH the same app as Debian's row DEB? The same
+    component ID, or (failing that) the same name and Debian's first word of
+    its ID in Flathub's ID ("geany.desktop" and "org.geany.Geany", both
+    "Geany"), so two different apps that share a plain name ("Notes") are
+    not taken for one."""
+    if norm_id(deb.get("id")) and norm_id(deb.get("id")) == norm_id(fh.get("id")):
+        return True
+    if (deb.get("title") or "").strip().lower() != (fh.get("title") or "").strip().lower():
+        return False
+    stem = norm_id(deb.get("id")).rsplit(".", 1)[-1] if "." in norm_id(deb.get("id")) else norm_id(deb.get("id"))
+    first = (_words(stem) or _words(deb.get("pkg")) or [""])[0]
+    return len(first) >= 3 and first in _words(fh.get("id")) + _words(fh.get("pkg"))
+
+
+def merge_sources(rows):
+    """One row per app: when Debian and Flathub both have it, Debian's row
+    (with Flathub's as "alt") takes the place of whichever came first; an
+    app installed from Flathub only shows Flathub's (what you have first).
+    Looked up by ID and by name, so thousands of rows merge at once."""
+    out, by_id, by_title = [], {}, {}
+
+    def partner(r):
+        cands = []
+        for i in by_id.get(norm_id(r.get("id")), []) + by_title.get((r.get("title") or "").strip().lower(), []):
+            o = out[i]
+            if o["source"] == r["source"] or o.get("alt") or i in cands:
+                continue
+            deb, fh = (o, r) if o["source"] == "debian" else (r, o)
+            if fh["source"] == "flathub" and deb["source"] == "debian" and same_app(deb, fh):
+                cands.append(i)
+        return cands[0] if cands else None
+
+    for r in rows:
+        r = dict(r)
+        pair = partner(r)
+        if pair is None:
+            by_id.setdefault(norm_id(r.get("id")), []).append(len(out))
+            by_title.setdefault((r.get("title") or "").strip().lower(), []).append(len(out))
+            out.append(r)
+            continue
+        o = out[pair]
+        deb, fh = (o, r) if o["source"] == "debian" else (r, o)
+        first, other = (fh, deb) if fh["installed"] and not deb["installed"] else (deb, fh)
+        out[pair] = dict(first, alt=dict(other))
+    return out
+
+
+def rank_by_name(rows, term):
+    """The app named TERM first, then names that start with it, then the
+    catalogue's own order (AppStream ranked Spotify ninth for "spotify")."""
+    t = (term or "").strip().lower()
+    if not t:
+        return list(rows)
+
+    def rank(r):
+        title = (r.get("title") or "").lower()
+        last = norm_id(r.get("id")).rsplit(".", 1)[-1]
+        if title == t or last == t:
+            return 0
+        return 1 if title.startswith(t) else 2
+    return sorted(rows, key=rank)
+
+
+_SIZE_UNITS = {"b": 1, "bytes": 1, "kb": 1000, "mb": 1000 ** 2, "gb": 1000 ** 3, "tb": 1000 ** 4,
+               "kib": 1024, "mib": 1024 ** 2, "gib": 1024 ** 3}
+
+
+def human_bytes(text):
+    """flatpak's sizes ("151.6 kB", "1.4 GB", with a no-break space) -> bytes, or 0."""
+    m = re.match(r"^\s*([0-9]+(?:[.,][0-9]+)?)\s*([A-Za-z]+)\s*$", (text or "").replace("\u00a0", " "))
+    if not m:
+        return 0
+    return int(float(m.group(1).replace(",", ".")) * _SIZE_UNITS.get(m.group(2).lower(), 0))
+
+
+FLATPAK_LIST_COLUMNS = "application,name,version,branch,origin,installation,size,ref"
+
+
+def parse_flatpak_list(text):
+    """`flatpak list --app --columns=FLATPAK_LIST_COLUMNS` -> [{id, name,
+    version, branch, origin, installation, size (bytes), ref}]"""
+    out = []
+    for line in text.splitlines():
+        f = line.split("\t")
+        if len(f) < 8 or not f[0].strip():
+            continue
+        out.append({"id": f[0].strip(), "name": f[1].strip() or f[0].strip(), "version": f[2].strip(),
+                    "branch": f[3].strip(), "origin": f[4].strip(), "installation": f[5].strip() or "system",
+                    "size": human_bytes(f[6]), "ref": f[7].strip()})
+    return out
+
+
+FLATPAK_UPDATE_COLUMNS = "application,version,branch,origin,ref"
+
+
+def parse_flatpak_updates(text):
+    """`flatpak remote-ls --updates --columns=FLATPAK_UPDATE_COLUMNS` ->
+    [{id, version, branch, origin, ref, runtime}]"""
+    out = []
+    for line in text.splitlines():
+        f = line.split("\t")
+        if len(f) < 5 or not f[0].strip():
+            continue
+        ref = f[4].strip()
+        out.append({"id": f[0].strip(), "version": f[1].strip(), "branch": f[2].strip(),
+                    "origin": f[3].strip(), "ref": ref, "runtime": ref.startswith("runtime/")})
+    return out
+
+
+def flatpak_updates_text(apps, runtimes):
+    """The line over Flathub's updates."""
+    text = ("%s available" % plural(apps, "update")) if apps else "No app updates waiting"
+    if runtimes:
+        text += ". Update all also brings %s for the runtimes the apps share" % plural(runtimes, "update")
+    return text + "."
+
+
+def parse_remote_info(text):
+    """`flatpak remote-info REMOTE REF` -> {download, installed (bytes),
+    version, license, runtime}"""
+    out = {}
+    for line in text.splitlines():
+        key, sep, val = line.strip().partition(":")
+        if not sep:
+            continue
+        key, val = key.strip(), val.strip()
+        if key in ("Download", "Installed"):
+            out[key.lower()] = human_bytes(val)
+        elif key in ("Version", "License", "Runtime"):
+            out[key.lower()] = val
+    return out
+
+
+_FP_STEP = re.compile(r"^(Installing|Updating|Uninstalling)(?: (\d+)/(\d+))?(?:…|\.\.\.)(?:.*?\b(\d{1,3})%)?")
+_FP_TABLE = re.compile(r"^\s*(\d+)\.\t")
+
+
+class FlatpakProgress:
+    """flatpak's own words (kite-storage runs it with -y, so even into a pipe
+    it prints a numbered table of what it will do, then "Installing 2/5…
+    40%" lines) -> how far it is, 0.0 to 1.0, or None for a line that says
+    nothing about it."""
+
+    def __init__(self):
+        self.parts = 0
+
+    def feed(self, line):
+        m = _FP_TABLE.match(line)
+        if m:
+            self.parts = max(self.parts, int(m.group(1)))
+            return None
+        m = _FP_STEP.match(line.strip())
+        if not m:
+            return 1.0 if line.strip() in ("Installation complete.", "Updates complete.",
+                                           "Uninstall complete.") else None
+        step, total, pct = m.group(2), m.group(3), m.group(4)
+        total = int(total) if total else (self.parts or 1)
+        step = int(step) if step else 1
+        done = (int(pct) / 100.0) if pct else 0.0
+        return max(0.0, min(1.0, ((step - 1) + min(done, 1.0)) / max(total, 1)))
+
+
+RUNTIME_NAMES = {"org.freedesktop.Platform": "the Freedesktop runtime", "org.gnome.Platform": "the GNOME runtime",
+                 "org.kde.Platform": "the KDE runtime", "org.electronjs.Electron2.BaseApp": "the Electron base"}
+
+
+def runtime_name(runtime):
+    """"org.gnome.Platform/x86_64/49" -> "the GNOME runtime 49"."""
+    parts = (runtime or "").split("/")
+    name = RUNTIME_NAMES.get(parts[0], "the runtime %s" % parts[0].rsplit(".", 2)[-2] if parts[0].count(".") >= 2
+                             else "the runtime %s" % parts[0])
+    return "%s %s" % (name, parts[2]) if len(parts) == 3 and parts[2] else name
+
+
+def parse_flatpakref(text):
+    """A .flatpakref file ([Flatpak Ref] group) -> its keys."""
+    out, main = {}, False
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("["):
+            main = s == "[Flatpak Ref]"
+        elif main and "=" in s and not s.startswith("#"):
+            key, _, value = s.partition("=")
+            out.setdefault(key.strip(), value.strip())
+    return out
+
+
+def from_flathub(url):
+    return bool(re.match(r"^https://(dl\.)?flathub\.org/", url or ""))
+
+
+def flatpakref_question(info, filename):
+    """The question (Pango markup) for a .flatpakref or .flatpak file, and
+    the button's label. INFO: parse_flatpakref's keys ({} for a bundle)."""
+    name = info.get("Title") or info.get("Name") or filename
+    lines = ["Install <b>%s</b>?" % esc(name)]
+    if info.get("Comment"):
+        lines.append("<i>%s</i>" % esc(info["Comment"]))
+    facts = []
+    if info.get("Name"):
+        facts.append("App ID %s" % esc(info["Name"]))
+    if info.get("Branch"):
+        facts.append("branch %s" % esc(info["Branch"]))
+    if facts:
+        lines.append(" · ".join(facts))
+    url = info.get("Url", "")
+    if url and from_flathub(url):
+        lines.append("It comes from Flathub. Like every Flatpak app it runs in its own sandbox.")
+    elif url:
+        host = re.sub(r"^[a-z]+://([^/]+).*$", r"\1", url)
+        lines.append("It comes from <b>%s</b>, not from Flathub or Debian: KiteOS adds that "
+                     "source for it. Install it only if you trust where it came from." % esc(host))
+    else:
+        lines.append("This file does not come from Flathub or Debian: install it only if you "
+                     "trust where it came from.")
+    return "\n\n".join(lines), "Install"
+
+
+def catalogue_due(stamp_mtime, now, max_age=CATALOGUE_MAX_AGE):
+    """Is Flathub's catalogue missing (None) or older than MAX_AGE?"""
+    return stamp_mtime is None or now - stamp_mtime >= max_age or stamp_mtime > now + 3600
+
+
+def flathub_configured(flatpak_dir=None):
+    """Is Flathub a system remote? Read from the repository's own config
+    (readable by all): no flatpak program started."""
+    return '[remote "flathub"]' in read_text(os.path.join(flatpak_dir or FLATPAK_DIR, "repo", "config"))
+
+
+def catalogue_stamp(flatpak_dir=None):
+    """When flatpak last fetched Flathub's catalogue (its .timestamp), or None."""
+    stamps = glob.glob(os.path.join(flatpak_dir or FLATPAK_DIR, "appstream", FLATHUB, "*", ".timestamp"))
+    times = []
+    for st in stamps:
+        try:
+            times.append(os.path.getmtime(st))
+        except OSError:
+            pass
+    return max(times) if times else None
+
+
+def flatpak_install_steps(row):
+    """What installs a Flathub row: kite-storage as root, the whole computer."""
+    return [[KS, "flatpak-install", "--remote", row.get("remote") or FLATHUB, row.get("ref") or row["pkg"]]]
+
+
+# A step that runs as you, not as root (an app in your own Flatpak
+# installation is removed without a password): its first item.
+AS_USER = "--as-user"
+
+
+def flatpak_remove_steps(app):
+    if app.get("installation") == "user":
+        return [[AS_USER, FLATPAK, "uninstall", "--user", "-y", "--app", app["pkg"]],
+                [AS_USER, FLATPAK, "uninstall", "--user", "-y", "--unused"]]
+    return [[KS, "flatpak-remove", app["pkg"]]]
+
+
+def is_flatpak_file(path):
+    return (path or "").lower().endswith((".flatpakref", ".flatpak"))
+
+
+def flatpak_present():
+    return bool(shutil.which(FLATPAK))
+
+
+def flatpak_desktop_file(app_id, installation="system", home=None):
+    """Where flatpak puts an app's launcher (exported .desktop)."""
+    base = os.path.join(home or os.path.expanduser("~"), ".local", "share", "flatpak") \
+        if installation == "user" else FLATPAK_DIR
+    return os.path.join(base, "exports", "share", "applications", app_id + ".desktop")
 
 
 # The subjects of the Categories page: freedesktop's main categories, which the
@@ -798,7 +1184,8 @@ def collect_overview(user):
     return {"state": state, "mount": mount, "internal": df.get("/"),
             "external": df.get(mount) if state == "ready" else None,
             "status_text": (status_text + err).strip() or "kite-storage status failed (%d)" % rc,
-            "moved": status["moved"], "apps": apps, "sizes": sizes, "user": user}
+            "moved": status["moved"], "apps": apps, "sizes": sizes, "user": user,
+            "flatpaks": installed_flatpak_rows()}
 
 
 def collect_system_updates():
@@ -981,42 +1368,57 @@ def size_text(n):
     return "%d B" % n
 
 
+# Home's Flathub shelf: apps people coming from Windows look for, which
+# Debian cannot carry (owner, 2026-12-20). Only those Flathub's catalogue has.
+FLATHUB_PICKS = ("com.spotify.Client", "us.zoom.Zoom", "com.slack.Slack", "com.discordapp.Discord",
+                 "md.obsidian.Obsidian", "com.github.tchx84.Flatseal")
+
+
 def collect_home():
     """What Home shows: {package: candidate} for the shop list, the set of
-    installed packages and the catalogue's rows for the shop's component IDs
-    (empty without the catalogue)."""
+    installed packages (and Flatpak apps), the catalogue's rows for the
+    shop's component IDs (empty without the catalogue) and Flathub's shelf."""
     _, out, _ = run(["apt-cache", "policy"] + shop_packages(), env=C_ENV)
-    return {"candidates": parse_policy(out), "installed": installed_packages(),
-            "catalogue": catalogue_by_ids([e[0] for e in shop_entries()])}
+    picks = catalogue_by_ids(FLATHUB_PICKS, source="flathub")
+    return {"candidates": parse_policy(out), "installed": installed_packages() | flatpak_installed_ids(),
+            "catalogue": catalogue_by_ids([e[0] for e in shop_entries()]),
+            "flathub": [picks[i] for i in FLATHUB_PICKS if i in picks and picks[i]["source"] == "flathub"]}
+
+
+def debian_installable(rows):
+    """ROWS without the Debian apps apt cannot install here (one apt call)."""
+    deb = [r["pkg"] for r in rows if r["source"] == "debian" and not r["installed"]]
+    cand = parse_policy(run(["apt-cache", "policy"] + deb, env=C_ENV)[1]) if deb else {}
+    return [r for r in rows if r["source"] != "debian" or r["installed"] or cand.get(r["pkg"])]
 
 
 def collect_search(term):
-    """A search -> (apps, other). With the catalogue: desktop apps only, ranked
-    by AppStream, only those apt can install here. Without it: apt-cache search
-    as before, with the technical packages set apart."""
-    installed = installed_packages()
+    """A search -> (apps, other). With the catalogue: desktop apps only, from
+    Debian and Flathub, one row per app (Debian's when both have it), the
+    app named TERM first, then AppStream's ranking; Debian's only when apt
+    can install them here. Without it: apt-cache search as before, with the
+    technical packages set apart."""
+    installed = installed_packages() | flatpak_installed_ids()
     comps = catalogue_search(term)
     if comps is not None:
         # twice the limit, so rows apt cannot install do not leave the page short
-        rows = catalogue_rows(comps, installed, limit=CATALOGUE_LIMIT * 2)
-        _, out, _ = run(["apt-cache", "policy"] + [r["pkg"] for r in rows], env=C_ENV)
-        cand = parse_policy(out)
-        return [r for r in rows if r["installed"] or cand.get(r["pkg"])][:CATALOGUE_LIMIT], []
+        rows = debian_installable(catalogue_rows(comps, installed, limit=CATALOGUE_LIMIT * 2))
+        return rank_by_name(merge_sources(rows), term)[:CATALOGUE_LIMIT], []
     _, out, _ = run(["apt-cache", "search", "--"] + term.split(), env=C_ENV)
     return split_results(parse_apt_search(out, term, installed), term)
 
 
 def collect_categories():
-    """Every app the catalogue lists that apt can install here, grouped by
-    category: {category: rows}, or None without the catalogue. One apt call
-    for all of them; the page keeps the result until App Centre closes."""
+    """Every app the catalogue lists that can be installed here (apt's, and
+    Flathub's), one per app, grouped by category: {category: rows}, or None
+    without the catalogue. One apt call for all of them; the page keeps the
+    result until App Centre closes."""
     pool = appstream_pool()
     if pool is None:
         return None
-    rows = catalogue_rows(_box_items(pool.get_components()), limit=10 ** 6)
-    _, out, _ = run(["apt-cache", "policy"] + [r["pkg"] for r in rows], env=C_ENV)
-    cand = parse_policy(out)
-    return group_by_category([r for r in rows if cand.get(r["pkg"])])
+    installed = installed_packages() | flatpak_installed_ids()
+    rows = debian_installable(catalogue_rows(_box_items(pool.get_components()), installed, limit=10 ** 6))
+    return group_by_category(merge_sources(rows))
 
 
 def collect_all_packages(term):
@@ -1027,10 +1429,89 @@ def collect_all_packages(term):
 
 def collect_app_page(row):
     """What the app page needs: the catalogue's text and screenshot addresses
-    (when there is a component) and apt's sizes."""
-    detail = component_details(row["id"]) if row.get("id") else None
-    _, out, _ = run(["apt-cache", "show", "--no-all-versions", row["pkg"]], env=C_ENV)
-    return {"row": detail or row, "detail": detail, "sizes": parse_apt_show(out)}
+    (when there is a component) and the sizes: apt's for a Debian app,
+    flatpak remote-info's for a Flathub one, with the runtime it needs and
+    whether that is here already."""
+    source = row.get("source") or "debian"
+    detail = component_details(row["id"], source) if row.get("id") else None
+    if source != "flathub":
+        _, out, _ = run(["apt-cache", "show", "--no-all-versions", row["pkg"]], env=C_ENV)
+        return {"row": detail or row, "detail": detail, "sizes": parse_apt_show(out)}
+    rc, out, _ = run([FLATPAK, "remote-info", "--system", row.get("remote") or FLATHUB,
+                      row.get("ref") or row["pkg"]], timeout=60, env=C_ENV)
+    sizes = parse_remote_info(out) if rc == 0 else {}
+    runtime = sizes.get("runtime") or ""
+    parts = runtime.split("/")
+    if len(parts) == 3:
+        sizes["runtime_here"] = run([FLATPAK, "info", "--system", "--arch", parts[1], parts[0], parts[2]],
+                                    timeout=20, env=C_ENV)[0] == 0
+    return {"row": detail or row, "detail": detail, "sizes": sizes}
+
+
+# ------------------------------------------- Flatpak data (threads) --
+
+def flatpak_apps():
+    """The Flatpak apps installed (the system's and your own), or [] where
+    flatpak is not installed."""
+    rc, out, _ = run([FLATPAK, "list", "--app", "--columns=" + FLATPAK_LIST_COLUMNS], timeout=30, env=C_ENV)
+    return parse_flatpak_list(out) if rc == 0 else []
+
+
+def flatpak_installed_ids():
+    return {a["id"] for a in flatpak_apps()}
+
+
+def installed_flatpak_rows(apps=None, home=None):
+    """Installed Flatpak apps as the Installed page lists them: the name,
+    line and icon of the launcher flatpak exported."""
+    rows = []
+    for a in flatpak_apps() if apps is None else apps:
+        desktop = flatpak_desktop_file(a["id"], a["installation"], home)
+        entry = parse_desktop_entry(read_text(desktop))
+        rows.append({"pkg": a["id"], "name": entry.get("Name") or a["name"],
+                     "summary": entry.get("Comment") or entry.get("GenericName") or "",
+                     "icon": entry.get("Icon") or a["id"], "desktop": desktop if entry else "",
+                     "source": "flathub", "remote": a["origin"], "installation": a["installation"],
+                     "size": a["size"], "version": a["version"], "ref": a["ref"]})
+    return sorted(rows, key=lambda r: (r["name"].lower(), r["pkg"]))
+
+
+def collect_flatpak_updates():
+    """Newer versions of the Flatpak apps and runtimes here (asks Flathub:
+    only from the Updates page). [] without Flatpak apps."""
+    if not flatpak_apps():
+        return []
+    rc, out, err = run([FLATPAK, "remote-ls", "--system", "--updates", "--columns=" + FLATPAK_UPDATE_COLUMNS],
+                       timeout=90, env=C_ENV)
+    if rc != 0:
+        raise RuntimeError((err or out).strip().splitlines()[-1] if (err or out).strip() else
+                           "flatpak remote-ls failed (%d)" % rc)
+    return parse_flatpak_updates(out)
+
+
+def metered():
+    """Is the connection metered (NetworkManager's own answer or its guess)?
+    False when it cannot tell."""
+    rc, out, _ = run(["busctl", "get-property", "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager",
+                      "org.freedesktop.NetworkManager", "Metered"], timeout=5)
+    parts = out.split()
+    return rc == 0 and len(parts) == 2 and parts[1] in ("1", "3")
+
+
+def refresh_flathub_catalogue(force=False):
+    """Fetch Flathub's catalogue again when it is missing or older than a day
+    (only when App Centre opens: no timer; not on a metered connection unless
+    FORCE). Normal users may (flatpak's polkit rule: signed data). True when
+    it was fetched: the pool is then loaded again."""
+    if not flathub_configured():
+        return False
+    if not force and (not catalogue_due(catalogue_stamp(), time.time()) or metered()):
+        return False
+    rc, _, _ = run([FLATPAK, "update", "--appstream", "--system", FLATHUB], timeout=600, env=C_ENV)
+    if rc != 0:
+        return False
+    reset_pool()
+    return True
 
 
 # ---------------------------------------------------------------------- UI --
@@ -1063,6 +1544,12 @@ list.kite-ac-nav > row:selected image { color: @theme_selected_bg_color; }
 /* where an app is kept: this computer is the ordinary case (the plain tag),
    the external disk stands out a little */
 .kite-badge-external { color: @kite_violet; background-color: alpha(@kite_violet, 0.14); }
+/* where an app comes from (Debian or Flathub): a quiet outlined label, so it
+   never reads as a button beside Install or Open */
+.kite-tag.kite-badge-source, .kite-tag.kite-badge-flathub {
+    background-color: transparent; font-size: 8pt; font-weight: 600; padding: 0 7px; min-height: 16px;
+    border: 1px solid alpha(@theme_fg_color, 0.22); color: alpha(@theme_fg_color, 0.72); }
+.kite-tag.kite-badge-flathub { border-color: alpha(#4a86cf, 0.6); color: mix(@theme_fg_color, #4a86cf, 0.75); }
 button.kite-remove { color: @kite_red; background-image: none; box-shadow: none;
                      background-color: alpha(@kite_red, 0.08); border-color: alpha(@kite_red, 0.25); }
 button.kite-remove:hover { background-color: alpha(@kite_red, 0.16); }
@@ -1153,6 +1640,24 @@ def badge(text, kind):
     w.get_style_context().add_class("kite-badge-" + kind)
     w.set_valign(Gtk.Align.CENTER)
     return w
+
+
+def source_tag(row):
+    """The "Debian" / "Flathub" tag of an app (owner, 2026-12-20)."""
+    tag = badge(source_label(row), "flathub" if row.get("source") == "flathub" else "source")
+    tag.set_tooltip_text("From Flathub (a Flatpak app, in its own sandbox)" if row.get("source") == "flathub"
+                         else "From Debian, KiteOS's own app source")
+    return tag
+
+
+def titled(text, row=None):
+    """A list row's name with its source tag right after it (so the tags of
+    a list line up with the names, not with the buttons)."""
+    box = Gtk.Box(spacing=8)
+    box.pack_start(label(text, ellipsize=True, cls="kite-ac-row-title"), False, True, 0)
+    if row is not None:
+        box.pack_start(source_tag(row), False, False, 0)
+    return box
 
 
 def button(text, callback, *args, cls=None):
@@ -1410,6 +1915,7 @@ class AppCentre:
         self.updates_loaded = False
         self.last_search = ""
         self.self_path = os.path.realpath(__file__)
+        self.catalogue_busy = False      # Flathub's catalogue is being fetched
 
         if kiteui:
             # KiteOS header bar (36 px): more of a 768 px screen for the lists
@@ -1457,6 +1963,11 @@ class AppCentre:
             if row.page == page:
                 self.nav.select_row(row)
         self.refresh()
+        # Flathub's catalogue: fetched again when it is older than a day, only
+        # now (App Centre opened), never on a timer.
+        if not self.catalogue_busy and flathub_configured() and catalogue_due(catalogue_stamp(), time.time()):
+            self.catalogue_busy = True
+            self.bg(refresh_flathub_catalogue, self.catalogue_refreshed)
 
     # ----------------------------------------------------------- layout --
     def build_sidebar(self):
@@ -1639,7 +2150,7 @@ class AppCentre:
         self.cat_back.show()
         self.cat_search.show()
         self.cat_view.set_visible_child_name("list")
-        self.bg(installed_packages, self.category_loaded, cid)
+        self.bg(lambda: installed_packages() | flatpak_installed_ids(), self.category_loaded, cid)
 
     def category_loaded(self, installed, cid):
         if isinstance(installed, Exception) or cid != self.cat_current:
@@ -1795,7 +2306,26 @@ class AppCentre:
             for row in rows:
                 grid.add(self.shop_card(row))
             self.shelves.pack_start(grid, False, False, 0)
-        self.home_note.set_text("Featured apps. Search above for anything else in Debian."
+        # Flathub's shelf: what Debian cannot carry (Spotify, Zoom...)
+        fh = [dict(r, installed=r["pkg"] in inst) for r in data.get("flathub") or []]
+        if fh:
+            shown += len(fh)
+            self.shelves.pack_start(label("Popular on Flathub", cls="kite-ac-shelf"), False, False, 4)
+            grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                               min_children_per_line=2, max_children_per_line=4,
+                               column_spacing=12, row_spacing=12)
+            grid.get_style_context().add_class("kite-ac-grid")
+            for row in fh:
+                grid.add(self.shop_card(row))
+            self.shelves.pack_start(grid, False, False, 0)
+        elif flathub_configured() and catalogue_stamp() is None:
+            self.shelves.pack_start(label("Popular on Flathub", cls="kite-ac-shelf"), False, False, 4)
+            self.shelves.pack_start(label("Getting Flathub's list of apps…" if self.catalogue_busy else
+                                          "Flathub's list of apps is not here yet: it is fetched when "
+                                          "App Centre opens and the computer is online (not on a metered "
+                                          "connection; Updates > Check for updates fetches it there).",
+                                          dim=True, wrap=True), False, False, 0)
+        self.home_note.set_text("Featured apps. Search above for anything else in Debian and Flathub."
                                 if shown else
                                 "Nothing can be installed right now: the computer is offline or the "
                                 "app lists have not been downloaded yet (Updates > Check for updates).")
@@ -1849,11 +2379,14 @@ class AppCentre:
 
     def shop_card(self, row, big=False):
         """A tile: icon, name, one line about it, and Install or Open."""
-        pkg = row["pkg"]
         c = card(vertical=True, spacing=6 if big else 4)
         c.get_style_context().add_class("kite-ac-feature" if big else "kite-ac-tile")
-        c.pack_start(app_image(row["icon"], 56 if big else 40, "applications-other"), False, False, 0)
-        c.get_children()[0].set_halign(Gtk.Align.START)
+        top = Gtk.Box(spacing=8)
+        top.pack_start(app_image(row["icon"], 56 if big else 40, "applications-other"), False, False, 0)
+        tag = source_tag(row)                       # Debian or Flathub, away from the button
+        tag.set_valign(Gtk.Align.START)
+        top.pack_end(tag, False, False, 0)
+        c.pack_start(top, False, False, 0)
         name = label(row.get("title") or row["pkg"], cls="kite-ac-tile-name", ellipsize=True)
         name.set_max_width_chars(16 if not big else 26)     # a long name must not widen every tile of the grid
         c.pack_start(name, False, False, 2)
@@ -1864,19 +2397,21 @@ class AppCentre:
         s.set_valign(Gtk.Align.START)
         c.pack_start(s, False, False, 0)
         if row["installed"]:
-            b = button("Open", self.open_package, pkg)
+            b = button("Open", self.open_row, row)
         else:
             # the accent on the featured cards only: a calm shelf of tiles
-            b = button("Install", self.install, pkg, cls="suggested-action" if big else None)
+            b = button("Install", self.install_row, row, cls="suggested-action" if big else None)
         b.set_halign(Gtk.Align.START)
         b.set_margin_top(8)
         c.pack_end(b, False, False, 0)
         return clickable(c, self.open_page, row, cap=200 if big else None)
 
     def open_page(self, row):
-        """The app page (a click on an app's card or row): description, screenshots, licence and size. The
-        catalogue's text comes from the local cache; the screenshots are
-        fetched from its web addresses only now, as the page opens."""
+        """The app page (a click on an app's card or row): description,
+        screenshots, licence and size. The catalogue's text comes from the
+        local cache; the screenshots are fetched from its web addresses only
+        now, as the page opens. When Debian and Flathub both have the app,
+        "Source" picks which one Install installs (Debian's first)."""
         d = Gtk.Dialog(title=row.get("title") or row["pkg"], transient_for=self.win, modal=True)
         d.set_default_size(*(kiteui.fit_to_screen(680, 600, self.win) if kiteui else (680, 600)))
         box = d.get_content_area()
@@ -1884,13 +2419,33 @@ class AppCentre:
         for side in ("top", "start", "end", "bottom"):
             getattr(box, "set_margin_" + side)(16)
         head = Gtk.Box(spacing=14)
-        head.pack_start(app_image(row.get("icon"), 64, "applications-other"), False, False, 0)
+        icon_slot = Gtk.Box()
+        head.pack_start(icon_slot, False, False, 0)
         names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        names.pack_start(label(row.get("title") or row["pkg"], cls="kite-ac-heading", wrap=True), False, False, 0)
-        names.pack_start(label(row.get("summary") or "", dim=True, wrap=True), False, False, 0)
-        names.get_children()[0].set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        title = label("", cls="kite-ac-heading", wrap=True)
+        title.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        names.pack_start(title, False, False, 0)
+        summary = label("", dim=True, wrap=True)
+        names.pack_start(summary, False, False, 0)
         head.pack_start(names, True, True, 0)
         box.pack_start(head, False, False, 0)
+        # Source: a choice only when both have the app; else just the tag
+        choices = [row] + ([row["alt"]] if row.get("alt") else [])
+        src_row = Gtk.Box(spacing=10)
+        src_row.pack_start(label("Source", dim=True), False, False, 0)
+        if len(choices) > 1:
+            picker = Gtk.ComboBoxText()
+            for c in choices:
+                picker.append(c.get("source") or "debian",
+                              source_label(c) + (" (recommended)" if (c.get("source") or "debian") == "debian" else ""))
+            picker.set_active(0)
+            picker.set_tooltip_text("Debian's version is lighter and looks like the rest of KiteOS; "
+                                    "Flathub's is often newer and runs in its own sandbox.")
+            src_row.pack_start(picker, False, False, 0)
+        else:
+            picker = None
+            src_row.pack_start(source_tag(row), False, False, 0)
+        box.pack_start(src_row, False, False, 0)
         facts = label("Looking up details…", dim=True, wrap=True)
         box.pack_start(facts, False, False, 0)
         scroll = Gtk.ScrolledWindow()
@@ -1908,13 +2463,15 @@ class AppCentre:
         scroll.add(inner)
         box.pack_start(scroll, True, True, 0)
         d.add_button("Close", Gtk.ResponseType.CLOSE)
-        main = d.add_button("Open" if row["installed"] else "Install", 1)
+        main = d.add_button("Install", 1)
         main.get_style_context().add_class("suggested-action")
         d.set_default_response(Gtk.ResponseType.CLOSE)
         alive = [True]
+        current = [row]
+        turn = [0]                      # which look-up is the page's (a quick source change drops the older)
 
-        def add_shot(data):
-            if not alive[0] or not data or isinstance(data, Exception):
+        def add_shot(data, n):
+            if not alive[0] or n != turn[0] or not data or isinstance(data, Exception):
                 return False
             try:
                 loader = GdkPixbuf.PixbufLoader()
@@ -1935,30 +2492,59 @@ class AppCentre:
                 pass
             return False
 
-        def filled(res):
-            if not alive[0]:
+        def filled(res, n, r):
+            if not alive[0] or n != turn[0]:
                 return False
             if isinstance(res, Exception):
                 facts.set_text("No more details could be read.")
                 return False
             det, sizes = res["detail"], res["sizes"]
+            flathub = r.get("source") == "flathub"
             bits = []
-            if det and det["license"]:
-                bits.append("Licence: %s" % det["license"])
+            if sizes.get("version"):
+                bits.append("Version %s" % sizes["version"])
+            lic = (det or {}).get("license") or sizes.get("license") or ""
+            if lic:
+                bits.append("Licence: %s" % ("proprietary" if lic.startswith("LicenseRef-proprietary") else lic))
             if sizes.get("download"):
                 bits.append("Download: %s" % size_text(sizes["download"]))
             if sizes.get("installed"):
                 bits.append("On disk: %s" % size_text(sizes["installed"]))
-            bits.append("Package: %s" % row["pkg"])
-            facts.set_text("   ·   ".join(bits))
+            bits.append(("App ID:\u00a0%s" if flathub else "Package:\u00a0%s") % r["pkg"])
+            lines = ["   ·   ".join(bits)]
+            if flathub and sizes.get("runtime") and not sizes.get("runtime_here") and not r["installed"]:
+                lines.append("The first time, it also downloads %s, the base it runs on (apps that "
+                             "use the same base share it)." % runtime_name(sizes["runtime"]))
+            facts.set_text("\n".join(lines))
             text.set_text(det["description"] if det and det["description"] else
-                          "Debian has no description for this app beyond the line above.")
+                          ("Flathub" if flathub else "Debian") + " has no description for this app beyond the line above.")
             for url in (det["shots"] if det else []):
-                threading.Thread(target=lambda u=url: GLib.idle_add(add_shot, _try_fetch(u)),
+                threading.Thread(target=lambda u=url: GLib.idle_add(add_shot, _try_fetch(u), n),
                                  daemon=True).start()
             return False
 
-        self.bg(lambda: collect_app_page(row), filled)
+        def show(r):
+            current[0] = r
+            turn[0] += 1
+            for child in icon_slot.get_children():
+                icon_slot.remove(child)
+                child.destroy()
+            icon_slot.pack_start(app_image(r.get("icon"), 64, "applications-other"), False, False, 0)
+            icon_slot.show_all()
+            title.set_text(r.get("title") or r["pkg"])
+            summary.set_text(r.get("summary") or "")
+            main.set_label("Open" if r["installed"] else "Install")
+            facts.set_text("Looking up details…")
+            text.set_text("")
+            for child in shots.get_children():
+                shots.remove(child)
+                child.destroy()
+            shots_scroll.hide()
+            self.bg(lambda: collect_app_page(r), filled, turn[0], r)
+
+        if picker is not None:
+            picker.connect("changed", lambda p: show(choices[max(0, p.get_active())]))
+        show(row)
         dialog_look(d)
         d.show_all()
         shots_scroll.hide()
@@ -1966,7 +2552,54 @@ class AppCentre:
         alive[0] = False
         d.destroy()
         if resp == 1:
-            (self.open_package if row["installed"] else self.install)(row["pkg"])
+            r = current[0]
+            (self.open_row if r["installed"] else self.install_row)(r)
+
+    def install_row(self, row):
+        """Install an app from its row: apt for Debian's, flatpak for Flathub's."""
+        if row.get("source") == "flathub":
+            self.install_flatpak(row)
+        else:
+            self.install(row["pkg"])
+
+    def open_row(self, row):
+        if row.get("source") == "flathub":
+            self.open_flatpak(row["pkg"])
+        else:
+            self.open_package(row["pkg"])
+
+    def install_flatpak(self, row):
+        """A Flathub app: for the whole computer, through kite-storage as
+        root (the password is asked once, as for Debian's apps). Flatpak apps
+        stay on the internal disk."""
+        if not self.idle_check():
+            return
+        name = row.get("title") or row["pkg"]
+        self.run_task("Installing %s…" % name, flatpak_install_steps(row),
+                      "%s is installed." % name,
+                      "Installing %s failed. See the details for why." % name,
+                      after=self.after_install)
+
+    def open_flatpak(self, app_id):
+        """Start a Flatpak app: its exported launcher, else flatpak run."""
+        info = None
+        try:
+            info = Gio.DesktopAppInfo.new(app_id + ".desktop")
+        except TypeError:
+            info = None
+        if info is None:
+            for where in ("system", "user"):
+                path = flatpak_desktop_file(app_id, where)
+                if os.path.exists(path):
+                    info = Gio.DesktopAppInfo.new_from_filename(path)
+                    break
+        try:
+            if info is not None:
+                info.launch([], Gdk.Display.get_default().get_app_launch_context())
+            else:
+                subprocess.Popen([FLATPAK, "run", app_id], stdin=subprocess.DEVNULL, start_new_session=True)
+        except (GLib.Error, OSError, TypeError) as e:
+            self.message("%s could not be started." % app_id, str(e))
 
     def open_package(self, pkg):
         """Start the app a package installed (its launcher)."""
@@ -2060,7 +2693,7 @@ class AppCentre:
         self.up_kite_check = button("Check for updates", self.refresh_updates)
         self.up_all = button("Update all", self.update_system, cls="suggested-action")
         self.up_all.set_tooltip_text("Download fresh lists, then install everything that is newer "
-                                     "(Debian, Brave, ONLYOFFICE and other apps)")
+                                     "(Debian, Brave, ONLYOFFICE, Flathub's and other apps)")
         row, _ = header("Updates", buttons=(self.up_kite_check, self.up_all))
         box.pack_start(row, False, False, 0)
         self.up_sys_text = label("", dim=True, wrap=True)
@@ -2087,6 +2720,16 @@ class AppCentre:
         box.pack_start(label("The list is from the last download of the app lists; "
                              "“Update all” downloads fresh ones first.",
                              dim=True, wrap=True), False, False, 4)
+        # Flathub's apps (only where there are some): flatpak asks Flathub
+        self.up_fp_head = label("Flathub apps", cls="kite-ac-shelf")
+        self.up_fp_text = label("", dim=True, wrap=True)
+        for w in (self.up_fp_head, self.up_fp_text):
+            w.set_no_show_all(True)
+        box.pack_start(self.up_fp_head, False, False, 6)
+        box.pack_start(self.up_fp_text, False, False, 0)
+        self.up_fp_list = list_card()
+        box.pack_start(self.up_fp_list, False, False, 0)
+        self.up_counts = {"apt": 0, "flatpak": 0}
         return scroller
 
     def build_progress(self):
@@ -2103,6 +2746,10 @@ class AppCentre:
         row.pack_start(self.prog_label, True, True, 0)
         row.pack_end(self.prog_close, False, False, 0)
         box.pack_start(row, False, False, 0)
+        # how far a Flatpak install or update is (flatpak says it; apt does not)
+        self.prog_bar = usage_bar("internal")
+        self.prog_bar.set_no_show_all(True)
+        box.pack_start(self.prog_bar, False, False, 0)
         self.prog_exp = Gtk.Expander(label="Details")
         sw = Gtk.ScrolledWindow()
         sw.set_min_content_height(170)
@@ -2226,6 +2873,27 @@ class AppCentre:
         self.up_sys_text.set_text("Looking for updates…")
         self.bg(collect_kiteos_updates, self.show_kiteos_updates)
         self.bg(collect_system_updates, self.show_system_updates)
+        self.bg(lambda: (installed_flatpak_rows(), collect_flatpak_updates()), self.show_flatpak_updates)
+        if not self.catalogue_busy:          # here a metered connection does not stop it
+            self.catalogue_busy = True
+            self.bg(lambda: refresh_flathub_catalogue(force=True), self.catalogue_refreshed)
+
+    def catalogue_refreshed(self, fetched):
+        """Flathub's catalogue is new: Home, Categories and a search show it."""
+        self.catalogue_busy = False
+        if fetched is not True:
+            if not self.home_loaded or self.stack.get_visible_child_name() != "discover":
+                return False
+            if catalogue_stamp() is None:      # the "getting it" line goes
+                self.home_loaded = False
+                self.load_home()
+            return False
+        self.home_loaded = False
+        self.cat_groups = None
+        self.on_page()
+        if self.last_search and self.stack.get_visible_child_name() == "discover":
+            self.search(self.search_all)
+        return False
 
     def on_page(self, *_a):
         if self.stack.get_visible_child_name() == "discover":
@@ -2289,9 +2957,16 @@ class AppCentre:
         clear(self.inst_list)
         self.inst_cards = []
         moved = moved_apps(ov["moved"], self.user)
-        sizes = ov.get("sizes") or {}
+        sizes = dict(ov.get("sizes") or {})
         n_ext = 0
-        for app in ov["apps"]:
+        flatpaks = ov.get("flatpaks") or []
+        for fp in flatpaks:
+            sizes.setdefault(fp["pkg"], fp.get("size") or 0)
+        everything = sorted(ov["apps"] + flatpaks, key=lambda a: (a["name"].lower(), a["pkg"]))
+        for app in everything:
+            if app.get("source") == "flathub":
+                self.installed_flatpak_row(app, sizes.get(app["pkg"]))
+                continue
             kinds = moved.get(app["pkg"])
             n_ext += bool(kinds)
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -2313,9 +2988,10 @@ class AppCentre:
             c.show_all()
             self.inst_list.pack_start(c, False, False, 0)
             self.inst_cards.append((("%s %s %s" % (app["name"], app["summary"], app["pkg"])).lower(), c))
-        total = sum(sizes.get(a["pkg"], 0) for a in ov["apps"])
-        self.inst_summary.set_text("%s%s · %d on the external disk" % (
-            plural(len(ov["apps"]), "app"), (" · %s" % size_text(total)) if total else "", n_ext))
+        total = sum(sizes.get(a["pkg"], 0) for a in everything)
+        self.inst_summary.set_text("%s%s%s · %d on the external disk" % (
+            plural(len(everything), "app"), (" · %s" % size_text(total)) if total else "",
+            (" · %d from Flathub" % len(flatpaks)) if flatpaks else "", n_ext))
         self.filter_installed()
 
     def more_button(self, app, kinds, size):
@@ -2377,6 +3053,66 @@ class AppCentre:
         else:
             self.inst_empty.hide()
 
+    def installed_flatpak_row(self, app, size):
+        """An installed Flatpak app: where it is from (no external disk:
+        flatpak keeps its apps in its own place), Open and "…"."""
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        text.pack_start(titled(app["name"], app), False, False, 0)
+        text.pack_start(label(app["summary"] or app["pkg"], ellipsize=True, cls="kite-ac-row-sub"), False, False, 0)
+        sz = label(size_text(size), cls="kite-ac-row-sub", xalign=1.0)
+        sz.set_width_chars(7)
+        b = Gtk.MenuButton()
+        b.add(Gtk.Image.new_from_icon_name("view-more-symbolic", Gtk.IconSize.BUTTON))
+        b.set_tooltip_text("More for %s" % app["name"])
+        b.set_valign(Gtk.Align.CENTER)
+        for c in ("kite-round", "flat", "compact") if kiteui else ("kite-ac-button", "flat"):
+            b.get_style_context().add_class(c)
+        pop = Gtk.Popover(relative_to=b, position=Gtk.PositionType.BOTTOM)
+        pop.get_style_context().add_class("kite-menu")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=4)
+        for words, action in (("Uninstall", self.remove_flatpak), ("Details", self.flatpak_details)):
+            item = Gtk.ModelButton(text=words)
+            item.connect("clicked", lambda _i, f=action: (pop.popdown(), f(app)))
+            box.pack_start(item, False, False, 0)
+        box.show_all()
+        pop.add(box)
+        b.set_popover(pop)
+        c = row_body(list_row(), app_image(app["icon"], 32), text, sz, badge("This computer", "internal"),
+                     button("Open", self.open_flatpak, app["pkg"]), end=b)
+        c.show_all()
+        self.inst_list.pack_start(c, False, False, 0)
+        self.inst_cards.append((("%s %s %s flathub" % (app["name"], app["summary"], app["pkg"])).lower(), c))
+
+    def flatpak_details(self, app):
+        lines = ["<b>%s</b>" % esc(app["name"])]
+        if app["summary"]:
+            lines.append(esc(app["summary"]))
+        lines.append("")
+        lines.append("From: %s (a Flatpak app, in its own sandbox)" % esc(source_label(app)))
+        lines.append("App ID: %s" % esc(app["pkg"]))
+        if app.get("version"):
+            lines.append("Version: %s" % esc(app["version"]))
+        if app.get("size"):
+            lines.append("Size: %s" % size_text(app["size"]))
+        lines.append("Installed for: %s" % ("you only" if app.get("installation") == "user" else "everyone on this computer"))
+        lines.append("Its settings and files: ~/.var/app/%s" % esc(app["pkg"]))
+        self.ask("\n".join(lines), [("Close", 0, None)], kind=Gtk.MessageType.INFO)
+
+    def remove_flatpak(self, app):
+        if not self.idle_check():
+            return
+        r = self.ask("<b>Uninstall %s?</b>\n\nYour settings and files for it (in ~/.var/app/%s) are kept. "
+                     "The runtimes no other app uses go with it." % (esc(app["name"]), esc(app["pkg"])),
+                     [("Cancel", 1, None), ("Uninstall", 0, "destructive-action")],
+                     kind=Gtk.MessageType.WARNING, default=1)
+        if r != 0:
+            return
+        own = app.get("installation") == "user"
+        self.run_task("Uninstalling %s…" % app["name"], flatpak_remove_steps(app),
+                      "%s is uninstalled." % app["name"],
+                      "Uninstalling %s failed. See the details for why." % app["name"],
+                      ping=not own, after=self.after_install)
+
     def show_folders(self, ov):
         clear(self.st_folders)
         folders = moved_folders(ov["moved"], self.user)
@@ -2427,7 +3163,8 @@ class AppCentre:
             return False
         self.up_sys_text.set_text(("%s available" % plural(len(rows), "update")) if rows
                                   else "No updates waiting")
-        self.up_all.set_sensitive(bool(rows))
+        self.up_counts["apt"] = len(rows)
+        self.up_all.set_sensitive(any(self.up_counts.values()))
         apps = {a["pkg"]: a for a in (self.overview or {}).get("apps") or []}
         # the apps people know first, then the rest of the system by name
         rows = sorted(rows, key=lambda r: (r["name"] not in apps, r["name"]))
@@ -2445,6 +3182,52 @@ class AppCentre:
             child.show_all()
         mark_last(self.up_sys_list)
         return False
+
+    def show_flatpak_updates(self, res):
+        """Flathub's part of Updates: a row per app with its own button; the
+        runtimes (shared bases) in one line, updated by Update all."""
+        clear(self.up_fp_list)
+        if isinstance(res, Exception):
+            apps, rows, err = [], [], res
+        else:
+            (apps, rows), err = res, None
+        for w in (self.up_fp_head, self.up_fp_text):      # (an error means there are apps)
+            w.set_visible(bool(apps) or err is not None)
+        if err is not None:
+            self.up_fp_text.set_text("Could not ask Flathub for updates: %s" % err)
+            self.up_counts["flatpak"] = 0
+            return False
+        if not apps:
+            self.up_counts["flatpak"] = 0
+            self.up_all.set_sensitive(any(self.up_counts.values()))
+            return False
+        names = {a["pkg"]: a for a in apps}
+        app_rows = [r for r in rows if not r["runtime"]]
+        runtimes = [r for r in rows if r["runtime"]]
+        self.up_fp_text.set_text(flatpak_updates_text(len(app_rows), len(runtimes)))
+        self.up_counts["flatpak"] = len(rows)
+        self.up_all.set_sensitive(any(self.up_counts.values()))
+        for r in sorted(app_rows, key=lambda r: (names.get(r["id"], {}).get("name") or r["id"]).lower()):
+            app = names.get(r["id"]) or {"name": r["id"], "icon": r["id"], "version": ""}
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            text.pack_start(label(app["name"], ellipsize=True, cls="kite-ac-row-title"), False, False, 0)
+            text.pack_start(label("%s → %s" % (app.get("version") or "?", r["version"] or "newer"),
+                                  ellipsize=True, cls="kite-ac-row-sub"), False, False, 0)
+            c = row_body(list_row(), app_image(app.get("icon") or r["id"], 32, "package-x-generic"), text,
+                         button("Update", self.update_flatpak, r["id"], app["name"]))
+            self.up_fp_list.pack_start(c, False, False, 0)
+        for child in self.up_fp_list.get_children():
+            child.show_all()
+        mark_last(self.up_fp_list)
+        return False
+
+    def update_flatpak(self, app_id, name):
+        if not self.idle_check():
+            return
+        self.run_task("Updating %s…" % name, [[KS, "flatpak-update", app_id]],
+                      "%s is updated." % name,
+                      "Updating %s failed. See the details for why." % name,
+                      after=lambda ok: (self.refresh(), self.refresh_updates()))
 
     # -------------------------------------------------------- actions --
     def idle_check(self):
@@ -2504,14 +3287,15 @@ class AppCentre:
 
     def app_row(self, r):
         """A row for a search result or a category list: icon, name, one line, Install or Installed."""
+        r = dict(r, pkg=r.get("pkg", r["name"]))
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        text.pack_start(label(r.get("title") or r["name"], ellipsize=True, cls="kite-ac-row-title"),
+        text.pack_start(titled(r.get("title") or r["name"], r if r.get("source") else None),  # (apt-cache rows: no source)
                         False, False, 0)
         text.pack_start(label(r["summary"], ellipsize=True, cls="kite-ac-row-sub"), False, False, 0)
         c = row_body(list_row(), app_image(r.get("icon") or r["name"], 32, "applications-other"), text,
                      badge("Installed", "installed") if r["installed"]          # read, not clicked
-                     else button("Install", self.install, r["name"]))
-        return clickable(c, self.open_page, dict(r, pkg=r.get("pkg", r["name"])))
+                     else button("Install", self.install_row, r))
+        return clickable(c, self.open_page, r)
 
     def install(self, pkg):
         if not self.idle_check():
@@ -2552,6 +3336,8 @@ class AppCentre:
         if not self.idle_check():
             return False
         path = os.path.abspath(path)
+        if is_flatpak_file(path):
+            return self.install_flatpak_file(path)
 
         def work():
             rc, out, err = run(["dpkg-deb", "-f", path] + list(DEB_FIELDS), env=C_ENV)
@@ -2609,6 +3395,33 @@ class AppCentre:
         self.run_task("%s %s…" % (doing, pkg), install_steps(path, self.user, *where, extra=flags),
                       "%s %s is installed." % (pkg, info.get("Version", "")),
                       "Installing %s failed. See the details for why." % pkg,
+                      after=self.after_install)
+        return False
+
+    def install_flatpak_file(self, path):
+        """A .flatpakref (an app on Flathub or another Flatpak source) or a
+        .flatpak bundle opened from Files or a download: what it is and
+        where it comes from, then kite-storage installs it for everyone."""
+        name = os.path.basename(path)
+        if not flatpak_present():
+            self.message("%s is a Flatpak app, and Flatpak is not installed." % name,
+                         "Update KiteOS (App Centre > Updates) to get it.")
+            return False
+        info = parse_flatpakref(read_text(path)) if path.lower().endswith(".flatpakref") else {}
+        if path.lower().endswith(".flatpakref") and not info.get("Name"):
+            self.message("%s cannot be opened as a Flatpak app." % name,
+                         "It has no [Flatpak Ref] part with the app's name.")
+            return False
+        markup, verb = flatpakref_question(info, name)
+        trusted = from_flathub(info.get("Url", ""))
+        if self.ask(markup, [("Cancel", 1, None), (verb, 0, "suggested-action")],
+                    kind=Gtk.MessageType.QUESTION if trusted else Gtk.MessageType.WARNING,
+                    default=0 if trusted else 1) != 0:
+            return False
+        title = info.get("Title") or info.get("Name") or name
+        self.run_task("Installing %s…" % title, [[KS, "flatpak-install", path]],
+                      "%s is installed." % title,
+                      "Installing %s failed. See the details for why." % title,
                       after=self.after_install)
         return False
 
@@ -2781,18 +3594,24 @@ class AppCentre:
         GLib.idle_add(self.progress_start, title)
         rc = 0
         for argv in steps:
-            rc = self.stream(["pkexec"] + argv)
-            if rc == 127 or (rc == 126 and ping):
-                # No polkit agent (or it went away): sudo with our password box.
-                env = dict(os.environ, SUDO_ASKPASS=self.self_path, KITE_ASKPASS="1")
-                self.log("No polkit agent answered; asking for the password with sudo.\n")
-                rc = self.stream(["sudo", "-A", "-E"] + argv, env)
+            # flatpak's own steps say how far they are (also inside Update
+            # all): the bar follows them; apt's lines never match
+            progress = FlatpakProgress()
+            if argv[:1] == [AS_USER]:              # your own installation: no root needed
+                rc = self.stream(argv[1:], progress=progress)
+            else:
+                rc = self.stream(["pkexec"] + argv, progress=progress)
+                if rc == 127 or (rc == 126 and ping):
+                    # No polkit agent (or it went away): sudo with our password box.
+                    env = dict(os.environ, SUDO_ASKPASS=self.self_path, KITE_ASKPASS="1")
+                    self.log("No polkit agent answered; asking for the password with sudo.\n")
+                    rc = self.stream(["sudo", "-A", "-E"] + argv, env, progress=progress)
             if rc != 0:
                 break
         GLib.idle_add(self.progress_finish, rc == 0, done_text if rc == 0 else fail_text, after,
                       rc == 126 and not ping)
 
-    def stream(self, argv, env=None):
+    def stream(self, argv, env=None, progress=None):
         self.log("$ %s\n" % " ".join(shlex.quote(a) for a in argv))
         try:
             p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -2800,9 +3619,20 @@ class AppCentre:
         except OSError as e:
             self.log("%s\n" % e)
             return 127
+        last = None
         for line in iter(p.stdout.readline, b""):
-            self.log(line.decode("utf-8", "replace"))
+            text = line.decode("utf-8", "replace")
+            self.log(text)
+            f = progress.feed(text) if progress is not None else None
+            if f is not None and f != last:
+                last = f
+                GLib.idle_add(self.set_fraction, f)
         return p.wait()
+
+    def set_fraction(self, f):
+        self.prog_bar.set_fraction(f)
+        self.prog_bar.show()
+        return False
 
     def log(self, text):
         GLib.idle_add(self.append_log, text)
@@ -2821,6 +3651,8 @@ class AppCentre:
         self.prog_spin.show()
         self.prog_spin.start()
         self.prog_close.hide()
+        self.prog_bar.hide()
+        self.prog_bar.set_fraction(0.0)
         self.prog_exp.set_expanded(False)
         self.prog.set_reveal_child(True)
         return False
@@ -2829,6 +3661,7 @@ class AppCentre:
         self.busy = None
         self.prog_spin.stop()
         self.prog_spin.hide()
+        self.prog_bar.hide()
         if cancelled:
             text = "Cancelled; nothing was changed."
         self.prog_icon.set_from_icon_name("emblem-ok-symbolic" if ok else "dialog-error-symbolic",

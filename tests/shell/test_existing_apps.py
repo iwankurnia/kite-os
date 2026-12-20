@@ -161,6 +161,9 @@ class _Comp:
     def get_pkgnames(self):
         return [self.pkg] if self.pkg else []
 
+    def get_bundles(self):
+        return []                 # Debian's: no Flatpak bundle (test_app_centre_flathub.py has Flathub's)
+
     def get_name(self):
         return self.name
 
@@ -256,6 +259,7 @@ def test_app_centre_search_asks_apt_what_can_be_installed(monkeypatch):
     comps = [_Comp("org.a.One", "one"), _Comp("org.a.Two", "two"), _Comp("org.a.Three", "three")]
     monkeypatch.setattr(ac, "catalogue_search", lambda term: comps)
     monkeypatch.setattr(ac, "installed_packages", lambda: {"three"})
+    monkeypatch.setattr(ac, "flatpak_installed_ids", lambda: set())
     seen = []
 
     def fake_run(argv, **k):
@@ -264,7 +268,7 @@ def test_app_centre_search_asks_apt_what_can_be_installed(monkeypatch):
     monkeypatch.setattr(ac, "run", fake_run)
     apps, tech = ac.collect_search("x")
     assert [r["pkg"] for r in apps] == ["one", "three"] and tech == []
-    assert seen == [["apt-cache", "policy", "one", "two", "three"]]      # one call, not one per app
+    assert seen == [["apt-cache", "policy", "one", "two"]]      # one call, not one per app (installed ones need none)
 
 
 def test_app_centre_home_prefers_the_catalogue(monkeypatch):
