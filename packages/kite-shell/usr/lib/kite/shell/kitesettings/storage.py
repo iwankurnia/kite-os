@@ -746,14 +746,15 @@ def flatpak_available(tool=None, which=shutil.which):
 
 def flatpak_unused_size(tool=None):
     """Bytes the unused Flatpak runtimes take (kite-storage
-    flatpak-unused-size), 0 when unknown."""
+    flatpak-unused-size); None when the tool cannot say (an older App
+    Centre without that command): the clean-up is then not offered."""
     rc, out = util.run([tool or KITE_STORAGE, "flatpak-unused-size"], timeout=120)
     if rc != 0:
-        return 0
+        return None
     try:
         return max(0, int(out.strip().split()[-1]))
     except (ValueError, IndexError):
-        return 0
+        return None
 
 
 def flatpak_clean(tool=None):

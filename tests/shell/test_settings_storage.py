@@ -338,7 +338,9 @@ def test_flatpak_only_with_the_tool_and_flatpak(sandbox):
     assert S.flatpak_available(str(tool), which=lambda _n: "/usr/bin/flatpak")
     assert S.flatpak_unused_size(str(tool)) == 123456789
     tool.write_text("#!/bin/sh\necho oops\n")
-    assert S.flatpak_unused_size(str(tool)) == 0
+    assert S.flatpak_unused_size(str(tool)) is None
+    tool.write_text("#!/bin/sh\necho unknown command >&2\nexit 2\n")
+    assert S.flatpak_unused_size(str(tool)) is None
 
 
 def test_apt_clean_helper_and_policy():
