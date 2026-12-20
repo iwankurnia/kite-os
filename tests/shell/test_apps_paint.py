@@ -940,3 +940,108 @@ def test_ribbon_folds_as_a_widget():
 def gc_collect():
     import gc
     gc.collect()
+
+
+# ------------------------------------- memory: sizes checked before decoding --
+def _huge_png(path, width=25000, height=25000):
+    """A 3 KB PNG that says WIDTH x HEIGHT (rows of zeros, highly compressed):
+    the kind of file that would take the app host down if it were decoded."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+    comp = zlib.compressobj(9)
+    data = comp.compress((b"\x00" + bytes(width * 3)) * 40) + comp.flush(zlib.Z_SYNC_FLUSH)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", data) + chunk(b"IEND", b""))
+
+
+def test_a_huge_picture_is_refused_before_it_is_decoded(tmp_path, monkeypatch):
+    from kitepaint import window
+    path = str(tmp_path / "bomb.png")
+    _huge_png(path)
+    assert os.path.getsize(path) < 10000
+
+    def decoded(*_a):
+        raise AssertionError("the picture was decoded")
+    monkeypatch.setattr(window.GdkPixbuf.Pixbuf, "new_from_file", decoded)
+    with pytest.raises(ValueError, match="megapixels"):
+        window.load_picture(path)
+
+
+def test_a_picture_within_the_limit_still_opens(tmp_path):
+    from kitepaint import window
+    s = raster.new_surface(30, 20, "#ED1C24")
+    path = str(tmp_path / "small.png")
+    s.write_to_png(path)
+    pb = window.load_picture(path)
+    assert (pb.get_width(), pb.get_height()) == (30, 20)
+
+
+def test_pixel_limit_follows_the_memory(tmp_path):
+    chromebook = 3884108 * 1024                       # MemTotal of the 4 GB Chromebook
+    assert core.pixel_limit(chromebook) == chromebook // 64
+    assert 61 * 10 ** 6 < core.pixel_limit(chromebook) < 63 * 10 ** 6     # about 7880 x 7880, 248 MB
+    assert core.pixel_limit(7914000 * 1024) == core.PIXELS_CAP              # 8 GB: the 100 Mpx cap
+    assert core.pixel_limit(512 * 1024 ** 2) == core.PIXELS_MIN
+    p = tmp_path / "meminfo"
+    p.write_text("MemTotal:        3884108 kB\nMemAvailable:    1000000 kB\n")
+    assert core.mem_info("MemTotal", str(p)) == 3884108 * 1024
+    assert core.mem_info("MemAvailable", str(p)) == 1024000000
+    assert core.mem_info("Nope", str(p)) is None
+    assert core.fits(8000, 7000, limit=56 * 10 ** 6) and not core.fits(8000, 7001, limit=56 * 10 ** 6)
+    assert "62 megapixels" in core.too_large(25000, 25000, limit=62 * 10 ** 6)
+
+
+def test_pastes_never_grow_the_canvas_past_the_limit():
+    lim = 10 ** 6
+    assert core.paste_plan(800, 500, 300, 200, lim) == "inside"
+    assert core.paste_plan(800, 500, 900, 600, lim) == "ask"
+    assert core.paste_plan(800, 500, 1001, 1000, lim) == "refuse"           # the picture itself
+    # 20000 x 10 onto 10 x 20000: each is small, the canvas to hold both would be 400 Mpx
+    assert core.paste_plan(10, 20000, 20000, 10, 50 * 10 ** 6) == "no-room"
+
+
+def test_canvas_handles_stop_at_the_limit(monkeypatch):
+    monkeypatch.setattr(core, "MAX_PIXELS", 10 ** 6)
+    w, h = core.canvas_drag(1000, 1000, "e", 5000, 0)
+    assert h == 1000 and w * h <= 10 ** 6
+    w, h = core.canvas_drag(1000, 500, "se", 9000, 9000)
+    assert w * h <= 10 ** 6 and w > 1000 and h > 500
+    assert core.canvas_drag(800, 600, "se", 10, 10) == (810, 610)
+
+
+def test_saving_checks_the_memory_it_needs():
+    assert core.save_extra_bytes(1000, 1000, False) == 4 * 10 ** 6
+    assert core.save_extra_bytes(1000, 1000, True) == 8 * 10 ** 6
+    assert core.save_has_room(1000, 1000, True, 8 * 10 ** 6)
+    assert not core.save_has_room(1000, 1000, True, 7 * 10 ** 6)
+    assert core.save_has_room(1000, 1000, True, None)                       # unknown: try
+
+
+def test_paint_code_checks_sizes_before_making_surfaces():
+    text = read(os.path.join(APPS, "kitepaint", "window.py"))
+    load = text[text.index("def load_picture"):text.index("def write_picture")]
+    assert load.index("get_file_info") < load.index("new_from_file")
+    assert "core.fits(pb.get_width(), pb.get_height())" in text[text.index("def got_image"):]
+    resize = text[text.index("def resize_dialog"):text.index("def properties_dialog")]
+    assert "if not core.fits(*result)" in resize and "not sel and" not in resize
+    canvas = read(os.path.join(APPS, "kitepaint", "canvas.py"))
+    paste = canvas[canvas.index("    def paste(self, pixels)"):]
+    assert paste.index("core.paste_plan") < paste.index("raster.canvas_size")
+
+
+def test_closing_while_a_save_runs_closes_after_it():
+    from kitepaint import window
+    said = []
+    fake = types_ns(closing=False, saving=True, close_after_save=False, say=said.append)
+    assert window.PaintWindow._delete(fake) is True          # stays open for now ...
+    assert fake.close_after_save is True                    # ... and closes when the save is done
+    assert said and "closes when it is done" in said[-1]
+
+
+def types_ns(**kw):
+    import types
+    return types.SimpleNamespace(**kw)

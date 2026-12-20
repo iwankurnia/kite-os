@@ -33,7 +33,7 @@ export KITE_UI_DIR=$PKG/usr/lib/kite/ui KITE_UI_CSS=$PKG/usr/share/kite/ui/kite-
 export KITE_UI_SHARE=$PKG/usr/share/kite/ui KITE_APPS_CSS=$PKG/usr/share/kite/apps/apps.css
 export KITE_PAINT_CSS=$PKG/usr/share/kite/apps/paint.css KITE_UI_CONTRAST_CSS=$PKG/usr/share/kite/ui/kite-ui-contrast.css
 export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman
-export KITE_APPHOST=0 NO_AT_BRIDGE=1
+export KITE_APPHOST=0 NO_AT_BRIDGE=1 GTK_A11Y=none
 unset WAYLAND_DISPLAY DISPLAY
 dbus-run-session -- cage -- python3 "$HERE/drive.py" "$OUT" "${PAINT_UI_ONLY:-}" >"$OUT/drive.log" 2>&1 || true
 line=$(grep -E '^[0-9]+ checks' "$OUT/drive.log" || echo "did not finish")

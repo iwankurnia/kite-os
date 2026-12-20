@@ -1117,8 +1117,10 @@ class Canvas(Gtk.Overlay):
             fl = self.floating
             old = fl.rect
             dx, dy = ix - op["start"][0], iy - op["start"][1]
-            fl.rect = core.drag_rect(op["rect"], op["handle"], round(dx), round(dy), 1,
-                                     keep_ratio=shift and len(op["handle"]) == 2)
+            new = core.drag_rect(op["rect"], op["handle"], round(dx), round(dy), 1,
+                                 keep_ratio=shift and len(op["handle"]) == 2)
+            if core.fits(math.ceil(new[2]), math.ceil(new[3])):
+                fl.rect = new           # a stretch stops at the pixel limit (Copy and Crop make it real)
             self.damage_image(core.union_rect(core.grow_rect(old, 2 / self.zoom), fl.rect), pad=HIT)
             self.notify("selection")
         elif kind == "shape-new":
@@ -1449,13 +1451,15 @@ class Canvas(Gtk.Overlay):
         """PIXELS as a floating selection at the top left of what is in view
         (Paint's place). A picture larger than the canvas asks whether the
         canvas should grow to hold it."""
+        pw, ph = pixels.get_width(), pixels.get_height()
+        plan = core.paste_plan(self.width, self.height, pw, ph)
+        if plan == "refuse":
+            return plan                     # the window says why; nothing is made of it
         self.commit_pending()
         self.set_tool("select")
-        pw, ph = pixels.get_width(), pixels.get_height()
-        if pw > self.width or ph > self.height:
-            if self.ask("enlarge"):
-                w, h = max(pw, self.width), max(ph, self.height)
-                self._whole("Canvas size", raster.canvas_size(self.surface, w, h, self.s["secondary"]))
+        if plan == "ask" and self.ask("enlarge"):
+            w, h = max(pw, self.width), max(ph, self.height)
+            self._whole("Canvas size", raster.canvas_size(self.surface, w, h, self.s["secondary"]))
         r = RULER if self.s["rulers"] else 0
         x, y = self.to_image(r, r)
         x = int(max(0, min(math.ceil(x), self.width - min(pw, self.width))))
@@ -1464,6 +1468,7 @@ class Canvas(Gtk.Overlay):
         self.floating = raster.Floating(pixels, (x, y, pw, ph), hole=None)
         self.area.queue_draw()
         self.notify("selection")
+        return plan
 
     # -- image commands (on the selection when there is one, as Paint) --
     def crop(self):

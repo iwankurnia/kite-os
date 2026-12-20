@@ -531,6 +531,36 @@ def scenario(win):
         win.print_picture(export=pdf)
         pump(200)
         check("printing draws the page (exported to a PDF)", os.path.isfile(pdf) and os.path.getsize(pdf) > 500)
+        # -- the pixel limit (made small here, so nothing big is allocated) --
+        messages = []
+        real_message = window_mod.kiteui.message
+        window_mod.kiteui.message = lambda parent, title, text=None, error=False: messages.append(title)
+        real_limit = core.MAX_PIXELS
+        core.MAX_PIXELS = 600000
+        try:
+            w0, h0 = c.width, c.height
+            check("paste of a picture over the limit is refused with a message",
+                  c.paste(raster.new_surface(1000, 1000, "#000000")) == "refuse" and c.floating is None
+                  and (win.paste_surface(raster.new_surface(1000, 1000)), messages[-1:])[1]
+                  == ["That picture is too large to paste"])
+            c.ask = lambda q: True
+            win.paste_surface(raster.new_surface(500, 1000, "#22B14C"))       # fits alone, not with the canvas
+            check("a paste the canvas cannot grow for is pasted without growing it",
+                  (c.width, c.height) == (w0, h0) and c.floating is not None and "cannot grow" in win.note.get_text())
+            win.choose_tool("pencil")
+            c.undo()
+            win.choose_tool("select")
+            mouse_drag(c, [c.to_view(10, 10), c.to_view(60, 60)])
+            orig = window_mod.dialogs.resize_and_skew
+            window_mod.dialogs.resize_and_skew = lambda *a: (5000, 5000, 0, 0)
+            win.resize_dialog()
+            window_mod.dialogs.resize_and_skew = orig
+            check("resizing a selection past the limit is refused", messages[-1] == "That is too large"
+                  and c.floating is None and c.region is not None)
+            win.choose_tool("pencil")
+        finally:
+            core.MAX_PIXELS = real_limit
+            window_mod.kiteui.message = real_message
         pen_stroke(c, [V(c, 10, 10), V(c, 60, 10)])
         asked = []
         window_mod.dialogs.ask_save = lambda parent, name: (asked.append(name), "cancel")[1]
@@ -598,12 +628,22 @@ def scenario(win):
         output(1366, 768, 1.0)
 
         benchmark(win)
-        win.canvas.history.clear()
-        win.canvas.saved.mark(win.canvas.history.token())
-        win.close()                         # nothing unsaved: it closes at once
-        pump(300)
-        check("the window closes and lets go of its timers", not win.get_visible()
-              and win.canvas.fill_job is None and win.canvas.airbrush_source == 0)
+        # closed while a save runs: it says so and closes once the save is done
+        target = os.path.join(tempfile.mkdtemp(dir=os.environ["HOME"]), "closing.png")
+        win._write(target, "png", rename=True)
+        check("a save is running", win.saving)
+        win.close()
+        pump(20)
+        check("closing during a save keeps the window and says it will close",
+              not win.saving or ("closes when it is done" in win.note.get_text() and win.get_visible()))
+        for _ in range(500):
+            if not win.saving:
+                break
+            pump(20)
+        pump(200)
+        check("the window closes once the save is done (and lets go of its timers)",
+              os.path.isfile(target) and not win.get_visible() and win.canvas.fill_job is None
+              and win.canvas.airbrush_source == 0)
     except Exception:
         traceback.print_exc()
         results.append(("scenario finished", False))

@@ -16,7 +16,38 @@ import random
 # ----------------------------------------------------------------- picture --
 DEFAULT_SIZE = (1152, 648)          # Windows 11 Paint's new picture
 MAX_SIDE = 20000                    # px; 20000 x 20000 is 1.6 GB, so the area is limited too
-MAX_PIXELS = 100 * 1000 * 1000      # 400 MB of pixels at most
+# Paint runs in the app host beside the other KiteOS apps: one picture may
+# take a 16th of the computer's memory (4 bytes a pixel), 16-100 megapixels.
+# The 4 GB Chromebook (MemTotal 3.9 GB): 62 Mpx, a 248 MB surface (7880 x
+# 7880); 8 GB: 100 Mpx (the cap), 400 MB. Opening one briefly needs about
+# twice that (the decoded file and the surface), saving a JPEG with see-through
+# parts three times (surface, flattened copy, pixbuf: the copy is let go
+# before the file is written).
+SURFACE_SHARE = 16
+PIXELS_MIN = 16 * 1000 * 1000
+PIXELS_CAP = 100 * 1000 * 1000
+
+
+def mem_info(key, meminfo="/proc/meminfo"):
+    """A /proc/meminfo value in bytes (MemTotal, MemAvailable), or None."""
+    try:
+        with open(meminfo, encoding="ascii") as f:
+            for line in f:
+                if line.startswith(key + ":"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def pixel_limit(total_bytes=None):
+    """The most pixels a picture may have on a computer with TOTAL_BYTES of memory."""
+    if total_bytes is None:
+        total_bytes = 4 * 1024 ** 3
+    return max(PIXELS_MIN, min(PIXELS_CAP, int(total_bytes) // (SURFACE_SHARE * 4)))
+
+
+MAX_PIXELS = pixel_limit(mem_info("MemTotal"))
 
 # ------------------------------------------------------------------ colours --
 # Windows Paint's palette, in its order (two rows of ten).
@@ -447,7 +478,22 @@ def canvas_drag(width, height, handle, dx, dy):
         w = width + dx
     if "s" in handle:
         h = height + dy
-    return (max(1, min(MAX_SIDE, int(round(w)))), max(1, min(MAX_SIDE, int(round(h)))))
+    w, h = max(1, min(MAX_SIDE, int(round(w)))), max(1, min(MAX_SIDE, int(round(h))))
+    if w * h > limit_of(None):
+        # never past the pixel limit: the dragged side(s) stop there
+        limit = limit_of(None)
+        if handle == "e":
+            w = max(1, limit // h)
+        elif handle == "s":
+            h = max(1, limit // w)
+        else:
+            k = math.sqrt(limit / float(w * h))
+            w, h = max(1, int(w * k)), max(1, int(h * k))
+    return (w, h)
+
+
+def limit_of(limit):
+    return MAX_PIXELS if limit is None else limit
 
 
 # -------------------------------------------------------- resize and skew --
@@ -811,8 +857,43 @@ def title_for(path, dirty):
     return ("*" if dirty else "") + name + " - Paint"
 
 
-def fits(width, height):
-    return 1 <= width <= MAX_SIDE and 1 <= height <= MAX_SIDE and width * height <= MAX_PIXELS
+def fits(width, height, limit=None):
+    """Whether a WIDTH x HEIGHT picture is allowed (checked BEFORE any
+    surface or pixbuf of that size is made)."""
+    limit = MAX_PIXELS if limit is None else limit
+    return 1 <= width <= MAX_SIDE and 1 <= height <= MAX_SIDE and width * height <= limit
+
+
+def too_large(width, height, limit=None):
+    """What Paint says about a picture that does not fit."""
+    limit = MAX_PIXELS if limit is None else limit
+    return ("The picture is %s × %s pixels. On this computer Paint works on pictures of up to %d megapixels "
+            "(and %s pixels a side)." % ("{:,}".format(int(width)), "{:,}".format(int(height)),
+                                         limit // 1000000, "{:,}".format(MAX_SIDE)))
+
+
+def paste_plan(canvas_w, canvas_h, pw, ph, limit=None):
+    """What a paste of a PW x PH picture does on a CANVAS_W x CANVAS_H
+    canvas: "refuse" (the picture itself is too large), "inside" (it fits
+    the canvas), "ask" (ask to enlarge the canvas to hold it) or "no-room"
+    (it is pasted, but the canvas may not grow that much)."""
+    if not fits(pw, ph, limit):
+        return "refuse"
+    if pw <= canvas_w and ph <= canvas_h:
+        return "inside"
+    return "ask" if fits(max(pw, canvas_w), max(ph, canvas_h), limit) else "no-room"
+
+
+def save_extra_bytes(width, height, flatten):
+    """Memory a save needs beside the picture itself: the pixbuf handed to
+    the encoder, and for JPEG/BMP with see-through parts the flattened copy
+    (let go before encoding, but alive while the pixbuf is made)."""
+    return width * height * 4 * (2 if flatten else 1)
+
+
+def save_has_room(width, height, flatten, available):
+    """True when AVAILABLE bytes (MemAvailable; None: unknown) hold a save."""
+    return available is None or save_extra_bytes(width, height, flatten) <= available
 
 
 # ------------------------------------------------------------------ closing --

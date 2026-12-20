@@ -54,11 +54,21 @@ def pixbuf_from_surface(surface):
 
 def load_picture(path):
     """The picture file PATH as a pixbuf (turned as its camera said). Runs
-    off the main loop; raises GLib.Error or ValueError."""
+    off the main loop; raises GLib.Error or ValueError.
+
+    Its size is read from the file's header first (get_file_info) and a
+    picture over core.MAX_PIXELS is refused before anything is decoded: a
+    small, highly compressed PNG can say 25000 x 25000, and decoding it in
+    the app host would let the OOM killer take every hosted app with it."""
+    info = GdkPixbuf.Pixbuf.get_file_info(path)
+    fmt, width, height = info[0], info[1], info[2]
+    if fmt is not None and width > 0 and height > 0 and not core.fits(width, height):
+        raise ValueError(core.too_large(width, height))
     pb = GdkPixbuf.Pixbuf.new_from_file(path)
-    pb = pb.apply_embedded_orientation() or pb
-    if not core.fits(pb.get_width(), pb.get_height()):
-        raise ValueError("The picture is too large (%d × %d pixels)." % (pb.get_width(), pb.get_height()))
+    if not core.fits(pb.get_width(), pb.get_height()):     # a header that said less than the file holds
+        raise ValueError(core.too_large(pb.get_width(), pb.get_height()))
+    if (pb.get_option("orientation") or "1") != "1":
+        pb = pb.apply_embedded_orientation() or pb          # the unturned copy goes at once
     return pb
 
 
@@ -94,6 +104,7 @@ class PaintWindow(kiteui.Window):
         self.fmt = None
         self.slot = 1
         self.saving = False
+        self.close_after_save = False
         self.closing = False
         self.message_source = 0
         self.canvas = canvas_mod.Canvas(settings, notify=self._notified, ask=self._ask)
@@ -589,9 +600,9 @@ class PaintWindow(kiteui.Window):
         out = dialogs.resize_and_skew(self, w, h, sel)
         if out:
             nw, nh, ax, ay = out
-            if not sel and not core.fits(*core.skew_size(nw, nh, ax, ay)):
-                kiteui.message(self, "That is too large", "A picture can have at most %d million pixels."
-                               % (core.MAX_PIXELS // 1000000), error=True)
+            result = core.skew_size(nw, nh, ax, ay)
+            if not core.fits(*result):      # the selection's new pixels too: a surface of that size is made
+                kiteui.message(self, "That is too large", core.too_large(*result), error=True)
                 return
             c.resize_skew(nw, nh, ax, ay)
 
@@ -645,6 +656,10 @@ class PaintWindow(kiteui.Window):
 
         def got_image(_clip, pb):
             if pb is not None:
+                if not core.fits(pb.get_width(), pb.get_height()):
+                    kiteui.message(self, "The picture on the clipboard is too large",
+                                   core.too_large(pb.get_width(), pb.get_height()), error=True)
+                    return
                 self.paste_surface(surface_from_pixbuf(pb))
                 return
             clip.request_uris(got_uris)
@@ -659,7 +674,13 @@ class PaintWindow(kiteui.Window):
         clip.request_image(got_image)
 
     def paste_surface(self, surface):
-        self.canvas.paste(surface)
+        result = self.canvas.paste(surface)
+        if result == "refuse":
+            kiteui.message(self, "That picture is too large to paste",
+                           core.too_large(surface.get_width(), surface.get_height()), error=True)
+        elif result == "no-room":
+            self.say("Pasted; the canvas cannot grow to %d × %d on this computer" % (
+                max(surface.get_width(), self.canvas.width), max(surface.get_height(), self.canvas.height)))
         self.sync_ui()
 
     def paste_from(self):
@@ -823,9 +844,18 @@ class PaintWindow(kiteui.Window):
         if self.saving:
             return
         surface = c.surface
-        if core.needs_flatten(fmt) and raster.has_transparency(surface):
-            surface = raster.flatten(surface)
-        pb = pixbuf_from_surface(surface)
+        flatten = core.needs_flatten(fmt) and raster.has_transparency(surface)
+        if not core.save_has_room(c.width, c.height, flatten, core.mem_info("MemAvailable")):
+            kiteui.message(self, "Not enough memory to save now",
+                           "Saving this picture needs about %d MB more. Close other apps and try again."
+                           % (core.save_extra_bytes(c.width, c.height, flatten) // 1000000), error=True)
+            return
+        if flatten:
+            flat = raster.flatten(surface)
+            pb = pixbuf_from_surface(flat)
+            del flat                        # only the pixbuf goes on to the encoder
+        else:
+            pb = pixbuf_from_surface(surface)
         token = c.history.token()
         quality = self.s["jpeg_quality"]
         self.saving = True
@@ -843,9 +873,18 @@ class PaintWindow(kiteui.Window):
             self._title()
             if then:
                 then()
+            closing = self.close_after_save and not c.dirty()     # nothing changed while it saved
+            if closing:
+                self.close_after_save = False
+                self.closing = True
+                self.destroy()
+            elif self.close_after_save:
+                self.close_after_save = False
+                self.say("Saved; something changed since, so the window stays open")
 
         def failed(e):
             self.saving = False
+            self.close_after_save = False
             self.say("")
             kiteui.message(self, "Paint could not save “%s”" % os.path.basename(path), _message(e), error=True)
             return False
@@ -901,6 +940,9 @@ class PaintWindow(kiteui.Window):
         if self.closing:
             return False
         if self.saving:
+            # closed while a save runs: close when it is done (not silently nothing)
+            self.close_after_save = True
+            self.say("Saving… the window closes when it is done")
             return True
         self.canvas.commit_pending()
         if not self.canvas.dirty():
