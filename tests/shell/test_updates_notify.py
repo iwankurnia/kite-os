@@ -282,6 +282,13 @@ def test_flatpak_parsers(uc):
         {"ref": GNOME, "version": "", "commit": NEW_GNOME, "runtime": True}]
     assert uc.parse_flatpak_list("%s\t%s\n%s\t%s\nOdd\tx\n" % (GIMP, OLD_GIMP, GNOME, OLD_GNOME)) == {
         GIMP: OLD_GIMP, GNOME: OLD_GNOME}
+    # flatpak list itself prints the ref without app/ or runtime/ (seen in
+    # the VM test of 2.7.1): still found by the full ref remote-ls gives
+    real = uc.parse_flatpak_list("org.gimp.GIMP/x86_64/stable\t%s\norg.gnome.Platform/x86_64/49\t%s\n" % (
+        OLD_GIMP, OLD_GNOME))
+    assert real[GIMP] == OLD_GIMP and real[GNOME] == OLD_GNOME
+    assert uc.still_waiting([{"ref": GIMP, "commit": NEW_GIMP}], real) == [{"ref": GIMP, "commit": NEW_GIMP}]
+    assert uc.still_waiting([{"ref": GIMP, "commit": OLD_GIMP}], real) == []
     assert uc.same_commit(NEW_GIMP, NEW_GIMP[:12]) and not uc.same_commit(NEW_GIMP, OLD_GIMP)
     assert not uc.same_commit("", "") and not uc.same_commit("abc", "abc")        # too short to tell
 

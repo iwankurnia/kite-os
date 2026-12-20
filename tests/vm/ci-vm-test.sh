@@ -436,7 +436,7 @@ sleep 8; shot 51-desktop
 # What the first-start setup left (the account was made there, not by the installer).
 has   "first start: the computer name and the account setup made" 'echo "host=$(hostname) groups=$(id -nG)"' "^host=$HOST groups=.*\\bsudo\\b"
 has   "first start: language and time zone set" 'echo "lang=$(sed -n "s/^LANG=//p" /etc/default/locale) zone=$(readlink /etc/localtime | sed "s#.*/zoneinfo/##")"' '^lang=[a-z]{2}_[A-Z]{2}\.UTF-8 zone=[A-Za-z]+/'
-lacks "first start: setup switched itself off (no pending flag, no sudo rule for its account)" 'ls /var/lib/kite/setup/pending /etc/sudoers.d/kite-setup 2>/dev/null' '.'
+lacks "first start: setup switched itself off (no pending flag, no sudo rule for its account)" 'ls /var/lib/kite/setup/pending /etc/sudoers.d/kite-setup 2>/dev/null' '/'
 has   "first start: signed in with the password through greetd, so the login keyring opens with it" 'ls ~/.local/share/keyrings/' 'login\.keyring'
 has   "installed: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf "/usr/lib/kite/shell/kite-shell( |\$)")"' '^wayfire=1 shell=1$'
 has   "installed: no failed services" 'n=$(systemctl --failed --no-legend --plain | grep -vc serial-getty); echo failed=$n; systemctl --failed --no-legend --plain' 'failed=0'
@@ -465,7 +465,7 @@ lacks "installed: the live system's automatic login and idle setting are gone" '
 has   "installed: the screen locks after a while and before sleep (kite-idle)" 'pgrep -a swayidle' 'swayidle -w .*timeout [0-9]+ /usr/bin/kite-lock .*before-sleep /usr/bin/kite-lock'
 has   "installed: the shell's polkit agent answers password prompts" 'grep -h "polkitagent: registered" ~/.cache/kite/shell.log' 'registered for session'
 lacks "installed: no XFCE, LightDM or picom" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" "xfce4*" xfwm4 "lightdm*" picom 2>/dev/null' '^ii '
-lacks "installed: the installer is gone from the installed system" 'ls -d /usr/lib/kite/installer /usr/bin/kite-install /usr/share/applications/kite-install.desktop /etc/xdg/autostart/kite-install-auto.desktop 2>/dev/null' '.'
+lacks "installed: the installer is gone from the installed system" 'ls -d /usr/lib/kite/installer /usr/bin/kite-install /usr/share/applications/kite-install.desktop /etc/xdg/autostart/kite-install-auto.desktop 2>/dev/null' '/'
 # The image lists cryptsetup(-initramfs) for encrypted installs; an
 # unencrypted one lets the installer's clean-up take them, as before
 # (/usr/lib/kite/installer/disk-encryption marks them automatic).
@@ -513,7 +513,7 @@ print(\"values=%d distinct=%d rises=%s last=%.2f\" % (len(got), len(set(got)), r
 import json, subprocess
 ref = "app/com.daidouji.oneko/x86_64/stable"
 active = subprocess.run(["flatpak", "list", "--system", "--columns=ref,active:f"], capture_output=True, text=True).stdout
-commit = [l.split("\t")[1] for l in active.splitlines() if l.startswith(ref + "\t")][0]
+commit = [l.split("\t")[1] for l in active.splitlines() if l.split("\t")[0] in (ref, ref.split("/", 1)[1])][0]
 def count(c):
     s = json.load(open("/var/lib/kite/updates.json"))
     s["flatpak"]["packages"] = [{"ref": ref, "name": "x", "version": "", "commit": c, "runtime": False}]
@@ -747,6 +747,8 @@ sudo mkdir -p /mnt/w /mnt/e
 sudo mount -t vfat /dev/nvme0n1p1 /mnt/e
 sudo mkdir -p /mnt/e/EFI/Microsoft/Boot /mnt/e/EFI/Boot
 echo kite-test | sudo tee /mnt/e/EFI/Microsoft/Boot/bootmgfw.efi >/dev/null
+# os-prober counts Windows only with its boot data (BCD) beside the boot manager
+echo kite-bcd | sudo tee /mnt/e/EFI/Microsoft/Boot/BCD >/dev/null
 sudo umount /mnt/e
 sudo mount -t ntfs-3g /dev/nvme0n1p3 /mnt/w
 sudo mkdir -p /mnt/w/Windows/System32 /mnt/w/Users/Tester/Documents
@@ -794,7 +796,9 @@ echo "MADE $(cat /dev/null)"; lsblk -no NAME,SIZE,FSTYPE /dev/nvme0n1' 300)
         cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/side-40-grub-menu.png" 2>/dev/null || shot side-40-grub-menu
         k keys "$VM" home; sleep 1; k keys "$VM" ret
         row PASS "Alongside Windows: the start-up menu offers Windows" "side-40-grub-menu.png"
-    else shot side-40-grub-menu; row FAIL "Alongside Windows: the start-up menu offers Windows" "not read (side-40-grub-menu.png)"; fi
+    else shot side-40-grub-menu; row FAIL "Alongside Windows: the start-up menu offers Windows" "not read (side-40-grub-menu.png)"
+         # the held countdown would never run out: start the first entry, KiteOS
+         k keys "$VM" home; sleep 1; k keys "$VM" ret; fi
     if k wait "$VM" 'right country|country or region' 600 --nudge >/dev/null; then row PASS "Alongside Windows: KiteOS starts from the menu into its first-start setup" ""
     else shot side-41-start; row FAIL "Alongside Windows: KiteOS starts from the menu into its first-start setup" "side-41-start.png"; fi
     k stop "$VM"

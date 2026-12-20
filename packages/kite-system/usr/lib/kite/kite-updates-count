@@ -194,12 +194,21 @@ def parse_flatpak_updates(text):
 
 
 def parse_flatpak_list(text):
-    """`flatpak list --columns=ref,active:f` -> {ref: the commit installed}"""
+    """`flatpak list --columns=ref,active:f` -> {ref: the commit installed}.
+    flatpak list prints a ref without its kind (ID/arch/branch), where
+    remote-ls prints app/ or runtime/ in front: such a ref is filed under
+    both, so either side looks it up by the full ref."""
     out = {}
     for line in text.splitlines():
         f = line.split("\t")
-        if len(f) >= 2 and f[0].count("/") == 3:
-            out[f[0].strip()] = f[1].strip()
+        if len(f) < 2:
+            continue
+        ref, commit = f[0].strip(), f[1].strip()
+        if ref.count("/") == 3:
+            out[ref] = commit
+        elif ref.count("/") == 2:
+            out.setdefault("app/" + ref, commit)
+            out.setdefault("runtime/" + ref, commit)
     return out
 
 
