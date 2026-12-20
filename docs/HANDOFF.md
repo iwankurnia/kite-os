@@ -4035,3 +4035,31 @@ then an independent review (three findings, all fixed in a66b839). Release notes
   Brave and Settings > Backup with a USB stick: "all works, release it". Before that, the plan was: the owner installs the CI-built
   kite-shell/kite-system/kite-storage, signs out and in, and tries Super+V, Super+., screen sharing in Brave, Settings
   > Backup with a USB stick and the "Updates are ready" card.
+
+## WhatsApp Business icon; web apps found in any browser profile (2026-12-20, released in KiteOS 2.6.1: kite-shell 2.1.67, plug-ins 0.5.39)
+
+Owner: "whatsapp business icon for kite-os". His WhatsApp Business is a Brave web app of web.whatsapp.com in a
+second profile (`--profile-directory=Default_2`, Name=WhatsApp Business), so it showed Brave's own picture: the
+theme only had `brave-<id>-Default`, and one address cannot tell WhatsApp from WhatsApp Business.
+- **Icon:** `whatsapp-business` in artwork/icons/kite-icons.py: the WhatsApp bubble and green with a round white B
+  (a stem and two arcs; a blocky B from STROKES was tried first and dropped after the preview). Judged at 16 to 96 px
+  on light and dark (rendered through GdkPixbuf: rsvg-convert is not on this laptop).
+- **Shell (kiteshell/appicon.py, 9a4e0c7):** a Brave/Chrome/Chromium/Edge/Vivaldi web-app picture
+  (`<browser>-<32 letters a-p>-<profile>`) asks the theme for the app's name as a slug first
+  ("WhatsApp Business" -> `whatsapp-business`), then the file name, then `<browser>-<id>-Default`; a hicolor hit does
+  not count. Any other picture: file name only, as before. Side effect, accepted by the owner: a web app named like a
+  KiteOS app ("Music") gets that app's drawing. Checked on his launchers: WhatsApp and YouTube Music keep the same
+  pictures (now by name), WhatsApp Business gets the new one.
+- **Plug-ins (d9b3c05):** the same order in the window switcher, Task view and title bars: new
+  compositor/kite-wayfire/src/kite-web-icon.hpp (pure, meson test `web-icon`), used by app_icon() in kite-preview.hpp.
+  Not compiled on this laptop (no g++); build-compositor.yml run 50607348944 on wip/web-app-icons: green, meson test
+  17 of 17 (web-icon included), no warnings.
+- **Shipping:** kite-shell 2.1.67 (theme + appicon.py) depends on kite-wayfire-plugins >= 0.5.39. No migration: the
+  theme and lookups are read at start; the plug-in change needs a sign-out and in.
+- **Battery:** nothing runs; up to two more icon look-ups per web app, once (the plug-ins cache per app).
+- **Checked:** tests/shell/test_appicon.py and test_icons_theme.py 21 passed. The full `pytest tests/shell` run
+  ends at about 95 % with exit 1 and no summary when it reaches test_touch_cancel_heals.py; 98684b8 does the same,
+  and the file passes 5/5 alone: an earlier test's left-over GTK state, not this change (a separate session was
+  suggested to find it).
+- **Release:** the owner said "release them" after the plug-in build; notes docs/release-notes/2.6.1.md.
+- **Not tried:** the installed shell and plug-ins on his machine (Start, taskbar, window switcher, Task view).
