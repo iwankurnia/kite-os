@@ -4345,6 +4345,14 @@ changing any of this.
   10 min; a computer woken without input goes back to sleep. kite-idle-sleep stays only for sessions that were
   running when kite-shell updated (their old swayidle calls it): remove it after 2027-02, with swayidle from
   kite-shell's Depends. `kite-powerd --status` shows State, OnBattery, Plan and Holders (the VM test uses it).
+  Two independent reviews were fixed before release (notes: "After the independent reviews"): the daemon connects
+  to the compositor before taking its bus names and never runs on without it (5 s first roundtrip); the guard is
+  bound to its compositor's socket (inode + ctime) and never restarts into a new session; the newest session daemon
+  takes the names over (a leftover exits 3), a daemon without Wayland never does; the before-sleep delay is released
+  only for the sleep it was taken for (backstop min(InhibitDelayMaxSec − 0.5 s, 15 s)); after a crash the idle
+  timeline starts fresh (never restored) and holds come back only if saved ≤ 30 s ago in the same boot (portal holds
+  never); a bad holds file is deleted, never crash-looped on; the guard gives up after 8 short runs or 10 crashes an
+  hour, then undims and removes the holds file; a compositor that does not answer (status 4) is retried, not counted.
 - **2. One keep-alive API** on `org.kiteos.Power1` (/org/kiteos/Power1): KeepScreenOn(app_id, reason)->u,
   StayAwake, WakeAt (fires on waking if its time passed: waking a sleeping computer needs root), Release(u),
   ListHolders, Reload; properties State, Holders, OnBattery, Plan. Also `org.freedesktop.ScreenSaver`
