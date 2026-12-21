@@ -21,7 +21,6 @@ PKG = os.path.join(ROOT, "packages", "kite-shell")
 SHELL = os.path.join(PKG, "usr", "lib", "kite", "shell")
 BIN = os.path.join(PKG, "usr", "bin")
 GUARD = os.path.join(SHELL, "kite-shell-guard")
-IDLE_GUARD = os.path.join(SHELL, "kite-idle-guard")
 sys.path.insert(0, SHELL)
 sys.path.insert(0, HERE)
 
@@ -214,55 +213,91 @@ def test_guards_see_a_crashed_compositor_by_its_lock_file(tmp_path):
         assert subprocess.run(["sh", GUARD], env=env, timeout=30).returncode == 0
         assert counter.read_text().strip() == "1"                 # its socket is left, but it is gone
         idle, idle_runs = counting_shell(tmp_path, ["kill -SEGV $$"])
-        idle_env = dict(env, KITE_IDLE_BIN=idle)
+        idle_env = dict(env, KITE_POWERD_CHILD=idle)
+        powerd = [sys.executable, os.path.join(SHELL, "kite-powerd")]
         (tmp_path / "runs").unlink()
-        assert subprocess.run([IDLE_GUARD], env=idle_env, timeout=30).returncode == 0
+        assert subprocess.run(powerd, env=idle_env, timeout=30).returncode == 0
         assert idle_runs.read_text().strip() == "1"
         comp.hold()
         (tmp_path / "runs").unlink()
-        assert subprocess.run([IDLE_GUARD], env=idle_env, timeout=30).returncode == 0
+        assert subprocess.run(powerd, env=idle_env, timeout=30).returncode == 0
         assert idle_runs.read_text().strip() == "2"               # alive: the crash is followed by a start
     finally:
         comp.close()
 
 
-# --------------------------------------------------------- kite-idle-guard --
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
-def test_idle_guard_restarts_a_crashed_watcher_but_not_a_stopped_one(tmp_path):
-    idle, counter = counting_shell(tmp_path, ["kill -SEGV $$", "kill -KILL $$", "kill -TERM $$"])
-    env = dict(os.environ, KITE_IDLE_BIN=idle, XDG_CACHE_HOME=str(tmp_path / "cache"),
+# ------------------------------------------------- kite-powerd's own guard --
+POWERD = os.path.join(SHELL, "kite-powerd")
+
+
+def powerd_env(tmp_path, child, **extra):
+    env = dict(os.environ, KITE_POWERD_CHILD=child, XDG_CACHE_HOME=str(tmp_path / "cache"),
                XDG_RUNTIME_DIR=str(tmp_path), WAYLAND_DISPLAY="", KITE_GUARD_BACKOFF="1")
-    assert subprocess.run([IDLE_GUARD], env=env, timeout=30).returncode == 0
-    assert counter.read_text().strip() == "3"           # two crashes; SIGTERM (Settings' restart) is on purpose
+    env.update(extra)
+    return env
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX")
+def test_powerd_guard_restarts_a_crashed_daemon_but_not_a_stopped_one(tmp_path):
+    child, counter = counting_shell(tmp_path, ["kill -SEGV $$", "kill -KILL $$", "kill -TERM $$"])
+    assert subprocess.run([sys.executable, POWERD], env=powerd_env(tmp_path, child), timeout=60).returncode == 0
+    assert counter.read_text().strip() == "3"           # two crashes; SIGTERM is on purpose
     crashes = lines(tmp_path / "cache" / "kite" / "shell-crash.log")
     assert len(crashes) == 2 and "signal 11" in crashes[0] and "signal 9" in crashes[1]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
-def test_idle_guard_gives_up_on_a_watcher_that_cannot_run(tmp_path):
-    idle, counter = counting_shell(tmp_path, ["exit 1"] * 9)
-    env = dict(os.environ, KITE_IDLE_BIN=idle, XDG_CACHE_HOME=str(tmp_path / "cache"),
-               XDG_RUNTIME_DIR=str(tmp_path), WAYLAND_DISPLAY="", KITE_GUARD_BACKOFF="1", KITE_IDLE_GIVE_UP="3")
-    assert subprocess.run([IDLE_GUARD], env=env, timeout=30).returncode == 1
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX")
+def test_powerd_guard_gives_up_on_a_daemon_that_cannot_run(tmp_path):
+    child, counter = counting_shell(tmp_path, ["exit 1"] * 9)
+    env = powerd_env(tmp_path, child, KITE_POWERD_GIVE_UP="3")
+    assert subprocess.run([sys.executable, POWERD], env=env, timeout=60).returncode == 1
     assert counter.read_text().strip() == "3"
     assert "left stopped" in lines(tmp_path / "cache" / "kite" / "shell-crash.log")[-1]
-    # nothing to watch (status 0): one start
-    (tmp_path / "runs").unlink()
-    idle, counter = counting_shell(tmp_path, ["exit 0"])
-    env["KITE_IDLE_BIN"] = idle
-    assert subprocess.run([IDLE_GUARD], env=env, timeout=30).returncode == 0
-    assert counter.read_text().strip() == "1"
+    # the compositor gone (status 0) or another daemon running (3): one start
+    for status in ("0", "3"):
+        (tmp_path / "runs").unlink()
+        child, counter = counting_shell(tmp_path, ["exit " + status])
+        assert subprocess.run([sys.executable, POWERD], env=powerd_env(tmp_path, child), timeout=30).returncode == 0
+        assert counter.read_text().strip() == "1"
 
 
-def test_settings_restarts_the_idle_watcher_as_a_part_of_the_desktop(tmp_path, monkeypatch):
-    """Settings (an app: its own scope, score 200) starts the idle guard
-    again with new times: through kite-run-app --desktop, never waiting on
-    the guard's output (it would hold a pipe open until the time limit)."""
+def test_powerd_backoff_as_the_old_guard():
+    guard = load_script("kite_powerd_guard", POWERD)
+    b = guard.Backoff(first_wait=10, give_up=8)
+    assert [b.wait_before_start(t) for t in (0, 1, 2)] == [0, 0, 0]
+    assert b.wait_before_start(3) == 10                 # the fourth start within a minute waits
+    assert b.wait_before_start(13) == 20 and b.wait_before_start(33) == 40     # each wait twice the last
+    assert b.wait_before_start(150) == 0                # a quiet minute: at once again
+    assert guard.Backoff().wait_before_start(500) == 0
+    b = guard.Backoff(give_up=3)
+    assert b.ended(128 + 15, 0, 1) == "stop" and b.ended(0, 0, 1) == "stop" and b.ended(3, 0, 1) == "stop"
+    assert [b.ended(1, 0, 1) for _ in range(3)] == ["again", "again", "give-up"]
+    b = guard.Backoff(give_up=3)
+    assert b.ended(139, 0, 5) == "again" and b.ended(139, 0, 500) == "again" and b.short == 0
+
+
+def test_settings_asks_the_power_daemon_to_reload(tmp_path, monkeypatch):
+    """New times from Settings: kite-powerd is asked to read idle.conf again
+    (it also watches the file); nothing is started while it answers."""
     from kitesettings import util
-    helper = script(tmp_path, "kite-idle-guard", "exit 0\n")
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-t")
-    monkeypatch.setenv("KITE_IDLE", helper)
+    asked, spawned = [], []
+    monkeypatch.setattr(util, "power_daemon_call", lambda m: asked.append(m) or True)
+    monkeypatch.setattr(util.subprocess, "run", lambda argv, **kw: spawned.append(argv))
+    assert util.restart_idle() is True
+    assert asked == ["Reload"] and spawned == []
+
+
+def test_settings_starts_the_power_daemon_in_a_session_from_before_it(tmp_path, monkeypatch):
+    """A session that began before kite-powerd still runs the old swayidle:
+    Settings ends it and starts kite-powerd as a part of the desktop, through
+    kite-run-app --desktop, never waiting on its output."""
+    from kitesettings import util
+    helper = script(tmp_path, "kite-powerd", "exit 0\n")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-t")
+    monkeypatch.setenv("KITE_POWERD", helper)
     monkeypatch.setenv("KITE_RUN_APP", os.path.join(SHELL, "kite-run-app"))
+    monkeypatch.setattr(util, "power_daemon_call", lambda m: False)
     ran, spawned = [], []
     monkeypatch.setattr(util, "run", lambda argv, **_k: ran.append(argv) or (0, ""))
 
@@ -273,18 +308,19 @@ def test_settings_restarts_the_idle_watcher_as_a_part_of_the_desktop(tmp_path, m
     assert util.restart_idle() is True
     assert ran == [["pkill", "-u", str(os.getuid()), "-x", "swayidle"]]
     argv, kw = spawned[0]
-    assert argv == ["setsid", "-f", os.path.join(SHELL, "kite-run-app"), "--desktop", "--id", "kite-idle-guard",
+    assert argv == ["setsid", "-f", os.path.join(SHELL, "kite-run-app"), "--desktop", "--id", "kite-powerd",
                     "--", helper]
     assert kw["stdout"] is subprocess.DEVNULL and kw["stderr"] is subprocess.DEVNULL
 
 
-def test_autostart_supervises_the_idle_watcher():
+def test_autostart_starts_the_power_daemon():
     autostart = load_script("kite_autostart_recovery", os.path.join(SHELL, "kite-autostart"))
-    idle = autostart.PARTS[1]
-    assert idle[0] == (autostart.IDLE_GUARD, [autostart.IDLE_GUARD])
-    assert idle[1][1] == ["/bin/sh", autostart.IDLE_GUARD]
-    assert idle[-1][1][0].endswith("/kite-idle")                # without the guard: the watcher itself
-    assert os.access(IDLE_GUARD, os.X_OK)
+    powerd = autostart.PARTS[1]
+    assert powerd[0] == (autostart.POWERD, [autostart.POWERD])
+    assert powerd[1][1] == ["/usr/bin/python3", autostart.POWERD]
+    assert os.access(POWERD, os.X_OK)
+    assert not os.path.exists(os.path.join(SHELL, "kite-idle")) and not os.path.exists(os.path.join(SHELL,
+                                                                                                    "kite-idle-guard"))
 
 
 # ---------------------------------------------------- kite-desktop-restart --
@@ -801,7 +837,7 @@ def test_task_manager_offers_restart_on_the_shell_row(world):
     # not from the administrator's window (root would restart nobody's shell)
     admin = {n: v for n, v in groups(kt, admin=True).items()}
     assert all(v["restart"] is None for v in admin.values())
-    assert "kite-idle-guard" in kt.DESKTOP_SHELL
+    assert "kite-powerd" in kt.DESKTOP_SHELL and "kite-idle-guard" in kt.DESKTOP_SHELL
 
 
 def test_task_manager_knows_scripts_by_their_name(tmp_path, monkeypatch):
@@ -812,8 +848,10 @@ def test_task_manager_knows_scripts_by_their_name(tmp_path, monkeypatch):
     mk(proc, 40, "systemd", 1, 1000, "/usr/lib/systemd/systemd", ["/usr/lib/systemd/systemd", "--user"])
     mk(proc, 90, "sh", 40, 1000, "/usr/bin/dash", ["/bin/sh", "/usr/lib/kite/shell/kite-shell-guard"])
     mk(proc, 100, "python3", 90, 1000, "/usr/bin/python3.13", ["/usr/bin/python3", "/usr/lib/kite/shell/kite-shell"])
-    mk(proc, 110, "kite-idle-guard", 40, 1000, "/usr/bin/dash", ["/bin/sh", "/usr/lib/kite/shell/kite-idle-guard"])
-    mk(proc, 111, "swayidle", 110, 1000, "/usr/bin/swayidle", ["swayidle", "-w"])
+    mk(proc, 110, "kite-powerd", 40, 1000, "/usr/bin/python3.13", ["/usr/bin/python3",
+                                                                   "/usr/lib/kite/shell/kite-powerd"])
+    mk(proc, 111, "kite-powerd", 110, 1000, "/usr/bin/python3.13", ["/usr/bin/python3",
+                                                                    "/usr/lib/kite/shell/kite-powerd"])
     mk(proc, 200, "mousepad", 100, 1000, "/usr/bin/mousepad", ["mousepad"])
     monkeypatch.setenv("KITE_PROC", proc)
     monkeypatch.setenv("KITE_APP_DIRS", str(tmp_path / "apps"))

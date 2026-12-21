@@ -173,21 +173,35 @@ def keys_chosen():
     return saved if saved in ("chromebook", "standard") else "auto"
 
 
-def restart_idle():
-    """Start the idle watcher (kite-idle, which becomes swayidle) again, so
-    new times from idle.conf count now. Only this account's watcher of this
-    session is stopped; nothing is started outside a KiteOS session."""
-    # kite-idle-guard starts kite-idle and starts it again after a crash; a
-    # swayidle ended by SIGTERM (below) is left alone by the old guard, which
-    # then exits, so exactly one guard runs afterwards
-    helper = os.environ.get("KITE_IDLE")
-    if not helper:
-        guard = "/usr/lib/kite/shell/kite-idle-guard"
-        helper = guard if os.access(guard, os.X_OK) else "/usr/lib/kite/shell/kite-idle"
-    if not os.environ.get("WAYLAND_DISPLAY") or not os.access(helper, os.X_OK):
+def power_daemon_call(method):
+    """Call METHOD (no arguments) on kite-powerd (org.kiteos.Power1); True
+    when it answered. Never starts anything."""
+    try:
+        from gi.repository import Gio
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        bus.call_sync("org.kiteos.Power1", "/org/kiteos/Power1", "org.kiteos.Power1", method, None, None,
+                      Gio.DBusCallFlags.NO_AUTO_START, 3000, None)
+        return True
+    except Exception:
         return False
+
+
+def restart_idle():
+    """Make new times from idle.conf count now. kite-powerd reads idle.conf
+    again by itself when it changes (a file monitor); this asks it to at once.
+    In a session that began before kite-powerd came (the old swayidle still
+    runs there until the next sign-in), it ends that watcher and starts
+    kite-powerd in its place. Nothing is started outside a KiteOS session."""
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        return False
+    if power_daemon_call("Reload"):
+        return True
+    helper = os.environ.get("KITE_POWERD", "/usr/lib/kite/shell/kite-powerd")
+    if not os.access(helper, os.X_OK):
+        return False
+    # the old kite-idle-guard leaves a swayidle ended by SIGTERM alone and exits
     run(["pkill", "-u", str(os.getuid()), "-x", "swayidle"], timeout=5)
-    # setsid -f: the watcher is nobody's child here, so it outlives Settings
+    # setsid -f: the daemon is nobody's child here, so it outlives Settings
     # and nothing waits to reap it. It is a part of the desktop, not of
     # Settings: kite-run-app --desktop takes it out of Settings' app scope
     # and gives it the desktop's out-of-memory score (0, not Settings' 200),
@@ -197,7 +211,7 @@ def restart_idle():
         cmd = [run_app, "--desktop", "--id", os.path.basename(helper), "--", helper]
     else:
         cmd = ["sh", "-c", 'echo 0 2>/dev/null >/proc/self/oom_score_adj; exec "$0"', helper]
-    # Not run(): its output pipe would be held open by the watcher, and
+    # Not run(): its output pipe would be held open by the daemon, and
     # waiting for it to close would only end with the time limit.
     try:
         return subprocess.run(["setsid", "-f"] + cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

@@ -1,7 +1,7 @@
 """When the lock screen may say "the screen is covered".
 
-`kite-lock` returns once the screen is covered, and `swayidle before-sleep`
-waits for that before the computer sleeps or hibernates. The compositor's
+`kite-lock` returns once the screen is covered, and kite-powerd (holding
+logind's sleep delay) waits for that before the computer sleeps or hibernates. The compositor's
 "locked" event (ext-session-lock-v1) is not enough for that: Wayfire sends it
 once the lock windows have been handed over, which can be before a frame
 showing them has reached the screen. The computer then went to sleep with

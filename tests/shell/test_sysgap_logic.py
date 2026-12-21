@@ -13,8 +13,7 @@ sys.path.insert(0, SHELL)
 
 from kiteshell import battery, idlepolicy, lid, power, secrets  # noqa: E402
 
-IDLE = os.path.join(SHELL, "kite-idle")
-HELPER_SCRIPT = os.path.join(SHELL, "kite-idle-sleep")
+HELPER_SCRIPT = os.path.join(SHELL, "kite-idle-sleep")       # kept for sessions from before kite-powerd
 
 
 # ---------------------------------------------------------------- power button
@@ -169,30 +168,15 @@ def test_power_source():
     assert idlepolicy.power_source(None, []) is False
 
 
-def run_idle(tmp_path, conf=None, power_mode=None):
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp_path),
-           "KITE_POWER_STATE": str(tmp_path / "power")}
-    if power_mode:
-        (tmp_path / "power").write_text(power_mode + "\n")
-    if conf is not None:
-        (tmp_path / ".config" / "kite").mkdir(parents=True, exist_ok=True)
-        (tmp_path / ".config" / "kite" / "idle.conf").write_text(conf)
-    return subprocess.run(["sh", IDLE, "--print"], env=env, stdout=subprocess.PIPE,
-                          universal_newlines=True).stdout.strip()
-
-
-def test_kite_idle_registers_each_sleep_time_once(tmp_path):
-    out = run_idle(tmp_path, "SLEEP_ON_BATTERY=900\nSLEEP_PLUGGED_IN=900\nDIM_ON_BATTERY=0\n")
-    assert out.count("kite-idle-sleep sleep 900") == 1 and " dim" not in out
-    out = run_idle(tmp_path, "SLEEP_ON_BATTERY=0\nSLEEP_PLUGGED_IN=3600\n")
-    assert "sleep 3600" in out and "sleep 1800" not in out
-    out = run_idle(tmp_path, "SLEEP_ON_BATTERY=2400\nSLEEP_PLUGGED_IN=1200\n")
-    assert out.index("sleep 1200") < out.index("sleep 2400")
-
-
-def test_kite_idle_order_dim_lock_sleep(tmp_path):
-    out = run_idle(tmp_path, power_mode="saving")
-    assert out.index(" dim ") < out.index("timeout 300 /usr/bin/kite-lock") < out.index("sleep 1800")
+def test_one_sensor_time_for_every_sleep_time():
+    """kite-powerd asks the compositor once, at the first stage; each source's
+    sleep time is a stage of its own (kite-idle registered each once)."""
+    from kiteshell import powerpolicy
+    plan = powerpolicy.make_plan(idlepolicy.settings("/nonexistent"), "ac")
+    assert plan.threshold() == 120 and (plan.lock, plan.sleep_battery, plan.sleep_plugged) == (600, 1800, 0)
+    conf = dict(idlepolicy.settings("/nonexistent"), SLEEP_ON_BATTERY=900, SLEEP_PLUGGED_IN=900, DIM_ON_BATTERY=0)
+    plan = powerpolicy.make_plan(conf, "saving")
+    assert plan.threshold() == 300 and plan.dim == 0 and plan.sleep_after(True) == plan.sleep_after(False) == 900
 
 
 def test_helper_help():

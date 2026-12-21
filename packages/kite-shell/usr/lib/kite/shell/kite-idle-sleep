@@ -1,6 +1,14 @@
 #!/usr/bin/python3
-"""kite-idle-sleep: what kite-idle's swayidle runs when the computer has been
-idle for a while. It starts, decides, acts and ends: nothing stays running.
+"""kite-idle-sleep: KEPT ONLY FOR A SESSION THAT BEGAN BEFORE kite-powerd.
+kite-powerd (kiteshell/powerd.py) now does all of this itself; nothing new
+calls this. A session that was already running when kite-shell was updated
+still has the old swayidle (from the retired kite-idle), which runs this
+until the next sign-in; without it that session would neither dim nor sleep
+when idle. Remove it in a release after 2027-02, once every computer has
+signed in again.
+
+What swayidle runs when the computer has been idle for a while. It starts,
+decides, acts and ends: nothing stays running.
 
   kite-idle-sleep sleep SECONDS   idle for SECONDS: hibernate (or suspend)
                                   if that is the time for the power source in

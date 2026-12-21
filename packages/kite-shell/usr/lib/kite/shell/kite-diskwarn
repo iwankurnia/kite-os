@@ -237,7 +237,7 @@ def warn(found):
 
 
 def live_session(cmdline_path="/proc/cmdline"):
-    """The live system (boot=live, as kite-idle checks): its writable room
+    """The live system (boot=live, as kite-powerd checks): its writable room
     is a small overlay by design, so "nearly full" means nothing there, and
     a card left on screen covered the installer's Next button (the 2.1.1
     VM test, 2026-12-08)."""

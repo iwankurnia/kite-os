@@ -85,7 +85,7 @@ fi
 
 # What runs as root: its own runtime folder and session bus, then the
 # installer. While it is open the screen is not dimmed or put to sleep for
-# being idle (logind's idle inhibitor also keeps kite-idle-sleep away). Sleep,
+# being idle (logind's idle inhibitor also keeps kite-powerd from sleeping it). Sleep,
 # the lid, the power button and a shutdown are held off by the installer
 # itself only while it writes to the disk (kiteinstaller/backend.py): an
 # install stopped half-way leaves a disk that starts nothing, and a resize cut
