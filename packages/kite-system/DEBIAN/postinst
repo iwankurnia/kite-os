@@ -85,7 +85,12 @@ case "$1" in
         mask_ctrl_alt_del
         keep_disk_encryption
         if [ -d /run/systemd/system ]; then
+            # (also runs the generators: kite-timers' shared housekeeping
+            # moments apply at once; timesyncd reads its new poll interval
+            # on a restart; journald's write-through interval applies from
+            # the next start, as restarting journald is not worth it)
             systemctl daemon-reload || true
+            systemctl try-restart systemd-timesyncd.service >/dev/null 2>&1 || true
             systemd-tmpfiles --create kite-memory.conf >/dev/null 2>&1 || true
             systemctl restart kite-zswap.service || true
             systemctl try-restart earlyoom.service || true
