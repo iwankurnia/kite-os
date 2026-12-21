@@ -253,6 +253,9 @@ class Engine:
         self.size = (choice.width, choice.height)
 
     def _play(self, transport):
+        if self.state != "negotiating" or self.session is None or self.session.ended:
+            log("PLAY ignored in state %s" % self.state)
+            return
         self.transport = transport
         try:
             self._start_capture()
@@ -288,7 +291,7 @@ class Engine:
     def _capture_running(self):
         if self.remember_encoder and self.encoder in media.ENCODERS:
             media.write_encoder_cache(self.encoder)
-        if self.state != "casting":
+        if self.state == "negotiating":
             self._set("casting")
 
     def _capture_failed(self, text, output, src, continue_from):

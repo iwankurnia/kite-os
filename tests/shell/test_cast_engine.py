@@ -578,3 +578,23 @@ def test_disconnect_has_a_deadline_and_quit_then_quits(tmp_path, monkeypatch):
         assert h.rfile.is_empty() and not os.path.exists(h.rfile.path)
     finally:
         h.close()
+
+
+def test_play_and_capture_start_do_nothing_once_disconnecting(tmp_path, monkeypatch):
+    """Review finding 4 (engine side): a late PLAY must not switch screens
+    off, and a capture that starts late must not turn Disconnecting back
+    into Casting."""
+    from kiteshell.cast import engine, rtsp as rtsp_mod
+    monkeypatch.setattr(engine, "DISCONNECT_DEADLINE", 3.0)
+    h = Harness(tmp_path, monkeypatch)
+    try:
+        h.cast("duplicate")
+        monkeypatch.setattr(rtsp_mod.SourceSession, "stop", lambda self: None)
+        h.cmd(cmd="disconnect")
+        applied = []
+        monkeypatch.setattr(h.eng.screens, "apply", lambda *a: applied.append(a) or ("X", (1, 1)))
+        h.eng._play({"rtp_port": 1, "rtcp_port": None})
+        h.eng._capture_running()
+        assert applied == [] and h.state()["state"] == "disconnecting"
+    finally:
+        h.close()
