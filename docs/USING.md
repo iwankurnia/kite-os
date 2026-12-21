@@ -379,6 +379,41 @@ in use; `kite-scale 1.5` (1, 1.25, 1.5, 1.75 or 2) sets your own, and
 `kite-scale auto` goes back to the one that suits the screen. Log out and in
 for every app to follow.
 
+## A wireless display (Cast)
+
+KiteOS can show its screen on a TV, a wireless display adapter or a Windows
+PC's **Wireless Display** app, over Miracast, as Windows does. Press
+**Super+K**, or open Quick settings and choose **Cast** (shown only when the
+computer's Wi-Fi can do Wi-Fi Direct; most Intel and many other Wi-Fi cards
+can). Turn on the display's screen mirroring first: TVs call it Screen
+mirroring, Screen share or Miracast.
+
+- **Pick the display** from the list. KiteOS connects to it straight over Wi-Fi
+  Direct, beside your normal Wi-Fi connection: you stay on the internet.
+- **Projection mode**, under the list:
+  - **Duplicate**: the same picture on both screens (the first choice).
+  - **Extend**: the display becomes a second screen to the right of yours;
+    move windows onto it as onto a screen with a cable.
+  - **Second screen only**: your own screen goes dark and only the display
+    shows a picture.
+  KiteOS remembers the mode you last used with each display.
+- **Sound** goes to the display while you cast, and back afterwards.
+- While casting, a cast sign sits in the tray; click it (or press Super+K)
+  to change the mode or **Disconnect**. Settings > Display shows the cast
+  screen under the display's name, and **Connect to a wireless display**.
+- Whatever ends the cast (Disconnect, the display turned off, Wi-Fi off, a
+  fault), your screens and sound come back as they were.
+- The screen stays on while you cast, but Sleep and the lid still work.
+
+Costs: nothing runs until you open Cast. While casting, the picture is
+encoded by the graphics chip where it can (a few per cent of one core on an
+Intel laptop, more with a lot of movement on screen), at 1080p, 30 pictures
+a second; in Battery saver 720p. Computers without hardware video encoding
+use 720p and noticeably more processor time.
+
+With the KiteOS Firewall on, it lets the display in on Wi-Fi Direct groups
+only (`p2p-*`), never on your normal network.
+
 ## Apps on an external disk
 
 Open **App Centre** (a pinned app, or from the menu). The sidebar has four pages
