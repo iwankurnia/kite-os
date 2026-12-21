@@ -153,7 +153,7 @@ k start "$VM" --iso "$ISO" --disk "$KITEVM_DIR/emmc.qcow2" || die "QEMU did not 
 # of v2026.12.1 found the live desktop). The frame the OCR matched is judged
 # and kept: a second read can come after the countdown ran out (a black
 # screen, run 50684985733), so read again only when that frame lacks an entry.
-MENU_OK=0 MENU= STOP0="$KITEVM_DIR/$VM.menu-held"
+MENU_OK=0; MENU=""; STOP0="$KITEVM_DIR/$VM.menu-held"
 rm -f "$STOP0"
 ( while [ ! -e "$STOP0" ]; do k keys "$VM" up >/dev/null 2>&1; sleep 1; done ) &
 PRESSER0=$!
