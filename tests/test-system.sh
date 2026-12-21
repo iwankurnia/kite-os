@@ -1695,6 +1695,85 @@ check "kite-install: no Wayland socket -> says so, exit 1, no installer" bash -c
 check "kite-install: sudo -E is gone (the user's environment is never handed to root)" bash -c \
     "! grep -v '^ *#' '$KI' | grep -q 'sudo -E'"
 
+echo "== kite-timers (Debian's housekeeping timers at shared moments)"
+KTG=$REPO/packages/kite-system/usr/lib/systemd/system-generators/kite-timers
+KT=$T/kite-timers; mkdir -p "$KT/units"
+for u in apt-daily apt-daily-upgrade dpkg-db-backup logrotate systemd-tmpfiles-clean fstrim e2scrub_all; do
+    printf '[Timer]\nOnCalendar=daily\n' > "$KT/units/$u.timer"
+done
+# 0x0123abcd % 360 = 37: the day moment at 10:37, the night one at 22:37
+echo 0123abcd456789ef0123456789abcdef > "$KT/machine-id"
+kt_run() { rm -rf "$KT/out"; KITE_MACHINE_ID=$1 KITE_UNIT_DIRS="$KT/units" sh "$KTG" "$KT/out" "$KT/early" "$KT/late"; }
+kt_run "$KT/machine-id"
+check "kite-timers: exits 0 and writes one drop-in per installed timer (7), none for absent ones" bash -c \
+    "[ \$(find '$KT/out' -name 60-kite-moment.conf | wc -l) = 7 ] && [ ! -e '$KT/out/man-db.timer.d' ]"
+check "kite-timers: the lists and the security updates at both moments, 12 hours apart" bash -c \
+    "for t in apt-daily apt-daily-upgrade; do f='$KT/out/'\$t.timer.d/60-kite-moment.conf
+       grep -qx 'OnCalendar=' \$f && grep -qx 'OnCalendar=\*-\*-\* 10:37:00' \$f && grep -qx 'OnCalendar=\*-\*-\* 22:37:00' \$f || exit 1; done"
+check "kite-timers: no random delay, the same accuracy and Persistent for every calendar timer" bash -c \
+    "for f in '$KT'/out/*/60-kite-moment.conf; do grep -qx 'RandomizedDelaySec=0' \$f && grep -qx 'AccuracySec=15min' \$f || exit 1; done
+     grep -qx 'Persistent=true' '$KT/out/logrotate.timer.d/60-kite-moment.conf'"
+check "kite-timers: backup, logrotate and the temporary files at the day moment only" bash -c \
+    "for t in dpkg-db-backup logrotate systemd-tmpfiles-clean; do f='$KT/out/'\$t.timer.d/60-kite-moment.conf
+       [ \$(grep -c '^OnCalendar=.' \$f) = 1 ] && grep -qx 'OnCalendar=\*-\*-\* 10:37:00' \$f || exit 1; done"
+check "kite-timers: the temporary files keep the run 15 min after the start, not Persistent" bash -c \
+    "f='$KT/out/systemd-tmpfiles-clean.timer.d/60-kite-moment.conf'; grep -qx 'OnBootSec=15min' \$f && grep -qx 'Persistent=false' \$f && grep -qx 'OnUnitActiveSec=' \$f && ! grep -q 'OnUnitActiveSec=1d' \$f"
+check "kite-timers: fstrim and e2scrub_all on Mondays at the day moment" bash -c \
+    "grep -qx 'OnCalendar=Mon \*-\*-\* 10:37:00' '$KT/out/fstrim.timer.d/60-kite-moment.conf' && grep -qx 'OnCalendar=Mon \*-\*-\* 10:37:00' '$KT/out/e2scrub_all.timer.d/60-kite-moment.conf'"
+echo ffffffff456789ef0123456789abcdef > "$KT/machine-id2"   # 4294967295 % 360 = 255: 14:15 and 02:15
+kt_run "$KT/machine-id2"
+check "kite-timers: another machine id, another time (14:15 and 02:15)" bash -c \
+    "grep -qx 'OnCalendar=\*-\*-\* 14:15:00' '$KT/out/apt-daily.timer.d/60-kite-moment.conf' && grep -qx 'OnCalendar=\*-\*-\* 02:15:00' '$KT/out/apt-daily.timer.d/60-kite-moment.conf'"
+echo 00000167456789ef0123456789abcdef > "$KT/machine-id3"   # 0x167 = 359: 15:59, the night one 03:59
+kt_run "$KT/machine-id3"
+check "kite-timers: the night moment wraps round midnight (15:59 -> 03:59)" bash -c \
+    "grep -qx 'OnCalendar=\*-\*-\* 15:59:00' '$KT/out/apt-daily.timer.d/60-kite-moment.conf' && grep -qx 'OnCalendar=\*-\*-\* 03:59:00' '$KT/out/apt-daily.timer.d/60-kite-moment.conf'"
+: > "$KT/empty"; echo uninitialized > "$KT/uninit"
+for bad_id in "$KT/none" "$KT/empty" "$KT/uninit"; do
+    kt_run "$bad_id"; rc=$?
+    check "kite-timers: no usable machine id ($(basename "$bad_id")) -> exit 0, Debian's times kept" bash -c "[ $rc = 0 ] && [ ! -e '$KT/out' ]"
+done
+check "kite-timers: no folder given -> exit 0, nothing written" sh "$KTG"
+if command -v systemd-analyze >/dev/null 2>&1; then
+    kt_run "$KT/machine-id"
+    check "kite-timers: systemd reads every calendar written" bash -c \
+        "grep -h '^OnCalendar=.' '$KT'/out/*/60-kite-moment.conf | sort -u | cut -d= -f2- | while read -r c; do systemd-analyze calendar \"\$c\" >/dev/null 2>&1 || exit 1; done"
+fi
+check "kite-timers: the generator is executable in the package" test -x "$KTG"
+for s in dpkg-db-backup logrotate; do
+    check "$s.service waits for the security updates at the shared moment (an order only)" bash -c \
+        "f='$REPO/packages/kite-system/usr/lib/systemd/system/$s.service.d/60-kite-moment.conf'; grep -qx 'After=apt-daily-upgrade.service' \$f && ! grep -Eq '^(Wants|Requires)=' \$f"
+done
+check "journald writes through every 15 minutes, the size limits kept" bash -c \
+    "f='$REPO/packages/kite-system/usr/lib/systemd/journald.conf.d/60-kite.conf'; grep -qx 'SyncIntervalSec=15min' \$f && grep -qx 'SystemMaxUse=64M' \$f"
+check "timesyncd asks the time server at most every four hours" grep -qx 'PollIntervalMaxSec=4h' \
+    "$REPO/packages/kite-system/usr/lib/systemd/timesyncd.conf.d/60-kite.conf"
+
+echo "== crash records from earlier starts (pstore)"
+KPS=$REPO/packages/kite-system/usr/lib/kite/kite-pstore-share
+PS=$T/pstore; mkdir -p "$PS/dmesg-efi-1766312345/001"
+printf 'Panic#1 Part1\n' > "$PS/dmesg-efi-1766312345/001/dmesg.txt"; chmod 0640 "$PS/dmesg-efi-1766312345/001/dmesg.txt"
+printf 'x' > "$PS/dmesg-efi-1766312345/001/dmesg-efi-176631234501001"; chmod 0600 "$PS/dmesg-efi-1766312345/001/dmesg-efi-176631234501001"
+printf 'Oops#1 Part1\n' > "$PS/dmesg-ramoops-0"; chmod 0600 "$PS/dmesg-ramoops-0"
+printf 'secret\n' > "$T/outside"; chmod 0600 "$T/outside"; ln -s "$T/outside" "$PS/link"
+KITE_PSTORE_GROUP=$(id -gn) sh "$KPS" "$PS"; rc=$?
+check "kite-pstore-share: exit 0, every record file 0640 for the group" bash -c \
+    "[ $rc = 0 ] && [ -z \"\$(find '$PS' -type f ! -perm 0640)\" ] && [ \$(find '$PS' -type f | wc -l) = 3 ]"
+check "kite-pstore-share: a link is not followed (the file behind it keeps 0600)" test "$(stat -c %a "$T/outside")" = 600
+check "kite-pstore-share: no folder, or a group that does not exist -> exit 0, nothing done" bash -c \
+    "sh '$KPS' '$T/no-such' && KITE_PSTORE_GROUP=kite-no-such-group sh '$KPS' '$PS'"
+check "systemd-pstore keeps the records as files and frees the firmware's space" bash -c \
+    "f='$REPO/packages/kite-system/usr/lib/systemd/pstore.conf.d/60-kite-pstore.conf'; grep -qx '\[PStore\]' \$f && grep -qx 'Storage=external' \$f && grep -qx 'Unlink=yes' \$f"
+check "systemd-pstore.service shares new records after archiving them (a failure ignored)" grep -qx \
+    'ExecStartPost=-/usr/lib/kite/kite-pstore-share' "$REPO/packages/kite-system/usr/lib/systemd/system/systemd-pstore.service.d/60-kite.conf"
+check "ramoops loads only where chromeos_pstore made its device" grep -qx \
+    'ACTION=="add", SUBSYSTEM=="platform", KERNEL=="ramoops", RUN{builtin}+="kmod load ramoops"' \
+    "$REPO/packages/kite-system/usr/lib/udev/rules.d/90-kite-pstore.rules"
+check "postinst enables systemd-pstore and shares records already archived" bash -c \
+    "f='$REPO/packages/kite-system/DEBIAN/postinst'; grep -q 'systemctl enable systemd-pstore.service' \$f && grep -q '/usr/lib/kite/kite-pstore-share' \$f"
+check "no record at every normal shutdown (always_kmsg_dump stays off)" bash -c \
+    "! grep -rq 'always_kmsg_dump' '$REPO/packages/kite-system/usr/lib/tmpfiles.d' '$REPO/packages/kite-system/etc/default/grub.d'"
+
 echo
 echo "system tests: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -586,3 +586,37 @@ def test_a_broken_settings_file_does_not_stop_clock(sandbox):
         json.dump({"snoozed": {"a3": "soon", "a4": {"until": "x"}}, "alarms": {"a": 1}}, f)
     data = cd.load()
     assert data["snoozed"] == {} and data["alarms"] == []
+
+
+# ---- feedbackd (kiteshell/feedback.py), where a computer has it ----
+class FakeFeedback:
+    def __init__(self):
+        self.asked, self.ended = [], []
+
+    def trigger(self, event, done=None, **kw):
+        self.asked.append((event, kw))
+        if done is not None:
+            done(42)
+        return True
+
+    def end(self, event_id):
+        self.ended.append(event_id)
+
+
+def test_a_ring_buzzes_quietly_and_importantly_while_it_rings():
+    fb, state = FakeFeedback(), {"buzz": 0}
+    assert clockring.buzz(fb, "alarm", 300, state) is True
+    assert fb.asked == [("alarm-clock-elapsed", {"profile": "quiet", "important": True, "timeout": 300})]
+    assert state["buzz"] == 42                                       # ended with the ring (EndFeedback)
+    clockring.buzz(fb, "timer", 0, state)
+    assert fb.asked[-1] == ("timeout-completed", {"profile": "quiet", "important": True, "timeout": 1})
+    assert clockring.buzz(None, "alarm", 300, {}) is False           # without feedbackd: nothing
+
+
+def test_the_clock_uses_the_shells_feedback_client(monkeypatch):
+    shell = os.path.join(PKG, "usr", "lib", "kite", "shell")
+    monkeypatch.setattr(clockring, "SHELL_DIR", shell)
+    fb = clockring.feedback_for(None)
+    assert fb is not None and fb.app_id == "org.kiteos.Clock"
+    ring = open(os.path.join(APPS, "kiteapps", "clockring.py"), encoding="utf-8").read()
+    assert 'fb.end(state["buzz"])' in ring and "buzz(fb, kind, seconds, state)" in ring

@@ -30,6 +30,7 @@ MODULES = ("wallpaper", "panel", "desktop", "notify", "osd", "start", "gestures"
 MODULES += ("cliphist", "emoji", "screenreader")     # Super+V, Super+., the screen reader (2026-12-19)
 MODULES += ("indexer",)     # Start's file search: the indexer with the session, paused in Battery saver (2026-12-20)
 MODULES += ("portal",)      # the exact accent for Flathub apps, through the settings portal (2026-12-21)
+MODULES += ("crashnotice",)  # after a kernel crash: one notification at sign-in, Report a problem (2026-12-21)
 FIRST = ("wallpaper", "panel")
 DEBUG = bool(os.environ.get("KITE_SHELL_DEBUG"))
 # How the process ends, for kite-shell-guard: any end is followed by a new

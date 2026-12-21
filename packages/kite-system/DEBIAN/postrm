@@ -20,6 +20,11 @@ case "$1" in
         fi
         ;;
 esac
+# The generator (kite-timers) has gone with the package: Debian's own timer
+# times come back with the next reload instead of the next start.
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
 if [ "$1" = purge ]; then
     # kite-power's record of what each sleep cost
     rm -f /var/lib/kite/sleep-log /var/lib/kite/sleep-pre
