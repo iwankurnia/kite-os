@@ -54,6 +54,13 @@ class _RegistryListener(ctypes.Structure):
     _fields_ = [("global_", _GLOBAL), ("global_remove", _REMOVE)]
 
 
+_DONE = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32)
+
+
+class _SyncListener(ctypes.Structure):
+    _fields_ = [("done", _DONE)]
+
+
 class _NotificationListener(ctypes.Structure):
     _fields_ = [("idled", _EVENT), ("resumed", _EVENT)]
 
@@ -82,6 +89,9 @@ class IdleClient:
                 ("wl_display_dispatch", ctypes.c_int, [ctypes.c_void_p]),
                 ("wl_display_dispatch_pending", ctypes.c_int, [ctypes.c_void_p]),
                 ("wl_display_roundtrip", ctypes.c_int, [ctypes.c_void_p]),
+                ("wl_display_prepare_read", ctypes.c_int, [ctypes.c_void_p]),
+                ("wl_display_read_events", ctypes.c_int, [ctypes.c_void_p]),
+                ("wl_display_cancel_read", None, [ctypes.c_void_p]),
                 ("wl_display_flush", ctypes.c_int, [ctypes.c_void_p]),
                 ("wl_display_get_error", ctypes.c_int, [ctypes.c_void_p]),
                 ("wl_proxy_get_version", ctypes.c_uint32, [ctypes.c_void_p]),
@@ -97,6 +107,7 @@ class IdleClient:
         self.iface_seat = ctypes.addressof(ctypes.c_void_p.in_dll(wl, "wl_seat_interface"))
         self.iface_compositor = ctypes.addressof(ctypes.c_void_p.in_dll(wl, "wl_compositor_interface"))
         self.iface_surface = ctypes.addressof(ctypes.c_void_p.in_dll(wl, "wl_surface_interface"))
+        self.iface_callback = ctypes.addressof(ctypes.c_void_p.in_dll(wl, "wl_callback_interface"))
 
         # The two protocols' interfaces, as wayland-scanner would write them.
         self._n_events = (_Message * 2)(_Message(b"idled", b"", None), _Message(b"resumed", b"", None))
@@ -115,9 +126,11 @@ class IdleClient:
                                            _Message(b"create_inhibitor", b"no", self._mgr_types))
         self.manager_iface = _Interface(INHIBIT_MANAGER, 1, 2, self._mgr_methods, 0, None)
 
-    def connect(self):
+    def connect(self, timeout=5.0):
         """Connect to $WAYLAND_DISPLAY and find the protocols. True when the
-        idle notifier is there (the inhibitor is optional)."""
+        idle notifier is there (the inhibitor is optional). Never waits more
+        than TIMEOUT seconds for a compositor that does not answer (one
+        shutting down); self.display is None then."""
         try:
             self._load()
         except (OSError, AttributeError, ValueError) as e:
@@ -158,14 +171,57 @@ class IdleClient:
         self._registry_listener = _RegistryListener(_GLOBAL(on_global), _REMOVE(lambda *_a: None))
         self.wl.wl_proxy_add_listener(registry, ctypes.byref(self._registry_listener), None)
         self._notification_listener = _NotificationListener(_EVENT(self._idled), _EVENT(self._resumed))
-        if self.wl.wl_display_roundtrip(self.display) < 0:
-            self.error = "the compositor closed the connection"
+        if not self.roundtrip(timeout):
             self.close()
             return False
         if not (self.notifier and self.seat):
             self.error = "the compositor has no ext-idle-notify-v1"
             return False
         return True
+
+    def roundtrip(self, timeout):
+        """wl_display_roundtrip with a time limit: a wl_display.sync, then
+        read until its callback is done. False on a broken connection or
+        when the compositor does not answer within TIMEOUT seconds."""
+        import select
+        import time
+        done = []
+        callback = self.marshal(ctypes.c_void_p(self.display), ctypes.c_uint32(0),       # wl_display.sync
+                                ctypes.c_void_p(self.iface_callback),
+                                ctypes.c_uint32(self.wl.wl_proxy_get_version(self.display)), ctypes.c_uint32(0),
+                                ctypes.c_void_p(None))
+        if not callback:
+            self.error = "the compositor closed the connection"
+            return False
+        self._sync_done = _SyncListener(_DONE(lambda *_a: done.append(True)))
+        self.wl.wl_proxy_add_listener(callback, ctypes.byref(self._sync_done), None)
+        end = time.monotonic() + timeout
+        ok = True
+        while not done:
+            while self.wl.wl_display_prepare_read(self.display) != 0:
+                if self.wl.wl_display_dispatch_pending(self.display) < 0:
+                    ok = False
+                    break
+            if not ok or done:
+                if not ok:
+                    break
+                self.wl.wl_display_cancel_read(self.display)
+                break
+            self.wl.wl_display_flush(self.display)
+            left = end - time.monotonic()
+            ready = select.select([self.wl.wl_display_get_fd(self.display)], [], [], max(0, left))[0] if left > 0 else []
+            if not ready:
+                self.wl.wl_display_cancel_read(self.display)
+                self.error = "the compositor did not answer within %g s" % timeout
+                ok = False
+                break
+            if self.wl.wl_display_read_events(self.display) < 0 \
+                    or self.wl.wl_display_dispatch_pending(self.display) < 0:
+                self.error = "the compositor closed the connection"
+                ok = False
+                break
+        self.wl.wl_proxy_destroy(callback)
+        return ok and bool(done)
 
     def _name_of(self, iface):
         if isinstance(iface, ctypes.c_void_p):
@@ -248,7 +304,8 @@ class IdleClient:
     def flush(self):
         if not self.display:
             return False
-        return self.wl.wl_display_flush(self.display) >= 0 or True
+        self.wl.wl_display_flush(self.display)          # EAGAIN (a full socket) is sent later
+        return True
 
     def close(self):
         if self.display:

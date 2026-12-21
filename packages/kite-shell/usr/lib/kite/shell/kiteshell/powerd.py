@@ -69,6 +69,17 @@ Also on the session bus, for apps that do not know KiteOS:
   nothing. CreateMonitor sessions get StateChanged (screensaver-active =
   the screen is locked; session-state 1, running).
 
+Restarts and sessions: the daemon connects to the compositor before it takes
+any bus name, and never runs on in a Wayland session without it (no answer
+within 5 s: status 1, and the guard looks again; gone: status 0). The newest
+daemon takes the names over (ALLOW_REPLACEMENT | REPLACE_EXISTING): one left
+over from an ended session ends on NameLost instead of keeping the next
+session's from running. After a crash the holds of callers still on the bus
+come back with their cookies ($XDG_RUNTIME_DIR/kite/powerd-holds.json), and
+so does an idle stretch of the same compositor (powerd-idle.json, its
+socket's inode): the timeline goes on, and a one-second notification tells
+when someone is back. A clean end removes both files.
+
 The live session (boot=live) never locks and never sleeps for being idle:
 no lock before sleep, no lock on logind's request; only the dim stays.
 
@@ -256,6 +267,11 @@ class Daemon:
         self.delay_asking = False
         self.lock_pid = None
         self.delay_backstop = 0
+        self.sleep_gen = 0
+        self.lock_waiters = []
+        self.pending_watch = None
+        self.probing = False
+        self.saved_state = None
         self.dimmer = Dimmer()
         self.live = idlepolicy.is_live(idlepolicy.read_cmdline())
         self.power_state = idlepolicy.read_power_state()
@@ -300,12 +316,24 @@ class Daemon:
         return idlepolicy.power_source(None, supplies)
 
     def start(self):
-        """Set everything up. False when another kite-powerd already runs."""
+        """Set everything up. None when running, else the exit status: GONE
+        (the compositor has gone), 1 (it is there but did not answer: try
+        again), ALREADY (another kite-powerd keeps the name)."""
         if self.session is None:
             self.session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        # The compositor first: a daemon of a session that is ending must not
+        # take the names and then live on without it.
+        if self.use_wayland and os.environ.get("WAYLAND_DISPLAY"):
+            status = self.connect_wayland()
+            if status is not None:
+                return status
+        elif self.use_wayland:
+            log("not a Wayland session: no idle timeline, only the keep-alive service")
         self.register()
         if not self.request_name(NAME, required=True):
-            return False
+            return ALREADY
+        self.session.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameLost",
+                                      "/org/freedesktop/DBus", NAME, Gio.DBusSignalFlags.NONE, self.on_name_lost)
         self.request_name(SCREENSAVER)
         self.request_name(PORTAL_NAME)
         plan = self.plan()
@@ -334,13 +362,28 @@ class Daemon:
                                                                lock_changed=True),
                                          lambda *_a: self.feed(self.machine.set_locked(False, self.clock()),
                                                                lock_changed=True))
-        if self.use_wayland:
-            self.connect_wayland()
-        if self.dimmer.dimmed():                     # a daemon before this one dimmed: put it back
-            self.dimmer.undim()
-        log("running: %s%s" % (self.describe(plan), ", live session" if self.live else ""))
+        restored = self.restore_state()
+        if self.dimmer.dimmed() and not (restored and self.machine.dimmed):
+            self.dimmer.undim()                  # a daemon before this one dimmed: put it back
+        self.restore_holds()
+        if self.client is not None and self.client.display:
+            self.wl_source = GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, self.client.fd(),
+                                                   GLib.IOCondition.IN | GLib.IOCondition.HUP
+                                                   | GLib.IOCondition.ERR, self.on_wayland)
+            if restored:
+                # Started again in the middle of an idle stretch: the timeline
+                # goes on, and a one-second notification tells when someone is
+                # back (a new notification only knows of idleness from now).
+                self.probing = True
+                self.client.watch(1)
+        log("running: %s%s%s" % (self.describe(plan), ", live session" if self.live else "",
+                                 ", idle stretch carried on" if restored else ""))
         self.feed(self.machine.start(self.clock()))
-        return True
+        return None
+
+    def on_name_lost(self, *_args):
+        log("another kite-powerd took over (a new session): ending")
+        self.quit(ALREADY)
 
     def describe(self, plan):
         return "lock %s, dim %s, sleep %s on battery / %s plugged in, screen off %s" % tuple(
@@ -358,7 +401,9 @@ class Daemon:
     def request_name(self, name, required=False):
         try:
             reply = self.session.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                                           "RequestName", GLib.Variant("(su)", (name, 4)),     # DO_NOT_QUEUE
+                                           "RequestName", GLib.Variant("(su)", (name, 7)),
+                                           # ALLOW_REPLACEMENT | REPLACE_EXISTING | DO_NOT_QUEUE: the newest
+                                           # daemon wins, so one left over from an ended session gives way
                                            GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, 5000, None)
             got = reply.unpack()[0] in (1, 4)          # primary owner, or already ours
         except GLib.Error as e:
@@ -370,19 +415,21 @@ class Daemon:
 
     # ---------------------------------------------------- the compositor --
     def connect_wayland(self):
-        if not os.environ.get("WAYLAND_DISPLAY"):
-            log("not a Wayland session: no idle timeline, only the keep-alive service")
-            return
+        """None when connected (with or without the idle protocol), else the
+        exit status: never run on in a Wayland session without the compositor."""
         from . import idlewl
         self.client = idlewl.IdleClient(self.on_idled, self.on_resumed)
-        if not self.client.connect():
+        if self.client.connect(timeout=5.0):
+            return None
+        if self.client.display:
             log("idle: %s; nothing dims, locks or sleeps for idleness" % self.client.error)
-            if not self.client.display:
-                self.client = None
-                return
-        self.wl_source = GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, self.client.fd(),
-                                               GLib.IOCondition.IN | GLib.IOCondition.HUP | GLib.IOCondition.ERR,
-                                               self.on_wayland)
+            return None
+        self.client = None
+        if compositor_there():
+            log("the compositor did not answer; ending, to be started again")
+            return 1
+        log("the compositor has gone: the session is over")
+        return GONE
 
     def on_wayland(self, _fd, condition):
         if condition & (GLib.IOCondition.HUP | GLib.IOCondition.ERR) or not self.client.dispatch():
@@ -400,7 +447,12 @@ class Daemon:
         self.feed(self.machine.idle(self.clock(), timeout or 0))
 
     def on_resumed(self):
+        self.probing = False
         self.feed(self.machine.active(self.clock()))
+        if self.pending_watch is not None and self.client is not None:
+            seconds, self.pending_watch = self.pending_watch[0], None
+            self.client.watch(seconds)
+        self.save_state()
 
     # -------------------------------------------------- logind and UPower --
     def watch_logind(self):
@@ -438,7 +490,11 @@ class Daemon:
         except GLib.Error as e:
             log("no delay inhibitor (%s): the lock screen may come after the sleep" % e.message)
 
-    def release_delay(self):
+    def release_delay(self, gen=None, fd=None):
+        """Let go of the delay inhibitor; with GEN and FD only if it is still
+        the one held for that sleep (not one taken again since)."""
+        if gen is not None and (gen != self.sleep_gen or fd != self.delay_fd or not self.machine.asleep):
+            return
         if self.delay_backstop:
             GLib.source_remove(self.delay_backstop)
             self.delay_backstop = 0
@@ -453,40 +509,42 @@ class Daemon:
             self.scheduler.check()                   # wake times that passed while asleep
 
     def lock_before_sleep(self):
-        if self.delay_fd < 0:
+        """PrepareForSleep(true): lock, and let go of the delay that was held
+        for this sleep once the lock screen is drawn. A kite-lock that answers
+        late (after the backstop, after waking) must not close the delay taken
+        again on waking: the release is tied to this sleep and this fd."""
+        self.sleep_gen += 1
+        gen, fd = self.sleep_gen, self.delay_fd
+        if fd < 0:
             self.lock("before sleep")
             return
-        pid = self.spawn_lock()
-        if pid is None:
-            self.release_delay()
-            return
-        # logind waits at most InhibitDelayMaxSec; let go a little before.
-        limit = 4500
+        # logind waits at most InhibitDelayMaxSec, then sleeps anyway: hold the
+        # delay that long at most (letting go earlier gains nothing).
+        limit = 5000
         try:
             usec = self.system.call_sync(LOGIND[0], LOGIND[1], "org.freedesktop.DBus.Properties", "Get",
                                          GLib.Variant("(ss)", (LOGIND[2], "InhibitDelayMaxUSec")),
                                          GLib.VariantType.new("(v)"), Gio.DBusCallFlags.NONE, 1000,
                                          None).unpack()[0]
-            limit = max(1000, min(25000, int(usec) // 1000 - 500))
+            limit = max(1000, min(120000, int(usec) // 1000))
         except (GLib.Error, TypeError, ValueError):
             pass
-        self.delay_backstop = GLib.timeout_add(limit, self.on_delay_backstop)
 
-        def done(child, status):
-            GLib.spawn_close_pid(child)
-            if self.lock_pid == child:
-                self.lock_pid = None
-            log("lock screen %s before sleep" % ("drawn" if os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
-                                                 else "not drawn (%s)" % status))
-            self.release_delay()
+        def finished(ok):
+            log("lock screen %s before sleep" % ("drawn" if ok else "not drawn"))
+            self.release_delay(gen, fd)
 
-        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, pid, done)
+        def backstop():
+            self.delay_backstop = 0
+            if self.sleep_gen == gen and self.delay_fd == fd:
+                log("the lock screen took too long; letting the sleep go on")
+            self.release_delay(gen, fd)
+            return False
 
-    def on_delay_backstop(self):
-        self.delay_backstop = 0
-        log("the lock screen took too long; letting the sleep go on")
-        self.release_delay()
-        return False
+        if self.spawn_lock(finished) is None:
+            self.release_delay(gen, fd)
+            return
+        self.delay_backstop = GLib.timeout_add(limit, backstop)
 
     def watch_upower(self):
         Gio.DBusProxy.new(self.system, Gio.DBusProxyFlags.DO_NOT_AUTO_START, None, UPOWER[0], UPOWER[1], UPOWER[2],
@@ -501,15 +559,15 @@ class Daemon:
         self.upower = proxy
         proxy.connect("g-properties-changed", self.on_upower_changed)
         if proxy.get_name_owner():
-            self.on_upower_changed(proxy, None, None)
+            self.on_upower_changed(proxy, None, None, first=True)
 
-    def on_upower_changed(self, proxy, _changed, _invalidated):
+    def on_upower_changed(self, proxy, _changed, _invalidated, first=False):
         battery = proxy.get_cached_property("OnBattery")
         lid = proxy.get_cached_property("LidIsClosed")
         now = self.clock()
         if battery is not None:
             was = self.machine.on_battery
-            self.feed(self.machine.set_battery(battery.unpack(), now))
+            self.feed(self.machine.set_battery(battery.unpack(), now, first=first))
             if was != self.machine.on_battery:
                 self.changed("OnBattery")
         if lid is not None:
@@ -560,6 +618,7 @@ class Daemon:
                 log("%s: %s" % (kind, e))
         if lock_changed:
             self.lock_changed()
+        self.save_state()
 
     def do_dim(self):
         self.dimmer.dim()
@@ -584,12 +643,16 @@ class Daemon:
         self.spawn([SHELL_CONFIG, "set", "idle", "dpms_timeout", str(int(value))])
 
     def do_watch(self, seconds):
+        """A new first-stage time. A new notification counts from when it is
+        made, so while idle (a charger plugged in flips the power mode and the
+        lock default with it) the idle stretch goes on with the one it has,
+        and the new one is made once someone is back."""
+        if self.machine.idle_since is not None or self.probing:
+            self.pending_watch = (seconds,)
+            return
+        self.pending_watch = None
         if self.client is not None:
             self.client.watch(seconds)
-        # A new notification counts from now: someone is likely there anyway
-        # (the times only change from Settings or the power mode).
-        if self.machine.idle_since is not None:
-            self.feed(self.machine.active(self.clock()))
 
     def do_inhibit(self, on):
         if self.client is not None and not self.client.inhibit(on) and on:
@@ -616,7 +679,11 @@ class Daemon:
         log("lock (%s)" % why)
         self.spawn_lock()
 
-    def spawn_lock(self):
+    def spawn_lock(self, done=None):
+        """Start kite-lock (or join the one already starting); DONE(ok) when
+        it returns. One child watch per process, with a list of callers."""
+        if done is not None:
+            self.lock_waiters.append(done)
         if self.lock_pid is not None:
             return self.lock_pid
         try:
@@ -624,15 +691,21 @@ class Daemon:
                                        | GLib.SpawnFlags.STDOUT_TO_DEV_NULL | GLib.SpawnFlags.STDERR_TO_DEV_NULL)
         except GLib.Error as e:
             log("kite-lock: %s" % e.message)
+            if done is not None:
+                self.lock_waiters.remove(done)
             return None
         self.lock_pid = pid
 
-        def reap(child, _status):
+        def reap(child, status):
             GLib.spawn_close_pid(child)
             if self.lock_pid == child:
                 self.lock_pid = None
+            waiters, self.lock_waiters = self.lock_waiters, []
+            ok = os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+            for waiter in waiters:
+                waiter(ok)
 
-        GLib.child_watch_add(GLib.PRIORITY_LOW, pid, reap)
+        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, pid, reap)
         return pid
 
     @staticmethod
@@ -779,14 +852,155 @@ class Daemon:
     def holds_changed(self):
         self.feed(self.machine.set_holds(self.registry.screen_on(), self.registry.stay_awake(), self.clock()))
         self.changed("Holders")
+        self.save_holds()
 
-    def wake_at(self, app_id, when, window, reason, sender):
+    # ------------------------------------------- carried over a restart --
+    @staticmethod
+    def state_dir():
+        return os.path.join(runtime_dir(), "kite")
+
+    @staticmethod
+    def boot_id():
+        try:
+            with open("/proc/sys/kernel/random/boot_id") as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+    def write_json(self, name, data):
+        """Atomically into $XDG_RUNTIME_DIR/kite (tmpfs: no disk write); None removes."""
+        import json
+        path = os.path.join(self.state_dir(), name)
+        try:
+            if data is None:
+                if os.path.exists(path):
+                    os.unlink(path)
+                return
+            os.makedirs(self.state_dir(), exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(data, f)
+            os.replace(tmp, path)
+        except OSError as e:
+            log("%s: %s" % (name, e))
+
+    def read_json(self, name):
+        import json
+        try:
+            with open(os.path.join(self.state_dir(), name)) as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) and data.get("boot_id") == self.boot_id() else None
+
+    def save_state(self):
+        if self.machine is None:
+            return
+        snap = self.machine.snapshot()
+        text = repr(snap)
+        if text == self.saved_state:
+            return
+        self.saved_state = text
+        self.write_json("powerd-idle.json", dict(snap, boot_id=self.boot_id(), compositor=self.compositor_id())
+                        if snap else None)
+
+    @staticmethod
+    def compositor_id():
+        """Which compositor this is (its socket's inode and change time): an
+        idle stretch carries over a restart, never into another session."""
+        display = os.environ.get("WAYLAND_DISPLAY") or ""
+        path = display if display.startswith("/") else os.path.join(runtime_dir(), display)
+        try:
+            st = os.stat(path)
+        except OSError:
+            return ""
+        return "%s:%d:%d" % (path, st.st_ino, int(st.st_ctime))
+
+    def restore_state(self):
+        data = self.read_json("powerd-idle.json")
+        if not data or self.client is None or not self.client.display:
+            return False
+        if not data.get("compositor") or data.get("compositor") != self.compositor_id():
+            return False
+        return self.machine.restore(data, self.clock())
+
+    def save_holds(self):
+        requests = {path: cookies for path, (_s, cookies, _r) in self.requests.items()}
+        self.write_json("powerd-holds.json", {"boot_id": self.boot_id(), "holds": self.registry.saved(),
+                                              "requests": requests} if self.registry.holds or requests else None)
+
+    def has_owner(self, name):
+        try:
+            return self.session.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                          "NameHasOwner", GLib.Variant("(s)", (name,)), GLib.VariantType.new("(b)"),
+                                          Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
+        except GLib.Error:
+            return False
+
+    def restore_holds(self):
+        """The holds of a daemon before this one (a crash), for the callers
+        still on the bus: a unique name is never given to another connection,
+        so one that is still there is the app that asked."""
+        data = self.read_json("powerd-holds.json")
+        if not data:
+            return
+        alive, restored = {}, {}
+        for item in data.get("holds", []):
+            if not isinstance(item, dict) or not isinstance(item.get("sender"), str):
+                continue
+            sender = item["sender"]
+            if sender not in alive:
+                alive[sender] = sender.startswith(":") and self.has_owner(sender)
+            if not alive[sender]:
+                continue
+            hold = self.registry.restore(item.get("cookie"), item.get("kind"), item.get("app_id"),
+                                         item.get("reason"), sender, item.get("due") or 0.0, item.get("window") or 0)
+            if hold is None:
+                continue
+            restored[hold.cookie] = hold
+            if hold.kind == "wake":
+                try:
+                    self.wake_at(hold.app_id, max(1, int(hold.due)), 0, hold.reason, sender, restore=hold)
+                except Exception as e:
+                    log("wake %d not carried over: %s" % (hold.cookie, e))
+                    self.registry.release(hold.cookie)
+                    continue
+            else:
+                self.mirror(hold)
+            self.watch_sender(sender)
+        for path, cookies in (data.get("requests") or {}).items():
+            holds = [restored[c] for c in cookies if c in restored]
+            if holds:
+                self.portal_inhibit(holds[0].sender, path, holds[0].app_id, "", 0, {}, restore=holds)
+        if restored:
+            log("%d hold(s) carried over from before" % len(restored))
+            self.holds_changed()
+        else:
+            self.save_holds()
+
+    MAX_WAKE_AHEAD = 366 * 86400        # a year: anything later is a mistake (milliseconds sent as seconds)
+    MAX_WINDOW = 7 * 86400
+
+    def wake_at(self, app_id, when, window, reason, sender, restore=None):
+        when, window = int(when), int(window)
+        if not 0 < when <= time.time() + self.MAX_WAKE_AHEAD:
+            raise ValueError("unix_time must be in seconds, at most a year ahead")
+        if window > self.MAX_WINDOW:
+            raise ValueError("window_s must be at most a week")
         grid = checkin.grid_for(idlepolicy.read_power_state())
         due = checkin.snap(float(when), window, grid)
-        hold = self.add_hold("wake", app_id, reason, sender, due, window)
+        hold = restore if restore is not None else self.registry.add("wake", app_id, reason, sender, due, window)
         cookie = hold.cookie
-        self.wake_jobs[cookie] = self.scheduler.at(float(when), window, lambda: self.fire_wake(cookie),
-                                                   name="wake %d" % cookie)
+        try:
+            self.wake_jobs[cookie] = self.scheduler.at(float(when), window, lambda: self.fire_wake(cookie),
+                                                       name="wake %d" % cookie)
+        except Exception:
+            self.registry.release(cookie)       # no job, no hold
+            raise
+        self.watch_sender(sender)
+        self.holds_changed()
+        log("wake: %s (%s) at %s, cookie %d" % (hold.app_id, hold.reason or "no reason given",
+                                                time.strftime("%Y-%m-%d %H:%M", time.localtime(due)), cookie))
         return hold
 
     def fire_wake(self, cookie):
@@ -808,8 +1022,12 @@ class Daemon:
         except keepalive.Full as e:
             invocation.return_dbus_error("org.freedesktop.DBus.Error.LimitsExceeded", str(e))
             return
-        except (ValueError, KeyError) as e:
+        except (ValueError, KeyError, OverflowError) as e:
             invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", str(e))
+            return
+        except Exception as e:                       # never leave a caller waiting
+            log("%s.%s: %s" % (iface, method, e))
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", str(e))
             return
         invocation.return_value(reply)
 
@@ -898,18 +1116,27 @@ class Daemon:
             pass
 
     # -------------------------------------------------------- the portal --
-    def portal_inhibit(self, sender, handle, app_id, _window, flags, options):
+    def portal_inhibit(self, sender, handle, app_id, _window, flags, options, restore=None):
         reason = options.get("reason", "") if isinstance(options, dict) else ""
         app = app_id or "An app"
-        cookies = [self.add_hold(kind, app, reason, sender).cookie for kind in keepalive.portal_kinds(flags)]
+        if restore is None:
+            holds = self.registry.add_all(keepalive.portal_kinds(flags), app, reason, sender)   # all or none
+            for hold in holds:
+                self.mirror(hold)
+        else:
+            holds = restore
         try:
             reg = self.session.register_object(handle, IFACE["org.freedesktop.impl.portal.Request"],
                                                self.on_call, None, None)
         except GLib.Error as e:
             log("portal request %s: %s" % (handle, e.message))
             reg = 0
-        self.requests[handle] = (sender, cookies, reg)
+        self.requests[handle] = (sender, [h.cookie for h in holds], reg)
         self.watch_sender(sender)
+        if holds and restore is None:
+            log("portal: %s (%s), cookies %s" % (app, reason or "no reason given",
+                                                 ", ".join(str(h.cookie) for h in holds)))
+            self.holds_changed()
 
     def close_request(self, path):
         entry = self.requests.pop(path, None)
@@ -970,7 +1197,12 @@ class Daemon:
             self.loop.quit()
 
     def stop(self):
-        if self.dimmer.dimmed():
+        if self.exit_status != ALREADY:
+            # A clean end (signed out, stopped): nothing to carry over. Not
+            # when a newer daemon took over: the files are its own by now.
+            self.write_json("powerd-idle.json", None)
+            self.write_json("powerd-holds.json", None)
+        if self.dimmer.dimmed() and self.exit_status != ALREADY:
             self.dimmer.undim()
         for fd in list(self.logind_fds.values()):
             if fd is not None and fd >= 0:
@@ -981,8 +1213,9 @@ class Daemon:
             self.client.close()
 
     def run(self):
-        if not self.start():
-            return ALREADY
+        status = self.start()
+        if status is not None:
+            return status
         self.loop = GLib.MainLoop()
         for sig in (15, 2, 1):                       # SIGTERM, SIGINT, SIGHUP: a clean end
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, lambda: (self.quit(0), False)[1])

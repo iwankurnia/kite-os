@@ -193,3 +193,38 @@ def compositor_there(env=None):
         return True
     finally:
         os.close(fd)
+
+
+def undim_file(path=None):
+    """Put back a brightness the idle dim lowered ("folder before target" in
+    $XDG_RUNTIME_DIR/kite-idle-dim), unless someone changed it since, and
+    remove the file. For kite-powerd's guard when it gives up (no GLib here).
+    True when the brightness was put back."""
+    path = path or os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "kite-idle-dim")
+    try:
+        with open(path) as f:
+            folder, before, target = f.read().split()
+        os.unlink(path)
+        before, target = int(before), int(target)
+    except (OSError, ValueError):
+        return False
+    try:
+        with open(os.path.join(folder, "brightness")) as f:
+            now = int(f.read().strip())
+    except (OSError, ValueError):
+        return False
+    if now != target:
+        return False
+    try:
+        with open(os.path.join(folder, "brightness"), "w") as f:
+            f.write("%d\n" % before)
+        return True
+    except OSError:
+        pass
+    import subprocess
+    try:
+        return subprocess.run(["brightnessctl", "-q", "-c", "backlight", "-d", os.path.basename(folder),
+                               "set", str(before)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False

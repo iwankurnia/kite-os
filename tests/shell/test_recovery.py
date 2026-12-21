@@ -261,6 +261,33 @@ def test_powerd_guard_gives_up_on_a_daemon_that_cannot_run(tmp_path):
         assert counter.read_text().strip() == "1"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX")
+def test_powerd_guard_gives_up_and_puts_a_dimmed_screen_back(tmp_path):
+    panel = tmp_path / "panel"
+    panel.mkdir()
+    (panel / "brightness").write_text("300\n")
+    (tmp_path / "kite-idle-dim").write_text("%s 800 300\n" % panel)
+    child, counter = counting_shell(tmp_path, ["exit 1"] * 9)
+    env = powerd_env(tmp_path, child, KITE_POWERD_GIVE_UP="2", KITE_POWERD_PAUSE="0.1")
+    assert subprocess.run([sys.executable, POWERD], env=env, timeout=60).returncode == 1
+    assert (panel / "brightness").read_text().strip() == "800" and not (tmp_path / "kite-idle-dim").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX")
+def test_powerd_guard_looks_again_before_a_restart(tmp_path):
+    """Signing out: the daemon ends (status 1) while the compositor still holds
+    its lock; by the end of the pause it has gone, so nothing starts again."""
+    comp = FakeCompositor(tmp_path)
+    try:
+        comp.hold()
+        child, counter = counting_shell(tmp_path, ['rm -f "%s"; exit 1' % os.path.join(str(tmp_path), comp.name)] * 3)
+        env = powerd_env(tmp_path, child, WAYLAND_DISPLAY=comp.name, KITE_POWERD_PAUSE="0.3")
+        assert subprocess.run([sys.executable, POWERD], env=env, timeout=30).returncode == 0
+        assert counter.read_text().strip() == "1"
+    finally:
+        comp.close()
+
+
 def test_powerd_backoff_as_the_old_guard():
     guard = load_script("kite_powerd_guard", POWERD)
     b = guard.Backoff(first_wait=10, give_up=8)
@@ -274,6 +301,10 @@ def test_powerd_backoff_as_the_old_guard():
     assert [b.ended(1, 0, 1) for _ in range(3)] == ["again", "again", "give-up"]
     b = guard.Backoff(give_up=3)
     assert b.ended(139, 0, 5) == "again" and b.ended(139, 0, 500) == "again" and b.short == 0
+    b = guard.Backoff(give_up=8, crashes_an_hour=4)              # long runs, but a crash every stretch
+    assert [b.ended(139, t, t + 300) for t in (0, 600, 1200, 1800)] == ["again", "again", "again", "give-up"]
+    b = guard.Backoff(give_up=8, crashes_an_hour=4)
+    assert [b.ended(139, t, t + 300) for t in (0, 4000, 8000, 12000)] == ["again"] * 4
 
 
 def test_settings_asks_the_power_daemon_to_reload(tmp_path, monkeypatch):

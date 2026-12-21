@@ -179,6 +179,20 @@ def test_one_sensor_time_for_every_sleep_time():
     assert plan.threshold() == 300 and plan.dim == 0 and plan.sleep_after(True) == plan.sleep_after(False) == 900
 
 
+def test_undim_puts_back_only_an_untouched_dim(tmp_path):
+    panel = tmp_path / "panel"
+    panel.mkdir()
+    state = tmp_path / "kite-idle-dim"
+    (panel / "brightness").write_text("300\n")
+    state.write_text("%s 800 300\n" % panel)
+    assert idlepolicy.undim_file(str(state)) and (panel / "brightness").read_text().strip() == "800"
+    assert not state.exists()
+    (panel / "brightness").write_text("500\n")                # someone chose a brightness meanwhile
+    state.write_text("%s 800 300\n" % panel)
+    assert not idlepolicy.undim_file(str(state)) and (panel / "brightness").read_text().strip() == "500"
+    assert not idlepolicy.undim_file(str(state))               # nothing left to put back
+
+
 def test_helper_help():
     done = subprocess.run([sys.executable, HELPER_SCRIPT, "--help"], stdout=subprocess.PIPE, universal_newlines=True)
     assert done.returncode == 0 and "dim" in done.stdout

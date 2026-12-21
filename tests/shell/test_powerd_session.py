@@ -51,7 +51,7 @@ def wait(test, seconds=10):
 
 
 class Session:
-    def __init__(self, tmp_path, conf="", cmdline="root=UUID=x quiet", wayland=None):
+    def __init__(self, tmp_path, conf="", cmdline="root=UUID=x quiet", wayland=None, lock_takes=0, delay_usec=None):
         self.tmp = tmp_path
         self.procs = []
         (tmp_path / "config" / "kite").mkdir(parents=True)
@@ -60,7 +60,8 @@ class Session:
         fake.mkdir()
         self.calls = tmp_path / "calls"
         scripts = {"kite-shell-config": '[ "$1" = get ] && echo 300\necho "shell-config $*" >> "%s"\n' % self.calls,
-                   "kite-lock": 'echo lock >> "%s"\n' % self.calls,
+                   "kite-lock": 'echo lock >> "%s"\nsleep %s\necho locked >> "%s"\n' % (self.calls, lock_takes,
+                                                                                   self.calls),
                    "systemctl": 'echo "systemctl $*" >> "%s"\n' % self.calls}
         for name, body in scripts.items():
             (fake / name).write_text("#!/bin/sh\n" + body)
@@ -86,6 +87,8 @@ class Session:
                     "KITE_POWER_STATE": str(tmp_path / "power"),
                     "FAKE_LOG": str(self.log), "FAKE_SYSTEM_BUS": self.system_address}
         self.env.update(wayland or {})
+        if delay_usec is not None:
+            self.env["FAKE_DELAY_USEC"] = str(delay_usec)
         self.procs.append(subprocess.Popen([sys.executable, FAKE], env=self.env))
         assert wait(lambda: "ready" in self.fake_calls())
         self.daemon = subprocess.Popen([sys.executable, POWERD, "--no-guard"], env=self.env,
@@ -163,6 +166,26 @@ def test_the_lock_screen_comes_before_sleep_and_the_delay_returns(session):
     session.test("EmitPrepare", GLib.Variant("(b)", (False,)))
     assert wait(lambda: session.held("sleep"))                # taken again on waking
     assert wait(lambda: session.state() != "asleep")
+
+
+def test_a_late_lock_screen_does_not_end_the_next_delay(tmp_path):
+    """kite-lock slower than logind's limit (a slow computer): the delay is
+    let go at the limit; on waking a new one is taken, and kite-lock's late
+    answer must not close that one."""
+    s = Session(tmp_path, lock_takes=3, delay_usec=1000000)
+    try:
+        assert wait(lambda: s.held("sleep"))
+        s.test("EmitPrepare", GLib.Variant("(b)", (True,)))
+        assert wait(lambda: "lock" in s.ours())
+        assert wait(lambda: not s.held("sleep"), 3)            # the 1 s limit
+        s.test("EmitPrepare", GLib.Variant("(b)", (False,)))
+        assert wait(lambda: s.held("sleep"))                   # taken again on waking
+        assert wait(lambda: "locked" in s.ours(), 6)           # kite-lock answers late...
+        time.sleep(0.5)
+        assert s.held("sleep")                                 # ...and the new delay stays
+        assert s.daemon.poll() is None
+    finally:
+        s.close()
 
 
 def test_logind_lock_starts_the_lock_screen(session):
@@ -280,5 +303,55 @@ def test_a_screen_hold_keeps_the_timeline_away(tmp_path, wayland):
         s.power("KeepScreenOn", GLib.Variant("(ss)", ("org.kiteos.Video", "Playing a video")))
         time.sleep(3.5)
         assert s.brightness.read_text().strip() == "800" and "lock" not in s.ours()
+    finally:
+        s.close()
+
+
+def test_a_restart_in_the_middle_of_an_idle_stretch_carries_on(tmp_path, wayland):
+    """The daemon crashes after the dim: the new one goes on from where the
+    stretch was (the lock comes at its time, not 2 s after the restart), and
+    knows when someone is back."""
+    s = Session(tmp_path / "s", conf="DIM_ON_BATTERY=1\nLOCK_AFTER=3\nSLEEP_ON_BATTERY=0\n", wayland=wayland)
+    try:
+        assert wait(lambda: s.brightness.read_text().strip() == "300", 5)
+        began = time.time()
+        s.daemon.kill()
+        s.daemon.wait(timeout=5)
+        s.daemon = subprocess.Popen([sys.executable, POWERD, "--no-guard"], env=s.env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        s.procs.append(s.daemon)
+        assert wait(lambda: "lock" in s.ours(), 6), s.daemon.stderr.read() if s.daemon.poll() is not None else ""
+        assert time.time() - began < 4                         # its own time, about 2 s after the dim
+        assert s.brightness.read_text().strip() == "300"       # still dimmed: nobody came back
+        sys.path.insert(0, SHELL)
+        os.environ["WAYFIRE_SOCKET"] = wayland["WAYFIRE_SOCKET"]
+        from kiteshell import wf
+        time.sleep(1.5)                                        # the one-second notification has idled
+        wf.call("stipc/move_cursor", {"x": 60, "y": 60})
+        assert wait(lambda: s.brightness.read_text().strip() == "800", 5)
+    finally:
+        os.environ.pop("WAYFIRE_SOCKET", None)
+        s.close()
+
+
+def test_an_idle_stretch_never_carries_into_another_session(tmp_path, wayland):
+    """A daemon killed at sign-out leaves its idle stretch behind; the next
+    session's compositor is another one, so its daemon starts afresh (it does
+    not lock or sleep a session that has only just begun)."""
+    s = Session(tmp_path / "s", conf="DIM_ON_BATTERY=1\nLOCK_AFTER=3\nSLEEP_ON_BATTERY=0\n", wayland=wayland)
+    try:
+        assert wait(lambda: s.brightness.read_text().strip() == "300", 5)
+        s.daemon.kill()
+        s.daemon.wait(timeout=5)
+        state = tmp_path / "s" / "kite" / "powerd-idle.json"
+        data = json.loads(state.read_text())
+        data["compositor"] = "/run/user/1000/wayland-0:1:1"            # another compositor's
+        state.write_text(json.dumps(data))
+        s.daemon = subprocess.Popen([sys.executable, POWERD, "--no-guard"], env=s.env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        s.procs.append(s.daemon)
+        assert wait(lambda: s.brightness.read_text().strip() == "800", 3)   # the old dim put back
+        time.sleep(1.2)
+        assert "lock" not in s.ours()
     finally:
         s.close()

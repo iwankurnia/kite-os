@@ -15,6 +15,7 @@ import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHELL = os.path.abspath(os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr", "lib", "kite", "shell"))
+sys.path.insert(0, SHELL)
 PKG = os.path.abspath(os.path.join(SHELL, "..", "..", "..", ".."))
 PORTALS = os.path.join(PKG, "usr", "share", "xdg-desktop-portal")
 POWERD = os.path.join(SHELL, "kite-powerd")
@@ -195,11 +196,59 @@ def test_settings_changes_count_without_a_restart(world):
     assert world.daemon.poll() is None
 
 
-def test_a_second_daemon_leaves_the_first_alone(world):
-    second = subprocess.run([sys.executable, POWERD, "--no-guard"], env=world.env, timeout=30,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    assert second.returncode == 3 and "another kite-powerd" in second.stderr
-    assert world.daemon.poll() is None
+def test_the_newest_daemon_takes_over(world):
+    """A daemon left over from an ended session must not keep the next
+    session's from running: the newest takes the names, the old one ends
+    (status 3, which its guard does not restart)."""
+    second = world.start([sys.executable, POWERD, "--no-guard"])
+    assert world.wait(lambda: world.daemon.poll() is not None)
+    assert world.daemon.returncode == 3 and second.poll() is None
+    assert world.has_owner(NAME) and world.prop("State") == "active"
+
+
+def test_a_crashed_daemon_hands_its_holds_to_the_next(world):
+    app = world.connect()
+    cookie = world.power("KeepScreenOn", GLib.Variant("(ss)", ("org.kiteos.Video", "Playing a video")), "(u)",
+                         conn=app)[0]
+    gone = world.connect()
+    world.power("StayAwake", GLib.Variant("(ss)", ("org.kiteos.Files", "Copying")), "(u)", conn=gone)
+    world.daemon.kill()                                       # a crash: no clean end
+    world.daemon.wait(timeout=5)
+    gone.close_sync(None)                                     # this app left meanwhile
+    world.daemon = world.start([sys.executable, POWERD, "--no-guard"])
+    assert world.wait(lambda: world.has_owner(NAME))
+    assert world.wait(lambda: world.holders() == [("screen", "org.kiteos.Video", "Playing a video")])
+    world.power("Release", GLib.Variant("(u)", (cookie,)), conn=app)      # the old cookie still works
+    assert world.holders() == []
+
+
+def test_wake_at_in_milliseconds_is_refused_not_kept(world):
+    millis = int(time.time() * 1000)
+    with pytest.raises(GLib.Error) as err:
+        world.power("WakeAt", GLib.Variant("(stus)", ("mail", millis, 0, "check")), "(u)")
+    assert "InvalidArgs" in str(err.value)
+    with pytest.raises(GLib.Error):
+        world.power("WakeAt", GLib.Variant("(stus)", ("mail", int(time.time()), 10 ** 9, "x")), "(u)")
+    assert world.holders() == [] and world.daemon.poll() is None
+    assert world.power("ListHolders", None, "(a(ussst))")[0] == []
+
+
+def test_portal_holds_are_all_or_none_and_limited_per_app(world):
+    portal = ("org.freedesktop.impl.portal.desktop.kitepower", "/org/freedesktop/portal/desktop",
+              "org.freedesktop.impl.portal.Inhibit")
+    from kiteshell import keepalive
+    for n in range(keepalive.MAX_PER_APP - 1):
+        world.call(*portal, "Inhibit", GLib.Variant("(ossua{sv})", ("/org/freedesktop/portal/desktop/request/1_1/a%d" % n,
+                                                                    "org.example.Loop", "", 8, {})))
+    assert len(world.holders()) == keepalive.MAX_PER_APP - 1
+    with pytest.raises(GLib.Error) as err:                    # screen + suspend: one would fit, so neither
+        world.call(*portal, "Inhibit", GLib.Variant("(ossua{sv})", ("/org/freedesktop/portal/desktop/request/1_1/z",
+                                                                    "org.example.Loop", "", 12, {})))
+    assert "LimitsExceeded" in str(err.value)
+    assert len(world.holders()) == keepalive.MAX_PER_APP - 1
+    world.call(*portal, "Inhibit", GLib.Variant("(ossua{sv})", ("/org/freedesktop/portal/desktop/request/1_1/o",
+                                                                "org.example.Other", "", 12, {})))
+    assert len(world.holders()) == keepalive.MAX_PER_APP + 1    # another app still can
 
 
 @pytest.mark.skipif(not os.path.exists("/usr/libexec/xdg-desktop-portal"), reason="needs xdg-desktop-portal")
@@ -222,3 +271,46 @@ def test_the_real_portal_reaches_the_back_end(world, tmp_path):
     assert world.holders()[0][2] == "Presenting"
     app.close_sync(None)                                      # the app goes: the portal closes the request
     assert world.wait(lambda: world.holders() == [])
+
+
+# ------------------------------------------- a session that is ending --
+class SilentCompositor:
+    """A Wayland socket that accepts and never answers (a compositor busy
+    shutting down), its lock file held as a live one holds it."""
+
+    def __init__(self, runtime, name="wayland-silent"):
+        import fcntl
+        import socket
+        self.name = name
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.bind(os.path.join(str(runtime), name))
+        self.sock.listen(4)
+        self.lock = os.open(os.path.join(str(runtime), name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(self.lock, fcntl.LOCK_EX)
+
+    def close(self):
+        os.close(self.lock)
+        self.sock.close()
+
+
+def test_no_daemon_without_its_compositor(tmp_path):
+    """The compositor gone (sign-out): end at once, take no name. One that
+    does not answer: end within the time limit (status 1, the guard looks
+    again), take no name either."""
+    w = World(tmp_path)
+    try:
+        env = dict(w.env, WAYLAND_DISPLAY="wayland-gone")
+        gone = subprocess.run([sys.executable, POWERD, "--no-guard"], env=env, timeout=30,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        assert gone.returncode == 0 and "has gone" in gone.stderr
+        silent = SilentCompositor(tmp_path)
+        try:
+            began = time.time()
+            stuck = subprocess.run([sys.executable, POWERD, "--no-guard"], env=dict(w.env, WAYLAND_DISPLAY=silent.name),
+                                   timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            assert stuck.returncode == 1 and time.time() - began < 15, stuck.stderr
+        finally:
+            silent.close()
+        assert w.daemon.poll() is None                        # the first one (no Wayland) kept its names
+    finally:
+        w.close()
