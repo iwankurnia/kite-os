@@ -254,6 +254,7 @@ class Installer:
         self.restart_after = False
         self.on_quit = None
         self.power_actions = []
+        self.power_busy = False
         self.background = None
 
     # ------------------------------------------------------------ frame --
@@ -419,8 +420,10 @@ class Installer:
         if button is not None:
             button.set_visible(self.current not in ("done", "failed"))
 
-    def power_do(self, action):
-        if self.installing:
+    def power_do(self, action, retried=False):
+        # One request at a time: a second click while logind answers, or while
+        # its refusal is on screen, does nothing.
+        if self.installing or (self.power_busy and not retried):
             return
         if self.host == "offscreen":        # tests and screenshots: never the real computer
             self.power_requested = action
@@ -429,9 +432,19 @@ class Installer:
             from kitelock import system
         except ImportError:
             return
+        self.power_busy = True
 
         def done(error):
             if not error:
+                # The computer is going down. Should it not, the buttons work again after 30 s.
+                GLib.timeout_add_seconds(30, lambda: setattr(self, "power_busy", False) or False)
+                return
+            if not retried and "inhibitor" in error:
+                # The install's inhibitor was let go a moment ago; logind
+                # drops it from its list after it answers bus calls, so a
+                # restart straight after (Restart when it's done) can still
+                # meet it. Once more, a second later.
+                GLib.timeout_add(1000, lambda: (self.power_do(action, retried=True), False)[1])
                 return
             print("kite-installer: %s: %s" % (action, error), file=sys.stderr)
             # Said on screen too: a button that does nothing leaves the person stuck.
@@ -441,6 +454,7 @@ class Installer:
                        "The computer could not %s" % what,
                        "%s.\n\nHold the power button down for a few seconds to switch it off."
                        % error.rstrip("."), error=True)
+            self.power_busy = False
         system.do(action, done)
 
     # ------------------------------------------------------------- pages --

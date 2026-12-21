@@ -48,6 +48,8 @@ def inhibit(why):
         return fds.get(reply.unpack()[0]), None
     except GLib.Error as e:
         return -1, e.message
+    except Exception as e:                  # noqa: BLE001 - an odd reply must never stop the install
+        return -1, "%s: %s" % (type(e).__name__, e)
 
 
 def release(fd):

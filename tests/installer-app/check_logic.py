@@ -308,5 +308,68 @@ if os.access(REAL, os.X_OK):
 else:
     print("skip the real back end is not there")
 
+
+# ------------------------------------------------ Restart and Shut down --
+# power_do with a stand-in for kitelock.system (logind): no computer restarts.
+def power_case(answers, clicks=1):
+    """ANSWERS: logind's answer to each call in turn (None = agreed). Returns
+    (actions asked, dialogs shown, busy at the end)."""
+    import types
+    for path in (os.path.join(REPO, "packages/kite-shell/usr/lib/kite/shell"),
+                 os.path.join(REPO, "packages/kite-shell/usr/lib/kite/ui")):
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    from kiteinstaller import app
+    asked, shown = [], []
+    fake = types.ModuleType("kitelock.system")
+
+    def do(action, callback):
+        asked.append(action)
+        answer = answers[len(asked) - 1] if len(asked) <= len(answers) else None
+        GLib.idle_add(lambda: (callback(answer), False)[1])
+    fake.do = do
+    import kitelock
+    real_system = sys.modules.get("kitelock.system")
+    sys.modules["kitelock.system"] = fake
+    kitelock.system = fake
+    real_message = app.ui.message
+    app.ui.message = lambda parent, title, text=None, error=False: shown.append((title, text))
+    try:
+        inst = app.Installer("window")
+        for _ in range(clicks):
+            inst.power_do("restart")
+        loop = GLib.MainLoop()
+        GLib.timeout_add(2500, loop.quit)
+        loop.run()
+    finally:
+        app.ui.message = real_message
+        if real_system is not None:
+            sys.modules["kitelock.system"] = real_system
+            kitelock.system = real_system
+    return asked, shown, inst.power_busy
+
+
+REPO = os.path.dirname(os.path.dirname(HERE))
+refused = "Access denied due to active block inhibitor"
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk  # noqa: F401
+    have_gtk = True
+except (ImportError, ValueError):
+    have_gtk = False
+if not have_gtk:
+    print("skip Restart and Shut down: no GTK 3 here")
+else:
+    asked, shown, busy = power_case([refused, None])
+    check("Restart met by the install's inhibitor just let go: asked once more, a second later, no dialog",
+          asked == ["restart", "restart"] and shown == [])
+    asked, shown, busy = power_case([refused, refused])
+    check("Restart refused twice: one dialog that says why and how to switch off, the buttons work again",
+          asked == ["restart", "restart"] and len(shown) == 1 and shown[0][0] == "The computer could not restart"
+          and shown[0][1].startswith(refused + ".") and "Hold the power button" in shown[0][1] and busy is False)
+    asked, shown, busy = power_case([None], clicks=3)
+    check("Restart clicked three times: logind asked once", asked == ["restart"] and shown == [])
+
 print("%d checks, %d failed" % (passed + failed, failed))
 sys.exit(1 if failed else 0)

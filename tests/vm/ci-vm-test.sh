@@ -230,7 +230,10 @@ log "live kernel: ${KERN:-?}, initrd: ${INITRD:-?}"
 xorriso -osirrox on -indev "$ISO" -extract "$KERN" "$KITEVM_DIR/vmlinuz" \
         -extract "$INITRD" "$KITEVM_DIR/initrd.img" > "$OUT/xorriso.log" 2>&1 ||
     die "could not extract the live kernel: $(tail -n2 "$OUT/xorriso.log" | tr '\n' ' ')"
-APPEND="boot=live components quiet splash username=kite user-fullname=KiteOS hostname=kiteos locales=en_GB.UTF-8 keyboard-layouts=us console=tty0 console=ttyS0,115200"
+# noeject: the ISO is a CD here, and at shutdown live-tools would ask for it
+# to be taken out and wait for Enter on the console (a USB stick is never
+# asked for), holding up the Done page's restart (restart_from_done).
+APPEND="boot=live components quiet splash username=kite user-fullname=KiteOS hostname=kiteos locales=en_GB.UTF-8 keyboard-layouts=us console=tty0 console=ttyS0,115200 noeject"
 k start "$VM" --iso "$ISO" --disk "$KITEVM_DIR/emmc.qcow2" --kernel "$KITEVM_DIR/vmlinuz" \
         --initrd "$KITEVM_DIR/initrd.img" --append "$APPEND" || die "live VM did not start"
 k login "$VM" kite live >/dev/null || die "no serial login in the live session"

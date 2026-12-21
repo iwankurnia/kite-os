@@ -4309,9 +4309,19 @@ installer printed the refusal on stderr only. The CI VM test never pressed Resta
 - `kite-install` now holds only `idle` for the installer's life (the screen stays on).
 - `kiteinstaller/backend.py` takes logind's block inhibitor (`INHIBIT_WHAT`: sleep, shutdown, lid, power key) over
   D-Bus just before `kite-install-run run` starts and closes it when the back end has ended, before the Done or
-  Failed page. No logind: a LOG line and the install goes on. A stand-in back end (KITE_INSTALL_RUN) skips logind.
-- A refused Restart or Shut down now says why in a dialog, with "hold the power button" as the way out.
-- Tests: check_logic.py (held during the run, let go before on_exit, no-logind path), test-system.sh (launcher holds
-  idle only). The real `inhibit()` was tried against logind on the Fujitsu (listed, then gone on release).
+  Failed page. No logind (or an odd reply): a LOG line in the app's on-screen log (not kite-installer.log) and the
+  install goes on. A stand-in back end (KITE_INSTALL_RUN) skips logind.
+- A refused Restart or Shut down now says why in a dialog, with "hold the power button" as the way out. logind drops
+  a closed inhibitor only after it has answered pending bus calls, so "Restart when it's done" can meet the install's
+  own inhibitor: a refusal naming an inhibitor is retried once a second later before the dialog. One request at a
+  time (power_busy; free again after 30 s if the computer did not go down).
+- Tests: check_logic.py (held during the run, let go before on_exit, no-logind path; the retry, the dialog and the
+  busy guard against a stand-in kitelock.system), test-system.sh (launcher holds idle only). The real `inhibit()` was
+  tried against logind on the Fujitsu (listed, then gone on release).
+- **VM test** (`restart_from_done` in tests/vm/ci-vm-test.sh): every install (main, encrypted, alongside, BIOS)
+  now ends by pressing the Done page's Restart and waits up to 240 s for the kernel's "reboot: Restarting system" on
+  the serial log. The live kernel gets `noeject`: the ISO is a CD there, and live-tools' shutdown hook
+  (`live-medium-eject`) would wait for Enter on the console; it never asks for a USB stick, so real installs from a
+  stick are not affected (a DVD gets the prompt, as it always did).
 - Reaches people only with a new ISO (the installer is not in a kite-* package). Not tried: a real install and
-  Restart from the new ISO; the VM test could press Restart on the Done page instead of stopping the VM.
+  Restart on real hardware. Independent review: no blocker; its four small findings are fixed above.
