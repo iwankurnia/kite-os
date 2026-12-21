@@ -1491,7 +1491,12 @@ def main(args):
         return answer("building", "KiteOS %s is still being built: its packages are not on the release yet. "
                       "Try again in about half an hour." % tag, tag)
     downloads = Downloads()
-    todo = sorted(plan(release) + new_quirks(release, downloads=downloads), key=lambda x: x[0])
+    try:
+        quirks = new_quirks(release, downloads=downloads)
+    except Exception as e:           # never let fixes for one computer stop everyone's update
+        warn("Could not look for fixes for this computer: %s" % e)
+        quirks = []
+    todo = sorted(plan(release) + quirks, key=lambda x: x[0])
     if as_json:
         return answer("updates" if todo else "current", "", tag, todo)
     if not todo:
