@@ -2450,6 +2450,12 @@ def _make_card(app):
             for mode, row in self.mode_rows.items():
                 ctx = row.get_style_context()
                 (ctx.add_class if mode == shown else ctx.remove_class)("current")
+            # The whole page drawn again, not only the labels that changed: at
+            # a fractional scale (125 %) the partial redraws of a row whose
+            # words and icon change in place left 1 px lines through it until
+            # something redrew it whole (seen in a headless Wayfire, with and
+            # without kite-damage). Only on the engine's events: no cost idle.
+            self.queue_draw()
 
         def fit_list(self):
             """The list scrolls sooner than the other choosers' (LIST_HEIGHT)
