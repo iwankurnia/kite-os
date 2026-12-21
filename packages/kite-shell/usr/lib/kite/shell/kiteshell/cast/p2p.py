@@ -65,6 +65,40 @@ def support(has_nm, wifi_devices, p2p_devices, wireless_enabled, p2p_available):
     return True, None
 
 
+def make_connection(NM, GLib, hw_address, name, user):
+    """The partial connection for AddAndActivate2: Wi-Fi Direct to
+    HW_ADDRESS with our WFD information, this user only, never the default
+    route. NetworkManager fills in the rest (uuid, interface)."""
+    conn = NM.SimpleConnection.new()
+    s_con = NM.SettingConnection.new()
+    s_con.set_property(NM.SETTING_CONNECTION_ID, "Cast to %s" % name)
+    s_con.set_property(NM.SETTING_CONNECTION_TYPE, NM.SETTING_WIFI_P2P_SETTING_NAME)
+    s_con.set_property(NM.SETTING_CONNECTION_AUTOCONNECT, False)
+    s_con.add_permission("user", user, None)
+    conn.add_setting(s_con)
+    s_p2p = NM.SettingWifiP2P.new()
+    s_p2p.set_property(NM.SETTING_WIFI_P2P_PEER, hw_address)
+    s_p2p.set_property(NM.SETTING_WIFI_P2P_WFD_IES, GLib.Bytes.new(wfd.SOURCE_IES))
+    conn.add_setting(s_p2p)
+    s_ip4 = NM.SettingIP4Config.new()
+    s_ip4.set_property(NM.SETTING_IP_CONFIG_METHOD, NM.SETTING_IP4_CONFIG_METHOD_AUTO)
+    s_ip4.set_property(NM.SETTING_IP_CONFIG_NEVER_DEFAULT, True)
+    conn.add_setting(s_ip4)
+    s_ip6 = NM.SettingIP6Config.new()
+    s_ip6.set_property(NM.SETTING_IP_CONFIG_METHOD, NM.SETTING_IP6_CONFIG_METHOD_AUTO)
+    s_ip6.set_property(NM.SETTING_IP_CONFIG_NEVER_DEFAULT, True)
+    s_ip6.set_property(NM.SETTING_IP_CONFIG_MAY_FAIL, True)
+    conn.add_setting(s_ip6)
+    return conn
+
+
+def activation_options(GLib):
+    """Volatile (gone when it ends) and bound to our D-Bus name (gone when
+    this process is)."""
+    return GLib.Variant("a{sv}", {"persist": GLib.Variant("s", "volatile"),
+                                  "bind-activation": GLib.Variant("s", "dbus-client")})
+
+
 class NetworkP2P:
     def __init__(self, log=None):
         self.log = log or (lambda text: None)
@@ -237,28 +271,9 @@ class NetworkP2P:
         if peer is None or self.device is None:
             on_failed("gone")
             return
-        conn = NM.SimpleConnection.new()
-        s_con = NM.SettingConnection.new()
-        s_con.set_property(NM.SETTING_CONNECTION_ID, "Cast to %s" % peer_name(peer.get_name(), "", "", ident))
-        s_con.set_property(NM.SETTING_CONNECTION_TYPE, NM.SETTING_WIFI_P2P_SETTING_NAME)
-        s_con.set_property(NM.SETTING_CONNECTION_AUTOCONNECT, False)
-        s_con.add_permission("user", GLib.get_user_name(), None)
-        conn.add_setting(s_con)
-        s_p2p = NM.SettingWifiP2P.new()
-        s_p2p.set_property(NM.SETTING_WIFI_P2P_PEER, peer.get_hw_address())
-        s_p2p.set_property(NM.SETTING_WIFI_P2P_WFD_IES, GLib.Bytes.new(wfd.SOURCE_IES))
-        conn.add_setting(s_p2p)
-        s_ip4 = NM.SettingIP4Config.new()
-        s_ip4.set_property(NM.SETTING_IP_CONFIG_METHOD, NM.SETTING_IP4_CONFIG_METHOD_AUTO)
-        s_ip4.set_property(NM.SETTING_IP_CONFIG_NEVER_DEFAULT, True)
-        conn.add_setting(s_ip4)
-        s_ip6 = NM.SettingIP6Config.new()
-        s_ip6.set_property(NM.SETTING_IP_CONFIG_METHOD, NM.SETTING_IP6_CONFIG_METHOD_AUTO)
-        s_ip6.set_property(NM.SETTING_IP_CONFIG_NEVER_DEFAULT, True)
-        s_ip6.set_property(NM.SETTING_IP_CONFIG_MAY_FAIL, True)
-        conn.add_setting(s_ip6)
-        options = GLib.Variant("a{sv}", {"persist": GLib.Variant("s", "volatile"),
-                                         "bind-activation": GLib.Variant("s", "dbus-client")})
+        conn = make_connection(NM, GLib, peer.get_hw_address(),
+                               peer_name(peer.get_name(), "", "", ident), GLib.get_user_name())
+        options = activation_options(GLib)
         self.pending = (on_up, on_failed)
         self.cancellable = Gio.Cancellable()
         self.connect_timer = GLib.timeout_add_seconds(CONNECT_TIMEOUT, self._connect_timeout)
@@ -302,6 +317,7 @@ class NetworkP2P:
             on_up(local_ip, iface, None)
         elif state in (NM.ActiveConnectionState.DEACTIVATING, NM.ActiveConnectionState.DEACTIVATED):
             if self.pending is not None:
+                self._drop_active()                  # down already: nothing to deactivate
                 self._connect_failed("dropped")
             else:
                 self._drop_active()
