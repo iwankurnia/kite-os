@@ -354,6 +354,35 @@ mount_installed() {
     rootp=$(vm "lsblk -pnlo NAME,FSTYPE $DISKDEV"' | awk '"'"'$2 == "ext4" { print $1 }'"'"' | head -n1' 30 | grep '^/dev/' | head -n1)
     vm "sudo mkdir -p /mnt/t && sudo mount $rootp /mnt/t && echo MOUNTED" 60 | grep -q MOUNTED || die "could not mount the installed system ($rootp)"
 }
+# The Done page's Restart, pressed last in the live session (after its checks
+# over the serial shell). In 2026.12.1 it did nothing: the installer held
+# logind's block inhibitor on shutdown for its whole life, and systemd 257
+# refuses Reboot under it even from root. The restart is read from the serial
+# console, where the kernel says "reboot: Restarting system" at emergency
+# level (shown even with quiet). QEMU then starts the live kernel again; the
+# caller stops the VM as before. $1: row prefix, $2: screenshot prefix.
+restart_from_done() {
+    local P=$1 S=$2 log from t
+    log=$KITEVM_DIR/$VM.serial.log
+    from=$(stat -c %s "$log" 2>/dev/null || echo 0)
+    k move "$VM" 4 4; sleep 2
+    if ! k clicktext "$VM" '^[^a-z]*Restart[^a-z]*$' 30 --filled >/dev/null; then
+        shot "${S}35-done-restart"
+        row FAIL "${P}installer: Restart on the Done page restarts the computer" "no Restart button (${S}35-done-restart.png)"
+        return
+    fi
+    t=$(date +%s)
+    while [ $(( $(date +%s) - t )) -lt 240 ]; do
+        if tail -c +"$(( from + 1 ))" "$log" 2>/dev/null | grep -qa 'reboot: Restarting system'; then
+            row PASS "${P}installer: Restart on the Done page restarts the computer" "$(( $(date +%s) - t ))s until the kernel restarted"
+            return
+        fi
+        sleep 3
+    done
+    shot "${S}35-done-restart"
+    tail -c +"$(( from + 1 ))" "$log" 2>/dev/null | tr -d '\r' | tail -n 40 > "$OUT/${S}done-restart-serial.txt"
+    row FAIL "${P}installer: Restart on the Done page restarts the computer" "no restart within 240 s (${S}35-done-restart.png, ${S}done-restart-serial.txt)"
+}
 serial_console() {
     vm 'sudo ln -sf /lib/systemd/system/serial-getty@.service /mnt/t/etc/systemd/system/getty.target.wants/serial-getty@ttyS0.service
 sudo sed -i "s/^GRUB_CMDLINE_LINUX=\"/GRUB_CMDLINE_LINUX=\"console=tty0 console=ttyS0,115200 /" /mnt/t/etc/default/grub
@@ -369,6 +398,7 @@ else row FAIL "installer: the back end finished every step (kite-installer.log)"
 mount_installed
 has "installed: hwclock present" 'test -x /mnt/t/usr/sbin/hwclock && echo yes' '^yes$'
 serial_console serial-setup.txt
+restart_from_done "" ""
 k stop "$VM"; sleep 3
 
 # ----------------------------------------------------- first-start setup --
@@ -636,6 +666,7 @@ crypt_phase() {
     serial_console crypt-serial-setup.txt
     grep -q 'grub=0' "$OUT/crypt-serial-setup.txt" || row FAIL "Encrypted: serial console added (test plumbing)" "update-grub in the encrypted system failed (crypt-serial-setup.txt)"
     vm 'sudo cryptsetup close kitecheck 2>/dev/null; echo closed' 60 >/dev/null
+    restart_from_done "Encrypted: " "crypt-"
     k stop "$VM"; sleep 3
 
     # The encrypted system, from its own boot entry.
@@ -797,6 +828,7 @@ echo "MADE $(cat /dev/null)"; lsblk -no NAME,SIZE,FSTYPE /dev/nvme0n1' 300)
     has "Alongside Windows: Windows' boot manager kept on the shared EFI partition" 'sudo mount -o ro /dev/nvme0n1p1 /mnt/e && cat /mnt/e/EFI/Microsoft/Boot/bootmgfw.efi; ls /mnt/e/EFI; sudo umount /mnt/e' 'kite-test'
     vm 'lsblk -o NAME,SIZE,FSTYPE,PARTLABEL /dev/nvme0n1' 30 > "$OUT/side-lsblk.txt"
     has "Alongside Windows: KiteOS's own partition was added after Windows'" 'lsblk -nlo NAME,FSTYPE /dev/nvme0n1 | awk '"'"'$2 == "ext4" { print $1 }'"'"'' 'nvme0n1p[4-9]'
+    restart_from_done "Alongside Windows: " "side-"
     k stop "$VM"; sleep 3
     # The installed disk: GRUB's menu now shows (another system is there) and offers Windows.
     k start "$VM" --disk "$disk" || die "the installed system did not start (QEMU)"
@@ -917,6 +949,7 @@ d=$(vm 'lsblk -dpno NAME,TRAN | awk '"'"'$2 == "sata" { print $1; exit }'"'"'' 3
 DISKDEV=${d:-$DISKDEV}
 mount_installed
 serial_console bios-serial-setup.txt
+restart_from_done "BIOS: " "bios-"
 k stop "$VM"; sleep 3
 
 VM=kitebios2
