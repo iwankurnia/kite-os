@@ -11,9 +11,15 @@ also when the reading is stopped: they are noted in $XDG_RUNTIME_DIR first, and
 the next reading puts back what a killed one left (a camera left on manual
 exposure looks dark in every other app). One reading of a camera at a time: a
 second one (autobright's calibration reads every camera) waits for the first,
-or it would note the first one's manual exposure as the camera's own.
+or it would note the first one's manual exposure as the camera's own. A camera
+found on manual exposure gets its default mode back, not manual: KiteOS never
+leaves one there on purpose, and the camera keeps its controls through a
+sign-out or restart while the note in $XDG_RUNTIME_DIR does not.
 
 Usage: camlight.py [NAME], NAME a camera as named_cameras() gives it.
+       camlight.py --unstick /dev/videoN: put a camera left on manual exposure
+       back on its default mode, nothing else (the udev rule
+       73-kite-camera.rules runs it when a camera appears, at boot too).
 Exit status: 0 printed a value, 1 no usable camera, 3 the camera is busy
 (another app has it: it is never disturbed).
 
@@ -37,6 +43,7 @@ GOOD = (40, 200)        # a frame in this range is measured as it is
 TRIES = 4
 SKIP = 3                # frames dropped after a change, so it has settled
 LOCK_WAIT = 15.0        # s a reading waits for another reading of its camera
+MANUAL = 1              # V4L2_EXPOSURE_MANUAL, the auto exposure menu's manual mode
 IR_WORDS = re.compile(r"(^|[^a-z])(ir|infrared)([^a-z]|$)", re.I)
 FRONT_WORDS = re.compile(r"(^|[^a-z])(front|user)([^a-z]|$)", re.I)
 REAR_WORDS = re.compile(r"(^|[^a-z])(rear|back|world)([^a-z]|$)", re.I)
@@ -325,24 +332,66 @@ def measure(dev):
             lock.close()
 
 
+def exposure_names(ctrls):
+    """(exposure name, auto exposure name) of CTRLS, or None when the camera
+    has no settable exposure. Newer kernels name them exposure_time_absolute
+    and auto_exposure, older ones exposure_absolute and exposure_auto."""
+    exp_name = next((n for n in ("exposure_time_absolute", "exposure_absolute") if n in ctrls), None)
+    auto_name = next((n for n in ("auto_exposure", "exposure_auto") if n in ctrls), None)
+    if exp_name is None or auto_name is None:
+        return None
+    return exp_name, auto_name
+
+
+def own_settings(ctrls, exp_name, auto_name):
+    """The settings to put back after a reading, exposure first (once auto
+    exposure is back on, the driver marks the exposure inactive and ignores
+    the write): what the camera has now, unless that is manual exposure where
+    the camera's default is not. Then something left it there (a reading
+    whose note went with a sign-out or restart, as the Fujitsu's front camera
+    showed on 2026-12-22, or another program) and the camera's defaults go
+    back instead, or every app would keep seeing a dark picture."""
+    exp, auto = ctrls[exp_name], ctrls[auto_name]
+    default = auto.get("default", auto["value"])
+    if auto["value"] == MANUAL and default != MANUAL:
+        value = exp.get("default", exp["value"])
+        return {exp_name: max(exp["min"], min(exp["max"], value)), auto_name: default}
+    return {exp_name: exp["value"], auto_name: auto["value"]}
+
+
+def unstick(dev):
+    """Put DEV back on its default exposure mode when it was left on manual
+    (own_settings); nothing else is touched. True when it was changed and
+    the camera took it."""
+    ctrls = parse_ctrls(run(["-d", dev, "--list-ctrls"]).stdout)
+    names = exposure_names(ctrls)
+    if names is None:
+        return False
+    exp_name, auto_name = names
+    want = own_settings(ctrls, exp_name, auto_name)
+    if want[auto_name] == ctrls[auto_name]["value"]:
+        return False
+    log("%s was left on manual exposure: putting back its default" % dev)
+    return all([set_ctrl(dev, name, value) for name, value in want.items()])
+
+
 def _measure(dev):
     """measure(), with DEV's reading lock held."""
     heal(dev)                       # before reading the controls it would save
     ctrls = parse_ctrls(run(["-d", dev, "--list-ctrls"]).stdout)
-    exp = ctrls.get("exposure_time_absolute") or ctrls.get("exposure_absolute")
-    auto = ctrls.get("auto_exposure") or ctrls.get("exposure_auto")
+    names = exposure_names(ctrls)
     first = grab(dev, 1)            # fails at once if another app streams
     if first is None:
         raise LookupError("busy")
-    if exp is None or auto is None:
+    if names is None:
         # No fixed exposure here: the auto-exposed picture's mean alone
         # would read every room as mid grey, so it is no measure of light.
         raise LookupError("this camera's exposure cannot be set")
-    exp_name = "exposure_time_absolute" if "exposure_time_absolute" in ctrls else "exposure_absolute"
-    auto_name = "auto_exposure" if "auto_exposure" in ctrls else "exposure_auto"
-    # Exposure first, while it is still manual: once auto exposure is back
-    # on, the driver marks the exposure inactive and ignores the write.
-    saved = {exp_name: exp["value"], auto_name: auto["value"]}
+    exp_name, auto_name = names
+    exp = ctrls[exp_name]
+    saved = own_settings(ctrls, exp_name, auto_name)
+    if saved[auto_name] != ctrls[auto_name]["value"]:
+        log("%s was left on manual exposure: its default goes back afterwards" % dev)
     exposure = max(exp["min"], min(exp["max"], exp["value"] or 100))
     _note(dev, saved)
     try:
@@ -374,6 +423,16 @@ def _stop(signum, _frame):
 def main(argv):
     """camlight.py [NAME]: measure with the camera of that name (as
     named_cameras gives it), or the one that faces the user."""
+    if len(argv) > 1 and argv[1] == "--unstick":
+        if len(argv) != 3 or not re.fullmatch(r"/dev/video\d+", argv[2]):
+            log("usage: camlight.py --unstick /dev/videoN")
+            return 2
+        try:
+            unstick(argv[2])
+        except (OSError, subprocess.SubprocessError) as e:
+            log("%s: %s" % (argv[2], e))
+            return 1
+        return 0
     for signum in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(signum, _stop)
     dev = find_camera(name=argv[1] if len(argv) > 1 else None)

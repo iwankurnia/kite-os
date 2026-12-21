@@ -2506,6 +2506,26 @@ reading and puts the camera's own settings back afterwards; two ways round that 
   `v4l2-ctl -d /dev/videoN --set-ctrl=auto_exposure=3` (in the 2.2.1 notes).
 - **Battery:** no change (no new process; a waiting reading sleeps in 0.1 s steps for at most a few seconds).
 
+## Front camera dark a third time: manual exposure outlived its note (2026-12-22, kite-shell 2.1.78, not released)
+
+Owner: "my front camera is too dark, please fix". `/dev/video2` (FJ Camera) was on manual exposure 446 six minutes
+after a boot, with no `kite-camlight-video2.json` note and no autobright reading in this or the last session's
+shell log (the Fujitsu uses its light sensor, so the camera is read only by Calibrate). camlight is the only thing
+on the system that sets exposure, and 446 is one of its exposures: a reading left it some time earlier and the note
+went with a sign-out or restart (`$XDG_RUNTIME_DIR` is emptied, the camera keeps its controls through both). From
+then on nothing put it back, and every later reading would have noted manual as the camera's own.
+- **camlight** `own_settings`: a camera found on manual exposure where its default is not gets its defaults
+  (exposure, then auto mode) put back after a reading, never manual. Manual stays only where it is the default.
+- **`camlight.py --unstick /dev/videoN`**: puts a manual camera back on its default mode, nothing else; run by the
+  new udev rule `73-kite-camera.rules` when a capture node appears (boot coldplug, plugging in) and by kite-shell's
+  postinst for cameras already stuck.
+- **Checked** on the Fujitsu: `--unstick` put video2 back on Aperture Priority (manual 446 → auto, mean luma 83 in a
+  dim room), left video0 alone, a second run did nothing; `udevadm verify` passes; tests/shell/test_camlight.py
+  38 pass (9 new) with a sandboxed stand-in runner (no pytest here). The udev rule itself was not run by udev yet:
+  it runs from the installed package, so check `auto_exposure` after the next boot.
+- A program that sets manual exposure on purpose (guvcview and the like) loses it at the next boot or replug.
+- **Battery:** nothing that keeps running; one short python3 + v4l2-ctl run per camera at boot and on plugging in.
+
 ## Wi-Fi channels: Intel cards on other countries' channel rules (2026-12-13, released in 2.3.0: kite-wifi-channels 1.0.1, kite-system 1.5.9, kite-storage 1.3.5)
 
 Owner: "is it possible to connect to 5ghz wifi?", then "patch the wifi driver so it connects to any 5 GHz

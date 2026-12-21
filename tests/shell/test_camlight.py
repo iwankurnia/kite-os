@@ -1,5 +1,6 @@
 """Light from the front camera (kiteshell/camlight.py): finding the camera,
 reading v4l2-ctl's controls and the exposure arithmetic. No camera needed."""
+import json
 import os
 import sys
 
@@ -234,6 +235,78 @@ def test_no_note_no_writes(monkeypatch, tmp_path):
     cam = fake_camera(monkeypatch, tmp_path)
     assert cl.heal("/dev/video2") is False
     assert cam.calls == []
+
+
+def test_a_camera_found_on_manual_gets_its_default_back(monkeypatch, tmp_path):
+    # The Fujitsu's front camera, 2026-12-22: manual exposure 446 with no note
+    # (the note went with a restart, the camera kept its controls). A reading
+    # must not put manual back as the camera's own setting.
+    cam = fake_camera(monkeypatch, tmp_path, auto=1, exposure=446)
+    cl.measure("/dev/video2")
+    assert cam.calls[-2:] == [("exposure_time_absolute", 250), ("auto_exposure", 3)]
+    assert cam.auto == 3 and not note_file(tmp_path).exists()
+
+
+def test_the_note_names_the_default_for_a_camera_found_on_manual(monkeypatch, tmp_path):
+    seen = []
+
+    def grab(dev, skip):
+        if note_file(tmp_path).exists():
+            seen.append(json.loads(note_file(tmp_path).read_text())["controls"])
+        return bytes([110, 128]) * 8
+
+    fake_camera(monkeypatch, tmp_path, grab=grab, auto=1, exposure=446)
+    cl.measure("/dev/video2")
+    assert seen[0] == [["exposure_time_absolute", 250], ["auto_exposure", 3]]
+
+
+def test_own_settings_keeps_manual_when_that_is_the_default():
+    ctrls = cl.parse_ctrls(CTRLS.replace("default=3 value=3", "default=1 value=1"))
+    assert cl.own_settings(ctrls, "exposure_time_absolute", "auto_exposure") == \
+        {"exposure_time_absolute": 166, "auto_exposure": 1}
+
+
+def test_own_settings_keeps_the_automatic_modes():
+    for mode in (0, 2, 3):
+        ctrls = cl.parse_ctrls(CTRLS.replace("default=3 value=3", "default=3 value=%d" % mode))
+        assert cl.own_settings(ctrls, "exposure_time_absolute", "auto_exposure")["auto_exposure"] == mode
+
+
+def test_exposure_names_old_and_new_kernels():
+    assert cl.exposure_names(cl.parse_ctrls(CTRLS)) == ("exposure_time_absolute", "auto_exposure")
+    old = CTRLS.replace("auto_exposure", "exposure_auto").replace("exposure_time_absolute", "exposure_absolute")
+    assert cl.exposure_names(cl.parse_ctrls(old)) == ("exposure_absolute", "exposure_auto")
+    assert cl.exposure_names(cl.parse_ctrls(CTRLS.replace("auto_exposure", "focus_auto"))) is None
+
+
+def test_unstick_puts_a_manual_camera_back_on_automatic(monkeypatch, tmp_path):
+    cam = fake_camera(monkeypatch, tmp_path, auto=1, exposure=446)
+    assert cl.unstick("/dev/video2") is True
+    assert cam.calls == [("exposure_time_absolute", 250), ("auto_exposure", 3)]
+
+
+def test_unstick_leaves_an_automatic_camera_alone(monkeypatch, tmp_path):
+    cam = fake_camera(monkeypatch, tmp_path, auto=3)
+    assert cl.unstick("/dev/video2") is False
+    assert cam.calls == []
+
+
+def test_unstick_from_the_command_line(monkeypatch, tmp_path):
+    cam = fake_camera(monkeypatch, tmp_path, auto=1)
+    assert cl.main(["camlight.py", "--unstick", "/dev/video2"]) == 0
+    assert cam.auto == 3
+    assert cl.main(["camlight.py", "--unstick", "/etc/passwd"]) == 2
+    assert cl.main(["camlight.py", "--unstick"]) == 2
+
+
+def test_the_udev_rule_runs_unstick_on_capture_nodes():
+    rule = open(os.path.join(ROOT, "packages", "kite-shell", "usr", "lib", "udev", "rules.d",
+                             "73-kite-camera.rules")).read()
+    line = [x for x in rule.splitlines() if x and not x.startswith("#")]
+    assert len(line) == 1
+    assert 'SUBSYSTEM=="video4linux"' in line[0] and 'ACTION=="add"' in line[0]
+    assert 'ATTR{index}=="0"' in line[0]
+    assert "/usr/lib/kite/shell/kiteshell/camlight.py --unstick $devnode" in line[0]
 
 
 def test_importing_leaves_the_signals_alone():
