@@ -254,7 +254,7 @@ class Page(BasePage):
             self.body.remove(child)
         self.anchors.clear()
         self.anchors.update(self.night_anchors)
-        enabled = [o for o in self.outputs if o["enabled"]]
+        enabled = [o for o in arranged(self.outputs) if o["enabled"]]      # a cast's screen is not a main screen
         if not self.outputs:
             text = ("wlr-randr is not installed." if not util.which("wlr-randr")
                     else "The compositor did not answer. Display settings work in the KiteOS session.")
