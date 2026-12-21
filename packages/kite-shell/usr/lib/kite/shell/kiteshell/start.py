@@ -86,8 +86,11 @@ POWER = [
 SETTINGS_FOLDER = "More settings"
 OLD_SETTINGS_FOLDER = "Settings"
 FOLDERS = (SETTINGS_FOLDER, "System")     # first-run folders, in this order
+# nm-connection-editor ("Advanced Network Configuration") opens from
+# Settings > Network > Advanced instead (owner, 2026-12-21); a saved
+# arrangement drops it from its folder by itself (sync_config).
 HIDDEN_EXEC = {"picom", "xfce4-session-logout", "xfce4-appfinder", "kite-start", "kite-shell",
-               "kite-lock", "kite-greeter", "kite-session"}
+               "kite-lock", "kite-greeter", "kite-session", "nm-connection-editor"}
 SETTINGS_EXEC = {"kite-bluetooth"}         # system-category apps that are really settings
 # First run: KiteOS's favourites, installed ones only. Each entry is a list
 # of desktop ids; the first one installed is taken (ours, or the XFCE app it

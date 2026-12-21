@@ -48,6 +48,22 @@ def test_classify():
     assert start.classify(app("kite-shell", cats=["System"])) == "hidden"
 
 
+def test_connection_editor_lives_in_settings():
+    """nm-connection-editor opens from Settings > Network > Advanced: Start
+    hides it, and a saved More settings folder lets it go (2026-12-21)."""
+    editor = app("nm-connection-editor", "Advanced Network Configuration",
+                 ["GTK", "Settings", "X-GNOME-NetworkSettings"])
+    assert start.classify(editor) == "hidden"
+    apps = APPS + [app("pavucontrol2", "Sound", ["Settings"]), app("printers", "Print Settings", ["Settings"])]
+    cfg = {"order": [fkey(start.SETTINGS_FOLDER)],
+           "folders": {start.SETTINGS_FOLDER: ids("nm-connection-editor", "pavucontrol2", "printers")},
+           "known": ids("nm-connection-editor", "pavucontrol2", "printers"),
+           "recent": ids("nm-connection-editor")}
+    out = start.sync_config(cfg, apps + [editor])
+    assert "nm-connection-editor.desktop" not in out["folders"][start.SETTINGS_FOLDER]
+    assert "nm-connection-editor.desktop" not in out["recent"] + out["order"]
+
+
 def test_utility_apps_stay_loose():
     """A2-11: Calculator, editors, archive managers are ordinary apps."""
     for cats in (["Utility", "Calculator"], ["Utility", "TextEditor"], ["Utility", "Archiving"],

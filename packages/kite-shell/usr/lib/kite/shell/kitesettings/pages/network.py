@@ -11,6 +11,9 @@ connection or asked for every time by the shell's secret agent, secret flags
 0 or 2), a hidden network, the addresses and DNS of a connection (automatic
 or fixed, IPv4 and IPv6, metered) and the proxy apps are told about (GNOME's
 proxy settings, org.gnome.system.proxy). VPNs have their own page (vpn.py).
+Anything this page does not cover (bridges, bonds, VLANs, a connection's
+every setting) is NetworkManager's own connection editor, opened from the
+last card ("Advanced network settings"); Start no longer lists it by itself.
 
 Flight mode (the shell's: `kite-shell-action flight-mode on|off`, its state
 in shell.ini, watched with one Gio file monitor while the page is on screen)
@@ -20,6 +23,8 @@ connection "KiteOS hotspot" in mode "ap", shared IPv4, WPA2; beside the Wi-Fi
 connection on cards that can do both, through a second interface; it never
 starts by itself); this page has its own Controller only while on screen.
 """
+import shutil
+
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -42,6 +47,7 @@ except (ValueError, ImportError):                   # libnm's bindings are not i
     shared_hotspot = None
 
 SCAN_EVERY = 20             # seconds, only while the page is on screen
+EDITOR = "nm-connection-editor"     # NetworkManager's own editor: "Advanced network settings"
 
 
 def ssid_text(ap):
@@ -98,7 +104,10 @@ class Page(BasePage):
             ("hotspot", "Mobile hotspot", "share internet tethering access point phone"),
             ("hotspot-edit", "Hotspot name and password", "ssid password band 5 ghz"),
             ("hotspot-password", "Hotspot password", "show copy key"),
-            ("hotspot-devices", "Devices on the hotspot", "connected phones clients")) + wifipanel.ROWS
+            ("hotspot-devices", "Devices on the hotspot", "connected phones clients"),
+            ("advanced", "Advanced network settings",
+             "advanced network configuration connection editor nm-connection-editor bridge bond vlan "
+             "static ip mtu mac address vpn")) + wifipanel.ROWS
 
     def build(self):
         self.client = None
@@ -190,6 +199,16 @@ class Page(BasePage):
         self.anchor("hotspot-edit", self.hotspot_section)
         widgets.show(self.hotspot_section, False)
 
+        # NetworkManager's own editor, for what this page does not cover
+        advanced = kiteui.pill_button("Open", compact=True)
+        advanced.connect("clicked", self.on_advanced)
+        advanced_card = kiteui.Card()
+        advanced_card.add_row(self.row("advanced", "Every setting of every connection: bridges, bonds, "
+                                       "VLANs, MTU, MAC address", advanced,
+                                       icon="preferences-system-network-symbolic"))
+        self.advanced_section = self.anchor("advanced", widgets.section("Advanced", advanced_card))
+        widgets.show(self.advanced_section, shutil.which(EDITOR) is not None)
+
         # Wi-Fi channels (wifipanel.py): only with the kite-wifi-channels extra
         # and an Intel card
         self.channels = wifipanel.WifiPanel(self)
@@ -198,7 +217,8 @@ class Page(BasePage):
         widgets.show(self.empty, False)
         return widgets.column(self.message, self.flight_card, self.empty, self.wifi_section,
                               self.networks_section, self.wired_section, self.details_section,
-                              self.channels.widget, self.hotspot_section, self.proxy_section)
+                              self.channels.widget, self.hotspot_section, self.proxy_section,
+                              self.advanced_section)
 
     # ------------------------------------------------------------ life cycle --
     def shown(self):
@@ -882,6 +902,12 @@ class Page(BasePage):
                 self.hs.restart()               # a running hotspot takes the new name and password
         self.queue_refresh()
 
+    # --------------------------------------------------------------- advanced --
+    def on_advanced(self, _button):
+        error = open_editor()
+        if error:
+            self.say(error, "error")
+
     # ------------------------------------------------------------------ proxy --
     def show_proxy(self):
         settings = proxy_settings()
@@ -924,6 +950,17 @@ class Page(BasePage):
         settings.set_string("mode", mode)
         Gio.Settings.sync()
         self.show_proxy()
+
+
+def open_editor():
+    """Start NetworkManager's connection editor (GLib reaps it when it
+    closes); an error text, or None when it started."""
+    try:
+        GLib.spawn_async([EDITOR], flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL
+                         | GLib.SpawnFlags.STDERR_TO_DEV_NULL)
+    except GLib.Error as e:
+        return "The connection editor could not be started: %s" % e.message
+    return None
 
 
 def proxy_schema():

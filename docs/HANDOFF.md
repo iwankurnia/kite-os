@@ -4473,3 +4473,25 @@ Owner's request: "one app for KiteOS" doing what Docker Desktop (containers, ima
   2. CI (`build-iso.yml` without a tag).
   3. Try it on the Fujitsu or the Yoga with KVM: a Debian and a Windows 11 install, and power with an idle guest.
   4. Release as 2026.12.6 (notes in `docs/release-notes/2026.12.6.md`).
+## Advanced network settings moved into Settings > Network (2026-12-21, kite-shell 2.1.76, not released)
+
+The owner asked for NetworkManager's connection editor ("Advanced Network
+Configuration") to live in KiteOS's Wi-Fi settings rather than in Start's
+"More settings" folder.
+
+- Settings > Network has a last card, **Advanced**, with one row "Advanced
+  network settings" and an **Open** button that starts `nm-connection-editor`
+  (`GLib.spawn_async`, which reaps it when it closes). The card shows only when the
+  editor is installed; a failure to start shows in the page's banner. The row's
+  search words: advanced, network configuration, connection editor, bridge,
+  bond, VLAN, static IP, MTU, MAC address, VPN.
+- Start hides it: `nm-connection-editor` joins `HIDDEN_EXEC` in
+  `kiteshell/start.py`. A saved arrangement drops it from its folder by itself
+  (`sync_config` keeps only visible apps), so no migration; a folder left with
+  one app becomes that app, as always.
+- Test: `tests/shell/test_start_model.py::test_connection_editor_lives_in_settings`.
+  Checked: the Start model tests (24 run without pytest, sandboxed HOME), and
+  the card rendered off-screen from the repo copy. Not tried in the running
+  Settings window (the app host owns `org.kiteos.Settings`, so the installed
+  copy answers) or after a `kite-update`.
+- Battery: nothing runs until Open is pressed; no new process, timer or watch.
