@@ -2440,6 +2440,7 @@ def _make_card(app):
                 (row.get_style_context().add_class if active else row.get_style_context().remove_class)("current")
                 self.fill_body(row, display, active)
             self.scroller.set_visible(bool(displays) or view["searching"])
+            self.fit_list()
             self.status_line.set_visible(view["searching"])
             (self.spinner.start if view["searching"] else self.spinner.stop)()
             self.hint.set_text(view["hint"])
@@ -2449,6 +2450,20 @@ def _make_card(app):
             for mode, row in self.mode_rows.items():
                 ctx = row.get_style_context()
                 (ctx.add_class if mode == shown else ctx.remove_class)("current")
+
+        def fit_list(self):
+            """The list scrolls sooner than the other choosers' (LIST_HEIGHT)
+            when the projection modes under it would push the card past the
+            room above the bar (a 768 px screen at 125 %)."""
+            others = 20 + self.get_spacing() * 4             # the page's padding, the gaps between its parts
+            for child in self.get_children():
+                if child is not self.scroller and child.get_visible():
+                    others += child.get_preferred_height()[1]
+            foot = getattr(self.card, "foot", None)
+            if foot is not None:
+                others += foot.get_preferred_height()[1]
+            room = getattr(self.card, "room", 0) or 600
+            self.scroller.set_max_content_height(max(2 * 44, min(LIST_HEIGHT, room - others)))
 
         def fill_body(self, row, display, active):
             """The display in use: Disconnect (Cancel while connecting); one
@@ -3207,6 +3222,7 @@ def _make_card(app):
                 if tip == "Power":
                     self.power_button = button
             card.pack_start(foot, False, False, 0)
+            self.foot = foot
 
             self.menu = css(Gtk.Popover.new(self.power_button), "kite-popover")
             self.menu.set_position(Gtk.PositionType.TOP)
@@ -3335,6 +3351,7 @@ def _make_card(app):
             self.refresh()
 
         def hidden(self):
+            self.closed_page = self.page                   # (show_cast: a click that closed it)
             self.show_page("main", animate=False)          # closing resets the card
             self.media.stop()
             self.phone.stop()
@@ -3972,10 +3989,13 @@ def toggle(app, anchor=None):
 def show_cast(app):
     """Quick settings on the Cast page (Super+K, the tray's cast sign);
     closed when it shows that page already."""
+    from . import popup
     c = card(app)
     if c.is_open and c.page == "cast":
         c.close()
         return
+    if popup._closed_by_press is c and getattr(c, "closed_page", None) == "cast":
+        return                                  # the press on the bar (the sign) just closed it
     was_open = c.is_open
     if not was_open:
         panel = getattr(app, "parts", {}).get("panel")
