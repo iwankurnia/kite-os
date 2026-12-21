@@ -4432,3 +4432,44 @@ Owner's request: "I want wireless display like in Windows". Miracast source (Wi-
 - **Not tried:** a real TV or adapter (no receiver here), real sound through PipeWire, `stop_find` after the link is
   up on real hardware, SO_BINDTODEVICE outside `lo`, the Chromebook (Gemini Lake encode). First real test: a Windows
   PC with the Wireless Display app as receiver, then a TV. `KITE_CAST_TEST=1` runs the engine with nothing real.
+
+## Machines: containers and virtual machines in one app (2026-12-21, new extra kite-machines 1.0.0, kite-shell 2.1.75, kite-system 1.5.19, kite-storage 1.3.16; branch wip/machines, not committed, not released)
+
+Owner's request: "one app for KiteOS" doing what Docker Desktop (containers, images, volumes) and VMware (virtual machines) do on his Windows laptop, with deep research and the implementation left to Claude. Read **docs/MACHINES.md** first: engines, layout, battery rules, package, research and what was tried.
+
+- **Engines:**
+  - Containers: rootless Podman 5.4.2 through its Docker-compatible API on `$XDG_RUNTIME_DIR/podman/podman.sock`. The docker CLI and Compose v2 reach it through a `kite-podman` docker context written by `kitemachines/dockerctx.py`.
+  - VMs: libvirt 11.3 in session mode, through our user units `kite-machines-libvirtd.socket` / `.service` (trixie has no modular daemons), with QEMU 10.0, a SPICE screen (spice-gtk 0.42, `virDomainOpenGraphicsFD`), passt networking, libosinfo defaults, and OVMF + swtpm.
+  - Snapshots are our own scheme (`qemu-img snapshot` + NVRAM + `virDomainSave` state): libvirt 11.3 cannot revert internal snapshots.
+- **Code:**
+  - The program and the page contract: `usr/lib/kite/machines/kite-machines`, `kitemachines/__init__.py`.
+  - Containers half: `engine.py`, `containers.py`, `compose.py`, `ui_containers.py`, `ui_container_detail.py`, `ui_images.py`, `ui_volumes.py`, `ui_run.py`.
+  - VM half: `virt.py`, `vmxml.py`, `osinfo.py`, `snapshots.py`, `vmimport.py`, `ui_vms.py`, `ui_vm_new.py`, `ui_vm_settings.py`, `console.py`, `kite-machines-save`.
+  - Main session: `overview.py`, `settings.py`, `context.py`, `prefs.py`, `kite-machines-power`, the units and the maintainer scripts.
+  - Built by two parallel builders, then merged and tried on a real KiteOS.
+- **Registered as an extra:**
+  - `kite-update` EXTRAS (kite-system), App Centre KITE_EXTRAS (kite-storage), first-start setup (kite-shell, off by default), the app icon in the KiteOS theme (`kite-icons.py`), and `build.sh` keeps it off the ISO.
+  - Tests: `tests/test-machines.sh` (in `run-all.sh`) and `tests/machines/` (67 tests, sandboxed: `KITE_MACHINES_NO_ENGINES`).
+- **Cost on battery:**
+  - Idle: no process (two passive sockets; Podman's service leaves after 5 s, libvirtd after 120 s; keepalive pings switched off).
+  - With the window open: one events stream while a containers page is shown; libvirt events on the GLib main loop; Logs and Stats only on their tab; VM thumbnails every 5 s only while a machine runs, never in Battery saver.
+  - Measured only as process and wake-up counts in a VM, not on a battery.
+- **Proved on a live KiteOS in VMware** (TCG only, no KVM on the Windows laptop): see MACHINES.md "What was tried".
+  - The package installs: 70 packages, 506 MB.
+  - The engines leave when idle.
+  - `docker run` / `docker compose` / `docker build` on Podman.
+  - A UEFI VM started with a port forward; its SPICE screen works on Wayfire, and a real keyboard types into it.
+  - Session-end managed save, and Battery saver pause/resume through the path unit.
+- **Fixed during the merge:**
+  - `virt.create()` asked for KVM on a computer without it (libvirt then says "Unable to find 'efi' firmware").
+  - `nftables`, `fuse-overlayfs` and `libvirt-daemon-log` added to Depends.
+  - `LimitCORE=0:infinity` and a keepalive-off config for libvirtd.
+  - SIGTERM with a modal dialog open.
+  - Overview cards side by side.
+  - The side bar's focus ring.
+- **Not tried:** KVM (speed, power, halt polling), a Windows guest and virtio-win, 3D, a real USB device, a shared folder mounted in a guest, guest resize (spice-vdagent), Docker Engine as the engine, container Pause and full stats after a real sign-in (cgroup drop-in), the on-screen keyboard typing into a VM (wtype's custom keymap does not reach spice-gtk; a real keyboard does), the Chromebook.
+- **Next:**
+  1. Owner reviews the diff; commit on `wip/machines`.
+  2. CI (`build-iso.yml` without a tag).
+  3. Try it on the Fujitsu or the Yoga with KVM: a Debian and a Windows 11 install, and power with an idle guest.
+  4. Release as 2026.12.6 (notes in `docs/release-notes/2026.12.6.md`).

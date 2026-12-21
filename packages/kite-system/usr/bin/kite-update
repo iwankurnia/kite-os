@@ -105,7 +105,7 @@ RELEASE_FILE = os.environ.get("KITE_RELEASE_FILE", "/var/lib/kite/release")
 # Optional parts of KiteOS: on the releases, not on the ISO, installed by
 # choice (App Centre's KiteOS extras, --add) and then kept up to date like
 # every kite-* package.
-EXTRAS = ("kite-phone", "kite-wifi-channels", "kite-firewall", "kite-notes")
+EXTRAS = ("kite-phone", "kite-wifi-channels", "kite-firewall", "kite-notes", "kite-machines")
 # Debian packages an optional part needs that only Debian's backports have:
 # --add writes a backports source pinned so that ONLY these come from it;
 # --remove takes it away again. None since 2026-12-18: kite-android's Waydroid

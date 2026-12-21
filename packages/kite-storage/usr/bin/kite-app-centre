@@ -1446,6 +1446,11 @@ KITE_EXTRAS = (
     ("kite-notes", "Notes",
      "Notebooks you write in with a pen, a finger or the keyboard; export to PDF or pictures",
      "kite-notes", ["/usr/lib/kite/notes/kite-notes"]),
+    # (owner, 2026-12-21) containers and virtual machines in one app, in place
+    # of Docker Desktop and VMware Workstation; brings Podman, QEMU and libvirt.
+    ("kite-machines", "Machines",
+     "Containers and virtual machines in one window, like Docker Desktop and VMware (about 500 MB)",
+     "kite-machines", ["/usr/lib/kite/machines/kite-machines"]),
 )
 # (The Android Subsystem was here until 2026-12-10, when the
 # owner dropped Waydroid from KiteOS; kite-update removes it where it is.)

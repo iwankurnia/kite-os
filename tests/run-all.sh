@@ -33,6 +33,7 @@ tests/test-shell.sh
 tests/test-flavour.sh
 tests/test-firewall.sh
 tests/test-notes.sh
+tests/test-machines.sh
 tests/test-installer.sh
 tests/test-installer-app.sh
 tests/test-setup.sh

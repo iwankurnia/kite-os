@@ -2076,6 +2076,14 @@ _wall = "".join(rrect(x, y, w, 7, 1.8) for x, y, w in (
     (39, 39.5, 13), (55, 39.5, 14), (39, 49.5, 6), (48, 49.5, 12), (63, 49.5, 6), (41.5, 59.5, 10.5), (55, 59.5, 11.5)))
 # KiteOS Firewall (kite-firewall, an extra): here, so App Centre shows it before it is installed.
 app("kite-firewall", shield(white(_wall)))
+# KiteOS Machines (kite-machines, an extra, 2026-12-21): a virtual machine's
+# screen behind, a shipping container (its ribs) in front.
+_mc_screen, _mc_box = rrect(28, 28, 44, 33, 8), rrect(44, 45, 36, 32, 7)
+TONE_OF["kite-machines"] = "kite"
+app("kite-machines", [
+    behind(_mc_screen, (28, 28, 72, 61)), white(line(35.5, 36.5, 44, 36.5, 3.4)),
+    gap(_mc_box, _mc_screen), front(_mc_box, (44, 45, 80, 77), tone="teal"),
+    white("".join(line(x, 52.5, x, 69.5, 3.6) for x in (53, 62, 71)))])
 app("kite-security", shield(white(TICK)))
 app("preferences-system-network-vpn", shield(white(circle(54, 49.5, 6) + rpoly([(51, 52), (57, 52), (59.5, 66), (48.5, 66)], 1.8))))
 app("kite-disks", [

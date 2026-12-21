@@ -74,7 +74,7 @@ ACCOUNT_USERS = "var/lib/AccountsService/users"
 # each only where the system has it.
 GROUPS = ("cdrom", "floppy", "sudo", "audio", "dip", "video", "plugdev", "netdev", "lpadmin", "scanner",
           "bluetooth")
-EXTRAS = ("kite-phone", "kite-wifi-channels", "kite-firewall", "kite-notes")
+EXTRAS = ("kite-phone", "kite-wifi-channels", "kite-firewall", "kite-notes", "kite-machines")
 SECURITIES = ("none", "wpa-psk", "sae")
 PLACES = ("login", "lock", "admin")
 FORMAT_KEYS = ("LC_TIME", "LC_NUMERIC", "LC_MONETARY", "LC_MEASUREMENT", "LC_PAPER")

@@ -964,6 +964,8 @@ EXTRAS = (
     ("kite-phone", "Phone", "Your Android phone’s apps and notifications on KiteOS", "phone-symbolic"),
     ("kite-firewall", "Firewall", "Block incoming connections, per network", "security-high-symbolic"),
     ("kite-notes", "Notes", "Notebooks for typing, touch and pen", "accessories-text-editor-symbolic"),
+    ("kite-machines", "Machines", "Containers and virtual machines, like Docker Desktop and VMware",
+     "computer-symbolic"),
     ("kite-wifi-channels", "Wi-Fi channels", "All 5 GHz channels on this Intel Wi-Fi card",
      "network-wireless-symbolic"),
 )
@@ -1001,7 +1003,7 @@ class ExtrasPage(Page):
             if pkg == "kite-wifi-channels" and not hw.get("intel_wifi"):
                 continue
             on = {"kite-phone": True, "kite-firewall": True, "kite-notes": bool(hw.get("pen") or hw.get("touch")),
-                  "kite-wifi-channels": False}[pkg]
+                  "kite-wifi-channels": False, "kite-machines": False}[pkg]
             if chosen is not None:
                 on = pkg in chosen
             if pkg == "kite-notes" and hw.get("pen"):
