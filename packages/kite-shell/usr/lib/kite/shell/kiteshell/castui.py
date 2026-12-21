@@ -657,7 +657,7 @@ class Controller:
         except Exception:
             pass
         if proc is not self.proc:
-            restore()                                   # an older engine, already forgotten
+            restore(engine=self.engine)                 # an older engine, already forgotten
             return
         asked = self.quitting
         model = self.model
@@ -666,7 +666,7 @@ class Controller:
         self.quitting = False
         self.scanning = False
         self.stop_hint()
-        restore()
+        restore(engine=self.engine)
         if not asked:
             log("the engine ended (%s)" % (proc.get_exit_status() if proc.get_if_exited()
                                            else "signal %d" % proc.get_term_sig()))
