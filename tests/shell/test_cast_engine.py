@@ -406,3 +406,69 @@ def test_launcher_is_executable():
     with open(LAUNCHER) as f:
         assert f.readline().strip() == "#!/usr/bin/python3"
     pytest.importorskip("gi")
+
+
+def test_encoder_fallback_in_process(tmp_path, monkeypatch):
+    """VA-API refused (as on a GPU without bitrate control): the engine tries
+    the next encoder by itself and remembers the one that worked."""
+    gst_or_skip()
+    from gi.repository import GLib
+    from kiteshell.cast import audio, engine, media, restore, screens
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    tried = []
+
+    class Refused:
+        def __init__(self, on_exit):
+            self.on_exit = on_exit
+
+        def start(self, fd):
+            GLib.timeout_add(50, lambda: self.on_exit(255, "Driver does not support CBR RC mode") and False)
+
+        def stop(self, wait=0):
+            pass
+
+    def make_source(output, encoder, src, dst, fps, audio_device, on_exit):
+        tried.append(encoder)
+        if encoder.startswith("vaapi"):
+            return Refused(on_exit)
+        return media.TestSource(dst[0], dst[1], fps=fps, audio=False, on_exit=on_exit)
+
+    class NoAwake:
+        def hold(self, why):
+            return []
+
+        def release(self):
+            pass
+
+    port = free_tcp_port()
+    events = []
+    rfile = restore.RestoreFile(str(tmp_path / "kite" / "cast.json"))
+    loop = GLib.MainLoop()
+    eng = engine.Engine(lambda line: events.append(json.loads(line)), p2p.LoopbackP2P(),
+                        screens.TestScreens(rfile, None, None), audio.TestAudio(), NoAwake(), rfile, make_source,
+                        rtsp_port=port, battery_saver=lambda: False, on_quit=loop.quit)
+    eng.start()
+    eng.command(json.dumps({"cmd": "scan"}))
+    GLib.timeout_add(300, lambda: eng.command(json.dumps({"cmd": "connect", "id": PEER, "mode": "extend"})) and False)
+    result = {}
+
+    def sink_side():
+        sink = FakeSink(port)
+        sink.negotiate()
+        result["sink"] = sink
+    GLib.timeout_add(600, lambda: threading.Thread(target=sink_side, daemon=True).start() and False)
+
+    def check():
+        if any(e.get("state") == "casting" for e in events) or len(tried) > 5:
+            eng.command(json.dumps({"cmd": "quit"}))
+            return False
+        return True
+    GLib.timeout_add(100, check)
+    GLib.timeout_add(20000, loop.quit)
+    loop.run()
+    if "sink" in result:
+        result["sink"].close()
+    eng.shutdown_now()
+    assert tried == ["vaapi-cbr", "vaapi-cqp", "x264"], tried
+    assert any(e.get("state") == "casting" for e in events), events
+    assert media.read_encoder_cache() == "x264"

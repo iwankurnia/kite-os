@@ -231,7 +231,12 @@ def restore(file_path=None, run=None, ipc=None, log=None, force=False):
             log("kite-cast %s is still running; its file is left alone" % data.get("pid"))
         return None
     steps = undo(data, run or default_run, ipc or default_ipc, log)
-    for p in (file_path, file_path + ".tmp"):
+    leftovers = [file_path, file_path + ".tmp"]
+    if data.get("pid"):
+        # wf-recorder's log of a killed engine (the recorder itself ends on
+        # its own: its pipe has no reader any more).
+        leftovers.append(os.path.join(os.path.dirname(file_path), "cast-recorder-%s.log" % data["pid"]))
+    for p in leftovers:
         try:
             os.unlink(p)
         except OSError:

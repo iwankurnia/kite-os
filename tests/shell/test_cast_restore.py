@@ -188,7 +188,10 @@ def test_restore_after_a_crash_in_any_state(tmp_path):
     assert d.default == "kite_cast" and set(d.inputs.values()) == {d.sinks["kite_cast"]}
     assert d.modules[501].endswith('device.description="Living room TV"')
     # The engine dies here. kite-cast --restore (its pid is not running):
+    recorder_log = os.path.join(os.path.dirname(f.path), "cast-recorder-4242.log")
+    open(recorder_log, "w").close()
     steps = restore.restore(f.path, run=d.run, ipc=d.ipc)
+    assert not os.path.exists(recorder_log)
     assert d.enabled() == ["HDMI-A-1", "eDP-1"] and d.default == "alsa_output.speaker"
     assert set(d.inputs.values()) == {47} and d.modules == {} and "kite_cast" not in d.sinks
     assert not os.path.exists(f.path) and steps[:2] == ["on eDP-1", "on HDMI-A-1"]
