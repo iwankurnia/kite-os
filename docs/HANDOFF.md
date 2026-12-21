@@ -2506,7 +2506,7 @@ reading and puts the camera's own settings back afterwards; two ways round that 
   `v4l2-ctl -d /dev/videoN --set-ctrl=auto_exposure=3` (in the 2.2.1 notes).
 - **Battery:** no change (no new process; a waiting reading sleeps in 0.1 s steps for at most a few seconds).
 
-## Front camera dark a third time: manual exposure outlived its note (2026-12-22, kite-shell 2.1.78, not released)
+## Front camera dark a third time: manual exposure outlived its note (2026-12-22, kite-shell 2.1.78, released in 2026.12.9)
 
 Owner: "my front camera is too dark, please fix". `/dev/video2` (FJ Camera) was on manual exposure 446 six minutes
 after a boot, with no `kite-camlight-video2.json` note and no autobright reading in this or the last session's
