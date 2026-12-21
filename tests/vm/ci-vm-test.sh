@@ -148,15 +148,17 @@ desktop_evidence() {  # desktop_evidence FILE
 # ------------------------------------------------------------ boot menu --
 qemu-img create -q -f qcow2 "$KITEVM_DIR/emmc.qcow2" 32G
 k start "$VM" --iso "$ISO" --disk "$KITEVM_DIR/emmc.qcow2" || die "QEMU did not start"
-# GRUB boots after 5 s, so a fresh screenshot after the OCR match is often
-# already black: keep the frame the OCR read instead.
-# Hold the countdown first (menu_hold, defined above it is used: see below),
-# then read both entries.
-# Judge the frame that matched: a second read can come after the countdown
-# ran out (a black screen, run 50684985733); read again only when that
-# frame lacks one of the two entries.
-MENU_OK=0 MENU=
-for _ in $(seq 60); do MENU=$(k ocr "$VM" 2>/dev/null); grep -qiE 'Install KiteOS|Try KiteOS' <<< "$MENU" && { MENU_OK=1; break; }; k keys "$VM" up >/dev/null 2>&1; sleep 1; done
+# GRUB boots after 5 s. Up goes in every second from a background loop, as
+# in menu_hold (pressed only between OCR reads, it came too late: the tag run
+# of v2026.12.1 found the live desktop). The frame the OCR matched is judged
+# and kept: a second read can come after the countdown ran out (a black
+# screen, run 50684985733), so read again only when that frame lacks an entry.
+MENU_OK=0 MENU= STOP0="$KITEVM_DIR/$VM.menu-held"
+rm -f "$STOP0"
+( while [ ! -e "$STOP0" ]; do k keys "$VM" up >/dev/null 2>&1; sleep 1; done ) &
+PRESSER0=$!
+for _ in $(seq 60); do MENU=$(k ocr "$VM" 2>/dev/null); grep -qiE 'Install KiteOS|Try KiteOS' <<< "$MENU" && { MENU_OK=1; break; }; sleep 1; done
+touch "$STOP0"; wait "$PRESSER0" 2>/dev/null; rm -f "$STOP0"
 if [ "$MENU_OK" = 1 ]; then
     cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/01-boot-menu.png" 2>/dev/null || shot 01-boot-menu
     if ! { grep -q 'Try KiteOS' <<< "$MENU" && grep -q 'Install KiteOS' <<< "$MENU"; }; then
