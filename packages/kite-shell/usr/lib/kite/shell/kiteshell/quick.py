@@ -13,6 +13,13 @@
                       press or a right click opens its page: name, password
                       (shown on request, copied with a click), band and the
                       devices connected. Flight mode turns it off.
+    Cast              only with a Wi-Fi Direct (wifi-p2p) device in
+                      NetworkManager: the screen on a wireless display, as
+                      Windows 11's Cast (kiteshell/castui.py). A click opens
+                      its page, or disconnects while casting (the tile is on
+                      and named after the display); its › opens the page:
+                      the displays found, the projection mode (Duplicate,
+                      Extend, Second screen only). Super+K opens it too.
     VPN tile          only when a VPN connection exists (NetworkManager): a
                       click connects the last one used (or disconnects), its
                       ">" opens a chooser of the VPNs, as Wi-Fi's does
@@ -2331,6 +2338,160 @@ def _make_card(app):
             else:
                 self.hs.stop()
 
+    class CastPage(Page):
+        """Cast (kiteshell/castui.py), as Windows 11's Cast pane: the
+        wireless displays found, a click on one connects ("Connecting…",
+        then "Connected" with Disconnect), "Searching for displays…" with a
+        spinner while the engine looks, a hint when nothing turned up after
+        a while; the three projection modes under the list (the one marked
+        is used for the next connection, or switched to while casting); a
+        sentence instead when this computer cannot cast."""
+
+        def __init__(self, card):
+            super().__init__(card, "Cast", "display", "More display settings", switch=False)
+            from . import castui
+            self.cast = castui.controller()
+            self.precheck = None
+            # under the displays: the search, in the icons' column, and the hint
+            self.status_line = css(Gtk.Box(spacing=12), "cast-status")
+            spin_box = Gtk.Box()
+            spin_box.set_size_request(GLYPH, -1)
+            self.spinner = Gtk.Spinner(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+            self.spinner.set_size_request(16, 16)
+            spin_box.pack_start(self.spinner, True, False, 0)
+            self.status_line.pack_start(spin_box, False, False, 0)
+            self.status_line.pack_start(label(castui.SEARCHING, "cast-status-text", xalign=0), True, True, 0)
+            self.hint = label("", "cast-hint", xalign=0, wrap=True, max_width_chars=34)
+            for part in (self.status_line, self.hint):
+                part.show_all()
+                part.set_no_show_all(True)
+                part.hide()
+                self.list.pack_start(part, False, False, 0)
+            # when Wi-Fi is off: a way to turn it on under the sentence
+            self.wifi_box = css(Gtk.Box(), "cast-actions")
+            wifi_on = css(Gtk.Button(label="Turn on Wi-Fi"), "action", "suggested")
+            wifi_on.connect("clicked", lambda _b: self.card.status.set_wifi(True))
+            self.wifi_box.pack_start(wifi_on, False, False, 0)
+            # the projection modes, as the power mode page's choices
+            self.modes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            self.modes.pack_start(label("Projection mode", "chooser-section", xalign=0), False, False, 0)
+            self.mode_rows = {}
+            for mode in castui.MODES:
+                row = Row(self)
+                row.key = "mode:" + mode
+                row.icon.set_from_icon_name(castui.MODE_ICONS[mode], Gtk.IconSize.MENU)
+                row.icon.set_pixel_size(GLYPH)
+                row.name.set_text(castui.MODE_NAMES[mode])
+                row.sub.set_text(castui.MODE_EXPLAIN[mode])
+                self.mode_rows[mode] = row
+                self.modes.pack_start(row, False, False, 0)
+            for part in (self.wifi_box, self.modes):
+                part.show_all()
+                for row in self.mode_rows.values():
+                    row.revealer.set_reveal_child(False)
+                part.set_no_show_all(True)
+                part.hide()
+                self.pack_start(part, False, False, 0)
+
+        def entered(self):
+            self.cast.listen(self.on_change)
+            self.precheck = self.card.cast_precheck()
+            self.cast.view(True, self.precheck)
+            self.refresh()
+
+        def left(self):
+            self.cast.unlisten(self.on_change)
+            self.cast.view(False)
+            self.clear()
+
+        def recheck(self):
+            """Wi-Fi or NetworkManager changed while the page is open."""
+            precheck = self.card.cast_precheck()
+            if precheck != self.precheck:
+                self.precheck = precheck
+                self.cast.view(True, precheck)
+            self.refresh()
+
+        def on_change(self):
+            if self.card.page == "cast":
+                self.refresh()
+
+        def refresh(self):
+            from . import castui
+            cast = self.cast
+            model = cast.model
+            view = castui.page_view(model, self.precheck, cast.searching, cast.hint_due, cast.failed)
+            self.message(view["message"])
+            self.wifi_box.set_visible(view["wifi_button"])
+            displays = view["displays"]
+            for row, display in zip(self.show_rows([d["id"] for d in displays]), displays):
+                active = model.busy and display["id"] == model.id
+                row.icon.set_from_icon_name(castui.ICON if active and model.casting else castui.DISPLAY_ICON,
+                                            Gtk.IconSize.MENU)
+                row.icon.set_pixel_size(GLYPH)
+                row.name.set_text(display["name"])
+                text, error = castui.display_subtitle(display["id"], model)
+                row.sub.set_text(text)
+                row.sub.set_visible(bool(text))
+                ctx = row.sub.get_style_context()
+                (ctx.add_class if error else ctx.remove_class)("row-error")
+                (row.get_style_context().add_class if active else row.get_style_context().remove_class)("current")
+                self.fill_body(row, display, active)
+            self.status_line.set_visible(view["searching"])
+            (self.spinner.start if view["searching"] else self.spinner.stop)()
+            self.hint.set_text(view["hint"])
+            self.hint.set_visible(bool(view["hint"]))
+            self.modes.set_visible(view["modes"])
+            shown = cast.shown_mode()
+            for mode, row in self.mode_rows.items():
+                ctx = row.get_style_context()
+                (ctx.add_class if mode == shown else ctx.remove_class)("current")
+
+        def fill_body(self, row, display, active):
+            """The display in use: Disconnect (Cancel while connecting); one
+            that failed: why, and Try again. Built again only when that changes."""
+            model = self.cast.model
+            failed = not active and model.error is not None and display["id"] == model.error_id
+            kind = ("active", model.state) if active else ("failed", model.error) if failed else None
+            if getattr(row, "body_kind", None) == kind:
+                return
+            row.body_kind = kind
+            for child in row.body.get_children():
+                child.destroy()
+            if kind is None:
+                row.expand(False)
+                return
+            if failed:
+                row.body.pack_start(label(model.error, "row-error", xalign=0, wrap=True, max_width_chars=30),
+                                    False, False, 0)
+            buttons = Gtk.Box(spacing=8)
+            if active:
+                word = "Cancel" if model.state in ("connecting", "negotiating") else "Disconnect"
+                act = css(Gtk.Button(label=word), "action")
+                act.set_sensitive(model.state != "disconnecting")
+                act.connect("clicked", lambda _b: self.cast.disconnect())
+            else:
+                act = css(Gtk.Button(label="Try again"), "action", "suggested")
+                act.connect("clicked", lambda _b, key=display["id"]: self.cast.connect(key))
+            buttons.pack_end(act, False, False, 0)
+            row.body.pack_start(buttons, False, False, 0)
+            row.body.show_all()
+            row.expand(True)
+
+        def toggle_row(self, row):
+            """A projection mode is chosen at once; a click on a display
+            connects to it (the one in use stays as it is)."""
+            if row.key.startswith("mode:"):
+                self.cast.choose_mode(row.key[5:])
+                return
+            model = self.cast.model
+            if model.busy and row.key == model.id:
+                return
+            self.cast.connect(row.key)
+
+        def switched(self, on):
+            pass
+
     class Body(Gtk.Box):
         """The card's contents at QUICK_WIDTH (wider only if what is inside
         cannot shrink to it), so every page is the same width."""
@@ -2928,6 +3089,9 @@ def _make_card(app):
                                 "Hotspot details")
             self.hotspot_viewing = False
             self.vpn = Tile("VPN", self.toggle_vpn, lambda: self.show_page("vpn"), "Choose a VPN")
+            # Cast (kiteshell/castui.py), only with a Wi-Fi Direct device: a
+            # click opens its page, or disconnects while casting
+            self.cast_tile = Tile("Cast", self.toggle_cast, lambda: self.show_page("cast"), "Choose a display")
             self.dnd = Tile("Do not disturb", self.toggle_dnd)
             # KiteOS Phone's link (owner, 2026-12-08), only with a phone paired;
             # its › opens the Phone app
@@ -3009,6 +3173,8 @@ def _make_card(app):
             self.stack.add_named(self.hotspot_page, "hotspot")
             self.phones_page = PhonesPage(self)
             self.stack.add_named(self.phones_page, "phones")
+            self.cast_page = CastPage(self)
+            self.stack.add_named(self.cast_page, "cast")
 
             foot = css(Gtk.Box(spacing=0), "quick-foot")
             self.battery_box = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
@@ -3090,6 +3256,8 @@ def _make_card(app):
                 self.hotspot_page.left()
             elif old == "phones":
                 self.phones_page.left()
+            elif old == "cast":
+                self.cast_page.left()
             T = Gtk.StackTransitionType
             from . import motion
             how = motion.stack(T.SLIDE_LEFT if name != "main" else T.SLIDE_RIGHT) if animate else T.NONE
@@ -3112,6 +3280,8 @@ def _make_card(app):
                 self.hotspot_page.entered()
             elif name == "phones":
                 self.phones_page.entered()
+            elif name == "cast":
+                self.cast_page.entered()
             else:
                 self.refresh()
 
@@ -3157,6 +3327,8 @@ def _make_card(app):
             from . import shellconf
             shellconf.watch(self.on_choices)
             self.view_hotspot(True)
+            from . import castui
+            castui.controller().listen(self.on_cast)
             self.refresh()
 
         def hidden(self):
@@ -3166,6 +3338,8 @@ def _make_card(app):
             from . import shellconf
             shellconf.unwatch(self.on_choices)
             self.status.unlisten(self.refresh)
+            from . import castui
+            castui.controller().unlisten(self.on_cast)
             self.view_hotspot(False)
             self.bluetooth.stop()
             self.unwatch_vpns()
@@ -3194,6 +3368,8 @@ def _make_card(app):
                 self.battery_label.show()
             if self.page == "wifi":
                 self.wifi_page.refresh_soon()
+            elif self.page == "cast":
+                self.cast_page.recheck()
 
         def refresh_bluetooth(self):
             self.refresh_tiles()
@@ -3247,6 +3423,13 @@ def _make_card(app):
                 why = view["error"] or view["reason"]
                 self.hotspot.set_tooltip_text(why or None)
                 wanted.append(self.hotspot)
+            if self.cast_available():
+                from . import castui
+                model = castui.controller().model
+                icon, text, on = castui.tile_view(model)
+                self.cast_tile.set(icon, text, on)
+                self.cast_tile.set_tooltip_text(castui.tile_tip(model))
+                wanted.append(self.cast_tile)
             vpn = vpn_state(self.vpns)
             if vpn is not None:
                 icon = "network-vpn-acquiring-symbolic" if vpn["busy"] else "network-vpn-symbolic"
@@ -3553,6 +3736,41 @@ def _make_card(app):
                 if done is not None:
                     done(str(e))
 
+        # ---- Cast (kiteshell/castui.py; the engine runs only while its page is open or a cast is on) ----
+        def p2p_present(self):
+            client = self.status.client
+            if self.NM is None or client is None or not client.get_nm_running():
+                return False
+            from . import castui
+            return bool(castui.p2p_devices(client.get_devices(), self.NM))
+
+        def cast_available(self):
+            """The tile: only where NetworkManager has a Wi-Fi Direct device
+            (or while a cast is on, so it can always be stopped here)."""
+            from . import castui
+            return self.p2p_present() or castui.controller().model.busy
+
+        def cast_precheck(self):
+            """Why the page cannot cast, as NetworkManager shows it (None: ask the engine)."""
+            from . import castui
+            client = self.status.client
+            network = self.status.network
+            running = bool(client is not None and client.get_nm_running())
+            return castui.p2p_reason(running, bool(network and network["wifi"]), self.p2p_present(),
+                                     bool(network and network["wifi_on"]))
+
+        def on_cast(self):
+            if self.is_open:
+                self.refresh_tiles()
+
+        def toggle_cast(self):
+            from . import castui
+            cast = castui.controller()
+            if cast.model.busy:
+                cast.disconnect()
+            else:
+                self.show_page("cast")
+
         @staticmethod
         def has_radios(network, bluetooth):
             """A Flight mode tile only where there is a radio to switch off."""
@@ -3746,6 +3964,20 @@ def toggle(app, anchor=None):
         panel = getattr(app, "parts", {}).get("panel")
         anchor = getattr(panel, "quick_button", None)
     card(app).toggle(anchor)
+
+
+def show_cast(app):
+    """Quick settings on the Cast page (Super+K, the tray's cast sign);
+    closed when it shows that page already."""
+    c = card(app)
+    if c.is_open and c.page == "cast":
+        c.close()
+        return
+    was_open = c.is_open
+    if not was_open:
+        panel = getattr(app, "parts", {}).get("panel")
+        c.open(getattr(panel, "quick_button", None))
+    c.show_page("cast", animate=was_open)
 
 
 def start(app):
