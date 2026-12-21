@@ -296,48 +296,74 @@ class SourceSession:
 
 
 class Server:
-    """TCP listener for the display's control connection. One display at a
-    time: a second connection while one is open is closed at once."""
+    """TCP listener for the display's control connection. The engine decides
+    which connection may talk (see Engine._connection)."""
 
     def __init__(self, on_connection, host="0.0.0.0", port=wfd.RTSP_PORT, log=None):
-        from gi.repository import GLib
         self.on_connection = on_connection
         self.log = log or (lambda text: None)
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            self.sock.bind((host, port))
-            self.sock.listen(2)
-        except OSError:
-            self.sock.close()
-            raise
-        self.port = self.sock.getsockname()[1]
-        self.sock.setblocking(False)
         self.busy = None
-        self.source = GLib.io_add_watch(self.sock.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN, self._accept)
+        self.source = None
+        self.sock = None
+        self._listen(host, port)
+        self.port = self.sock.getsockname()[1]
+
+    def _listen(self, host, port, iface=None):
+        from gi.repository import GLib
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            if iface:
+                # Only packets that came in on the group's interface (allowed
+                # without privileges on Linux 5.7 and later; skipped otherwise).
+                try:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, iface.encode())
+                except OSError as e:
+                    self.log("cannot tie the listener to %s: %s" % (iface, e))
+            sock.bind((host, port))
+            sock.listen(4)
+        except OSError:
+            sock.close()
+            raise
+        sock.setblocking(False)
+        self.sock = sock
+        self.source = GLib.io_add_watch(sock.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN, self._accept)
+
+    def restrict(self, host, iface):
+        """Listen on HOST (our group address) on IFACE only from now on.
+        False (and still listening as before) when that cannot be done."""
+        old_host = self.sock.getsockname()[0]
+        self._close_listener()
+        try:
+            self._listen(host, self.port, iface)
+            return True
+        except OSError as e:
+            self.log("cannot listen on %s:%d only (%s)" % (host, self.port, e))
+            self._listen(old_host, self.port)
+            return False
 
     def _accept(self, _fd, _cond):
         try:
             conn, addr = self.sock.accept()
         except OSError:
             return True
-        if self.busy is not None and not self.busy.closed:
-            self.log("a second connection from %s refused" % addr[0])
-            conn.close()
-            return True
-        self.busy = Connection(conn, addr)
-        self.on_connection(self.busy)
+        self.on_connection(Connection(conn, addr))
         return True
 
-    def close(self):
+    def _close_listener(self):
         from gi.repository import GLib
         if self.source:
             GLib.source_remove(self.source)
             self.source = None
-        try:
-            self.sock.close()
-        except OSError:
-            pass
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+            self.sock = None
+
+    def close(self):
+        self._close_listener()
 
 
 class Connection:

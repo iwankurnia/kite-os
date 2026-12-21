@@ -34,10 +34,12 @@ KITE_CAST_TEST=p2p pretends only the display (and takes no logind lock):
 the screens, wf-recorder and the sound are real, for trying the whole path
 on a test compositor with a pretend sink on 127.0.0.1.
 """
+import ipaddress
 import json
 import os
 import signal
 import sys
+import traceback
 
 from . import audio, awake, media, p2p, restore, rtsp, screens
 
@@ -58,7 +60,9 @@ ERRORS = {
     "capture": "The screen could not be captured.",
     "port": "Another program is using the casting port (7236).",
     "wifi-off": "Wi-Fi was turned off.",
+    "no-address": "The link to the display got no network address.",
 }
+HELD_MAX = 4                # connections kept waiting for the link to come up
 
 
 def power_saving():
@@ -100,6 +104,8 @@ class Engine:
         self.capture = None
         self.transport = None
         self.link_ip = None
+        self.link_net = None
+        self.held = []
         self.sink_timer = None
         self.stop_deadline = None
         self.displays = None
@@ -195,15 +201,43 @@ class Engine:
         self.file.set_display(self.target["id"], self.target["name"])
         self.p2p.connect(ident, self._link_up, self._link_failed)
 
-    def _link_up(self, local_ip, iface, _peer_ip):
+    def _link_up(self, local_ip, iface, prefix):
         from gi.repository import GLib
         if self.state != "connecting":
             return
-        self.link_ip = local_ip
-        log("Wi-Fi Direct link up (%s, %s); waiting for the display" % (iface, local_ip))
+        try:
+            net = ipaddress.ip_network("%s/%s" % (local_ip, prefix or 32), strict=False)
+        except (TypeError, ValueError):
+            net = None
+        if not local_ip or net is None:
+            log("the Wi-Fi Direct link has no IPv4 address (%r/%r on %s)" % (local_ip, prefix, iface))
+            self._end("no-address")
+            return
+        self.link_ip, self.link_net = local_ip, net
+        log("Wi-Fi Direct link up (%s, %s/%s); waiting for the display" % (iface, local_ip, net.prefixlen))
+        if self.server is not None and iface:
+            self.server.restrict(local_ip, iface)
         self._set("negotiating")
+        held, self.held = self.held, []
+        for conn in held:
+            if self.session is None and not conn.closed and self._allowed(conn):
+                self._start_session(conn)
+            else:
+                conn.close()
         if self.session is None:
             self.sink_timer = GLib.timeout_add_seconds(SINK_WAIT, self._sink_never_came)
+
+    def _allowed(self, conn):
+        """Only to our group address, only from the group's subnet."""
+        try:
+            peer_ok = ipaddress.ip_address(conn.peer_ip) in self.link_net
+        except ValueError:
+            peer_ok = False
+        if conn.local_ip != self.link_ip or not peer_ok:
+            log("a connection from %s to %s is not from the display's group (%s): refused"
+                % (conn.peer_ip, conn.local_ip, self.link_net))
+            return False
+        return True
 
     def _link_failed(self, why):
         if self.state in ("connecting", "negotiating"):
@@ -219,10 +253,19 @@ class Engine:
         if self.session is not None or self.state not in ("connecting", "negotiating"):
             conn.close()
             return
-        if self.link_ip and conn.local_ip != self.link_ip:
-            log("a connection to %s, not our Wi-Fi Direct address %s: refused" % (conn.local_ip, self.link_ip))
+        if self.link_ip is None:
+            # Before the link is up we cannot tell the display from anyone
+            # else on any network: held, unanswered, until it is.
+            self.held.append(conn)
+            while len(self.held) > HELD_MAX:
+                self.held.pop(0).close()
+            return
+        if not self._allowed(conn):
             conn.close()
             return
+        self._start_session(conn)
+
+    def _start_session(self, conn):
         if self.sink_timer:
             from gi.repository import GLib
             GLib.source_remove(self.sink_timer)
@@ -390,9 +433,13 @@ class Engine:
                 step()
             except Exception as e:                    # noqa: BLE001
                 log("while ending: %s" % e)
+        for conn in self.held:
+            conn.close()
+        self.held = []
         self.audio_device = None
         self.transport = None
         self.link_ip = None
+        self.link_net = None
         if self.file.is_empty():
             self.file.remove()
         else:

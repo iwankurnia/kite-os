@@ -124,6 +124,9 @@ class FakeAddress:
     def get_address(self):
         return "192.168.49.1"
 
+    def get_prefix(self):
+        return 24
+
 
 class FakeIP4:
     def get_addresses(self):
@@ -248,7 +251,7 @@ def test_connect_link_up_and_down():
     assert ups == [] and fails == []
     ac.state = NM.ActiveConnectionState.ACTIVATED
     ac.fire("notify::state")
-    assert ups == [("192.168.49.1", "p2p-wlp0s20f3-0", None)] and net.pending is None
+    assert ups == [("192.168.49.1", "p2p-wlp0s20f3-0", 24)] and net.pending is None
     ac.state = NM.ActiveConnectionState.DEACTIVATED
     ac.fire("notify::state")
     assert downs == [1] and net.active is None

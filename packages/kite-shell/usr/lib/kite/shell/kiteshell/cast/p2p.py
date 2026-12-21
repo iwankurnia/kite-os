@@ -7,7 +7,7 @@ connection on a second channel.
     p2p.on_support = lambda supported, reason: ...    # "no-nm", "no-wifi", "no-p2p", "wifi-off"
     p2p.on_peers = lambda peers: ...                   # [{"id": "AA:..", "name": ".."}]
     p2p.start(); p2p.scan(True)
-    p2p.connect(peer_id, on_up, on_failed)            # on_up(local_ip, interface, peer_ip or None)
+    p2p.connect(peer_id, on_up, on_failed)            # on_up(local_ip, interface, prefix length)
     p2p.on_down = lambda: ...                          # the link went while up
     p2p.disconnect()
 
@@ -303,10 +303,11 @@ class NetworkP2P:
         if state == NM.ActiveConnectionState.ACTIVATED and self.pending is not None:
             on_up, _f = self.pending
             self._clear_pending()
-            local_ip, iface = None, None
+            local_ip, iface, prefix = None, None, None
             ip4 = ac.get_ip4_config()
             if ip4 is not None and ip4.get_addresses():
                 local_ip = ip4.get_addresses()[0].get_address()
+                prefix = ip4.get_addresses()[0].get_prefix()
             devices = ac.get_devices() or []
             if devices:
                 iface = devices[0].get_ip_iface()
@@ -314,7 +315,7 @@ class NetworkP2P:
             if iface and not iface.startswith("p2p-"):
                 self.log("the group runs on %s, not a p2p-* interface: the firewall's casting rules "
                          "do not cover it" % iface)
-            on_up(local_ip, iface, None)
+            on_up(local_ip, iface, prefix)
         elif state in (NM.ActiveConnectionState.DEACTIVATING, NM.ActiveConnectionState.DEACTIVATED):
             if self.pending is not None:
                 self._drop_active()                  # down already: nothing to deactivate
@@ -397,7 +398,7 @@ class LoopbackP2P:
             GLib.idle_add(lambda: on_failed("gone") and False)
             return
         self.up = True
-        GLib.timeout_add(100, lambda: on_up("127.0.0.1", "lo", None) and False)
+        GLib.timeout_add(100, lambda: on_up("127.0.0.1", "lo", 8) and False)
 
     def drop(self):
         """Tests: the link goes."""

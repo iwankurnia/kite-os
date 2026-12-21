@@ -598,3 +598,84 @@ def test_play_and_capture_start_do_nothing_once_disconnecting(tmp_path, monkeypa
         assert applied == [] and h.state()["state"] == "disconnecting"
     finally:
         h.close()
+
+
+class ManualP2P(p2p.LoopbackP2P):
+    """The link comes up (or fails) when the test says."""
+
+    def connect(self, ident, on_up, on_failed):
+        self.up_cb, self.fail_cb = on_up, on_failed
+
+
+def try_connect(port, host="127.0.0.1", source=None):
+    s = socket.socket()
+    if source:
+        s.bind((source, 0))
+    s.settimeout(2)
+    try:
+        s.connect((host, port))
+    except OSError:
+        s.close()
+        return None
+    return s
+
+
+def got_m1(sock, h, wait=1.0):
+    """Did the engine start talking (M1) on SOCK? Runs the main loop."""
+    sock.setblocking(False)
+    data = []
+
+    def poll():
+        try:
+            d = sock.recv(4096)
+            data.append(d if d else b"<closed>")
+        except BlockingIOError:
+            pass
+        except OSError:
+            data.append(b"<closed>")
+        return bool(data)
+    h.run_until(poll, wait)
+    return bool(data) and data[0].startswith(b"OPTIONS * RTSP/1.0")
+
+
+def test_nobody_is_let_in_before_the_link_and_only_the_group_after(tmp_path, monkeypatch):
+    """Review finding 2: on a café Wi-Fi nobody may take the screen while we
+    wait for the display. Before the link: connections are held, not
+    served. After it: only to our group address, from the group's subnet."""
+    man = ManualP2P()
+    h = Harness(tmp_path, monkeypatch, p2p_backend=man)
+    try:
+        h.cmd(cmd="scan")
+        h.run_until(lambda: any(e["event"] == "displays" and e["list"] for e in h.events))
+        h.cmd(cmd="connect", id=PEER, mode="duplicate")
+        early = try_connect(h.port)                  # someone else, before the link
+        assert early is not None and not got_m1(early, h)
+        stranger = try_connect(h.port, source="127.0.0.3")
+        man.up_cb("127.0.0.2", "lo", 32)             # our group: 127.0.0.2/32
+        assert h.state()["state"] == "negotiating"
+        assert not got_m1(early, h) and not got_m1(stranger, h)       # wrong address / wrong subnet
+        assert try_connect(h.port, host="127.0.0.1") is None         # the listener now serves 127.0.0.2 only
+        wrong_peer = try_connect(h.port, host="127.0.0.2", source="127.0.0.3")
+        assert wrong_peer is None or not got_m1(wrong_peer, h)
+        good = try_connect(h.port, host="127.0.0.2", source="127.0.0.2")
+        assert good is not None and got_m1(good, h)
+        for s in (early, stranger, wrong_peer, good):
+            if s:
+                s.close()
+    finally:
+        h.close()
+
+
+def test_a_link_without_an_address_is_a_failure(tmp_path, monkeypatch):
+    man = ManualP2P()
+    h = Harness(tmp_path, monkeypatch, p2p_backend=man)
+    try:
+        h.cmd(cmd="scan")
+        h.run_until(lambda: any(e["event"] == "displays" and e["list"] for e in h.events))
+        h.cmd(cmd="connect", id=PEER, mode="duplicate")
+        man.up_cb(None, "p2p-wlan0-0", None)
+        assert h.state()["state"] == "idle" and h.state()["error"]
+        s = try_connect(h.port)
+        assert s is None                               # nothing listens any more
+    finally:
+        h.close()
