@@ -230,7 +230,13 @@ class Engine:
             self._set("negotiating")
         self.conn = conn
         self.bind_port = media.free_udp_port()
-        s = self.session = rtsp.SourceSession(conn.write, conn.local_ip, battery_saver=self.battery_saver(),
+        small = self.battery_saver()
+        if not small and self.remember_encoder and media.read_encoder_cache() == "x264":
+            # No hardware encoder here: 1080p on the processor costs more
+            # than a core (measured 1.4 to 2.3 cores on a Core i5-1145G7).
+            log("encoding on the processor: 720p first")
+            small = True
+        s = self.session = rtsp.SourceSession(conn.write, conn.local_ip, battery_saver=small,
                                               log=log, server_port=self.bind_port)
         s.on_choice = self._choice
         s.on_play = self._play
