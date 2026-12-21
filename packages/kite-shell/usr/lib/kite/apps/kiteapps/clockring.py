@@ -16,6 +16,9 @@ laptop slept or was off through it): only a quiet "Missed alarm" in the
 list (hint x-kite-quiet: no card, no sound). Snooze starts a transient timer
 for the ring again (clockdata.schedule).
 
+Where feedbackd runs (phones; kiteshell/feedback.py), the ring also buzzes
+for as long as it rings, at feedbackd's quiet level (no second sound).
+
 One ring of one alarm at a time (a D-Bus name per alarm). The process lives
 only while it rings: at most RING_S, waiting on D-Bus signals and the sound.
 """
@@ -35,6 +38,9 @@ DESKTOP = "kite-clock"
 QUIET_HINT = "x-kite-quiet"
 WAIT_FOR_SERVER = 120      # s: a missed alarm at sign-in waits for the shell this long
 VOLUME = float(os.environ.get("KITE_CLOCK_VOLUME", "1.0"))
+SHELL_DIR = os.environ.get("KITE_SHELL_DIR", "/usr/lib/kite/shell")
+# feedbackd's events (kiteshell/feedback.py), where a computer has it
+EVENTS = {"alarm": "alarm-clock-elapsed", "timer": "timeout-completed"}
 
 
 def parse_args(args):
@@ -228,6 +234,29 @@ def notify_once(summary, body, quiet=True, wait=WAIT_FOR_SERVER):
     return state["status"]
 
 
+def feedback_for(bus):
+    """kiteshell.feedback for the Clock on BUS, or None (not installed)."""
+    try:
+        if SHELL_DIR not in sys.path:
+            sys.path.append(SHELL_DIR)
+        from kiteshell import feedback
+    except ImportError:
+        return None
+    return feedback.Feedback(bus, "org.kiteos.Clock")
+
+
+def buzz(fb, kind, seconds, state):
+    """Where feedbackd runs, the ring also buzzes (and blinks) for as long as
+    it rings: its event at the "quiet" level, so the alarm's own sound is
+    the only sound; important, as the card is critical, so feedbackd's own
+    quiet or silent profile lets it through. Ended with the ring. Without
+    feedbackd: nothing (False)."""
+    if fb is None:
+        return False
+    return fb.trigger(EVENTS.get(kind, "alarm-clock-elapsed"), profile="quiet", important=True,
+                      timeout=max(1, int(seconds)), done=lambda event_id: state.__setitem__("buzz", event_id))
+
+
 def ring(kind, item_id, plan, on_answer, seconds=None):
     """Show PLAN's card and play its sound until it is answered or SECONDS
     (RING_S) pass. ON_ANSWER(key) is called with the action ('snooze',
@@ -241,7 +270,8 @@ def ring(kind, item_id, plan, on_answer, seconds=None):
         print("kite-clock: no session bus: %s" % e.message, file=sys.stderr)
         return 1
     loop = GLib.MainLoop()
-    state = {"id": 0, "sound": None, "answered": False, "status": 0, "sent": False}
+    state = {"id": 0, "sound": None, "answered": False, "status": 0, "sent": False, "buzz": 0}
+    fb = feedback_for(bus)
 
     def finish(key):
         if state["answered"]:
@@ -249,6 +279,8 @@ def ring(kind, item_id, plan, on_answer, seconds=None):
         state["answered"] = True
         if state["sound"] is not None:
             state["sound"].stop()
+        if fb is not None:
+            fb.end(state["buzz"])
         try:
             on_answer(key)
         except Exception as e:              # noqa: BLE001 - the ring still ends
@@ -292,6 +324,7 @@ def ring(kind, item_id, plan, on_answer, seconds=None):
                                                  plan["actions"], hints, 0)),
                  GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, -1, None, sent)
         state["sound"] = Sound(plan.get("sound"))
+        buzz(fb, kind, seconds, state)
 
     def no_server():
         if not state["sent"]:

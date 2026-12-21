@@ -111,6 +111,7 @@ from html.parser import HTMLParser
 
 from . import appscope, notifyprefs
 from . import appicon
+from . import feedback
 
 BUS_NAME = "org.freedesktop.Notifications"
 OBJECT_PATH = "/org/freedesktop/Notifications"
@@ -399,6 +400,21 @@ class Note:
                 "file": self.file, "resident": self.resident, "read": False, "opened": False,
                 # the names of the first version, kept for whoever reads them
                 "app": self.app, "icon": self.image_path or self.icon}
+
+
+# KiteOS's own senders that give feedbackd their own event (kiteshell/feedback.py):
+# the battery warnings, the Clock's ring, a screenshot
+OWN_FEEDBACK = ("Battery", "Clock", "Screenshot")
+
+
+def feedback_event(what, note):
+    """feedbackd's event for a notification Store.add() took as WHAT, or None:
+    a card that comes up (shown, waiting, folded into a summary) is
+    "notification-new-generic"; one held back by Do not disturb or sent
+    quietly, or a card changed in place, gives nothing, as no card comes up."""
+    if what not in ("shown", "queued", "summarised") or note.app in OWN_FEEDBACK:
+        return None
+    return "notification-new-generic"
 
 
 def burst_key(note):
@@ -1420,6 +1436,9 @@ def _make_server(app):
                 for note_id in self.store.absorbed:
                     GLib.idle_add(self.emit_closed, note_id, EXPIRED)
                 self.store.absorbed = []
+            event = feedback_event(what, note)
+            if event:
+                feedback.trigger(event)        # where feedbackd runs (a buzz on a phone); else nothing
             if not note.transient:
                 self.emit("history-changed")
             return note.id

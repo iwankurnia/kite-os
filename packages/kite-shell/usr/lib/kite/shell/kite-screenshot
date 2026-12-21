@@ -75,6 +75,15 @@ else
     grim "$file" || { say "Screenshot failed" "The picture could not be taken."; exit 1; }
 fi
 
+# Where a computer has feedbackd (phones; not installed by KiteOS): its
+# "screen-capture" event, a sound or buzz as its profile says. Without it:
+# one look for its D-Bus service file, nothing started.
+if [ -e "${KITE_FEEDBACK_SERVICE:-/usr/share/dbus-1/services/org.sigxcpu.Feedback.service}" ] &&
+        command -v gdbus >/dev/null 2>&1; then
+    gdbus call --session --dest org.sigxcpu.Feedback --object-path /org/sigxcpu/Feedback \
+        --method org.sigxcpu.Feedback.TriggerFeedback org.kiteos.Screenshot screen-capture "@a{sv} {}" "int32 -1" >/dev/null 2>&1 &
+fi
+
 copied=""
 if command -v wl-copy >/dev/null 2>&1 && wl-copy --type image/png < "$file" 2>/dev/null; then
     copied=" It is on the clipboard too."
