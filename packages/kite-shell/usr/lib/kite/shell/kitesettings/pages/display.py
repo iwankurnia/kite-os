@@ -15,6 +15,13 @@ with the taskbar, Start, notifications and the desktop icons (saved with
 `kite-shell-config set kite-shell main_output NAME`; the shell follows at
 once, kiteshell.screens). It needs no confirmation: nothing can become
 unusable by it.
+
+"Connect to a wireless display" opens Quick settings on the Cast page
+(`kite-shell-action cast`, as Windows' Connect button there). A screen the
+cast made (Extend, Second screen only: a headless output) is named after its
+display, from the cast's state file (kiteshell.castui.cast_outputs), and is
+not offered for changes here: the cast sets its size and place, and Quick
+settings' projection modes change how it is used.
 """
 import os
 import subprocess
@@ -72,12 +79,36 @@ def read_state():
     mirrored screen), the scale that suits it, and whether the Battery
     saver switch applies here. Runs wlr-randr, kite-shell-config and
     kite-scale: call it off the main loop."""
-    outputs = randr.read_outputs()
+    outputs = name_cast_screens(randr.read_outputs(), cast_names())
     settings = {out["name"]: util.wf_get("output:%s" % out["name"], "mode") for out in outputs}
     settings[MAIN_KEY] = util.wf_get(*MAIN_SETTING)
     if len(outputs) > 1:
         settings[ORDER_KEY] = compositor_order()
     return outputs, settings, suggested_scales(), refreshrate.enabled()
+
+
+def cast_names():
+    """{output: display name} of the screens a cast made (kiteshell.castui)."""
+    try:
+        from kiteshell import castui
+    except ImportError:
+        return {}
+    return castui.cast_outputs(castui.read_state())
+
+
+def name_cast_screens(outputs, names):
+    """OUTPUTS with each cast screen marked (`cast`) and named after its
+    display, so randr.title calls it that everywhere on the page."""
+    for out in outputs:
+        name = names.get(out["name"])
+        if name:
+            out.update(cast=name, make=name, model="", description=name)
+    return outputs
+
+
+def arranged(outputs):
+    """The screens "Several screens" arranges: not the ones a cast made."""
+    return [o for o in outputs if not o.get("cast")]
 
 
 def compositor_order():
@@ -161,6 +192,8 @@ class Page(BasePage):
             ("arrangement", "Several screens", "arrangement left right mirror duplicate extend external "
                                                 "projector second screen only this screen only win+p"),
             ("main", "Main screen", "primary main display taskbar start notifications desktop icons"),
+            ("wireless", "Connect to a wireless display",
+             "cast miracast wireless display tv projector screen mirroring wi-fi direct super k"),
             ("saver_rate", "Lower refresh rate in Battery saver", "60 hz battery saver power 120 hz"),
             ("auto_brightness", "Adjust brightness automatically",
              "auto brightness light sensor ambient adaptive dim bright camera webcam"),
@@ -232,14 +265,24 @@ class Page(BasePage):
             self.night.show_rows()
             self.remeasure()
             return
-        if len(self.outputs) >= 2:
+        if len(arranged(self.outputs)) >= 2:
             self.body.pack_start(self.arrangement_section(), False, False, 0)
         for out in self.outputs:
             title = randr.title(out)
             heading = title if title == out["name"] else "%s (%s)" % (title, out["name"])
+            if out.get("cast"):
+                heading = "%s (wireless display)" % out["cast"]
+                self.body.pack_start(widgets.section(heading, self.cast_card(out)), False, False, 0)
+                continue
             if len(self.outputs) == 1:
                 heading = "This screen" if title == out["name"] or title.startswith("Headless") else title
             self.body.pack_start(widgets.section(heading, self.output_card(out, len(enabled))), False, False, 0)
+        card = kiteui.Card()
+        connect = kiteui.pill_button("Connect", compact=True)
+        connect.connect("clicked", lambda _b: self.open_cast())
+        card.add_row(self.row("wireless", "Show this screen on a TV or another display that can receive it "
+                                          "(Miracast); also Super+K", connect, icon="kite-cast-symbolic"))
+        self.body.pack_start(widgets.section("Wireless display", card), False, False, 0)
         if refreshrate.has_fast_screen(self.outputs):
             # Only where a built-in screen is faster than 60 Hz: elsewhere
             # the switch would do nothing.
@@ -361,15 +404,30 @@ class Page(BasePage):
         card.add_row(row("rotation", "Turn the picture for a screen that stands upright", drop))
         return card
 
+    def cast_card(self, out):
+        """A screen the cast made: what it is, nothing to change here."""
+        card = kiteui.Card()
+        mode = randr.current_mode(out)
+        size = " at %d × %d" % (mode["width"], mode["height"]) if mode else ""
+        card.add_row(kiteui.Row("Shown on %s over Wi-Fi%s" % (out["cast"], size),
+                                "The cast sets its size. Change how it is used, or stop casting, "
+                                "in Quick settings > Cast (Super+K)."))
+        return card
+
+    @staticmethod
+    def open_cast():
+        kiteui.run_async(lambda: subprocess.run(["kite-shell-action", "cast"], stdout=subprocess.DEVNULL,
+                                                stderr=subprocess.DEVNULL, timeout=5, check=False))
+
     def arrangement_section(self):
-        first, second = self.outputs[0], self.outputs[1]
+        first, second = arranged(self.outputs)[:2]
         where = randr.arrangement_choice(first, second, self.settings)
         drop = widgets.dropdown(randr.arrangement_items(first, second), where, self.on_arrangement)
         card = kiteui.Card()
         card.add_row(self.row("arrangement",
                               "How %s is used beside %s" % (randr.title(second), randr.title(first)),
                               drop, icon="video-display-symbolic"))
-        if len(self.outputs) > 2:
+        if len(arranged(self.outputs)) > 2:
             return widgets.section("More than one screen", card,
                                    widgets.note("Only the first two screens are arranged here."))
         return widgets.section("More than one screen", card)
@@ -438,7 +496,7 @@ class Page(BasePage):
         kiteui.run_async(work, lambda _r: self.on_screen and not self.applying and self.reload())
 
     def on_arrangement(self, where):
-        first, second = self.outputs[0], self.outputs[1]
+        first, second = arranged(self.outputs)[:2]
         found, kept = randr.arrange_with_off(first, second, where, self.settings, util.read_display_off())
         changes = {"output:%s" % name: dict(keys) for name, keys in found.items()}
         try:
