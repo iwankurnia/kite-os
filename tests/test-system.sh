@@ -891,7 +891,7 @@ with contextlib.redirect_stdout(out): rc = ku.main(["--check", "--json"])
 got = json.loads(out.getvalue())
 assert rc == 0 and got["packages"] == [["kite-quirks-lenovo-83cv", "new, for this computer", "1.0.0"], ["kite-system", "1.5.17", "1.6.0"]], got'
 check "fixes per computer: the 83CV computer gets its package in the same update that brings the kite-system whose table steps aside (its new self runs once more)" bash -c \
-    "grep -q 'todo = sorted(plan(release) + new_quirks(release, downloads=downloads)' '$KU' && grep -q 'os.execv(sys.executable, \[sys.executable, os.path.realpath(__file__), \"--again\"\])' '$KU'"
+    "grep -q 'quirks = new_quirks(release, downloads=downloads)' '$KU' && grep -q 'todo = sorted(plan(release) + quirks, key=lambda x: x\[0\])' '$KU' && grep -q 'os.execv(sys.executable, \[sys.executable, os.path.realpath(__file__), \"--again\"\])' '$KU'"
 check "update source is the KiteOS repository" grep -qx 'REPO=iwankurnia/kite-os' "$REPO/packages/kite-system/etc/kite/update.conf"
 check "rejects unknown options" bash -c "! python3 '$KU' --bogus 2>/dev/null"
 ku_drop='
