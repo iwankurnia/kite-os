@@ -392,7 +392,7 @@ def test_units_and_package():
         assert "ConditionUser=!_kitesetup" in open(os.path.join(fixture.PKG, "usr/lib/systemd/user", d,
                                                                "kite-setup.conf")).read()
     control = open(os.path.join(fixture.PKG, "DEBIAN/control")).read()
-    assert "\nVersion: 2.1.72\n" in "\n" + control
+    assert "\nVersion: 2.1.73\n" in "\n" + control
     for name in ("kite-setup", "kite-setup-apply", "kite-setup-cage"):
         assert os.access(os.path.join(fixture.SETUP, name), os.X_OK), name
 
