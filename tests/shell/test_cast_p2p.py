@@ -270,3 +270,30 @@ def test_connect_refused_and_unknown_peer():
     ac.state = NM.ActiveConnectionState.DEACTIVATED
     ac.fire("notify::state")
     assert fails == ["gone", "dropped"] and client.deactivated == []          # already down: nothing to undo
+
+
+def test_no_find_while_a_link_is_being_made_or_up():
+    """Review finding 7: finds scan off-channel on the radio that carries
+    the picture."""
+    NM, GLib = nm_or_skip()
+    tv = FakePeer("aa:bb:cc:00:00:01", "TV", TV)
+    net, client, dev, got = setup(NM, peers=[tv])
+    net.scan(True)
+    assert dev.finds == 1
+    net.connect("AA:BB:CC:00:00:01", lambda *a: None, lambda why: None)
+    net._find_again()
+    net.scan(True)                                   # the page asks again while connecting
+    assert dev.finds == 1
+    ac = FakeActive(NM, dev)
+    net.active = ac
+    net.ac_handler = ac.connect("notify", lambda *_a: net._ac_state())
+    ac.state = NM.ActiveConnectionState.ACTIVATED
+    ac.fire("notify::state")
+    assert dev.stops == 1                            # the find stops once the link is up
+    net._find_again()
+    net.scan(True)
+    assert dev.finds == 1
+    net.disconnect()
+    net.scan(True)
+    assert dev.finds == 2                            # free again after the cast
+    net.scan(False)

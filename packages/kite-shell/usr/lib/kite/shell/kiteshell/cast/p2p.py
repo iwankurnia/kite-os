@@ -248,12 +248,15 @@ class NetworkP2P:
         if not self.scanning:
             self.find_timer = None
             return False
-        if self.pending is None:
-            self._find()
+        self._find()
         return True
 
     def _find(self):
         if self.device is None or not self._available():
+            return
+        if self.pending is not None or self.active is not None:
+            # A find scans off-channel on the radio that carries (or is
+            # about to carry) the picture: none while a link is made or up.
             return
 
         def done(dev, result, _data):
@@ -303,6 +306,8 @@ class NetworkP2P:
         if state == NM.ActiveConnectionState.ACTIVATED and self.pending is not None:
             on_up, _f = self.pending
             self._clear_pending()
+            if self.device is not None:
+                self.device.stop_find(None, None, None)     # safe once the group is up
             local_ip, iface, prefix = None, None, None
             ip4 = ac.get_ip4_config()
             if ip4 is not None and ip4.get_addresses():
