@@ -150,3 +150,47 @@ def test_settings_lists_who_keeps_it_awake():
         ("Flat", "Keeps the computer awake: Downloading")]
     assert power.awake_rows([]) == [] and power.awake_rows(None) == []
     assert power.app_name("") == "An app" and power.app_name("firefox") == "firefox"
+
+
+
+# ---------------------------------------------------- carried over a restart --
+def saved(**over):
+    data = {"boot_id": "b1", "saved_at": 100.0, "requests": {"/req/1": [2]},
+            "holds": [{"cookie": 1, "kind": "screen", "app_id": "video", "reason": "", "sender": ":1.5",
+                       "due": 0, "window": 0},
+                      {"cookie": 2, "kind": "screen", "app_id": "flat", "reason": "", "sender": ":1.9",
+                       "due": 0, "window": 0}]}
+    data.update(over)
+    return data
+
+
+def test_saved_holds_within_the_gap_without_portal_ones():
+    got = K.parse_saved(saved(), "b1", 120.0, 30)
+    assert [h["cookie"] for h in got] == [1]                  # the portal's request is left out
+
+
+@pytest.mark.parametrize("data,now", [
+    (saved(), 131.0),                                         # older than 30 s
+    (saved(), 99.0),                                          # from the future
+    (saved(boot_id="b2"), 120.0),                             # another boot
+    (saved(saved_at=float("nan")), 120.0),
+    (saved(saved_at=float("inf")), 120.0),
+    (saved(saved_at=True), 120.0),
+    (saved(holds=None), 120.0),
+    (saved(requests=[]), 120.0),
+    ([1, 2], 120.0),
+    (None, 120.0),
+    (saved(holds=[{"cookie": 1, "kind": "screen", "app_id": "a", "reason": "", "sender": ":1.1",
+                   "due": float("nan"), "window": 0}]), 120.0),
+    (saved(holds=[{"cookie": True, "kind": "screen", "app_id": "a", "reason": "", "sender": ":1.1",
+                   "due": 0, "window": 0}]), 120.0),
+    (saved(holds=[{"cookie": 3, "kind": "everything", "app_id": "a", "reason": "", "sender": ":1.1",
+                   "due": 0, "window": 0}]), 120.0),
+    (saved(holds=[{"cookie": 3, "kind": "screen", "app_id": None, "reason": "", "sender": ":1.1",
+                   "due": 0, "window": 0}]), 120.0),
+    (saved(holds=[{"cookie": 3, "kind": "screen", "app_id": "a", "reason": "", "sender": "org.x",
+                   "due": 0, "window": 0}]), 120.0),
+    (saved(holds=["x"]), 120.0)])
+def test_odd_saved_holds_are_refused(data, now):
+    with pytest.raises(ValueError):
+        K.parse_saved(data, "b1", now, 30)

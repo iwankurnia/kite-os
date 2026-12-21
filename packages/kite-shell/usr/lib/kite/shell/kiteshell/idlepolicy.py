@@ -169,6 +169,22 @@ def read_power_state(path=None):
         return ""
 
 
+def compositor_id(env=None):
+    """Which compositor this is: its socket's path, inode and change time, or
+    "" without one. A new session's compositor makes a new socket, so a guard
+    can tell its own session's compositor from the next one's."""
+    env = os.environ if env is None else env
+    display = env.get("WAYLAND_DISPLAY")
+    if not display:
+        return ""
+    path = display if display.startswith("/") else os.path.join(env.get("XDG_RUNTIME_DIR") or "/tmp", display)
+    try:
+        st = os.stat(path)
+    except OSError:
+        return ""
+    return "%s:%d:%d" % (path, st.st_ino, int(st.st_ctime))
+
+
 def compositor_there(env=None):
     """Is the compositor still running? libwayland leaves the socket file
     behind when the compositor crashes, but its lock file is held only while

@@ -196,30 +196,94 @@ def test_settings_changes_count_without_a_restart(world):
     assert world.daemon.poll() is None
 
 
-def test_the_newest_daemon_takes_over(world):
-    """A daemon left over from an ended session must not keep the next
-    session's from running: the newest takes the names, the old one ends
-    (status 3, which its guard does not restart)."""
-    second = world.start([sys.executable, POWERD, "--no-guard"])
-    assert world.wait(lambda: world.daemon.poll() is not None)
-    assert world.daemon.returncode == 3 and second.poll() is None
-    assert world.has_owner(NAME) and world.prop("State") == "active"
+def test_a_daemon_without_a_compositor_never_takes_over(world):
+    """Only a session's own daemon (with its compositor) replaces another; a
+    keep-alive-only one (no Wayland) leaves the first alone."""
+    second = subprocess.run([sys.executable, POWERD, "--no-guard"], env=world.env, timeout=30,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    assert second.returncode == 3 and "another kite-powerd" in second.stderr
+    assert world.daemon.poll() is None and world.prop("State") == "active"
+
+
+def holds_file(world):
+    return world.tmp / "kite" / "powerd-holds.json"
+
+
+def crash_and_restart(world, edit=None):
+    world.daemon.kill()                                       # a crash: no clean end
+    world.daemon.wait(timeout=5)
+    if edit is not None:
+        edit()
+    world.daemon = world.start([sys.executable, POWERD, "--no-guard"])
+    assert world.wait(lambda: world.has_owner(NAME))
 
 
 def test_a_crashed_daemon_hands_its_holds_to_the_next(world):
     app = world.connect()
     cookie = world.power("KeepScreenOn", GLib.Variant("(ss)", ("org.kiteos.Video", "Playing a video")), "(u)",
                          conn=app)[0]
+    world.power("WakeAt", GLib.Variant("(stus)", ("mail", int(time.time()) + 3600, 0, "check")), "(u)", conn=app)
     gone = world.connect()
     world.power("StayAwake", GLib.Variant("(ss)", ("org.kiteos.Files", "Copying")), "(u)", conn=gone)
-    world.daemon.kill()                                       # a crash: no clean end
-    world.daemon.wait(timeout=5)
-    gone.close_sync(None)                                     # this app left meanwhile
-    world.daemon = world.start([sys.executable, POWERD, "--no-guard"])
-    assert world.wait(lambda: world.has_owner(NAME))
-    assert world.wait(lambda: world.holders() == [("screen", "org.kiteos.Video", "Playing a video")])
+    changes = []
+    watcher = world.connect()
+    watcher.signal_subscribe(None, "org.freedesktop.DBus.Properties", "PropertiesChanged", PATH, None,
+                             Gio.DBusSignalFlags.NONE,
+                             lambda *a: "Holders" in a[5].unpack()[1] and changes.append(a[5].unpack()[1]["Holders"]))
+
+    def leave():
+        gone.close_sync(None)                                 # this app left meanwhile
+    crash_and_restart(world, leave)
+    assert world.wait(lambda: sorted(h[0] for h in world.holders()) == ["screen", "wake"])
+    world.wait(lambda: False, 1)
+    assert len(changes) == 1 and len(changes[0]) == 2         # one change, with both holds
     world.power("Release", GLib.Variant("(u)", (cookie,)), conn=app)      # the old cookie still works
+    assert [h[0] for h in world.holders()] == ["wake"]
+
+
+def test_holds_come_back_only_after_a_short_gap(world):
+    app = world.connect()
+    world.power("KeepScreenOn", GLib.Variant("(ss)", ("video", "")), "(u)", conn=app)
+    import json
+
+    def age():
+        data = json.loads(holds_file(world).read_text())
+        data["saved_at"] -= 60                                # saved a minute before the restart
+        holds_file(world).write_text(json.dumps(data))
+    crash_and_restart(world, age)
+    world.wait(lambda: False, 1)
+    assert world.holders() == [] and not holds_file(world).exists()
+
+
+def test_portal_holds_are_not_carried_over(world):
+    portal = ("org.freedesktop.impl.portal.desktop.kitepower", "/org/freedesktop/portal/desktop",
+              "org.freedesktop.impl.portal.Inhibit")
+    frontend = world.connect()
+    frontend.call_sync(*portal, "Inhibit", GLib.Variant("(ossua{sv})", ("/org/freedesktop/portal/desktop/request/1_1/k",
+                                                                         "org.example.Flat", "", 8, {})),
+                       None, Gio.DBusCallFlags.NONE, 3000, None)
+    assert len(world.holders()) == 1
+    crash_and_restart(world)
+    world.wait(lambda: False, 1)
     assert world.holders() == []
+
+
+@pytest.mark.parametrize("text", [
+    '{"boot_id": "%(boot)s", "saved_at": NaN, "holds": [], "requests": {}}',
+    '{"boot_id": "%(boot)s", "saved_at": %(now)s, "holds": null, "requests": {}}',
+    '[1, 2, 3]',
+    '{"boot_id": "%(boot)s", "saved_at": %(now)s, "holds": [{"cookie": 1, "kind": "screen", "app_id": "a",'
+    ' "reason": "", "sender": ":1.1", "due": Infinity, "window": 0}], "requests": {}}',
+    'not json at all {'])
+def test_a_bad_holds_file_is_removed_and_never_stops_the_daemon(world, text):
+    boot = open("/proc/sys/kernel/random/boot_id").read().strip()
+
+    def spoil():
+        holds_file(world).parent.mkdir(exist_ok=True)
+        holds_file(world).write_text(text % {"boot": boot, "now": time.monotonic()})
+    crash_and_restart(world, spoil)
+    world.wait(lambda: False, 1)
+    assert world.daemon.poll() is None and world.holders() == [] and not holds_file(world).exists()
 
 
 def test_wake_at_in_milliseconds_is_refused_not_kept(world):
@@ -295,7 +359,7 @@ class SilentCompositor:
 
 def test_no_daemon_without_its_compositor(tmp_path):
     """The compositor gone (sign-out): end at once, take no name. One that
-    does not answer: end within the time limit (status 1, the guard looks
+    does not answer: end within the time limit (status 4, the guard waits and looks
     again), take no name either."""
     w = World(tmp_path)
     try:
@@ -308,9 +372,75 @@ def test_no_daemon_without_its_compositor(tmp_path):
             began = time.time()
             stuck = subprocess.run([sys.executable, POWERD, "--no-guard"], env=dict(w.env, WAYLAND_DISPLAY=silent.name),
                                    timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-            assert stuck.returncode == 1 and time.time() - began < 15, stuck.stderr
+            assert stuck.returncode == 4 and time.time() - began < 15, stuck.stderr      # the guard waits for it
         finally:
             silent.close()
         assert w.daemon.poll() is None                        # the first one (no Wayland) kept its names
     finally:
         w.close()
+
+
+def test_a_daemon_for_another_compositor_ends_at_once(tmp_path):
+    """The guard passes the id of its compositor (socket inode and ctime): a
+    daemon started after that session ended, with a new compositor on the same
+    name, ends instead of serving the new session."""
+    w = World(tmp_path)
+    try:
+        silent = SilentCompositor(tmp_path)
+        try:
+            env = dict(w.env, WAYLAND_DISPLAY=silent.name, KITE_POWERD_COMPOSITOR=silent.name + ":1:1")
+            done = subprocess.run([sys.executable, POWERD, "--no-guard"], env=env, timeout=30,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            assert done.returncode == 0 and "not the one" in done.stderr
+        finally:
+            silent.close()
+    finally:
+        w.close()
+
+
+def test_a_bus_that_refuses_the_name_is_not_another_daemon(tmp_path):
+    """RequestName failing (here: the bus policy denies it) is status 1, a
+    fault the guard retries and counts, not 3 ("another daemon runs")."""
+    conf = tmp_path / "bus.conf"
+    conf.write_text("""<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>unix:dir=%s</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/>
+<allow own="*"/><deny own="org.kiteos.Power1"/></policy></busconfig>""" % tmp_path)
+    bus = subprocess.Popen(["dbus-daemon", "--config-file", str(conf), "--nofork", "--print-address"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        address = bus.stdout.readline().strip()
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "DBUS_SESSION_BUS_ADDRESS": address,
+               "XDG_RUNTIME_DIR": str(tmp_path), "XDG_CONFIG_HOME": str(tmp_path / "config"),
+               "KITE_POWERD_SYSTEM_BUS": "none", "KITE_SHELL_CONFIG": "/nonexistent", "GIO_USE_VFS": "local",
+               "KITE_CMDLINE": "/nonexistent", "KITE_POWER_STATE": "/nonexistent", "LANG": "C.UTF-8"}
+        done = subprocess.run([sys.executable, POWERD, "--no-guard"], env=env, timeout=30,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        assert done.returncode == 1, done.stderr
+    finally:
+        bus.terminate()
+        bus.wait(timeout=5)
+
+
+def test_lock_screen_backstop():
+    from kiteshell import powerd
+    assert powerd.backstop_ms(5000000) == 4500                 # logind's limit less half a second
+    assert powerd.backstop_ms(30000000) == 15000               # never more than 15 s
+    assert powerd.backstop_ms(200000) == 1000 and powerd.backstop_ms(None) == 5000
+
+
+def test_a_daemon_that_lost_its_names_does_nothing_more(tmp_path, monkeypatch):
+    monkeypatch.setenv("KITE_CMDLINE", "/nonexistent")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    from kiteshell import powerd, powerpolicy
+    d = powerd.Daemon(session=object(), system=None, wayland=False)
+    d.machine = powerpolicy.Machine(powerpolicy.Plan(), on_battery=True)
+    done = []
+    monkeypatch.setattr(d, "do_dim", lambda: done.append("dim"))
+    monkeypatch.setattr(d, "do_lock", lambda: done.append("lock"))
+    d.feed([("dim",)])
+    assert done == ["dim"]
+    d.stopping = True                                         # NameLost
+    d.feed([("dim",), ("lock",)])
+    assert d.on_timer() is False and done == ["dim"]
