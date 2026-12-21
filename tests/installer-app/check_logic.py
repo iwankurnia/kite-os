@@ -194,6 +194,67 @@ out, lines, status, _f = run_plan(plans["erase"], None, fail="copy")
 check("run that fails: FAILED read and the status is 1", status == [1] and
       any(line.startswith("FAILED copy") for line in lines) and any("No space left" in line for line in lines))
 
+# Sleep and shutdown held off only while the back end writes: taken before it
+# starts, let go when it has ended and before on_exit (the Done page), so its
+# Restart and the desktop's Shut down work (logind refuses them under a block
+# inhibitor, even from root: 2026.12.1). No logind: a LOG line, the install goes on.
+def held_open(read_end):
+    try:
+        os.read(read_end, 1)
+        return False                    # end of file: the only writer was closed
+    except BlockingIOError:
+        return True
+
+
+def run_inhibited(answer):
+    real, seen = backend.inhibit, {"why": [], "during": [], "at_exit": None}
+
+    def fake(why):
+        seen["why"].append(why)
+        if answer is not None:
+            return -1, answer
+        r, w = os.pipe()
+        os.set_blocking(r, False)
+        seen["read"] = r
+        return w, None
+    backend.inhibit = fake
+    lines, status = [], []
+    loop = GLib.MainLoop()
+
+    def line(text):
+        lines.append(text)
+        if "read" in seen:
+            seen["during"].append(held_open(seen["read"]))
+
+    def ended(s):
+        status.append(s)
+        if "read" in seen:
+            seen["at_exit"] = held_open(seen["read"])
+        loop.quit()
+    os.environ["KITE_FAKE_OUT"] = tempfile.mkdtemp(prefix="kite-fake-out-", dir=os.environ.get("TMPDIR"))
+    os.environ["KITE_FAKE_FAIL"] = ""
+    try:
+        backend.Run(model.make_plan(plans["erase"]), None, line, ended)
+        GLib.timeout_add_seconds(20, loop.quit)
+        loop.run()
+    finally:
+        backend.inhibit = real
+    if "read" in seen:
+        os.close(seen["read"])
+    return seen, lines, status
+
+
+seen, lines, status = run_inhibited(None)
+check("run: sleep and shutdown held off once, before the back end starts", len(seen["why"]) == 1
+      and seen["during"] and all(seen["during"]))
+check("run: let go when the back end has ended, before the Done page (Restart works)",
+      status == [0] and seen["at_exit"] is False)
+seen, lines, status = run_inhibited("no system bus")
+check("run without logind: said in the log, the install still runs to DONE", status == [0]
+      and any(x.startswith("LOG ") and "no system bus" in x for x in lines) and lines[-1] == "DONE")
+check("the inhibitor holds sleep, shutdown, the lid and the power button, as a block",
+      backend.INHIBIT_WHAT.split(":") == ["sleep", "shutdown", "handle-lid-switch", "handle-power-key"])
+
 got = []
 loop = GLib.MainLoop()
 os.environ["KITE_FAKE_PROBE"] = "two"

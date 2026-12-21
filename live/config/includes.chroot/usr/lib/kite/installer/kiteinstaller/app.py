@@ -431,8 +431,16 @@ class Installer:
             return
 
         def done(error):
-            if error:
-                print("kite-installer: %s: %s" % (action, error), file=sys.stderr)
+            if not error:
+                return
+            print("kite-installer: %s: %s" % (action, error), file=sys.stderr)
+            # Said on screen too: a button that does nothing leaves the person stuck.
+            what = "restart" if action == "restart" else "shut down"
+            top = self.corner.get_toplevel() if getattr(self, "corner", None) else None
+            ui.message(top if isinstance(top, Gtk.Window) else None,
+                       "The computer could not %s" % what,
+                       "%s.\n\nHold the power button down for a few seconds to switch it off."
+                       % error.rstrip("."), error=True)
         system.do(action, done)
 
     # ------------------------------------------------------------- pages --

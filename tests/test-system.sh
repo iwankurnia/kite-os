@@ -1653,8 +1653,10 @@ check "kite-install: root's own caches and runtime folder (removed afterwards); 
     "grep -qx 'XDG_CACHE_HOME=/root/.cache' '$K/app.env' && grep -q '^XDG_RUNTIME_DIR=/tmp/kite-install\.' '$K/app.env' && rt=\$(sed -n 's/^XDG_RUNTIME_DIR=//p' '$K/app.env') && [ ! -e \"\$rt\" ] && grep -qx 'XDG_DATA_HOME=$K/home/.local/share' '$K/app.env'"
 check "kite-install: not the user's session bus or X display; no Qt, no GVfs or accessibility bus for root" bash -c \
     "! grep -q '^DBUS_SESSION_BUS_ADDRESS=\|^DISPLAY=\|^QT_' '$K/app.env' && grep -qx 'XDG_SESSION_TYPE=wayland' '$K/app.env' && grep -qx 'GIO_USE_VFS=local' '$K/app.env' && grep -qx 'NO_AT_BRIDGE=1' '$K/app.env'"
-check "kite-install: no sleep, idle, lid switch, shutdown or power button while the installer is open" bash -c \
-    "grep -qx -- '--what=idle:sleep:shutdown:handle-lid-switch:handle-power-key' '$K/inhibit.args' && grep -qx -- '--mode=block' '$K/inhibit.args'"
+check "kite-install: only idle held off while the installer is open (logind refuses Restart under a block, even root's: 2026.12.1)" bash -c \
+    "grep -qx -- '--what=idle' '$K/inhibit.args' && grep -qx -- '--mode=block' '$K/inhibit.args'"
+check "kite-installer: sleep, shutdown, the lid and the power button held off by the app only while the back end writes" bash -c \
+    "grep -q 'INHIBIT_WHAT = \"sleep:shutdown:handle-lid-switch:handle-power-key\"' '$REPO/live/config/includes.chroot/usr/lib/kite/installer/kiteinstaller/backend.py' && grep -q 'release(self.inhibitor)' '$REPO/live/config/includes.chroot/usr/lib/kite/installer/kiteinstaller/backend.py'"
 # With sudo: sudo has dropped WAYLAND_DISPLAY and XDG_RUNTIME_DIR (2.0.1 aborted).
 ki_clean
 env -i PATH="$K/bin:/usr/bin:/bin" KIT_UID=0 SUDO_UID=1000 HOME=/root KITE_RUN_USER="$K/run" \

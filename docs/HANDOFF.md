@@ -4297,3 +4297,21 @@ the owner was asleep from the mock-ups on and asked for an unattended release.
 - **Also fixed on the way (kite-system 1.5.17):** `flatpak list --columns=ref` prints `ID/arch/branch`
   without `app/`, so 2.7.1's Flathub count dropped every waiting update at a recount (2.7.1's own VM test
   failed on it and it was released anyway). parse_flatpak_list now files such a ref under both kinds.
+
+## Restart and Shut down after the install did nothing (2026-12-21, for the next ISO; installer only, no kite-* package)
+
+Found by the owner on the Fujitsu, installed with 2026.12.1: when the install had finished, the Done page's Restart,
+the desktop's Restart and Shut down and the power button all did nothing. Cause: `kite-install` ran the whole
+installer under `systemd-inhibit --what=idle:sleep:shutdown:handle-lid-switch:handle-power-key --mode=block`, and
+logind in systemd 257 refuses Reboot and PowerOff outright under a strong `block` inhibitor, even from root and from
+the process holding it (`verify_shutdown_creds` in logind-dbus.c; only `SD_LOGIND_SKIP_INHIBITORS` passes). The
+installer printed the refusal on stderr only. The CI VM test never pressed Restart (it stops the VM).
+- `kite-install` now holds only `idle` for the installer's life (the screen stays on).
+- `kiteinstaller/backend.py` takes logind's block inhibitor (`INHIBIT_WHAT`: sleep, shutdown, lid, power key) over
+  D-Bus just before `kite-install-run run` starts and closes it when the back end has ended, before the Done or
+  Failed page. No logind: a LOG line and the install goes on. A stand-in back end (KITE_INSTALL_RUN) skips logind.
+- A refused Restart or Shut down now says why in a dialog, with "hold the power button" as the way out.
+- Tests: check_logic.py (held during the run, let go before on_exit, no-logind path), test-system.sh (launcher holds
+  idle only). The real `inhibit()` was tried against logind on the Fujitsu (listed, then gone on release).
+- Reaches people only with a new ISO (the installer is not in a kite-* package). Not tried: a real install and
+  Restart from the new ISO; the VM test could press Restart on the Done page instead of stopping the VM.
