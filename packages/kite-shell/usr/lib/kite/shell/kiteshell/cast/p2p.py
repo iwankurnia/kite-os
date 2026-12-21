@@ -26,7 +26,7 @@ for peers (the find), which costs about as much as a Wi-Fi scan every 20 s;
 it stops when the page closes. While casting: the link itself.
 
 `LoopbackP2P` stands in for all of it in tests and for the UI's fake runs
-(KITE_CAST_TEST=1, see engine.py): one display, "connected" on 127.0.0.1.
+(KITE_CAST_TEST=1 or p2p, see engine.py): one display, "connected" on 127.0.0.1.
 """
 import os
 
@@ -397,6 +397,6 @@ class LoopbackP2P:
 
 
 def backend(log=None):
-    if os.environ.get("KITE_CAST_TEST") == "1":
+    if os.environ.get("KITE_CAST_TEST") in ("1", "p2p"):
         return LoopbackP2P(log)
     return NetworkP2P(log)

@@ -15,7 +15,9 @@ Encoders, tried in this order until one starts (the winner is remembered
 in $XDG_RUNTIME_DIR/kite/cast-encoder until the next start-up):
   vaapi-cbr   h264_vaapi, constant bitrate (needs the GPU's bitrate
               control; Intel's needs the HuC firmware for it)
-  vaapi-cqp   h264_vaapi, constant quality (every VA-API driver has it)
+  vaapi-cqp   h264_vaapi, constant quality (every VA-API driver has it;
+              Intel's iHD offers only this when the HuC firmware is not
+              in use, as on the Tiger Lake this was built on)
   x264        libx264 ultrafast/zerolatency on the processor
 All Constrained Baseline (no CABAC, no B-frames, one slice), a key frame
 every second, colour scaled on the GPU with VA-API.
@@ -30,7 +32,12 @@ import socket
 import subprocess
 
 BITRATE = 4000000            # bit/s: Wi-Fi Direct shares the radio with the normal Wi-Fi
-CQP = 28                     # constant-quality: about 2-6 Mbit/s for a desktop at 1080p
+# Constant quality has no bitrate cap. Measured at 1080p30 on an Intel
+# Tiger Lake (iHD, 2026-12-21): a still desktop 0.14 Mbit/s; colour bars
+# scrolling across a 1280x720 window, a hard case, 9.1 Mbit/s at QP 28,
+# 7.6 at 32, 6.2 at 35. 32 keeps text sharp and stays within what a Wi-Fi
+# Direct link carries beside the normal Wi-Fi.
+CQP = 32
 START_TIMEOUT = 6            # seconds for wf-recorder to send its first bytes
 ENCODERS = ("vaapi-cbr", "vaapi-cqp", "x264")
 VIDEO_PID, AUDIO_PID = 0x1011, 0x1100

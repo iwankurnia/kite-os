@@ -30,6 +30,9 @@ Test mode, KITE_CAST_TEST=1: a pretend display on 127.0.0.1
 (p2p.LoopbackP2P), the GStreamer test picture instead of wf-recorder,
 pretend screens, no logind lock; KITE_CAST_RTSP_PORT moves the control
 port. Track B's UI and the tests use it; nothing real is touched.
+KITE_CAST_TEST=p2p pretends only the display (and takes no logind lock):
+the screens, wf-recorder and the sound are real, for trying the whole path
+on a test compositor with a pretend sink on 127.0.0.1.
 """
 import json
 import os
@@ -435,6 +438,7 @@ def main(argv):
         return 0
     from gi.repository import GLib
     testing = os.environ.get("KITE_CAST_TEST") == "1"
+    pretend_display = os.environ.get("KITE_CAST_TEST") in ("1", "p2p")
     # A file left by an engine that crashed: undo it before anything else.
     leftover = restore.restore(log=log)
     if leftover:
@@ -454,7 +458,7 @@ def main(argv):
     port = int(os.environ.get("KITE_CAST_RTSP_PORT") or rtsp.wfd.RTSP_PORT)
     snd = (audio.TestAudio if testing else audio.CastAudio)(rfile, run, log)
     engine = Engine(write, p2p.backend(log), scr, snd,
-                    awake.Awake(log=log, logind=not testing), rfile,
+                    awake.Awake(log=log, logind=not pretend_display), rfile,
                     test_source if testing else default_source, rtsp_port=port,
                     on_quit=loop.quit, remember_encoder=not testing)
 

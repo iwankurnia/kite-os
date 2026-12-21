@@ -141,8 +141,16 @@ class FakeSink:
         self.inbox = []
         self.cseq = 0
         self.m4 = None
+        self.reader = None
+        self.queue = queue.Queue()
+        self.keepalives = 0
 
     def recv(self, timeout=10):
+        if self.reader is not None:               # after PLAY: from the reader thread
+            msg = self.queue.get(timeout=timeout)
+            if msg is None:
+                raise EOFError("the engine closed the connection")
+            return msg
         self.sock.settimeout(timeout)
         while not self.inbox:
             data = self.sock.recv(65536)
@@ -150,6 +158,25 @@ class FakeSink:
                 raise EOFError("the engine closed the connection")
             self.inbox += self.parser.feed(data)
         return self.inbox.pop(0)
+
+    def _read_control(self):
+        """While playing: answer the engine's keep-alives (M16) like a TV
+        does; everything else goes to the test."""
+        self.sock.settimeout(None)
+        while True:
+            try:
+                data = self.sock.recv(65536)
+            except OSError:
+                data = b""
+            if not data:
+                self.queue.put(None)
+                return
+            for msg in self.parser.feed(data):
+                if msg.is_request and msg.method == "GET_PARAMETER" and not msg.body:
+                    self.keepalives += 1
+                    self.send(wfd.response(200, msg.cseq))
+                else:
+                    self.queue.put(msg)
 
     def send(self, data):
         self.sock.sendall(data)
@@ -184,7 +211,10 @@ class FakeSink:
         self.session = m6.get("Session").split(";")[0]
         m7 = self.request("PLAY", url, [("Session", self.session)])
         assert m7.status == 200
+        assert not self.inbox
         threading.Thread(target=self._rx, daemon=True).start()
+        self.reader = threading.Thread(target=self._read_control, daemon=True)
+        self.reader.start()
 
     def _rx(self):
         self.udp.settimeout(0.5)
