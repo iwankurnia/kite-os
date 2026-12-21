@@ -4325,3 +4325,62 @@ installer printed the refusal on stderr only. The CI VM test never pressed Resta
   stick are not affected (a DVD gets the prompt, as it always did).
 - Reaches people only with a new ISO (the installer is not in a kite-* package). Not tried: a real install and
   Restart on real hardware. Independent review: no blocker; its four small findings are fixed above.
+
+## Desktop lessons from the phone port plan: power daemon, keep-alive API, fixes per computer (2026-12-21, kite-shell 2.1.73, kite-system 1.5.18, kite-quirks-lenovo-83cv 1.0.0, release 2026.12.4)
+
+The owner asked for seven of the nine "Lessons for the KiteOS desktop" in the phone port plan artifact (1, 2, 5, 6,
+7, 8, 9; not 3 "close the oldest paused app" or 4 "pause background apps"). Built by three parallel tracks in
+worktrees, then merged, reviewed and fixed on wip/desktop-lessons. The full notes, with research, sources, costs
+and what was left out, are in docs/notes/desktop-lessons-power.md, -quirks.md and -system.md; read them before
+changing any of this.
+
+- **5. One power policy daemon: kite-powerd** (kite-shell). One resident Python/GLib daemon in the session replaces
+  kite-idle (swayidle), kite-idle-guard and the screen-off half of kiteshell/power.py. The idle timeline is a pure
+  state machine (kiteshell/powerpolicy.py); idle comes from ext-idle-notify through ctypes (kiteshell/idlewl.py).
+  Same times, idle.conf keys and Settings as before; Wayfire's own dpms timer still switches the screen off (the
+  daemon only sets its time per power source). Lock before sleep: a logind `sleep` inhibitor in **delay** mode, let
+  go once kite-lock has drawn (2 s limit), taken again on waking; never a block inhibitor on sleep or shutdown.
+  It guards itself with kite-idle-guard's restart rules. Fixed on the way: charger pulled after a long idle now
+  sleeps; Settings and power-mode changes count at once; a sleep held off by a playing player is retried every
+  10 min; a computer woken without input goes back to sleep. kite-idle-sleep stays only for sessions that were
+  running when kite-shell updated (their old swayidle calls it): remove it after 2027-02, with swayidle from
+  kite-shell's Depends. `kite-powerd --status` shows State, OnBattery, Plan and Holders (the VM test uses it).
+- **2. One keep-alive API** on `org.kiteos.Power1` (/org/kiteos/Power1): KeepScreenOn(app_id, reason)->u,
+  StayAwake, WakeAt (fires on waking if its time passed: waking a sleeping computer needs root), Release(u),
+  ListHolders, Reload; properties State, Holders, OnBattery, Plan. Also `org.freedesktop.ScreenSaver`
+  Inhibit/UnInhibit and an `impl.portal.Inhibit` back end (kiteos-portals.conf: Inhibit=kite-power;gtk; the
+  suspend flag becomes a block-weak sleep inhibitor). Holds end with the caller's bus connection and show as logind
+  idle inhibitors. Video and Camera use KeepScreenOn (their old locks are the fallback); Settings > Battery has a
+  "Keeping the computer awake" card while anyone holds it. The Cast session (wireless second monitor) relies on
+  the ScreenSaver and KeepScreenOn/Release names: keep them.
+- **1. Line up wake-ups.** Shell: kiteshell/checkin.py, a shared wall-clock grid (15 min, 60 min in Battery
+  saver) for background jobs; backup.py moved to it, every other timer audited and left (reasons in the notes).
+  System: the generator /usr/lib/systemd/system-generators/kite-timers gives Debian's housekeeping timers two shared
+  moments a day (10:00 + machine-id mod 360 min, and 12 h later; apt lists + upgrades at both, the rest at the day
+  moment, fstrim/e2scrub on Mondays), RandomizedDelaySec=0, AccuracySec=15min. journald SyncIntervalSec=15min,
+  timesyncd PollIntervalMaxSec=4h. About 6 system timer wake-ups a day → 2; timesyncd 42 → ≤ 6.
+- **6. Fixes per computer as packages.** `kite-quirks` (kite-system) matches a package's `Modaliases: meta(...)`
+  field (ubuntu-drivers' syntax) against the DMI and PCI modaliases; packages may only ship files in
+  /usr/lib/modprobe.d or /usr/lib/udev/rules.d, and `kite-quirks mask` switches one off on a computer it is not for
+  (empty same-named file in /run). First package: kite-quirks-lenovo-83cv (the woofers). kite-update offers matching
+  ones as "new, for this computer" (and carries on without them if looking fails); the installer installs them from
+  a pool in the ISO (build.sh puts kite-quirks-*.deb there, not in the image). The 83CV line in the quirks table
+  stays as a stand-in while the package's file is absent (live USB, an update that has not brought it yet).
+- **9. Graphics settings per driver.** /usr/share/kite/hardware/gpu-quirks, read by kite-gpu-quirks in kite-session
+  before Wayfire starts; the session environment and ~/.config/kite/gpu-quirks.conf win. Only entry so far:
+  GSK_RENDERER=cairo on display drivers with no 3D (simple-framebuffer, bochs-drm, cirrus, qxl, hyperv_drm,
+  vboxvideo, ast, mgag200). Shown in the session log and Report a problem's facts.
+- **7. Standard D-Bus APIs.** kiteshell/feedback.py hands KiteOS's events to feedbackd where a computer has it
+  (keyboard taps and the Clock ring ask only for its quiet level; KiteOS's own sounds unchanged). The audit of direct
+  hardware reads found everything with a standard service already using it. ModemManager: not installed today, so
+  WWAN modems do not work; proposal for the owner: kite-drivers installs it only where a WWAN device is found.
+- **8. Crash logs from the last start.** systemd-pstore on every computer (Storage=external, Unlink=yes); records
+  readable by the sudo group (kite-pstore-share); ramoops loaded where chromeos_pstore made its device (it has no
+  alias of its own). Report a problem has "Crash records from earlier starts"; after a panic, a notice comes up once
+  at sign-in (kiteshell/crashnotice.py).
+- **Cost on battery:** kite-powerd about 17 MB + its guard 5 MB (about +18 MB against sh + swayidle), 0 CPU idle,
+  no wake-ups while in use; timers and timesyncd as above; everything else event-driven or one look at start.
+  Measured in a headless rig, not on the device.
+- **Not tried yet:** kite-powerd in a real session (sign-in, real sleep and hibernate with kite-lock, UPower, the
+  lid, the backlight), the timer generator at a real start, a real kernel panic, feedbackd, the woofers from the
+  package on the 83CV, an ISO install with the quirks pool, GTK 4 apps on a real no-3D adapter.
