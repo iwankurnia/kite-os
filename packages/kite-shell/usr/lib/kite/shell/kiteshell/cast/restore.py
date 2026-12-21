@@ -25,6 +25,31 @@ def path():
     return os.path.join(run, "kite", "cast.json")
 
 
+def lock_path():
+    return os.path.join(os.path.dirname(path()), "cast.lock")
+
+
+def take_lock(wait=0.0, file_path=None):
+    """One engine at a time owns the restore file: an flock on cast.lock,
+    held for the life of the process. Waits up to WAIT seconds for it.
+    The open file (keep it) or None."""
+    import fcntl
+    import time
+    file_path = file_path or lock_path()
+    os.makedirs(os.path.dirname(file_path), exist_ok=True)
+    f = open(file_path, "a")
+    end = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError:
+            if time.monotonic() >= end:
+                f.close()
+                return None
+            time.sleep(0.1)
+
+
 def read(file_path=None):
     try:
         with open(file_path or path(), encoding="utf-8") as f:
@@ -105,7 +130,14 @@ class RestoreFile:
         return not (self.data["outputs"] or self.data["screens_off"] or self.data.get("sink")
                     or self.data.get("creating_output"))
 
+    def ours(self):
+        """Is the file on disk (if any) this engine's?"""
+        data = read(self.path)
+        return data is None or data.get("pid") == self.data.get("pid")
+
     def remove(self):
+        if not self.ours():
+            return
         for p in (self.path, self.path + ".tmp"):
             try:
                 os.unlink(p)

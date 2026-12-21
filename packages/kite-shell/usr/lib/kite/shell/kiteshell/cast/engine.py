@@ -464,7 +464,8 @@ class Engine:
         else:
             # Something could not be undone in place: one more go from the
             # file; what still cannot be undone stays listed in it.
-            restore.restore(self.file.path, log=log, force=True)
+            if self.file.ours():
+                restore.restore(self.file.path, log=log, force=True)
             self.file.reload()
 
     def _stop_capture(self):
@@ -525,7 +526,12 @@ def test_source(output, encoder, src, dst, fps, audio_device, on_exit):
 
 def main(argv):
     if "--restore" in argv[1:]:
-        steps = restore.restore(log=log, force="--force" in argv[1:])
+        force = "--force" in argv[1:]
+        lock = restore.take_lock(0)
+        if lock is None and not force:
+            log("a cast engine is running: its file is left to it")
+            return 0
+        steps = restore.restore(log=log, force=force)
         if steps:
             log("restored: %s" % ", ".join(steps))
         return 0
@@ -533,6 +539,19 @@ def main(argv):
         print(__doc__.strip())
         return 0
     from gi.repository import GLib
+    # One engine at a time: the Cast page may start a new one while the
+    # old one is still putting the desktop back (Disconnect takes up to
+    # DISCONNECT_DEADLINE): wait for it a little longer than that.
+    try:
+        wait = float(os.environ.get("KITE_CAST_LOCK_WAIT") or DISCONNECT_DEADLINE + 4)
+    except ValueError:
+        wait = DISCONNECT_DEADLINE + 4
+    lock = restore.take_lock(wait)
+    if lock is None:
+        log("another kite-cast is still running")
+        sys.stdout.write(json.dumps({"event": "ready", "supported": False, "reason": "busy"}) + "\n")
+        sys.stdout.flush()
+        return 1
     testing = os.environ.get("KITE_CAST_TEST") == "1"
     pretend_display = os.environ.get("KITE_CAST_TEST") in ("1", "p2p")
     # A file left by an engine that crashed: undo it before anything else.
@@ -596,5 +615,7 @@ def main(argv):
     finally:
         engine.shutdown_now()
         # Whatever is still listed (a step that failed above): from the file.
-        restore.restore(rfile.path, log=log, force=True)
+        if rfile.ours():
+            restore.restore(rfile.path, log=log, force=True)
+        lock.close()
     return 0

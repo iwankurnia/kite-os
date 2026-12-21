@@ -707,3 +707,53 @@ def test_any_fault_ends_cleanly_and_commands_keep_working(tmp_path, monkeypatch)
         assert h.events[-1]["event"] == "displays"
     finally:
         h.close()
+
+
+def test_two_engines_never_share_the_restore_file(tmp_path):
+    """Review finding 8: the Cast page can start a new engine while the old
+    one is still quitting. The second waits for the lock; one that cannot
+    get it says so and leaves."""
+    port = free_tcp_port()
+    first = EngineProcess(tmp_path, port)
+    second = third = None
+    try:
+        first.wait(lambda e: e["event"] == "ready")
+        env = dict(first.env, KITE_CAST_LOCK_WAIT="1")
+        second = subprocess.Popen([sys.executable, LAUNCHER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, env=env)
+        out, _ = second.communicate(timeout=20)
+        assert second.returncode != 0
+        assert json.loads(out.splitlines()[0]) == {"event": "ready", "supported": False, "reason": "busy"}
+        # A kite-cast --restore meanwhile leaves the running engine's file alone.
+        with open(os.path.join(first.run_dir, "kite", "cast.json"), "w") as f:
+            json.dump({"pid": first.proc.pid, "outputs": [{"name": "HEADLESS-9", "display": "x"}]}, f)
+        r = subprocess.run([sys.executable, LAUNCHER, "--restore"], env=first.env, capture_output=True, timeout=30)
+        assert r.returncode == 0 and os.path.exists(os.path.join(first.run_dir, "kite", "cast.json"))
+        os.unlink(os.path.join(first.run_dir, "kite", "cast.json"))
+        # One that waits long enough gets in once the first has gone.
+        env = dict(first.env, KITE_CAST_LOCK_WAIT="10")
+        third = subprocess.Popen([sys.executable, LAUNCHER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, env=env)
+        time.sleep(1)
+        first.send(cmd="quit")
+        assert first.proc.wait(timeout=10) == 0
+        line = third.stdout.readline()
+        assert json.loads(line) == {"event": "ready", "supported": True}
+    finally:
+        for p in (second, third):
+            if p and p.poll() is None:
+                p.kill()
+                p.wait()
+        first.close()
+
+
+def test_restore_file_of_another_engine_is_not_removed(tmp_path):
+    from kiteshell.cast import restore
+    path = str(tmp_path / "kite" / "cast.json")
+    mine = restore.RestoreFile(path, pid=111)
+    other = restore.RestoreFile(path, pid=222)
+    other.set_display("AA", "TV")
+    mine.remove()                                     # not ours: left alone
+    assert os.path.exists(path)
+    other.remove()
+    assert not os.path.exists(path)
