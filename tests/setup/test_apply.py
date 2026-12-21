@@ -392,7 +392,9 @@ def test_units_and_package():
         assert "ConditionUser=!_kitesetup" in open(os.path.join(fixture.PKG, "usr/lib/systemd/user", d,
                                                                "kite-setup.conf")).read()
     control = open(os.path.join(fixture.PKG, "DEBIAN/control")).read()
-    assert "\nVersion: 2.1.72\n" in "\n" + control
+    # First-start setup came with kite-shell 2.1.72; later versions carry it too.
+    version = [l.split(":", 1)[1].strip() for l in control.splitlines() if l.startswith("Version:")][0]
+    assert tuple(int(n) for n in version.split("~")[0].split(".")) >= (2, 1, 72), version
     for name in ("kite-setup", "kite-setup-apply", "kite-setup-cage"):
         assert os.access(os.path.join(fixture.SETUP, name), os.X_OK), name
 

@@ -4325,3 +4325,43 @@ installer printed the refusal on stderr only. The CI VM test never pressed Resta
   stick are not affected (a DVD gets the prompt, as it always did).
 - Reaches people only with a new ISO (the installer is not in a kite-* package). Not tried: a real install and
   Restart on real hardware. Independent review: no blocker; its four small findings are fixed above.
+
+## Cast: wireless display like Windows (2026-12-21, for KiteOS 2026.12.5: kite-shell 2.1.74, kite-firewall 1.0.1)
+
+Owner's request: "I want wireless display like in Windows". Miracast source (Wi-Fi Display), no new Debian package.
+- **Facts checked on the Fujitsu (AX201, Debian 13):** `iw phy` allows managed + P2P-client/GO + P2P-device at once on
+  2 channels (Wi-Fi Direct beside the normal Wi-Fi); NM 1.52.1 has `p2p-dev-wlp0s20f3`; wpa_supplicant 2.10 has
+  Wi-Fi Display; a P2P find works as the normal user, no polkit prompt, Wi-Fi stays connected. Wayfire 0.9's
+  `ipc-rules` has `wayfire/create-headless-output` {width, height} and `destroy-headless-output`. VA-API H.264 encode
+  works on Tiger Lake but the driver refuses CBR (CQP only, likely no HuC): the engine falls back to QP 32 by itself.
+- **Engine** `/usr/lib/kite/shell/kite-cast` + `kiteshell/cast/` (wfd, rtsp, media, screens, audio, awake, restore,
+  p2p, engine): its own process, JSON lines with the shell (protocol in castui.py's docstring; `ready` reasons
+  no-p2p/no-wifi/wifi-off/no-nm/busy). NM volatile wifi-p2p connection with `bind-activation=dbus-client` (NM drops
+  the link if the engine dies), WFD IEs `00 00 06 00 90 1c 44 00 c8`. Own RTSP/WFD source on TCP 7236 (M1-M7, M16
+  every 25 s, TEARDOWN with a 5 s deadline), modelled on GNOME Network Displays (read, not copied). Media:
+  `wf-recorder -D -c h264_vaapi` (libx264 fallback, then 720p) writes MPEG-TS to `pipe:N` → GStreamer re-mux to
+  PIDs 0x1011/0x1100 → rtpmp2tpay → udpsink. Modes: Duplicate (scaled copy of the screen), Extend (headless output
+  WxH@30 right of the real screens), Second screen only (Extend, then the real screens off). Sound: a null sink as
+  default while casting, its monitor captured. Keep-awake: org.freedesktop.ScreenSaver when owned (kite-powerd),
+  else a Wayland idle inhibitor + logind idle lock; never a sleep or shutdown block.
+- **Safety:** `$XDG_RUNTIME_DIR/kite/cast.json` is written before every change; `kite-cast --restore` (engine exit,
+  shell on engine death, shell start) puts screens, sound and headless outputs back, entry by entry, and keeps an
+  entry until a screen is really on; the cast screen is removed only when a real screen is on. An flock
+  (`cast.lock`) keeps two engines apart. The RTSP server answers nobody before the link is up and then only the
+  group's subnet on the p2p interface (SO_BINDTODEVICE). The shell SIGTERMs, then SIGKILLs, an engine that will not
+  quit or stays "disconnecting" 10 s, then restores.
+- **Shell:** `kiteshell/castui.py` (client, model, tray sign, `cast` action), Cast tile (only with a wifi-p2p
+  device) and page in quick.py, Super+K (`binding_cast`, needs a sign-out on an updated machine: wayfire.ini is built
+  at session start), Settings > Display "Wireless display" card and the cast screen named after its display.
+  Icons kite-cast(-duplicate/-extend/-second)-symbolic. kite-firewall 1.0.1: p2p-* accepts TCP 7236 and DHCP/DNS.
+- **Costs (Tiger Lake, % of one core, engine + wf-recorder):** 0 when not casting; still screen 4-5 %, scrolling
+  worst case ~7 % (+1.5-4 % compositor). -D (every frame) costs ~3 % more than damage-only but damage-only sends a
+  still display nothing. Software encode: 60-230 %, hence 720p.
+- **Tests:** tests/shell/test_cast_{wfd,rtsp,media,restore,p2p,engine,ui}.py (stand-in runner: all pass; the real
+  pytest runs in CI), test-firewall.sh (namespace check of the p2p rules). Integration on a private headless Wayfire:
+  real shell + real engine (`KITE_CAST_TEST=p2p`, fake display on 127.0.0.1) 43/43, incl. SIGKILL mid-cast in Second
+  screen only → restored + honest notification. Independent review: 2 blockers (endless Disconnect; RTSP open to any
+  network while connecting) and 6 should-fix, all fixed with regression tests.
+- **Not tried:** a real TV or adapter (no receiver here), real sound through PipeWire, `stop_find` after the link is
+  up on real hardware, SO_BINDTODEVICE outside `lo`, the Chromebook (Gemini Lake encode). First real test: a Windows
+  PC with the Wireless Display app as receiver, then a TV. `KITE_CAST_TEST=1` runs the engine with nothing real.
