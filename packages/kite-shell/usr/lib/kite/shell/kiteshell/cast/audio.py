@@ -73,3 +73,18 @@ class CastAudio:
         restore.undo({"sink": self.file.data.get("sink") or {}}, self.run, None, self.log)
         self.active = False
         self.file.clear_sink()
+
+
+class TestAudio:
+    """KITE_CAST_TEST=1: sound "goes to the display" without touching any
+    sound server (the test source makes its own tone)."""
+
+    def __init__(self, restore_file=None, run=None, log=None):
+        self.active = False
+
+    def start(self, display_name):
+        self.active = True
+        return "test.monitor"
+
+    def stop(self):
+        self.active = False

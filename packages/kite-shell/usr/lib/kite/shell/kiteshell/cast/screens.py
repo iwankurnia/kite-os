@@ -180,3 +180,30 @@ class Screens:
         self._screens_on()
         self._remove_cast_screen()
         self.mode = None
+
+
+class TestScreens(Screens):
+    """KITE_CAST_TEST=1: the modes without a compositor. Extend and second
+    write a pretend cast screen into the restore file, as the real ones do,
+    and capture nothing real (the test source stands in)."""
+
+    def apply(self, mode, size, display_name):
+        if mode not in MODES:
+            raise ValueError(mode)
+        if mode == "duplicate":
+            for name in self.ours():
+                self.file.remove_output(name)
+                self.on_screen(None)
+            self.mode = mode
+            return "TEST-1", (1920, 1080)
+        if not self.ours():
+            self.file.add_output("HEADLESS-TEST", display_name)
+            self.on_screen("HEADLESS-TEST")
+        self.mode = mode
+        return "HEADLESS-TEST", tuple(size)
+
+    def end(self):
+        for name in self.ours():
+            self.file.remove_output(name)
+            self.on_screen(None)
+        self.mode = None

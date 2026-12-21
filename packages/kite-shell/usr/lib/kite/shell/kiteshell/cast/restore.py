@@ -41,6 +41,10 @@ class RestoreFile:
         self.path = file_path or path()
         self.data = {"pid": pid or os.getpid(), "outputs": [], "screens_off": []}
 
+    def reset(self):
+        """Empty again (the file itself is removed by the caller)."""
+        self.data = {"pid": self.data.get("pid") or os.getpid(), "outputs": [], "screens_off": []}
+
     def save(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         tmp = self.path + ".tmp"

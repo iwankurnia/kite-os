@@ -1,0 +1,378 @@
+"""Cast: the engine process end to end, in its test mode (KITE_CAST_TEST=1:
+a pretend display on 127.0.0.1, the GStreamer test picture instead of
+wf-recorder, pretend screens). A scripted sink in this test connects to the
+engine's control port, does M1 to M7 like a TV, receives the RTP, and the
+frames are decoded. Also the JSON-lines protocol, the projection-mode
+change, our own and the display's TEARDOWN, a killed engine and
+`kite-cast --restore`."""
+import json
+import os
+import queue
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+SHELL = os.path.join(ROOT, "packages", "kite-shell", "usr", "lib", "kite", "shell")
+sys.path.insert(0, SHELL)
+sys.path.insert(0, HERE)
+
+from kiteshell.cast import p2p, wfd  # noqa: E402
+
+LAUNCHER = os.path.join(SHELL, "kite-cast")
+PEER = p2p.LoopbackP2P.PEER["id"]
+
+
+# ------------------------------------------------------------- pure parts --
+def test_peer_names_and_order():
+    assert p2p.peer_name("Living room TV", "LG", "OLED", "aa:bb") == "Living room TV"
+    assert p2p.peer_name("", "Microsoft", "Wireless Display Adapter", "aa:bb") == "Microsoft Wireless Display Adapter"
+    assert p2p.peer_name(None, None, None, "aa:bb:cc") == "AA:BB:CC"
+    peers = [{"id": "2", "name": "bedroom"}, {"id": "1", "name": "Attic"}, {"id": "2", "name": "Bedroom TV"}]
+    assert p2p.sorted_peers(peers) == [{"id": "1", "name": "Attic"}, {"id": "2", "name": "Bedroom TV"}]
+
+
+def test_support_reasons():
+    assert p2p.support(False, [], [], False, False) == (False, "no-nm")
+    assert p2p.support(True, [], [], True, True) == (False, "no-wifi")
+    assert p2p.support(True, ["wlan0"], [], True, True) == (False, "no-p2p")
+    assert p2p.support(True, ["wlan0"], ["p2p-dev"], False, False) == (False, "wifi-off")
+    assert p2p.support(True, ["wlan0"], ["p2p-dev"], True, False) == (False, "wifi-off")
+    assert p2p.support(True, ["wlan0"], ["p2p-dev"], True, True) == (True, None)
+
+
+# -------------------------------------------------------------- the process --
+def free_tcp_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+class EngineProcess:
+    def __init__(self, tmp_path, port):
+        run = tmp_path / "run"
+        run.mkdir(mode=0o700, exist_ok=True)
+        self.run_dir = str(run)
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("WAYLAND", "WAYFIRE", "DISPLAY", "PULSE", "DBUS_SESSION"))}
+        env.update(HOME=str(tmp_path), XDG_RUNTIME_DIR=self.run_dir, XDG_CONFIG_HOME=str(tmp_path / ".config"),
+                   XDG_CACHE_HOME=str(tmp_path / ".cache"), KITE_CAST_TEST="1", KITE_CAST_RTSP_PORT=str(port),
+                   KITE_POWER_STATE=str(tmp_path / "power"), DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent",
+                   NO_AT_BRIDGE="1", PYTHONDONTWRITEBYTECODE="1")
+        self.env = env
+        self.err = open(str(tmp_path / "engine.log"), "w")
+        self.proc = subprocess.Popen([sys.executable, LAUNCHER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=self.err, env=env)
+        self.events = queue.Queue()
+        self.all = []
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.proc.stdout:
+            ev = json.loads(line)
+            self.all.append(ev)
+            self.events.put(ev)
+
+    def send(self, **cmd):
+        self.proc.stdin.write((json.dumps(cmd) + "\n").encode())
+        self.proc.stdin.flush()
+
+    def wait(self, pred, timeout=15):
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                ev = self.events.get(timeout=max(0.05, end - time.time()))
+            except queue.Empty:
+                break
+            if pred(ev):
+                return ev
+        raise AssertionError("no such event; got %r; log:\n%s" % (self.all[-8:], self.log()))
+
+    def state(self, name, timeout=15):
+        return self.wait(lambda e: e.get("event") == "state" and e["state"] == name, timeout)
+
+    def log(self):
+        self.err.flush()
+        with open(self.err.name) as f:
+            return f.read()[-3000:]
+
+    def restore_file(self):
+        return os.path.join(self.run_dir, "kite", "cast.json")
+
+    def close(self):
+        if self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait()
+        self.err.close()
+
+
+class FakeSink:
+    """A TV in miniature: the control connection and the RTP port."""
+    M3 = ("wfd_video_formats: 00 00 03 10 0001FFFF 1FFFFFFF 00000FFF 00 0000 0000 11 none none\r\n"
+          "wfd_audio_codecs: LPCM 00000002 00, AAC 00000001 00\r\n"
+          "wfd_client_rtp_ports: RTP/AVP/UDP;unicast %d 0 mode=play\r\n"
+          "wfd_display_edid: none\r\n"
+          "wfd_connector_type: 05\r\n")
+
+    def __init__(self, port):
+        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.udp.bind(("127.0.0.1", 0))
+        self.rtp_port = self.udp.getsockname()[1]
+        self.packets = []
+        self.stop_rx = False
+        end = time.time() + 10
+        while True:
+            try:
+                self.sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+                break
+            except OSError:
+                if time.time() > end:
+                    raise
+                time.sleep(0.1)
+        self.parser = wfd.RtspParser()
+        self.inbox = []
+        self.cseq = 0
+        self.m4 = None
+
+    def recv(self, timeout=10):
+        self.sock.settimeout(timeout)
+        while not self.inbox:
+            data = self.sock.recv(65536)
+            if not data:
+                raise EOFError("the engine closed the connection")
+            self.inbox += self.parser.feed(data)
+        return self.inbox.pop(0)
+
+    def send(self, data):
+        self.sock.sendall(data)
+
+    def request(self, method, uri, headers=()):
+        self.cseq += 1
+        self.send(wfd.request(method, uri, self.cseq, headers))
+        msg = self.recv()
+        assert not msg.is_request and msg.cseq == self.cseq, msg
+        return msg
+
+    def negotiate(self):
+        m1 = self.recv()
+        assert m1.method == "OPTIONS" and m1.get("Require") == "org.wfa.wfd1.0"
+        self.send(wfd.response(200, m1.cseq, [("Public", "org.wfa.wfd1.0, GET_PARAMETER, SET_PARAMETER")]))
+        m2 = self.request("OPTIONS", "*", [("Require", "org.wfa.wfd1.0")])
+        assert m2.status == 200 and "org.wfa.wfd1.0" in m2.get("Public")
+        m3 = self.recv()
+        assert m3.method == "GET_PARAMETER" and "wfd_video_formats" in m3.body
+        self.send(wfd.response(200, m3.cseq, body=self.M3 % self.rtp_port))
+        m4 = self.recv()
+        assert m4.method == "SET_PARAMETER"
+        self.m4 = wfd.parse_parameters(m4.body)
+        self.send(wfd.response(200, m4.cseq))
+        m5 = self.recv()
+        assert m5.body.strip() == "wfd_trigger_method: SETUP"
+        self.send(wfd.response(200, m5.cseq))
+        url = self.m4["wfd_presentation_url"].split()[0]
+        m6 = self.request("SETUP", url, [("Transport", "RTP/AVP/UDP;unicast;client_port=%d-%d"
+                                          % (self.rtp_port, self.rtp_port + 1))])
+        assert m6.status == 200
+        self.session = m6.get("Session").split(";")[0]
+        m7 = self.request("PLAY", url, [("Session", self.session)])
+        assert m7.status == 200
+        threading.Thread(target=self._rx, daemon=True).start()
+
+    def _rx(self):
+        self.udp.settimeout(0.5)
+        while not self.stop_rx:
+            try:
+                self.packets.append(self.udp.recv(4096))
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+
+    def close(self):
+        self.stop_rx = True
+        for s in (self.sock, self.udp):
+            try:
+                s.close()
+            except OSError:
+                pass
+
+
+def gst_or_skip():
+    from test_cast_media import gst_or_skip as check
+    return check()
+
+
+def test_engine_end_to_end(tmp_path):
+    gst_or_skip()
+    from test_cast_media import decode, ts_pids
+    port = free_tcp_port()
+    eng = EngineProcess(tmp_path, port)
+    sink = None
+    try:
+        assert eng.wait(lambda e: e["event"] == "ready") == {"event": "ready", "supported": True}
+        eng.send(cmd="scan")
+        assert eng.wait(lambda e: e["event"] == "displays" and e["list"])["list"] == [
+            {"id": PEER, "name": "Test display"}]
+        eng.send(cmd="stop-scan")
+        eng.send(cmd="connect", id=PEER, mode="duplicate")
+        ev = eng.state("connecting")
+        assert (ev["id"], ev["name"], ev["mode"], ev["size"], ev["error"]) == (PEER, "Test display", "duplicate",
+                                                                             None, None)
+        eng.state("negotiating")
+        sink = FakeSink(port)
+        sink.negotiate()
+        assert sink.m4["wfd_video_formats"].startswith("00 00 01 10 00000080 ")
+        assert sink.m4["wfd_audio_codecs"] == "AAC 00000001 00"
+        ev = eng.state("casting")
+        assert ev["size"] == "1920x1080" and ev["mode"] == "duplicate" and ev["error"] is None
+        with open(eng.restore_file()) as f:
+            assert json.load(f)["display"] == {"id": PEER, "name": "Test display"}
+        time.sleep(2.5)
+        packets = list(sink.packets)
+        assert len(packets) > 40
+        ts = b"".join(p[12:] for p in packets)
+        pids = ts_pids(ts)
+        assert 0x1011 in pids and 0x1100 in pids
+        frames, w, h = decode(ts)
+        assert frames >= 20 and (w, h) == (1920, 1080), (frames, w, h)
+
+        # Extend: a cast screen appears, the RTP carries on.
+        n = len(sink.packets)
+        last_seq = int.from_bytes(sink.packets[-1][2:4], "big")
+        eng.send(cmd="mode", mode="extend")
+        assert eng.wait(lambda e: e["event"] == "screen") == {"event": "screen", "output": "HEADLESS-TEST"}
+        ev = eng.wait(lambda e: e["event"] == "state" and e["mode"] == "extend")
+        assert ev["state"] == "casting"
+        with open(eng.restore_file()) as f:
+            assert json.load(f)["outputs"] == [{"name": "HEADLESS-TEST", "display": "Test display"}]
+        time.sleep(1.5)
+        after = sink.packets[n:]
+        assert len(after) > 20
+        gaps = [(int.from_bytes(b[2:4], "big") - int.from_bytes(a[2:4], "big")) & 0xFFFF
+                for a, b in zip([sink.packets[n - 1]] + after, after)]
+        assert max(gaps) < 50, "the RTP sequence jumped at the mode change (last %d)" % last_seq
+
+        # Our own end: the TEARDOWN trigger, the display tears down.
+        eng.send(cmd="disconnect")
+        eng.state("disconnecting")
+        trig = sink.recv()
+        assert trig.method == "SET_PARAMETER" and "wfd_trigger_method: TEARDOWN" in trig.body
+        sink.send(wfd.response(200, trig.cseq))
+        sink.request("TEARDOWN", "rtsp://127.0.0.1/wfd1.0/streamid=0", [("Session", sink.session)])
+        ev = eng.state("idle")
+        assert ev["error"] is None and ev["id"] == PEER
+        assert {"event": "screen", "output": None} in eng.all
+        assert eng.all.index({"event": "screen", "output": None}) < eng.all.index(ev)     # screen gone first
+        assert not os.path.exists(eng.restore_file())
+        eng.proc.stdin.close()                      # the shell went away
+        assert eng.proc.wait(timeout=10) == 0
+    finally:
+        if sink:
+            sink.close()
+        eng.close()
+
+
+def test_display_ends_it_and_errors(tmp_path):
+    gst_or_skip()
+    port = free_tcp_port()
+    eng = EngineProcess(tmp_path, port)
+    sink = None
+    try:
+        eng.wait(lambda e: e["event"] == "ready")
+        eng.send(cmd="connect", id="AA:BB:CC:00:00:01", mode="duplicate")
+        ev = eng.wait(lambda e: e["event"] == "state" and e["state"] == "idle")
+        assert ev["error"] == "The display is no longer there. Make sure it is on and ready to receive."
+        eng.send(cmd="scan")
+        eng.wait(lambda e: e["event"] == "displays" and e["list"])
+        (tmp_path / "power").write_text("saving\n")
+        eng.send(cmd="connect", id=PEER, mode="second")
+        eng.state("negotiating")
+        sink = FakeSink(port)
+        sink.negotiate()
+        ev = eng.state("casting")
+        assert ev["size"] == "1280x720" and ev["mode"] == "second"          # Battery saver: 720p
+        sink.request("TEARDOWN", "rtsp://127.0.0.1/wfd1.0/streamid=0", [("Session", sink.session)])
+        ev = eng.state("idle")
+        assert ev["error"] == "The display ended the connection."
+        assert not os.path.exists(eng.restore_file())
+        eng.send(cmd="quit")
+        assert eng.proc.wait(timeout=10) == 0
+    finally:
+        if sink:
+            sink.close()
+        eng.close()
+
+
+def test_killed_engine_is_restored(tmp_path):
+    gst_or_skip()
+    port = free_tcp_port()
+    eng = EngineProcess(tmp_path, port)
+    sink = None
+    try:
+        eng.wait(lambda e: e["event"] == "ready")
+        eng.send(cmd="scan")
+        eng.wait(lambda e: e["event"] == "displays" and e["list"])
+        eng.send(cmd="connect", id=PEER, mode="extend")
+        eng.state("negotiating")
+        sink = FakeSink(port)
+        sink.negotiate()
+        eng.state("casting")
+        assert os.path.exists(eng.restore_file())
+        os.kill(eng.proc.pid, signal.SIGKILL)
+        eng.proc.wait()
+        assert os.path.exists(eng.restore_file())          # nothing could undo it
+        r = subprocess.run([sys.executable, LAUNCHER, "--restore"], env=eng.env, capture_output=True, timeout=30)
+        assert r.returncode == 0 and not os.path.exists(eng.restore_file()), r.stderr
+        assert b"removed HEADLESS-TEST" in r.stderr or b"remove HEADLESS-TEST" in r.stderr
+        r = subprocess.run([sys.executable, LAUNCHER, "--restore"], env=eng.env, capture_output=True, timeout=30)
+        assert r.returncode == 0 and r.stderr == b""          # nothing left: nothing done
+    finally:
+        if sink:
+            sink.close()
+        eng.close()
+
+
+def test_sigterm_puts_everything_back(tmp_path):
+    gst_or_skip()
+    port = free_tcp_port()
+    eng = EngineProcess(tmp_path, port)
+    sink = None
+    try:
+        eng.wait(lambda e: e["event"] == "ready")
+        eng.send(cmd="scan")
+        eng.wait(lambda e: e["event"] == "displays" and e["list"])
+        eng.send(cmd="connect", id=PEER, mode="extend")
+        eng.state("negotiating")
+        sink = FakeSink(port)
+        sink.negotiate()
+        eng.state("casting")
+        eng.proc.send_signal(signal.SIGTERM)
+        assert eng.proc.wait(timeout=10) == 0
+        assert not os.path.exists(eng.restore_file())
+    finally:
+        if sink:
+            sink.close()
+        eng.close()
+
+
+def test_help_and_restore_with_nothing(tmp_path):
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path), HOME=str(tmp_path), PYTHONDONTWRITEBYTECODE="1")
+    r = subprocess.run([sys.executable, LAUNCHER, "--help"], env=env, capture_output=True, timeout=30)
+    assert r.returncode == 0 and b'{"cmd": "connect"' in r.stdout and b"--restore" in r.stdout
+    r = subprocess.run([sys.executable, LAUNCHER, "--restore"], env=env, capture_output=True, timeout=30)
+    assert r.returncode == 0 and r.stderr == b""
+
+
+def test_launcher_is_executable():
+    assert os.access(LAUNCHER, os.X_OK)
+    with open(LAUNCHER) as f:
+        assert f.readline().strip() == "#!/usr/bin/python3"
+    pytest.importorskip("gi")
