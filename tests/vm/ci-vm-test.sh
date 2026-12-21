@@ -243,7 +243,7 @@ sleep 8; shot 10-live-desktop
 # The KiteOS desktop: greetd logged the live account in (initial_session),
 # Wayfire and KiteOS's shell run, nothing of XFCE or LightDM is there.
 # kite-session-switch is an administrator's tool in /usr/sbin, which is not
-# on a user's PATH (its status needs no root); kite-idle is the session's own
+# on a user's PATH (its status needs no root); kite-powerd is the session's own
 # helper in /usr/lib/kite/shell.
 has   "live: login screen is greetd (KiteOS login screen chosen)" 'echo "greetd=$(systemctl is-active greetd) switch=$(/usr/sbin/kite-session-switch status | cut -d: -f1)"' '^greetd=active switch=wayland$'
 has   "live: logged in without a password through greetd, a Wayland session" 'for s in $(loginctl list-sessions --no-legend | awk '"'"'$3 == "kite" { print $1 }'"'"'); do loginctl show-session "$s" -p Service -p Type --value | tr "\n" " "; echo; done' 'greetd wayland'
@@ -251,9 +251,9 @@ has   "live: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx 
 has   "live: the taskbar is on screen (layer surface kite-panel)" "$GUI"' kite-wf call window-rules/list-views | grep -c "\"kite-panel\""' '^[1-9]'
 has   "live: the shell's polkit agent answers password prompts" 'grep -h "polkitagent: registered" ~/.cache/kite/shell.log' 'registered for session'
 # Nothing locks the live session: not for being idle, not before sleep, not
-# when logind asks. Both what kite-idle would start and the swayidle that
-# kite-autostart did start.
-has   "live: no lock and no sleep for being idle (nobody knows the live password; an install must not stop)" 'o=$(/usr/lib/kite/shell/kite-idle --print 2>&1); r=$(pgrep -a swayidle); case "$o $r" in *kite-lock*) echo "LOCKS: $o / $r" ;; *"kite-idle-sleep sleep"*) echo "SLEEPS: $o / $r" ;; "swayidle -w"*swayidle\ -w*) echo "NO-LOCK: $r" ;; *) echo "UNEXPECTED: $o / ${r:-no swayidle running}" ;; esac' '^NO-LOCK: '
+# when logind asks. kite-powerd (the session's idle timeline) says what it
+# keeps to: no lock, no sleep on battery or plugged in, no lock before sleep.
+has   "live: no lock and no sleep for being idle (nobody knows the live password; an install must not stop)" "$GUI"' /usr/lib/kite/shell/kite-powerd --status 2>&1 | grep "^Plan:"' "^Plan: \\{'lock': 0, 'dim': [0-9]+, 'sleep_battery': 0, 'sleep_plugged': 0, .*'live': 1, 'lock_before_sleep': 0\\}"
 lacks "live: no XFCE, LightDM or picom installed" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" "xfce4*" xfwm4 "lightdm*" picom 2>/dev/null' '^ii '
 has   "live: Video and Music play video and audio by default" "$GUI"' echo "$(xdg-mime query default video/mp4) $(xdg-mime query default audio/mpeg) $(command -v kite-video)"' '^kite-video.desktop kite-music.desktop /usr/bin/kite-video$'
 has   "live: folders open in KiteOS Files" "$GUI"' xdg-mime query default inode/directory' '^kite-files.desktop$'
@@ -503,7 +503,7 @@ lacks "installed: no BIOS boot loader package on a UEFI computer" 'dpkg-query -W
 has   "installed: login screen = greetd with the KiteOS login screen" 'echo "greetd=$(systemctl is-active greetd) dm=$(cat /etc/X11/default-display-manager) switch=$(/usr/sbin/kite-session-switch status | cut -d: -f1)"' '^greetd=active dm=/usr/sbin/greetd switch=wayland$'
 has   "installed: logged in at the login screen, through greetd, a Wayland session" 'for s in $(loginctl list-sessions --no-legend | awk '"'"'$3 == "'"$LOGIN"'" { print $1 }'"'"'); do loginctl show-session "$s" -p Service -p Type --value | tr "\n" " "; echo; done' 'greetd wayland'
 lacks "installed: the live system's automatic login and idle setting are gone" 'cat /etc/kite/greetd.toml ~/.config/kite/idle.conf /etc/skel/.config/kite/idle.conf 2>/dev/null' 'initial_session|KiteOS live session'
-has   "installed: the screen locks after a while and before sleep (kite-idle)" 'pgrep -a swayidle' 'swayidle -w .*timeout [0-9]+ /usr/bin/kite-lock .*before-sleep /usr/bin/kite-lock'
+has   "installed: the screen locks after a while and before sleep (kite-powerd)" "$GUI"' /usr/lib/kite/shell/kite-powerd --status 2>&1 | grep "^Plan:"' "^Plan: \\{'lock': [1-9][0-9]*, .*'live': 0, 'lock_before_sleep': 1\\}"
 has   "installed: the shell's polkit agent answers password prompts" 'grep -h "polkitagent: registered" ~/.cache/kite/shell.log' 'registered for session'
 lacks "installed: no XFCE, LightDM or picom" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" "xfce4*" xfwm4 "lightdm*" picom 2>/dev/null' '^ii '
 lacks "installed: the installer is gone from the installed system" 'ls -d /usr/lib/kite/installer /usr/bin/kite-install /usr/share/applications/kite-install.desktop /etc/xdg/autostart/kite-install-auto.desktop 2>/dev/null' '/'

@@ -1,16 +1,22 @@
 """Keep the screen on while a video plays, and let it go again on pause.
 
-Two locks, both taken on play and dropped on pause, stop or close:
+First choice: kite-powerd's KeepScreenOn (org.kiteos.Power1 on the session
+bus): no dim, no lock, no screen off, no idle sleep, and the hold ends by
+itself if the app crashes (it belongs to the app's bus connection). Settings
+> Battery shows it under "Keeping the computer awake".
+
+Without kite-powerd (an X11 session, a broken one), the two locks of
+before, both taken on play and dropped on pause, stop or close:
 
 * the compositor's: a Wayland idle inhibitor on the window's surface
-  (zwp_idle_inhibit_manager_v1, which Wayfire has). While the window is on
-  screen the seat is not idle, so swayidle (kite-idle) neither dims nor
-  locks, and Wayfire does not switch the screen off. GTK 3 does not speak
-  this protocol, so it is asked for here through libwayland-client with
-  ctypes, on a private event queue so GDK's own queue is never touched;
-* logind's: an "idle" inhibitor ("block"), which kite-idle-sleep reads before
-  it puts the computer to sleep. Not "sleep": closing the lid or choosing
-  Sleep must still work while a video plays.
+  (zwp_idle_inhibit_manager_v1, which Wayfire has). The seat is not idle
+  while it is held, so nothing dims or locks, and Wayfire does not switch
+  the screen off. GTK 3 does not speak this protocol, so it is asked for
+  here through libwayland-client with ctypes, on a private event queue so
+  GDK's own queue is never touched;
+* logind's: an "idle" inhibitor ("block"), which keeps idle sleep away.
+  Not "sleep": closing the lid or choosing Sleep must still work while a
+  video plays.
 
 Nothing here runs on its own: no thread, no timer. Anything that fails
 (X11, no protocol, no logind) leaves that lock out quietly.
@@ -146,15 +152,25 @@ class WaylandInhibitor:
             self.wl.wl_display_flush(self.display)
 
 
+POWERD = ("org.kiteos.Power1", "/org/kiteos/Power1", "org.kiteos.Power1")
+
+
 class Awake:
-    """Both locks together: hold(window) on play, release() on pause."""
+    """hold(window) on play, release() on pause: kite-powerd's KeepScreenOn,
+    or both locks of before without it."""
 
     def __init__(self, who="Video", why="Playing a video"):
         self.who, self.why = who, why
         self.wayland = None
         self.fd = -1
+        self.cookie = 0
 
     def hold(self, gdk_window):
+        if self.cookie:
+            return True
+        self.cookie = self._powerd("KeepScreenOn")
+        if self.cookie:
+            return True
         if self.wayland is None:
             self.wayland = WaylandInhibitor()
         held = self.wayland.hold(gdk_window)
@@ -163,6 +179,9 @@ class Awake:
         return held or self.fd >= 0
 
     def release(self):
+        if self.cookie:
+            cookie, self.cookie = self.cookie, 0
+            self._powerd("Release", cookie)
         if self.wayland is not None:
             self.wayland.release()
         if self.fd >= 0:
@@ -173,7 +192,23 @@ class Awake:
             self.fd = -1
 
     def held(self):
-        return bool(self.wayland and self.wayland.inhibitor) or self.fd >= 0
+        return bool(self.cookie) or bool(self.wayland and self.wayland.inhibitor) or self.fd >= 0
+
+    def _powerd(self, method, cookie=None):
+        """KeepScreenOn -> its cookie, Release(cookie); 0 when kite-powerd is
+        not there (never started for it)."""
+        try:
+            from gi.repository import Gio, GLib
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            if method == "Release":
+                args, reply = GLib.Variant("(u)", (cookie,)), None
+            else:
+                args, reply = GLib.Variant("(ss)", (self.who, self.why)), GLib.VariantType.new("(u)")
+            answer = bus.call_sync(POWERD[0], POWERD[1], POWERD[2], method, args, reply,
+                                   Gio.DBusCallFlags.NO_AUTO_START, 1000, None)
+            return answer.unpack()[0] if reply is not None else 0
+        except Exception:
+            return 0
 
     def _logind(self):
         try:

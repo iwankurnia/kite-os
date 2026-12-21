@@ -361,7 +361,17 @@ def fake_machine(tmp_path):
     (state / "session.log.old").write_text("old session\n")
     (cache / "shell.log").write_text("bluetooth dev_77_FF_29_15_EE_FE connected\n")
     (cache / "shell-crash.log").write_text("Traceback: SSID 'HomeNet-5G'\n")
-    return {"dmi": str(dmi), "proc": str(proc), "release_file": str(release), "power_file": str(power)}, home
+    pstore = tmp_path / "pstore"                  # systemd-pstore's archive: empty, as on most computers
+    pstore.mkdir(exist_ok=True)
+    backend = tmp_path / "pstore-backend"
+    backend.write_text("efi_pstore\n")
+    return {"dmi": str(dmi), "proc": str(proc), "release_file": str(release), "power_file": str(power),
+            "pstore_dir": str(pstore), "pstore_backend": str(backend)}, home
+
+
+def facts_paths(paths):
+    """fake_machine's paths that facts() takes (the crash-record ones are report()'s)."""
+    return {k: v for k, v in paths.items() if not k.startswith("pstore_")}
 
 
 def run_report(tmp_path, monkeypatch, keys=report.SECTION_KEYS, **fake):
@@ -424,8 +434,8 @@ def test_report_zip_has_every_part_and_nothing_personal(tmp_path, monkeypatch):
 def test_report_leaves_out_what_was_unticked(tmp_path, monkeypatch):
     _path, _notes, files, runner, _home = run_report(tmp_path, monkeypatch, keys=["facts"])
     assert sorted(files) == ["README.txt", "about this computer.txt"]
-    assert "Left out at your choice: Services that failed, Warnings and errors, KiteOS session logs, Crash list." \
-        in files["README.txt"]
+    assert "Left out at your choice: Services that failed, Warnings and errors, KiteOS session logs, Crash list, " \
+        "Crash records from earlier starts." in files["README.txt"]
     assert not any(c[0] == "journalctl" for c in runner.calls if "-p" in c)
 
 
@@ -459,9 +469,147 @@ def test_report_with_one_start_only(tmp_path, monkeypatch):
     assert "journal - this start.txt" in files and "journal - the start before.txt" not in files
 
 
+# ------------------------------------------------- crash records (pstore) --
+PANIC = ("Panic#1 Part1\n<0>[ 4711.123456] Kernel panic - not syncing: Fatal exception\n"
+         "<4>[ 4711.000001] wlp1s0: 3c:22:fb:01:02:03 SSID 'HomeNet-5G' serial: 5CD0SERIAL1\n")
+
+
+def make_pstore(tmp_path):
+    """A made-up archive as systemd-pstore leaves it: an EFI record (its
+    parts joined into dmesg.txt, the raw parts beside it), a ramoops file
+    at the top, and a compressed part the kernel could not unpack."""
+    root = tmp_path / "pstore"
+    efi = root / "dmesg-efi-1766312345" / "001"
+    efi.mkdir(parents=True)
+    (efi / "dmesg.txt").write_text(PANIC)
+    (efi / "dmesg-efi-176631234501001").write_text("Panic#1 Part1 (raw part)\n")
+    (root / "dmesg-ramoops-0").write_text("====1766000000.000000000-C\nOops#1 Part1\n<4>BUG: unable to handle\n")
+    (root / "dmesg-efi-176600000001001.enc.z").write_bytes(b"\x78\x9c\x00")
+    os.utime(str(efi / "dmesg.txt"), (1766312400, 1766312400))
+    os.utime(str(root / "dmesg-ramoops-0"), (1766000100, 1766000100))
+    return root
+
+
+def test_pstore_records_found_newest_first(tmp_path):
+    root = make_pstore(tmp_path)
+    records, unreadable = report.pstore_records(str(root))
+    assert [r["name"] for r in records] == ["dmesg-efi-1766312345/001", "dmesg-ramoops-0"]
+    assert not unreadable
+    assert report.pstore_records(str(tmp_path / "missing")) == ([], False)
+
+
+def test_pstore_reason_and_time():
+    assert report.pstore_reason(PANIC) == "Panic"
+    assert report.pstore_reason("====1.0-C\nOops#2 Part1\n") == "Oops"
+    assert report.pstore_reason("nothing here") == ""
+    assert report.pstore_time("dmesg-efi-1766312345/001") == 1766312345
+    assert report.pstore_time("dmesg-efi_pstore-1766312345/002") == 1766312345
+    assert report.pstore_time("dmesg-ramoops-0") is None
+
+
+def test_pstore_files_text_and_notes(tmp_path):
+    root = make_pstore(tmp_path)
+    backend = tmp_path / "backend"
+    backend.write_text("efi_pstore\n")
+    files, notes = report.pstore_files(str(root), str(backend))
+    assert sorted(files) == ["crash records/dmesg-efi-1766312345-001.txt", "crash records/dmesg-ramoops-0.txt"]
+    efi = files["crash records/dmesg-efi-1766312345-001.txt"]
+    assert "the computer stopped (kernel panic)" in efi and "Kernel panic - not syncing" in efi
+    assert "When it happened: " in efi and "Kept at the next start: " in efi
+    assert "a serious kernel error" in files["crash records/dmesg-ramoops-0.txt"]
+    assert notes == []
+    files, notes = report.pstore_files(str(root), str(backend), limit=1)
+    assert list(files) == ["crash records/dmesg-efi-1766312345-001.txt"]
+    assert any("newest 1 are included, 1 older" in n for n in notes)
+
+
+def test_pstore_long_record_keeps_its_end_and_kind(tmp_path):
+    root = tmp_path / "pstore"
+    (root / "dmesg-efi-1766312345" / "001").mkdir(parents=True)
+    (root / "dmesg-efi-1766312345" / "001" / "dmesg.txt").write_text(
+        "Panic#1 Part1\n" + "filler line\n" * 40000 + "the last words\n")
+    files, _notes = report.pstore_files(str(root), str(tmp_path / "none"))
+    text = files["crash records/dmesg-efi-1766312345-001.txt"]
+    assert "kernel panic" in text and text.rstrip().endswith("the last words")
+    assert "the start is left out" in text and len(text) < report.PSTORE_BYTES + 1000
+
+
+def test_pstore_none_and_no_store(tmp_path):
+    empty = tmp_path / "pstore"
+    empty.mkdir()
+    backend = tmp_path / "backend"
+    backend.write_text("efi_pstore\n")
+    files, notes = report.pstore_files(str(empty), str(backend))
+    assert files == {} and "No crash records were found" in notes[0] and "efi_pstore" in notes[0]
+    backend.write_text("(null)\n")
+    _files, notes = report.pstore_files(str(empty), str(backend))
+    assert "no place where the kernel can keep" in notes[0]
+    _files, notes = report.pstore_files(str(tmp_path / "missing"), str(tmp_path / "missing-backend"))
+    assert "no place where the kernel can keep" in notes[0]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
+def test_pstore_unreadable_records_are_said_not_failed(tmp_path):
+    root = make_pstore(tmp_path)
+    record = root / "dmesg-efi-1766312345" / "001" / "dmesg.txt"
+    os.chmod(str(root / "dmesg-ramoops-0"), 0o000)
+    os.chmod(str(record), 0o000)
+    try:
+        files, notes = report.pstore_files(str(root), str(tmp_path / "none"))
+    finally:
+        os.chmod(str(record), 0o644)
+        os.chmod(str(root / "dmesg-ramoops-0"), 0o644)
+    assert files == {}
+    assert any("cannot read them: only administrators' accounts can" in n for n in notes)
+
+
+def test_report_with_crash_records_scrubbed(tmp_path, monkeypatch):
+    make_pstore(tmp_path)          # where fake_machine's empty archive is: filled before the report
+    _path, notes, files, _runner, _home = run_report(tmp_path, monkeypatch, keys=["pstore"])
+    assert sorted(files) == ["README.txt", "crash records/dmesg-efi-1766312345-001.txt",
+                             "crash records/dmesg-ramoops-0.txt"]
+    text = files["crash records/dmesg-efi-1766312345-001.txt"]
+    assert "3c:22:fb" not in text and "HomeNet-5G" not in text and "5CD0SERIAL1" not in text
+    assert "XX:XX:XX:XX:XX:XX" in text and "[network]" in text
+    assert "crash records/: " in files["README.txt"]
+
+
+class FakeWithFixes(Fake):
+    """The stand-in, also answering kite-gpu-quirks and kite-quirks."""
+
+    def __call__(self, argv, timeout=60):
+        if argv[0] == report.GPU_QUIRKS:
+            self.calls.append(list(argv))
+            return 0, ("Graphics chip the desktop runs on: card0, driver bochs-drm, PCI 1234:1111\n"
+                       "GSK_RENDERER=cairo (KiteOS: No 3D graphics. https://example.org)\n"), ""
+        if argv[0] == report.QUIRKS:
+            self.calls.append(list(argv))
+            return 0, ("kite-quirks-lenovo-83cv\tthis\tKiteOS fixes for the Lenovo Yoga Slim 7 14IMH9 (83CV)\n"
+                       "kite-quirks-dell-xps-9999\tother\tKiteOS fixes for the Dell XPS 9999\n"), ""
+        return super().__call__(argv, timeout)
+
+
+def test_facts_show_graphics_settings_and_fixes(tmp_path):
+    paths, home = fake_machine(tmp_path)
+    text = report.facts(FakeWithFixes(), home=str(home), **facts_paths(paths))
+    assert "Graphics (kite-gpu-quirks)\n  Graphics chip the desktop runs on: card0, driver bochs-drm" in text
+    assert "  GSK_RENDERER=cairo (KiteOS: No 3D graphics." in text
+    assert ("Fixes for this computer (kite-quirks)\n"
+            "  kite-quirks-lenovo-83cv: KiteOS fixes for the Lenovo Yoga Slim 7 14IMH9 (83CV), for this computer\n"
+            "  kite-quirks-dell-xps-9999: KiteOS fixes for the Dell XPS 9999, for another computer, switched off here"
+            ) in text
+
+
+def test_facts_without_the_helpers_say_so(tmp_path):
+    paths, home = fake_machine(tmp_path)
+    text = report.facts(Fake(), home=str(home), **facts_paths(paths))          # neither helper is there: status 127
+    assert "  kite-gpu-quirks could not be asked." in text and "  kite-quirks could not be asked." in text
+    assert "kite-shell 2.1.16" in text                               # the rest is still there
+
+
 def test_facts_never_read_serials(tmp_path):
     paths, home = fake_machine(tmp_path)
-    text = report.facts(Fake(), home=str(home), **paths)
+    text = report.facts(Fake(), home=str(home), **facts_paths(paths))
     assert "5CD0SERIAL1" not in text and "BRD999" not in text and "11111111" not in text
     assert "serial" not in text.lower() and "uuid" not in text.lower()
 

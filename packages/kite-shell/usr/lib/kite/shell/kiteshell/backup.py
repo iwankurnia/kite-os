@@ -18,14 +18,21 @@ stopped first, so the eject goes through and the backup carries on next time.
 
 The actions `backup-now` and `backup-stop` (kite-shell-action, Settings).
 
+The look a little after sign-in and after waking is a shared check-in
+(kiteshell/checkin.py): between AFTER_SIGN_IN (AFTER_WAKE) and WINDOW
+seconds later, on the shared 15-minute grid (an hour in Battery saver), so it
+wakes the processor together with the other background jobs. Nobody waits
+for it on screen.
+
 Costs while idle: two signal handlers on the volume monitor the shell already
-has, one D-Bus match on logind, a one-shot timer two minutes after sign-in.
+has, one D-Bus match on logind, one check-in after sign-in and after each wake.
 """
 import os
 
 from gi.repository import Gio, GLib
 
 from . import backupengine as engine
+from . import checkin
 
 ENGINE = os.environ.get("KITE_BACKUP", "/usr/lib/kite/kite-backup")
 APP_NAME = "Backup"
@@ -34,6 +41,7 @@ NOTIFY = "org.freedesktop.Notifications"
 NOTIFY_PATH = "/org/freedesktop/Notifications"
 AFTER_SIGN_IN = 120              # s after the shell starts
 AFTER_WAKE = 30                  # s after the computer wakes
+WINDOW = 900                     # ...and up to this much later (a shared check-in)
 
 
 def log(text):
@@ -75,14 +83,14 @@ class Backup:
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", handler)
             app.add_action(action)
-        self.timer = GLib.timeout_add_seconds(AFTER_SIGN_IN, self.on_timer)
+        self.timer = checkin.after(AFTER_SIGN_IN, WINDOW, self.on_timer, name="backup")
         Gio.bus_get(Gio.BusType.SYSTEM, None, self.on_bus)
 
     # ---- when ----
     def on_timer(self):
-        self.timer = 0
+        self.timer = None
         self.consider()
-        return GLib.SOURCE_REMOVE
+        return False
 
     def on_bus(self, _source, result):
         try:
@@ -97,7 +105,7 @@ class Backup:
     def on_sleep(self, _bus, _sender, _path, _iface, _signal, params):
         going = params.unpack()[0]
         if not going and not self.timer:            # woke up
-            self.timer = GLib.timeout_add_seconds(AFTER_WAKE, self.on_timer)
+            self.timer = checkin.after(AFTER_WAKE, WINDOW, self.on_timer, name="backup")
 
     def on_mount_added(self, _monitor, mount):
         if wanted_for_mount(engine.read_config(), mount_uuid(mount)):
@@ -233,7 +241,8 @@ class Backup:
         for handler in self.handlers:
             self.monitor.disconnect(handler)
         if self.timer:
-            GLib.source_remove(self.timer)
+            checkin.cancel(self.timer)
+            self.timer = None
         if self.bus is not None and self.sleep_sub:
             self.bus.signal_unsubscribe(self.sleep_sub)
 

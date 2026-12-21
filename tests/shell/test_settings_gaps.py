@@ -171,7 +171,7 @@ def test_idle_settings_and_screen_off_per_source(home, monkeypatch):
     assert calls[-1][1:] == ["set", "idle", "dpms_timeout", "300"]
     settings = power.idle_settings()
     assert settings["SCREEN_OFF_ON_BATTERY"] == 300 and settings["SCREEN_OFF_PLUGGED_IN"] == 900
-    power.set_idle(SLEEP_PLUGGED_IN=3600, DIM_ON_BATTERY=0)          # no session: kite-idle is not started
+    power.set_idle(SLEEP_PLUGGED_IN=3600, DIM_ON_BATTERY=0)          # no session: kite-powerd is not asked
     assert power.idle_settings()["SLEEP_PLUGGED_IN"] == 3600 and power.idle_settings()["DIM_ON_BATTERY"] == 0
     text = open(util.idle_path()).read()
     assert "SLEEP_PLUGGED_IN=3600" in text and "SCREEN_OFF_ON_BATTERY=300" in text
@@ -180,7 +180,7 @@ def test_idle_settings_and_screen_off_per_source(home, monkeypatch):
 
 
 def test_idle_conf_is_read_by_the_shell_side(home):
-    """The keys Settings writes are the ones kite-idle's policy reads."""
+    """The keys Settings writes are the ones kite-powerd's policy reads."""
     from kiteshell import idlepolicy
     power.set_idle(SLEEP_ON_BATTERY=600, SLEEP_PLUGGED_IN=7200, DIM_ON_BATTERY=0)
     got = idlepolicy.settings()

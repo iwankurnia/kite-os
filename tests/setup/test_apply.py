@@ -1,6 +1,7 @@
 """kite-setup-apply against a scratch root, with stand-in programs: what it
 writes, what it refuses, and that it never needs the real system."""
 import os
+import re
 import stat
 import subprocess
 
@@ -392,9 +393,9 @@ def test_units_and_package():
         assert "ConditionUser=!_kitesetup" in open(os.path.join(fixture.PKG, "usr/lib/systemd/user", d,
                                                                "kite-setup.conf")).read()
     control = open(os.path.join(fixture.PKG, "DEBIAN/control")).read()
-    # First-start setup came with kite-shell 2.1.72; later versions carry it too.
-    version = [l.split(":", 1)[1].strip() for l in control.splitlines() if l.startswith("Version:")][0]
-    assert tuple(int(n) for n in version.split("~")[0].split(".")) >= (2, 1, 72), version
+    # first-start setup came with kite-shell 2.1.72: any version from there up
+    version = re.search(r"^Version: ([0-9.]+)$", control, re.M).group(1)
+    assert tuple(int(x) for x in version.split(".")) >= (2, 1, 72), version
     for name in ("kite-setup", "kite-setup-apply", "kite-setup-cage"):
         assert os.access(os.path.join(fixture.SETUP, name), os.X_OK), name
 

@@ -85,7 +85,7 @@ KEYS_STATE = os.path.join(CONFIG, "keys")          # shared with kite-layout (X1
 SHORTCUTS = os.path.join(CONFIG, "shortcuts.json")  # your own shortcuts (Settings > Keyboard)
 DMI = os.environ.get("KITE_DMI_DIR", "/sys/class/dmi/id")
 KEYBOARD = os.environ.get("KITE_KEYBOARD_FILE", "/etc/default/keyboard")
-CMDLINE = os.environ.get("KITE_CMDLINE", "/proc/cmdline")      # as kite-idle reads it
+CMDLINE = os.environ.get("KITE_CMDLINE", "/proc/cmdline")      # as kite-powerd reads it
 KEY_STYLES = ("chromebook", "standard")
 SHELL_SECTIONS = ("kite-shell",)                   # the shell's, not the compositor's
 

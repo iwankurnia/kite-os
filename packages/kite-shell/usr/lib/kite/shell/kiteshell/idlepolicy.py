@@ -1,4 +1,5 @@
-"""What an idle computer does, for kite-idle and kite-idle-sleep. No GTK.
+"""What an idle computer does: the times and rules kite-powerd (the power
+policy daemon, kiteshell/powerd.py and powerpolicy.py) follows. No GTK.
 
 The times (seconds; 0 means never), as KiteOS 1.x had them in
 xfce4-power-manager (inactivity-on-battery 30 min then hibernate,
@@ -17,12 +18,24 @@ LOCK_AFTER; Settings > Battery writes them).
 1.x; else suspend. Nothing happens while something holds it awake: a
 logind inhibitor that blocks idle or sleep, or a media player that is
 playing (MPRIS). A video in fullscreen or an app's Wayland idle inhibitor
-keep the compositor from reporting idle at all, so swayidle never fires.
+keep the compositor from reporting idle at all, so kite-powerd never hears
+of it.
+
+The lock (LOCK_AFTER, default 600 s, 300 s in Battery saver and Balanced)
+and the screen-off times per power source (SCREEN_OFF_ON_BATTERY,
+SCREEN_OFF_PLUGGED_IN: the compositor's [idle] dpms_timeout for the source
+in force; without them its one time stays) are read here too. The live
+session (boot=live) never locks and never sleeps: nobody trying KiteOS from
+the stick knows the live account's password, and an install left running
+must not stop half-way.
 """
 import os
 import re
 
 DEFAULTS = {"LOCK_AFTER": None, "SLEEP_ON_BATTERY": 1800, "SLEEP_PLUGGED_IN": 0, "DIM_ON_BATTERY": 120}
+SCREEN_KEYS = ("SCREEN_OFF_ON_BATTERY", "SCREEN_OFF_PLUGGED_IN")     # None while idle.conf has none
+LOCK_DEFAULT = 600
+LOCK_SAVING = 300                       # Battery saver and Balanced
 DIM_PERCENT = 30
 _LINE = re.compile(r'^\s*([A-Z_]+)\s*=\s*"?([0-9]{1,6})"?\s*(#.*)?$')
 
@@ -38,13 +51,14 @@ def read_conf(text):
     values = {}
     for line in text.splitlines():
         m = _LINE.match(line)
-        if m and m.group(1) in DEFAULTS:
+        if m and (m.group(1) in DEFAULTS or m.group(1) in SCREEN_KEYS):
             values[m.group(1)] = int(m.group(2))
     return values
 
 
 def settings(path=None):
     out = dict(DEFAULTS)
+    out.update(dict.fromkeys(SCREEN_KEYS))
     try:
         with open(path or conf_path(), encoding="utf-8") as f:
             out.update(read_conf(f.read()))
@@ -108,3 +122,125 @@ def power_source(on_battery_upower, supplies=None):
     if has_battery:
         return not mains
     return False
+
+
+def lock_after(conf, power_state=None):
+    """Seconds before the screen locks (0 never): idle.conf's LOCK_AFTER, or
+    300 in Battery saver and Balanced (/run/kite/power: saving, balanced),
+    600 otherwise."""
+    if conf.get("LOCK_AFTER") is not None:
+        return max(0, int(conf["LOCK_AFTER"]))
+    return LOCK_SAVING if power_state in ("saving", "balanced") else LOCK_DEFAULT
+
+
+def screen_off_for(on_battery, times):
+    """The compositor's dpms_timeout (-1 never) for the power source in
+    force, or None when idle.conf keeps no time per source. TIMES:
+    {"SCREEN_OFF_ON_BATTERY", "SCREEN_OFF_PLUGGED_IN"}: seconds, 0 never, or None."""
+    battery, plugged = times.get("SCREEN_OFF_ON_BATTERY"), times.get("SCREEN_OFF_PLUGGED_IN")
+    if battery is None and plugged is None:
+        return None
+    value = battery if on_battery else plugged
+    if value is None:
+        return None
+    return int(value) if int(value) > 0 else -1
+
+
+def is_live(cmdline):
+    """The live session: boot=live on the kernel's command line (as
+    kite-shell-config reads it)."""
+    return " boot=live " in " %s " % (cmdline or "").replace("\n", " ")
+
+
+def read_cmdline(path=None):
+    try:
+        with open(path or os.environ.get("KITE_CMDLINE", "/proc/cmdline")) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def read_power_state(path=None):
+    """/run/kite/power: saving, balanced, ac, full, or "" when unknown."""
+    try:
+        with open(path or os.environ.get("KITE_POWER_STATE", "/run/kite/power")) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def compositor_id(env=None):
+    """Which compositor this is: its socket's path, inode and change time, or
+    "" without one. A new session's compositor makes a new socket, so a guard
+    can tell its own session's compositor from the next one's."""
+    env = os.environ if env is None else env
+    display = env.get("WAYLAND_DISPLAY")
+    if not display:
+        return ""
+    path = display if display.startswith("/") else os.path.join(env.get("XDG_RUNTIME_DIR") or "/tmp", display)
+    try:
+        st = os.stat(path)
+    except OSError:
+        return ""
+    return "%s:%d:%d" % (path, st.st_ino, int(st.st_ctime))
+
+
+def compositor_there(env=None):
+    """Is the compositor still running? libwayland leaves the socket file
+    behind when the compositor crashes, but its lock file is held only while
+    it lives."""
+    env = os.environ if env is None else env
+    display = env.get("WAYLAND_DISPLAY")
+    if not display:
+        return True
+    sock = display if display.startswith("/") else os.path.join(env.get("XDG_RUNTIME_DIR") or "/tmp", display)
+    if not os.path.exists(sock):
+        return False
+    try:
+        import fcntl
+        fd = os.open(sock + ".lock", os.O_RDONLY)
+    except OSError:
+        return True
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False                                # nobody holds it
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
+
+
+def undim_file(path=None):
+    """Put back a brightness the idle dim lowered ("folder before target" in
+    $XDG_RUNTIME_DIR/kite-idle-dim), unless someone changed it since, and
+    remove the file. For kite-powerd's guard when it gives up (no GLib here).
+    True when the brightness was put back."""
+    path = path or os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "kite-idle-dim")
+    try:
+        with open(path) as f:
+            folder, before, target = f.read().split()
+        os.unlink(path)
+        before, target = int(before), int(target)
+    except (OSError, ValueError):
+        return False
+    try:
+        with open(os.path.join(folder, "brightness")) as f:
+            now = int(f.read().strip())
+    except (OSError, ValueError):
+        return False
+    if now != target:
+        return False
+    try:
+        with open(os.path.join(folder, "brightness"), "w") as f:
+            f.write("%d\n" % before)
+        return True
+    except OSError:
+        pass
+    import subprocess
+    try:
+        return subprocess.run(["brightnessctl", "-q", "-c", "backlight", "-d", os.path.basename(folder),
+                               "set", str(before)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False

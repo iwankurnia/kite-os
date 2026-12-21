@@ -100,6 +100,10 @@ ff02::2\tip6-allrouters
 DUAL_BOOT_CFG = "/etc/default/grub.d/zz-kite-dual-boot.cfg"
 UNSAFE_IO = "/etc/dpkg/dpkg.cfg.d/kite-installer-unsafe-io"
 KITE_SETUP_APPLY = "/usr/lib/kite/setup/kite-setup-apply"
+# Fix packages for one kind of computer (kite-quirks, kite-system) and the
+# image's pool of them (build.sh puts them there instead of installing them).
+QUIRKS_BIN = "/usr/bin/kite-quirks"
+QUIRKS_POOL = "/usr/share/kite/quirks-pool"
 
 
 class Context:
@@ -573,7 +577,13 @@ def build(plan, probe, ctx):
             ignore=True, timeout=1800),
     ]
 
-    steps["drivers"] = [Run(["/usr/sbin/kite-drivers", "trim"], chroot=True, ignore=True, timeout=600)]
+    # Fix packages for this kind of computer (kite-quirks-<name>): the image
+    # carries them all in a pool (build.sh) and installs none, the new system
+    # gets the ones that are for this computer; the pool goes.
+    steps["drivers"] = [Run([QUIRKS_BIN, "install", QUIRKS_POOL], chroot=True, ignore=True, timeout=300,
+                            only_if=QUIRKS_BIN),
+                        Remove(t(QUIRKS_POOL)),
+                        Run(["/usr/sbin/kite-drivers", "trim"], chroot=True, ignore=True, timeout=600)]
     steps["signin"] = [Run(["/usr/lib/kite/kite-face", "trim"], chroot=True, ignore=True, timeout=600),
                        Run(["/usr/lib/kite/kite-face", "install"], chroot=True, ignore=True, timeout=600)]
 

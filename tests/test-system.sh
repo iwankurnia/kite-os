@@ -831,6 +831,67 @@ release = {"assets": [{"name": "kite-waydroid_1.6.3+ds-3.bpo13+1+kite1_all.deb"}
 assert ku.plan(release, {"kite-waydroid": "1.6.3+ds-3~bpo13+1+kite1"}.get, newer) == []
 release = {"assets": [{"name": "kite-waydroid_1.6.3+ds-3.bpo13+1+kite2_all.deb"}]}
 assert [p for p, *_ in ku.plan(release, {"kite-waydroid": "1.6.3+ds-3~bpo13+1+kite1"}.get, newer)] == ["kite-waydroid"]'
+ku_quirks='
+import hashlib, contextlib, io
+debs = {"kite-quirks-lenovo-83cv_1.0.0_all.deb": b"meta(dmi:*:svnlenovo:pn83cv:*)",
+        "kite-quirks-dell-xps-9999_1.0.0_all.deb": b"meta(dmi:*:svndellinc.:pnxps9999:*)"}
+sums = "".join("%s  %s\n" % (hashlib.sha256(d).hexdigest(), n) for n, d in debs.items())
+release = {"tag_name": "v2026.12.3", "assets": [{"name": ku.SUMS, "browser_download_url": "sums"},
+    {"name": "kite-system_1.6.0_all.deb", "browser_download_url": "kite-system"}]
+    + [{"name": n, "browser_download_url": n} for n in debs]}
+fetched = []
+def get(url, binary=False):
+    fetched.append(url)
+    if url == "sums": return sums
+    if url in debs: return debs[url]
+    raise ku.urllib.error.URLError("offline")
+field_of = lambda path: open(path).read()                 # the stand-in .deb is its field
+this = lambda field: "pn83cv" in field                    # kite-quirks match, on the Lenovo
+cache = ku.CACHE + "/quirks.json"
+def new(installed={}, matches=this, field=field_of):
+    return ku.new_quirks(release, installed.get, ku.Downloads(get), field, matches, cache)
+'
+check "fixes per computer: a new fix package for this computer is offered, one for another computer never" ku_py "$ku_quirks"'
+assert [(p, h, v) for p, h, v, _ in new()] == [("kite-quirks-lenovo-83cv", "new, for this computer", "1.0.0")], new()'
+check "fixes per computer: on another computer (the Chromebook) none is offered" ku_py "$ku_quirks"'
+assert new(matches=lambda f: False) == []'
+check "fixes per computer: an installed one is not offered as new; a newer version of it comes like any kite-* package" ku_py "$ku_quirks"'
+assert new({"kite-quirks-lenovo-83cv": "1.0.0"}) == []
+release["assets"].append({"name": "kite-quirks-lenovo-83cv_1.0.1_all.deb"})
+assert [(p, h, v) for p, h, v, _ in ku.plan(release, {"kite-quirks-lenovo-83cv": "1.0.0"}.get, newer)] == [("kite-quirks-lenovo-83cv", "1.0.0", "1.0.1")]'
+check "fixes per computer: a release without fix packages downloads nothing for them" ku_py "$ku_quirks"'
+release["assets"] = release["assets"][:2]
+assert new() == [] and fetched == []'
+check "fixes per computer: the downloads are checked against kite-packages.sha256 (a changed file is left out, with a warning)" ku_py "$ku_quirks"'
+debs["kite-quirks-lenovo-83cv_1.0.0_all.deb"] = b"meta(dmi:*:svnlenovo:pn83cv:*) changed"
+err = io.StringIO()
+with contextlib.redirect_stderr(err): got = new()
+assert got == [] and "checksum does not match" in err.getvalue(), (got, err.getvalue())'
+check "fixes per computer: offline, the update goes on without them (a warning, not a failure)" ku_py "$ku_quirks"'
+release["assets"] = [a if a["name"] == ku.SUMS or a["name"].startswith("kite-system") else dict(a, browser_download_url="gone") for a in release["assets"]]
+err = io.StringIO()
+with contextlib.redirect_stderr(err): got = new()
+assert got == [] and "Could not check whether kite-quirks-lenovo-83cv is for this computer" in err.getvalue(), err.getvalue()'
+check "fixes per computer: the answer is remembered per file, so the next check downloads nothing" ku_py "$ku_quirks"'
+new(); fetched.clear()
+assert [p for p, *_ in new()] == ["kite-quirks-lenovo-83cv"] and fetched == [], fetched
+release["assets"] = release["assets"][:3]                 # the Dell one left the release: forgotten
+new(); assert list(__import__("json").load(open(cache))) == ["kite-quirks-lenovo-83cv_1.0.0_all.deb"]'
+check "fixes per computer: without kite-quirks nothing is offered (never a guess)" ku_py "$ku_quirks"'
+ku.QUIRKS_BIN = "/nonexistent/kite-quirks"
+assert ku.new_quirks(release, {}.get, ku.Downloads(get), field_of, None, cache) == [] and fetched == []'
+check "fixes per computer: kite-update --check lists the new fix package beside the other updates" ku_py "$ku_quirks"'
+import json
+ku.installed_version = {"kite-shell": "2.1.72", "kite-system": "1.5.17"}.get
+ku.plan.__defaults__ = (ku.installed_version, newer)
+ku.fetch = lambda url, binary=False: json.dumps([release]) if url.startswith("https://api.") else get(url, binary)
+ku.quirk_field = field_of; ku.for_this_computer = this; ku.QUIRKS_BIN = "/bin/sh"; ku.CACHE = ku.CACHE + "/x"
+out = io.StringIO()
+with contextlib.redirect_stdout(out): rc = ku.main(["--check", "--json"])
+got = json.loads(out.getvalue())
+assert rc == 0 and got["packages"] == [["kite-quirks-lenovo-83cv", "new, for this computer", "1.0.0"], ["kite-system", "1.5.17", "1.6.0"]], got'
+check "fixes per computer: the 83CV computer gets its package in the same update that brings the kite-system whose table steps aside (its new self runs once more)" bash -c \
+    "grep -q 'quirks = new_quirks(release, downloads=downloads)' '$KU' && grep -q 'todo = sorted(plan(release) + quirks, key=lambda x: x\[0\])' '$KU' && grep -q 'os.execv(sys.executable, \[sys.executable, os.path.realpath(__file__), \"--again\"\])' '$KU'"
 check "update source is the KiteOS repository" grep -qx 'REPO=iwankurnia/kite-os' "$REPO/packages/kite-system/etc/kite/update.conf"
 check "rejects unknown options" bash -c "! python3 '$KU' --bogus 2>/dev/null"
 ku_drop='
@@ -1694,6 +1755,85 @@ check "kite-install: no Wayland socket -> says so, exit 1, no installer" bash -c
     "[ $rc = 1 ] && [ ! -e '$K/app.env' ] && printf '%s' \"\$1\" | grep -q 'no Wayland display'" _ "$out"
 check "kite-install: sudo -E is gone (the user's environment is never handed to root)" bash -c \
     "! grep -v '^ *#' '$KI' | grep -q 'sudo -E'"
+
+echo "== kite-timers (Debian's housekeeping timers at shared moments)"
+KTG=$REPO/packages/kite-system/usr/lib/systemd/system-generators/kite-timers
+KT=$T/kite-timers; mkdir -p "$KT/units"
+for u in apt-daily apt-daily-upgrade dpkg-db-backup logrotate systemd-tmpfiles-clean fstrim e2scrub_all; do
+    printf '[Timer]\nOnCalendar=daily\n' > "$KT/units/$u.timer"
+done
+# 0x0123abcd % 360 = 37: the day moment at 10:37, the night one at 22:37
+echo 0123abcd456789ef0123456789abcdef > "$KT/machine-id"
+kt_run() { rm -rf "$KT/out"; KITE_MACHINE_ID=$1 KITE_UNIT_DIRS="$KT/units" sh "$KTG" "$KT/out" "$KT/early" "$KT/late"; }
+kt_run "$KT/machine-id"
+check "kite-timers: exits 0 and writes one drop-in per installed timer (7), none for absent ones" bash -c \
+    "[ \$(find '$KT/out' -name 60-kite-moment.conf | wc -l) = 7 ] && [ ! -e '$KT/out/man-db.timer.d' ]"
+check "kite-timers: the lists and the security updates at both moments, 12 hours apart" bash -c \
+    "for t in apt-daily apt-daily-upgrade; do f='$KT/out/'\$t.timer.d/60-kite-moment.conf
+       grep -qx 'OnCalendar=' \$f && grep -qx 'OnCalendar=\*-\*-\* 10:37:00' \$f && grep -qx 'OnCalendar=\*-\*-\* 22:37:00' \$f || exit 1; done"
+check "kite-timers: no random delay, the same accuracy and Persistent for every calendar timer" bash -c \
+    "for f in '$KT'/out/*/60-kite-moment.conf; do grep -qx 'RandomizedDelaySec=0' \$f && grep -qx 'AccuracySec=15min' \$f || exit 1; done
+     grep -qx 'Persistent=true' '$KT/out/logrotate.timer.d/60-kite-moment.conf'"
+check "kite-timers: backup, logrotate and the temporary files at the day moment only" bash -c \
+    "for t in dpkg-db-backup logrotate systemd-tmpfiles-clean; do f='$KT/out/'\$t.timer.d/60-kite-moment.conf
+       [ \$(grep -c '^OnCalendar=.' \$f) = 1 ] && grep -qx 'OnCalendar=\*-\*-\* 10:37:00' \$f || exit 1; done"
+check "kite-timers: the temporary files keep the run 15 min after the start, not Persistent" bash -c \
+    "f='$KT/out/systemd-tmpfiles-clean.timer.d/60-kite-moment.conf'; grep -qx 'OnBootSec=15min' \$f && grep -qx 'Persistent=false' \$f && grep -qx 'OnUnitActiveSec=' \$f && ! grep -q 'OnUnitActiveSec=1d' \$f"
+check "kite-timers: fstrim and e2scrub_all on Mondays at the day moment" bash -c \
+    "grep -qx 'OnCalendar=Mon \*-\*-\* 10:37:00' '$KT/out/fstrim.timer.d/60-kite-moment.conf' && grep -qx 'OnCalendar=Mon \*-\*-\* 10:37:00' '$KT/out/e2scrub_all.timer.d/60-kite-moment.conf'"
+echo ffffffff456789ef0123456789abcdef > "$KT/machine-id2"   # 4294967295 % 360 = 255: 14:15 and 02:15
+kt_run "$KT/machine-id2"
+check "kite-timers: another machine id, another time (14:15 and 02:15)" bash -c \
+    "grep -qx 'OnCalendar=\*-\*-\* 14:15:00' '$KT/out/apt-daily.timer.d/60-kite-moment.conf' && grep -qx 'OnCalendar=\*-\*-\* 02:15:00' '$KT/out/apt-daily.timer.d/60-kite-moment.conf'"
+echo 00000167456789ef0123456789abcdef > "$KT/machine-id3"   # 0x167 = 359: 15:59, the night one 03:59
+kt_run "$KT/machine-id3"
+check "kite-timers: the night moment wraps round midnight (15:59 -> 03:59)" bash -c \
+    "grep -qx 'OnCalendar=\*-\*-\* 15:59:00' '$KT/out/apt-daily.timer.d/60-kite-moment.conf' && grep -qx 'OnCalendar=\*-\*-\* 03:59:00' '$KT/out/apt-daily.timer.d/60-kite-moment.conf'"
+: > "$KT/empty"; echo uninitialized > "$KT/uninit"
+for bad_id in "$KT/none" "$KT/empty" "$KT/uninit"; do
+    kt_run "$bad_id"; rc=$?
+    check "kite-timers: no usable machine id ($(basename "$bad_id")) -> exit 0, Debian's times kept" bash -c "[ $rc = 0 ] && [ ! -e '$KT/out' ]"
+done
+check "kite-timers: no folder given -> exit 0, nothing written" sh "$KTG"
+if command -v systemd-analyze >/dev/null 2>&1; then
+    kt_run "$KT/machine-id"
+    check "kite-timers: systemd reads every calendar written" bash -c \
+        "grep -h '^OnCalendar=.' '$KT'/out/*/60-kite-moment.conf | sort -u | cut -d= -f2- | while read -r c; do systemd-analyze calendar \"\$c\" >/dev/null 2>&1 || exit 1; done"
+fi
+check "kite-timers: the generator is executable in the package" test -x "$KTG"
+for s in dpkg-db-backup logrotate; do
+    check "$s.service waits for the security updates at the shared moment (an order only)" bash -c \
+        "f='$REPO/packages/kite-system/usr/lib/systemd/system/$s.service.d/60-kite-moment.conf'; grep -qx 'After=apt-daily-upgrade.service' \$f && ! grep -Eq '^(Wants|Requires)=' \$f"
+done
+check "journald writes through every 15 minutes, the size limits kept" bash -c \
+    "f='$REPO/packages/kite-system/usr/lib/systemd/journald.conf.d/60-kite.conf'; grep -qx 'SyncIntervalSec=15min' \$f && grep -qx 'SystemMaxUse=64M' \$f"
+check "timesyncd asks the time server at most every four hours" grep -qx 'PollIntervalMaxSec=4h' \
+    "$REPO/packages/kite-system/usr/lib/systemd/timesyncd.conf.d/60-kite.conf"
+
+echo "== crash records from earlier starts (pstore)"
+KPS=$REPO/packages/kite-system/usr/lib/kite/kite-pstore-share
+PS=$T/pstore; mkdir -p "$PS/dmesg-efi-1766312345/001"
+printf 'Panic#1 Part1\n' > "$PS/dmesg-efi-1766312345/001/dmesg.txt"; chmod 0640 "$PS/dmesg-efi-1766312345/001/dmesg.txt"
+printf 'x' > "$PS/dmesg-efi-1766312345/001/dmesg-efi-176631234501001"; chmod 0600 "$PS/dmesg-efi-1766312345/001/dmesg-efi-176631234501001"
+printf 'Oops#1 Part1\n' > "$PS/dmesg-ramoops-0"; chmod 0600 "$PS/dmesg-ramoops-0"
+printf 'secret\n' > "$T/outside"; chmod 0600 "$T/outside"; ln -s "$T/outside" "$PS/link"
+KITE_PSTORE_GROUP=$(id -gn) sh "$KPS" "$PS"; rc=$?
+check "kite-pstore-share: exit 0, every record file 0640 for the group" bash -c \
+    "[ $rc = 0 ] && [ -z \"\$(find '$PS' -type f ! -perm 0640)\" ] && [ \$(find '$PS' -type f | wc -l) = 3 ]"
+check "kite-pstore-share: a link is not followed (the file behind it keeps 0600)" test "$(stat -c %a "$T/outside")" = 600
+check "kite-pstore-share: no folder, or a group that does not exist -> exit 0, nothing done" bash -c \
+    "sh '$KPS' '$T/no-such' && KITE_PSTORE_GROUP=kite-no-such-group sh '$KPS' '$PS'"
+check "systemd-pstore keeps the records as files and frees the firmware's space" bash -c \
+    "f='$REPO/packages/kite-system/usr/lib/systemd/pstore.conf.d/60-kite-pstore.conf'; grep -qx '\[PStore\]' \$f && grep -qx 'Storage=external' \$f && grep -qx 'Unlink=yes' \$f"
+check "systemd-pstore.service shares new records after archiving them (a failure ignored)" grep -qx \
+    'ExecStartPost=-/usr/lib/kite/kite-pstore-share' "$REPO/packages/kite-system/usr/lib/systemd/system/systemd-pstore.service.d/60-kite.conf"
+check "ramoops loads only where chromeos_pstore made its device" grep -qx \
+    'ACTION=="add", SUBSYSTEM=="platform", KERNEL=="ramoops", RUN{builtin}+="kmod load ramoops"' \
+    "$REPO/packages/kite-system/usr/lib/udev/rules.d/90-kite-pstore.rules"
+check "postinst enables systemd-pstore and shares records already archived" bash -c \
+    "f='$REPO/packages/kite-system/DEBIAN/postinst'; grep -q 'systemctl enable systemd-pstore.service' \$f && grep -q '/usr/lib/kite/kite-pstore-share' \$f"
+check "no record at every normal shutdown (always_kmsg_dump stays off)" bash -c \
+    "! grep -rq 'always_kmsg_dump' '$REPO/packages/kite-system/usr/lib/tmpfiles.d' '$REPO/packages/kite-system/etc/default/grub.d'"
 
 echo
 echo "system tests: $pass passed, $fail failed"

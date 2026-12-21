@@ -218,7 +218,8 @@ echo "== kite-hardware: settings before the drivers load"
 KH=$REPO/packages/kite-system/usr/lib/kite/kite-hardware
 QUIRKS=$REPO/packages/kite-system/usr/share/kite/hardware/quirks
 dmi() { rm -rf "$H/dmi"; mkdir -p "$H/dmi"; echo "$1" > "$H/dmi/sys_vendor"; echo "$2" > "$H/dmi/product_name"; echo "$3" > "$H/dmi/product_family"; }
-kh() { KITE_DMI="$H/dmi" KITE_QUIRKS="${Q:-$QUIRKS}" KITE_MODPROBE_OUT="$H/run/modprobe.d/kite-hardware.conf" PATH="$H/bin:$PATH" sh "$KH"; }
+mkdir -p "$H/hwlib/modprobe.d"          # where an installed fix package's file would be (empty: none installed)
+kh() { KITE_DMI="$H/dmi" KITE_QUIRKS="${Q:-$QUIRKS}" KITE_MODPROBE_OUT="$H/run/modprobe.d/kite-hardware.conf" KITE_QUIRKS_LIB="$H/hwlib" KITE_QUIRKS_BIN="${QB:-/nonexistent}" PATH="$H/bin:$PATH" sh "$KH"; }
 rm -f "$H"/params/*; echo "hda_model:Use the given HDA board model. (charp)" > "$H/params/snd-sof-intel-hda-generic"
 dmi LENOVO 83CV "Yoga Slim 7 14IMH9"; kh >/dev/null
 check "Lenovo Yoga Slim 7 14IMH9: the woofers are routed, for this start" grep -qx 'options snd-sof-intel-hda-generic hda_model=alc287-yoga9-bass-spk-pin' "$H/run/modprobe.d/kite-hardware.conf"
@@ -231,10 +232,163 @@ check "any other computer (the Chromebook): nothing is set, an old file goes" te
 check "no leftovers beside the file" bash -c "[ -z \"\$(ls -A '$H/run/modprobe.d')\" ]"
 dmi LENOVO 83CV x; Q=$H/no-quirks kh
 check "no quirks file: nothing happens" test ! -e "$H/run/modprobe.d/kite-hardware.conf"
-check "quirks file: every entry has three fields with one tab between them, lower-case patterns" bash -c \
-    "! grep -v '^#' '$QUIRKS' | grep . | grep -vqP '^[^\t A-Z]+\t[a-z0-9_,-]+\t\S.*\$'"
+check "quirks file: every entry has three fields (a fourth: its fix package) with one tab between them, lower-case patterns" bash -c \
+    "! grep -v '^#' '$QUIRKS' | grep . | grep -vqP '^[^\t A-Z]+\t[a-z0-9_,-]+\t[^\t]*\S(\tkite-quirks-[a-z0-9-]+)?\$'"
 check "runs before udev loads the drivers, at every start, and is enabled with the package and by the installer" bash -c \
     "grep -qx 'Before=systemd-udev-trigger.service sysinit.target' '$REPO/packages/kite-system/usr/lib/systemd/system/kite-hardware.service' && grep -qx 'DefaultDependencies=no' '$REPO/packages/kite-system/usr/lib/systemd/system/kite-hardware.service' && grep -q 'systemctl enable kite-hardware.service' '$REPO/packages/kite-system/DEBIAN/postinst' && grep -q 'kite-hardware.service' '$REPO/live/config/includes.chroot/usr/lib/kite/installer/finish-install'"
+
+echo "== kite-quirks: fixes for one kind of computer, as packages"
+KQ=$REPO/packages/kite-system/usr/bin/kite-quirks
+Q2=$T/quirks; mkdir -p "$Q2/bin" "$Q2/lib/modprobe.d" "$Q2/info" "$Q2/pool" "$Q2/empty" "$Q2/sys/bus/pci/devices/0000:00:02.0"
+# stand-ins: a fake .deb is its control file as text; dpkg-query answers from $Q2/status
+cat > "$Q2/bin/dpkg-deb" <<'EOF'
+#!/bin/sh
+[ "$1" = -f ] && [ -f "$2" ] || exit 2
+sed -n "s/^$3: //p" "$2"
+EOF
+cat > "$Q2/bin/dpkg-query" <<EOF
+#!/bin/sh
+echo "dpkg-query \$*" >> "$Q2/calls"
+cat "$Q2/status" 2>/dev/null
+EOF
+cat > "$Q2/bin/dpkg" <<EOF
+#!/bin/sh
+echo "dpkg \$*" >> "$Q2/calls"
+EOF
+chmod 755 "$Q2"/bin/*
+LENOVO_DMI='dmi:bvnLENOVO:bvrNSCN30WW:bd03/27/2024:br1.30:efr1.30:svnLENOVO:pn83CV:pvrYogaSlim714IMH9:rvnLENOVO:rnLNVNB161216:rvrSDK0T76479WIN:cvnLENOVO:ct10:cvrYogaSlim714IMH9:skuLENOVO_MT_83CV_BU_idea_FM_YogaSlim714IMH9:'
+OTHER_LENOVO_DMI='dmi:bvnLENOVO:bvrKYCN31WW:svnLENOVO:pn82XX:pvrIdeaPad5:rvnLENOVO:rnLNVNB161216:cvnLENOVO:ct10:'
+CHROMEBOOK_DMI='dmi:bvncoreboot:bvrMrChromebox-2409:bd09/24/2024:svnHP:pnVorticon:pvr1.0:rvnGoogle:rnVorticon:cvnGoogle:ct9:'
+PCI_ALIAS=$Q2/sys/bus/pci/devices/0000:00:02.0/modalias
+echo 'pci:v00008086d00003185sv0000103Csd00008747bc03sc00i00' > "$PCI_ALIAS"
+on() { printf '%s\n' "$1" > "$Q2/dmi"; }
+kq() { KITE_DMI_MODALIAS="$Q2/dmi" KITE_SYS="$Q2/sys" KITE_RUN_ROOT="$Q2/run" KITE_QUIRKS_LIB="$Q2/lib" KITE_DPKG_INFO="$Q2/info" PATH="$Q2/bin:$PATH" sh "$KQ" "$@"; }
+not_kq() { ! kq "$@"; }
+PKG83=$REPO/packages/kite-quirks-lenovo-83cv
+CONF83=$PKG83/usr/lib/modprobe.d/kite-quirks-lenovo-83cv.conf
+F83=$(sed -n 's/^Modaliases: //p' "$PKG83/DEBIAN/control")
+on "$LENOVO_DMI"
+check "the Lenovo Yoga Slim 7 14IMH9 (83CV): its fix package is for this computer" kq match "$F83"
+check "the same in other letter cases (makers change case between firmware versions)" kq match 'meta(DMI:*:SVNLenovo:PN83cv:*)'
+on "$OTHER_LENOVO_DMI"
+check "another Lenovo: not for it" not_kq match "$F83"
+on "$CHROMEBOOK_DMI"
+check "the Chromebook: not for it" not_kq match "$F83"
+check "a PCI device's modalias can be matched too (vendor and device)" kq match 'meta(pci:v00008086d00003185*)'
+check "a pattern that names nothing (dmi:*, a maker field left open, pci:*) never matches, even here" \
+    not_kq match 'meta(dmi:*, dmi:*:svn*:*, dmi:*bvr*:*), meta(pci:*, pci:v*)'
+check "... and is not even listed among the patterns used" test -z "$(kq patterns 'meta(dmi:*), meta(pci:v*)')"
+check "several patterns, several groups: any one is enough" kq match 'meta(dmi:*:pnNotThis:*), meta(dmi:*:svnhp:pnvorticon:*)'
+mv "$Q2/dmi" "$Q2/dmi.off"; mv "$PCI_ALIAS" "$PCI_ALIAS.off"
+check "a computer whose firmware says nothing (no DMI, no PCI): no fix package is for it" not_kq match "$F83"
+check "... not even one for its PCI devices" not_kq match 'meta(pci:v00008086d00003185*)'
+mv "$Q2/dmi.off" "$Q2/dmi"; mv "$PCI_ALIAS.off" "$PCI_ALIAS"
+
+# pick and install: from a pool of fake .debs
+printf 'Package: kite-quirks-lenovo-83cv\nModaliases: %s\n' "$F83" > "$Q2/pool/kite-quirks-lenovo-83cv_1.0.0_all.deb"
+printf 'Package: kite-quirks-dell-xps-9999\nModaliases: meta(dmi:*:svndellinc.:pnxps9999:*)\n' > "$Q2/pool/kite-quirks-dell-xps-9999_1.0.0_all.deb"
+printf 'Package: kite-quirks-everything\nModaliases: meta(dmi:*)\n' > "$Q2/pool/kite-quirks-everything_1.0.0_all.deb"
+printf 'Package: kite-shell\nModaliases: %s\n' "$F83" > "$Q2/pool/kite-shell_2.1.0_all.deb"
+on "$LENOVO_DMI"
+check "pick: only the fix packages that are for this computer (never another package, never a pattern for all)" \
+    test "$(kq pick "$Q2"/pool/*.deb)" = "$Q2/pool/kite-quirks-lenovo-83cv_1.0.0_all.deb"
+rm -f "$Q2/calls"; kq install "$Q2/pool" >/dev/null
+check "install on the Lenovo: dpkg -i of its fix package alone" test "$(cat "$Q2/calls")" = "dpkg -i $Q2/pool/kite-quirks-lenovo-83cv_1.0.0_all.deb"
+on "$CHROMEBOOK_DMI"; rm -f "$Q2/calls"; kq install "$Q2/pool" >/dev/null
+check "install on the Chromebook: nothing installed" test ! -e "$Q2/calls"
+kq install "$Q2/empty" >/dev/null; rc1=$?; kq install "$Q2/none" >/dev/null; rc2=$?
+check "install from an empty or missing pool: nothing, and no error" bash -c "[ ! -e '$Q2/calls' ] && [ $rc1 = 0 ] && [ $rc2 = 0 ]"
+
+# list and mask: the fix packages installed here
+kq mask; kq list >/dev/null
+check "no fix package installed: list and mask do not even ask dpkg" test ! -e "$Q2/calls"
+cp "$CONF83" "$Q2/lib/modprobe.d/"
+printf '/.\n/usr\n/usr/lib\n/usr/lib/modprobe.d\n/usr/lib/modprobe.d/kite-quirks-lenovo-83cv.conf\n/usr/share/doc/kite-quirks-lenovo-83cv\n' > "$Q2/info/kite-quirks-lenovo-83cv.list"
+printf 'kite-quirks-lenovo-83cv\tii \tKiteOS fixes for the Lenovo Yoga Slim 7 14IMH9 (83CV)\t%s\nkite-quirks-old\trc \tgone\tmeta(dmi:*:svnhp:pnvorticon:*)\n' "$F83" > "$Q2/status"
+on "$LENOVO_DMI"
+check "list on the Lenovo: its fix package, for this computer (removed packages left out)" \
+    test "$(kq list)" = "$(printf 'kite-quirks-lenovo-83cv\tthis\tKiteOS fixes for the Lenovo Yoga Slim 7 14IMH9 (83CV)')"
+kq mask >/dev/null
+check "mask on the Lenovo: nothing switched off" test ! -e "$Q2/run/modprobe.d/kite-quirks-lenovo-83cv.conf"
+on "$CHROMEBOOK_DMI"
+check "list on the Chromebook (a disk moved there): installed, for another computer" \
+    test "$(kq list | cut -f1,2)" = "$(printf 'kite-quirks-lenovo-83cv\tother')"
+kq mask >/dev/null
+check "mask on the Chromebook: an empty file of the same name in /run/modprobe.d switches the package's file off" bash -c \
+    "head -n1 '$Q2/run/modprobe.d/kite-quirks-lenovo-83cv.conf' | grep -q '^# kite-quirks: switched off' && ! grep -q '^options' '$Q2/run/modprobe.d/kite-quirks-lenovo-83cv.conf' && [ \"\$(ls '$Q2/run/modprobe.d')\" = kite-quirks-lenovo-83cv.conf ]"
+on "$LENOVO_DMI"; kq mask >/dev/null
+check "back on the Lenovo: the switch-off goes again" test ! -e "$Q2/run/modprobe.d/kite-quirks-lenovo-83cv.conf"
+echo "# my own" > "$Q2/run/modprobe.d/kite-quirks-lenovo-83cv.conf"; kq mask >/dev/null
+check "a file of that name that kite-quirks did not write is never touched" grep -qx '# my own' "$Q2/run/modprobe.d/kite-quirks-lenovo-83cv.conf"
+rm -f "$Q2/run/modprobe.d/kite-quirks-lenovo-83cv.conf"
+
+echo "== kite-hardware with fix packages"
+dmi LENOVO 83CV "Yoga Slim 7 14IMH9"; rm -f "$H"/params/*; echo "hda_model:x" > "$H/params/snd-sof-intel-hda-generic"
+kh >/dev/null
+check "fix package not installed (the live system, an update half way): the table's stand-in line still routes the woofers" \
+    grep -qx 'options snd-sof-intel-hda-generic hda_model=alc287-yoga9-bass-spk-pin' "$H/run/modprobe.d/kite-hardware.conf"
+cp "$CONF83" "$H/hwlib/modprobe.d/"; kh >/dev/null
+check "fix package installed: the stand-in line steps aside (the setting is never there twice)" test ! -e "$H/run/modprobe.d/kite-hardware.conf"
+rm -f "$H/hwlib/modprobe.d/kite-quirks-lenovo-83cv.conf"
+printf '#!/bin/sh\necho "kite-quirks $*" >> "%s/kq-calls"\n' "$H" > "$H/bin/fake-kite-quirks"; chmod 755 "$H/bin/fake-kite-quirks"
+QB=$H/bin/fake-kite-quirks kh >/dev/null
+check "kite-hardware first switches off fix packages for other computers (kite-quirks mask), at every start" grep -qx 'kite-quirks mask' "$H/kq-calls"
+printf '#!/bin/sh\nexit 1\n' > "$H/bin/fake-kite-quirks"
+QB=$H/bin/fake-kite-quirks kh >/dev/null; rc=$?
+check "a failing kite-quirks does not stop kite-hardware" bash -c "[ $rc = 0 ] && [ -e '$H/run/modprobe.d/kite-hardware.conf' ]"
+
+echo "== fix packages in the sources (packages/kite-quirks-*)"
+for P in "$REPO"/packages/kite-quirks-*/; do
+    P=${P%/}; name=${P##*/}; C=$P/DEBIAN/control
+    check "$name: named as its folder, for all architectures, needs kite-system (kite-quirks)" bash -c \
+        "grep -qx 'Package: $name' '$C' && grep -qx 'Architecture: all' '$C' && grep -q '^Depends:.*kite-system' '$C'"
+    field=$(sed -n 's/^Modaliases: //p' "$C")
+    check "$name: says which computers it is for, every pattern one kite-quirks uses (none that names nothing)" bash -c \
+        "[ -n \"\$1\" ] && [ \"\$2\" = \"\$(printf '%s\n' \"\$1\" | tr ',' '\n' | wc -l)\" ]" _ "$field" "$(kq patterns "$field" | wc -l)"
+    check "$name: files only where /run can switch them off (/usr/lib/modprobe.d, /usr/lib/udev/rules.d)" \
+        test -z "$(cd "$P" && find . -type f ! -path './DEBIAN/*' | grep -vE '^\./usr/lib/(modprobe\.d|udev/rules\.d)/[^/]+$')"
+    check "$name: no maintainer scripts (nothing to undo when it is switched off or removed)" \
+        test -z "$(find "$P/DEBIAN" -mindepth 1 ! -name control)"
+done
+# The table's stand-in lines and their packages say the same thing
+grep -v '^#' "$QUIRKS" | awk -F'\t' 'NF == 4' | while IFS="$(printf '\t')" read -r _pattern modules options package; do
+    for m in $(printf '%s' "$modules" | tr ',' ' '); do
+        grep -qx "options $m $options" "$REPO/packages/$package/usr/lib/modprobe.d/$package.conf" 2>/dev/null || echo "$package lacks: options $m $options"
+    done
+done > "$T/standin"
+check "every stand-in line in the quirks table has its package, which sets the same options for every module named" test ! -s "$T/standin"
+dmi LENOVO 83CV x; kh >/dev/null; if [ -e "$H/run/modprobe.d/kite-hardware.conf" ]; then t1=0; else t1=1; fi
+dmi LENOVO 82XX x; kh >/dev/null; if [ ! -e "$H/run/modprobe.d/kite-hardware.conf" ]; then t2=0; else t2=1; fi
+dmi HP Vorticon Google_Octopus; kh >/dev/null; if [ ! -e "$H/run/modprobe.d/kite-hardware.conf" ]; then t3=0; else t3=1; fi
+on "$LENOVO_DMI"; kq match "$F83"; t4=$?
+on "$OTHER_LENOVO_DMI"; not_kq match "$F83"; t5=$?
+on "$CHROMEBOOK_DMI"; not_kq match "$F83"; t6=$?
+check "the 83CV stand-in line and its package are for the same computers (the Lenovo yes, another Lenovo and the Chromebook no)" \
+    test "$t1$t2$t3$t4$t5$t6" = 000000
+check "the 83CV package names both modules the option has lived on (a module without it ignores it and loads)" bash -c \
+    "grep -qx 'options snd-sof-intel-hda-generic hda_model=alc287-yoga9-bass-spk-pin' '$CONF83' && grep -qx 'options snd-sof-intel-hda-common hda_model=alc287-yoga9-bass-spk-pin' '$CONF83'"
+check "installer: the fix packages for this computer come from the image's pool before unused firmware goes; never fails the install" \
+    python3 -I "$DRY" --in-order "drivers chroot /target /usr/bin/kite-quirks install /usr/share/kite/quirks-pool   (if /usr/bin/kite-quirks exists)$NOTED" \
+        "drivers chroot /target /usr/sbin/kite-drivers trim$NOTED" "initramfs chroot /target update-initramfs -u -k all"
+check "installer: the pool is removed from the new system afterwards" \
+    grep -q 'Remove(t(QUIRKS_POOL))' "$REPO/live/config/includes.chroot/usr/lib/kite/installer/kiteinstall/planner.py"
+check "the image installs no fix package: build.sh moves them into the pool (not in git)" bash -c \
+    "grep -q 'for f in live/config/packages.chroot/kite-quirks-\*.deb' '$REPO/build.sh' && grep -q 'mv \"\$f\" live/config/includes.chroot/usr/share/kite/quirks-pool/' '$REPO/build.sh' && grep -qx 'live/config/includes.chroot/usr/share/kite/quirks-pool/' '$REPO/.gitignore'"
+check "the release carries them like every kite-* package (built from packages/, published as kite-*.deb with checksums)" bash -c \
+    "grep -q 'for src in \"\$REPO\"/packages/\*/' '$REPO/scripts/build-packages.sh' && grep -q 'sha256sum kite-\*.deb' '$REPO/.github/workflows/build-iso.yml' && grep -q 'gh release upload \"\$TAG\" kite-\*.deb' '$REPO/.github/workflows/build-iso.yml'"
+cat > "$H/bin/fake-kite-quirks" <<'EOF'
+#!/bin/sh
+[ "$1" = list ] && printf 'kite-quirks-lenovo-83cv\tthis\tKiteOS fixes for the Lenovo Yoga Slim 7 14IMH9 (83CV)\nkite-quirks-dell-xps-9999\tother\tKiteOS fixes for the Dell XPS 9999\n'
+EOF
+chmod 755 "$H/bin/fake-kite-quirks"
+machine GenuineIntel i915 iwlwifi
+out=$(KITE_QUIRKS_BIN="$H/bin/fake-kite-quirks" kd)
+check "kite-drivers (and so Settings > Drivers, as a note) names the fixes for this computer" \
+    grep -qx 'Fixes for this computer: Lenovo Yoga Slim 7 14IMH9 (83CV) (kite-quirks-lenovo-83cv).' <<<"$out"
+check "... and those installed for another computer, switched off here" \
+    grep -qx 'Fixes for another computer, switched off here: Dell XPS 9999 (kite-quirks-dell-xps-9999).' <<<"$out"
+out=$(KITE_QUIRKS_BIN=/nonexistent kd)
+check "no fix package installed (or no kite-quirks): kite-drivers says nothing about fixes" bash -c "! grep -q Fixes <<<\"\$1\"" _ "$out"
 
 echo "== boot files: Secure Boot on or off"
 FI=$REPO/live/config/includes.chroot/usr/lib/kite/installer/finish-install

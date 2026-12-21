@@ -17,6 +17,17 @@ Wi-Fi networks (those NetworkManager knows or sees, and any "SSID '...'" in a
 log), and the machine id. IP addresses and the names of apps are kept: they
 say what went wrong and identify nobody on their own.
 
+Crash records from earlier starts (pstore_files): when the kernel stops
+the computer (a panic) or hits a serious error (an oops), it saves its last
+messages where they survive the restart: in the firmware's EFI variables
+(efi_pstore, most computers), in a reserved piece of memory (ramoops, some
+Chromebooks) or in the ACPI error store (ERST). At the next start
+systemd-pstore moves them to /var/lib/systemd/pstore (kite-system makes
+them readable by administrators' accounts, the sudo group, and
+systemd-tmpfiles removes them after 14 days). Only the newest few are taken,
+scrubbed like the rest; when there are none, or this account cannot read
+them, the README says so.
+
 Every step takes RUNNER (argv, timeout -> (status, out, err), as
 journal.run) and paths, so the tests run it on made-up input.
 """
@@ -32,13 +43,16 @@ from . import journal, sysinfo, util
 # (key, title, what it holds): the checklist shown before saving
 SECTIONS = (
     ("facts", "About this computer",
-     "KiteOS version, kernel, computer model, processor, memory, free disk space, power mode, battery and the "
-     "versions of the KiteOS packages."),
+     "KiteOS version, kernel, computer model, processor, memory, free disk space, power mode, battery, the "
+     "graphics chip and its settings, the fixes for this computer and the versions of the KiteOS packages."),
     ("failed", "Services that failed", "Background services that stopped with an error."),
     ("journal", "Warnings and errors",
      "Messages from this start and the one before."),
     ("kitelogs", "KiteOS session logs", "What the desktop session and the shell wrote while they ran."),
     ("crashes", "Crash list", "Apps that crashed and when (only the list: no memory contents)."),
+    ("pstore", "Crash records from earlier starts",
+     "The kernel's last messages, saved when the computer stopped unexpectedly or the kernel hit a serious "
+     "error (the last 14 days)."),
 )
 SECTION_KEYS = tuple(s[0] for s in SECTIONS)
 
@@ -48,6 +62,20 @@ SERIAL_FILES = ("product_serial", "board_serial", "chassis_serial", "product_uui
 JOURNAL_LIMIT = 5000           # warnings and errors kept, for the two starts together
 LOG_BYTES = 1 << 20            # the end of each KiteOS log (1 MB)
 RELEASE_FILE = "/var/lib/kite/release"
+PSTORE_DIR = "/var/lib/systemd/pstore"                          # systemd-pstore's archive
+PSTORE_BACKEND = "/sys/module/pstore/parameters/backend"         # where this computer keeps them ("" none)
+PSTORE_RECORDS = 5             # the newest records taken
+PSTORE_BYTES = 256 << 10       # the end of each record
+# What a record holds, from the kernel's first line ("Panic#1 Part1"):
+# kmsg_dump's reasons. A panic stopped the computer; an oops may not have.
+_PSTORE_REASON = re.compile(r"\b(Panic|Oops|Emergency|Shutdown|Restart|Halt|Poweroff)#\d+ Part\d+")
+PSTORE_KINDS = {"Panic": "the computer stopped (kernel panic)",
+                "Oops": "a serious kernel error (the computer may have kept running)",
+                "Emergency": "an emergency restart"}
+# files systemd-pstore leaves as they are (ramoops; dmesg-efi parts are joined into dmesg.txt)
+_PSTORE_LOOSE = ("dmesg-", "console-", "pmsg-", "ftrace-")
+GPU_QUIRKS = "/usr/lib/kite/shell/kite-gpu-quirks"     # the chip and its settings (kite-shell)
+QUIRKS = "/usr/bin/kite-quirks"                        # fix packages for this computer (kite-system)
 
 # names that are words in their own right: never replaced (a live session's account is "kite")
 COMMON_NAMES = {"kite", "user", "live", "root", "admin", "guest", "test", "debian", "kiteos", "home", "demo"}
@@ -291,6 +319,16 @@ def facts(runner=None, dmi=None, proc=None, release_file=RELEASE_FILE, power_fil
     rc, out, _err = runner(["upower", "-d"], timeout=15)
     lines += ["", "Battery and power (upower -d)", upower_summary(out) if rc == 0 and out.strip() else
               "  upower could not be asked."]
+    rc, out, _err = runner([GPU_QUIRKS, "show"], timeout=15)
+    lines += ["", "Graphics (kite-gpu-quirks)"]
+    lines += ["  " + row for row in out.splitlines() if row.strip()] if rc == 0 and out.strip() else \
+        ["  kite-gpu-quirks could not be asked."]
+    rc, out, _err = runner([QUIRKS, "list"], timeout=30)
+    lines += ["", "Fixes for this computer (kite-quirks)"]
+    fixes = [row.split("\t") for row in out.splitlines()] if rc == 0 else []
+    fixes = ["  %s: %s, %s" % (f[0], f[2], "for this computer" if f[1] == "this" else
+                                "for another computer, switched off here") for f in fixes if len(f) == 3]
+    lines += fixes or (["  none installed"] if rc == 0 else ["  kite-quirks could not be asked."])
     rc, out, _err = runner(["dpkg-query", "-W", "-f", "${Package}\t${Version}\t${db:Status-Abbrev}\n", "kite-*"],
                            timeout=30)
     lines += ["", "KiteOS packages"]
@@ -377,12 +415,126 @@ def journal_files(runner=None, system=False):
     return files, notes
 
 
+def pstore_reason(text):
+    """The kmsg_dump reason a record starts with ("Panic", "Oops", ...), or ""."""
+    m = _PSTORE_REASON.search(text[:4096])
+    return m.group(1) if m else ""
+
+
+def pstore_records(folder=PSTORE_DIR):
+    """([{"name", "path", "time"}], unreadable): the crash records in
+    systemd-pstore's archive, newest first. A record is a dmesg.txt (the
+    EFI or ERST parts joined, in a folder of its own) or a file left as it
+    is at the top (ramoops: dmesg-ramoops-0, console-ramoops-0); compressed
+    parts the kernel could not unpack (.enc.z) are not text and left out.
+    UNREADABLE: records (or folders) this account may not read."""
+    records, unreadable = [], [False]
+
+    def refused(error):
+        if isinstance(error, PermissionError):
+            unreadable[0] = True
+
+    if not os.path.isdir(folder):
+        return [], False
+    for root, _dirs, files in os.walk(folder, onerror=refused):
+        for f in files:
+            if f == "dmesg.txt":
+                name = os.path.relpath(root, folder)
+            elif root == folder and f.startswith(_PSTORE_LOOSE) and not f.endswith((".enc.z", ".z")):
+                name = f
+            else:
+                continue
+            path = os.path.join(root, f)
+            try:
+                when = os.stat(path).st_mtime
+            except OSError:
+                continue
+            records.append({"name": name, "path": path, "time": when})
+    records.sort(key=lambda r: (r["time"], r["name"]), reverse=True)
+    return records, unreadable[0]
+
+
+def _stamp(seconds):
+    return datetime.datetime.fromtimestamp(seconds).strftime("%Y-%m-%d %H:%M")
+
+
+def pstore_time(name):
+    """When an EFI record was written, from its name: the kernel names it
+    dmesg-efi-<seconds><part, 2 digits><count, 3 digits> and systemd-pstore
+    keeps dmesg-efi-<seconds> as its folder. None for other names."""
+    m = re.match(r"dmesg-efi(?:_pstore)?-(\d{9,11})(?:/|$)", name)
+    return int(m.group(1)) if m else None
+
+
+def read_record(path, max_bytes=PSTORE_BYTES):
+    """(its first 4 KiB, its last MAX_BYTES) as text. Raises OSError
+    (PermissionError when this account may not read it)."""
+    with open(path, "rb") as f:
+        head = f.read(4096)
+        f.seek(0, os.SEEK_END)
+        size = f.tell()
+        f.seek(max(0, size - max_bytes))
+        data = f.read()
+    if size > max_bytes:
+        cut = data.find(b"\n")
+        data = b"[... the start is left out ...]\n" + (data[cut + 1:] if cut >= 0 else data)
+    return head.decode("utf-8", "replace"), data.decode("utf-8", "replace")
+
+
+def pstore_files(folder=PSTORE_DIR, backend_file=PSTORE_BACKEND, limit=PSTORE_RECORDS):
+    """({name in the zip: text}, notes) for the newest crash records."""
+    backend = util.read_text(backend_file).strip()
+    if backend == "(null)":
+        backend = ""
+    records, unreadable = pstore_records(folder)
+    files, notes, taken, skipped = {}, [], 0, 0
+    for record in records:
+        if taken >= limit:
+            skipped += 1
+            continue
+        try:
+            head_text, text = read_record(record["path"])
+        except PermissionError:
+            unreadable = True
+            continue
+        except OSError:
+            continue
+        reason = pstore_reason(head_text)
+        title = "Crash record %s" % record["name"]
+        head = [title, "=" * len(title), ""]
+        happened = pstore_time(record["name"])
+        if happened:
+            head.append("When it happened: %s" % _stamp(happened))
+        head += ["Kept at the next start: %s" % _stamp(record["time"]),
+                 "What it is: %s" % (PSTORE_KINDS.get(reason) or (reason or "kernel messages")), ""]
+        safe = re.sub(r"[^\w.-]+", "-", record["name"]).strip("-") or "record"
+        files["crash records/%s.txt" % safe] = "\n".join(head) + "\n" + text.rstrip("\n") + "\n"
+        taken += 1
+    if skipped:
+        notes.append("Crash records: the newest %d are included, %d older ones are not." % (taken, skipped))
+    if unreadable and not taken:
+        notes.append("There are crash records from earlier starts, but this account cannot read them: only "
+                     "administrators' accounts can. Make the report from an administrator's account to "
+                     "include them.")
+    elif unreadable:
+        notes.append("Some crash records could not be read by this account (only administrators' accounts "
+                     "can).")
+    elif not records:
+        if backend:
+            notes.append("No crash records were found: the kernel has not stopped the computer or hit a serious "
+                         "error in the last 14 days (they would be kept by %s)." % backend)
+        else:
+            notes.append("No crash records: this computer has no place where the kernel can keep its last "
+                         "messages over a restart.")
+    return files, notes
+
+
 def kite_log_files(home=None):
     return {"kiteos-logs/" + name: journal.tail_text(path, LOG_BYTES) for name, path, _what in journal.kite_logs(home)}
 
 
 def collect(keys, runner=None, system=False, home=None, dmi=None, proc=None, release_file=RELEASE_FILE,
-            power_file=None):
+            power_file=None, pstore_dir=PSTORE_DIR, pstore_backend=PSTORE_BACKEND):
     """({name in the zip: text}, notes): the parts named in KEYS, not yet sanitised."""
     files, notes = {}, []
     keys = [k for k in SECTION_KEYS if k in keys]
@@ -402,6 +554,10 @@ def collect(keys, runner=None, system=False, home=None, dmi=None, proc=None, rel
             notes.append("No KiteOS session logs were found.")
     if "crashes" in keys:
         files["crash list.txt"] = crash_list(runner)
+    if "pstore" in keys:
+        more, said = pstore_files(pstore_dir, pstore_backend)
+        files.update(more)
+        notes += said
     return files, notes
 
 
@@ -412,7 +568,10 @@ WHAT = {"about this computer.txt": "KiteOS version, kernel, computer model, proc
         "journal - the start before.txt": "Warnings and errors from the time the computer ran before that.",
         "crash list.txt": "Apps that crashed and when (no memory contents).",
         "kiteos-logs/": "What the desktop session (session.log) and the shell (shell.log, shell-crash.log) "
-                        "wrote; .old is the start before."}
+                        "wrote; .old is the start before.",
+        "crash records/": "The kernel's last messages from earlier starts that ended in a kernel crash or a "
+                          "serious kernel error (from /var/lib/systemd/pstore), newest first."}
+FOLDERS = ("kiteos-logs/", "crash records/")
 
 
 def readme(keys, files, notes, now=None):
@@ -423,12 +582,13 @@ def readme(keys, files, notes, now=None):
              "", "Nothing was sent anywhere: this file stays on your computer until you give it to someone.",
              "Give it to the person helping you, or attach it to a problem report.", "",
              "What is inside", "--------------"]
-    shown_logs = False
+    shown = set()
     for name in sorted(files):
-        if name.startswith("kiteos-logs/"):
-            if not shown_logs:
-                lines.append("- kiteos-logs/: " + WHAT["kiteos-logs/"])
-                shown_logs = True
+        folder = next((f for f in FOLDERS if name.startswith(f)), None)
+        if folder:
+            if folder not in shown:
+                lines.append("- %s: %s" % (folder, WHAT[folder]))
+                shown.add(folder)
             continue
         lines.append("- %s: %s" % (name, WHAT.get(name, "")))
     if left:

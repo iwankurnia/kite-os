@@ -5,8 +5,9 @@ in memory.
 
 1. Tell D-Bus and systemd where the session is (so apps they start can draw).
 2. Start the KiteOS parts: the shell (through kite-shell-guard, which starts
-   it again whenever it ends while the session goes on), the idle watcher
-   (through kite-idle-guard, which starts it again after a crash).
+   it again whenever it ends while the session goes on), the power policy
+   daemon (kite-powerd: dim, lock, sleep when idle, lock before sleep, who
+   keeps the computer awake; it starts itself again after a crash).
 3. Start the XDG autostart entries (/etc/xdg/autostart, ~/.config/autostart)
    that apply to this desktop: Hidden, OnlyShowIn, NotShowIn and TryExec are
    honoured, and the entries listed in /usr/share/kite/shell/autostart-skip
@@ -19,6 +20,7 @@ in memory.
 """
 import fnmatch
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -35,14 +37,14 @@ SESSION_VARS = ("WAYLAND_DISPLAY", "DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSIO
 # The KiteOS parts, in order: each is a list of choices (the file that must
 # be there, what to run), the first one that is there is started.
 GUARD = SHELL_DIR + "/kite-shell-guard"
-IDLE_GUARD = SHELL_DIR + "/kite-idle-guard"
+POWERD = SHELL_DIR + "/kite-powerd"
 PARTS = (
     # bar, Start, notifications: one process, started again after a crash
     ((GUARD, ["/bin/sh", GUARD]), (SHELL_DIR + "/kite-shell", [SHELL_DIR + "/kite-shell"])),
-    # dim, lock, sleep when idle: swayidle, started again after a crash (run
-    # directly where it can be, so Task Manager sees it by its own name)
-    ((IDLE_GUARD, [IDLE_GUARD]), (IDLE_GUARD, ["/bin/sh", IDLE_GUARD]),
-     (SHELL_DIR + "/kite-idle", [SHELL_DIR + "/kite-idle"])),
+    # dim, lock, sleep when idle, lock before sleep, keep-awake requests:
+    # one daemon that guards itself (run directly, so Task Manager sees it
+    # by its own name; the interpreter where it is not executable)
+    ((POWERD, [POWERD]), (POWERD, ["/usr/bin/python3", POWERD])),
     # warn once when the disk is nearly full (waits for the shell's notifications)
     ((SHELL_DIR + "/kite-diskwarn", [SHELL_DIR + "/kite-diskwarn"]),),
 )
@@ -158,6 +160,10 @@ def main(args):
     # The language and formats kite-session took from ~/.config/kite/locale.conf,
     # for apps D-Bus and systemd start.
     present += sorted(v for v in os.environ if v in ("LANG", "LANGUAGE") or v.startswith("LC_"))
+    # The graphics settings kite-session set for this chip (kite-gpu-quirks).
+    quirks = os.environ.get("KITE_GPU_QUIRK_VARS", "").split()
+    present += [v for v in ["KITE_GPU_QUIRK_VARS"] + quirks
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", v) and v in os.environ and v not in present]
     if shutil.which("dbus-update-activation-environment"):
         subprocess.run(["dbus-update-activation-environment", "--systemd"] + present,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)

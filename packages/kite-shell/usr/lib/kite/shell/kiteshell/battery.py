@@ -35,6 +35,9 @@ NOTIFY_PATH = "/org/freedesktop/Notifications"
 KITE_POWER = os.environ.get("KITE_POWER", "/usr/sbin/kite-power")
 POWER_STATE = os.environ.get("KITE_POWER_STATE", "/run/kite/power")
 
+# feedbackd's events for the two warnings (kiteshell/feedback.py)
+FEEDBACK_EVENTS = {"low": "battery-caution", "critical": "battery-low"}
+
 # UPower's WarningLevel
 LEVEL_CRITICAL = 4
 LEVEL_ACTION = 5
@@ -211,6 +214,8 @@ class Battery:
                  GLib.Variant("(susssasa{sv}i)", (APP_NAME, self.note_id, icon, title, body, actions, hints, 0)),
                  GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, -1, None, self.on_notified)
         log("%s warning at %d %%" % (kind, int(round(percent))))
+        from . import feedback                   # where feedbackd runs (a light or buzz); else nothing
+        feedback.trigger(FEEDBACK_EVENTS[kind])
 
     def session(self):
         bus = self.app.get_dbus_connection() if self.app is not None else None

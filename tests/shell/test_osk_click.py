@@ -55,8 +55,9 @@ class FakeGLib:
 def fake_click(monkeypatch, tmp_path, have=("pw-play", "pw-cat"), **kw):
     wav = tmp_path / "osk-key.wav"
     wav.write_bytes(b"RIFF")
-    click = oskclick.Click(path=str(wav), which=lambda p: ("/usr/bin/" + p) if p in have else None, **kw)
     ran = []
+    kw.setdefault("buzz", lambda: False)                   # feedbackd not there
+    click = oskclick.Click(path=str(wav), which=lambda p: ("/usr/bin/" + p) if p in have else None, **kw)
     monkeypatch.setattr(click, "spawn", lambda argv: ran.append(argv) or True)
 
     class Awake:
@@ -128,6 +129,26 @@ def test_the_login_screen_plays_without_a_persons_choice(monkeypatch, tmp_path):
     click, ran, _a, glib, keep = fake_click(monkeypatch, tmp_path, values_known=False)
     monkeypatch.setattr(click, "keep_awake", lambda: False)
     assert click.play() and ran == [oskclick.PLAY + [click.path]]
+
+
+def test_feedbackd_buzzes_with_each_tap_and_never_alone(monkeypatch, tmp_path):
+    buzzed = []
+    monkeypatch.setattr(oskclick, "wanted", lambda: True)
+    click, ran, _a, _g, _k = fake_click(monkeypatch, tmp_path, buzz=lambda: buzzed.append(1) or True)
+    monkeypatch.setattr(click, "keep_awake", lambda: False)
+    assert click.play() and click.play()
+    assert len(buzzed) == 2 and ran == [oskclick.PLAY + [click.path]] * 2   # the tap still played by KiteOS
+    monkeypatch.setattr(oskclick, "wanted", lambda: False)                  # Key sounds off: no buzz either
+    off, _ran, _a, _g, _k = fake_click(monkeypatch, tmp_path, buzz=lambda: buzzed.append(1) or True)
+    assert off.play() is False and len(buzzed) == 2
+
+
+def test_the_default_buzz_is_feedbackds_quiet_key_press(monkeypatch):
+    from kiteshell import feedback
+    asked = []
+    monkeypatch.setattr(feedback, "trigger", lambda event, **kw: asked.append((event, kw)) or False)
+    assert oskclick.haptic() is False
+    assert asked == [("key-pressed", {"profile": "quiet"})]
 
 
 def test_the_board_sounds_each_key_and_lets_the_player_go():

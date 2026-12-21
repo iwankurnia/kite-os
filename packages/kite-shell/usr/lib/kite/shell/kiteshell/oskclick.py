@@ -26,7 +26,9 @@ Costs: nothing while the board is hidden. While it is used and up to
 AWAKE_S after the last key, the sound path runs: one pw-cat, PipeWire's
 graph and the speaker enhancement on silence (about 1 % of one core; only
 the device can tell the battery cost), and the sound card stays powered.
-A key: one short pw-play process. One one-shot timer.
+A key: one short pw-play process. One one-shot timer. Where feedbackd
+runs (kiteshell/feedback.py), a key is also its "key-pressed" event at the
+quiet level (a buzz, no second sound); without it, nothing more.
 """
 import os
 import shutil
@@ -58,12 +60,25 @@ def wanted():
         return True
 
 
+def haptic():
+    """Where feedbackd runs (phones, tablets with a vibration motor; not
+    installed by KiteOS), a key also buzzes: its "key-pressed" event at the
+    "quiet" level, so no second sound. Without it: one test of a stored
+    answer (kiteshell/feedback.py)."""
+    try:
+        from . import feedback
+    except ImportError:
+        return False
+    return feedback.trigger("key-pressed", profile="quiet")
+
+
 class Click:
     """The key sound of one board: prepare() when it opens, play() at every key,
     close() when it goes."""
 
-    def __init__(self, path=None, values_known=True, which=None):
+    def __init__(self, path=None, values_known=True, which=None, buzz=None):
         self.path = path or SOUND
+        self.buzz = buzz or haptic    # feedbackd's buzz with each tap, where it runs
         self.ask = values_known       # read the person's choice (False at the login screen)
         self.which = which or shutil.which
         self.on = None                # the choice, read once per showing of the board
@@ -83,6 +98,7 @@ class Click:
     def play(self):
         if not self.usable():
             return False
+        self.buzz()
         from gi.repository import GLib
         if self.keep_awake():
             GLib.timeout_add(WAKE_MS, lambda: self.spawn(PLAY + [self.path]) and False)
