@@ -179,8 +179,8 @@ def test_remux_to_rtp_with_the_wfd_pids_and_continuity():
                         lambda: events.append("running"))
     cap.start()
     run_loop(2.5)
-    pos = cap.position()
     cap.stop()
+    pos = cap.position()
     assert events == ["running"], events
     heads = rx.headers()
     assert len(heads) > 30

@@ -312,9 +312,11 @@ class Engine:
             if self.state != "idle":
                 self.emit_state()
             return
-        pos = self.capture.position() if self.capture else None
+        pos = None
         if self.capture is not None:
+            # Stopped first, then asked: no packet leaves after the number is read.
             self.capture.stop()
+            pos = self.capture.position()
             self.capture = None
         try:
             self._start_capture(continue_from=pos)

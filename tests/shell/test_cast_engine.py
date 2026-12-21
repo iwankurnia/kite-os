@@ -288,7 +288,7 @@ def test_engine_end_to_end(tmp_path):
         assert len(after) > 20
         gaps = [(int.from_bytes(b[2:4], "big") - int.from_bytes(a[2:4], "big")) & 0xFFFF
                 for a, b in zip([sink.packets[n - 1]] + after, after)]
-        assert max(gaps) < 50, "the RTP sequence jumped at the mode change (last %d)" % last_seq
+        assert max(gaps) < 50, "the RTP sequence jumped at the mode change (last %d, gaps %r)" % (last_seq, gaps[:5])
 
         # Our own end: the TEARDOWN trigger, the display tears down.
         eng.send(cmd="disconnect")
