@@ -154,6 +154,56 @@ class Registry:
         return sorted(due, key=lambda h: (h.due, h.cookie))
 
 
+# ------------------------------------------------ carried over a restart --
+def parse_saved(data, boot_id, now, max_age):
+    """The holds worth restoring from kite-powerd's saved file (DATA, parsed
+    JSON), as dicts, oldest first. Raises ValueError for anything that is not
+    exactly what kite-powerd writes: wrong types, numbers that are not finite
+    (json reads NaN and Infinity), another boot, a file from the future or
+    older than MAX_AGE seconds (NOW and saved_at: CLOCK_MONOTONIC). Holds of
+    portal requests are left out: the portal's request objects are its own,
+    and after a restart the daemon cannot tell which it still has."""
+    import math
+    if not isinstance(data, dict):
+        raise ValueError("not a dict")
+    if data.get("boot_id") != boot_id or not boot_id:
+        raise ValueError("another boot")
+    saved_at = data.get("saved_at")
+    if isinstance(saved_at, bool) or not isinstance(saved_at, (int, float)) or not math.isfinite(saved_at):
+        raise ValueError("no saved_at")
+    age = now - saved_at
+    if not 0 <= age <= max_age:
+        raise ValueError("too old (%.0f s)" % age)
+    holds, requests = data.get("holds"), data.get("requests", {})
+    if not isinstance(holds, list) or not isinstance(requests, dict):
+        raise ValueError("holds or requests of the wrong type")
+    portal = set()
+    for cookies in requests.values():
+        if not isinstance(cookies, list):
+            raise ValueError("request cookies of the wrong type")
+        portal.update(c for c in cookies if isinstance(c, int))
+    out = []
+    for item in holds:
+        if not isinstance(item, dict):
+            raise ValueError("a hold of the wrong type")
+        cookie, kind, sender = item.get("cookie"), item.get("kind"), item.get("sender")
+        if isinstance(cookie, bool) or not isinstance(cookie, int) or not 0 < cookie <= MAX_COOKIE:
+            raise ValueError("bad cookie")
+        if kind not in KINDS or not isinstance(sender, str) or not sender.startswith(":"):
+            raise ValueError("bad kind or sender")
+        if not isinstance(item.get("app_id"), str) or not isinstance(item.get("reason"), str):
+            raise ValueError("bad app or reason")
+        for key in ("due", "window"):
+            value = item.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+                    or value < 0:
+                raise ValueError("bad %s" % key)
+        if cookie in portal:
+            continue
+        out.append(dict(item))
+    return sorted(out, key=lambda h: h["cookie"])
+
+
 # ------------------------------------------------- the interfaces' mapping --
 PORTAL_LOGOUT, PORTAL_SWITCH, PORTAL_SUSPEND, PORTAL_IDLE = 1, 2, 4, 8
 

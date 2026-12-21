@@ -25,6 +25,13 @@ left stopped too, and a screen it had dimmed is put back. Before each restart
 the guard waits PAUSE (1.5 s) and looks at the compositor again: a session
 that is ending holds the compositor's lock file for a moment.
 
+The guard belongs to the compositor it started with (its socket's inode and
+change time): when that socket is gone or is another one (a new session),
+nothing is started again. Status 4 (the compositor did not answer) is not a
+crash: tried again after 10, 20, 40, at most 60 s, for as long as it is the
+same compositor. When the guard gives up it also removes the holds kept for a
+restart.
+
 Costs while idle: the guard sleeps in waitpid(2); it imports nothing beyond
 Python's own modules, and shares its memory with the daemon it forked.
 """
@@ -35,6 +42,7 @@ import time
 
 LIB = "/usr/lib/kite/shell"
 ALREADY = 3
+NOT_ANSWERING = 4               # the compositor is there but did not answer: waited for, not a crash
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 FIRST_WAIT = int(os.environ.get("KITE_GUARD_BACKOFF", "10"))
 GIVE_UP = int(os.environ.get("KITE_POWERD_GIVE_UP", "8"))
@@ -80,6 +88,12 @@ class Backoff:
         self.crashes = []
         self.delay = 0
         self.short = 0
+        self.waits = 0
+
+    def not_answering_wait(self):
+        """Seconds before trying a compositor that did not answer again:
+        FIRST_WAIT, doubling, at most 60 (its own count, not a crash's)."""
+        return min(60, self.first_wait * 2 ** max(0, self.waits - 1))
 
     def wait_before_start(self, now):
         """Seconds to wait before this start (0: now)."""
@@ -93,9 +107,14 @@ class Backoff:
 
     def ended(self, status, began, now):
         """STATUS as a shell gives it (128 + signal for a signal). "stop",
-        "give-up" or "again"."""
+        "give-up", "again" or "wait" (the compositor did not answer: try again
+        after not_answering_wait(), for as long as it is the same one)."""
         if status in (0, ALREADY) or status in (128 + s for s in STOP_SIGNALS):
             return "stop"
+        if status == NOT_ANSWERING:
+            self.waits += 1
+            return "wait"
+        self.waits = 0
         self.short = self.short + 1 if now - began < 60 else 0
         # A daemon that crashes at the same moment of every idle stretch runs
         # longer than a minute each time: count its crashes over an hour too.
@@ -132,10 +151,24 @@ def run_daemon():
     return powerd.Daemon().run()
 
 
+def holds_file():
+    return os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "kite", "powerd-holds.json")
+
+
 def guard():
     setup_path()
     from kiteshell import procname
     procname.set_name("kite-powerd")
+    from kiteshell import idlepolicy
+    # The guard belongs to the compositor it started with: a socket that is
+    # gone or another one (a new session) means its session is over. The
+    # daemon checks the same id (KITE_POWERD_COMPOSITOR).
+    mine = idlepolicy.compositor_id()
+    os.environ["KITE_POWERD_COMPOSITOR"] = mine
+
+    def compositor_there():
+        return idlepolicy.compositor_there() and idlepolicy.compositor_id() == mine
+
     state = {"child": None, "stopping": False}
 
     def stop(signum, _frame):
@@ -149,7 +182,6 @@ def guard():
     for sig in STOP_SIGNALS:
         signal.signal(sig, stop)
     backoff = Backoff()
-    from kiteshell.idlepolicy import compositor_there      # no GLib in the guard: it forks
     while True:
         wait = backoff.wait_before_start(time.monotonic())
         if wait:
@@ -184,11 +216,24 @@ def guard():
         what = backoff.ended(code, began, time.monotonic())
         if what == "stop":
             return 0
+        if what == "wait":
+            wait = backoff.not_answering_wait()
+            note("the compositor did not answer; trying again in %d s" % wait)
+            end = time.monotonic() + wait
+            while time.monotonic() < end and not state["stopping"]:
+                time.sleep(min(0.5, max(0.0, end - time.monotonic())))
+            if state["stopping"] or not compositor_there():
+                return 0
+            backoff.starts = []                            # waited already: no extra back-off
+            continue
         if what == "give-up":
             note("the daemon cannot run here (status %d, %d times in a row, %d in the last hour); left stopped"
                  % (code, backoff.short, len(backoff.crashes)))
-            from kiteshell.idlepolicy import undim_file
-            undim_file()                                   # a dimmed screen must not stay dim
+            idlepolicy.undim_file()                        # a dimmed screen must not stay dim
+            try:
+                os.unlink(holds_file())                    # nobody will carry those holds over now
+            except OSError:
+                pass
             return 1
         how = "was killed by signal %d" % (code - 128) if code > 128 else "ended with status %d" % code
         # A session that is ending still holds the compositor's lock for a

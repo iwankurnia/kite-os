@@ -288,6 +288,45 @@ def test_powerd_guard_looks_again_before_a_restart(tmp_path):
         comp.close()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX")
+def test_powerd_guard_never_restarts_into_another_compositor(tmp_path):
+    """The session ended and a new one came up on the same socket name: a new
+    socket (another inode), so the guard ends instead of starting a daemon."""
+    comp = FakeCompositor(tmp_path)
+    try:
+        comp.hold()
+        sock = os.path.join(str(tmp_path), comp.name)
+        renew = ('rm -f "%s"; %s -c "import socket; s = socket.socket(socket.AF_UNIX); s.bind(\'%s\')"; exit 1'
+                 % (sock, sys.executable, sock))
+        child, counter = counting_shell(tmp_path, [renew] * 3)
+        env = powerd_env(tmp_path, child, WAYLAND_DISPLAY=comp.name, KITE_POWERD_PAUSE="0.1")
+        assert subprocess.run([sys.executable, POWERD], env=env, timeout=30).returncode == 0
+        assert counter.read_text().strip() == "1"
+    finally:
+        comp.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX")
+def test_powerd_guard_waits_for_a_compositor_that_does_not_answer(tmp_path):
+    """Status 4 (no answer) is waited for, not counted as a crash: three of
+    them with a give-up limit of two still end in a running daemon."""
+    child, counter = counting_shell(tmp_path, ["exit 4", "exit 4", "exit 4", "exit 0"])
+    env = powerd_env(tmp_path, child, KITE_POWERD_GIVE_UP="2", KITE_POWERD_PAUSE="0.1")
+    assert subprocess.run([sys.executable, POWERD], env=env, timeout=60).returncode == 0
+    assert counter.read_text().strip() == "4"
+    assert "did not answer" in lines(tmp_path / "cache" / "kite" / "shell-crash.log")[-1]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX")
+def test_powerd_guard_giving_up_drops_the_kept_holds(tmp_path):
+    (tmp_path / "kite").mkdir()
+    (tmp_path / "kite" / "powerd-holds.json").write_text("{}")
+    child, _counter = counting_shell(tmp_path, ["exit 1"] * 5)
+    env = powerd_env(tmp_path, child, KITE_POWERD_GIVE_UP="2", KITE_POWERD_PAUSE="0.1")
+    assert subprocess.run([sys.executable, POWERD], env=env, timeout=60).returncode == 1
+    assert not (tmp_path / "kite" / "powerd-holds.json").exists()
+
+
 def test_powerd_backoff_as_the_old_guard():
     guard = load_script("kite_powerd_guard", POWERD)
     b = guard.Backoff(first_wait=10, give_up=8)
@@ -305,6 +344,11 @@ def test_powerd_backoff_as_the_old_guard():
     assert [b.ended(139, t, t + 300) for t in (0, 600, 1200, 1800)] == ["again", "again", "again", "give-up"]
     b = guard.Backoff(give_up=8, crashes_an_hour=4)
     assert [b.ended(139, t, t + 300) for t in (0, 4000, 8000, 12000)] == ["again"] * 4
+    b = guard.Backoff(first_wait=10, give_up=2)                 # a compositor that does not answer
+    assert [b.ended(4, 0, 1) for _ in range(6)] == ["wait"] * 6 and b.short == 0
+    assert b.not_answering_wait() == 60
+    b.waits = 1
+    assert b.not_answering_wait() == 10
 
 
 def test_settings_asks_the_power_daemon_to_reload(tmp_path, monkeypatch):

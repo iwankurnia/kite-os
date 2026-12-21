@@ -307,51 +307,38 @@ def test_a_screen_hold_keeps_the_timeline_away(tmp_path, wayland):
         s.close()
 
 
-def test_a_restart_in_the_middle_of_an_idle_stretch_carries_on(tmp_path, wayland):
-    """The daemon crashes after the dim: the new one goes on from where the
-    stretch was (the lock comes at its time, not 2 s after the restart), and
-    knows when someone is back."""
+def test_a_restart_starts_the_timeline_afresh(tmp_path, wayland):
+    """No idle stretch is carried over a restart: the new daemon starts at
+    "active", puts back the dim the old one left, and locks only after a
+    fresh LOCK_AFTER."""
     s = Session(tmp_path / "s", conf="DIM_ON_BATTERY=1\nLOCK_AFTER=3\nSLEEP_ON_BATTERY=0\n", wayland=wayland)
     try:
         assert wait(lambda: s.brightness.read_text().strip() == "300", 5)
+        s.daemon.kill()
+        s.daemon.wait(timeout=5)
         began = time.time()
-        s.daemon.kill()
-        s.daemon.wait(timeout=5)
-        s.daemon = subprocess.Popen([sys.executable, POWERD, "--no-guard"], env=s.env,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        s.procs.append(s.daemon)
-        assert wait(lambda: "lock" in s.ours(), 6), s.daemon.stderr.read() if s.daemon.poll() is not None else ""
-        assert time.time() - began < 4                         # its own time, about 2 s after the dim
-        assert s.brightness.read_text().strip() == "300"       # still dimmed: nobody came back
-        sys.path.insert(0, SHELL)
-        os.environ["WAYFIRE_SOCKET"] = wayland["WAYFIRE_SOCKET"]
-        from kiteshell import wf
-        time.sleep(1.5)                                        # the one-second notification has idled
-        wf.call("stipc/move_cursor", {"x": 60, "y": 60})
-        assert wait(lambda: s.brightness.read_text().strip() == "800", 5)
-    finally:
-        os.environ.pop("WAYFIRE_SOCKET", None)
-        s.close()
-
-
-def test_an_idle_stretch_never_carries_into_another_session(tmp_path, wayland):
-    """A daemon killed at sign-out leaves its idle stretch behind; the next
-    session's compositor is another one, so its daemon starts afresh (it does
-    not lock or sleep a session that has only just begun)."""
-    s = Session(tmp_path / "s", conf="DIM_ON_BATTERY=1\nLOCK_AFTER=3\nSLEEP_ON_BATTERY=0\n", wayland=wayland)
-    try:
-        assert wait(lambda: s.brightness.read_text().strip() == "300", 5)
-        s.daemon.kill()
-        s.daemon.wait(timeout=5)
-        state = tmp_path / "s" / "kite" / "powerd-idle.json"
-        data = json.loads(state.read_text())
-        data["compositor"] = "/run/user/1000/wayland-0:1:1"            # another compositor's
-        state.write_text(json.dumps(data))
         s.daemon = subprocess.Popen([sys.executable, POWERD, "--no-guard"], env=s.env,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         s.procs.append(s.daemon)
         assert wait(lambda: s.brightness.read_text().strip() == "800", 3)   # the old dim put back
-        time.sleep(1.2)
-        assert "lock" not in s.ours()
+        assert not (tmp_path / "s" / "kite" / "powerd-idle.json").exists()
+        assert wait(lambda: "lock" in s.ours(), 8)
+        assert time.time() - began >= 2.5                                    # a fresh stretch: 3 s
+    finally:
+        s.close()
+
+
+def test_a_session_daemon_takes_over_from_a_leftover(tmp_path, wayland):
+    """A daemon without its compositor (left over, keep-alive only) gives way
+    to the session's own, which then acts."""
+    s = Session(tmp_path / "s", conf="DIM_ON_BATTERY=1\nLOCK_AFTER=0\nSLEEP_ON_BATTERY=0\n")
+    try:
+        old = s.daemon
+        new = subprocess.Popen([sys.executable, POWERD, "--no-guard"], env=dict(s.env, **wayland),
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        s.procs.append(new)
+        assert wait(lambda: old.poll() is not None, 10) and old.returncode == 3
+        assert new.poll() is None
+        assert wait(lambda: s.brightness.read_text().strip() == "300", 5)      # the new one dims
     finally:
         s.close()

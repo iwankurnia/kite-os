@@ -211,30 +211,3 @@ def test_order_follows_the_times():
     assert kinds(out) == [("lock",)]
     assert kinds(m.tick(90)) == [("sleep",)]
     assert kinds(m.tick(120)) == [("dim",)]
-
-
-def test_an_idle_stretch_carries_over_a_restart():
-    m, _ = machine(lock=600, dim=120, sleep_battery=1800)
-    m.idle(120, 120)                                       # dimmed
-    snap = m.snapshot()
-    assert snap["idle_since"] == 0 and snap["dimmed"] and snap["dim_done"]
-    new = P.Machine(P.Plan(lock=600, dim=120, sleep_battery=1800), on_battery=True)
-    assert new.restore(snap, 300)
-    out = new.start(300)
-    assert kinds(out) == [] and timer(out) == pytest.approx(300)        # the lock at 600, not 300 + 600
-    assert kinds(new.tick(600)) == [("lock",)]
-    assert kinds(new.active(700)) == [("undim",)]                        # it knows the screen is dimmed
-
-
-def test_a_restart_does_not_trust_odd_snapshots():
-    m = P.Machine(P.Plan())
-    assert not m.restore({"idle_since": 500}, 100)                       # from the future
-    assert not m.restore({}, 100) and not m.restore({"idle_since": "x"}, 100)
-    assert m.idle_since is None
-    assert P.Machine(P.Plan()).snapshot() is None                        # active: nothing to carry
-
-
-def test_a_crash_at_sleep_time_tries_again_later():
-    new = P.Machine(P.Plan(lock=0, dim=0, sleep_battery=1800), on_battery=True)
-    assert new.restore({"idle_since": 0, "sleep_asked": True}, 1900)
-    assert timer(new.start(1900)) == pytest.approx(P.RETRY)
