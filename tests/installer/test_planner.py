@@ -71,7 +71,8 @@ class Common:
         self.assertEqual(order[-4:], ["/usr/sbin/kite-drivers", "/usr/lib/kite/kite-face", "/usr/lib/kite/kite-face",
                                       "/usr/lib/kite/installer/finish-install"])
         for a in actions(steps, "hibernate") + actions(steps, "drivers") + actions(steps, "signin"):
-            self.assertTrue(a.ignore, a.argv)
+            if isinstance(a, Run):           # (the drivers step also removes the fix-package pool)
+                self.assertTrue(a.ignore, a.argv)
         self.assertIn(["update-initramfs", "-u", "-k", "all"], commands(steps))
         self.assertIn(["plymouth-set-default-theme", "kite"], commands(steps))
         removes = [a.path for a in actions(steps, "finish") if not isinstance(a, Run)]
